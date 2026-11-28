@@ -3,22 +3,29 @@
  * ranges match the knobs on screen) and processes a stereo block in place.
  */
 import { paramValue } from '@holo/session';
+import { Amp } from './amp.ts';
+import { DeEsser, DynamicEq, MultibandCompressor } from './bands.ts';
 import { Softener, StereoWidth, TapeWarmth, WowFlutter } from './character.ts';
 import { CharacterCompressor } from './charcomp.ts';
 import type { PreparedImpulse } from './convolver.ts';
 import { Biquad, dbToGain } from './dsp.ts';
 import { DualDelay } from './dualdelay.ts';
+import { Analyzer, Tuner } from './meters.ts';
 import { Lofi, Phaser, RotarySpeaker, Tremolo } from './modfx.ts';
 import { ParametricEq } from './peq.ts';
 import { PitchCorrection } from './pitchcorrect.ts';
+import { PitchShifter } from './pitchshift.ts';
 import type { SamplerSpec } from './protocol.ts';
 import { DrumReplacer } from './replacer.ts';
 import { StringResonance } from './resonance.ts';
 import { RoomReverb } from './roomreverb.ts';
+import { Gain, TransientShaper } from './shapers.ts';
 import { Shimmer } from './shimmer.ts';
 import { SmoothHall } from './smoothhall.ts';
 import { SpaceDesigner } from './space.ts';
 import { StudioEq } from './studioeq.ts';
+import { AutoFilter, Flanger } from './sweeps.ts';
+import { Vocoder } from './vocoder.ts';
 
 export interface Host {
   sr: number;
@@ -859,6 +866,30 @@ export function createEffect(type: string, host: Host): Effect | null {
       return new DrumReplacer(host);
     case 'pitch':
       return new PitchCorrection(host);
+    case 'dyneq':
+      return new DynamicEq(host);
+    case 'multiband':
+      return new MultibandCompressor(host);
+    case 'deesser':
+      return new DeEsser(host);
+    case 'transient':
+      return new TransientShaper(host);
+    case 'flanger':
+      return new Flanger(host);
+    case 'autofilter':
+      return new AutoFilter(host);
+    case 'vocoder':
+      return new Vocoder(host);
+    case 'amp':
+      return new Amp(host);
+    case 'pitchshift':
+      return new PitchShifter(host);
+    case 'gain':
+      return new Gain(host);
+    case 'tuner':
+      return new Tuner(host);
+    case 'analyzer':
+      return new Analyzer(host);
     default:
       return null;
   }

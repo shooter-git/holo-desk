@@ -1,7 +1,7 @@
 import { newBus, newPlugin, newProject, newRegion, newTrack, type Plugin, PPQ, type Project } from '@holo/session';
 import { describe, expect, it } from 'vitest';
 import { aheadOwners, aheadPlan } from '../src/ahead.ts';
-import { compileGraph } from '../src/compile.ts';
+import { compileGraph, compileTempo } from '../src/compile.ts';
 import { renderThreads } from '../src/node.ts';
 import { type RenderSource, renderSession } from '../src/render.ts';
 
@@ -202,7 +202,11 @@ describe('a side chain', () => {
 
   it('is laid out so a strip is played no later than the ones that listen to it, and always handed over', () => {
     const p = tangled();
-    const graph = compileGraph(p, (id) => [...p.tracks, ...p.buses].findIndex((x) => x.id === id) + 1);
+    const graph = compileGraph(
+      p,
+      (id) => [...p.tracks, ...p.buses].findIndex((x) => x.id === id) + 1,
+      compileTempo(p, SR),
+    );
     for (const workers of [2, 3, 4, 6]) {
       const owners = aheadOwners(graph, workers, () => 0.05);
       const plan = aheadPlan(graph, owners);
@@ -213,6 +217,9 @@ describe('a side chain', () => {
         if ((plan.owners[e.from] as number) >= 0) expect(e.slot).toBeGreaterThanOrEqual(0);
         // and what the audio thread plays is listened to there
         else expect(plan.owners[e.to]).toBe(-1);
+        // a strip is played no later than whatever listens to it: no worker waits on one after it
+        const to = plan.owners[e.to] as number;
+        if (to >= 0) expect(plan.owners[e.from] as number, `${workers} workers`).toBeLessThanOrEqual(to);
       }
       expect(
         new Set(
@@ -229,8 +236,14 @@ describe('a side chain', () => {
     const b = newTrack('B', { type: 'synth', preset: 'Soft Keys' });
     a.channel.inserts = [keyed('compressor', b.id)];
     two.tracks = [a, b, ...[1, 2, 3, 4].map((n) => newTrack(`T${n}`, { type: 'synth', preset: 'Soft Keys' }))];
-    const g = compileGraph(two, (id) => two.tracks.findIndex((x) => x.id === id) + 1);
-    const owners = aheadOwners(g, 3, () => 0.05);
-    expect(owners[2] as number).toBeLessThanOrEqual(owners[1] as number);
+    const g = compileGraph(two, (id) => two.tracks.findIndex((x) => x.id === id) + 1, compileTempo(two, SR));
+    for (const cost of [
+      () => 0.05,
+      (num: number) => (num === 2 ? 0.4 : 0.01),
+      (num: number) => (num === 1 ? 0.4 : 0.01),
+    ]) {
+      const owners = aheadOwners(g, 3, cost);
+      expect(owners[2] as number).toBeLessThanOrEqual(owners[1] as number);
+    }
   });
 });

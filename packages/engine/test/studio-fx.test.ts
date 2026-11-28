@@ -347,7 +347,25 @@ describe('presets', () => {
 
   it('name only their own settings, in range', () => {
     expect(withPresets.map((d) => d.type).sort()).toEqual(
-      ['charcomp', 'dualdelay', 'limiter', 'roomreverb', 'smoothhall', 'studioeq'].sort(),
+      [
+        'amp',
+        'autofilter',
+        'charcomp',
+        'chord',
+        'deesser',
+        'dualdelay',
+        'dyneq',
+        'flanger',
+        'limiter',
+        'multiband',
+        'pitchshift',
+        'repeat',
+        'roomreverb',
+        'smoothhall',
+        'studioeq',
+        'transient',
+        'vocoder',
+      ].sort(),
     );
     for (const def of withPresets) {
       for (const preset of def.presets ?? []) {
@@ -374,7 +392,7 @@ describe('presets', () => {
   });
 
   it('every one sounds: finite, and not wildly louder than what goes in', () => {
-    for (const def of withPresets) {
+    for (const def of withPresets.filter((d) => d.kind === 'audio')) {
       for (const preset of def.presets ?? []) {
         const [l, r] = music(2);
         run(def.type, presetParams(def.type, preset.name, { mix: 40, wet: -6 }) ?? {}, l, r);

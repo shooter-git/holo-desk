@@ -3,7 +3,7 @@
  * what makes live harmonizing possible: the AI (or you) sets a key, a scale and the voices, and
  * every note you play is harmonized in the audio thread, with no delay.
  */
-import { GROOVES, type Groove, paramValue, SCALES } from '@holo/session';
+import { CHORD_SHAPES, GROOVES, type Groove, paramValue, REPEAT_BEATS, SCALES } from '@holo/session';
 import { EV_OFF, EV_ON } from './protocol.ts';
 import { positionRandom } from './random.ts';
 
@@ -685,6 +685,274 @@ class SessionDrummer implements MidiEffect {
   }
 }
 
+/** A note waiting its turn in a strummed chord. */
+interface Strummed {
+  /** Frames until it sounds. */
+  left: number;
+  source: number;
+  key: number;
+  vel: number;
+  art: number;
+}
+
+/**
+ * Chord Trigger: one key plays a chord. Fixed, the same chord shape on every key (a major triad, a
+ * minor seventh…); In key, the chord the scale has on that note (thirds stacked within the key: a
+ * triad, a seventh or a ninth). Inversion carries its lowest notes up an octave; Open drops the note
+ * second from the top an octave (a drop-2 voicing) and Wide lifts every other note one; Bass adds the
+ * root an octave below. Strum rolls the chord, a note every so many milliseconds, up, down or turn
+ * about. The key struck keeps its own velocity; the notes added take a share of it.
+ */
+class ChordTrigger implements MidiEffect {
+  private shape: readonly number[] = [0, 4, 7];
+  private inKey = false;
+  private size = 3;
+  private key = 0;
+  private steps: readonly number[] = [0, 2, 4, 5, 7, 9, 11];
+  private inversion = 0;
+  private voicing = 0;
+  private bass = false;
+  private strum = 0;
+  private direction = 0;
+  private velScale = 0.85;
+  private down = false;
+  /** What each key struck is sounding, and what is still to come of a strum. */
+  private readonly held = new Map<number, number[]>();
+  private waiting: Strummed[] = [];
+  private readonly notes: number[] = [];
+  private readonly host: MidiHost;
+  constructor(host: MidiHost) {
+    this.host = host;
+  }
+  setParams(p: Record<string, number>): void {
+    const v = (id: string) => paramValue('chord', p, id);
+    this.shape = (CHORD_SHAPES[Math.round(v('chord'))] ?? CHORD_SHAPES[0])?.steps ?? [0, 4, 7];
+    this.inKey = v('mode') >= 0.5;
+    this.size = 3 + Math.round(v('size'));
+    const { key, steps } = scaleOf(p, 'chord');
+    this.key = key;
+    this.steps = steps;
+    this.inversion = Math.round(v('inversion'));
+    this.voicing = Math.round(v('voicing'));
+    this.bass = v('bass') >= 0.5;
+    this.strum = (v('strum') / 1000) * this.host.sr;
+    this.direction = Math.round(v('direction'));
+    this.velScale = v('velocity') / 100;
+  }
+  /** The chord on a key, low to high, into `notes` (the key struck first among equals). */
+  private build(pitch: number): number[] {
+    const notes = this.notes;
+    notes.length = 0;
+    if (this.inKey) for (let k = 0; k < this.size; k++) notes.push(scaleStep(pitch, k * 2, this.key, this.steps));
+    else for (const s of this.shape) notes.push(pitch + s);
+    for (let k = 0; k < this.inversion && k < notes.length - 1; k++) notes[k] = (notes[k] as number) + 12;
+    notes.sort((a, b) => a - b);
+    if (this.voicing === 1 && notes.length >= 3) notes[notes.length - 2] = (notes[notes.length - 2] as number) - 12;
+    else if (this.voicing === 2) for (let k = 1; k < notes.length; k += 2) notes[k] = (notes[k] as number) + 12;
+    if (this.bass) notes.push(pitch - 12);
+    notes.sort((a, b) => a - b);
+    // (in range, and each pitch once)
+    let kept = 0;
+    for (const n of notes) if (n >= 0 && n <= 127 && (kept === 0 || notes[kept - 1] !== n)) notes[kept++] = n;
+    notes.length = kept;
+    return notes;
+  }
+  process(input: EventList, output: EventList, n: number): void {
+    // what a strum still owes, due in this block
+    if (this.waiting.length) {
+      let kept = 0;
+      for (const w of this.waiting) {
+        if (w.left < n) {
+          output.push(Math.max(0, Math.round(w.left)), EV_ON, w.key, w.vel, w.art);
+          this.held.get(w.source)?.push(w.key);
+        } else {
+          w.left -= n;
+          this.waiting[kept++] = w;
+        }
+      }
+      this.waiting.length = kept;
+    }
+    for (let i = 0; i < input.count; i++) {
+      if (passOther(input, output, i)) continue;
+      const off = input.offset[i] as number;
+      const pitch = input.a[i] as number;
+      const art = input.art[i] as number;
+      if (input.kind[i] === EV_ON) {
+        const prev = this.held.get(pitch);
+        if (prev) for (const o of prev) output.push(off, EV_OFF, o, 0, art);
+        this.cancel(pitch);
+        const chord = this.build(Math.round(pitch));
+        const vel = input.b[i] as number;
+        const sounding: number[] = [];
+        this.held.set(pitch, sounding);
+        const down = this.direction === 1 || (this.direction === 2 && this.down);
+        if (this.direction === 2) this.down = !this.down;
+        for (let k = 0; k < chord.length; k++) {
+          const key = chord[down ? chord.length - 1 - k : k] as number;
+          const v = key === Math.round(pitch) ? vel : Math.max(1, Math.min(127, vel * this.velScale));
+          const at = off + k * this.strum;
+          if (at < n) {
+            output.push(Math.round(at), EV_ON, key, v, art);
+            sounding.push(key);
+          } else this.waiting.push({ left: at - n, source: pitch, key, vel: v, art });
+        }
+      } else {
+        const outs = this.held.get(pitch);
+        this.held.delete(pitch);
+        this.cancel(pitch);
+        for (const o of outs ?? [pitch]) output.push(off, EV_OFF, o, 0, art);
+      }
+    }
+  }
+  /** A key let go (or struck again) before its strum was done: the rest of it never sounds. */
+  private cancel(source: number): void {
+    if (!this.waiting.length) return;
+    let kept = 0;
+    for (const w of this.waiting) if (w.source !== source) this.waiting[kept++] = w;
+    this.waiting.length = kept;
+  }
+  reset(): void {
+    this.held.clear();
+    this.waiting = [];
+    this.down = false;
+  }
+  busy(): boolean {
+    return this.waiting.length > 0;
+  }
+}
+
+/** A key being repeated. */
+interface Repeated {
+  key: number;
+  vel: number;
+  art: number;
+  /** The beat it was struck on, and which repeat comes next (1: the first after the key itself). */
+  from: number;
+  next: number;
+  /** What it is sounding now (-1: nothing) and the beat that ends. */
+  sounding: number;
+  until: number;
+  held: boolean;
+}
+
+/**
+ * Note Repeat: a held key struck again and again in time with the song's tempo (a roll, a
+ * sixteenth-note hat from one finger). Each repeat can be softer or harder than the last (Ramp) and
+ * a step higher or lower (Pitch). With Repeats at 0 it goes on while the key is held; with a number,
+ * that many follow each note whether it's held or not: an echo made of notes.
+ */
+class NoteRepeat implements MidiEffect {
+  private rate = 0.25;
+  private gate = 0.5;
+  private count = 0;
+  private ramp = 1;
+  private pitch = 0;
+  private swing = 0;
+  private voices: Repeated[] = [];
+  /** Its own clock, in beats: the song's tempo, but not its place (a locate doesn't break a roll). */
+  private beat = 0;
+  private readonly host: MidiHost;
+  constructor(host: MidiHost) {
+    this.host = host;
+  }
+  setParams(p: Record<string, number>): void {
+    const v = (id: string) => paramValue('repeat', p, id);
+    this.rate = REPEAT_BEATS[Math.round(v('rate'))] ?? 0.25;
+    this.gate = Math.max(0.05, v('gate') / 100);
+    this.count = Math.round(v('count'));
+    this.ramp = 1 + v('ramp') / 100;
+    this.pitch = Math.round(v('pitch'));
+    this.swing = v('swing') / 100;
+  }
+  /** The beat a note's `k`th repeat falls on (every other one late by the swing). */
+  private when(from: number, k: number): number {
+    return from + k * this.rate + (k % 2 === 1 ? this.swing * this.rate * 0.5 : 0);
+  }
+  process(input: EventList, output: EventList, n: number): void {
+    const perFrame = 1 / (this.host.beatSeconds() * this.host.sr);
+    const beat0 = this.beat;
+    const beat1 = beat0 + n * perFrame;
+    this.beat = beat1;
+    const { rate, gate, count } = this;
+    const frame = (beat: number) => Math.max(0, Math.min(n - 1, Math.round((beat - beat0) / perFrame)));
+    for (let i = 0; i < input.count; i++) {
+      if (passOther(input, output, i)) continue;
+      const off = input.offset[i] as number;
+      const key = input.a[i] as number;
+      const art = input.art[i] as number;
+      const at = beat0 + off * perFrame;
+      if (input.kind[i] === EV_ON) {
+        // struck again: what it was doing ends here
+        this.end(key, off, output, true);
+        output.push(off, EV_ON, key, input.b[i] as number, art);
+        this.voices.push({
+          key,
+          vel: input.b[i] as number,
+          art,
+          from: at,
+          next: 1,
+          sounding: key,
+          until: at + rate * gate,
+          held: true,
+        });
+      } else if (count === 0) this.end(key, off, output, false);
+      else for (const v of this.voices) if (v.key === key) v.held = false;
+    }
+    let kept = 0;
+    for (const v of this.voices) {
+      let alive = true;
+      for (;;) {
+        const on = this.when(v.from, v.next);
+        const more = count === 0 ? v.held : v.next <= count;
+        if (v.sounding >= 0 && v.until < beat1 && (!more || v.until <= on)) {
+          output.push(frame(v.until), EV_OFF, v.sounding, 0, v.art);
+          v.sounding = -1;
+          continue;
+        }
+        if (!more) {
+          alive = v.sounding >= 0;
+          break;
+        }
+        if (on >= beat1) break;
+        const key = v.key + v.next * this.pitch;
+        const vel = v.vel * this.ramp ** v.next;
+        if (key < 0 || key > 127 || vel < 1) {
+          // out of notes, or faded to nothing: no more of it
+          v.held = false;
+          v.next = count + 1e9;
+          continue;
+        }
+        const f = frame(on);
+        if (v.sounding >= 0) output.push(f, EV_OFF, v.sounding, 0, v.art);
+        output.push(f, EV_ON, key, Math.min(127, vel), v.art);
+        v.sounding = key;
+        v.until = on + rate * gate;
+        v.next++;
+      }
+      if (alive) this.voices[kept++] = v;
+    }
+    this.voices.length = kept;
+  }
+  /** A key's repeats stopped at a frame, what it sounds let go (`all`: an echo still running too). */
+  private end(key: number, off: number, output: EventList, all: boolean): void {
+    let kept = 0;
+    for (const v of this.voices) {
+      if (v.key !== key || (!all && !v.held)) {
+        this.voices[kept++] = v;
+        continue;
+      }
+      if (v.sounding >= 0) output.push(off, EV_OFF, v.sounding, 0, v.art);
+    }
+    this.voices.length = kept;
+  }
+  reset(): void {
+    this.voices = [];
+  }
+  busy(): boolean {
+    return this.voices.length > 0;
+  }
+}
+
 export function createMidiEffect(type: string, host: MidiHost): MidiEffect | null {
   switch (type) {
     case 'harmonizer':
@@ -697,6 +965,10 @@ export function createMidiEffect(type: string, host: MidiHost): MidiEffect | nul
       return new Arpeggiator(host);
     case 'drummer':
       return new SessionDrummer(host);
+    case 'chord':
+      return new ChordTrigger(host);
+    case 'repeat':
+      return new NoteRepeat(host);
     default:
       return null;
   }

@@ -49,7 +49,7 @@ export class Smooth {
   }
 }
 
-export type BiquadKind = 'lowpass' | 'highpass' | 'bandpass' | 'peak' | 'lowshelf' | 'highshelf' | 'notch';
+export type BiquadKind = 'lowpass' | 'highpass' | 'bandpass' | 'peak' | 'lowshelf' | 'highshelf' | 'notch' | 'allpass';
 
 /** RBJ-cookbook biquad, transposed direct form II, stereo. */
 export class Biquad {
@@ -107,6 +107,14 @@ export class Biquad {
         b0 = 1;
         b1 = -2 * cos;
         b2 = 1;
+        a0 = 1 + alpha;
+        a1 = -2 * cos;
+        a2 = 1 - alpha;
+        break;
+      case 'allpass':
+        b0 = 1 - alpha;
+        b1 = -2 * cos;
+        b2 = 1 + alpha;
         a0 = 1 + alpha;
         a1 = -2 * cos;
         a2 = 1 - alpha;

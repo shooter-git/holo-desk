@@ -395,6 +395,14 @@ const HEAVY_SYNTHS =
  * the algorithmic rooms (Room Reverb's reflections and tail, Smooth Hall's loops).
  */
 const EFFECT_COSTS: Record<string, number> = {
+  // (the Amp runs its valves at four to eight times the rate; a Vocoder is three banks of filters;
+  // the Tuner and the Analyzer search and transform as they listen)
+  amp: 0.045,
+  vocoder: 0.02,
+  tuner: 0.016,
+  analyzer: 0.016,
+  pitchshift: 0.012,
+  multiband: 0.012,
   resonance: 0.07,
   roomreverb: 0.05,
   smoothhall: 0.015,
@@ -503,8 +511,9 @@ export function aheadOwners(graph: GraphSpec, workers: number, cost: (num: numbe
       .map((c) => c.to)
       .filter((to) => to > i && to < strips.length),
   );
-  // side chains: a strip is best played no later than the ones that listen to it (a worker that
-  // listens to a later one waits for it at the end of every block, and the two take turns)
+  // side chains: a strip is played no later than the ones that listen to it, as with what it feeds
+  // (a worker only ever waits on the ones before it: one that waited on a later worker for a side
+  // chain would take turns with it, and never hear that it's to stop once that one had)
   const keyed = sidechains(graph);
   const hears: number[][] = strips.map(() => []);
   keyed.forEach((list, from) => {
@@ -515,10 +524,19 @@ export function aheadOwners(graph: GraphSpec, workers: number, cost: (num: numbe
     return Number.isFinite(c) ? Math.max(1e-4, c) : 1e-4;
   });
   const total = costs.reduce((a, b) => a + b, 0);
-  const order = [
-    ...graph.buses.map((_, i) => tracks + i).reverse(),
-    ...graph.tracks.map((_, i) => i).sort((a, b) => (costs[b] as number) - (costs[a] as number) || a - b),
-  ];
+  // the tracks heaviest first, but each after the tracks that listen to it (they are placed from
+  // where the sound ends up back to where it starts, and a side chain ends up at its listener)
+  const byCost = graph.tracks.map((_, i) => i).sort((a, b) => (costs[b] as number) - (costs[a] as number) || a - b);
+  const trackOrder: number[] = [];
+  const state = new Uint8Array(tracks);
+  const place = (i: number): void => {
+    if (state[i]) return;
+    state[i] = 1;
+    for (const k of keyed[i] ?? []) if (k.to < tracks) place(k.to);
+    trackOrder.push(i);
+  };
+  for (const i of byCost) place(i);
+  const order = [...graph.buses.map((_, i) => tracks + i).reverse(), ...trackOrder];
   const owners: number[] = [];
   const max = Math.max(0, ...strips.map((s) => s.num));
   for (let n = 0; n <= max; n++) owners.push(-1);
@@ -537,7 +555,7 @@ export function aheadOwners(graph: GraphSpec, workers: number, cost: (num: numbe
     for (const i of order) {
       let hi = workers - 1;
       for (const to of feeds[i] as number[]) hi = Math.min(hi, at[to] as number);
-      // (where it can: no later than a placed strip that listens to it, no earlier than one it listens to)
+      // no later than a placed strip that listens to it, no earlier than a placed one it listens to
       let top = hi;
       for (const k of keyed[i] ?? []) if (k.to < strips.length && placed[k.to]) top = Math.min(top, at[k.to] as number);
       let low = 0;
@@ -545,12 +563,8 @@ export function aheadOwners(graph: GraphSpec, workers: number, cost: (num: numbe
       const c = costs[i] as number;
       let w = top;
       while (w >= low && (load[w] as number) + c > room) w--;
-      if (w < low) {
-        // no room there: anywhere it may go, as without side chains
-        w = hi;
-        while (w >= 0 && (load[w] as number) + c > room) w--;
-      }
-      if (w < 0) return null;
+      // (no room for it there at this cap: a higher one has it, the whole song on the last worker at the worst)
+      if (w < low) return null;
       load[w] = (load[w] as number) + c;
       at[i] = w;
       placed[i] = true;

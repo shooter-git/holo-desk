@@ -99,6 +99,24 @@ folder: its header folds its tracks away and mutes, solos or switches them off t
   plays it the same, since stacks change nothing that's heard; saving it there drops the stacks (its
   tracks are then loose, in the same order, routed as they were).
 
+### The Sampler instrument
+
+One of the song's own audio files (`files`) played from the keys:
+
+```jsonc
+{ "type": "sample", "file": "aud_…",
+  "params": { "mode": 2, "tune": -2, "start": 10, "end": 80 },   // the ones left out keep their defaults
+  "slices": [0.298, 0.598, 0.898] }                               // seconds into the file, in order
+```
+
+`mode` 0 (Classic) plays the stretch from `start` to `end` (% of the file) across the keyboard, at
+its own pitch on `root` (a MIDI key, 60 unless set), while a key is held, round its `loop` if it has
+one; 1 (One-shot) plays it to its end whatever the key does; 2 (Slices) cuts it at `slices` and puts
+each piece on a key of its own from `firstKey` (36) up, each at its own pitch. Every setting and its
+range is in `packages/session/src/sample.ts` (`SAMPLE_PARAMS`). A render builds its sound from the
+file as the studio does (`buildSampleSampler` in `@holo/engine`). A HO[LO] from before it reads the
+track as having no instrument.
+
 ### Performance and Glass instruments
 
 Two instruments play a whole part at once, planned where the song is compiled (a note's legato
@@ -287,6 +305,12 @@ lists them. A plugin may also carry text `settings`:
 - Tape Warmth can take away a fixed center from its saturated sound: `"settings": { "center": "0.0012,-0.0004" }`
   (left, right). A creation whose saturation centers itself on the whole loop's average hands that
   average over this way. (Songs saved before it was spelled `center` say `centre`, which is still read.)
+- A side chain: `"settings": { "sidechain": "trk_…" }` (a track's or a bus's id) on a plugin that
+  can take one (`sidechain: true` in the plugin table: the Compressor, the Character Compressor, the
+  Noise Gate, the Auto Filter, the Dynamic EQ, the Vocoder). The plugin listens to that strip in place
+  of its own sound: what it plays before its fader and its mute, a block (128 frames) behind. Empty,
+  or a strip that isn't in the song or is inactive: its own sound, or silence for one that is named
+  and doesn't play.
 - A Drum Replacer's kit is `"settings": { "kit": "drums/Studio Kit" }` (a pack's instrument, loaded
   with the song's instruments), `"synth:Analog Machine"` (a drum machine), or absent for the Drum Synth.
 

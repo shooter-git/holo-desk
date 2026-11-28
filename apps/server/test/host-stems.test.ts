@@ -287,6 +287,44 @@ describe('stems asked of the host', () => {
     expect(differs).toBeGreaterThan(0.005);
   }, 120_000);
 
+  it('finds where a recording of the song has its hits, for a Sampler’s slices', async () => {
+    const dataDir = scratch();
+    const { app } = await buildApp(config(dataDir));
+    try {
+      const made = await app.inject({ method: 'POST', url: '/api/projects', payload: { doc: song() } });
+      const id = (made.json() as { id: string }).id;
+      // two seconds: a click that rings every half second, from half a second in
+      const take = new Float32Array(48000 * 2);
+      for (let h = 0; h < 3; h++)
+        for (let i = 0; i < 6000; i++)
+          take[24000 * (h + 1) + i] = 0.6 * Math.sin((2 * Math.PI * 900 * i) / 48000) * Math.exp(-i / 1500);
+      const up = await app.inject({
+        method: 'POST',
+        url: `/api/projects/${id}/files?name=Loop.wav`,
+        headers: { 'content-type': 'application/x-holo-audio' },
+        payload: Buffer.from(encodeWav([take], 48000)),
+      });
+      const file = (up.json() as { id: string }).id;
+      const got = await app.inject({ method: 'GET', url: `/api/projects/${id}/files/${file}/hits` });
+      expect(got.statusCode).toBe(200);
+      const { seconds, hits } = got.json() as { seconds: number; hits: number[] };
+      expect(seconds).toBeCloseTo(2, 3);
+      expect(hits).toHaveLength(3);
+      [0.5, 1, 1.5].forEach((t, i) => {
+        expect(t - (hits[i] as number)).toBeGreaterThanOrEqual(0);
+        expect(t - (hits[i] as number)).toBeLessThan(0.012);
+      });
+      // a stretch of it; a file that isn't there
+      const part = await app.inject({ method: 'GET', url: `/api/projects/${id}/files/${file}/hits?from=0.8&to=1.2` });
+      expect((part.json() as { hits: number[] }).hits).toHaveLength(1);
+      expect((await app.inject({ method: 'GET', url: `/api/projects/${id}/files/aud_nope/hits` })).statusCode).toBe(
+        404,
+      );
+    } finally {
+      await app.close();
+    }
+  }, 60_000);
+
   it('are refused for a song with nothing to hear', async () => {
     const dataDir = scratch();
     const { app } = await buildApp(config(dataDir));

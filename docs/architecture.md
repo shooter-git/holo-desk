@@ -35,6 +35,23 @@ Plugins that look ahead report how late their sound comes out, and the mixer del
 into the same bus (or the master) by the difference (plugin delay compensation); a render starts that
 much later and keeps from where the song begins, so it lines up with the song to the sample.
 
+A plugin with a **side chain** (`settings.sidechain`, on the plugins that can take one) listens to
+another track or bus in place of its own sound. At the end of every block the mixer copies what that
+strip played, before its fader and its mute, into the plugin's two side-chain channels (`keyPass` in
+`core.ts`), so the plugin hears it one block (128 frames) behind, whichever of the two strips the
+mixer plays first and whichever thread plays each: one engine, a bounce split over threads and the
+studio's worker threads give the same numbers. Where the plugin's own strip is further behind the
+song (a look-ahead before it), the side chain waits to meet it. Rendering ahead, a side chain is one
+more connection between engines (kind 3 in `ahead.ts`): a worker's strip is always handed over (the
+audio thread's twin of the listening strip hears it too), and the strips are laid out so one is never
+played later than what listens to it, as with what it feeds. An inactive source is silence.
+
+An open plugin window can show **readings** from its plugin (a tuner's pitch, the analyzer's spectrum
+and loudness, each band's reduction): the plugin keeps them in `Effect.scope`, and the engine that
+plays the watched strip copies them into the last 256 floats of the meters, marked with a number made
+from the plugin's id (`scopeTag`), so a window only ever draws its own plugin's. Strips are numbered
+below those floats' place (`METER_STRIPS`).
+
 The effects Hallowed Lanterns' music is made with are ported from its own code and checked against it:
 Parametric EQ, Transient Softener, Stereo Width, the compressor's linear detector and Space Designer
 (with the game's halls) agree with the game's output to within 140 dB; Shimmer too, with Look-ahead

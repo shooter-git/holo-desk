@@ -86,8 +86,22 @@ Resonance: a grand's strings ringing in sympathy; `amount`, `damping`, `brightne
 strings below A0), `replacer` (Drum Replacer: hears each hit and plays `piece` of its kit in its place;
 `threshold`, `sensitivity`, `hold` (retrigger ms), `lookahead`, `lowcut`/`highcut` for what it
 listens to, `dynamics`, `curve`, `mix` 0 the recording … 50 both … 100 the kit, `level`; the kit is
-`"settings": { "kit": "pack/Kit" }`, `"synth:Punch Machine"`, or none for the Drum Synth); `holo
-plugins` lists every parameter with its range.
+`"settings": { "kit": "pack/Kit" }`, `"synth:Punch Machine"`, or none for the Drum Synth), `dyneq`
+(Dynamic EQ: four bands, each a gain that's always there and a `rg` Dynamic gain that comes in over
+its `th` threshold), `multiband` (four bands, each a compressor), `deesser`, `transient` (Transient
+Shaper: `attack` and `sustain` −100…100 %), `flanger`, `autofilter` (a resonant filter moved by an
+LFO and an envelope), `vocoder`, `amp` (`model` 0 clean, 1 crunch, 2 lead, 3 bass; `cabinet` 0 off …
+4), `pitchshift` (`semitones`, `cents`, `spread`), `gain`, and two that only show readings in their
+windows, `tuner` and `analyzer`; MIDI effects `chord` (Chord Trigger) and `repeat` (Note Repeat);
+`holo plugins` lists every parameter with its range, and each plugin's presets (`holo fx preset`).
+
+A side chain is `"settings": { "sidechain": "trk_…" }` on a `compressor`, `charcomp`, `gate`,
+`autofilter`, `dyneq` or `vocoder`: the track or bus it listens to in place of its own sound (heard
+before its fader, so it works muted). `holo fx sidechain T TYPE SOURCE|none` sets it.
+
+A Sampler is an instrument, `{ "type": "sample", "file": "aud_…", "params": {…}, "slices": [seconds…] }`:
+one of the song's recordings played from the keys (`mode` 0 across the keys, 1 once through, 2 a
+slice on each key from `firstKey`). `holo sampler` makes, sets and slices one.
 
 ## Audio regions
 

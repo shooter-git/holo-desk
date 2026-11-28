@@ -56,6 +56,13 @@ holo synth Organ drawbars=6 rotor=2 drive=0.5                    # stepped knobs
 holo track add Beat --instrument synth:"Analog Machine"         # a drum machine on the GM drum keys
 holo kit Drums mic:room=-6 mic:overheads=2 tune=-1 decay=70      # a kit's microphones, tune and decay (holo kit Drums lists them)
 holo kit Drums pad:38:drive=40 pad:38:character=1 pad:36:curve=1 # a pad's own sound: saturator, velocity curve (see kit-pads.ts)
+holo synth Keys op2:ratio=3.5 "mod:2>1=4"                        # the FM synth's and Prism's sounds are whole patches (holo synth Keys --guide)
+holo sampler make Chops --region "Vocal take"                   # a Sampler: a recording (--file) or a region's stretch, played from the keys
+holo sampler slice Loop hits --sensitivity 60                   # cut a loop at its hits (or: even 8 · at 0.5 1.02 · clear): a key for each piece
+holo sampler set Loop tune=-2 filter=Low-pass cutoff=1200        # its settings (holo sampler Loop lists them)
+holo fx add Bass compressor --sidechain Kick threshold=-30 ratio=6 attack=2 release=120   # a side chain: the bass ducks under the kick
+holo fx sidechain Pad autofilter Drums                           # …on a plugin that's there (none takes it off); holo fx show Pad
+holo fx preset Vocal deesser "Female Vocal"                      # a plugin's preset by name (holo plugins --type deesser lists them)
 holo automate --track Strings volume 9=-24 13=-6 17=-6 21=-30  # a swell and a fade (dB)
 holo automate --track Keys reverb.mix 1=10 17=45                # a plugin moving (on its first reverb)
 holo automate --bus Hall volume 33=0 41=-60                     # a bus; --track master for the master

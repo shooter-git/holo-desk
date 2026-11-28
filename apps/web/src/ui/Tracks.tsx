@@ -23,6 +23,7 @@ import {
 import {
   Activity,
   AudioLines,
+  AudioWaveform,
   ChevronDown,
   ChevronRight,
   Drum,
@@ -58,6 +59,7 @@ import {
   addTrack,
   apply,
   beginGesture,
+  chooseSampleFile,
   createRegionAt,
   deleteSelection,
   deleteTrack,
@@ -72,6 +74,8 @@ import {
   normalizeRegion,
   quantizeSelection,
   repeatRegions,
+  sampleName,
+  samplerFromRegion,
   selectTrack,
   setCycle,
   setTrackActive,
@@ -143,6 +147,7 @@ function instrumentIcon(i: Instrument) {
   if (i.type === 'synth') return <Piano />;
   if (i.type === 'sampler' || i.type === 'performance') return <Music />;
   if (i.type === 'glass') return <Waves />;
+  if (i.type === 'sample') return <AudioWaveform />;
   return <AudioLines />;
 }
 
@@ -155,12 +160,22 @@ export function instrumentLabel(i: Instrument): string {
   }
   if (i.type === 'synth') return i.preset;
   if (i.type === 'glass') return i.line ? 'Glass Line' : 'Glass';
+  if (i.type === 'sample') return sampleName(i) ?? 'Sampler';
   return 'No instrument';
 }
 
 /** The menu of instruments to put on a track (or a new one). */
 export function instrumentMenu(onPick: (i: Instrument) => void): MenuEntry[] {
   const entries: MenuEntry[] = [];
+  // the Sampler: one of the song's own recordings played from the keys, or a file from this device
+  entries.push({ heading: 'Sampler' });
+  entries.push({ label: 'An audio file…', hint: 'played from the keys', onSelect: () => chooseSampleFile(onPick) });
+  for (const file of store.get().project?.files ?? [])
+    entries.push({
+      label: file.name.replace(/\.[^.]+$/, ''),
+      hint: 'in this song',
+      onSelect: () => onPick({ type: 'sample', file: file.id }),
+    });
   for (const family of SYNTH_FAMILIES) {
     entries.push({ heading: family.name });
     for (const preset of family.presets)
@@ -1887,6 +1902,15 @@ export function TracksArea() {
       region.audio
         ? { label: 'Normalize', hint: 'loudest peak to −1 dB', onSelect: () => normalizeRegion(track.id, region.id) }
         : { label: 'Quantize', hint: 'Q', onSelect: quantizeSelection },
+      ...(region.audio
+        ? [
+            {
+              label: 'New Sampler track from region',
+              hint: 'play it from the keys',
+              onSelect: () => samplerFromRegion(track.id, region.id),
+            },
+          ]
+        : []),
       {
         label: region.muted ? 'Unmute' : 'Mute',
         onSelect: () =>

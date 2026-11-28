@@ -20,6 +20,27 @@ export const RING_INTS = RING_HEADER + RING_EVENTS * EVENT_INTS;
 /** Meters: METER_FLOATS floats per channel number (0 is the master). */
 export const METER_CHANNELS = 512;
 export const METER_FLOATS = 4; // peak L, peak R, gain reduction (dB, ≤ 0), the watched plugin's gain reduction
+/**
+ * The open plugin window's readings (a meter's spectrum and loudness, a tuner's pitch, a multiband
+ * compressor's reduction in each band): the last SCOPE_FLOATS floats of the meters, in place of the
+ * channels numbered from METER_STRIPS up. The first says whose they are (scopeTag of the plugin's
+ * id), or 0 when the plugin has none; the rest are the plugin's own (`Effect.scope`).
+ */
+export const SCOPE_FLOATS = 256;
+
+/**
+ * A plugin's id as the number that marks its readings (1 to 2^23, whole: a float holds it exactly).
+ * A window draws readings only while they carry its plugin's mark, so never another's left from the
+ * window open before it.
+ */
+export function scopeTag(plugin: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < plugin.length; i++) h = Math.imul(h ^ plugin.charCodeAt(i), 16777619);
+  return 1 + ((h >>> 0) % 8388608);
+}
+/** Channel numbers with meters of their own (and a place in the workers' shared memory): below this. */
+export const METER_STRIPS = METER_CHANNELS - SCOPE_FLOATS / METER_FLOATS;
+export const SCOPE_AT = METER_STRIPS * METER_FLOATS;
 
 /**
  * Transport: song frame, playing (0/1), the context frame it was written at, recording (0/1), the
@@ -55,6 +76,7 @@ export interface PluginSpec {
   type: string;
   bypass: boolean;
   params: Record<string, number>;
+  /** `sidechain`: the id of the track or bus it listens to in place of its own sound (plugins that can). */
   settings?: Record<string, string>;
 }
 
@@ -373,7 +395,8 @@ export type ToWorklet =
 export type FromWorklet =
   | { type: 'ready' }
   /** Without shared memory: the transport and meters, a few times a second. */
-  | { type: 'state'; transport: Float64Array; meters: Float32Array }
+  /** `scope`: the open plugin window's readings, where the meters sent stop short of them (HO[LO] Engine's). */
+  | { type: 'state'; transport: Float64Array; meters: Float32Array; scope?: Float32Array }
   | { type: 'error'; message: string }
   | { type: 'pong'; id: number }
   /**

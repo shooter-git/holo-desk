@@ -44,7 +44,10 @@ import {
   regionPatches,
   type SampleFrames,
   type SamplerSpec,
+  SCOPE_AT,
+  SCOPE_FLOATS,
   sampleScale,
+  scopeTag,
   sharedImpulse,
   songClips,
   songImpulses,
@@ -498,6 +501,9 @@ export class AudioEngine {
     if (msg.type === 'state') {
       this.transport.set(msg.transport);
       this.meters.set(msg.meters);
+      // (HO[LO] Engine sends the open window's readings apart from the meters; none: the window has none)
+      if (msg.scope) this.meters.set(msg.scope.subarray(0, SCOPE_FLOATS), SCOPE_AT);
+      else if (msg.meters.length <= SCOPE_AT) this.meters[SCOPE_AT] = 0;
     } else if (msg.type === 'error') {
       for (const fn of this.errorListeners) fn(msg.message);
     } else if (msg.type === 'recorded') {
@@ -1952,6 +1958,23 @@ export class AudioEngine {
     const num = target === 'master' ? 0 : this.numOf(target);
     this.post({ type: 'watch', num, plugin });
   }
+
+  /**
+   * The open plugin window's readings (its plugin's own: a spectrum, a pitch, each band's
+   * reduction), or null while it has none: the plugin doesn't give any, or isn't playing.
+   */
+  pluginScope(plugin: string): Float32Array | null {
+    const m = this.meters;
+    // (only this plugin's own: for a moment after a window opens, the last one's are still there)
+    if (m.length < SCOPE_AT + SCOPE_FLOATS || m[SCOPE_AT] !== scopeTag(plugin)) return null;
+    if (this.scopeOf !== m) {
+      this.scopeOf = m;
+      this.scopeView = m.subarray(SCOPE_AT + 1, SCOPE_AT + SCOPE_FLOATS);
+    }
+    return this.scopeView;
+  }
+  private scopeOf: Float32Array<ArrayBufferLike> | null = null;
+  private scopeView: Float32Array<ArrayBufferLike> | null = null;
 
   /** The watched plugin's gain reduction on a channel, dB. */
   pluginGr(target: string): number {

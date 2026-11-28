@@ -979,6 +979,36 @@ export async function buildApp(
     return reply.type('application/octet-stream').header('cache-control', AUDIO_CACHE).send(Buffer.from(peaks));
   });
 
+  /**
+   * Where a recording's hits begin (seconds), for cutting it into slices: read here from the WAV, so
+   * whoever asks (the agent, `holo sampler`) needn't have the audio. `sensitivity` 0-100; `from` and
+   * `to` (seconds) keep to a stretch of it.
+   */
+  app.get<{ Params: { id: string; file: string }; Querystring: { sensitivity?: string; from?: string; to?: string } }>(
+    '/api/projects/:id/files/:file/hits',
+    async (req, reply) => {
+      const path = audioPath(req.params.id, req.params.file);
+      if (!path) return reply.code(404).send({ error: 'No such file' });
+      if (!path.endsWith('.wav')) return reply.code(400).send({ error: 'The host reads WAV files only' });
+      const number = (v: string | undefined, fallback: number) => {
+        const n = Number(v);
+        return v !== undefined && Number.isFinite(n) ? n : fallback;
+      };
+      // (the engine is loaded when it's first asked for, not with the server)
+      const { decodeWav, sliceAtHits } = await import('@holo/engine');
+      const wav = decodeWav(readFileSync(path));
+      const seconds = (wav.channels[0]?.length ?? 0) / wav.rate;
+      const hits = sliceAtHits(
+        wav.channels,
+        wav.rate,
+        Math.min(100, Math.max(0, number(req.query.sensitivity, 50))),
+        Math.max(0, number(req.query.from, 0)),
+        Math.min(seconds, number(req.query.to, seconds)),
+      );
+      return { seconds, hits: hits.map((t) => Math.round(t * 1e4) / 1e4) };
+    },
+  );
+
   // ---- bounces: songs rendered to WAV by the studio (or here, for a device that asks), kept with the song ----
 
   app.addContentTypeParser(['audio/wav', 'audio/x-wav'], (_req, payload, done) => done(null, payload));

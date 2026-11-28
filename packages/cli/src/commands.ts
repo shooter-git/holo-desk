@@ -55,6 +55,7 @@ export const COMMANDS = [
   'pull',
   'send',
   // ---- what the in-app agent's tools do (tool-commands.ts) ----
+  'sampler',
   'regions',
   'notes',
   'timeline',

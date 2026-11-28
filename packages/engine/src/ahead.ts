@@ -14,6 +14,7 @@
  * only what comes in live (keys, the AI's notes, an input), and sleeps while nothing does. So the
  * song plays a little ahead of the playhead (the lead, below), and what you play doesn't.
  */
+import { sidechainOf } from '@holo/session';
 import type { PreparedImpulse } from './convolver.ts';
 import type { EngineCore } from './core.ts';
 import { type PartPlans, partVoices } from './parts.ts';
@@ -26,6 +27,7 @@ import {
   type InstrumentSpec,
   METER_CHANNELS,
   METER_FLOATS,
+  METER_STRIPS,
   type SampleFrames,
   type ToWorklet,
 } from './protocol.ts';
@@ -64,7 +66,7 @@ const SIGNAL = AHEAD_BLOCK * 2;
  * were workers.
  */
 export function aheadHasRoom(num: number): boolean {
-  return num >= 0 && num < METER_CHANNELS;
+  return num >= 0 && num < METER_STRIPS;
 }
 
 /** The counters and loads: allocated once, for as long as the workers run. */
@@ -262,13 +264,16 @@ export class AheadLink {
 
 // ---- the plan: who plays what, and what goes between them ----
 
-/** A connection out of a strip: its output, a send, or a stage seat's send (as the mixer routes them). */
+/**
+ * A connection out of a strip: its output, a send, or a stage seat's send (as the mixer routes them),
+ * or a side chain: a plugin on another strip that listens to this one (kind 3).
+ */
 export interface AheadEdge {
   /** Strips by their place in the mix: the tracks, the buses in mix order, the master last. */
   from: number;
   to: number;
-  kind: 0 | 1 | 2;
-  /** Which send, or which seat's send. */
+  kind: 0 | 1 | 2 | 3;
+  /** Which send, or which seat's send; a side chain: which of the listening strip's side chains. */
   index: number;
   /** Where it goes in the ring (when it goes from one engine to another), else -1. */
   slot: number;
@@ -283,17 +288,43 @@ export interface AheadPlan {
   handed: number;
 }
 
-/** A strip's connections in the order the mixer adds them: its output, its sends, its seats' sends. */
+/**
+ * The side chains in a mix: for each strip by its place, the plugins elsewhere that listen to it (the
+ * strip they're on, and which of that strip's side chains it is). The master listens too, and is
+ * listened to by none.
+ */
+function sidechains(graph: GraphSpec): { to: number; index: number }[][] {
+  const strips = [...graph.tracks, ...graph.buses];
+  const at = new Map(strips.map((s, i) => [s.id, i]));
+  const out: { to: number; index: number }[][] = strips.map(() => []);
+  [...strips, graph.master].forEach((dst, to) => {
+    let index = 0;
+    for (const p of dst.inserts) {
+      const source = sidechainOf(p);
+      if (!source || source === dst.id) continue;
+      const nth = index++;
+      const from = at.get(source);
+      if (from !== undefined && from !== to) out[from]?.push({ to, index: nth });
+    }
+  });
+  return out;
+}
+
+/**
+ * A strip's connections in the order the mixer adds them: its output, its sends, its seats' sends;
+ * then the side chains that listen to it (`keyed`, from sidechains).
+ */
 function connections(
   graph: GraphSpec,
   i: number,
   busAt: Map<string, number>,
-): { to: number; kind: 0 | 1 | 2; index: number }[] {
+  keyed?: { to: number; index: number }[][],
+): { to: number; kind: 0 | 1 | 2 | 3; index: number }[] {
   const tracks = graph.tracks.length;
   const master = tracks + graph.buses.length;
   const spec = i < tracks ? graph.tracks[i] : graph.buses[i - tracks];
   if (!spec) return [];
-  const out: { to: number; kind: 0 | 1 | 2; index: number }[] = [];
+  const out: { to: number; kind: 0 | 1 | 2 | 3; index: number }[] = [];
   const dest = !spec.output || spec.output === 'master' ? master : (busAt.get(spec.output) ?? master);
   if (dest !== i) out.push({ to: dest, kind: 0, index: 0 });
   spec.sends.forEach((s, index) => {
@@ -307,6 +338,7 @@ function connections(
       if (to !== undefined && to !== i) out.push({ to, kind: 2, index });
     });
   }
+  for (const k of keyed?.[i] ?? []) out.push({ to: k.to, kind: 3, index: k.index });
   return out;
 }
 
@@ -321,16 +353,29 @@ export function aheadPlan(graph: GraphSpec, owners: readonly number[]): AheadPla
   const busAt = new Map(graph.buses.map((b, i) => [b.id, tracks + i]));
   const own = strips.map((s) => owners[s.num] ?? -1);
   own.push(-1);
-  const edges = strips.map((_, i) => connections(graph, i, busAt).map((c) => ({ ...c, from: i, slot: -1 })));
+  const keyed = sidechains(graph);
+  const edges = strips.map((_, i) => connections(graph, i, busAt, keyed).map((c) => ({ ...c, from: i, slot: -1 })));
   edges.push([]);
-  for (let i = 0; i < strips.length; i++) {
-    if (own[i] !== -1) continue;
-    for (const e of edges[i] as AheadEdge[]) if (e.to > i) own[e.to] = -1;
+  // (a side chain may go to a strip earlier in the mix: around again until nothing more moves)
+  for (let moved = true; moved; ) {
+    moved = false;
+    for (let i = 0; i < strips.length; i++) {
+      if (own[i] !== -1) continue;
+      for (const e of edges[i] as AheadEdge[]) {
+        if ((e.to > i || e.kind === 3) && own[e.to] !== -1) {
+          own[e.to] = -1;
+          moved = true;
+        }
+      }
+    }
   }
   let handed = 0;
   for (let i = 0; i < strips.length; i++) {
     for (const e of edges[i] as AheadEdge[]) {
-      if (e.to > i && (own[i] as number) >= 0 && own[e.to] !== own[i]) e.slot = handed++;
+      // (a side chain a worker plays is always handed over: the audio thread's twin of the strip
+      // that listens hears it too)
+      if (e.kind === 3 ? (own[i] as number) >= 0 : e.to > i && (own[i] as number) >= 0 && own[e.to] !== own[i])
+        e.slot = handed++;
     }
   }
   return { owners: own, edges, handed };
@@ -350,6 +395,14 @@ const HEAVY_SYNTHS =
  * the algorithmic rooms (Room Reverb's reflections and tail, Smooth Hall's loops).
  */
 const EFFECT_COSTS: Record<string, number> = {
+  // (the Amp runs its valves at four to eight times the rate; a Vocoder is three banks of filters;
+  // the Tuner and the Analyzer search and transform as they listen)
+  amp: 0.045,
+  vocoder: 0.02,
+  tuner: 0.016,
+  analyzer: 0.016,
+  pitchshift: 0.012,
+  multiband: 0.012,
   resonance: 0.07,
   roomreverb: 0.05,
   smoothhall: 0.015,
@@ -458,15 +511,32 @@ export function aheadOwners(graph: GraphSpec, workers: number, cost: (num: numbe
       .map((c) => c.to)
       .filter((to) => to > i && to < strips.length),
   );
+  // side chains: a strip is played no later than the ones that listen to it, as with what it feeds
+  // (a worker only ever waits on the ones before it: one that waited on a later worker for a side
+  // chain would take turns with it, and never hear that it's to stop once that one had)
+  const keyed = sidechains(graph);
+  const hears: number[][] = strips.map(() => []);
+  keyed.forEach((list, from) => {
+    for (const k of list) if (k.to < strips.length) hears[k.to]?.push(from);
+  });
   const costs = strips.map((s) => {
     const c = cost(s.num);
     return Number.isFinite(c) ? Math.max(1e-4, c) : 1e-4;
   });
   const total = costs.reduce((a, b) => a + b, 0);
-  const order = [
-    ...graph.buses.map((_, i) => tracks + i).reverse(),
-    ...graph.tracks.map((_, i) => i).sort((a, b) => (costs[b] as number) - (costs[a] as number) || a - b),
-  ];
+  // the tracks heaviest first, but each after the tracks that listen to it (they are placed from
+  // where the sound ends up back to where it starts, and a side chain ends up at its listener)
+  const byCost = graph.tracks.map((_, i) => i).sort((a, b) => (costs[b] as number) - (costs[a] as number) || a - b);
+  const trackOrder: number[] = [];
+  const state = new Uint8Array(tracks);
+  const place = (i: number): void => {
+    if (state[i]) return;
+    state[i] = 1;
+    for (const k of keyed[i] ?? []) if (k.to < tracks) place(k.to);
+    trackOrder.push(i);
+  };
+  for (const i of byCost) place(i);
+  const order = [...graph.buses.map((_, i) => tracks + i).reverse(), ...trackOrder];
   const owners: number[] = [];
   const max = Math.max(0, ...strips.map((s) => s.num));
   for (let n = 0; n <= max; n++) owners.push(-1);
@@ -478,18 +548,26 @@ export function aheadOwners(graph: GraphSpec, workers: number, cost: (num: numbe
   const pack = (cap: number): { at: number[]; busiest: number; spread: number } | null => {
     const load = new Array<number>(workers).fill(0);
     const at = strips.map(() => workers - 1);
+    const placed = strips.map(() => false);
     // (a hair over the cap: the loads add up in another order than the total did, and their last
     // digit can come out above it, which on one worker refused the whole song)
     const room = cap + total * 1e-9;
     for (const i of order) {
       let hi = workers - 1;
       for (const to of feeds[i] as number[]) hi = Math.min(hi, at[to] as number);
+      // no later than a placed strip that listens to it, no earlier than a placed one it listens to
+      let top = hi;
+      for (const k of keyed[i] ?? []) if (k.to < strips.length && placed[k.to]) top = Math.min(top, at[k.to] as number);
+      let low = 0;
+      for (const from of hears[i] as number[]) if (placed[from]) low = Math.max(low, at[from] as number);
       const c = costs[i] as number;
-      let w = hi;
-      while (w >= 0 && (load[w] as number) + c > room) w--;
-      if (w < 0) return null;
+      let w = top;
+      while (w >= low && (load[w] as number) + c > room) w--;
+      // (no room for it there at this cap: a higher one has it, the whole song on the last worker at the worst)
+      if (w < low) return null;
       load[w] = (load[w] as number) + c;
       at[i] = w;
+      placed[i] = true;
     }
     return { at, busiest: Math.max(...load), spread: load.reduce((a, x) => a + x * x, 0) };
   };
@@ -623,8 +701,13 @@ function shapeOf(graph: GraphSpec): string {
     s.output,
     s.sends.map((x) => x.bus),
     s.stage ? [...s.stage.near.sends, ...s.stage.far.sends].map((x) => x.bus) : [],
+    s.inserts.map((p) => sidechainOf(p) ?? ''),
   ];
-  return JSON.stringify([graph.tracks.map(strip), graph.buses.map(strip)]);
+  return JSON.stringify([
+    graph.tracks.map(strip),
+    graph.buses.map(strip),
+    graph.master.inserts.map((p) => sidechainOf(p) ?? ''),
+  ]);
 }
 
 /**

@@ -68,6 +68,16 @@ a scale lock), put a MIDI effect on their track with `fx`: it reacts with no del
 To tune a recorded voice, put `pitch` on its track with `fx`: it takes the song's key and scale (and
 follows its key changes) unless you give `key` and `scale` yourself. The recording itself doesn't
 change, so to check the result, measure the take with `through: "effects"`.
+To make one sound give way to another (a bass under the kick, music under a voice, a pad that opens
+to the drums), give a plugin a side chain with `fx`'s `sidechain`: a compressor, a gate, the Auto
+Filter, the Dynamic EQ and the Vocoder can listen to another track or bus. The other track is heard
+before its fader, so it works muted too. `plugins` lists every plugin, its presets (`fx`'s `preset`
+applies one by name: start from one, then turn what needs turning) and what it does; the Tuner and
+the Analyzer only show readings in their windows, so measure with `measure`, not with them.
+To play a recording from the keys (a vocal chop, a drum loop on pads), make a track's instrument a
+Sampler (`track_add` or `track_set` with `sample:RECORDING`, or an audio region's name for just its
+stretch), then `kit_set` for its settings and to slice it; a sliced one is written with `steps` or
+`notes_write`, a piece on each key from its first key up.
 To keep what they just played as it was played ("keep that", "I wasn't recording"), use `capture`: it
 puts the phrase on the tracks that sounded it, and it's part of your request's one undo step.
 

@@ -2,9 +2,11 @@
  * Reading a session that came from outside (a file, a creation, the network): check its shape and
  * fill in anything an older or a hand-written session left out, so the rest of the code can trust it.
  */
+
 import { parseAudioNotes } from './audio-notes.ts';
 import { newChannel, TRACK_COLORS } from './defaults.ts';
 import { KEY_MODES, textForKeys } from './keysig.ts';
+import { type SampleInstrument, sampleParam, sampleSlices } from './sample.ts';
 import { healStacks } from './stacks.ts';
 import {
   type Bus,
@@ -425,6 +427,23 @@ function instrument(v: unknown, where: string): Track['instrument'] {
       name: str(v.name, `${where}.name`),
     };
     if (isObj(v.play)) out.play = performancePlay(v.play, `${where}.play`);
+    return out;
+  }
+  if (v.type === 'sample') {
+    const out: SampleInstrument = { type: 'sample', file: str(v.file, `${where}.file`) };
+    if (isObj(v.params)) {
+      // only its own settings, each within its range
+      const params: Record<string, number> = {};
+      for (const [k, x] of Object.entries(v.params)) {
+        const def = sampleParam(k);
+        if (def && typeof x === 'number' && Number.isFinite(x)) params[k] = Math.min(def.max, Math.max(def.min, x));
+      }
+      if (Object.keys(params).length) out.params = params;
+    }
+    if (Array.isArray(v.slices)) {
+      const slices = sampleSlices({ slices: v.slices.filter((x): x is number => typeof x === 'number') });
+      if (slices.length) out.slices = slices;
+    }
     return out;
   }
   if (v.type === 'glass') {

@@ -9,6 +9,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   DIVISIONS,
+  FM6_SOUNDS,
   findTrack,
   formatBarBeat,
   type Instrument,
@@ -26,6 +27,7 @@ import {
   type Op,
   PLUGINS,
   PPQ,
+  PRISM_SOUNDS,
   type Project,
   padLines,
   parseNotation,
@@ -38,6 +40,7 @@ import {
   samplerKnobs,
   samplerKnobValue,
   secondsToTick,
+  synthParam,
   TRACK_COLORS,
   ticksPerBar,
   tickToSeconds,
@@ -177,8 +180,23 @@ function unitTicks(): number {
   return t;
 }
 
-function parseInstrument(spec: string): Instrument {
+function parseInstrument(spec: string, project?: Project): Instrument {
   if (spec.startsWith('synth:')) return { type: 'synth', preset: spec.slice(6) };
+  if (/^sample:/i.test(spec)) {
+    // a Sampler: one of the song's own recordings, by its id or its name, played from the keys
+    const want = spec.slice(7).trim().toLowerCase();
+    const bare = (name: string) => name.replace(/\.[^.]+$/, '').toLowerCase();
+    const files = project?.files ?? [];
+    const file =
+      files.find((f) => f.id === want) ??
+      files.find((f) => f.name.toLowerCase() === want || bare(f.name) === want) ??
+      files.find((f) => bare(f.name).startsWith(want));
+    if (!file)
+      throw new Error(
+        `No recording "${spec.slice(7).trim()}" in the song${files.length ? `: ${files.map((f) => f.name).join(', ')}` : ' (holo audio brings one in)'}. For an audio region's stretch: holo sampler make NAME --region REGION`,
+      );
+    return { type: 'sample', file: file.id };
+  }
   if ((SYNTH_PRESETS as readonly string[]).includes(spec)) return { type: 'synth', preset: spec };
   const [pack, name] = spec.split('/');
   if (pack && name) return { type: 'sampler', pack, name };
@@ -268,16 +286,29 @@ Writing (positions are bar.beat.sixteenth: 14, 14.3, 14.3.2; notes as "D5:1 B5:2
   holo score write FILE|-|"bar 5 …"   bars of a score from text, as \`holo score show\` prints them
   holo scan list | show SCAN | status   sheet music scanned in the studio, read a system at a time
   holo clear --track T --from 14 --to 18
-  holo track add NAME --instrument synth:"Warm Pad"|pack/name
+  holo track add NAME --instrument synth:"Warm Pad"|pack/name|sample:RECORDING
   holo track set T [--volume -6] [--pan -0.3] [--mute on|off] [--solo on|off] [--instrument …] [--arm on|off]
                    [--inactive on|off]   (inactive: kept, but not played, loaded or recorded)
   holo synth T [knob=value…]           a synth's own knobs (most built-in synths have six): shown, or set
                                       e.g. holo synth Bass cutoff=500 glide=0.12 drive=0.7
+                                      the six-operator FM synth's sounds and Prism's are whole patches too:
+                                      holo synth Keys op2:ratio=3.5 "mod:2>1=4" · holo synth Keys --guide lists every key
+  holo sampler T                       a Sampler track's settings and slices (one of the song's recordings, played from the keys)
+  holo sampler make NAME --file REC | --region R     a new Sampler track (--track T: an existing track becomes one)
+  holo sampler set T knob=value…       e.g. holo sampler set Loop mode=Slices tune=-2 filter=Low-pass cutoff=1200
+  holo sampler slice T hits [--sensitivity 60] | even 8 | at 0.5 1.02 1.5 | clear
   holo kit T [knob=value…]             a kit's own knobs: each microphone's level (dB), tune, decay
                                       e.g. holo kit Drums mic:room=-6 mic:overheads=2 tune=-1 decay=70
   holo fx add T|bus-name|master TYPE [param=value…]     e.g. holo fx add Keys harmonizer key=9 scale=6 voice1=2
+         [--preset "NAME"] [--sidechain TRACK|BUS]     e.g. holo fx add Bass compressor --sidechain Kick ratio=6
   holo fx set T TYPE|ID param=value…
   holo fx remove T TYPE|ID
+  holo fx show T                       a chain, in order, with every value, preset and side chain
+  holo fx preset T TYPE|ID NAME        one of the plugin's presets (holo plugins --type TYPE lists them)
+  holo fx sidechain T TYPE|ID SOURCE|none   the track or bus a plugin listens to in place of its own sound
+                                      (a compressor ducks to it, a gate opens to it; heard before its fader)
+  holo fx bypass T TYPE|ID on|off
+  holo fx move T TYPE|ID --before X | --after X | --index N
   holo automate --track T PARAM 9=-12 13=-3 17=-12 [--smooth]   a lane through those points (bar=value);
                                       --smooth eases between them instead of straight lines
          PARAM: volume (dB) | pan (-1..1) | mute (0/1) | distance (0 near..1 far, on a stage) | send:BUS (dB)
@@ -483,7 +514,7 @@ async function main(): Promise<void> {
       const sub = words.shift();
       if (sub === 'add') {
         const name = words.join(' ') || 'New Track';
-        const instrument = parseInstrument(flag('instrument') ?? 'synth:Soft Keys');
+        const instrument = parseInstrument(flag('instrument') ?? 'synth:Soft Keys', project);
         const t = newTrack(name, instrument, TRACK_COLORS[project.tracks.length % TRACK_COLORS.length]);
         const reverb = project.buses[0];
         if (reverb) t.channel.sends.push({ bus: reverb.id, level: -18, pre: false });
@@ -500,7 +531,7 @@ async function main(): Promise<void> {
         if (flag('solo')) ch.solo = flag('solo') !== 'off';
         if (Object.keys(ch).length) list.push({ op: 'updateChannel', target: t.id, patch: ch });
         const tp: Record<string, unknown> = {};
-        if (flag('instrument')) tp.instrument = parseInstrument(flag('instrument') as string);
+        if (flag('instrument')) tp.instrument = parseInstrument(flag('instrument') as string, project);
         if (flag('arm')) tp.armed = flag('arm') !== 'off';
         if (flag('name')) tp.name = flag('name');
         if (flag('inactive')) {
@@ -536,6 +567,10 @@ async function main(): Promise<void> {
       const project = await song();
       const track = trackOf(project, words.shift() ?? '');
       const inst = track.instrument;
+      if (inst.type === 'sample')
+        throw new Error(
+          `${track.name} is a Sampler: holo sampler ${track.name} shows its settings (holo sampler set, holo sampler slice)`,
+        );
       if (inst.type !== 'sampler') throw new Error(`${track.name} plays no sample-pack instrument`);
       const m = await call<{
         pads?: KitPad[];
@@ -589,6 +624,12 @@ async function main(): Promise<void> {
 
     case 'synth': {
       // a synth's own knobs (Fat, Ethereal): shown, or set
+      if (flags.has('guide')) {
+        // (every key of a whole patch, as the agent's synth_set gives it)
+        const { toolCommand } = await import('./tool-commands.ts');
+        await toolCommand({ command, words, flags, base: BASE, author: AUTHOR, middleC: names(), songId });
+        return;
+      }
       const project = await song();
       const track = trackOf(project, words.shift() ?? '');
       const inst = track.instrument;
@@ -610,8 +651,12 @@ async function main(): Promise<void> {
       }
       const params = parseParams(words);
       for (const [k, v] of Object.entries(params)) {
-        const d = defs.find((x) => x.id === k);
-        if (!d) throw new Error(`${inst.preset} has no "${k}": ${defs.map((x) => x.id).join(', ')}`);
+        // a knob, or (the six-operator FM synth's sounds and Prism's) any key of the whole patch
+        const d = synthParam(inst.preset, k);
+        if (!d)
+          throw new Error(
+            `${inst.preset} has no "${k}": ${defs.map((x) => x.id).join(', ')}${FM6_SOUNDS.includes(inst.preset) || PRISM_SOUNDS.includes(inst.preset) ? " (and its patch's keys: holo synth T --guide)" : ''}`,
+          );
         if (v < d.min || v > d.max) throw new Error(`${k} goes from ${d.min} to ${d.max}`);
       }
       await ops(
@@ -629,6 +674,15 @@ async function main(): Promise<void> {
     }
 
     case 'fx': {
+      // (a chain shown, a preset, a side chain, a plugin moved or bypassed: the agent's fx tool does those)
+      if (
+        ['show', 'preset', 'sidechain', 'bypass', 'move'].includes(words[0] ?? '') ||
+        (words[0] === 'add' && (flags.has('preset') || flags.has('sidechain')))
+      ) {
+        const { toolCommand } = await import('./tool-commands.ts');
+        await toolCommand({ command, words, flags, base: BASE, author: AUTHOR, middleC: names(), songId });
+        return;
+      }
       const project = await song();
       const sub = words.shift();
       const targetRef = words.shift() ?? '';
@@ -1294,6 +1348,7 @@ async function main(): Promise<void> {
     }
 
     // what the in-app agent's tools do: each runs the agent's own tool (tool-commands.ts)
+    case 'sampler':
     case 'regions':
     case 'notes':
     case 'timeline':

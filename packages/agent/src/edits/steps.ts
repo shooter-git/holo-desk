@@ -21,6 +21,7 @@ import {
   PPQ,
   type Project,
   type Region,
+  sampleValue,
   type Track,
   ticksPerBar,
   ticksPerBeat,
@@ -201,6 +202,8 @@ export interface KitMap {
  */
 export function playsHits(instrument: Instrument | null | undefined, map: KitMap | null): boolean {
   if (instrument?.type === 'synth') return DRUM_PRESETS.includes(instrument.preset);
+  // (a Sampler in Slices: a piece of its recording on each key)
+  if (instrument?.type === 'sample') return sampleValue(instrument, 'mode') === 2;
   if ((instrument?.type !== 'sampler' && instrument?.type !== 'performance') || !map) return false;
   return Boolean(map.pads?.length) || map.pitched === false;
 }

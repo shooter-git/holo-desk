@@ -56,10 +56,10 @@ export const TOOL_PARITY: Readonly<Record<string, Parity>> = {
     rest: "a track's place in the list (--index), its sends, and its stack (holo stack add and remove do that)",
   },
   synth_set: { commands: ['synth'] },
-  kit_set: { commands: ['kit'] },
+  kit_set: { commands: ['kit', 'sampler'] },
   instruments: { commands: ['instruments'], rest: 'narrowing the list (--search)' },
   plugins: { commands: ['plugins'], rest: "one plugin's parameters alone (--type)" },
-  fx: { commands: ['fx'], rest: 'showing a chain, moving a plugin in it, bypassing one' },
+  fx: { commands: ['fx'], rest: "a plugin's settings that are text (an impulse response file, a Drum Replacer's kit)" },
   automate: { commands: ['automate'], rest: 'listing what can move on a channel, and showing a lane' },
   finish_master: { commands: ['finish'] },
 

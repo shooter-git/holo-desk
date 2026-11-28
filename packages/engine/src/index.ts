@@ -1,5 +1,7 @@
 export * from './ahead.ts';
+export { ampCurve, cabinetResponse } from './amp.ts';
 export * from './analog.ts';
+export { DYNEQ_BANDS, dynEqBand, MULTIBAND_BANDS } from './bands.ts';
 export * from './character.ts';
 export * from './charcomp.ts';
 export * from './choir.ts';
@@ -16,6 +18,24 @@ export * from './glass.ts';
 export * from './keys.ts';
 export * from './machine.ts';
 export * from './master.ts';
+export {
+  AN_BANDS,
+  AN_CORRELATION,
+  AN_COUNT,
+  AN_INTEGRATED,
+  AN_MOMENTARY,
+  AN_PEAK_L,
+  AN_PEAK_R,
+  AN_POINTS,
+  AN_RMS_L,
+  AN_RMS_R,
+  AN_SHORT,
+  AN_TRUE_PEAK,
+  ANALYZER_BANDS,
+  ANALYZER_POINTS,
+  analyzerBandHz,
+} from './meters.ts';
+export { type ChordShape, chordNotes, chordShape } from './midifx.ts';
 export * from './modfx.ts';
 export * from './morph.ts';
 export * from './notes/curve.ts';
@@ -54,6 +74,7 @@ export * from './replacer.ts';
 export * from './resample.ts';
 export * from './resonance.ts';
 export * from './roomreverb.ts';
+export * from './sample-instrument.ts';
 export * from './shimmer.ts';
 export * from './smoothhall.ts';
 export * from './space.ts';
@@ -61,5 +82,7 @@ export * from './spaces.ts';
 export * from './stretch.ts';
 export * from './struck.ts';
 export * from './studioeq.ts';
+export { autoFilterResponse, FILTER_ENV_OCTAVES, FILTER_LFO_OCTAVES } from './sweeps.ts';
+export { VOCODER_MAX } from './vocoder.ts';
 export * from './wav.ts';
 export * from './wind.ts';

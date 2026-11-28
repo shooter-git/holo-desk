@@ -3,22 +3,29 @@
  * ranges match the knobs on screen) and processes a stereo block in place.
  */
 import { paramValue } from '@holo/session';
+import { Amp } from './amp.ts';
+import { DeEsser, DynamicEq, MultibandCompressor } from './bands.ts';
 import { Softener, StereoWidth, TapeWarmth, WowFlutter } from './character.ts';
 import { CharacterCompressor } from './charcomp.ts';
 import type { PreparedImpulse } from './convolver.ts';
 import { Biquad, dbToGain } from './dsp.ts';
 import { DualDelay } from './dualdelay.ts';
+import { Analyzer, Tuner } from './meters.ts';
 import { Lofi, Phaser, RotarySpeaker, Tremolo } from './modfx.ts';
 import { ParametricEq } from './peq.ts';
 import { PitchCorrection } from './pitchcorrect.ts';
+import { PitchShifter } from './pitchshift.ts';
 import type { SamplerSpec } from './protocol.ts';
 import { DrumReplacer } from './replacer.ts';
 import { StringResonance } from './resonance.ts';
 import { RoomReverb } from './roomreverb.ts';
+import { Gain, TransientShaper } from './shapers.ts';
 import { Shimmer } from './shimmer.ts';
 import { SmoothHall } from './smoothhall.ts';
 import { SpaceDesigner } from './space.ts';
 import { StudioEq } from './studioeq.ts';
+import { AutoFilter, Flanger } from './sweeps.ts';
+import { Vocoder } from './vocoder.ts';
 
 export interface Host {
   sr: number;
@@ -57,6 +64,17 @@ export interface Effect {
   gr: number;
   /** Frames the plugin delays its sound by (a look-ahead); the mixer delays every other path to match. */
   latency?: number;
+  /**
+   * A side chain: the sound it listens to in place of its own from here on (another track or bus,
+   * before its fader, a block behind), or null for its own again. The mixer keeps the two channels
+   * filled, block by block.
+   */
+  listen?(l: Float32Array | null, r: Float32Array | null): void;
+  /**
+   * Readings for its window (a spectrum, a pitch, each band's reduction), kept current as it plays:
+   * at most SCOPE_FLOATS - 1 floats, the plugin's own layout.
+   */
+  scope?: Float32Array;
 }
 
 /** Each of DELAY_DIVISIONS in quarter notes. */
@@ -224,9 +242,16 @@ class Compressor implements Effect {
   private mix = 1;
   private att = 0;
   private rel = 0;
+  /** Its side chain, when it listens to another strip. */
+  private kl: Float32Array | null = null;
+  private kr: Float32Array | null = null;
   private readonly host: Host;
   constructor(host: Host) {
     this.host = host;
+  }
+  listen(l: Float32Array | null, r: Float32Array | null): void {
+    this.kl = l;
+    this.kr = r;
   }
   setParams(p: Record<string, number>): void {
     const v = (id: string) => paramValue('compressor', p, id);
@@ -249,10 +274,12 @@ class Compressor implements Effect {
   }
   process(l: Float32Array, r: Float32Array, n: number): void {
     let maxGr = 0;
+    const { kl, kr } = this;
     for (let i = 0; i < n; i++) {
       const a = l[i] as number;
       const b = r[i] as number;
-      const peak = Math.max(Math.abs(a), Math.abs(b));
+      const peak =
+        kl && kr ? Math.max(Math.abs(kl[i] as number), Math.abs(kr[i] as number)) : Math.max(Math.abs(a), Math.abs(b));
       if (this.linear) {
         const coef = peak > this.amp ? this.att : this.rel;
         this.amp = coef * this.amp + (1 - coef) * peak;
@@ -288,9 +315,16 @@ class Gate implements Effect {
   private att = 0;
   private rel = 0;
   private follow = 0;
+  /** Its side chain, when it opens to another strip. */
+  private kl: Float32Array | null = null;
+  private kr: Float32Array | null = null;
   private readonly host: Host;
   constructor(host: Host) {
     this.host = host;
+  }
+  listen(l: Float32Array | null, r: Float32Array | null): void {
+    this.kl = l;
+    this.kr = r;
   }
   setParams(p: Record<string, number>): void {
     const v = (id: string) => paramValue('gate', p, id);
@@ -303,10 +337,12 @@ class Gate implements Effect {
     this.follow = Math.exp(-1 / (0.002 * sr));
   }
   process(l: Float32Array, r: Float32Array, n: number): void {
+    const { kl, kr } = this;
     for (let i = 0; i < n; i++) {
       const a = l[i] as number;
       const b = r[i] as number;
-      const x = Math.max(Math.abs(a), Math.abs(b));
+      const x =
+        kl && kr ? Math.max(Math.abs(kl[i] as number), Math.abs(kr[i] as number)) : Math.max(Math.abs(a), Math.abs(b));
       this.env = Math.max(x, this.env * this.follow);
       let target = this.range;
       if (this.env >= this.open) {
@@ -830,6 +866,30 @@ export function createEffect(type: string, host: Host): Effect | null {
       return new DrumReplacer(host);
     case 'pitch':
       return new PitchCorrection(host);
+    case 'dyneq':
+      return new DynamicEq(host);
+    case 'multiband':
+      return new MultibandCompressor(host);
+    case 'deesser':
+      return new DeEsser(host);
+    case 'transient':
+      return new TransientShaper(host);
+    case 'flanger':
+      return new Flanger(host);
+    case 'autofilter':
+      return new AutoFilter(host);
+    case 'vocoder':
+      return new Vocoder(host);
+    case 'amp':
+      return new Amp(host);
+    case 'pitchshift':
+      return new PitchShifter(host);
+    case 'gain':
+      return new Gain(host);
+    case 'tuner':
+      return new Tuner(host);
+    case 'analyzer':
+      return new Analyzer(host);
     default:
       return null;
   }

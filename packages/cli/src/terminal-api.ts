@@ -23,6 +23,7 @@ import { basename, extname } from 'node:path';
 import {
   ApiError,
   type Attachment,
+  hitsQuery,
   type ImportAnswer,
   type JobApi,
   type MeasureAnswer,
@@ -229,6 +230,8 @@ export function terminalApi(o: TerminalApiOptions): TerminalApi {
     packsAvailable: () => json('GET', '/api/packs/available'),
     instrument: (pack, name) =>
       json('GET', `/api/packs/${encodeURIComponent(pack)}/instruments/${encodeURIComponent(name)}`),
+    hits: (file, opts = {}) =>
+      json('GET', `/api/projects/${song}/files/${encodeURIComponent(file)}/hits${hitsQuery(opts)}`),
     async scan(id) {
       const scan = await json<Awaited<ReturnType<JobApi['scan']>>>('GET', `/api/scans/${encodeURIComponent(id)}`);
       if (scan.project !== o.song) throw new ApiError(403, 'That scan is another song’s');

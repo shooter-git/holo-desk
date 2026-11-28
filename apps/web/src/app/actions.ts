@@ -68,6 +68,7 @@ import { audioFiles } from '../audio/files.ts';
 import { onSoundsComing, soundsComing } from '../audio/loading.ts';
 import { midi } from '../audio/midi.ts';
 import { instrumentManifest } from '../audio/pack-files.ts';
+import { loadSampleInstruments } from '../audio/sample-instruments.ts';
 import { library } from '../audio/samples.ts';
 import { songKeys } from '../audio/song-samples.ts';
 import { takes as keptTakes, type TakePlan, uploadTake } from '../audio/takes.ts';
@@ -1634,6 +1635,8 @@ export function loadInstruments(written: Project): void {
     const [pack = '', ...rest] = kit.split('/');
     void library.ensure(pack, rest.join('/'), 1);
   }
+  // and the Sampler instruments: each one of the song's own audio files
+  loadSampleInstruments(project);
 }
 
 // ---- live routing ----
@@ -2361,11 +2364,74 @@ export async function hitsToMidi(trackId: string, pluginId: string): Promise<voi
 }
 
 export function defaultName(i: Instrument): string {
+  if (i.type === 'sample') return sampleName(i) ?? 'Sampler';
   if (i.type === 'sampler' || i.type === 'performance')
     return i.name.replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
   if (i.type === 'synth') return i.preset;
   if (i.type === 'glass') return i.line ? 'Glass Line' : 'Glass';
   return 'Instrument';
+}
+
+// ---- the Sampler instrument ----
+
+/** The name of the file a Sampler instrument plays, without its extension (as the song knows it). */
+export function sampleName(i: Extract<Instrument, { type: 'sample' }>): string | null {
+  const file = store.get().project?.files?.find((f) => f.id === i.file);
+  return file ? file.name.replace(/\.[^.]+$/, '') : null;
+}
+
+/**
+ * A new instrument track that plays an audio region from the keys: the stretch of its recording the
+ * region plays, as a Sampler (Classic, at its own pitch on middle C).
+ */
+export function samplerFromRegion(trackId: string, regionId: string): void {
+  const p = store.get().project;
+  const source = p?.tracks.find((t) => t.id === trackId);
+  const region = source?.regions.find((r) => r.id === regionId);
+  const clip = region?.audio;
+  const file = p?.files?.find((f) => f.id === clip?.file);
+  if (!p || !source || !region || !clip || !file || file.seconds <= 0) return;
+  const length = secondsBetween(p, region.start, region.start + region.length) / clip.stretch;
+  const start = Math.max(0, Math.min(100, (clip.offset / file.seconds) * 100));
+  const end = Math.max(start, Math.min(100, ((clip.offset + length) / file.seconds) * 100));
+  const whole = start < 0.05 && end > 99.95;
+  const instrument: Instrument = {
+    type: 'sample',
+    file: file.id,
+    ...(whole ? {} : { params: { start: Math.round(start * 1000) / 1000, end: Math.round(end * 1000) / 1000 } }),
+  };
+  const track = newTrack(`${region.name || source.name} Sampler`, instrument, source.color);
+  const index = p.tracks.findIndex((x) => x.id === source.id) + 1;
+  apply([{ op: 'addTrack', track, index }], 'New Sampler');
+  store.set({ selectedTrack: track.id, synth: track.id });
+  refreshRouting();
+}
+
+/** Pick an audio file from this device for a Sampler: it joins the song's files, and `onPick` gets the instrument. */
+export function chooseSampleFile(onPick: (i: Instrument) => void): void {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = 'audio/*,.wav,.flac,.mp3,.ogg,.aif,.aiff,.m4a';
+  input.onchange = async () => {
+    const f = input.files?.[0];
+    const p = store.get().project;
+    if (!f || !p) return;
+    if (!isAudioFile(f)) {
+      toast('That isn’t an audio file (WAV, FLAC, MP3, Ogg, AIFF or M4A)', 'error');
+      return;
+    }
+    store.set({ bouncing: `Importing ${f.name}…` });
+    try {
+      const file = await audioFiles.upload(p.id, f, f.name, engine.ctx ?? new OfflineAudioContext(1, 1, 48000));
+      apply([{ op: 'addFile', file }], 'Import Audio');
+      onPick({ type: 'sample', file: file.id });
+    } catch (err) {
+      toast(`${f.name}: ${err instanceof Error ? err.message : String(err)}`, 'error', 8000);
+    } finally {
+      store.set({ bouncing: null });
+    }
+  };
+  input.click();
 }
 
 /** Move a track to a new place in the list (and the mixer): one undo step. */

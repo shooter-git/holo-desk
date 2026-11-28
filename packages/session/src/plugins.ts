@@ -35,6 +35,13 @@ export interface PluginDef {
   params: ParamDef[];
   /** Settings to start from, by name (the plugin window's Presets menu). */
   presets?: PluginPreset[];
+  /**
+   * It can listen to another track or bus in place of its own sound (a side chain): the plugin's
+   * `settings.sidechain` is that track's or bus's id. A compressor ducks to it, a gate opens to it.
+   */
+  sidechain?: boolean;
+  /** Its window draws readings from the engine while it's open (a meter, a tuner): `Effect.scope`. */
+  scope?: boolean;
 }
 
 const onOff = (id: string, name: string, on = 0): ParamDef => ({
@@ -336,6 +343,91 @@ const groove = (id: string, name: string, def: number): ParamDef => ({
   unit: '%',
 });
 
+/** Gain's Mode: what becomes of the two sides. */
+export const GAIN_MODES = ['Stereo', 'Mono', 'Left', 'Right', 'Swap', 'Side'];
+export const FILTER_TYPES = ['Low Pass', 'High Pass', 'Band Pass', 'Notch'];
+export const LFO_SHAPES = ['Sine', 'Triangle', 'Ramp Up', 'Ramp Down', 'Square', 'Random'];
+/** How many bands a Vocoder may have, by its Bands option. */
+export const VOCODER_BANDS = [8, 12, 16, 20, 24, 32];
+export const VOCODER_VOICES = ['Side chain', 'This track'];
+export const VOCODER_CARRIERS = ['This track', 'Side chain', 'Noise', 'Buzz'];
+export const SHIFT_GRAINS = ['Short', 'Medium', 'Long'];
+export const AMP_MODELS = ['Clean', 'Crunch', 'Lead', 'Bass'];
+export const AMP_CABINETS = ['Off', '1×12 Combo', '2×12 Open', '4×12 Closed', 'Bass 8×10'];
+export const DYNEQ_TYPES = ['Bell', 'Low Shelf', 'High Shelf'];
+export const MULTIBAND_NAMES = ['Low', 'Low Mid', 'High Mid', 'High'];
+export const ANALYZER_TILTS = [0, 3, 4.5];
+/** Chord Trigger's shapes: semitones above the key struck. */
+export const CHORD_SHAPES: { name: string; steps: number[] }[] = [
+  { name: 'Major', steps: [0, 4, 7] },
+  { name: 'Minor', steps: [0, 3, 7] },
+  { name: 'Sus2', steps: [0, 2, 7] },
+  { name: 'Sus4', steps: [0, 5, 7] },
+  { name: 'Diminished', steps: [0, 3, 6] },
+  { name: 'Augmented', steps: [0, 4, 8] },
+  { name: 'Fifth', steps: [0, 7] },
+  { name: 'Octave', steps: [0, 12] },
+  { name: 'Major 7', steps: [0, 4, 7, 11] },
+  { name: 'Minor 7', steps: [0, 3, 7, 10] },
+  { name: 'Dominant 7', steps: [0, 4, 7, 10] },
+  { name: 'Minor 7♭5', steps: [0, 3, 6, 10] },
+  { name: 'Major 6', steps: [0, 4, 7, 9] },
+  { name: 'Minor 6', steps: [0, 3, 7, 9] },
+  { name: 'Add 9', steps: [0, 4, 7, 14] },
+  { name: 'Major 9', steps: [0, 4, 7, 11, 14] },
+  { name: 'Minor 9', steps: [0, 3, 7, 10, 14] },
+];
+export const REPEAT_RATES = ['1/4', '1/8', '1/8T', '1/16', '1/16T', '1/32', '1/32T', '1/64'];
+/** Each of REPEAT_RATES in quarter notes. */
+export const REPEAT_BEATS = [1, 0.5, 1 / 3, 0.25, 1 / 6, 0.125, 1 / 12, 0.0625];
+
+const signed = (id: string, name: string, def = 0, unit = '%', range = 100): ParamDef => ({
+  id,
+  name,
+  min: -range,
+  max: range,
+  default: def,
+  unit,
+});
+
+/** A Multiband Compressor's four bands: each one's switch, threshold, ratio, attack, release and gain. */
+function multibandParams(): ParamDef[] {
+  const out: ParamDef[] = [];
+  const attacks = [30, 15, 8, 3];
+  const releases = [220, 160, 110, 70];
+  MULTIBAND_NAMES.forEach((name, i) => {
+    const b = i + 1;
+    out.push(
+      onOff(`on${b}`, `${name} On`, 1),
+      db(`t${b}`, `${name} Threshold`, -60, 0, -24),
+      { id: `r${b}`, name: `${name} Ratio`, min: 1, max: 20, default: 3, scale: 'log' },
+      ms(`a${b}`, `${name} Attack`, 0.1, 200, attacks[i] as number),
+      ms(`l${b}`, `${name} Release`, 10, 1000, releases[i] as number),
+      db(`g${b}`, `${name} Gain`, -18, 18, 0),
+    );
+  });
+  return out;
+}
+
+/** A Dynamic EQ's four bands: each one's switch, shape, frequency, Q, gain, threshold and dynamic gain. */
+function dynEqParams(): ParamDef[] {
+  const out: ParamDef[] = [];
+  const freqs = [110, 450, 3200, 9000];
+  const types = [1, 0, 0, 2];
+  for (let b = 1; b <= 4; b++) {
+    out.push(
+      onOff(`on${b}`, `Band ${b}`, 1),
+      choice(`t${b}`, `Band ${b} Type`, DYNEQ_TYPES, types[b - 1]),
+      hz(`f${b}`, `Band ${b} Freq`, 20, 20000, freqs[b - 1] as number),
+      { id: `q${b}`, name: `Band ${b} Q`, min: 0.3, max: 12, default: 1.2, scale: 'log' },
+      db(`g${b}`, `Band ${b} Gain`, -18, 18, 0),
+      db(`th${b}`, `Band ${b} Threshold`, -70, 0, -30),
+      db(`rg${b}`, `Band ${b} Dynamic`, -18, 18, 0),
+    );
+  }
+  return out;
+}
+
 export const PLUGINS: PluginDef[] = [
   {
     type: 'eq',
@@ -507,10 +599,56 @@ export const PLUGINS: PluginDef[] = [
     ],
   },
   {
+    type: 'dyneq',
+    name: 'Dynamic EQ',
+    kind: 'audio',
+    category: 'EQ',
+    sidechain: true,
+    scope: true,
+    description:
+      "Four bands whose gain moves with the sound: each has a gain that's always there and a Dynamic gain that comes in as the band goes over its threshold (down: a harsh or boomy note tamed only while it sounds; up: a band lifted when it speaks). With a side chain the bands listen to another track: a bass that makes room for the kick only where the kick is.",
+    params: [
+      ...dynEqParams(),
+      ms('attack', 'Attack', 0.5, 100, 8),
+      ms('release', 'Release', 10, 1000, 120),
+      db('output', 'Output', -24, 24, 0),
+    ],
+    presets: [
+      { name: 'Tame Harshness', params: { on1: 0, on2: 0, f3: 3400, q3: 2.2, th3: -34, rg3: -7, on4: 0 } },
+      { name: 'De-boom', params: { t1: 0, f1: 140, q1: 1.6, th1: -30, rg1: -8, on2: 0, on3: 0, on4: 0 } },
+      {
+        name: 'Vocal Smooth',
+        params: {
+          on1: 0,
+          f2: 320,
+          q2: 1.4,
+          th2: -32,
+          rg2: -4,
+          f3: 4200,
+          q3: 2,
+          th3: -36,
+          rg3: -6,
+          t4: 2,
+          f4: 9000,
+          g4: 1.5,
+        },
+      },
+      {
+        name: 'Duck for the Kick',
+        params: { t1: 1, f1: 120, th1: -36, rg1: -9, on2: 0, on3: 0, on4: 0, attack: 2, release: 90 },
+      },
+      {
+        name: 'Bring Out Detail',
+        params: { on1: 0, on2: 0, f3: 2800, q3: 1, th3: -40, rg3: 4, t4: 2, f4: 8000, th4: -44, rg4: 3 },
+      },
+    ],
+  },
+  {
     type: 'compressor',
     name: 'Compressor',
     kind: 'audio',
     category: 'Dynamics',
+    sidechain: true,
     description: 'A feed-forward compressor with a soft knee and a parallel mix.',
     params: [
       db('threshold', 'Threshold', -60, 0, -18),
@@ -536,6 +674,7 @@ export const PLUGINS: PluginDef[] = [
     name: 'Character Compressor',
     kind: 'audio',
     category: 'Dynamics',
+    sidechain: true,
     description:
       'One compressor, four circuits: Clean (even and transparent), FET (fast and forward: it hears its own output), VCA (punchy, even in decibels) and Opto (slow to let go after long, deep compression). Then auto gain, a soft or hard output stage, a limiter and a parallel mix.',
     params: [
@@ -629,6 +768,7 @@ export const PLUGINS: PluginDef[] = [
     name: 'Noise Gate',
     kind: 'audio',
     category: 'Dynamics',
+    sidechain: true,
     description: 'Closes below the threshold, by as much as the range.',
     params: [
       db('threshold', 'Threshold', -90, 0, -50),
@@ -673,6 +813,136 @@ export const PLUGINS: PluginDef[] = [
       { name: 'Vocal Peaks', params: { gain: 3, ceiling: -1, release: 20, lookahead: 2, knee: 8 } },
       { name: 'Drum Bus', params: { gain: 4, ceiling: -2, release: 30, lookahead: 1, knee: 2 } },
       { name: 'Brick Wall', params: { gain: 0, ceiling: -0.3, release: 50, lookahead: 3, knee: 0 } },
+    ],
+  },
+  {
+    type: 'multiband',
+    name: 'Multiband Compressor',
+    kind: 'audio',
+    category: 'Dynamics',
+    scope: true,
+    description:
+      'The sound split at three points into four bands, each with a compressor of its own, then added back together: the low end held steady without the rest pumping, a harsh top tamed without dulling it.',
+    params: [
+      hz('xLow', 'Low / Low Mid', 40, 500, 120),
+      hz('xMid', 'Low Mid / High Mid', 300, 4000, 900),
+      hz('xHigh', 'High Mid / High', 2000, 16000, 5000),
+      ...multibandParams(),
+      db('knee', 'Knee', 0, 24, 6),
+      db('output', 'Output', -24, 24, 0),
+      pct('mix', 'Mix', 100),
+    ],
+    presets: [
+      { name: 'Master Glue', params: { t1: -22, r1: 2, t2: -20, r2: 1.8, t3: -20, r3: 1.8, t4: -22, r4: 2, knee: 12 } },
+      { name: 'Tighten Lows', params: { xLow: 140, t1: -28, r1: 4, a1: 20, l1: 180, g1: 1.5, on2: 0, on3: 0, on4: 0 } },
+      {
+        name: 'Drum Bus Punch',
+        params: {
+          xLow: 100,
+          xMid: 600,
+          xHigh: 6000,
+          t1: -24,
+          r1: 4,
+          a1: 35,
+          t2: -22,
+          r2: 3,
+          a2: 20,
+          t3: -24,
+          r3: 3,
+          a3: 10,
+          t4: -28,
+          r4: 2.5,
+          a4: 2,
+          g1: 1,
+          g4: 1,
+        },
+      },
+      {
+        name: 'Vocal Control',
+        params: {
+          xLow: 160,
+          xMid: 1200,
+          xHigh: 6500,
+          t1: -30,
+          r1: 3,
+          t2: -26,
+          r2: 2.5,
+          t3: -28,
+          r3: 3,
+          t4: -32,
+          r4: 4,
+          a4: 1,
+          l4: 60,
+        },
+      },
+      { name: 'De-harsh', params: { on1: 0, on2: 0, xMid: 2000, xHigh: 7000, t3: -30, r3: 4, a3: 3, l3: 80, on4: 0 } },
+      {
+        name: 'Loud',
+        params: {
+          t1: -30,
+          r1: 4,
+          g1: 3,
+          t2: -28,
+          r2: 3,
+          g2: 2.5,
+          t3: -28,
+          r3: 3,
+          g3: 2.5,
+          t4: -32,
+          r4: 3.5,
+          g4: 3,
+          knee: 10,
+        },
+      },
+    ],
+  },
+  {
+    type: 'deesser',
+    name: 'De-esser',
+    kind: 'audio',
+    category: 'Dynamics',
+    scope: true,
+    description:
+      'Turns a voice\'s "s" and "sh" down as they happen. It listens around its Frequency and, while that is over the threshold, takes the top of the sound down (Split: only what\'s above it, the body of the voice left alone) or the whole sound (Wide), never by more than its Range. Listen plays what it hears.',
+    params: [
+      hz('freq', 'Frequency', 2000, 14000, 6500),
+      db('threshold', 'Threshold', -60, 0, -32),
+      db('range', 'Range', 0, 24, 10),
+      ms('release', 'Release', 10, 300, 60),
+      choice('mode', 'Mode', ['Split', 'Wide']),
+      onOff('listen', 'Listen'),
+    ],
+    presets: [
+      { name: 'Female Vocal', params: { freq: 7200, threshold: -34, range: 9 } },
+      { name: 'Male Vocal', params: { freq: 5600, threshold: -32, range: 9 } },
+      { name: 'Gentle', params: { freq: 6500, threshold: -28, range: 5, release: 80 } },
+      { name: 'Heavy', params: { freq: 6500, threshold: -40, range: 16, release: 45 } },
+      { name: 'Cymbals', params: { freq: 9500, threshold: -30, range: 8, mode: 0, release: 90 } },
+    ],
+  },
+  {
+    type: 'transient',
+    name: 'Transient Shaper',
+    kind: 'audio',
+    category: 'Dynamics',
+    scope: true,
+    description:
+      "More or less of a sound's attack and of its sustain, whatever its level (no threshold to set): a snare that cracks, a kick with less ring, a room pulled up or pushed away. Attack Time is how long a hit's front is taken to be.",
+    params: [
+      signed('attack', 'Attack'),
+      signed('sustain', 'Sustain'),
+      ms('time', 'Attack Time', 5, 80, 20),
+      db('output', 'Output', -24, 24, 0),
+      onOff('clip', 'Soft Clip'),
+      pct('mix', 'Mix', 100),
+    ],
+    presets: [
+      { name: 'Snare Crack', params: { attack: 55, sustain: -15, time: 12, clip: 1 } },
+      { name: 'Kick Punch', params: { attack: 45, sustain: -30, time: 25, clip: 1 } },
+      { name: 'Tighten Room', params: { attack: 10, sustain: -60, time: 20 } },
+      { name: 'Bring Up the Room', params: { attack: -10, sustain: 55, time: 20, output: -2 } },
+      { name: 'Soften', params: { attack: -50, sustain: 10, time: 15 } },
+      { name: 'Pluck Definition', params: { attack: 35, sustain: 0, time: 8 } },
     ],
   },
   {
@@ -1206,6 +1476,114 @@ export const PLUGINS: PluginDef[] = [
     ],
   },
   {
+    type: 'flanger',
+    name: 'Flanger',
+    kind: 'audio',
+    category: 'Modulation',
+    description:
+      'The sound against a copy of itself a few milliseconds late, the lateness swept up and down: a comb of notches moving through it. Feedback sharpens the comb into a pitch (negative: hollow). Through-zero lets the copy pass through the sound and out the other side, the tape flange.',
+    params: [
+      { id: 'rate', name: 'Rate', min: 0.02, max: 10, default: 0.25, unit: 'Hz', scale: 'log' },
+      pct('depth', 'Depth', 70),
+      ms('delay', 'Delay', 0.2, 10, 2),
+      signed('feedback', 'Feedback', 50, '%', 95),
+      { id: 'stereo', name: 'Stereo', min: 0, max: 180, default: 90, unit: '°' },
+      choice('mode', 'Mode', ['Classic', 'Through-zero']),
+      pct('mix', 'Mix', 50),
+    ],
+    presets: [
+      { name: 'Slow Sweep', params: { rate: 0.12, depth: 80, delay: 2.5, feedback: 55 } },
+      { name: 'Jet', params: { rate: 0.08, depth: 100, delay: 1.2, feedback: 80, stereo: 0 } },
+      { name: 'Tape Flange', params: { rate: 0.1, depth: 100, delay: 3, feedback: 20, mode: 1, stereo: 0 } },
+      { name: 'Hollow', params: { rate: 0.3, depth: 60, delay: 3.5, feedback: -70 } },
+      { name: 'Wide Shimmer', params: { rate: 0.6, depth: 35, delay: 5, feedback: 25, stereo: 180, mix: 40 } },
+      { name: 'Metallic', params: { rate: 0.05, depth: 25, delay: 6, feedback: 90, stereo: 40 } },
+    ],
+  },
+  {
+    type: 'autofilter',
+    name: 'Auto Filter',
+    kind: 'audio',
+    category: 'Filter',
+    sidechain: true,
+    scope: true,
+    description:
+      "A resonant filter that moves: by an LFO (free or in time with the song), and by an envelope that follows the sound's own level or, with a side chain, another track's. Both move the cutoff in octaves, up or down: a wah, a sweep, a pad that opens to the kick.",
+    params: [
+      choice('type', 'Type', FILTER_TYPES),
+      choice('slope', 'Slope', ['12 dB', '24 dB'], 1),
+      hz('cutoff', 'Cutoff', 20, 20000, 800),
+      pct('resonance', 'Resonance', 30),
+      db('drive', 'Drive', 0, 24, 0),
+      signed('lfoDepth', 'LFO Depth', 50),
+      onOff('sync', 'Sync', 0),
+      choice('division', 'Division', DELAY_DIVISIONS, 1),
+      { id: 'rate', name: 'Rate', min: 0.02, max: 20, default: 0.5, unit: 'Hz', scale: 'log' },
+      choice('shape', 'Shape', LFO_SHAPES),
+      { id: 'stereo', name: 'Stereo', min: 0, max: 180, default: 0, unit: '°' },
+      signed('envDepth', 'Envelope', 0),
+      ms('attack', 'Env Attack', 0.5, 200, 5),
+      ms('release', 'Env Release', 10, 2000, 150),
+      pct('mix', 'Mix', 100),
+    ],
+    presets: [
+      { name: 'Slow Sweep', params: { cutoff: 600, resonance: 35, lfoDepth: 60, rate: 0.1 } },
+      {
+        name: 'Auto Wah',
+        params: { type: 2, slope: 0, cutoff: 220, resonance: 60, lfoDepth: 0, envDepth: 42, attack: 4, release: 120 },
+      },
+      { name: 'Wobble', params: { cutoff: 300, resonance: 50, lfoDepth: 65, sync: 1, division: 3, drive: 6 } },
+      {
+        name: 'Opens to the Side Chain',
+        params: { cutoff: 250, resonance: 25, lfoDepth: 0, envDepth: 70, attack: 2, release: 220 },
+      },
+      {
+        name: 'Closes under the Side Chain',
+        params: { cutoff: 9000, resonance: 15, lfoDepth: 0, envDepth: -60, attack: 2, release: 180 },
+      },
+      { name: 'Random Steps', params: { cutoff: 900, resonance: 55, lfoDepth: 55, shape: 5, sync: 1, division: 6 } },
+      { name: 'Telephone', params: { type: 2, slope: 1, cutoff: 1400, resonance: 20, lfoDepth: 0 } },
+      {
+        name: 'Wide Phase',
+        params: { type: 3, slope: 0, cutoff: 1200, resonance: 40, lfoDepth: 45, rate: 0.25, stereo: 120 },
+      },
+    ],
+  },
+  {
+    type: 'vocoder',
+    name: 'Vocoder',
+    kind: 'audio',
+    category: 'Filter',
+    sidechain: true,
+    scope: true,
+    description:
+      "One sound speaking through another. Put it on a pad or a synth and set its side chain to a vocal: the synth keeps its notes and takes on the voice's words. With no side chain the track is its own voice, through Noise (a whisper) or Buzz (a sawtooth on one note: the robot). Formant makes the voice smaller or larger; Sibilance lets its own consonants through.",
+    params: [
+      choice('voice', 'Voice', VOCODER_VOICES),
+      choice('carrier', 'Carrier', VOCODER_CARRIERS),
+      { id: 'note', name: 'Buzz Note', min: 24, max: 84, default: 45, step: 1 },
+      choice('bands', 'Bands', VOCODER_BANDS.map(String), 2),
+      hz('low', 'Low', 60, 500, 100),
+      hz('high', 'High', 2000, 14000, 9000),
+      ms('attack', 'Attack', 0.5, 50, 3),
+      ms('release', 'Release', 5, 500, 40),
+      { id: 'formant', name: 'Formant', min: -12, max: 12, default: 0, unit: 'st' },
+      pct('resonance', 'Resonance', 50),
+      pct('sibilance', 'Sibilance', 20),
+      { ...db('dry', 'Dry', -60, 6, -60), offAtMin: true },
+      db('output', 'Output', -24, 24, 0),
+    ],
+    presets: [
+      { name: 'Classic', params: { bands: 2, attack: 3, release: 40, sibilance: 20 } },
+      { name: 'Clear Words', params: { bands: 5, attack: 1.5, release: 25, resonance: 65, sibilance: 35 } },
+      { name: 'Vintage Eight', params: { bands: 0, low: 150, high: 5000, attack: 6, release: 80, resonance: 35 } },
+      { name: 'Robot', params: { voice: 1, carrier: 3, note: 45, bands: 2, release: 30 } },
+      { name: 'Whisper', params: { voice: 1, carrier: 2, bands: 4, release: 60, sibilance: 30 } },
+      { name: 'Small Voice', params: { formant: 5, bands: 3 } },
+      { name: 'Giant', params: { formant: -5, bands: 3, release: 70 } },
+    ],
+  },
+  {
     type: 'width',
     name: 'Stereo Width',
     kind: 'audio',
@@ -1265,6 +1643,58 @@ export const PLUGINS: PluginDef[] = [
     ],
   },
   {
+    type: 'amp',
+    name: 'Amp',
+    kind: 'audio',
+    category: 'Distortion',
+    description:
+      "A guitar or bass amplifier and its speaker cabinet: a preamp of valve stages (Clean, Crunch, Lead, Bass), tone controls, a power amp that gives under load, and a cabinet with a microphone you can move from the cone's center (bright) to its edge (dark). Gate quietens the hum between notes. With Cabinet off, a Space Designer after it can play a cabinet's own response.",
+    params: [
+      choice('model', 'Model', AMP_MODELS),
+      pct('gain', 'Gain', 50),
+      pct('bass', 'Bass', 50),
+      pct('mid', 'Mid', 50),
+      pct('treble', 'Treble', 50),
+      pct('presence', 'Presence', 50),
+      db('output', 'Output', -24, 12, 0),
+      choice('cabinet', 'Cabinet', AMP_CABINETS, 2),
+      pct('mic', 'Mic', 30),
+      pct('gate', 'Gate', 0),
+    ],
+    presets: [
+      {
+        name: 'Glassy Clean',
+        params: { model: 0, gain: 30, bass: 45, mid: 40, treble: 62, presence: 60, cabinet: 2, mic: 20, output: 6 },
+      },
+      { name: 'Edge of Breakup', params: { model: 0, gain: 78, bass: 50, mid: 55, treble: 55, cabinet: 1, mic: 30 } },
+      {
+        name: 'Classic Crunch',
+        params: { model: 1, gain: 50, bass: 50, mid: 62, treble: 58, presence: 55, cabinet: 3, mic: 30 },
+      },
+      {
+        name: 'Rhythm Stack',
+        params: { model: 1, gain: 72, bass: 58, mid: 50, treble: 60, presence: 60, cabinet: 3, mic: 25, gate: 25 },
+      },
+      {
+        name: 'Singing Lead',
+        params: { model: 2, gain: 62, bass: 45, mid: 65, treble: 52, presence: 50, cabinet: 3, mic: 40, gate: 35 },
+      },
+      {
+        name: 'Scooped Metal',
+        params: { model: 2, gain: 80, bass: 65, mid: 22, treble: 66, presence: 62, cabinet: 3, mic: 20, gate: 50 },
+      },
+      {
+        name: 'Round Bass',
+        params: { model: 3, gain: 30, bass: 60, mid: 45, treble: 40, cabinet: 4, mic: 45, output: 5 },
+      },
+      {
+        name: 'Bass Growl',
+        params: { model: 3, gain: 75, bass: 55, mid: 62, treble: 55, presence: 55, cabinet: 4, mic: 30 },
+      },
+      { name: 'Small Combo', params: { model: 1, gain: 35, bass: 42, mid: 60, treble: 50, cabinet: 1, mic: 55 } },
+    ],
+  },
+  {
     type: 'replacer',
     name: 'Drum Replacer',
     kind: 'audio',
@@ -1315,6 +1745,73 @@ export const PLUGINS: PluginDef[] = [
         options: PITCH_RANGES.map((r) => r.name),
       },
       { id: 'tune', name: 'Reference', min: 415, max: 466, default: 440, unit: 'Hz' },
+    ],
+  },
+  {
+    type: 'pitchshift',
+    name: 'Pitch Shifter',
+    kind: 'audio',
+    category: 'Pitch',
+    description:
+      'The sound played higher or lower without getting shorter or longer: by semitones and cents. Spread tunes the left a little under and the right a little over (on its own, the classic thickener). Delay and Feedback send the shifted sound round again, shifted once more each time: an echo that climbs or falls. Grain: Short for drums, Long for chords.',
+    params: [
+      { id: 'semitones', name: 'Semitones', min: -24, max: 24, default: 0, step: 1, unit: 'st' },
+      { id: 'cents', name: 'Cents', min: -100, max: 100, default: 0, unit: 'ct' },
+      { id: 'spread', name: 'Spread', min: 0, max: 50, default: 0, unit: 'ct' },
+      choice('grain', 'Grain', SHIFT_GRAINS, 1),
+      ms('delay', 'Delay', 1, 500, 120),
+      pct('feedback', 'Feedback', 0, 90),
+      pct('mix', 'Mix', 100),
+    ],
+    presets: [
+      { name: 'Octave Up', params: { semitones: 12, mix: 50 } },
+      { name: 'Octave Down', params: { semitones: -12, mix: 50 } },
+      { name: 'Fifth Up', params: { semitones: 7, mix: 40 } },
+      { name: 'Thicken', params: { spread: 9, grain: 1, mix: 50 } },
+      { name: 'Wide Detune', params: { spread: 18, grain: 2, mix: 45 } },
+      { name: 'Climbing Echo', params: { semitones: 12, delay: 280, feedback: 55, mix: 35, grain: 2 } },
+      { name: 'Falling Echo', params: { semitones: -5, delay: 320, feedback: 60, mix: 35, grain: 2 } },
+      { name: 'Deep Voice', params: { semitones: -4, grain: 1 } },
+    ],
+  },
+  {
+    type: 'gain',
+    name: 'Gain',
+    kind: 'audio',
+    category: 'Utility',
+    description:
+      "A level (moved smoothly, so it can be automated), each side's polarity, and what becomes of the two sides: as they are, summed to mono, the left or the right on both, swapped, or only what differs between them (Side). The DC filter takes out an offset.",
+    params: [
+      db('gain', 'Gain', -48, 48, 0),
+      choice('mode', 'Mode', GAIN_MODES),
+      onOff('invL', 'Invert Left'),
+      onOff('invR', 'Invert Right'),
+      onOff('dc', 'DC Filter'),
+    ],
+  },
+  {
+    type: 'tuner',
+    name: 'Tuner',
+    kind: 'audio',
+    category: 'Utility',
+    scope: true,
+    description:
+      'Shows the note being played and how far off it is, to a cent: a guitar, a bass, a voice, anything with one note at a time. A4 is the pitch it tunes to. Mute silences the track while you tune.',
+    params: [{ id: 'ref', name: 'A4', min: 415, max: 466, default: 440, unit: 'Hz' }, onOff('mute', 'Mute')],
+  },
+  {
+    type: 'analyzer',
+    name: 'Analyzer',
+    kind: 'audio',
+    category: 'Utility',
+    scope: true,
+    description:
+      "Shows the sound and changes nothing: its spectrum, each side's level, its loudness as streaming services measure it (momentary, short-term and integrated since the song started, in LUFS), its true peak, and its stereo picture. Tilt leans the spectrum so an even mix reads level; Target draws a line on the loudness meter.",
+    params: [
+      choice('speed', 'Speed', ['Slow', 'Medium', 'Fast'], 1),
+      choice('tilt', 'Tilt', ['Flat', '3 dB/oct', '4.5 dB/oct'], 2),
+      onOff('hold', 'Peak Hold', 1),
+      { id: 'target', name: 'Target', min: -30, max: -6, default: -14, unit: 'LUFS' },
     ],
   },
   {
@@ -1417,9 +1914,76 @@ export const PLUGINS: PluginDef[] = [
       },
     ],
   },
+  {
+    type: 'chord',
+    name: 'Chord Trigger',
+    kind: 'midi',
+    category: 'MIDI FX',
+    description:
+      'One key plays a chord: the same shape on every key (Fixed), or the chord the key and scale have on that note (In key: a triad, a seventh or a ninth). Inversion, an open or wide voicing, a bass note below, and Strum to roll it.',
+    params: [
+      choice(
+        'chord',
+        'Chord',
+        CHORD_SHAPES.map((c) => c.name),
+      ),
+      choice('mode', 'Mode', ['Fixed', 'In key']),
+      choice('size', 'In Key', ['Triad', 'Seventh', 'Ninth']),
+      keyParam,
+      scaleParam,
+      { id: 'inversion', name: 'Inversion', min: 0, max: 3, default: 0, step: 1 },
+      choice('voicing', 'Voicing', ['Close', 'Open', 'Wide']),
+      onOff('bass', 'Bass Note'),
+      ms('strum', 'Strum', 0, 120, 0, false),
+      choice('direction', 'Strum Direction', ['Up', 'Down', 'Alternate']),
+      pct('velocity', 'Chord Velocity', 85),
+    ],
+    presets: [
+      { name: 'Major Triads', params: { chord: 0 } },
+      { name: 'Minor Sevenths', params: { chord: 9, voicing: 1 } },
+      { name: 'In Key Triads', params: { mode: 1, size: 0 } },
+      { name: 'In Key Sevenths, Open', params: { mode: 1, size: 1, voicing: 1 } },
+      { name: 'Strummed Guitar', params: { mode: 1, size: 0, voicing: 2, strum: 28, direction: 2, velocity: 80 } },
+      { name: 'Power Chords', params: { chord: 6, bass: 1 } },
+      { name: 'Lush Ninths', params: { mode: 1, size: 2, voicing: 2, strum: 12, velocity: 75 } },
+    ],
+  },
+  {
+    type: 'repeat',
+    name: 'Note Repeat',
+    kind: 'midi',
+    category: 'MIDI FX',
+    description:
+      "A held key struck again and again in time with the song's tempo: a roll, a run of hats from one finger. Each repeat can be softer or harder (Ramp) and a step higher or lower (Pitch). With Repeats at 0 it goes on while the key is held; with a number, that many follow every note: an echo made of notes.",
+    params: [
+      choice('rate', 'Rate', REPEAT_RATES, 3),
+      pct('gate', 'Gate', 50),
+      { id: 'count', name: 'Repeats', min: 0, max: 16, default: 0, step: 1 },
+      signed('ramp', 'Ramp', 0, '%', 50),
+      { id: 'pitch', name: 'Pitch', min: -12, max: 12, default: 0, step: 1, unit: 'st' },
+      pct('swing', 'Swing', 0),
+    ],
+    presets: [
+      { name: 'Sixteenths', params: { rate: 3 } },
+      { name: 'Trap Hats', params: { rate: 5, gate: 40 } },
+      { name: 'Triplet Roll', params: { rate: 4, ramp: 6 } },
+      { name: 'Fading Echo', params: { rate: 1, count: 5, ramp: -30, gate: 60 } },
+      { name: 'Climbing Echo', params: { rate: 3, count: 6, ramp: -18, pitch: 3 } },
+      { name: 'Swung Eighths', params: { rate: 1, swing: 55 } },
+    ],
+  },
 ];
 
 const BY_TYPE = new Map(PLUGINS.map((p) => [p.type, p]));
+
+/**
+ * The track or bus a plugin listens to in place of its own sound (its side chain), if it has one
+ * set and is a plugin that can (`PluginDef.sidechain`).
+ */
+export function sidechainOf(plugin: { type: string; settings?: Record<string, string> }): string | undefined {
+  const id = plugin.settings?.sidechain;
+  return id && pluginDef(plugin.type)?.sidechain ? id : undefined;
+}
 
 export function pluginDef(type: string): PluginDef | undefined {
   return BY_TYPE.get(type);

@@ -905,6 +905,21 @@ export function agentRoutes(
     }),
   );
 
+  // where a recording of the job's song has its hits (for a Sampler's slices)
+  app.get(
+    `${J}/files/:file/hits`,
+    forJob(async (req, reply, job) => {
+      const { file } = req.params as Params;
+      if (!file || !/^aud_[a-z0-9]+$/.test(file)) throw new Refusal(404, 'No such file');
+      const q = req.query as Record<string, unknown>;
+      const query = ['sensitivity', 'from', 'to']
+        .filter((k) => typeof q[k] === 'string' && /^-?[\d.]{1,12}$/.test(q[k] as string))
+        .map((k) => `${k}=${q[k]}`)
+        .join('&');
+      return relayJson(reply, 'GET', `/api/projects/${job.view.project}/files/${file}/hits${query ? `?${query}` : ''}`);
+    }),
+  );
+
   /** A scan of the job's song (another song's is no business of this job's). */
   const scanOf = (job: AgentJob, id: string | undefined) => {
     const scan = id && SCAN_ID.test(id) ? o.scans.get(id) : null;

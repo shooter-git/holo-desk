@@ -7,6 +7,7 @@ import {
   DRUM_PRESETS,
   FM6_SOUNDS,
   type Instrument,
+  MULTIBAND_NAMES,
   macroValue,
   type Op,
   type ParamDef,
@@ -66,9 +67,25 @@ import { DelayView, DynamicsView, PresetButton, ReverbView, STUDIO_BANDS, Studio
 import { prepare, useFrame, useSize } from './frame.ts';
 import { isMenuPress } from './gesture.ts';
 import { KitPads, kitPadGrid, useInstrumentMap } from './KitPads.tsx';
+import {
+  AmpView,
+  AnalyzerView,
+  AutoFilterView,
+  ChordView,
+  DeEsserView,
+  DynEqView,
+  FlangerView,
+  MultibandView,
+  RepeatView,
+  SidechainButton,
+  TransientView,
+  TunerView,
+  VocoderView,
+} from './MoreFxViews.tsx';
 import { openMenu, openMenuAt } from './menu.tsx';
 import { PrismPackWindow, PrismWindow } from './PrismWindow.tsx';
 import { pressToReorder, useNoScrollWhileDragging } from './reorder.ts';
+import { SampleWindow } from './SampleWindow.tsx';
 import { useScrollCue } from './scroll-cue.ts';
 import { pastSlop, upDownOnly } from './slop.ts';
 import { slotName, stripRows } from './strips.ts';
@@ -1194,6 +1211,47 @@ const FACE_GROUPS: Record<string, { title: string; ids: string[]; half?: boolean
     { title: 'Tone', ids: ['highcut', 'lowcut', 'modRate', 'modDepth', 'spread'] },
     { title: 'Mix', ids: ['dry', 'wet'] },
   ],
+  multiband: [
+    ...MULTIBAND_NAMES.map((title, i) => ({
+      title,
+      ids: ['on', 't', 'r', 'a', 'l', 'g'].map((k) => `${k}${i + 1}`),
+      half: true,
+    })),
+    { title: 'All Bands', ids: ['xLow', 'xMid', 'xHigh', 'knee', 'output', 'mix'] },
+  ],
+  dyneq: [
+    ...[1, 2, 3, 4].map((b) => ({
+      title: `Band ${b}`,
+      ids: ['on', 't', 'f', 'q', 'g', 'th', 'rg'].map((k) => `${k}${b}`),
+      half: true,
+    })),
+    { title: 'All Bands', ids: ['attack', 'release', 'output'] },
+  ],
+  autofilter: [
+    { title: 'Filter', ids: ['type', 'slope', 'cutoff', 'resonance', 'drive', 'mix'] },
+    { title: 'LFO', ids: ['lfoDepth', 'shape', 'sync', 'division', 'rate', 'stereo'], half: true },
+    { title: 'Envelope', ids: ['envDepth', 'attack', 'release'], half: true },
+  ],
+  vocoder: [
+    { title: 'Voice and Carrier', ids: ['voice', 'carrier', 'note'] },
+    { title: 'Bands', ids: ['bands', 'low', 'high', 'resonance', 'formant'] },
+    { title: 'Response', ids: ['attack', 'release', 'sibilance', 'dry', 'output'] },
+  ],
+  amp: [
+    { title: 'Amp', ids: ['model', 'gain', 'bass', 'mid', 'treble', 'presence'] },
+    { title: 'Cabinet', ids: ['cabinet', 'mic'], half: true },
+    { title: 'Output', ids: ['gate', 'output'], half: true },
+  ],
+  pitchshift: [
+    { title: 'Pitch', ids: ['semitones', 'cents', 'spread', 'grain'] },
+    { title: 'Echo', ids: ['delay', 'feedback'], half: true },
+    { title: 'Mix', ids: ['mix'], half: true },
+  ],
+  chord: [
+    { title: 'Chord', ids: ['mode', 'chord', 'size', 'key', 'scale'] },
+    { title: 'Voicing', ids: ['inversion', 'voicing', 'bass', 'velocity'], half: true },
+    { title: 'Strum', ids: ['strum', 'direction'], half: true },
+  ],
 };
 
 /** Shorter names under a group's knobs, where the group's own name says the rest (Dual Delay's sides). */
@@ -1212,6 +1270,27 @@ const FACE_LABELS: Record<string, Record<string, string>> = {
     crossRL: 'To Left',
     invR: 'Invert',
   },
+  multiband: Object.fromEntries(
+    [1, 2, 3, 4].flatMap((b) => [
+      [`on${b}`, 'On'],
+      [`t${b}`, 'Threshold'],
+      [`r${b}`, 'Ratio'],
+      [`a${b}`, 'Attack'],
+      [`l${b}`, 'Release'],
+      [`g${b}`, 'Gain'],
+    ]),
+  ),
+  dyneq: Object.fromEntries(
+    [1, 2, 3, 4].flatMap((b) => [
+      [`on${b}`, 'On'],
+      [`t${b}`, 'Type'],
+      [`f${b}`, 'Freq'],
+      [`q${b}`, 'Q'],
+      [`g${b}`, 'Gain'],
+      [`th${b}`, 'Threshold'],
+      [`rg${b}`, 'Dynamic'],
+    ]),
+  ),
 };
 
 /** A setting that does nothing as the others stand (a free delay's note, a synced one's time; the limit with the limiter off), drawn faint. */
@@ -1227,6 +1306,29 @@ function dimmed(type: string, id: string, params: Record<string, number>): boole
     // (an FET hears its own peaks, an opto cell its power: neither has a choice of detector)
     if (id === 'detector') return [1, 3].includes(Math.round(v('circuit')));
   }
+  if (type === 'multiband' || type === 'dyneq') {
+    // a band that's switched off: its settings wait
+    const band = /^(?:th|rg|[trlagfq])([1-4])$/.exec(id)?.[1];
+    if (band && v(`on${band}`) < 0.5) return true;
+  }
+  // (a bell has a Q of its own; a shelf doesn't)
+  if (type === 'dyneq' && /^q[1-4]$/.test(id)) return Math.round(v(`t${id.slice(1)}`)) !== 0;
+  if (type === 'autofilter') {
+    const sync = v('sync') >= 0.5;
+    if (id === 'rate') return sync;
+    if (id === 'division') return !sync;
+    if (id === 'attack' || id === 'release') return v('envDepth') === 0;
+    if (id === 'shape' || id === 'stereo') return v('lfoDepth') === 0;
+  }
+  if (type === 'vocoder' && id === 'note') return Math.round(v('carrier')) === 2;
+  if (type === 'chord') {
+    const inKey = v('mode') >= 0.5;
+    if (id === 'chord') return inKey;
+    if (id === 'size' || id === 'key' || id === 'scale') return !inKey;
+    if (id === 'direction') return v('strum') === 0;
+  }
+  if (type === 'pitchshift' && id === 'delay') return v('feedback') === 0;
+  if (type === 'amp' && id === 'mic') return Math.round(v('cabinet')) === 0;
   return false;
 }
 
@@ -1241,6 +1343,15 @@ const WINDOW_WIDTHS: Record<string, number> = {
   dualdelay: 640,
   roomreverb: 600,
   smoothhall: 500,
+  multiband: 680,
+  dyneq: 680,
+  analyzer: 720,
+  autofilter: 600,
+  vocoder: 560,
+  amp: 600,
+  tuner: 420,
+  chord: 520,
+  pitchshift: 520,
 };
 
 /** Parametric EQ's eight bands, side by side: each one's type, and its frequency, gain and Q. */
@@ -1380,6 +1491,7 @@ export function PluginWindow() {
           </button>
           <span className="name">{def.name}</span>
           <PresetButton target={target} plugin={plugin} />
+          <SidechainButton target={target} plugin={plugin} project={project} />
           <span className="muted owner-name">{owner.name}</span>
           <button type="button" className="btn ghost icon" title="Close" aria-label="Close" onClick={close}>
             <X />
@@ -1451,6 +1563,66 @@ export function PluginWindow() {
           <ReverbView type={plugin.type} params={plugin.params} width={width - 30} />
         </div>
       )}
+      {plugin.type === 'tuner' && (
+        <div className="display">
+          <TunerView target={target} plugin={plugin} width={width - 30} />
+        </div>
+      )}
+      {plugin.type === 'analyzer' && (
+        <div className="display">
+          <AnalyzerView target={target} plugin={plugin} width={width - 30} />
+        </div>
+      )}
+      {plugin.type === 'multiband' && (
+        <div className="display">
+          <MultibandView target={target} plugin={plugin} width={width - 30} />
+        </div>
+      )}
+      {plugin.type === 'dyneq' && (
+        <div className="display">
+          <DynEqView target={target} plugin={plugin} width={width - 30} sr={engine.sampleRate} />
+        </div>
+      )}
+      {plugin.type === 'deesser' && (
+        <div className="display">
+          <DeEsserView target={target} plugin={plugin} width={width - 30} />
+        </div>
+      )}
+      {plugin.type === 'transient' && (
+        <div className="display">
+          <TransientView target={target} plugin={plugin} width={width - 30} />
+        </div>
+      )}
+      {plugin.type === 'autofilter' && (
+        <div className="display">
+          <AutoFilterView target={target} plugin={plugin} width={width - 30} />
+        </div>
+      )}
+      {plugin.type === 'flanger' && (
+        <div className="display">
+          <FlangerView params={plugin.params} width={width - 30} />
+        </div>
+      )}
+      {plugin.type === 'vocoder' && (
+        <div className="display">
+          <VocoderView target={target} plugin={plugin} width={width - 30} />
+        </div>
+      )}
+      {plugin.type === 'amp' && (
+        <div className="display">
+          <AmpView params={plugin.params} width={width - 30} sr={engine.sampleRate} />
+        </div>
+      )}
+      {plugin.type === 'chord' && (
+        <div className="display">
+          <ChordView params={plugin.params} width={width - 30} />
+        </div>
+      )}
+      {plugin.type === 'repeat' && (
+        <div className="display">
+          <RepeatView params={plugin.params} width={width - 30} />
+        </div>
+      )}
       {(plugin.type === 'space' || plugin.type === 'shimmer') && <SpacePicker target={target} plugin={plugin} />}
       {plugin.type === 'replacer' && <KitPicker target={target} plugin={plugin} />}
       {plugin.type === 'wow' && plugin.settings?.curve && <WowDrift target={target} plugin={plugin} />}
@@ -1517,6 +1689,7 @@ export function PluginWindow() {
 /** Whether an instrument has knobs of its own: a synth with them, or a kit (its microphones, tune and decay). */
 function hasKnobs(i: Instrument, packs: PackSummary[]): boolean {
   if (i.type === 'synth') return Boolean(SYNTH_MACROS[i.preset]);
+  if (i.type === 'sample') return true;
   return samplerKnobDefs(i, packs) !== null || playsThroughSynth(i, packs);
 }
 
@@ -1546,6 +1719,7 @@ export function SynthWindow() {
   if (!id || !project) return null;
   const track = project.tracks.find((t) => t.id === id);
   const inst = track?.instrument;
+  if (track && inst?.type === 'sample') return <SampleWindow track={track} inst={inst} project={project} />;
   if (track && inst?.type === 'sampler')
     return playsThroughSynth(inst, packs) ? (
       <PrismPackWindow track={track} inst={inst} />

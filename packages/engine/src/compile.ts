@@ -6,6 +6,7 @@ import {
   type Instrument,
   PPQ,
   type Project,
+  sampleKey,
   type Track,
   ticksPerBar,
   ticksPerBeat,
@@ -65,6 +66,8 @@ export function instrumentSpec(i: Instrument): InstrumentSpec {
   if (i.type === 'sampler' && i.params && Object.keys(i.params).length)
     return { kind: 'sampler', key: `${i.pack}/${i.name}`, params: i.params };
   if (i.type === 'sampler' || i.type === 'performance') return { kind: 'sampler', key: `${i.pack}/${i.name}` };
+  // one of the song's own files, played from the keys: a sampler built from it (sample-instrument.ts)
+  if (i.type === 'sample') return i.file ? { kind: 'sampler', key: sampleKey(i) } : { kind: 'none' };
   if (i.type === 'glass') return { kind: 'synth', preset: 'Soft Keys' };
   if (i.type === 'synth') {
     if (i.preset === 'Drum Synth') return { kind: 'drums' };

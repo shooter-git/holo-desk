@@ -8,8 +8,8 @@ import {
   formatParam,
   type KeyPoint,
   keysOf,
-  keyText,
   keyTonic,
+  keyText as keyWords,
   newPlugin,
   type Op,
   PLUGINS,
@@ -17,7 +17,10 @@ import {
   type PluginDef,
   type Project,
   pluginDef,
+  presetNamed,
+  presetParams,
   SCALES,
+  sidechainOf,
   tickToBarBeat,
 } from '@holo/session';
 import {
@@ -46,7 +49,7 @@ export const plugins: Tool = {
   name: 'plugins',
   kind: 'see',
   summary:
-    "The stock plugins: each type, what it does, and whether it's an audio effect (on a track, a bus or the master) or a MIDI effect (before a track's instrument: arpeggiator, harmonizer, chord…). With \"type\" it lists that plugin's parameters, ranges, units and defaults (choices are numbered options), and its presets' settings.",
+    'The stock plugins: each type, what it does, and whether it\'s an audio effect (on a track, a bus or the master) or a MIDI effect (before a track\'s instrument: arpeggiator, harmonizer, chord trigger, note repeat…). Those marked "side chain" can listen to another track or bus in place of their own sound (fx\'s "sidechain"); those marked "readings" show what they hear in their window (a tuner, an analyzer) and change nothing you can measure from here: use measure for levels, loudness and spectra. With "type" it lists that plugin\'s parameters, ranges, units and defaults (choices are numbered options), and its presets\' settings (fx\'s "preset" applies one by name).',
   args: [{ name: 'type', type: 'string', describe: 'A plugin type, e.g. "compressor" or "harmonizer"', maxLength: 40 }],
   async run(_ctx, args) {
     const type = str(args, 'type')?.trim();
@@ -55,7 +58,8 @@ export const plugins: Tool = {
       if (!def) throw new ToolError(`No plugin "${type}": ${PLUGINS.map((p) => p.type).join(', ')}`);
       return {
         text: [
-          `${def.type} (${def.name}, ${def.kind === 'midi' ? 'MIDI effect' : 'audio effect'}): ${def.description}`,
+          `${def.type} (${def.name}, ${def.kind === 'midi' ? 'MIDI effect' : `audio effect, ${def.category}`}${def.sidechain ? ', side chain' : ''}${def.scope ? ', readings' : ''}): ${def.description}`,
+          ...(TEXT_SETTINGS[def.type] ? [`  settings: ${TEXT_SETTINGS[def.type]}`] : []),
           ...def.params.map((p) => `  ${paramLine(p)}  ${p.name}`),
           // (a preset is its settings: what it leaves out stays at the default)
           ...(def.presets ?? []).map(
@@ -70,21 +74,94 @@ export const plugins: Tool = {
     return {
       text: PLUGINS.map(
         (p) =>
-          `${p.type} (${p.name}, ${p.kind === 'midi' ? 'MIDI' : 'audio'}): ${p.description} Params: ${p.params.map((x) => x.id).join(', ')}`,
+          `${p.type} (${p.name}, ${p.kind === 'midi' ? 'MIDI' : `audio, ${p.category}`}${p.sidechain ? ', side chain' : ''}${p.scope ? ', readings' : ''}): ${p.description} Params: ${p.params.map((x) => x.id).join(', ')}${p.presets?.length ? `. Presets: ${p.presets.map((x) => x.name).join(', ')}` : ''}`,
       ).join('\n'),
     };
   },
 };
 
-const pluginText = (p: Plugin): string => {
+/**
+ * A plugin's settings that aren't numbers, by type: what each is, as the model is told. (Every plugin
+ * that can take a side chain has "sidechain" too, set with fx's own "sidechain".)
+ */
+const TEXT_SETTINGS: Record<string, string> = {
+  space: '"ir": an impulse response file, "pack/name" (with its Space parameter at "From a file")',
+  shimmer: '"ir": an impulse response file, "pack/name"; "ir1", "ir2"…: later generations\' own',
+  replacer: '"kit": the kit it plays, "pack/Instrument name" or "synth:Analog Machine" (none: the Drum Synth)',
+  wow: '"curve": one of the song\'s audio files (aud_…) to follow as its drift instead of making its own',
+  tape: '"center": "left,right", a fixed center taken off its saturated sound',
+};
+
+/** The name of the track or bus a plugin listens to, if it has a side chain set. */
+function sidechainName(project: Project, p: Plugin): string | undefined {
+  const id = sidechainOf(p);
+  if (!id) return undefined;
+  const track = project.tracks.find((t) => t.id === id);
+  if (track) return track.inactive ? `${track.name} (inactive: it plays nothing)` : track.name;
+  return project.buses.find((b) => b.id === id)?.name ?? `${id} (not in the song)`;
+}
+
+const pluginText = (p: Plugin, project?: Project): string => {
   const def = pluginDef(p.type);
   const values = def
     ? def.params.map((d) => `${d.id}=${formatParam(d, p.params[d.id] ?? d.default)}`).join(', ')
     : Object.entries(p.params)
         .map(([k, v]) => `${k}=${v}`)
         .join(', ');
-  return `${def?.name ?? p.type} [${p.type}, ${p.id}]${p.bypass ? ' (bypassed)' : ''}: ${values}`;
+  const preset = def?.presets?.length ? presetNamed(p.type, p.params) : undefined;
+  const key = project ? sidechainName(project, p) : undefined;
+  const own = Object.entries(p.settings ?? {}).filter(([k, v]) => k !== 'sidechain' && v);
+  const extras = [
+    ...(preset ? [`preset "${preset}"`] : []),
+    ...(key ? [`side chain: ${key}`] : []),
+    ...own.map(([k, v]) => `${k}: ${v}`),
+  ];
+  return `${def?.name ?? p.type} [${p.type}, ${p.id}]${p.bypass ? ' (bypassed)' : ''}: ${values}${extras.length ? ` (${extras.join('; ')})` : ''}`;
 };
+
+/** A side chain's source from the model's words: a track or bus by name or id (not the plugin's own strip), or none. */
+function sidechainRef(project: Project, target: ChannelRef, text: string): { id: string; name: string } {
+  const want = text.trim();
+  if (!want || /^(none|off|no|itself|self)$/i.test(want)) return { id: '', name: '' };
+  const lower = want.toLowerCase();
+  const all = [
+    ...project.tracks.map((t) => ({ id: t.id, name: t.name })),
+    ...project.buses.map((b) => ({ id: b.id, name: b.name })),
+  ];
+  const found =
+    all.find((x) => x.id === want) ??
+    all.find((x) => x.name.toLowerCase() === lower) ??
+    all.find((x) => x.name.toLowerCase().startsWith(lower));
+  if (!found) throw new ToolError(`No track or bus "${want}" to listen to: ${all.map((x) => x.name).join(', ')}`);
+  if (found.id === target.id)
+    throw new ToolError(`${target.name} can't be its own side chain ("none" is its own sound)`);
+  return found;
+}
+
+/** Which text settings a plugin type has (a Shimmer's later generations: ir1, ir2…). */
+const TEXT_KEYS: Record<string, RegExp> = {
+  space: /^ir$/,
+  shimmer: /^ir\d*$/,
+  replacer: /^kit$/,
+  wow: /^curve$/,
+  tape: /^center$/,
+};
+
+/** The text settings given for a plugin, checked: only the ones its type has. */
+function textSettings(def: PluginDef, given: Record<string, unknown> | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(given ?? {})) {
+    if (k === 'sidechain') throw new ToolError('Set a side chain with "sidechain" (a track or bus name, or "none")');
+    const known = TEXT_SETTINGS[def.type];
+    if (!TEXT_KEYS[def.type]?.test(k))
+      throw new ToolError(
+        known ? `${def.name}'s settings: ${known}` : `${def.name} has no settings besides its params`,
+      );
+    if (typeof v !== 'string') throw new ToolError(`"${k}" takes text`);
+    out[k] = v.trim();
+  }
+  return out;
+}
 
 /**
  * A plugin in a chain: by its id (fx_…), its type or its name ("eq", "Channel EQ"), the first of
@@ -136,7 +213,7 @@ export const fx: Tool = {
   name: 'fx',
   kind: 'change',
   summary:
-    'Plugins on a track, a bus or the master ("target": a track or bus name, or "master"). action "show" lists what\'s there, in order, with every value; "add" puts a plugin of "plugin" type on it (audio effects in its inserts, MIDI effects before a track\'s instrument) with optional "params" and "index" (1 first); a plugin with a key and scale (Harmonizer, Scale Quantizer, Pitch Correction) takes the song\'s key unless "params" say otherwise; "set" changes a plugin\'s "params" or "bypass"; "move" puts it at "index", or "before" or "after" another; "remove" takes it off. "plugin" is a type ("reverb", the first one there), "eq#2" (the second), or a plugin id from show; params are numbers by parameter id (a choice may be given by its option name). Examples: {"action": "add", "target": "Keys", "plugin": "harmonizer", "params": {"voice1": 2}}; {"action": "move", "target": "Vocal", "plugin": "reverb", "before": "delay"}; {"action": "set", "target": "master", "plugin": "limiter", "params": {"ceiling": -1}}.',
+    'Plugins on a track, a bus or the master ("target": a track or bus name, or "master"). action "show" lists what\'s there, in order, with every value, its preset if it is one, its side chain and its other settings; "add" puts a plugin of "plugin" type on it (audio effects in its inserts, MIDI effects before a track\'s instrument) with optional "preset", "params" (over the preset\'s), "sidechain", "settings" and "index" (1 first); a plugin with a key and scale (Harmonizer, Scale Quantizer, Chord Trigger, Pitch Correction) takes the song\'s key unless "params" say otherwise; "set" changes a plugin\'s "params", "preset", "sidechain", "settings" or "bypass"; "move" puts it at "index", or "before" or "after" another; "remove" takes it off. "plugin" is a type ("reverb", the first one there), "eq#2" (the second), or a plugin id from show; params are numbers by parameter id (a choice may be given by its option name). "sidechain" is the track or bus a plugin listens to in place of its own sound, or "none" (the plugins tool says which can: a compressor ducks to it, a gate opens to it, an Auto Filter\'s envelope follows it, a Dynamic EQ\'s bands hear it, a Vocoder speaks with it): the other track is heard before its fader, so it still works muted or turned down. Examples: {"action": "add", "target": "Keys", "plugin": "harmonizer", "params": {"voice1": 2}}; {"action": "add", "target": "Bass", "plugin": "compressor", "sidechain": "Kick", "params": {"threshold": -30, "ratio": 6, "attack": 2, "release": 120}}; {"action": "set", "target": "Vocal", "plugin": "deesser", "preset": "Female Vocal"}; {"action": "move", "target": "Vocal", "plugin": "reverb", "before": "delay"}; {"action": "set", "target": "master", "plugin": "limiter", "params": {"ceiling": -1}}.',
   args: [
     {
       name: 'action',
@@ -148,6 +225,24 @@ export const fx: Tool = {
     { name: 'target', type: 'string', describe: 'A track or bus name (or id), or "master"', required: true },
     { name: 'plugin', type: 'string', describe: 'A plugin type ("compressor"), "eq#2", or a plugin id (fx_…)' },
     { name: 'params', type: 'object', describe: 'Parameter values by id, e.g. {"mix": 30, "decay": 2.5}' },
+    {
+      name: 'preset',
+      type: 'string',
+      describe: "One of the plugin's presets, by name (plugins lists them)",
+      maxLength: 60,
+    },
+    {
+      name: 'sidechain',
+      type: 'string',
+      describe: 'The track or bus it listens to in place of its own sound, by name or id; "none" for its own',
+      maxLength: 80,
+    },
+    {
+      name: 'settings',
+      type: 'object',
+      describe:
+        'Settings that are text, where the plugin has them, e.g. {"ir": "my-halls/concert"} or {"kit": "drums/Studio Kit"}',
+    },
     { name: 'bypass', type: 'boolean', describe: 'With set: bypass the plugin (true) or turn it back on (false)' },
     { name: 'index', type: 'integer', describe: 'With add or move: its place in the chain, 1 first', min: 1 },
     { name: 'before', type: 'string', describe: 'With move: the plugin it goes before' },
@@ -165,19 +260,46 @@ export const fx: Tool = {
       return {
         text: [
           `${target.name}:`,
-          ...midi.map((p, i) => `  MIDI ${i + 1}. ${pluginText(p)}`),
-          ...inserts.map((p, i) => `  ${i + 1}. ${pluginText(p)}`),
+          ...midi.map((p, i) => `  MIDI ${i + 1}. ${pluginText(p, project)}`),
+          ...inserts.map((p, i) => `  ${i + 1}. ${pluginText(p, project)}`),
         ].join('\n'),
       };
     }
     const ref = need(args, 'plugin');
     const given = obj(args, 'params') ?? {};
+    const presetName = str(args, 'preset')?.trim();
+    const keyText = str(args, 'sidechain');
+    /** A preset's settings for a plugin type, by its name (any case). */
+    const presetOf = (def: PluginDef, current: Record<string, number>): Record<string, number> => {
+      if (!presetName) return {};
+      const found = def.presets?.find((x) => x.name.toLowerCase() === presetName.toLowerCase());
+      if (!found)
+        throw new ToolError(
+          def.presets?.length
+            ? `${def.name} has no preset "${presetName}": ${def.presets.map((x) => x.name).join(', ')}`
+            : `${def.name} has no presets`,
+        );
+      return presetParams(def.type, found.name, current) ?? {};
+    };
+    /** The side chain asked for, for a plugin that can take one. */
+    const keyOf = (def: PluginDef): { id: string; name: string } | null => {
+      if (keyText === undefined) return null;
+      if (!def.sidechain)
+        throw new ToolError(
+          `${def.name} can't take a side chain. These can: ${PLUGINS.filter((x) => x.sidechain)
+            .map((x) => x.type)
+            .join(', ')}`,
+        );
+      return sidechainRef(project, target, keyText);
+    };
     if (action === 'add') {
       const def = pluginDef(ref) ?? PLUGINS.find((p) => p.name.toLowerCase() === ref.toLowerCase());
       if (!def) throw new ToolError(`No plugin type "${ref}": ${PLUGINS.map((p) => p.type).join(', ')}`);
       const slot = def.kind === 'midi' ? 'midiFx' : 'inserts';
       if (slot === 'midiFx' && target.kind !== 'track') throw new ToolError('MIDI effects go on tracks');
-      const values = knobValues(given, def.params, def.name);
+      const values = { ...presetOf(def, {}), ...knobValues(given, def.params, def.name) };
+      const key = keyOf(def);
+      const text = textSettings(def, obj(args, 'settings'));
       // a plugin that plays in a key plays in the song's, unless told otherwise
       const keys = keysOf(project);
       const hasKey = def.params.some((p) => p.id === 'key');
@@ -192,14 +314,16 @@ export const fx: Tool = {
         values.scale = fromSong.scale;
         filled.push('scale');
       }
-      const plugin = newPlugin(def.type, values);
+      const plugin: Plugin = newPlugin(def.type, values);
+      if (key?.id || Object.keys(text).length) plugin.settings = { ...text, ...(key?.id ? { sidechain: key.id } : {}) };
       const index = num(args, 'index');
       const label = `${def.name} on ${target.name}`;
       const ops: Op[] = [
         { op: 'addPlugin', target: target.id, slot, plugin, ...(index !== undefined ? { index: index - 1 } : {}) },
       ];
       const notes: string[] = [];
-      if (filled.length && keys[0]) notes.push(`in the song's key, ${keyText(keys[0])}`);
+      if (key?.id) notes.push(`listening to ${key.name}`);
+      if (filled.length && keys[0]) notes.push(`in the song's key, ${keyWords(keys[0])}`);
       if (filled.length && keys.length > 1) {
         if (slot === 'inserts') {
           // the key changes through the song: automation follows them
@@ -217,12 +341,12 @@ export const fx: Tool = {
           if (ops.length > 1) notes.push('its automation follows the key changes');
         } else
           notes.push(
-            `it stays in ${keyText(keys[0] as KeyPoint)} where the song changes key (a MIDI effect has no automation)`,
+            `it stays in ${keyWords(keys[0] as KeyPoint)} where the song changes key (a MIDI effect has no automation)`,
           );
       }
       await change(ctx, project, ops, label);
       return {
-        text: `${label}${notes.length ? `, ${notes.join('; ')}` : ''}: ${pluginText(plugin)}.`,
+        text: `${label}${notes.length ? `, ${notes.join('; ')}` : ''}: ${pluginText(plugin, project)}.`,
         progress: label,
       };
     }
@@ -263,17 +387,30 @@ export const fx: Tool = {
         progress: label,
       };
     }
-    const params = def ? knobValues(given, def.params, def.name) : {};
+    const params = def ? { ...presetOf(def, plugin.params), ...knobValues(given, def.params, def.name) } : {};
     const bypass = bool(args, 'bypass');
-    if (!Object.keys(params).length && bypass === undefined) throw new ToolError('Say "params" or "bypass" to set');
+    const key = def ? keyOf(def) : null;
+    const text = def ? textSettings(def, obj(args, 'settings')) : {};
+    const settings = { ...text, ...(key ? { sidechain: key.id } : {}) };
+    if (!Object.keys(params).length && bypass === undefined && !Object.keys(settings).length)
+      throw new ToolError('Say "params", "preset", "sidechain", "settings" or "bypass" to set');
     const op: Op = {
       op: 'updatePlugin',
       target: target.id,
       plugin: plugin.id,
-      patch: { ...(Object.keys(params).length ? { params } : {}), ...(bypass !== undefined ? { bypass } : {}) },
+      patch: {
+        ...(Object.keys(params).length ? { params } : {}),
+        ...(bypass !== undefined ? { bypass } : {}),
+        ...(Object.keys(settings).length ? { settings } : {}),
+      },
     };
     const said = [
-      ...Object.entries(params).map(([k, v]) => `${k}=${v}`),
+      ...(presetName ? [`preset "${presetName}"`] : []),
+      ...Object.entries(presetName ? knobValues(given, def?.params ?? [], def?.name ?? plugin.type) : params).map(
+        ([k, v]) => `${k}=${v}`,
+      ),
+      ...(key ? [key.id ? `side chain from ${key.name}` : 'no side chain'] : []),
+      ...Object.entries(text).map(([k, v]) => `${k}: ${v}`),
       ...(bypass !== undefined ? [bypass ? 'bypassed' : 'on'] : []),
     ];
     const label = `${def?.name ?? plugin.type} on ${target.name}: ${said.join(' ')}`;

@@ -457,6 +457,14 @@ export interface JobApi {
   packsAvailable(): Promise<PacksAvailable>;
   /** GET …/instruments/:pack/:name */
   instrument(pack: string, name: string): Promise<InstrumentInfo>;
+  /**
+   * GET …/files/:file/hits: where one of the song's recordings has its hits (seconds), for a
+   * Sampler's slices. `sensitivity` 0-100; `from` and `to` (seconds) keep to a stretch of it.
+   */
+  hits(
+    file: string,
+    opts?: { sensitivity?: number; from?: number; to?: number },
+  ): Promise<{ seconds: number; hits: number[] }>;
   /** GET …/scans/:id */
   scan(id: string): Promise<Scan>;
   /** GET …/scans/:id/strip/:page/:system: a system's strip, as an image. */
@@ -503,6 +511,14 @@ export interface JobApi {
    * undo; refused (400) for a creation's song.
    */
   details(body: { artist?: string | null; album?: string | null }): Promise<{ ok: boolean } & SongDetails>;
+}
+
+/** A hits call's options as a query (none: nothing). */
+export function hitsQuery(opts: { sensitivity?: number; from?: number; to?: number }): string {
+  const parts = (['sensitivity', 'from', 'to'] as const)
+    .filter((k) => typeof opts[k] === 'number' && Number.isFinite(opts[k]))
+    .map((k) => `${k}=${opts[k]}`);
+  return parts.length ? `?${parts.join('&')}` : '';
 }
 
 /** An answer from HO[LO] that wasn't OK: its own `error` message, and the status. */
@@ -579,6 +595,7 @@ export function httpJobApi(base: string, job: string, tokenFile: string): JobApi
     packs: () => json('GET', '/packs'),
     packsAvailable: () => json('GET', '/packs/available'),
     instrument: (pack, name) => json('GET', `/instruments/${seg(pack)}/${seg(name)}`),
+    hits: (file, opts = {}) => json('GET', `/files/${seg(file)}/hits${hitsQuery(opts)}`),
     scan: (id) => json('GET', `/scans/${seg(id)}`),
     async scanStrip(id, page, system) {
       const res = await request('GET', `/scans/${seg(id)}/strip/${page}/${system}`);
@@ -621,6 +638,8 @@ export interface FakeJobApiOptions {
   packs?: PackSummary[];
   available?: PacksAvailable;
   instruments?: Record<string, InstrumentInfo>;
+  /** Where each recording's hits are, by file id. */
+  hits?: Record<string, { seconds: number; hits: number[] }>;
   scans?: Record<string, Scan>;
   strips?: Record<string, Image>;
   played?: PlayedNote[];
@@ -746,6 +765,10 @@ export function fakeJobApi(project: Project, options: FakeJobApiOptions = {}): F
     async instrument(pack, name) {
       log('instrument', pack, name);
       return options.instruments?.[`${pack}/${name}`] ?? missing('instrument');
+    },
+    async hits(file, opts) {
+      log('hits', file, opts);
+      return options.hits?.[file] ?? missing('file');
     },
     async scan(id) {
       log('scan', id);

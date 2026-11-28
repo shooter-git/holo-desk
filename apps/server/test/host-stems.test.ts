@@ -6,7 +6,16 @@ import { stemSongs } from '@holo/agent/edits';
 import { decodeWav, encodeWav, renderSession } from '@holo/engine';
 import { dataFolderSource } from '@holo/engine/node';
 import { bytesAccess, ZipFile } from '@holo/music';
-import { newBus, newPlugin, newProject, newRegion, newTrack, type Project, type Track } from '@holo/session';
+import {
+  newBus,
+  newPlugin,
+  newProject,
+  newRegion,
+  newTrack,
+  type Plugin,
+  type Project,
+  type Track,
+} from '@holo/session';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { HostBounces } from '../src/host-bounce.ts';
@@ -225,6 +234,96 @@ describe('stems asked of the host', () => {
       await app.close();
     }
   }, 180_000);
+
+  it('keep a side chain’s source playing, unheard: a bass that ducks to the keys still does, and the stems add up', async () => {
+    const s = song();
+    const [keys, bass] = s.tracks as [Track, Track];
+    bass.channel.inserts = [
+      {
+        ...newPlugin('compressor', { threshold: -40, ratio: 8, attack: 2, release: 90 }),
+        settings: { sidechain: keys.id },
+      },
+    ];
+    const nothing = {
+      instrument: () => Promise.reject(new Error('no packs here')),
+      sample: () => Promise.reject(new Error('no packs here')),
+      audio: () => Promise.reject(new Error('no audio here')),
+      impulse: () => Promise.reject(new Error('no packs here')),
+    };
+    const render = async (p: Project) =>
+      (await renderSession(p, nothing, { sampleRate: 48000, from: 0, to: BAR * 2, tail: 1, finish: false })).channels;
+    const mix = await render(s);
+    const stems = stemSongs(s);
+    expect(stems.map((x) => x.name)).toEqual(['Keys', 'Bass', 'Lead']);
+    // in the bass's stem the keys play on (not inactive), muted
+    const inBass = stems[1]?.song.tracks.find((t) => t.id === keys.id);
+    expect(inBass?.inactive).toBeUndefined();
+    expect(inBass?.channel.mute).toBe(true);
+    expect(inBass?.channel.sends).toEqual([]);
+    expect(stems[2]?.song.tracks.find((t) => t.id === keys.id)?.inactive).toBe(true);
+    const sum = mix.map((ch) => new Float64Array(ch.length));
+    const each: Float32Array[][] = [];
+    for (const stem of stems) {
+      const out = await render(stem.song);
+      each.push(out);
+      out.forEach((ch, c) => {
+        for (let i = 0; i < ch.length; i++)
+          (sum[c] as Float64Array)[i] = ((sum[c] as Float64Array)[i] as number) + (ch[i] as number);
+      });
+    }
+    let off = 0;
+    mix.forEach((ch, c) => {
+      for (let i = 0; i < ch.length; i++)
+        off = Math.max(off, Math.abs((ch[i] as number) - ((sum[c] as Float64Array)[i] as number)));
+    });
+    expect(off).toBeLessThan(1e-5);
+    // and the side chain was at work in it: the bass with nothing to listen to is another sound
+    bass.channel.inserts = [{ ...(bass.channel.inserts[0] as Plugin), settings: { sidechain: '' } }];
+    const plain = await render(stemSongs({ ...s, tracks: [...s.tracks] })[1]?.song as Project);
+    const bassStem = (each[1] as Float32Array[])[0] as Float32Array;
+    let differs = 0;
+    for (let i = 0; i < (plain[0] as Float32Array).length; i++)
+      differs = Math.max(differs, Math.abs(((plain[0] as Float32Array)[i] as number) - (bassStem[i] as number)));
+    expect(differs).toBeGreaterThan(0.005);
+  }, 120_000);
+
+  it('finds where a recording of the song has its hits, for a Sampler’s slices', async () => {
+    const dataDir = scratch();
+    const { app } = await buildApp(config(dataDir));
+    try {
+      const made = await app.inject({ method: 'POST', url: '/api/projects', payload: { doc: song() } });
+      const id = (made.json() as { id: string }).id;
+      // two seconds: a click that rings every half second, from half a second in
+      const take = new Float32Array(48000 * 2);
+      for (let h = 0; h < 3; h++)
+        for (let i = 0; i < 6000; i++)
+          take[24000 * (h + 1) + i] = 0.6 * Math.sin((2 * Math.PI * 900 * i) / 48000) * Math.exp(-i / 1500);
+      const up = await app.inject({
+        method: 'POST',
+        url: `/api/projects/${id}/files?name=Loop.wav`,
+        headers: { 'content-type': 'application/x-holo-audio' },
+        payload: Buffer.from(encodeWav([take], 48000)),
+      });
+      const file = (up.json() as { id: string }).id;
+      const got = await app.inject({ method: 'GET', url: `/api/projects/${id}/files/${file}/hits` });
+      expect(got.statusCode).toBe(200);
+      const { seconds, hits } = got.json() as { seconds: number; hits: number[] };
+      expect(seconds).toBeCloseTo(2, 3);
+      expect(hits).toHaveLength(3);
+      [0.5, 1, 1.5].forEach((t, i) => {
+        expect(t - (hits[i] as number)).toBeGreaterThanOrEqual(0);
+        expect(t - (hits[i] as number)).toBeLessThan(0.012);
+      });
+      // a stretch of it; a file that isn't there
+      const part = await app.inject({ method: 'GET', url: `/api/projects/${id}/files/${file}/hits?from=0.8&to=1.2` });
+      expect((part.json() as { hits: number[] }).hits).toHaveLength(1);
+      expect((await app.inject({ method: 'GET', url: `/api/projects/${id}/files/aud_nope/hits` })).statusCode).toBe(
+        404,
+      );
+    } finally {
+      await app.close();
+    }
+  }, 60_000);
 
   it('are refused for a song with nothing to hear', async () => {
     const dataDir = scratch();

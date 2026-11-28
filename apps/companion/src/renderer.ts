@@ -14,7 +14,7 @@
  * remembers what each device needed for the next time (memory.ts). The studio's latency setting is
  * a floor under all of that.
  */
-import { AheadLink, AheadPlayer, EngineCore, METER_FLOATS } from '@holo/engine';
+import { AheadLink, AheadPlayer, EngineCore, METER_FLOATS, SCOPE_AT, SCOPE_FLOATS } from '@holo/engine';
 import {
   type CompanionDevice,
   type CompanionPort,
@@ -591,7 +591,14 @@ export class Renderer {
     const core = new EngineCore(rate, (msg, transfer) => {
       if (msg.type === 'state') {
         // only the channels there are, a fresh copy each time (the core's own arrays it reuses)
-        this.post({ type: 'state', transport: msg.transport, meters: msg.meters.slice(0, this.meterLength) });
+        // (and the open plugin window's readings, kept at the end of the engine's meters, while there are any)
+        const scope = msg.meters[SCOPE_AT] ? msg.meters.slice(SCOPE_AT, SCOPE_AT + SCOPE_FLOATS) : undefined;
+        this.post({
+          type: 'state',
+          transport: msg.transport,
+          meters: msg.meters.slice(0, this.meterLength),
+          ...(scope ? { scope } : {}),
+        });
         return;
       }
       this.post(msg, transfer);

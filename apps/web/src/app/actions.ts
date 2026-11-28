@@ -95,6 +95,7 @@ import {
   watchHostBounce,
 } from './host-bounce.ts';
 import { browserShelf, type Keepable, Keeper, type Restored, sameSong, stepJobs } from './kept-history.ts';
+import { keepPlace, keptPlace, type Place, placeIn, type Scrolled, samePlace } from './kept-place.ts';
 import { isTouch } from './layout.ts';
 import { reconnectSoon, reportHistory } from './live.ts';
 import { mergeSongs } from './merge-songs.ts';
@@ -944,6 +945,7 @@ export function restoreKept(back: Exclude<Restored, { kind: 'behind' }>): void {
       saveState: 'dirty',
       selectedTrack: song.tracks.some((t) => t.id === s.selectedTrack) ? s.selectedTrack : (song.tracks[0]?.id ?? null),
     });
+    selectAgain(song, s);
     changed(song);
     // saved at once: on the revision they were made on, or (changed somewhere else since) asking which to keep
     scheduleSave(0);
@@ -1084,6 +1086,8 @@ export function load(project: Project, { discard = false }: { discard?: boolean 
   } catch {
     // remembered next time if storage allows
   }
+  addressNames(project.id);
+  comingBack = null;
   engine.stop();
   engine.sync(project);
   engine.locate(0);
@@ -1209,6 +1213,7 @@ function keepSelectionInSight(): void {
 
 export async function startup(): Promise<void> {
   keepOnDevice();
+  keepPlaceOnDevice();
   keepSelectionInSight();
   // (a bounce the host was making for this tab before it was reloaded)
   void resumeHostBounce();
@@ -1231,17 +1236,143 @@ export async function startup(): Promise<void> {
   list.catch(() => undefined);
   const project = await last;
   if (project) {
-    load(project);
+    comeBackTo(project);
     goToLinkedBar();
     if (turn?.project === project.id) openAtTurn(project.id, turn.job);
     return;
   }
   try {
     const first = (await list)[0];
-    if (first) load(await api.project(first.id));
-    else load(await api.create('My First Song'));
+    if (first) comeBackTo(await api.project(first.id));
+    else comeBackTo(await api.create('My First Song'));
   } catch {
     toast('Can’t reach the HO[LO] server. Is it running?', 'error', 10000);
+  }
+}
+
+// ---- where the studio was in the song, for a page that opens again (kept-place.ts) ----
+
+/** How soon a move is kept; and how often the playhead is looked at while it plays. */
+const PLACE_MS = 300;
+const PLACE_PLAYING_MS = 2000;
+
+/** How far the tracks area is scrolled, as it last said (null: it hasn't been shown). */
+let sight: Scrolled | null = null;
+/** The scroll to give the tracks area as the page comes back (read once). */
+let sightBack: Scrolled | null = null;
+/** The place the page came back to, and what was selected for it: fitted again once the song's kept changes are back. */
+let comingBack: { place: Place; track: string | null; regions: readonly string[] } | null = null;
+/** The page has been put back where it was (or had nowhere to go back to): from here its place is kept. */
+let placed = false;
+let placeLast: Place | null = null;
+let placeTimer = 0;
+let placeDue = 0;
+
+function keepPlaceNow(): void {
+  clearTimeout(placeTimer);
+  placeTimer = 0;
+  const s = store.get();
+  if (!placed || !s.project) return;
+  const place: Place = {
+    song: s.project.id,
+    tick: Math.max(0, Math.round(engine.positionTick())),
+    track: s.selectedTrack,
+    regions: s.selectedRegions,
+    ...(sight ? { sight } : {}),
+  };
+  if (!samePlace(place, placeLast)) {
+    placeLast = place;
+    keepPlace(place);
+  }
+  // (while it plays the playhead moves with nothing changing in the studio: it's looked at again)
+  if (s.playing) keepPlaceSoon(PLACE_PLAYING_MS);
+}
+
+function keepPlaceSoon(ms = PLACE_MS): void {
+  const due = performance.now() + ms;
+  if (placeTimer && placeDue <= due) return;
+  clearTimeout(placeTimer);
+  placeDue = due;
+  placeTimer = window.setTimeout(keepPlaceNow, ms);
+}
+
+/** Where the studio is in the open song is kept on the device as it changes, and as the page goes. */
+function keepPlaceOnDevice(): void {
+  store.subscribe(() => keepPlaceSoon());
+  addEventListener('pagehide', keepPlaceNow);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') keepPlaceNow();
+  });
+}
+
+/** The tracks area says how far it's scrolled (its first tick, and pixels from the top). */
+export function tracksSeenAt(x: number, y: number): void {
+  const next = { x: Math.max(0, Math.round(x)), y: Math.max(0, Math.round(y)) };
+  if (sight && sight.x === next.x && sight.y === next.y) return;
+  sight = next;
+  keepPlaceSoon();
+}
+
+/** How far the tracks area was scrolled before the page went (read once, by the tracks area). */
+export function takeSightBack(): Scrolled | null {
+  const s = sightBack;
+  sightBack = null;
+  return s;
+}
+
+/**
+ * The song the studio starts on opens where this device was in it, if it's the song it was on: the
+ * playhead, the selected track and regions, and the tracks area's scroll. (A link to a bar still
+ * goes to its bar.)
+ */
+function comeBackTo(project: Project): void {
+  const kept = keptPlace();
+  const back = placeIn(project, kept);
+  // (the scroll stays kept from here, whether or not the tracks area is shown again to say it)
+  sightBack = back?.sight ?? null;
+  sight = sightBack;
+  load(project);
+  if (kept && back) {
+    store.set({ selectedTrack: back.track, selectedRegions: back.regions });
+    refreshRouting();
+    locate(back.tick);
+    comingBack = { place: kept, track: back.track, regions: back.regions };
+  }
+  placed = true;
+}
+
+/**
+ * The song's changes the host never got are back in it (restoreKept): what was selected in them (a
+ * track or a region made just before the page went) can be selected now, unless something else has
+ * been since.
+ */
+function selectAgain(song: Project, before: AppState): void {
+  const back = comingBack;
+  comingBack = null;
+  if (!back || back.place.song !== song.id) return;
+  const same =
+    before.selectedTrack === back.track &&
+    before.selectedRegions.length === back.regions.length &&
+    before.selectedRegions.every((r, i) => r === back.regions[i]);
+  const again = same ? placeIn(song, back.place) : null;
+  if (again) store.set({ selectedTrack: again.track, selectedRegions: again.regions });
+}
+
+/**
+ * The address names the open song if it names one (a notice's link does, and a reload opens what the
+ * address names: the song left by then, not the one on screen).
+ */
+function addressNames(song: string): void {
+  try {
+    const url = new URL(location.href);
+    const named = url.searchParams.get('project');
+    if (named === null || named === song) return;
+    url.searchParams.set('project', song);
+    // (a bar the link named was the other song's)
+    url.searchParams.delete('at');
+    window.history.replaceState(window.history.state, '', url);
+  } catch {
+    // (no address to change: a test's page)
   }
 }
 

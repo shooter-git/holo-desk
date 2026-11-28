@@ -13,6 +13,7 @@ import {
   type DragEvent,
   type KeyboardEvent,
   type RefObject,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -35,12 +36,14 @@ import {
   requestContext,
   showChooser,
   songRequests,
+  takeLostRequests,
   useAgent,
 } from '../app/agent.ts';
 import { type AttachmentKind, classify, MAX_FILES, type Ready, ready } from '../app/attach.ts';
 import { ACTIONS, barStateOf } from '../app/bar-actions.ts';
 import { barRows, type Command, type Extra } from '../app/commands.ts';
 import { arrowsChooseRows, shownLines } from '../app/fields.ts';
+import { keepTyped, lostNote, typedOn, wordsBack } from '../app/kept-words.ts';
 import { isPhone, isTouch, useLayout } from '../app/layout.ts';
 import { closeBar, store, useApp } from '../app/store.ts';
 import { closeMenu } from './menu.tsx';
@@ -67,8 +70,18 @@ let chipKey = 0;
 /**
  * What's typed and the files going with it, while the bar is open: kept as it changes form (the window
  * crossing between a desktop's layout and a tablet's swaps the bar for the page), let go as it closes.
+ * With the agent on, the words are kept on the device too (app/kept-words.ts): a page the browser
+ * reloads by itself has them back in the field.
  */
 let draft: { query: string; chips: Chip[] } = { query: '', chips: [] };
+
+/** What the field opens with: what it held as it changed form, else what a reload left typed on the song. */
+function openingWords(): string {
+  if (!store.get().bar) return '';
+  if (draft.query) return draft.query;
+  const song = store.get().project?.id;
+  return song && isOn(agent.get()) ? typedOn(song) : '';
+}
 
 /** How many lines a field's words take as it shows them (a one-line input, one). */
 function linesOf(el: HTMLInputElement | HTMLTextAreaElement): number {
@@ -130,7 +143,7 @@ export function useCommandField({ mode }: { mode: FieldMode }): CommandFieldStat
   const a = useAgent((x) => x);
   const layout = useLayout();
   const phone = isPhone(layout);
-  const [query, setQueryState] = useState(() => (store.get().bar ? draft.query : ''));
+  const [query, setQueryState] = useState(openingWords);
   const [active, setActive] = useState(0);
   const [chips, setChips] = useState<Chip[]>(() => (store.get().bar ? draft.chips : []));
   const [note, setNote] = useState('');
@@ -138,6 +151,10 @@ export function useCommandField({ mode }: { mode: FieldMode }): CommandFieldStat
   const field = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const id = useId();
+  // the field is showing (what's read for it after it's gone isn't given to it)
+  const shows = useRef(false);
+  // the song whose typed words are kept on the device (null: none are)
+  const keptFor = useRef<string | null>(null);
   const playhead = playheadTick();
   const state = barStateOf(app, playhead, phone);
   const project = app.project?.id ?? null;
@@ -256,6 +273,23 @@ export function useCommandField({ mode }: { mode: FieldMode }): CommandFieldStat
     }
   };
 
+  /**
+   * The song's conversation has been read: a request typed here that never reached the host (the page
+   * was reloaded while it was on its way) is back in the field, before what was being typed, and the
+   * field says so.
+   */
+  const giveBack = useCallback(
+    (song: string) => {
+      // (the field gone meanwhile, or on another song: they wait for the next time it opens on this one)
+      if (!shows.current || store.get().project?.id !== song) return;
+      const lost = takeLostRequests(song);
+      if (!lost?.length) return;
+      setQueryState((now) => wordsBack(lost, now, mode === 'bar'));
+      setNote(lostNote(lost));
+    },
+    [mode],
+  );
+
   useEffect(() => {
     // a menu left open would keep the arrow keys; the keyboard comes back to where it was when the bar closes
     closeMenu();
@@ -269,13 +303,18 @@ export function useCommandField({ mode }: { mode: FieldMode }): CommandFieldStat
     if (mode === 'bar' || !isTouch() || !toRead) field.current?.focus({ preventScroll: true });
     // the song's reply that came while it was closed has been seen; its conversation is read afresh
     agent.dispatch({ type: 'seen', project: song });
-    if (song) void loadThread(song);
+    shows.current = true;
+    if (song) void loadThread(song).then(() => giveBack(song));
     return () => {
+      shows.current = false;
       if (was instanceof HTMLElement && was.isConnected) was.focus({ preventScroll: true });
       // closed: what was typed goes with it (still open, the bar is changing form, and it's kept)
-      if (!store.get().bar) draft = { query: '', chips: [] };
+      if (store.get().bar) return;
+      draft = { query: '', chips: [] };
+      if (keptFor.current) keepTyped(keptFor.current, '');
+      keptFor.current = null;
     };
-  }, [mode]);
+  }, [mode, giveBack]);
 
   // another song opened under it (from the Songs dialog, or a row of the bar's): that song's reply is
   // seen now, and its conversation read
@@ -284,12 +323,28 @@ export function useCommandField({ mode }: { mode: FieldMode }): CommandFieldStat
     if (project === shown.current) return;
     shown.current = project;
     agent.dispatch({ type: 'seen', project });
-    if (project) void loadThread(project);
-  }, [project]);
+    if (project) void loadThread(project).then(() => giveBack(project));
+  }, [project, giveBack]);
 
   useEffect(() => {
     draft = { query, chips };
-  }, [query, chips]);
+    // on the device too, by song, with the agent on (what's typed goes with the bar to another song)
+    const song = on ? project : null;
+    const was = keptFor.current;
+    if (was && was !== song) keepTyped(was, '');
+    keptFor.current = song;
+    if (!song) return;
+    if (was !== song && !query) {
+      // nothing typed as the song's words start being kept (the agent's state came after the bar
+      // opened, or another song opened under it): what a reload left typed on it comes back
+      const left = typedOn(song);
+      if (left) {
+        setQueryState(left);
+        return;
+      }
+    }
+    keepTyped(song, query);
+  }, [query, chips, on, project]);
 
   // the chosen row stays in sight where the list scrolls (a phone on its side, with its keyboard up)
   // biome-ignore lint/correctness/useExhaustiveDependencies: run when the chosen row or the rows change, read from the page

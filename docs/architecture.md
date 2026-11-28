@@ -460,6 +460,19 @@ to send the song at 20 KB/s (a page frozen with it on its way) is given up and m
 twice as long each time after till the host answers (a slow network gets there in the end), and one
 refused because the host already has that very song is taken as saved.
 
+A page that opens again on the song it was on is put back where it was, too: a browser may reload a
+page by itself (a phone's does when the page takes more memory than it allows), and the page that
+comes back shouldn't have lost the user's place. The playhead, the selected track and regions and
+the tracks area's scroll are kept in the browser's storage a moment after each move, and as the page
+is hidden (`kept-place.ts`: the open song's, one place); the studio's first song opens there, unless
+a link named a bar. What was selected in changes the host didn't have (a track made just before the
+page went) is selected again once they're back. And what's typed to the agent is kept as it's typed
+(`kept-words.ts`, by song, with the agent on): it's back in the field when the bar next opens on that
+song. A request sent is kept until the host answers; one never answered is looked for in the song's
+conversation as the bar opens, and if the host doesn't have it either, its words go back in the field
+to be sent again (the field says so; the files that went with it are added again). Nothing is sent
+again by itself.
+
 The agent may have saved its changes on the host while the page was away (docs/agent.md, "The studio
 that asked, away"). Then the history comes back with them as their job's step on top, and changes kept
 on the device go onto them, as if they had come while the page was there. Where they can't be put

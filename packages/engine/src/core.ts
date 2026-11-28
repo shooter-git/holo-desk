@@ -6,6 +6,7 @@
  * instruments and their channel strips; buses and the master follow.
  */
 
+import { sidechainOf } from '@holo/session';
 import { AHEAD_BLOCK, type AheadEdge, AheadLink, aheadPlan } from './ahead.ts';
 import { FAT_PRESETS, FatSynth } from './analog.ts';
 import { CHOIR_PRESETS, ChoirSynth } from './choir.ts';
@@ -52,6 +53,8 @@ import {
   RING_HEADER,
   type SampleFrames,
   type SamplerSpec,
+  SCOPE_AT,
+  SCOPE_FLOATS,
   type SeatSpec,
   sampleScale,
   type TempoSegment,
@@ -134,8 +137,8 @@ const TWIN_HOLD_SECONDS = 4;
 const TWIN_SILENT = 1e-7;
 
 interface EdgePlan {
-  kind: 0 | 1 | 2;
-  /** The send (kind 1) or seat send (kind 2) it is. */
+  kind: 0 | 1 | 2 | 3;
+  /** The send (kind 1) or seat send (kind 2) it is, or which of the strip's side chains it feeds (kind 3). */
   index: number;
   dest: Strip;
   mode: number;
@@ -155,6 +158,35 @@ interface Insert {
   params: Record<string, number>;
   owned: boolean;
   settings: Record<string, string> | undefined;
+  /** Its side chain, when it listens to another strip (null: to itself). */
+  key: KeyIn | null;
+}
+
+/**
+ * A plugin's side chain: the strip it listens to (by id), and the two channels the mixer fills for
+ * it at the end of every block with what that strip played, before its fader. So the plugin hears
+ * the other strip a block behind, whichever of the two the mixer plays first and whichever thread
+ * plays each.
+ */
+interface KeyIn {
+  source: string;
+  readonly l: Float32Array;
+  readonly r: Float32Array;
+  /** What holds the side chain back to meet the strip's own sound, where plugins delay that more. */
+  readonly comp: Compensation;
+}
+
+/** A side chain as this engine fills it: where its sound comes from here. */
+interface KeyEdge {
+  key: KeyIn;
+  ins: Insert;
+  dst: Strip;
+  /** The strip it listens to (null: one that isn't in the mix, so silence). */
+  src: Strip | null;
+  /** This engine plays the source (or its twin): what it played here is the side chain, or part of it. */
+  local: boolean;
+  /** Rendering ahead: another engine plays the source, and hands it over here (-1: no). */
+  slot: number;
 }
 
 interface Lane {
@@ -367,6 +399,8 @@ class Strip {
   /** It has been played here (its plugins' state is its own), and for how many blocks it has been timed. */
   ran = false;
   timed = 0;
+  /** It was played this block (what it holds before its fader is this block's: a side chain takes it). */
+  fresh = false;
   /** The block its twin last made a sound, and whether a twin's sound reached it this block. */
   twinSeen = -1e9;
   twinIn = false;
@@ -396,7 +430,7 @@ class Strip {
     this.panR.set(Math.min(1, 1 + spec.pan));
     this.mute = spec.mute;
     this.output = spec.output || 'master';
-    this.inserts = reconcile(this.inserts, spec.inserts, host);
+    this.inserts = reconcile(this.inserts, spec.inserts, host, spec.id);
     const lanes: Lane[] = spec.automation.map((a) => {
       const fx = a.param.startsWith('fx:') ? a.param.split(':') : null;
       return {
@@ -601,6 +635,7 @@ class Strip {
   run(n: number): void {
     let gr = 0;
     this.watchGr = 0;
+    this.fresh = true;
     for (const ins of this.inserts) {
       if (ins.bypass) continue;
       ins.effect.process(this.l, this.r, n);
@@ -719,7 +754,7 @@ class Strip {
   }
 }
 
-function reconcile(old: Insert[], specs: PluginSpec[], host: Host): Insert[] {
+function reconcile(old: Insert[], specs: PluginSpec[], host: Host, self: string): Insert[] {
   const out: Insert[] = [];
   for (const s of specs) {
     const json = JSON.stringify([s.params, s.settings ?? null]);
@@ -737,6 +772,7 @@ function reconcile(old: Insert[], specs: PluginSpec[], host: Host): Insert[] {
         params: s.params,
         owned: false,
         settings: s.settings,
+        key: null,
       };
     } else if (ins.json !== json) {
       ins.effect.setParams(s.params, s.settings);
@@ -746,6 +782,15 @@ function reconcile(old: Insert[], specs: PluginSpec[], host: Host): Insert[] {
       ins.settings = s.settings;
     }
     ins.bypass = s.bypass;
+    // its side chain: another strip's sound in place of its own (a strip can't listen to itself)
+    const source = ins.effect.listen ? sidechainOf(s) : undefined;
+    const from = source && source !== self ? source : null;
+    if (from !== (ins.key?.source ?? null)) {
+      ins.key = from
+        ? { source: from, l: new Float32Array(MAX_BLOCK), r: new Float32Array(MAX_BLOCK), comp: new Compensation() }
+        : null;
+      ins.effect.listen?.(ins.key?.l ?? null, ins.key?.r ?? null);
+    }
     out.push(ins);
   }
   return out;
@@ -1356,6 +1401,9 @@ export class EngineCore implements Host {
         const strip =
           msg.num === 0 ? this.master : (this.tracks.get(msg.num) ?? this.buses.find((b) => b.num === msg.num));
         if (strip) strip.watch = msg.plugin;
+        // (the window just opened: its readings, when it has them, come from this strip)
+        this.scoped = strip ?? null;
+        (this.meters ?? this.fallbackMeters)[SCOPE_AT] = 0;
         break;
       }
       case 'panic':
@@ -1453,9 +1501,147 @@ export class EngineCore implements Host {
     this.graph = g;
     // (a change to the mix: every strip plays on a while, whatever was changed about it)
     for (const st of this.mixStrips) st.heard = this.tick;
+    if (this.scoped && !this.allStrips.includes(this.scoped)) this.scoped = null;
     if (this.split) this.planSplit();
+    else this.planKeys(null);
   }
   private graph: GraphSpec | null = null;
+
+  /** The strip whose open plugin window takes readings (`Effect.scope`), if any. */
+  private scoped: Strip | null = null;
+  /** Rendering ahead: the scoped strip's twin sounded this block (its own readings are the ones shown). */
+  private twinScoped = false;
+
+  /** Side chains, as this engine fills them. */
+  private keys: KeyEdge[] = [];
+  private readonly keyL = new Float32Array(MAX_BLOCK);
+  private readonly keyR = new Float32Array(MAX_BLOCK);
+
+  /**
+   * The side chains there are, and where each one's sound comes from on this engine: a strip it
+   * plays itself, or (rendering ahead) one another engine plays and hands over, or both (the audio
+   * thread: the song from a worker, and what's played live on the strip's twin).
+   */
+  private planKeys(plan: { edges: AheadEdge[][]; owners: number[] } | null): void {
+    const sp = this.split;
+    const strips = this.allStrips;
+    const at = new Map(strips.map((s, i) => [s.id, i]));
+    const keys: KeyEdge[] = [];
+    strips.forEach((dst, to) => {
+      let index = 0;
+      for (const ins of dst.inserts) {
+        const key = ins.key;
+        if (!key) continue;
+        const nth = index++;
+        // (a track or a bus: nothing listens to the master, which everything feeds)
+        const i = at.get(key.source);
+        const src = i !== undefined && i !== to && i < strips.length - 1 ? (strips[i] as Strip) : null;
+        let slot = -1;
+        let local = src !== null;
+        if (sp && plan && src && i !== undefined) {
+          const needs = dst.role !== ROLE_NONE;
+          const owner = plan.owners[i] ?? -1;
+          const e = (plan.edges[i] ?? []).find((x) => x.kind === 3 && x.to === to && x.index === nth);
+          local = needs && src.role !== ROLE_NONE;
+          if (needs && e && owner >= 0 && owner !== sp.self && e.slot >= 0 && e.slot < sp.link.edges) slot = e.slot;
+        }
+        if (!src) {
+          key.l.fill(0);
+          key.r.fill(0);
+        }
+        keys.push({ key, ins, dst, src, local, slot });
+      }
+    });
+    this.keys = keys;
+    // (how long each waits is worked out with the mix's other delays)
+    this.latencyKeyGraph = -1;
+  }
+
+  /**
+   * The end of a block: every side chain takes what its strip played in it, before the fader (a
+   * muted strip still plays its side chains; one resting, or not in the mix, plays silence). It is
+   * heard from the next block on, by every engine alike: a bounce, the studio's one audio thread,
+   * and its worker threads give the same numbers.
+   */
+  private keyPass(n: number): void {
+    const sp = this.split;
+    const { keyL, keyR } = this;
+    for (const k of this.keys) {
+      const { key, src } = k;
+      if (!src) continue;
+      let got = false;
+      if (k.local && src.fresh) {
+        const { preL, preR } = src;
+        for (let i = 0; i < n; i++) {
+          keyL[i] = preL[i] as number;
+          keyR[i] = preR[i] as number;
+        }
+        got = true;
+      }
+      if (k.slot >= 0 && sp) {
+        const link = sp.link;
+        const b = sp.block;
+        // (a worker waits for the strip's player to have this block out; the audio thread plays a
+        // block only once every worker has)
+        if (sp.self >= 0 && link.progress(src.num) <= b) {
+          const t0 = this.clock ? this.clock() : 0;
+          link.await(src.num, b + 1);
+          if (this.clock) this.waited += this.clock() - t0;
+        }
+        if (link.i32[link.silentAt(b, k.slot)] !== 1) {
+          const f = link.f32;
+          const o = link.signalAt(b, k.slot);
+          if (got) {
+            for (let i = 0; i < n; i++) {
+              keyL[i] = (keyL[i] as number) + (f[o + i] as number);
+              keyR[i] = (keyR[i] as number) + (f[o + AHEAD_BLOCK + i] as number);
+            }
+          } else {
+            for (let i = 0; i < n; i++) {
+              keyL[i] = f[o + i] as number;
+              keyR[i] = f[o + AHEAD_BLOCK + i] as number;
+            }
+            got = true;
+          }
+        }
+      }
+      if (!got) {
+        keyL.fill(0, 0, n);
+        keyR.fill(0, 0, n);
+      }
+      let l = keyL;
+      let r = keyR;
+      if (key.comp.delay) {
+        key.comp.run(keyL, keyR, n);
+        l = key.comp.l;
+        r = key.comp.r;
+      }
+      const { l: kl, r: kr } = key;
+      for (let i = 0; i < n; i++) {
+        kl[i] = l[i] as number;
+        kr[i] = r[i] as number;
+      }
+    }
+    for (const s of this.allStrips) s.fresh = false;
+  }
+
+  /** The scoped strip's open plugin's readings, into the meters' last floats (none: marked so). */
+  private scopeOut(s: Strip, m: Float32Array): void {
+    if (m.length < SCOPE_AT + SCOPE_FLOATS) return;
+    let scope: Float32Array | undefined;
+    for (const ins of s.inserts) {
+      if (ins.id !== s.watch) continue;
+      if (!ins.bypass) scope = ins.effect.scope;
+      break;
+    }
+    if (!scope) {
+      m[SCOPE_AT] = 0;
+      return;
+    }
+    m[SCOPE_AT] = 1;
+    const count = Math.min(scope.length, SCOPE_FLOATS - 1);
+    for (let i = 0; i < count; i++) m[SCOPE_AT + 1 + i] = scope[i] as number;
+  }
 
   private makeInstrument(spec: InstrumentSpec): Instrument | null {
     switch (spec.kind) {
@@ -2290,6 +2476,21 @@ export class EngineCore implements Host {
       }
     }
     this.latency = (into.get(this.master) ?? 0) + (this.lowLatency ? 0 : this.master.latency());
+    // a side chain waits where the strip it's for is further behind the song than the one it hears
+    // (plugins before it that look ahead, or on the way in); one that is itself further behind isn't
+    // brought forward
+    for (const k of this.keys) {
+      let behind = 0;
+      if (!this.lowLatency && k.src) {
+        let own = into.get(k.dst) ?? 0;
+        for (const ins of k.dst.inserts) {
+          if (ins === k.ins) break;
+          if (!ins.bypass) own += ins.effect.latency ?? 0;
+        }
+        behind = Math.max(0, own - k.src.outLatency);
+      }
+      k.key.comp.set(behind);
+    }
     return this.latency;
   }
 
@@ -2404,7 +2605,7 @@ export class EngineCore implements Host {
     }
     const m = this.meters ?? this.fallbackMeters;
     const at = s.num * METER_FLOATS;
-    if (at + 3 >= m.length) return;
+    if (at + 3 >= SCOPE_AT || at + 3 >= m.length) return;
     m[at] = (m[at] as number) * METER_FALL;
     m[at + 1] = (m[at + 1] as number) * METER_FALL;
     m[at + 2] = 0;
@@ -2413,8 +2614,9 @@ export class EngineCore implements Host {
 
   private meter(s: Strip, n: number): void {
     const m = this.meters ?? this.fallbackMeters;
+    if (s === this.scoped) this.scopeOut(s, m);
     const at = s.num * METER_FLOATS;
-    if (at + 3 >= m.length) return;
+    if (at + 3 >= SCOPE_AT || at + 3 >= m.length) return;
     let pl = 0;
     let pr = 0;
     for (let i = 0; i < n; i++) {
@@ -2639,7 +2841,14 @@ export class EngineCore implements Host {
         kind: e.kind,
         index: e.index,
         dest: strips[e.to] as Strip,
-        mode: this.edgeMode(e, owner(e.from), owner(e.to), sp),
+        // (a side chain is taken in at the end of the block, keyPass: here its strip's player only
+        // hands it to the engines that need it)
+        mode:
+          e.kind === 3
+            ? sp.self >= 0 && owner(e.from) === sp.self && e.slot >= 0 && e.slot < sp.link.edges
+              ? EDGE_HAND
+              : EDGE_SKIP
+            : this.edgeMode(e, owner(e.from), owner(e.to), sp),
         slot: e.slot,
       }));
       s.hands = s.role === ROLE_OWN && s.plan.some((e) => e.mode === EDGE_HAND);
@@ -2651,6 +2860,7 @@ export class EngineCore implements Host {
       const before = sp.handedBefore.get(s.num);
       s.handover = s.hands && before !== undefined && before !== sp.self;
     });
+    this.planKeys(plan);
   }
 
   private edgeMode(e: AheadEdge, from: number, to: number, sp: Split): number {
@@ -2799,6 +3009,7 @@ export class EngineCore implements Host {
       }
       this.clicks(out0, out1, n);
     }
+    this.keyPass(n);
     if (live) this.takeMeters(sp);
     else this.handMeters(sp);
   }
@@ -2888,6 +3099,12 @@ export class EngineCore implements Host {
    * compensation) in pL and pR, and its gains (null: as they are).
    */
   private produce(s: Strip, e: EdgePlan, n: number): Float64Array | null {
+    if (e.kind === 3) {
+      // a side chain: the strip before its fader, as it is (whoever takes it holds it back if need be)
+      this.pL = s.preL;
+      this.pR = s.preR;
+      return null;
+    }
     if (e.kind === 0) {
       let l = s.l;
       let r = s.r;
@@ -3022,7 +3239,14 @@ export class EngineCore implements Host {
       if (a > pl) pl = a;
       if (b > pr) pr = b;
     }
-    if (pl > TWIN_SILENT || pr > TWIN_SILENT) s.twinSeen = k;
+    if (pl > TWIN_SILENT || pr > TWIN_SILENT) {
+      s.twinSeen = k;
+      // (its open window's readings are of what's played live, while that sounds)
+      if (s === this.scoped) {
+        this.scopeOut(s, m);
+        this.twinScoped = true;
+      }
+    }
     m[at] = Math.max(pl, (m[at] as number) * METER_FALL);
     m[at + 1] = Math.max(pr, (m[at + 1] as number) * METER_FALL);
     m[at + 2] = s.gr;
@@ -3048,6 +3272,9 @@ export class EngineCore implements Host {
       if (at + 3 >= m.length) continue;
       for (let j = 0; j < METER_FLOATS; j++) f[base + at + j] = m[at + j] as number;
     }
+    // (and the open window's readings, from whoever plays its strip)
+    if (this.scoped?.role === ROLE_OWN)
+      for (let j = 0; j < SCOPE_FLOATS; j++) f[base + SCOPE_AT + j] = m[SCOPE_AT + j] as number;
   }
 
   /** The audio thread's meters: each strip as its player metered it, with its twin's sound on top. */
@@ -3065,6 +3292,12 @@ export class EngineCore implements Host {
       m[at + 2] = Math.min(f[base + at + 2] as number, tm[at + 2] as number);
       m[at + 3] = f[base + at + 3] as number;
     }
+    // the open window's readings: its strip's player's, or its twin's while something live sounds there
+    if (this.scoped?.role === ROLE_TWIN && m.length >= SCOPE_AT + SCOPE_FLOATS) {
+      if (this.twinScoped) for (let j = 0; j < SCOPE_FLOATS; j++) m[SCOPE_AT + j] = tm[SCOPE_AT + j] as number;
+      else for (let j = 0; j < SCOPE_FLOATS; j++) m[SCOPE_AT + j] = f[base + SCOPE_AT + j] as number;
+    }
+    this.twinScoped = false;
   }
 
   private span(i: number, out: number, song: number, count: number): void {
@@ -3171,6 +3404,7 @@ export class EngineCore implements Host {
       out1[i] = this.master.r[i] as number;
     }
     this.clicks(out0, out1, n);
+    if (this.keys.length) this.keyPass(n);
     this.advance(startPos, n);
   }
 

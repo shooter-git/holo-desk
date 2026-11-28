@@ -20,6 +20,16 @@ export const RING_INTS = RING_HEADER + RING_EVENTS * EVENT_INTS;
 /** Meters: METER_FLOATS floats per channel number (0 is the master). */
 export const METER_CHANNELS = 512;
 export const METER_FLOATS = 4; // peak L, peak R, gain reduction (dB, ≤ 0), the watched plugin's gain reduction
+/**
+ * The open plugin window's readings (a meter's spectrum and loudness, a tuner's pitch, a multiband
+ * compressor's reduction in each band): the last SCOPE_FLOATS floats of the meters, in place of the
+ * channels numbered from METER_STRIPS up. The first says whether there are any (1) or the plugin has
+ * none (0); the rest are the plugin's own (`Effect.scope`).
+ */
+export const SCOPE_FLOATS = 256;
+/** Channel numbers with meters of their own (and a place in the workers' shared memory): below this. */
+export const METER_STRIPS = METER_CHANNELS - SCOPE_FLOATS / METER_FLOATS;
+export const SCOPE_AT = METER_STRIPS * METER_FLOATS;
 
 /**
  * Transport: song frame, playing (0/1), the context frame it was written at, recording (0/1), the
@@ -55,6 +65,7 @@ export interface PluginSpec {
   type: string;
   bypass: boolean;
   params: Record<string, number>;
+  /** `sidechain`: the id of the track or bus it listens to in place of its own sound (plugins that can). */
   settings?: Record<string, string>;
 }
 

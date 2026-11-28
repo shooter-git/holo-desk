@@ -35,6 +35,13 @@ export interface PluginDef {
   params: ParamDef[];
   /** Settings to start from, by name (the plugin window's Presets menu). */
   presets?: PluginPreset[];
+  /**
+   * It can listen to another track or bus in place of its own sound (a side chain): the plugin's
+   * `settings.sidechain` is that track's or bus's id. A compressor ducks to it, a gate opens to it.
+   */
+  sidechain?: boolean;
+  /** Its window draws readings from the engine while it's open (a meter, a tuner): `Effect.scope`. */
+  scope?: boolean;
 }
 
 const onOff = (id: string, name: string, on = 0): ParamDef => ({
@@ -511,6 +518,7 @@ export const PLUGINS: PluginDef[] = [
     name: 'Compressor',
     kind: 'audio',
     category: 'Dynamics',
+    sidechain: true,
     description: 'A feed-forward compressor with a soft knee and a parallel mix.',
     params: [
       db('threshold', 'Threshold', -60, 0, -18),
@@ -536,6 +544,7 @@ export const PLUGINS: PluginDef[] = [
     name: 'Character Compressor',
     kind: 'audio',
     category: 'Dynamics',
+    sidechain: true,
     description:
       'One compressor, four circuits: Clean (even and transparent), FET (fast and forward: it hears its own output), VCA (punchy, even in decibels) and Opto (slow to let go after long, deep compression). Then auto gain, a soft or hard output stage, a limiter and a parallel mix.',
     params: [
@@ -629,6 +638,7 @@ export const PLUGINS: PluginDef[] = [
     name: 'Noise Gate',
     kind: 'audio',
     category: 'Dynamics',
+    sidechain: true,
     description: 'Closes below the threshold, by as much as the range.',
     params: [
       db('threshold', 'Threshold', -90, 0, -50),
@@ -1420,6 +1430,15 @@ export const PLUGINS: PluginDef[] = [
 ];
 
 const BY_TYPE = new Map(PLUGINS.map((p) => [p.type, p]));
+
+/**
+ * The track or bus a plugin listens to in place of its own sound (its side chain), if it has one
+ * set and is a plugin that can (`PluginDef.sidechain`).
+ */
+export function sidechainOf(plugin: { type: string; settings?: Record<string, string> }): string | undefined {
+  const id = plugin.settings?.sidechain;
+  return id && pluginDef(plugin.type)?.sidechain ? id : undefined;
+}
 
 export function pluginDef(type: string): PluginDef | undefined {
   return BY_TYPE.get(type);

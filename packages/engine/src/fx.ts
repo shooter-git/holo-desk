@@ -57,6 +57,17 @@ export interface Effect {
   gr: number;
   /** Frames the plugin delays its sound by (a look-ahead); the mixer delays every other path to match. */
   latency?: number;
+  /**
+   * A side chain: the sound it listens to in place of its own from here on (another track or bus,
+   * before its fader, a block behind), or null for its own again. The mixer keeps the two channels
+   * filled, block by block.
+   */
+  listen?(l: Float32Array | null, r: Float32Array | null): void;
+  /**
+   * Readings for its window (a spectrum, a pitch, each band's reduction), kept current as it plays:
+   * at most SCOPE_FLOATS - 1 floats, the plugin's own layout.
+   */
+  scope?: Float32Array;
 }
 
 /** Each of DELAY_DIVISIONS in quarter notes. */
@@ -224,9 +235,16 @@ class Compressor implements Effect {
   private mix = 1;
   private att = 0;
   private rel = 0;
+  /** Its side chain, when it listens to another strip. */
+  private kl: Float32Array | null = null;
+  private kr: Float32Array | null = null;
   private readonly host: Host;
   constructor(host: Host) {
     this.host = host;
+  }
+  listen(l: Float32Array | null, r: Float32Array | null): void {
+    this.kl = l;
+    this.kr = r;
   }
   setParams(p: Record<string, number>): void {
     const v = (id: string) => paramValue('compressor', p, id);
@@ -249,10 +267,12 @@ class Compressor implements Effect {
   }
   process(l: Float32Array, r: Float32Array, n: number): void {
     let maxGr = 0;
+    const { kl, kr } = this;
     for (let i = 0; i < n; i++) {
       const a = l[i] as number;
       const b = r[i] as number;
-      const peak = Math.max(Math.abs(a), Math.abs(b));
+      const peak =
+        kl && kr ? Math.max(Math.abs(kl[i] as number), Math.abs(kr[i] as number)) : Math.max(Math.abs(a), Math.abs(b));
       if (this.linear) {
         const coef = peak > this.amp ? this.att : this.rel;
         this.amp = coef * this.amp + (1 - coef) * peak;
@@ -288,9 +308,16 @@ class Gate implements Effect {
   private att = 0;
   private rel = 0;
   private follow = 0;
+  /** Its side chain, when it opens to another strip. */
+  private kl: Float32Array | null = null;
+  private kr: Float32Array | null = null;
   private readonly host: Host;
   constructor(host: Host) {
     this.host = host;
+  }
+  listen(l: Float32Array | null, r: Float32Array | null): void {
+    this.kl = l;
+    this.kr = r;
   }
   setParams(p: Record<string, number>): void {
     const v = (id: string) => paramValue('gate', p, id);
@@ -303,10 +330,12 @@ class Gate implements Effect {
     this.follow = Math.exp(-1 / (0.002 * sr));
   }
   process(l: Float32Array, r: Float32Array, n: number): void {
+    const { kl, kr } = this;
     for (let i = 0; i < n; i++) {
       const a = l[i] as number;
       const b = r[i] as number;
-      const x = Math.max(Math.abs(a), Math.abs(b));
+      const x =
+        kl && kr ? Math.max(Math.abs(kl[i] as number), Math.abs(kr[i] as number)) : Math.max(Math.abs(a), Math.abs(b));
       this.env = Math.max(x, this.env * this.follow);
       let target = this.range;
       if (this.env >= this.open) {

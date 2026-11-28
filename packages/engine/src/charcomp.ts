@@ -166,9 +166,16 @@ export class CharacterCompressor implements Effect {
   private gain = 1;
   private mem = 0;
   private limG = 1;
+  /** Its side chain, when it listens to another strip (an FET then hears that, not its own output). */
+  private kl: Float32Array | null = null;
+  private kr: Float32Array | null = null;
   private readonly host: Host;
   constructor(host: Host) {
     this.host = host;
+  }
+  listen(l: Float32Array | null, r: Float32Array | null): void {
+    this.kl = l;
+    this.kr = r;
   }
   setParams(p: Record<string, number>): void {
     const v = (id: string) => paramValue('charcomp', p, id);
@@ -206,12 +213,21 @@ export class CharacterCompressor implements Effect {
     const limQuiet = Math.exp((limit - LIMIT_KNEE / 2) / DB);
     let { level, power, env, gain, mem, limG } = this;
     let most = 0;
+    const { kl, kr } = this;
+    const keyed = kl !== null && kr !== null;
     for (let i = 0; i < n; i++) {
       const a = l[i] as number;
       const b = r[i] as number;
-      let peak = Math.abs(a) > Math.abs(b) ? Math.abs(a) : Math.abs(b);
-      // FET hears its own output
-      if (circuit === FET) peak *= gain;
+      let peak: number;
+      if (keyed) {
+        const ka = Math.abs(kl[i] as number);
+        const kb = Math.abs(kr[i] as number);
+        peak = ka > kb ? ka : kb;
+      } else {
+        peak = Math.abs(a) > Math.abs(b) ? Math.abs(a) : Math.abs(b);
+        // FET hears its own output
+        if (circuit === FET) peak *= gain;
+      }
       let lvl: number;
       if (rms || circuit === OPTO) {
         // (read as a sine's peak: a steady tone sits where the curve shows it in either detector)

@@ -68,18 +68,26 @@ const CHIP_ICON: Record<AttachmentKind, typeof ImageIcon> = {
 let chipKey = 0;
 
 /**
- * What's typed and the files going with it, while the bar is open: kept as it changes form (the window
- * crossing between a desktop's layout and a tablet's swaps the bar for the page), let go as it closes.
- * With the agent on, the words are kept on the device too (app/kept-words.ts): a page the browser
- * reloads by itself has them back in the field.
+ * What's typed and the files going with it, on the song they were typed on. They stay as the bar
+ * changes form (the window crossing between a desktop's layout and a tablet's swaps the bar for the
+ * page). With the agent on they stay as it closes too: a request is often left half typed to look
+ * something up in the studio (a track's name), and it's there to carry on with when the bar opens
+ * again. What ends them is sending the request, running a command, or emptying the field. The words
+ * are kept on the device as well (app/kept-words.ts), so a page the browser reloads by itself has them
+ * back. With the agent off the field only searches, and starts empty each time, as it always did.
  */
-let draft: { query: string; chips: Chip[] } = { query: '', chips: [] };
+const NOTHING: { song: string | null; query: string; chips: Chip[] } = { song: null, query: '', chips: [] };
+let draft = NOTHING;
 
-/** What the field opens with: what it held as it changed form, else what a reload left typed on the song. */
+/** The song's own draft, if the field has one to open with. */
+const draftFor = (song: string | null) => (store.get().bar && draft.song === song ? draft : NOTHING);
+
+/** What the field opens with: what it held, else what was left typed on the song (a reload, another day). */
 function openingWords(): string {
   if (!store.get().bar) return '';
-  if (draft.query) return draft.query;
-  const song = store.get().project?.id;
+  const song = store.get().project?.id ?? null;
+  const held = draftFor(song).query;
+  if (held) return held;
   return song && isOn(agent.get()) ? typedOn(song) : '';
 }
 
@@ -145,7 +153,7 @@ export function useCommandField({ mode }: { mode: FieldMode }): CommandFieldStat
   const phone = isPhone(layout);
   const [query, setQueryState] = useState(openingWords);
   const [active, setActive] = useState(0);
-  const [chips, setChips] = useState<Chip[]>(() => (store.get().bar ? draft.chips : []));
+  const [chips, setChips] = useState<Chip[]>(() => draftFor(store.get().project?.id ?? null).chips);
   const [note, setNote] = useState('');
   const [dropping, setDropping] = useState(false);
   const field = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
@@ -265,12 +273,17 @@ export function useCommandField({ mode }: { mode: FieldMode }): CommandFieldStat
   const at = Math.max(0, Math.min(active, rows.length - 1));
 
   const run = (c: Command) => {
-    if (!c.keepOpen) closeBar();
-    c.run();
-    if (c.keepOpen) {
-      setQueryState('');
-      setActive(0);
+    if (!c.keepOpen) {
+      // a command that closes the bar was what the words were for: they go with it
+      draft = NOTHING;
+      if (keptFor.current) keepTyped(keptFor.current, '');
+      setChips([]);
+      closeBar();
     }
+    c.run();
+    // (a request sent, or a command run: the field is empty for the next)
+    setQueryState('');
+    setActive(0);
   };
 
   /**
@@ -308,11 +321,10 @@ export function useCommandField({ mode }: { mode: FieldMode }): CommandFieldStat
     return () => {
       shows.current = false;
       if (was instanceof HTMLElement && was.isConnected) was.focus({ preventScroll: true });
-      // closed: what was typed goes with it (still open, the bar is changing form, and it's kept)
-      if (store.get().bar) return;
-      draft = { query: '', chips: [] };
-      if (keptFor.current) keepTyped(keptFor.current, '');
-      keptFor.current = null;
+      // closed with the agent off: what was typed goes with it. With it on, the words wait for the bar
+      // to open again (still open, the bar is changing form, and they're kept either way)
+      if (store.get().bar || keptFor.current) return;
+      draft = NOTHING;
     };
   }, [mode, giveBack]);
 
@@ -327,7 +339,7 @@ export function useCommandField({ mode }: { mode: FieldMode }): CommandFieldStat
   }, [project, giveBack]);
 
   useEffect(() => {
-    draft = { query, chips };
+    draft = { song: project, query, chips };
     // on the device too, by song, with the agent on (what's typed goes with the bar to another song)
     const song = on ? project : null;
     const was = keptFor.current;

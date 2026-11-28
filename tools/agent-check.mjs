@@ -12,7 +12,8 @@
 //   - a request while away: the studio's page is closed while the request works; its change is saved
 //     on the host, the reply waits, and the studio that comes back has both;
 //   - a reload of the page (a phone's browser does it by itself when the page takes too much memory):
-//     what was typed in the bar is back in it; a request sent as the page went, which the host never
+//     what was typed in the bar is back in it (as it is when the bar is only closed and opened again,
+//     unless a command was run from it); a request sent as the page went, which the host never
 //     got, is back too, the field saying so, and sent again it's done; one the host did get isn't
 //     offered again; the studio is where it was, its playhead and its selected track; and a change the
 //     host hadn't saved yet is back, with the new track it made selected again;
@@ -241,8 +242,21 @@ const SCENARIOS = {
     };
     const page = await open(ctx, id);
 
-    // typed and not sent: back in the field
+    // typed, and the bar closed to look at the studio: there when it opens again. A command run from
+    // the field takes what found it
     await bar(page);
+    await field(page).fill(typed);
+    await field(page).press('Escape');
+    await page.locator('.talk-page').waitFor({ state: 'detached' });
+    await bar(page);
+    await until('what was typed went with the bar closing', async () => (await field(page).inputValue()) === typed);
+    await field(page).fill('metronome');
+    await page.locator('.talk-page [role=option]', { hasText: 'Metronome' }).first().click();
+    await page.locator('.talk-page').waitFor({ state: 'detached' });
+    await bar(page);
+    if ((await field(page).inputValue()) !== '') throw new Error('a command’s name stayed in the field after it ran');
+
+    // typed and not sent, and the page goes: back in the field
     await field(page).fill(typed);
     await again(page);
     await bar(page);

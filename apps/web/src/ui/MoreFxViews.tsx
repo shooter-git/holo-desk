@@ -288,6 +288,8 @@ export function TunerView({ target, plugin, width }: { target: string; plugin: P
 // ---- Analyzer ----
 
 const AN_H = 250;
+/** The height of the levels and loudness where they go under the spectrum. */
+const AN_UNDER = 216;
 const AN_TOP = 6;
 const AN_FLOOR = -90;
 
@@ -307,9 +309,11 @@ export function AnalyzerView({ target, plugin, width }: { target: string; plugin
   const goal = paramValue('analyzer', plugin.params, 'target');
   useFrame(() => {
     const scope = engine.pluginScope(plugin.id);
-    const ctx = prepare(ref.current, width, AN_H, true);
+    // (a narrow window, a phone's: the levels and loudness go under the spectrum, not beside it)
+    const under = width < 400;
+    const ctx = prepare(ref.current, width, under ? AN_H + AN_UNDER : AN_H, true);
     if (!ctx) return false;
-    const side = width >= 520 ? 250 : width >= 400 ? 190 : 0;
+    const side = under ? 0 : width >= 520 ? 250 : 190;
     const sw = width - side - (side ? 10 : 0);
     freqFace(ctx, sw, AN_H);
     const y = (db: number) => ((AN_TOP - clamp(db, AN_FLOOR, AN_TOP)) / (AN_TOP - AN_FLOOR)) * (AN_H - 14);
@@ -369,15 +373,22 @@ export function AnalyzerView({ target, plugin, width }: { target: string; plugin
       }
     }
     if (side) drawMeters(ctx, scope, sw + 10, side, goal);
+    else {
+      ctx.save();
+      ctx.translate(0, AN_H + 6);
+      drawMeters(ctx, scope, 0, width, goal, AN_UNDER - 6);
+      ctx.restore();
+    }
     return moving;
   });
+  const tall = width < 400 ? AN_H + AN_UNDER : AN_H;
   return (
     <canvas
       ref={ref}
       className="scope-canvas"
       role="img"
       aria-label="Analyzer"
-      style={{ display: 'block', width, height: AN_H }}
+      style={{ display: 'block', width, height: tall }}
     />
   );
 }
@@ -389,9 +400,10 @@ function drawMeters(
   x0: number,
   w: number,
   goal: number,
+  h = AN_H,
 ): void {
   ctx.fillStyle = LCD;
-  ctx.fillRect(x0, 0, w, AN_H);
+  ctx.fillRect(x0, 0, w, h);
   ctx.font = FONT;
   const read = (i: number) => (scope ? (scope[i] as number) : -120);
   // each side's level: its peak as a line over its average as a bar

@@ -85,6 +85,7 @@ import {
 import { openMenu, openMenuAt } from './menu.tsx';
 import { PrismPackWindow, PrismWindow } from './PrismWindow.tsx';
 import { pressToReorder, useNoScrollWhileDragging } from './reorder.ts';
+import { SampleWindow } from './SampleWindow.tsx';
 import { useScrollCue } from './scroll-cue.ts';
 import { pastSlop, upDownOnly } from './slop.ts';
 import { slotName, stripRows } from './strips.ts';
@@ -1688,6 +1689,7 @@ export function PluginWindow() {
 /** Whether an instrument has knobs of its own: a synth with them, or a kit (its microphones, tune and decay). */
 function hasKnobs(i: Instrument, packs: PackSummary[]): boolean {
   if (i.type === 'synth') return Boolean(SYNTH_MACROS[i.preset]);
+  if (i.type === 'sample') return true;
   return samplerKnobDefs(i, packs) !== null || playsThroughSynth(i, packs);
 }
 
@@ -1717,6 +1719,7 @@ export function SynthWindow() {
   if (!id || !project) return null;
   const track = project.tracks.find((t) => t.id === id);
   const inst = track?.instrument;
+  if (track && inst?.type === 'sample') return <SampleWindow track={track} inst={inst} project={project} />;
   if (track && inst?.type === 'sampler')
     return playsThroughSynth(inst, packs) ? (
       <PrismPackWindow track={track} inst={inst} />

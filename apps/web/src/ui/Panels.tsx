@@ -475,6 +475,7 @@ function instrumentKey(i: Instrument | undefined): string {
   if (!i) return '';
   if (i.type === 'synth') return `synth:${i.preset}`;
   if (i.type === 'sampler' || i.type === 'performance') return `${i.type}:${i.pack}/${i.name}`;
+  if (i.type === 'sample') return `sample:${i.file}`;
   return i.type;
 }
 

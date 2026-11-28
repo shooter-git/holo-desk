@@ -15,7 +15,14 @@ import {
   type ZoneManifest,
   zoneExtras,
 } from '@holo/engine';
-import { type Instrument, type PackSound, type ParamDef, type SampleMic, samplerKnobs } from '@holo/session';
+import {
+  type Instrument,
+  type PackSound,
+  type ParamDef,
+  type SampleMic,
+  sampleKeyFile,
+  samplerKnobs,
+} from '@holo/session';
 import { engine } from './engine.ts';
 import { Turns } from './files.ts';
 import { channelData, channelPcm, instrumentManifest, packFileData, pcm16, pcmChannel } from './pack-files.ts';
@@ -91,6 +98,8 @@ export class SampleLibrary {
   constructor() {
     engine.onRestart((keys) => {
       for (const key of keys) {
+        // (a Sampler instrument's is one of the song's own files: sample-instruments.ts loads those)
+        if (sampleKeyFile(key)) continue;
         this.loading.delete(key);
         // (samples are at the rate they came at: at another, the song's are loaded again)
         const part = this.parts.get(key);

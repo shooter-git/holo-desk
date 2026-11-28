@@ -12,6 +12,8 @@ import {
   type MiddleC,
   noteName,
   type Project,
+  sampleSlices,
+  sampleValue,
   type Track,
 } from '@holo/session';
 import type { InstrumentMap } from '../audio/pack-files.ts';
@@ -90,6 +92,13 @@ export function padsFor(
   };
   if (!instrument || instrument.type === 'none') return gm;
   if (instrument.type === 'synth' && DRUM_PRESETS.includes(instrument.preset)) return gm;
+  if (instrument.type === 'sample' && sampleValue(instrument, 'mode') === 2) {
+    // a Sampler in Slices: a pad for each piece, on the key it's on
+    const first = Math.round(sampleValue(instrument, 'firstKey'));
+    const count = Math.min(128 - first, sampleSlices(instrument).length + 1);
+    const pads = Array.from({ length: count }, (_, i) => ({ note: first + i, name: `Slice ${i + 1}` }));
+    return { pads, cols: Math.min(cols, pads.length), chromatic: false };
+  }
   if (padManifestKey(instrument)) {
     // until the map comes, the pads it had: a kit's names the moment it's there
     if (!manifest) return gm;

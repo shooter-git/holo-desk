@@ -4,11 +4,14 @@
  * without the song's finish, so each stem carries its own share of the buses it's sent to (its
  * reverb comes with it), and the stems, added together, are the mix before the finish.
  *
+ * A track another one's plugin listens to (a side chain: the kick a bass ducks to) plays on in that
+ * stem, unheard, so the plugin does what it does in the mix.
+ *
  * That sum is exact unless something reacts to how loud the mix is as a whole: `stemWarnings` says
  * what in a song does. The studio's dialog, the host's job and `holo render-audio --stems` all read
  * the stems here.
  */
-import { type Channel, type Plugin, type Project, pluginDef, type Track } from '@holo/session';
+import { type Channel, type Plugin, type Project, pluginDef, sidechainOf, type Track } from '@holo/session';
 
 /** What a stem is of: each track alone, or each stack's tracks together (and each loose track alone). */
 export type StemsBy = 'tracks' | 'stacks';
@@ -91,14 +94,18 @@ export function stemSongs(project: Project, by: StemsBy = 'tracks'): Stem[] {
       file = `${String(i + 1).padStart(width, '0')} ${fileName(group.name)} ${n}.wav`;
     taken.add(file.toLowerCase());
     const mine = new Set(group.tracks.map((t) => t.id));
+    const heard = listenedTo(project, group.tracks);
     const { finish: _finish, ...rest } = project;
     const song: Project = {
       ...rest,
-      // every other track is switched off: not played, and nothing of it loaded
+      // every other track is switched off: not played, and nothing of it loaded; but one that a
+      // plugin in this stem listens to plays on, unheard
       tracks: project.tracks.map((t) =>
         mine.has(t.id)
           ? { ...t, channel: { ...t.channel, mute: false, solo: false } }
-          : { ...t, inactive: true, channel: { ...t.channel, solo: false } },
+          : heard.has(t.id) && !t.inactive
+            ? unheard(t)
+            : { ...t, inactive: true, channel: { ...t.channel, solo: false } },
       ),
     };
     return { name: group.name, file, tracks: group.tracks.map((t) => t.id), song };
@@ -118,6 +125,38 @@ function reached(project: Project, track: Track): Set<string> {
   };
   from(track.channel);
   return seen;
+}
+
+/** The plugins that work on a stem's sound: its tracks', those of the buses it gets to, and the master's. */
+function stemPlugins(project: Project, tracks: readonly Track[]): Plugin[] {
+  const buses = new Set<string>();
+  for (const t of tracks) for (const id of reached(project, t)) buses.add(id);
+  return [
+    ...tracks.flatMap((t) => t.channel.inserts),
+    ...project.buses.filter((b) => buses.has(b.id)).flatMap((b) => b.channel.inserts),
+    ...project.master.inserts,
+  ].filter((p) => !p.bypass);
+}
+
+/** The tracks (by id) that a stem's plugins listen to: their side chains' sources. */
+function listenedTo(project: Project, tracks: readonly Track[]): Set<string> {
+  const out = new Set<string>();
+  for (const p of stemPlugins(project, tracks)) {
+    const id = sidechainOf(p);
+    if (id && project.tracks.some((t) => t.id === id)) out.add(id);
+  }
+  return out;
+}
+
+/**
+ * A track played for a side chain alone: everything before its fader as in the mix (what the side
+ * chain hears), and nothing after it. It is muted (a mute is at once: a fader brought down takes a
+ * moment to get there, and a note at the very start would be heard on the way), with no sends from
+ * before the fader either.
+ */
+function unheard(t: Track): Track {
+  const { stage: _stage, ...channel } = t.channel;
+  return { ...t, channel: { ...channel, mute: true, solo: false, sends: [] } };
 }
 
 /** A plugin that turns the level up or down by how loud what reaches it is. */
@@ -151,6 +190,19 @@ export function stemWarnings(project: Project, by: StemsBy = 'tracks'): string[]
     out.push(
       `${plural(fx)} on ${bus.name} ${fx.length > 1 ? 'react' : 'reacts'} to ${plural(reaching.map((g) => g.name))} together. In the stems each goes through alone, so they won’t add up to the mix exactly.`,
     );
+  }
+  // a side chain from a bus: what reaches that bus isn't in every stem (a side chain from a track
+  // is: the track plays on in the stem, unheard)
+  const said = new Set<string>();
+  for (const group of groups) {
+    for (const p of stemPlugins(project, group.tracks)) {
+      const bus = project.buses.find((b) => b.id === sidechainOf(p));
+      if (!bus || said.has(p.id)) continue;
+      said.add(p.id);
+      out.push(
+        `${pluginDef(p.type)?.name ?? p.type} listens to the ${bus.name} bus (its side chain). In the stems of tracks that don’t reach that bus it hears nothing, so they won’t add up to the mix exactly: a side chain from a track does.`,
+      );
+    }
   }
   return out;
 }

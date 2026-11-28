@@ -206,3 +206,53 @@ describe('stems by stack', () => {
     expect(stemWarnings(p, 'stacks').join(' ')).toMatch(/reacts to Piano and Strings together/);
   });
 });
+
+describe('a side chain in a song’s stems', () => {
+  const keyed = (source: string) => ({ ...newPlugin('compressor'), settings: { sidechain: source } });
+
+  it('keeps the track a stem’s plugin listens to playing, unheard, in that stem alone', () => {
+    const p = song();
+    const [piano, bass, pad] = p.tracks as [Track, Track, Track];
+    bass.channel.inserts = [keyed(piano.id)];
+    piano.channel.sends = [{ bus: p.buses[0]?.id ?? '', level: -6, pre: true }];
+    piano.channel.automation = [
+      { param: 'volume', points: [[0, 0]], mode: 'read' },
+      { param: 'pan', points: [[0, 0.5]], mode: 'read' },
+    ];
+    const stems = stemSongs(p);
+    const inBass = stems[1]?.song.tracks.find((t) => t.id === piano.id);
+    expect(inBass?.inactive).toBeUndefined();
+    expect(inBass?.channel).toMatchObject({ mute: true, sends: [], solo: false });
+    expect(inBass?.regions).toBe(piano.regions);
+    // nothing in the pad's stem listens to it: off there, as ever
+    expect(stems[2]?.song.tracks.find((t) => t.id === piano.id)?.inactive).toBe(true);
+    expect(stems[2]?.song.tracks.find((t) => t.id === pad.id)?.inactive).toBeUndefined();
+    expect(stemWarnings(p)).toEqual(stemWarnings(song()));
+  });
+
+  it('does the same for a plugin on a bus the stem reaches and on the master, and not for a bypassed one', () => {
+    const p = song();
+    const [piano, bass, pad] = p.tracks as [Track, Track, Track];
+    const glue = newBus('Glue');
+    glue.channel.inserts = [keyed(piano.id)];
+    p.buses.push(glue);
+    bass.channel.output = glue.id;
+    expect(stemSongs(p)[1]?.song.tracks.find((t) => t.id === piano.id)?.inactive).toBeUndefined();
+    expect(stemSongs(p)[2]?.song.tracks.find((t) => t.id === piano.id)?.inactive).toBe(true);
+    p.master.inserts = [keyed(bass.id)];
+    expect(stemSongs(p)[2]?.song.tracks.find((t) => t.id === bass.id)?.inactive).toBeUndefined();
+    p.master.inserts = [{ ...keyed(bass.id), bypass: true }];
+    expect(stemSongs(p)[2]?.song.tracks.find((t) => t.id === bass.id)?.inactive).toBe(true);
+    expect(pad.inactive).toBeUndefined();
+  });
+
+  it('says so when a side chain comes from a bus: the stems won’t add up', () => {
+    const p = song();
+    const [, bass] = p.tracks as [Track, Track, Track];
+    const hall = p.buses[0];
+    bass.channel.inserts = [keyed(hall?.id ?? '')];
+    const said = stemWarnings(p).filter((w) => w.includes('side chain'));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain(`Compressor listens to the ${hall?.name} bus`);
+  });
+});

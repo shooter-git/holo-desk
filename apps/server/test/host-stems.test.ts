@@ -6,7 +6,16 @@ import { stemSongs } from '@holo/agent/edits';
 import { decodeWav, encodeWav, renderSession } from '@holo/engine';
 import { dataFolderSource } from '@holo/engine/node';
 import { bytesAccess, ZipFile } from '@holo/music';
-import { newBus, newPlugin, newProject, newRegion, newTrack, type Project, type Track } from '@holo/session';
+import {
+  newBus,
+  newPlugin,
+  newProject,
+  newRegion,
+  newTrack,
+  type Plugin,
+  type Project,
+  type Track,
+} from '@holo/session';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { HostBounces } from '../src/host-bounce.ts';
@@ -225,6 +234,60 @@ describe('stems asked of the host', () => {
       await app.close();
     }
   }, 180_000);
+
+  it('keep a side chain’s source playing, unheard: a bass that ducks to the keys still does, and the stems add up', async () => {
+    const s = song();
+    const [keys, bass] = s.tracks as [Track, Track];
+    bass.channel.inserts = [
+      {
+        ...newPlugin('compressor', { threshold: -40, ratio: 8, attack: 2, release: 90 }),
+        settings: { sidechain: keys.id },
+      },
+    ];
+    const nothing = {
+      instrument: () => Promise.reject(new Error('no packs here')),
+      sample: () => Promise.reject(new Error('no packs here')),
+      audio: () => Promise.reject(new Error('no audio here')),
+      impulse: () => Promise.reject(new Error('no packs here')),
+    };
+    const render = async (p: Project) =>
+      (await renderSession(p, nothing, { sampleRate: 48000, from: 0, to: BAR * 2, tail: 1, finish: false })).channels;
+    const mix = await render(s);
+    const stems = stemSongs(s);
+    expect(stems.map((x) => x.name)).toEqual(['Keys', 'Bass', 'Lead']);
+    // in the bass's stem the keys play on (not inactive), muted
+    const inBass = stems[1]?.song.tracks.find((t) => t.id === keys.id);
+    expect(inBass?.inactive).toBeUndefined();
+    expect(inBass?.channel.mute).toBe(true);
+    expect(inBass?.channel.sends).toEqual([]);
+    expect(stems[2]?.song.tracks.find((t) => t.id === keys.id)?.inactive).toBe(true);
+    const sum = mix.map((ch) => new Float64Array(ch.length));
+    const each: Float32Array[][] = [];
+    for (const stem of stems) {
+      const out = await render(stem.song);
+      each.push(out);
+      out.forEach((ch, c) => {
+        for (let i = 0; i < ch.length; i++)
+          (sum[c] as Float64Array)[i] = ((sum[c] as Float64Array)[i] as number) + (ch[i] as number);
+      });
+    }
+    let off = 0;
+    mix.forEach((ch, c) => {
+      for (let i = 0; i < ch.length; i++)
+        off = Math.max(off, Math.abs((ch[i] as number) - ((sum[c] as Float64Array)[i] as number)));
+    });
+    expect(off).toBeLessThan(1e-5);
+    // and the side chain was at work in it: the bass with nothing to listen to is another sound
+    bass.channel.inserts = [{ ...(bass.channel.inserts[0] as Plugin), settings: { sidechain: '' } }];
+    const plain = await render(stemSongs({ ...s, tracks: [...s.tracks] })[1]?.song as Project);
+    let differs = 0;
+    for (let i = 0; i < (plain[0] as Float32Array).length; i++)
+      differs = Math.max(
+        differs,
+        Math.abs(((plain[0] as Float32Array)[i] as number) - ((each[1]?.[0] as Float32Array)[i] as number)),
+      );
+    expect(differs).toBeGreaterThan(0.005);
+  }, 120_000);
 
   it('are refused for a song with nothing to hear', async () => {
     const dataDir = scratch();

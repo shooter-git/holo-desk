@@ -30,6 +30,7 @@ import {
 } from '@holo/session';
 import type { JobApi, PackSummary } from '../api.ts';
 import { bool, change, knobValues, need, num, obj, plural, str, type Tool, ToolError, trackRef } from './common.ts';
+import { SAMPLER_INSTRUMENT, SAMPLER_SETTINGS, sampleInstrumentRef, samplerSet } from './sampler.ts';
 import { joinOps, leaveOps, stackRef } from './stacks.ts';
 
 /**
@@ -38,6 +39,9 @@ import { joinOps, leaveOps, stackRef } from './stacks.ts';
  */
 export async function instrumentRef(api: JobApi, spec: string): Promise<Instrument> {
   const text = spec.trim();
+  // a Sampler: one of the song's own recordings (or an audio region's stretch of one), from the keys
+  const own = /^sample:\s*(.+)$/i.exec(text);
+  if (own) return sampleInstrumentRef(await api.song(), (own[1] as string).replace(/^"(.*)"$/, '$1'));
   const bare = text.replace(/^synth:\s*/i, '').replace(/^"(.*)"$/, '$1');
   const preset = SYNTH_PRESETS.find((p) => p.toLowerCase() === bare.toLowerCase());
   if (preset) return { type: 'synth', preset };
@@ -46,7 +50,7 @@ export async function instrumentRef(api: JobApi, spec: string): Promise<Instrume
   const [pack, name, extra] = text.split('/');
   if (!pack || !name || extra !== undefined)
     throw new ToolError(
-      `"${text}" isn't an instrument: use a built-in synth ("synth:Warm Pad") or an installed pack's "pack/name" (the instruments tool lists both)`,
+      `"${text}" isn't an instrument: use a built-in synth ("synth:Warm Pad"), an installed pack's "pack/name" (the instruments tool lists both), or "sample:RECORDING" for one of the song's recordings played from the keys`,
     );
   const packs = await api.packs();
   const found = packs.find((p) => p.id === pack);
@@ -74,16 +78,26 @@ function soundRef(packs: PackSummary[], spec: string): PackSound {
 }
 
 const describeInstrument = (i: Instrument): string =>
-  i.type === 'synth' ? `synth:${i.preset}` : i.type === 'sampler' ? `${i.pack}/${i.name}` : i.type;
+  i.type === 'synth'
+    ? `synth:${i.preset}`
+    : i.type === 'sampler'
+      ? `${i.pack}/${i.name}`
+      : i.type === 'sample'
+        ? 'a Sampler'
+        : i.type;
 
 export const trackAdd: Tool = {
   name: 'track_add',
   kind: 'change',
-  summary:
-    'Add an instrument track. "instrument" is a built-in synth ("synth:Soft Keys", "synth:Warm Pad", "synth:Fat Mono") or an installed pack\'s instrument ("vsco2/violins_pizz"); "sound" is instead a palette\'s ready-made sound ("pack/Sound name", with its effects, room and level). The instruments and packs tools list them. A new track sends a little to the song\'s first reverb bus. "stack" puts it in a track stack (and, when the stack has a bus, plays it through that bus: the reply says so). Example: {"name": "Counter-melody", "instrument": "synth:Soft Keys"}.',
+  summary: `Add an instrument track. "instrument" is a built-in synth ("synth:Soft Keys", "synth:Warm Pad", "synth:Fat Mono") or an installed pack's instrument ("vsco2/violins_pizz"); ${SAMPLER_INSTRUMENT}; "sound" is instead a palette's ready-made sound ("pack/Sound name", with its effects, room and level). The instruments and packs tools list them. A new track sends a little to the song's first reverb bus. "stack" puts it in a track stack (and, when the stack has a bus, plays it through that bus: the reply says so). Example: {"name": "Counter-melody", "instrument": "synth:Soft Keys"}.`,
   args: [
     { name: 'name', type: 'string', describe: "The track's name", required: true, maxLength: 60 },
-    { name: 'instrument', type: 'string', describe: 'synth:PRESET or pack/name', default: 'synth:Soft Keys' },
+    {
+      name: 'instrument',
+      type: 'string',
+      describe: 'synth:PRESET, pack/name or sample:RECORDING',
+      default: 'synth:Soft Keys',
+    },
     { name: 'sound', type: 'string', describe: "A palette's sound, pack/Sound name (instead of instrument)" },
     { name: 'volume', type: 'number', describe: 'Fader in dB (0 is unity)', min: -60, max: 12 },
     { name: 'pan', type: 'number', describe: '-1 (left) to 1 (right)', min: -1, max: 1 },
@@ -145,7 +159,7 @@ export const trackSet: Tool = {
   name: 'track_set',
   kind: 'change',
   summary:
-    'Change a track: its name, fader (volume in dB, 0 is unity), pan (-1 left … 1 right), mute, solo, record arm, instrument ("synth:PRESET" or "pack/name"), its place in the track list (1 is the top), its sends to buses ([{"bus": "Reverb", "level": -12}], in dB; -144 or less is off), the track stack it\'s in ("stack": a stack\'s name, or "none" to take it out; into a stack with a bus it plays through that bus, and out of one back to Stereo Out, which the reply says), or whether it\'s inactive (switched off: kept and still editable, but not played, loaded or recorded, which frees its CPU and memory; it\'s disarmed too). Example: {"track": "Strings", "volume": -4, "pan": -0.3}.',
+    'Change a track: its name, fader (volume in dB, 0 is unity), pan (-1 left … 1 right), mute, solo, record arm, instrument ("synth:PRESET", "pack/name" or "sample:RECORDING"), its place in the track list (1 is the top), its sends to buses ([{"bus": "Reverb", "level": -12}], in dB; -144 or less is off), the track stack it\'s in ("stack": a stack\'s name, or "none" to take it out; into a stack with a bus it plays through that bus, and out of one back to Stereo Out, which the reply says), or whether it\'s inactive (switched off: kept and still editable, but not played, loaded or recorded, which frees its CPU and memory; it\'s disarmed too). Example: {"track": "Strings", "volume": -4, "pan": -0.3}.',
   args: [
     { name: 'track', type: 'string', describe: 'The track: its name (or the start of it) or id', required: true },
     { name: 'name', type: 'string', describe: 'A new name', maxLength: 60 },
@@ -154,7 +168,7 @@ export const trackSet: Tool = {
     { name: 'mute', type: 'boolean', describe: 'Mute it' },
     { name: 'solo', type: 'boolean', describe: 'Solo it' },
     { name: 'armed', type: 'boolean', describe: 'Arm it to record live MIDI' },
-    { name: 'instrument', type: 'string', describe: 'synth:PRESET or pack/name' },
+    { name: 'instrument', type: 'string', describe: 'synth:PRESET, pack/name or sample:RECORDING' },
     { name: 'index', type: 'integer', describe: 'Its place in the track list, 1 at the top', min: 1 },
     // (a list, not an object keyed by bus name: a bus is often named in two words, and a model whose
     // harness can't send an argument's key with a space in it has its whole reply refused, see
@@ -414,16 +428,24 @@ export const kitSet: Tool = {
   name: 'kit_set',
   kind: 'change',
   summary:
-    'A sampled kit\'s (or multi-microphone instrument\'s) own knobs on a track: each microphone\'s level ("mic:room", "mic:overheads", in dB; -60 is off), "tune" (semitones) and "decay" (% of each hit\'s ring kept); and each pad\'s own, "pad:KEY:ID": level (dB), tune (semitones), pan (-1 to 1), drive (saturator, 0-100 %), character (0 soft, 1 hard), output (dB), curve (velocity: 0 dB, 1 cubic, 2 linear), range (dB, for dB), intensity (%, for cubic and linear), pitchEnv (semitones), pitchDecay (s), filter (0 off, 1 low-pass, 2 high-pass), cutoff (Hz), resonance (%), filterVelocity (%), play (0 one-shot, 1 gated). Without "knobs" it lists them (and the pads that sound their own way); with "knobs" ({"mic:room": -6, "decay": 70, "pad:38:drive": 40}) it sets them.',
+    'A sampled kit\'s (or multi-microphone instrument\'s) own knobs on a track: each microphone\'s level ("mic:room", "mic:overheads", in dB; -60 is off), "tune" (semitones) and "decay" (% of each hit\'s ring kept); and each pad\'s own, "pad:KEY:ID": level (dB), tune (semitones), pan (-1 to 1), drive (saturator, 0-100 %), character (0 soft, 1 hard), output (dB), curve (velocity: 0 dB, 1 cubic, 2 linear), range (dB, for dB), intensity (%, for cubic and linear), pitchEnv (semitones), pitchDecay (s), filter (0 off, 1 low-pass, 2 high-pass), cutoff (Hz), resonance (%), filterVelocity (%), play (0 one-shot, 1 gated). Without "knobs" it lists them (and the pads that sound their own way); with "knobs" ({"mic:room": -6, "decay": 70, "pad:38:drive": 40}) it sets them. ' +
+    SAMPLER_SETTINGS,
   args: [
     { name: 'track', type: 'string', describe: 'The track: its name (or the start of it) or id', required: true },
     { name: 'knobs', type: 'object', describe: 'Knob values by id, e.g. {"mic:room": -6, "decay": 70}' },
+    {
+      name: 'slice',
+      type: 'object',
+      describe: 'A Sampler: cut its recording, e.g. {"how": "hits"} or {"how": "even", "count": 8}',
+    },
   ],
   async run(ctx, args) {
     const project = await ctx.api.song();
     const track = trackRef(project, str(args, 'track'));
     const inst = track.instrument;
-    if (inst.type !== 'sampler') throw new ToolError(`${track.name} plays no sample-pack instrument`);
+    if (inst.type === 'sample') return samplerSet(ctx, project, track, inst, obj(args, 'knobs'), obj(args, 'slice'));
+    if (inst.type !== 'sampler')
+      throw new ToolError(`${track.name} plays no sample-pack instrument and isn't a Sampler`);
     const m = await ctx.api.instrument(inst.pack, inst.name);
     if (!m.pads?.length && m.pitched !== false && !m.mics?.length)
       throw new ToolError(`${inst.pack}/${inst.name} isn't a kit and has no microphones of its own`);

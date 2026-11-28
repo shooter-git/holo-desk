@@ -280,12 +280,10 @@ describe('stems asked of the host', () => {
     // and the side chain was at work in it: the bass with nothing to listen to is another sound
     bass.channel.inserts = [{ ...(bass.channel.inserts[0] as Plugin), settings: { sidechain: '' } }];
     const plain = await render(stemSongs({ ...s, tracks: [...s.tracks] })[1]?.song as Project);
+    const bassStem = (each[1] as Float32Array[])[0] as Float32Array;
     let differs = 0;
     for (let i = 0; i < (plain[0] as Float32Array).length; i++)
-      differs = Math.max(
-        differs,
-        Math.abs(((plain[0] as Float32Array)[i] as number) - ((each[1]?.[0] as Float32Array)[i] as number)),
-      );
+      differs = Math.max(differs, Math.abs(((plain[0] as Float32Array)[i] as number) - (bassStem[i] as number)));
     expect(differs).toBeGreaterThan(0.005);
   }, 120_000);
 

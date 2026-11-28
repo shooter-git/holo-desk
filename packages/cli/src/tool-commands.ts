@@ -420,6 +420,45 @@ export async function toolCommand(ctx: ToolCommandContext): Promise<void> {
       return;
     }
 
+    case 'sampler': {
+      // a Sampler track, through the agent's own tools: made as a track's instrument (track_add,
+      // track_set), its settings and its slices through kit_set
+      const how: Wording = { command: 'holo sampler' };
+      const action = ['show', 'make', 'set', 'slice'].includes(words[0] ?? '') ? (words.shift() as string) : 'show';
+      if (action === 'make') {
+        const from = flag('region') ?? flag('file');
+        if (!from) throw new Error('holo sampler make NAME --file RECORDING | --region REGION [--track T]');
+        const instrument = `sample:${from}`;
+        const onto = flag('track');
+        if (onto) say(await runTool(env, 'track_set', { track: onto, instrument }, how));
+        else say(await runTool(env, 'track_add', { name: words.join(' ') || `${from} Sampler`, instrument }, how));
+        return;
+      }
+      const track = words.shift() ?? '';
+      if (!track) throw new Error('Which track? holo sampler T');
+      if (action === 'show') {
+        say(await runTool(env, 'kit_set', { track }, how));
+        return;
+      }
+      if (action === 'set') {
+        const knobs: Record<string, string> = {};
+        for (const w of words) {
+          const eq = w.indexOf('=');
+          if (eq <= 0) throw new Error(`"${w}": settings are knob=value`);
+          knobs[w.slice(0, eq)] = w.slice(eq + 1);
+        }
+        say(await runTool(env, 'kit_set', { track, knobs }, how));
+        return;
+      }
+      const way = words.shift() ?? '';
+      const slice: Record<string, unknown> = { how: way };
+      if (way === 'even') slice.count = Number(words[0]);
+      if (way === 'at') slice.at = words.map(Number);
+      if (way === 'hits' && flag('sensitivity')) slice.sensitivity = Number(flag('sensitivity'));
+      say(await runTool(env, 'kit_set', { track, slice }, how));
+      return;
+    }
+
     case 'synth': {
       // (holo synth T --guide: every key of a whole patch)
       say(await runTool(env, 'synth_set', { track: words.join(' '), guide: true }, { command: 'holo synth' }));

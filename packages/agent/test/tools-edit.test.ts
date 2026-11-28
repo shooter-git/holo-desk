@@ -428,6 +428,79 @@ describe('automate', () => {
   });
 });
 
+describe('a Sampler, through track_add, track_set and kit_set', () => {
+  const withHits = () => fakeJobApi(editSong(), { hits: { aud_take: { seconds: 90, hits: [20.5, 21, 21.5] } } });
+  type Sample = Extract<Track['instrument'], { type: 'sample' }>;
+
+  it('is a track’s instrument: one of the song’s recordings, or the stretch an audio region plays', async () => {
+    const api = setup();
+    await call(api, 'track_add', { name: 'Chops', instrument: 'sample:take 3' });
+    const track = api.project.tracks.at(-1) as Track;
+    expect(track.name).toBe('Chops');
+    expect(track.instrument).toEqual({ type: 'sample', file: 'aud_take' });
+    // from a region: bars 5-8 at 92 bpm, 20 s into a 90 s recording
+    await call(api, 'track_set', { track: 'Pad', instrument: 'sample:Take' });
+    const fromRegion = trackOf(api, 'trk_pad').instrument as Sample;
+    const length = tickToSeconds(api.project.tempo, 4 * BAR);
+    expect(fromRegion).toMatchObject({ type: 'sample', file: 'aud_take' });
+    expect(fromRegion.params?.start).toBeCloseTo((20 / 90) * 100, 2);
+    expect(fromRegion.params?.end).toBeCloseTo(((20 + length) / 90) * 100, 2);
+    await call(api, 'track_set', { track: 'Pad', instrument: 'sample:aud_take' });
+    expect(trackOf(api, 'trk_pad').instrument).toEqual({ type: 'sample', file: 'aud_take' });
+    expect(await refused(api, 'track_set', { track: 'Pad', instrument: 'sample:nope' })).toMatch(
+      /No recording or audio region "nope" in the song. Recordings: Take 3.wav \(aud_take\)/,
+    );
+  });
+
+  it('shows and sets its settings through kit_set, by id or option name, within their ranges', async () => {
+    const api = setup();
+    await call(api, 'track_set', { track: 'Pad', instrument: 'sample:aud_take' });
+    const shown = (await call(api, 'kit_set', { track: 'Pad' })).text;
+    expect(shown).toContain('Pad: Sampler playing Take 3.wav (aud_take, 90 s)');
+    expect(shown).toContain('mode = Classic  (Mode: 0=Classic 1=One-shot 2=Slices)');
+    expect(shown).toContain('no slice points');
+    await call(api, 'kit_set', {
+      track: 'Pad',
+      knobs: { mode: 'One-shot', tune: -2, filter: 'Low-pass', cutoff: 1200 },
+    });
+    expect((trackOf(api, 'trk_pad').instrument as Sample).params).toEqual({
+      mode: 1,
+      tune: -2,
+      filter: 1,
+      cutoff: 1200,
+    });
+    expect(await refused(api, 'kit_set', { track: 'Pad', knobs: { tune: 40 } })).toMatch(/tune goes from -24 to 24/);
+    expect(await refused(api, 'kit_set', { track: 'Pad', knobs: { wobble: 1 } })).toMatch(/has no "wobble"/);
+    expect(await refused(api, 'kit_set', { track: 'Piano' })).toMatch(/isn't a Sampler/);
+  });
+
+  it('cuts its recording into slices: at its hits, evenly, where told, or not at all', async () => {
+    const api = withHits();
+    await call(api, 'track_set', { track: 'Pad', instrument: 'sample:Take' });
+    const hits = await call(api, 'kit_set', { track: 'Pad', slice: { how: 'hits', sensitivity: 70 } });
+    const inst = () => trackOf(api, 'trk_pad').instrument as Sample;
+    expect(inst().slices).toEqual([20.5, 21, 21.5]);
+    expect(inst().params?.mode).toBe(2);
+    expect(hits.text).toContain('4 slices, on keys 36 to 39');
+    // asked of the host for the stretch it plays, at that sensitivity
+    const asked = api.calls.find((c) => c.method === 'hits')?.args ?? [];
+    expect(asked[0]).toBe('aud_take');
+    expect(asked[1]).toMatchObject({ sensitivity: 70 });
+    expect((asked[1] as { from: number }).from).toBeCloseTo(20, 1);
+    await call(api, 'kit_set', { track: 'Pad', slice: { how: 'even', count: 4 } });
+    expect(inst().slices).toHaveLength(3);
+    await call(api, 'kit_set', { track: 'Pad', slice: { how: 'at', at: [22, 21.25] } });
+    expect(inst().slices).toEqual([21.25, 22]);
+    expect(await refused(api, 'kit_set', { track: 'Pad', slice: { how: 'at', at: [5] } })).toMatch(/outside that/);
+    await call(api, 'kit_set', { track: 'Pad', slice: { how: 'clear' } });
+    expect(inst().slices).toBeUndefined();
+    expect(await refused(api, 'kit_set', { track: 'Pad', slice: { how: 'even' } })).toMatch(
+      /"count" is how many pieces/,
+    );
+    expect(await refused(api, 'kit_set', { track: 'Pad', slice: { how: 'wild' } })).toMatch(/"slice" is/);
+  });
+});
+
 describe('synth_set', () => {
   it('sets any key of a whole patch on the FM synth and on Prism, beside their knobs', async () => {
     const fm = FM6_SOUNDS[0] as string;

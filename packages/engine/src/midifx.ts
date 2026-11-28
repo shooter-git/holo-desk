@@ -695,6 +695,52 @@ interface Strummed {
   art: number;
 }
 
+/** What shapes a Chord Trigger's chord (its settings, read). */
+export interface ChordShape {
+  shape: readonly number[];
+  inKey: boolean;
+  /** Notes of a chord found in the key: 3, 4 or 5. */
+  size: number;
+  key: number;
+  steps: readonly number[];
+  inversion: number;
+  voicing: number;
+  bass: boolean;
+}
+
+/** A Chord Trigger's settings as the chord they make. */
+export function chordShape(p: Record<string, number>): ChordShape {
+  const v = (id: string) => paramValue('chord', p, id);
+  const { key, steps } = scaleOf(p, 'chord');
+  return {
+    shape: (CHORD_SHAPES[Math.round(v('chord'))] ?? CHORD_SHAPES[0])?.steps ?? [0, 4, 7],
+    inKey: v('mode') >= 0.5,
+    size: 3 + Math.round(v('size')),
+    key,
+    steps,
+    inversion: Math.round(v('inversion')),
+    voicing: Math.round(v('voicing')),
+    bass: v('bass') >= 0.5,
+  };
+}
+
+/** The chord a key plays, low to high, each pitch once and in range (into `notes`, which is emptied first). */
+export function chordNotes(pitch: number, c: ChordShape, notes: number[] = []): number[] {
+  notes.length = 0;
+  if (c.inKey) for (let k = 0; k < c.size; k++) notes.push(scaleStep(pitch, k * 2, c.key, c.steps));
+  else for (const s of c.shape) notes.push(pitch + s);
+  for (let k = 0; k < c.inversion && k < notes.length - 1; k++) notes[k] = (notes[k] as number) + 12;
+  notes.sort((a, b) => a - b);
+  if (c.voicing === 1 && notes.length >= 3) notes[notes.length - 2] = (notes[notes.length - 2] as number) - 12;
+  else if (c.voicing === 2) for (let k = 1; k < notes.length; k += 2) notes[k] = (notes[k] as number) + 12;
+  if (c.bass) notes.push(pitch - 12);
+  notes.sort((a, b) => a - b);
+  let kept = 0;
+  for (const n of notes) if (n >= 0 && n <= 127 && (kept === 0 || notes[kept - 1] !== n)) notes[kept++] = n;
+  notes.length = kept;
+  return notes;
+}
+
 /**
  * Chord Trigger: one key plays a chord. Fixed, the same chord shape on every key (a major triad, a
  * minor seventh…); In key, the chord the scale has on that note (thirds stacked within the key: a
@@ -703,15 +749,15 @@ interface Strummed {
  * root an octave below. Strum rolls the chord, a note every so many milliseconds, up, down or turn
  * about. The key struck keeps its own velocity; the notes added take a share of it.
  */
-class ChordTrigger implements MidiEffect {
-  private shape: readonly number[] = [0, 4, 7];
-  private inKey = false;
-  private size = 3;
-  private key = 0;
-  private steps: readonly number[] = [0, 2, 4, 5, 7, 9, 11];
-  private inversion = 0;
-  private voicing = 0;
-  private bass = false;
+class ChordTrigger implements MidiEffect, ChordShape {
+  shape: readonly number[] = [0, 4, 7];
+  inKey = false;
+  size = 3;
+  key = 0;
+  steps: readonly number[] = [0, 2, 4, 5, 7, 9, 11];
+  inversion = 0;
+  voicing = 0;
+  bass = false;
   private strum = 0;
   private direction = 0;
   private velScale = 0.85;
@@ -726,36 +772,14 @@ class ChordTrigger implements MidiEffect {
   }
   setParams(p: Record<string, number>): void {
     const v = (id: string) => paramValue('chord', p, id);
-    this.shape = (CHORD_SHAPES[Math.round(v('chord'))] ?? CHORD_SHAPES[0])?.steps ?? [0, 4, 7];
-    this.inKey = v('mode') >= 0.5;
-    this.size = 3 + Math.round(v('size'));
-    const { key, steps } = scaleOf(p, 'chord');
-    this.key = key;
-    this.steps = steps;
-    this.inversion = Math.round(v('inversion'));
-    this.voicing = Math.round(v('voicing'));
-    this.bass = v('bass') >= 0.5;
+    Object.assign(this, chordShape(p));
     this.strum = (v('strum') / 1000) * this.host.sr;
     this.direction = Math.round(v('direction'));
     this.velScale = v('velocity') / 100;
   }
-  /** The chord on a key, low to high, into `notes` (the key struck first among equals). */
+  /** The chord on a key, low to high, into `notes`. */
   private build(pitch: number): number[] {
-    const notes = this.notes;
-    notes.length = 0;
-    if (this.inKey) for (let k = 0; k < this.size; k++) notes.push(scaleStep(pitch, k * 2, this.key, this.steps));
-    else for (const s of this.shape) notes.push(pitch + s);
-    for (let k = 0; k < this.inversion && k < notes.length - 1; k++) notes[k] = (notes[k] as number) + 12;
-    notes.sort((a, b) => a - b);
-    if (this.voicing === 1 && notes.length >= 3) notes[notes.length - 2] = (notes[notes.length - 2] as number) - 12;
-    else if (this.voicing === 2) for (let k = 1; k < notes.length; k += 2) notes[k] = (notes[k] as number) + 12;
-    if (this.bass) notes.push(pitch - 12);
-    notes.sort((a, b) => a - b);
-    // (in range, and each pitch once)
-    let kept = 0;
-    for (const n of notes) if (n >= 0 && n <= 127 && (kept === 0 || notes[kept - 1] !== n)) notes[kept++] = n;
-    notes.length = kept;
-    return notes;
+    return chordNotes(pitch, this, this.notes);
   }
   process(input: EventList, output: EventList, n: number): void {
     // what a strum still owes, due in this block

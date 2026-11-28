@@ -57,6 +57,7 @@ import {
   SCOPE_FLOATS,
   type SeatSpec,
   sampleScale,
+  scopeTag,
   type TempoSegment,
   type ToWorklet,
   TR_FINE_CLOCK,
@@ -368,6 +369,8 @@ class Strip {
   /** The plugin whose window is open, and its own gain reduction. */
   watch = '';
   watchGr = 0;
+  /** That plugin's mark on its readings (scopeTag). */
+  watchTag = 0;
   /** Lanes taken once a block (mute, plugins); the fader, balance, sends and distance move every frame. */
   lanes: Lane[] = [];
   private autoMute = false;
@@ -1400,7 +1403,10 @@ export class EngineCore implements Host {
       case 'watch': {
         const strip =
           msg.num === 0 ? this.master : (this.tracks.get(msg.num) ?? this.buses.find((b) => b.num === msg.num));
-        if (strip) strip.watch = msg.plugin;
+        if (strip) {
+          strip.watch = msg.plugin;
+          strip.watchTag = scopeTag(msg.plugin);
+        }
         // (the window just opened: its readings, when it has them, come from this strip)
         this.scoped = strip ?? null;
         (this.meters ?? this.fallbackMeters)[SCOPE_AT] = 0;
@@ -1638,7 +1644,7 @@ export class EngineCore implements Host {
       m[SCOPE_AT] = 0;
       return;
     }
-    m[SCOPE_AT] = 1;
+    m[SCOPE_AT] = s.watchTag;
     const count = Math.min(scope.length, SCOPE_FLOATS - 1);
     for (let i = 0; i < count; i++) m[SCOPE_AT + 1 + i] = scope[i] as number;
   }

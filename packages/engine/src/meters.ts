@@ -18,7 +18,7 @@ const dbOf = (x: number): number => (x > 1e-6 ? DB * Math.log(x) : FLOOR_DB);
 const TUNER_LOW = 27;
 const TUNER_HIGH = 1500;
 /** How unlike itself a wave may be a period later and still be called a pitch (YIN's threshold). */
-const TUNER_CLEAR = 0.15;
+const TUNER_CLEAR = 0.2;
 
 /** The tuner's readings: the pitch (Hz; 0: none), how clear it is (0–1), the level (dB), and the A it tunes to (Hz). */
 export const TUNER_SCOPE = 4;
@@ -135,26 +135,25 @@ export class Tuner implements Effect {
     this.tau = tau;
     if (tau <= maxTau + 1) return;
     this.tau = 0;
-    // the first period whose difference, set against the mean of those before it, dips under the
-    // threshold, followed to the bottom of its dip
+    // each period's difference set against the mean of those before it: near 0 where the wave repeats
     let running = 0;
-    let found = -1;
-    let depth = 1;
+    let lowest = 1;
     for (let t = 1; t <= maxTau; t++) {
       running += diff[t] as number;
       const v = running > 0 ? ((diff[t] as number) * t) / running : 1;
-      if (t < this.minTau || v >= TUNER_CLEAR) continue;
-      // down to the bottom
+      diff[t] = v;
+      if (t >= this.minTau && v < lowest) lowest = v;
+    }
+    // the shortest period that repeats about as well as the best one does (a sound with a strong
+    // octave in it half repeats at half its period: that dip is there, but it isn't as deep)
+    let found = -1;
+    let depth = 1;
+    const enough = Math.min(TUNER_CLEAR, lowest + 0.04);
+    for (let t = Math.max(2, this.minTau); t < maxTau; t++) {
+      const v = diff[t] as number;
+      if (v > enough || v > (diff[t - 1] as number) || v > (diff[t + 1] as number)) continue;
       found = t;
       depth = v;
-      let sum = running;
-      for (let u = t + 1; u <= maxTau; u++) {
-        sum += diff[u] as number;
-        const nv = sum > 0 ? ((diff[u] as number) * u) / sum : 1;
-        if (nv >= depth) break;
-        found = u;
-        depth = nv;
-      }
       break;
     }
     if (found < 0) {

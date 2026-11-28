@@ -36,6 +36,13 @@ const SLOT_NAMES: Record<string, string> = {
   scale: 'Scale',
   velocity: 'Velocity',
   drummer: 'Drummer',
+  dyneq: 'Dyn EQ',
+  multiband: 'Multiband',
+  transient: 'Transient',
+  autofilter: 'Filter',
+  pitchshift: 'Shifter',
+  chord: 'Chord',
+  repeat: 'Repeat',
 };
 
 export function slotName(type: string, name: string): string {

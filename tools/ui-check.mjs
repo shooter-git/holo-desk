@@ -1574,7 +1574,12 @@ function commands(page, layout, press, agentOn = false) {
       await open();
       await field().fill('mix');
     },
-    shut,
+    // (with the agent on, what's typed stays through the bar closing: emptied, as a search that's done
+    // with is, so the views after this one open on an empty field)
+    async () => {
+      await field().fill('');
+      await shut();
+    },
     checks,
   ];
   if (layout === 'phone-portrait') return [[name, open, shut, checks], typed];

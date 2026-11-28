@@ -468,7 +468,8 @@ is hidden (`kept-place.ts`: the open song's, one place); the studio's first song
 a link named a bar. What was selected in changes the host didn't have (a track made just before the
 page went) is selected again once they're back. And what's typed to the agent is kept as it's typed
 (`kept-words.ts`, by song, with the agent on): it's back in the field when the bar next opens on that
-song. A request sent is kept until the host answers; one never answered is looked for in the song's
+song, whether the page went or the bar was only closed to look something up in the studio. Sending
+it, running a command or emptying the field lets it go. A request sent is kept until the host answers; one never answered is looked for in the song's
 conversation as the bar opens, and if the host doesn't have it either, its words go back in the field
 to be sent again (the field says so; the files that went with it are added again). Nothing is sent
 again by itself.

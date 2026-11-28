@@ -6,7 +6,8 @@
  * before the request reached the host (its files are sent first, which takes a while). So:
  *
  * - what's typed is kept as it's typed, by song, and is back in the field when the bar next opens on
- *   that song (closing the bar lets it go, as it always did);
+ *   that song (it stays through the bar closing: sending it, running a command or emptying the field
+ *   is what lets it go);
  * - a request sent is kept until the host answers. One still here when the bar opens was never
  *   answered: if the song's conversation doesn't have it either, its words go back in the field to be
  *   sent again.

@@ -11,6 +11,11 @@
 //     one Undo takes it out again;
 //   - a request while away: the studio's page is closed while the request works; its change is saved
 //     on the host, the reply waits, and the studio that comes back has both;
+//   - a reload of the page (a phone's browser does it by itself when the page takes too much memory):
+//     what was typed in the bar is back in it; a request sent as the page went, which the host never
+//     got, is back too, the field saying so, and sent again it's done; one the host did get isn't
+//     offered again; the studio is where it was, its playhead and its selected track; and a change the
+//     host hadn't saved yet is back, with the new track it made selected again;
 //   - a restart of HO[LO]: while a request works HO[LO] says it's busy (an update waits for it); stopped
 //     under it and started again, the request reads as cut short, saying why, and carries on by itself
 //     once the runner is back, as one exchange; a reply that was waiting for the user's OK still shows
@@ -197,6 +202,117 @@ const SCENARIOS = {
     await back.locator('.cb-bar').first().click();
     await back.locator('.talk-page', { hasText: 'Added strings while you were away' }).waitFor();
     await back.close();
+  },
+
+  /** The browser reloads the page: what was typed, a request it hadn't sent yet, and the studio's place come back. */
+  async reload({ ctx, id, token }) {
+    const typed = 'standin: track_add {"name": "Bass"}; finish Added a bass';
+    const requests = '**/api/agent/requests';
+    const bar = async (page) => {
+      if (!(await page.locator('.talk-page').count())) await page.locator('.cb-bar').first().click();
+      await field(page).waitFor();
+    };
+    const send = (page) => page.locator('.talk-page [role=option]', { hasText: 'Ask the agent' }).first().click();
+    const again = async (page) => {
+      await page.reload();
+      await page.getByRole('button', { name: 'Start the studio' }).click();
+      await page.locator('.track-row').first().waitFor();
+    };
+    const turns = async () => (await api(`/api/agent/threads/${id}`, { token })).thread?.turns ?? [];
+    // what the page sends there gets no answer until the page has gone: with `reaches`, the host has it
+    // all the same; without, it never does (`only`: just the requests made that way)
+    let gone = () => {};
+    let holding = '';
+    const hold = async (page, where, reaches, only = null) => {
+      holding = where;
+      const held = new Promise((ok) => {
+        gone = ok;
+      });
+      await page.route(where, async (route) => {
+        if (only && route.request().method() !== only) return route.continue();
+        if (reaches) await route.fetch().catch(() => {});
+        await held;
+        await route.abort().catch(() => {});
+      });
+    };
+    const letGo = async (page) => {
+      gone();
+      await page.unroute(holding);
+    };
+    const page = await open(ctx, id);
+
+    // typed and not sent: back in the field
+    await bar(page);
+    await field(page).fill(typed);
+    await again(page);
+    await bar(page);
+    await until('what was typed didn’t come back', async () => (await field(page).inputValue()) === typed);
+
+    // sent, and the page goes before the host has it: its words are back, the field says why, and the
+    // host was never asked
+    await hold(page, requests, false);
+    await send(page);
+    await until('the field kept the request it sent', async () => (await field(page).inputValue()) === '');
+    await again(page);
+    await letGo(page);
+    await bar(page);
+    await until(
+      'a request the host never got didn’t come back',
+      async () => (await field(page).inputValue()) === typed,
+    );
+    await page.locator('.talk-page .bar-note', { hasText: 'wasn’t sent before the page reloaded' }).waitFor();
+    if ((await turns()).length) throw new Error('the host has a request the page never sent');
+    await send(page);
+    await page.locator('.talk-page .reply', { hasText: 'Added a bass' }).waitFor();
+    await track(page, 'Bass').waitFor();
+
+    // sent, and the page goes after the host has it (its answer never read): it isn't offered again
+    const second = 'standin: track_add {"name": "Strings"}; finish Added strings';
+    await hold(page, requests, true);
+    await field(page).fill(second);
+    await send(page);
+    await until('the host never got the request', async () => (await turns()).some((t) => t.request === second));
+    await again(page);
+    await letGo(page);
+    await bar(page);
+    await page.locator('.talk-page .reply', { hasText: 'Added strings' }).waitFor();
+    await track(page, 'Strings').waitFor();
+    if ((await field(page).inputValue()) !== '') throw new Error('a request the host had was put back in the field');
+    if ((await turns()).filter((t) => t.request === second).length !== 1)
+      throw new Error('a request the host had was sent again');
+
+    // the studio's place: the selected track and the playhead are where they were
+    await track(page, 'Bass').click();
+    await page.evaluate(() => document.activeElement?.blur());
+    for (let i = 0; i < 3; i++) await page.keyboard.press('.');
+    const position = async () => (await page.locator('.value.pos').first().textContent())?.trim();
+    // (three bars on: bar 4)
+    const at = await until('the playhead didn’t move to try the reload', async () => {
+      const now = await position();
+      return now && /^4\b/.test(now) ? now : null;
+    });
+    // (kept a moment after a move)
+    await sleep(600);
+    await again(page);
+    await until(`the playhead wasn’t back at ${at}`, async () => (await position()) === at);
+    await page.locator('.track-row.selected div.name[title="Bass"]').waitFor();
+
+    // work the host never got (the page goes before it's saved): it's back, what was selected in it is
+    // selected again, and it's saved now
+    await hold(page, `**/api/projects/${id}`, false, 'PUT');
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press('Control+Alt+n');
+    await page.locator('.track-row.selected div.name[title="Soft Keys"]').waitFor();
+    await sleep(600);
+    if ((await songTracks(id)).includes('Soft Keys')) throw new Error('the host has a change that was held back');
+    await again(page);
+    await letGo(page);
+    await page.locator('.track-row.selected div.name[title="Soft Keys"]').waitFor();
+    await until('work brought back after a reload was never saved', async () =>
+      (await songTracks(id)).includes('Soft Keys'),
+    );
+    await until(`the playhead wasn’t still at ${at}`, async () => (await position()) === at);
+    await page.close();
   },
 
   /** A request that fails in passing is tried again: it carries on, as one exchange and one undo step. */

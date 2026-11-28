@@ -78,6 +78,8 @@ import {
   showNow,
   splitAtPlayhead,
   takeLinkedTick,
+  takeSightBack,
+  tracksSeenAt,
   updateChannel,
   updateTrack,
 } from '../app/actions.ts';
@@ -1707,15 +1709,23 @@ export function TracksArea() {
   // the gesture under way ends with the component
   useEffect(() => () => gesture.current?.abort(), []);
 
-  // a link to a bar: start the view a bar before it
+  // a link to a bar: start the view a bar before it. Else, on a page that opened again where it was
+  // (a reload), the view starts scrolled as it was
   useEffect(() => {
     if (!project) return;
     const at = takeLinkedTick();
+    const back = takeSightBack();
     if (at !== null) {
       tracksView.x = Math.max(0, at - ticksPerBar(project.meter[0] ?? { num: 4, den: 4 }));
       tracksView.emit();
+    } else if (back) {
+      tracksView.x = back.x;
+      tracksView.y = back.y;
+      tracksView.emit();
     }
   }, [project]);
+  // how far the view is scrolled is kept for such a page (app/kept-place.ts)
+  useEffect(() => tracksView.subscribe(() => tracksSeenAt(tracksView.x, tracksView.y)), []);
 
   /** How far the list scrolls: read as it's asked, so a gesture under way goes by the song as it is now. */
   const maxScrollY = () => {

@@ -15,6 +15,7 @@ import { IDLE_MS, patiently } from './api.ts';
 import type { Ready } from './attach.ts';
 import { type Command, selectionSpan } from './commands.ts';
 import { diskSize } from './disk-size.ts';
+import { forgetWords, type Held, heard, keepSending, neverArrived, type Sending, unanswered } from './kept-words.ts';
 import { shownNoteView } from './note-view.ts';
 import { type AppState, store as studio } from './store.ts';
 
@@ -1627,6 +1628,14 @@ export async function ask(
     Object.values(state.jobs).some((j) => j.project === project && isLive(j.state)) ||
     (state.thread?.project === project && state.thread.queue.length > 0);
   if (!waits) agent.dispatch({ type: 'sending', project, request, at });
+  // kept on this device until the host answers: a page the browser reloads meanwhile has its words still
+  const kept = keepSending({ project, text: request, at, files: files.length });
+  if (kept) onTheirWay.add(kept);
+  const answered = () => {
+    if (kept) onTheirWay.delete(kept);
+    // (a page on its way out is told its requests failed: that one's words stay kept)
+    if (!leaving) heard(kept);
+  };
   try {
     const attachments: string[] = [];
     for (const f of files) attachments.push(await upload(await f, project));
@@ -1638,6 +1647,7 @@ export async function ask(
       queue: true,
       ...(attachments.length ? { attachments } : {}),
     });
+    answered();
     if (answer.job) {
       agent.dispatch({
         type: 'sent',
@@ -1649,10 +1659,44 @@ export async function ask(
     await loadThread(project, barShows(project));
     return null;
   } catch (err) {
+    answered();
     if (waits) return (err as Error).message;
     agent.dispatch({ type: 'refused', project, request, error: (err as Error).message, at });
     return null;
   }
+}
+
+/** The requests this page is sending now (the host hasn't answered yet): they aren't lost ones. */
+const onTheirWay = new Set<string>();
+/** The page is going (closed, reloaded, left): what fails from here on isn't an answer. */
+let leaving = false;
+// (where there's a page: a test has none)
+globalThis.addEventListener?.('pagehide', () => {
+  leaving = true;
+});
+// (a page kept whole and shown again carries on)
+globalThis.addEventListener?.('pageshow', () => {
+  leaving = false;
+});
+
+/**
+ * The requests typed on a song that never reached the host (the page was reloaded while they were on
+ * their way), taken: their words go back in the field. Null while the song's conversation hasn't been
+ * read (it's what says whether the host has them); read, the ones it has are let go.
+ */
+export function takeLostRequests(project: string): Sending[] | null {
+  if (!isOn(state) || state.thread?.project !== project) return null;
+  const waiting = unanswered(project).filter((s) => !onTheirWay.has(s.id));
+  if (!waiting.length) return [];
+  const held: Held[] = [
+    ...state.thread.turns.map((t) => ({ text: t.request, at: t.at })),
+    ...state.thread.queue.map((q) => ({ text: q.text, at: q.at })),
+    ...Object.values(state.jobs)
+      .filter((j) => j.project === project)
+      .map((j) => ({ text: j.request, at: j.started })),
+  ];
+  for (const s of waiting) heard(s.id);
+  return neverArrived(waiting, held);
 }
 
 /**
@@ -1762,6 +1806,8 @@ export async function doneListening(job: string): Promise<void> {
 /** "Start a new conversation": the song's next request starts afresh. */
 export async function newConversation(project: string): Promise<void> {
   await call('POST', `/api/agent/threads/${encodeURIComponent(project)}/reset`);
+  // (what was on its way in the old conversation isn't looked for in the new one)
+  for (const s of unanswered(project)) if (!onTheirWay.has(s.id)) heard(s.id);
   agent.dispatch({ type: 'reset', project });
   agent.dispatch({ type: 'choosing', project: null });
 }
@@ -1769,6 +1815,7 @@ export async function newConversation(project: string): Promise<void> {
 /** This device was removed: its token goes, and so does everything of the agent's. */
 function deviceRemoved(): void {
   forgetToken();
+  forgetWords(null);
   agent.dispatch({ type: 'removed' });
   tokenChanged();
 }

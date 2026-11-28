@@ -7,7 +7,7 @@
  * In the bar it's one line; in the page it grows with what's typed, to six lines, and Shift Enter
  * starts a new one.
  */
-import { AudioLines, FileMusic, FileText, Image as ImageIcon, Music, X } from 'lucide-react';
+import { AudioLines, FileMusic, FileText, Image as ImageIcon, Music, Paperclip, X } from 'lucide-react';
 import {
   type ClipboardEvent,
   type DragEvent,
@@ -119,6 +119,8 @@ export interface CommandFieldState {
   query: string;
   setQuery: (q: string) => void;
   chips: Chip[];
+  /** Files picked to go with the next request (the field's own button, on a touch screen). */
+  attach: (files: File[]) => void;
   takeOff: (key: number) => void;
   /** A file turned away, said under the field (no toast). */
   note: string;
@@ -410,6 +412,7 @@ export function useCommandField({ mode }: { mode: FieldMode }): CommandFieldStat
       setActive(0);
     },
     chips,
+    attach: take,
     takeOff: (key) => setChips((all) => all.filter((x) => x.key !== key)),
     note,
     dropping,
@@ -432,6 +435,11 @@ export function useCommandField({ mode }: { mode: FieldMode }): CommandFieldStat
 /**
  * The field: the slash, the files going with the request, then what's typed. In the bar one line; in
  * the page (`multiline`), it grows with the words to six lines and then scrolls.
+ *
+ * On a touch screen, with the agent on, a button at its end picks files to go with the request: there
+ * nothing can be dropped on the field, and little can be pasted. It opens the device's own chooser (a
+ * phone's offers its photos, its camera and its files); what HO[LO] doesn't take is said under the
+ * field, as for a file dropped.
  */
 export function CommandField({
   f,
@@ -445,15 +453,17 @@ export function CommandField({
   onBlur?: () => void;
 }) {
   const box = f.field as RefObject<HTMLTextAreaElement | null>;
+  const picker = useRef<HTMLInputElement>(null);
+  const picks = f.on && f.project !== null && isTouch();
   // the page's field is as tall as its words, to its most (six lines, or three on a phone on its side
   // with its keyboard up: the style's max-height)
-  // biome-ignore lint/correctness/useExhaustiveDependencies: measured again as the words change
+  // biome-ignore lint/correctness/useExhaustiveDependencies: measured again as the words change, and as files come and go (they change its room and its padding)
   useLayoutEffect(() => {
     const el = box.current;
     if (!multiline || !el) return;
     el.style.height = 'auto';
     el.style.height = `${el.scrollHeight}px`;
-  }, [multiline, f.query]);
+  }, [multiline, f.query, f.chips.length]);
   const common = {
     role: 'combobox',
     'aria-label': f.on ? 'Ask, or search commands' : 'Search commands',
@@ -501,6 +511,33 @@ export function CommandField({
           {...common}
           onChange={(e) => f.setQuery(e.target.value)}
         />
+      )}
+      {picks && (
+        <>
+          {/* (any kind may be picked: a phone greys out what a list of kinds doesn't know, a MusicXML
+              file among them, and what HO[LO] doesn't take is said under the field) */}
+          <input
+            ref={picker}
+            type="file"
+            multiple
+            hidden
+            onChange={(e) => {
+              const files = [...(e.target.files ?? [])];
+              // (the same file can be picked again after it's taken off)
+              e.target.value = '';
+              if (files.length) f.attach(files);
+            }}
+          />
+          <button
+            type="button"
+            className="att-add"
+            title="Attach a file"
+            aria-label="Attach a file"
+            onClick={() => picker.current?.click()}
+          >
+            <Paperclip aria-hidden="true" />
+          </button>
+        </>
       )}
     </div>
   );

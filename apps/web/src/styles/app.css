@@ -4500,6 +4500,39 @@ button.list-item {
   height: 12px;
 }
 
+/* on a touch screen: the button that picks files to go with the request, at the field's end (it stays
+   there, on the last line, when chips wrap the field) */
+.convo .att-add {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  align-self: flex-end;
+  width: 40px;
+  height: 40px;
+  margin: 0 -8px 4px auto;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.convo .att-add:active {
+  background: var(--bg-5);
+  color: var(--text);
+}
+
+.convo .att-add svg {
+  width: 19px;
+  height: 19px;
+}
+
+.convo .field.has-chips .att-add {
+  margin-bottom: -4px;
+}
+
 /* a file dragged over the bar: it's where it can be let go */
 .convo.dropping {
   outline: 1px dashed var(--accent);

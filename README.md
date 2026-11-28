@@ -451,7 +451,8 @@ Settings, what's left shows in one place only: the line at the top of the agent'
 
 Type a request and press Enter. A picture, a recording, a MIDI or MusicXML file or a text file dropped
 or pasted on the bar goes with it (a picture is redrawn on your device first, without its location
-data). The reply is a sentence or two under the field, with a button when the agent needs your click:
+data). On a phone or a tablet, the paperclip at the field's end picks them: from your photos, your
+camera or your files. The reply is a sentence or two under the field, with a button when the agent needs your click:
 to install a pack, send the song to its creation or have the creation render it, bounce the song or export its stems, share
 the screen, take a photo or record from the microphone. Under the reply the agent shows what you'll want
 to do next with its work, composed in the studio's own buttons, switches, sliders and lists: play the

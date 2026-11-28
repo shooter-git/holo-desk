@@ -17,6 +17,9 @@
 //     got, is back too, the field saying so, and sent again it's done; one the host did get isn't
 //     offered again; the studio is where it was, its playhead and its selected track; and a change the
 //     host hadn't saved yet is back, with the new track it made selected again;
+//   - files picked on a touch screen: the field has a button there (a desktop's has none), which opens
+//     the device's chooser for any number of files; those picked show in the field, one HO[LO] doesn't
+//     take is turned away with why, and the request goes with the rest;
 //   - a restart of HO[LO]: while a request works HO[LO] says it's busy (an update waits for it); stopped
 //     under it and started again, the request reads as cut short, saying why, and carries on by itself
 //     once the runner is back, as one exchange; a reply that was waiting for the user's OK still shows
@@ -327,6 +330,75 @@ const SCENARIOS = {
     );
     await until(`the playhead wasn’t still at ${at}`, async () => (await position()) === at);
     await page.close();
+  },
+
+  /** On a touch screen, the field's own button picks the files that go with a request. */
+  async attach({ ctx, id, token, device }) {
+    // a 2 × 2 picture, and a few words
+    const picture = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGP4z8DAAMIM/4EAAB/uBfsL2WiLAAAAAElFTkSuQmCC',
+      'base64',
+    );
+    const files = [
+      { name: 'page.png', mimeType: 'image/png', buffer: picture },
+      { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('slower in the bridge') },
+    ];
+    // a desktop has no such button: a file is dropped or pasted there
+    const desk = await open(ctx, id);
+    await desk.locator('.cb-bar').first().click();
+    await field(desk).waitFor();
+    if (await desk.locator('.att-add').count()) throw new Error('a desktop’s field has the button too');
+    await desk.close();
+
+    // a phone, as the same device
+    const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    await phone.addInitScript(
+      ([t, d]) => {
+        try {
+          localStorage.setItem('holo:agent-token', t);
+          localStorage.setItem('holo:agent-device', d);
+        } catch {
+          // (a document with no storage of its own)
+        }
+      },
+      [token, device.id],
+    );
+    try {
+      const page = await phone.newPage();
+      page.setDefaultTimeout(15_000);
+      const thrown = [];
+      page.on('pageerror', (e) => thrown.push(e.message));
+      await page.goto(`${base}/?project=${id}`);
+      await page.getByRole('button', { name: 'Start the studio' }).tap();
+      await page.locator('.track-row').first().waitFor();
+      await page.locator('button[aria-label^="Commands"]:visible').first().tap();
+      await field(page).waitFor();
+      const button = page.locator('.talk-page .att-add');
+      await button.waitFor();
+      // the button opens the device's chooser, for any number of files
+      const [chooser] = await Promise.all([page.waitForEvent('filechooser'), button.tap()]);
+      if (!chooser.isMultiple()) throw new Error('the chooser takes one file only');
+      await chooser.setFiles(files);
+      const chips = page.locator('.talk-page .field .att');
+      await until('the files picked aren’t in the field', async () => (await chips.count()) === 2);
+      // one HO[LO] doesn't take is turned away, and the field says why
+      const [again] = await Promise.all([page.waitForEvent('filechooser'), button.tap()]);
+      await again.setFiles([{ name: 'clip.mov', mimeType: 'video/quicktime', buffer: Buffer.from('not taken') }]);
+      await page.locator('.talk-page .bar-note', { hasText: 'can’t go with a request' }).waitFor();
+      if ((await chips.count()) !== 2) throw new Error('a file HO[LO] doesn’t take went in the field');
+      // sent: both go with the request
+      const sent = page.waitForRequest((r) => r.url().endsWith('/api/agent/requests') && r.method() === 'POST');
+      await field(page).fill('standin: finish Read them both');
+      await page.locator('.talk-page [role=option]', { hasText: 'Ask the agent' }).first().tap();
+      const went = (await sent).postDataJSON();
+      if (went.attachments?.length !== 2)
+        throw new Error(`the request went with ${went.attachments?.length ?? 0} files, not the 2 picked`);
+      await page.locator('.talk-page .reply', { hasText: 'Read them both' }).waitFor();
+      if (await chips.count()) throw new Error('the files stayed in the field after they were sent');
+      if (thrown.length) throw new Error(`the page threw: ${thrown[0]}`);
+    } finally {
+      await phone.close();
+    }
   },
 
   /** A request that fails in passing is tried again: it carries on, as one exchange and one undo step. */
@@ -643,7 +715,7 @@ try {
     ctx.on('weberror', (e) => errors.push(e.error().message));
     const began = Date.now();
     try {
-      await scenario({ ctx, id, token });
+      await scenario({ ctx, id, token, device });
       if (errors.length) throw new Error(`the page threw: ${errors[0]}`);
       console.log(`${name}: as it should be (${((Date.now() - began) / 1000).toFixed(1)} s)`);
     } catch (e) {

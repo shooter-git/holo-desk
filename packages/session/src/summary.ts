@@ -1,11 +1,13 @@
 /**
  * Sessions as text a person or the AI can read: an overview, and a track's notes bar by bar.
  */
+
 import { isNoteEdited } from './audio-notes.ts';
 import { automationTargets } from './automation.ts';
 import { keyText } from './keysig.ts';
 import { type MiddleC, noteName } from './notation.ts';
 import { pluginDef } from './plugins.ts';
+import { SAMPLE_MODES, sampleValue } from './sample.ts';
 import { formatBarBeat, meterAt, ticksPerBeat, tickToBarBeat, tickToSeconds } from './time.ts';
 import type { AudioNotes, Instrument, Note, Project, Track } from './types.ts';
 import { projectEnd } from './validate.ts';
@@ -17,6 +19,8 @@ export function describeInstrument(i: Instrument): string {
     return knobs.length ? `${i.pack}/${i.name} (${knobs.join(' ')})` : `${i.pack}/${i.name}`;
   }
   if (i.type === 'synth') return `synth "${i.preset}"`;
+  if (i.type === 'sample')
+    return `sample:${i.file} (${SAMPLE_MODES[sampleValue(i, 'mode')] ?? 'Classic'}${i.slices?.length ? `, ${i.slices.length + 1} slices` : ''})`;
   return 'no instrument';
 }
 

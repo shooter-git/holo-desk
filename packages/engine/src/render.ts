@@ -14,6 +14,7 @@ import {
   playedTimes,
   playMap,
   projectEnd,
+  type SampleInstrument,
   type SampleMic,
 } from '@holo/session';
 import {
@@ -58,6 +59,7 @@ import {
   type ToWorklet,
 } from './protocol.ts';
 import { resample } from './resample.ts';
+import { buildSampleSampler } from './sample-instrument.ts';
 import { type ImpulseSource, impulseFromAudio } from './space.ts';
 import { generateSpace } from './spaces.ts';
 import { stretchAudio } from './stretch.ts';
@@ -663,11 +665,14 @@ export async function renderSession(written: Project, source: RenderSource, opts
   // the samples first: the mixer builds each track's instrument from them (a planned part plays its
   // own voices, so its instrument's plain sampler, there for live playing, isn't needed here)
   const keys = new Set<string>();
+  /** The Sampler instruments among them (each built from one of the song's own files), by key. */
+  const samples = new Map<string, SampleInstrument>();
   for (const t of project.tracks) {
     if (isPlanned(t)) continue;
     for (const i of [t.instrument, ...t.articulations.map((a) => a.instrument)]) {
       const spec = instrumentSpec(i);
       if (spec.kind === 'sampler') keys.add(spec.key);
+      if (spec.kind === 'sampler' && i.type === 'sample') samples.set(spec.key, i);
     }
   }
   // and the kits plugins play (a Drum Replacer's)
@@ -677,6 +682,13 @@ export async function renderSession(written: Project, source: RenderSource, opts
   let k = 0;
   for (const key of keys) {
     opts.onProgress?.(`Loading instruments (${++k}/${keys.size})`);
+    const own = samples.get(key);
+    if (own) {
+      const spec = buildSampleSampler(own, await loadClipAudio(source, { file: own.file, stretch: 1 }, sr), sr);
+      mics.set(key, 1);
+      send({ type: 'sampler', spec });
+      continue;
+    }
     const [pack = '', ...rest] = key.split('/');
     const spec = await buildSampler(source, pack, rest.join('/'), sr, played?.get(key) ?? null);
     mics.set(key, Math.max(1, spec.mics?.length ?? 1));

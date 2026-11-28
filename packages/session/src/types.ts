@@ -6,6 +6,8 @@
  * the region's start.
  */
 
+import type { SampleInstrument } from './sample.ts';
+
 /** Ticks per quarter note. */
 export const PPQ = 960;
 
@@ -226,6 +228,8 @@ export type Instrument =
   | { type: 'synth'; preset: string; params?: Record<string, number> }
   | { type: 'performance'; pack: string; name: string; play?: PerformancePlay }
   | { type: 'glass'; line?: boolean; options?: Record<string, number> }
+  /** One of the song's own audio files played from the keys (sample.ts). */
+  | SampleInstrument
   | { type: 'none' };
 
 /**

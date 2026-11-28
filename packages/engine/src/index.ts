@@ -74,6 +74,7 @@ export * from './replacer.ts';
 export * from './resample.ts';
 export * from './resonance.ts';
 export * from './roomreverb.ts';
+export * from './sample-instrument.ts';
 export * from './shimmer.ts';
 export * from './smoothhall.ts';
 export * from './space.ts';

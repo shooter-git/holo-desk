@@ -3,7 +3,8 @@
 The **bar** (Ctrl /, the slash button in the control bar, or a swipe down on a phone's top bar; Escape,
 a press outside it or, on a touch screen, a swipe up on it closes it) is HO[LO]'s command palette. When
 the **agent** is turned on in Settings › Agent and this device is allowed to use it, the bar also takes
-requests in plain words, with files dropped or pasted on it. The agent carries them out on the open song
+requests in plain words, with files dropped or pasted on it (or, on a touch screen, picked with the
+field's paperclip). The agent carries them out on the open song
 through a harness installed on the host: Claude Code, Codex, Cursor or Antigravity.
 
 On a desktop with the agent off the bar is a card that drops from the top: it only finds commands, so

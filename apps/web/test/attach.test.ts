@@ -18,6 +18,9 @@ const file = (name: string, type = '', size = 1000) => ({ name, type, size });
 describe('what may go with a request', () => {
   it('takes pictures, recordings, MIDI, MusicXML and text, by their ending first', () => {
     expect(classify(file('page.jpg', 'image/jpeg'))).toEqual({ kind: 'image', type: null });
+    // a phone's own photos, by their ending or their type
+    expect(classify(file('IMG_0042.HEIC', ''))).toEqual({ kind: 'image', type: null });
+    expect(classify(file('photo', 'image/heif'))).toEqual({ kind: 'image', type: null });
     expect(classify(file('take.wav', 'audio/x-wav'))).toEqual({ kind: 'audio', type: 'audio/wav' });
     expect(classify(file('take.m4a', ''))).toEqual({ kind: 'audio', type: 'audio/mp4' });
     expect(classify(file('tune.mid', 'audio/mid'))).toEqual({ kind: 'midi', type: 'audio/midi' });

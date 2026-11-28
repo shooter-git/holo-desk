@@ -51,6 +51,9 @@ const BY_ENDING: Record<string, [AttachmentType | null, AttachmentKind]> = {
   jpeg: [null, 'image'],
   webp: [null, 'image'],
   gif: [null, 'image'],
+  // (a phone's own photos: drawn again as a JPEG where the browser reads them, as a phone's does)
+  heic: [null, 'image'],
+  heif: [null, 'image'],
   wav: ['audio/wav', 'audio'],
   flac: ['audio/flac', 'audio'],
   aif: ['audio/aiff', 'audio'],
@@ -75,6 +78,8 @@ const BY_TYPE: Record<string, [AttachmentType | null, AttachmentKind]> = {
   'image/jpeg': [null, 'image'],
   'image/webp': [null, 'image'],
   'image/gif': [null, 'image'],
+  'image/heic': [null, 'image'],
+  'image/heif': [null, 'image'],
   'audio/wav': ['audio/wav', 'audio'],
   'audio/x-wav': ['audio/wav', 'audio'],
   'audio/wave': ['audio/wav', 'audio'],

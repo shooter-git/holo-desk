@@ -5,12 +5,14 @@
  */
 
 import {
+  FM6_SOUNDS,
   newPlugin,
   newProject,
   newRegion,
   newTrack,
   PLUGINS,
   PPQ,
+  PRISM_SOUNDS,
   type Project,
   parseProject,
   type Region,
@@ -426,6 +428,45 @@ describe('automate', () => {
   });
 });
 
+describe('synth_set', () => {
+  it('sets any key of a whole patch on the FM synth and on Prism, beside their knobs', async () => {
+    const fm = FM6_SOUNDS[0] as string;
+    const api = fakeJobApi({
+      ...editSong(),
+      tracks: [{ ...newTrack('Keys', { type: 'synth', preset: fm }), id: 'trk_keys' }],
+    });
+    const shown = (await call(api, 'synth_set', { track: 'Keys' })).text;
+    expect(shown).toContain('It is a whole patch too');
+    await call(api, 'synth_set', { track: 'Keys', knobs: { 'op2:ratio': 3.5, 'mod:2>1': 4, 'env1:t1': 0.4 } });
+    const inst = trackOf(api, 'trk_keys').instrument;
+    expect(inst.type === 'synth' && inst.params).toMatchObject({ 'op2:ratio': 3.5, 'mod:2>1': 4, 'env1:t1': 0.4 });
+    expect((await call(api, 'synth_set', { track: 'Keys' })).text).toContain('op2:ratio=3.5');
+    // out of range, and a key it hasn't
+    expect(await refused(api, 'synth_set', { track: 'Keys', knobs: { 'op2:ratio': 200 } })).toMatch(
+      /goes from 0 to 64/,
+    );
+    expect(await refused(api, 'synth_set', { track: 'Keys', knobs: { 'op9:ratio': 1 } })).toMatch(/has no "op9:ratio"/);
+    // the format, every key of it
+    const guide = (await call(api, 'synth_set', { track: 'Keys', guide: true })).text;
+    expect(guide).toContain('op{n}:ratio');
+    expect(guide).toContain('mod:{s}>{t}');
+    expect(guide).not.toContain('*/');
+    const prism = fakeJobApi({
+      ...editSong(),
+      tracks: [{ ...newTrack('Pad', { type: 'synth', preset: PRISM_SOUNDS[0] as string }), id: 'trk_pad' }],
+    });
+    expect((await call(prism, 'synth_set', { track: 'Pad', guide: true })).text).toContain('s{n}:kind');
+    await call(prism, 'synth_set', { track: 'Pad', knobs: { 's1:kind': 3 } });
+    const pad = trackOf(prism, 'trk_pad').instrument;
+    expect(pad.type === 'synth' && pad.params).toMatchObject({ 's1:kind': 3 });
+    // a synth that is only its knobs says so
+    const plain = setup();
+    expect(await refused(plain, 'synth_set', { track: 'Pad', guide: true })).toMatch(
+      /no knobs here|has only its knobs/,
+    );
+  });
+});
+
 describe('fx', () => {
   it('moves a plugin to a place, or before or after another', async () => {
     const api = setup();
@@ -452,6 +493,118 @@ describe('fx', () => {
     expect(await refused(api, 'fx', { action: 'move', target: 'Vocal', plugin: 'delay' })).toMatch(/Say where/);
     // show numbers them
     expect((await call(api, 'fx', { action: 'show', target: 'Vocal' })).text).toContain('  1. Channel EQ [eq, fx_eq2]');
+  });
+
+  it('applies a preset by name, with any params over it', async () => {
+    const api = setup();
+    const r = await call(api, 'fx', { action: 'add', target: 'Vocal', plugin: 'deesser', preset: 'female vocal' });
+    const added = trackOf(api, 'trk_vocal').channel.inserts.at(-1);
+    expect(added?.params).toMatchObject({ freq: 7200, threshold: -34, range: 9 });
+    expect(r.text).toContain('preset "Female Vocal"');
+    await call(api, 'fx', {
+      action: 'set',
+      target: 'Vocal',
+      plugin: 'deesser',
+      preset: 'Heavy',
+      params: { range: 12 },
+    });
+    expect(trackOf(api, 'trk_vocal').channel.inserts.at(-1)?.params).toMatchObject({ threshold: -40, range: 12 });
+    expect(await refused(api, 'fx', { action: 'set', target: 'Vocal', plugin: 'deesser', preset: 'Nope' })).toMatch(
+      /no preset "Nope": Female Vocal, Male Vocal/,
+    );
+    expect(await refused(api, 'fx', { action: 'set', target: 'Vocal', plugin: 'eq', preset: 'Any' })).toMatch(
+      /has no presets/,
+    );
+    // every preset of every plugin can be applied by its name
+    for (const def of PLUGINS.filter((d) => d.kind === 'audio' && d.presets?.length)) {
+      const fresh = setup();
+      for (const preset of def.presets ?? []) {
+        await call(fresh, 'fx', { action: 'add', target: 'Pad', plugin: def.type, preset: preset.name });
+        expect(trackOf(fresh, 'trk_pad').channel.inserts.at(-1)?.params, `${def.type} ${preset.name}`).toMatchObject(
+          preset.params,
+        );
+      }
+    }
+  });
+
+  it('gives a plugin a side chain: another track or bus to listen to, or none', async () => {
+    const api = setup();
+    const r = await call(api, 'fx', {
+      action: 'add',
+      target: 'Pad',
+      plugin: 'compressor',
+      sidechain: 'piano',
+      params: { threshold: -30, ratio: 6 },
+    });
+    const comp = trackOf(api, 'trk_pad').channel.inserts[0];
+    expect(comp?.settings).toEqual({ sidechain: 'trk_piano' });
+    expect(r.text).toContain('listening to Piano');
+    expect((await call(api, 'fx', { action: 'show', target: 'Pad' })).text).toContain('side chain: Piano');
+    // to a bus, by its name; and back to its own sound
+    const hall = api.project.buses[0];
+    await call(api, 'fx', { action: 'set', target: 'Pad', plugin: 'compressor', sidechain: hall?.name });
+    expect(trackOf(api, 'trk_pad').channel.inserts[0]?.settings?.sidechain).toBe(hall?.id);
+    const none = await call(api, 'fx', { action: 'set', target: 'Pad', plugin: 'compressor', sidechain: 'none' });
+    expect(trackOf(api, 'trk_pad').channel.inserts[0]?.settings?.sidechain).toBe('');
+    expect(none.text).toContain('no side chain');
+    expect((await call(api, 'fx', { action: 'show', target: 'Pad' })).text).not.toContain('side chain');
+    // not itself, not a track that isn't there, not a plugin that can't
+    expect(await refused(api, 'fx', { action: 'set', target: 'Pad', plugin: 'compressor', sidechain: 'Pad' })).toMatch(
+      /can't be its own side chain/,
+    );
+    expect(await refused(api, 'fx', { action: 'set', target: 'Pad', plugin: 'compressor', sidechain: 'Kick' })).toMatch(
+      /No track or bus "Kick" to listen to: Piano, Vocal, Pad/,
+    );
+    expect(await refused(api, 'fx', { action: 'set', target: 'Vocal', plugin: 'reverb', sidechain: 'Piano' })).toMatch(
+      /can't take a side chain. These can: .*compressor.*gate.*autofilter.*vocoder/,
+    );
+    // every plugin the table says can take one, can
+    for (const def of PLUGINS.filter((d) => d.sidechain)) {
+      await call(api, 'fx', { action: 'add', target: 'Vocal', plugin: def.type, sidechain: 'Piano' });
+      expect(trackOf(api, 'trk_vocal').channel.inserts.at(-1)?.settings?.sidechain, def.type).toBe('trk_piano');
+    }
+  });
+
+  it('sets the settings that are text, where a plugin has them', async () => {
+    const api = setup();
+    await call(api, 'fx', { action: 'add', target: 'Pad', plugin: 'space', settings: { ir: 'my-halls/concert' } });
+    expect(trackOf(api, 'trk_pad').channel.inserts[0]?.settings).toEqual({ ir: 'my-halls/concert' });
+    await call(api, 'fx', { action: 'add', target: 'Vocal', plugin: 'replacer' });
+    await call(api, 'fx', {
+      action: 'set',
+      target: 'Vocal',
+      plugin: 'replacer',
+      settings: { kit: 'drums/Studio Kit' },
+    });
+    expect(trackOf(api, 'trk_vocal').channel.inserts.at(-1)?.settings).toEqual({ kit: 'drums/Studio Kit' });
+    expect((await call(api, 'fx', { action: 'show', target: 'Vocal' })).text).toContain('kit: drums/Studio Kit');
+    expect(
+      await refused(api, 'fx', { action: 'set', target: 'Vocal', plugin: 'replacer', settings: { ir: 'x/y' } }),
+    ).toMatch(/Drum Replacer's settings: "kit"/);
+    expect(await refused(api, 'fx', { action: 'set', target: 'Vocal', plugin: 'eq', settings: { ir: 'x/y' } })).toMatch(
+      /has no settings besides its params/,
+    );
+    expect(
+      await refused(api, 'fx', {
+        action: 'set',
+        target: 'Vocal',
+        plugin: 'replacer',
+        settings: { sidechain: 'trk_pad' },
+      }),
+    ).toMatch(/Set a side chain with "sidechain"/);
+  });
+
+  it('lists every stock plugin, with what can take a side chain and what has presets', async () => {
+    const api = setup();
+    const all = (await call(api, 'plugins', {})).text;
+    for (const def of PLUGINS) expect(all, def.type).toContain(`${def.type} (${def.name}, `);
+    expect(all).toMatch(/compressor \(Compressor, audio, Dynamics, side chain\)/);
+    expect(all).toMatch(/analyzer \(Analyzer, audio, Utility, readings\)/);
+    expect(all).toMatch(/chord \(Chord Trigger, MIDI\)/);
+    const one = (await call(api, 'plugins', { type: 'multiband' })).text;
+    expect(one).toContain('preset "Master Glue"');
+    expect(one).toContain('xLow 40..500 Hz');
+    expect((await call(api, 'plugins', { type: 'space' })).text).toContain('settings: "ir"');
   });
 
   it('puts a plugin with a key in the song’s key, unless told otherwise', async () => {

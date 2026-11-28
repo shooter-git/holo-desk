@@ -70,6 +70,7 @@ const COMMAND_FOR: Record<string, string> = {
   instruments: 'holo instruments',
   packs: 'holo packs',
   plugins: 'holo plugins',
+  fx: 'holo fx',
   regions: 'holo regions',
   audio_notes: 'holo notes',
   timeline: 'holo timeline',
@@ -416,6 +417,51 @@ export async function toolCommand(ctx: ToolCommandContext): Promise<void> {
       }
       const a = api.measured;
       console.log(a && !a.done ? stillText(r.text) : r.text);
+      return;
+    }
+
+    case 'synth': {
+      // (holo synth T --guide: every key of a whole patch)
+      say(await runTool(env, 'synth_set', { track: words.join(' '), guide: true }, { command: 'holo synth' }));
+      return;
+    }
+
+    case 'fx': {
+      // what the agent's fx tool does beyond add, set and remove: a chain shown, a preset, a side
+      // chain, a plugin moved or bypassed (and add with a preset or a side chain)
+      const how: Wording = { command: 'holo fx' };
+      const action = words.shift() ?? '';
+      const target = words.shift() ?? '';
+      if (!target) throw new Error('Which track, bus or "master"? holo fx show T');
+      if (action === 'show') {
+        say(await runTool(env, 'fx', { action: 'show', target }, how));
+        return;
+      }
+      const plugin = words.shift() ?? '';
+      if (!plugin) throw new Error(`Which plugin? holo fx ${action} ${target} TYPE|ID …`);
+      const given: Args = { target, plugin };
+      if (action === 'add') {
+        const params: Record<string, string> = {};
+        for (const w of words) {
+          const eq = w.indexOf('=');
+          if (eq <= 0) throw new Error(`"${w}": params are param=value`);
+          params[w.slice(0, eq)] = w.slice(eq + 1);
+        }
+        if (Object.keys(params).length) given.params = params;
+        if (flag('preset')) given.preset = flag('preset');
+        if (flag('sidechain')) given.sidechain = flag('sidechain');
+        say(await runTool(env, 'fx', { ...given, action: 'add' }, how));
+        return;
+      }
+      if (action === 'preset') given.preset = words.join(' ');
+      else if (action === 'sidechain') given.sidechain = words.join(' ') || 'none';
+      else if (action === 'bypass') given.bypass = !/^(off|no|false|0)$/i.test(words[0] ?? 'on');
+      else if (action === 'move') {
+        if (flag('before')) given.before = flag('before');
+        if (flag('after')) given.after = flag('after');
+        if (flag('index')) given.index = Number(flag('index'));
+      } else throw new Error('holo fx show|add|set|remove|preset|sidechain|bypass|move …');
+      say(await runTool(env, 'fx', { ...given, action: action === 'move' ? 'move' : 'set' }, how));
       return;
     }
 

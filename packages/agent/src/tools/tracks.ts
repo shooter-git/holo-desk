@@ -3,8 +3,11 @@
  * the list of what can play (the built-in synths and the installed packs' instruments).
  */
 
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import {
   type ChannelPatch,
+  FM6_SOUNDS,
   type Instrument,
   type KitPad,
   kitPadKnobs,
@@ -12,6 +15,7 @@ import {
   newTrack,
   type Op,
   type PackSound,
+  PRISM_SOUNDS,
   padLines,
   SYNTH_FAMILIES,
   SYNTH_MACROS,
@@ -20,6 +24,7 @@ import {
   samplerKnobs,
   samplerKnobValue,
   soundTrack,
+  synthParam,
   TRACK_COLORS,
   type TrackPatch,
 } from '@holo/session';
@@ -296,13 +301,41 @@ function knobLines(
   });
 }
 
+/** The synths whose sounds are whole patches, and the file whose opening comment is each one's patch format. */
+const PATCH_FORMATS = { fm6: '../../../session/src/fm6.ts', prism: '../../../session/src/prism.ts' } as const;
+
+/** Which whole-patch synth a preset is a sound of, if any. */
+const patchKind = (preset: string): keyof typeof PATCH_FORMATS | null =>
+  FM6_SOUNDS.includes(preset) ? 'fm6' : PRISM_SOUNDS.includes(preset) ? 'prism' : null;
+
+/** A whole-patch synth's keys, as its format is written down: the comment its session file opens with. */
+function patchGuide(kind: keyof typeof PATCH_FORMATS): string {
+  try {
+    const source = readFileSync(fileURLToPath(new URL(PATCH_FORMATS[kind], import.meta.url)), 'utf8');
+    const end = source.indexOf('*/');
+    return source
+      .slice(0, end)
+      .split('\n')
+      .map((line) => line.replace(/^\/\*\*?/, '').replace(/^ \* ?/, ''))
+      .join('\n')
+      .trim();
+  } catch {
+    return "Its patch format is written at the top of packages/session/src/fm6.ts and prism.ts in HO[LO]'s source.";
+  }
+}
+
 export const synthSet: Tool = {
   name: 'synth_set',
   kind: 'change',
-  summary: `A built-in synth's own knobs on a track: without "knobs" it lists them with their values and ranges; with "knobs" ({"cutoff": 500, "glide": 0.12}) it sets them. Synths with knobs: ${Object.keys(SYNTH_MACROS).join(', ')}. A stepped knob takes its option's number. To change the preset itself, use track_set's instrument.`,
+  summary: `A built-in synth's own settings on a track: without "knobs" it lists its knobs with their values and ranges; with "knobs" ({"cutoff": 500, "glide": 0.12}) it sets them. Synths with knobs: ${Object.keys(SYNTH_MACROS).join(', ')}. A stepped knob takes its option's number. The six-operator FM synth's sounds (${FM6_SOUNDS.join(', ')}) and Prism's (${PRISM_SOUNDS.join(', ')}) are whole patches as well: "knobs" may also carry any key of the patch ({"op2:ratio": 3.5, "mod:2>1": 4, "env1:t1": 0.4} for the FM synth; a source, a filter, an LFO, a link for Prism), and {"guide": true} gives every key with its range. {"patch:blank": 1} starts a patch from nothing. To change the preset itself, use track_set's instrument.`,
   args: [
     { name: 'track', type: 'string', describe: 'The track: its name (or the start of it) or id', required: true },
-    { name: 'knobs', type: 'object', describe: 'Knob values by id, e.g. {"cutoff": 450, "drive": 0.7}' },
+    {
+      name: 'knobs',
+      type: 'object',
+      describe: 'Values by id, e.g. {"cutoff": 450, "drive": 0.7} or {"op1:level": 0.8}',
+    },
+    { name: 'guide', type: 'boolean', describe: 'For the FM synth and Prism: every key of a patch, with its range' },
   ],
   async run(ctx, args) {
     const project = await ctx.api.song();
@@ -313,15 +346,54 @@ export const synthSet: Tool = {
       throw new ToolError(
         `${track.name} plays ${describeInstrument(inst)}, which has no knobs here. Synths with knobs: ${Object.keys(SYNTH_MACROS).join(', ')}`,
       );
+    const whole = patchKind(inst.preset);
+    if (bool(args, 'guide')) {
+      if (!whole) throw new ToolError(`${inst.preset} has only its knobs: ${defs.map((d) => d.id).join(', ')}`);
+      return { text: patchGuide(whole) };
+    }
     const knobs = obj(args, 'knobs');
     if (!knobs || !Object.keys(knobs).length) {
       const now = macroValues(inst.preset, inst.params);
-      return { text: [`${track.name}: synth:${inst.preset}`, ...knobLines(defs, (id) => now[id] ?? 0)].join('\n') };
+      const own = Object.entries(inst.params ?? {}).filter(([k]) => !defs.some((d) => d.id === k));
+      return {
+        text: [
+          `${track.name}: synth:${inst.preset}`,
+          ...knobLines(defs, (id) => now[id] ?? 0),
+          ...(whole
+            ? [
+                own.length
+                  ? `Patch keys set here (over the preset's): ${own.map(([k, v]) => `${k}=${v}`).join(' ')}`
+                  : "Its patch is the preset's own: no key is set over it.",
+                'It is a whole patch too: {"guide": true} lists every key and its range.',
+              ]
+            : []),
+        ].join('\n'),
+      };
     }
-    const params = knobValues(knobs, defs, inst.preset);
-    const label = `${track.name}'s ${inst.preset}: ${Object.entries(params)
-      .map(([k, v]) => `${k}=${v}`)
-      .join(' ')}`;
+    // its knobs by id or name (a choice by its option's name), and any key of its patch
+    const isKnob = (k: string) => defs.some((d) => d.id === k || d.name.toLowerCase() === k.toLowerCase());
+    const params = knobValues(Object.fromEntries(Object.entries(knobs).filter(([k]) => isKnob(k))), defs, inst.preset);
+    for (const [k, raw] of Object.entries(knobs)) {
+      if (isKnob(k)) continue;
+      const key = whole ? synthParam(inst.preset, k) : null;
+      if (!key)
+        throw new ToolError(
+          whole
+            ? `${inst.preset} has no "${k}": its knobs are ${defs.map((d) => d.id).join(', ')}, and {"guide": true} lists its patch's keys`
+            : `${inst.preset} has no "${k}": ${defs.map((d) => d.id).join(', ')}`,
+        );
+      const v =
+        typeof raw === 'number'
+          ? raw
+          : typeof raw === 'string' && /^\s*-?[\d.]+\s*$/.test(raw)
+            ? Number(raw)
+            : Number.NaN;
+      if (!Number.isFinite(v) || v < key.min || v > key.max)
+        throw new ToolError(`${k} goes from ${key.min} to ${key.max} (got ${String(raw)})`);
+      params[k] = v;
+    }
+    const said = Object.entries(params).map(([k, v]) => `${k}=${v}`);
+    const label = `${track.name}'s ${inst.preset}: ${said.length > 8 ? `${said.slice(0, 8).join(' ')} and ${said.length - 8} more` : said.join(' ')}`;
     await change(
       ctx,
       project,

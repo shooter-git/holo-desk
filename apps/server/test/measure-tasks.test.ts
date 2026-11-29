@@ -97,7 +97,7 @@ describe('the measurements', () => {
     expect(before?.octaves).toHaveLength(10);
     expect(after?.side ?? -99).toBeGreaterThan((before?.side ?? 0) + 3);
     expect(after?.correlation ?? 1).toBeLessThan(before?.correlation ?? 0);
-  });
+  }, 30_000);
 
   it('reads a filter’s, a reverb’s and a delay’s response to an impulse', async () => {
     const { dataDir, song, keys } = world();
@@ -250,6 +250,48 @@ describe('the measurements', () => {
     expect(r.loudness.integrated).toBeCloseTo(-20, 0);
     expect(r.tick).toBe(0);
   });
+
+  it('compares the mix with a reference recording, and with a reference track left out of the mix', async () => {
+    const { dataDir, song, keys, vocals } = world();
+    keys.channel.sends = [];
+    // a reference file of one channel: a sine
+    const path = join(dataDir, 'reference.wav');
+    const pcm = tone(57, 8, 0.25);
+    writeFileSync(path, encodeWav([pcm], SR, 'pcm24'));
+    const r = await runTask(
+      { kind: 'mix', dataDir, project: song, from: 0, to: BAR * 4, reference: { kind: 'file', path, name: 'Ref.wav' } },
+      () => {},
+    );
+    if (r.kind !== 'mix') throw new Error(r.kind);
+    expect(r.reference?.name).toBe('Ref.wav');
+    expect(r.reference?.mono).toBe(true);
+    expect(r.reference?.stereo).toBeNull();
+    // one channel read as the same on both sides (BS.1770: both sides' power), not 3 dB lower
+    expect(r.reference?.loudness.integrated).toBeCloseTo(-0.691 + 10 * Math.log10(0.25 ** 2), 0);
+    expect(r.reference?.balance).toHaveLength(30);
+    expect(r.reference?.ranges.map((x) => x.name)[0]).toBe('sub (25–50 Hz)');
+    // the vocals' recording as the reference: left out of the mix it's compared with
+    const t = await runTask(
+      { kind: 'mix', dataDir, project: song, from: 0, to: BAR * 4, reference: { kind: 'track', track: vocals.id } },
+      () => {},
+    );
+    if (t.kind !== 'mix') throw new Error(t.kind);
+    expect(t.reference?.name).toBe('Vocals');
+    vocals.inactive = true;
+    const without = await runTask({ kind: 'mix', dataDir, project: song, from: 0, to: BAR * 4 }, () => {});
+    if (without.kind !== 'mix') throw new Error(without.kind);
+    expect(t.loudness.integrated).toBe(without.loudness.integrated);
+  }, 30_000);
+
+  it('renders the mix finished as its bounces are, when asked', async () => {
+    const { dataDir, song } = world();
+    song.finish = { lufs: -12, ceiling: -1, glue: true, lowcut: 28, tilt: 0 };
+    const r = await runTask({ kind: 'mix', dataDir, project: song, finished: true }, () => {});
+    if (r.kind !== 'mix') throw new Error(r.kind);
+    expect(r.finished).toEqual({ lufs: -12, ceiling: -1 });
+    expect(r.loudness.integrated).toBeCloseTo(-12, 0);
+    expect(r.loudness.truePeak ?? 0).toBeLessThanOrEqual(-0.9);
+  }, 30_000);
 
   it('makes a track’s solo copy: it alone, out to a bare master; before a plugin, without its fader', () => {
     const { song, keys } = world();

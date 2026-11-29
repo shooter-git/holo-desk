@@ -29,7 +29,7 @@ import { type Body, bad, ID, int, isObj } from '../check.ts';
 import { Refusal } from '../jobs.ts';
 import { type Lane, type MeasureAnswer, MeasureFailed, type MeasureRunner } from './runner.ts';
 import { takeSpan } from './span.ts';
-import type { ChildInput } from './tasks.ts';
+import type { ChildInput, Reference } from './tasks.ts';
 
 export const MEASURE_WHAT = ['take', 'mix', 'tracks', 'plugin', 'meters', 'file', 'notes'] as const;
 export type MeasureWhat = (typeof MEASURE_WHAT)[number];
@@ -64,6 +64,10 @@ export interface PlanWords {
   noBounce: string;
   /** A recording that isn't on a track was asked for through its effects. */
   noEffects: string;
+  /** A finished measurement, asked of a song with no finish. */
+  noFinish: string;
+  /** A finished measurement, asked of some bars. */
+  finishedWhole: string;
 }
 
 /** The agent's words (its tools and their fields). */
@@ -73,6 +77,10 @@ export const AGENT_WORDS: PlanWords = {
   noBounce:
     'The song hasn’t been bounced: ask the user to bounce it (ask_permission "bounce"), or measure the mix by rendering it (source "render")',
   noEffects: 'An attached recording has no effects: through is for a track’s take',
+  noFinish:
+    'The song has no finish, so its bounces are the mix as it plays: measure it with source "render", or set a finish first (finish_master)',
+  finishedWhole:
+    'A finished measurement is of the whole song (the finish sets the loudness of all of it): leave out "from" and "to"',
 };
 
 export interface PlanContext {
@@ -102,6 +110,15 @@ function renderSeconds(song: Project, from?: number, to?: number): number {
   const a = from ?? 0;
   const b = to ?? projectEnd(song);
   return Math.max(0, tickToSeconds(song.tempo, b) - tickToSeconds(song.tempo, a)) + (a > 0 ? 4 : 0) + (to ? 0 : 2);
+}
+
+/** How long a reference track plays (s): from its first recording to the end of its last. */
+function referenceSeconds(song: Project, trackId: string): number {
+  const regions = song.tracks.find((t) => t.id === trackId)?.regions.filter((g) => g.audio && !g.muted) ?? [];
+  if (!regions.length) return 0;
+  const a = Math.min(...regions.map((g) => g.start));
+  const b = Math.max(...regions.map((g) => g.start + g.length));
+  return tickToSeconds(song.tempo, b) - tickToSeconds(song.tempo, a);
 }
 
 /**
@@ -333,7 +350,27 @@ export function planMeasure(ctx: PlanContext, song: Project, what: Exclude<Measu
     case 'mix':
     case 'file': {
       const source = opt(b.source) ? (what === 'file' && opt(b.attachment) ? 'bounce' : 'render') : b.source;
-      if (source !== 'render' && source !== 'bounce') throw bad('source is render or bounce');
+      if (source !== 'render' && source !== 'bounce' && source !== 'finished')
+        throw bad('source is render, bounce or finished');
+      // the mix against a reference: a recording (an attachment) or an audio track of the song
+      let reference: Reference | undefined;
+      let refKey = '';
+      if (what === 'mix' && !opt(b.attachment)) {
+        const { path, name } = recording(b.attachment);
+        reference = { kind: 'file', path, name };
+        refKey = `file:${b.attachment}`;
+      } else if (what === 'mix' && !opt(b.against)) {
+        const t = trackOf(b.against, 'against');
+        if (t.kind !== 'audio' || !t.regions.some((g) => g.audio && !g.muted))
+          throw bad(`${t.name} isn't an audio track playing a recording: a reference is a recording`);
+        reference = { kind: 'track', track: t.id };
+        refKey = `track:${t.id}`;
+      }
+      if (source === 'finished') {
+        if (what !== 'mix') throw bad('source finished is for the mix');
+        if (!song.finish) throw new Refusal(422, words.noFinish, 'no-finish');
+        if (from !== undefined || to !== undefined) throw bad(words.finishedWhole);
+      }
       if (what === 'file' && !opt(b.attachment)) {
         const { path, name } = recording(b.attachment);
         return {
@@ -353,19 +390,39 @@ export function planMeasure(ctx: PlanContext, song: Project, what: Exclude<Measu
           key: `bounce:${f.path}:${f.made}:${song.id}@${song.revision}`,
           label: 'the bounce',
           estimate: 5,
-          input: { kind: 'file', path: f.path, name: f.name, source: 'bounce', ...(whole ? { project: song } : {}) },
+          input: {
+            kind: 'file',
+            path: f.path,
+            name: f.name,
+            source: 'bounce',
+            ...(whole || reference?.kind === 'track' ? { project: song } : {}),
+            ...(reference ? { reference, dataDir } : {}),
+          },
           extra: { made: new Date(f.made).toISOString(), stale: f.made < Date.parse(song.modified) },
+          ...(reference ? { key: `bounce:${f.path}:${f.made}:${song.id}@${song.revision}:${refKey}` } : {}),
+          ...(reference?.kind === 'track'
+            ? { lane: 'render' as Lane, estimate: 5 + referenceSeconds(song, reference.track) * 0.06 }
+            : {}),
         };
       }
       const seconds = renderSeconds(song, from, to);
-      const estimate = runner.paced(song.id, 3 + seconds * mixWeight(song));
+      const refSeconds =
+        reference?.kind === 'track' ? 2 + referenceSeconds(song, reference.track) * 0.06 : reference ? 3 : 0;
+      const estimate = runner.paced(song.id, 3 + seconds * mixWeight(song) + refSeconds);
       if (estimate > MAX_RENDER_S) throw tooLong(estimate, 'Measuring the mix there', words);
       return {
         lane: 'render',
-        key: `mix:${rev}:${JSON.stringify([from, to])}`,
-        label: 'the mix',
+        key: `mix:${rev}:${JSON.stringify([from, to, source === 'finished', refKey])}`,
+        label: reference ? 'the mix against the reference' : 'the mix',
         estimate,
-        input: { kind: 'mix', dataDir, project: song, ...range },
+        input: {
+          kind: 'mix',
+          dataDir,
+          project: song,
+          ...range,
+          ...(source === 'finished' ? { finished: true } : {}),
+          ...(reference ? { reference } : {}),
+        },
       };
     }
     case 'tracks': {

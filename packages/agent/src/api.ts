@@ -198,7 +198,7 @@ export interface MeasureBody {
   grid?: number;
   /** take: "effects" renders it through its track's plugins and measures that; "recording" (the default) reads the files. */
   through?: 'recording' | 'effects';
-  source?: 'render' | 'bounce';
+  source?: 'render' | 'bounce' | 'finished';
   attachment?: string;
   /** meters: how many seconds of play they cover (8 by default, up to 30); the studio waits until it has watched that much. */
   seconds?: number;
@@ -326,8 +326,25 @@ export interface MixMeasure {
   tilt: number | null;
   /** Its stereo picture; null for one channel (missing from an older HO[LO]'s answer). */
   stereo?: StereoMeasure | null;
+  /** Finished as its bounces are: the finish's loudness and ceiling. */
+  finished?: { lufs: number; ceiling: number };
+  /** Compared with a reference recording. */
+  reference?: ReferenceMeasure;
   errors: string[];
   unplayable?: UnplayableMeasure;
+}
+
+/** The mix against a reference: its loudness and stereo picture, and the balance at the same loudness. */
+export interface ReferenceMeasure {
+  name: string;
+  loudness: LoudnessMeasure;
+  stereo: StereoMeasure | null;
+  /** Third-octave bands 25 Hz to 16 kHz: the mix against the reference at the same loudness (dB). */
+  balance: (number | null)[];
+  /** The same by range (sub, bass, low mids, mids, upper mids, highs, air). */
+  ranges: { name: string; db: number | null }[];
+  /** One channel, read as the same on both sides. */
+  mono: boolean;
 }
 
 export interface TracksMeasure {

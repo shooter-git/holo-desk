@@ -24,8 +24,9 @@ A mastering pass, in order:
 3. Tone and glue on the master, gently (master).
 4. Loudness and true-peak ceiling for where the song is going (delivery): `finish_master` sets how
    bounces are finished.
-5. Measure the result: a bounce (`measure` `mix` with `source` "bounce"), or the render, and read its
-   streaming lines.
+5. Measure the result as it will ship: `measure` `mix` with `source` "finished" (the whole song,
+   finished as its bounces are) or "bounce", and read its streaming lines; against the reference
+   again if there is one.
 
 ## levels
 
@@ -269,11 +270,15 @@ number here.
 
 - Compare at the same loudness. A louder song always seems better, so compare balance and dynamics,
   not loudness, unless loudness is the question.
-- An attached reference: `measure` with `what` "file" and its `attachment` gives its loudness, its
-  peak to loudness ratio and its octave balance. Compare with `measure` `mix`: subtract the difference
-  in integrated loudness first, then read the bands. Differences of 1–2 dB in a band are normal;
-  4 dB or more is worth a look.
-- Read its sections too: how much louder its chorus is than its verse.
+- `measure` `mix` with the reference as an `attachment`, or as `against` (an audio track of the song
+  playing it: it's left out of the mix it's compared with), puts the two side by side: loudness, peak
+  to loudness ratio, loudness range, the balance by range and by third-octave band at the same
+  loudness, the width, and what streaming does to each. With `source` "bounce" it compares the
+  newest bounce; with "finished", the mix as its bounces will be.
+- Reading the balance: within 1–2 dB in a range is close; 3 dB or more is worth a look. Fix a
+  difference where it comes from (one part too loud, a part missing its low end) before reaching for
+  a master EQ, and move at most about half of it on the master.
+- Compare a stretch of the song that's like the reference (a chorus with a chorus: `from` and `to`).
 - Don't copy its loudness blindly. Its master was made for its music, and streaming turns it down to
   the same level as everything else anyway.
 

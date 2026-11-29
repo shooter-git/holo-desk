@@ -400,6 +400,65 @@ describe('measure', () => {
     expect(mono.text).toContain('Stereo: one channel, or silent: no stereo picture.');
   });
 
+  it('compares the mix with a reference: a recording or an audio track, at the same loudness', async () => {
+    const thirds = Array.from({ length: 30 }, (_, i) => (i === 10 ? 2.6 : i === 26 ? -2.1 : i > 28 ? null : 0.2));
+    const versus: MixMeasure = {
+      ...mix,
+      loudness: { ...mix.loudness, integrated: -16.4, truePeak: -2.1, shortTermMax: -13 },
+      stereo: { correlation: 0.7, side: -12, balance: 0, monoLoss: -0.6, octaves: [], lowWorst: null },
+      reference: {
+        name: 'Ref.wav',
+        loudness: { ...mix.loudness, seconds: 221, integrated: -8.9, truePeak: -0.3, shortTermMax: -7.2, range: 4.1 },
+        stereo: { correlation: 0.45, side: -7.5, balance: 0.2, monoLoss: -1.4, octaves: [], lowWorst: null },
+        balance: thirds,
+        ranges: [
+          { name: 'sub (25–50 Hz)', db: -3.4 },
+          { name: 'bass (63–200 Hz)', db: 0.4 },
+          { name: 'low mids (250–500 Hz)', db: 2.2 },
+          { name: 'mids (630 Hz–1.6 kHz)', db: 0.1 },
+          { name: 'upper mids (2–5 kHz)', db: -0.3 },
+          { name: 'highs (6.3–10 kHz)', db: -1.8 },
+          { name: 'air (12.5–16 kHz)', db: null },
+        ],
+        mono: false,
+      },
+    };
+    const api = setup({ measured: { mix: [done(versus), done(versus)] } });
+    const r = await call(api, 'measure', { what: 'mix', attachment: 'att_0123456789ab' });
+    await call(api, 'measure', { what: 'mix', against: 'vocals', source: 'bounce' });
+    expect(bodies(api)).toEqual([
+      { what: 'mix', attachment: 'att_0123456789ab' },
+      { what: 'mix', source: 'bounce', against: 'trk_vox' },
+    ]);
+    expect(r.text).toContain('Against the reference "Ref.wav" (3:41):');
+    expect(r.text).toContain('Loudness: integrated -16.4 against -8.9 LUFS (the mix 7.5 LU less)');
+    expect(r.text).toContain('peak to loudness ratio 14.3 against 8.6 dB (the reference is pushed harder)');
+    expect(r.text).toContain(
+      'Balance at the same loudness, where they differ by 1.5 dB or more: sub (25–50 Hz) 3.4 dB less in the mix; low mids (250–500 Hz) 2.2 dB more in the mix; highs (6.3–10 kHz) 1.8 dB less in the mix.',
+    );
+    expect(r.text).toContain('By third-octave band (the mix against the reference, dB): 25 +0.2,');
+    expect(r.text).toContain('250 +2.6');
+    expect(r.text).toContain(
+      'Width: correlation 0.70 against 0.45; side against the middle -12.0 against -7.5 dB (the mix narrower)',
+    );
+    expect(r.text).toContain(
+      'On streaming services both play at about the same loudness: Spotify (-14, published) turns the reference down 5.1 dB',
+    );
+    expect(await refused(api, 'measure', { what: 'mix', against: 'Bass' })).toContain("Bass isn't an audio track");
+    expect(await refused(api, 'measure', { what: 'mix', against: 'Vocals', attachment: 'att_0123456789ab' })).toContain(
+      'Compare with one reference',
+    );
+  });
+
+  it('says when the mix was finished as its bounces are', async () => {
+    const api = setup({ measured: { mix: done({ ...mix, finished: { lufs: -12, ceiling: -1 } }) } });
+    api.project.finish = { lufs: -12, ceiling: -1, glue: true, lowcut: 28, tilt: 0 };
+    const r = await call(api, 'measure', { what: 'mix', source: 'finished' });
+    expect(bodies(api)).toEqual([{ what: 'mix', source: 'finished' }]);
+    expect(r.text).toContain('and finished as its bounces are (to -12 LUFS, ceiling -1 dBTP).');
+    expect(r.text).not.toContain('Bounces are mastered on top of this');
+  });
+
   it('gives each track’s level, and where two compete', async () => {
     const api = setup({
       measured: {

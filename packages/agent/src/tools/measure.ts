@@ -336,10 +336,86 @@ function stereoLines(st: StereoMeasure | null | undefined, song: Project): strin
   return lines;
 }
 
+/** "4.2 LU louder", "1.1 dB quieter", "about the same": the mix against the reference. */
+function than(d: number, unit: string, more: string, less: string, close = 0.5): string {
+  return Math.abs(d) < close ? 'about the same' : `${Math.abs(d).toFixed(1)} ${unit} ${d > 0 ? more : less}`;
+}
+
+/** The mix against its reference: loudness, dynamics, balance at the same loudness, width, streaming. */
+function referenceLines(r: MixMeasure): string[] {
+  const ref = r.reference;
+  if (!ref) return [];
+  const a = r.loudness;
+  const b = ref.loudness;
+  const lines = [`Against the reference "${ref.name}" (${clock(b.seconds)}${ref.mono ? ', one channel' : ''}):`];
+  const pair = (x: number | null, y: number | null, unit: string) =>
+    `${num(x)} against ${num(y)} ${unit}${x !== null && y !== null ? ` (the mix ${than(x - y, unit === 'LUFS' ? 'LU' : unit, 'more', 'less')})` : ''}`;
+  const plr = (l: typeof a) => (l.truePeak !== null && l.integrated !== null ? l.truePeak - l.integrated : null);
+  lines.push(
+    `Loudness: integrated ${pair(a.integrated, b.integrated, 'LUFS')}; loudest 3 s ${num(a.shortTermMax)} against ${num(b.shortTermMax)}; loudness range ${num(a.range)} against ${num(b.range)} LU; peak to loudness ratio ${num(plr(a))} against ${num(plr(b))} dB${
+      plr(a) !== null && plr(b) !== null && Math.abs((plr(a) as number) - (plr(b) as number)) >= 2
+        ? (plr(a) as number) > (plr(b) as number)
+          ? ' (the reference is pushed harder)'
+          : ' (the mix is pushed harder)'
+        : ''
+    }.`,
+  );
+  const apart = ref.ranges.filter((x) => x.db !== null && Math.abs(x.db) >= 1.5);
+  lines.push(
+    apart.length
+      ? `Balance at the same loudness, where they differ by 1.5 dB or more: ${apart
+          .map((x) => `${x.name} ${than(x.db as number, 'dB', 'more in the mix', 'less in the mix')}`)
+          .join('; ')}.`
+      : 'Balance at the same loudness: within 1.5 dB in every range, close to the reference.',
+  );
+  const bands = THIRDS.map((c, i) => [c, ref.balance[i]] as const).filter(
+    (x): x is readonly [number, number] => x[1] !== null && x[1] !== undefined,
+  );
+  if (bands.length)
+    lines.push(
+      `By third-octave band (the mix against the reference, dB): ${bands.map(([c, v]) => `${hz(c)} ${signed(v, 1)}`).join(', ')}.`,
+    );
+  const s = r.stereo;
+  const t = ref.stereo;
+  if (s && t) {
+    const sides = s.side !== null && t.side !== null ? s.side - t.side : null;
+    lines.push(
+      `Width: correlation ${num(s.correlation, 2)} against ${num(t.correlation, 2)}; side against the middle ${num(s.side)} against ${num(t.side)} dB${
+        sides !== null && Math.abs(sides) >= 2 ? ` (the mix ${sides > 0 ? 'wider' : 'narrower'})` : ''
+      }; summed to mono ${num(s.monoLoss)} against ${num(t.monoLoss)} LU.`,
+    );
+    const lowSide = (x: StereoMeasure) => {
+      const v = [x.octaves[1]?.side, x.octaves[2]?.side].filter((y): y is number => y !== null && y !== undefined);
+      return v.length ? Math.max(...v) : null;
+    };
+    const ls = lowSide(s);
+    const lt = lowSide(t);
+    if (ls !== null && lt !== null && ls - lt >= 6)
+      lines.push(
+        `Below 125 Hz the mix is wider than the reference (side ${ls.toFixed(0)} against ${lt.toFixed(0)} dB).`,
+      );
+  } else if (ref.mono) lines.push('The reference has one channel: its width says nothing.');
+  if (b.integrated !== null)
+    lines.push(
+      `On streaming services both play at about the same loudness: ${streamingLines(
+        b.integrated,
+        b.truePeak,
+        'the reference',
+      )[0]
+        ?.replace(/^On streaming services \(each plays songs at about one loudness, in LUFS\): /, '')
+        .replace(/\.$/, '')}, so what's left between them is balance and dynamics.`,
+    );
+  return lines;
+}
+
 function mixText(r: MixMeasure, song: Project): string {
   const span = r.tick !== null && r.end !== null ? barsText(song, r.tick, r.end) : null;
   const lines: string[] = [];
-  if (r.source === 'render')
+  if (r.source === 'render' && r.finished)
+    lines.push(
+      `The mix, rendered${span ? `, ${span}` : ''} (${clock(r.loudness.seconds)}), and finished as its bounces are (to ${r.finished.lufs} LUFS, ceiling ${r.finished.ceiling} dBTP).`,
+    );
+  else if (r.source === 'render')
     lines.push(`The mix, rendered${span ? `, ${span}` : ''} (${clock(r.loudness.seconds)}), as it plays: unmastered.`);
   else if (r.source === 'bounce') {
     const ago = r.made ? Math.max(0, Math.round((Date.now() - Date.parse(r.made)) / 60000)) : null;
@@ -371,12 +447,13 @@ function mixText(r: MixMeasure, song: Project): string {
       }.`,
     );
   lines.push(...stereoLines(r.stereo, song));
-  if (r.source === 'render' && song.finish) {
+  if (r.source === 'render' && song.finish && !r.finished) {
     lines.push(
       `Bounces are mastered on top of this, to ${song.finish.lufs} LUFS with a ${song.finish.ceiling} dBTP ceiling (finish_master).`,
     );
     lines.push(...streamingLines(song.finish.lufs, song.finish.ceiling, 'its bounces'));
   } else lines.push(...streamingLines(r.loudness.integrated, r.loudness.truePeak));
+  if (r.reference) lines.push(...referenceLines(r));
   lines.push(...unplayableLines(r.unplayable, song));
   if (r.errors.length) lines.push(`The render reported: ${r.errors.join('; ')}`);
   return lines.join('\n');
@@ -606,7 +683,7 @@ export const measure: Tool = {
   name: 'measure',
   kind: 'see',
   summary:
-    'Measure how the song sounds, before judging it. "what": "take" (an audio track\'s recording, one line such as a vocal: each note\'s pitch in cents against the song\'s key, or against a track\'s notes with "against", its drift and vibrato, its start against the "grid", and each phrase\'s level; quick; with "through": "effects", as it comes out of its track\'s plugins, rendered: measure that to check a Pitch Correction or an effect, never claim what one did without measuring it), "mix" (the mix\'s loudness in LUFS, true peak, clipping, each section\'s loudness, its balance across octave bands and its stereo picture: correlation, width, what mono loses; rendered, or "source": "bounce" for the newest bounce), "tracks" (each track alone: its loudness, peak, where its sound sits and its stereo picture; with "track" one track in detail, and with "against" a second track: where the two mask each other), "plugin" (what a plugin on "track" does: an EQ\'s or a reverb\'s response, or a compressor\'s gain reduction on the track\'s own sound), "meters" (the studio\'s meters while the song plays: peaks, gain reduction, clipping; start playback first, then measure the meters: they cover the last "seconds" of playing, 8 unless you say, up to 30, and the studio waits until it has played that long), "file" (an attached recording, or the newest bounce), "guide" (where engineers start: the targets for these numbers and the steps of a mixing and a mastering pass; with "topic" one topic; read it before mixing or mastering). "from" and "to" limit it to some bars. Rendering is slower than the song plays: a call waits up to 40 s and otherwise says how far it got; call again with the same arguments for the result. Example: {"what": "take", "track": "Vocals", "from": "17", "to": "25"}.',
+    'Measure how the song sounds, before judging it. "what": "take" (an audio track\'s recording, one line such as a vocal: each note\'s pitch in cents against the song\'s key, or against a track\'s notes with "against", its drift and vibrato, its start against the "grid", and each phrase\'s level; quick; with "through": "effects", as it comes out of its track\'s plugins, rendered: measure that to check a Pitch Correction or an effect, never claim what one did without measuring it), "mix" (the mix\'s loudness in LUFS, true peak, clipping, each section\'s loudness, its balance across octave bands and its stereo picture: correlation, width, what mono loses; rendered, or "source": "bounce" for the newest bounce, or "finished" as its bounces are; with "attachment" (a recording) or "against" (an audio track) a reference: the two compared at the same loudness), "tracks" (each track alone: its loudness, peak, where its sound sits and its stereo picture; with "track" one track in detail, and with "against" a second track: where the two mask each other), "plugin" (what a plugin on "track" does: an EQ\'s or a reverb\'s response, or a compressor\'s gain reduction on the track\'s own sound), "meters" (the studio\'s meters while the song plays: peaks, gain reduction, clipping; start playback first, then measure the meters: they cover the last "seconds" of playing, 8 unless you say, up to 30, and the studio waits until it has played that long), "file" (an attached recording, or the newest bounce), "guide" (where engineers start: the targets for these numbers and the steps of a mixing and a mastering pass; with "topic" one topic; read it before mixing or mastering). "from" and "to" limit it to some bars. Rendering is slower than the song plays: a call waits up to 40 s and otherwise says how far it got; call again with the same arguments for the result. Example: {"what": "take", "track": "Vocals", "from": "17", "to": "25"}.',
   args: [
     { name: 'what', type: 'enum', values: WHAT, describe: 'What to measure', required: true },
     {
@@ -622,7 +699,7 @@ export const measure: Tool = {
       name: 'against',
       type: 'string',
       describe:
-        'take: "key" (each note against its nearest scale tone; the default), "none" (the nearest semitone) or a track whose notes it should match; tracks: a second track, to see where the two mask each other',
+        'take: "key" (each note against its nearest scale tone; the default), "none" (the nearest semitone) or a track whose notes it should match; tracks: a second track, to see where the two mask each other; mix: an audio track playing a reference recording, to compare the mix with (left out of the mix)',
     },
     {
       name: 'grid',
@@ -641,10 +718,15 @@ export const measure: Tool = {
     {
       name: 'source',
       type: 'enum',
-      values: ['render', 'bounce'],
-      describe: 'mix: render it (the default) or read the newest bounce',
+      values: ['render', 'bounce', 'finished'],
+      describe:
+        'mix: render it as it plays (the default), read the newest bounce, or render it finished as its bounces are (the whole song, with its finish)',
     },
-    { name: 'attachment', type: 'string', describe: 'take or file: an attached recording, by id (att_…)' },
+    {
+      name: 'attachment',
+      type: 'string',
+      describe: 'take or file: an attached recording, by id (att_…); mix: a reference to compare the mix with',
+    },
     {
       name: 'seconds',
       type: 'number',
@@ -724,8 +806,23 @@ export const measure: Tool = {
       }
       case 'mix': {
         const source = str(args, 'source');
-        if (source === 'render' || source === 'bounce') body.source = source;
+        if (source === 'render' || source === 'bounce' || source === 'finished') body.source = source;
         if (body.source === 'bounce') label = 'the bounce';
+        // against a reference: an attached recording, or an audio track of the song playing one
+        if (attachment && against)
+          throw new ToolError(
+            'Compare with one reference: an attached recording ("attachment") or a track ("against")',
+          );
+        if (attachment) body.attachment = attachment;
+        else if (against) {
+          const ref = trackRef(song, against);
+          if (ref.kind !== 'audio')
+            throw new ToolError(
+              `${ref.name} isn't an audio track: a reference is a recording (a released song in WAV, FLAC or AIFF)`,
+            );
+          body.against = ref.id;
+        }
+        if (body.attachment || body.against) label = `${label} against the reference`;
         break;
       }
       case 'tracks': {

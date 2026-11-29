@@ -195,7 +195,10 @@ in what order, and where the numbers usually sit; then the `topic` you need (`le
 Its numbers are starting points: the song's style and the person's taste come first. Work in small
 moves and measure after each; say what changed in musical terms (the vocal sits 2 dB further forward,
 the chorus now lifts by 2 LU), not only the numbers. `measure` `mix` also says what streaming services
-would do to the song's loudness, from its finish (`finish_master`) when it has one.
+would do to the song's loudness, from its finish (`finish_master`) when it has one; with `source`
+"finished" it measures the whole song as its bounces will be. When the person has a reference (a
+released song they like, as a WAV, FLAC or AIFF they attach, or on an audio track of the song),
+compare with it (`mix` with `attachment` or `against`): it's the best answer to "how should this sit?".
 
 ## Asking the person
 

@@ -266,7 +266,9 @@ delay-compensated: everything else waits for them, so it all arrives together. *
 Out's strip, plays the mix as one speaker, as its side alone, or through rough stand-ins for a phone's
 speaker, a laptop, earbuds or a car: only what you hear, never a bounce (`holo monitor phone` from a
 terminal). Put a released song on an audio track, muted, and **A/B** there plays it in place of the
-mix at the mix's loudness, past the master's plugins, and **−14** plays both as Spotify would. **Low Latency Mode**
+mix at the mix's loudness, past the master's plugins, and **−14** plays both as Spotify would. In a
+Parametric EQ's window, **Match…** sets its bands so what it gets moves toward that reference (all of
+the match, or half), measured on the host. **Low Latency Mode**
 (Settings › Audio) lets them stop holding the sound back while you play; bounces always use them in full.
 
 A **side chain** hears the other track before its fader (so it still works with that track muted or

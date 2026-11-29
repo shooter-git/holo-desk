@@ -1,4 +1,5 @@
 /** The mixer: a channel strip per track, then the buses and the master; and the plugin windows. */
+
 import { bandsResponse, kitSource, MONITOR_MODES, MONITOR_NAMES, type MonitorMode, peqBands } from '@holo/engine';
 import {
   type Bus,
@@ -64,6 +65,7 @@ import {
   updateTrack,
 } from '../app/actions.ts';
 import { isPhone, useLayout } from '../app/layout.ts';
+import { measureMatch, setMatch } from '../app/match-eq.ts';
 import { muteStack, soloStack, stackState } from '../app/stack-actions.ts';
 import { store, useApp } from '../app/store.ts';
 import { trackRows } from '../app/track-rows.ts';
@@ -1623,6 +1625,67 @@ function PeqBands({
   );
 }
 
+/**
+ * Match…: the bands set so the sound this EQ gets moves toward a reference track of the song (a
+ * released song on an audio track), measured on the host; all of the match or half, as one undo step.
+ */
+function PeqMatch({ target, plugin }: { target: string; plugin: string }) {
+  const song = useApp((s) => s.project);
+  const candidates = useMemo(
+    () => (song ? referenceCandidates(song).filter((t) => t.id !== target) : NO_TRACKS),
+    [song, target],
+  );
+  const [state, setState] = useState<{ busy: number | null; note: string }>({ busy: null, note: '' });
+  // (a bus's EQ isn't matched yet: the host measures a track's sound or the mix's)
+  if (song?.buses.some((b) => b.id === target)) return null;
+  const run = (ref: Project['tracks'][number], amount: 'full' | 'half') => {
+    setState({ busy: 0, note: '' });
+    measureMatch(target, plugin, ref.id, (f) => setState({ busy: f, note: '' }))
+      .then((m) => {
+        if (!m.bands.length) {
+          setState({
+            busy: null,
+            note: `Already close to ${m.reference} (${m.before.toFixed(1)} dB apart): no broad band would help`,
+          });
+          return;
+        }
+        setMatch(target, plugin, m, amount);
+        setState({
+          busy: null,
+          note: `Matched to ${m.reference}${amount === 'half' ? ', half of it' : ''}: ${m.before.toFixed(1)} dB apart before, ${m.after.toFixed(1)} dB after all of it (${m.bands.length === 1 ? '1 band' : `${m.bands.length} bands`})`,
+        });
+      })
+      .catch((e: unknown) => setState({ busy: null, note: e instanceof Error ? e.message : String(e) }));
+  };
+  return (
+    <div className="peq-match">
+      <button
+        type="button"
+        className="btn"
+        aria-haspopup="menu"
+        disabled={state.busy !== null || !candidates.length}
+        title={
+          candidates.length
+            ? 'Match: set the bands so the sound this EQ gets moves toward a reference track of the song'
+            : 'Match: put a released song on an audio track (muted, so it stays out of the mix) to match to'
+        }
+        onClick={(e) =>
+          openMenuAt(
+            e.currentTarget,
+            candidates.flatMap((t) => [
+              { label: `Match to ${t.name}`, onSelect: () => run(t, 'full') },
+              { label: `Match to ${t.name}, half of it`, onSelect: () => run(t, 'half') },
+            ]),
+          )
+        }
+      >
+        {state.busy !== null ? `Matching… ${Math.round(state.busy * 100)}%` : 'Match…'}
+      </button>
+      {state.note && <span className="muted peq-match-note">{state.note}</span>}
+    </div>
+  );
+}
+
 function GainReduction({ target, plugin }: { target: string; plugin: string }) {
   const bar = useRef<HTMLDivElement>(null);
   const text = useRef<HTMLSpanElement>(null);
@@ -1740,6 +1803,7 @@ export function PluginWindow() {
           }
         />
       )}
+      {plugin.type === 'peq' && <PeqMatch target={target} plugin={id} />}
       {plugin.type === 'studioeq' && (
         <>
           <div className="display">

@@ -35,6 +35,8 @@ import {
   UNITS,
   unitTicks,
 } from './common.ts';
+import { GUIDE_TOPICS, type GuideTopic, guide } from './guide.ts';
+import { streamingLines } from './streaming.ts';
 
 const OCTAVES = [31.5, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 const THIRDS = [
@@ -239,12 +241,16 @@ function loudnessLines(l: MixMeasure['loudness']): string[] {
   const out = [
     `Integrated ${num(l.integrated)} LUFS; loudest 3 s ${num(l.shortTermMax)} LUFS, loudest 400 ms ${num(l.momentaryMax)} LUFS; loudness range ${num(l.range)} LU.`,
   ];
+  const plr =
+    l.truePeak !== null && l.integrated !== null
+      ? ` Peak to loudness ratio ${(l.truePeak - l.integrated).toFixed(1)} dB (true peak minus integrated).`
+      : '';
   out.push(
     `True peak ${num(l.truePeak)} dBTP, sample peak ${num(l.samplePeak)} dBFS; ${
       l.over
         ? `${plural(l.over, 'sample')} at full scale in ${plural(l.overRuns, 'place')}: it clips`
         : 'nothing reaches full scale'
-    }.`,
+    }.${plr}`,
   );
   return out;
 }
@@ -283,10 +289,12 @@ function mixText(r: MixMeasure, song: Project): string {
           : ''
       }.`,
     );
-  if (r.source === 'render' && song.finish)
+  if (r.source === 'render' && song.finish) {
     lines.push(
       `Bounces are mastered on top of this, to ${song.finish.lufs} LUFS with a ${song.finish.ceiling} dBTP ceiling (finish_master).`,
     );
+    lines.push(...streamingLines(song.finish.lufs, song.finish.ceiling, 'its bounces'));
+  } else lines.push(...streamingLines(r.loudness.integrated, r.loudness.truePeak));
   lines.push(...unplayableLines(r.unplayable, song));
   if (r.errors.length) lines.push(`The render reported: ${r.errors.join('; ')}`);
   return lines.join('\n');
@@ -492,13 +500,13 @@ function pluginRef(channel: { name: string; channel: Project['master'] }, text: 
   );
 }
 
-const WHAT: MeasureWhat[] = ['take', 'mix', 'tracks', 'plugin', 'meters', 'file'];
+const WHAT: (MeasureWhat | 'guide')[] = ['take', 'mix', 'tracks', 'plugin', 'meters', 'file', 'guide'];
 
 export const measure: Tool = {
   name: 'measure',
   kind: 'see',
   summary:
-    'Measure how the song sounds, before judging it. "what": "take" (an audio track\'s recording, one line such as a vocal: each note\'s pitch in cents against the song\'s key, or against a track\'s notes with "against", its drift and vibrato, its start against the "grid", and each phrase\'s level; quick; with "through": "effects", as it comes out of its track\'s plugins, rendered: measure that to check a Pitch Correction or an effect, never claim what one did without measuring it), "mix" (the mix\'s loudness in LUFS, true peak, clipping, each section\'s loudness and its balance across octave bands; rendered, or "source": "bounce" for the newest bounce), "tracks" (each track alone: its loudness, peak and where its sound sits; with "track" one track in detail, and with "against" a second track: where the two mask each other), "plugin" (what a plugin on "track" does: an EQ\'s or a reverb\'s response, or a compressor\'s gain reduction on the track\'s own sound), "meters" (the studio\'s meters while the song plays: peaks, gain reduction, clipping; start playback first, then measure the meters: they cover the last "seconds" of playing, 8 unless you say, up to 30, and the studio waits until it has played that long), "file" (an attached recording, or the newest bounce). "from" and "to" limit it to some bars. Rendering is slower than the song plays: a call waits up to 40 s and otherwise says how far it got; call again with the same arguments for the result. Example: {"what": "take", "track": "Vocals", "from": "17", "to": "25"}.',
+    'Measure how the song sounds, before judging it. "what": "take" (an audio track\'s recording, one line such as a vocal: each note\'s pitch in cents against the song\'s key, or against a track\'s notes with "against", its drift and vibrato, its start against the "grid", and each phrase\'s level; quick; with "through": "effects", as it comes out of its track\'s plugins, rendered: measure that to check a Pitch Correction or an effect, never claim what one did without measuring it), "mix" (the mix\'s loudness in LUFS, true peak, clipping, each section\'s loudness and its balance across octave bands; rendered, or "source": "bounce" for the newest bounce), "tracks" (each track alone: its loudness, peak and where its sound sits; with "track" one track in detail, and with "against" a second track: where the two mask each other), "plugin" (what a plugin on "track" does: an EQ\'s or a reverb\'s response, or a compressor\'s gain reduction on the track\'s own sound), "meters" (the studio\'s meters while the song plays: peaks, gain reduction, clipping; start playback first, then measure the meters: they cover the last "seconds" of playing, 8 unless you say, up to 30, and the studio waits until it has played that long), "file" (an attached recording, or the newest bounce), "guide" (where engineers start: the targets for these numbers and the steps of a mixing and a mastering pass; with "topic" one topic; read it before mixing or mastering). "from" and "to" limit it to some bars. Rendering is slower than the song plays: a call waits up to 40 s and otherwise says how far it got; call again with the same arguments for the result. Example: {"what": "take", "track": "Vocals", "from": "17", "to": "25"}.',
   args: [
     { name: 'what', type: 'enum', values: WHAT, describe: 'What to measure', required: true },
     {
@@ -544,9 +552,17 @@ export const measure: Tool = {
       min: 1,
       max: 30,
     },
+    {
+      name: 'topic',
+      type: 'enum',
+      values: [...GUIDE_TOPICS],
+      describe: 'guide: one topic; without it, what the guide covers and the two passes',
+    },
   ],
   async run(ctx, args) {
-    const what = str(args, 'what') as MeasureWhat;
+    const asked = str(args, 'what') as MeasureWhat | 'guide';
+    if (asked === 'guide') return { text: guide(str(args, 'topic') as GuideTopic | undefined) };
+    const what: MeasureWhat = asked;
     if (what === 'meters') {
       const seconds = numArg(args, 'seconds');
       const a = await ctx.api.measure({ what, ...(seconds !== undefined ? { seconds } : {}) });

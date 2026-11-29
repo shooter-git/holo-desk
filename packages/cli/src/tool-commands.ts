@@ -344,6 +344,25 @@ export async function toolCommand(ctx: ToolCommandContext): Promise<void> {
     console.log(notesHelp(words[0] === 'help' ? words[1] : words[0]));
     return;
   }
+  if (command === 'measure' && words[0] === 'guide') {
+    // the mixing and mastering guide reads no song, so it answers with HO[LO] not running too
+    const how: Wording = { command: 'holo measure guide', positional: { field: 'what', say: 'WHAT' } };
+    const args = toolArgs(toolNamed('measure') as Tool, flags, how, ['json']);
+    const topic = args.topic ?? words.slice(1).join(' ').trim();
+    const offline = new Proxy({} as ToolEnv['api'], {
+      get: () => {
+        throw new Error('The guide reads nothing from HO[LO]');
+      },
+    });
+    const r = await runTool(
+      { api: offline, middleC: ctx.middleC, memory: newMemory() },
+      'measure',
+      { what: 'guide', ...(topic ? { topic } : {}) },
+      how,
+    );
+    console.log(flags.has('json') ? JSON.stringify({ text: r.text }, null, 2) : r.text);
+    return;
+  }
   const song = await ctx.songId();
   const api = terminalApi({ base: ctx.base, song, author: ctx.author });
   const env: ToolEnv = { api, middleC: ctx.middleC, memory: newMemory() };
@@ -397,7 +416,8 @@ export async function toolCommand(ctx: ToolCommandContext): Promise<void> {
       const args = toolArgs(toolNamed('measure') as Tool, flags, how, ['file', 'json', 'wait']);
       if (args.attachment !== undefined) throw new Error('holo measure takes a recording as --file PATH');
       const what = words.shift();
-      if (!what) throw new Error('holo measure take|mix|tracks|plugin|meters|file …: say what to measure (holo help)');
+      if (!what)
+        throw new Error('holo measure take|mix|tracks|plugin|meters|file|guide …: say what to measure (holo help)');
       const path = flag('file') || (what === 'file' ? words.join(' ').trim() : '');
       if (path) {
         const file = resolve(path);

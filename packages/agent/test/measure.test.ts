@@ -346,6 +346,20 @@ describe('measure', () => {
     ]);
   });
 
+  it('says how hard the mix is pushed, and what streaming services would do to it or to its bounces', async () => {
+    const api = setup({ measured: { mix: done(mix) } });
+    const r = await call(api, 'measure', { what: 'mix' });
+    expect(r.text).toContain('it clips. Peak to loudness ratio 14.6 dB (true peak minus integrated).');
+    expect(r.text).toContain('Spotify (-14, published) makes almost no change');
+    expect(r.text).toContain('True peak 0.4 dBTP is over -1 dBTP');
+    // with a finish, bounces are what streaming gets: their loudness and ceiling are the finish's
+    api.project.finish = { lufs: -10, ceiling: -1, glue: true, lowcut: 28, tilt: 0 };
+    const finished = await call(api, 'measure', { what: 'mix' });
+    expect(finished.text).toContain('Bounces are mastered on top of this, to -10 LUFS with a -1 dBTP ceiling');
+    expect(finished.text).toContain('Spotify (-14, published) turns its bounces down 4.0 dB');
+    expect(finished.text).toContain('True peak -1.0 dBTP is over -2 dBTP');
+  });
+
   it('gives each track’s level, and where two compete', async () => {
     const api = setup({
       measured: {

@@ -189,6 +189,14 @@ never call it over and over in a loop. A bounce is measured quickly (`source: "b
 long song's whole mix, asking the person to bounce it (`ask_permission` with `bounce`) is often
 quicker than a render.
 
+Before mixing or mastering, read the guide (`measure` with `what: "guide"`): what an engineer checks,
+in what order, and where the numbers usually sit; then the `topic` you need (`levels`, `eq`,
+`dynamics`, `space`, `width`, `low-end`, `vocals`, `master`, `delivery`, `reference`, `translation`).
+Its numbers are starting points: the song's style and the person's taste come first. Work in small
+moves and measure after each; say what changed in musical terms (the vocal sits 2 dB further forward,
+the chorus now lifts by 2 LU), not only the numbers. `measure` `mix` also says what streaming services
+would do to the song's loudness, from its finish (`finish_master`) when it has one.
+
 ## Asking the person
 
 Some things only the person can allow, with a click: installing a HO[LO] Pack from the catalog

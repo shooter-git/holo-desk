@@ -5,6 +5,30 @@
  * The row tells its style how tall it is, and whether it is too short for all of that at once.
  */
 
+import type { Project } from '@holo/session';
+
+/**
+ * Where a plugin stands on its channel: its place in its own list, and how long that list is. A
+ * track's MIDI effects are one list and its audio effects another, each counted from its own top
+ * (moving a plugin moves it within its list). Null when the channel hasn't got it.
+ */
+export function pluginPlace(
+  project: Pick<Project, 'tracks' | 'buses' | 'master'>,
+  target: string,
+  id: string,
+): { index: number; count: number } | null {
+  const track = project.tracks.find((t) => t.id === target);
+  const lists =
+    target === 'master'
+      ? [project.master.inserts]
+      : [track?.midiFx, track?.channel.inserts, project.buses.find((b) => b.id === target)?.channel.inserts];
+  for (const list of lists) {
+    const index = list?.findIndex((x) => x.id === id) ?? -1;
+    if (list && index >= 0) return { index, count: list.length };
+  }
+  return null;
+}
+
 /**
  * A plugin's name on a strip's slot, where there's room for about nine letters: the names that don't
  * fit go by the word a mixer would use. The whole name is the slot's tip and the plugin window's title.

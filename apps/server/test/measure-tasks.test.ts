@@ -1,6 +1,7 @@
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { encodeWav } from '@holo/engine';
+import { Biquad } from '@holo/engine/dsp';
 import { newPlugin, newRegion, newTrack, type Project, type Track } from '@holo/session';
 import { afterAll, describe, expect, it } from 'vitest';
 import { renderRange, runTask, soloCopy } from '../src/agent/measure/tasks.ts';
@@ -281,6 +282,53 @@ describe('the measurements', () => {
     const without = await runTask({ kind: 'mix', dataDir, project: song, from: 0, to: BAR * 4 }, () => {});
     if (without.kind !== 'mix') throw new Error(without.kind);
     expect(t.loudness.integrated).toBe(without.loudness.integrated);
+  }, 30_000);
+
+  it('matches a Parametric EQ to a reference, and applied, its balance follows the reference', async () => {
+    // a song of one audio track playing noise, a Parametric EQ on the master; the reference is the
+    // same noise with its top lifted 4 dB and its lows cut 3
+    const { dataDir, song } = takeWorld();
+    const n = SR * 6;
+    const noise = new Float32Array(n);
+    let seed = 7;
+    for (let i = 0; i < n; i++) {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      noise[i] = 0.15 * ((seed / 2 ** 32) * 2 - 1);
+    }
+    const dir = join(dataDir, 'audio', song.id);
+    writeFileSync(join(dir, 'aud_noise.wav'), encodeWav([noise, noise], SR, 'pcm24'));
+    song.files = [...(song.files ?? []), { id: 'aud_noise', name: 'noise.wav', seconds: 6, rate: SR, channels: 2 }];
+    const t = { ...newTrack('Noise', { type: 'none' }), id: 'trk_noise', kind: 'audio' as const };
+    const r = { ...newRegion(0, BAR * 3, 'Noise'), id: 'rgn_noise' };
+    r.audio = { file: 'aud_noise', offset: 0, gain: 0, fadeIn: 0, fadeOut: 0, stretch: 1 };
+    t.regions = [r];
+    song.tracks = [t];
+    const peq = newPlugin('peq');
+    song.master.inserts = [peq];
+    const shaped = [noise.slice(), noise.slice()];
+    const f = new Biquad();
+    f.set('highshelf', 6000, 0.7, 4, SR);
+    f.process(shaped[0] as Float32Array, shaped[1] as Float32Array, n);
+    const g = new Biquad();
+    g.set('lowshelf', 150, 0.7, -3, SR);
+    g.process(shaped[0] as Float32Array, shaped[1] as Float32Array, n);
+    const path = join(dataDir, 'reference.wav');
+    writeFileSync(path, encodeWav(shaped, SR, 'pcm24'));
+    const reference = { kind: 'file' as const, path, name: 'Ref.wav' };
+    const m = await runTask(
+      { kind: 'plugin', dataDir, project: song, channel: 'master', plugin: peq.id, from: 0, to: BAR * 3, reference },
+      () => {},
+    );
+    if (m.kind !== 'plugin' || !m.match) throw new Error('no match');
+    expect(m.method).toBe('match');
+    expect(m.match.before).toBeGreaterThan(1.5);
+    expect(m.match.after).toBeLessThan(0.6);
+    expect(m.match.bands.some((b) => b.kind === 'highshelf' && b.gain > 2)).toBe(true);
+    // applied: the mix against the reference reads within about 1 dB in every range
+    peq.params = { ...peq.params, ...m.match.full };
+    const mix = await runTask({ kind: 'mix', dataDir, project: song, from: 0, to: BAR * 3, reference }, () => {});
+    if (mix.kind !== 'mix') throw new Error(mix.kind);
+    for (const x of mix.reference?.ranges ?? []) if (x.db !== null) expect(Math.abs(x.db), x.name).toBeLessThan(1.2);
   }, 30_000);
 
   it('renders the mix finished as its bounces are, when asked', async () => {

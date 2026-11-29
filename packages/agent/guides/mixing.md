@@ -278,6 +278,11 @@ number here.
 - Reading the balance: within 1–2 dB in a range is close; 3 dB or more is worth a look. Fix a
   difference where it comes from (one part too loud, a part missing its low end) before reaching for
   a master EQ, and move at most about half of it on the master.
+- Match EQ: put a Parametric EQ (`peq`) where the match should happen (on the master, or on a part
+  against a reference for that part), then `measure` `plugin` on it with the reference. It answers
+  with a few broad bands and their exact settings, all of it and half of it; set them with `fx` and
+  measure again. Half is usually enough on a master: matching a reference fully also copies what
+  suits its song and not this one.
 - Compare a stretch of the song that's like the reference (a chorus with a chorus: `from` and `to`).
 - Don't copy its loudness blindly. Its master was made for its music, and streaming turns it down to
   the same level as everything else anyway.

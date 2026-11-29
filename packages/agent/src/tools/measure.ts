@@ -520,7 +520,38 @@ function tracksText(r: TracksMeasure, song: Project): string {
   return lines.join('\n');
 }
 
+/** A match's band, said: "Low Shelf 120 Hz -2.4 dB (Q 0.7)". */
+const MATCH_KIND = { lowshelf: 'Low Shelf', peak: 'Bell', highshelf: 'High Shelf' } as const;
+
+function matchLines(r: PluginMeasure, song: Project): string[] {
+  const m = r.match;
+  if (!m) return [];
+  const where = channelName(song, r.channel);
+  const lines = [
+    `Matching the ${r.plugin.name} (${r.plugin.id}) on ${where} to "${m.reference}", ${barsText(song, m.tick, m.end)}: the sound it gets is ${m.before.toFixed(1)} dB from the reference's balance (across the bands, at the same loudness).`,
+  ];
+  if (!m.bands.length) {
+    lines.push(
+      'No broad band would bring it closer: its balance already follows the reference, or differs only in narrow places.',
+    );
+    return lines;
+  }
+  lines.push(
+    `${plural(m.bands.length, 'band')} bring it to ${m.after.toFixed(1)} dB: ${m.bands
+      .map((b) => `${MATCH_KIND[b.kind]} ${hzUnit(b.freq)} ${signed(b.gain, 1)} dB (Q ${b.q})`)
+      .join(', ')}.`,
+  );
+  lines.push(
+    `All of it, as this EQ's params (fx "set"): ${JSON.stringify(m.full)}. Half of it, often enough and gentler on a master: ${JSON.stringify(m.half)}.`,
+  );
+  lines.push(
+    "Setting them replaces the EQ's bands. Its output stays as it is: measure the level after, and judge the result against the reference again.",
+  );
+  return lines;
+}
+
 function pluginText(r: PluginMeasure, song: Project): string {
+  if (r.method === 'match') return [...matchLines(r, song), ...unplayableLines(r.unplayable, song)].join('\n');
   const head = `${r.plugin.name} (${r.plugin.id}) on ${channelName(song, r.channel)}${r.plugin.bypass ? ', bypassed in the mix' : ''}`;
   const lines: string[] = [];
   if (r.method === 'response' && r.response) {
@@ -683,7 +714,7 @@ export const measure: Tool = {
   name: 'measure',
   kind: 'see',
   summary:
-    'Measure how the song sounds, before judging it. "what": "take" (an audio track\'s recording, one line such as a vocal: each note\'s pitch in cents against the song\'s key, or against a track\'s notes with "against", its drift and vibrato, its start against the "grid", and each phrase\'s level; quick; with "through": "effects", as it comes out of its track\'s plugins, rendered: measure that to check a Pitch Correction or an effect, never claim what one did without measuring it), "mix" (the mix\'s loudness in LUFS, true peak, clipping, each section\'s loudness, its balance across octave bands and its stereo picture: correlation, width, what mono loses; rendered, or "source": "bounce" for the newest bounce, or "finished" as its bounces are; with "attachment" (a recording) or "against" (an audio track) a reference: the two compared at the same loudness), "tracks" (each track alone: its loudness, peak, where its sound sits and its stereo picture; with "track" one track in detail, and with "against" a second track: where the two mask each other), "plugin" (what a plugin on "track" does: an EQ\'s or a reverb\'s response, or a compressor\'s gain reduction on the track\'s own sound), "meters" (the studio\'s meters while the song plays: peaks, gain reduction, clipping; start playback first, then measure the meters: they cover the last "seconds" of playing, 8 unless you say, up to 30, and the studio waits until it has played that long), "file" (an attached recording, or the newest bounce), "guide" (where engineers start: the targets for these numbers and the steps of a mixing and a mastering pass; with "topic" one topic; read it before mixing or mastering). "from" and "to" limit it to some bars. Rendering is slower than the song plays: a call waits up to 40 s and otherwise says how far it got; call again with the same arguments for the result. Example: {"what": "take", "track": "Vocals", "from": "17", "to": "25"}.',
+    'Measure how the song sounds, before judging it. "what": "take" (an audio track\'s recording, one line such as a vocal: each note\'s pitch in cents against the song\'s key, or against a track\'s notes with "against", its drift and vibrato, its start against the "grid", and each phrase\'s level; quick; with "through": "effects", as it comes out of its track\'s plugins, rendered: measure that to check a Pitch Correction or an effect, never claim what one did without measuring it), "mix" (the mix\'s loudness in LUFS, true peak, clipping, each section\'s loudness, its balance across octave bands and its stereo picture: correlation, width, what mono loses; rendered, or "source": "bounce" for the newest bounce, or "finished" as its bounces are; with "attachment" (a recording) or "against" (an audio track) a reference: the two compared at the same loudness), "tracks" (each track alone: its loudness, peak, where its sound sits and its stereo picture; with "track" one track in detail, and with "against" a second track: where the two mask each other), "plugin" (what a plugin on "track" does: an EQ\'s or a reverb\'s response, or a compressor\'s gain reduction on the track\'s own sound; a Parametric EQ with a reference, "attachment" or "against": the settings that match the sound it gets to the reference), "meters" (the studio\'s meters while the song plays: peaks, gain reduction, clipping; start playback first, then measure the meters: they cover the last "seconds" of playing, 8 unless you say, up to 30, and the studio waits until it has played that long), "file" (an attached recording, or the newest bounce), "guide" (where engineers start: the targets for these numbers and the steps of a mixing and a mastering pass; with "topic" one topic; read it before mixing or mastering). "from" and "to" limit it to some bars. Rendering is slower than the song plays: a call waits up to 40 s and otherwise says how far it got; call again with the same arguments for the result. Example: {"what": "take", "track": "Vocals", "from": "17", "to": "25"}.',
   args: [
     { name: 'what', type: 'enum', values: WHAT, describe: 'What to measure', required: true },
     {
@@ -699,7 +730,7 @@ export const measure: Tool = {
       name: 'against',
       type: 'string',
       describe:
-        'take: "key" (each note against its nearest scale tone; the default), "none" (the nearest semitone) or a track whose notes it should match; tracks: a second track, to see where the two mask each other; mix: an audio track playing a reference recording, to compare the mix with (left out of the mix)',
+        'take: "key" (each note against its nearest scale tone; the default), "none" (the nearest semitone) or a track whose notes it should match; tracks: a second track, to see where the two mask each other; mix: an audio track playing a reference recording, to compare the mix with (left out of the mix); plugin: the same, to match a Parametric EQ to',
     },
     {
       name: 'grid',
@@ -725,7 +756,8 @@ export const measure: Tool = {
     {
       name: 'attachment',
       type: 'string',
-      describe: 'take or file: an attached recording, by id (att_…); mix: a reference to compare the mix with',
+      describe:
+        'take or file: an attached recording, by id (att_…); mix: a reference to compare the mix with; plugin: a reference to match a Parametric EQ to',
     },
     {
       name: 'seconds',
@@ -845,6 +877,26 @@ export const measure: Tool = {
         body.track = ch.id;
         body.plugin = pluginRef(ch, pluginText);
         label = `the plugin on ${ch.name}`;
+        // a Parametric EQ matched to a reference: an attached recording, or an audio track playing one
+        if (attachment && against)
+          throw new ToolError('Match one reference: an attached recording ("attachment") or a track ("against")');
+        if (attachment || against) {
+          const p = ch.channel.inserts.find((x) => x.id === body.plugin);
+          if (p?.type !== 'peq')
+            throw new ToolError(
+              'A reference is matched with a Parametric EQ (peq): add one where it should go, then measure it against the reference',
+            );
+          if (attachment) body.attachment = attachment;
+          else if (against) {
+            const ref = trackRef(song, against);
+            if (ref.kind !== 'audio')
+              throw new ToolError(
+                `${ref.name} isn't an audio track: a reference is a recording (a released song in WAV, FLAC or AIFF)`,
+              );
+            body.against = ref.id;
+          }
+          label = `the match on ${ch.name}`;
+        }
         break;
       }
       case 'file': {

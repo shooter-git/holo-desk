@@ -450,6 +450,60 @@ describe('measure', () => {
     );
   });
 
+  it('matches a Parametric EQ to a reference, and gives its settings, all of it and half', async () => {
+    const p = measuredSong();
+    p.master.inserts.push({ ...newPlugin('peq'), id: 'fx_peq' });
+    const api = fakeJobApi(p, {
+      measured: {
+        plugin: done({
+          kind: 'plugin',
+          channel: 'master',
+          plugin: { id: 'fx_peq', type: 'peq', name: 'Parametric EQ', bypass: false },
+          method: 'match',
+          match: {
+            reference: 'Ref.wav',
+            tick: 0,
+            end: BAR * 8,
+            bands: [
+              { kind: 'lowshelf', freq: 120, q: 0.7, gain: -2.4 },
+              { kind: 'highshelf', freq: 8000, q: 0.7, gain: 3.1 },
+            ],
+            before: 2.6,
+            after: 0.5,
+            full: { t1: 2, f1: 120, g1: -2.4, q1: 0.7, t2: 6, f2: 8000, g2: 3.1, q2: 0.7, t3: 0 },
+            half: { t1: 2, f1: 120, g1: -1.2, q1: 0.7, t2: 6, f2: 8000, g2: 1.6, q2: 0.7, t3: 0 },
+          },
+          errors: [],
+        }),
+      },
+    });
+    const r = await call(api, 'measure', {
+      what: 'plugin',
+      track: 'master',
+      plugin: 'peq',
+      attachment: 'att_0123456789ab',
+    });
+    expect(bodies(api)).toEqual([
+      { what: 'plugin', track: 'master', plugin: 'fx_peq', attachment: 'att_0123456789ab' },
+    ]);
+    expect(r.text).toContain(
+      'Matching the Parametric EQ (fx_peq) on the master to "Ref.wav", bars 1–8: the sound it gets is 2.6 dB from the reference\'s balance',
+    );
+    expect(r.text).toContain(
+      '2 bands bring it to 0.5 dB: Low Shelf 120 Hz -2.4 dB (Q 0.7), High Shelf 8 kHz +3.1 dB (Q 0.7).',
+    );
+    expect(r.text).toContain('All of it, as this EQ\'s params (fx "set"): {"t1":2,"f1":120,"g1":-2.4');
+    expect(r.text).toContain('Half of it, often enough and gentler on a master: {"t1":2,"f1":120,"g1":-1.2');
+    expect(
+      await refused(api, 'measure', {
+        what: 'plugin',
+        track: 'Bass',
+        plugin: 'compressor',
+        attachment: 'att_0123456789ab',
+      }),
+    ).toContain('A reference is matched with a Parametric EQ');
+  });
+
   it('says when the mix was finished as its bounces are', async () => {
     const api = setup({ measured: { mix: done({ ...mix, finished: { lufs: -12, ceiling: -1 } }) } });
     api.project.finish = { lufs: -12, ceiling: -1, glue: true, lowcut: 28, tilt: 0 };

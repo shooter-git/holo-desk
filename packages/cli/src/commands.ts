@@ -113,7 +113,8 @@ ${noteActions('        ')}
         [--against key|none|TRACK] [--grid 1/16] [--through effects] [--source bounce|finished] [--seconds 8]
         [--file REC.wav] [--json] [--wait SECONDS]
         a take's pitch and timing, the mix's loudness, each track, a plugin, the studio's meters, a file;
-        holo measure mix --file REF.wav (or --against TRACK) compares the mix with a reference
+        holo measure mix --file REF.wav (or --against TRACK) compares the mix with a reference;
+        holo measure plugin --track master --plugin peq --file REF.wav: match EQ, a Parametric EQ's settings toward it
   holo measure guide [TOPIC]   the mixing and mastering guide: targets and steps (levels, eq, dynamics, space,
         width, low-end, vocals, master, delivery, reference, translation)
   holo chords [--at 9.3 --symbol Dm7 | --at 9.3 --remove | --set "9=Dm7 9.3=G7 10=Cmaj7"]

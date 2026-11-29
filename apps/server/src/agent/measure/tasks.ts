@@ -65,6 +65,7 @@ import {
   ticksPerBar,
   tickToSeconds,
 } from '@holo/session';
+import { fitMatch, type MatchBand, matchParams } from './analysis/match.ts';
 import { balanceDiff, rangeDiffs } from './analysis/reference.ts';
 import { measureStereo, type StereoReport } from './analysis/stereo.ts';
 import { type EditClick, findNotes, type NoteShape, playedTake } from './notes.ts';
@@ -109,7 +110,17 @@ export type ChildInput =
       dataDir?: string;
     }
   | { kind: 'tracks'; dataDir: string; project: Project; tracks: string[]; from?: number; to?: number }
-  | { kind: 'plugin'; dataDir: string; project: Project; channel: string; plugin: string; from?: number; to?: number }
+  | {
+      kind: 'plugin';
+      dataDir: string;
+      project: Project;
+      channel: string;
+      plugin: string;
+      from?: number;
+      to?: number;
+      /** A Parametric EQ matched to this reference: the settings that move the sound it gets toward it. */
+      reference?: Reference;
+    }
   /** A song's recording (`file`, of the song `project`), its notes found to edit. */
   | { kind: 'notes'; dataDir: string; project: string; file: string; name: string };
 
@@ -232,8 +243,21 @@ export interface PluginResult {
   /** A track's id, a bus's, or "master". */
   channel: string;
   plugin: { id: string; type: string; name: string; bypass: boolean };
-  /** "response": an impulse through it (a filter, a reverb, a delay); "signal": the track's own sound through it. */
-  method: 'response' | 'signal';
+  /** "response": an impulse through it (a filter, a reverb, a delay); "signal": the track's own sound through it; "match": a Parametric EQ's settings toward a reference. */
+  method: 'response' | 'signal' | 'match';
+  match?: {
+    /** The reference's name. */
+    reference: string;
+    tick: number;
+    end: number;
+    bands: MatchBand[];
+    /** How far the sound is from the reference before and after (RMS of the bands' differences, dB). */
+    before: number;
+    after: number;
+    /** The Parametric EQ's parameters: all of the match, and half of it. */
+    full: Record<string, number>;
+    half: Record<string, number>;
+  };
   response?: {
     /** Gain in third-octave bands (dB). */
     thirds: (number | null)[];
@@ -1040,6 +1064,7 @@ async function plugin(input: Extract<ChildInput, { kind: 'plugin' }>, progress: 
   const source = measureSource(input.dataDir, project.id);
   const sr = project.sampleRate ?? 48000;
   const u = await unplayable(project, source);
+  if (input.reference) return matched(input, input.reference, found, p, base, source, u, progress);
   const itself = u.plugins.find((m) => m.id === p.id);
   if (itself)
     throw new Error(
@@ -1072,20 +1097,7 @@ async function plugin(input: Extract<ChildInput, { kind: 'plugin' }>, progress: 
     );
   // the sound the plugin hears (what plays a missing pack silent), then through it
   const playable = withoutUnplayable(project, u);
-  let copy: Project;
-  if (found.kind === 'track') copy = soloCopy(playable, input.channel, p.id);
-  else {
-    copy = structuredClone(playable);
-    const at = copy.master.inserts.findIndex((x) => x.id === p.id);
-    copy.master.inserts = copy.master.inserts.slice(0, at);
-    const kept = new Set(copy.master.inserts.map((x) => x.id));
-    copy.master.volume = 0;
-    copy.master.automation = (copy.master.automation ?? []).filter(
-      (a) => a.param.startsWith('fx:') && kept.has(a.param.split(':')[1] ?? ''),
-    );
-    delete copy.finish;
-    delete copy.loop;
-  }
+  const copy = before(playable, input.channel, found.kind, p.id);
   const range = {
     ...(input.from !== undefined ? { from: input.from } : {}),
     ...(input.to !== undefined ? { to: input.to } : {}),
@@ -1130,6 +1142,79 @@ async function plugin(input: Extract<ChildInput, { kind: 'plugin' }>, progress: 
       gr,
     },
     errors: rendered.errors,
+    ...unplayableOf(u, found.kind === 'track' ? [input.channel] : undefined),
+  };
+}
+
+/** The sound a plugin gets: its track alone up to it, or the mix up to it on the master (`without` a reference track). */
+function before(
+  project: Project,
+  channel: string,
+  kind: 'track' | 'master',
+  plugin: string,
+  without?: string,
+): Project {
+  if (kind === 'track') return soloCopy(project, channel, plugin);
+  const copy = structuredClone(project);
+  if (without) copy.tracks = copy.tracks.map((t) => (t.id === without ? { ...t, inactive: true } : t));
+  const at = copy.master.inserts.findIndex((x) => x.id === plugin);
+  copy.master.inserts = copy.master.inserts.slice(0, at);
+  const kept = new Set(copy.master.inserts.map((x) => x.id));
+  copy.master.volume = 0;
+  copy.master.automation = (copy.master.automation ?? []).filter(
+    (a) => a.param.startsWith('fx:') && kept.has(a.param.split(':')[1] ?? ''),
+  );
+  delete copy.finish;
+  delete copy.loop;
+  return copy;
+}
+
+/** A Parametric EQ matched to a reference: the sound it gets against the reference's, fitted with a few bands. */
+async function matched(
+  input: Extract<ChildInput, { kind: 'plugin' }>,
+  ref: Reference,
+  found: NonNullable<ReturnType<typeof channelOf>>,
+  p: Plugin,
+  base: Pick<PluginResult, 'kind' | 'channel' | 'plugin' | 'errors'>,
+  source: MeasureSource,
+  u: Awaited<ReturnType<typeof unplayable>>,
+  progress: Progress,
+): Promise<PluginResult> {
+  if (p.type !== 'peq') throw new Error('Matching to a reference is for a Parametric EQ');
+  if (found.kind === 'bus')
+    throw new Error("A bus's Parametric EQ isn't matched yet: match one on a track or on the master");
+  const owner = u.tracks.find((m) => m.id === input.channel);
+  if (owner)
+    throw new Error(
+      `${owner.name} plays ${owner.pack}, a pack that isn't installed here: it's silent, so there's nothing to match`,
+    );
+  const playable = withoutUnplayable(input.project, u);
+  const range = {
+    ...(input.from !== undefined ? { from: input.from } : {}),
+    ...(input.to !== undefined ? { to: input.to } : {}),
+  };
+  const copy = before(playable, input.channel, found.kind, p.id, ref.kind === 'track' ? ref.track : undefined);
+  const r = await render(copy, source, range, progress, 0, 0.7, 'The sound it gets: ');
+  const heard = after(r.channels, r.skip);
+  const a = await referenceAudio(ref, input.dataDir, input.project, source, progress, 0.72);
+  progress(0.95, 'Fitting the bands');
+  // what the reference has more of: its balance against the sound's
+  const diff = balanceDiff(bandLevels(heard, r.sr, 'third'), bandLevels(a.channels, a.sr, 'third'));
+  const fit = fitMatch(diff.map((v) => (v === null ? null : -v)));
+  return {
+    ...base,
+    method: 'match',
+    match: {
+      reference: a.name,
+      tick: r.from,
+      end: r.to,
+      bands: fit.bands,
+      before: fit.before,
+      after: fit.after,
+      full: matchParams(fit, 1),
+      half: matchParams(fit, 0.5),
+    },
+    errors: r.errors,
     ...unplayableOf(u, found.kind === 'track' ? [input.channel] : undefined),
   };
 }

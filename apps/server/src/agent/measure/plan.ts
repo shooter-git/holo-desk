@@ -240,6 +240,20 @@ export function planMeasure(ctx: PlanContext, song: Project, what: Exclude<Measu
     if (!f) throw new Refusal(404, words.noBounce, 'no-bounce');
     return f;
   };
+  /** A reference asked for: a recording (an attachment) or an audio track of the song playing one. */
+  const referenceOf = (): { reference: Reference; key: string } | null => {
+    if (!opt(b.attachment)) {
+      const { path, name } = recording(b.attachment);
+      return { reference: { kind: 'file', path, name }, key: `file:${b.attachment}` };
+    }
+    if (!opt(b.against)) {
+      const t = trackOf(b.against, 'against');
+      if (t.kind !== 'audio' || !t.regions.some((g) => g.audio && !g.muted))
+        throw bad(`${t.name} isn't an audio track playing a recording: a reference is a recording`);
+      return { reference: { kind: 'track', track: t.id }, key: `track:${t.id}` };
+    }
+    return null;
+  };
   switch (what) {
     case 'take': {
       const against = opt(b.against) ? 'key' : b.against === 'key' || b.against === 'none' ? b.against : null;
@@ -353,19 +367,9 @@ export function planMeasure(ctx: PlanContext, song: Project, what: Exclude<Measu
       if (source !== 'render' && source !== 'bounce' && source !== 'finished')
         throw bad('source is render, bounce or finished');
       // the mix against a reference: a recording (an attachment) or an audio track of the song
-      let reference: Reference | undefined;
-      let refKey = '';
-      if (what === 'mix' && !opt(b.attachment)) {
-        const { path, name } = recording(b.attachment);
-        reference = { kind: 'file', path, name };
-        refKey = `file:${b.attachment}`;
-      } else if (what === 'mix' && !opt(b.against)) {
-        const t = trackOf(b.against, 'against');
-        if (t.kind !== 'audio' || !t.regions.some((g) => g.audio && !g.muted))
-          throw bad(`${t.name} isn't an audio track playing a recording: a reference is a recording`);
-        reference = { kind: 'track', track: t.id };
-        refKey = `track:${t.id}`;
-      }
+      const ref = what === 'mix' ? referenceOf() : null;
+      const reference = ref?.reference;
+      const refKey = ref?.key ?? '';
       if (source === 'finished') {
         if (what !== 'mix') throw bad('source finished is for the mix');
         if (!song.finish) throw new Refusal(422, words.noFinish, 'no-finish');
@@ -481,6 +485,23 @@ export function planMeasure(ctx: PlanContext, song: Project, what: Exclude<Measu
       ].includes(p.type);
       const seconds = renderSeconds(song, from, to);
       const heavy = owner.track ? 0.1 + weight(owner.track) : mixWeight(song);
+      // a Parametric EQ matched to a reference: the sound it gets, rendered, against the reference
+      const ref = referenceOf();
+      if (ref) {
+        if (p.type !== 'peq') throw bad('A reference is matched with a Parametric EQ (peq)');
+        if (!owner.track && channel !== 'master')
+          throw bad('A bus’s Parametric EQ isn’t matched yet: match one on a track or on the master');
+        const refSeconds = ref.reference.kind === 'track' ? 2 + referenceSeconds(song, ref.reference.track) * 0.06 : 3;
+        const estimate = runner.paced(song.id, 3 + seconds * heavy + refSeconds);
+        if (estimate > MAX_RENDER_S) throw tooLong(estimate, 'Matching it', words);
+        return {
+          lane: 'render',
+          key: `match:${rev}:${JSON.stringify([channel, id, from, to, ref.key])}`,
+          label: 'the match',
+          estimate,
+          input: { kind: 'plugin', dataDir, project: song, channel, plugin: id, ...range, reference: ref.reference },
+        };
+      }
       const estimate = linear ? 3 : runner.paced(song.id, 3 + seconds * heavy);
       if (estimate > MAX_RENDER_S) throw tooLong(estimate, 'Measuring it on its track’s sound', words);
       return {

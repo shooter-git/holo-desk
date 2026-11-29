@@ -378,7 +378,18 @@ export interface PluginMeasure {
   kind: 'plugin';
   channel: string;
   plugin: { id: string; type: string; name: string; bypass: boolean };
-  method: 'response' | 'signal';
+  method: 'response' | 'signal' | 'match';
+  /** A Parametric EQ matched to a reference: the bands, how far from it before and after (dB), its parameters (all, half). */
+  match?: {
+    reference: string;
+    tick: number;
+    end: number;
+    bands: { kind: 'lowshelf' | 'peak' | 'highshelf'; freq: number; q: number; gain: number }[];
+    before: number;
+    after: number;
+    full: Record<string, number>;
+    half: Record<string, number>;
+  };
   response?: {
     thirds: (number | null)[];
     latency: number;

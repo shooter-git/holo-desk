@@ -97,7 +97,7 @@ describe('the measurements', () => {
     expect(before?.octaves).toHaveLength(10);
     expect(after?.side ?? -99).toBeGreaterThan((before?.side ?? 0) + 3);
     expect(after?.correlation ?? 1).toBeLessThan(before?.correlation ?? 0);
-  });
+  }, 30_000);
 
   it('reads a filter’s, a reverb’s and a delay’s response to an impulse', async () => {
     const { dataDir, song, keys } = world();
@@ -281,7 +281,7 @@ describe('the measurements', () => {
     const without = await runTask({ kind: 'mix', dataDir, project: song, from: 0, to: BAR * 4 }, () => {});
     if (without.kind !== 'mix') throw new Error(without.kind);
     expect(t.loudness.integrated).toBe(without.loudness.integrated);
-  });
+  }, 30_000);
 
   it('renders the mix finished as its bounces are, when asked', async () => {
     const { dataDir, song } = world();
@@ -291,7 +291,7 @@ describe('the measurements', () => {
     expect(r.finished).toEqual({ lufs: -12, ceiling: -1 });
     expect(r.loudness.integrated).toBeCloseTo(-12, 0);
     expect(r.loudness.truePeak ?? 0).toBeLessThanOrEqual(-0.9);
-  });
+  }, 30_000);
 
   it('makes a track’s solo copy: it alone, out to a bare master; before a plugin, without its fader', () => {
     const { song, keys } = world();

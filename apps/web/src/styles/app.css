@@ -6614,6 +6614,25 @@ html[data-layout="phone-landscape"] .tray {
   color: var(--text-2);
 }
 
+/* a band's place: both sides, the middle or the side (Mid/Side) */
+.peq-path {
+  width: 100%;
+}
+.peq-path .btn {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 18px;
+  padding: 0;
+  font-size: 9.5px;
+  letter-spacing: 0.02em;
+}
+@media (pointer: coarse) {
+  .peq-path .btn {
+    height: 30px;
+    font-size: 12px;
+  }
+}
+
 .peq-knob.dim {
   opacity: 0.35;
 }

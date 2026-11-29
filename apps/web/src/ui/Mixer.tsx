@@ -12,6 +12,7 @@ import {
   type Op,
   type ParamDef,
   PEQ_BANDS,
+  PEQ_PATHS,
   PEQ_TYPES,
   PLUGINS,
   type Plugin,
@@ -875,12 +876,27 @@ const PEQ_COLORS = ['#ff7a7a', '#ffaa5c', '#ffd75e', '#7ee08a', '#4fd6c0', '#5cb
 /** The band types a gain means something for: Low Shelf, Bell, High Shelf. */
 const PEQ_GAINED = new Set([2, 3, 6]);
 
-/** Either EQ's curve, in dB, from the coefficients its engine runs. */
-function curveOf(type: string, params: Record<string, number>, freqs: Float64Array, sr: number): Float64Array {
+/** Either EQ's curve, in dB, from the coefficients its engine runs (a Parametric EQ's middle, or its side). */
+function curveOf(
+  type: string,
+  params: Record<string, number>,
+  freqs: Float64Array,
+  sr: number,
+  path: 'mid' | 'side' = 'mid',
+): Float64Array {
   if (type !== 'peq') return eqResponse(params, freqs, sr);
   const out = paramValue('peq', params, 'output');
-  return bandsResponse(peqBands(params), freqs, sr).map((v) => v + out);
+  return bandsResponse(peqBands(params), freqs, sr, path).map((v) => v + out);
 }
+
+/** Which bands of a Parametric EQ work on the middle and which on the side alone (none: both sides as they are). */
+const peqPaths = (type: string, params: Record<string, number>) => {
+  const bands = type === 'peq' ? peqBands(params) : [];
+  return { mid: bands.some((b) => b.path === 'mid'), side: bands.some((b) => b.path === 'side') };
+};
+
+/** A band's place, as its handle and its switch say it: both sides, the middle, the side. */
+const PATH_SHORT = ['LR', 'M', 'S'];
 
 const EQ_H = 150;
 const eqX = (f: number, width: number) => (Math.log(f / 20) / Math.log(1000)) * width;
@@ -891,12 +907,13 @@ const EQ_FREQS = new Float64Array(220).map((_, i) => 20 * 1000 ** (i / 219));
 
 /** Where a Parametric EQ's band handles sit on its curve (a cut's, notch's or band pass's on the 0 dB line). */
 function peqHandles(type: string, params: Record<string, number>, width: number) {
-  const out: { band: number; x: number; y: number; on: boolean }[] = [];
+  const out: { band: number; x: number; y: number; on: boolean; path: number }[] = [];
   if (type !== 'peq') return out;
   for (let b = 1; b <= PEQ_BANDS; b++) {
     const kind = Math.round(paramValue('peq', params, `t${b}`));
     const gain = PEQ_GAINED.has(kind) ? paramValue('peq', params, `g${b}`) : 0;
-    out.push({ band: b, x: eqX(paramValue('peq', params, `f${b}`), width), y: eqY(gain), on: kind > 0 });
+    const path = Math.round(paramValue('peq', params, `w${b}`));
+    out.push({ band: b, x: eqX(paramValue('peq', params, `f${b}`), width), y: eqY(gain), on: kind > 0, path });
   }
   return out;
 }
@@ -920,6 +937,7 @@ function EqDisplay({
     if (!ctx) return;
     const n = EQ_FREQS.length;
     const resp = curveOf(type, params, EQ_FREQS, engine.sampleRate);
+    const paths = peqPaths(type, params);
     const x = (f: number) => eqX(f, width);
     const y = eqY;
     ctx.fillStyle = '#07090b';
@@ -973,6 +991,27 @@ function EqDisplay({
     ctx.lineTo(0, h / 2);
     ctx.fillStyle = g;
     ctx.fill();
+    // with a band on the middle or the side alone: the side's curve too, dashed, and which is which
+    if (paths.mid || paths.side) {
+      const side = curveOf(type, params, EQ_FREQS, engine.sampleRate, 'side');
+      ctx.beginPath();
+      side.forEach((db, i) => {
+        const px = (i / (n - 1)) * width;
+        const py = y(Math.max(-30, Math.min(30, db)));
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      ctx.setLineDash([5, 4]);
+      ctx.strokeStyle = '#ffc56b';
+      ctx.lineWidth = 1.75;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.font = '600 9.5px Inter Variable, system-ui, sans-serif';
+      ctx.fillStyle = '#a6ecff';
+      ctx.fillText('Mid', 8, 14);
+      ctx.fillStyle = '#ffc56b';
+      ctx.fillText('Side', 34, 14);
+    }
     for (const hd of peqHandles(type, params, width)) {
       if (!hd.on) continue;
       ctx.beginPath();
@@ -986,6 +1025,11 @@ function EqDisplay({
       ctx.font = '700 9.5px Inter Variable, system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(String(hd.band), hd.x, hd.y + 3.5);
+      if (hd.path) {
+        ctx.fillStyle = hd.path === 2 ? '#ffc56b' : '#a6ecff';
+        ctx.font = '700 8.5px Inter Variable, system-ui, sans-serif';
+        ctx.fillText(PATH_SHORT[hd.path] ?? '', hd.x, hd.y + 17);
+      }
       ctx.textAlign = 'start';
     }
   }, [params, width, type]);
@@ -1404,6 +1448,36 @@ function PeqBands({
                 </option>
               ))}
             </select>
+            <div
+              className="seg peq-path"
+              role="radiogroup"
+              aria-label={`Band ${b}: both sides, the middle or the side`}
+            >
+              {PEQ_PATHS.map((w, k) => {
+                const path = Math.round(paramValue('peq', params, `w${b}`));
+                return (
+                  // biome-ignore lint/a11y/useSemanticElements: the studio's segmented buttons, as a radio group
+                  <button
+                    key={w}
+                    type="button"
+                    role="radio"
+                    aria-checked={path === k}
+                    title={
+                      k === 0
+                        ? 'Both sides as they are'
+                        : k === 1
+                          ? 'The middle only (what both sides share)'
+                          : 'The side only (what differs between them)'
+                    }
+                    className={`btn tight${path === k ? ' on' : ''}`}
+                    disabled={!on}
+                    onClick={() => set(`w${b}`, k, `Band ${b}: ${w}`)}
+                  >
+                    {PATH_SHORT[k]}
+                  </button>
+                );
+              })}
+            </div>
             {(['f', 'g', 'q'] as const).map((k) => {
               const p = param(`${k}${b}`);
               if (!p) return null;

@@ -123,6 +123,31 @@ describe('the measurements', () => {
     expect(rv.predelay).toBeGreaterThan(5);
   });
 
+  it('reads what a width and a mid/side EQ do to the side, apart from the middle', async () => {
+    const { dataDir, song, keys } = world();
+    const width = { ...newPlugin('width'), params: { width: 200, position: 0, mono: 0, monoFreq: 120 } };
+    const peq = { ...newPlugin('peq'), params: { t1: 1, f1: 300, q1: 0.7, w1: 2 } };
+    const plain = { ...newPlugin('peq'), params: { t1: 1, f1: 300, q1: 0.7 } };
+    keys.channel.inserts.push(width, peq, plain);
+    const at = (r: Awaited<ReturnType<typeof runTask>>, hz: number, side = false) => {
+      if (r.kind !== 'plugin' || !r.response) throw new Error('no response');
+      const list = side ? r.response.side : r.response.thirds;
+      return (
+        list?.[[25, 31.5, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000].indexOf(hz)] ?? null
+      );
+    };
+    const w = await runTask({ kind: 'plugin', dataDir, project: song, channel: keys.id, plugin: width.id }, () => {});
+    // twice as wide: the side 6 dB up, the middle as it was
+    expect(at(w, 1000, true) ?? 0).toBeCloseTo(6, 0);
+    expect(at(w, 1000) ?? 9).toBeCloseTo(0, 0);
+    const m = await runTask({ kind: 'plugin', dataDir, project: song, channel: keys.id, plugin: peq.id }, () => {});
+    expect(at(m, 50, true) ?? 0).toBeLessThan(-20);
+    expect(Math.abs(at(m, 50) ?? 9)).toBeLessThan(0.5);
+    const p = await runTask({ kind: 'plugin', dataDir, project: song, channel: keys.id, plugin: plain.id }, () => {});
+    if (p.kind !== 'plugin') throw new Error(p.kind);
+    expect(p.response?.side).toBeUndefined();
+  }, 30_000);
+
   it('measures a compressor’s gain reduction on its track’s own sound', async () => {
     const { dataDir, song, keys } = world();
     const comp = newPlugin('compressor', { threshold: -40, ratio: 4, attack: 5, release: 100 });

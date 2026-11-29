@@ -170,6 +170,10 @@ The Stereo Width plugin (`width`): `width.width` under 100 % narrows, over 100 %
 Beyond about 150 % the sound turns hollow and can vanish in mono. `width.mono` with `width.monoFreq`
 100–150 Hz keeps the lows in the middle, where they hit hardest and survive any speaker.
 
+Mid/side EQ: a band of the Parametric EQ set to Side changes only what differs between left and right
+(a high shelf there opens the top, a low cut there keeps the lows centred); one set to Mid changes only
+what they share. `measure` `plugin` on it gives the middle's and the side's curves.
+
 Avoid widening an important part by copying it and delaying the copy 10–30 ms: it sounds wide but
 partly cancels in mono, where many phones and speakers play. A reverb or chorus on a part is wider
 than the part itself, which is usually right: a voice's reverb wider than the voice.
@@ -236,7 +240,9 @@ plugin chain.
 
 Plugins on the master play live and in bounces. Keep them gentle, in this order:
 1. Corrective EQ, broad and small (at most about 2 dB): the Studio EQ's "Master Polish" preset is a
-   start.
+   start. The Parametric EQ can work on the middle or the side alone (each band's `peq.w1`… Mid or
+   Side): a low cut on the side at 100–150 Hz tightens the lows without touching the middle, and a
+   lift of the middle's presence (2–4 kHz) brings the voice forward without the wide parts.
 2. Glue: 1–2 dB of gain reduction (the Multiband Compressor's "Master Glue", the Character
    Compressor's "Bus Glue").
 3. Colour: a touch of Tape Warmth or Saturation, if the song wants it.

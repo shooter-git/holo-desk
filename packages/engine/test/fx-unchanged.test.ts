@@ -60,6 +60,30 @@ const CASES: [string, string, Record<string, number>, boolean?][] = [
   ['reverb', 'long and wet', { size: 90, decay: 6, damping: 3000, mix: 80, width: 60 }],
   ['delay', 'defaults', {}],
   ['delay', 'free, ping-pong', { sync: 0, time: 230, feedback: 70, pingpong: 1, mix: 60 }],
+  ['peq', 'defaults', {}],
+  [
+    'peq',
+    'six bands',
+    {
+      t1: 1,
+      f1: 60,
+      t2: 2,
+      g2: 3,
+      t3: 3,
+      f3: 400,
+      g3: -5,
+      q3: 4,
+      t5: 3,
+      f5: 3000,
+      g5: 4,
+      t7: 6,
+      g7: -2,
+      t8: 7,
+      output: -1,
+    },
+  ],
+  ['multiband', 'defaults', {}],
+  ['multiband', 'squeezed', { t1: -30, t2: -28, t3: -26, t4: -24, r1: 4, r2: 4, r3: 4, r4: 4, mix: 80 }],
 ];
 
 /** The digests before the newer settings came (a change here changes saved songs). */
@@ -75,6 +99,10 @@ const BEFORE: Record<string, string> = {
   'reverb long and wet': '85209a2a934cfb97',
   'delay defaults': '03c6b63af9f54e6d',
   'delay free, ping-pong': 'a75f95818724a26b',
+  'peq defaults': 'cc39ffdc4283992b',
+  'peq six bands': '05417150a5cec554',
+  'multiband defaults': '0526ac5306d7bfa2',
+  'multiband squeezed': '0a1eda48cfcf811c',
 };
 
 describe('plugins saved songs use', () => {

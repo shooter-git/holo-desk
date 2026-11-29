@@ -10,7 +10,11 @@ export type EffectHost = Host;
 
 const BLOCK = 128;
 
-/** A plugin's response to an impulse of `amplitude` in both channels, `frames` long; null for a plugin HO[LO] doesn't have. */
+/**
+ * A plugin's response to an impulse of `amplitude` in both channels, `frames` long; null for a plugin
+ * HO[LO] doesn't have. With `side`, the impulse is turned over in the right channel: all side and no
+ * middle, for what a plugin does to what differs between the two (a width, a mid/side EQ).
+ */
 export function effectResponse(
   type: string,
   params: Record<string, number>,
@@ -18,6 +22,7 @@ export function effectResponse(
   host: Host,
   frames: number,
   amplitude = 0.25,
+  side = false,
 ): { left: Float32Array; right: Float32Array; latency: number } | null {
   const fx = createEffect(type, host);
   if (!fx) return null;
@@ -33,7 +38,7 @@ export function effectResponse(
     r.fill(0);
     if (at === 0) {
       l[0] = amplitude;
-      r[0] = amplitude;
+      r[0] = side ? -amplitude : amplitude;
     }
     fx.process(l, r, n);
     left.set(l.subarray(0, n), at);

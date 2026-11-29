@@ -87,8 +87,9 @@ export function stripRows(el: HTMLElement | null): (() => void) | undefined {
   const measure = () => {
     const h = el.clientHeight;
     if (!h) return;
-    el.style.setProperty('--strips-h', `${h}px`);
+    // (read before the height is set: read after, the whole row's style is worked out again first)
     const limit = Number.parseFloat(getComputedStyle(el).getPropertyValue('--strips-short')) || 360;
+    el.style.setProperty('--strips-h', `${h}px`);
     const now = h < limit;
     el.toggleAttribute('data-short', now);
     if (now && !short) el.scrollTop = el.scrollHeight;

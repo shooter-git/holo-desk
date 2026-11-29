@@ -255,6 +255,32 @@ describe('measuring through the job’s routes', () => {
     }
   });
 
+  it('compares the mix with a reference, and finishes it only for the whole song of a song with a finish', async () => {
+    const s = served();
+    try {
+      const song = s.song as Project;
+      const keys = newTrack('Keys', { type: 'synth', preset: 'Soft Keys' });
+      song.tracks.push(keys);
+      const notAudio = await s.post({ what: 'mix', against: keys.id });
+      expect(notAudio.statusCode).toBe(400);
+      expect(notAudio.json().error).toMatch(/isn't an audio track playing a recording/);
+      const noFinish = await s.post({ what: 'mix', source: 'finished' });
+      expect(noFinish.statusCode).toBe(422);
+      expect(noFinish.json()).toMatchObject({ reason: 'no-finish' });
+      song.finish = { lufs: -14, ceiling: -1, glue: true, lowcut: 28, tilt: 0 };
+      const some = await s.post({ what: 'mix', source: 'finished', from: 0, to: BAR });
+      expect(some.statusCode).toBe(400);
+      expect(some.json().error).toMatch(/whole song/);
+      const against = (await s.post({ what: 'mix', against: 'trk_vocals', from: 0, to: BAR * 4 })).json();
+      expect(against).toMatchObject({
+        done: true,
+        result: { kind: 'mix', reference: { name: 'Vocals', mono: false } },
+      });
+    } finally {
+      await s.close();
+    }
+  });
+
   it('reads the newest bounce, and says when the song changed after it', async () => {
     const s = served();
     try {

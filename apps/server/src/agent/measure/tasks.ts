@@ -17,6 +17,7 @@ import {
   buildSampler,
   clipKey,
   compileTempo,
+  finish,
   frameToTick,
   insertKit,
   loadClipAudio,
@@ -64,6 +65,7 @@ import {
   ticksPerBar,
   tickToSeconds,
 } from '@holo/session';
+import { balanceDiff, rangeDiffs } from './analysis/reference.ts';
 import { measureStereo, type StereoReport } from './analysis/stereo.ts';
 import { type EditClick, findNotes, type NoteShape, playedTake } from './notes.ts';
 import { decodeFile, type MeasureSource, measureSource } from './source.ts';
@@ -87,12 +89,45 @@ export type ChildInput =
       through?: 'effects';
     }
   | { kind: 'recording'; path: string; name: string; key: KeyPoint | null; against: 'key' | 'none' }
-  | { kind: 'mix'; dataDir: string; project: Project; from?: number; to?: number }
-  | { kind: 'file'; path: string; source: 'bounce' | 'file'; name: string; project?: Project }
+  | {
+      kind: 'mix';
+      dataDir: string;
+      project: Project;
+      from?: number;
+      to?: number;
+      /** Finished as its bounces are (the song's finish), the whole song only. */
+      finished?: boolean;
+      reference?: Reference;
+    }
+  | {
+      kind: 'file';
+      path: string;
+      source: 'bounce' | 'file';
+      name: string;
+      project?: Project;
+      reference?: Reference;
+      dataDir?: string;
+    }
   | { kind: 'tracks'; dataDir: string; project: Project; tracks: string[]; from?: number; to?: number }
   | { kind: 'plugin'; dataDir: string; project: Project; channel: string; plugin: string; from?: number; to?: number }
   /** A song's recording (`file`, of the song `project`), its notes found to edit. */
   | { kind: 'notes'; dataDir: string; project: string; file: string; name: string };
+
+/** What a mix is compared with: a recording (WAV, FLAC or AIFF), or an audio track of the song as recorded. */
+export type Reference = { kind: 'file'; path: string; name: string } | { kind: 'track'; track: string };
+
+/** The mix against its reference. */
+export interface ReferenceResult {
+  name: string;
+  loudness: LoudnessReport;
+  stereo: StereoReport | null;
+  /** Third-octave bands (THIRD_BANDS): the mix against the reference, both at the same loudness (dB, up to 16 kHz). */
+  balance: (number | null)[];
+  /** The same, by the ranges an engineer talks in (low to high). */
+  ranges: { name: string; db: number | null }[];
+  /** One channel, read as the same on both sides. */
+  mono: boolean;
+}
 
 /** How far a measurement has got (0–1), and what it's doing. */
 export type Progress = (fraction: number, stage: string) => void;
@@ -144,6 +179,10 @@ export interface MixResult {
   tilt: number | null;
   /** Its stereo picture; null for one channel. */
   stereo: StereoReport | null;
+  /** Finished as its bounces are: the finish's loudness and ceiling. */
+  finished?: { lufs: number; ceiling: number };
+  /** Compared with a reference. */
+  reference?: ReferenceResult;
   /** What the render reported. */
   errors: string[];
   /** What plays a pack that isn't installed here, silent in the render. */
@@ -756,16 +795,106 @@ async function mix(input: Extract<ChildInput, { kind: 'mix' }>, progress: Progre
     ...(input.to !== undefined ? { to: input.to } : {}),
   };
   const u = await unplayable(input.project, source);
-  const r = await render(structuredClone(withoutUnplayable(input.project, u)), source, range, progress, 0, 0.95);
-  progress(0.96, 'Measuring');
+  const ref = input.reference;
+  // the reference track is the song's, but no part of the mix
+  const played = withoutUnplayable(input.project, u);
+  const playing =
+    ref?.kind === 'track'
+      ? { ...played, tracks: played.tracks.map((t) => (t.id === ref.track ? { ...t, inactive: true } : t)) }
+      : played;
+  const r = await render(structuredClone(playing), source, range, progress, 0, ref ? 0.8 : 0.95);
+  let channels = after(r.channels, r.skip);
+  const done = input.finished ? input.project.finish : undefined;
+  if (done) {
+    progress(0.82, 'Finishing it as its bounces are');
+    const f = finish(channels, r.sr, { ...done, circular: false });
+    channels = f.channels.map((c) => Float32Array.from(c));
+  }
+  progress(ref ? 0.85 : 0.96, 'Measuring');
+  const measured = mixOf(channels, r.sr, input.project, r.from, r.to);
   return {
     kind: 'mix',
     source: 'render',
     tick: r.from,
     end: r.to,
-    ...mixOf(after(r.channels, r.skip), r.sr, input.project, r.from, r.to),
+    ...measured,
+    ...(done ? { finished: { lufs: done.lufs, ceiling: done.ceiling } } : {}),
+    ...(ref
+      ? { reference: await compared(channels, r.sr, ref, input.dataDir, input.project, source, progress, 0.86) }
+      : {}),
     errors: r.errors,
     ...unplayableOf(u),
+  };
+}
+
+/** A reference track as it was recorded: alone, its plugins, fader, pan and sends left out, over its regions. */
+export function referenceCopy(project: Project, trackId: string): Project {
+  const p = soloCopy(project, trackId);
+  const t = p.tracks[0] as Track;
+  t.inactive = false;
+  t.channel.inserts = [];
+  t.channel.volume = 0;
+  t.channel.pan = 0;
+  t.channel.automation = [];
+  delete t.channel.stage;
+  return p;
+}
+
+/** The reference's sound: a recording read (one channel as the same on both sides), or a track rendered as recorded. */
+async function referenceAudio(
+  ref: Reference,
+  dataDir: string | undefined,
+  project: Project | undefined,
+  source: MeasureSource | null,
+  progress: Progress,
+  lo: number,
+): Promise<{ name: string; channels: Float32Array[]; sr: number; mono: boolean }> {
+  if (ref.kind === 'file') {
+    progress(lo, `Reading ${ref.name}`);
+    const d = decodeFile(ref.path);
+    const [a, b] = d.channels;
+    if (!a) throw new Error(`${ref.name} has no sound`);
+    return { name: ref.name, channels: b ? [a, b] : [a, a], sr: d.rate, mono: !b };
+  }
+  const track = project?.tracks.find((t) => t.id === ref.track);
+  if (!track || !project || !dataDir) throw new Error('No such reference track');
+  const regions = track.regions.filter((g) => !g.muted && g.audio);
+  if (!regions.length) throw new Error(`${track.name} plays no recording to compare with`);
+  const from = Math.min(...regions.map((g) => g.start));
+  const to = Math.max(...regions.map((g) => g.start + g.length));
+  const r = await render(
+    referenceCopy(project, track.id),
+    source ?? measureSource(dataDir, project.id),
+    { from, to },
+    progress,
+    lo,
+    lo + (1 - lo) * 0.8,
+    `${track.name}: `,
+  );
+  return { name: track.name, channels: after(r.channels, r.skip), sr: r.sr, mono: false };
+}
+
+/** The mix against a reference: their loudness, stereo pictures and balance at the same loudness. */
+async function compared(
+  mix: Float32Array[],
+  sr: number,
+  ref: Reference,
+  dataDir: string | undefined,
+  project: Project | undefined,
+  source: MeasureSource | null,
+  progress: Progress,
+  lo: number,
+): Promise<ReferenceResult> {
+  const a = await referenceAudio(ref, dataDir, project, source, progress, lo);
+  progress(0.97, 'Comparing it with the reference');
+  const balance = balanceDiff(bandLevels(mix, sr, 'third'), bandLevels(a.channels, a.sr, 'third'));
+  return {
+    name: a.name,
+    loudness: new LoudnessMeter(a.channels, a.sr).report(),
+    stereo: a.mono ? null : measureStereo(a.channels, a.sr),
+    balance,
+    ranges: rangeDiffs(balance),
+    mono: a.mono,
   };
 }
 
@@ -776,6 +905,7 @@ async function file(input: Extract<ChildInput, { kind: 'file' }>, progress: Prog
   // a bounce is the song from its start, as it plays (a loop's or a repeated form's isn't laid out by bars)
   const p = input.source === 'bounce' && input.project && !input.project.loop ? input.project : null;
   const end = p ? projectEnd(p) : 0;
+  const ref = input.reference;
   return {
     kind: 'mix',
     source: input.source,
@@ -783,6 +913,9 @@ async function file(input: Extract<ChildInput, { kind: 'file' }>, progress: Prog
     tick: p ? 0 : null,
     end: p ? end : null,
     ...mixOf(d.channels, d.rate, p, 0, end),
+    ...(ref
+      ? { reference: await compared(d.channels, d.rate, ref, input.dataDir, input.project, null, progress, 0.5) }
+      : {}),
     errors: [],
   };
 }

@@ -70,6 +70,10 @@ export const TERMINAL_WORDS: PlanWords = {
   noBounce:
     'The song hasn’t been bounced: bounce it in the studio (holo bounce), or measure the mix by rendering it (leave --source out)',
   noEffects: 'A recording file has no effects: --through effects is for a track’s take',
+  noFinish:
+    'The song has no finish, so its bounces are the mix as it plays: leave --source out, or set a finish first (holo finish)',
+  finishedWhole:
+    '--source finished measures the whole song (the finish sets the loudness of all of it): leave out --from and --to',
 };
 
 const opt = (v: unknown) => v === undefined || v === null;

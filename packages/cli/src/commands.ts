@@ -110,9 +110,10 @@ ${noteActions('        ')}
         by name instead of --from and --to, and --at takes "before Chorus" or "after Chorus")
         whole bars across every track (delete and move need --confirm)
   holo measure take|mix|tracks|plugin|meters|file [--track T] [--region R] [--plugin P] [--from 9] [--to 17]
-        [--against key|none|TRACK] [--grid 1/16] [--through effects] [--source bounce] [--seconds 8]
+        [--against key|none|TRACK] [--grid 1/16] [--through effects] [--source bounce|finished] [--seconds 8]
         [--file REC.wav] [--json] [--wait SECONDS]
-        a take's pitch and timing, the mix's loudness, each track, a plugin, the studio's meters, a file
+        a take's pitch and timing, the mix's loudness, each track, a plugin, the studio's meters, a file;
+        holo measure mix --file REF.wav (or --against TRACK) compares the mix with a reference
   holo measure guide [TOPIC]   the mixing and mastering guide: targets and steps (levels, eq, dynamics, space,
         width, low-end, vocals, master, delivery, reference, translation)
   holo chords [--at 9.3 --symbol Dm7 | --at 9.3 --remove | --set "9=Dm7 9.3=G7 10=Cmaj7"]

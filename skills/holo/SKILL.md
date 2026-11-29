@@ -199,7 +199,8 @@ holo chords --set "9=Dm7 9.3=G7 10=Cmaj7"          # chord symbols over the trac
 holo chords --at 9.3 --remove                      #   they're written, not played)
 holo measure take --track Vocal --from 17 --to 25  # a take's pitch (cents against the key or --against a
                                                    #   track), drift, vibrato, timing, phrase levels
-holo measure mix                                   # loudness, true peak, sections, balance (--source bounce)
+holo measure mix                                   # loudness, true peak, sections, balance, stereo (--source bounce|finished)
+holo measure mix --file reference.wav              # the mix against a reference (or --against TRACK)
 holo measure tracks [--track Bass --against Kick]  # each track alone; where two mask each other
 holo measure plugin --track Vocal --plugin compressor   # what a plugin does (an EQ's curve, a reverb's decay)
 holo measure meters --seconds 8                    # the studio's meters while it plays (start playback first)

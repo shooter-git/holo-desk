@@ -168,7 +168,8 @@ which regions changed. `--wait SECONDS` waits here while notes are being found.
 ## Measuring (holo measure WHAT …)
 
 `take` (an audio track's recording, `--track`, `--region`, `--against key|none|TRACK`, `--grid 1/16`,
-`--through effects`; or `--file REC.wav`), `mix` (`--source bounce` for the newest bounce), `tracks`
+`--through effects`; or `--file REC.wav`), `mix` (`--source bounce` for the newest bounce, `finished` for the whole song finished as its bounces are;
+`--file REF.wav` or `--against TRACK` compares it with a reference), `tracks`
 (`--track T`, `--against T2` for masking), `plugin` (`--track T|BUS|master --plugin TYPE|TYPE#2|fx_…`),
 `meters` (`--seconds 1–30`, while the studio plays), `file` (a recording's path, or the newest
 bounce), `guide` (the mixing and mastering guide; a topic as a word: `levels`, `eq`, `dynamics`, `space`,

@@ -1,36 +1,12 @@
 /**
  * Integrated loudness alone (BS.1770: K-weighted, 400 ms blocks every 100 ms, gated at −70 LUFS and
  * 10 LU under), for the measurements that compare one version of a sound with another (summed to
- * mono, through a Listen stand-in): the finish's own K-weighting (master.ts `kWeight`), run as the
+ * mono, through a Listen stand-in): the finish's own K-weighting (the engine's `kCoefficients`), run as the
  * sound streams past in small pieces, so a long song costs one pass and no copies of itself (the full
  * meter reads the true peak too, which costs several times more).
  */
-import { Monitor, type MonitorMode } from '@holo/engine';
+import { kCoefficients, Monitor, type MonitorMode } from '@holo/engine';
 import { Biquad } from '@holo/engine/dsp';
-
-/** The K-weighting's two sections at a rate, as master.ts works them out (pyloudnorm's). */
-function kCoefficients(sr: number): [number[], number[]][] {
-  const G = 3.999843853973347;
-  const Q = 0.7071752369554196;
-  const fc = 1681.974450955533;
-  let K = Math.tan((Math.PI * fc) / sr);
-  const Vh = 10 ** (G / 20);
-  const Vb = Vh ** 0.4996667741545416;
-  let a0 = 1 + K / Q + K * K;
-  const shelf: [number[], number[]] = [
-    [(Vh + (Vb * K) / Q + K * K) / a0, (2 * (K * K - Vh)) / a0, (Vh - (Vb * K) / Q + K * K) / a0],
-    [1, (2 * (K * K - 1)) / a0, (1 - K / Q + K * K) / a0],
-  ];
-  const fc2 = 38.13547087602444;
-  const Q2 = 0.5003270373238773;
-  K = Math.tan((Math.PI * fc2) / sr);
-  a0 = 1 + K / Q2 + K * K;
-  const high: [number[], number[]] = [
-    [1, -2, 1],
-    [1, (2 * (K * K - 1)) / a0, (1 - K / Q2 + K * K) / a0],
-  ];
-  return [shelf, high];
-}
 
 /** A running integrated-loudness meter for two channels, fed a piece at a time. */
 export class KMeter {

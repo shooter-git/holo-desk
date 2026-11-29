@@ -211,6 +211,8 @@ holo measure file take.wav                         # a recording here (or the ne
 holo measure guide [master]                        # the mixing and mastering guide: targets and steps, by topic
 holo monitor phone                                 # the open studio plays the mix as a phone's speaker (laptop,
                                                    #   earbuds, car, mono, side; off): heard only, never bounced
+holo monitor reference Ref | holo monitor ab       # a reference track in place of the mix, at its loudness (A/B)
+holo monitor streaming on                          # the mix (and the reference) as Spotify plays them
 holo played [--seconds 20]                         # what the user just played in the studio
 holo capture                                       # keep it: the last phrase played becomes regions (Capture)
 holo played --analyze                              # its tempo, meter, key, pickup and grid, as score text

@@ -1009,6 +1009,24 @@ export async function buildApp(
     },
   );
 
+  /**
+   * A recording's integrated loudness (LUFS, BS.1770) and sample peak: for the studio's reference A/B,
+   * which plays a reference recording at the mix's loudness, read here from the WAV so a phone needn't
+   * decode a whole song again to know it. One channel counts as both sides.
+   */
+  app.get<{ Params: { id: string; file: string } }>('/api/projects/:id/files/:file/loudness', async (req, reply) => {
+    const path = audioPath(req.params.id, req.params.file);
+    if (!path) return reply.code(404).send({ error: 'No such file' });
+    if (!path.endsWith('.wav')) return reply.code(400).send({ error: 'The host reads WAV files only' });
+    const { decodeWav } = await import('@holo/engine');
+    const { integratedLufs } = await import('./agent/measure/analysis/loudness.ts');
+    const wav = decodeWav(readFileSync(path));
+    let peak = 0;
+    for (const ch of wav.channels) for (const v of ch) peak = Math.max(peak, Math.abs(v));
+    const lufs = integratedLufs(wav.channels, wav.rate);
+    return { lufs: lufs === null ? null : Math.round(lufs * 100) / 100, peak };
+  });
+
   // ---- bounces: songs rendered to WAV by the studio (or here, for a device that asks), kept with the song ----
 
   app.addContentTypeParser(['audio/wav', 'audio/x-wav'], (_req, payload, done) => done(null, payload));
@@ -1184,11 +1202,20 @@ export async function buildApp(
     return live.request(editor, { type: 'transport', ...req.body });
   });
 
-  app.post<{ Body: { mode?: unknown } }>('/api/live/monitor', async (req, reply) => {
-    const editor = live.editor();
-    if (!editor) return reply.code(409).send({ error: 'No studio is open: Listen is the studio’s' });
-    return live.request(editor, { type: 'monitor', mode: String(req.body?.mode ?? '') });
-  });
+  app.post<{ Body: { mode?: unknown; reference?: unknown; streaming?: unknown } }>(
+    '/api/live/monitor',
+    async (req, reply) => {
+      const editor = live.editor();
+      if (!editor) return reply.code(409).send({ error: 'No studio is open: Listen is the studio’s' });
+      const b = req.body ?? {};
+      return live.request(editor, {
+        type: 'monitor',
+        ...(b.mode !== undefined ? { mode: String(b.mode) } : {}),
+        ...(b.reference !== undefined ? { reference: String(b.reference) } : {}),
+        ...(typeof b.streaming === 'boolean' ? { streaming: b.streaming } : {}),
+      });
+    },
+  );
 
   app.post<{ Body: { events: number[][]; track?: string; port?: string } }>('/api/live/midi', async (req, reply) => {
     const n = live.tell({

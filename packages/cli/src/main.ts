@@ -330,6 +330,8 @@ In the studio, live
   holo listen [--seconds 8]           what you play in the next few seconds, as notes
   holo monitor off|mono|side|phone|laptop|earbuds|car   hear the mix as one speaker, its side, or a rough
                                       stand-in for a device (after the master; never in a bounce)
+  holo monitor reference [TRACK|off] | ab | streaming on|off   a reference track in place of the mix, at its
+                                      loudness (A/B), or both as Spotify plays them (−14 LUFS)
   holo open SONG_ID | holo new "Title"
 
 Files and creations
@@ -938,15 +940,31 @@ async function main(): Promise<void> {
     }
 
     case 'monitor': {
-      // Listen in the open studio: the mix as one speaker, its side, or a stand-in for a device
-      const mode = words[0] ?? '';
-      if (!(MONITOR_MODES as readonly string[]).includes(mode))
+      // Listen in the open studio: the mix as one speaker, its side, or a stand-in for a device; a
+      // reference in its place (A/B); at streaming level
+      const word = words[0] ?? '';
+      if (word === 'reference' || word === 'ab') {
+        const what = word === 'ab' ? 'toggle' : words.slice(1).join(' ').trim() || 'toggle';
+        const r = await call<{ reference?: string | null }>('/api/live/monitor', {
+          method: 'POST',
+          body: JSON.stringify({ reference: what }),
+        });
+        console.log(r.reference ? 'Listening to the reference, at the mix’s loudness (B)' : 'Listening to the mix (A)');
+        return;
+      }
+      if (word === 'streaming') {
+        const on = words[1] !== 'off';
+        await call('/api/live/monitor', { method: 'POST', body: JSON.stringify({ streaming: on }) });
+        console.log(on ? 'At streaming level: as Spotify plays it (−14 LUFS)' : 'At the mix’s own level');
+        return;
+      }
+      if (!(MONITOR_MODES as readonly string[]).includes(word))
         throw new Error(
-          `holo monitor ${MONITOR_MODES.join('|')}: how the open studio plays the mix to you (holo help)`,
+          `holo monitor ${MONITOR_MODES.join('|')} | reference [TRACK|off] | ab | streaming on|off: how the open studio plays the mix to you (holo help)`,
         );
-      await call('/api/live/monitor', { method: 'POST', body: JSON.stringify({ mode }) });
+      await call('/api/live/monitor', { method: 'POST', body: JSON.stringify({ mode: word }) });
       console.log(
-        mode === 'off' ? 'Listening to the mix as it is' : `Listening as ${MONITOR_NAMES[mode as MonitorMode]}`,
+        word === 'off' ? 'Listening to the mix as it is' : `Listening as ${MONITOR_NAMES[word as MonitorMode]}`,
       );
       return;
     }

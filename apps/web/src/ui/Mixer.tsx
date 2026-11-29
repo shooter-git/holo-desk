@@ -18,6 +18,7 @@ import {
   type Plugin,
   type PluginDef,
   PRISM_SOUNDS,
+  type Project,
   paramValue,
   pluginDef,
   type Seat,
@@ -37,6 +38,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -51,9 +53,13 @@ import {
   gestureChange,
   hitsToMidi,
   moveShownTrack,
+  referenceCandidates,
   selectTrack,
   setInstrument,
   setMonitor,
+  setReference,
+  toggleReference,
+  toggleStreamingLevel,
   updateChannel,
   updateTrack,
 } from '../app/actions.ts';
@@ -200,6 +206,8 @@ const NO_BUSES: Bus[] = [];
  * One channel strip. Memoized: a song's edits leave the other strips' channel and track
  * objects as they were, so only the strip that changed is drawn again.
  */
+const NO_TRACKS: Project['tracks'] = [];
+
 export const Strip = memo(function Strip({
   id,
   kind,
@@ -215,6 +223,15 @@ export const Strip = memo(function Strip({
 }: StripProps) {
   const buses = useApp((s) => s.project?.buses ?? NO_BUSES);
   const monitor = useApp((s) => s.monitor);
+  const listen = useApp((s) =>
+    kind === 'master'
+      ? `${s.referenceOn ? 1 : 0}|${s.reference ?? ''}|${s.streamingLevel ? 1 : 0}|${s.listenNote}`
+      : '',
+  );
+  const [refOn, refId, streaming, listenNote] = listen.split('|') as [string, string, string, string];
+  // (the song itself is what's selected: a list made afresh on every read would never settle)
+  const song = useApp((s) => (kind === 'master' ? s.project : null));
+  const candidates = useMemo(() => (song ? referenceCandidates(song) : NO_TRACKS), [song]);
   const show = useApp((s) => s.show);
   // (a kit's knobs show once the library knows it)
   const packs = useSyncExternalStore(
@@ -523,25 +540,43 @@ export const Strip = memo(function Strip({
             ))}
         </select>
       )}
-      {kind === 'master' && (show.stripOutput || monitor !== 'off') && (
+      {kind === 'master' && (show.stripOutput || monitor !== 'off' || refOn === '1') && (
         // Listen: how you hear the mix here (after the master; a bounce never has it). Left on, it shows
         // whatever View hides, so the mix is never heard as a phone without saying so
         <select
-          className={`select strip-output strip-listen${monitor !== 'off' ? ' on' : ''}`}
-          value={monitor}
+          className={`select strip-output strip-listen${monitor !== 'off' || refOn === '1' ? ' on' : ''}`}
+          value={refOn === '1' && refId ? `ref:${refId}` : monitor}
           aria-label="Listen"
           title={
-            monitor === 'off'
-              ? 'Listen: hear the mix as one speaker, its side, or a rough stand-in for a phone, a laptop, earbuds or a car (only here: never in a bounce)'
-              : `Listening as ${MONITOR_NAMES[monitor]}: only here, never in a bounce`
+            refOn === '1'
+              ? `Listening to the reference: ${listenNote || 'B'} (only here, never in a bounce)`
+              : monitor === 'off'
+                ? 'Listen: hear the mix as one speaker, its side, or a rough stand-in for a phone, a laptop, earbuds or a car; or a reference track in its place (only here: never in a bounce)'
+                : `Listening as ${MONITOR_NAMES[monitor]}: only here, never in a bounce`
           }
-          onChange={(e) => setMonitor(e.target.value as MonitorMode)}
+          onChange={(e) => {
+            const v = e.target.value;
+            if (v.startsWith('ref:')) setReference(true, v.slice(4));
+            else {
+              if (refOn === '1') setReference(false);
+              setMonitor(v as MonitorMode);
+            }
+          }}
         >
           {MONITOR_MODES.map((m) => (
             <option key={m} value={m}>
               {LISTEN_SHORT[m]}
             </option>
           ))}
+          {candidates.length > 0 && (
+            <optgroup label="Reference (in place of the mix)">
+              {candidates.map((t) => (
+                <option key={t.id} value={`ref:${t.id}`}>
+                  {t.name}
+                </option>
+              ))}
+            </optgroup>
+          )}
         </select>
       )}
       <div className={`strip-pan${show.stripPan ? '' : ' off'}`}>
@@ -566,6 +601,41 @@ export const Strip = memo(function Strip({
       </div>
       <div className={`strip-chips${show.stripButtons ? '' : ' off'}`}>
         {track && <PowerChip id={id} name={name} inactive={!!track.inactive} />}
+        {kind === 'master' && (
+          <>
+            <button
+              type="button"
+              className={`chip listen-ab${refOn === '1' ? ' on' : ''}`}
+              title={
+                refOn === '1'
+                  ? `B: ${listenNote || 'the reference'}. Press for the mix (A)`
+                  : candidates.length
+                    ? 'A/B: hear the reference in place of the mix, at its loudness (choose it under Listen)'
+                    : 'A/B: put a released song on an audio track (muted, so it stays out of the mix) to compare with'
+              }
+              aria-label="A/B: the reference in place of the mix"
+              aria-pressed={refOn === '1'}
+              disabled={!candidates.length}
+              onClick={() => toggleReference()}
+            >
+              A/B
+            </button>
+            <button
+              type="button"
+              className={`chip listen-streaming${streaming === '1' ? ' on' : ''}`}
+              title={
+                streaming === '1'
+                  ? `At streaming level: ${listenNote || 'as Spotify plays it'}. Press for as it is`
+                  : 'Hear it at streaming level: as Spotify plays it (−14 LUFS)'
+              }
+              aria-label="At streaming level"
+              aria-pressed={streaming === '1'}
+              onClick={() => toggleStreamingLevel()}
+            >
+              −14
+            </button>
+          </>
+        )}
         {kind !== 'master' && (
           <>
             <button

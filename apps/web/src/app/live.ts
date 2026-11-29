@@ -28,6 +28,8 @@ import {
   planCaptured,
   play,
   redo,
+  referenceCandidates,
+  referenceReady,
   relabelJob,
   savedElsewhere,
   saveNow,
@@ -36,10 +38,13 @@ import {
   setCycle,
   setJobRunning,
   setMonitor,
+  setReference,
   stop,
   toggleCycle,
   toggleMetronome,
   toggleRecord,
+  toggleReference,
+  toggleStreamingLevel,
   undo,
   updateChannel,
   updateTrack,
@@ -301,11 +306,40 @@ async function onMessage(msg: Record<string, unknown>): Promise<void> {
     }
     case 'monitor': {
       // Listen, asked from the terminal (holo monitor): this device's, after the master
+      if (typeof msg.streaming === 'boolean') {
+        if (msg.streaming !== store.get().streamingLevel) toggleStreamingLevel();
+        ack(true, { streaming: msg.streaming });
+        return;
+      }
+      if (typeof msg.reference === 'string') {
+        const ref = msg.reference;
+        if (ref === 'off') setReference(false);
+        else if (ref === 'toggle' || ref === '') {
+          if (!store.get().referenceOn && !referenceReady()) {
+            ack(false, { error: 'No reference: put a released song on an audio track first (holo audio)' });
+            return;
+          }
+          toggleReference();
+        } else {
+          const lower = ref.toLowerCase();
+          const t = referenceCandidates(store.get().project).find(
+            (x) => x.id === ref || x.name.toLowerCase() === lower,
+          );
+          if (!t) {
+            ack(false, { error: `No audio track "${ref}" playing a recording to compare with` });
+            return;
+          }
+          setReference(true, t.id);
+        }
+        ack(true, { reference: store.get().referenceOn ? store.get().reference : null });
+        return;
+      }
       const mode = String(msg.mode);
       if (!(MONITOR_MODES as readonly string[]).includes(mode)) {
         ack(false, { error: `Listen is one of ${MONITOR_MODES.join(', ')}` });
         return;
       }
+      if (store.get().referenceOn) setReference(false);
       setMonitor(mode as MonitorMode);
       ack(true, { mode });
       return;

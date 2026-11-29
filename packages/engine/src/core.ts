@@ -24,6 +24,7 @@ import type { Instrument } from './instrument.ts';
 import { ElectricKeys, KEYS_PRESETS } from './keys.ts';
 import { DrumMachine, MACHINE_PRESETS } from './machine.ts';
 import { createMidiEffect, EventList, type MidiEffect, type MidiHost } from './midifx.ts';
+import { MixMeter } from './mixmeter.ts';
 import { Monitor } from './monitor.ts';
 import { MORPH_PRESETS, MorphSynth } from './morph.ts';
 import { ORGAN_PRESETS, TonewheelOrgan } from './organ.ts';
@@ -64,6 +65,9 @@ import {
   TR_FINE_CLOCK,
   TR_LOAD,
   TR_LOAD_PEAK,
+  TR_MIX_LOUDNESS,
+  TR_MIX_PEAK,
+  TR_MIX_SHORT,
   TR_OVERLOADS,
   TRANSPORT_FLOATS,
   type TrackSpec,
@@ -1020,6 +1024,8 @@ export class EngineCore implements Host {
   private clickLevel = 0.5;
   /** The studio's Listen: what's heard after the master (nothing done unless asked). */
   private monitor: Monitor;
+  /** The mix's loudness as it plays, for the studio's A/B and streaming level. */
+  private mixMeter: MixMeter;
   private clickSound: ClickSound = 'beep';
   private click: Click;
   private sendCounter = 0;
@@ -1062,6 +1068,7 @@ export class EngineCore implements Host {
     this.master = new Strip(sr);
     this.click = new Click(sr);
     this.monitor = new Monitor(sr);
+    this.mixMeter = new MixMeter(sr);
     this.allStrips = [this.master];
     this.tempo = [{ frame: 0, tick: 0, framesPerTick: sr / 960 / 2 }];
     this.midiHost = {
@@ -1340,6 +1347,8 @@ export class EngineCore implements Host {
         // (from the song's start the count-in is before it; from further in, it's the bar before)
         this.countInTo = msg.countIn > 0 ? msg.frame : 0;
         this.clickFrom = this.pos - 1;
+        // (the mix's loudness, since play started)
+        if (!this.playing) this.mixMeter.reset();
         this.playing = true;
         this.recording = msg.record;
         for (const t of this.trackOrder) {
@@ -2743,6 +2752,18 @@ export class EngineCore implements Host {
     tr[TR_FINE_CLOCK] = this.fineClock ? 1 : 0;
   }
 
+  /** The mix through its meter, off the master (before Listen), and its readings for the studio. */
+  private meterMix(out0: Float32Array, out1: Float32Array, n: number): void {
+    this.mixMeter.push(out0, out1, n);
+    // (read a few times a second: the integrated reading goes through its histogram)
+    if (++this.mixReads % 32 !== 0) return;
+    const tr = this.transport ?? this.fallbackTransport;
+    tr[TR_MIX_SHORT] = this.mixMeter.shortTerm();
+    tr[TR_MIX_LOUDNESS] = this.mixMeter.integrated();
+    tr[TR_MIX_PEAK] = this.mixMeter.peak;
+  }
+  private mixReads = 0;
+
   // ---- rendering ahead ----
 
   /** Whether this engine plays a track's song (every engine plays all of its own; a twin none of it). */
@@ -3020,6 +3041,7 @@ export class EngineCore implements Host {
         out0[i] = this.master.l[i] as number;
         out1[i] = this.master.r[i] as number;
       }
+      this.meterMix(out0, out1, n);
       this.monitor.process(out0, out1, n);
       this.clicks(out0, out1, n);
     }
@@ -3417,6 +3439,7 @@ export class EngineCore implements Host {
       out0[i] = this.master.l[i] as number;
       out1[i] = this.master.r[i] as number;
     }
+    this.meterMix(out0, out1, n);
     this.monitor.process(out0, out1, n);
     this.clicks(out0, out1, n);
     if (this.keys.length) this.keyPass(n);

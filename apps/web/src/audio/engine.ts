@@ -58,6 +58,9 @@ import {
   TR_FINE_CLOCK,
   TR_LOAD,
   TR_LOAD_PEAK,
+  TR_MIX_LOUDNESS,
+  TR_MIX_PEAK,
+  TR_MIX_SHORT,
   TR_OVERLOADS,
   TRANSPORT_FLOATS,
   tickToFrame,
@@ -84,6 +87,7 @@ import { companion, STUDIO_ENGINE } from './companion.ts';
 import { engineRate } from './engine-rate.ts';
 import { audioFiles } from './files.ts';
 import ImpulseWorker from './impulse.worker.ts?worker';
+import { type Listening, listeningCopy } from './listening.ts';
 import { OnceAFrame } from './once-a-frame.ts';
 import { forgetSampleFiles, instrumentManifest, sampleFile } from './pack-files.ts';
 import { PatchStore } from './patch-store.ts';
@@ -209,7 +213,10 @@ export class AudioEngine {
     buses: Project['buses'];
     master: Project['master'];
     tempoGen: number;
+    listen: string;
   } | null = null;
+  /** Listen's A/B and streaming level: what the graph plays instead of the mix as it is (none: the mix). */
+  private listening: Listening | null = null;
   private sentCycle = '';
   /** The song last brought up to date (the same one again has nothing new). */
   private synced: Project | null = null;
@@ -653,21 +660,24 @@ export class AudioEngine {
           this.locateAt(tick);
       }
       const from = this.graphFrom;
+      const listen = this.listening ? JSON.stringify(this.listening) : '';
       if (
         !from ||
         from.tracks !== project.tracks ||
         from.buses !== project.buses ||
         from.master !== project.master ||
-        from.tempoGen !== this.tempoGen
+        from.tempoGen !== this.tempoGen ||
+        from.listen !== listen
       ) {
         this.graphFrom = {
           tracks: project.tracks,
           buses: project.buses,
           master: project.master,
           tempoGen: this.tempoGen,
+          listen,
         };
         this.releaseNums(project);
-        const graph = compileGraph(project, (id) => this.numOf(id), this.segments);
+        const graph = compileGraph(listeningCopy(project, this.listening), (id) => this.numOf(id), this.segments);
         // the mixer's settings alone (a fader or a knob being dragged: a graph a frame): only what
         // moved goes to the engines, where the whole graph would have each of them go through the
         // whole mix again. (An older HO[LO] Engine takes the graph.)
@@ -1820,6 +1830,33 @@ export class AudioEngine {
   }
 
   /** `audition`: one click now, to hear the sound and level. */
+  /**
+   * Listen's A/B and streaming level, on this device: a reference track heard alone in place of the
+   * mix, past the master's plugins, at a level (B), or the mix turned up or down (streaming level).
+   * Null for the mix as it is. The song never changes: only what the engine is given to play.
+   */
+  setListening(l: Listening | null): void {
+    this.listening = l;
+    this.graphFrom = null;
+    this.synced = null;
+    if (this.project) this.syncNow(this.project, false);
+  }
+
+  /** The mix as it plays, off the master: its loudness in the last 3 s and since play started (LUFS), its peak (dBFS); null where there's none yet. */
+  mixLoudness(): { short: number | null; integrated: number | null; peak: number | null } {
+    const t = this.transport;
+    const v = (i: number) => {
+      const x = t[i];
+      return x !== undefined && Number.isFinite(x) ? x : null;
+    };
+    const peak = v(TR_MIX_PEAK);
+    return {
+      short: v(TR_MIX_SHORT),
+      integrated: v(TR_MIX_LOUDNESS),
+      peak: peak !== null && peak > 0 ? 20 * Math.log10(peak) : null,
+    };
+  }
+
   /** Listen: what's heard after the master (monitor.ts), on this device; "off" for the mix as it is. */
   setMonitor(mode: MonitorMode): void {
     this.monitorMode = mode;

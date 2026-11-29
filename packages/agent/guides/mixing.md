@@ -318,6 +318,10 @@ number here.
   measure again. Half is usually enough on a master: matching a reference fully also copies what
   suits its song and not this one.
 - Compare a stretch of the song that's like the reference (a chorus with a chorus: `from` and `to`).
+- The person can hear the two too: with the reference on an audio track (muted, so it stays out of the
+  mix), the studio's A/B plays it in place of the mix at the mix's loudness, past the master's plugins
+  (the command `listen-reference`, a button in a reply: `{"command": "listen-reference"}`), and
+  `listen-streaming` plays both as Spotify would. Only heard in their studio, never bounced.
 - Don't copy its loudness blindly. Its master was made for its music, and streaming turns it down to
   the same level as everything else anyway.
 

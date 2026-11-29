@@ -325,6 +325,35 @@ describe('stems asked of the host', () => {
     }
   }, 60_000);
 
+  it('says how loud a recording of the song is, for the studio’s reference A/B', async () => {
+    const dataDir = scratch();
+    const { app } = await buildApp(config(dataDir));
+    try {
+      const made = await app.inject({ method: 'POST', url: '/api/projects', payload: { doc: song() } });
+      const id = (made.json() as { id: string }).id;
+      // one channel, a 0.25 sine at 250 Hz (where K-weighting is about flat), counted on both sides
+      const tone = Float32Array.from({ length: 48000 * 4 }, (_, i) => 0.25 * Math.sin((2 * Math.PI * 250 * i) / 48000));
+      const up = await app.inject({
+        method: 'POST',
+        url: `/api/projects/${id}/files?name=Ref.wav`,
+        headers: { 'content-type': 'application/x-holo-audio' },
+        payload: Buffer.from(encodeWav([tone], 48000)),
+      });
+      const file = (up.json() as { id: string }).id;
+      const got = (await app.inject({ method: 'GET', url: `/api/projects/${id}/files/${file}/loudness` })).json() as {
+        lufs: number;
+        peak: number;
+      };
+      expect(got.lufs).toBeCloseTo(-0.691 + 10 * Math.log10(0.25 ** 2), 0);
+      expect(got.peak).toBeCloseTo(0.25, 3);
+      expect((await app.inject({ method: 'GET', url: `/api/projects/${id}/files/aud_nope/loudness` })).statusCode).toBe(
+        404,
+      );
+    } finally {
+      await app.close();
+    }
+  }, 60_000);
+
   it('are refused for a song with nothing to hear', async () => {
     const dataDir = scratch();
     const { app } = await buildApp(config(dataDir));

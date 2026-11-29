@@ -38,6 +38,7 @@ export {
   analyzerBandHz,
 } from './meters.ts';
 export { type ChordShape, chordNotes, chordShape } from './midifx.ts';
+export * from './mixmeter.ts';
 export * from './modfx.ts';
 export * from './monitor.ts';
 export * from './morph.ts';

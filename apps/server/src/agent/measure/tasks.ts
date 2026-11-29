@@ -22,6 +22,7 @@ import {
   insertKit,
   loadClipAudio,
   loadImpulse,
+  type MonitorMode,
   type PreparedImpulse,
   peqBands,
   pluginImpulses,
@@ -68,6 +69,7 @@ import {
   tickToSeconds,
 } from '@holo/session';
 import { type Burst, findBursts } from './analysis/bursts.ts';
+import { heardThrough } from './analysis/loudness.ts';
 import { fitMatch, type MatchBand, matchParams } from './analysis/match.ts';
 import { balanceDiff, rangeDiffs } from './analysis/reference.ts';
 import { findResonances, type Resonance } from './analysis/resonance.ts';
@@ -198,12 +200,39 @@ export interface MixResult {
   stereo: StereoReport | null;
   /** Finished as its bounces are: the finish's loudness and ceiling. */
   finished?: { lufs: number; ceiling: number };
+  /** What's left of it through the studio's Listen stand-ins: loudness against the full mix (LU), its lows (63–250 Hz, dB). */
+  devices?: Device[];
   /** Compared with a reference. */
   reference?: ReferenceResult;
   /** What the render reported. */
   errors: string[];
   /** What plays a pack that isn't installed here, silent in the render. */
   unplayable?: Unplayable;
+}
+
+/** What's left of a sound through one of the Listen stand-ins (monitor.ts). */
+export interface Device {
+  mode: MonitorMode;
+  /** Its loudness there against as it is (LU). */
+  lufs: number | null;
+  /** Its lows (the 63, 125 and 250 Hz octaves) there against as they are (dB). */
+  lows: number | null;
+}
+
+/** The devices a mix is heard through, as the agent reads them. */
+const DEVICES: MonitorMode[] = ['phone', 'laptop', 'earbuds', 'car', 'mono'];
+
+/** What's left of a sound through each stand-in, against itself: streamed, one pass each. */
+export function devicesOf(channels: Float32Array[], sr: number, modes: readonly MonitorMode[] = DEVICES): Device[] {
+  const base = heardThrough(channels, sr, 'off');
+  return modes.map((mode) => {
+    const there = heardThrough(channels, sr, mode);
+    return {
+      mode,
+      lufs: there.lufs !== null && base.lufs !== null ? r1(there.lufs - base.lufs) : null,
+      lows: there.lows !== null && base.lows !== null ? r1(there.lows - base.lows) : null,
+    };
+  });
 }
 
 /** A track's stereo picture: overall, and by octave band when one track is measured. */
@@ -227,6 +256,8 @@ export interface TrackLevel {
   thirds?: (number | null)[];
   /** Its stereo picture (as it reaches the master); null for silence. */
   stereo?: TrackStereo | null;
+  /** What's left of it on a phone's speaker (the studio's Listen stand-in), against itself (LU). */
+  phone?: number | null;
   /** One track measured: narrow peaks that stay put while it plays. */
   resonances?: Resonance[];
   /** One audio track measured: its esses and plosives, where on the timeline. */
@@ -583,7 +614,7 @@ function mixOf(
   project: Project | null,
   from: number,
   to: number,
-): Pick<MixResult, 'loudness' | 'sections' | 'octaves' | 'tilt' | 'stereo'> {
+): Pick<MixResult, 'loudness' | 'sections' | 'octaves' | 'tilt' | 'stereo' | 'devices'> {
   const meter = new LoudnessMeter(channels, sr);
   const stereo = measureStereo(channels, sr);
   const low = stereo?.lowWorst;
@@ -604,6 +635,7 @@ function mixOf(
     octaves: bandLevels(channels, sr, 'octave'),
     tilt: spectralTilt(bandLevels(channels, sr, 'third')),
     stereo,
+    devices: devicesOf(channels, sr),
   };
 }
 
@@ -1119,6 +1151,7 @@ async function tracks(input: Extract<ChildInput, { kind: 'tracks' }>, progress: 
       octaves: bandLevels(ch, r.sr, 'octave'),
       ...(n === 1 ? { thirds: bandLevels(ch, r.sr, 'third') } : {}),
       stereo: trackStereo(ch, r.sr, n === 1),
+      phone: devicesOf(ch, r.sr, ['phone'])[0]?.lufs ?? null,
       ...(n === 1 ? detailOf(t, ch, r.sr, project, from, to) : {}),
       ...(src !== undefined ? { source: src } : {}),
     });

@@ -39,6 +39,7 @@ export {
 } from './meters.ts';
 export { type ChordShape, chordNotes, chordShape } from './midifx.ts';
 export * from './modfx.ts';
+export * from './monitor.ts';
 export * from './morph.ts';
 export * from './notes/curve.ts';
 export * from './notes/index.ts';

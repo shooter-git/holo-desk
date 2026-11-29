@@ -639,6 +639,21 @@ describe('measure', () => {
     expect(noteValue(5, 120)).toBe('under a 1/64 note');
   });
 
+  it('says what’s left of the mix on a phone, a laptop, earbuds, in a car and in mono', async () => {
+    const devices = [
+      { mode: 'phone', lufs: -12.4, lows: -31 },
+      { mode: 'laptop', lufs: -5.2, lows: -16 },
+      { mode: 'earbuds', lufs: 0.8, lows: -2 },
+      { mode: 'car', lufs: 1.6, lows: 4 },
+      { mode: 'mono', lufs: -0.7, lows: 0 },
+    ];
+    const r = await call(setup({ measured: { mix: done({ ...mix, devices }) } }), 'measure', { what: 'mix' });
+    expect(r.text).toContain(
+      "Through rough stand-ins for where it's heard (the studio's Listen; loudness against the full mix, and its lows, 63–250 Hz): a phone's speaker -12.4 LU (lows -31 dB); a laptop's speakers -5.2 LU (lows -16 dB); earbuds +0.8 LU (lows -2 dB); a car +1.6 LU (lows +4 dB); one speaker (mono) -0.7 LU.",
+    );
+    expect(r.text).toContain("On a phone's speaker it loses 12.4 LU");
+  });
+
   it('says when the mix was finished as its bounces are', async () => {
     const api = setup({ measured: { mix: done({ ...mix, finished: { lufs: -12, ceiling: -1 } }) } });
     api.project.finish = { lufs: -12, ceiling: -1, glue: true, lowcut: 28, tilt: 0 };

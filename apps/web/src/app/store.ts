@@ -2,7 +2,7 @@
  * The studio's state: the open song, its undo history, what's selected and how the screen is laid
  * out. One small store; components read slices of it with useApp(selector).
  */
-import type { ClickSound } from '@holo/engine';
+import type { ClickSound, MonitorMode } from '@holo/engine';
 import type { DIVISIONS, MiddleC, Note, PitchSnap, Project } from '@holo/session';
 import { useSyncExternalStore } from 'react';
 import type { BounceOn } from '../audio/bounce-on.ts';
@@ -139,6 +139,11 @@ export interface AppState {
   playing: boolean;
   recording: boolean;
   metronome: boolean;
+  /**
+   * Listen: the mix heard as one speaker, its side, or a stand-in for a phone, a laptop, earbuds or a
+   * car, after the master and never in a bounce. On this device, for this visit only ("off" on load).
+   */
+  monitor: MonitorMode;
   /** The metronome's volume on this device (0–1, the engine's level). */
   metronomeLevel: number;
   metronomeSound: ClickSound;
@@ -305,6 +310,7 @@ const initial: AppState = {
   playing: false,
   recording: false,
   metronome: false,
+  monitor: 'off',
   metronomeLevel: 0.6,
   metronomeSound: 'beep',
   countIn: 1,

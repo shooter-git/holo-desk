@@ -1,5 +1,5 @@
 /** The mixer: a channel strip per track, then the buses and the master; and the plugin windows. */
-import { bandsResponse, kitSource, peqBands } from '@holo/engine';
+import { bandsResponse, kitSource, MONITOR_MODES, MONITOR_NAMES, type MonitorMode, peqBands } from '@holo/engine';
 import {
   type Bus,
   type Channel,
@@ -53,6 +53,7 @@ import {
   moveShownTrack,
   selectTrack,
   setInstrument,
+  setMonitor,
   updateChannel,
   updateTrack,
 } from '../app/actions.ts';
@@ -213,6 +214,7 @@ export const Strip = memo(function Strip({
   stackColor,
 }: StripProps) {
   const buses = useApp((s) => s.project?.buses ?? NO_BUSES);
+  const monitor = useApp((s) => s.monitor);
   const show = useApp((s) => s.show);
   // (a kit's knobs show once the library knows it)
   const packs = useSyncExternalStore(
@@ -521,6 +523,27 @@ export const Strip = memo(function Strip({
             ))}
         </select>
       )}
+      {kind === 'master' && (show.stripOutput || monitor !== 'off') && (
+        // Listen: how you hear the mix here (after the master; a bounce never has it). Left on, it shows
+        // whatever View hides, so the mix is never heard as a phone without saying so
+        <select
+          className={`select strip-output strip-listen${monitor !== 'off' ? ' on' : ''}`}
+          value={monitor}
+          aria-label="Listen"
+          title={
+            monitor === 'off'
+              ? 'Listen: hear the mix as one speaker, its side, or a rough stand-in for a phone, a laptop, earbuds or a car (only here: never in a bounce)'
+              : `Listening as ${MONITOR_NAMES[monitor]}: only here, never in a bounce`
+          }
+          onChange={(e) => setMonitor(e.target.value as MonitorMode)}
+        >
+          {MONITOR_MODES.map((m) => (
+            <option key={m} value={m}>
+              {LISTEN_SHORT[m]}
+            </option>
+          ))}
+        </select>
+      )}
       <div className={`strip-pan${show.stripPan ? '' : ' off'}`}>
         <PanKnob
           value={channel.pan}
@@ -655,6 +678,17 @@ export const Strip = memo(function Strip({
     </section>
   );
 });
+
+/** Listen's modes as a strip's narrow selector shows them (its title says each in full). */
+const LISTEN_SHORT: Record<MonitorMode, string> = {
+  off: 'Listen',
+  mono: 'Mono',
+  side: 'Side',
+  phone: 'Phone',
+  laptop: 'Laptop',
+  earbuds: 'Earbuds',
+  car: 'Car',
+};
 
 /** The editor pane's height the mixer wants at least: a few of its slots, a fader with room to travel, and the name, all in view. */
 const MIXER_PANE = 480;

@@ -15,6 +15,7 @@ import {
   frameToTick,
   isClickSound,
   kitSource,
+  type MonitorMode,
   songKits,
   tickToFrame,
 } from '@holo/engine';
@@ -1859,6 +1860,12 @@ export function toggleFullscreen(): void {
   void document.documentElement
     .requestFullscreen({ navigationUI: 'hide' })
     .catch(() => toast('This browser won’t go full screen here: try F11', 'info'));
+}
+
+/** Listen as a mode (after the master, on this device): "off" for the mix as it is. */
+export function setMonitor(mode: MonitorMode): void {
+  store.set({ monitor: mode });
+  engine.setMonitor(mode);
 }
 
 export function toggleMetronome(): void {

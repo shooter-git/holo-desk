@@ -367,6 +367,23 @@ describe('the measurements', () => {
     expect(r.loudness.truePeak ?? 0).toBeLessThanOrEqual(-0.9);
   }, 30_000);
 
+  it('says what’s left of the mix through the Listen stand-ins, and of each track on a phone', async () => {
+    const { dataDir, song, keys, vocals } = world();
+    vocals.channel.mute = true;
+    // the chords an octave and a half down: mostly lows
+    for (const r of keys.regions) for (const n of r.notes) n.p -= 18;
+    const mix = await runTask({ kind: 'mix', dataDir, project: song, from: 0, to: BAR * 4 }, () => {});
+    if (mix.kind !== 'mix') throw new Error(mix.kind);
+    const by = new Map(mix.devices?.map((d) => [d.mode, d]));
+    expect([...by.keys()]).toEqual(['phone', 'laptop', 'earbuds', 'car', 'mono']);
+    expect(by.get('phone')?.lufs ?? 0).toBeLessThan(-10);
+    expect(by.get('phone')?.lows ?? 0).toBeLessThan(-20);
+    expect(by.get('car')?.lows ?? 0).toBeGreaterThan(0);
+    const t = await runTask({ kind: 'tracks', dataDir, project: song, tracks: [keys.id] }, () => {});
+    if (t.kind !== 'tracks') throw new Error(t.kind);
+    expect(t.tracks[0]?.phone ?? 0).toBeLessThan(-10);
+  }, 30_000);
+
   it('looks at one track in detail: its resonances, and an audio track’s esses and plosives', async () => {
     const { dataDir, song, keys, vocals } = world();
     const v = await runTask({ kind: 'tracks', dataDir, project: song, tracks: [vocals.id] }, () => {});

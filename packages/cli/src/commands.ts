@@ -33,6 +33,7 @@ export const COMMANDS = [
   'play',
   'stop',
   'locate',
+  'monitor',
   'loop',
   'audition',
   'listen',

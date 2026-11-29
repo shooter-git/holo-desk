@@ -336,3 +336,10 @@ A mix is heard on phones, earbuds, laptops, cars and single speakers far more th
   under about 200 Hz are lost.
 - A balanced tilt, a controlled low end and a lead that stands clear survive all of them better than
   any one device's tuning.
+
+`measure` `mix` says what's left of the mix through rough stand-ins for these (loudness against the
+full mix, and its lows): losing 8–14 LU on a phone is usual for a full mix; much more means it lives
+under 250 Hz. `tracks` names the parts that all but vanish on a phone. The person can hear the same
+stand-ins in the studio: its Listen, on the master strip, or the studio's commands `listen-phone`,
+`listen-laptop`, `listen-earbuds`, `listen-car`, `listen-mono`, `listen-side` and `listen-off`, which a
+reply's buttons can run (`{"command": "listen-phone"}`). Listen is only heard there, never bounced.

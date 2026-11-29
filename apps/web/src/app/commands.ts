@@ -4,6 +4,7 @@
  * actions it runs, both passed in, so it holds no browser and can be tried on its own: the bar
  * (ui/Bar.tsx) passes the real ones.
  */
+import { MONITOR_MODES, type MonitorMode } from '@holo/engine';
 import {
   firstBar,
   meterAt,
@@ -17,6 +18,17 @@ import {
 } from '@holo/session';
 import { type Field, rank, words } from '../ui/search.ts';
 import type { AppState } from './store.ts';
+
+/** Each Listen mode, as "Listen as …" says it. */
+const MONITOR_WORDS: Record<MonitorMode, string> = {
+  off: 'the mix as it is',
+  mono: 'one speaker (mono)',
+  side: 'the side only',
+  phone: "a phone's speaker",
+  laptop: "a laptop's speakers",
+  earbuds: 'earbuds',
+  car: 'a car',
+};
 
 /** What the bar reads of the studio: its state, where the playhead is, and whether it's laid out for a phone. */
 export type BarState = Pick<
@@ -40,6 +52,7 @@ export type BarState = Pick<
   | 'rollSnap'
   | 'captureReady'
   | 'show'
+  | 'monitor'
 > & {
   playhead: number;
   phone: boolean;
@@ -57,6 +70,8 @@ export interface Actions {
   addSection(): void;
   toggleCycle(): void;
   toggleMetronome(): void;
+  /** Listen as a mode (after the master, on this device), or "off". */
+  monitor(mode: MonitorMode): void;
   stop(): void;
   locate(tick: number): void;
   moveBars(bars: number): void;
@@ -291,6 +306,17 @@ export function commandTable(s: BarState, act: Actions): Command[] {
       run: act.toggleCycle,
     },
     { id: 'metronome', title: 'Metronome', group: 'Transport', keys: 'K', also: 'click', run: act.toggleMetronome },
+    // Listen: the mix as one speaker, its side, or a rough stand-in for where it will be heard
+    ...MONITOR_MODES.map(
+      (mode): Command => ({
+        id: `listen-${mode}`,
+        title: mode === 'off' ? 'Listen off: hear it as it is' : `Listen as ${MONITOR_WORDS[mode]}`,
+        group: 'Listen',
+        also: 'monitor check translation hear as speaker',
+        available: (st) => st.monitor !== mode,
+        run: () => act.monitor(mode),
+      }),
+    ),
     {
       id: 'go-to-start',
       title: 'Go to the beginning',

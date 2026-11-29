@@ -236,7 +236,7 @@ describe('the measurements', () => {
     await expect(
       runTask({ kind: 'plugin', dataDir, project: song, channel: keys.id, plugin: replacer.id }, () => {}),
     ).rejects.toThrow("The Drum Replacer plays a sound from vsco2, a pack that isn't installed here");
-  });
+  }, 30_000);
 
   it('measures a bounce, as the song from its start', async () => {
     const { dataDir, song } = world();

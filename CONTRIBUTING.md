@@ -22,6 +22,11 @@ pnpm lint && pnpm typecheck && pnpm test
   Prefer preallocated buffers; measure before and after any change to it.
 - New plugin parameters go in `packages/session/src/plugins.ts`, so the engine, the plugin windows,
   the command line and the AI read the same ranges.
+- A new stock plugin or built-in synth is tried by `pnpm test` as an agent would use it
+  (`apps/server/test/agents-use-everything.test.ts`): the agent's tools and the `holo` program put it
+  on a track, set it from its lowest to its highest, give it each preset and a side chain, and the
+  engine's render of that song is checked. It reads the tables, so it needs nothing added for a new
+  plugin, unless the plugin takes a side chain (a line saying what to give it) or only shows readings.
 - Changes to the session format need a version bump and a migration in `validate.ts`: creations keep
   session files in their own repositories.
 - UI changes should work with a mouse, a pen and a finger, on desktop, tablet and phone (portrait and

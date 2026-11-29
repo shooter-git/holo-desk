@@ -1419,8 +1419,9 @@ the last "…and N more changes" when there are more:
 
 ## The agent's tools (`@holo/agent`)
 
-`packages/agent/src/tools/index.ts` lists 43 tools (at most 48: Claude Code, Codex and Cursor each list and
-call 48 sealed, docs/agent-harnesses.md; Antigravity has them all up front), named for MCP (lower-case letters, digits and `_`). Changing and
+`packages/agent/src/tools/index.ts` lists 48 tools (the most there can be: Claude Code, Codex and
+Cursor each list and call 48 sealed, docs/agent-harnesses.md; Antigravity has them all up front),
+named for MCP (lower-case letters, digits and `_`). Changing and
 asking tools run one at a time, in the order they're called; seeing and playing tools run alongside. A
 change may also post a line under the bar (`…/progress`).
 

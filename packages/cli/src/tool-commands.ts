@@ -417,7 +417,9 @@ export async function toolCommand(ctx: ToolCommandContext): Promise<void> {
       if (args.attachment !== undefined) throw new Error('holo measure takes a recording as --file PATH');
       const what = words.shift();
       if (!what)
-        throw new Error('holo measure take|mix|tracks|plugin|meters|file|guide …: say what to measure (holo help)');
+        throw new Error(
+          'holo measure take|mix|tracks|plugin|meters|file|depth|guide …: say what to measure (holo help)',
+        );
       const path = flag('file') || (what === 'file' ? words.join(' ').trim() : '');
       if (path) {
         const file = resolve(path);

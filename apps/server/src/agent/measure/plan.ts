@@ -31,7 +31,7 @@ import { type Lane, type MeasureAnswer, MeasureFailed, type MeasureRunner } from
 import { takeSpan } from './span.ts';
 import type { ChildInput, Reference } from './tasks.ts';
 
-export const MEASURE_WHAT = ['take', 'mix', 'tracks', 'plugin', 'meters', 'file', 'notes'] as const;
+export const MEASURE_WHAT = ['take', 'mix', 'tracks', 'plugin', 'meters', 'file', 'notes', 'depth'] as const;
 export type MeasureWhat = (typeof MEASURE_WHAT)[number];
 
 /** A render estimated to take longer than this (s) is refused, with what to do instead. */
@@ -455,6 +455,33 @@ export function planMeasure(ctx: PlanContext, song: Project, what: Exclude<Measu
         label: list.length === 1 ? (list[0] as Track).name : list.length === 2 ? 'the two tracks' : 'each track',
         estimate,
         input: { kind: 'tracks', dataDir, project: song, tracks: list.map((t) => t.id), ...range },
+      };
+    }
+    case 'depth': {
+      const list: Track[] = (opt(b.track) ? song.tracks : [trackOf(b.track)]).filter((t) => !t.inactive);
+      if (!list.length) throw new Refusal(404, 'The song has no tracks playing');
+      const seconds = renderSeconds(song, from, to);
+      // each track's dry sound, and with sends what they add (the buses' reverbs the heaviest)
+      const sends = (t: Track) =>
+        [...t.channel.sends, ...(t.channel.stage?.near.sends ?? []), ...(t.channel.stage?.far.sends ?? [])].some(
+          (x) => x.level > -144,
+        );
+      const estimate = runner.paced(
+        song.id,
+        list.reduce((s, t) => s + 2 + seconds * (0.05 + weight(t)) + (sends(t) ? 2 + seconds * 0.15 : 0), 0) + 2,
+      );
+      if (estimate > MAX_RENDER_S)
+        throw tooLong(
+          estimate,
+          list.length > 1 ? `Rendering ${plural(list.length, 'track')} and their sends` : 'That',
+          words,
+        );
+      return {
+        lane: 'render',
+        key: `depth:${rev}:${JSON.stringify([list.map((t) => t.id), from, to])}`,
+        label: list.length === 1 ? `where ${(list[0] as Track).name} sits` : 'where each track sits',
+        estimate,
+        input: { kind: 'depth', dataDir, project: song, tracks: list.map((t) => t.id), ...range },
       };
     }
     case 'plugin': {

@@ -145,7 +145,15 @@ Delay:
   vocal delay under the voice with a compressor on the delay bus side-chained to the voice.
 - An echo on the last word of a phrase (send automation) adds space without clutter.
 
-Check with `measure` `plugin` on a bus's reverb (its decay and pre-delay) or delay (its echo times).
+Check it: `measure` `depth` lists the tracks from front to back by what their sends add against their
+dry sound, with their top end and attacks, and each reverb's decay and pre-delay and each delay's echoes
+as note values at the song's tempo. What the sends add, against the dry sound:
+- 12 LU or more under: close, a touch of space (a lead voice, a lead instrument);
+- 6 to 12 LU under: in the room (most parts);
+- within 6 LU, or over: far back (pads, distant textures, effects).
+A part meant to lead that reads further back than its accompaniment needs less send, more pre-delay
+or more top end, and the other way round. `measure` `plugin` on one reverb or delay gives its full
+response.
 
 ## width
 

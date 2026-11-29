@@ -181,7 +181,7 @@ export interface Image {
 // ---- measure ----
 
 /** What `measure` measures (docs/agent.md, "Measuring"); `notes` is a recording's notes found to edit (`audio_notes`). */
-export type MeasureWhat = 'take' | 'mix' | 'tracks' | 'plugin' | 'meters' | 'file' | 'notes';
+export type MeasureWhat = 'take' | 'mix' | 'tracks' | 'plugin' | 'meters' | 'file' | 'notes' | 'depth';
 
 /** POST …/measure: ids and ticks (the tool turns names and positions into these). */
 export interface MeasureBody {
@@ -441,7 +441,44 @@ export interface NotesMeasure {
   looks: AudioNotesMode;
 }
 
-export type MeasureResult = TakeMeasure | MixMeasure | TracksMeasure | PluginMeasure | MetersMeasure | NotesMeasure;
+/** Where each track sits front to back: dry against what its sends add (LU), its top end and attacks, and the spaces reached. */
+export interface DepthMeasure {
+  kind: 'depth';
+  tick: number;
+  end: number;
+  tracks: {
+    id: string;
+    name: string;
+    silent: boolean;
+    missing?: string;
+    sends: string[];
+    lufs: number | null;
+    wet: number | null;
+    top: number | null;
+    plr: number | null;
+    inserts: string[];
+  }[];
+  spaces: {
+    bus: string;
+    plugin: string;
+    name: string;
+    decay?: number | null;
+    predelay?: number | null;
+    echoes?: [number, number][];
+  }[];
+  reacting: string[];
+  errors: string[];
+  unplayable?: UnplayableMeasure;
+}
+
+export type MeasureResult =
+  | TakeMeasure
+  | MixMeasure
+  | TracksMeasure
+  | PluginMeasure
+  | MetersMeasure
+  | NotesMeasure
+  | DepthMeasure;
 
 /** A measurement's answer: its result, or (not done within 40 s) how far it has got and about how many seconds are left. */
 export type MeasureAnswer =

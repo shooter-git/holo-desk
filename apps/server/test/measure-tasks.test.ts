@@ -1,10 +1,11 @@
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { encodeWav } from '@holo/engine';
+import { encodeWav, renderSession } from '@holo/engine';
 import { Biquad } from '@holo/engine/dsp';
 import { newPlugin, newRegion, newTrack, type Project, type Track } from '@holo/session';
 import { afterAll, describe, expect, it } from 'vitest';
-import { renderRange, runTask, soloCopy } from '../src/agent/measure/tasks.ts';
+import { measureSource } from '../src/agent/measure/source.ts';
+import { renderRange, runTask, sendsReach, soloCopy, wetCopy } from '../src/agent/measure/tasks.ts';
 import { BAR, SR, takeWorld, tone } from './measure-fakes.ts';
 
 const made: string[] = [];
@@ -340,6 +341,67 @@ describe('the measurements', () => {
     expect(r.loudness.integrated).toBeCloseTo(-12, 0);
     expect(r.loudness.truePeak ?? 0).toBeLessThanOrEqual(-0.9);
   }, 30_000);
+
+  it('says where each track sits: what its sends add against its dry sound, and the spaces they reach', async () => {
+    const { dataDir, song, keys, vocals } = world();
+    vocals.channel.sends = [];
+    const r = await runTask({ kind: 'depth', dataDir, project: song, tracks: [keys.id, vocals.id] }, () => {});
+    if (r.kind !== 'depth') throw new Error(r.kind);
+    const [k, v] = r.tracks;
+    expect(k?.sends).toEqual(['Reverb']);
+    expect(k?.wet ?? 0).toBeLessThan(0);
+    expect(k?.wet ?? -99).toBeGreaterThan(-40);
+    expect(k?.top).not.toBeNull();
+    expect(v?.sends).toEqual([]);
+    expect(v?.wet).toBeNull();
+    expect(r.spaces.map((x) => x.bus)).toContain('Reverb');
+    expect(r.spaces[0]?.decay ?? 0).toBeGreaterThan(0.2);
+    // more send, further back
+    keys.channel.sends = keys.channel.sends.map((x) => ({ ...x, level: x.level + 9 }));
+    const more = await runTask({ kind: 'depth', dataDir, project: song, tracks: [keys.id] }, () => {});
+    if (more.kind !== 'depth') throw new Error(more.kind);
+    expect(more.tracks[0]?.wet ?? 0).toBeCloseTo((k?.wet ?? 0) + 9, 0);
+  }, 30_000);
+
+  it('splits a track exactly: its dry sound and what its sends add make up the two together', async () => {
+    const { dataDir, song, keys } = world();
+    const both = structuredClone(wetCopy(song, keys.id));
+    (both.tracks[0] as Track).channel.output = 'master';
+    const opts = { sampleRate: SR, from: 0, to: BAR * 4, tail: 0, finish: false, loop: false } as const;
+    const source = measureSource(dataDir, song.id);
+    const [dry, wet, all] = await Promise.all(
+      [soloCopy(song, keys.id), wetCopy(song, keys.id), both].map((p) => renderSession(p, source, opts)),
+    );
+    let worst = 0;
+    let peak = 0;
+    for (let c = 0; c < 2; c++) {
+      const a = dry?.channels[c] as Float32Array;
+      const b = wet?.channels[c] as Float32Array;
+      const t = all?.channels[c] as Float32Array;
+      for (let i = 0; i < t.length; i++) {
+        worst = Math.max(worst, Math.abs((a[i] as number) + (b[i] as number) - (t[i] as number)));
+        peak = Math.max(peak, Math.abs(t[i] as number));
+      }
+    }
+    expect(peak).toBeGreaterThan(0.01);
+    expect(20 * Math.log10(worst / peak)).toBeLessThan(-100);
+  }, 30_000);
+
+  it('makes a track’s wet copy: its sends and the buses they reach, its own output unheard', () => {
+    const { song, keys } = world();
+    const bus = song.buses[0];
+    if (!bus) throw new Error('no bus');
+    expect(sendsReach(song, keys)).toEqual([bus.id]);
+    const w = wetCopy(song, keys.id);
+    expect(w.tracks.map((t) => t.id)).toEqual([keys.id]);
+    const sink = w.buses.find((b) => b.id === (w.tracks[0] as Track).channel.output);
+    expect(sink?.channel.mute).toBe(true);
+    expect(w.buses.map((b) => b.id)).toEqual([bus.id, sink?.id]);
+    expect((w.tracks[0] as Track).channel.sends).toEqual(keys.channel.sends);
+    expect(w.master.inserts).toEqual([]);
+    keys.channel.sends = [{ bus: bus.id, level: -144, pre: false }];
+    expect(sendsReach(song, keys)).toEqual([]);
+  });
 
   it('makes a track’s solo copy: it alone, out to a bare master; before a plugin, without its fader', () => {
     const { song, keys } = world();

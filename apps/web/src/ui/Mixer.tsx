@@ -66,6 +66,7 @@ import { Fm6Window } from './Fm6Window.tsx';
 import { DelayView, DynamicsView, PresetButton, ReverbView, STUDIO_BANDS, StudioEqView } from './FxViews.tsx';
 import { prepare, useFrame, useSize } from './frame.ts';
 import { isMenuPress } from './gesture.ts';
+import { useHold } from './hold.ts';
 import { KitPads, kitPadGrid, useInstrumentMap } from './KitPads.tsx';
 import {
   AmpView,
@@ -88,7 +89,7 @@ import { pressToReorder, useNoScrollWhileDragging } from './reorder.ts';
 import { SampleWindow } from './SampleWindow.tsx';
 import { useScrollCue } from './scroll-cue.ts';
 import { pastSlop, upDownOnly } from './slop.ts';
-import { slotName, stripRows } from './strips.ts';
+import { pluginPlace, slotName, stripRows } from './strips.ts';
 import { inputLabel, instrumentLabel, instrumentMenu, PowerChip } from './Tracks.tsx';
 import { Floating, Setting, useViewport } from './window.tsx';
 
@@ -113,7 +114,12 @@ function addPluginMenu(el: Element, target: string, slot: 'inserts' | 'midiFx'):
 function PluginSlot({ target, plugin }: { target: string; plugin: Plugin }) {
   const def = pluginDef(plugin.type);
   const open = () => store.set({ plugin: { target, id: plugin.id } });
-  const menu = (x: number, y: number) =>
+  // a finger held on it is its right-click (hold.ts): lifting it then isn't the tap that opens the window
+  const hold = useHold();
+  const menu = (x: number, y: number) => {
+    // (the first of its list has nowhere up to go, the last nowhere down)
+    const p = store.get().project;
+    const at = p && pluginPlace(p, target, plugin.id);
     openMenu(x, y, [
       { label: 'Open', onSelect: open },
       {
@@ -121,20 +127,25 @@ function PluginSlot({ target, plugin }: { target: string; plugin: Plugin }) {
         onSelect: () =>
           apply([{ op: 'updatePlugin', target, plugin: plugin.id, patch: { bypass: !plugin.bypass } }], 'Bypass'),
       },
-      { label: 'Move up', onSelect: () => movePlugin(target, plugin.id, -1) },
-      { label: 'Move down', onSelect: () => movePlugin(target, plugin.id, 1) },
+      { label: 'Move up', disabled: !at || at.index === 0, onSelect: () => movePlugin(target, plugin.id, -1) },
+      {
+        label: 'Move down',
+        disabled: !at || at.index === at.count - 1,
+        onSelect: () => movePlugin(target, plugin.id, 1),
+      },
       'sep',
       { label: 'Remove', onSelect: () => apply([{ op: 'removePlugin', target, plugin: plugin.id }], 'Remove Plugin') },
     ]);
+  };
   return (
     <div
       className={`slot filled${plugin.bypass ? ' bypass' : ''}`}
-      title={`${def?.name ?? plugin.type}${plugin.bypass ? ' (bypassed)' : ''}: click to open, right-click for more`}
-      onClick={open}
-      onContextMenu={(e) => {
-        e.preventDefault();
-        menu(e.clientX, e.clientY);
+      title={`${def?.name ?? plugin.type}${plugin.bypass ? ' (bypassed)' : ''}: click to open, right-click or hold for more`}
+      onPointerDown={(e) => hold.down(e, menu)}
+      onClick={() => {
+        if (!hold.opened) open();
       }}
+      onContextMenu={(e) => hold.context(e, menu)}
     >
       <button
         type="button"
@@ -144,6 +155,7 @@ function PluginSlot({ target, plugin }: { target: string; plugin: Plugin }) {
         aria-label={plugin.bypass ? 'Turn on' : 'Bypass'}
         onClick={(e) => {
           e.stopPropagation();
+          if (hold.opened) return;
           apply([{ op: 'updatePlugin', target, plugin: plugin.id, patch: { bypass: !plugin.bypass } }], 'Bypass');
         }}
       >
@@ -156,17 +168,9 @@ function PluginSlot({ target, plugin }: { target: string; plugin: Plugin }) {
 
 function movePlugin(target: string, id: string, by: number): void {
   const p = store.get().project;
-  if (!p) return;
-  const list =
-    target === 'master'
-      ? p.master.inserts
-      : (p.buses.find((b) => b.id === target)?.channel.inserts ?? [
-          ...(p.tracks.find((t) => t.id === target)?.channel.inserts ?? []),
-          ...(p.tracks.find((t) => t.id === target)?.midiFx ?? []),
-        ]);
-  const i = list.findIndex((x) => x.id === id);
-  if (i < 0) return;
-  apply([{ op: 'movePlugin', target, plugin: id, index: Math.max(0, i + by) }], 'Move Plugin');
+  const at = p && pluginPlace(p, target, id);
+  if (!at) return;
+  apply([{ op: 'movePlugin', target, plugin: id, index: Math.max(0, at.index + by) }], 'Move Plugin');
 }
 
 interface StripProps {
@@ -220,6 +224,15 @@ export const Strip = memo(function Strip({
   const faderHeight = Math.max(56, useSize(faderBox).h - 2);
   const slots = useRef<HTMLDivElement>(null);
   useScrollCue(slots);
+  // a finger held on a send or the stage is its right-click (hold.ts), and then drags nothing
+  const hold = useHold();
+  // (and whether the press on the stage dragged its distance: the click that ends it isn't a tap then)
+  const stageDragged = useRef(false);
+  const stageMenu = (x: number, y: number) =>
+    openMenu(x, y, [
+      { label: 'Seats…', onSelect: () => store.set({ stage: id }) },
+      { label: 'Take it off the stage', onSelect: () => updateChannel(id, { stage: null }, 'Remove Stage') },
+    ]);
   // a tap on the strip selects its track; a scroll, a fader drag or a right-click doesn't
   const press = useRef<{ x: number; y: number } | null>(null);
   // in the mixer, a track strip's name is its handle: drag it (a finger holds it first) to move the track
@@ -329,12 +342,30 @@ export const Strip = memo(function Strip({
             <span className="label">Sends</span>
             {channel.sends.map((s) => {
               const bus = buses.find((b) => b.id === s.bus);
+              const menu = (x: number, y: number) =>
+                openMenu(x, y, [
+                  {
+                    label: s.pre ? 'Post-fader' : 'Pre-fader',
+                    onSelect: () =>
+                      updateChannel(
+                        id,
+                        { sends: channel.sends.map((x) => (x.bus === s.bus ? { ...x, pre: !x.pre } : x)) },
+                        'Send',
+                      ),
+                  },
+                  {
+                    label: 'Remove send',
+                    onSelect: () =>
+                      updateChannel(id, { sends: channel.sends.filter((x) => x.bus !== s.bus) }, 'Remove Send'),
+                  },
+                ]);
               return (
                 <div
                   key={s.bus}
                   className="slot send drag"
-                  title={`Send to ${bus?.name ?? 'bus'}: drag to set the level, right-click for more`}
+                  title={`Send to ${bus?.name ?? 'bus'}: drag to set the level, right-click or hold for more`}
                   onPointerDown={(e) => {
+                    hold.down(e, menu);
                     if (e.button !== 0) return;
                     e.stopPropagation();
                     let level = s.level;
@@ -344,6 +375,7 @@ export const Strip = memo(function Strip({
                     beginGesture('Send Level');
                     startDrag(e, {
                       onMove: (dx, dy) => {
+                        if (hold.opened) return;
                         const by = upDown ? -rise(dy) : dx - dy;
                         if (by === 0) return;
                         level = Math.max(-60, Math.min(6, level + by * 0.25));
@@ -362,25 +394,7 @@ export const Strip = memo(function Strip({
                       onEnd: endGesture,
                     });
                   }}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    openMenu(e.clientX, e.clientY, [
-                      {
-                        label: s.pre ? 'Post-fader' : 'Pre-fader',
-                        onSelect: () =>
-                          updateChannel(
-                            id,
-                            { sends: channel.sends.map((x) => (x.bus === s.bus ? { ...x, pre: !x.pre } : x)) },
-                            'Send',
-                          ),
-                      },
-                      {
-                        label: 'Remove send',
-                        onSelect: () =>
-                          updateChannel(id, { sends: channel.sends.filter((x) => x.bus !== s.bus) }, 'Remove Send'),
-                      },
-                    ]);
-                  }}
+                  onContextMenu={(e) => hold.context(e, menu)}
                 >
                   <span className="grow">{bus?.name ?? 'No bus'}</span>
                   <span className="mono">{formatDb(s.level)}</span>
@@ -423,27 +437,31 @@ export const Strip = memo(function Strip({
             {channel.stage ? (
               <div
                 className="slot send drag"
-                title="Stage: drag to move it nearer or further back, click for its seats, right-click for more"
+                title="Stage: drag to move it nearer or further back, click for its seats, right-click or hold for more"
                 onPointerDown={(e) => {
+                  hold.down(e, stageMenu);
                   if (e.button !== 0) return;
                   e.stopPropagation();
                   const stage = channel.stage as Stage;
                   let d = stage.distance;
-                  // a tap opens the seats; the distance only moves once the finger has clearly dragged
+                  // a tap opens the seats (its click, below); the distance only moves once the finger has clearly dragged
                   let tx = 0;
                   let ty = 0;
                   let moved = false;
+                  stageDragged.current = false;
                   // (a finger's sideways swipe scrolls the strips: the distance follows it up and down, slop.ts)
                   const upDown = upDownOnly(e);
                   const rise = pastSlop();
                   beginGesture('Distance');
                   startDrag(e, {
                     onMove: (dx, dy) => {
+                      if (hold.opened) return;
                       tx += dx;
                       ty += dy;
                       const by = upDown ? -rise(dy) : dx - dy;
                       if (upDown ? by === 0 : !moved && Math.hypot(tx, ty) < TAP) return;
                       moved = true;
+                      stageDragged.current = true;
                       d = Math.max(0, Math.min(1, d + by * 0.004));
                       gestureChange([
                         {
@@ -453,23 +471,17 @@ export const Strip = memo(function Strip({
                         },
                       ]);
                     },
-                    onEnd: (canceled) => {
-                      endGesture();
-                      // a scroll that began on the slot is canceled by the browser: not a tap
-                      if (!moved && !canceled) store.set({ stage: id });
-                    },
+                    onEnd: endGesture,
                   });
                 }}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  openMenu(e.clientX, e.clientY, [
-                    { label: 'Seats…', onSelect: () => store.set({ stage: id }) },
-                    {
-                      label: 'Take it off the stage',
-                      onSelect: () => updateChannel(id, { stage: null }, 'Remove Stage'),
-                    },
-                  ]);
+                // The seats open on the click, not as the finger lifts: on a phone they're a sheet over
+                // the page, and the click of a press that had already opened it landed on the sheet's
+                // backdrop and closed it again. (A scroll that began on the slot is canceled by the
+                // browser, and has no click.)
+                onClick={() => {
+                  if (!stageDragged.current && !hold.opened) store.set({ stage: id });
                 }}
+                onContextMenu={(e) => hold.context(e, stageMenu)}
               >
                 <span className="grow">Distance</span>
                 <span className="mono">{Math.round(channel.stage.distance * 100)}%</span>

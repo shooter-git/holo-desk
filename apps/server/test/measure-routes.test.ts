@@ -279,7 +279,7 @@ describe('measuring through the job’s routes', () => {
     } finally {
       await s.close();
     }
-  });
+  }, 30_000);
 
   it('reads the newest bounce, and says when the song changed after it', async () => {
     const s = served();

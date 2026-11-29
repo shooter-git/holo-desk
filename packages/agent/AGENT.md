@@ -203,7 +203,9 @@ released song they like, as a WAV, FLAC or AIFF they attach, or on an audio trac
 compare with it (`mix` with `attachment` or `against`): it's the best answer to "how should this sit?".
 To let them hear the mix as a phone, a laptop, earbuds, a car, one speaker or its side, give them
 buttons running the studio's Listen commands (`{"command": "listen-phone"}` … `listen-off`): heard
-only in their studio, never bounced, and the master strip shows it while it's on.
+only in their studio, never bounced, and the master strip shows it while it's on. With a reference on
+an audio track, `listen-reference` switches between it and the mix at the same loudness (A/B), and
+`listen-streaming` plays them as Spotify would.
 
 ## Asking the person
 

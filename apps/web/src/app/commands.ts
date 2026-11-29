@@ -53,6 +53,8 @@ export type BarState = Pick<
   | 'captureReady'
   | 'show'
   | 'monitor'
+  | 'referenceOn'
+  | 'streamingLevel'
 > & {
   playhead: number;
   phone: boolean;
@@ -72,6 +74,10 @@ export interface Actions {
   toggleMetronome(): void;
   /** Listen as a mode (after the master, on this device), or "off". */
   monitor(mode: MonitorMode): void;
+  /** Listen's A/B: the reference in place of the mix, or back. */
+  toggleReference(): void;
+  /** Listen at streaming level, or as it is. */
+  toggleStreamingLevel(): void;
   stop(): void;
   locate(tick: number): void;
   moveBars(bars: number): void;
@@ -317,6 +323,24 @@ export function commandTable(s: BarState, act: Actions): Command[] {
         run: () => act.monitor(mode),
       }),
     ),
+    {
+      id: 'listen-reference',
+      title: 'Listen: switch to the reference and back (A/B)',
+      group: 'Listen',
+      also: 'reference compare ab released song',
+      // (an audio track playing a recording, on: the one chosen, or one to take)
+      available: (st) =>
+        st.referenceOn ||
+        !!st.project?.tracks.some((t) => t.kind === 'audio' && !t.inactive && t.regions.some((g) => g.audio)),
+      run: act.toggleReference,
+    },
+    {
+      id: 'listen-streaming',
+      title: 'Listen at streaming level (as Spotify plays it)',
+      group: 'Listen',
+      also: 'loudness normalization spotify lufs -14',
+      run: act.toggleStreamingLevel,
+    },
     {
       id: 'go-to-start',
       title: 'Go to the beginning',

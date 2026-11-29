@@ -1072,6 +1072,11 @@ export function load(project: Project, { discard = false }: { discard?: boolean 
     void saveLeft(left, agentAtWork(left));
   letGo();
   savedAs(project.revision, project);
+  // (Listen's reference and streaming level were that song's: another starts as it is)
+  if (left.project?.id !== project.id && (left.referenceOn || left.streamingLevel || left.reference)) {
+    store.set({ reference: null, referenceOn: false, streamingLevel: false, listenNote: '' });
+    engine.setListening(null);
+  }
   store.set({
     project,
     serverRevision: project.revision,
@@ -1867,6 +1872,123 @@ export function setMonitor(mode: MonitorMode): void {
   store.set({ monitor: mode });
   engine.setMonitor(mode);
 }
+
+// ---- Listen's reference (A/B) and streaming level ----
+
+/** Spotify's level (its published figure) and how far it raises a quiet song: until its peaks reach −1 dB. */
+const STREAMING_LUFS = -14;
+function streamingGain(lufs: number, peakDb: number | null): number {
+  const want = STREAMING_LUFS - lufs;
+  if (want <= 0) return want;
+  return Math.max(0, Math.min(want, -1 - (peakDb ?? Number.NEGATIVE_INFINITY)));
+}
+
+/** A recording's loudness and peak (dBFS), as the host reads it, by file. */
+const refLevels = new Map<string, Promise<{ lufs: number | null; peak: number | null } | null>>();
+/** The mix's loudness when the reference came in (while B plays, the meter hears the reference). */
+let mixAtB: { lufs: number | null; peak: number | null } | null = null;
+
+/** The audio tracks that can be a reference: playing a recording, and on (an inactive track isn't loaded). */
+export function referenceCandidates(project: Project | null): Project['tracks'] {
+  return (project?.tracks ?? []).filter((t) => t.kind === 'audio' && !t.inactive && t.regions.some((g) => g.audio));
+}
+
+/** A reference to use: the one chosen, else the only candidate that's muted, or one named as a reference. */
+function referenceToUse(): Project['tracks'][number] | null {
+  const s = store.get();
+  const all = referenceCandidates(s.project);
+  const chosen = all.find((t) => t.id === s.reference);
+  if (chosen) return chosen;
+  const muted = all.filter((t) => t.channel.mute);
+  return all.find((t) => /\bref/i.test(t.name)) ?? (muted.length === 1 ? (muted[0] ?? null) : null);
+}
+
+async function levelsOf(
+  track: Project['tracks'][number],
+): Promise<{ lufs: number | null; peak: number | null } | null> {
+  const s = store.get();
+  const file = track.regions.find((g) => g.audio)?.audio?.file;
+  if (!s.project || !file) return null;
+  let got = refLevels.get(file);
+  if (!got) {
+    got = fetch(`/api/projects/${s.project.id}/files/${file}/loudness`)
+      .then((r) => (r.ok ? (r.json() as Promise<{ lufs: number | null; peak: number }>) : null))
+      .then((v) => (v ? { lufs: v.lufs, peak: v.peak > 0 ? 20 * Math.log10(v.peak) : null } : null))
+      .catch(() => null);
+    refLevels.set(file, got);
+  }
+  return got;
+}
+
+const db1 = (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(1)} dB`;
+
+/** Listen's levels worked out again and given to the engine: B at the mix's loudness, or both at streaming level. */
+async function applyListening(): Promise<void> {
+  const s = store.get();
+  const ref = s.referenceOn ? referenceToUse() : null;
+  if (ref) {
+    const levels = await levelsOf(ref);
+    const mix = mixAtB;
+    let gain = 0;
+    let note: string;
+    if (levels?.lufs === null || levels?.lufs === undefined)
+      note = `${ref.name}, as it is (its loudness couldn't be read)`;
+    else if (s.streamingLevel) {
+      gain = streamingGain(levels.lufs, levels.peak);
+      note = `${ref.name} as Spotify plays it: ${db1(gain)}`;
+    } else if (mix?.lufs !== null && mix?.lufs !== undefined) {
+      gain = mix.lufs - levels.lufs;
+      note = `${ref.name} at the mix's loudness (${mix.lufs.toFixed(1)} LUFS): ${db1(gain)}`;
+    } else note = `${ref.name}, as it is: play the song a few seconds first and it's matched to the mix's loudness`;
+    // (the choice may have changed while the host answered)
+    if (!store.get().referenceOn) return applyListening();
+    store.set({ reference: ref.id, listenNote: note });
+    engine.setListening({ reference: ref.id, refGain: Math.round(gain * 10) / 10, mixGain: 0 });
+    return;
+  }
+  if (s.streamingLevel) {
+    const m = engine.mixLoudness();
+    const lufs = m.integrated ?? m.short;
+    const gain = lufs !== null ? streamingGain(lufs, m.peak) : 0;
+    store.set({
+      listenNote:
+        lufs !== null
+          ? `The mix as Spotify plays it (−14 LUFS): ${db1(gain)}`
+          : 'At streaming level once the song has played a few seconds',
+    });
+    engine.setListening(gain ? { reference: null, refGain: 0, mixGain: Math.round(gain * 10) / 10 } : null);
+    return;
+  }
+  store.set({ listenNote: '' });
+  engine.setListening(null);
+}
+
+/** Listen to a reference (B), or back to the mix (A); with a track, that one becomes the reference. */
+export function setReference(on: boolean, track?: string): void {
+  const s = store.get();
+  if (track) store.set({ reference: track });
+  if (on && !s.referenceOn) {
+    const m = engine.mixLoudness();
+    mixAtB = { lufs: m.integrated ?? m.short, peak: m.peak };
+  }
+  if (on && !referenceToUse()) return;
+  store.set({ referenceOn: on });
+  void applyListening();
+}
+
+/** A/B: the reference, or back to the mix. */
+export function toggleReference(): void {
+  setReference(!store.get().referenceOn);
+}
+
+/** Listen at streaming level, or as it is. */
+export function toggleStreamingLevel(): void {
+  store.set({ streamingLevel: !store.get().streamingLevel });
+  void applyListening();
+}
+
+/** Whether there's a reference to switch to (a chosen one, or one to take). */
+export const referenceReady = (): boolean => referenceToUse() !== null;
 
 export function toggleMetronome(): void {
   store.set({ metronome: !store.get().metronome });

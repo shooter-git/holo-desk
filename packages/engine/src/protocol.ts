@@ -48,13 +48,18 @@ export const SCOPE_AT = METER_STRIPS * METER_FLOATS;
  * frames the mix's sound is behind the song (plugin delays, compensated). Then the DSP load: the
  * share of each block's time the engine takes (smoothed), its peak over the last second or so, how
  * many blocks have overrun their time, and 1 when the audio thread's clock is fine-grained enough to
- * time a block (0: averages only).
+ * time a block (0: averages only). Then the mix as it plays, off the master before Listen: its
+ * short-term loudness (LUFS, the last 3 s), its integrated loudness since play started, and its sample
+ * peak since then (linear); NaN where there's none yet.
  */
-export const TRANSPORT_FLOATS = 12;
+export const TRANSPORT_FLOATS = 14;
 export const TR_LOAD = 7;
 export const TR_LOAD_PEAK = 8;
 export const TR_OVERLOADS = 9;
 export const TR_FINE_CLOCK = 10;
+export const TR_MIX_SHORT = 11;
+export const TR_MIX_LOUDNESS = 12;
+export const TR_MIX_PEAK = 13;
 
 /** Sequenced events: EVENT_SIZE numbers each, sorted by frame. */
 export const EVENT_SIZE = 5;

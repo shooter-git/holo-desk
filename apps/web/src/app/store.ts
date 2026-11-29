@@ -144,6 +144,17 @@ export interface AppState {
    * car, after the master and never in a bounce. On this device, for this visit only ("off" on load).
    */
   monitor: MonitorMode;
+  /**
+   * Listen's reference (A/B): an audio track of the song playing a released song to compare with,
+   * heard alone in place of the mix (`referenceOn`), past the master's plugins and at the mix's
+   * loudness. On this device, for this visit; the song never changes.
+   */
+  reference: string | null;
+  referenceOn: boolean;
+  /** Listen at streaming level: the mix (and the reference) played as Spotify plays them (−14 LUFS). */
+  streamingLevel: boolean;
+  /** What Listen does to the levels now, said for its controls' titles ('' when nothing). */
+  listenNote: string;
   /** The metronome's volume on this device (0–1, the engine's level). */
   metronomeLevel: number;
   metronomeSound: ClickSound;
@@ -311,6 +322,10 @@ const initial: AppState = {
   recording: false,
   metronome: false,
   monitor: 'off',
+  reference: null,
+  referenceOn: false,
+  streamingLevel: false,
+  listenNote: '',
   metronomeLevel: 0.6,
   metronomeSound: 'beep',
   countIn: 1,

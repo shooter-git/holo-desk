@@ -171,7 +171,8 @@ which regions changed. `--wait SECONDS` waits here while notes are being found.
 `--through effects`; or `--file REC.wav`), `mix` (`--source bounce` for the newest bounce), `tracks`
 (`--track T`, `--against T2` for masking), `plugin` (`--track T|BUS|master --plugin TYPE|TYPE#2|fx_…`),
 `meters` (`--seconds 1–30`, while the studio plays), `file` (a recording's path, or the newest
-bounce). `--from`/`--to` limit it to some bars. A take whose notes are edited is measured as it plays. Pitch is in cents, loudness in LUFS (EBU R128), peaks
+bounce), `guide` (the mixing and mastering guide; a topic as a word: `levels`, `eq`, `dynamics`, `space`,
+`width`, `low-end`, `vocals`, `master`, `delivery`, `reference`, `translation`). `--from`/`--to` limit it to some bars. A take whose notes are edited is measured as it plays. Pitch is in cents, loudness in LUFS (EBU R128), peaks
 in dBTP and dBFS, bands in dB. A render estimated past ten minutes is refused with what to do instead.
 
 ## Raw operations

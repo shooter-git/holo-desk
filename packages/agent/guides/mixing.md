@@ -1,0 +1,279 @@
+# Mixing and mastering
+
+Every number here is where engineers usually start, not a rule: the song's style and the person's
+taste come first, and a choice they made on purpose stays. Measure before and after each move
+(`measure`), say what changed in musical terms, and never claim a move helped without measuring it.
+Small moves add up: two or three 2 dB changes usually do more good than one 8 dB change.
+
+Topics (`measure` with `what` "guide" and a `topic`): levels, eq, dynamics, space, width, low-end,
+vocals, master, delivery, reference, translation.
+
+A mixing pass, in order:
+1. Measure the mix and each track alone (`measure` `mix`, then `tracks`): loudness, peaks, balance.
+2. Levels and balance around the most important part, then panning (levels).
+3. Clean-up: low cuts where a part has nothing useful, and where parts fight (eq, low-end).
+4. Dynamics: steady what jumps out, shape what sounds limp (dynamics, vocals).
+5. Depth and width: place each part front to back and left to right (space, width).
+6. Check again: the mix's numbers, each section, a reference if the person has one (reference,
+   translation).
+
+A mastering pass, in order:
+1. Start from a finished mix: peaks below about -3 dBFS, nothing clipping, no problem left that a
+   change to one track would fix better. Fix the mix first.
+2. Compare with a reference if the person has one (reference).
+3. Tone and glue on the master, gently (master).
+4. Loudness and true-peak ceiling for where the song is going (delivery): `finish_master` sets how
+   bounces are finished.
+5. Measure the result: a bounce (`measure` `mix` with `source` "bounce"), or the render, and read its
+   streaming lines.
+
+## levels
+
+Gain staging. Plugins that react to level (compressors, saturation, the amp) sound different with
+more or less going in. Aim each track's loudest moments at about -18 to -10 dBFS before its plugins,
+and keep faders mostly between -12 and +3 dB: a fader parked below -20 dB means the sound is too hot
+at its source (lower its instrument's or region's level, or a `gain.gain` at the start of its chain).
+The whole mix before mastering: integrated loudness about -20 to -14 LUFS, true peak at or below
+-3 dBTP, so the finish has room to work.
+
+Balance. Start from the most important part (usually the lead voice or melody), set it, then bring
+the others up around it. `measure` `tracks` gives each track alone, as it reaches the master.
+Common starting relationships, not rules:
+- The lead alone measures within about 3 to 6 LU of the whole mix.
+- The drums and the bass, each, a little under the lead.
+- Pads, textures and effect returns 10 LU or more under the mix.
+- A supporting part that measures louder alone than the lead is probably too loud.
+
+Sections. Choruses usually measure 1 to 3 LU louder than verses (`measure` `mix` gives each
+section's loudness); a last chorus at least as loud as the first. Make section moves with fader
+automation (`automate`), not by stacking plugins.
+
+Panning. Keep in the centre what carries the song: kick, snare, bass, the lead voice. Spread what
+comes in pairs or layers (doubled guitars, keys, backing voices, overheads, percussion), mirroring
+left against right so the whole stays balanced. A pan of 0.3 to 0.7 is a clear place; hard left or
+right suits doubled parts. `track_set` sets `volume` (dB) and `pan` (-1 to 1).
+
+## eq
+
+Cut before boosting. Narrow cuts (Q 4 to 10) take out a ringing or boxy frequency; broad boosts
+(Q 0.5 to 1.5) shape tone. In a mix, 1 to 3 dB is usually enough; more than about 6 dB says the
+sound or the arrangement is the problem, not the EQ.
+
+Rough areas:
+- 20–60 Hz sub: felt more than heard; little but kick and bass belongs here.
+- 60–250 Hz bass: weight. Too much is boom.
+- 250–500 Hz low mids: warmth; too much is mud, and 300–600 Hz can sound boxy.
+- 500 Hz–2 kHz mids: body and character; too much around 1 kHz sounds honky.
+- 2–5 kHz upper mids: presence and attack. The ear is most sensitive here, so too much is harsh.
+- 5–10 kHz highs: definition; esses sit at about 5–9 kHz.
+- 10–20 kHz air: openness; too much is brittle.
+
+Low cuts. Cut what a part has no use for below its lowest note: voices about 80–120 Hz, guitars and
+keys 80–150 Hz, pads 100–250 Hz by register, reverb returns 150–300 Hz. Never into the kick's or the
+bass's fundamental. A note's fundamental: A1 55 Hz, A2 110 Hz, A3 220 Hz (an octave doubles it).
+
+Where parts fight. `measure` `tracks` with `track` and `against` lists the bands where two parts
+compete. Cut the less important part there by 2 to 4 dB (Q 1 to 2) rather than boosting the important
+one, or let the cut happen only while the other part plays: a Dynamic EQ band with the other part as
+its `sidechain`.
+
+Which EQ: the Channel EQ (`eq`) for quick tone, the Parametric EQ (`peq`, eight bands) for exact
+bands, the Studio EQ (`studioeq`) for musical shelves and steep cuts, the Dynamic EQ (`dyneq`) for a
+problem that comes and goes. After any EQ, `measure` `plugin` gives its real curve.
+
+The mix's tilt (`measure` `mix`): well above the usual range sounds bright and thin; well below,
+dull or heavy. Fix it with the parts that cause it before reaching for a master EQ.
+
+## dynamics
+
+A compressor that works all the time, hard, flattens a part. Read its gain reduction with `measure`
+`plugin` (typical, median and at most). Common amounts on the loud moments:
+- Voices 3–6 dB, more for dense pop, better in two gentle stages than one hard one.
+- Bass 3–6 dB. Acoustic instruments and piano 1–3 dB.
+- A drum bus 2–4 dB. A mix bus or a stack's bus (glue) 1–2 dB.
+
+Settings:
+- Ratio 2:1 to 4:1 for most parts; 4:1 to 8:1 for voices and bass in dense mixes; above that is
+  limiting.
+- Attack: slow (20–50 ms) lets the hit through, which keeps punch; fast (0.1–5 ms) catches peaks
+  and dulls the attack.
+- Release: about the time to the next beat or note, so it recovers before the next hit. One beat lasts
+  60000 / BPM ms (500 ms at 120 BPM, an eighth 250 ms).
+- Parallel compression keeps the hit and lifts the detail: `compressor.mix` or `charcomp.mix` 30–60 %.
+
+The Character Compressor's circuits: Opto is smooth (voices, bass), FET fast and bold (drums, voices
+with attitude), VCA clean and punchy (buses), Clean the most transparent.
+
+Other dynamics:
+- The Transient Shaper changes attack and sustain whatever the level: `transient.attack` +20 to +40 %
+  for a snare's or kick's crack, `transient.sustain` -20 to -40 % to tighten a room.
+- The Noise Gate takes out spill or noise between hits.
+- A side chain ducks one part under another: a compressor on the pad or bass with the kick as its
+  `sidechain`, 2–4 dB, fast attack, release to the next beat.
+- The Multiband Compressor controls one range only (boomy lows, harsh upper mids).
+
+Signs of too much: the mix's loudness range under about 3 LU across a song meant to breathe; a peak
+to loudness ratio (true peak minus integrated loudness) under about 8 dB before mastering; a voice
+whose phrases all measure within 1 dB of each other with no life left.
+
+## space
+
+Depth (front to back) comes from a few cues the ear reads together:
+- Close: louder, drier, brighter, sharper attack, and a longer gap before its reverb.
+- Far: quieter, more reverb against the dry sound, darker, softer attack, the reverb starting almost
+  with the sound.
+
+To bring a part forward: less reverb, a pre-delay of 20–40 ms, keep its highs and its attack. To push
+it back: more reverb, a pre-delay of 0–10 ms, cut its highs (2–4 dB from about 6 kHz) and soften its
+attack.
+
+Reverb:
+- Share a few reverb buses rather than a reverb on every track: a short room (0.4–1 s) to glue drums
+  and players into one space, a plate or hall (1.5–3 s) for voices and leads. Sends of -12 to -20 dB
+  are a usual start (`track_set` `sends`).
+- Time it to the song. Pre-delay of a 1/64 to 1/32 note (at 120 BPM a 1/32 is 62.5 ms). In busy,
+  fast songs, a decay that has mostly died before the next bar; slow, sparse songs can take long tails.
+- Keep it out of the way: low cut the return at 150–300 Hz and high cut at 6–10 kHz
+  (`reverb.lowcut`, `reverb.damping`, `smoothhall.lowcut`, `smoothhall.highcut`, `roomreverb.highcut`).
+- Little or no reverb on kick and bass.
+
+Delay:
+- Synced echoes (`delay.sync` with `delay.division`, or the Dual Delay's presets): a quarter, a
+  dotted eighth or an eighth. A slapback of 80–140 ms thickens a voice or guitar.
+- Filter the repeats (`delay.lowcut`, `delay.highcut`) so they sit behind the dry sound, and duck a
+  vocal delay under the voice with a compressor on the delay bus side-chained to the voice.
+- An echo on the last word of a phrase (send automation) adds space without clutter.
+
+Check with `measure` `plugin` on a bus's reverb (its decay and pre-delay) or delay (its echo times).
+
+## width
+
+Width comes from distinct parts in distinct places, not from widening everything. Keep in the centre
+what carries the song and what's low; spread doubled or layered parts and the room around them.
+
+The Stereo Width plugin (`width`): `width.width` under 100 % narrows, over 100 % lifts the sides.
+Beyond about 150 % the sound turns hollow and can vanish in mono. `width.mono` with `width.monoFreq`
+100–150 Hz keeps the lows in the middle, where they hit hardest and survive any speaker.
+
+Avoid widening an important part by copying it and delaying the copy 10–30 ms: it sounds wide but
+partly cancels in mono, where many phones and speakers play. A reverb or chorus on a part is wider
+than the part itself, which is usually right: a voice's reverb wider than the voice.
+
+Mono is the test: whatever disappears when left and right are summed was only there by accident.
+
+## low-end
+
+The lowest octave holds the most energy, so most mix trouble starts here.
+- Decide whether the kick or the bass owns the very bottom. Either the kick's body sits at about
+  50–60 Hz with the bass above it, or a sub bass owns 40–60 Hz and the kick speaks with its click
+  higher up. The notes tell you where the bass is: E1 41 Hz, A1 55 Hz, E2 82 Hz.
+- Where they still collide, duck the bass under the kick: a compressor on the bass with the kick as
+  its `sidechain` (2–4 dB), or a Dynamic EQ band on the bass at the kick's fundamental, side-chained
+  to the kick (its "Duck for the Kick" preset).
+- `measure` `tracks` with `track` (the bass) and `against` (the kick) shows where they mask.
+- Everything else gets a low cut (see eq). Rumble under about 30 Hz only wastes headroom: the
+  finish's low cut (`finish_master` `lowcut`, 28 Hz unless set) clears the master.
+- Keep the lows in mono: `width.mono` below 100–150 Hz on a part or on the master.
+- Small speakers can't play the lowest octave, so a bass line needs harmonics to be heard on a phone:
+  a little Saturation or Tape Warmth on the bass, then measure that it didn't get louder overall.
+
+## vocals
+
+A usual chain, in order: a low cut (80–120 Hz) and any cut of mud (200–400 Hz) or boxiness, then
+compression, then the De-esser, then tone (presence about 3–5 kHz, air about 10–12 kHz, a dB or two),
+then the sends. Put the De-esser before the compressor when esses make the compressor jump.
+
+- Pitch and timing: `audio_notes`, gently (see your rules on correcting a voice).
+- Level: `measure` `take` gives each phrase's level. Phrases more than about 3 dB under the rest get
+  raised with fader automation (`automate`) before compression, so the compressor doesn't have to.
+- Compression: 3–6 dB on the loud phrases; the Character Compressor's Opto circuit or its "Vocal"
+  preset is a good start.
+- Esses: `deesser.freq` about 5–8 kHz (lower voices 4–6 kHz, higher 6–9 kHz), taking 3–6 dB off the
+  esses only. Too much makes the singer lisp.
+- Space: a plate or hall send with a 20–80 ms pre-delay keeps the voice in front; an echo throw on a
+  phrase's last word.
+- Backing voices: lower, wider, darker and wetter than the lead, so the lead stays in front.
+
+## master
+
+What the finish does (`finish_master`), to bounces only (the live mix plays without it): a low cut,
+a high shelf at 9 kHz (`tilt`), glue compression (about 2 dB at 1.8:1), loudness to the target, and a
+true-peak limiter at the ceiling. It looks at the whole song at once, so it's steadier than any live
+plugin chain.
+
+Plugins on the master play live and in bounces. Keep them gentle, in this order:
+1. Corrective EQ, broad and small (at most about 2 dB): the Studio EQ's "Master Polish" preset is a
+   start.
+2. Glue: 1–2 dB of gain reduction (the Multiband Compressor's "Master Glue", the Character
+   Compressor's "Bus Glue").
+3. Colour: a touch of Tape Warmth or Saturation, if the song wants it.
+4. Width, carefully: lows kept mono.
+5. A limiter last, if the finish isn't set. With a finish set, let the finish set the loudness: a
+   master Limiter pushing too and the finish's limiter on top take the punch away.
+
+Never fix a mix on the master. If one range needs more than about 2 dB, or one part is wrong, change
+that part.
+
+Loudness against dynamics: the peak to loudness ratio (true peak minus integrated loudness, both in
+`measure` `mix`) says how hard a master is pushed:
+- under about 7 dB: squashed, tiring;
+- 8–10 dB: dense pop, rock, electronic;
+- 10–14 dB: open pop, singer-songwriter, acoustic;
+- 14 dB and more: jazz, classical, soundtracks.
+
+## delivery
+
+Streaming services play every song at about the same loudness, so a louder master gains nothing
+there: it's turned down and only loses punch. `measure` `mix` says what each service would do.
+- Spotify plays at -14 LUFS (its published value; its Quiet setting -19, Loud -11). It raises a
+  quieter song only until its true peak reaches -1 dBTP.
+- Apple Music with Sound Check: about -16 LUFS (reported, not published).
+- YouTube and Tidal: about -14 LUFS (reported); they turn loud songs down and leave quiet ones.
+
+Common choices for streaming: about -14 to -10 LUFS for pop, rock and electronic; -16 to -12 LUFS for
+more dynamic music. True-peak ceiling -1 dBTP; -2 dBTP for a master louder than -14 LUFS, because
+lossy encoding adds peaks (Spotify's advice).
+
+Elsewhere:
+- Broadcast in Europe (EBU R128): -23 LUFS, true peak at most -1 dBTP. US television (ATSC A/85):
+  -24 LKFS, -2 dBTP.
+- Downloads and CDs aren't normalised: loudness is the artist's choice, but keep the -1 dBTP ceiling.
+- Clubs: often louder (-9 to -6 LUFS), with the low end kept clean and mono.
+- A game or an app: its own target, often quieter than music releases.
+
+An album: keep the songs' loudness as they should feel next to each other (a ballad quieter than the
+loudest song), not all at one number.
+
+Set it with `finish_master` (`lufs`, `ceiling`), ask for a bounce (`ask_permission` with "bounce"),
+then measure the bounce (`measure` `mix` with `source` "bounce").
+
+## reference
+
+A reference is a released song in the same style that the person likes, as a lossless file (WAV,
+FLAC or AIFF; MP3 and AAC can't be measured). It answers "how should this sit?" better than any
+number here.
+
+- Compare at the same loudness. A louder song always seems better, so compare balance and dynamics,
+  not loudness, unless loudness is the question.
+- An attached reference: `measure` with `what` "file" and its `attachment` gives its loudness, its
+  peak to loudness ratio and its octave balance. Compare with `measure` `mix`: subtract the difference
+  in integrated loudness first, then read the bands. Differences of 1–2 dB in a band are normal;
+  4 dB or more is worth a look.
+- Read its sections too: how much louder its chorus is than its verse.
+- Don't copy its loudness blindly. Its master was made for its music, and streaming turns it down to
+  the same level as everything else anyway.
+
+## translation
+
+A mix is heard on phones, earbuds, laptops, cars and single speakers far more than on studio monitors.
+
+- Mono: phones held upright, many Bluetooth speakers and some venues play one channel. Parts that are
+  out of phase, widened too far or copied and delayed can drop or vanish.
+- Small speakers (phones, laptops) play little below about 200–500 Hz. A bass line and a kick need
+  something higher (the click of a kick at 2–5 kHz, the bass's harmonics) to be heard there.
+  Saturation on the bass adds harmonics.
+- Earbuds sit close and make harshness at 2–5 kHz and loud esses more tiring.
+- Cars add bass and road noise: a mix whose low end is already heavy turns boomy, and quiet details
+  under about 200 Hz are lost.
+- A balanced tilt, a controlled low end and a lead that stands clear survive all of them better than
+  any one device's tuning.

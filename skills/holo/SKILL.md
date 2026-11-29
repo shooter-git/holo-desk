@@ -204,6 +204,7 @@ holo measure tracks [--track Bass --against Kick]  # each track alone; where two
 holo measure plugin --track Vocal --plugin compressor   # what a plugin does (an EQ's curve, a reverb's decay)
 holo measure meters --seconds 8                    # the studio's meters while it plays (start playback first)
 holo measure file take.wav                         # a recording here (or the newest bounce)
+holo measure guide [master]                        # the mixing and mastering guide: targets and steps, by topic
 holo played [--seconds 20]                         # what the user just played in the studio
 holo capture                                       # keep it: the last phrase played becomes regions (Capture)
 holo played --analyze                              # its tempo, meter, key, pickup and grid, as score text
@@ -215,7 +216,10 @@ holo packs [--available] [--search piano]          # installed packs and palette
 ```
 
 Measure before you judge a mix or a take, and never claim what a plugin did without measuring it
-(`holo measure take --through effects` hears a take as it comes out of its plugins). A render is slower
+(`holo measure take --through effects` hears a take as it comes out of its plugins). Before mixing or
+mastering, read `holo measure guide` (the order of the work, and where the numbers usually sit), then
+the topic you need (`holo measure guide vocals`); `holo measure mix` also says what streaming services
+would do to the song's loudness. A render is slower
 than the song plays: a measurement not done within 40 s says how far it got, and the same command again
 collects it (`--wait 300` waits here; `--json` gives the numbers). `holo import` places at the
 playhead when `--at` is left out (unlike `holo audio`, which starts at bar 1); the song keeps its meter

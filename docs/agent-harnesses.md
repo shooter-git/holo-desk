@@ -80,6 +80,15 @@ vendor's official installer, as the vendor's docs give it:
 | Cursor | `curl https://cursor.com/install -fsS \| bash` | `~/.local/bin/cursor-agent` |
 | Antigravity | `curl -fsSL https://antigravity.google/cli/install.sh \| bash` | `~/.local/bin/agy` (it then runs `agy install`, which adds `~/.local/bin` to the shell's PATH) |
 
+**Without curl.** A fresh Ubuntu desktop has wget but no curl. Where the installer's PATH has no `curl`
+but has `wget`, Install runs the same script fetched with wget instead (`installerWget` in the spec):
+`wget -qO- <the same address> | <the same shell>`, for Claude Code, Codex and Antigravity, whose scripts
+download with wget themselves when curl is missing. Cursor's script downloads with curl alone, so it has
+no wget command: Install there says "Cursor's installer needs curl, which isn't on this computer:
+install it with its package manager, then try again" before anything runs. With neither, the others say
+they need curl or wget. Where curl is there, its command runs, as before. The `installer` the runner
+reports is the command that will run, so the confirmation shows the wget one where that's what runs.
+
 How it runs (`install` in `packages/agent/src/harness/adapter.ts`, the command in each adapter's spec):
 - **A fixed string, run by bash:** `bash -o pipefail -c '<command>'`, with bash found on PATH or in
   `/bin`, `/usr/bin`. Nothing from the studio, the server or a request is in it: `agent-install` names
@@ -97,8 +106,8 @@ How it runs (`install` in `packages/agent/src/harness/adapter.ts`, the command i
   with "Installed in ~/.local/bin, which the runner doesn't see: run `pnpm run runner-service on` again
   on the host" (the service's PATH is the one it was turned on with).
 - The tests run fake installers only: `packages/agent/test/harness-install.test.ts` gives the installer a
-  PATH holding a fake `curl` (it records what it was asked for and prints a fake script) and links to
-  the few tools that script uses, so no real download can happen.
+  PATH holding a fake `curl` and/or `wget` (each records what it was asked for and prints a fake
+  script) and links to the few tools that script uses, so no real download can happen.
 
 ## Models and efforts
 

@@ -172,7 +172,9 @@ step. That isn't an agent route.
   harness that doesn't report it (Cursor), or isn't found, has none.
 - `host` is the runner's computer (its host name: letters, digits, `.`, `-`, `_`, ≤ 64).
 - `installer` is given only when the harness isn't found and the runner can run its installer (Linux
-  and macOS): the command Install runs there, as the confirmation shows it (≤ 200 characters).
+  and macOS): the command Install runs there, as the confirmation shows it (≤ 200 characters). That's
+  the vendor's curl command, or its wget one on a computer with wget but no curl
+  ([Install](agent-harnesses.md#install)).
 - `update` is looked up at most every 6 hours, and never installed unasked. Claude Code's is read from
   its `stable` channel (npm's `stable` tag for an npm install, `downloads.claude.ai/claude-code-releases/stable`
   for the native one), so Update never offers a version `claude update` won't install. Codex's is

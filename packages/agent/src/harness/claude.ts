@@ -703,6 +703,7 @@ export function claudeSpec(): Spec {
     updateArgs: ['update'],
     // https://code.claude.com/docs/en/setup (native install): ~/.local/bin/claude
     installer: 'curl -fsSL https://claude.ai/install.sh | bash',
+    installerWget: 'wget -qO- https://claude.ai/install.sh | bash',
     prepare(ctx, job) {
       const files = claudeFiles(job.workspace, serverFor(ctx, job), job.instructions);
       return { args: claudeArgs(job, files), env: { ...CLAUDE_ENV } };

@@ -590,6 +590,7 @@ export function antigravitySpec(o: { startupMs?: number } = {}): Spec {
     updateArgs: ['update'],
     // https://antigravity.google/docs/getting-started?tab=cli: ~/.local/bin/agy
     installer: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
+    installerWget: 'wget -qO- https://antigravity.google/cli/install.sh | bash',
     prepare(ctx, job) {
       const files = antigravityFiles(
         job.workspace,

@@ -74,6 +74,31 @@ describe('the measurements', () => {
     expect(alone.tracks[0]).toMatchObject({ silent: true, lufs: null });
   });
 
+  it('gives the mix’s stereo picture and each track’s: a part panned hard, a part widened', async () => {
+    const { dataDir, song, keys, vocals } = world();
+    vocals.channel.mute = true;
+    keys.channel.sends = [];
+    keys.channel.pan = 1;
+    const mix = await runTask({ kind: 'mix', dataDir, project: song, from: 0, to: BAR * 4 }, () => {});
+    if (mix.kind !== 'mix') throw new Error(mix.kind);
+    // panned hard right at constant power: next to nothing on the left
+    expect(mix.stereo?.balance).toBeGreaterThan(20);
+    expect(mix.stereo?.octaves).toHaveLength(10);
+    // centred, made stereo by a chorus (a synth alone is the same on both sides: nothing to widen)
+    keys.channel.pan = 0;
+    keys.channel.inserts.push(newPlugin('chorus'));
+    const centred = await runTask({ kind: 'tracks', dataDir, project: song, tracks: [keys.id] }, () => {});
+    keys.channel.inserts.push({ ...newPlugin('width'), params: { width: 200, position: 0, mono: 0, monoFreq: 120 } });
+    const wide = await runTask({ kind: 'tracks', dataDir, project: song, tracks: [keys.id] }, () => {});
+    if (centred.kind !== 'tracks' || wide.kind !== 'tracks') throw new Error('tracks');
+    const before = centred.tracks[0]?.stereo;
+    const after = wide.tracks[0]?.stereo;
+    expect(Math.abs(before?.balance ?? 9)).toBeLessThan(1);
+    expect(before?.octaves).toHaveLength(10);
+    expect(after?.side ?? -99).toBeGreaterThan((before?.side ?? 0) + 3);
+    expect(after?.correlation ?? 1).toBeLessThan(before?.correlation ?? 0);
+  });
+
   it('reads a filter’s, a reverb’s and a delay’s response to an impulse', async () => {
     const { dataDir, song, keys } = world();
     const eq = newPlugin('eq', { b2Freq: 1000, b2Gain: 12, b2Q: 1 });

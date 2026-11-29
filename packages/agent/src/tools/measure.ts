@@ -17,6 +17,8 @@ import type {
   MetersMeasure,
   MixMeasure,
   PluginMeasure,
+  StereoBandMeasure,
+  StereoMeasure,
   TakeMeasure,
   TracksMeasure,
   UnplayableMeasure,
@@ -255,6 +257,85 @@ function loudnessLines(l: MixMeasure['loudness']): string[] {
   return out;
 }
 
+/** The side against the middle, said: "8 dB under the middle". */
+const sideText = (side: number | null) =>
+  side === null
+    ? 'no side (mono)'
+    : `the side ${Math.abs(side).toFixed(1)} dB ${side <= 0 ? 'under' : 'over'} the middle`;
+
+/** Left against right, said, or nothing when they're within 1 dB. */
+const balanceText = (b: number | null) =>
+  b === null || Math.abs(b) < 1 ? '' : `the ${b > 0 ? 'right' : 'left'} ${Math.abs(b).toFixed(1)} dB louder`;
+
+/** A band's correlation and side, as "0.97/-21" (or "1.00/mono"). */
+const bandPair = (b: StereoBandMeasure) =>
+  `${b.correlation === null ? '-' : b.correlation.toFixed(2)}/${b.side === null ? 'mono' : b.side.toFixed(0)}`;
+
+/** The octave bands' stereo picture, as "31.5 1.00/mono, 63 0.99/-28, …" (silent bands left out). */
+function stereoBandsText(octaves: readonly StereoBandMeasure[]): string {
+  return OCTAVES.map((c, i) => [c, octaves[i]] as const)
+    .filter((x): x is readonly [number, StereoBandMeasure] => !!x[1] && x[1].correlation !== null)
+    .map(([c, b]) => `${hz(c)} ${bandPair(b)}`)
+    .join(', ');
+}
+
+/** What only an engineer would flag, objectively: lows out of phase or wide, a big loss in mono. */
+function stereoFlags(
+  st: Pick<StereoMeasure, 'correlation' | 'monoLoss'> & { octaves?: StereoBandMeasure[] },
+): string[] {
+  const out: string[] = [];
+  const lows = (st.octaves ?? []).slice(0, 3).map((b, i) => [OCTAVES[i] as number, b] as const);
+  const flipped = lows.filter(([, b]) => b.correlation !== null && b.correlation < 0);
+  if (flipped.length)
+    out.push(
+      `Out of phase in the lows (${flipped.map(([c, b]) => `correlation ${b.correlation?.toFixed(2)} at ${hzUnit(c)}`).join(', ')}): it cancels when summed to mono.`,
+    );
+  else {
+    const wide = lows.slice(1).filter(([, b]) => b.side !== null && b.side > -10);
+    if (wide.length)
+      out.push(
+        `The lows are wide (${wide.map(([c, b]) => `${sideText(b.side)} at ${hzUnit(c)}`).join(', ')}): lows usually stay in mono, below about 120 Hz (guide: low-end).`,
+      );
+  }
+  if (st.correlation !== null && st.correlation < 0)
+    out.push(
+      `Correlation ${st.correlation.toFixed(2)} overall: the sides are more opposite than alike, so much of it cancels in mono.`,
+    );
+  if (st.monoLoss !== null && st.monoLoss < -3)
+    out.push(
+      `Summed to mono it loses ${Math.abs(st.monoLoss).toFixed(1)} LU: something wide or out of phase drops on a phone or a single speaker (guide: width).`,
+    );
+  return out;
+}
+
+/** The mix's stereo picture: overall, by octave band, where the lows are least alike, and the flags. */
+function stereoLines(st: StereoMeasure | null | undefined, song: Project): string[] {
+  if (st === undefined) return [];
+  if (st === null) return ['Stereo: one channel, or silent: no stereo picture.'];
+  const lean = balanceText(st.balance);
+  const lines = [
+    `Stereo: correlation ${num(st.correlation, 2)} (1 is mono, 0 unrelated sides, below 0 out of phase); ${sideText(st.side)}; summed to mono ${
+      st.monoLoss === null
+        ? 'silent'
+        : Math.abs(st.monoLoss) < 0.1
+          ? 'as loud'
+          : `${Math.abs(st.monoLoss).toFixed(1)} LU ${st.monoLoss < 0 ? 'quieter' : 'louder'}`
+    }; ${lean || 'left and right even (within 1 dB)'}.`,
+  ];
+  const bands = stereoBandsText(st.octaves);
+  if (bands) lines.push(`Stereo by octave band (correlation/side against the middle, dB): ${bands}.`);
+  const w = st.lowWorst;
+  if (w && w.correlation < 0.5) {
+    const where =
+      w.tick !== null && w.tick !== undefined && w.end !== null && w.end !== undefined
+        ? barsText(song, w.tick, w.end)
+        : `${clock(w.at)}–${clock(w.at + w.length)}`;
+    lines.push(`Below 250 Hz the sides are least alike at ${where} (correlation ${w.correlation.toFixed(2)}).`);
+  }
+  lines.push(...stereoFlags(st));
+  return lines;
+}
+
 function mixText(r: MixMeasure, song: Project): string {
   const span = r.tick !== null && r.end !== null ? barsText(song, r.tick, r.end) : null;
   const lines: string[] = [];
@@ -289,6 +370,7 @@ function mixText(r: MixMeasure, song: Project): string {
           : ''
       }.`,
     );
+  lines.push(...stereoLines(r.stereo, song));
   if (r.source === 'render' && song.finish) {
     lines.push(
       `Bounces are mastered on top of this, to ${song.finish.lufs} LUFS with a ${song.finish.ceiling} dBTP ceiling (finish_master).`,
@@ -310,14 +392,32 @@ function tracksText(r: TracksMeasure, song: Project): string {
     else if (t.silent) parts.push('nothing plays there');
     else {
       parts.push(`${num(t.lufs)} LUFS, peak ${num(t.peak)} dBFS`);
+      if (t.truePeak !== null && t.lufs !== null) parts.push(`peak to loudness ${(t.truePeak - t.lufs).toFixed(1)} dB`);
       const where = loudest(t.octaves);
       if (where) parts.push(`loudest ${where}`);
+      const st = t.stereo;
+      if (st) {
+        const mono = st.side === null || st.side < -40;
+        const lean = balanceText(st.balance);
+        parts.push(
+          mono
+            ? `mono${lean ? `, ${lean}` : ''}`
+            : `stereo: correlation ${num(st.correlation, 2)}, ${sideText(st.side)}, mono ${
+                st.monoLoss === null ? '-' : `${signed(st.monoLoss, 1)} LU`
+              }${lean ? `, ${lean}` : ''}`,
+        );
+      }
     }
     if (t.muted) parts.push('muted in the mix');
     if (t.output !== 'master') parts.push(`goes to ${t.output} in the mix`);
     if (t.source) parts.push(`its recordings ${num(t.source.lufs)} LUFS, peak ${num(t.source.peak)} dBFS`);
     lines.push(`${t.name}: ${parts.join('; ')}.`);
     if (t.thirds) lines.push(`  Third-octave bands (dB): ${bandsText(THIRDS, t.thirds, 40)}.`);
+    if (t.stereo?.octaves && t.stereo.side !== null && t.stereo.side >= -40) {
+      const bands = stereoBandsText(t.stereo.octaves);
+      if (bands) lines.push(`  Stereo by octave band (correlation/side against the middle, dB): ${bands}.`);
+    }
+    if (t.stereo) for (const f of stereoFlags(t.stereo)) lines.push(`  ${f}`);
   }
   if (r.masking) {
     const a = channelName(song, r.masking.a);
@@ -506,7 +606,7 @@ export const measure: Tool = {
   name: 'measure',
   kind: 'see',
   summary:
-    'Measure how the song sounds, before judging it. "what": "take" (an audio track\'s recording, one line such as a vocal: each note\'s pitch in cents against the song\'s key, or against a track\'s notes with "against", its drift and vibrato, its start against the "grid", and each phrase\'s level; quick; with "through": "effects", as it comes out of its track\'s plugins, rendered: measure that to check a Pitch Correction or an effect, never claim what one did without measuring it), "mix" (the mix\'s loudness in LUFS, true peak, clipping, each section\'s loudness and its balance across octave bands; rendered, or "source": "bounce" for the newest bounce), "tracks" (each track alone: its loudness, peak and where its sound sits; with "track" one track in detail, and with "against" a second track: where the two mask each other), "plugin" (what a plugin on "track" does: an EQ\'s or a reverb\'s response, or a compressor\'s gain reduction on the track\'s own sound), "meters" (the studio\'s meters while the song plays: peaks, gain reduction, clipping; start playback first, then measure the meters: they cover the last "seconds" of playing, 8 unless you say, up to 30, and the studio waits until it has played that long), "file" (an attached recording, or the newest bounce), "guide" (where engineers start: the targets for these numbers and the steps of a mixing and a mastering pass; with "topic" one topic; read it before mixing or mastering). "from" and "to" limit it to some bars. Rendering is slower than the song plays: a call waits up to 40 s and otherwise says how far it got; call again with the same arguments for the result. Example: {"what": "take", "track": "Vocals", "from": "17", "to": "25"}.',
+    'Measure how the song sounds, before judging it. "what": "take" (an audio track\'s recording, one line such as a vocal: each note\'s pitch in cents against the song\'s key, or against a track\'s notes with "against", its drift and vibrato, its start against the "grid", and each phrase\'s level; quick; with "through": "effects", as it comes out of its track\'s plugins, rendered: measure that to check a Pitch Correction or an effect, never claim what one did without measuring it), "mix" (the mix\'s loudness in LUFS, true peak, clipping, each section\'s loudness, its balance across octave bands and its stereo picture: correlation, width, what mono loses; rendered, or "source": "bounce" for the newest bounce), "tracks" (each track alone: its loudness, peak, where its sound sits and its stereo picture; with "track" one track in detail, and with "against" a second track: where the two mask each other), "plugin" (what a plugin on "track" does: an EQ\'s or a reverb\'s response, or a compressor\'s gain reduction on the track\'s own sound), "meters" (the studio\'s meters while the song plays: peaks, gain reduction, clipping; start playback first, then measure the meters: they cover the last "seconds" of playing, 8 unless you say, up to 30, and the studio waits until it has played that long), "file" (an attached recording, or the newest bounce), "guide" (where engineers start: the targets for these numbers and the steps of a mixing and a mastering pass; with "topic" one topic; read it before mixing or mastering). "from" and "to" limit it to some bars. Rendering is slower than the song plays: a call waits up to 40 s and otherwise says how far it got; call again with the same arguments for the result. Example: {"what": "take", "track": "Vocals", "from": "17", "to": "25"}.',
   args: [
     { name: 'what', type: 'enum', values: WHAT, describe: 'What to measure', required: true },
     {

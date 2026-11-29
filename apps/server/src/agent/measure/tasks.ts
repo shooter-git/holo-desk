@@ -59,10 +59,12 @@ import {
   PPQ,
   type Project,
   projectEnd,
+  secondsToTick,
   type Track,
   ticksPerBar,
   tickToSeconds,
 } from '@holo/session';
+import { measureStereo, type StereoReport } from './analysis/stereo.ts';
 import { type EditClick, findNotes, type NoteShape, playedTake } from './notes.ts';
 import { decodeFile, type MeasureSource, measureSource } from './source.ts';
 import { takeSpan } from './span.ts';
@@ -140,11 +142,18 @@ export interface MixResult {
   octaves: (number | null)[];
   /** dB per octave (0 is pink noise). */
   tilt: number | null;
+  /** Its stereo picture; null for one channel. */
+  stereo: StereoReport | null;
   /** What the render reported. */
   errors: string[];
   /** What plays a pack that isn't installed here, silent in the render. */
   unplayable?: Unplayable;
 }
+
+/** A track's stereo picture: overall, and by octave band when one track is measured. */
+export type TrackStereo = Pick<StereoReport, 'correlation' | 'side' | 'balance' | 'monoLoss'> & {
+  octaves?: StereoReport['octaves'];
+};
 
 export interface TrackLevel {
   id: string;
@@ -160,6 +169,8 @@ export interface TrackLevel {
   octaves: (number | null)[];
   /** Third-octave bands, when one track is measured. */
   thirds?: (number | null)[];
+  /** Its stereo picture (as it reaches the master); null for silence. */
+  stereo?: TrackStereo | null;
   /** An audio track's recordings as they are (their gain in), before its plugins and fader. */
   source?: { lufs: number | null; peak: number | null } | null;
   /** It plays this pack, which isn't installed here: silent, not rendered. */
@@ -450,8 +461,16 @@ function mixOf(
   project: Project | null,
   from: number,
   to: number,
-): Pick<MixResult, 'loudness' | 'sections' | 'octaves' | 'tilt'> {
+): Pick<MixResult, 'loudness' | 'sections' | 'octaves' | 'tilt' | 'stereo'> {
   const meter = new LoudnessMeter(channels, sr);
+  const stereo = measureStereo(channels, sr);
+  const low = stereo?.lowWorst;
+  if (low && project && !project.form?.length) {
+    // where on the timeline (seconds from `from`)
+    const start = tickToSeconds(project.tempo, from);
+    low.tick = Math.round(secondsToTick(project.tempo, start + low.at));
+    low.end = Math.min(to, Math.round(secondsToTick(project.tempo, start + low.at + low.length)));
+  }
   const parts = sections(project, from, to, meter.seconds).map((s) => ({
     ...s,
     lufs: r1(meter.integrated(s.at, s.at + s.length)),
@@ -462,7 +481,16 @@ function mixOf(
     sections: parts.slice(0, 24),
     octaves: bandLevels(channels, sr, 'octave'),
     tilt: spectralTilt(bandLevels(channels, sr, 'third')),
+    stereo,
   };
+}
+
+/** A track's stereo picture, by band only when it's measured alone. */
+function trackStereo(channels: Float32Array[], sr: number, alone: boolean): TrackStereo | null {
+  const s = measureStereo(channels, sr);
+  if (!s) return null;
+  const { correlation, side, balance, monoLoss, octaves } = s;
+  return { correlation, side, balance, monoLoss, ...(alone ? { octaves } : {}) };
 }
 
 /** Whether anything plays on a track from `from` to `to`. */
@@ -838,6 +866,7 @@ async function tracks(input: Extract<ChildInput, { kind: 'tracks' }>, progress: 
       truePeak: dbOf(m.truePeak),
       octaves: bandLevels(ch, r.sr, 'octave'),
       ...(n === 1 ? { thirds: bandLevels(ch, r.sr, 'third') } : {}),
+      stereo: trackStereo(ch, r.sr, n === 1),
       ...(src !== undefined ? { source: src } : {}),
     });
     if (n === 2) kept.set(t.id, { channels: ch, sr: r.sr });

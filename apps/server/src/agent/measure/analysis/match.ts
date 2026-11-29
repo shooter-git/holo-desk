@@ -169,12 +169,16 @@ export function fitMatch(want: readonly (number | null)[]): MatchFit {
   return { bands: kept, before: rms(target, zero), after: rms(target, response(kept)) };
 }
 
-/** A fit as the Parametric EQ's parameters, at `amount` (1 all of it, 0.5 half): its bands first, the rest off. */
+/**
+ * A fit as the Parametric EQ's parameters, at `amount` (1 all of it, 0.5 half): its bands first, the
+ * rest off, every band on both sides (a match is of the whole sound, not its middle or its side).
+ */
 export function matchParams(fit: MatchFit, amount = 1): Record<string, number> {
   const out: Record<string, number> = {};
   for (let b = 1; b <= 8; b++) {
     const band = fit.bands[b - 1];
     out[`t${b}`] = band ? TYPE[band.kind] : 0;
+    out[`w${b}`] = 0;
     if (band) {
       out[`f${b}`] = band.freq;
       out[`g${b}`] = Math.round(band.gain * amount * 10) / 10;

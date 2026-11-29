@@ -6651,6 +6651,20 @@ html[data-layout="phone-landscape"] .tray {
   opacity: 0.35;
 }
 
+/* Match…: under the bands, what it did beside it */
+.peq-match {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 12px 12px 0;
+}
+.peq-match-note {
+  flex: 1 1 220px;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
 .peq-num {
   display: grid;
   place-items: center;

@@ -40,6 +40,8 @@ describe('match EQ', () => {
     const bands = peqBands(full);
     expect(bands.length).toBe(fit.bands.length);
     expect(full.t8).toBe(0);
+    // every band on both sides: a band left on the side would carry the match there
+    for (let b = 1; b <= 8; b++) expect(full[`w${b}`]).toBe(0);
     // (rounded to a tenth of a dB)
     expect(Math.abs((half.g1 as number) - (full.g1 as number) / 2)).toBeLessThanOrEqual(0.051);
     expect(half.f1).toBe(full.f1);

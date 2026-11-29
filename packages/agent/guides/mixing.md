@@ -316,7 +316,8 @@ number here.
   against a reference for that part), then `measure` `plugin` on it with the reference. It answers
   with a few broad bands and their exact settings, all of it and half of it; set them with `fx` and
   measure again. Half is usually enough on a master: matching a reference fully also copies what
-  suits its song and not this one.
+  suits its song and not this one. The person can do the same in the studio: Match… in the
+  Parametric EQ's window.
 - Compare a stretch of the song that's like the reference (a chorus with a chorus: `from` and `to`).
 - The person can hear the two too: with the reference on an audio track (muted, so it stays out of the
   mix), the studio's A/B plays it in place of the mix at the mix's loudness, past the master's plugins

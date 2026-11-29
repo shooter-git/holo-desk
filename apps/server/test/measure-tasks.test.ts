@@ -342,6 +342,21 @@ describe('the measurements', () => {
     expect(r.loudness.truePeak ?? 0).toBeLessThanOrEqual(-0.9);
   }, 30_000);
 
+  it('looks at one track in detail: its resonances, and an audio track’s esses and plosives', async () => {
+    const { dataDir, song, keys, vocals } = world();
+    const v = await runTask({ kind: 'tracks', dataDir, project: song, tracks: [vocals.id] }, () => {});
+    const k = await runTask({ kind: 'tracks', dataDir, project: song, tracks: [keys.id] }, () => {});
+    const both = await runTask({ kind: 'tracks', dataDir, project: song, tracks: [keys.id, vocals.id] }, () => {});
+    if (v.kind !== 'tracks' || k.kind !== 'tracks' || both.kind !== 'tracks') throw new Error('tracks');
+    // the sung tones: no hiss, no thumps
+    expect(v.tracks[0]?.resonances).toBeDefined();
+    expect(v.tracks[0]?.esses).toEqual([]);
+    expect(v.tracks[0]?.plosives).toEqual([]);
+    expect(k.tracks[0]?.resonances).toBeDefined();
+    expect(k.tracks[0]?.esses).toBeUndefined();
+    expect(both.tracks[0]?.resonances).toBeUndefined();
+  }, 30_000);
+
   it('says where each track sits: what its sends add against its dry sound, and the spaces they reach', async () => {
     const { dataDir, song, keys, vocals } = world();
     vocals.channel.sends = [];

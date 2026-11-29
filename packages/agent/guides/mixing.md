@@ -78,6 +78,12 @@ compete. Cut the less important part there by 2 to 4 dB (Q 1 to 2) rather than b
 one, or let the cut happen only while the other part plays: a Dynamic EQ band with the other part as
 its `sidechain`.
 
+Ringing and boxiness. `measure` `tracks` with one `track` lists its resonances: narrow peaks that stay
+put while it plays, with their height over the neighbouring frequencies, a Q and how often they sound.
+For one standing 5 dB or more, cut it 3 to 6 dB at that frequency with about that Q (the Parametric
+EQ's Bell, or a Dynamic EQ band so it only cuts when it rings). One said to be a harmonic of a note the
+part plays a lot may be the music itself: leave it, or cut gently.
+
 Which EQ: the Channel EQ (`eq`) for quick tone, the Parametric EQ (`peq`, eight bands) for exact
 bands, the Studio EQ (`studioeq`) for musical shelves and steep cuts, the Dynamic EQ (`dyneq`) for a
 problem that comes and goes. After any EQ, `measure` `plugin` gives its real curve.
@@ -212,7 +218,11 @@ then the sends. Put the De-esser before the compressor when esses make the compr
 - Compression: 3–6 dB on the loud phrases; the Character Compressor's Opto circuit or its "Vocal"
   preset is a good start.
 - Esses: `deesser.freq` about 5–8 kHz (lower voices 4–6 kHz, higher 6–9 kHz), taking 3–6 dB off the
-  esses only. Too much makes the singer lisp.
+  esses only. Too much makes the singer lisp. `measure` `tracks` with the voice as `track` lists its
+  esses as heard through its plugins: how many, their usual level, the loudest and where. Esses that
+  stand over the voice's body want the De-esser; measure again after setting it.
+- Pops: the same lists plosives (bursts under 150 Hz). A low cut at 80–120 Hz takes most of them; a
+  loud one left over is better fixed on that word (a fade, or its region's gain) than with more cut.
 - Space: a plate or hall send with a 20–80 ms pre-delay keeps the voice in front; an echo throw on a
   phrase's last word.
 - Backing voices: lower, wider, darker and wetter than the lead, so the lead stays in front.

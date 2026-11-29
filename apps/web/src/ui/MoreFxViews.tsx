@@ -660,6 +660,141 @@ export function MultibandView({ target, plugin, width }: { target: string; plugi
   );
 }
 
+// ---- Imager ----
+
+const IM_H = 180;
+
+/**
+ * The Imager's four bands: each one's width as a shape about the middle line (0 % a line, 100 % the
+ * dashed marks, 200 % the edges), and over it what comes out, as it plays: the band's correlation and
+ * its side against its middle. A line between two bands drags sideways; a band, up and down, its width.
+ */
+export function ImagerView({ target, plugin, width }: { target: string; plugin: Plugin; width: number }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useScope(target, plugin.id);
+  const params = plugin.params;
+  const v = (id: string) => paramValue('imager', params, id);
+  const xLow = v('xLow');
+  const xMid = Math.max(v('xMid'), xLow * 1.26);
+  const xHigh = Math.max(v('xHigh'), xMid * 1.26);
+  const edges = [LOW, xLow, xMid, xHigh, HIGH];
+  const mid = IM_H / 2;
+  const reach = IM_H / 2 - 24;
+  useFrame(() => {
+    const ctx = prepare(ref.current, width, IM_H, true);
+    if (!ctx) return false;
+    const scope = engine.pluginScope(plugin.id);
+    freqFace(ctx, width, IM_H);
+    let moving = false;
+    for (let b = 0; b < 4; b++) {
+      const x0 = fx(edges[b] as number, width);
+      const x1 = fx(edges[b + 1] as number, width);
+      const rgb = BAND_RGB[b] as string;
+      const w = v(`w${b + 1}`);
+      const h = Math.max(1, (w / 200) * reach);
+      ctx.fillStyle = `rgba(${rgb},0.06)`;
+      ctx.fillRect(x0, 0, x1 - x0, IM_H);
+      const g = ctx.createLinearGradient(0, mid - h, 0, mid + h);
+      g.addColorStop(0, `rgba(${rgb},0.15)`);
+      g.addColorStop(0.5, `rgba(${rgb},0.55)`);
+      g.addColorStop(1, `rgba(${rgb},0.15)`);
+      ctx.fillStyle = g;
+      ctx.fillRect(x0 + 6, mid - h, x1 - x0 - 12, 2 * h);
+      ctx.strokeStyle = `rgb(${rgb})`;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(x0 + 6.5, mid - h + 0.5, x1 - x0 - 13, 2 * h - 1);
+      // where 100 % is: as the band came in
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+      ctx.lineWidth = 1;
+      for (const y of [mid - reach / 2, mid + reach / 2]) {
+        ctx.beginPath();
+        ctx.moveTo(x0 + 3, Math.round(y) + 0.5);
+        ctx.lineTo(x1 - 3, Math.round(y) + 0.5);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      ctx.font = FONT;
+      ctx.fillStyle = `rgba(${rgb},0.95)`;
+      ctx.fillText(`${MULTIBAND_NAMES[b]} ${Math.round(w)}%`, x0 + 6, IM_H - 18);
+      const corr = scope ? (scope[b] as number) : 0;
+      const side = scope ? (scope[4 + b] as number) : -120;
+      if (side > -119) {
+        moving = true;
+        ctx.fillStyle = 'rgba(255,255,255,0.75)';
+        ctx.fillText(`${corr >= 0 ? '+' : ''}${corr.toFixed(2)}`, x0 + 6, 13);
+        if (x1 - x0 > 96) ctx.fillText(side < -60 ? 'mono' : `side ${side.toFixed(0)} dB`, x0 + 46, 13);
+      }
+    }
+    for (const f of [xLow, xMid, xHigh]) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(Math.round(fx(f, width)) + 0.5, 0);
+      ctx.lineTo(Math.round(fx(f, width)) + 0.5, IM_H);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.8)';
+      ctx.fillRect(Math.round(fx(f, width)) - 3, mid - 9, 7, 18);
+    }
+    return moving;
+  });
+  /** A drag from near one of the three lines moves it; from inside a band, up and down, its width. */
+  const down = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const box = e.currentTarget.getBoundingClientRect();
+    const px = e.clientX - box.left;
+    const py = e.clientY - box.top;
+    const ids = ['xLow', 'xMid', 'xHigh'];
+    const at = [xLow, xMid, xHigh].map((f) => Math.abs(fx(f, width) - px));
+    const near = at.indexOf(Math.min(...at));
+    const def = pluginDef('imager');
+    if ((at[near] as number) <= 9) {
+      const id = ids[near] as string;
+      const p = def?.params.find((x) => x.id === id);
+      let x = fx(v(id), width);
+      startDrag(e, {
+        onStart: () => beginGesture(`Imager: ${p?.name ?? id}`),
+        onMove: (dx) => {
+          x += dx;
+          const f = clamp(fAt(x, width), p?.min ?? 20, p?.max ?? 20000);
+          gestureChange([
+            { op: 'updatePlugin', target, plugin: plugin.id, patch: { params: { [id]: Math.round(f) } } } satisfies Op,
+          ]);
+        },
+        onEnd: endGesture,
+      });
+      return;
+    }
+    const band = edges.findIndex(
+      (_, i) => i < 4 && px >= fx(edges[i] as number, width) && px < fx(edges[i + 1] as number, width),
+    );
+    if (band < 0) return;
+    const id = `w${band + 1}`;
+    let w = v(id);
+    // dragging away from the middle line widens, toward it narrows
+    const sign = py < mid ? -1 : 1;
+    startDrag(e, {
+      onStart: () => beginGesture(`Imager: ${MULTIBAND_NAMES[band]} Width`),
+      onMove: (_dx, dy) => {
+        w = clamp(w + ((sign * dy) / reach) * 200, 0, 200);
+        gestureChange([
+          { op: 'updatePlugin', target, plugin: plugin.id, patch: { params: { [id]: Math.round(w) } } } satisfies Op,
+        ]);
+      },
+      onEnd: endGesture,
+    });
+  };
+  return (
+    <canvas
+      ref={ref}
+      className="scope-canvas drag"
+      role="img"
+      aria-label="The four bands' widths: drag a line between two to move it, a band away from the middle to widen it or toward it to narrow it"
+      onPointerDown={down}
+      style={{ display: 'block', width, height: IM_H, touchAction: 'none' }}
+    />
+  );
+}
+
 // ---- De-esser ----
 
 const DS_H = 120;

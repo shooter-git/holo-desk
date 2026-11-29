@@ -378,6 +378,7 @@ const LINEAR = new Set([
   'delay',
   'dualdelay',
   'width',
+  'imager',
 ]);
 /** Of those, the ones that ring on (measured over seconds, with their decay), and the echoes. */
 const REVERBS = new Set(['reverb', 'roomreverb', 'smoothhall', 'space']);
@@ -1178,7 +1179,8 @@ async function plugin(input: Extract<ChildInput, { kind: 'plugin' }>, progress: 
       latency,
     };
     // a plugin that treats the middle and the side apart: an impulse all side, read as the side
-    const twoWays = p.type === 'width' || (p.type === 'peq' && peqBands(p.params).some((b) => b.path));
+    const twoWays =
+      p.type === 'width' || p.type === 'imager' || (p.type === 'peq' && peqBands(p.params).some((b) => b.path));
     const side = twoWays
       ? effectResponse(p.type, p.params, p.settings, host, Math.round(sr * 0.5), amplitude, true)
       : null;

@@ -51,6 +51,7 @@ const SLOT_NAMES: Record<string, string> = {
   wow: 'Wow',
   rotary: 'Rotary',
   width: 'Width',
+  imager: 'Imager',
   tape: 'Tape',
   saturator: 'Saturate',
   replacer: 'Replacer',

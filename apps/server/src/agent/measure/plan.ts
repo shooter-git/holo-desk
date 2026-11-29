@@ -509,6 +509,7 @@ export function planMeasure(ctx: PlanContext, song: Project, what: Exclude<Measu
         'delay',
         'dualdelay',
         'width',
+        'imager',
       ].includes(p.type);
       const seconds = renderSeconds(song, from, to);
       const heavy = owner.track ? 0.1 + weight(owner.track) : mixWeight(song);

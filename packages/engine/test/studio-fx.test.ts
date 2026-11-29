@@ -356,6 +356,7 @@ describe('presets', () => {
         'dualdelay',
         'dyneq',
         'flanger',
+        'imager',
         'limiter',
         'multiband',
         'pitchshift',

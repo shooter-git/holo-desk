@@ -246,7 +246,7 @@ set up the agent, the sample packs, the key commands, and how the repository is 
 - **Everywhere.** Desktop, tablet and phone (portrait and landscape), installable as an app, in Docker, reached by your own devices over HTTPS on your tailnet. Changes you haven't saved yet, and takes you've just recorded, are kept on the device until the host has them.
 
 <details>
-<summary><b>The 46 stock plugins</b></summary>
+<summary><b>The 47 stock plugins</b></summary>
 
 | | |
 |---|---|
@@ -258,7 +258,7 @@ set up the agent, the sample packs, the key commands, and how the repository is 
 | **Filter** | Auto Filter (a resonant filter moved by an LFO and by an envelope: the sound's own, or another track's), Vocoder (eight to thirty-two bands: one sound speaking through another) |
 | **Color** | Amp (clean, crunch, lead and bass amplifiers with four cabinets and a movable microphone), Tape Warmth, Saturation, Lo-fi |
 | **Pitch** | Pitch Correction (a voice pulled to the nearest note of a key and scale, hard and robotic or natural), Pitch Shifter (by semitones and cents, with a stereo detune and an echo that climbs or falls) |
-| **Tools** | Stereo Width, Gain (level, polarity, mono, the sides swapped), Tuner, Analyzer (spectrum, loudness in LUFS, true peak, the stereo picture), Drum Replacer (each hit on a drum track played again on any kit, and turned into notes) |
+| **Tools** | Stereo Width, Imager (width by frequency: lows to mono, the top opened up), Gain (level, polarity, mono, the sides swapped), Tuner, Analyzer (spectrum, loudness in LUFS, true peak, the stereo picture), Drum Replacer (each hit on a drum track played again on any kit, and turned into notes) |
 | **MIDI effects** | Arpeggiator, Harmonizer, Chord Trigger (one key plays a chord, fixed or from the key, rolled if you like), Note Repeat (rolls, and echoes made of notes), Scale Quantizer, Velocity Processor, Session Drummer (a drummer that plays along in ten styles, with fills) |
 
 Plugins that look ahead (the limiter, Shimmer, the Drum Replacer, Pitch Correction) are

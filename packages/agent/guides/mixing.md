@@ -170,6 +170,10 @@ The Stereo Width plugin (`width`): `width.width` under 100 % narrows, over 100 %
 Beyond about 150 % the sound turns hollow and can vanish in mono. `width.mono` with `width.monoFreq`
 100–150 Hz keeps the lows in the middle, where they hit hardest and survive any speaker.
 
+The Imager (`imager`) sets the width of four bands apart: `imager.w1` 0 % makes the lows mono below
+`imager.xLow`, `imager.w4` 110–140 % opens the top, the middle bands left at 100 %. Its "Master Width"
+preset is a gentle start on a master. Only the side moves, so nothing changes in mono.
+
 Mid/side EQ: a band of the Parametric EQ set to Side changes only what differs between left and right
 (a high shelf there opens the top, a low cut there keeps the lows centred); one set to Mid changes only
 what they share. `measure` `plugin` on it gives the middle's and the side's curves.
@@ -246,7 +250,7 @@ Plugins on the master play live and in bounces. Keep them gentle, in this order:
 2. Glue: 1–2 dB of gain reduction (the Multiband Compressor's "Master Glue", the Character
    Compressor's "Bus Glue").
 3. Colour: a touch of Tape Warmth or Saturation, if the song wants it.
-4. Width, carefully: lows kept mono.
+4. Width, carefully: lows kept mono (the Imager's lowest band at 0 %), the top a little wider at most.
 5. A limiter last, if the finish isn't set. With a finish set, let the finish set the loudness: a
    master Limiter pushing too and the finish's limiter on top take the punch away.
 

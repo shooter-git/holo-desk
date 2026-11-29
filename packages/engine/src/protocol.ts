@@ -387,6 +387,8 @@ export type ToWorklet =
   /** Answered with a pong once everything sent before it has been taken in. */
   | { type: 'ping'; id: number }
   | { type: 'lowLatency'; on: boolean }
+  /** The studio's Listen: the mix as a mode plays it, after the master (monitor.ts); "off" for as it is. */
+  | { type: 'monitor'; mode: string }
   /** Count overloads from zero again. */
   | { type: 'resetLoad' }
   /** A plugin window is open: report that plugin's own gain reduction in its channel's meter. */

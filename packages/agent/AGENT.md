@@ -201,6 +201,9 @@ would do to the song's loudness, from its finish (`finish_master`) when it has o
 "finished" it measures the whole song as its bounces will be. When the person has a reference (a
 released song they like, as a WAV, FLAC or AIFF they attach, or on an audio track of the song),
 compare with it (`mix` with `attachment` or `against`): it's the best answer to "how should this sit?".
+To let them hear the mix as a phone, a laptop, earbuds, a car, one speaker or its side, give them
+buttons running the studio's Listen commands (`{"command": "listen-phone"}` … `listen-off`): heard
+only in their studio, never bounced, and the master strip shows it while it's on.
 
 ## Asking the person
 

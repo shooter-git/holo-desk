@@ -30,6 +30,7 @@ import {
   isPlanned,
   METER_CHANNELS,
   METER_FLOATS,
+  type MonitorMode,
   meterTicks,
   mixChanges,
   type PatchJob,
@@ -262,6 +263,7 @@ export class AudioEngine {
   /** The rate Settings › Audio asks for (null: the device's own, as engineRate has it). */
   chosenRate: number | null = null;
   private lowLatency = true;
+  private monitorMode: MonitorMode = 'off';
   /** The sound device to play through ('' = the system's default). */
   private output = '';
   private idleTick = 0;
@@ -474,6 +476,7 @@ export class AudioEngine {
     if (again.length) for (const fn of this.restartListeners) fn(again);
     if (this.project) this.sync(this.project);
     this.post({ type: 'lowLatency', on: this.lowLatency });
+    this.post({ type: 'monitor', mode: this.monitorMode });
   }
 
   async close(): Promise<void> {
@@ -1817,6 +1820,12 @@ export class AudioEngine {
   }
 
   /** `audition`: one click now, to hear the sound and level. */
+  /** Listen: what's heard after the master (monitor.ts), on this device; "off" for the mix as it is. */
+  setMonitor(mode: MonitorMode): void {
+    this.monitorMode = mode;
+    this.post({ type: 'monitor', mode });
+  }
+
   setMetronome(on: boolean, level = 0.6, sound: ClickSound = 'beep', audition = false): void {
     this.post({ type: 'metronome', on, level, sound, ...(audition ? { audition } : {}) });
   }

@@ -1184,6 +1184,12 @@ export async function buildApp(
     return live.request(editor, { type: 'transport', ...req.body });
   });
 
+  app.post<{ Body: { mode?: unknown } }>('/api/live/monitor', async (req, reply) => {
+    const editor = live.editor();
+    if (!editor) return reply.code(409).send({ error: 'No studio is open: Listen is the studio’s' });
+    return live.request(editor, { type: 'monitor', mode: String(req.body?.mode ?? '') });
+  });
+
   app.post<{ Body: { events: number[][]; track?: string; port?: string } }>('/api/live/midi', async (req, reply) => {
     const n = live.tell({
       type: 'play-notes',

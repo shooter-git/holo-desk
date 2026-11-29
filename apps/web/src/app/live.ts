@@ -4,6 +4,7 @@
  * follows transport commands, plays the notes they send and passes on notes from other devices. It
  * also remembers the last minute of what was played here, for the agent to ask about after the fact.
  */
+import { MONITOR_MODES, type MonitorMode } from '@holo/engine';
 import { type ChannelPatch, formatBarBeat, newId, type Op, type Project, tickToSeconds } from '@holo/session';
 import { engine } from '../audio/engine.ts';
 import { midi } from '../audio/midi.ts';
@@ -34,6 +35,7 @@ import {
   selectTrack,
   setCycle,
   setJobRunning,
+  setMonitor,
   stop,
   toggleCycle,
   toggleMetronome,
@@ -295,6 +297,17 @@ async function onMessage(msg: Record<string, unknown>): Promise<void> {
       const revision = await saveSoon(0);
       if (revision === null) ack(false, { error: 'The studio could not save the song' });
       else ack(true, { revision });
+      return;
+    }
+    case 'monitor': {
+      // Listen, asked from the terminal (holo monitor): this device's, after the master
+      const mode = String(msg.mode);
+      if (!(MONITOR_MODES as readonly string[]).includes(mode)) {
+        ack(false, { error: `Listen is one of ${MONITOR_MODES.join(', ')}` });
+        return;
+      }
+      setMonitor(mode as MonitorMode);
+      ack(true, { mode });
       return;
     }
     case 'transport': {

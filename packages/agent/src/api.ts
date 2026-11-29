@@ -337,6 +337,8 @@ export interface MixMeasure {
   stereo?: StereoMeasure | null;
   /** Finished as its bounces are: the finish's loudness and ceiling. */
   finished?: { lufs: number; ceiling: number };
+  /** What's left of it through the studio's Listen stand-ins: loudness against the full mix (LU), its lows (dB). */
+  devices?: { mode: string; lufs: number | null; lows: number | null }[];
   /** Compared with a reference recording. */
   reference?: ReferenceMeasure;
   errors: string[];
@@ -374,6 +376,8 @@ export interface TracksMeasure {
     thirds?: (number | null)[];
     /** Its stereo picture as it reaches the master; by octave band for one track. */
     stereo?: (Omit<StereoMeasure, 'octaves' | 'lowWorst'> & { octaves?: StereoBandMeasure[] }) | null;
+    /** What's left of it on a phone's speaker (the studio's Listen stand-in), against itself (LU). */
+    phone?: number | null;
     /** One track: narrow peaks that stay put (Hz, dB over the neighbours, Q, share of the time, a note's harmonic). */
     resonances?: { hz: number; height: number; q: number; share: number; harmonicOf?: number }[];
     /** One audio track: its esses (5–10 kHz bursts) and plosives (bursts under 150 Hz), where. */

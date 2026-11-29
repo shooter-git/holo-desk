@@ -7,6 +7,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { MONITOR_MODES, MONITOR_NAMES, type MonitorMode } from '@holo/engine';
 import {
   DIVISIONS,
   FM6_SOUNDS,
@@ -327,6 +328,8 @@ In the studio, live
   holo play [--from 9] | holo stop | holo loop 9 17 | holo loop off | holo locate 9
   holo audition [--track T] [--bpm 90] [--unit 1/8] "NOTES"   play notes now (not recorded)
   holo listen [--seconds 8]           what you play in the next few seconds, as notes
+  holo monitor off|mono|side|phone|laptop|earbuds|car   hear the mix as one speaker, its side, or a rough
+                                      stand-in for a device (after the master; never in a bounce)
   holo open SONG_ID | holo new "Title"
 
 Files and creations
@@ -930,6 +933,20 @@ async function main(): Promise<void> {
       });
       console.log(
         command === 'stop' ? 'Stopped' : at ? `${command === 'play' ? 'Playing from' : 'At'} ${at}` : 'Playing',
+      );
+      return;
+    }
+
+    case 'monitor': {
+      // Listen in the open studio: the mix as one speaker, its side, or a stand-in for a device
+      const mode = words[0] ?? '';
+      if (!(MONITOR_MODES as readonly string[]).includes(mode))
+        throw new Error(
+          `holo monitor ${MONITOR_MODES.join('|')}: how the open studio plays the mix to you (holo help)`,
+        );
+      await call('/api/live/monitor', { method: 'POST', body: JSON.stringify({ mode }) });
+      console.log(
+        mode === 'off' ? 'Listening to the mix as it is' : `Listening as ${MONITOR_NAMES[mode as MonitorMode]}`,
       );
       return;
     }

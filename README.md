@@ -262,7 +262,10 @@ set up the agent, the sample packs, the key commands, and how the repository is 
 | **MIDI effects** | Arpeggiator, Harmonizer, Chord Trigger (one key plays a chord, fixed or from the key, rolled if you like), Note Repeat (rolls, and echoes made of notes), Scale Quantizer, Velocity Processor, Session Drummer (a drummer that plays along in ten styles, with fills) |
 
 Plugins that look ahead (the limiter, Shimmer, the Drum Replacer, Pitch Correction) are
-delay-compensated: everything else waits for them, so it all arrives together. **Low Latency Mode**
+delay-compensated: everything else waits for them, so it all arrives together. **Listen**, on Stereo
+Out's strip, plays the mix as one speaker, as its side alone, or through rough stand-ins for a phone's
+speaker, a laptop, earbuds or a car: only what you hear, never a bounce (`holo monitor phone` from a
+terminal). **Low Latency Mode**
 (Settings › Audio) lets them stop holding the sound back while you play; bounces always use them in full.
 
 A **side chain** hears the other track before its fader (so it still works with that track muted or

@@ -209,6 +209,8 @@ holo measure plugin --track Vocal --plugin compressor   # what a plugin does (an
 holo measure meters --seconds 8                    # the studio's meters while it plays (start playback first)
 holo measure file take.wav                         # a recording here (or the newest bounce)
 holo measure guide [master]                        # the mixing and mastering guide: targets and steps, by topic
+holo monitor phone                                 # the open studio plays the mix as a phone's speaker (laptop,
+                                                   #   earbuds, car, mono, side; off): heard only, never bounced
 holo played [--seconds 20]                         # what the user just played in the studio
 holo capture                                       # keep it: the last phrase played becomes regions (Capture)
 holo played --analyze                              # its tempo, meter, key, pickup and grid, as score text

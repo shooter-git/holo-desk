@@ -418,6 +418,35 @@ function referenceLines(r: MixMeasure): string[] {
   return lines;
 }
 
+/** The Listen stand-ins, as said. */
+const DEVICE_WORDS: Record<string, string> = {
+  phone: "a phone's speaker",
+  laptop: "a laptop's speakers",
+  earbuds: 'earbuds',
+  car: 'a car',
+  mono: 'one speaker (mono)',
+};
+
+/** What's left of the mix through each stand-in, and what that says. */
+function deviceLines(devices: MixMeasure['devices']): string[] {
+  if (!devices?.length) return [];
+  const each = devices
+    .filter((d) => d.lufs !== null)
+    .map(
+      (d) =>
+        `${DEVICE_WORDS[d.mode] ?? d.mode} ${signed(d.lufs as number, 1)} LU${d.lows !== null && d.mode !== 'mono' ? ` (lows ${signed(d.lows, 0)} dB)` : ''}`,
+    );
+  const out = [
+    `Through rough stand-ins for where it's heard (the studio's Listen; loudness against the full mix, and its lows, 63–250 Hz): ${each.join('; ')}.`,
+  ];
+  const phone = devices.find((d) => d.mode === 'phone');
+  if (phone?.lufs !== null && phone?.lufs !== undefined && phone.lufs < -10)
+    out.push(
+      `On a phone's speaker it loses ${Math.abs(phone.lufs).toFixed(1)} LU: much of it is under 250 Hz, which a phone doesn't play (guide: translation).`,
+    );
+  return out;
+}
+
 function mixText(r: MixMeasure, song: Project): string {
   const span = r.tick !== null && r.end !== null ? barsText(song, r.tick, r.end) : null;
   const lines: string[] = [];
@@ -457,6 +486,7 @@ function mixText(r: MixMeasure, song: Project): string {
       }.`,
     );
   lines.push(...stereoLines(r.stereo, song));
+  lines.push(...deviceLines(r.devices));
   if (r.source === 'render' && song.finish && !r.finished) {
     lines.push(
       `Bounces are mastered on top of this, to ${song.finish.lufs} LUFS with a ${song.finish.ceiling} dBTP ceiling (finish_master).`,
@@ -570,6 +600,19 @@ function tracksText(r: TracksMeasure, song: Project, middleC: MiddleC): string {
             .join(', ')}.`
         : `${a} and ${b} hardly compete: no band has both sounding together a quarter of the time.`,
     );
+  }
+  // a part that nearly vanishes on a phone's speaker, against the others
+  const phones = r.tracks.map((t) => t.phone).filter((v): v is number => v !== null && v !== undefined);
+  if (phones.length) {
+    const sorted = [...phones].sort((a, b) => a - b);
+    const typical = phones.length >= 3 ? (sorted[Math.floor(sorted.length / 2)] as number) : -6;
+    const gone = r.tracks.filter(
+      (t) => t.phone !== null && t.phone !== undefined && t.phone < typical - 6 && t.phone < -12,
+    );
+    if (gone.length)
+      lines.push(
+        `On a phone's speaker ${listed(gone.map((t) => `${t.name} (${signed(t.phone as number, 0)} LU)`))} ${gone.length === 1 ? 'all but vanishes' : 'all but vanish'}: ${gone.length === 1 ? 'its' : 'their'} sound is mostly under 250 Hz. Harmonics carry it there (a little Saturation or Tape Warmth; guide: low-end).`,
+      );
   }
   // (each silent track says so on its own line)
   lines.push(...unplayableLines(r.unplayable && { ...r.unplayable, tracks: [] }, song));

@@ -11,8 +11,9 @@
  * sides, it keeps (PL+PR+2C)/2 of PL+PR. Overall, correlation is the Analyzer's (Σlr / √(Σl²·Σr²)),
  * and the mono loss is the loudness of (L+R)/2 on both sides against the stereo's (BS.1770).
  */
-import { LoudnessMeter, OCTAVE_BANDS } from '@holo/engine/analysis';
+import { OCTAVE_BANDS } from '@holo/engine/analysis';
 import { fft } from '@holo/engine/fft';
+import { integratedLufs } from './loudness.ts';
 
 export interface StereoBand {
   /** −1 to 1: 1 the same on both sides (mono), 0 unrelated, below 0 out of phase. */
@@ -98,8 +99,8 @@ export function measureStereo(channels: readonly Float32Array[], sampleRate: num
   // summed to mono, on both sides, against stereo (as streaming and a phone's speaker would)
   const m = new Float32Array(n);
   for (let i = 0; i < n; i++) m[i] = ((l[i] as number) + (r[i] as number)) / 2;
-  const stereo = new LoudnessMeter([l.subarray(0, n), r.subarray(0, n)], sampleRate).report().integrated;
-  const mono = new LoudnessMeter([m, m], sampleRate).report().integrated;
+  const stereo = integratedLufs([l.subarray(0, n), r.subarray(0, n)], sampleRate);
+  const mono = integratedLufs([m, m], sampleRate);
   const monoLoss = stereo !== null && mono !== null ? r1(mono - stereo) : stereo !== null ? -99 : null;
 
   // by band, a frame at a time

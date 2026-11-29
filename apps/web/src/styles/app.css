@@ -2690,6 +2690,13 @@ a.btn {
   font-size: 10.5px;
 }
 
+/* Listen, on: what's heard isn't the mix as it is, so it stands out */
+.strip-listen.on {
+  border-color: var(--accent);
+  color: var(--accent);
+  box-shadow: 0 0 0 1px rgba(92, 184, 255, 0.35);
+}
+
 .strip-pan {
   display: flex;
   justify-content: center;

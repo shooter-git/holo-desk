@@ -24,6 +24,7 @@ import type { Instrument } from './instrument.ts';
 import { ElectricKeys, KEYS_PRESETS } from './keys.ts';
 import { DrumMachine, MACHINE_PRESETS } from './machine.ts';
 import { createMidiEffect, EventList, type MidiEffect, type MidiHost } from './midifx.ts';
+import { Monitor } from './monitor.ts';
 import { MORPH_PRESETS, MorphSynth } from './morph.ts';
 import { ORGAN_PRESETS, TonewheelOrgan } from './organ.ts';
 import type { PartPlans } from './parts.ts';
@@ -1017,6 +1018,8 @@ export class EngineCore implements Host {
    */
   private clickFrom = 0;
   private clickLevel = 0.5;
+  /** The studio's Listen: what's heard after the master (nothing done unless asked). */
+  private monitor: Monitor;
   private clickSound: ClickSound = 'beep';
   private click: Click;
   private sendCounter = 0;
@@ -1058,6 +1061,7 @@ export class EngineCore implements Host {
     this.swapTo = new Float32Array(ahead);
     this.master = new Strip(sr);
     this.click = new Click(sr);
+    this.monitor = new Monitor(sr);
     this.allStrips = [this.master];
     this.tempo = [{ frame: 0, tick: 0, framesPerTick: sr / 960 / 2 }];
     this.midiHost = {
@@ -1395,6 +1399,9 @@ export class EngineCore implements Host {
         break;
       case 'lowLatency':
         this.lowLatency = msg.on;
+        break;
+      case 'monitor':
+        this.monitor.set(msg.mode);
         break;
       case 'resetLoad':
         this.overloads = 0;
@@ -3013,6 +3020,7 @@ export class EngineCore implements Host {
         out0[i] = this.master.l[i] as number;
         out1[i] = this.master.r[i] as number;
       }
+      this.monitor.process(out0, out1, n);
       this.clicks(out0, out1, n);
     }
     this.keyPass(n);
@@ -3409,6 +3417,7 @@ export class EngineCore implements Host {
       out0[i] = this.master.l[i] as number;
       out1[i] = this.master.r[i] as number;
     }
+    this.monitor.process(out0, out1, n);
     this.clicks(out0, out1, n);
     if (this.keys.length) this.keyPass(n);
     this.advance(startPos, n);

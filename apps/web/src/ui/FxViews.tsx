@@ -5,6 +5,7 @@
  * window is open, and only when its reading changes.
  */
 import {
+  clipCurve,
   compressorCurve,
   compShape,
   delayTaps,
@@ -114,7 +115,7 @@ function over(x: number, w: number): number {
 }
 
 function transfer(type: string, params: Record<string, number>): Transfer {
-  const lo = type === 'limiter' ? -30 : -60;
+  const lo = type === 'limiter' || type === 'clipper' ? -30 : -60;
   const hi = 6;
   const n = 133;
   const inputs = new Float64Array(n).map((_, i) => lo + ((hi - lo) * i) / (n - 1));
@@ -141,6 +142,18 @@ function transfer(type: string, params: Record<string, number>): Transfer {
       outputs[i] = 20 * Math.log10((1 - mix) * 10 ** (x / 20) + mix * wet);
     });
     mark = t;
+  } else if (type === 'clipper') {
+    // a sine's peak in, its peak out: the drive, then the clip's own curve
+    const c = v('ceiling');
+    const ceiling = 10 ** (c / 20);
+    const soft = v('softness') / 100;
+    inputs.forEach((x, i) => {
+      const a = x + v('drive');
+      const kept = 20 * Math.log10(Math.max(1e-9, Math.abs(clipCurve(10 ** (a / 20), ceiling, soft))));
+      reductions[i] = a - kept;
+      outputs[i] = kept + v('output');
+    });
+    mark = c;
   } else {
     const c = v('ceiling');
     inputs.forEach((x, i) => {

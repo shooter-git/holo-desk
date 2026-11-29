@@ -52,6 +52,7 @@ const SLOT_NAMES: Record<string, string> = {
   rotary: 'Rotary',
   width: 'Width',
   imager: 'Imager',
+  clipper: 'Clipper',
   tape: 'Tape',
   saturator: 'Saturate',
   replacer: 'Replacer',

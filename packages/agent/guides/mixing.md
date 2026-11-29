@@ -98,6 +98,8 @@ A compressor that works all the time, hard, flattens a part. Read its gain reduc
 - Voices 3–6 dB, more for dense pop, better in two gentle stages than one hard one.
 - Bass 3–6 dB. Acoustic instruments and piano 1–3 dB.
 - A drum bus 2–4 dB. A mix bus or a stack's bus (glue) 1–2 dB.
+- A Clipper on drums or a drum bus takes the very tips of the hits (1–3 dB) with no pumping; a
+  compressor then shapes what's left.
 
 Settings:
 - Ratio 2:1 to 4:1 for most parts; 4:1 to 8:1 for voices and bass in dense mixes; above that is
@@ -251,7 +253,11 @@ Plugins on the master play live and in bounces. Keep them gentle, in this order:
    Compressor's "Bus Glue").
 3. Colour: a touch of Tape Warmth or Saturation, if the song wants it.
 4. Width, carefully: lows kept mono (the Imager's lowest band at 0 %), the top a little wider at most.
-5. A limiter last, if the finish isn't set. With a finish set, let the finish set the loudness: a
+5. For a loud master, a Clipper (`clipper`) before the limiter: it takes the sharpest peaks off at
+   once (1–3 dB of `clipper.drive`, `clipper.ceiling` about -1 dB, its "Before Limiter" preset), so the
+   limiter does less and the loudness costs less punch. Always keep a limiter (or the finish) after
+   it: oversampled, a clip can pass its ceiling a little, and an older HO[LO] leaves a Clipper out.
+6. A limiter last, if the finish isn't set. With a finish set, let the finish set the loudness: a
    master Limiter pushing too and the finish's limiter on top take the punch away.
 
 Never fix a mix on the master. If one range needs more than about 2 dB, or one part is wrong, change

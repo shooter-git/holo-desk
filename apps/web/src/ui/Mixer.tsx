@@ -1644,7 +1644,10 @@ export function PluginWindow() {
           <StudioEqBands def={def} params={plugin.params} target={target} plugin={id} />
         </>
       )}
-      {(plugin.type === 'charcomp' || plugin.type === 'compressor' || plugin.type === 'limiter') && (
+      {(plugin.type === 'charcomp' ||
+        plugin.type === 'compressor' ||
+        plugin.type === 'limiter' ||
+        plugin.type === 'clipper') && (
         <div className="display">
           <DynamicsView target={target} plugin={plugin} width={width - 30} />
         </div>

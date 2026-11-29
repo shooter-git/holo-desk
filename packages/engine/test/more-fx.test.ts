@@ -2,6 +2,7 @@ import { defaultParams, PLUGINS, presetParams } from '@holo/session';
 import { describe, expect, it } from 'vitest';
 import { ampCurve, cabinetResponse } from '../src/amp.ts';
 import { dynEqBand } from '../src/bands.ts';
+import { CLIPPER_LATENCY, clipCurve } from '../src/clipper.ts';
 import { fft } from '../src/fft.ts';
 import { createEffect, type Effect, type Host } from '../src/fx.ts';
 import {
@@ -45,6 +46,7 @@ const NEW = [
   'tuner',
   'analyzer',
   'imager',
+  'clipper',
 ];
 
 type Keyed = Effect & { listen?: (l: Float32Array | null, r: Float32Array | null) => void };
@@ -995,5 +997,69 @@ describe('Imager', () => {
     run(wide, c, d);
     expect(Math.abs(wide.scope?.[2] ?? 1)).toBeLessThan(0.1);
     expect(Math.abs(wide.scope?.[6] ?? 9)).toBeLessThan(1);
+  });
+});
+
+describe('Clipper', () => {
+  it('cuts peaks at its ceiling at once, and leaves what’s under it alone', () => {
+    // a hard clip, no oversampling: never past the ceiling, and a quiet sine untouched
+    const loud = sine(220, 0, 0.5);
+    const l = loud.slice();
+    const r = loud.slice();
+    const gr = run(make('clipper', { drive: 6, ceiling: -3, softness: 0, oversample: 0 }), l, r);
+    expect(peakDb(l)).toBeLessThanOrEqual(-3 + 1e-6);
+    expect(gr).toBeCloseTo(-9, 1);
+    const quiet = sine(220, -20, 0.5);
+    const q = quiet.slice();
+    run(make('clipper', { softness: 30, oversample: 0 }), q, q.slice());
+    expect(Array.from(q)).toEqual(Array.from(quiet));
+  });
+
+  it('rounds the corner with softness, and never passes the ceiling without oversampling', () => {
+    for (const softness of [0, 30, 100]) {
+      const x = sine(220, 3, 0.5);
+      const l = x.slice();
+      run(make('clipper', { ceiling: -1, softness, oversample: 0 }), l, l.slice());
+      expect(peakDb(l)).toBeLessThanOrEqual(-1 + 1e-6);
+    }
+    expect(clipCurve(0.5, 1, 0.3)).toBe(0.5);
+    expect(clipCurve(0.75, 1, 0.3)).toBeLessThan(0.75);
+    expect(clipCurve(10, 1, 0.3)).toBeLessThanOrEqual(1);
+    expect(clipCurve(-10, 1, 0)).toBe(-1);
+  });
+
+  it('oversampled, makes less of the overtones that fold back down', () => {
+    // a high sine clipped hard: its odd overtones above half the rate fold down between the notes
+    const f = 7000;
+    const aliased = (oversample: number) => {
+      const x = sine(f, 6, 1);
+      const l = x.slice();
+      run(make('clipper', { ceiling: -6, softness: 0, oversample }), l, l.slice());
+      // 3 × 7 kHz = 21 kHz stays; 5 × 7 = 35 kHz folds to 13 kHz
+      return { fold: toneDb(spectrum(l), 48000 - 5 * f), peak: peakDb(l) };
+    };
+    const off = aliased(0);
+    const twice = aliased(1);
+    const four = aliased(2);
+    expect(twice.fold).toBeLessThan(off.fold - 12);
+    expect(four.fold).toBeLessThan(off.fold - 12);
+    // a high note clipped hard and filtered comes out over the ceiling (its fundamental alone is
+    // larger than the clip): what a limiter after it is for
+    expect(four.peak).toBeGreaterThan(-6);
+  });
+
+  it('oversampled, passes the ceiling only by a fraction of a dB on a low note', () => {
+    for (const oversample of [1, 2]) {
+      const x = sine(110, 6, 1);
+      const l = x.slice();
+      run(make('clipper', { ceiling: -3, softness: 30, oversample }), l, l.slice());
+      expect(peakDb(l, SR / 2)).toBeLessThan(-3 + 0.5);
+    }
+  });
+
+  it('says how long its oversampling holds the sound back, for the mixer to make up', () => {
+    expect(make('clipper', { oversample: 0 }).latency).toBe(0);
+    expect(make('clipper', { oversample: 1 }).latency).toBe(CLIPPER_LATENCY[1]);
+    expect(make('clipper', { oversample: 2 }).latency).toBe(CLIPPER_LATENCY[2]);
   });
 });

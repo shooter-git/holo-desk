@@ -7,6 +7,7 @@ import { Amp } from './amp.ts';
 import { DeEsser, DynamicEq, MultibandCompressor } from './bands.ts';
 import { Softener, StereoWidth, TapeWarmth, WowFlutter } from './character.ts';
 import { CharacterCompressor } from './charcomp.ts';
+import { Clipper } from './clipper.ts';
 import type { PreparedImpulse } from './convolver.ts';
 import { Biquad, dbToGain } from './dsp.ts';
 import { DualDelay } from './dualdelay.ts';
@@ -849,6 +850,8 @@ export function createEffect(type: string, host: Host): Effect | null {
       return new StereoWidth(host);
     case 'imager':
       return new Imager(host);
+    case 'clipper':
+      return new Clipper(host);
     case 'tape':
       return new TapeWarmth(host);
     case 'wow':

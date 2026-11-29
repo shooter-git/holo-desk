@@ -384,7 +384,7 @@ const LINEAR = new Set([
 const REVERBS = new Set(['reverb', 'roomreverb', 'smoothhall', 'space']);
 const DELAYS = new Set(['delay', 'dualdelay']);
 /** The plugins whose gain reduction is measured. */
-const DYNAMICS = new Set(['compressor', 'charcomp', 'gate', 'limiter', 'softener']);
+const DYNAMICS = new Set(['compressor', 'charcomp', 'gate', 'limiter', 'softener', 'clipper']);
 
 /** A rendered stretch of a song: its channels from where the pre-roll begins, and how many frames that is. */
 interface Rendered {

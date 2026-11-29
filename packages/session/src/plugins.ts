@@ -797,6 +797,27 @@ export const PLUGINS: PluginDef[] = [
     ],
   },
   {
+    type: 'clipper',
+    name: 'Clipper',
+    kind: 'audio',
+    category: 'Dynamics',
+    description:
+      'Cuts peaks off at a ceiling at once, with no attack or release to pump: before a limiter, it takes the sharpest peaks so the limiter has less to do. Softness rounds the corner; oversampling keeps the overtones it makes from folding back down.',
+    params: [
+      db('drive', 'Drive', 0, 24, 0),
+      db('ceiling', 'Ceiling', -12, 0, -1),
+      pct('softness', 'Softness', 30),
+      choice('oversample', 'Oversampling', ['Off', '2×', '4×'], 1),
+      db('output', 'Output', -12, 12, 0),
+    ],
+    presets: [
+      { name: 'Before Limiter', params: { drive: 2, ceiling: -1, softness: 30, oversample: 1 } },
+      { name: 'Drum Bus', params: { drive: 4, ceiling: -3, softness: 10, oversample: 1 } },
+      { name: 'Soft', params: { drive: 3, ceiling: -1.5, softness: 80, oversample: 1 } },
+      { name: 'Hard', params: { drive: 3, ceiling: -1, softness: 0, oversample: 2 } },
+    ],
+  },
+  {
     type: 'limiter',
     name: 'Limiter',
     kind: 'audio',

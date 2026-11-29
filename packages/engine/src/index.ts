@@ -6,6 +6,7 @@ export * from './character.ts';
 export * from './charcomp.ts';
 export * from './choir.ts';
 export * from './click.ts';
+export { CLIPPER_LATENCY, clipCurve } from './clipper.ts';
 export * from './compile.ts';
 export * from './convolver.ts';
 export * from './core.ts';

@@ -70,7 +70,8 @@ shelves and bells `p1`–`p4` with `…On`, `…Freq`, `…Gain`, `…Q`; `propQ
 linear), `charcomp` (Character Compressor: `circuit` 0 clean, 1 FET, 2 VCA, 3 opto; `threshold`,
 `ratio`, `attack`, `release`, `knee` %, `detector` 0 peak, 1 RMS, `makeup`, `autoGain`, `saturation`
 0 off, 1 soft, 2 hard, 3 clip, `limiter` with `limit` dB, `mix`), `gate`, `softener` (Transient
-Softener), `limiter` (`knee` dB: 0 hard), `space` (Space Designer), `shimmer`, `reverb`, `roomreverb`
+Softener), `clipper` (Clipper: `drive`, `ceiling` dB, `softness` %, `oversample` 0 off, 1 2×, 2 4×,
+`output`; before a limiter), `limiter` (`knee` dB: 0 hard), `space` (Space Designer), `shimmer`, `reverb`, `roomreverb`
 (Room Reverb: `size` m, `walls` 3–8, `decay` s with `lowDecay`/`highDecay` % of it and `crossover`,
 `highcut`, `lowLevel`, `density`, `diffusion`, `spread`, `balance` 0 early … 100 late, `dry`/`wet`
 dB), `smoothhall` (Smooth Hall: `predelay`, `size`, `decay`, `density`, `highcut`, `lowcut`, `modRate`,

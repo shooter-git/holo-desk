@@ -352,6 +352,7 @@ describe('presets', () => {
         'autofilter',
         'charcomp',
         'chord',
+        'clipper',
         'deesser',
         'dualdelay',
         'dyneq',

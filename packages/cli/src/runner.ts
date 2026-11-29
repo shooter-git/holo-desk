@@ -25,6 +25,7 @@ import { basename, dirname, join, resolve, sep } from 'node:path';
 import { startAgentRunner } from '@holo/agent/runner';
 import { newAudioTrack, newRegion, type Op, type Project, secondsToTick } from '@holo/session';
 import { readRunnerKey, runnerKeyFile } from './runner-key.ts';
+import { stopOnSignal } from './stop-on-signal.ts';
 
 interface RenderSpec {
   command: string[];
@@ -97,13 +98,8 @@ export async function runner(base: string, creationsDir: string): Promise<void> 
 
   // the in-app agent's jobs, sign-ins and updates (@holo/agent): they run beside renders, never in their queue
   const agent = startAgentRunner({ base, send, repo });
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
-    process.once(signal, () => {
-      // a harness runs in a process group of its own: it doesn't hear the terminal's Ctrl C
-      agent.stop();
-      process.exit(signal === 'SIGINT' ? 130 : 143);
-    });
-  }
+  // a harness runs in a process group of its own: it doesn't hear the terminal's Ctrl C
+  stopOnSignal(() => agent.stop());
 
   const api = async <T>(path: string, init?: RequestInit): Promise<T> => {
     const res = await fetch(`${base}${path}`, init);

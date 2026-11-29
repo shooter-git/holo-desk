@@ -173,7 +173,9 @@ which regions changed. `--wait SECONDS` waits here while notes are being found.
 the settings that match the sound it gets to the reference, all of it and half, for `holo fx set`), `tracks`
 (`--track T`, `--against T2` for masking), `plugin` (`--track T|BUS|master --plugin TYPE|TYPE#2|fx_…`),
 `meters` (`--seconds 1–30`, while the studio plays), `file` (a recording's path, or the newest
-bounce), `guide` (the mixing and mastering guide; a topic as a word: `levels`, `eq`, `dynamics`, `space`,
+bounce), `depth` (where each track sits front to back: what its sends add against its dry sound, its top end
+and attacks, and each reverb's decay and pre-delay and each delay's echoes as note values; `--track` for one),
+`guide` (the mixing and mastering guide; a topic as a word: `levels`, `eq`, `dynamics`, `space`,
 `width`, `low-end`, `vocals`, `master`, `delivery`, `reference`, `translation`). `--from`/`--to` limit it to some bars. A take whose notes are edited is measured as it plays. Pitch is in cents, loudness in LUFS (EBU R128), peaks
 in dBTP and dBFS, bands in dB. A render estimated past ten minutes is refused with what to do instead.
 

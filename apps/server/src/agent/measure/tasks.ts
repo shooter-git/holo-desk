@@ -55,6 +55,7 @@ import {
   type Channel,
   type KeyPoint,
   meterAt,
+  newBus,
   PLUGINS,
   type Plugin,
   PPQ,
@@ -122,7 +123,9 @@ export type ChildInput =
       reference?: Reference;
     }
   /** A song's recording (`file`, of the song `project`), its notes found to edit. */
-  | { kind: 'notes'; dataDir: string; project: string; file: string; name: string };
+  | { kind: 'notes'; dataDir: string; project: string; file: string; name: string }
+  /** Where each track sits front to back: dry against what its sends add, and the spaces they reach. */
+  | { kind: 'depth'; dataDir: string; project: Project; tracks: string[]; from?: number; to?: number };
 
 /** What a mix is compared with: a recording (WAV, FLAC or AIFF), or an audio track of the song as recorded. */
 export type Reference = { kind: 'file'; path: string; name: string } | { kind: 'track'; track: string };
@@ -300,7 +303,51 @@ export interface NotesResult {
   looks: AudioNotesMode;
 }
 
-export type MeasureResult = TakeResult | MixResult | TracksResult | PluginResult | NotesResult;
+/** A track's place front to back: its dry sound against what its sends add, and the cues of its dry sound. */
+export interface DepthTrack {
+  id: string;
+  name: string;
+  /** Nothing plays on it in the range. */
+  silent: boolean;
+  /** It plays this pack, which isn't installed here. */
+  missing?: string;
+  /** The buses its sends (and its stage seats') reach, by name. */
+  sends: string[];
+  /** Its dry sound's loudness (LUFS), as it reaches the master. */
+  lufs: number | null;
+  /** What its sends add, against its dry sound (LU; null with no sends, or when they add nothing). */
+  wet: number | null;
+  /** Its dry sound's top end (4–16 kHz) against its body (250 Hz–2 kHz), dB. */
+  top: number | null;
+  /** Its dry sound's peak to loudness ratio (dB): how sharp its attacks stand out. */
+  plr: number | null;
+  /** Reverbs and delays on its own chain (names). */
+  inserts: string[];
+}
+
+/** A reverb or delay on a bus some track's sends reach: its decay, pre-delay and echoes, as its response shows. */
+export interface DepthSpace {
+  bus: string;
+  plugin: string;
+  name: string;
+  decay?: number | null;
+  predelay?: number | null;
+  echoes?: [number, number][];
+}
+
+export interface DepthResult {
+  kind: 'depth';
+  tick: number;
+  end: number;
+  tracks: DepthTrack[];
+  spaces: DepthSpace[];
+  /** Buses the sends reach with a plugin that reacts to level (it hears one track at a time here). */
+  reacting: string[];
+  errors: string[];
+  unplayable?: Unplayable;
+}
+
+export type MeasureResult = TakeResult | MixResult | TracksResult | PluginResult | NotesResult | DepthResult;
 
 // ---- helpers ----
 
@@ -1146,6 +1193,156 @@ async function plugin(input: Extract<ChildInput, { kind: 'plugin' }>, progress: 
   };
 }
 
+/** The buses a track's sends reach (its own and its stage seats'), and every bus those go on to. */
+export function sendsReach(project: Project, track: Track): string[] {
+  const seen: string[] = [];
+  const go = (id: string) => {
+    if (id === 'master' || seen.includes(id)) return;
+    const bus = project.buses.find((b) => b.id === id);
+    if (!bus) return;
+    seen.push(id);
+    for (const next of [bus.channel.output, ...bus.channel.sends.map((x) => x.bus)]) go(next);
+  };
+  const c = track.channel;
+  const live = (sends: { bus: string; level: number }[] | undefined) =>
+    (sends ?? []).filter((x) => x.level > -144).map((x) => x.bus);
+  for (const id of [...live(c.sends), ...live(c.stage?.near.sends), ...live(c.stage?.far.sends)]) go(id);
+  return seen;
+}
+
+/**
+ * What a track's sends add, alone: the track with its sends, its stage seats' and their automation, its
+ * own output to a bus that's muted (a muted track would mute its sends after the fader too), the buses
+ * those sends reach and nothing else, out to a bare master.
+ */
+export function wetCopy(project: Project, trackId: string): Project {
+  const p = structuredClone(project);
+  const t = p.tracks.find((x) => x.id === trackId);
+  if (!t) throw new Error(`No track ${trackId}`);
+  const reach = new Set(sendsReach(p, t));
+  const sink = { ...newBus('(dry, unheard)'), id: 'bus_unheard_dry' };
+  sink.channel.mute = true;
+  t.channel.output = sink.id;
+  t.channel.solo = false;
+  t.channel.mute = false;
+  t.inactive = false;
+  p.tracks = [t];
+  p.buses = [...p.buses.filter((b) => reach.has(b.id)), sink];
+  for (const b of p.buses) {
+    b.channel.solo = false;
+    if (b.id !== sink.id) b.channel.mute = false;
+  }
+  p.master = plainMaster(p.master);
+  delete p.finish;
+  delete p.loop;
+  return p;
+}
+
+/** Where each track sits front to back: its dry sound, what its sends add, and the spaces those reach. */
+async function depth(input: Extract<ChildInput, { kind: 'depth' }>, progress: Progress): Promise<DepthResult> {
+  const { project } = input;
+  const source = measureSource(input.dataDir, project.id);
+  const { from, to } = renderRange(project, input.from, input.to);
+  const u = await unplayable(project, source);
+  const playable = withoutUnplayable(project, u);
+  const errors: string[] = [];
+  const out: DepthTrack[] = [];
+  const busName = (id: string) => project.buses.find((b) => b.id === id)?.name ?? id;
+  const asked = input.tracks.map((id) => project.tracks.find((t) => t.id === id)).filter((t): t is Track => !!t);
+  // each track: its dry sound, then (with sends) what they add; the work shared out by how much each renders
+  const steps = asked.reduce((n, t) => n + (sendsReach(playable, t).length ? 2 : 1), 0) || 1;
+  let step = 0;
+  for (const t of asked) {
+    const reach = sendsReach(playable, t);
+    const inserts = t.channel.inserts
+      .filter((x) => !x.bypass && (REVERBS.has(x.type) || DELAYS.has(x.type) || x.type === 'shimmer'))
+      .map((x) => PLUGINS.find((d) => d.type === x.type)?.name ?? x.type);
+    const base = { id: t.id, name: t.name, sends: reach.map(busName), inserts };
+    const missing = u.tracks.find((m) => m.id === t.id)?.pack;
+    if (missing || !plays(t, from, to)) {
+      out.push({ ...base, silent: true, lufs: null, wet: null, top: null, plr: null, ...(missing ? { missing } : {}) });
+      step += reach.length ? 2 : 1;
+      continue;
+    }
+    const dry = await render(
+      soloCopy(playable, t.id),
+      source,
+      { from, to },
+      progress,
+      step / steps,
+      (step + 1) / steps,
+      `${t.name}: `,
+    );
+    step += 1;
+    errors.push(...dry.errors);
+    const ch = after(dry.channels, dry.skip);
+    const m = new LoudnessMeter(ch, dry.sr);
+    const lufs = r1(m.integrated());
+    const tp = dbOf(m.truePeak);
+    const oct = bandLevels(ch, dry.sr, 'octave');
+    const power = (bands: number[]) =>
+      bands.reduce(
+        (sum, i) => sum + (oct[i] === null || oct[i] === undefined ? 0 : 10 ** ((oct[i] as number) / 10)),
+        0,
+      );
+    const body = power([3, 4, 5, 6]);
+    const high = power([7, 8, 9]);
+    const top = body > 0 && high > 0 ? r1(10 * Math.log10(high / body)) : null;
+    let wet: number | null = null;
+    if (reach.length) {
+      const w = await render(
+        wetCopy(playable, t.id),
+        source,
+        { from, to },
+        progress,
+        step / steps,
+        (step + 1) / steps,
+        `${t.name}'s sends: `,
+      );
+      step += 1;
+      errors.push(...w.errors);
+      const sent = r1(new LoudnessMeter(after(w.channels, w.skip), w.sr).integrated());
+      wet = sent !== null && lufs !== null ? r1(sent - lufs) : null;
+    }
+    out.push({ ...base, silent: false, lufs, wet, top, plr: tp !== null && lufs !== null ? r1(tp - lufs) : null });
+  }
+  // the reverbs and delays on the buses the sends reach: their decay, pre-delay and echoes
+  progress(0.97, 'Reading the spaces');
+  const reached = new Set(asked.flatMap((t) => sendsReach(playable, t)));
+  const spaces: DepthSpace[] = [];
+  const reacting: string[] = [];
+  const sr = project.sampleRate ?? 48000;
+  for (const b of project.buses.filter((x) => reached.has(x.id))) {
+    if (b.channel.inserts.some((x) => !x.bypass && DYNAMICS.has(x.type))) reacting.push(b.name);
+    for (const x of b.channel.inserts) {
+      if (x.bypass || !(REVERBS.has(x.type) || DELAYS.has(x.type))) continue;
+      if (u.plugins.some((m) => m.id === x.id)) continue;
+      const { host } = await hostFor(x, project, source, sr);
+      const amplitude = 0.25;
+      const ir = effectResponse(x.type, x.params, x.settings, host, Math.round(sr * 4), amplitude);
+      if (!ir) continue;
+      const space: DepthSpace = {
+        bus: b.name,
+        plugin: x.id,
+        name: PLUGINS.find((d) => d.type === x.type)?.name ?? x.type,
+      };
+      if (REVERBS.has(x.type)) Object.assign(space, decayOf(ir.left, ir.right, ir.latency, sr));
+      if (DELAYS.has(x.type)) space.echoes = echoesOf(ir.left, ir.right, ir.latency, sr, amplitude);
+      spaces.push(space);
+    }
+  }
+  return {
+    kind: 'depth',
+    tick: from,
+    end: to,
+    tracks: out,
+    spaces,
+    reacting,
+    errors: [...new Set(errors)].slice(0, 5),
+    ...unplayableOf(u, input.tracks),
+  };
+}
+
 /** The sound a plugin gets: its track alone up to it, or the mix up to it on the master (`without` a reference track). */
 function before(
   project: Project,
@@ -1246,5 +1443,7 @@ export async function runTask(input: ChildInput, progress: Progress): Promise<Me
       return plugin(input, progress);
     case 'notes':
       return notes(input, progress);
+    case 'depth':
+      return depth(input, progress);
   }
 }

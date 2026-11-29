@@ -8,8 +8,18 @@
  * a call: the call answers how far it has got, and the same call again picks it up.
  */
 import { letterOf, spellInKey } from '@holo/score';
-import { type KeyPoint, keyAt, keysOf, type MiddleC, noteName, type Project, tickToBarBeat } from '@holo/session';
+import {
+  bpmAt,
+  type KeyPoint,
+  keyAt,
+  keysOf,
+  type MiddleC,
+  noteName,
+  type Project,
+  tickToBarBeat,
+} from '@holo/session';
 import type {
+  DepthMeasure,
   MeasureAnswer,
   MeasureBody,
   MeasureResult,
@@ -640,6 +650,92 @@ function metersText(r: MetersMeasure, song: Project): string {
   return lines.join('\n');
 }
 
+/** Note values, in quarter notes, and their names. */
+const NOTE_VALUES: [number, string][] = [
+  [1 / 16, 'a 1/64 note'],
+  [1 / 8, 'a 1/32 note'],
+  [1 / 4, 'a 1/16 note'],
+  [1 / 3, 'an eighth-note triplet'],
+  [1 / 2, 'an eighth'],
+  [2 / 3, 'a quarter-note triplet'],
+  [3 / 4, 'a dotted eighth'],
+  [1, 'a quarter'],
+  [3 / 2, 'a dotted quarter'],
+  [2, 'a half note'],
+  [3, 'a dotted half'],
+  [4, 'a whole note'],
+];
+
+/** A time (ms) as the song's tempo counts it: "a dotted eighth", "about 1.7 beats". */
+export function noteValue(ms: number, bpm: number): string {
+  const quarters = ms / (60000 / bpm);
+  const off = (v: number) => Math.abs(Math.log(v / quarters));
+  const near = NOTE_VALUES.reduce((a, b) => (off(b[0]) < off(a[0]) ? b : a));
+  if (off(near[0]) < Math.log(1.06)) return near[1];
+  return quarters < 1 / 16 ? 'under a 1/64 note' : `about ${quarters.toFixed(quarters < 2 ? 2 : 1)} beats`;
+}
+
+function depthText(r: DepthMeasure, song: Project): string {
+  const bpm = bpmAt(song.tempo, r.tick);
+  const lines = [
+    `Where each track sits, ${barsText(song, r.tick, r.end)}, front to back: what its sends add against its dry sound (the strongest cue), then its top end and how sharp its attacks are (each track alone, as it reaches the master):`,
+  ];
+  const playing = r.tracks.filter((t) => !t.silent);
+  // closest first: no sends, or the least wet; then the loudest
+  const order = [...playing].sort((a, b) => (a.wet ?? -99) - (b.wet ?? -99) || (b.lufs ?? -99) - (a.lufs ?? -99));
+  for (const t of order) {
+    const parts: string[] = [];
+    if (t.wet === null)
+      parts.push(t.sends.length ? `its sends (to ${listed(t.sends)}) add next to nothing` : 'dry: no sends');
+    else
+      parts.push(
+        `its sends (to ${listed(t.sends)}) ${t.wet >= 0 ? `${t.wet.toFixed(1)} LU over` : `${Math.abs(t.wet).toFixed(1)} LU under`} its dry sound${
+          t.wet > -6 ? ' (far back)' : t.wet > -12 ? ' (in the room)' : ' (close, a touch of space)'
+        }`,
+      );
+    if (t.inserts.length) parts.push(`${listed(t.inserts)} on its own chain`);
+    if (t.top !== null) parts.push(`top end ${signed(t.top, 1)} dB against its body`);
+    if (t.plr !== null) parts.push(`peak to loudness ${t.plr.toFixed(1)} dB`);
+    parts.push(`${num(t.lufs)} LUFS`);
+    lines.push(`${t.name}: ${parts.join('; ')}.`);
+  }
+  for (const t of r.tracks.filter((x) => x.silent))
+    lines.push(
+      `${t.name}: ${t.missing ? `silent (it plays ${t.missing}, a pack that isn't installed here)` : 'nothing plays there'}.`,
+    );
+  if (r.spaces.length) {
+    lines.push(`The spaces the sends reach (at ${Math.round(bpm)} BPM a beat is ${Math.round(60000 / bpm)} ms):`);
+    for (const sp of r.spaces) {
+      const bits: string[] = [];
+      if (sp.decay !== undefined)
+        bits.push(
+          sp.decay === null
+            ? 'decay not measurable'
+            : `decays in ${sp.decay.toFixed(1)} s (${((sp.decay * bpm) / 60).toFixed(1)} beats)`,
+        );
+      if (sp.predelay !== undefined && sp.predelay !== null)
+        bits.push(`pre-delay ${sp.predelay.toFixed(0)} ms (${noteValue(sp.predelay, bpm)})`);
+      if (sp.echoes)
+        bits.push(
+          sp.echoes.length
+            ? `echoes at ${sp.echoes
+                .slice(0, 4)
+                .map(([ms, d]) => `${ms.toFixed(0)} ms (${noteValue(ms, bpm)}, ${signed(d, 1)} dB)`)
+                .join(', ')}`
+            : 'no echoes stand out',
+        );
+      lines.push(`  ${sp.bus}: ${sp.name} (${sp.plugin}), ${bits.join('; ')}.`);
+    }
+  }
+  if (r.reacting.length)
+    lines.push(
+      `${listed(r.reacting)} ${r.reacting.length === 1 ? 'has' : 'have'} a plugin that reacts to level: here it hears one track at a time, so in the mix those sends may sit a little differently.`,
+    );
+  lines.push(...unplayableLines(r.unplayable && { ...r.unplayable, tracks: [] }, song));
+  if (r.errors.length) lines.push(`The render reported: ${r.errors.join('; ')}`);
+  return lines.join('\n');
+}
+
 function resultText(r: MeasureResult, song: Project, middleC: MiddleC): string {
   switch (r.kind) {
     case 'take':
@@ -655,6 +751,8 @@ function resultText(r: MeasureResult, song: Project, middleC: MiddleC): string {
     case 'notes':
       // (audio_notes says a recording's notes; this only names them)
       return `${plural(r.notes.n.length, 'note')} found in ${r.name}.`;
+    case 'depth':
+      return depthText(r, song);
   }
 }
 
@@ -708,13 +806,13 @@ function pluginRef(channel: { name: string; channel: Project['master'] }, text: 
   );
 }
 
-const WHAT: (MeasureWhat | 'guide')[] = ['take', 'mix', 'tracks', 'plugin', 'meters', 'file', 'guide'];
+const WHAT: (MeasureWhat | 'guide')[] = ['take', 'mix', 'tracks', 'plugin', 'meters', 'file', 'depth', 'guide'];
 
 export const measure: Tool = {
   name: 'measure',
   kind: 'see',
   summary:
-    'Measure how the song sounds, before judging it. "what": "take" (an audio track\'s recording, one line such as a vocal: each note\'s pitch in cents against the song\'s key, or against a track\'s notes with "against", its drift and vibrato, its start against the "grid", and each phrase\'s level; quick; with "through": "effects", as it comes out of its track\'s plugins, rendered: measure that to check a Pitch Correction or an effect, never claim what one did without measuring it), "mix" (the mix\'s loudness in LUFS, true peak, clipping, each section\'s loudness, its balance across octave bands and its stereo picture: correlation, width, what mono loses; rendered, or "source": "bounce" for the newest bounce, or "finished" as its bounces are; with "attachment" (a recording) or "against" (an audio track) a reference: the two compared at the same loudness), "tracks" (each track alone: its loudness, peak, where its sound sits and its stereo picture; with "track" one track in detail, and with "against" a second track: where the two mask each other), "plugin" (what a plugin on "track" does: an EQ\'s or a reverb\'s response, or a compressor\'s gain reduction on the track\'s own sound; a Parametric EQ with a reference, "attachment" or "against": the settings that match the sound it gets to the reference), "meters" (the studio\'s meters while the song plays: peaks, gain reduction, clipping; start playback first, then measure the meters: they cover the last "seconds" of playing, 8 unless you say, up to 30, and the studio waits until it has played that long), "file" (an attached recording, or the newest bounce), "guide" (where engineers start: the targets for these numbers and the steps of a mixing and a mastering pass; with "topic" one topic; read it before mixing or mastering). "from" and "to" limit it to some bars. Rendering is slower than the song plays: a call waits up to 40 s and otherwise says how far it got; call again with the same arguments for the result. Example: {"what": "take", "track": "Vocals", "from": "17", "to": "25"}.',
+    'Measure how the song sounds, before judging it. "what": "take" (an audio track\'s recording, one line such as a vocal: each note\'s pitch in cents against the song\'s key, or against a track\'s notes with "against", its drift and vibrato, its start against the "grid", and each phrase\'s level; quick; with "through": "effects", as it comes out of its track\'s plugins, rendered: measure that to check a Pitch Correction or an effect, never claim what one did without measuring it), "mix" (the mix\'s loudness in LUFS, true peak, clipping, each section\'s loudness, its balance across octave bands and its stereo picture: correlation, width, what mono loses; rendered, or "source": "bounce" for the newest bounce, or "finished" as its bounces are; with "attachment" (a recording) or "against" (an audio track) a reference: the two compared at the same loudness), "tracks" (each track alone: its loudness, peak, where its sound sits and its stereo picture; with "track" one track in detail, and with "against" a second track: where the two mask each other), "plugin" (what a plugin on "track" does: an EQ\'s or a reverb\'s response, or a compressor\'s gain reduction on the track\'s own sound; a Parametric EQ with a reference, "attachment" or "against": the settings that match the sound it gets to the reference), "meters" (the studio\'s meters while the song plays: peaks, gain reduction, clipping; start playback first, then measure the meters: they cover the last "seconds" of playing, 8 unless you say, up to 30, and the studio waits until it has played that long), "file" (an attached recording, or the newest bounce), "depth" (where each track sits front to back: what its sends add against its dry sound, its top end and attacks, and each reverb\'s decay and pre-delay and each delay\'s echoes as note values; "track" for one), "guide" (where engineers start: the targets for these numbers and the steps of a mixing and a mastering pass; with "topic" one topic; read it before mixing or mastering). "from" and "to" limit it to some bars. Rendering is slower than the song plays: a call waits up to 40 s and otherwise says how far it got; call again with the same arguments for the result. Example: {"what": "take", "track": "Vocals", "from": "17", "to": "25"}.',
   args: [
     { name: 'what', type: 'enum', values: WHAT, describe: 'What to measure', required: true },
     {
@@ -897,6 +995,11 @@ export const measure: Tool = {
           }
           label = `the match on ${ch.name}`;
         }
+        break;
+      }
+      case 'depth': {
+        if (trackText) body.track = trackRef(song, trackText).id;
+        label = body.track ? 'where the track sits' : 'where each track sits';
         break;
       }
       case 'file': {

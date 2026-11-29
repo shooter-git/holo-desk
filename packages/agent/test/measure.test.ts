@@ -12,6 +12,7 @@ import {
   type TakeMeasure,
   type TracksMeasure,
 } from '../src/api.ts';
+import { noteValue } from '../src/tools/measure.ts';
 import { BAR, call, refused, song } from './helpers.ts';
 
 /** The helpers' song, with a "Vocals" take (two regions), a compressor and two EQs on Bass, and a key. */
@@ -502,6 +503,95 @@ describe('measure', () => {
         attachment: 'att_0123456789ab',
       }),
     ).toContain('A reference is matched with a Parametric EQ');
+  });
+
+  it('says where each track sits front to back, and the spaces as the song’s tempo counts them', async () => {
+    const api = setup({
+      measured: {
+        depth: done({
+          kind: 'depth',
+          tick: 0,
+          end: BAR * 8,
+          tracks: [
+            {
+              id: 'trk_strings',
+              name: 'Strings',
+              silent: false,
+              sends: ['Hall'],
+              lufs: -24,
+              wet: -4.2,
+              top: -14,
+              plr: 11,
+              inserts: [],
+            },
+            {
+              id: 'trk_vox',
+              name: 'Vocals',
+              silent: false,
+              sends: ['Hall', 'Echo'],
+              lufs: -18,
+              wet: -15.3,
+              top: -6,
+              plr: 15.1,
+              inserts: [],
+            },
+            {
+              id: 'trk_bass',
+              name: 'Bass',
+              silent: false,
+              sends: [],
+              lufs: -20,
+              wet: null,
+              top: -30,
+              plr: 9,
+              inserts: ['Space Reverb'],
+            },
+          ],
+          spaces: [
+            { bus: 'Hall', plugin: 'fx_hall', name: 'Smooth Hall', decay: 2.4, predelay: 31 },
+            {
+              bus: 'Echo',
+              plugin: 'fx_echo',
+              name: 'Tape Delay',
+              echoes: [
+                [375, -6],
+                [750, -12],
+              ],
+            },
+          ],
+          reacting: ['Echo'],
+          errors: [],
+        }),
+      },
+    });
+    const r = await call(api, 'measure', { what: 'depth' });
+    expect(bodies(api)).toEqual([{ what: 'depth' }]);
+    const lines = r.text.split('\n');
+    // closest first
+    expect(lines[1]).toBe(
+      'Bass: dry: no sends; Space Reverb on its own chain; top end -30.0 dB against its body; peak to loudness 9.0 dB; -20.0 LUFS.',
+    );
+    expect(lines[2]).toContain(
+      'Vocals: its sends (to Hall and Echo) 15.3 LU under its dry sound (close, a touch of space)',
+    );
+    expect(lines[3]).toContain('Strings: its sends (to Hall) 4.2 LU under its dry sound (far back)');
+    expect(r.text).toContain('The spaces the sends reach (at 120 BPM a beat is 500 ms):');
+    expect(r.text).toContain(
+      'Hall: Smooth Hall (fx_hall), decays in 2.4 s (4.8 beats); pre-delay 31 ms (a 1/64 note).',
+    );
+    expect(r.text).toContain(
+      'Echo: Tape Delay (fx_echo), echoes at 375 ms (a dotted eighth, -6.0 dB), 750 ms (a dotted quarter, -12.0 dB).',
+    );
+    expect(r.text).toContain('Echo has a plugin that reacts to level');
+  });
+
+  it('counts a time in the song’s note values', () => {
+    expect(noteValue(375, 120)).toBe('a dotted eighth');
+    expect(noteValue(500, 120)).toBe('a quarter');
+    expect(noteValue(333, 120)).toBe('a quarter-note triplet');
+    expect(noteValue(62.5, 120)).toBe('a 1/32 note');
+    expect(noteValue(900, 120)).toBe('about 1.80 beats');
+    expect(noteValue(5, 120)).toBe('under a 1/64 note');
   });
 
   it('says when the mix was finished as its bounces are', async () => {

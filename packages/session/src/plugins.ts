@@ -1602,6 +1602,31 @@ export const PLUGINS: PluginDef[] = [
     ],
   },
   {
+    type: 'imager',
+    name: 'Imager',
+    kind: 'audio',
+    category: 'Imaging',
+    scope: true,
+    description:
+      "Width by frequency: the sound split into four bands, and in each the side (what differs between left and right) narrowed or widened against the middle. Lows to mono, the top opened up, the middle as it is; what's heard in mono stays as it was.",
+    params: [
+      hz('xLow', 'Low / Low Mid', 40, 500, 120),
+      hz('xMid', 'Low Mid / High Mid', 300, 4000, 1000),
+      hz('xHigh', 'High Mid / High', 2000, 16000, 6000),
+      pct('w1', 'Low Width', 100, 200),
+      pct('w2', 'Low Mid Width', 100, 200),
+      pct('w3', 'High Mid Width', 100, 200),
+      pct('w4', 'High Width', 100, 200),
+    ],
+    presets: [
+      { name: 'Tight Lows', params: { xLow: 120, w1: 0 } },
+      { name: 'Master Width', params: { xLow: 120, xMid: 1000, xHigh: 6000, w1: 0, w2: 100, w3: 110, w4: 120 } },
+      { name: 'Wide Top', params: { xHigh: 5000, w3: 120, w4: 140 } },
+      { name: 'Narrower', params: { w1: 40, w2: 70, w3: 75, w4: 80 } },
+      { name: 'Mono', params: { w1: 0, w2: 0, w3: 0, w4: 0 } },
+    ],
+  },
+  {
     type: 'tape',
     name: 'Tape Warmth',
     kind: 'audio',

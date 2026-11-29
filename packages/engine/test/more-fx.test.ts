@@ -44,6 +44,7 @@ const NEW = [
   'gain',
   'tuner',
   'analyzer',
+  'imager',
 ];
 
 type Keyed = Effect & { listen?: (l: Float32Array | null, r: Float32Array | null) => void };
@@ -934,5 +935,65 @@ describe('MIDI effects: Chord Trigger and Note Repeat', () => {
       22000,
     );
     expect(swung.filter((e) => e[1] === 'on').map((e) => e[0])).toEqual([0, 7500, 12000, 19500]);
+  });
+});
+
+describe('Imager', () => {
+  const side = (l: Float32Array, r: Float32Array) => l.map((v, i) => (v - (r[i] as number)) / 2);
+  const mid = (l: Float32Array, r: Float32Array) => l.map((v, i) => (v + (r[i] as number)) / 2);
+  /** A stereo test sound at `f`: unlike sides (one a quarter turn on), so it has as much side as middle. */
+  const stereo = (f: number) => [sine(f, -12, 1), sine(f, -12, 1, Math.PI / 2)] as const;
+
+  it('lets the sound through untouched with every band at 100 %', () => {
+    const [a, b] = stereo(440);
+    const l = a.slice();
+    const r = b.slice();
+    run(make('imager'), l, r);
+    expect(Array.from(l)).toEqual(Array.from(a));
+    expect(Array.from(r)).toEqual(Array.from(b));
+  });
+
+  it('moves only the side: mono stays mono, and the middle keeps its level at every frequency', () => {
+    for (const f of [40, 150, 900, 3000, 12000]) {
+      const x = sine(f, -12, 1);
+      const l = x.slice();
+      const r = x.slice();
+      run(make('imager', { w1: 0, w2: 160, w3: 40, w4: 200 }), l, r);
+      for (let i = 0; i < l.length; i++) expect(l[i]).toBe(r[i]);
+      expect(rmsDb(l, SR / 2)).toBeCloseTo(rmsDb(x, SR / 2), 1);
+    }
+  });
+
+  it('narrows or widens each band’s side by its width', () => {
+    const at = (f: number, params: Record<string, number>) => {
+      const [a, b] = stereo(f);
+      const l = a.slice();
+      const r = b.slice();
+      run(make('imager', params), l, r);
+      return {
+        side: rmsDb(side(l, r), SR / 2) - rmsDb(side(a, b), SR / 2),
+        mid: rmsDb(mid(l, r), SR / 2) - rmsDb(mid(a, b), SR / 2),
+      };
+    };
+    // the lows to mono, the top twice as wide; the bands between as they were
+    const p = { w1: 0, w4: 200 };
+    expect(at(50, p).side).toBeLessThan(-30);
+    expect(at(12000, p).side).toBeCloseTo(6, 0);
+    expect(Math.abs(at(1000, p).side)).toBeLessThan(0.5);
+    for (const f of [50, 1000, 12000]) expect(Math.abs(at(f, p).mid)).toBeLessThan(0.3);
+  });
+
+  it('reads each band’s correlation and side against its middle', () => {
+    const fx = make('imager', { w1: 0 });
+    const [a, b] = stereo(60);
+    run(fx, a, b);
+    // the lows made mono: correlation 1, next to no side
+    expect(fx.scope?.[0] ?? 0).toBeGreaterThan(0.99);
+    expect(fx.scope?.[4] ?? 0).toBeLessThan(-40);
+    const wide = make('imager');
+    const [c, d] = stereo(3000);
+    run(wide, c, d);
+    expect(Math.abs(wide.scope?.[2] ?? 1)).toBeLessThan(0.1);
+    expect(Math.abs(wide.scope?.[6] ?? 9)).toBeLessThan(1);
   });
 });

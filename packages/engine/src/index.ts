@@ -15,6 +15,7 @@ export * from './ethereal.ts';
 export * from './fm.ts';
 export * from './fm6.ts';
 export * from './glass.ts';
+export { IMAGER_BANDS } from './imager.ts';
 export * from './keys.ts';
 export * from './machine.ts';
 export * from './master.ts';

@@ -10,6 +10,7 @@ import { CharacterCompressor } from './charcomp.ts';
 import type { PreparedImpulse } from './convolver.ts';
 import { Biquad, dbToGain } from './dsp.ts';
 import { DualDelay } from './dualdelay.ts';
+import { Imager } from './imager.ts';
 import { Analyzer, Tuner } from './meters.ts';
 import { Lofi, Phaser, RotarySpeaker, Tremolo } from './modfx.ts';
 import { ParametricEq } from './peq.ts';
@@ -846,6 +847,8 @@ export function createEffect(type: string, host: Host): Effect | null {
       return new Softener(host);
     case 'width':
       return new StereoWidth(host);
+    case 'imager':
+      return new Imager(host);
     case 'tape':
       return new TapeWarmth(host);
     case 'wow':

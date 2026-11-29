@@ -77,7 +77,9 @@ dB), `smoothhall` (Smooth Hall: `predelay`, `size`, `decay`, `density`, `highcut
 `modDepth`, `spread`, `dry`/`wet`), `delay`, `dualdelay` (Dual Delay: `sync`, `noteL`/`noteR` 0–5 for
 1/1 … 1/32 with `grooveL`/`grooveR` % (50 straight, 75 dotted, 33.3 triplet), `timeL`/`timeR` ms when
 free, `fbL`/`fbR`, `crossLR`/`crossRL`, `invL`/`invR`/`invX`, `lowcut`, `highcut`, `mix`), `chorus`, `wow` (Wow & Flutter), `width` (Stereo Width:
-`width` %, `position` −100 left … 100 right, `mono` and `monoFreq` for the lows), `tape` (Tape Warmth),
+`width` %, `position` −100 left … 100 right, `mono` and `monoFreq` for the lows), `imager` (Imager: width
+by frequency, `xLow`/`xMid`/`xHigh` crossovers and `w1`–`w4` 0–200 % for low, low mid, high mid, high),
+`peq` bands' `w1`–`w8` 0 Stereo, 1 Mid, 2 Side, `tape` (Tape Warmth),
 `saturator`, `rotary` (Rotary Speaker: `speed` 0 brake, 1 slow, 2 fast; horn and drum speeds and
 ramps, `drive`, `distance` of the microphones), `phaser` (`stages` 0–5 for 2–12), `tremolo` (`mode` 0
 tremolo, 1 auto-pan; `sync` with `division` like the delay's, else `rate` Hz; `shape` 0 sine, 1

@@ -77,6 +77,7 @@ import {
   DeEsserView,
   DynEqView,
   FlangerView,
+  ImagerView,
   MultibandView,
   RepeatView,
   SidechainButton,
@@ -1275,6 +1276,10 @@ const FACE_GROUPS: Record<string, { title: string; ids: string[]; half?: boolean
     })),
     { title: 'All Bands', ids: ['xLow', 'xMid', 'xHigh', 'knee', 'output', 'mix'] },
   ],
+  imager: [
+    { title: 'Width', ids: ['w1', 'w2', 'w3', 'w4'] },
+    { title: 'Crossovers', ids: ['xLow', 'xMid', 'xHigh'] },
+  ],
   dyneq: [
     ...[1, 2, 3, 4].map((b) => ({
       title: `Band ${b}`,
@@ -1325,6 +1330,15 @@ const FACE_LABELS: Record<string, Record<string, string>> = {
     fbR: 'Feedback',
     crossRL: 'To Left',
     invR: 'Invert',
+  },
+  imager: {
+    w1: 'Low',
+    w2: 'Low Mid',
+    w3: 'High Mid',
+    w4: 'High',
+    xLow: 'Lows end',
+    xMid: 'Mid split',
+    xHigh: 'Highs start',
   },
   multiband: Object.fromEntries(
     [1, 2, 3, 4].flatMap((b) => [
@@ -1400,6 +1414,7 @@ const WINDOW_WIDTHS: Record<string, number> = {
   roomreverb: 600,
   smoothhall: 500,
   multiband: 680,
+  imager: 560,
   dyneq: 680,
   analyzer: 720,
   autofilter: 600,
@@ -1662,6 +1677,11 @@ export function PluginWindow() {
       {plugin.type === 'multiband' && (
         <div className="display">
           <MultibandView target={target} plugin={plugin} width={width - 30} />
+        </div>
+      )}
+      {plugin.type === 'imager' && (
+        <div className="display">
+          <ImagerView target={target} plugin={plugin} width={width - 30} />
         </div>
       )}
       {plugin.type === 'dyneq' && (

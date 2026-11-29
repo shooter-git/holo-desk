@@ -360,6 +360,46 @@ describe('measure', () => {
     expect(finished.text).toContain('True peak -1.0 dBTP is over -2 dBTP');
   });
 
+  it('says the mix’s stereo picture, band by band, where the lows are least alike, and what to flag', async () => {
+    const band = (correlation: number | null, side: number | null, mono = 0) => ({ correlation, side, mono });
+    const stereo: MixMeasure['stereo'] = {
+      correlation: 0.31,
+      side: -2.4,
+      balance: 1.6,
+      monoLoss: -3.8,
+      octaves: [
+        band(null, null),
+        band(0.62, -7),
+        band(-0.2, 1.1),
+        band(0.9, -12),
+        band(0.8, -10),
+        band(0.7, -8),
+        band(0.5, -5),
+        band(0.4, -4),
+        band(0.3, -3),
+        band(0.2, -2),
+      ],
+      lowWorst: { at: 4, length: 3.1, correlation: -0.35, tick: BAR * 2, end: BAR * 4 },
+    };
+    const api = setup({ measured: { mix: done({ ...mix, stereo }) } });
+    const r = await call(api, 'measure', { what: 'mix' });
+    expect(r.text).toContain(
+      'Stereo: correlation 0.31 (1 is mono, 0 unrelated sides, below 0 out of phase); the side 2.4 dB under the middle; summed to mono 3.8 LU quieter; the right 1.6 dB louder.',
+    );
+    expect(r.text).toContain(
+      'Stereo by octave band (correlation/side against the middle, dB): 63 0.62/-7, 125 -0.20/1, 250 0.90/-12',
+    );
+    expect(r.text).toContain('Below 250 Hz the sides are least alike at bars 3–4 (correlation -0.35).');
+    expect(r.text).toContain('Out of phase in the lows (correlation -0.20 at 125 Hz): it cancels when summed to mono.');
+    expect(r.text).toContain('Summed to mono it loses 3.8 LU');
+    // an older HO[LO]'s answer has no stereo: nothing said; one channel: said
+    expect((await call(setup({ measured: { mix: done(mix) } }), 'measure', { what: 'mix' })).text).not.toContain(
+      'Stereo',
+    );
+    const mono = await call(setup({ measured: { mix: done({ ...mix, stereo: null }) } }), 'measure', { what: 'mix' });
+    expect(mono.text).toContain('Stereo: one channel, or silent: no stereo picture.');
+  });
+
   it('gives each track’s level, and where two compete', async () => {
     const api = setup({
       measured: {
@@ -378,6 +418,7 @@ describe('measure', () => {
               peak: -6,
               truePeak: -5.8,
               octaves: [-40, -20, -24, -30, -40, -50, -60, -70, -80, -90],
+              stereo: { correlation: 1, side: null, balance: 0, monoLoss: 0 },
             },
             {
               id: 'trk_vox',
@@ -389,6 +430,7 @@ describe('measure', () => {
               peak: -4,
               truePeak: -4,
               octaves: [-80, -60, -40, -30, -22, -20, -26, -30, -40, -60],
+              stereo: { correlation: 0.72, side: -9.3, balance: -2.2, monoLoss: -0.8 },
               source: { lufs: -23, peak: -8 },
             },
           ],
@@ -399,9 +441,9 @@ describe('measure', () => {
     });
     const r = await call(api, 'measure', { what: 'tracks', track: 'Bass', against: 'Vocals' });
     expect(bodies(api)).toEqual([{ what: 'tracks', track: 'trk_bass', against: 'trk_vox' }]);
-    expect(r.text).toContain('Bass: -21.0 LUFS, peak -6.0 dBFS; loudest around 63 Hz.');
+    expect(r.text).toContain('Bass: -21.0 LUFS, peak -6.0 dBFS; peak to loudness 15.2 dB; loudest around 63 Hz; mono.');
     expect(r.text).toContain(
-      'Vocals: -19.0 LUFS, peak -4.0 dBFS; loudest around 1 kHz; muted in the mix; goes to Vox Bus in the mix; its recordings -23.0 LUFS, peak -8.0 dBFS.',
+      'Vocals: -19.0 LUFS, peak -4.0 dBFS; peak to loudness 15.0 dB; loudest around 1 kHz; stereo: correlation 0.72, the side 9.3 dB under the middle, mono -0.8 LU, the left 2.2 dB louder; muted in the mix; goes to Vox Bus in the mix; its recordings -23.0 LUFS, peak -8.0 dBFS.',
     );
     expect(r.text).toContain(
       'Bass and Vocals compete at 250 Hz (both sound there within 10 dB of each other 62% of the time; Bass quieter by 3.1 dB).',

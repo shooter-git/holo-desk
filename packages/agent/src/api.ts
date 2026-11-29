@@ -284,6 +284,24 @@ export interface LoudnessMeasure {
   overRuns: number;
 }
 
+/** One octave band's stereo picture: correlation (−1…1), the side against the middle (dB) and what mono does to it (dB). */
+export interface StereoBandMeasure {
+  correlation: number | null;
+  side: number | null;
+  mono: number | null;
+}
+
+/** A stereo picture: correlation (−1…1), the side against the middle (dB), right against left (dB) and mono's loss (LU). */
+export interface StereoMeasure {
+  correlation: number | null;
+  side: number | null;
+  balance: number | null;
+  monoLoss: number | null;
+  octaves: StereoBandMeasure[];
+  /** Below 250 Hz, the 3 s whose sides are least alike: seconds in, and where on the timeline. */
+  lowWorst: { at: number; length: number; correlation: number; tick?: number | null; end?: number | null } | null;
+}
+
 export interface MixMeasure {
   kind: 'mix';
   source: 'render' | 'bounce' | 'file';
@@ -306,6 +324,8 @@ export interface MixMeasure {
   /** Octave bands 31.5 Hz to 16 kHz (dB). */
   octaves: (number | null)[];
   tilt: number | null;
+  /** Its stereo picture; null for one channel (missing from an older HO[LO]'s answer). */
+  stereo?: StereoMeasure | null;
   errors: string[];
   unplayable?: UnplayableMeasure;
 }
@@ -326,6 +346,8 @@ export interface TracksMeasure {
     octaves: (number | null)[];
     /** Third-octave bands 25 Hz to 20 kHz (dB), for one track. */
     thirds?: (number | null)[];
+    /** Its stereo picture as it reaches the master; by octave band for one track. */
+    stereo?: (Omit<StereoMeasure, 'octaves' | 'lowWorst'> & { octaves?: StereoBandMeasure[] }) | null;
     source?: { lufs: number | null; peak: number | null } | null;
     /** It plays this pack, which isn't installed here: silent, not rendered. */
     missing?: string;

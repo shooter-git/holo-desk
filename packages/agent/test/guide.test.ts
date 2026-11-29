@@ -46,8 +46,8 @@ describe('the mixing and mastering guide', () => {
       const name = (m[1] ?? m[2] ?? m[3]) as string;
       expect(presets.has(name), name).toBe(true);
     }
-    // (a word in backticks after a bracket is a plugin type, or one of the tools' own names and fields)
-    const fields = new Set(TOOLS.flatMap((t) => [t.name, ...t.args.map((a) => a.name)]));
+    // (a word in backticks after a bracket is a plugin type, or one of the tools' own names, fields and values)
+    const fields = new Set(TOOLS.flatMap((t) => [t.name, ...t.args.flatMap((a) => [a.name, ...(a.values ?? [])])]));
     for (const m of text.matchAll(/\(`([a-z]+)`/g)) {
       if (fields.has(m[1] as string)) continue;
       expect(

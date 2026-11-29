@@ -161,6 +161,18 @@ than the part itself, which is usually right: a voice's reverb wider than the vo
 
 Mono is the test: whatever disappears when left and right are summed was only there by accident.
 
+What `measure` reads (`mix`, and each track in `tracks`):
+- Correlation, 1 to -1: 1 is the same on both sides (mono), 0 unrelated sides, below 0 out of phase.
+  A finished mix usually reads about 0.3 to 0.8 overall; below 0 anywhere means something is
+  cancelling.
+- The side against the middle, in dB: about -15 to -6 dB is usual for a whole mix; under -20 dB is
+  nearly mono; near 0 dB or over is very wide.
+- Summed to mono: a mix usually loses under 1.5 LU. More than 3 LU means something wide or out of
+  phase drops on a phone or a single speaker.
+- By octave band: the lows near 1 and well under the middle (side -20 dB or less below about 120 Hz),
+  the highs freer.
+- Left against right within about 1 dB overall; a part's own lean is its pan.
+
 ## low-end
 
 The lowest octave holds the most energy, so most mix trouble starts here.
@@ -173,7 +185,9 @@ The lowest octave holds the most energy, so most mix trouble starts here.
 - `measure` `tracks` with `track` (the bass) and `against` (the kick) shows where they mask.
 - Everything else gets a low cut (see eq). Rumble under about 30 Hz only wastes headroom: the
   finish's low cut (`finish_master` `lowcut`, 28 Hz unless set) clears the master.
-- Keep the lows in mono: `width.mono` below 100–150 Hz on a part or on the master.
+- Keep the lows in mono: `width.mono` below 100–150 Hz on a part or on the master. `measure` `mix`
+  should read the 63 and 125 Hz bands' correlation near 1 and their side 20 dB or more under the
+  middle; it names the 3 seconds below 250 Hz whose sides are least alike.
 - Small speakers can't play the lowest octave, so a bass line needs harmonics to be heard on a phone:
   a little Saturation or Tape Warmth on the bass, then measure that it didn't get louder overall.
 
@@ -268,7 +282,8 @@ number here.
 A mix is heard on phones, earbuds, laptops, cars and single speakers far more than on studio monitors.
 
 - Mono: phones held upright, many Bluetooth speakers and some venues play one channel. Parts that are
-  out of phase, widened too far or copied and delayed can drop or vanish.
+  out of phase, widened too far or copied and delayed can drop or vanish. `measure` `mix` says what
+  summing to mono loses (under 1.5 LU is usual), and `tracks` which parts lose the most.
 - Small speakers (phones, laptops) play little below about 200–500 Hz. A bass line and a kick need
   something higher (the click of a kick at 2–5 kHz, the bass's harmonics) to be heard there.
   Saturation on the bass adds harmonics.

@@ -150,6 +150,12 @@ export interface Spec {
    * `bash -o pipefail -c` (never anything from input). Each puts the program in ~/.local/bin.
    */
   installer: string;
+  /**
+   * The same script fetched with wget, for a computer without curl (a fresh Ubuntu desktop has none):
+   * only for a script that downloads with wget itself where curl is missing. Without one, Install there
+   * says it needs curl.
+   */
+  installerWget?: string;
   /** The workspace's files for a job, and the run's argv and extra environment. */
   prepare(ctx: Context, job: Job): { args: string[]; env: Record<string, string> };
   reader(): Reader;
@@ -454,6 +460,24 @@ export function defineHarness(spec: Spec, o: AdapterOptions): Harness {
   const platform = o.platform ?? process.platform;
   const now = o.now ?? Date.now;
   const fetchText = o.fetchText ?? defaultFetchText;
+  /** The environment an installer runs in: the user's own, as their update runs (the allowlist). */
+  const installEnv = () => harnessEnv(spec.id, {}, env, platform);
+  /**
+   * The fixed command Install runs here: the vendor's curl one; its wget one where only wget is on the
+   * installer's PATH; else the curl one, with what's `missing` said before anything runs.
+   */
+  const installCommand = (): { command: string; missing?: string } => {
+    const onPath = (name: string) => {
+      const hit = findBinary(candidates([name], [], undefined, installEnv(), platform), platform);
+      return hit !== null && 'binary' in hit;
+    };
+    if (onPath('curl')) return { command: spec.installer };
+    if (spec.installerWget && onPath('wget')) return { command: spec.installerWget };
+    const missing = spec.installerWget
+      ? `${spec.name}’s installer needs curl or wget, and this computer has neither: install one with its package manager, then try again`
+      : `${spec.name}’s installer needs curl, which isn’t on this computer: install it with its package manager, then try again`;
+    return { command: spec.installer, missing };
+  };
   const memory = remember(o.root);
   const runLimit = o.runLimitMs ?? 60 * 60_000;
   const askToFinish = o.askToFinish ?? true;
@@ -672,7 +696,7 @@ export function defineHarness(spec: Spec, o: AdapterOptions): Harness {
               reason: `Its launcher (${unresolved}) couldn’t be resolved to the program it runs`,
             };
           const missing: HarnessInfo = { ...base, reason: `${spec.name} isn’t installed on this computer` };
-          if (INSTALLS_ON.includes(platform)) missing.installer = spec.installer;
+          if (INSTALLS_ON.includes(platform)) missing.installer = installCommand().command;
           return missing;
         }
         const info: HarnessInfo = { ...base, found: true };
@@ -824,18 +848,17 @@ export function defineHarness(spec: Spec, o: AdapterOptions): Harness {
       if (!INSTALLS_ON.includes(platform))
         throw new Error(`HO[LO] installs ${spec.name} on Linux and macOS: install it by hand here`);
       if ((await found(true)) || unresolved) throw new Error(`${spec.name} is installed already`);
+      const { command, missing } = installCommand();
+      if (missing) throw new Error(missing);
       // the fixed command, run by bash: nothing from input reaches it. pipefail: a download that fails
       // fails the install, rather than handing bash nothing to run
       const bash = findBinary(candidates(['bash'], ['/bin', '/usr/bin'], undefined, env, platform), platform);
       if (!bash || !('binary' in bash)) throw new Error('bash isn’t on this computer');
       // as the user's own update runs: their home and environment (the allowlist), not a sealed run's
-      const where: SpawnOptions = {
-        cwd: privateDir(join(o.root, '.probe')),
-        env: harnessEnv(spec.id, {}, env, platform),
-      };
+      const where: SpawnOptions = { cwd: privateDir(join(o.root, '.probe')), env: installEnv() };
       const { ok, tail } = await relay(
         bash.binary,
-        ['-o', 'pipefail', '-c', spec.installer],
+        ['-o', 'pipefail', '-c', command],
         where,
         'install',
         fewLines(onLine),

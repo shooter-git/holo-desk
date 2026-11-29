@@ -350,6 +350,7 @@ export function cursorSpec(): Spec {
     updateArgs: ['update'],
     // https://cursor.com/docs/cli/installation: ~/.local/bin/cursor-agent (and `agent`)
     installer: 'curl https://cursor.com/install -fsS | bash',
+    // no installerWget: the script itself downloads with curl alone
     prepare(ctx, job) {
       const { home: privateHome } = cursorFiles(job.workspace, serverFor(ctx, job), job.instructions);
       // Cursor keeps a run's --model as the thread's own default (its cli-config.json): a run given none

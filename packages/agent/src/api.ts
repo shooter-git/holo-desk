@@ -284,6 +284,15 @@ export interface LoudnessMeasure {
   overRuns: number;
 }
 
+/** A burst in a recording: where (s in, and on the timeline), how long, its band's level (dBFS) and how far over the body (dB). */
+export interface BurstMeasure {
+  at: number;
+  length: number;
+  level: number;
+  over: number;
+  tick: number;
+}
+
 /** One octave band's stereo picture: correlation (−1…1), the side against the middle (dB) and what mono does to it (dB). */
 export interface StereoBandMeasure {
   correlation: number | null;
@@ -365,6 +374,12 @@ export interface TracksMeasure {
     thirds?: (number | null)[];
     /** Its stereo picture as it reaches the master; by octave band for one track. */
     stereo?: (Omit<StereoMeasure, 'octaves' | 'lowWorst'> & { octaves?: StereoBandMeasure[] }) | null;
+    /** One track: narrow peaks that stay put (Hz, dB over the neighbours, Q, share of the time, a note's harmonic). */
+    resonances?: { hz: number; height: number; q: number; share: number; harmonicOf?: number }[];
+    /** One audio track: its esses (5–10 kHz bursts) and plosives (bursts under 150 Hz), where. */
+    esses?: BurstMeasure[];
+    plosives?: BurstMeasure[];
+    essLevel?: number | null;
     source?: { lufs: number | null; peak: number | null } | null;
     /** It plays this pack, which isn't installed here: silent, not rendered. */
     missing?: string;

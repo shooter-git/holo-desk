@@ -202,7 +202,8 @@ holo measure take --track Vocal --from 17 --to 25  # a take's pitch (cents again
 holo measure mix                                   # loudness, true peak, sections, balance, stereo (--source bounce|finished)
 holo measure mix --file reference.wav              # the mix against a reference (or --against TRACK)
 holo measure plugin --track master --plugin peq --file reference.wav   # match EQ: a Parametric EQ's settings toward it
-holo measure tracks [--track Bass --against Kick]  # each track alone; where two mask each other
+holo measure tracks [--track Bass --against Kick]  # each track alone; where two mask each other; one track adds
+                                                   #   its resonances, and a recording's esses and plosives
 holo measure depth [--track Vocal]                 # front to back: what the sends add, reverb decays, echoes as notes
 holo measure plugin --track Vocal --plugin compressor   # what a plugin does (an EQ's curve, a reverb's decay)
 holo measure meters --seconds 8                    # the studio's meters while it plays (start playback first)

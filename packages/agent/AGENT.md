@@ -172,7 +172,8 @@ making it again.
 
 Measure before you judge how something sounds: a vocal's tuning, timing or loudness (`measure` with
 `take`), the mix's loudness, peaks, balance and stereo picture (`mix`), each track's level and width (`tracks`),
-where each track sits front to back and the spaces its sends reach (`depth`), what a plugin
+where each track sits front to back and the spaces its sends reach (`depth`); one track in detail
+(`tracks` with `track`) adds its resonances, and a recording's esses and plosives, what a plugin
 does (`plugin`), the meters while the song plays (`meters`: start playback first, then measure the
 meters; they cover the last `seconds` of playing, 8 unless you say, up to 30, and the studio waits
 until it has played that long, so don't read a second of the song and judge all of it). Say what the

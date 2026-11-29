@@ -469,7 +469,53 @@ function mixText(r: MixMeasure, song: Project): string {
   return lines.join('\n');
 }
 
-function tracksText(r: TracksMeasure, song: Project): string {
+/** One track in detail: its resonances, and an audio track's esses and plosives. */
+function detailLines(t: TracksMeasure['tracks'][number], song: Project, middleC: MiddleC): string[] {
+  const out: string[] = [];
+  if (t.resonances) {
+    const keys = keysOf(song);
+    out.push(
+      t.resonances.length
+        ? `  Resonances (narrow peaks that stay put while it plays): ${t.resonances
+            .map((x) => {
+              const near = keyName(Math.round(69 + 12 * Math.log2(x.hz / 440)), keyAt(keys, 0), middleC);
+              const of =
+                x.harmonicOf !== undefined
+                  ? `; a harmonic of ${keyName(x.harmonicOf, keyAt(keys, 0), middleC)}, which the part plays a lot: it may be the music`
+                  : '';
+              return `${hzUnit(x.hz)} ${x.height.toFixed(1)} dB over its neighbours, Q about ${x.q}, ${pct(x.share)} of the time (near ${near}${of})`;
+            })
+            .join('; ')}.`
+        : '  No resonance stands out: no narrow peak stays put while it plays.',
+    );
+  }
+  const at = (b: { tick: number }) => pos(song, b.tick);
+  if (t.esses) {
+    const loudest = [...t.esses].sort((a, b) => b.level - a.level).slice(0, 6);
+    out.push(
+      t.esses.length
+        ? `  Esses (5–10 kHz bursts over its body, as heard through its plugins): ${plural(t.esses.length, 'ess', 'esses')}, usually ${num(t.essLevel)} dBFS; the loudest at ${loudest
+            .map(
+              (b) =>
+                `${at(b)} (${b.level.toFixed(0)} dBFS, ${b.over >= 0 ? `${b.over.toFixed(0)} dB over` : `${Math.abs(b.over).toFixed(0)} dB under`} its body)`,
+            )
+            .join(', ')}.`
+        : '  Esses: none stand out.',
+    );
+  }
+  if (t.plosives)
+    out.push(
+      t.plosives.length
+        ? `  Plosives (bursts under 150 Hz): ${plural(t.plosives.length, 'pop')}, at ${t.plosives
+            .slice(0, 8)
+            .map((b) => `${at(b)} (${b.level.toFixed(0)} dBFS)`)
+            .join(', ')}${t.plosives.length > 8 ? `, … ${t.plosives.length - 8} more` : ''}.`
+        : '  Plosives: none.',
+    );
+  return out;
+}
+
+function tracksText(r: TracksMeasure, song: Project, middleC: MiddleC): string {
   const lines = [
     `Each track alone, ${barsText(song, r.tick, r.end)}, as it reaches the master (its fader, pan and plugins in; its sends and buses out):`,
   ];
@@ -505,6 +551,7 @@ function tracksText(r: TracksMeasure, song: Project): string {
       if (bands) lines.push(`  Stereo by octave band (correlation/side against the middle, dB): ${bands}.`);
     }
     if (t.stereo) for (const f of stereoFlags(t.stereo)) lines.push(`  ${f}`);
+    lines.push(...detailLines(t, song, middleC));
   }
   if (r.masking) {
     const a = channelName(song, r.masking.a);
@@ -743,7 +790,7 @@ function resultText(r: MeasureResult, song: Project, middleC: MiddleC): string {
     case 'mix':
       return mixText(r, song);
     case 'tracks':
-      return tracksText(r, song);
+      return tracksText(r, song, middleC);
     case 'plugin':
       return pluginText(r, song);
     case 'meters':

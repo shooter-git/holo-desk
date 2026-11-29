@@ -66,8 +66,10 @@ import {
   ticksPerBar,
   tickToSeconds,
 } from '@holo/session';
+import { type Burst, findBursts } from './analysis/bursts.ts';
 import { fitMatch, type MatchBand, matchParams } from './analysis/match.ts';
 import { balanceDiff, rangeDiffs } from './analysis/reference.ts';
+import { findResonances, type Resonance } from './analysis/resonance.ts';
 import { measureStereo, type StereoReport } from './analysis/stereo.ts';
 import { type EditClick, findNotes, type NoteShape, playedTake } from './notes.ts';
 import { decodeFile, type MeasureSource, measureSource } from './source.ts';
@@ -224,6 +226,12 @@ export interface TrackLevel {
   thirds?: (number | null)[];
   /** Its stereo picture (as it reaches the master); null for silence. */
   stereo?: TrackStereo | null;
+  /** One track measured: narrow peaks that stay put while it plays. */
+  resonances?: Resonance[];
+  /** One audio track measured: its esses and plosives, where on the timeline. */
+  esses?: (Burst & { tick: number })[];
+  plosives?: (Burst & { tick: number })[];
+  essLevel?: number | null;
   /** An audio track's recordings as they are (their gain in), before its plugins and fader. */
   source?: { lufs: number | null; peak: number | null } | null;
   /** It plays this pack, which isn't installed here: silent, not rendered. */
@@ -592,6 +600,42 @@ function mixOf(
     octaves: bandLevels(channels, sr, 'octave'),
     tilt: spectralTilt(bandLevels(channels, sr, 'third')),
     stereo,
+  };
+}
+
+/** How long each pitch plays on a track from `from` to `to` (ticks), for telling a resonance from its notes. */
+function pitchTimes(track: Track, from: number, to: number): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const g of track.regions) {
+    if (g.muted) continue;
+    for (const note of g.notes) {
+      const a = Math.max(from, g.start + note.t);
+      const b = Math.min(to, g.start + note.t + note.d, g.start + g.length);
+      if (b > a) out.set(note.p, (out.get(note.p) ?? 0) + (b - a));
+    }
+  }
+  return out;
+}
+
+/** One track in detail: its resonances, and an audio track's esses and plosives, placed on the timeline. */
+function detailOf(
+  track: Track,
+  channels: Float32Array[],
+  sr: number,
+  project: Project,
+  from: number,
+  to: number,
+): Pick<TrackLevel, 'resonances' | 'esses' | 'plosives' | 'essLevel'> {
+  const resonances = findResonances(channels, sr, pitchTimes(track, from, to));
+  if (track.kind !== 'audio') return { resonances };
+  const start = tickToSeconds(project.tempo, from);
+  const placed = (b: Burst) => ({ ...b, tick: Math.round(secondsToTick(project.tempo, start + b.at)) });
+  const bursts = findBursts(channels, sr);
+  return {
+    resonances,
+    esses: bursts.esses.map(placed),
+    plosives: bursts.plosives.map(placed),
+    essLevel: bursts.essLevel,
   };
 }
 
@@ -1071,6 +1115,7 @@ async function tracks(input: Extract<ChildInput, { kind: 'tracks' }>, progress: 
       octaves: bandLevels(ch, r.sr, 'octave'),
       ...(n === 1 ? { thirds: bandLevels(ch, r.sr, 'third') } : {}),
       stereo: trackStereo(ch, r.sr, n === 1),
+      ...(n === 1 ? detailOf(t, ch, r.sr, project, from, to) : {}),
       ...(src !== undefined ? { source: src } : {}),
     });
     if (n === 2) kept.set(t.id, { channels: ch, sr: r.sr });

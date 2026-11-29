@@ -585,6 +585,51 @@ describe('measure', () => {
     expect(r.text).toContain('Echo has a plugin that reacts to level');
   });
 
+  it('says one track’s resonances, esses and plosives, where they are', async () => {
+    const api = setup({
+      measured: {
+        tracks: done({
+          kind: 'tracks',
+          tick: 0,
+          end: BAR * 8,
+          tracks: [
+            {
+              id: 'trk_vox',
+              name: 'Vocals',
+              output: 'master',
+              muted: false,
+              silent: false,
+              lufs: -19,
+              peak: -4,
+              truePeak: -4,
+              octaves: [],
+              resonances: [
+                { hz: 412, height: 6.2, q: 6.1, share: 0.78 },
+                { hz: 294, height: 4.4, q: 9, share: 0.6, harmonicOf: 62 },
+              ],
+              esses: [
+                { at: 2.1, length: 0.09, level: -14, over: 4, tick: BAR + 240 },
+                { at: 6.3, length: 0.08, level: -19, over: -2, tick: BAR * 3 + 480 },
+              ],
+              essLevel: -16.5,
+              plosives: [{ at: 4.0, length: 0.03, level: -9, over: 8, tick: BAR * 2 }],
+            },
+          ],
+          masking: null,
+          errors: [],
+        }),
+      },
+    });
+    const r = await call(api, 'measure', { what: 'tracks', track: 'Vocals' });
+    expect(r.text).toContain(
+      'Resonances (narrow peaks that stay put while it plays): 412 Hz 6.2 dB over its neighbours, Q about 6.1, 78% of the time (near G#4); 294 Hz 4.4 dB over its neighbours, Q about 9, 60% of the time (near D4; a harmonic of D4, which the part plays a lot: it may be the music).',
+    );
+    expect(r.text).toContain(
+      'Esses (5–10 kHz bursts over its body, as heard through its plugins): 2 esses, usually -16.5 dBFS; the loudest at 2.1.2 (-14 dBFS, 4 dB over its body), 4.1.3 (-19 dBFS, 2 dB under its body).',
+    );
+    expect(r.text).toContain('Plosives (bursts under 150 Hz): 1 pop, at 3.1.1 (-9 dBFS).');
+  });
+
   it('counts a time in the song’s note values', () => {
     expect(noteValue(375, 120)).toBe('a dotted eighth');
     expect(noteValue(500, 120)).toBe('a quarter');

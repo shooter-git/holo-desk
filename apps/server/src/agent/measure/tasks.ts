@@ -23,6 +23,7 @@ import {
   loadClipAudio,
   loadImpulse,
   type PreparedImpulse,
+  peqBands,
   pluginImpulses,
   prepareImpulse,
   type RenderSource,
@@ -270,8 +271,10 @@ export interface PluginResult {
     half: Record<string, number>;
   };
   response?: {
-    /** Gain in third-octave bands (dB). */
+    /** Gain in third-octave bands (dB): of the middle, for a plugin that treats the sides apart. */
     thirds: (number | null)[];
+    /** Its gain on the side (what differs between left and right), for a width or a mid/side EQ. */
+    side?: (number | null)[];
     /** Frames it delays the sound by. */
     latency: number;
     /** A reverb's decay (RT60, s) and its pre-delay (ms). */
@@ -1174,6 +1177,15 @@ async function plugin(input: Extract<ChildInput, { kind: 'plugin' }>, progress: 
       thirds: bandResponse([left, right], sr, amplitude),
       latency,
     };
+    // a plugin that treats the middle and the side apart: an impulse all side, read as the side
+    const twoWays = p.type === 'width' || (p.type === 'peq' && peqBands(p.params).some((b) => b.path));
+    const side = twoWays
+      ? effectResponse(p.type, p.params, p.settings, host, Math.round(sr * 0.5), amplitude, true)
+      : null;
+    if (side) {
+      const s = side.left.map((v, i) => (v - (side.right[i] as number)) / 2);
+      response.side = bandResponse([s], sr, amplitude);
+    }
     if (REVERBS.has(p.type)) Object.assign(response, decayOf(left, right, latency, sr));
     if (DELAYS.has(p.type)) response.echoes = echoesOf(left, right, latency, sr, amplitude);
     return { ...base, method: 'response', response };

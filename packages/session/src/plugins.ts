@@ -167,6 +167,8 @@ const spaceParam = (def: string): ParamDef => ({
 /** Parametric EQ: its bands, and what each band can be (the filters are the RBJ cookbook's, one biquad each). */
 export const PEQ_BANDS = 8;
 export const PEQ_TYPES = ['Off', 'Low Cut', 'Low Shelf', 'Bell', 'Notch', 'Band Pass', 'High Shelf', 'High Cut'];
+/** Where a Parametric EQ band works: on both sides as they are, or on the middle (what they share) or the side (what differs). */
+export const PEQ_PATHS = ['Stereo', 'Mid', 'Side'];
 const PEQ_FREQS = [40, 100, 250, 500, 1000, 2500, 6000, 12000];
 
 function peqParams(): ParamDef[] {
@@ -184,6 +186,7 @@ function peqParams(): ParamDef[] {
     out.push(hz(`f${b}`, `Band ${b} Freq`, 10, 22000, PEQ_FREQS[b - 1] ?? 1000));
     out.push(db(`g${b}`, `Band ${b} Gain`, -30, 30, 0));
     out.push({ id: `q${b}`, name: `Band ${b} Q`, min: 0.1, max: 20, default: Math.SQRT1_2, scale: 'log' });
+    out.push(choice(`w${b}`, `Band ${b} Mid/Side`, PEQ_PATHS));
   }
   out.push(db('output', 'Output', -24, 24, 0));
   return out;
@@ -461,7 +464,8 @@ export const PLUGINS: PluginDef[] = [
     name: 'Parametric EQ',
     kind: 'audio',
     category: 'EQ',
-    description: 'Eight free bands, each a cut, shelf, bell, notch or band pass at any frequency and Q.',
+    description:
+      'Eight free bands, each a cut, shelf, bell, notch or band pass at any frequency and Q, on both sides, or on the middle (what they share) or the side (what differs) alone.',
     params: peqParams(),
   },
   {

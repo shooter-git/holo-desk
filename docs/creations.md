@@ -174,6 +174,13 @@ carries: CI writes it before publishing the image, and `pnpm run up` before buil
 A pack it doesn't play, new or changed, doesn't count. So a new pack arriving in the studio doesn't
 badge every experience.
 
+What a song uses that its pinned engine doesn't know is played the nearest way that engine can: a
+plugin newer than the pin is left out (its sound passes through it unchanged), and a setting newer
+than the pin keeps the pin's sound. A Parametric EQ band set to the middle or the side alone, for
+one, works on both sides in an engine from before it could (so a low cut on the side becomes a low
+cut on the whole sound). The badge above says when the studio is newer: `holo update-engine` makes
+the experience build with what the studio plays.
+
 ```bash
 holo update-engine ../my-experience
 ```

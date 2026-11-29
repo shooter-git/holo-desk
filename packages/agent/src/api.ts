@@ -407,6 +407,8 @@ export interface PluginMeasure {
   };
   response?: {
     thirds: (number | null)[];
+    /** A width's or a mid/side EQ's gain on the side (what differs between left and right). */
+    side?: (number | null)[];
     latency: number;
     decay?: number | null;
     predelay?: number | null;

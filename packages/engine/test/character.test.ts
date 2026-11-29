@@ -63,6 +63,60 @@ describe('Parametric EQ', () => {
     const [y] = through(effect('peq', {}), x);
     expect(Array.from(y)).toEqual(Array.from(x));
   });
+
+  it('works on the middle or the side alone, as its two curves say', () => {
+    // a low cut on the side, a bell on the middle, a shelf on both
+    const params = {
+      t1: 1,
+      f1: 200,
+      q1: 0.7,
+      w1: 2,
+      t2: 3,
+      f2: 2000,
+      g2: 6,
+      q2: 1,
+      w2: 1,
+      t3: 6,
+      f3: 9000,
+      g3: -3,
+      q3: 0.7,
+    };
+    const bands = peqBands(params);
+    expect(bands.map((b) => b.path)).toEqual(['side', 'mid', undefined]);
+    const e = effect('peq', params);
+    for (const f of [80, 2000, 12000]) {
+      const n = SR;
+      const x = new Float32Array(n);
+      for (let i = 0; i < n; i++) x[i] = Math.sin((2 * Math.PI * f * i) / SR) * 0.1;
+      const minus = x.map((v) => -v);
+      // all middle (the same on both sides), then all side (one side turned over)
+      e.reset();
+      const [m] = through(e, x, x.slice());
+      e.reset();
+      const [sl, sr] = through(e, x, minus);
+      const mid = 20 * Math.log10(rms(m, n / 2) / rms(x, n / 2));
+      const side = 20 * Math.log10(rms(sl, n / 2) / rms(x, n / 2));
+      expect(Math.abs(mid - (bandsResponse(bands, [f], SR, 'mid')[0] as number))).toBeLessThan(0.05);
+      expect(Math.abs(side - (bandsResponse(bands, [f], SR, 'side')[0] as number))).toBeLessThan(0.05);
+      // and it stays all side: the right is the left turned over
+      for (let i = n - 64; i < n; i++) expect(sr[i] as number).toBeCloseTo(-(sl[i] as number), 6);
+    }
+  });
+
+  it('leaves mono alone with only a side band, and a side alone with only a middle band', () => {
+    const x = new Float32Array(8192).map((_, i) => Math.sin(i * 0.013) * 0.2);
+    const [l, r] = through(effect('peq', { t1: 1, f1: 300, w1: 2 }), x, x.slice());
+    for (let i = 0; i < x.length; i++) {
+      expect(l[i] as number).toBeCloseTo(x[i] as number, 6);
+      expect(r[i] as number).toBeCloseTo(x[i] as number, 6);
+    }
+    const [a] = through(
+      effect('peq', { t1: 3, f1: 300, g1: 9, w1: 1 }),
+      x,
+      x.map((v) => -v),
+    );
+    for (let i = 0; i < x.length; i++) expect(a[i] as number).toBeCloseTo(x[i] as number, 6);
+  });
 });
 
 describe('Transient Softener', () => {

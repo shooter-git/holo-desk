@@ -629,6 +629,19 @@ function pluginText(r: PluginMeasure, song: Project): string {
       if (up[1] >= 1) lines.push(`Most boost: ${signed(up[1], 1)} dB around ${hzUnit(up[0])}.`);
       if (down[1] <= -1) lines.push(`Most cut: ${signed(down[1], 1)} dB around ${hzUnit(down[0])}.`);
     }
+    if (g.side) {
+      const side = THIRDS.map((c, i) => [c, g.side?.[i]] as const).filter(
+        (x): x is readonly [number, number] => x[1] !== null && x[1] !== undefined && x[0] >= 20 && x[0] <= 20000,
+      );
+      const moved = side.filter(([, v]) => Math.abs(v) >= 1);
+      lines.push(
+        `That is the middle (what both sides share). On the side (what differs between left and right): ${
+          moved.length
+            ? `gain by third-octave band (dB, where it's 1 dB or more): ${moved.map(([c, v]) => `${hz(c)} ${signed(v, 1)}`).join(', ')}`
+            : 'every band within 1 dB'
+        }.`,
+      );
+    }
     if (g.decay !== undefined)
       lines.push(
         `Decay (RT60) ${g.decay === null ? 'not measurable' : `${g.decay.toFixed(1)} s`}${g.predelay !== null && g.predelay !== undefined ? `, pre-delay ${g.predelay.toFixed(0)} ms` : ''}.`,

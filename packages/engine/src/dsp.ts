@@ -180,6 +180,22 @@ export class Biquad {
     this.zr2 = Math.abs(zr2) < 1e-20 ? 0 : zr2;
   }
 
+  /** One channel in place, on the left channel's state (a band on the middle or the side of a stereo pair). */
+  processOne(x: Float32Array, n: number): void {
+    const { b0, b1, b2, a1, a2 } = this;
+    let z1 = this.zl1;
+    let z2 = this.zl2;
+    for (let i = 0; i < n; i++) {
+      const v = x[i] as number;
+      const y = b0 * v + z1;
+      z1 = b1 * v - a1 * y + z2;
+      z2 = b2 * v - a2 * y;
+      x[i] = y;
+    }
+    this.zl1 = Math.abs(z1) < 1e-20 ? 0 : z1;
+    this.zl2 = Math.abs(z2) < 1e-20 ? 0 : z2;
+  }
+
   /** One sample, mono (for filters inside a voice). */
   tick(x: number): number {
     const y = this.b0 * x + this.zl1;

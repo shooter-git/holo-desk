@@ -250,7 +250,7 @@ set up the agent, the sample packs, the key commands, and how the repository is 
 
 | | |
 |---|---|
-| **EQ** | Channel EQ, Parametric EQ (eight free bands), Studio EQ (cuts to 48 dB an octave, shelves, four bells and Proportional Q), Dynamic EQ (four bands whose gain moves with the sound, or with another track's) |
+| **EQ** | Channel EQ, Parametric EQ (eight free bands, each on both sides, the middle or the side), Studio EQ (cuts to 48 dB an octave, shelves, four bells and Proportional Q), Dynamic EQ (four bands whose gain moves with the sound, or with another track's) |
 | **Dynamics** | Compressor, Character Compressor (Clean, FET, VCA and Opto circuits, with an output stage and a limiter), Multiband Compressor (four bands, each with its own compressor), De-esser, Transient Shaper (more or less of a hit's attack and of its ring), Noise Gate, Transient Softener, Limiter (with a soft knee) |
 | **Reverb** | Space Designer (convolution with generated rooms, halls and cathedrals, or any impulse response), Shimmer, Space Reverb, Room Reverb (early reflections from a room's walls, then a tail with its own decay for the lows and highs), Smooth Hall, String Resonance (a grand's strings ringing in sympathy, with an extended grand's bass strings) |
 | **Delay** | Tape Delay, Dual Delay (each side its own note, groove, feedback and crossfeed) |

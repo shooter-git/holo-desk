@@ -21,19 +21,12 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { cmdLine, entryStarts } from '../src/os.ts';
 import { wrappers } from '../src/wrappers.ts';
+import { removeTemp } from './made-up.ts';
 
 const win = process.platform === 'win32';
 const dirs: string[] = [];
 afterAll(() => {
-  // Windows may hold a folder a moment after the process in it ended: tried again, and a leftover
-  // temporary folder doesn't fail the tests
-  for (const d of dirs) {
-    try {
-      rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-    } catch {
-      // left in the temporary folder
-    }
-  }
+  for (const d of dirs) removeTemp(d);
 });
 
 /** A made-up installed copy: Node as `24`, and versions whose supervisor exits with the codes given. */

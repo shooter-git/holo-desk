@@ -6,7 +6,7 @@
  * is as it was.
  */
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
@@ -26,6 +26,7 @@ import {
   tailscale,
   tailscaleLink,
 } from '../src/tailscale.ts';
+import { removeTemp } from './made-up.ts';
 
 const FIXTURES = join(import.meta.dirname, 'fixtures', 'tailscale');
 const fixture = (name: string) => readFileSync(join(FIXTURES, name), 'utf8');
@@ -33,7 +34,7 @@ const REPO = resolve(import.meta.dirname, '..', '..', '..');
 
 const dirs: string[] = [];
 afterAll(() => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs) removeTemp(d);
 });
 const temp = () => {
   const d = mkdtempSync(join(tmpdir(), 'holo-tailscale-'));

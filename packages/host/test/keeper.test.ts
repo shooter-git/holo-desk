@@ -1,14 +1,15 @@
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterAll, describe, expect, it } from 'vitest';
 import { type ChildLike, type Delays, Keeper } from '../src/keeper.ts';
 import { RotatingLog } from '../src/logs.ts';
+import { removeTemp } from './made-up.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'holo-keeper-test-'));
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
+afterAll(() => removeTemp(dir));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const fast: Delays = { backoff: [20, 40], storm: 400, portBusy: 300, settled: 10_000, stopGrace: 100, abandon: 100 };
 

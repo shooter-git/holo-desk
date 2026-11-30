@@ -12,7 +12,6 @@ import {
   mkdirSync,
   mkdtempSync,
   realpathSync,
-  rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -23,13 +22,14 @@ import { stopHost } from '../src/cli.ts';
 import { newToken } from '../src/control.ts';
 import { layout } from '../src/layout.ts';
 import { hostProcesses } from '../src/os.ts';
+import { removeTemp } from './made-up.ts';
 
 const win = process.platform === 'win32';
 const dirs: string[] = [];
 const started: ChildProcess[] = [];
 afterAll(() => {
   for (const c of started) if (c.exitCode === null && c.signalCode === null) c.kill('SIGKILL');
-  for (const d of dirs) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  for (const d of dirs) removeTemp(d);
 });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

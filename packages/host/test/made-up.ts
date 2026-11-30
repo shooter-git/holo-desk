@@ -23,9 +23,21 @@ import { join } from 'node:path';
 export const win = process.platform === 'win32';
 const made: string[] = [];
 
+/**
+ * A temporary folder of the tests' removed, tried again a while (Windows may hold one a moment after a
+ * process in it ended): one that still can't be is left in the temporary folder, never failing the tests.
+ */
+export function removeTemp(dir: string): void {
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  } catch {
+    // left in the temporary folder
+  }
+}
+
 /** Everything made here, removed (afterAll). */
 export function cleanUp(): void {
-  for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  for (const d of made.splice(0)) removeTemp(d);
 }
 
 export function tempDir(prefix: string): string {

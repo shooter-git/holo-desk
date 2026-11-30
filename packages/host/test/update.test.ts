@@ -420,7 +420,8 @@ describe('updating while HO[LO] isn’t running', () => {
     expect(readPointer(L.current)?.version).toBe('1.0.0');
     expect(existsSync(L.trial)).toBe(false);
     expect(readState(L.state)).toMatchObject({ trying: null, failed: ['2.0.0'] });
-  });
+    // (two stand-in versions started and stopped: about 8 s on CI's Windows)
+  }, 30_000);
 
   it('goes back to the version before, which then waits for a start, and skips the one left', () => {
     const home = install('2.0.0', 1);

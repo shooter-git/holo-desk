@@ -7,6 +7,7 @@ import { realpathSync } from 'node:fs';
 import { join, posix, win32 } from 'node:path';
 import { cmdLine } from './cmd.ts';
 import { NAMES, taskXml } from './install/windows.ts';
+import { windowsPowerShellEnv } from './powershell.ts';
 
 export { cmdLine };
 
@@ -89,12 +90,11 @@ export function startHost(
     platform === 'win32'
       ? spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', HIDDEN_START], {
           cwd: home,
-          env: {
-            ...process.env,
+          env: windowsPowerShellEnv({
             HOLO_START_FILE: join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe'),
             HOLO_START_ARGS: cmdLine(join(home, 'bin', 'holo-host.cmd'), []),
             HOLO_START_DIR: home,
-          },
+          }),
           ...quiet,
         })
       : spawn('/bin/sh', [join(home, 'bin', 'holo-host')], { cwd: home, detached: true, ...quiet });
@@ -122,7 +122,7 @@ export function processesUnder(dir: string, platform: NodeJS.Platform = process.
       "$n = $env:HOLO_UNDER.TrimEnd('\\') + '\\'; Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($n, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { $_.Id }";
     const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
       encoding: 'utf8',
-      env: { ...process.env, HOLO_UNDER: real },
+      env: windowsPowerShellEnv({ HOLO_UNDER: real }),
       stdio: ['ignore', 'pipe', 'ignore'],
       timeout: 30_000,
       windowsHide: true,

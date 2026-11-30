@@ -19,6 +19,7 @@ import { existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, win32 } from 'node:path';
 import { cmdLine } from '../cmd.ts';
+import { windowsPowerShellEnv } from '../powershell.ts';
 
 /** The names this install is known by to Windows (tests use their own). */
 export interface WindowsNames {
@@ -61,7 +62,7 @@ export function powershell(
     ],
     {
       encoding: 'utf8',
-      env: { ...process.env, ...env },
+      env: windowsPowerShellEnv(env),
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: timeoutMs,
       windowsHide: true,
@@ -351,11 +352,10 @@ export function removeAfterExit(dirs: string[], home: string): void {
       'Start-Process -FilePath $env:HOLO_RM_CMD -ArgumentList $env:HOLO_RM_ARGS -WindowStyle Hidden',
     ],
     {
-      env: {
-        ...process.env,
+      env: windowsPowerShellEnv({
         HOLO_RM_CMD: win32.join(systemRoot(), 'System32', 'cmd.exe'),
         HOLO_RM_ARGS: cmdLine(script, []),
-      },
+      }),
       stdio: 'ignore',
       timeout: 30_000,
       windowsHide: true,

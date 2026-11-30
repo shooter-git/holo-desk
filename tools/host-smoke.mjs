@@ -35,6 +35,7 @@ import * as windows from '../packages/host/src/install/windows.ts';
 import { layout, readPointer, writePointer } from '../packages/host/src/layout.ts';
 import { parseManifest } from '../packages/host/src/manifest.ts';
 import { cmdLine, entryStarts, hostProcesses } from '../packages/host/src/os.ts';
+import { windowsPowerShellEnv } from '../packages/host/src/powershell.ts';
 import { prepare, readState } from '../packages/host/src/update.ts';
 
 const { values } = parseArgs({
@@ -171,7 +172,8 @@ const runInstaller = () =>
     const child = spawn(
       'powershell.exe',
       ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', `irm '${base}install.ps1' | iex; exit $LASTEXITCODE`],
-      { env: { ...process.env, HOLO_HOME: home, HOLO_RELEASE_BASE: base, HOLO_INSTALL_NO_OPEN: '1' } },
+      // (as a person's Windows PowerShell has it: not PowerShell 7's module path, which CI's steps pass on)
+      { env: windowsPowerShellEnv({ HOLO_HOME: home, HOLO_RELEASE_BASE: base, HOLO_INSTALL_NO_OPEN: '1' }) },
     );
     let out = '';
     child.stdout.on('data', (d) => {

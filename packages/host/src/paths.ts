@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
+import { windowsPowerShellEnv } from './powershell.ts';
 
 /** `%NAME%` in a registry value, from `env`. */
 export const expandWindows = (value: string, env: NodeJS.ProcessEnv): string =>
@@ -36,6 +37,7 @@ export function decodePath(output: string, env: NodeJS.ProcessEnv): string[] {
 export function registryPath(env: NodeJS.ProcessEnv = process.env): string[] {
   const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', PATH_SCRIPT], {
     encoding: 'utf8',
+    env: windowsPowerShellEnv({}, env),
     stdio: ['ignore', 'pipe', 'ignore'],
     timeout: 30_000,
     windowsHide: true,

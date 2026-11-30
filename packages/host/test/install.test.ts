@@ -36,6 +36,7 @@ import {
 } from '../src/install/windows.ts';
 import { layout, readPointer } from '../src/layout.ts';
 import { entryStarts } from '../src/os.ts';
+import { windowsPowerShellEnv } from '../src/powershell.ts';
 import { readState } from '../src/update.ts';
 import { cleanUp, standIn, tempDir, win } from './made-up.ts';
 
@@ -164,6 +165,16 @@ describe('Windows’ part, as written', () => {
       EstimatedSize: 412_346,
     });
     expect(v.DisplayIcon).toBeUndefined();
+  });
+});
+
+describe('Windows PowerShell started from HO[LO]', () => {
+  it('gets this environment without PowerShell 7’s module path, whatever its case', () => {
+    const env = windowsPowerShellEnv(
+      { HOLO_X: 'x' },
+      { PSModulePath: 'C:\\pwsh7\\Modules', PSMODULEPATH: 'y', Path: 'C:\\Windows' },
+    );
+    expect(env).toEqual({ Path: 'C:\\Windows', HOLO_X: 'x' });
   });
 });
 

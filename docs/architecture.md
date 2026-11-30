@@ -780,3 +780,58 @@ A new version is started with care (`startNew` in tools/update.mjs):
   changes to its tables are additions (a new table, a new column that may be empty), never a change to
   what's there.
 - A copy is never put back by itself: that's done by hand (the README says how).
+
+## An installed copy
+
+The one-line installers (`deploy/installer/install.ps1` for Windows, `install.sh` for Linux) put HO[LO]
+on a computer for one person, with no administrator, from a release's files. That person's own folder:
+`%LOCALAPPDATA%\HOLO`, or `${XDG_DATA_HOME:-~/.local/share}/holo`. `@holo/host` (packages/host) does the
+rest; a checkout and the Docker image never use it.
+
+```
+bin/holo, bin/holo-host    the holo command and what starts HO[LO] at sign-in (.cmd on Windows): each reads
+                           `current` when it runs, so an update never rewrites them
+node/<version>/            Node from nodejs.org, side by side
+versions/<version>/        a release's bundle (tools/bundle.mjs): the TypeScript sources as they are, no links
+current, trial             "<version> <node version>": what runs, and the version a new one replaced while
+                           it's on trial
+holo.env                   HOLO_INSTALL=installer, its data folder, its port (what's there already stays)
+state.json, host.json      the updater's state; the running supervisor's pid and control channel
+engine/, logs/, data/, creations/
+```
+
+- **No links.** A standard Windows user can't make them, so the workspace packages are found by
+  `packages/host/src/loader.cjs` (a module resolve hook, `--require`d by the wrappers). Every child Node
+  HO[LO] starts gets the same flag (`loaderFlags()`).
+- **The supervisor** (`holo host run`, packages/host/src/supervisor.ts):
+  - runs the server and the runner, starting either again if it ends;
+  - keeps their logs (`holo host logs`);
+  - answers `holo host status|stop|restart|update` over a control channel: a named pipe on Windows, a
+    socket elsewhere, with a token.
+- **The wrapper** `bin/holo-host`:
+  - starts the supervisor again when it exits 75 (an update switched `current`);
+  - puts the version on trial back if the new one crashes;
+  - otherwise starts it again after a crash, up to five times in a row.
+- **Updates** (packages/host/src/update.ts) follow the Docker updater's rules.
+  - Every 15 minutes it reads `holo-release.json` at `releases/latest/download/` and downloads the bundle
+    (and a new Node), each checked against its sha256. It unpacks them beside the running version and
+    imports the new entry points with the new Node first.
+  - It waits while HO[LO] is busy, copies the songs' database, then starts the new server and runner.
+    It waits for their `/api/health` to name the new version and this copy (`HOLO_HOST_ID`), and only
+    then switches (`trial`, `current`, exit 75).
+  - The new supervisor confirms the version, or the wrapper puts the old one back. A version that didn't
+    start is skipped from then on.
+- **Registered with the system** (packages/host/src/install):
+  - **Windows:** a sign-in task with an interactive token, Start menu entries, an entry in Installed apps,
+    and `bin` on the user's PATH.
+  - **Linux:** a systemd user unit (`holo-desk.service`), `.desktop` entries, and `~/.local/bin/holo`.
+  - **Uninstall:** takes these down and removes only HO[LO]'s own names from the folder, the songs too
+    only when asked.
+- **Releases:** `release.yml` attaches the bundle, `holo-release.json`, the installers and `SHA256SUMS`.
+  It installs them with the one-liners on Windows and Linux (`tools/host-smoke.mjs`), updates, rolls
+  back and uninstalls, and only then makes the release the latest that installed copies see.
+- **Other devices:** the runner reads and drives Tailscale for **Settings › Other devices**
+  (`@holo/host/tailnet-runner`, through `@holo/host/tailscale`); the server only relays it
+  (apps/server/src/host-devices.ts). Turning it on or off is taken only from a browser on that computer:
+  - a loopback address, `Host` and `Origin`, with the `Origin` the `Host`;
+  - no proxy's or Tailscale Serve's headers.

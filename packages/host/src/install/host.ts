@@ -15,7 +15,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, posix } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { killTree } from '../keeper.ts';
 import { layout, readEnvFile, readPointer } from '../layout.ts';
@@ -173,7 +173,7 @@ export function linuxInstalled(bin: string, env: NodeJS.ProcessEnv = process.env
     '  In a terminal: holo host status, holo host stop, holo host update. Your songs stay on this computer.',
   ];
   if (onPath(bin, env)) return lines;
-  const full = join(bin, 'holo');
+  const full = posix.join(bin, 'holo');
   const home = (env.HOME || homedir()).replace(/\/+$/, '');
   const said = full.startsWith(`${home}/`)
     ? `~/${full.slice(home.length + 1)}`

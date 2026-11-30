@@ -116,6 +116,36 @@ describe(`the bin/ wrappers (${win ? 'cmd' : 'sh'})`, () => {
     expect(readFileSync(join(home, 'ran'), 'utf8').trim().split(' ').length).toBe(6);
   }, 60_000);
 
+  it('holo-host ends, rather than starting it again, when stopped while it waits after a crash', () => {
+    const home = install({ '1.0.0': [3, 0] }, '1.0.0');
+    // the first run crashes, and a stop comes during the wait that follows (holo host stop's marker)
+    const main = join(home, 'versions', '1.0.0', 'packages', 'host', 'src', 'main.ts');
+    writeFileSync(
+      main,
+      `import { spawn } from 'node:child_process';
+${readFileSync(main, 'utf8').replace(
+  'process.exit(',
+  `if (n === 0) spawn(process.execPath, ['-e', "setTimeout(() => require('fs').writeFileSync(${JSON.stringify(JSON.stringify(join(home, 'stopping'))).slice(1, -1)}, ''), 700)"], { detached: true, stdio: 'ignore' }).unref();
+process.exit(`,
+)}`,
+    );
+    const r = win
+      ? spawnSync('cmd.exe', [cmdLine(join(home, 'bin', 'holo-host.cmd'), [])], {
+          encoding: 'utf8',
+          env: { ...process.env, HOLO_RESTART_WAIT: '3' },
+          timeout: 60_000,
+          windowsVerbatimArguments: true,
+        })
+      : spawnSync('/bin/sh', [join(home, 'bin', 'holo-host')], {
+          encoding: 'utf8',
+          env: { ...process.env, HOLO_RESTART_WAIT: '3' },
+          timeout: 60_000,
+        });
+    expect(r.status).toBe(0);
+    expect(readFileSync(join(home, 'ran'), 'utf8').trim()).toBe('1.0.0');
+    expect(existsSync(join(home, 'stopping'))).toBe(false);
+  }, 60_000);
+
   it('holo-host starts the count of crashes over once the supervisor ran a while', () => {
     // each run "ran a while" (it leaves the settled marker), so crashes never add up: it ends on 0
     const home = install({ '1.0.0': [3, 3, 3, 3, 3, 3, 3, 0] }, '1.0.0', true);

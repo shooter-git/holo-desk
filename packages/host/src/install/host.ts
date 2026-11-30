@@ -7,12 +7,21 @@ import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { killTree } from '../keeper.ts';
-import { layout, readPointer } from '../layout.ts';
+import { layout, readEnvFile, readPointer } from '../layout.ts';
 import { processesUnder } from '../os.ts';
 import { bringUp } from '../start.ts';
 import { stopHost } from '../stop.ts';
-import { health, hereOf } from '../update.ts';
-import { envValue, folderSize, makeCurrent, PORT, writeEnv, writeIcon, writeWrappers } from './common.ts';
+import { copyHere, type Here, health, hereOf } from '../update.ts';
+import {
+  envValue,
+  folderSize,
+  makeCurrent,
+  PORT,
+  wrappersCurrent,
+  writeEnv,
+  writeIcon,
+  writeWrappers,
+} from './common.ts';
 import {
   changeUserPath,
   NAMES,
@@ -23,6 +32,7 @@ import {
   removeShortcut,
   removeTask,
   removeUninstall,
+  taskRunning,
   uninstallValues,
   type WindowsNames,
   withoutPathEntry,
@@ -44,22 +54,39 @@ export interface InstallOptions {
   platform?: NodeJS.Platform;
 }
 
-/** The port an installed copy's holo.env names. */
-function portOf(home: string): number {
-  const L = layout(home);
-  const text = existsSync(L.env) ? readFileSync(L.env, 'utf8') : '';
-  return Number(envValue(text, 'HOLO_PORT')) || PORT;
+/** Where an installed copy's server answers, as its holo.env says (read as the server reads it). */
+function hereOfHome(home: string): Here {
+  return hereOf(readEnvFile(layout(home).env));
 }
+
+/** The studio's address, for a browser here. */
+const urlOf = (h: Here) => `http://${h.host.includes(':') ? `[${h.host}]` : h.host}:${h.port}/`;
 
 /** Started (through what the installer registered, if it isn't running) and answering: whether it did. */
 async function running(home: string, ms: number): Promise<boolean> {
   if (!(await bringUp(home))) return false;
   const end = Date.now() + ms;
   while (Date.now() < end) {
-    if ((await health(hereOf({ HOLO_PORT: String(portOf(home)) })))?.ok) return true;
+    if ((await health(hereOfHome(home)))?.ok) return true;
     await sleep(1000);
   }
   return false;
+}
+
+/** HO[LO] stopped for good before its files change: false (said why) when it couldn't be. */
+async function stoppedForGood(home: string, say: (line: string) => void, names: WindowsNames): Promise<boolean> {
+  const r = await stopHost(home);
+  if (r.result === 'stuck') {
+    say(
+      `HO[LO] is running (pid ${r.pid}) and couldn't be stopped from here: stop it on the computer itself (holo host stop), or sign out and in, then try again`,
+    );
+    return false;
+  }
+  // the wrapper it ran in ends a moment after it: its file isn't rewritten while cmd still reads it
+  const end = Date.now() + 15_000;
+  while (Date.now() < end && taskRunning(names)) await sleep(500);
+  await sleep(1000);
+  return true;
 }
 
 /** `holo host install`: the exit code. */
@@ -76,15 +103,22 @@ export async function installHost(home: string, o: InstallOptions): Promise<numb
     say(`HO[LO] ${o.version} on Node ${o.node} isn't in ${home}: run the installer`);
     return 1;
   }
-  // a copy running now stops first: its wrappers are written again, and Windows reads a .cmd as it runs it
-  if (existsSync(L.host)) {
-    say('Stopping the HO[LO] running now');
-    await stopHost(home);
+  // a copy running now stops first: its wrappers may be written again, and Windows reads a .cmd as it
+  // runs it, line by line from where it was
+  if (existsSync(L.host) || !wrappersCurrent(home, platform)) {
+    if (existsSync(L.host)) say('Stopping the HO[LO] running now');
+    if (!(await stoppedForGood(home, say, names))) return 1;
+  }
+  // over another version: the songs' database copied first, as every update does
+  const before = readPointer(L.current);
+  if (before && before.version !== o.version && existsSync(L.env)) {
+    const copy = await copyHere(envValue(readFileSync(L.env, 'utf8'), 'HOLO_DATA_DIR') || L.data);
+    if (copy) say(copy);
   }
   const how = makeCurrent(home, { version: o.version, node: o.node });
   writeWrappers(home, platform);
-  const port = await writeEnv(home);
-  if (port !== PORT) say(`Port ${PORT} is taken (another HO[LO]?): this one uses ${port}`);
+  const { port, moved } = await writeEnv(home);
+  if (moved) say(`Port ${PORT} is taken (another HO[LO]?): this one uses ${port}`);
   const icon = writeIcon(home, o.version);
 
   const warnings: string[] = [];
@@ -117,7 +151,7 @@ export async function installHost(home: string, o: InstallOptions): Promise<numb
     say(`HO[LO] hasn't answered yet: holo host logs host says why (${join(L.logs, 'host.log')})`);
     return 1;
   }
-  const url = `http://127.0.0.1:${port}/`;
+  const url = urlOf(hereOfHome(home));
   say(`HO[LO] Desk is running: ${url}`);
   if (o.open !== false) openWindow(url);
   return warnings.length ? 2 : 0;
@@ -130,7 +164,7 @@ export async function openHost(home: string, platform: NodeJS.Platform = process
     return 1;
   }
   const up = await running(home, 180_000);
-  const url = `http://127.0.0.1:${portOf(home)}/`;
+  const url = urlOf(hereOfHome(home));
   // opened either way: a page that can't be reached says more than nothing happening
   if (platform === 'win32') openWindow(url);
   else console.log(url);
@@ -169,7 +203,13 @@ export async function uninstallHost(home: string, o: UninstallOptions = {}): Pro
     deleteData = /^n/i.test(answer.trim());
   }
   say('Stopping HO[LO]');
-  await stopHost(home, { sweep: true });
+  const stopped = await stopHost(home, { sweep: true });
+  if (stopped.result === 'stuck') {
+    say(
+      `HO[LO] is running (pid ${stopped.pid}) and couldn't be stopped from here: stop it on the computer itself (holo host stop), or sign out and in, then uninstall again. Nothing was removed.`,
+    );
+    return 1;
+  }
   // and anything else run from its folder (HO[LO] Engine, say), but not this command
   for (const pid of processesUnder(home, platform)) if (pid !== process.pid) killTree(pid, platform);
 

@@ -35,11 +35,12 @@
     if (-not (Test-Allowed $whole)) { throw "a download isn't on https: $whole" }
     $whole
   }
-  # downloaded whole, and kept only when its sha256 is the release's
+  # downloaded whole (never sent on to plain http), and kept only when its sha256 is the release's
   function Get-Checked([string]$url, [string]$out, [string]$sha256) {
-    & $curl -fsSL --retry 3 --retry-delay 2 -o $out $url
+    & $curl -fsSL --proto-redir =https --retry 3 --retry-delay 2 -o $out $url
     if ($LASTEXITCODE -ne 0) { throw "couldn't download $url" }
-    if ($sha256) {
+    if ($sha256 -ne 'none') {
+      if ($sha256 -notmatch '^[0-9a-fA-F]{64}$') { throw "the release doesn't say what $url should be" }
       $got = (Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash
       if ($got -ne $sha256.ToUpper()) {
         Remove-Item -LiteralPath $out -Force
@@ -70,13 +71,20 @@
     try {
       $described = $base + 'holo-release.json'
       if (-not (Test-Allowed $described)) { throw "releases are read over https only: $base" }
-      Get-Checked $described (Join-Path $tmp 'holo-release.json') ''
+      Get-Checked $described (Join-Path $tmp 'holo-release.json') 'none'
       $release = Get-Content -Raw -LiteralPath (Join-Path $tmp 'holo-release.json') | ConvertFrom-Json
       if ($release.format -ne 'holo-release' -or $release.version -notmatch $versionName -or $release.node.version -notmatch $versionName) {
         throw "the release's description isn't one this installer can read"
       }
       $version = $release.version
       $nodeVersion = $release.node.version
+      # a HO[LO] running here stops first: nothing of its own (an update, its clean-up) works in the same
+      # folders meanwhile, and what's in use can be replaced
+      $holo = Join-Path $holoHome 'bin\holo.cmd'
+      if (Test-Path -LiteralPath $holo) {
+        Write-Host '  Stopping the HO[LO] running now'
+        & $holo host stop | Out-Null
+      }
       foreach ($d in 'node', 'versions', 'engine') { New-Item -ItemType Directory -Force -Path (Join-Path $holoHome $d) | Out-Null }
 
       $nodeDir = Join-Path $holoHome "node\$nodeVersion"
@@ -120,12 +128,14 @@
     }
 
     # the rest is HO[LO]'s own: the sign-in task, the Start menu, Installed apps, PATH; then it starts
+    $homeBefore = $env:HOLO_HOME
     $env:HOLO_HOME = $holoHome
     $install = @('host', 'install', '--version', $version, '--node', $nodeVersion)
     if ($env:HOLO_INSTALL_NO_OPEN) { $install += '--no-open' }
     & (Join-Path $nodeDir 'node.exe') --require (Join-Path $versionDir 'packages\host\src\loader.cjs') `
       --disable-warning=ExperimentalWarning (Join-Path $versionDir 'packages\cli\src\main.ts') @install
     $code = $LASTEXITCODE
+    $env:HOLO_HOME = $homeBefore
     if ($code -ne 0 -and $code -ne 2) { throw 'setting it up failed (above)' }
     # `holo` in this window too, not only in new ones
     $bin = Join-Path $holoHome 'bin'

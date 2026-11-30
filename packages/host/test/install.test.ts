@@ -5,11 +5,13 @@
  * the person's own window). On Windows, the sign-in task, a Start menu entry, the Installed apps entry
  * and PATH are made and removed for real, under names of the tests' own.
  */
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
   choosePort,
+  envLine,
   envValue,
   icoFromPngs,
   makeCurrent,
@@ -57,12 +59,36 @@ describe('holo.env', () => {
   it('gets what it lacks, and keeps what the person set', () => {
     const text = '# mine\nHOLO_PORT=47999\nexport MY_THING="a b"\n';
     const merged = mergeEnv(text, { HOLO_PORT: '47800', HOLO_INSTALL: 'installer' });
-    expect(merged).toBe('# mine\nHOLO_PORT=47999\nexport MY_THING="a b"\nHOLO_INSTALL=installer\n');
+    expect(merged).toBe('# mine\nHOLO_PORT=47999\nexport MY_THING="a b"\nHOLO_INSTALL=`installer`\n');
     expect(mergeEnv(merged, { HOLO_INSTALL: 'installer' })).toBe(merged);
-    expect(mergeEnv('A=1', { B: '2' })).toBe('A=1\nB=2\n');
+    expect(mergeEnv('A=1', { B: '2' })).toBe('A=1\nB=`2`\n');
     expect(envValue(merged, 'HOLO_PORT')).toBe('47999');
     expect(envValue(merged, 'MY_THING')).toBe('a b');
     expect(envValue(merged, 'NONE')).toBeUndefined();
+    // read as the server reads it: a comment after a value isn't part of it
+    expect(envValue('HOLO_PORT=47810 # mine\n', 'HOLO_PORT')).toBe('47810');
+  });
+
+  it('keeps a folder named with #, an apostrophe, \\n or a backtick whole, as node --env-file reads it', () => {
+    const folders = [
+      'C:\\Users\\C#dev\\AppData\\Local\\HOLO\\data',
+      "C:\\Users\\O'Brien #1\\AppData\\Local\\HOLO\\data",
+      'C:\\Users\\nina\\AppData\\Local\\HOLO\\data',
+      'D:\\Music `live` #2\\HOLO\\data',
+      'C:\\Users\\Zoë & 100%\\AppData\\Local\\HOLO\\data',
+    ];
+    const dir = tempDir('holo-env-quoting-');
+    const file = join(dir, 'holo.env');
+    writeFileSync(file, folders.map((f, i) => envLine(`F${i}`, f)).join('\n'));
+    const text = readFileSync(file, 'utf8');
+    for (const [i, f] of folders.entries()) expect(envValue(text, `F${i}`)).toBe(f);
+    const keys = folders.map((_, i) => `F${i}`);
+    const r = spawnSync(
+      process.execPath,
+      [`--env-file=${file}`, '-e', `console.log(JSON.stringify(${JSON.stringify(keys)}.map((k) => process.env[k])))`],
+      { encoding: 'utf8' },
+    );
+    expect(JSON.parse(r.stdout)).toEqual(folders);
   });
 
   it('names a port of its own when 47800 is taken, and keeps one it has', async () => {
@@ -74,8 +100,7 @@ describe('holo.env', () => {
   it('is written with the copy’s own folders, and the folders made', async () => {
     const home = tempDir('holo-install-env-');
     const L = layout(home);
-    const port = await writeEnv(home, async () => true);
-    expect(port).toBe(47800);
+    expect(await writeEnv(home, async () => true)).toEqual({ port: 47800, moved: false });
     const text = readFileSync(L.env, 'utf8');
     expect(envValue(text, 'HOLO_INSTALL')).toBe('installer');
     expect(envValue(text, 'HOLO_DATA_DIR')).toBe(L.data);
@@ -198,7 +223,9 @@ describe('the installer script', () => {
     expect(code.endsWith('}')).toBe(true);
     expect(code).not.toMatch(/\bexit\b/i);
     // PowerShell's own variables, never reused (names ignore case: $home is $HOME)
-    expect(code).not.toMatch(/\$(home|args|input|host|error|pid)\s*=/i);
+    expect(code).not.toMatch(/\$(home|args|input|host|error|pid|profile|pwd|matches|this)\s*=/i);
+    expect(code).not.toMatch(/foreach\s*\(\s*\$(home|args|input|host|error|pid|matches|this)\b/i);
+    expect(code).not.toMatch(/\[[a-z]+\]\s*\$(home|args|input|host|error|pid)\b/i); // a parameter
   });
 });
 

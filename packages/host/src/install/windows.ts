@@ -15,10 +15,8 @@
  * environment, never in its own text. Only Node's own modules here.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, win32 } from 'node:path';
-import { cmdLine } from '../cmd.ts';
+import { existsSync } from 'node:fs';
+import { win32 } from 'node:path';
 import { windowsPowerShellEnv } from '../powershell.ts';
 
 /** The names this install is known by to Windows (tests use their own). */
@@ -54,9 +52,15 @@ export function powershell(
       '-NonInteractive',
       '-ExecutionPolicy',
       'Bypass',
+      '-OutputFormat',
+      'Text',
       '-EncodedCommand',
+      // an error said as one plain line (not PowerShell's serialized form), and a non-zero exit
       Buffer.from(
-        `$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'\n${script}`,
+        `$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'
+try {
+${script}
+} catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }`,
         'utf16le',
       ).toString('base64'),
     ],
@@ -205,12 +209,29 @@ export function removeUninstall(names: WindowsNames = NAMES): void {
   });
 }
 
-/** The version the entry in Installed apps shows, kept up to date by the updater (when there's an entry). */
-export function setDisplayVersion(version: string, names: WindowsNames = NAMES): void {
-  const key = `HKCU\\${UNINSTALL}${names.uninstallKey}`;
-  const quiet = { stdio: 'ignore', windowsHide: true } as const;
-  if (spawnSync('reg', ['query', key], quiet).status !== 0) return;
-  spawnSync('reg', ['add', key, '/v', 'DisplayVersion', '/t', 'REG_SZ', '/d', version, '/f'], quiet);
+/**
+ * The version the entry in Installed apps shows, kept to the one running: only when that entry is this
+ * copy's (its InstallLocation is `home`), never another install's (or a test's).
+ */
+export function setDisplayVersion(home: string, version: string, names: WindowsNames = NAMES): void {
+  powershell(
+    `$k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($env:HOLO_KEY, $true)
+if (-not $k) { exit 0 }
+if ([string]$k.GetValue('InstallLocation', '') -ieq $env:HOLO_HOME_DIR) { $k.SetValue('DisplayVersion', $env:HOLO_VERSION) }
+$k.Close()`,
+    { HOLO_KEY: UNINSTALL + names.uninstallKey, HOLO_HOME_DIR: home, HOLO_VERSION: version },
+  );
+}
+
+/** Whether the sign-in task is running now (its console host and the wrapper in it). */
+export function taskRunning(names: WindowsNames = NAMES): boolean {
+  const r = powershell(
+    `$svc = New-Object -ComObject Schedule.Service; $svc.Connect()
+try { $t = $svc.GetFolder('\\').GetTask($env:HOLO_TASK_NAME) } catch { 'no'; exit 0 }
+if ($t.State -eq 4) { 'running' } else { 'no' }`,
+    { HOLO_TASK_NAME: names.task },
+  );
+  return r.out.trim() === 'running';
 }
 
 /** The values an entry in Installed apps has (tests, checking by hand). */
@@ -236,12 +257,11 @@ export function withPathEntry(raw: string, dir: string): string {
   return [...parts, dir].join(';');
 }
 
-/** A PATH value with `dir` gone; the rest as it was. */
+/** A PATH value with `dir` gone; the rest as it was (all of it, when `dir` isn't there). */
 export function withoutPathEntry(raw: string, dir: string): string {
-  return raw
-    .split(';')
-    .filter((p) => p.trim() !== '' && !sameDir(p.trim(), dir))
-    .join(';');
+  const parts = raw.split(';');
+  if (!parts.some((p) => sameDir(p.trim(), dir))) return raw;
+  return parts.filter((p) => !sameDir(p.trim(), dir) && p !== '').join(';');
 }
 
 /**
@@ -263,7 +283,10 @@ $raw = if ($k) { $k.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]:
     powershell(
       `$k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
 $v = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:HOLO_PATH_B64))
-if ($v) { $k.SetValue('Path', $v, [Microsoft.Win32.RegistryValueKind]::ExpandString) } else { $k.DeleteValue('Path', $false) }
+# stored as the kind it was (REG_EXPAND_SZ when there was none)
+$kind = [Microsoft.Win32.RegistryValueKind]::ExpandString
+if ($k.GetValueNames() -contains 'Path') { $kind = $k.GetValueKind('Path') }
+$k.SetValue('Path', $v, $kind)
 $k.Close()
 # tells running programs (Explorer: new terminals) the environment changed, by setting a value of our own
 [Environment]::SetEnvironmentVariable('HOLO_DESK_PATH_CHANGED', '1', 'User')
@@ -327,37 +350,34 @@ export function writeShortcuts(home: string, icon: string | null, names: Windows
 /**
  * What's left once the command removing HO[LO] ends (its own Node and bin\ are in use until then):
  * removed by a cmd started hidden, apart from it, a moment after. `dirs` in order; `home` last, if empty.
+ * Every path goes to cmd in its environment (%HOLO_RM_1%…), never in its text: cmd reads a script in the
+ * console's code page (a name in another language wouldn't survive) and expands a % in it.
  */
 export function removeAfterExit(dirs: string[], home: string): void {
-  const q = (p: string) => `"${p.replace(/"/g, '')}"`;
-  const script = join(tmpdir(), `holo-uninstall-${process.pid}.cmd`);
-  const lines = [
-    '@echo off',
-    'ping -n 4 127.0.0.1 >nul',
-    ...dirs.flatMap((d) => [
-      `for /l %%i in (1,1,10) do (if exist ${q(d)} (rmdir /s /q ${q(d)} 2>nul & if exist ${q(d)} ping -n 2 127.0.0.1 >nul))`,
-    ]),
-    `rmdir ${q(home)} 2>nul`,
-    '(goto) 2>nul & del "%~f0"',
-    '',
-  ];
-  writeFileSync(script, lines.join('\r\n'));
-  // (PowerShell returns once it has started it, hidden: it outlives this command)
+  const env: Record<string, string> = { HOLO_RM_HOME: home };
+  const steps = dirs.map((d, i) => {
+    env[`HOLO_RM_${i + 1}`] = d;
+    const v = `"%HOLO_RM_${i + 1}%"`;
+    return `for /l %i in (1,1,10) do (if exist ${v} (rmdir /s /q ${v} 2>nul & if exist ${v} ping -n 2 127.0.0.1 >nul))`;
+  });
+  const line = ['ping -n 4 127.0.0.1 >nul', ...steps, 'rmdir "%HOLO_RM_HOME%" 2>nul'].join(' & ');
+  // (PowerShell returns once it has started it, hidden, outside HO[LO]'s folder: it outlives this command)
   spawnSync(
     'powershell.exe',
     [
       '-NoProfile',
       '-NonInteractive',
       '-Command',
-      'Start-Process -FilePath $env:HOLO_RM_CMD -ArgumentList $env:HOLO_RM_ARGS -WindowStyle Hidden',
+      'Start-Process -FilePath $env:HOLO_RM_CMD -ArgumentList $env:HOLO_RM_ARGS -WorkingDirectory $env:SystemRoot -WindowStyle Hidden',
     ],
     {
       env: windowsPowerShellEnv({
+        ...env,
         HOLO_RM_CMD: win32.join(systemRoot(), 'System32', 'cmd.exe'),
-        HOLO_RM_ARGS: cmdLine(script, []),
+        HOLO_RM_ARGS: `/d /s /c "${line}"`,
       }),
       stdio: 'ignore',
-      timeout: 30_000,
+      timeout: 60_000,
       windowsHide: true,
     },
   );

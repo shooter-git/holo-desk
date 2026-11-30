@@ -104,7 +104,12 @@ function get(url: string, idleMs: number, hops = 5): Promise<IncomingMessage> {
       const status = res.statusCode ?? 0;
       if (status >= 300 && status < 400 && res.headers.location) {
         res.resume();
-        const next = new URL(res.headers.location, u);
+        let next: URL;
+        try {
+          next = new URL(res.headers.location, u);
+        } catch {
+          return reject(new Error(`${url} sent this to an address that isn't one`));
+        }
         if (hops <= 0) return reject(new Error(`${url}: too many redirects`));
         if (!allowed(next)) return reject(new Error(`${url} sent this elsewhere than https: ${next.href}`));
         return resolve(get(next.href, idleMs, hops - 1));

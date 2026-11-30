@@ -64,6 +64,9 @@ export async function stopHost(home: string, o: StopOptions = {}): Promise<StopR
       result = 'stuck';
     }
   }
+  // a supervisor that died (a crash) left its host.json, and bin/holo-host may be waiting to start it
+  // again: the marker ends that instead (a supervisor that starts clears it)
+  if (host && result === 'not running') writeAtomic(L.stopping, 'stopped\n');
   // a supervisor ended by force (or one that died) couldn't remove its host.json
   if (host && result !== 'stuck' && readHostFile(L.host)?.token === host.token) rmSync(L.host, { force: true });
   if (o.sweep) for (const p of hostProcesses(home)) if (p !== process.pid) killTree(p);

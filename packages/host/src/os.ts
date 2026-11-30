@@ -92,8 +92,9 @@ export function startHost(
           cwd: home,
           env: windowsPowerShellEnv({
             HOLO_START_FILE: join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe'),
-            HOLO_START_ARGS: cmdLine(join(home, 'bin', 'holo-host.cmd'), []),
-            HOLO_START_DIR: home,
+            // as the sign-in task does: the wrapper by name from bin\, no path in any command line
+            HOLO_START_ARGS: '/d /c .\\holo-host.cmd',
+            HOLO_START_DIR: join(home, 'bin'),
           }),
           ...quiet,
         })

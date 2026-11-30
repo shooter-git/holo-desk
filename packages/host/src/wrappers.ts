@@ -77,8 +77,11 @@ export function holoHostCmd(): string {
     'if exist "%HOLO_HOME%\\settled" (del /f /q "%HOLO_HOME%\\settled" >nul 2>&1 & set "CRASHES=0")',
     'set /a CRASHES+=1',
     'set /a WAIT=HOLO_RESTART_WAIT+1',
-    'if %CRASHES% leq 5 (ping -n %WAIT% 127.0.0.1 >nul & goto run)',
-    'exit /b %CODE%',
+    'if %CRASHES% gtr 5 exit /b %CODE%',
+    'ping -n %WAIT% 127.0.0.1 >nul',
+    // stopped while it waited (holo host stop): it isn't started again
+    'if exist "%HOLO_HOME%\\stopping" (del /f /q "%HOLO_HOME%\\stopping" >nul 2>&1 & exit /b 0)',
+    'goto run',
     '',
   ].join('\r\n');
 }
@@ -120,9 +123,12 @@ export function holoHostSh(): string {
     // a crash: started again, up to 5 times in a row (a supervisor that ran 10 minutes starts the count over)
     '  if [ -f "$HOLO_HOME/settled" ]; then rm -f "$HOLO_HOME/settled"; crashes=0; fi',
     '  crashes=$((crashes + 1))',
+    '  [ "$crashes" -gt 5 ] && exit "$code"',
     // biome-ignore lint/suspicious/noTemplateCurlyInString: the shell's ${…}, not JavaScript's
-    '  if [ "$crashes" -le 5 ]; then sleep "${HOLO_RESTART_WAIT:-10}"; continue; fi',
-    '  exit "$code"',
+    '  sleep "${HOLO_RESTART_WAIT:-10}" & pid=$!; wait "$pid"; pid=',
+    // stopped while it waited (a TERM, holo host stop): it isn't started again
+    '  [ -n "$stopped" ] && exit 0',
+    '  if [ -f "$HOLO_HOME/stopping" ]; then rm -f "$HOLO_HOME/stopping"; exit 0; fi',
     'done',
     '',
   ].join('\n');

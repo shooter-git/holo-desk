@@ -88,7 +88,9 @@ const port = await new Promise((r) => {
   });
 });
 
-const home = mkdtempSync(join(tmpdir(), 'holo smoke '));
+// (installed by the installer: a folder named with # (holo.env's comments), & (cmd's commands) and a
+// letter outside ASCII (cmd's code page), as a person's user folder can be)
+const home = mkdtempSync(join(tmpdir(), values.installer ? 'holo smoke #1 & Zo\u00eb ' : 'holo smoke '));
 const L = layout(home);
 /** A `holo` command, run as a person would (not blocking this process: it serves the release too). */
 const holo = (...args) =>
@@ -296,12 +298,18 @@ try {
   check(readPointer(L.current)?.version === first.version, `current names ${first.version}`);
 
   if (values.installer) {
-    // 6. uninstalled, songs and all: nothing of it left
-    check((await holo('host', 'uninstall', '--yes', '--delete-data')).code === 0, 'holo host uninstall --delete-data');
+    // 6. uninstalled, the songs kept (as Installed apps' Uninstall does by default): nothing else left
+    check((await holo('host', 'uninstall', '--yes')).code === 0, 'holo host uninstall');
     check(windows.taskXml() === '', 'no sign-in task');
     check(windows.readUninstall() === null, 'not in Installed apps');
     check(!pathHasBin(), 'not on the user’s PATH');
-    check((await until(async () => (existsSync(home) ? null : true), 60_000)) === true, 'its folder is gone');
+    const left = () => (existsSync(home) ? readdirSync(home).sort().join(' ') : '');
+    check(
+      (await until(async () => (left() === 'creations data' ? true : null), 60_000)) === true,
+      'only the songs are left (data, creations)',
+      left(),
+    );
+    check(existsSync(join(L.data, 'holo.db')), 'the songs’ database is there');
   } else {
     // 6. stopped, all of it
     check((await holo('host', 'stop')).code === 0, 'holo host stop');

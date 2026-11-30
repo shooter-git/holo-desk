@@ -7,6 +7,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
+import { parseEnv } from 'node:util';
 import { layout, type Pointer, readPointer, writeAtomic, writePointer } from '../layout.ts';
 import { readState, writeState } from '../update.ts';
 import { wrappers } from '../wrappers.ts';
@@ -46,24 +47,33 @@ function envKeys(text: string): Set<string> {
   return keys;
 }
 
+/**
+ * A holo.env line giving `key` exactly `value`, as `node --env-file` reads it: quoted in the first way that
+ * survives (a # starts a comment unquoted; '…' ends at an apostrophe, O'Brien; "…" turns \n into a line
+ * break, before a folder named nina; `…` ends at a backtick). Refused when none does.
+ */
+export function envLine(key: string, value: string): string {
+  for (const q of ['`', "'", '"']) {
+    const line = `${key}=${q}${value}${q}`;
+    if (parseEnv(line)[key] === value) return line;
+  }
+  throw new Error(`${key} can't be written to holo.env as it is: ${value}`);
+}
+
 /** holo.env with `wanted`'s settings added where it doesn't set them yet: what someone changed stays. */
 export function mergeEnv(text: string, wanted: Record<string, string>): string {
   const have = envKeys(text);
   const add = Object.entries(wanted)
     .filter(([k]) => !have.has(k))
-    .map(([k, v]) => `${k}=${v}`);
+    .map(([k, v]) => envLine(k, v));
   if (add.length === 0) return text;
   const head = text.length === 0 || text.endsWith('\n') ? text : `${text}\n`;
   return `${head}${add.join('\n')}\n`;
 }
 
-/** The value a holo.env line gives `key`, as written, or undefined. */
+/** The value holo.env gives `key`, read as `node --env-file` (and the supervisor) reads it, or undefined. */
 export function envValue(text: string, key: string): string | undefined {
-  for (const line of text.split(/\r?\n/)) {
-    const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/.exec(line);
-    if (m?.[1] === key) return m[2]?.replace(/^(['"])(.*)\1$/, '$2');
-  }
-  return undefined;
+  return (parseEnv(text) as Record<string, string | undefined>)[key];
 }
 
 /**
@@ -75,6 +85,11 @@ export function makeCurrent(home: string, target: Pointer): 'new' | 'same' | 'sw
   const L = layout(home);
   const current = readPointer(L.current);
   if (current?.version === target.version && current.node === target.node) return 'same';
+  // the same version on another Node: nothing of HO[LO]'s own changes, so nothing to check
+  if (current?.version === target.version) {
+    writePointer(L.current, target);
+    return 'same';
+  }
   if (current && existsSync(L.version(current.version))) {
     const s = readState(L.state);
     writeState(L.state, {
@@ -90,20 +105,41 @@ export function makeCurrent(home: string, target: Pointer): 'new' | 'same' | 'sw
   return 'new';
 }
 
-/** The bin/ wrappers, written for this system (never while HO[LO] runs: Windows reads a .cmd as it goes). */
-export function writeWrappers(home: string, platform: NodeJS.Platform = process.platform): void {
+/**
+ * The bin/ wrappers, written for this system, each only when it changed (never while HO[LO] runs: Windows
+ * reads a .cmd as it goes, line by line, from where it was). Whether any was written.
+ */
+export function writeWrappers(home: string, platform: NodeJS.Platform = process.platform): boolean {
   const L = layout(home);
   mkdirSync(L.bin, { recursive: true });
+  let wrote = false;
   for (const [name, text] of Object.entries(wrappers(platform))) {
-    writeAtomic(join(L.bin, name), text, platform === 'win32' ? undefined : 0o755);
+    const file = join(L.bin, name);
+    if (existsSync(file) && readFileSync(file, 'utf8') === text) continue;
+    writeAtomic(file, text, platform === 'win32' ? undefined : 0o755);
+    wrote = true;
   }
+  return wrote;
 }
 
-/** holo.env for an installed copy: its folders, its port; what's there already stays. The port. */
-export async function writeEnv(home: string, free = portFree): Promise<number> {
+/** Whether the wrappers on disk are this version's already. */
+export function wrappersCurrent(home: string, platform: NodeJS.Platform = process.platform): boolean {
+  const L = layout(home);
+  return Object.entries(wrappers(platform)).every(([name, text]) => {
+    const file = join(L.bin, name);
+    return existsSync(file) && readFileSync(file, 'utf8') === text;
+  });
+}
+
+/**
+ * holo.env for an installed copy: its folders, its port; what's there already stays. The port, and
+ * whether it was chosen now because 47800 was taken.
+ */
+export async function writeEnv(home: string, free = portFree): Promise<{ port: number; moved: boolean }> {
   const L = layout(home);
   const text = existsSync(L.env) ? readFileSync(L.env, 'utf8') : '';
-  const port = await choosePort(envValue(text, 'HOLO_PORT'), free);
+  const named = envValue(text, 'HOLO_PORT');
+  const port = await choosePort(named, free);
   writeAtomic(
     L.env,
     mergeEnv(text, {
@@ -114,7 +150,7 @@ export async function writeEnv(home: string, free = portFree): Promise<number> {
     }),
   );
   for (const dir of [L.data, L.creations, L.logs]) mkdirSync(dir, { recursive: true });
-  return port;
+  return { port, moved: named === undefined && port !== PORT };
 }
 
 /**

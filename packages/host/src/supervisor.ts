@@ -393,8 +393,7 @@ export async function runSupervisor(o: SupervisorOptions): Promise<number> {
       const s = writeState(L.state, { trying: null });
       note(`HO[LO] ${pointer.version} is running`);
       rmSync(L.trial, { force: true });
-      // the version Settings > Apps shows (an installed copy's entry, when there is one)
-      if (platform === 'win32') setDisplayVersion(pointer.version);
+
       const gone = await cleanup(o.home, [pointer, ...(s.previous ? [s.previous] : [])]);
       if (gone.length) say.line(`Removed what nothing needs any more: ${gone.join(', ')}`);
       return { result: 'up to date', version: pointer.version, note: `HO[LO] ${pointer.version} is running` };
@@ -450,6 +449,8 @@ export async function runSupervisor(o: SupervisorOptions): Promise<number> {
     );
   }
   run(pointer);
+  // the version Settings > Apps shows is the one running (put back, too): when its entry is this copy's
+  if (platform === 'win32') setDisplayVersion(o.home, pointer.version);
 
   const trial = readPointer(L.trial);
   if (trial && trial.version !== pointer.version) {

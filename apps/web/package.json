@@ -15,6 +15,7 @@
     "@fontsource-variable/jetbrains-mono": "5.3.0",
     "@holo/agent": "workspace:*",
     "@holo/engine": "workspace:*",
+    "@holo/host": "workspace:*",
     "@holo/score": "workspace:*",
     "@holo/session": "workspace:*",
     "lucide-react": "1.69.0",

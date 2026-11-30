@@ -6,11 +6,14 @@
  * read it too, from the bar: the window covers the studio, so its header carries the studio's own
  * Commands button (on a phone or a tablet the page opens over the review, under that header).
  */
+
+import { omrOff, omrQuiet } from '@holo/host/words';
 import { notate, type Scan, type ScanSystem, toMEI } from '@holo/score';
 import { Check, Play, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { apply, locate, saveSoon, togglePlay } from '../../app/actions.ts';
 import { store, toast, useApp } from '../../app/store.ts';
+import { studioInstall } from '../../app/version.ts';
 import { BarButton } from '../../ui/ControlBar.tsx';
 import { useFocusInside } from '../../ui/focus-inside.ts';
 import { renderEach } from '../verovio.ts';
@@ -62,9 +65,9 @@ function enginesAway(o: OmrStatus | null): string {
   if (o.why === 'starting') return 'Getting the recognition engines ready (the first time, a download of a few GB)…';
   // (a studio in a container it wasn't given them for: what it says it needs)
   if (o.why === 'off' && o.detail) return `The recognition engines aren’t set up here: ${o.detail}.`;
-  if (o.why === 'off') return 'The recognition engines are turned off where HO[LO] runs (pnpm omr on turns them on).';
+  if (o.why === 'off') return omrOff(studioInstall());
   if (o.why === 'no-docker') return 'The recognition engines need Docker on the computer HO[LO] runs on.';
-  return 'The recognition engines aren’t answering. If that lasts, pnpm omr on, where HO[LO] runs, starts them.';
+  return omrQuiet(studioInstall());
 }
 
 /** How far the review has got, in what there is: "3 approved · 4 to read". */

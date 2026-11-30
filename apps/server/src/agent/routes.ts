@@ -16,6 +16,8 @@
 import { createReadStream } from 'node:fs';
 import { join } from 'node:path';
 import { checkDock, checkGo, checkView, DOCK_NEEDS_VIEW } from '@holo/agent/view';
+import { installKind } from '@holo/host/install-kind';
+import { pairCommand } from '@holo/host/words';
 import { SCAN_ID, type Scan } from '@holo/score';
 import { describeProject, type Op } from '@holo/session';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -61,7 +63,7 @@ export interface AgentOptions {
 
 const NOT_ALLOWED = 'This device isn’t allowed to use the agent';
 const OFF = 'The agent is off: turn it on in Settings › Agent';
-const GET_A_CODE = 'Get a code on the computer HO[LO] runs on: pnpm holo pair';
+const GET_A_CODE = `Get a code on the computer HO[LO] runs on: ${pairCommand(installKind())}`;
 /** MusicXML is passed on whole (as text) up to this size; past it, only what was measured. */
 const MAX_XML_DATA = 1024 * 1024;
 

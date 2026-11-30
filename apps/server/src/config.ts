@@ -1,11 +1,15 @@
 import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
+import { installKind } from '@holo/host/install-kind';
+import type { Install } from '@holo/host/words';
 
 /** The engines' image CI publishes, for a server that runs them itself. */
 export const OMR_IMAGE = 'ghcr.io/shooter-git/holo-desk:omr-stable';
 
 /** Settings come from the environment (.env when run by hand, the compose file in Docker). */
 export interface Config {
+  /** How HO[LO] was installed here: what it tells people to run (`holo …` or `pnpm …`). */
+  install: Install;
   port: number;
   host: string;
   dataDir: string;
@@ -36,7 +40,12 @@ export interface Config {
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env, inContainer = existsSync('/.dockerenv')): Config {
   const root = resolve(import.meta.dirname, '../../..');
+  const install = installKind(env, inContainer);
+  // an installed copy's data lives outside its version folders (which updates replace): never ./data there
+  if (install === 'installer' && !(env.HOLO_DATA_DIR && isAbsolute(env.HOLO_DATA_DIR)))
+    throw new Error('An installed HO[LO] needs HOLO_DATA_DIR, an absolute path (its holo.env sets it)');
   return {
+    install,
     port: Number(env.HOLO_PORT ?? 47800),
     // on this machine only; other devices come through Tailscale Serve (HTTPS)
     host: env.HOLO_HOST ?? '127.0.0.1',

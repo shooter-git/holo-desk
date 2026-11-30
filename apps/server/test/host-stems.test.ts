@@ -141,6 +141,7 @@ describe('stems asked of the host', () => {
     dataDir,
     creationsDir: null,
     webDir: join(dataDir, 'no-web'),
+    install: 'checkout' as const,
     repoDir: resolve(import.meta.dirname, '../../..'),
     networkMidi: null,
   });

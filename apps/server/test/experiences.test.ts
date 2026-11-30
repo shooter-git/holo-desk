@@ -107,6 +107,7 @@ beforeAll(async () => {
     dataDir: join(work, 'data'),
     creationsDir: creations,
     webDir: join(work, 'no-web'),
+    install: 'checkout' as const,
     repoDir: repo,
     networkMidi: null,
   }));
@@ -123,8 +124,10 @@ const json = async <T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, p
 
 describe('experiences in the studio', () => {
   it("says which engine each experience builds with, against the studio's", async () => {
-    const health = await json<{ engine: { source: string; label: string } }>('GET', '/api/health');
+    const health = await json<{ install: string; engine: { source: string; label: string } }>('GET', '/api/health');
     expect(health.body.engine.source).toBe(studio.source);
+    // how HO[LO] was installed, for what the studio tells people to run (this test's config: a checkout)
+    expect(health.body.install).toBe('checkout');
     const { body } = await json<{ name: string; engine: { relation: string; label: string } | null }[]>(
       'GET',
       '/api/creations',

@@ -9,6 +9,7 @@
  */
 import type { HarnessLimits, RunUsage } from '@holo/agent/limits';
 import type { Go, View } from '@holo/agent/view';
+import { startRunner } from '@holo/host/words';
 import { type Project, parseProject } from '@holo/session';
 import { useSyncExternalStore } from 'react';
 import { IDLE_MS, patiently } from './api.ts';
@@ -18,6 +19,7 @@ import { diskSize } from './disk-size.ts';
 import { forgetWords, type Held, heard, keepSending, neverArrived, type Sending, unanswered } from './kept-words.ts';
 import { shownNoteView } from './note-view.ts';
 import { type AppState, store as studio } from './store.ts';
+import { studioInstall } from './version.ts';
 
 export type HarnessId = 'claude' | 'codex' | 'cursor' | 'antigravity';
 
@@ -116,7 +118,7 @@ export function runnerProblem(runner: AgentInfo['runner'] | undefined): string |
     return `${it} can’t read HO[LO]’s runner key: run it from the checkout whose data folder HO[LO] uses (or give it HOLO_RUNNER_KEY).`;
   if (state === 'wrong-key')
     return `${it} has another HO[LO]’s runner key: point its HOLO_DATA_DIR at this HO[LO]’s data folder.`;
-  return 'No runner is connected: start it on the computer HO[LO] runs on (pnpm runner; on Linux, pnpm run runner-service on keeps it running). It finds Claude Code, Codex, Cursor and Antigravity.';
+  return `No runner is connected: ${startRunner(studioInstall())}. It finds Claude Code, Codex, Cursor and Antigravity.`;
 }
 
 export type JobState = 'waiting' | 'running' | 'awaiting' | 'done' | 'failed' | 'cancelled';

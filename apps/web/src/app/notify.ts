@@ -15,8 +15,11 @@
  * now and then, and a notice sent to the old one before HO[LO] opens again makes the host let it go
  * (410). The next open gives the host the new one with the choice kept here. Only Off clears it.
  */
+
+import { httpsWhere } from '@holo/host/words';
 import { useEffect } from 'react';
 import { agent, call, isOn, readDevice } from './agent.ts';
+import { studioInstall } from './version.ts';
 
 export type NotifyMode = 'off' | 'long' | 'every';
 
@@ -64,7 +67,7 @@ export function isIosLike(ua: string = navigator.userAgent, touchPoints: number 
 export function supportHint(s: NotifySupport): string | null {
   switch (s) {
     case 'https':
-      return 'Needs HO[LO] opened over HTTPS: on your tailnet (pnpm tailnet on) or your local network (pnpm lan on).';
+      return `Needs HO[LO] opened over HTTPS: ${httpsWhere(studioInstall())}`;
     case 'home-screen':
       return 'On iPhone and iPad: add HO[LO] to the Home Screen, open it there and allow it as a device, then turn this on.';
     case 'unsupported':

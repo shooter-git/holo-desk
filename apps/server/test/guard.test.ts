@@ -136,6 +136,7 @@ describe('the guard on the server', () => {
       dataDir: join(work, 'data'),
       creationsDir: null,
       webDir: join(work, 'no-web'),
+      install: 'checkout' as const,
       repoDir: resolve(import.meta.dirname, '../../..'),
       networkMidi: null,
       allowedHosts: ['holo.example.com'],

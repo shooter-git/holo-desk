@@ -30,6 +30,7 @@ import {
 import { diskSize } from '../app/disk-size.ts';
 import { isPhone, useLayout } from '../app/layout.ts';
 import { store, toast, useApp } from '../app/store.ts';
+import { useInstall } from '../app/version.ts';
 import { type AvailablePack, installs, useInstalls } from '../audio/installs.ts';
 import { forgetPackFiles } from '../audio/pack-files.ts';
 import { library, type PackSummary } from '../audio/samples.ts';
@@ -689,6 +690,7 @@ function categoryIcon(category: string): typeof Piano {
 
 export function LibraryPanel({ overlay = false, full = false }: { overlay?: boolean; full?: boolean }) {
   const packs = useLibrary();
+  const install = useInstall();
   const states = useLoadStates();
   // the selected track only: the whole song changing (a note played in) needn't redraw the list
   const track = useApp((s) => s.project?.tracks.find((t) => t.id === s.selectedTrack));
@@ -945,7 +947,14 @@ export function LibraryPanel({ overlay = false, full = false }: { overlay?: bool
       {packs.length === 0 && (
         <div className="muted library-empty">
           No sample packs installed yet. The built-in instruments above always work. Install packs from{' '}
-          <b>More packs</b> above, or run <kbd>pnpm packs install</kbd> on the machine that runs HO[LO].
+          <b>More packs</b> above
+          {install === 'installer' ? (
+            '.'
+          ) : (
+            <>
+              , or run <kbd>pnpm packs install</kbd> on the machine that runs HO[LO].
+            </>
+          )}
         </div>
       )}
     </aside>

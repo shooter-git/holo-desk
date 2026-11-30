@@ -64,6 +64,7 @@ export async function agentApp(work: string = mkdtempSync(join(tmpdir(), 'holo-a
     dataDir,
     creationsDir: null,
     webDir: join(work, 'no-web'),
+    install: 'checkout' as const,
     repoDir: resolve(import.meta.dirname, '../../..'),
     networkMidi: null,
   });

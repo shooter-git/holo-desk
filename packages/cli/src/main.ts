@@ -8,6 +8,8 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MONITOR_MODES, MONITOR_NAMES, type MonitorMode } from '@holo/engine';
+import { installKind } from '@holo/host/install-kind';
+import { newerStudio, renderNeeds, startHolo } from '@holo/host/words';
 import {
   DIVISIONS,
   FM6_SOUNDS,
@@ -109,7 +111,7 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
       headers: init?.body ? { 'content-type': 'application/json', ...init?.headers } : init?.headers,
     });
   } catch {
-    throw new Error(`HO[LO] isn't answering at ${BASE}. Start it (pnpm dev, or pnpm up for Docker) or set HOLO_URL.`);
+    throw new Error(`HO[LO] isn't answering at ${BASE}. ${startHolo(installKind())}`);
   }
   const text = await res.text();
   if (!res.ok) {
@@ -349,7 +351,7 @@ Files and creations
   holo pull CREATION PIECE            bring a piece in from its creation (and open it)
   holo send                           send the open song back to its creation
   holo render [--no-wait]             the creation renders the song itself (edits and all): its own sound
-                                      comes back as a soloed audio track (needs \`pnpm runner\` on the host)
+                                      comes back as a soloed audio track ${renderNeeds(installKind())}
   holo runner [--creations DIR]       run creations' renderers for the studio (keep it running on the host)
   holo pair                           a code (and a link) that pairs a phone or computer with the agent in
                                       Settings › Agent: run it on the computer HO[LO] runs on
@@ -1345,7 +1347,7 @@ async function main(): Promise<void> {
               : e.relation === 'older'
                 ? `older than the studio's ${e.studio}: holo update-engine moves it`
                 : e.relation === 'newer'
-                  ? `newer than the studio's ${e.studio}: rebuild the studio (pnpm up)`
+                  ? `newer than the studio's ${e.studio}: ${newerStudio(installKind())}`
                   : `not the studio's ${e.studio}`;
           console.log(`  builds its songs with engine ${e.label}, Node.js ${e.node} (${how})`);
         }

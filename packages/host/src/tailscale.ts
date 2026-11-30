@@ -12,12 +12,22 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
+import {
+  OPERATOR_COMMAND,
+  type TailnetChange,
+  type TailnetPorts,
+  type TailnetState,
+  tailscaleDownload,
+} from './tailnet-state.ts';
 
-/** HO[LO]'s port on this computer, and the tailnet's HTTPS port that serves it (`HOLO_TAILNET_HTTPS`). */
-export interface TailnetPorts {
-  local: number;
-  https: number;
-}
+export {
+  OPERATOR_COMMAND,
+  type TailnetChange,
+  type TailnetPorts,
+  type TailnetState,
+  tailnetChange,
+  tailscaleDownload,
+} from './tailnet-state.ts';
 
 export const tailnetPorts = (env: NodeJS.ProcessEnv = process.env): TailnetPorts => ({
   local: Number(env.HOLO_PORT || 47800),
@@ -72,6 +82,8 @@ export type Tailscale = (
 export function tailscale(bin: string): Tailscale {
   return (args, o = {}) =>
     new Promise((done) => {
+      // stopped before it started: never started
+      if (o.signal?.aborted) return done({ code: null, stdout: '', stderr: '' });
       let stdout = '';
       let stderr = '';
       const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
@@ -109,34 +121,6 @@ export function tailscale(bin: string): Tailscale {
       child.on('close', (code) => end(stopped ? null : code));
     });
 }
-
-/**
- * Where HO[LO] stands on the tailnet:
- * - `not-installed`: no Tailscale here (installing it needs an administrator);
- * - `not-running`: installed, but its service (tailscaled) isn't running;
- * - `signed-out`: this computer isn't signed in to a tailnet (`url`: a sign-in under way);
- * - `needs-approval`: signed in, waiting for the tailnet's admin to approve this computer;
- * - `other-user`: Tailscale here is signed in by another user of this computer (Windows);
- * - `stopped`: signed in, but Tailscale is turned off here;
- * - `starting`: on its way up;
- * - `no-https`: on, but the tailnet doesn't give its devices HTTPS certificates (a setting in its admin
- *   console, which Serve needs; `tailscale serve` offers a link to turn it on);
- * - `port-taken`: the tailnet port HO[LO] uses already serves something else;
- * - `off`: ready, and not serving HO[LO] (`url`: where it would);
- * - `on`: serving HO[LO] at `url`.
- */
-export type TailnetState =
-  | { state: 'not-installed' }
-  | { state: 'not-running' }
-  | { state: 'signed-out'; url: string | null }
-  | { state: 'needs-approval' }
-  | { state: 'other-user' }
-  | { state: 'stopped' }
-  | { state: 'starting' }
-  | { state: 'no-https'; host: string }
-  | { state: 'port-taken'; url: string; serves: string }
-  | { state: 'off'; url: string }
-  | { state: 'on'; url: string };
 
 const json = (text: string): Record<string, unknown> | null => {
   try {
@@ -240,17 +224,6 @@ export async function readTailnet(run: Tailscale | null, ports: TailnetPorts): P
   return tailnetState(status, await run(['serve', 'status', '--json']), ports);
 }
 
-/** What turning HO[LO] on (or off) on the tailnet came to: a state, or why it couldn't. */
-export type TailnetChange =
-  | TailnetState
-  /** Linux: changing Serve needs root, or this user as Tailscale's operator (`command`, once). */
-  | { state: 'operator'; command: string }
-  /** Tailscale refused, saying `said`. */
-  | { state: 'failed'; said: string };
-
-/** The command that makes this user Tailscale's operator on Linux, once (Tailscale's own advice). */
-export const OPERATOR_COMMAND = 'sudo tailscale set --operator=$USER';
-
 /**
  * Serve HO[LO] on the tailnet. Where the tailnet has HTTPS certificates off, Tailscale prints a link to
  * turn them on and waits until they are: `onLink` gets it, and this waits too (at most `waitMs`, or until
@@ -262,7 +235,8 @@ export async function tailnetOn(
   o: { onLink?: (url: string) => void; waitMs?: number; signal?: AbortSignal } = {},
 ): Promise<TailnetChange> {
   const now = await readTailnet(run, ports);
-  if (!run || (now.state !== 'off' && now.state !== 'no-https')) return now;
+  // (stopped while it looked: nothing is started)
+  if (!run || (now.state !== 'off' && now.state !== 'no-https') || o.signal?.aborted) return now;
   let link: string | null = null;
   let heard = '';
   const said = await run(['serve', '--bg', `--https=${ports.https}`, serveTarget(ports)], {
@@ -301,14 +275,6 @@ export async function tailnetOff(run: Tailscale | null, ports: TailnetPorts): Pr
   }
   return readTailnet(run, ports);
 }
-
-/** Where to get Tailscale for this computer. */
-export const tailscaleDownload = (platform: NodeJS.Platform = process.platform): string =>
-  platform === 'win32'
-    ? 'https://tailscale.com/download/windows'
-    : platform === 'darwin'
-      ? 'https://tailscale.com/download/mac'
-      : 'https://tailscale.com/download/linux';
 
 /**
  * What to tell someone at this computer's terminal about a state or a change, line by line: what it

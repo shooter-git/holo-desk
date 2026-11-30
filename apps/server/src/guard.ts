@@ -136,7 +136,13 @@ function listed(url: URL, allowedHosts: readonly string[]): boolean {
 /** The paths the guard covers: the live channel and everything of the agent's. */
 export function guardedPath(url: string): boolean {
   const path = url.split('?')[0] ?? '';
-  return path === '/api/live' || path === '/api/agent' || path.startsWith('/api/agent/');
+  return (
+    path === '/api/live' ||
+    path === '/api/agent' ||
+    path.startsWith('/api/agent/') ||
+    // Settings › Other devices (host-devices.ts)
+    path.startsWith('/api/host/')
+  );
 }
 
 /**

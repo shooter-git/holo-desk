@@ -1,0 +1,130 @@
+/**
+ * The runner's part in Settings › Other devices: the server runs no commands, so the runner, on the
+ * computer HO[LO] runs on, reads and drives Tailscale when the server asks (`host-tailnet`: `look`,
+ * `on`, `off`, `cancel`), and says where things stand (`host-tailnet-state`) after each look, as a
+ * change starts, when Tailscale gives a link to follow, and when the change is done.
+ */
+import type { TailnetChange, TailnetState } from './tailnet-state.ts';
+import {
+  findTailscale,
+  readTailnet,
+  type Tailscale,
+  tailnetOff,
+  tailnetOn,
+  tailnetPorts,
+  tailscale,
+} from './tailscale.ts';
+
+/** What the runner says. */
+export interface TailnetReport {
+  type: 'host-tailnet-state';
+  /** The ask (its `id`) this answers, if any: its look, or the start of its change. */
+  answers?: string;
+  state: TailnetState;
+  /** Why the last change didn't happen (the operator setting on Linux, or Tailscale's refusal); null: none. */
+  problem: Extract<TailnetChange, { state: 'operator' | 'failed' }> | null;
+  /** A link Tailscale gave while a change waits for it to be followed (turning HTTPS certificates on). */
+  link: string | null;
+  /** The change under way, if any. */
+  working: 'on' | 'off' | null;
+  /** The host's, as Node names it (the words differ: Linux has commands, the others an app). */
+  platform: string;
+}
+
+export interface TailnetRunnerOptions {
+  env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
+  /** Where Tailscale's command is (looked for each time: it may be installed while HO[LO] runs). */
+  find?: () => string | null;
+  /** How it's run (tests stand in for it). */
+  run?: (bin: string) => Tailscale;
+}
+
+export function tailnetRunner(send: (msg: TailnetReport) => void, o: TailnetRunnerOptions = {}) {
+  const env = o.env ?? process.env;
+  const platform = o.platform ?? process.platform;
+  const find = o.find ?? (() => findTailscale(env, platform));
+  const make = o.run ?? tailscale;
+  const ports = tailnetPorts(env);
+  let working: TailnetReport['working'] = null;
+  let link: string | null = null;
+  let problem: TailnetReport['problem'] = null;
+  /** The state a problem was found in: once it's another, the problem is old news. */
+  let problemIn: TailnetState['state'] | null = null;
+  let stop: AbortController | null = null;
+
+  const run = (): Tailscale | null => {
+    const bin = find();
+    return bin ? make(bin) : null;
+  };
+  // one report at a time, in the order asked, so none says older news than the one before it
+  let reports: Promise<void> = Promise.resolve();
+  const report = (state?: TailnetState, answers?: string): Promise<void> => {
+    reports = reports.then(async () => {
+      const now = state ?? (await readTailnet(run(), ports));
+      if (problem && now.state !== problemIn) problem = null;
+      send({
+        type: 'host-tailnet-state',
+        ...(answers ? { answers } : {}),
+        state: now,
+        problem,
+        link,
+        working,
+        platform,
+      });
+    });
+    return reports;
+  };
+
+  const change = async (action: 'on' | 'off', answers?: string) => {
+    working = action;
+    link = null;
+    problem = null;
+    stop = new AbortController();
+    await report(undefined, answers);
+    let done: TailnetChange;
+    try {
+      done =
+        action === 'on'
+          ? await tailnetOn(run(), ports, {
+              signal: stop.signal,
+              onLink: (url) => {
+                link = url;
+                void report();
+              },
+            })
+          : await tailnetOff(run(), ports);
+    } catch (err) {
+      done = { state: 'failed', said: err instanceof Error ? err.message : String(err) };
+    }
+    working = null;
+    stop = null;
+    link = null;
+    if (done.state === 'operator' || done.state === 'failed') {
+      problem = done;
+      const now = await readTailnet(run(), ports);
+      problemIn = now.state;
+      await report(now);
+    } else await report(done);
+  };
+
+  return {
+    /** What the runner's hello adds to its caps: it can do this. */
+    caps: { tailnet: true } as const,
+    /** Whether `msg` was for it (it's then handled; the answer comes as a `host-tailnet-state`). */
+    handle(msg: Record<string, unknown>): boolean {
+      if (msg.type !== 'host-tailnet') return false;
+      const action = msg.action;
+      const answers = typeof msg.id === 'string' && msg.id.length <= 64 ? msg.id : undefined;
+      // stopping a change: its end is the answer; with none under way, where things stand
+      if (action === 'cancel' && stop) {
+        const asked = answers;
+        stop.abort();
+        if (asked) void report(undefined, asked);
+      } else if ((action === 'on' || action === 'off') && !working) void change(action, answers);
+      // a look, or a change asked while another is under way: where things stand
+      else void report(undefined, answers);
+      return true;
+    },
+  };
+}

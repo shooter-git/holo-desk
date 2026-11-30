@@ -4,8 +4,9 @@
  * cli-config.json are read, and `--model` can't become their default model), the workspace's own MCP
  * config and permissions (HO[LO]'s tools allowed; shell, reading, writing and fetching denied), the
  * hidden `--allowed-tools` that leaves the model only the MCP meta-tools, and `--disable-auto-update`.
- * The sign-in stays readable on Linux through XDG_CONFIG_HOME (~/.config/cursor/auth.json); elsewhere
- * it lives under the real home, so Cursor is offered on Linux only until that's checked.
+ * The sign-in stays readable outside the home: on Linux through XDG_CONFIG_HOME
+ * (~/.config/cursor/auth.json), on Windows through APPDATA (%APPDATA%\Cursor\auth.dpapi). On macOS it
+ * lives under the real home, so Cursor isn't offered there until that's checked.
  *
  * Tripwire: any tool call other than HO[LO]'s MCP calls (and the meta-tool that looks them up), and
  * any MCP call refused. Its worker daemon outlives a run, so the process group goes after every run.
@@ -24,7 +25,7 @@ import {
   type Spec,
   serverFor,
 } from './adapter.ts';
-import { harnessEnv } from './env.ts';
+import { harnessEnv, homeEnv } from './env.ts';
 import { candidates, capture, findBinary, home, windowsDir } from './process.ts';
 import type { Harness, Job } from './types.ts';
 import { cursorFiles, privateDir } from './workspace.ts';
@@ -54,14 +55,20 @@ export function cursorArgs(
 }
 
 /**
- * Cursor's environment for a run or a probe: `home` as HOME (and its config folder there), the real
- * XDG_CONFIG_HOME so the sign-in is found, and the other XDG folders inside `home` too.
+ * Cursor's environment for a run or a probe: `home` as its home (and its config folder there), and the
+ * XDG folders but the config one inside `home` too. The sign-in is found where it is: on Linux through
+ * the real XDG_CONFIG_HOME, on Windows through APPDATA, which stays the user's.
  */
-export function cursorEnv(home: string, env: NodeJS.ProcessEnv): Record<string, string> {
+export function cursorEnv(
+  home: string,
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
+): Record<string, string> {
   const realHome = env.HOME?.trim() || (process.env.HOME ?? '');
   return {
-    HOME: home,
-    XDG_CONFIG_HOME: env.XDG_CONFIG_HOME?.trim() || join(realHome, '.config'),
+    ...homeEnv(home, platform),
+    // Windows' Cursor keeps its sign-in in APPDATA, whatever XDG_CONFIG_HOME says
+    ...(platform === 'win32' ? {} : { XDG_CONFIG_HOME: env.XDG_CONFIG_HOME?.trim() || join(realHome, '.config') }),
     CURSOR_CONFIG_DIR: join(home, '.cursor'),
     XDG_CACHE_HOME: join(home, '.cache'),
     XDG_DATA_HOME: join(home, '.local', 'share'),
@@ -232,7 +239,7 @@ export function cursorSpec(): Spec {
   const probeDir = (ctx: Context) => privateDir(join(ctx.root, '.probe'));
   const probe = (ctx: Context) => ({
     cwd: probeDir(ctx),
-    env: harnessEnv('cursor', cursorEnv(probeHome(ctx), ctx.env), ctx.env, ctx.platform),
+    env: harnessEnv('cursor', cursorEnv(probeHome(ctx), ctx.env, ctx.platform), ctx.env, ctx.platform),
   });
   const sandboxKey = 'sandbox:cursor';
   // models() and defaults() read the same list, asked for together at each look: one `models` serves both
@@ -284,10 +291,10 @@ export function cursorSpec(): Spec {
       return auth && plan ? { ...auth, plan } : auth;
     },
     async sealed(ctx) {
-      if (ctx.platform !== 'linux')
+      if (ctx.platform !== 'linux' && ctx.platform !== 'win32')
         return {
           sealed: false,
-          reason: 'HO[LO] keeps Cursor’s own settings out of a run on Linux only, so far',
+          reason: 'HO[LO] keeps Cursor’s own settings out of a run on Linux and Windows only, so far',
         };
       const memory = remember(ctx.root);
       const known = memory.get<{ version: string; sealed: boolean; reason?: string; probe?: number }>('sealed:cursor');
@@ -365,7 +372,7 @@ export function cursorSpec(): Spec {
       if (!job.model) rmSync(join(privateHome, '.cursor', 'cli-config.json'), { force: true });
       const known = remember(ctx.root).get<{ version: string | null; works: boolean }>(sandboxKey);
       const sandbox = known && known.version === ctx.version && !known.works ? 'disabled' : 'enabled';
-      return { args: cursorArgs(job, sandbox), env: cursorEnv(privateHome, ctx.env) };
+      return { args: cursorArgs(job, sandbox), env: cursorEnv(privateHome, ctx.env, ctx.platform) };
     },
     reader: cursorReader,
     // AGENTS.md is read when a conversation starts; a resumed one keeps the rules it began with (seen)

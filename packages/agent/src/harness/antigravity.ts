@@ -6,8 +6,8 @@
  * session-only settings that allow HO[LO]'s tools and deny shell, files and the web, in case a built-in
  * tool ever comes back; no slash commands or skills; a private HOME kept in the workspace (none of the
  * user's MCP servers, plugins, hooks, rules or settings), with a link to the sign-in file and the
- * update check marked done so it doesn't update itself. Offered on Linux only until the private home is
- * checked elsewhere.
+ * update check marked done so it doesn't update itself (on Windows the sign-in is in Credential Manager,
+ * whatever the home). Offered on Linux and Windows; on macOS not until the private home is checked there.
  *
  * Its `init` lists every built-in tool whatever the agent has, so it can't vouch for the seal: once per
  * version a probe that costs nothing (an agent naming a tool that doesn't exist, refused before any
@@ -46,7 +46,7 @@ import {
   type Spec,
   serverFor,
 } from './adapter.ts';
-import { harnessEnv } from './env.ts';
+import { harnessEnv, homeEnv } from './env.ts';
 import { type Captured, candidates, capture, findBinary, home, plain, windowsDir } from './process.ts';
 import type { AuthStatus, Harness, Job } from './types.ts';
 import {
@@ -130,12 +130,15 @@ export function antigravityArgs(
 }
 
 /**
- * Its environment for a run or a probe: `home` as HOME, and the XDG folders inside it. The keyring
- * (the session bus, by XDG_RUNTIME_DIR) stays the user's.
+ * Its environment for a run or a probe: `home` as its home, and the XDG folders inside it. The keyring
+ * (the session bus, by XDG_RUNTIME_DIR; Credential Manager on Windows) stays the user's.
  */
-export function antigravityEnv(privateHome: string): Record<string, string> {
+export function antigravityEnv(
+  privateHome: string,
+  platform: NodeJS.Platform = process.platform,
+): Record<string, string> {
   return {
-    HOME: privateHome,
+    ...homeEnv(privateHome, platform),
     XDG_CONFIG_HOME: join(privateHome, '.config'),
     XDG_CACHE_HOME: join(privateHome, '.cache'),
     XDG_DATA_HOME: join(privateHome, '.local', 'share'),
@@ -413,9 +416,10 @@ export function antigravityProbe(output: string): { sealed: boolean; reason?: st
   return null;
 }
 
-/** Where its installer gets a version: `<os>_<arch>`, as install.sh names them. */
+/** Where its installer gets a version: `<os>_<arch>`, as install.sh and install.ps1 name them. */
 export function antigravityPlatform(platform: NodeJS.Platform, arch: string = process.arch): string | null {
-  const os = platform === 'linux' ? 'linux' : platform === 'darwin' ? 'darwin' : null;
+  const os =
+    platform === 'linux' ? 'linux' : platform === 'darwin' ? 'darwin' : platform === 'win32' ? 'windows' : null;
   const cpu = arch === 'x64' ? 'amd64' : arch === 'arm64' ? 'arm64' : null;
   return os && cpu ? `${os}_${cpu}` : null;
 }
@@ -445,7 +449,7 @@ export function antigravitySpec(o: { startupMs?: number } = {}): Spec {
   };
   const probe = (ctx: Context, cwd = probeDir(ctx)) => ({
     cwd,
-    env: harnessEnv('antigravity', antigravityEnv(probeHome(ctx)), ctx.env, ctx.platform),
+    env: harnessEnv('antigravity', antigravityEnv(probeHome(ctx), ctx.platform), ctx.env, ctx.platform),
   });
   // --help, once per version (a new version is read at once)
   let help: { version: string | null; text: Promise<string> } | null = null;
@@ -524,8 +528,11 @@ export function antigravitySpec(o: { startupMs?: number } = {}): Spec {
     auth,
     limits,
     async sealed(ctx) {
-      if (ctx.platform !== 'linux')
-        return { sealed: false, reason: 'HO[LO] keeps Antigravity’s own settings out of a run on Linux only, so far' };
+      if (ctx.platform !== 'linux' && ctx.platform !== 'win32')
+        return {
+          sealed: false,
+          reason: 'HO[LO] keeps Antigravity’s own settings out of a run on Linux and Windows only, so far',
+        };
       const missing = antigravityMissing(await helpText(ctx));
       if (missing.length)
         return {
@@ -606,7 +613,7 @@ export function antigravitySpec(o: { startupMs?: number } = {}): Spec {
         TOOLS.map((t) => t.name),
       );
       antigravityHome(files.home, realHome(ctx));
-      return { args: antigravityArgs(job, variants), env: antigravityEnv(files.home) };
+      return { args: antigravityArgs(job, variants), env: antigravityEnv(files.home, ctx.platform) };
     },
     reader: antigravityReader,
     classify: antigravityClassify,

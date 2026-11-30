@@ -3,7 +3,8 @@
  * a new sign-in would have is looked through (an installer's folder, found without a restart), each
  * vendor's Windows folder is looked in, a launcher that can't be resolved doesn't hide a program
  * further on, and npm's and Cursor's .cmd launchers are run as what they start, never through cmd.
- * The launchers' texts are the vendors' own, as their Windows installers write them.
+ * The launchers' texts are the vendors' own, as their Windows installers write them. A private home
+ * there is USERPROFILE and its kin, replacing the runner's whatever their capitals.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,7 +14,7 @@ import { antigravitySpec } from '../src/harness/antigravity.ts';
 import { claudeSpec } from '../src/harness/claude.ts';
 import { codexSpec } from '../src/harness/codex.ts';
 import { cursorSpec } from '../src/harness/cursor.ts';
-import { allowed, harnessEnv } from '../src/harness/env.ts';
+import { allowed, harnessEnv, homeEnv } from '../src/harness/env.ts';
 import { candidates, findBinary, pathOf, resolveShim, signInPath, windowsDir } from '../src/harness/process.ts';
 
 const dirs: string[] = [];
@@ -81,6 +82,54 @@ describe('a harness’s environment on Windows', () => {
     );
     expect(env.Path).toBe('C:\\Windows\\System32;C:\\Tools');
     expect(env.OTHER).toBeUndefined();
+  });
+});
+
+describe('a private home on Windows', () => {
+  it('is USERPROFILE, with HOME, HOMEDRIVE and HOMEPATH to match, on a drive or a share', () => {
+    expect(homeEnv('D:\\HOLO\\agent\\home', 'win32')).toEqual({
+      USERPROFILE: 'D:\\HOLO\\agent\\home',
+      HOME: 'D:\\HOLO\\agent\\home',
+      HOMEDRIVE: 'D:',
+      HOMEPATH: '\\HOLO\\agent\\home',
+    });
+    expect(homeEnv('\\\\server\\share\\home', 'win32')).toMatchObject({
+      HOMEDRIVE: '\\\\server\\share',
+      HOMEPATH: '\\home',
+    });
+    expect(homeEnv('/srv/home', 'linux')).toEqual({ HOME: '/srv/home' });
+  });
+
+  it('replaces the runner’s own whatever their capitals, and leaves APPDATA and LOCALAPPDATA', () => {
+    const env = harnessEnv(
+      'cursor',
+      homeEnv('D:\\private', 'win32'),
+      {
+        UserProfile: 'D:\\real',
+        homedrive: 'D:',
+        HomePath: '\\real',
+        APPDATA: 'D:\\real\\AppData\\Roaming',
+        LOCALAPPDATA: 'D:\\real\\AppData\\Local',
+        Path: 'D:\\Tools',
+      },
+      'win32',
+    );
+    const home = Object.entries(env).filter(([k]) => /^(userprofile|home|homedrive|homepath)$/i.test(k));
+    expect(Object.fromEntries(home)).toEqual({
+      USERPROFILE: 'D:\\private',
+      HOME: 'D:\\private',
+      HOMEDRIVE: 'D:',
+      HOMEPATH: '\\private',
+    });
+    expect(env.APPDATA).toBe('D:\\real\\AppData\\Roaming');
+    expect(env.LOCALAPPDATA).toBe('D:\\real\\AppData\\Local');
+    // nothing else is touched: Windows' own Path stays, under its own name
+    expect(env.Path).toBe('D:\\Tools');
+    expect(env.PATH).toBeUndefined();
+    // elsewhere, names keep their capitals: nothing is taken for another
+    expect(harnessEnv('cursor', { HOME: '/private' }, { home: '/real', HOME: '/real' }, 'linux')).toMatchObject({
+      HOME: '/private',
+    });
   });
 });
 

@@ -10,6 +10,11 @@ export const OMR_IMAGE = 'ghcr.io/shooter-git/holo-desk:omr-stable';
 export interface Config {
   /** How HO[LO] was installed here: what it tells people to run (`holo …` or `pnpm …`). */
   install: Install;
+  /**
+   * The supervisor that started this server (an installed copy; HOLO_HOST_ID), said in /api/health, so it
+   * knows its own server from another HO[LO] on the same port.
+   */
+  hostId?: string;
   port: number;
   host: string;
   dataDir: string;
@@ -46,6 +51,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, inContainer = e
     throw new Error('An installed HO[LO] needs HOLO_DATA_DIR, an absolute path (its holo.env sets it)');
   return {
     install,
+    ...(env.HOLO_HOST_ID ? { hostId: env.HOLO_HOST_ID } : {}),
     port: Number(env.HOLO_PORT ?? 47800),
     // on this machine only; other devices come through Tailscale Serve (HTTPS)
     host: env.HOLO_HOST ?? '127.0.0.1',

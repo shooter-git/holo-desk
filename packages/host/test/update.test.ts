@@ -9,14 +9,18 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
+import { LAUNCH, launchOf } from '../src/launch.ts';
 import { layout, readPointer } from '../src/layout.ts';
 import { compareVersions, parseManifest, releaseBase } from '../src/manifest.ts';
 import {
+  answersAs,
   cleanup,
   copyHere,
   copyNote,
   downloadFile,
   fetchManifest,
+  health,
+  hereOf,
   preflight,
   prepare,
   readState,
@@ -82,12 +86,45 @@ describe('a release’s description', () => {
     expect(releaseBase({ HOLO_RELEASE_BASE: 'http://127.0.0.1:8080/r' })).toBe('http://127.0.0.1:8080/r/');
   });
 
+  it('is fetched over https only, except from this computer', async () => {
+    await expect(fetchManifest('http://example.com/releases/')).rejects.toThrow(/https only/);
+  });
+
+  it('names files beside where it was asked for, not where a redirect landed (GitHub’s latest/download/)', async () => {
+    const files: Record<string, string> = {
+      '/signed/abc/holo-release.json': JSON.stringify({
+        format: 'holo-release',
+        version: '2.0.0',
+        bundle: { url: 'holo-desk-2.0.0.tar.gz', sha256: SHA },
+        node: { version: '24', files: {} },
+      }),
+    };
+    const s = createServer((req, res) => {
+      if (req.url === '/latest/download/holo-release.json') {
+        res.writeHead(302, { location: '/signed/abc/holo-release.json?sig=1' });
+        return res.end();
+      }
+      const body = files[(req.url ?? '').split('?')[0] ?? ''];
+      if (body) return res.end(body);
+      res.statusCode = 404;
+      res.end();
+    });
+    await new Promise<void>((r) => s.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${(s.address() as AddressInfo).port}/latest/download/`;
+    try {
+      expect((await fetchManifest(base)).bundle.url).toBe(`${base}holo-desk-2.0.0.tar.gz`);
+    } finally {
+      await new Promise((r) => s.close(r));
+    }
+  });
+
   it('orders versions as numbers, a pre-release before its release', () => {
     expect(compareVersions('0.13.0', '0.9.40')).toBeGreaterThan(0);
     expect(compareVersions('0.12.2', '0.12.10')).toBeLessThan(0);
     expect(compareVersions('0.13.0-rc.1', '0.13.0')).toBeLessThan(0);
     expect(compareVersions('0.13.0-rc.2', '0.13.0-rc.10')).toBeLessThan(0);
     expect(compareVersions('v1.0.0', '1.0.0')).toBe(0);
+    expect(compareVersions('1.0.10+build.5', '1.0.9')).toBeGreaterThan(0);
   });
 });
 
@@ -135,20 +172,20 @@ const sha256Of = (b: Buffer) => {
 };
 
 describe('unpacking', () => {
-  it('unpacks whole, dropping leading folders when asked', () => {
+  it('unpacks whole, dropping leading folders when asked', async () => {
     const src = tempDir('holo-src-');
     mkdirSync(join(src, 'top', 'bin'), { recursive: true });
     writeFileSync(join(src, 'top', 'bin', 'x'), 'x');
     const archive = pack(src, join(tempDir('holo-arc-'), 'a.tar.gz'));
     const to = join(tempDir('holo-to-'), 'out');
-    unpack(archive, to, 2);
+    await unpack(archive, to, 2);
     expect(readFileSync(join(to, 'bin', 'x'), 'utf8')).toBe('x');
   });
 
-  it('leaves nothing behind when it can’t', () => {
+  it('leaves nothing behind when it can’t', async () => {
     const dir = tempDir('holo-bad-');
     writeFileSync(join(dir, 'a.tar.gz'), 'not an archive');
-    expect(() => unpack(join(dir, 'a.tar.gz'), join(dir, 'out'))).toThrow(/Couldn't unpack/);
+    await expect(unpack(join(dir, 'a.tar.gz'), join(dir, 'out'))).rejects.toThrow(/Couldn't unpack/);
     expect(readdirSync(dir)).toEqual(['a.tar.gz']);
   });
 });
@@ -203,12 +240,58 @@ describe('a release made ready here', () => {
   });
 });
 
+describe('this copy’s server', () => {
+  it('is only the one its supervisor started: another HO[LO] on the port isn’t it', async () => {
+    let says: Record<string, unknown> = { ok: true, version: '1.0.0', host: 'theirs' };
+    const s = createServer((_req, res) => res.end(JSON.stringify(says)));
+    await new Promise<void>((r) => s.listen(0, '127.0.0.1', r));
+    const port = (s.address() as AddressInfo).port;
+    try {
+      expect(await health(hereOf({ HOLO_PORT: String(port) }, 'mine'))).toBeNull();
+      says = { ok: true, version: '1.0.0' }; // Docker's or a checkout's: no supervisor of its own
+      expect(await answersAs(hereOf({ HOLO_PORT: String(port) }, 'mine'), '1.0.0', 0)).toBe(false);
+      says = { ok: true, version: '1.0.0', host: 'mine' };
+      expect(await answersAs(hereOf({ HOLO_PORT: String(port) }, 'mine'), '1.0.0', 0)).toBe(true);
+    } finally {
+      await new Promise((r) => s.close(r));
+    }
+  });
+
+  it('is asked where it listens: HOLO_HOST, unless that’s every address', () => {
+    expect(hereOf({})).toEqual({ port: 47800, host: '127.0.0.1' });
+    expect(hereOf({ HOLO_HOST: '0.0.0.0', HOLO_PORT: '9' })).toEqual({ port: 9, host: '127.0.0.1' });
+    expect(hereOf({ HOLO_HOST: '100.64.0.1' }, 'x')).toEqual({ port: 47800, host: '100.64.0.1', id: 'x' });
+  });
+});
+
 describe('before switching', () => {
-  it('loads a version once with its own Node: its supervisor, server and runner', () => {
+  it('loads a version once with its own Node: its supervisor, server and runner', async () => {
     const home = install('1.0.0', 1);
     standIn(layout(home).version('2.0.0'), '2.0.0', { broken: true });
-    expect(preflight(home, { version: '1.0.0', node: '24' })).toBeNull();
-    expect(preflight(home, { version: '2.0.0', node: '24' })).toMatch(/this version is broken/);
+    expect(await preflight(home, { version: '1.0.0', node: '24' })).toEqual({ ok: true });
+    const broken = await preflight(home, { version: '2.0.0', node: '24' });
+    expect(broken).toMatchObject({ ok: false, broken: true });
+    expect(broken.ok === false && broken.why).toMatch(/this version is broken/);
+    // one that couldn't be run at all isn't judged broken: it's tried again
+    expect(await preflight(home, { version: '1.0.0', node: 'missing' })).toMatchObject({ ok: false, broken: false });
+  });
+
+  it('starts a version as its release.json says, inside its folder only', () => {
+    const dir = tempDir('holo-launch-');
+    expect(launchOf(dir)).toEqual(LAUNCH);
+    writeFileSync(
+      join(dir, 'release.json'),
+      JSON.stringify({
+        version: '9.0.0',
+        launch: {
+          server: ['srv/main.ts', '--x'],
+          loader: '../../evil.cjs',
+          node: ['--inspect', 'bad'],
+          preflight: ['a.ts'],
+        },
+      }),
+    );
+    expect(launchOf(dir)).toEqual({ ...LAUNCH, server: ['srv/main.ts', '--x'], preflight: ['a.ts'] });
   });
 
   it('copies the songs’ database from here when no server is running', async () => {
@@ -250,7 +333,7 @@ describe('what the updater knows', () => {
     expect(readState(file)).toMatchObject({ previous: null, failed: ['2.0.0'] });
   });
 
-  it('removes what nothing names any more, and leaves what it can’t for next time', () => {
+  it('removes what nothing names any more, and leaves what it can’t for next time', async () => {
     const home = tempDir('holo-clean-');
     for (const d of [
       'versions/1.0.0',
@@ -263,13 +346,13 @@ describe('what the updater knows', () => {
     ]) {
       mkdirSync(join(home, d), { recursive: true });
     }
-    const gone = cleanup(
+    const gone = await cleanup(
       home,
       [
         { version: '2.0.0', node: '24' },
         { version: '1.0.0', node: '24' },
       ],
-      (path) => {
+      async (path) => {
         if (path.endsWith('0.9.0')) throw new Error('EBUSY');
         rmSync(path, { recursive: true, force: true });
       },
@@ -280,7 +363,7 @@ describe('what the updater knows', () => {
       'versions/3.0.0.part',
     ]);
     expect(readdirSync(join(home, 'versions')).sort()).toEqual(['0.9.0', '1.0.0', '2.0.0']);
-    expect(cleanup(home, [])).toEqual([]);
+    expect(await cleanup(home, [])).toEqual([]);
   });
 });
 
@@ -300,8 +383,8 @@ describe('updating while HO[LO] isn’t running', () => {
         previous: { version: '1.0.0', node: '24' },
         latest: '2.0.0',
       });
-      // again: nothing more to do
-      writeFileSync(L.current, '2.0.0 24\n');
+      // once it's been seen running (trial cleared), again: nothing more to do
+      rmSync(L.trial);
       expect(await updateHere(home, { env: { HOLO_RELEASE_BASE: r.base } })).toMatchObject({ result: 'up to date' });
     } finally {
       await r.close();
@@ -322,6 +405,21 @@ describe('updating while HO[LO] isn’t running', () => {
     } finally {
       await r.close();
     }
+  });
+
+  it('refuses to update a version not yet seen running, and a rollback puts back the one before it', async () => {
+    const home = install('2.0.0', 1);
+    const L = layout(home);
+    standIn(L.version('1.0.0'), '1.0.0');
+    writeFileSync(L.trial, '1.0.0 24\n');
+    writeState(L.state, { trying: '2.0.0', previous: { version: '1.0.0', node: '24' } });
+    expect(await updateHere(home, { env: { HOLO_RELEASE_BASE: 'http://127.0.0.1:9/' } })).toMatchObject({
+      result: 'failed',
+    });
+    expect(rollbackHere(home)).toMatchObject({ result: 'ready', version: '1.0.0' });
+    expect(readPointer(L.current)?.version).toBe('1.0.0');
+    expect(existsSync(L.trial)).toBe(false);
+    expect(readState(L.state)).toMatchObject({ trying: null, failed: ['2.0.0'] });
   });
 
   it('goes back to the version before, which then waits for a start, and skips the one left', () => {

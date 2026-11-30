@@ -234,6 +234,8 @@ export async function buildApp(
       build,
       // how HO[LO] was installed here (installer, docker, checkout): what the studio tells people to run
       install: config.install,
+      // the supervisor that started it (an installed copy's): how it knows its own server from another
+      ...(config.hostId ? { host: config.hostId } : {}),
       // a studio playing or recording, a bounce the host is making, or a request the agent is working
       // on: an update waits for it (tools/update.mjs)
       busy: editor?.playing === true || editor?.recording === true || bounces.busy() || agent.jobs.working(),

@@ -7,7 +7,7 @@
  *
  * Only Node's own modules here (the supervisor imports this, and must start whatever else is broken).
  */
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
@@ -21,12 +21,14 @@ import {
   statfsSync,
   statSync,
 } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { request } from 'node:http';
 import { join } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { launchOf } from './launch.ts';
 import { layout, NAME, type Pointer, readEnvFile, readPointer, writeAtomic, writePointer } from './layout.ts';
-import { type Download, type Manifest, parseManifest, platformKey, releaseBase } from './manifest.ts';
+import { allowed, type Download, type Manifest, parseManifest, platformKey, releaseBase } from './manifest.ts';
 
 /** What the updater knows, in state.json. */
 export interface UpdateState {
@@ -90,7 +92,9 @@ const said = (err: unknown) => (err instanceof Error ? err.message : String(err)
 
 /** The release on offer at `base` (its holo-release.json). */
 export async function fetchManifest(base: string, timeoutMs = 60_000): Promise<Manifest> {
-  const url = new URL('holo-release.json', base).href;
+  const where = new URL('holo-release.json', base);
+  if (!allowed(where)) throw new Error(`Releases are looked for over https only (or on this computer): ${where.href}`);
+  const url = where.href;
   let res: Response;
   try {
     res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs), redirect: 'follow' });
@@ -98,7 +102,9 @@ export async function fetchManifest(base: string, timeoutMs = 60_000): Promise<M
     throw new Error(`Couldn't reach ${url}: ${said(err)}`);
   }
   if (!res.ok) throw new Error(`${url} answered ${res.status}`);
-  return parseManifest(await res.text(), res.url || url);
+  // a name in it is a file of the release, beside it: never beside wherever a redirect landed (GitHub's
+  // latest/download/ answers from a signed address of its own)
+  return parseManifest(await res.text(), url);
 }
 
 /**
@@ -140,24 +146,82 @@ export async function downloadFile(d: Download, to: string, timeoutMs = 30 * 60_
 const tarProgram = (platform: NodeJS.Platform) =>
   platform === 'win32' ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
 
+/** How a program run here went. */
+interface Ran {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+  /** It couldn't be started, or didn't finish in time: nothing to judge by. */
+  unfinished: string | null;
+}
+
+/** Run a program without holding up this process (the supervisor answers meanwhile). */
+function run(
+  file: string,
+  args: string[],
+  o: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs: number },
+): Promise<Ran> {
+  return new Promise((resolve) => {
+    let stdout = '';
+    let stderr = '';
+    let unfinished: string | null = null;
+    const child = spawn(file, args, { cwd: o.cwd, env: o.env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    child.stdout.setEncoding('utf8').on('data', (d: string) => {
+      stdout += d;
+    });
+    child.stderr.setEncoding('utf8').on('data', (d: string) => {
+      stderr += d;
+    });
+    const timer = setTimeout(() => {
+      unfinished = `it didn't finish within ${Math.round(o.timeoutMs / 1000)} s`;
+      child.kill('SIGKILL');
+    }, o.timeoutMs);
+    child.on('error', (err) => {
+      unfinished ??= `it couldn't be started: ${err.message}`;
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolve({ code, stdout, stderr, unfinished });
+    });
+  });
+}
+
+const removeTree = (path: string) => rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+
+/** A rename, tried again for a few seconds while Windows refuses it (a scan of what was just unpacked). */
+async function renameSoon(from: string, to: string): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      renameSync(from, to);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code ?? '';
+      if (attempt >= 20 || !['EPERM', 'EBUSY', 'EACCES'].includes(code)) throw err;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
+}
+
 /**
  * An archive unpacked into `dir`, whole or not at all: into `<dir>.part`, renamed once it's all there.
  * `strip` drops that many leading folders from each name (Node's archives have one).
  */
-export function unpack(archive: string, dir: string, strip = 0, platform: NodeJS.Platform = process.platform): void {
+export async function unpack(
+  archive: string,
+  dir: string,
+  strip = 0,
+  platform: NodeJS.Platform = process.platform,
+): Promise<void> {
   const part = `${dir}.part`;
-  rmSync(part, { recursive: true, force: true, maxRetries: 3 });
+  await removeTree(part);
   mkdirSync(part, { recursive: true });
-  const r = spawnSync(
-    tarProgram(platform),
-    ['-xf', archive, '-C', part, ...(strip ? [`--strip-components=${strip}`] : [])],
-    { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] },
-  );
-  if (r.status !== 0) {
-    rmSync(part, { recursive: true, force: true, maxRetries: 3 });
-    throw new Error(`Couldn't unpack ${archive}: ${(r.stderr || r.error?.message || `tar exited ${r.status}`).trim()}`);
+  const args = ['-xf', archive, '-C', part, ...(strip ? [`--strip-components=${strip}`] : [])];
+  const r = await run(tarProgram(platform), args, { timeoutMs: 10 * 60_000 });
+  if (r.code !== 0 || r.unfinished) {
+    await removeTree(part);
+    throw new Error(`Couldn't unpack ${archive}: ${(r.unfinished ?? (r.stderr || `tar exited ${r.code}`)).trim()}`);
   }
-  renameSync(part, dir);
+  await renameSoon(part, dir);
 }
 
 /** The archive type a url names, as its file's ending (tar tells them apart by what's in them anyway). */
@@ -193,8 +257,8 @@ export async function prepare(
     say(`Downloading Node ${m.node.version}`);
     const archive = join(downloads, `node-${m.node.version}${ending(file.url)}`);
     await downloadFile(file, archive);
-    rmSync(L.nodeDir(m.node.version), { recursive: true, force: true, maxRetries: 3 });
-    unpack(archive, L.nodeDir(m.node.version), 1, platform);
+    await removeTree(L.nodeDir(m.node.version));
+    await unpack(archive, L.nodeDir(m.node.version), 1, platform);
     rmSync(archive, { force: true });
     if (!existsSync(L.node(m.node.version, platform)))
       throw new Error(`Node ${m.node.version}'s download has no Node in it`);
@@ -203,78 +267,103 @@ export async function prepare(
     say(`Downloading HO[LO] ${m.version}`);
     const archive = join(downloads, `holo-desk-${m.version}.tar.gz`);
     await downloadFile(m.bundle, archive);
-    rmSync(L.version(m.version), { recursive: true, force: true, maxRetries: 3 });
-    unpack(archive, L.version(m.version), 0, platform);
+    await removeTree(L.version(m.version));
+    await unpack(archive, L.version(m.version), 0, platform);
     rmSync(archive, { force: true });
     if (bundleVersion(L.version(m.version)) !== m.version) {
-      rmSync(L.version(m.version), { recursive: true, force: true, maxRetries: 3 });
+      await removeTree(L.version(m.version));
       throw new Error(`The download of HO[LO] ${m.version} is some other version`);
     }
   }
   return { version: m.version, node: m.node.version };
 }
 
-/** What a preflight loads: the supervisor first (what nothing would recover from), the server, the runner. */
+/** What a preflight runs: each of the version's launch.preflight files imported, in order. */
 const PREFLIGHT = `import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-const dir = process.argv[1];
-for (const f of ['packages/host/src/supervisor.ts', 'apps/server/src/app.ts', 'packages/cli/src/runner.ts']) {
-  await import(pathToFileURL(join(dir, f)).href);
-}
+const [dir, files] = process.argv.slice(1);
+for (const f of JSON.parse(files)) await import(pathToFileURL(join(dir, f)).href);
 console.log('loaded');
 `;
 
 /**
- * A version loaded once with its own Node and loader, before anything switches to it: its supervisor,
- * server and runner, and everything they import. Null when it loads; else what went wrong.
+ * How loading a version once went. `broken`: it ran, and failed (it's never switched to, and skipped
+ * from then on); otherwise it couldn't be checked this time (slow, a scan holding its files), and is
+ * tried again at the next look.
  */
-export function preflight(
+export type Preflight = { ok: true } | { ok: false; broken: boolean; why: string };
+
+/**
+ * A version loaded once with its own Node and loader, before anything switches to it: its supervisor,
+ * server and runner (its launch's preflight), and everything they import.
+ */
+export async function preflight(
   home: string,
   p: Pointer,
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
-): string | null {
+): Promise<Preflight> {
   const L = layout(home);
   const dir = L.version(p.version);
-  const r = spawnSync(
-    L.node(p.node, platform),
-    [
-      '--require',
-      join(dir, 'packages', 'host', 'src', 'loader.cjs'),
-      '--disable-warning=ExperimentalWarning',
-      '--input-type=module',
-      '-e',
-      PREFLIGHT,
-      dir,
-    ],
-    { cwd: dir, encoding: 'utf8', env, timeout: 120_000, windowsHide: true },
-  );
-  if (r.status === 0 && r.stdout.includes('loaded')) return null;
-  const why = (r.stderr || r.stdout || r.error?.message || '').trim().split('\n').slice(0, 6).join('\n');
-  return why || `it exited ${r.status ?? r.signal}`;
+  const launch = launchOf(dir);
+  const args = ['--require', join(dir, launch.loader), ...launch.node, '--input-type=module', '-e', PREFLIGHT];
+  const r = await run(L.node(p.node, platform), [...args, dir, JSON.stringify(launch.preflight)], {
+    cwd: dir,
+    env,
+    timeoutMs: 180_000,
+  });
+  if (r.unfinished) return { ok: false, broken: false, why: r.unfinished };
+  if (r.code === 0 && r.stdout.includes('loaded')) return { ok: true };
+  const why = (r.stderr || r.stdout).trim().split('\n').slice(0, 6).join('\n');
+  return { ok: false, broken: true, why: why || `it exited ${r.code}` };
 }
 
-/** What the server here says of itself (/api/health), or null when it doesn't answer. */
+/**
+ * Where this copy's server answers (HOLO_PORT; HOLO_HOST unless it's every address), and the supervisor
+ * that started it: a server there that says another (Docker's, a checkout's on the same port) isn't it.
+ */
+export interface Here {
+  port: number;
+  host: string;
+  id?: string;
+}
+
+export function hereOf(env: NodeJS.ProcessEnv, id?: string): Here {
+  const host = env.HOLO_HOST?.trim();
+  return {
+    port: Number(env.HOLO_PORT) || 47800,
+    host: !host || host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host,
+    ...(id ? { id } : {}),
+  };
+}
+
+/** What the server here says of itself (/api/health). */
 export interface Health {
   ok?: boolean;
   version?: string;
   busy?: boolean;
+  install?: string;
+  host?: string;
 }
 
-export async function health(port: number, timeoutMs = 5000): Promise<Health | null> {
+/** This copy's server's health; null when nothing answers, or what answers is another HO[LO]. */
+export async function health(here: Here, timeoutMs = 5000): Promise<Health | null> {
+  const host = here.host.includes(':') ? `[${here.host}]` : here.host;
   try {
-    const res = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(timeoutMs) });
-    return res.ok ? ((await res.json()) as Health) : null;
+    const res = await fetch(`http://${host}:${here.port}/api/health`, { signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) return null;
+    const h = (await res.json()) as Health;
+    return here.id && h.host !== here.id ? null : h;
   } catch {
     return null;
   }
 }
 
-/** Whether the server here answers as `version` before `ms` is up. */
-export async function answersAs(port: number, version: string, ms: number, every = 2000): Promise<boolean> {
+/** Whether this copy's server answers as `version` before `ms` is up. */
+export async function answersAs(here: Here, version: string, ms: number, every = 2000): Promise<boolean> {
   const end = Date.now() + ms;
   for (;;) {
-    const h = await health(port);
+    const h = await health(here);
     if (h?.ok === true && h.version === version) return true;
     if (Date.now() >= end) return false;
     await new Promise((r) => setTimeout(r, every));
@@ -387,11 +476,11 @@ function post(
  * Never fatal: an update goes on without one, saying so. The line for the log.
  */
 export async function copyFirst(
-  port: number,
+  here: Here,
   dataDir: string,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<string | null> {
-  if ((await health(port))?.ok === true) {
+  if ((await health(here))?.ok === true) {
     let key = env.HOLO_RUNNER_KEY?.trim() || '';
     try {
       key ||= readFileSync(join(dataDir, 'runner.key'), 'utf8').trim();
@@ -401,7 +490,8 @@ export async function copyFirst(
     if (!key)
       return `No copy of the songs’ database (the runner key couldn’t be read in ${dataDir}): updating without one`;
     try {
-      const res = await post(`http://127.0.0.1:${port}/api/backup`, { 'x-holo-runner-key': key }, 30 * 60_000);
+      const host = here.host.includes(':') ? `[${here.host}]` : here.host;
+      const res = await post(`http://${host}:${here.port}/api/backup`, { 'x-holo-runner-key': key }, 30 * 60_000);
       return copyNote(res.status, res.body as Parameters<typeof copyNote>[1]);
     } catch (err) {
       return `No copy of the songs’ database (the server didn’t answer for it: ${said(err)}): updating without one`;
@@ -414,11 +504,15 @@ export async function copyFirst(
  * What no pointer names any more, removed: versions, Node versions, half-made folders and downloads. One
  * that can't be removed now (a file in use, on Windows) is left for the next time. What went.
  */
-export function cleanup(home: string, keep: readonly Pointer[], remove: (path: string) => void = removeDir): string[] {
+export async function cleanup(
+  home: string,
+  keep: readonly Pointer[],
+  remove: (path: string) => Promise<void> = removeTree,
+): Promise<string[]> {
   if (keep.length === 0) return [];
   const L = layout(home);
   const gone: string[] = [];
-  const sweep = (dir: string, kept: Set<string>) => {
+  const sweep = async (dir: string, kept: Set<string>) => {
     let names: string[] = [];
     try {
       names = readdirSync(dir);
@@ -428,20 +522,18 @@ export function cleanup(home: string, keep: readonly Pointer[], remove: (path: s
     for (const name of names) {
       if (kept.has(name)) continue;
       try {
-        remove(join(dir, name));
+        await remove(join(dir, name));
         gone.push(join(dir, name));
       } catch {
         // in use: next time
       }
     }
   };
-  sweep(L.versions, new Set(keep.map((p) => p.version)));
-  sweep(join(home, 'node'), new Set(keep.map((p) => p.node)));
-  sweep(join(home, 'downloads'), new Set());
+  await sweep(L.versions, new Set(keep.map((p) => p.version)));
+  await sweep(join(home, 'node'), new Set(keep.map((p) => p.node)));
+  await sweep(join(home, 'downloads'), new Set());
   return gone;
 }
-
-const removeDir = (path: string) => rmSync(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
 
 /**
  * `holo host update` with HO[LO] not running: the latest release downloaded, checked and loaded once, the
@@ -457,6 +549,12 @@ export async function updateHere(
   const env = { ...readEnvFile(L.env), ...(o.env ?? process.env) };
   const current = readPointer(L.current);
   if (!current) return { result: 'failed', note: `HO[LO] isn't installed in ${home}` };
+  if (readPointer(L.trial)) {
+    return {
+      result: 'failed',
+      note: `HO[LO] ${current.version} hasn't been seen running here yet: start HO[LO] (holo host start) so it's checked, then update`,
+    };
+  }
   let m: Manifest;
   try {
     m = await fetchManifest(releaseBase(env));
@@ -472,13 +570,15 @@ export async function updateHere(
   } catch (err) {
     return { result: 'failed', version: m.version, note: `HO[LO] ${m.version} couldn't be downloaded: ${said(err)}` };
   }
-  const broken = preflight(home, target, env, platform);
-  if (broken) {
-    writeState(L.state, { failed: withFailed(readState(L.state), m.version) });
+  const loaded = await preflight(home, target, env, platform);
+  if (!loaded.ok) {
+    if (loaded.broken) writeState(L.state, { failed: withFailed(readState(L.state), m.version) });
     return {
       result: 'failed',
       version: m.version,
-      note: `HO[LO] ${m.version} doesn't load here, so it isn't started: ${broken}`,
+      note: loaded.broken
+        ? `HO[LO] ${m.version} doesn't load here, so it isn't started: ${loaded.why}`
+        : `HO[LO] ${m.version} couldn't be checked this time (${loaded.why}): try again`,
     };
   }
   const copy = await copyHere(env.HOLO_DATA_DIR || L.data);
@@ -492,6 +592,19 @@ export function rollbackHere(home: string, platform: NodeJS.Platform = process.p
   const current = readPointer(L.current);
   const prev = readState(L.state).previous;
   if (!current) return { result: 'failed', note: `HO[LO] isn't installed in ${home}` };
+  // a version switched to and never seen running: back to the one it took over from, which ran
+  const trial = readPointer(L.trial);
+  if (trial && trial.version !== current.version) {
+    writeState(L.state, {
+      trying: null,
+      failed: withFailed(readState(L.state), current.version),
+      previous: null,
+      note: `Back on HO[LO] ${trial.version}, as asked`,
+    });
+    writePointer(L.current, trial);
+    rmSync(L.trial, { force: true });
+    return { result: 'ready', version: trial.version, note: `HO[LO] ${trial.version} is back, and starts with HO[LO]` };
+  }
   if (!prev || !existsSync(L.version(prev.version)) || !existsSync(L.node(prev.node, platform))) {
     return { result: 'failed', note: 'There’s no earlier version here to go back to' };
   }

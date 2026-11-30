@@ -61,6 +61,8 @@ export interface StandIn {
   silent?: boolean;
   /** The server's code doesn't load (a preflight finds it). */
   broken?: boolean;
+  /** The server takes a second to stop when asked. */
+  slowStop?: boolean;
 }
 
 /**
@@ -83,7 +85,7 @@ const home = process.env.HOLO_HOME;
 const server = createServer((req, res) => {
   if (req.url === '/api/health') {
     res.setHeader('content-type', 'application/json');
-    return res.end(JSON.stringify({ ok: true, version: ${JSON.stringify(o.silent ? 'someone else' : version)}, busy: existsSync(join(home, 'busy')) }));
+    return res.end(JSON.stringify({ ok: true, version: ${JSON.stringify(o.silent ? 'someone else' : version)}, busy: existsSync(join(home, 'busy')), install: 'installer', host: process.env.HOLO_HOST_ID }));
   }
   if (req.url === '/api/backup' && req.method === 'POST') {
     const key = readFileSync(join(process.env.HOLO_DATA_DIR, 'runner.key'), 'utf8').trim();
@@ -96,7 +98,7 @@ const server = createServer((req, res) => {
   res.end();
 });
 server.listen(Number(process.env.HOLO_PORT), '127.0.0.1', () => console.log('server up', ${JSON.stringify(version)}));
-const stop = () => server.close(() => process.exit(0));
+const stop = () => setTimeout(() => server.close(() => process.exit(0)), ${o.slowStop ? 1000 : 0});
 process.on('message', (m) => m === 'stop' && stop());
 process.once('disconnect', stop);
 `,

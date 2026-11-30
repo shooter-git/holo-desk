@@ -34,6 +34,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
+import { LAUNCH } from '../packages/host/src/launch.ts';
 import { engineSource, STAMP_FILE } from '../packages/music/src/identity.ts';
 
 const root = resolve(import.meta.dirname, '..');
@@ -196,7 +197,8 @@ const commit = git('rev-parse', 'HEAD');
 const date = git('log', '-1', '--format=%cI');
 writeFileSync(
   join(stage, 'release.json'),
-  `${JSON.stringify({ format: 'holo-bundle', version, commit, date, node: process.versions.node, engine: source }, null, 2)}\n`,
+  // launch: how an installed copy's supervisor starts this version (packages/host/src/launch.ts)
+  `${JSON.stringify({ format: 'holo-bundle', version, commit, date, node: process.versions.node, engine: source, launch: LAUNCH }, null, 2)}\n`,
 );
 
 // 7. it runs: the server, a host bounce (a fork and its Workers), the MCP server, the runner

@@ -17,7 +17,7 @@
  *
  * Only Node's own modules here: the supervisor imports this, and must start whatever else is broken.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { parseEnv } from 'node:util';
@@ -89,12 +89,28 @@ export function readPointer(file: string): Pointer | null {
   return version && node && NAME.test(version) && NAME.test(node) ? { version, node } : null;
 }
 
-/** Write a file whole or not at all (a temporary file renamed over it): a pointer is never half there. */
+/**
+ * Write a file whole or not at all (a temporary file renamed over it): a pointer is never half there. On
+ * Windows a file another program has open for a moment (an antivirus scan, say) refuses the rename: it's
+ * tried again for a second or so before giving up.
+ */
 export function writeAtomic(file: string, text: string, mode?: number): void {
   mkdirSync(dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
   writeFileSync(tmp, text, mode === undefined ? undefined : { mode });
-  renameSync(tmp, file);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      renameSync(tmp, file);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (attempt >= 10 || !['EPERM', 'EBUSY', 'EACCES'].includes(code ?? '')) {
+        rmSync(tmp, { force: true });
+        throw err;
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    }
+  }
 }
 
 export function writePointer(file: string, p: Pointer): void {

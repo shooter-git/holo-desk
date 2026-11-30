@@ -45,7 +45,7 @@ export function releaseBase(env: NodeJS.ProcessEnv = process.env): string {
 }
 
 /** Only https, except from this computer itself (a test, or releases served from a folder here). */
-function allowed(url: URL): boolean {
+export function allowed(url: URL): boolean {
   if (url.protocol === 'https:') return true;
   return url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
 }
@@ -98,7 +98,8 @@ export function parseManifest(text: string, base: string): Manifest {
  */
 export function compareVersions(a: string, b: string): number {
   const split = (v: string) => {
-    const [main = '', pre] = v.replace(/^v/, '').split(/-(.*)/s);
+    // (+build metadata never orders versions)
+    const [main = '', pre] = v.replace(/^v/, '').replace(/\+.*$/s, '').split(/-(.*)/s);
     return { main: main.split('.'), pre };
   };
   const part = (x: string | undefined, y: string | undefined): number => {

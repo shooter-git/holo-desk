@@ -148,8 +148,11 @@ async function waitSwitched(
   const end = Date.now() + ms;
   while (Date.now() < end) {
     const s = (await askHost(home, 'status', 2000)) as HostStatus | null;
-    if (s?.pid && s.version === version && !existsSync(L.trial)) return { running: s };
     const state = readState(L.state);
+    // confirmed: its server answered (no trial), and it isn't being put back
+    if (s?.pid && s.version === version && !existsSync(L.trial) && !state.trying && !state.failed.includes(version)) {
+      return { running: s };
+    }
     if (s?.pid && s.version !== version && !state.trying && state.failed.includes(version)) {
       return { back: state.note ?? `HO[LO] ${version} didn't start: back on ${s.version}` };
     }
@@ -159,9 +162,31 @@ async function waitSwitched(
 }
 
 /** `holo host update` / `rollback`: asked of the running supervisor, else done here for the next start. */
+/**
+ * A supervisor that runs but didn't answer just now (busy for a moment): its pid, else null. What looks
+ * stopped is only taken as stopped when this is null, so nothing is done beside a running one.
+ */
+function silentHost(home: string): number | null {
+  const host = readHostFile(layout(home).host);
+  return host && Number.isSafeInteger(host.pid) && alive(host.pid) && hostProcesses(home).includes(host.pid)
+    ? host.pid
+    : null;
+}
+
+/** How long a switch may take to be confirmed: the new version's wait twice over, and some. */
+const switchMs = () => {
+  const s = Number(process.env.HOLO_UPDATE_WAIT_S);
+  return ((Number.isFinite(s) && s > 0 ? s : 180) * 2 + 120) * 1000;
+};
+
 async function switchCommand(home: string, cmd: 'update' | 'rollback'): Promise<number> {
-  const running = (await askHost(home, 'status', 3000)) as HostStatus | null;
+  const running = (await askHost(home, 'status', 5000)) as HostStatus | null;
   if (!running?.pid) {
+    const pid = silentHost(home);
+    if (pid !== null) {
+      console.log(`HO[LO] is running (supervisor pid ${pid}) but didn't answer just now: try again in a moment`);
+      return 1;
+    }
     const r = cmd === 'update' ? await updateHere(home, { say: (line) => console.log(line) }) : rollbackHere(home);
     console.log(r.note);
     return r.result === 'failed' ? 1 : 0;
@@ -173,8 +198,11 @@ async function switchCommand(home: string, cmd: 'update' | 'rollback'): Promise<
     return 1;
   }
   console.log(r.note);
-  if (r.result !== 'switching' || !r.version) return r.result === 'failed' ? 1 : 0;
-  const after = await waitSwitched(home, r.version, 6 * 60_000);
+  if (r.result !== 'switching' || !r.version) {
+    // a rollback that has to wait didn't happen: only an update is taken up again by a look
+    return r.result === 'failed' || (r.result === 'waiting' && cmd === 'rollback') ? 1 : 0;
+  }
+  const after = await waitSwitched(home, r.version, switchMs());
   if (!after) {
     console.log("HO[LO]'s new version hasn't answered yet: see holo host logs host");
     return 1;
@@ -193,6 +221,13 @@ export async function hostCommand(args: string[], home = holoHome()): Promise<nu
   switch (sub) {
     case 'status': {
       const s = (await askHost(home, 'status')) as HostStatus | null;
+      const silent = s?.pid ? null : silentHost(home);
+      if (silent !== null) {
+        console.log(
+          `HO[LO] is running here (supervisor pid ${silent}), but didn't answer just now: it's busy for a moment`,
+        );
+        return 0;
+      }
       if (!s?.pid) {
         console.log(
           existsSync(L.current)

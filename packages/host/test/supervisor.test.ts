@@ -69,11 +69,12 @@ describe('the supervisor of an installed copy', () => {
     expect(first.children.map((c) => c.name)).toEqual(['server', 'runner']);
     expect(JSON.parse(readFileSync(join(home, 'host.json'), 'utf8'))).toMatchObject({ version: '1.0.0' });
 
-    // their output in their logs, with holo.env's settings and the runner's argument
-    await until(async () =>
-      readFileSync(join(home, 'logs', 'runner.log'), 'utf8').includes('runner up installer environment runner'),
-    );
-    expect(readFileSync(join(home, 'logs', 'server.log'), 'utf8')).toContain('server up installer environment');
+    // their output in their logs, with holo.env's settings and the runner's argument (each written once
+    // its process says it: waited for, both)
+    const logged = (name: string, text: string) =>
+      until(async () => readFileSync(join(home, 'logs', `${name}.log`), 'utf8').includes(text));
+    await logged('runner', 'runner up installer environment runner');
+    await logged('server', 'server up installer environment');
 
     // a child that ends is started again
     const server = first.children[0]?.pid as number;

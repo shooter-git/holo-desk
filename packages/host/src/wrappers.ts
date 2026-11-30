@@ -66,7 +66,8 @@ export function holoHostCmd(): string {
     'if exist "%HOLO_HOME%\\stopping" (del /f /q "%HOLO_HOME%\\stopping" >nul 2>&1 & exit /b 0)',
     `if "%CODE%"=="${RESTART_CODE}" (ping -n 2 127.0.0.1 >nul & goto run)`,
     'if "%CODE%"=="0" exit /b 0',
-    'if exist "%HOLO_HOME%\\trial" (move /y "%HOLO_HOME%\\trial" "%HOLO_HOME%\\current" >nul & goto run)',
+    // only once the old version is really back (a trial file that can't be moved ends this, rather than spin)
+    'if exist "%HOLO_HOME%\\trial" move /y "%HOLO_HOME%\\trial" "%HOLO_HOME%\\current" >nul && (ping -n 2 127.0.0.1 >nul & goto run)',
     'exit /b %CODE%',
     '',
   ].join('\r\n');
@@ -105,7 +106,7 @@ export function holoHostSh(): string {
     '  if [ -f "$HOLO_HOME/stopping" ]; then rm -f "$HOLO_HOME/stopping"; exit 0; fi',
     `  if [ "$code" -eq ${RESTART_CODE} ]; then sleep 1; continue; fi`,
     '  [ "$code" -eq 0 ] && exit 0',
-    '  if [ -f "$HOLO_HOME/trial" ]; then mv -f "$HOLO_HOME/trial" "$HOLO_HOME/current" && continue; fi',
+    '  if [ -f "$HOLO_HOME/trial" ] && mv -f "$HOLO_HOME/trial" "$HOLO_HOME/current"; then sleep 1; continue; fi',
     '  exit "$code"',
     'done',
     '',

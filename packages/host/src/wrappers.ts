@@ -4,7 +4,8 @@
  *   holo(.cmd)       the `holo` command: the current version's CLI, with the loader and holo.env;
  *   holo-host(.cmd)  started at sign-in: the current version's supervisor. Exit 75 means "start me
  *                    again" (an update switched versions); a crash while a new version is on trial puts
- *                    the old one back and starts that; 0 means stopped.
+ *                    the old one back and starts that; any other crash starts it again, up to 5 times in
+ *                    a row (HOLO_RESTART_WAIT seconds apart, 10); 0 means stopped.
  * No absolute paths in them (%~dp0, $0): the folder can be anywhere, its name in any language.
  */
 
@@ -49,8 +50,10 @@ export function holoCmd(): string {
 
 /**
  * At sign-in. After the supervisor ends: a `stopping` marker (a stop that had to end it by force) ends
- * this too; 75 starts it again (a second on, so nothing can spin); 0 ends; anything else puts back the
- * version on trial, if there is one, and starts that.
+ * this too; 75 starts it again (a second on, so nothing can spin); 0 ends; any other end puts back the
+ * version on trial, if there is one, and starts that; with none, it's a crash: started again up to 5
+ * times in a row, HOLO_RESTART_WAIT seconds apart (10), the count starting over once one ran 10 minutes
+ * (the supervisor leaves a `settled` marker).
  */
 export function holoHostCmd(): string {
   return [
@@ -58,6 +61,8 @@ export function holoHostCmd(): string {
     'rem HO[LO] Desk: starts HO[LO] at sign-in (written by its installer; an update may rewrite it)',
     'setlocal',
     CMD_HOME,
+    'set "CRASHES=0"',
+    'if not defined HOLO_RESTART_WAIT set "HOLO_RESTART_WAIT=10"',
     ':run',
     ...CMD_READ,
     'if not defined V exit /b 1',
@@ -68,6 +73,11 @@ export function holoHostCmd(): string {
     'if "%CODE%"=="0" exit /b 0',
     // only once the old version is really back (a trial file that can't be moved ends this, rather than spin)
     'if exist "%HOLO_HOME%\\trial" move /y "%HOLO_HOME%\\trial" "%HOLO_HOME%\\current" >nul && (ping -n 2 127.0.0.1 >nul & goto run)',
+    // a crash: started again, up to 5 times in a row (a supervisor that ran 10 minutes starts the count over)
+    'if exist "%HOLO_HOME%\\settled" (del /f /q "%HOLO_HOME%\\settled" >nul 2>&1 & set "CRASHES=0")',
+    'set /a CRASHES+=1',
+    'set /a WAIT=HOLO_RESTART_WAIT+1',
+    'if %CRASHES% leq 5 (ping -n %WAIT% 127.0.0.1 >nul & goto run)',
     'exit /b %CODE%',
     '',
   ].join('\r\n');
@@ -93,7 +103,7 @@ export function holoHostSh(): string {
     '#!/bin/sh',
     '# HO[LO] Desk: starts HO[LO] at sign-in (written by its installer; an update may rewrite it)',
     ...SH_HOME,
-    'pid=; stopped=',
+    'pid=; stopped=; crashes=0',
     'trap \'stopped=1; [ -n "$pid" ] && kill -TERM "$pid" 2>/dev/null\' TERM INT HUP',
     'while :; do',
     `  ${SH_READ} || exit 1`,
@@ -107,6 +117,11 @@ export function holoHostSh(): string {
     `  if [ "$code" -eq ${RESTART_CODE} ]; then sleep 1; continue; fi`,
     '  [ "$code" -eq 0 ] && exit 0',
     '  if [ -f "$HOLO_HOME/trial" ] && mv -f "$HOLO_HOME/trial" "$HOLO_HOME/current"; then sleep 1; continue; fi',
+    // a crash: started again, up to 5 times in a row (a supervisor that ran 10 minutes starts the count over)
+    '  if [ -f "$HOLO_HOME/settled" ]; then rm -f "$HOLO_HOME/settled"; crashes=0; fi',
+    '  crashes=$((crashes + 1))',
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the shell's ${…}, not JavaScript's
+    '  if [ "$crashes" -le 5 ]; then sleep "${HOLO_RESTART_WAIT:-10}"; continue; fi',
     '  exit "$code"',
     'done',
     '',

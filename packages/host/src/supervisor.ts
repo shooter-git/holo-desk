@@ -28,7 +28,8 @@ import { fork } from 'node:child_process';
 import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { type Command, controlPath, type HostFile, listen, newToken, readHostFile } from './control.ts';
-import { type ChildLike, type Delays, Keeper, type KeeperStatus } from './keeper.ts';
+import { setDisplayVersion } from './install/windows.ts';
+import { type ChildLike, DELAYS, type Delays, Keeper, type KeeperStatus } from './keeper.ts';
 import { launchOf } from './launch.ts';
 import { layout, type Pointer, readEnvFile, readPointer, writeAtomic, writePointer } from './layout.ts';
 import { RotatingLog } from './logs.ts';
@@ -392,6 +393,8 @@ export async function runSupervisor(o: SupervisorOptions): Promise<number> {
       const s = writeState(L.state, { trying: null });
       note(`HO[LO] ${pointer.version} is running`);
       rmSync(L.trial, { force: true });
+      // the version Settings > Apps shows (an installed copy's entry, when there is one)
+      if (platform === 'win32') setDisplayVersion(pointer.version);
       const gone = await cleanup(o.home, [pointer, ...(s.previous ? [s.previous] : [])]);
       if (gone.length) say.line(`Removed what nothing needs any more: ${gone.join(', ')}`);
       return { result: 'up to date', version: pointer.version, note: `HO[LO] ${pointer.version} is running` };
@@ -472,6 +475,19 @@ export async function runSupervisor(o: SupervisorOptions): Promise<number> {
     }, ms);
   };
   schedule(looks?.first ?? 2 * 60_000);
+
+  // running a while: bin/holo-host's count of crashes in a row starts over
+  const settled = setTimeout(
+    () => {
+      try {
+        writeAtomic(L.settled, `${new Date().toISOString()}\n`);
+      } catch {
+        // next time
+      }
+    },
+    (o.delays ?? DELAYS).settled,
+  );
+  settled.unref();
 
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
     const f = () => void stop(0);

@@ -29,7 +29,7 @@ afterAll(() => {
 });
 
 /** A made-up installed copy: Node as `24`, and versions whose supervisor exits with the codes given. */
-function install(versions: Record<string, number[]>, current: string): string {
+function install(versions: Record<string, number[]>, current: string, settles = false): string {
   const home = mkdtempSync(join(tmpdir(), 'holo wrapper ')); // a space in the path, as Windows user folders have
   dirs.push(home);
   mkdirSync(join(home, 'bin'));
@@ -53,10 +53,10 @@ function install(versions: Record<string, number[]>, current: string): string {
     // each run appends its version to `ran` and exits with the next code
     writeFileSync(
       join(src, 'main.ts'),
-      `import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+      `import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 const ran = ${JSON.stringify(join(home, 'ran'))};
 const n = existsSync(ran) ? readFileSync(ran, 'utf8').split(' ').filter((r) => r === '${v}').length : 0;
-appendFileSync(ran, '${v} ');
+appendFileSync(ran, '${v} ');${settles ? `\nwriteFileSync(${JSON.stringify(join(home, 'settled'))}, '');` : ''}
 process.exit(${JSON.stringify(codes)}[n] ?? 0);
 `,
     );
@@ -72,15 +72,18 @@ process.exit(${JSON.stringify(codes)}[n] ?? 0);
   return home;
 }
 
+// (a crashed supervisor is started again at once here, not 10 s on)
+const env = { ...process.env, HOLO_RESTART_WAIT: '0' };
 const run = (home: string, name: 'holo' | 'holo-host', args: string[] = []) =>
   win
     ? // as HO[LO] starts a .cmd itself (cmdLine): a path with spaces and quoted arguments survive cmd's rules
       spawnSync('cmd.exe', [cmdLine(join(home, 'bin', `${name}.cmd`), args)], {
         encoding: 'utf8',
+        env,
         timeout: 60_000,
         windowsVerbatimArguments: true,
       })
-    : spawnSync('/bin/sh', [join(home, 'bin', name), ...args], { encoding: 'utf8', timeout: 60_000 });
+    : spawnSync('/bin/sh', [join(home, 'bin', name), ...args], { encoding: 'utf8', env, timeout: 60_000 });
 
 describe(`the bin/ wrappers (${win ? 'cmd' : 'sh'})`, () => {
   it('holo runs the current version’s CLI with its arguments and holo.env', () => {
@@ -107,9 +110,17 @@ describe(`the bin/ wrappers (${win ? 'cmd' : 'sh'})`, () => {
     expect(existsSync(join(home, 'trial'))).toBe(false);
   }, 60_000);
 
-  it('holo-host passes a crash on when nothing is on trial', () => {
-    const home = install({ '1.0.0': [3] }, '1.0.0');
+  it('holo-host starts a crashed supervisor again, 5 times in a row, then passes the crash on', () => {
+    const home = install({ '1.0.0': [3, 3, 3, 3, 3, 3, 0] }, '1.0.0');
     expect(run(home, 'holo-host').status).toBe(3);
+    expect(readFileSync(join(home, 'ran'), 'utf8').trim().split(' ').length).toBe(6);
+  }, 60_000);
+
+  it('holo-host starts the count of crashes over once the supervisor ran a while', () => {
+    // each run "ran a while" (it leaves the settled marker), so crashes never add up: it ends on 0
+    const home = install({ '1.0.0': [3, 3, 3, 3, 3, 3, 3, 0] }, '1.0.0', true);
+    expect(run(home, 'holo-host').status).toBe(0);
+    expect(readFileSync(join(home, 'ran'), 'utf8').trim().split(' ').length).toBe(8);
   }, 60_000);
 
   it('holo-host ends, and puts nothing back, after a stop that ended the supervisor by force', () => {

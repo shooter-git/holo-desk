@@ -1,0 +1,364 @@
+/**
+ * Installing HO[LO] for one person on Windows, with no administrator: what `holo host install` and
+ * `holo host uninstall` set up and take down.
+ *
+ *   - a sign-in task (Task Scheduler, this user, an interactive token: runs while they're signed in)
+ *     starting bin\holo-host.cmd through a console host with no window;
+ *   - Start menu entries: "HO[LO] Desk" (`holo host open`: started if it isn't, then the studio in an
+ *     Edge app window) and "HO[LO] Engine";
+ *   - an entry in Settings > Apps > Installed apps (its Uninstall runs `holo host uninstall`);
+ *   - bin\ on the user's PATH, so `holo` works in a new terminal.
+ *
+ * The task and the menu entry run `cmd /c .\holo-host.cmd` from bin\ rather than the wrapper's full path:
+ * the console host (conhost --headless) loses the quotes around a path, so a folder with a space in its
+ * name (a user folder like Jane Doe's) would stop it. Each PowerShell script gets what it needs from the
+ * environment, never in its own text. Only Node's own modules here.
+ */
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, win32 } from 'node:path';
+import { cmdLine } from '../cmd.ts';
+
+/** The names this install is known by to Windows (tests use their own). */
+export interface WindowsNames {
+  task: string;
+  desk: string;
+  engine: string;
+  uninstallKey: string;
+}
+
+export const NAMES: WindowsNames = {
+  // (os.ts's WINDOWS_TASK: what holo host start runs)
+  task: 'HOLO Desk',
+  desk: 'HO[LO] Desk',
+  engine: 'HO[LO] Engine',
+  uninstallKey: 'HOLO-Desk',
+};
+
+const UNINSTALL = 'Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\';
+const systemRoot = () => process.env.SystemRoot ?? 'C:\\Windows';
+export const conhost = () => win32.join(systemRoot(), 'System32', 'conhost.exe');
+
+/** A PowerShell script run with values given in the environment: whether it worked, and what it said. */
+export function powershell(
+  script: string,
+  env: Record<string, string> = {},
+  timeoutMs = 60_000,
+): { ok: boolean; out: string; err: string } {
+  const r = spawnSync(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-EncodedCommand',
+      Buffer.from(
+        `$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'\n${script}`,
+        'utf16le',
+      ).toString('base64'),
+    ],
+    {
+      encoding: 'utf8',
+      env: { ...process.env, ...env },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: timeoutMs,
+      windowsHide: true,
+    },
+  );
+  return { ok: r.status === 0, out: r.stdout ?? '', err: (r.stderr || r.error?.message || '').trim() };
+}
+
+function must(what: string, r: { ok: boolean; err: string }): void {
+  if (!r.ok) throw new Error(`${what}: ${r.err.split('\n')[0] || 'PowerShell failed'}`);
+}
+
+/** What the sign-in task runs, and where: a console host with no window, cmd, and the wrapper from bin\. */
+export function taskAction(home: string): { path: string; args: string; dir: string } {
+  return { path: conhost(), args: '--headless cmd.exe /d /c .\\holo-host.cmd', dir: win32.join(home, 'bin') };
+}
+
+/** The sign-in task: at this user's sign-in, while they're signed in, as long as it runs, never twice. */
+export function registerTask(home: string, names: WindowsNames = NAMES): void {
+  const a = taskAction(home);
+  must(
+    'The sign-in task',
+    powershell(
+      `$svc = New-Object -ComObject Schedule.Service; $svc.Connect()
+$user = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+$def = $svc.NewTask(0)
+$def.RegistrationInfo.Description = 'Starts HO[LO] Desk when you sign in (holo host status, holo host stop).'
+$t = $def.Triggers.Create(9); $t.UserId = $user
+$def.Principal.UserId = $user; $def.Principal.LogonType = 3; $def.Principal.RunLevel = 0
+$s = $def.Settings
+$s.DisallowStartIfOnBatteries = $false; $s.StopIfGoingOnBatteries = $false
+$s.ExecutionTimeLimit = 'PT0S'; $s.Priority = 4; $s.MultipleInstances = 2
+$x = $def.Actions.Create(0); $x.Path = $env:HOLO_TASK_PATH; $x.Arguments = $env:HOLO_TASK_ARGS; $x.WorkingDirectory = $env:HOLO_TASK_DIR
+$svc.GetFolder('\\').RegisterTaskDefinition($env:HOLO_TASK_NAME, $def, 6, $null, $null, 3) | Out-Null`,
+      { HOLO_TASK_NAME: names.task, HOLO_TASK_PATH: a.path, HOLO_TASK_ARGS: a.args, HOLO_TASK_DIR: a.dir },
+    ),
+  );
+}
+
+export function removeTask(names: WindowsNames = NAMES): void {
+  powershell(
+    `$svc = New-Object -ComObject Schedule.Service; $svc.Connect()
+try { $svc.GetFolder('\\').DeleteTask($env:HOLO_TASK_NAME, 0) } catch { }`,
+    { HOLO_TASK_NAME: names.task },
+  );
+}
+
+/** The task as Task Scheduler describes it (its XML), or '' when there's none. */
+export function taskXml(names: WindowsNames = NAMES): string {
+  const r = powershell(
+    `$svc = New-Object -ComObject Schedule.Service; $svc.Connect()
+try { $x = $svc.GetFolder('\\').GetTask($env:HOLO_TASK_NAME).Xml } catch { exit 0 }
+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($x))`,
+    { HOLO_TASK_NAME: names.task },
+  );
+  return r.ok ? Buffer.from(r.out.trim(), 'base64').toString('utf8') : '';
+}
+
+/** A shortcut in the user's Start menu. Its path. */
+export function writeShortcut(o: {
+  name: string;
+  target: string;
+  args?: string;
+  dir: string;
+  icon?: string;
+  description: string;
+}): string {
+  const r = powershell(
+    `$programs = [Environment]::GetFolderPath('Programs')
+$file = Join-Path $programs ($env:HOLO_LNK_NAME + '.lnk')
+$l = (New-Object -ComObject WScript.Shell).CreateShortcut($file)
+$l.TargetPath = $env:HOLO_LNK_TARGET; $l.Arguments = $env:HOLO_LNK_ARGS; $l.WorkingDirectory = $env:HOLO_LNK_DIR
+$l.Description = $env:HOLO_LNK_DESC
+if ($env:HOLO_LNK_ICON) { $l.IconLocation = $env:HOLO_LNK_ICON + ',0' }
+$l.Save()
+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($file))`,
+    {
+      HOLO_LNK_NAME: o.name,
+      HOLO_LNK_TARGET: o.target,
+      HOLO_LNK_ARGS: o.args ?? '',
+      HOLO_LNK_DIR: o.dir,
+      HOLO_LNK_ICON: o.icon ?? '',
+      HOLO_LNK_DESC: o.description,
+    },
+  );
+  must(`The Start menu entry "${o.name}"`, r);
+  return Buffer.from(r.out.trim(), 'base64').toString('utf8');
+}
+
+export function removeShortcut(name: string): void {
+  powershell(
+    `$file = Join-Path ([Environment]::GetFolderPath('Programs')) ($env:HOLO_LNK_NAME + '.lnk')
+if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force }`,
+    { HOLO_LNK_NAME: name },
+  );
+}
+
+/** The entry in Settings > Apps > Installed apps (and winget's list): its values, as written. */
+export function uninstallValues(
+  home: string,
+  version: string,
+  sizeKB: number,
+  icon: string | null,
+): Record<string, string | number> {
+  const holo = `"${win32.join(home, 'bin', 'holo.cmd')}"`;
+  return {
+    DisplayName: 'HO[LO] Desk',
+    DisplayVersion: version,
+    Publisher: 'HO[LO] Desk',
+    URLInfoAbout: 'https://github.com/shooter-git/holo-desk',
+    InstallLocation: home,
+    ...(icon ? { DisplayIcon: icon } : {}),
+    UninstallString: `${holo} host uninstall`,
+    QuietUninstallString: `${holo} host uninstall --yes`,
+    NoModify: 1,
+    NoRepair: 1,
+    EstimatedSize: Math.max(1, Math.round(sizeKB)),
+  };
+}
+
+export function registerUninstall(values: Record<string, string | number>, names: WindowsNames = NAMES): void {
+  must(
+    'The entry in Installed apps',
+    powershell(
+      `$k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($env:HOLO_KEY)
+$v = $env:HOLO_KEY_VALUES | ConvertFrom-Json
+foreach ($p in $v.PSObject.Properties) {
+  if ($p.Value -is [int] -or $p.Value -is [long]) { $k.SetValue($p.Name, [int]$p.Value, [Microsoft.Win32.RegistryValueKind]::DWord) }
+  else { $k.SetValue($p.Name, [string]$p.Value, [Microsoft.Win32.RegistryValueKind]::String) }
+}
+$k.Close()`,
+      { HOLO_KEY: UNINSTALL + names.uninstallKey, HOLO_KEY_VALUES: JSON.stringify(values) },
+    ),
+  );
+}
+
+export function removeUninstall(names: WindowsNames = NAMES): void {
+  powershell(`[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($env:HOLO_KEY, $false)`, {
+    HOLO_KEY: UNINSTALL + names.uninstallKey,
+  });
+}
+
+/** The version the entry in Installed apps shows, kept up to date by the updater (when there's an entry). */
+export function setDisplayVersion(version: string, names: WindowsNames = NAMES): void {
+  const key = `HKCU\\${UNINSTALL}${names.uninstallKey}`;
+  const quiet = { stdio: 'ignore', windowsHide: true } as const;
+  if (spawnSync('reg', ['query', key], quiet).status !== 0) return;
+  spawnSync('reg', ['add', key, '/v', 'DisplayVersion', '/t', 'REG_SZ', '/d', version, '/f'], quiet);
+}
+
+/** The values an entry in Installed apps has (tests, checking by hand). */
+export function readUninstall(names: WindowsNames = NAMES): Record<string, unknown> | null {
+  const r = powershell(
+    `$k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($env:HOLO_KEY)
+if (-not $k) { exit 0 }
+$o = @{}; foreach ($n in $k.GetValueNames()) { $o[$n] = $k.GetValue($n) }
+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($o | ConvertTo-Json -Compress)))`,
+    { HOLO_KEY: UNINSTALL + names.uninstallKey },
+  );
+  const text = r.ok ? Buffer.from(r.out.trim(), 'base64').toString('utf8') : '';
+  return text ? (JSON.parse(text) as Record<string, unknown>) : null;
+}
+
+const sameDir = (a: string, b: string) =>
+  a.replace(/[\\/]+$/, '').toLowerCase() === b.replace(/[\\/]+$/, '').toLowerCase();
+
+/** A PATH value (as stored: %NAME%s unexpanded) with `dir` added at its end, unless it's there. */
+export function withPathEntry(raw: string, dir: string): string {
+  const parts = raw.split(';').filter((p) => p.trim() !== '');
+  if (parts.some((p) => sameDir(p.trim(), dir))) return raw;
+  return [...parts, dir].join(';');
+}
+
+/** A PATH value with `dir` gone; the rest as it was. */
+export function withoutPathEntry(raw: string, dir: string): string {
+  return raw
+    .split(';')
+    .filter((p) => p.trim() !== '' && !sameDir(p.trim(), dir))
+    .join(';');
+}
+
+/**
+ * The user's own Path changed by `change`, stored as it was read (REG_EXPAND_SZ, its %NAME%s unexpanded:
+ * never through SetEnvironmentVariable, which would expand and rewrite it), and programs told.
+ */
+export function changeUserPath(change: (raw: string) => string): void {
+  const r = powershell(
+    `$k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
+$raw = if ($k) { $k.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) } else { '' }
+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$raw))`,
+  );
+  must('Reading your PATH', r);
+  const raw = Buffer.from(r.out.trim(), 'base64').toString('utf8');
+  const next = change(raw);
+  if (next === raw) return;
+  must(
+    'Changing your PATH',
+    powershell(
+      `$k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+$v = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:HOLO_PATH_B64))
+if ($v) { $k.SetValue('Path', $v, [Microsoft.Win32.RegistryValueKind]::ExpandString) } else { $k.DeleteValue('Path', $false) }
+$k.Close()
+# tells running programs (Explorer: new terminals) the environment changed, by setting a value of our own
+[Environment]::SetEnvironmentVariable('HOLO_DESK_PATH_CHANGED', '1', 'User')
+[Environment]::SetEnvironmentVariable('HOLO_DESK_PATH_CHANGED', $null, 'User')`,
+      { HOLO_PATH_B64: Buffer.from(next, 'utf8').toString('base64') },
+    ),
+  );
+}
+
+/** A browser that opens a site as an app window (Edge, which Windows has; else Chrome), or null. */
+export function appBrowser(env: NodeJS.ProcessEnv = process.env): string | null {
+  const bases = [env['ProgramFiles(x86)'], env.ProgramFiles, env.LOCALAPPDATA].filter((b): b is string => !!b);
+  for (const rel of ['Microsoft\\Edge\\Application\\msedge.exe', 'Google\\Chrome\\Application\\chrome.exe']) {
+    for (const b of bases) {
+      const p = win32.join(b, rel);
+      if (existsSync(p)) return p;
+    }
+  }
+  return null;
+}
+
+/**
+ * The studio opened in its own window: an Edge (or Chrome) app window, else the default browser. Started
+ * apart from this process, which ends at once (Node would otherwise end it with itself).
+ */
+export function openWindow(url: string): void {
+  const browser = appBrowser();
+  const child = browser
+    ? spawn(browser, [`--app=${url}`], { detached: true, stdio: 'ignore' })
+    : spawn('explorer.exe', [url], { detached: true, stdio: 'ignore' });
+  child.on('error', () => undefined);
+  child.unref();
+}
+
+/** The Start menu entries: HO[LO] Desk (holo host open, with no window of its own) and HO[LO] Engine. */
+export function writeShortcuts(home: string, icon: string | null, names: WindowsNames = NAMES): string[] {
+  const made = [
+    writeShortcut({
+      name: names.desk,
+      target: conhost(),
+      args: '--headless cmd.exe /d /c .\\holo.cmd host open',
+      dir: win32.join(home, 'bin'),
+      icon: icon ?? undefined,
+      description: 'Open HO[LO] Desk (it starts if it isn’t running)',
+    }),
+  ];
+  const engine = win32.join(home, 'engine', 'holo-engine.exe');
+  if (existsSync(engine)) {
+    made.push(
+      writeShortcut({
+        name: names.engine,
+        target: engine,
+        dir: win32.join(home, 'engine'),
+        description: 'HO[LO] Engine: low-latency audio and MIDI for HO[LO] Desk',
+      }),
+    );
+  }
+  return made;
+}
+
+/**
+ * What's left once the command removing HO[LO] ends (its own Node and bin\ are in use until then):
+ * removed by a cmd started hidden, apart from it, a moment after. `dirs` in order; `home` last, if empty.
+ */
+export function removeAfterExit(dirs: string[], home: string): void {
+  const q = (p: string) => `"${p.replace(/"/g, '')}"`;
+  const script = join(tmpdir(), `holo-uninstall-${process.pid}.cmd`);
+  const lines = [
+    '@echo off',
+    'ping -n 4 127.0.0.1 >nul',
+    ...dirs.flatMap((d) => [
+      `for /l %%i in (1,1,10) do (if exist ${q(d)} (rmdir /s /q ${q(d)} 2>nul & if exist ${q(d)} ping -n 2 127.0.0.1 >nul))`,
+    ]),
+    `rmdir ${q(home)} 2>nul`,
+    '(goto) 2>nul & del "%~f0"',
+    '',
+  ];
+  writeFileSync(script, lines.join('\r\n'));
+  // (PowerShell returns once it has started it, hidden: it outlives this command)
+  spawnSync(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      'Start-Process -FilePath $env:HOLO_RM_CMD -ArgumentList $env:HOLO_RM_ARGS -WindowStyle Hidden',
+    ],
+    {
+      env: {
+        ...process.env,
+        HOLO_RM_CMD: win32.join(systemRoot(), 'System32', 'cmd.exe'),
+        HOLO_RM_ARGS: cmdLine(script, []),
+      },
+      stdio: 'ignore',
+      timeout: 30_000,
+      windowsHide: true,
+    },
+  );
+}

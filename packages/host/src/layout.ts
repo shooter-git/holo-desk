@@ -10,6 +10,8 @@
  *   host.json             the running supervisor: its pid, its control channel and that channel's token
  *   stopping              written by a stop that has to end the supervisor by force: bin/holo-host
  *                         then ends too, rather than starting it again (or the version on trial)
+ *   settled               written once a supervisor has run 10 minutes: bin/holo-host's count of
+ *                         crashes in a row starts over
  *   holo.env              the settings HO[LO] runs with (HOLO_INSTALL=installer, HOLO_DATA_DIR, …)
  *   logs/                 host.log, server.log, runner.log, rotated
  *   engine/               HO[LO] Engine
@@ -39,6 +41,7 @@ export interface Layout {
   state: string;
   host: string;
   stopping: string;
+  settled: string;
   env: string;
   logs: string;
   data: string;
@@ -62,6 +65,7 @@ export function layout(home: string): Layout {
     state: join(home, 'state.json'),
     host: join(home, 'host.json'),
     stopping: join(home, 'stopping'),
+    settled: join(home, 'settled'),
     env: join(home, 'holo.env'),
     logs: join(home, 'logs'),
     data: join(home, 'data'),

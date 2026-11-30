@@ -5,9 +5,13 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { join, posix, win32 } from 'node:path';
+import { cmdLine } from './cmd.ts';
+import { NAMES, taskXml } from './install/windows.ts';
+
+export { cmdLine };
 
 /** What the installer registers with each system. */
-export const WINDOWS_TASK = 'HOLO Desk';
+export const WINDOWS_TASK = NAMES.task;
 export const LINUX_UNIT = 'holo-desk.service';
 export const MAC_LABEL = 'holo-desk.host';
 
@@ -22,7 +26,8 @@ function systemEntry(platform: NodeJS.Platform): string {
   const read = (cmd: string, args: string[]) =>
     spawnSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 15_000, windowsHide: true })
       .stdout ?? '';
-  if (platform === 'win32') return read('schtasks', ['/Query', '/TN', WINDOWS_TASK, '/XML']);
+  // (through Task Scheduler's own interface, as UTF-8: a folder named in any language survives)
+  if (platform === 'win32') return taskXml();
   if (platform === 'darwin') return read('launchctl', ['print', `gui/${process.getuid?.() ?? ''}/${MAC_LABEL}`]);
   return read('systemctl', ['--user', 'show', '--property=ExecStart', LINUX_UNIT]);
 }
@@ -46,16 +51,28 @@ export function entryStarts(entry: string, home: string, platform: NodeJS.Platfo
   } catch {
     // not there: as given
   }
+  const lower = text.toLowerCase();
   return homes.some((h) =>
     platform === 'win32'
-      ? text.toLowerCase().includes(win32.join(h, 'bin', 'holo-host.cmd').toLowerCase())
+      ? // the task runs .\holo-host.cmd from bin\ (install/windows.ts), or names it in full
+        (lower.includes(`<workingdirectory>${win32.join(h, 'bin').toLowerCase()}</workingdirectory>`) &&
+          lower.includes('holo-host.cmd')) ||
+        lower.includes(win32.join(h, 'bin', 'holo-host.cmd').toLowerCase())
       : text.includes(posix.join(h, 'bin', 'holo-host')),
   );
 }
 
-/** Start HO[LO] installed in `home`: through what the installer registered, else its wrapper directly. */
-export function startHost(home: string, platform: NodeJS.Platform = process.platform): 'system' | 'direct' {
+/**
+ * Start HO[LO] installed in `home`: through what the installer registered, else (or when `direct`) its
+ * wrapper directly.
+ */
+export function startHost(
+  home: string,
+  platform: NodeJS.Platform = process.platform,
+  direct = false,
+): 'system' | 'direct' {
   const viaSystem =
+    !direct &&
     entryStarts(systemEntry(platform), home, platform) &&
     (platform === 'win32'
       ? spawnSync('schtasks', ['/Run', '/TN', WINDOWS_TASK], quiet).status === 0
@@ -87,21 +104,25 @@ export function startHost(home: string, platform: NodeJS.Platform = process.plat
 
 /** Every running process started from an installed copy's Node (its supervisor, server, runner, children). */
 export function hostProcesses(home: string, platform: NodeJS.Platform = process.platform): number[] {
-  let real = home;
+  return processesUnder(join(home, 'node'), platform);
+}
+
+/** Every running process of this user's whose program is in `dir` (an installed copy's Node, or all of it). */
+export function processesUnder(dir: string, platform: NodeJS.Platform = process.platform): number[] {
+  let real = dir;
   try {
-    real = realpathSync.native(home);
+    real = realpathSync.native(dir);
   } catch {
     // not there (any more): its spelling as given
   }
-  const nodes = join(real, 'node');
   if (platform === 'win32') {
     // Get-Process reads the user's own processes without WMI (which an SSH sign-in is refused); the
     // folder goes in by the environment, never inside the script's text
     const script =
-      "$n = $env:HOLO_NODES + '\\'; Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($n, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { $_.Id }";
+      "$n = $env:HOLO_UNDER.TrimEnd('\\') + '\\'; Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($n, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { $_.Id }";
     const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
       encoding: 'utf8',
-      env: { ...process.env, HOLO_NODES: nodes },
+      env: { ...process.env, HOLO_UNDER: real },
       stdio: ['ignore', 'pipe', 'ignore'],
       timeout: 30_000,
       windowsHide: true,
@@ -112,20 +133,8 @@ export function hostProcesses(home: string, platform: NodeJS.Platform = process.
   return (r.stdout ?? '')
     .split('\n')
     .map((l) => /^\s*(\d+)\s+(.*)$/.exec(l))
-    .filter((m): m is RegExpExecArray => !!m && m[2]?.startsWith(`${nodes}/`) === true)
+    .filter((m): m is RegExpExecArray => !!m && m[2]?.startsWith(`${real}/`) === true)
     .map((m) => Number(m[1]));
-}
-
-/**
- * A command line for `cmd.exe` running a .cmd file with arguments, given verbatim: `/s /c ""file" args"`,
- * so a path with spaces, `&` or `(` survives cmd's own quote rules (plain `/c` loses it at the first space
- * once an argument is quoted too). A `%` is refused: cmd would read it as a variable, quoted or not.
- */
-export function cmdLine(file: string, args: readonly string[]): string {
-  const unsafe = [file, ...args].find((a) => /[%\r\n]/.test(a)) ?? (file.includes('"') ? file : undefined);
-  if (unsafe !== undefined) throw new Error(`cmd can't be given this safely: ${unsafe}`);
-  const quote = (a: string) => (/[\s&()^|<>"]/.test(a) || a === '' ? `"${a.replace(/"/g, '""')}"` : a);
-  return `/d /s /c "${[`"${file}"`, ...args.map(quote)].join(' ')}"`;
 }
 
 export const parsePids = (text: string): number[] =>

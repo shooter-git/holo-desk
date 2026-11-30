@@ -5,7 +5,8 @@
  * after every stop and restart. A shell still reports 130 or 143, as before.
  *
  * Should something else still listen for the signal (so it doesn't end the process), it exits with that
- * code a second later.
+ * code a second later. Forked with a channel (an installed copy's supervisor), it also stops, exiting 0,
+ * when asked with 'stop' or when the channel closes.
  */
 export function stopOnSignal(stop: () => void): void {
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {
@@ -15,5 +16,20 @@ export function stopOnSignal(stop: () => void): void {
       process.kill(process.pid, signal);
       setTimeout(() => process.exit(signal === 'SIGINT' ? 130 : 143), 1000);
     });
+  }
+  // Started by an installed copy's supervisor (forked, with a channel to it): it asks with 'stop',
+  // since Windows has no signals to send, and the runner stops too when the supervisor is gone, so no
+  // runner (or harness) is left running on its own. `pnpm runner` and the runner service have no
+  // channel, so nothing changes for them.
+  if (process.send) {
+    let stopped = false;
+    const end = () => {
+      if (stopped) return;
+      stopped = true;
+      stop();
+      process.exit(0);
+    };
+    process.on('message', (message) => message === 'stop' && end());
+    process.once('disconnect', end);
   }
 }

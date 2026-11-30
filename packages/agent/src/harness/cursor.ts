@@ -25,7 +25,7 @@ import {
   serverFor,
 } from './adapter.ts';
 import { harnessEnv } from './env.ts';
-import { candidates, capture, findBinary, home } from './process.ts';
+import { candidates, capture, findBinary, home, windowsDir } from './process.ts';
 import type { Harness, Job } from './types.ts';
 import { cursorFiles, privateDir } from './workspace.ts';
 
@@ -252,7 +252,13 @@ export function cursorSpec(): Spec {
       return findBinary(
         candidates(
           ['cursor-agent'],
-          [join(h, '.local', 'bin'), '/usr/local/bin', '/opt/homebrew/bin'],
+          [
+            join(h, '.local', 'bin'),
+            // its Windows installer's (cursor-agent.cmd, resolved to its newest version: process.ts)
+            ...windowsDir(env, platform, 'LOCALAPPDATA', 'cursor-agent'),
+            '/usr/local/bin',
+            '/opt/homebrew/bin',
+          ],
           env.HOLO_CURSOR,
           env,
           platform,

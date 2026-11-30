@@ -47,7 +47,7 @@ import {
   serverFor,
 } from './adapter.ts';
 import { harnessEnv } from './env.ts';
-import { type Captured, candidates, capture, findBinary, home, plain } from './process.ts';
+import { type Captured, candidates, capture, findBinary, home, plain, windowsDir } from './process.ts';
 import type { AuthStatus, Harness, Job } from './types.ts';
 import {
   ANTIGRAVITY_AGENT,
@@ -500,7 +500,13 @@ export function antigravitySpec(o: { startupMs?: number } = {}): Spec {
       return findBinary(
         candidates(
           ['agy'],
-          [join(h, '.local', 'bin'), '/usr/local/bin', '/opt/homebrew/bin'],
+          [
+            join(h, '.local', 'bin'),
+            // its Windows installer's
+            ...windowsDir(env, platform, 'LOCALAPPDATA', 'agy', 'bin'),
+            '/usr/local/bin',
+            '/opt/homebrew/bin',
+          ],
           env.HOLO_ANTIGRAVITY,
           env,
           platform,

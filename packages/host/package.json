@@ -11,6 +11,8 @@
     "./install-kind": "./src/install-kind.ts",
     "./layout": "./src/layout.ts",
     "./node-flags": "./src/node-flags.ts",
+    "./os": "./src/os.ts",
+    "./paths": "./src/paths.ts",
     "./words": "./src/words.ts",
     "./wrappers": "./src/wrappers.ts"
   },

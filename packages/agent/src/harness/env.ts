@@ -79,9 +79,13 @@ export function harnessPath(path: string, platform: NodeJS.Platform = process.pl
     .join(sep);
 }
 
-/** Whether a variable may reach a harness. */
+/**
+ * Whether a variable may reach a harness. On Windows a name is the same whatever its capitals (Windows'
+ * own is `Path`, not `PATH`): matched so there.
+ */
 export function allowed(harness: HarnessId, name: string, platform: NodeJS.Platform = process.platform): boolean {
-  if (COMMON.some((re) => re.test(name)) || AUTH_ENV[harness].test(name)) return true;
+  const key = platform === 'win32' ? name.toUpperCase() : name;
+  if (COMMON.some((re) => re.test(key)) || AUTH_ENV[harness].test(key)) return true;
   return platform === 'win32' && WINDOWS.some((re) => re.test(name));
 }
 

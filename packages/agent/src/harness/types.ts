@@ -82,6 +82,8 @@ export interface HarnessInfo {
 export interface Binary {
   path: string;
   prefix: string[];
+  /** What its own launcher would have set (Cursor's on Windows: CURSOR_INVOKED_AS), when it's run without it. */
+  env?: Record<string, string>;
 }
 
 /** A job as the runner hands it to an adapter: checked, with its workspace made. */

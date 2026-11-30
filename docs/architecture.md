@@ -164,8 +164,14 @@ measure how close a song comes:
 - **The DSP meter** (the control bar, and Audio & MIDI settings) shows the busier of the audio
   thread and the busiest worker: the share of each block's time it takes. Its tooltip and the
   settings give each thread's share, the audio thread's recent peak, and how many blocks overran or
-  had to wait for the workers (those light it red). Where a browser's audio thread has no fine
-  clock, it shows the average only.
+  had to wait for the workers. Where a browser's audio thread has no fine clock, it shows the
+  average only. Its colour says how playback is going (`ui/playback-watch.ts`): amber once the load
+  has stayed at 80% or more for a second (near the limit: the sound may crackle, and the song slows,
+  since it waits for blocks that are late), red for 5 seconds after the sound broke up (a block
+  overran, the song waited for the workers, or HO[LO] Engine's sound card ran short) while the song
+  played or the mix sounded. Where the bar has no room for the meter (a phone, a narrow window, a
+  tablet), a gauge in the same amber or red stands in for it, only while playback isn't fine; a tap
+  opens Audio settings.
 - **`pnpm bench`** runs the same engine headless on made-up songs of growing size (built-in synths
   playing chords, plugins and automation lanes on every track, sends to convolution halls) on one
   thread; `--ahead 6` renders them ahead on six worker threads, laid out by the studio's own pool

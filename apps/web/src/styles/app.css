@@ -907,6 +907,10 @@ a.btn {
 .app:not(.phone) .control-bar .cb-songs {
   display: none;
 }
+/* (the playback sign stands in for the DSP meter: only where the meter has given way) */
+.app:not(.phone) .control-bar .playback-sign {
+  display: none;
+}
 @media (max-width: 1660px) {
   .app:not(.phone) .control-bar .cb-optional {
     display: none;
@@ -915,6 +919,9 @@ a.btn {
 @media (max-width: 1520px) {
   .app:not(.phone) .control-bar .dsp-meter {
     display: none;
+  }
+  .app:not(.phone) .control-bar .playback-sign {
+    display: inline-flex;
   }
 }
 @media (max-width: 1440px) {
@@ -966,6 +973,9 @@ a.btn {
 @media (max-width: 1740px) and (pointer: coarse) {
   .app:not(.phone) .control-bar .dsp-meter {
     display: none;
+  }
+  .app:not(.phone) .control-bar .playback-sign {
+    display: inline-flex;
   }
 }
 @media (max-width: 1600px) and (pointer: coarse) {
@@ -8862,6 +8872,17 @@ html[data-layout^="phone"] .view-item kbd {
   min-width: 30px;
   text-align: right;
   font-size: 11px;
+}
+
+/* the playback sign: amber near the device's limit, red (on a red ground) just after the sound broke up */
+.playback-sign.near,
+.playback-sign.near:hover {
+  color: var(--warn);
+}
+.playback-sign.broke,
+.playback-sign.broke:hover {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
 }
 
 /* ---- the Songs dialog's groups: your own songs, then each experience's ---- */

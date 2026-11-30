@@ -23,7 +23,11 @@ export function startHost(home: string, platform: NodeJS.Platform = process.plat
   if (viaSystem) return 'system';
   const child =
     platform === 'win32'
-      ? spawn('cmd.exe', ['/d', '/c', join(home, 'bin', 'holo-host.cmd')], { detached: true, ...quiet })
+      ? spawn('cmd.exe', [cmdLine(join(home, 'bin', 'holo-host.cmd'), [])], {
+          detached: true,
+          windowsVerbatimArguments: true,
+          ...quiet,
+        })
       : spawn('/bin/sh', [join(home, 'bin', 'holo-host')], { detached: true, ...quiet });
   child.unref();
   return 'direct';
@@ -47,6 +51,16 @@ export function hostProcesses(home: string, platform: NodeJS.Platform = process.
     .map((l) => /^\s*(\d+)\s+(.*)$/.exec(l))
     .filter((m): m is RegExpExecArray => !!m && m[2]?.startsWith(`${nodes}/`) === true)
     .map((m) => Number(m[1]));
+}
+
+/**
+ * A command line for `cmd.exe` running a .cmd file with arguments, given verbatim: `/s /c ""file" args"`,
+ * so a path with spaces, `&` or `(` survives cmd's own quote rules (plain `/c` loses it at the first space
+ * once an argument is quoted too).
+ */
+export function cmdLine(file: string, args: readonly string[]): string {
+  const quote = (a: string) => (/[\s&()^|<>"]/.test(a) || a === '' ? `"${a.replace(/"/g, '""')}"` : a);
+  return `/d /s /c "${[`"${file}"`, ...args.map(quote)].join(' ')}"`;
 }
 
 export const parsePids = (text: string): number[] =>

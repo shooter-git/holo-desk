@@ -19,6 +19,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
+import { cmdLine } from '../src/os.ts';
 import { wrappers } from '../src/wrappers.ts';
 
 const win = process.platform === 'win32';
@@ -73,9 +74,11 @@ process.exit(${JSON.stringify(codes)}[n] ?? 0);
 
 const run = (home: string, name: 'holo' | 'holo-host', args: string[] = []) =>
   win
-    ? spawnSync('cmd.exe', ['/d', '/c', join(home, 'bin', `${name}.cmd`), ...args], {
+    ? // as HO[LO] starts a .cmd itself (cmdLine): a path with spaces and quoted arguments survive cmd's rules
+      spawnSync('cmd.exe', [cmdLine(join(home, 'bin', `${name}.cmd`), args)], {
         encoding: 'utf8',
         timeout: 60_000,
+        windowsVerbatimArguments: true,
       })
     : spawnSync('/bin/sh', [join(home, 'bin', name), ...args], { encoding: 'utf8', timeout: 60_000 });
 
@@ -108,4 +111,12 @@ describe(`the bin/ wrappers (${win ? 'cmd' : 'sh'})`, () => {
     const home = install({ '1.0.0': [3] }, '1.0.0');
     expect(run(home, 'holo-host').status).toBe(3);
   }, 60_000);
+});
+
+describe('a command line for cmd.exe', () => {
+  it('quotes the file and any argument cmd would split or act on', () => {
+    expect(cmdLine('C:\\Users\\Tom & Jerry\\HOLO\\bin\\holo.cmd', ['host', 'a b', '(x)', ''])).toBe(
+      '/d /s /c ""C:\\Users\\Tom & Jerry\\HOLO\\bin\\holo.cmd" host "a b" "(x)" """',
+    );
+  });
 });

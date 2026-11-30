@@ -13,6 +13,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
+import { loaderFlags } from '@holo/host/node-flags';
 import { agentRoot, createHarnesses, detectAll } from './harness/index.ts';
 import {
   HARNESS_IDS,
@@ -148,7 +149,8 @@ export function startAgentRunner(o: AgentRunnerOptions): AgentRunner {
   const log = o.log ?? ((line: string) => console.log(line));
   const env = o.env ?? process.env;
   const root = o.root ?? agentRoot(env);
-  const harnesses = o.harnesses ?? createHarnesses({ env, root, repo: o.repo });
+  // an installed copy's loader reaches HO[LO]'s MCP server through the flags this runner was started with
+  const harnesses = o.harnesses ?? createHarnesses({ env, root, repo: o.repo, nodeFlags: loaderFlags() });
   const maxJobs = o.maxJobs ?? 2;
   const host = (o.host ?? hostname()).slice(0, 64);
   const middleC =

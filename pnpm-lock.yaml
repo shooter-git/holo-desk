@@ -60,6 +60,9 @@ importers:
       '@holo/engine':
         specifier: workspace:*
         version: link:../../packages/engine
+      '@holo/host':
+        specifier: workspace:*
+        version: link:../../packages/host
       '@holo/music':
         specifier: workspace:*
         version: link:../../packages/music
@@ -131,6 +134,9 @@ importers:
 
   packages/agent:
     dependencies:
+      '@holo/host':
+        specifier: workspace:*
+        version: link:../host
       '@holo/score':
         specifier: workspace:*
         version: link:../score
@@ -164,6 +170,8 @@ importers:
       '@holo/session':
         specifier: workspace:*
         version: link:../session
+
+  packages/host: {}
 
   packages/music:
     dependencies:

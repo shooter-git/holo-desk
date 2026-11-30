@@ -17,6 +17,7 @@
     "typecheck": "tsc -p ."
   },
   "dependencies": {
+    "@holo/host": "workspace:*",
     "@holo/score": "workspace:*",
     "@holo/session": "workspace:*"
   }

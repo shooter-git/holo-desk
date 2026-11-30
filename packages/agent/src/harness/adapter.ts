@@ -85,6 +85,8 @@ export interface Context {
   root: string;
   repo: string;
   node: string;
+  /** Preload flags for the Node processes it starts (an installed copy's loader): none elsewhere. */
+  nodeFlags: readonly string[];
   fetchText: (url: string) => Promise<string>;
 }
 
@@ -195,6 +197,8 @@ export interface AdapterOptions {
   root: string;
   repo: string;
   node?: string;
+  /** Preload flags for HO[LO]'s MCP server (the runner passes its own, `preloadFlags`): none if not given. */
+  nodeFlags?: readonly string[];
   fetchText?: (url: string) => Promise<string>;
   now?: () => number;
   /**
@@ -580,6 +584,7 @@ export function defineHarness(spec: Spec, o: AdapterOptions): Harness {
     root: o.root,
     repo: o.repo,
     node: o.node ?? process.execPath,
+    nodeFlags: o.nodeFlags ?? [],
     fetchText,
   });
 
@@ -1365,6 +1370,7 @@ function chooseText(name: string, given: Pick<Job, 'model' | 'effort'>, kept: Pi
 export function serverFor(ctx: Context, job: Job) {
   return mcpServer({
     node: ctx.node,
+    nodeFlags: ctx.nodeFlags,
     repo: ctx.repo,
     base: job.base,
     job: job.id,

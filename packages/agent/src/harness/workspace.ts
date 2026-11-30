@@ -76,12 +76,18 @@ export interface McpTarget {
   job: string;
   workspace: string;
   middleC: 'C3' | 'C4';
+  /** Preload flags to start it with (an installed copy's loader, `preloadFlags`): none elsewhere. */
+  nodeFlags?: readonly string[];
 }
 
 export function mcpServer(t: McpTarget): McpServer {
   return {
     command: t.node,
-    args: ['--disable-warning=ExperimentalWarning', join(t.repo, 'packages', 'agent', 'src', 'mcp.ts')],
+    args: [
+      ...(t.nodeFlags ?? []),
+      '--disable-warning=ExperimentalWarning',
+      join(t.repo, 'packages', 'agent', 'src', 'mcp.ts'),
+    ],
     env: {
       HOLO_URL: t.base,
       HOLO_JOB: t.job,

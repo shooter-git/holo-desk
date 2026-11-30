@@ -17,6 +17,7 @@ COPY packages/engine/package.json packages/engine/
 COPY packages/music/package.json packages/music/
 COPY packages/cli/package.json packages/cli/
 COPY packages/agent/package.json packages/agent/
+COPY packages/host/package.json packages/host/
 RUN pnpm install --frozen-lockfile
 COPY tsconfig.base.json tsconfig.node.json ./
 COPY packages ./packages
@@ -33,6 +34,7 @@ COPY packages/engine/package.json packages/engine/
 COPY packages/music/package.json packages/music/
 COPY packages/cli/package.json packages/cli/
 COPY packages/agent/package.json packages/agent/
+COPY packages/host/package.json packages/host/
 RUN pnpm install --frozen-lockfile --prod --filter @holo/server... --filter @holo/cli...
 
 FROM base

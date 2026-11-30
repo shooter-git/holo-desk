@@ -734,6 +734,7 @@ pnpm lint       # Biome
 | `packages/score` | scores: notes laid out as notation, MusicXML in and out, tab, and reading scans |
 | `packages/music` | an experience's build: the pinned renderer a project carries, its sample fetching and checks, the ZIP that stems go in |
 | `packages/cli` | the `holo` command, the runner and pairing |
+| `packages/host` | HO[LO] installed on a computer of its own, from a release bundle: the loader that finds HO[LO]'s packages without links (`node --require packages/host/src/loader.cjs`), and the preload flags its child processes are started with |
 | `packages/agent` | the agent in the studio: its tools (an MCP server), its instructions (`AGENT.md`) and how the runner starts each harness sealed; the edits the studio shares with it (chords, sections, steps, stems); `stand-in/` answers as Claude Code and Codex for HO[LO]'s own checks |
 | `skills/holo` | the Claude Code skill |
 | `tools` | the scripts behind the `pnpm` commands (update, tailnet, lan, netmidi, omr, ui-check, agent-check), and the ones that make this page's pictures (`demo-song.mjs`, `screens.mjs`, `banner.mjs`) |

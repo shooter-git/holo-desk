@@ -120,7 +120,7 @@ jobs:
       - name: Describe it as a release would
         run: |
           node tools/release-manifest.mjs --bundle "$RUNNER_TEMP"/bundle/holo-desk-*.tar.gz --out "$RUNNER_TEMP/release" \
-            --extra deploy/installer/install.ps1
+            --extra deploy/installer/install.ps1 --extra deploy/installer/install.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-files
@@ -168,10 +168,10 @@ jobs:
       - name: The installed copy's pieces
         run: pnpm exec vitest run packages/host
 
-  # An installed copy from this bundle, as a person's would be (tools/host-smoke.mjs): installed (on Windows
-  # by the one-line installer itself, install.ps1; elsewhere as it will), started, updated, a broken update
-  # refused, rolled back, then stopped (Windows: uninstalled, and checked that nothing's left). The release
-  # workflow runs the same on macOS too before a release becomes the latest.
+  # An installed copy from this bundle, as a person's would be (tools/host-smoke.mjs): installed by the
+  # one-line installer itself (install.ps1 on Windows, install.sh on Linux), started, updated, a broken update
+  # refused, rolled back, then uninstalled, and checked that nothing's left. The release workflow runs the
+  # same on macOS too (installed as the installer will, there) before a release becomes the latest.
   host-smoke:
     needs: bundle
     strategy:
@@ -188,5 +188,12 @@ jobs:
         with:
           name: release-files
           path: ${{ runner.temp }}/release
-      - name: Install it, start it, update it, roll it back, stop it
-        run: node tools/host-smoke.mjs --release "${{ runner.temp }}/release" ${{ runner.os == 'Windows' && '--installer' || '' }}
+      # (Linux: a systemd user session, as a signed-in person has, for the service install.sh registers)
+      - name: A user session for systemd
+        if: runner.os == 'Linux'
+        run: |
+          sudo loginctl enable-linger "$USER"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+          for i in $(seq 1 30); do [ -S "/run/user/$(id -u)/bus" ] && break; sleep 1; done
+      - name: Install it, start it, update it, roll it back, uninstall it
+        run: node tools/host-smoke.mjs --release "${{ runner.temp }}/release" ${{ runner.os != 'macOS' && '--installer' || '' }}

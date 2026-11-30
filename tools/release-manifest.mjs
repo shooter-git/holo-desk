@@ -5,7 +5,7 @@
 //                       computer's file on nodejs.org and its sha256, from Node's own SHASUMS256.txt), and
 //                       HO[LO] Engine's downloads with theirs (when --engine names a folder of them)
 //   SHA256SUMS          every file's sha256, for anyone checking by hand (--extra files too: the
-//                       installer, deploy/installer/install.ps1, copied beside them)
+//                       installers, deploy/installer/install.ps1 and install.sh, copied beside them)
 //
 // The version, commit and Node come from the bundle's own release.json, so the description can't name
 // anything else. --asset-base names where the release's own files are downloaded from (the release

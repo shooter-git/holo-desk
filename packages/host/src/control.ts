@@ -10,8 +10,8 @@ import { connect, createServer, type Server } from 'node:net';
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
 
-export type Command = 'status' | 'stop' | 'restart' | 'update';
-export const COMMANDS: readonly Command[] = ['status', 'stop', 'restart', 'update'];
+export type Command = 'status' | 'stop' | 'restart' | 'update' | 'rollback';
+export const COMMANDS: readonly Command[] = ['status', 'stop', 'restart', 'update', 'rollback'];
 
 /** What host.json says about the running supervisor. */
 export interface HostFile {

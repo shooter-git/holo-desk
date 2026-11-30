@@ -11,6 +11,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { askHost } from '../src/control.ts';
 import type { Delays } from '../src/keeper.ts';
 import { type HostStatus, runSupervisor } from '../src/supervisor.ts';
+import { addNode } from './made-up.ts';
 
 const home = mkdtempSync(join(tmpdir(), 'holo-host-test-'));
 afterAll(async () => {
@@ -33,6 +34,10 @@ mkdirSync(join(v, 'apps', 'server', 'src'), { recursive: true });
 mkdirSync(join(v, 'packages', 'cli', 'src'), { recursive: true });
 writeFileSync(join(v, 'apps', 'server', 'src', 'main.ts'), standIn('server'));
 writeFileSync(join(v, 'packages', 'cli', 'src', 'main.ts'), standIn('runner'));
+// its Node, and its loader (the children are forked with both)
+mkdirSync(join(v, 'packages', 'host', 'src'), { recursive: true });
+writeFileSync(join(v, 'packages', 'host', 'src', 'loader.cjs'), '');
+addNode(home, '24.0.0');
 writeFileSync(join(home, 'current'), '1.0.0 24.0.0\n');
 writeFileSync(join(home, 'holo.env'), 'HOLO_INSTALL=installer\nHOLO_WINS=holo.env\n');
 // as with node --env-file: what the environment already has wins over holo.env
@@ -57,18 +62,19 @@ describe('the supervisor of an installed copy', () => {
   it('runs the server and the runner, keeps them running, and stops them', async () => {
     // a stop marker a forced stop left (no bin/holo-host read it) is cleared by a supervisor that starts
     writeFileSync(join(home, 'stopping'), '1\n');
-    const running = runSupervisor({ home, delays: fast });
+    const running = runSupervisor({ home, delays: fast, updates: false });
     const first = await until(both);
     expect(first).toMatchObject({ version: '1.0.0', node: '24.0.0', pid: process.pid });
     expect(existsSync(join(home, 'stopping'))).toBe(false);
     expect(first.children.map((c) => c.name)).toEqual(['server', 'runner']);
     expect(JSON.parse(readFileSync(join(home, 'host.json'), 'utf8'))).toMatchObject({ version: '1.0.0' });
 
-    // their output in their logs, with holo.env's settings and the runner's argument
-    await until(async () =>
-      readFileSync(join(home, 'logs', 'runner.log'), 'utf8').includes('runner up installer environment runner'),
-    );
-    expect(readFileSync(join(home, 'logs', 'server.log'), 'utf8')).toContain('server up installer environment');
+    // their output in their logs, with holo.env's settings and the runner's argument (each written once
+    // its process says it: waited for, both)
+    const logged = (name: string, text: string) =>
+      until(async () => readFileSync(join(home, 'logs', `${name}.log`), 'utf8').includes(text));
+    await logged('runner', 'runner up installer environment runner');
+    await logged('server', 'server up installer environment');
 
     // a child that ends is started again
     const server = first.children[0]?.pid as number;
@@ -84,7 +90,7 @@ describe('the supervisor of an installed copy', () => {
     expect(restarted.children[1]?.pid).not.toBe(again.children[1]?.pid);
 
     // a second supervisor finds the first and leaves it be
-    expect(await runSupervisor({ home, delays: fast })).toBe(0);
+    expect(await runSupervisor({ home, delays: fast, updates: false })).toBe(0);
 
     // stop: everything, and host.json goes
     const pids = restarted.children.map((c) => c.pid as number);
@@ -97,7 +103,7 @@ describe('the supervisor of an installed copy', () => {
   }, 60_000);
 
   it('refuses a token it didn’t give out', async () => {
-    const running = runSupervisor({ home, delays: fast });
+    const running = runSupervisor({ home, delays: fast, updates: false });
     await until(both);
     const host = JSON.parse(readFileSync(join(home, 'host.json'), 'utf8'));
     const { ask } = await import('../src/control.ts');

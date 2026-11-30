@@ -4,6 +4,8 @@
  *   start     start it, the way sign-in does (it's never a child of this terminal)
  *   stop      stop it, and every process it started
  *   restart   start the server and the runner again
+ *   update    look for a newer release now, and switch to it
+ *   rollback  go back to the version before
  *   logs [host|server|runner] [--lines N] [--follow]
  *   run       the supervisor itself (bin/holo-host runs it at sign-in)
  */
@@ -14,12 +16,16 @@ import { killTree } from './keeper.ts';
 import { holoHome, layout, writeAtomic } from './layout.ts';
 import { hostProcesses, startHost } from './os.ts';
 import { type HostStatus, runSupervisor } from './supervisor.ts';
+import { readState, rollbackHere, type UpdateResult, updateHere } from './update.ts';
 
 export const HOST_HELP = `holo host: HO[LO] installed on this computer
   holo host status                    whether it runs: its version, the server's and the runner's processes
   holo host start                     start it, as sign-in does
   holo host stop                      stop it, and every process it started
   holo host restart                   start the server and the runner again
+  holo host update                    look for a newer release now and switch to it (it also looks by
+                                      itself every 15 minutes); one that didn't start before is tried again
+  holo host rollback                  go back to the version before
   holo host logs [host|server|runner] [--lines N] [--follow]
                                       its logs (host: the supervisor's own)`;
 
@@ -28,6 +34,7 @@ const ago = (t: number | null) => (t === null ? '' : ` for ${Math.max(0, Math.ro
 
 function describe(s: HostStatus): string {
   const lines = [`HO[LO] ${s.version} is running here (Node ${s.node}, supervisor pid ${s.pid}${ago(s.started)})`];
+  if (s.update?.note) lines.push(`  update  ${s.update.note}`);
   for (const c of s.children) {
     lines.push(
       `  ${c.name.padEnd(7)} ${c.running ? `running, pid ${c.pid}${ago(c.since)}` : 'starting again'}${c.restarts ? `, started again ${c.restarts} time(s)` : ''}`,
@@ -128,12 +135,99 @@ function readFrom(file: string, from: number, to: number): string {
   }
 }
 
+/**
+ * After a switch: the new version's supervisor answering and its server confirmed (`trial` gone), or put
+ * back to the version before (it didn't answer: what the update said, then), or null after `ms`.
+ */
+async function waitSwitched(
+  home: string,
+  version: string,
+  ms: number,
+): Promise<{ running: HostStatus } | { back: string } | null> {
+  const L = layout(home);
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    const s = (await askHost(home, 'status', 2000)) as HostStatus | null;
+    const state = readState(L.state);
+    // confirmed: its server answered (no trial), and it isn't being put back
+    if (s?.pid && s.version === version && !existsSync(L.trial) && !state.trying && !state.failed.includes(version)) {
+      return { running: s };
+    }
+    if (s?.pid && s.version !== version && !state.trying && state.failed.includes(version)) {
+      return { back: state.note ?? `HO[LO] ${version} didn't start: back on ${s.version}` };
+    }
+    await sleep(1000);
+  }
+  return null;
+}
+
+/** `holo host update` / `rollback`: asked of the running supervisor, else done here for the next start. */
+/**
+ * A supervisor that runs but didn't answer just now (busy for a moment): its pid, else null. What looks
+ * stopped is only taken as stopped when this is null, so nothing is done beside a running one.
+ */
+function silentHost(home: string): number | null {
+  const host = readHostFile(layout(home).host);
+  return host && Number.isSafeInteger(host.pid) && alive(host.pid) && hostProcesses(home).includes(host.pid)
+    ? host.pid
+    : null;
+}
+
+/** How long a switch may take to be confirmed: the new version's wait twice over, and some. */
+const switchMs = () => {
+  const s = Number(process.env.HOLO_UPDATE_WAIT_S);
+  return ((Number.isFinite(s) && s > 0 ? s : 180) * 2 + 120) * 1000;
+};
+
+async function switchCommand(home: string, cmd: 'update' | 'rollback'): Promise<number> {
+  const running = (await askHost(home, 'status', 5000)) as HostStatus | null;
+  if (!running?.pid) {
+    const pid = silentHost(home);
+    if (pid !== null) {
+      console.log(`HO[LO] is running (supervisor pid ${pid}) but didn't answer just now: try again in a moment`);
+      return 1;
+    }
+    const r = cmd === 'update' ? await updateHere(home, { say: (line) => console.log(line) }) : rollbackHere(home);
+    console.log(r.note);
+    return r.result === 'failed' ? 1 : 0;
+  }
+  if (cmd === 'update') console.log('Looking for a newer HO[LO]…');
+  const r = (await askHost(home, cmd, 45 * 60_000)) as UpdateResult | { error: string } | null;
+  if (!r || 'error' in r) {
+    console.log(r ? r.error : "HO[LO] didn't answer: see holo host logs host");
+    return 1;
+  }
+  console.log(r.note);
+  if (r.result !== 'switching' || !r.version) {
+    // a rollback that has to wait didn't happen: only an update is taken up again by a look
+    return r.result === 'failed' || (r.result === 'waiting' && cmd === 'rollback') ? 1 : 0;
+  }
+  const after = await waitSwitched(home, r.version, switchMs());
+  if (!after) {
+    console.log("HO[LO]'s new version hasn't answered yet: see holo host logs host");
+    return 1;
+  }
+  if ('back' in after) {
+    console.log(after.back);
+    return 1;
+  }
+  console.log(describe(after.running));
+  return 0;
+}
+
 export async function hostCommand(args: string[], home = holoHome()): Promise<number> {
   const [sub = 'status', ...rest] = args;
   const L = layout(home);
   switch (sub) {
     case 'status': {
       const s = (await askHost(home, 'status')) as HostStatus | null;
+      const silent = s?.pid ? null : silentHost(home);
+      if (silent !== null) {
+        console.log(
+          `HO[LO] is running here (supervisor pid ${silent}), but didn't answer just now: it's busy for a moment`,
+        );
+        return 0;
+      }
       if (!s?.pid) {
         console.log(
           existsSync(L.current)
@@ -186,6 +280,9 @@ export async function hostCommand(args: string[], home = holoHome()): Promise<nu
       console.log(describe(s));
       return 0;
     }
+    case 'update':
+    case 'rollback':
+      return switchCommand(home, sub);
     case 'logs': {
       const name = ['host', 'server', 'runner'].includes(rest[0] ?? '') ? (rest[0] as string) : 'server';
       const i = rest.indexOf('--lines');

@@ -5,25 +5,17 @@
  * find them.
  */
 import { spawnSync } from 'node:child_process';
-import {
-  copyFileSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
+import { removeTemp } from './made-up.ts';
 
 const REPO = join(import.meta.dirname, '..', '..', '..');
 const LOADER = join(REPO, 'packages', 'host', 'src', 'loader.cjs');
 const dir = mkdtempSync(join(tmpdir(), 'holo-loader-test-'));
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
+afterAll(() => removeTemp(dir));
 
 writeFileSync(
   join(dir, 'child.mjs'),

@@ -1,13 +1,14 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { holoHome, layout, readEnvFile, readPointer, writePointer } from '../src/layout.ts';
 import { RotatingLog } from '../src/logs.ts';
+import { removeTemp } from './made-up.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'holo-layout-test-'));
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
+afterAll(() => removeTemp(dir));
 
 describe('where an installed copy lives', () => {
   it('is HOLO_HOME, else the system’s place for app data, per user', () => {

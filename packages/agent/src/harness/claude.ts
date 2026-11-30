@@ -39,6 +39,7 @@ import {
   type SpawnOptions,
   start,
   stopGroup,
+  windowsDir,
 } from './process.ts';
 import { type Binary, type Harness, type Job, MODEL } from './types.ts';
 import { claudeFiles, privateDir } from './workspace.ts';
@@ -603,6 +604,7 @@ export function claudeSpec(): Spec {
             join(h, '.local', 'bin'),
             join(h, '.claude', 'local'),
             join(h, '.npm-global', 'bin'),
+            ...windowsDir(env, platform, 'APPDATA', 'npm'),
             '/usr/local/bin',
             '/opt/homebrew/bin',
           ],

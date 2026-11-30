@@ -43,6 +43,7 @@ import {
   type SpawnOptions,
   start,
   stopGroup,
+  windowsDir,
 } from './process.ts';
 import type { Binary, Harness, Job } from './types.ts';
 import { agentsFile, privateDir, TOOL_TIMEOUT_MS } from './workspace.ts';
@@ -480,7 +481,15 @@ export function codexSpec(): Spec {
       return findBinary(
         candidates(
           ['codex'],
-          [join(h, '.local', 'bin'), join(h, '.npm-global', 'bin'), '/usr/local/bin', '/opt/homebrew/bin'],
+          [
+            join(h, '.local', 'bin'),
+            join(h, '.npm-global', 'bin'),
+            // its Windows installer's, and npm's
+            ...windowsDir(env, platform, 'LOCALAPPDATA', 'Programs', 'OpenAI', 'Codex', 'bin'),
+            ...windowsDir(env, platform, 'APPDATA', 'npm'),
+            '/usr/local/bin',
+            '/opt/homebrew/bin',
+          ],
           env.HOLO_CODEX,
           env,
           platform,

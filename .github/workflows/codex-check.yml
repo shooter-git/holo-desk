@@ -81,7 +81,8 @@ jobs:
         continue-on-error: ${{ github.event_name == 'schedule' }}
         env:
           CHANNEL: ${{ matrix.codex.channel }}
-        run: node tools/codex-check.mjs "$RUNNER_TEMP/codex/node_modules/.bin/codex" "$CHANNEL"
+        # (no install here: HO[LO]'s own loader finds its packages, @holo/host among them, from their sources)
+        run: node --require ./packages/host/src/loader.cjs tools/codex-check.mjs "$RUNNER_TEMP/codex/node_modules/.bin/codex" "$CHANNEL"
       - name: An issue for what it found (one per finding, with each version that has it)
         if: github.event_name == 'schedule' && steps.check.outcome == 'failure' && steps.check.outputs.title != ''
         env:

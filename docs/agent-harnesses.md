@@ -109,6 +109,30 @@ How it runs (`install` in `packages/agent/src/harness/adapter.ts`, the command i
   PATH holding a fake `curl` and/or `wget` (each records what it was asked for and prints a fake
   script) and links to the few tools that script uses, so no real download can happen.
 
+**Finding them on Windows** (`packages/agent/src/harness/process.ts`; checked on a fresh Windows 11 VM
+with each vendor's own PowerShell installer):
+
+| Harness | Its Windows installer puts it in | Run as |
+|---|---|---|
+| Claude Code | `%USERPROFILE%\.local\bin\claude.exe` (not added to PATH) | itself |
+| Codex | `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin\codex.exe` | itself |
+| Cursor | `%LOCALAPPDATA%\cursor-agent\cursor-agent.cmd` | its newest `versions\<date>-<commit>\node.exe index.js` |
+| Antigravity | `%LOCALAPPDATA%\agy\bin\agy.exe` | itself |
+
+- Each adapter looks in those folders (and npm's `%APPDATA%\npm` for Claude Code and Codex) whatever PATH
+  says, after PATH and after the PATH a new sign-in would have: the user's and the machine's Path from
+  the registry, read again at most every 30 seconds, so a harness installed after the runner started is
+  found without a restart.
+- A `.cmd` is never run through cmd: it's resolved to what it starts. npm's shim (`%dp0%\node_modules\…\cli.js`,
+  quoted or not; the `%dp0%\node.exe` it names first is its interpreter) runs as node with that script.
+  Cursor's launcher runs PowerShell, which picks its newest version folder by Cursor's own naming rule:
+  the adapter picks the same one and starts its `node.exe` with `index.js` directly, with
+  `CURSOR_INVOKED_AS` set as the `.cmd` sets it. A staged update (`versions\<name>.new`) is put in place
+  first by Cursor's own `versions\promote-staged.cmd` (no arguments), as the launcher does before each
+  run. A launcher that can't be resolved doesn't hide a program further on; it's reported only when
+  nothing else is found.
+- The environment keeps Windows' own `Path` (names there ignore case: the allowlist matches them so).
+
 ## Models and efforts
 
 The Model and Effort pickers follow what each vendor releases. HO[LO]'s server never asks a vendor:

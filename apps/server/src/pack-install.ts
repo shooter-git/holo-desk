@@ -156,6 +156,26 @@ async function fromRecipe(packsDir: string, pack: Manifest, log: (line: string) 
   }
 }
 
+/** The git HO[LO] runs: HOLO_GIT when set (the tests' stand-in), else git on PATH. */
+const gitProgram = () => process.env.HOLO_GIT?.trim() || 'git';
+
+/** Whether git runs on this computer (a musician's Windows computer usually has none). */
+async function hasGit(): Promise<boolean> {
+  try {
+    await run(gitProgram(), ['--version'], { timeout: 15_000, windowsHide: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** A git pack whose files GitHub serves one by one at its pinned commit (raw.githubusercontent.com). */
+const onGitHub = (source: Manifest['source']) =>
+  source.kind === 'git' &&
+  /^https:\/\/github\.com\/[^/]+\/[^/]+?(?:\.git)?\/?$/.test(source.url) &&
+  typeof source.commit === 'string' &&
+  /^[0-9a-f]{40}$/i.test(source.commit);
+
 async function fromGit(packsDir: string, pack: Manifest, log: (line: string) => void): Promise<void> {
   if (pack.source.kind !== 'git')
     throw new Error(
@@ -163,7 +183,7 @@ async function fromGit(packsDir: string, pack: Manifest, log: (line: string) => 
     );
   const root = samplesDir(packsDir, pack);
   const dirs = [...new Set(packFiles(pack).map((f) => dirname(f)))].map((d) => `/${d}/`);
-  const git = (...args: string[]) => run('git', args, { maxBuffer: 64 * 1024 * 1024 });
+  const git = (...args: string[]) => run(gitProgram(), args, { maxBuffer: 64 * 1024 * 1024, windowsHide: true });
   const commit = pack.source.commit;
   log('Fetching the samples with git…');
   if (commit) {
@@ -251,7 +271,16 @@ export async function installPack(
     if (opts.from) log(`${fromFolder(packsDir, m, resolve(opts.from), log)} sample(s) from ${opts.from}`);
     else if (m.source.kind === 'cut' || m.source.kind === 'archive' || m.source.kind === 'mix')
       await fromRecipe(packsDir, m, log);
-    else await fromGit(packsDir, m, log);
+    else if (m.source.kind === 'git' && !(await hasGit())) {
+      // no git here (an installed copy on Windows, say): GitHub's files one by one at the pinned
+      // commit, each checked, as an experience's build fetches them; git, where it is, still comes first
+      if (!onGitHub(m.source))
+        throw new Error(
+          `${m.name} is fetched with git from ${new URL(m.source.url).host}, and git isn't on this computer: install Git (https://git-scm.com/downloads), then try again`,
+        );
+      log("Fetching the samples from GitHub, one by one (git isn't on this computer)…");
+      await fromRecipe(packsDir, m, log);
+    } else await fromGit(packsDir, m, log);
   }
   mkdirSync(join(packsDir, m.id), { recursive: true });
   writeFileSync(join(packsDir, m.id, 'holo-pack.json'), `${JSON.stringify(m)}\n`);

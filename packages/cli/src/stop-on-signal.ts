@@ -31,5 +31,7 @@ export function stopOnSignal(stop: () => void): void {
     };
     process.on('message', (message) => message === 'stop' && end());
     process.once('disconnect', end);
+    // the supervisor went while this was starting: its disconnect has come and gone
+    if (!process.connected) end();
   }
 }

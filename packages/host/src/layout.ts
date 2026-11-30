@@ -8,6 +8,8 @@
  *   current, trial        pointer files: "<version> <node version>" (trial: the one to go back to)
  *   state.json            what the updater knows (the last look, a version that failed to start)
  *   host.json             the running supervisor: its pid, its control channel and that channel's token
+ *   stopping              written by a stop that has to end the supervisor by force: bin/holo-host
+ *                         then ends too, rather than starting it again (or the version on trial)
  *   holo.env              the settings HO[LO] runs with (HOLO_INSTALL=installer, HOLO_DATA_DIR, …)
  *   logs/                 host.log, server.log, runner.log, rotated
  *   engine/               HO[LO] Engine
@@ -18,6 +20,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { parseEnv } from 'node:util';
 
 /** Where HO[LO] is installed for this user: HOLO_HOME if set, else the system's place for app data. */
 export function holoHome(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
@@ -35,6 +38,7 @@ export interface Layout {
   trial: string;
   state: string;
   host: string;
+  stopping: string;
   env: string;
   logs: string;
   data: string;
@@ -57,6 +61,7 @@ export function layout(home: string): Layout {
     trial: join(home, 'trial'),
     state: join(home, 'state.json'),
     host: join(home, 'host.json'),
+    stopping: join(home, 'stopping'),
     env: join(home, 'holo.env'),
     logs: join(home, 'logs'),
     data: join(home, 'data'),
@@ -97,15 +102,8 @@ export function writePointer(file: string, p: Pointer): void {
   writeAtomic(file, `${p.version} ${p.node}\n`);
 }
 
-/** A KEY=value file (holo.env): blank lines and # comments skipped, values as written. */
+/** A KEY=value file (holo.env), read exactly as `node --env-file` reads it (quotes, comments, export). */
 export function readEnvFile(file: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (!existsSync(file)) return out;
-  for (const raw of readFileSync(file, 'utf8').split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line || line.startsWith('#')) continue;
-    const eq = line.indexOf('=');
-    if (eq > 0) out[line.slice(0, eq).trim()] = line.slice(eq + 1).trim();
-  }
-  return out;
+  if (!existsSync(file)) return {};
+  return parseEnv(readFileSync(file, 'utf8')) as Record<string, string>;
 }

@@ -7,11 +7,11 @@
  *   logs [host|server|runner] [--lines N] [--follow]
  *   run       the supervisor itself (bin/holo-host runs it at sign-in)
  */
-import { existsSync, readFileSync, statSync, watch } from 'node:fs';
+import { closeSync, existsSync, openSync, readFileSync, readSync, rmSync, statSync, watch } from 'node:fs';
 import { join } from 'node:path';
 import { askHost, readHostFile } from './control.ts';
 import { killTree } from './keeper.ts';
-import { holoHome, layout } from './layout.ts';
+import { holoHome, layout, writeAtomic } from './layout.ts';
 import { hostProcesses, startHost } from './os.ts';
 import { type HostStatus, runSupervisor } from './supervisor.ts';
 
@@ -50,24 +50,63 @@ function alive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (err) {
+    // someone else's process (EPERM) is alive too, but it's never one of ours
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
   }
 }
 
-/** Stop HO[LO] installed in `home`, and every process it started. Resolves once they're gone. */
-export async function stopHost(home: string): Promise<void> {
-  const host = readHostFile(join(home, 'host.json'));
-  await askHost(home, 'stop', 5000);
-  if (host) {
-    const end = Date.now() + 20_000;
-    while (alive(host.pid) && Date.now() < end) await sleep(300);
-    if (alive(host.pid)) killTree(host.pid);
-  }
-  // anything left (a child a supervisor that died left behind)
-  for (const pid of hostProcesses(home)) if (pid !== process.pid) killTree(pid);
+async function gone(pid: number, ms: number): Promise<boolean> {
+  const end = Date.now() + ms;
+  while (alive(pid) && Date.now() < end) await sleep(300);
+  return !alive(pid);
 }
 
+export interface StopOptions {
+  /** Also end every other process started from this copy's Node (an update or uninstalling, which
+   * must replace or remove that Node): a `holo` command running in a terminal, say. */
+  sweep?: boolean;
+  /** How long the supervisor gets to stop by itself (ms). */
+  grace?: number;
+}
+
+/** How a stop went: stopped; nothing was running; or it couldn't be ended (still running as `pid`). */
+export interface StopResult {
+  result: 'stopped' | 'not running' | 'stuck';
+  pid: number | null;
+}
+
+/**
+ * Stop HO[LO] installed in `home`, and every process it started. Resolves once they're gone, or once
+ * it's clear they can't be ended from here (Windows: a sign-in over SSH can't end what runs in the
+ * desktop session, even the same person's; asking over the control channel still works from there).
+ *
+ * host.json's pid is only trusted as the supervisor's when the supervisor answered, or when that pid
+ * runs from this copy's Node: a supervisor that died leaves a host.json whose pid may be anyone's by now.
+ */
+export async function stopHost(home: string, o: StopOptions = {}): Promise<StopResult> {
+  const L = layout(home);
+  const host = readHostFile(L.host);
+  const answer = (await askHost(home, 'stop', 5000)) as { ok?: boolean } | null;
+  const pid = host && Number.isSafeInteger(host.pid) && host.pid > 0 && host.pid !== process.pid ? host.pid : null;
+  const ours = pid !== null && (answer?.ok === true || hostProcesses(home).includes(pid));
+  let result: StopResult['result'] = ours ? 'stopped' : 'not running';
+  if (pid !== null && ours && !(await gone(pid, o.grace ?? 20_000))) {
+    // it didn't stop by itself: bin/holo-host must end too, not start it again
+    writeAtomic(L.stopping, `${pid}\n`);
+    killTree(pid);
+    if (!(await gone(pid, 5000))) {
+      rmSync(L.stopping, { force: true });
+      result = 'stuck';
+    }
+  }
+  // a supervisor ended by force (or one that died) couldn't remove its host.json
+  if (host && result !== 'stuck' && readHostFile(L.host)?.token === host.token) rmSync(L.host, { force: true });
+  if (o.sweep) for (const p of hostProcesses(home)) if (p !== process.pid) killTree(p);
+  return { result, pid: result === 'stuck' ? pid : null };
+}
+
+/** The last `lines` lines of a log file. */
 function tail(file: string, lines: number): string {
   if (!existsSync(file)) return '';
   const text = readFileSync(file, 'utf8');
@@ -75,6 +114,18 @@ function tail(file: string, lines: number): string {
     .split('\n')
     .slice(-lines - 1)
     .join('\n');
+}
+
+/** What a file gained since `from` bytes (only those bytes are read). */
+function readFrom(file: string, from: number, to: number): string {
+  const fd = openSync(file, 'r');
+  try {
+    const buf = Buffer.alloc(to - from);
+    const n = readSync(fd, buf, 0, buf.length, from);
+    return buf.subarray(0, n).toString('utf8');
+  } finally {
+    closeSync(fd);
+  }
 }
 
 export async function hostCommand(args: string[], home = holoHome()): Promise<number> {
@@ -100,19 +151,32 @@ export async function hostCommand(args: string[], home = holoHome()): Promise<nu
         console.log(describe(running));
         return 0;
       }
-      startHost(home);
+      const how = startHost(home);
       const s = await waitRunning(home, 60_000);
       if (!s) {
         console.log(`HO[LO] didn't start: see holo host logs host (${join(L.logs, 'host.log')})`);
         return 1;
       }
       console.log(describe(s));
+      // Windows ends what an SSH sign-in started when it ends; the sign-in task runs it in the desktop
+      if (how === 'direct' && process.platform === 'win32' && (process.env.SSH_CONNECTION || process.env.SSH_CLIENT)) {
+        console.log(
+          'Started from this SSH sign-in, HO[LO] stops when it ends. Started by its sign-in task (its installer adds it), it keeps running.',
+        );
+      }
       return 0;
     }
-    case 'stop':
-      await stopHost(home);
-      console.log('HO[LO] stopped');
+    case 'stop': {
+      const r = await stopHost(home);
+      if (r.result === 'stuck') {
+        console.log(
+          `HO[LO] didn't stop, and couldn't be ended from here (its supervisor is pid ${r.pid}). Run holo host stop on the computer itself, or sign out of it.`,
+        );
+        return 1;
+      }
+      console.log(r.result === 'stopped' ? 'HO[LO] stopped' : "HO[LO] wasn't running");
       return 0;
+    }
     case 'restart': {
       const s = (await askHost(home, 'restart', 60_000)) as HostStatus | null;
       if (!s?.pid) {
@@ -131,12 +195,15 @@ export async function hostCommand(args: string[], home = holoHome()): Promise<nu
       if (!rest.includes('--follow')) return 0;
       let size = existsSync(file) ? statSync(file).size : 0;
       watch(L.logs, () => {
-        if (!existsSync(file)) return;
-        const now = statSync(file).size;
-        if (now < size) size = 0; // rotated
-        if (now > size) {
-          process.stdout.write(readFileSync(file).subarray(size).toString());
-          size = now;
+        try {
+          const now = statSync(file).size;
+          if (now < size) size = 0; // rotated: a new file
+          if (now > size) {
+            process.stdout.write(readFrom(file, size, now));
+            size = now;
+          }
+        } catch {
+          // between files while it rotates
         }
       });
       await new Promise(() => undefined);

@@ -89,16 +89,21 @@ export async function runSupervisor(o: SupervisorOptions): Promise<number> {
   let stopping: Promise<void> | null = null;
   const stop = (code: number) => {
     stopping ??= (async () => {
-      say.line('Stopping HO[LO]');
-      await Promise.all(keepers.map((k) => k.stop()));
-      server?.close();
-      // host.json goes only if it's still this supervisor's
-      if (readHostFile(L.host)?.token === token) rmSync(L.host, { force: true });
-      for (const [signal, f] of signals) process.off(signal, f);
-      say.line('Stopped');
-      for (const log of logs) log.close();
-      say.close();
-      finish(code);
+      try {
+        say.line('Stopping HO[LO]');
+        await Promise.all(keepers.map((k) => k.stop()));
+        server?.close();
+        // host.json goes only if it's still this supervisor's
+        if (readHostFile(L.host)?.token === token) rmSync(L.host, { force: true });
+        say.line('Stopped');
+      } catch (err) {
+        say.line(`While stopping: ${err instanceof Error ? err.message : String(err)}`);
+      } finally {
+        for (const [signal, f] of signals) process.off(signal, f);
+        for (const log of logs) log.close();
+        say.close();
+        finish(code);
+      }
     })();
     return stopping;
   };
@@ -109,6 +114,7 @@ export async function runSupervisor(o: SupervisorOptions): Promise<number> {
       setImmediate(() => void stop(0));
       return { ok: true, stopping: true };
     }
+    if (stopping) return { error: 'HO[LO] is stopping' };
     if (cmd === 'restart') {
       say.line('Restarting the server and the runner');
       await Promise.all(keepers.map((k) => k.restart()));
@@ -123,11 +129,14 @@ export async function runSupervisor(o: SupervisorOptions): Promise<number> {
     say.close();
     return 0;
   }
+  // a stop that ended an earlier supervisor by force is over (bin/holo-host reads this marker)
+  rmSync(L.stopping, { force: true });
   const host: HostFile = { pid: process.pid, started, control, token, version: pointer.version, node: pointer.node };
   writeAtomic(L.host, `${JSON.stringify(host, null, 2)}\n`, 0o600);
   say.line(`HO[LO] ${pointer.version} on Node ${pointer.node}, from ${dir}`);
 
-  const env: NodeJS.ProcessEnv = { ...process.env, ...readEnvFile(L.env), HOLO_HOME: o.home };
+  // holo.env as `node --env-file` reads it (bin/holo): a variable already set in the environment wins
+  const env: NodeJS.ProcessEnv = { ...readEnvFile(L.env), ...process.env, HOLO_HOME: o.home };
   const start = o.start ?? forkChild;
   const specs: ChildSpec[] = [
     { name: 'server', script: join(dir, 'apps', 'server', 'src', 'main.ts'), args: [], cwd: dir, env },

@@ -1,4 +1,5 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -51,6 +52,38 @@ describe('pointer files and holo.env', () => {
     expect(readEnvFile(f)).toEqual({ HOLO_INSTALL: 'installer', HOLO_DATA_DIR: 'C:\\Users\\Jane\\HOLO\\data' });
     expect(readEnvFile(join(dir, 'missing.env'))).toEqual({});
   });
+
+  it('reads holo.env exactly as node --env-file does (bin/holo)', () => {
+    const f = join(dir, 'odd.env');
+    writeFileSync(
+      f,
+      [
+        'export A=exported',
+        'B="two words"',
+        "C='single quoted'",
+        'D=value # a comment',
+        'E="line one\\nline two"',
+        'F = spaced ',
+        'G=C:\\Users\\Jane Doe\\HOLO',
+        '',
+      ].join('\n'),
+    );
+    const keys = ['A', 'B', 'C', 'D', 'E', 'F', 'G'];
+    const env = { ...process.env };
+    for (const k of keys) delete env[k];
+    const r = spawnSync(
+      process.execPath,
+      [
+        `--env-file=${f}`,
+        '-e',
+        `console.log(JSON.stringify(Object.fromEntries(${JSON.stringify(keys)}.map((k) => [k, process.env[k]]))))`,
+      ],
+      { encoding: 'utf8', env },
+    );
+    const node = JSON.parse(r.stdout) as Record<string, string>;
+    expect(readEnvFile(f)).toEqual(node);
+    expect(node.G).toBe('C:\\Users\\Jane Doe\\HOLO');
+  });
 });
 
 describe('a log that keeps to a size', () => {
@@ -63,6 +96,54 @@ describe('a log that keeps to a size', () => {
     expect(readFileSync(file, 'utf8')).toBe(
       '2026-01-02T03:04:05.000Z first\n2026-01-02T03:04:05.000Z second\n2026-01-02T03:04:05.000Z thi\n',
     );
+  });
+
+  it('keeps each stream’s partial line apart, and writes what’s left when a stream ends', () => {
+    const file = join(dir, 'streams.log');
+    const log = new RotatingLog(file, 1e6, 3, () => new Date(0));
+    log.chunk('out a', 'out');
+    log.chunk('err b', 'err');
+    log.chunk('-1\nout ', 'out');
+    log.chunk('-2\n', 'err');
+    log.flush('out');
+    log.close();
+    const stamp = new Date(0).toISOString();
+    expect(readFileSync(file, 'utf8')).toBe(`${stamp} out a-1\n${stamp} err b-2\n${stamp} out \n`);
+  });
+
+  it('can be closed twice, and ignores what comes after', () => {
+    const file = join(dir, 'closed.log');
+    const log = new RotatingLog(file, 1e6, 3, () => new Date(0));
+    log.line('before');
+    log.chunk('half', 'err');
+    log.close();
+    log.close();
+    log.line('after');
+    log.chunk('more\n');
+    expect(readFileSync(file, 'utf8')).toBe(`${new Date(0).toISOString()} before\n${new Date(0).toISOString()} half\n`);
+  });
+
+  it('goes on writing when it can’t be moved aside', () => {
+    const file = join(dir, 'stuck.log');
+    // .1 is a folder with something in it: the oldest can't be dropped, so the file can't move
+    mkdirSync(`${file}.1`);
+    writeFileSync(join(`${file}.1`, 'x'), 'x');
+    const log = new RotatingLog(file, 50, 1, () => new Date(0));
+    for (let i = 0; i < 10; i++) log.line(`line ${i}`);
+    log.close();
+    const text = readFileSync(file, 'utf8');
+    expect(text).toContain('line 0');
+    expect(text).toContain('line 9');
+  });
+
+  it('drops lines it has nowhere to write, and doesn’t throw', () => {
+    const blocker = join(dir, 'a-file');
+    writeFileSync(blocker, '');
+    const log = new RotatingLog(join(blocker, 'logs', 'x.log'));
+    expect(() => {
+      log.line('lost');
+      log.close();
+    }).not.toThrow();
   });
 
   it('moves a full file to .1, .2 …, and drops the oldest', () => {

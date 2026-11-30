@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -10,7 +10,7 @@ import { RotatingLog } from '../src/logs.ts';
 const dir = mkdtempSync(join(tmpdir(), 'holo-keeper-test-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const fast: Delays = { backoff: [20, 40], storm: 400, portBusy: 300, settled: 10_000, stopGrace: 100 };
+const fast: Delays = { backoff: [20, 40], storm: 400, portBusy: 300, settled: 10_000, stopGrace: 100, abandon: 100 };
 
 /** A stand-in for a forked process: it stops when asked unless told to ignore it. */
 class Fake extends EventEmitter implements ChildLike {
@@ -22,6 +22,7 @@ class Fake extends EventEmitter implements ChildLike {
   stdout = new PassThrough();
   stderr = new PassThrough();
   asked: unknown[] = [];
+  unkillable = false;
   killed: (NodeJS.Signals | number | undefined)[] = [];
   private readonly obey: boolean;
   constructor(obey = true) {
@@ -55,12 +56,14 @@ function keeper(make: () => Fake, said: string[] = [], killed: number[] = []) {
       children.push(c);
       return c;
     },
+    // ends the stand-in unless it's one that won't end at all
     log: new RotatingLog(join(dir, `k${Math.random()}.log`)),
     say: (l) => said.push(l),
     delays: fast,
     killTree: (pid) => {
       killed.push(pid);
-      children.find((c) => c.pid === pid)?.end(null, 'SIGKILL');
+      const c = children.find((c) => c.pid === pid);
+      if (c && !c.unkillable) c.end(null, 'SIGKILL');
     },
   });
   return { k, children };
@@ -113,5 +116,119 @@ describe('keeping one of HO[LO]’s processes running', () => {
     // stopped means stopped: it isn't started again
     await sleep(60);
     expect(stubborn.children.length).toBe(1);
+  });
+
+  it('restarts once when asked twice at the same time', async () => {
+    const { k, children } = keeper(() => new Fake());
+    k.start();
+    await Promise.all([k.restart(), k.restart()]);
+    expect(children.length).toBe(2);
+    expect(k.status().pid).toBe(children[1]?.pid);
+    await k.stop();
+    await sleep(60);
+    expect(children.length).toBe(2);
+  });
+
+  it('starts nothing once stopped, even when a restart was under way', async () => {
+    const { k, children } = keeper(() => new Fake());
+    k.start();
+    const restarting = k.restart();
+    const stopping = k.stop();
+    await Promise.all([restarting, stopping]);
+    await sleep(60);
+    expect(children.length).toBe(1);
+    expect(k.status()).toMatchObject({ running: false, pid: null });
+  });
+
+  it('cancels a start again that was waiting, when stopped', async () => {
+    const { k, children } = keeper(() => new Fake());
+    k.start();
+    children[0]?.end(1);
+    await k.stop();
+    await sleep(60);
+    expect(children.length).toBe(1);
+  });
+
+  it('starts it again when it couldn’t be started at all', async () => {
+    const said: string[] = [];
+    let n = 0;
+    const children: Fake[] = [];
+    const k = new Keeper('runner', {
+      start: () => {
+        if (n++ === 0) throw new Error('spawn EAGAIN');
+        const c = new Fake();
+        children.push(c);
+        return c;
+      },
+      log: new RotatingLog(join(dir, `t${Math.random()}.log`)),
+      say: (l) => said.push(l),
+      delays: fast,
+    });
+    k.start();
+    expect(said[0]).toMatch(/couldn't start: spawn EAGAIN/);
+    await sleep(40);
+    expect(children.length).toBe(1);
+    await k.stop();
+  });
+
+  it('takes a process that failed to spawn (an error, no pid) as ended', async () => {
+    const said: string[] = [];
+    const { k, children } = keeper(() => new Fake(), said);
+    k.start();
+    const first = children[0] as Fake;
+    (first as { pid?: number }).pid = undefined;
+    first.emit('error', new Error('spawn ENOENT'));
+    await sleep(40);
+    expect(children.length).toBe(2);
+    expect(said.some((l) => l.includes('spawn ENOENT'))).toBe(true);
+    // an error from a running process (a failed send, say) is only said
+    (children[1] as Fake).emit('error', new Error('channel closed'));
+    await sleep(40);
+    expect(children.length).toBe(2);
+    await k.stop();
+  });
+
+  it('gives up on a process that won’t end even by force, rather than hang', async () => {
+    const said: string[] = [];
+    const killed: number[] = [];
+    const { k, children } = keeper(
+      () => {
+        const c = new Fake(false);
+        c.unkillable = true;
+        return c;
+      },
+      said,
+      killed,
+    );
+    k.start();
+    await k.stop();
+    expect(killed).toEqual([children[0]?.pid]);
+    expect(said.at(-2)).toMatch(/didn't end: leaving it/);
+    expect(k.status().running).toBe(false);
+  });
+
+  it('writes stdout and stderr to the log line by line, each apart', async () => {
+    const file = join(dir, `lines${Math.random()}.log`);
+    const children: Fake[] = [];
+    const k = new Keeper('server', {
+      start: () => {
+        const c = new Fake();
+        children.push(c);
+        return c;
+      },
+      log: new RotatingLog(file, 1e6, 3, () => new Date(0)),
+      say: () => undefined,
+      delays: fast,
+    });
+    k.start();
+    const c = children[0] as Fake;
+    c.stdout.write('out ');
+    c.stderr.write('err ');
+    c.stdout.write('é\n');
+    c.stderr.write('done\n');
+    await sleep(10);
+    await k.stop();
+    const stamp = new Date(0).toISOString();
+    expect(readFileSync(file, 'utf8')).toBe(`${stamp} out é\n${stamp} err done\n`);
   });
 });

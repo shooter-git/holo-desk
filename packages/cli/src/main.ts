@@ -353,6 +353,8 @@ Files and creations
   holo render [--no-wait]             the creation renders the song itself (edits and all): its own sound
                                       comes back as a soloed audio track ${renderNeeds(installKind())}
   holo runner [--creations DIR]       run creations' renderers for the studio (keep it running on the host)
+  holo host status|start|stop|restart|logs
+                                      HO[LO] installed on this computer by its installer (holo host help)
   holo pair                           a code (and a link) that pairs a phone or computer with the agent in
                                       Settings › Agent: run it on the computer HO[LO] runs on
   holo render-audio [--session FILE] [--out FILE.wav] [--rate 44100] [--format float|24] [--from 9 --to 17]
@@ -1222,6 +1224,13 @@ async function main(): Promise<void> {
         }
         await init(repo, dir, opts, console.log);
       }
+      return;
+    }
+
+    case 'host': {
+      // an installed copy of HO[LO] on this computer (its supervisor, logs, start and stop)
+      const { hostCommand } = await import('@holo/host/cli');
+      process.exitCode = await hostCommand(argv);
       return;
     }
 

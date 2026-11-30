@@ -62,6 +62,7 @@ import { type Backup, backupDatabase } from './backup.ts';
 import type { Config } from './config.ts';
 import { Creations, sessionText } from './creations.ts';
 import { type SongDetails, Store } from './db.ts';
+import { addDemoSong } from './demo-song.ts';
 import { guard } from './guard.ts';
 import { bounceFileName, bounceDir as bounceFolder, HostBounces, type HostBouncesOptions } from './host-bounce.ts';
 import { hostDevicesRoutes } from './host-devices.ts';
@@ -122,6 +123,8 @@ export async function buildApp(
 ): Promise<{ app: FastifyInstance; services: Services }> {
   const app = Fastify({ logger: { level: process.env.HOLO_LOG ?? 'warn' }, bodyLimit: 64 * 1024 * 1024 });
   const store = new Store(config.dataDir);
+  // an installed copy's first start: the demo song, so there's something to hear
+  if (config.install === 'installer') addDemoSong(store);
   // audio kept as FLAC or AIFF (before uploads were made WAV) made WAV, so every renderer reads it
   const audioSwept = sweepAudio(config.dataDir)
     .then((n) => {

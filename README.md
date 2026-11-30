@@ -27,8 +27,7 @@ then open it like a web page: on that computer, or on any other device you own.
 
 ## A look around
 
-Every picture here is the real studio playing "Night Window", the demo song that comes with the
-repository.
+Every picture here is the real studio playing "Night Window", the demo song that comes with HO[LO].
 
 ### Write
 
@@ -185,7 +184,8 @@ Windows, `~/.local/share/holo` on Linux), and keeps each one only if its checksu
 
 - starts HO[LO] when you sign in to that computer, and HO[LO] runs while you're signed in;
 - adds **HO[LO] Desk** and **HO[LO] Engine** to the Start menu (Windows) or your apps (Linux);
-- opens the studio.
+- opens the studio on "Night Window", the demo song. Its sample packs aren't downloaded with HO[LO]:
+  the song says which it plays, and **Install** fetches them (about 1.9 GB).
 
 Run the same line again to repair it. In a terminal:
 
@@ -651,7 +651,9 @@ Or install them from the studio: the Library's **More packs** lists every pack H
 installed yet, with its size. **Install** has the computer that runs HO[LO] fetch it while the Library
 shows how far it has got. Every file is checked against its pinned checksum. **Remove**, on an
 installed pack, frees the disk it takes: it names the songs that play it first, and More packs can
-install it again.
+install it again. A song that plays packs this computer doesn't have (one from a backup, or from
+someone else) says so in a line above the tracks, with what installing them takes: nothing downloads
+until you press **Install**.
 
 **Palettes** are sets of ready-made sounds for a style. There are eighteen: a cinematic hybrid score, a
 classic symphony orchestra, a heroic adventure orchestra, a felt piano with chamber strings, bamboo

@@ -15,6 +15,7 @@ import { BarButton, ControlBar, Lcd, PlaybackSign, SaveDot, TransportButtons } f
 import { Wordmark } from './controls.tsx';
 import { Dialogs } from './Dialogs.tsx';
 import { FramePause, keepAwake, wake } from './frame.ts';
+import { MissingPacks } from './MissingPacks.tsx';
 import { Mixer, PluginWindow, StageWindow, SynthWindow } from './Mixer.tsx';
 import { MenuHost } from './menu.tsx';
 import { Inspector, LibraryPanel, MasterRail, useMasterRail } from './Panels.tsx';
@@ -293,7 +294,7 @@ function Banners() {
     );
   }
   // always an element, so the layout's rows stay where they are
-  if (save !== 'conflict') return <div />;
+  if (save !== 'conflict') return <MissingPacks />;
   return (
     <div className="banner" role="alert">
       <span className="grow">This song was changed somewhere else while you were editing it.</span>

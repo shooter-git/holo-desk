@@ -162,6 +162,17 @@ export class SampleLibrary {
     return this.states.get(`${pack}/${name}`);
   }
 
+  /** The instruments that couldn't load (their pack wasn't installed, say), asked for again from the start next time. */
+  forgetFailed(): void {
+    for (const [key, s] of this.states)
+      if (s.state === 'error') {
+        this.states.delete(key);
+        this.asked.delete(key);
+        this.parts.delete(key);
+      }
+    this.emit();
+  }
+
   /**
    * Load an instrument into the audio thread unless it's there already (or on its way). Files are
    * fetched a few at a time the library over, the lowest `priority` first (0: the track about to be

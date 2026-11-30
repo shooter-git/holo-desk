@@ -94,6 +94,8 @@ export interface AgentInfo {
   enabled: boolean;
   allowed: boolean;
   pairing: boolean;
+  /** This browser is on the computer HO[LO] runs on: it's allowed with no code (`pairHere`). */
+  here?: boolean;
   /**
    * The runners: `ready` (one with the key), `old` (from before keys), `no-key` (one that can't read
    * it), `wrong-key` (another HO[LO]'s), `none`. `host` is the runner's computer, told only to an allowed device.
@@ -1335,6 +1337,33 @@ export async function pair(code: string, name: string): Promise<void> {
   const r = await call<{ token: string; device: { id: string } }>('POST', '/api/agent/pair', { code, name });
   allowedNow(r.token, r.device.id);
   await settle();
+}
+
+/**
+ * The window `holo host open` opened on the computer HO[LO] runs on (HO[LO] Desk in the Start menu or the
+ * apps, or the installer's last step): its address carried a ticket, asked for with the runner key, that
+ * allows this browser with no code. Taken as the studio starts, the agent on or off (it stays as it is,
+ * and turning it on later asks for nothing); a browser allowed already lets the ticket lapse. Whether
+ * this browser is allowed now. A ticket that has lapsed or was used is no error: a code is asked for
+ * when the agent is turned on, as anywhere else.
+ */
+export async function pairHere(ticket: string, name: string): Promise<boolean> {
+  const info = await refreshAgent();
+  if (!info) return false;
+  if (info.allowed) return true;
+  let r: { token: string; device: { id: string } };
+  try {
+    r = await call<{ token: string; device: { id: string } }>('POST', '/api/agent/pair-here', { ticket, name });
+  } catch {
+    return false;
+  }
+  allowedNow(r.token, r.device.id);
+  try {
+    await settle();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function allowedNow(t: string, device: string): void {

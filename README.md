@@ -483,7 +483,9 @@ turn it on in **Settings › Agent**, and while it's off nothing in the studio m
    and one that's signed out can't be picked until you sign it in.
 2. **The runner going there**: `pnpm runner`, the one that also renders [creations](docs/creations.md);
    on Linux, `pnpm run runner-service on` keeps it running as a service.
-3. **Pair your first device** with a 6-digit code from the host: run `pnpm holo pair` there. It prints
+3. **Pair your first device.** In an installed copy, the window **HO[LO] Desk** opens from the Start menu or
+   your apps is allowed at once: turning the agent **On** there asks for no code. Anywhere else, use a
+   6-digit code from the host: run `pnpm holo pair` there (`holo pair` in an installed copy). It prints
    the code, a link that opens Settings › Agent with the code filled in for each way your setup opens
    HO[LO] to other devices (`pnpm tailnet on`, `pnpm lan on`), and a QR code a phone can scan. The code
    works once, for 10 minutes. (A running runner prints one too when a studio turns the agent on.)

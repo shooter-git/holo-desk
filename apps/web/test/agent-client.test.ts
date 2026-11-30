@@ -697,6 +697,42 @@ describe('pairing and joining', () => {
     expect(A.isOn(A.agent.get())).toBe(true);
   });
 
+  it('the window holo host open opened: allowed with its ticket, the agent left as it is', async () => {
+    const asked = host((r) => {
+      if (r.path === '/api/agent/pair-here')
+        return [200, { token: 'tok_here', device: { id: 'dev_here', name: 'Studio' } }];
+      if (r.path === '/api/agent') return [200, { ...OFF, allowed: r.auth === 'tok_here' }];
+      if (r.path === '/api/agent/devices') return [200, DEVICES];
+    });
+    expect(await A.pairHere('T'.repeat(43), 'Studio')).toBe(true);
+    const sent = asked.find((r) => r.path === '/api/agent/pair-here');
+    expect(sent?.method).toBe('POST');
+    expect(sent?.body).toEqual({ ticket: 'T'.repeat(43), name: 'Studio' });
+    expect(A.helloFields()).toEqual({ agentToken: 'tok_here' });
+    // allowed, and still off
+    expect(A.isOn(A.agent.get())).toBe(false);
+    expect(A.agent.get().info?.allowed).toBe(true);
+    await settled();
+
+    // a browser allowed already lets the ticket lapse
+    const again = host((r) => {
+      if (r.path === '/api/agent') return [200, { ...OFF, allowed: r.auth === 'tok_here' }];
+      if (r.path === '/api/agent/devices') return [200, DEVICES];
+    });
+    expect(await A.pairHere('U'.repeat(43), 'Studio')).toBe(true);
+    expect(again.some((r) => r.path === '/api/agent/pair-here')).toBe(false);
+    A.forgetToken();
+    A.agent.dispatch({ type: 'removed' });
+
+    // a ticket that lapsed or was used: no token, no error (a code is asked for when it's turned on)
+    host((r) => {
+      if (r.path === '/api/agent/pair-here') return [401, { error: 'This window’s ticket has lapsed' }];
+      if (r.path === '/api/agent') return [200, { ...OFF, allowed: false }];
+    });
+    expect(await A.pairHere('V'.repeat(43), 'Studio')).toBe(false);
+    expect(A.helloFields()).toEqual({});
+  });
+
   it('an answer about the token before pairing landed is asked again with the new one', async () => {
     const asked = host((r) => {
       if (r.path !== '/api/agent') return undefined;

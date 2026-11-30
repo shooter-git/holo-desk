@@ -1,8 +1,8 @@
 /**
  * Who may use the agent: the devices allowed to. The first is allowed with a 6-digit code only this
  * computer prints (the runner, or `holo pair`, both with the runner key; so whoever types it can use
- * the computer); later ones ask, and a
- * device already allowed approves them. The code stays a way in whenever a keyed runner is connected,
+ * the computer), or with a ticket in the address of the window `holo host open` opens there (asked for
+ * with the runner key too); later ones ask, and a device already allowed approves them. The code stays a way in whenever a keyed runner is connected,
  * so a device that has lost its token (its site data cleared, the only allowed one lost) pairs again
  * the same way, and the allowed devices see it in their list at once. Each holds a token (32 random
  * bytes); the server keeps only its sha256, and compares hashes in constant time. Removing a device
@@ -51,6 +51,9 @@ const LOCK_AFTER_PAIRED = 10;
 /** Devices asking to join: at most this many waiting, each for this long. */
 const MAX_PENDING = 5;
 const REQUEST_LIFE = 10 * MINUTE;
+/** How long a ticket for `holo host open`'s window works, and how many are kept at once. */
+const TICKET_LIFE = 10 * MINUTE;
+const MAX_TICKETS = 10;
 /** The codes devices asking to join show: no 0/O or 1/I to mix up. */
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -76,6 +79,8 @@ export class Auth {
   /** When each failed try at a code was (the last hour's). */
   private failures: number[] = [];
   private lockedUntil = 0;
+  /** Tickets for `holo host open`'s windows: their hashes, until when, and the device each allowed ('' once it can't). */
+  private tickets: { hash: string; expires: number; device: string | null }[] = [];
 
   constructor(options: AuthOptions) {
     this.store = options.store;
@@ -162,6 +167,55 @@ export class Auth {
     }
     // it works once
     this.code = null;
+    return this.admit(name);
+  }
+
+  // ---- the window `holo host open` opens: a ticket in its address ----
+
+  /**
+   * A ticket for the window `holo host open` opens on this computer, asked for with the runner key (so by
+   * whoever may read HO[LO]'s data folder): it allows the browser that window is in, once, within 10
+   * minutes. The 10 newest are kept.
+   */
+  hereTicket(): { ticket: string; expires: number } {
+    const now = this.now();
+    this.tickets = this.tickets.filter((t) => now <= t.expires).slice(-(MAX_TICKETS - 1));
+    const ticket = newToken();
+    const expires = now + TICKET_LIFE;
+    this.tickets.push({ hash: hashToken(ticket), expires, device: null });
+    return { ticket, expires };
+  }
+
+  /**
+   * Pair the browser a ticket was opened in: its token, said once. A ticket used a second time was read
+   * by someone else on the way (another user of this computer can see a browser's command line as it
+   * starts): the device it allowed is removed, and it works no more.
+   */
+  pairHere(ticket: string, name: string): PairResult {
+    const hash = TOKEN.test(ticket) ? hashToken(ticket) : null;
+    const t = hash ? this.tickets.find((x) => sameHash(hash, x.hash)) : undefined;
+    if (!t || this.now() > t.expires)
+      return {
+        ok: false,
+        status: 401,
+        error: 'This window’s ticket has lapsed: open HO[LO] Desk again, or pair with a code',
+      };
+    if (t.device !== null) {
+      if (t.device) this.remove(t.device);
+      t.device = '';
+      return {
+        ok: false,
+        status: 401,
+        error: 'This window’s ticket was used twice, so it allows neither: pair with a code',
+      };
+    }
+    const r = this.admit(name);
+    t.device = r.ok ? r.device.id : '';
+    return r;
+  }
+
+  /** A new allowed device: its token, said once; the devices allowed already hear of it. */
+  private admit(name: string): PairResult {
     const token = newToken();
     const device: DeviceRow = {
       id: `dev_${randomBytes(6).toString('hex')}`,

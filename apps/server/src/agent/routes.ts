@@ -1,6 +1,7 @@
 /**
  * The agent's HTTP routes (docs/agent.md): turning it on and pairing a device with the runner's code
- * (the first, or one that lost its way back in), devices asking to join, settings, the harnesses'
+ * (the first, or one that lost its way back in) or the ticket `holo host open` gives the window it opens,
+ * devices asking to join, settings, the harnesses'
  * sign-in, updates and installs, requests and their jobs, threads; and the job-scoped routes its tools call
  * (`/api/agent/jobs/:job/*`, with the job's token).
  *
@@ -322,6 +323,30 @@ export function agentRoutes(
         theJobs.announce(true);
         theJobs.turnedOn();
       }
+      return { token: r.token, device: r.device };
+    }),
+  );
+
+  // `holo host open` on this computer, with the runner key: a ticket for the window it opens there
+  app.post(
+    '/api/agent/here-ticket',
+    open(async (req, reply) => {
+      if (!live.isRunnerKey(req.headers['x-holo-runner-key']))
+        return reply.code(403).send({ error: 'That isn’t this HO[LO]’s runner key' });
+      return auth.hereTicket();
+    }),
+  );
+
+  // that window, with its ticket: its browser is allowed with no code, and the agent stays as it is
+  // (on or off: the window asks as it opens, not as the agent is turned on)
+  app.post(
+    '/api/agent/pair-here',
+    open(async (req, reply) => {
+      const b = body(req);
+      if (typeof b.ticket !== 'string' || b.ticket.length > 100) throw bad('ticket is the one in the window’s address');
+      const name = line(b.name, 'name', 60);
+      const r = auth.pairHere(b.ticket, name);
+      if (!r.ok) return reply.code(r.status).send({ error: r.error });
       return { token: r.token, device: r.device };
     }),
   );

@@ -80,7 +80,7 @@ export interface Pointer {
   node: string;
 }
 
-const NAME = /^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$/;
+export const NAME = /^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$/;
 
 /** A pointer file ("<version> <node version>"), or null when there's none or it's not one. */
 export function readPointer(file: string): Pointer | null {

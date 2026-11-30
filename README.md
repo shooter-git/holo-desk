@@ -193,6 +193,9 @@ Run the same line again to repair it. In a terminal:
 - `holo host update` updates it now, and `holo host rollback` goes back;
 - `holo host logs` shows what it did.
 
+On Linux, a terminal finds `holo` by name once you've signed in again. Until then, type it with its
+folder: `~/.local/bin/holo host status`.
+
 **Updates.** It looks for a new release every 15 minutes, as the Docker setup below does. It never
 switches while a studio is playing or recording, the host is making a bounce, or the agent is working.
 It copies your songs' database first, and goes back by itself when a new version doesn't start.

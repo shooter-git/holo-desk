@@ -14,6 +14,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { killTree } from '../keeper.ts';
@@ -157,13 +158,30 @@ function systemOf(platform: NodeJS.Platform, o: { names?: WindowsNames; places?:
       removeEntries(places);
       unlinkCommand(home, places);
     },
-    installed: [
-      '  It starts when you sign in. Open it from your apps: HO[LO] Desk.',
-      onPath(places.bin)
-        ? '  In a terminal: holo host status, holo host stop, holo host update. Your songs stay on this computer.'
-        : `  In a terminal (once you've signed in again, which puts ${places.bin} on your PATH): holo host status, holo host stop, holo host update. Your songs stay on this computer.`,
-    ],
+    installed: linuxInstalled(places.bin),
   } satisfies System;
+}
+
+/**
+ * What a Linux install says once it's in place. `bin` (~/.local/bin, where the `holo` link is) joins
+ * the PATH only at the next sign-in when it didn't exist before (Ubuntu's ~/.profile), so until then
+ * `holo` is said by its full name: a terminal wouldn't find it, and would offer other commands instead.
+ */
+export function linuxInstalled(bin: string, env: NodeJS.ProcessEnv = process.env): string[] {
+  const lines = [
+    '  It starts when you sign in. Open it from your apps: HO[LO] Desk.',
+    '  In a terminal: holo host status, holo host stop, holo host update. Your songs stay on this computer.',
+  ];
+  if (onPath(bin, env)) return lines;
+  const full = join(bin, 'holo');
+  const home = (env.HOME || homedir()).replace(/\/+$/, '');
+  const said = full.startsWith(`${home}/`)
+    ? `~/${full.slice(home.length + 1)}`
+    : /[^\w./-]/.test(full)
+      ? `'${full.replaceAll("'", `'\\''`)}'`
+      : full;
+  lines.push(`  Until you sign in again, type holo with its folder: ${said} host status`);
+  return lines;
 }
 
 /** HO[LO] Engine put in place from its zip (Linux), whole or not at all; one running now is replaced as it runs. */

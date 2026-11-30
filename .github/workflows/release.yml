@@ -4,6 +4,7 @@ name: Release files
 #   holo-desk-<version>.tar.gz   the bundle (tools/bundle.mjs)
 #   holo-release.json            what the release offers: the bundle, the Node it runs on, HO[LO] Engine's
 #                                downloads, each with its sha256 (tools/release-manifest.mjs)
+#   install.ps1                  the one-line installer for Windows (deploy/installer/install.ps1)
 #   SHA256SUMS                   every file's sha256, for checking by hand
 # with provenance attested. Then it's installed and run on Linux, Windows and macOS from those very files
 # (tools/host-smoke.mjs: installed, started, updated, a broken update refused, rolled back, stopped), and
@@ -71,7 +72,8 @@ jobs:
       - name: holo-release.json and SHA256SUMS
         run: |
           node tools/release-manifest.mjs --bundle "$RUNNER_TEMP"/bundle/holo-desk-*.tar.gz --out "$RUNNER_TEMP/release" \
-            --engine "$RUNNER_TEMP/engine" --asset-base "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/"
+            --engine "$RUNNER_TEMP/engine" --asset-base "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/" \
+            --extra deploy/installer/install.ps1
           cat "$RUNNER_TEMP/release/holo-release.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -79,6 +81,7 @@ jobs:
           path: |
             ${{ runner.temp }}/release/holo-desk-*.tar.gz
             ${{ runner.temp }}/release/holo-release.json
+            ${{ runner.temp }}/release/install.ps1
             ${{ runner.temp }}/release/SHA256SUMS
 
   # attached (the release isn't the latest yet: no installed copy sees them), and attested
@@ -95,6 +98,7 @@ jobs:
           subject-path: |
             ${{ runner.temp }}/release/holo-desk-*.tar.gz
             ${{ runner.temp }}/release/holo-release.json
+            ${{ runner.temp }}/release/install.ps1
       - name: Attach them to the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -121,7 +125,7 @@ jobs:
           name: release-files
           path: ${{ runner.temp }}/release
       - name: Install it, start it, update it, roll it back, stop it
-        run: node tools/host-smoke.mjs --release "${{ runner.temp }}/release"
+        run: node tools/host-smoke.mjs --release "${{ runner.temp }}/release" ${{ runner.os == 'Windows' && '--installer' || '' }}
 
   # the latest now (unless a newer release is already): what installed copies update to
   latest:

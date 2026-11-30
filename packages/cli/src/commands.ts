@@ -46,6 +46,7 @@ export const COMMANDS = [
   'init',
   'update-engine',
   'host',
+  'tailnet',
   'runner',
   'pair',
   'render',

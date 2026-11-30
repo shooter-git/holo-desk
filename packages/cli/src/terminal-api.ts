@@ -30,6 +30,8 @@ import {
   type MeasureBody,
   type StudioState,
 } from '@holo/agent';
+import { installKind } from '@holo/host/install-kind';
+import { startHolo } from '@holo/host/words';
 import { readMusicXml, scoreFileText } from '@holo/score';
 import { barToTick, type Project, projectFromMidi, readMidi } from '@holo/session';
 
@@ -120,10 +122,7 @@ export function terminalApi(o: TerminalApiOptions): TerminalApi {
             : {}),
       });
     } catch {
-      throw new ApiError(
-        503,
-        `HO[LO] isn't answering at ${base}. Start it (pnpm dev, or pnpm up for Docker) or set HOLO_URL.`,
-      );
+      throw new ApiError(503, `HO[LO] isn't answering at ${base}. ${startHolo(installKind())}`);
     }
     if (!res.ok) {
       const text = await res.text().catch(() => '');

@@ -10,6 +10,8 @@
  * one too); a later one asks to join, and a device that's allowed approves it. With no allowed device
  * at hand, a later one can pair with a code too.
  */
+
+import { pairCommand } from '@holo/host/words';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import {
@@ -46,6 +48,7 @@ import {
   unsubscribe,
 } from '../app/notify.ts';
 import { takePairCode } from '../app/pair-link.ts';
+import { useInstall } from '../app/version.ts';
 import { HarnessUsage, UsageBrief, useMinute } from './HarnessUsage.tsx';
 import {
   caution,
@@ -211,6 +214,7 @@ function Joining({
 }) {
   const [code, setCode] = useState('');
   const keyed = useAgent((a) => !!a.info?.runner.keyed);
+  const install = useInstall();
   const prefill = step.kind === 'code' ? step.prefill : undefined;
   useEffect(() => {
     if (prefill) setCode(prefill);
@@ -280,8 +284,8 @@ function Joining({
         </div>
         <span className="muted">
           {prefill ? 'If it has expired: on' : 'On'} the computer HO[LO] runs on, run{' '}
-          <span className="mono">pnpm holo pair</span>: it prints a code, and a link (with a QR code) that fills it in
-          here.{keyed && !prefill ? ' The runner there printed one just now too.' : ''} A code works once, for 10
+          <span className="mono">{pairCommand(install)}</span>: it prints a code, and a link (with a QR code) that fills
+          it in here.{keyed && !prefill ? ' The runner there printed one just now too.' : ''} A code works once, for 10
           minutes.
         </span>
       </div>

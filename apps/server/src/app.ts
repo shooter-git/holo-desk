@@ -24,6 +24,7 @@ import fastifyCompress from '@fastify/compress';
 import fastifyStatic from '@fastify/static';
 import fastifyWebsocket from '@fastify/websocket';
 import { isStemsBy, stemSongs } from '@holo/agent/edits';
+import { noCreationRunner } from '@holo/host/words';
 import {
   describePackChange,
   engineLabel,
@@ -231,6 +232,8 @@ export async function buildApp(
       ok: true,
       version,
       build,
+      // how HO[LO] was installed here (installer, docker, checkout): what the studio tells people to run
+      install: config.install,
       // a studio playing or recording, a bounce the host is making, or a request the agent is working
       // on: an update waits for it (tools/update.mjs)
       busy: editor?.playing === true || editor?.recording === true || bounces.busy() || agent.jobs.working(),
@@ -857,7 +860,7 @@ export async function buildApp(
     }
     if (!live.runner()) {
       return reply.code(409).send({
-        error: 'No creation runner is running. Start one on the computer that has the creation: pnpm runner',
+        error: noCreationRunner(config.install),
       });
     }
     const running = [...live.renders.values()].find(

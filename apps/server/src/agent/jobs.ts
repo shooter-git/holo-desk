@@ -32,6 +32,8 @@ import {
   type View,
   viewVersions,
 } from '@holo/agent/view';
+import { installKind } from '@holo/host/install-kind';
+import { runnerGone, startRunner } from '@holo/host/words';
 import { SCAN_ID, type Scan } from '@holo/score';
 import { applyOps, barToTick, type MiddleC, type Op, type Project, parseProject, type Region } from '@holo/session';
 import type { Store } from '../db.ts';
@@ -581,7 +583,7 @@ export function noRunnerText({ state, host }: { state: RunnerState; host: string
     return `${it} can’t read HO[LO]’s runner key: run it from the checkout whose data folder HO[LO] uses (or give it HOLO_RUNNER_KEY)`;
   if (state === 'wrong-key')
     return `${it} has another HO[LO]’s runner key: point its HOLO_DATA_DIR at this HO[LO]’s data folder`;
-  return 'No runner is connected: start it on the computer HO[LO] runs on (pnpm runner; on Linux, pnpm run runner-service on keeps it running)';
+  return `No runner is connected: ${startRunner(installKind())}`;
 }
 
 export class Jobs implements AgentHooks {
@@ -1292,8 +1294,7 @@ export class Jobs implements AgentHooks {
         live: false,
       };
       // the runner may have gone while the studio saved
-      if (!this.o.live.agentRunners().includes(runner))
-        throw new Refusal(409, 'The runner disconnected: start it again with pnpm runner', 'no-runner');
+      if (!this.o.live.agentRunners().includes(runner)) throw new Refusal(409, runnerGone(installKind()), 'no-runner');
       this.jobs.set(job.view.id, job);
       this.assigned.set(job, runner);
       // nothing refuses the request from here on: the thread is its harness's now (when another ran last)

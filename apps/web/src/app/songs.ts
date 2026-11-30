@@ -4,8 +4,13 @@
  * has that the studio hasn't opened yet. You move between several artists' and experiences' music
  * in one studio; each group says whose songs these are and, for an experience, what builds them.
  */
+
+import { newerStudio } from '@holo/host/words';
 import { type Field, rank, WEIGHT, words } from '../ui/search.ts';
 import type { Creation, CreationEngine, CreationPiece, ProjectRow } from './api.ts';
+import { studioInstall } from './version.ts';
+
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 export interface SongGroup {
   /** '' for your own songs, `album:<artist>/<album>` for an album, the creation's name for one. */
@@ -140,7 +145,7 @@ export function engineBadge(title: string, e: CreationEngine | null): { text: st
   if (e.relation === 'newer')
     return {
       text: `Builds with a newer engine, ${e.label}`,
-      detail: `${builds}, newer than the studio's (${e.studio}${day(e.studioDate)}). Rebuild the studio (pnpm up) to hear it as it builds.`,
+      detail: `${builds}, newer than the studio's (${e.studio}${day(e.studioDate)}). ${capital(newerStudio(studioInstall()))} to hear it as it builds.`,
     };
   return {
     text: `Builds with engine ${e.label}`,

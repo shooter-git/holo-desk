@@ -43,6 +43,7 @@ describe('stopping the server', () => {
       dataDir,
       creationsDir: null,
       webDir: join(work, 'no-web'),
+      install: 'checkout' as const,
       repoDir: resolve(import.meta.dirname, '../../..'),
       networkMidi: null,
     });

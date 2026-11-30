@@ -2,6 +2,8 @@
  * Dialogs: songs (open, new, import, from a creation), settings (in tabs: this device, audio, MIDI, the
  * metronome, View, the agent), key commands.
  */
+
+import { netMidiLocal } from '@holo/host/words';
 import { AudioLines, Download, Package, Plus, Send, Upload, X } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import {
@@ -22,7 +24,7 @@ import { api, type Creation, type ProjectRow } from '../app/api.ts';
 import { KEY_COMMANDS } from '../app/keys.ts';
 import { device, renameDevice } from '../app/live.ts';
 import { type SettingsTab, store, toast, useApp } from '../app/store.ts';
-import { useVersion } from '../app/version.ts';
+import { useInstall, useVersion } from '../app/version.ts';
 import type { BounceOn } from '../audio/bounce-on.ts';
 import { companion, STUDIO_ENGINE } from '../audio/companion.ts';
 import { engine } from '../audio/engine.ts';
@@ -347,6 +349,7 @@ function DownloadLink({ target, size, url }: { target: string; size: number; url
 /** HO[LO] Engine on this device: what it plays through, and whether it has the device to itself. */
 function EngineLink() {
   const c = useSyncExternalStore(companion.subscribe, companion.snapshot);
+  const install = useInstall();
   const share = useApp((s) => s.shareDevice);
   const downloads = useEngineDownloads();
   const d = c.device;
@@ -396,7 +399,15 @@ function EngineLink() {
           ) : (
             <>
               there’s no build of this studio’s engine for {TARGET_NAMES[c.target] ?? c.target} yet (CI publishes one a
-              few minutes after the engine changes on main; or build it with <kbd>pnpm engine:build --release</kbd>, or
+              few minutes after the engine changes on main;
+              {install === 'installer' ? (
+                ' or'
+              ) : (
+                <>
+                  {' '}
+                  or build it with <kbd>pnpm engine:build --release</kbd>, or
+                </>
+              )}{' '}
               see{' '}
               <a href={downloads?.page ?? ENGINE_DOWNLOADS} target="_blank" rel="noreferrer">
                 the releases
@@ -1049,6 +1060,7 @@ interface NetworkMidiStatus {
 /** HO[LO] as a network MIDI session: how an iPhone's USB keyboard (or a Mac) plays into the studio. */
 function NetworkMidiPanel() {
   const [status, setStatus] = useState<NetworkMidiStatus | null>(null);
+  const install = useInstall();
   useEffect(() => {
     let alive = true;
     const load = () =>
@@ -1079,7 +1091,7 @@ function NetworkMidiPanel() {
           <span className="muted">
             HO[LO] is a network MIDI session on port {status.port}.{' '}
             {local
-              ? 'Only the host can reach it now: run pnpm netmidi on (your tailnet) or pnpm netmidi lan there.'
+              ? netMidiLocal(install)
               : `Reachable at ${!status.reach || status.reach === '0.0.0.0' ? 'this machine’s network addresses' : status.reach}, port ${status.port}.`}{' '}
             On the iPhone, plug the keyboard in and connect a network session to that address in a MIDI app (midimittr,
             for one); on a Mac, Audio MIDI Setup → Network.
@@ -1143,6 +1155,7 @@ function RemoteDialog() {
   const remotes = peers.filter((p) => p.role === 'remote').map((p) => p.name);
   const url = `${location.origin}/remote`;
   const local = /^(localhost|127\.|\[::1\])/.test(location.hostname);
+  const install = useInstall();
   return (
     <Dialog title="Control from your phone">
       <div className="hstack" style={{ alignItems: 'flex-start', gap: 18, flexWrap: 'wrap' }}>
@@ -1155,8 +1168,15 @@ function RemoteDialog() {
           </p>
           {local && (
             <p className="muted" style={{ margin: 0, color: 'var(--cycle)' }}>
-              This studio is open as {location.hostname}, which a phone can’t reach. Open HO[LO] at its tailnet address
-              (<kbd>pnpm tailnet</kbd> prints it) or its network address (<kbd>pnpm lan on</kbd>), then scan from there.
+              This studio is open as {location.hostname}, which a phone can’t reach.{' '}
+              {install === 'installer' ? (
+                <>Open HO[LO] at its tailnet address (Settings › Other devices shows it), then scan from there.</>
+              ) : (
+                <>
+                  Open HO[LO] at its tailnet address (<kbd>pnpm tailnet</kbd> prints it) or its network address (
+                  <kbd>pnpm lan on</kbd>), then scan from there.
+                </>
+              )}
             </p>
           )}
           <p className="muted" style={{ margin: 0 }}>

@@ -14,6 +14,7 @@
   "dependencies": {
     "@holo/agent": "workspace:*",
     "@holo/engine": "workspace:*",
+    "@holo/host": "workspace:*",
     "@holo/music": "workspace:*",
     "@holo/score": "workspace:*",
     "@holo/session": "workspace:*",

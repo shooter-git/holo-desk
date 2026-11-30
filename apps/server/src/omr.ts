@@ -9,6 +9,8 @@
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { installKind } from '@holo/host/install-kind';
+import { omrOff } from '@holo/host/words';
 import {
   compareReading,
   engineReadingOps,
@@ -111,7 +113,7 @@ const off = (unset = false): Engines => ({
 export function unavailable(s: OmrStatus): string {
   if (s.why === 'starting') return 'The recognition engines are getting ready: try again in a moment';
   if (s.why === 'off' && s.detail) return `The recognition engines aren’t set up here: ${s.detail}`;
-  if (s.why === 'off') return 'The recognition engines are turned off (pnpm omr on)';
+  if (s.why === 'off') return omrOff(installKind(), true);
   if (s.why === 'no-docker')
     return `The recognition engines need Docker where HO[LO] runs (${s.detail ?? 'none here'})`;
   return `The recognition engines aren’t answering${s.detail ? ` (${s.detail})` : ''}`;

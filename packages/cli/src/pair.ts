@@ -7,6 +7,8 @@
  */
 import { execFileSync } from 'node:child_process';
 import { connect } from 'node:net';
+import { installKind } from '@holo/host/install-kind';
+import { otherDevices, startHolo } from '@holo/host/words';
 import qrcode from 'qrcode-generator';
 import { readRunnerKey, runnerKeyFile } from './runner-key.ts';
 
@@ -118,11 +120,7 @@ export function pairText(code: string, expires: number, links: StudioLink[], now
     ...links.map((l) => `  ${pairLink(l.url, code).padEnd(width)}   ${l.where}`),
   ];
   if (!links.some((l) => l.remote))
-    out.push(
-      '',
-      'Another device reaches HO[LO] once pnpm tailnet on (a tailnet) or pnpm lan on (your network) is on:',
-      'then this prints a link to it too, with a QR code.',
-    );
+    out.push('', otherDevices(installKind()), 'then this prints a link to it too, with a QR code.');
   return out.join('\n');
 }
 
@@ -136,9 +134,7 @@ export async function pair(base: string, repo: string, env: NodeJS.ProcessEnv = 
   try {
     res = await fetch(`${base}/api/agent/pairing`, { method: 'POST', headers: { 'x-holo-runner-key': key } });
   } catch {
-    throw new Error(
-      `HO[LO] isn't answering at ${base}. Start it (pnpm start, or pnpm run update for Docker) or set HOLO_URL.`,
-    );
+    throw new Error(`HO[LO] isn't answering at ${base}. ${startHolo(installKind(), true)}`);
   }
   const data = (await res.json().catch(() => ({}))) as { code?: unknown; expires?: unknown; error?: unknown };
   if (!res.ok) throw new Error(typeof data.error === 'string' ? data.error : `HO[LO] answered ${res.status}`);

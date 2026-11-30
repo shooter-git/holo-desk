@@ -192,6 +192,7 @@ describe('the peaks of a song’s audio files, from the host', () => {
       dataDir: join(work, 'data'),
       creationsDir: null,
       webDir: join(work, 'no-web'),
+      install: 'checkout' as const,
       repoDir: resolve(import.meta.dirname, '../../..'),
       networkMidi: null,
     }));

@@ -470,6 +470,7 @@ describe('the holo program, as a terminal agent runs it, uses them all on a real
       dataDir,
       creationsDir: null,
       webDir: join(work, 'no-web'),
+      install: 'checkout' as const,
       repoDir: REPO,
       networkMidi: null,
     });

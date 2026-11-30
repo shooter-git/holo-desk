@@ -265,6 +265,7 @@ describe('a bounce asked of the host', () => {
     dataDir,
     creationsDir: null,
     webDir: join(dataDir, 'no-web'),
+    install: 'checkout' as const,
     repoDir: resolve(import.meta.dirname, '../../..'),
     networkMidi: null,
   });
@@ -460,6 +461,7 @@ describe('a song’s bounces, listed and deleted', () => {
     dataDir,
     creationsDir: null,
     webDir: join(dataDir, 'no-web'),
+    install: 'checkout' as const,
     repoDir: resolve(import.meta.dirname, '../../..'),
     networkMidi: null,
   });

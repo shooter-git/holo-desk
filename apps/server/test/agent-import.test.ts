@@ -498,6 +498,7 @@ describe('a song’s FLAC and AIFF files', () => {
       dataDir,
       creationsDir: null,
       webDir: join(dataDir, 'no-web'),
+      install: 'checkout' as const,
       repoDir: resolve(import.meta.dirname, '../../..'),
       networkMidi: null,
     });

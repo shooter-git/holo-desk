@@ -8,6 +8,8 @@
 import type { ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { installKind } from '@holo/host/install-kind';
+import { notSeen } from '@holo/host/words';
 import {
   addUsage,
   checkLimits,
@@ -246,9 +248,8 @@ const LOGIN_LIMIT_MS = 15 * 60_000;
 const UPDATE_LIMIT_MS = 10 * 60_000;
 const INSTALL_LIMIT_MS = 10 * 60_000;
 
-/** Said when an installer finished but the runner still can't find what it installed. */
-export const NOT_SEEN =
-  'Installed in ~/.local/bin, which the runner doesn’t see: run `pnpm run runner-service on` again on the host';
+/** Said when an installer finished but the runner still can't find what it installed (a checkout's words). */
+export const NOT_SEEN = notSeen('checkout');
 
 /** Where the installers run: they're bash scripts. */
 export const INSTALLS_ON: readonly NodeJS.Platform[] = ['linux', 'darwin'];
@@ -872,7 +873,7 @@ export function defineHarness(spec: Spec, o: AdapterOptions): Harness {
       memory.set(`update:${spec.id}`, undefined);
       const after = await found(true);
       if (!ok) throw new Error(cleanError(tailError(tail) || 'The installer failed'));
-      if (!after) throw new Error(NOT_SEEN);
+      if (!after) throw new Error(notSeen(installKind()));
     },
 
     recheck() {

@@ -103,8 +103,22 @@ export function baseEnv(
 }
 
 /**
+ * The variables that make `home` a program's home folder. On Windows that's USERPROFILE (where Node,
+ * Go and Rust's own library look; a program that asks Windows for the profile folder isn't moved, so
+ * each adapter's private home was checked there), with HOMEDRIVE and HOMEPATH (where older ones look)
+ * and HOME (Git's) matching; APPDATA and LOCALAPPDATA aren't moved. Elsewhere HOME.
+ */
+export function homeEnv(home: string, platform: NodeJS.Platform = process.platform): Record<string, string> {
+  if (platform !== 'win32') return { HOME: home };
+  // C:\ or \\server\share\: the drive without its last separator, and the rest from that separator on
+  const drive = win32.parse(home).root.replace(/[\\/]$/, '');
+  return { USERPROFILE: home, HOME: home, HOMEDRIVE: drive, HOMEPATH: home.slice(drive.length) || '\\' };
+}
+
+/**
  * The environment for a harness: the allowlist, then its own switches (which win), then git's (which
- * nothing undoes). PATH is cleaned, and no `SSH_*` variable is passed, whatever sets it.
+ * nothing undoes). PATH is cleaned, and no `SSH_*` variable is passed, whatever sets it. On Windows a
+ * switch replaces the variable whatever its capitals there.
  */
 export function harnessEnv(
   harness: HarnessId,
@@ -112,7 +126,12 @@ export function harnessEnv(
   from: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
 ): Record<string, string> {
-  const out: Record<string, string> = { ...baseEnv(harness, from, platform), ...extra, ...GIT_ENV };
+  const base = baseEnv(harness, from, platform);
+  if (platform === 'win32') {
+    const set = new Set([...Object.keys(extra), ...Object.keys(GIT_ENV)].map((k) => k.toUpperCase()));
+    for (const k of Object.keys(base)) if (set.has(k.toUpperCase())) delete base[k];
+  }
+  const out: Record<string, string> = { ...base, ...extra, ...GIT_ENV };
   for (const k of Object.keys(out)) {
     if (NEVER.test(k)) delete out[k];
     else if (k.toUpperCase() === 'PATH') out[k] = harnessPath(out[k] ?? '', platform);

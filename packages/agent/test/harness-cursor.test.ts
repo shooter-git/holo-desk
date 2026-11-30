@@ -82,6 +82,9 @@ function fake(
     probeSignedOut?: string;
     askToFinish?: boolean;
     now?: () => number;
+    platform?: NodeJS.Platform;
+    /** More of the runner's environment (Windows' own variables, say). */
+    env?: Record<string, string>;
   } = {},
 ) {
   const signed = q(join(s.rec, 'signed-in'));
@@ -117,8 +120,8 @@ case "$*" in *--resume=*) ${replay('cursor-resume')};; *) ${replay('cursor-norma
 exit 0`,
   );
   return cursorHarness({
-    env: { ...s.env, HOLO_CURSOR: path, CURSOR_API_KEY: 'key_test', ANTHROPIC_API_KEY: 'sk-ant-nope' },
-    platform: 'linux',
+    env: { ...s.env, ...o.env, HOLO_CURSOR: path, CURSOR_API_KEY: 'key_test', ANTHROPIC_API_KEY: 'sk-ant-nope' },
+    platform: o.platform ?? 'linux',
     root: s.root,
     repo: REPO,
     // the recorded streams never call finish: no turn is carried on to ask for it
@@ -157,7 +160,7 @@ describe('Cursor: finding it', () => {
     expect(existsSync(join(s.home, '.cursor'))).toBe(false);
   });
 
-  it('isn’t offered when the option that limits its tools is gone, or off Linux', async () => {
+  it('isn’t offered when the option that limits its tools is gone, or on macOS', async () => {
     s = sandbox();
     const gone = await fake({ probe: "error: unknown option '--allowed-tools=holo_probe'" }).info();
     expect(gone.sealed).toBe(false);
@@ -171,6 +174,57 @@ describe('Cursor: finding it', () => {
     const info = await mac.info();
     expect(info.sealed).toBe(false);
     expect(info.reason).toContain('Linux');
+  });
+
+  it('is offered on Windows too: a private home, and the real APPDATA, where its sign-in is', async () => {
+    s = sandbox();
+    // the runner's own, as Windows names them: the home's variables are replaced whatever their capitals
+    const appData = join(s.home, 'AppData', 'Roaming');
+    // (and a PATH a Windows runner would keep: one absolute entry, where the fakes' tools are)
+    const windows = {
+      UserProfile: s.home,
+      HOMEDRIVE: 'X:',
+      HOMEPATH: '\\real',
+      APPDATA: appData,
+      XDG_CONFIG_HOME: '/runner/config',
+      PATH: s.path,
+    };
+    const h = fake({
+      signedIn: true,
+      platform: 'win32',
+      env: windows,
+      run: `env -0 > ${q(join(s.rec, 'run-env'))}; ${replay('cursor-normal')}`,
+    });
+    expect(await h.info()).toMatchObject({ found: true, signedIn: true, sealed: true });
+    expect(probes()).toBe(1);
+    const probeHome = join(s.root, '.cursor-home');
+    const status = readFileSync(join(s.rec, 'status-env'), 'utf8').split('\0');
+    expect(status.filter((e) => /^(userprofile|home|homedrive|homepath)=/i.test(e)).sort()).toEqual(
+      [`HOME=${probeHome}`, 'HOMEDRIVE=', `HOMEPATH=${probeHome}`, `USERPROFILE=${probeHome}`].sort(),
+    );
+    expect(status).toContain(`CURSOR_CONFIG_DIR=${join(probeHome, '.cursor')}`);
+    expect(status).toContain(`APPDATA=${appData}`);
+    // Windows' Cursor doesn't keep its sign-in in XDG_CONFIG_HOME: HO[LO] sets none, and the runner's own
+    // is passed on, as on Linux
+    expect(status.filter((e) => e.startsWith('XDG_CONFIG_HOME='))).toEqual(['XDG_CONFIG_HOME=/runner/config']);
+    // a run: the thread's own private home
+    const j = job(s);
+    await runToEnd(h, j);
+    const run = readFileSync(join(s.rec, 'run-env'), 'utf8').split('\0');
+    const home = join(j.workspace, 'home');
+    expect(run).toContain(`USERPROFILE=${home}`);
+    expect(run).toContain(`HOME=${home}`);
+    expect(run).toContain(`CURSOR_CONFIG_DIR=${join(home, '.cursor')}`);
+    expect(run).toContain(`APPDATA=${appData}`);
+    expect(run.some((e) => /^userprofile=/i.test(e) && e !== `USERPROFILE=${home}`)).toBe(false);
+    expect(existsSync(join(s.home, '.cursor'))).toBe(false);
+    // signing in (once signed out) is for the user's own Cursor: their own home
+    rmSync(join(s.rec, 'signed-in'));
+    expect(await h.info(true)).toMatchObject({ signedIn: false });
+    await h.login(collect().on);
+    const login = readFileSync(join(s.rec, 'login-env'), 'utf8').split('\0');
+    expect(login.filter((e) => /^userprofile=/i.test(e))).toEqual([`UserProfile=${s.home}`]);
+    expect(login).toContain('HOMEPATH=\\real');
   });
 
   it('takes a refusal for want of a sign-in as signed out with its seal unknown, remembers nothing, and probes again once signed in', async () => {

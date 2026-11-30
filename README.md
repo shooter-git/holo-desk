@@ -143,7 +143,7 @@ plays it, with or without HO[LO] Desk installed ([how](docs/creations.md)).
 - want a free studio to write, arrange and record songs, and don't want an account or a subscription;
 - write for real instruments (piano, strings, orchestra, band) and want notation and a studio in one place;
 - want the same song on your desktop, your laptop, your tablet and your phone;
-- are comfortable running a few commands in a terminal once, to install it (or you already use Docker);
+- can paste one line into a terminal to install it (Windows, Linux), or run a few commands (macOS, Docker);
 - make music for a game or an app and want it built from source, reproducibly.
 
 **Probably not if you**
@@ -151,15 +151,53 @@ plays it, with or without HO[LO] Desk installed ([how](docs/creations.md)).
 - need your VST, AU or AAX plugins: HO[LO] plays its own instruments and effects, and sample packs
   (SFZ, Logic's EXS, folders of WAV files), not third-party plugins;
 - want a website to sign in to: there isn't one, you run HO[LO] yourself;
-- need a double-click installer today: installing takes Node.js or Docker and a terminal.
+- need a double-click installer: installing is one line pasted into a terminal (Windows, Linux), or Node.js
+  or Docker and a few commands (macOS).
 
-**What you need:** a computer to run it on (Linux, macOS or Windows) with Node.js 24 or Docker, a few
-GB of disk for the sampled instruments, and a current browser. Chrome, Edge and Firefox can use a USB
+**What you need:** a computer to run it on (Windows or Linux: the installer brings everything it needs;
+macOS: Node.js 24 or Docker), a few GB of disk for the sampled instruments, and a current browser. Chrome, Edge and Firefox can use a USB
 MIDI keyboard; an iPhone or iPad reaches one over network MIDI. Headphones recommended, lights optional.
 
 ## Install it
 
-You need Node.js 24 or newer and pnpm 10 (`corepack enable`), or just Docker.
+**On Windows or Linux, paste one line** into a terminal. It installs HO[LO] for you alone, with no
+administrator, and keeps it up to date:
+
+```powershell
+# Windows, in PowerShell
+irm https://github.com/shooter-git/holo-desk/releases/latest/download/install.ps1 | iex
+```
+
+```sh
+# Linux (wget -qO- … | sh where there's no curl, as on a fresh Ubuntu)
+curl -fsSL https://github.com/shooter-git/holo-desk/releases/latest/download/install.sh | sh
+```
+
+It downloads Node, HO[LO] Desk and HO[LO] Engine into a folder of its own (`%LOCALAPPDATA%\HOLO` on
+Windows, `~/.local/share/holo` on Linux), and keeps each one only if its checksum is the release's. Then it:
+
+- starts HO[LO] when you sign in to that computer, and HO[LO] runs while you're signed in;
+- adds **HO[LO] Desk** and **HO[LO] Engine** to the Start menu (Windows) or your apps (Linux);
+- opens the studio.
+
+Run the same line again to repair it. In a terminal:
+
+- `holo host status` says whether it runs;
+- `holo host update` updates it now, and `holo host rollback` goes back;
+- `holo host logs` shows what it did.
+
+**Updates.** It looks for a new release every 15 minutes, as the Docker setup below does. It never
+switches while a studio is playing or recording, the host is making a bounce, or the agent is working.
+It copies your songs' database first, and goes back by itself when a new version doesn't start.
+
+**Uninstalling.** Use **Settings › Apps** (Windows) or `holo host uninstall` (Linux). Your songs stay
+unless you say otherwise (`--delete-data`).
+
+To reach it from your other devices, see [Your other devices](#your-other-devices).
+
+**On a Mac, or from the repository** (to change HO[LO] itself), you need Node.js 24 or newer and pnpm 10
+(`corepack enable`). Docker is optional (below), and the Docker setup also needs git, Node.js and pnpm:
+they drive it.
 
 ```bash
 git clone https://github.com/shooter-git/holo-desk.git && cd holo-desk
@@ -174,7 +212,8 @@ so something plays before any pack is installed. Scanned sheet music is read by 
 engines that run in Docker: with Docker on this computer, the server fetches them (a few GB) and starts
 them the first time a scan needs them (`pnpm omr off` if you'd rather not).
 
-**In Docker** (the server, the built studio and your data in `./data`), from the image CI publishes:
+**In Docker** (the server, the built studio and your data in `./data`), from the image CI publishes, with
+the checkout above:
 
 ```bash
 cp .env.example .env
@@ -297,7 +336,18 @@ button on the instrument slot).
 
 Browsers only allow MIDI and shared-memory audio on a secure page. HO[LO] listens on this machine only
 (`127.0.0.1`), and [Tailscale](https://tailscale.com) gives your own devices a trusted HTTPS address
-with nothing to install on them but the Tailscale app:
+with nothing to install on them but the Tailscale app, signed in to the same account.
+
+**Installed with the one-line installer:** open **Settings › Other devices** on the computer HO[LO] runs
+on. It walks through what's needed there, one step at a time:
+
+1. Tailscale installed (once, as an administrator);
+2. signed in;
+3. your tailnet's HTTPS certificates turned on (a link Tailscale gives);
+4. **Turn it on**.
+
+Then it shows the address, and a code to scan with a phone. `holo tailnet on`, `holo tailnet off` and
+`holo tailnet status` do the same in a terminal. From a checkout:
 
 ```bash
 pnpm tailnet on             # https://<this machine>.<your tailnet>.ts.net:47801
@@ -344,6 +394,9 @@ on. It plays the studio's sound itself, with native audio (WASAPI exclusive mode
 on macOS), and reads every USB MIDI instrument natively: keyboards, drum pads, controllers, an
 interface carrying several instruments. The browser stays the screen.
 
+Installed with the one-line installer, it's there already: **HO[LO] Engine** in the Start menu or your
+apps. Otherwise:
+
 1. Download it for that computer from the studio itself: **Settings › Audio** → **Download it for…**
    links the build that carries the studio's own engine. CI builds one for Windows, macOS and Linux
    whenever the engine changes on `main`, and publishes it as a pre-release named for the engine
@@ -352,8 +405,9 @@ interface carrying several instruments. The browser stays the screen.
    `holo-engine-windows-x64.exe`, `holo-engine-macos-arm64.zip` (Apple silicon), `holo-engine-macos-x64.zip`
    or `holo-engine-linux-x64.zip`. It's one file, with nothing to install.
 2. Start it. On Windows, the first time, SmartScreen says it doesn't know the app: **More info → Run
-   anyway**. On a Mac, unzip it and the first time right-click it and choose **Open**. A small window
-   says it's waiting for the studio.
+   anyway**. On a Mac, unzip it and open it. The first time, macOS says it can't check it: open **System
+   Settings › Privacy & Security** and choose **Open Anyway** (before macOS 15, right-click it and choose
+   **Open**). A small window says it's waiting for the studio.
 3. Open HO[LO] Desk in the browser on that computer. The studio finds it by itself, plays through it
    and keeps the browser's own audio quiet (it doesn't even need **Start the studio**). **Settings ›
    Audio** says so and shows its numbers. Close the window and the browser plays again.
@@ -750,7 +804,9 @@ secret, an email address or a home-folder path. [CONTRIBUTING.md](CONTRIBUTING.m
 ## Privacy and security
 
 HO[LO] has no accounts and sends nothing anywhere, unless you turn on **Tell me outside HO[LO]** on a
-device: then a short notice of each reply (and of a bounce the host made for it) goes to that device through its browser's push service
+device. (Installed with the one-line installer, it also asks GitHub for new releases and downloads them,
+and nodejs.org for the Node it runs on, to install and update itself; nothing about you or your songs.)
+With **Tell me outside HO[LO]** on, a short notice of each reply (and of a bounce the host made for it) goes to that device through its browser's push service
 (Apple's, Google's, Mozilla's or Microsoft's), encrypted so only the device can read it. The agent is
 off unless you turn it on, and off, no harness is run and nothing is looked up for it. On, it runs your own Claude Code, Codex, Cursor or Antigravity, which sends what
 it reads (the song, a scanned page, a file you attached) to Anthropic, OpenAI, Cursor or Google as any session
@@ -758,9 +814,12 @@ of yours does, as you, and only the devices you've allowed can ask it anything. 
 scans run on this computer, in a container with no way out to the internet. HO[LO] binds to
 `127.0.0.1`: other devices reach it only when you open it to them, on your own tailnet (`pnpm tailnet
 on`), on your local network (`pnpm lan on`, for as long as it's on), or under a name you list in
-`HOLO_ALLOWED_HOSTS` (a reverse proxy's, say; `.env.example` has how). HO[LO] Engine
+`HOLO_ALLOWED_HOSTS` (a reverse proxy's, say; `.env.example` has how). An installed copy opens to your
+tailnet from **Settings › Other devices**, and only a browser on that computer itself can turn that on.
+HO[LO] Engine
 listens on `127.0.0.1:47830` only, and lets in a studio served from this computer, the local network or
-a tailnet (`--origin` names any other). Your songs and packs stay in `./data`. Read
+a tailnet (`--origin` names any other). Your songs and packs stay in `./data` (an installed copy's
+`data` folder: `%LOCALAPPDATA%\HOLO\data`, `~/.local/share/holo/data`). Read
 [SECURITY.md](SECURITY.md) before exposing it any other way.
 
 ## Made with HO[LO] Desk

@@ -48,8 +48,9 @@ gh release create vX.Y.Z --target <commit> --title "HO[LO] Desk vX.Y.Z" --notes-
 ```
 
 Publishing builds the Docker image (`image.yml`) and HO[LO] Engine's downloads (`engine.yml`), as before.
-`release.yml` attaches what installed copies update from (the bundle, `holo-release.json`, `SHA256SUMS`),
-installs and runs them on Linux, Windows and macOS, and only then marks the release as the latest.
+`release.yml` attaches what installed copies install and update from (the bundle, `holo-release.json`, the
+one-line installers `install.ps1` and `install.sh`, `SHA256SUMS`), installs and runs them on Linux, Windows
+and macOS (by the one-liners themselves on Windows and Linux), and only then marks the release as the latest.
 Installed copies look at `releases/latest/download/`, so they never see a release before its files are
 there and checked. If that workflow fails, fix it and run it again for the tag (Actions → Release files →
 Run workflow).

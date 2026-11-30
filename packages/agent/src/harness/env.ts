@@ -21,6 +21,8 @@ const COMMON: readonly RegExp[] = [
 /** On Windows, what programs can't start without (names there are case-insensitive). */
 const WINDOWS: readonly RegExp[] = [
   /^(SYSTEMROOT|WINDIR|COMSPEC|PATHEXT|USERPROFILE|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES|PROGRAMFILES\(X86\)|HOMEDRIVE|HOMEPATH|TEMP|TMP|USERNAME)$/i,
+  // what the vendors' installers read to pick a download (x64, ARM64) and where Windows' own folders are
+  /^(PROCESSOR_ARCHITECTURE|PROCESSOR_ARCHITEW6432|NUMBER_OF_PROCESSORS|OS|SYSTEMDRIVE|PROGRAMW6432|ALLUSERSPROFILE|PUBLIC|COMMONPROGRAMFILES|COMMONPROGRAMFILES\(X86\)|COMMONPROGRAMW6432)$/i,
 ];
 
 /** Each harness's own sign-in (and where it keeps it). */

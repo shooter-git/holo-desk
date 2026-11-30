@@ -553,6 +553,8 @@ export function codexSpec(): Spec {
     // https://developers.openai.com/codex/cli (standalone install): ~/.local/bin/codex
     installer: 'curl -fsSL https://chatgpt.com/codex/install.sh | sh',
     installerWget: 'wget -qO- https://chatgpt.com/codex/install.sh | sh',
+    // (it asks "Start Codex now?" at the end: with no input, the answer is no)
+    installerWindows: 'irm https://chatgpt.com/codex/install.ps1 | iex',
     prepare(ctx, job) {
       agentsFile(job.workspace, job.instructions);
       return { args: codexArgs(job, serverFor(ctx, job)), env: {} };

@@ -13,6 +13,10 @@
     "./node-flags": "./src/node-flags.ts",
     "./os": "./src/os.ts",
     "./paths": "./src/paths.ts",
+    "./tailnet-cli": "./src/tailnet-cli.ts",
+    "./tailnet-runner": "./src/tailnet-runner.ts",
+    "./tailnet-state": "./src/tailnet-state.ts",
+    "./tailscale": "./src/tailscale.ts",
     "./words": "./src/words.ts",
     "./wrappers": "./src/wrappers.ts"
   },

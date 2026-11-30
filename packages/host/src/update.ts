@@ -22,9 +22,10 @@ import {
   statSync,
 } from 'node:fs';
 import { rm } from 'node:fs/promises';
-import { request } from 'node:http';
+import { request as httpRequest, type IncomingMessage, request } from 'node:http';
+import { request as httpsRequest } from 'node:https';
 import { join } from 'node:path';
-import { Readable, Transform } from 'node:stream';
+import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { launchOf } from './launch.ts';
 import { layout, NAME, type Pointer, readEnvFile, readPointer, writeAtomic, writePointer } from './layout.ts';
@@ -90,34 +91,72 @@ export const withFailed = (s: UpdateState, version: string): string[] =>
 
 const said = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
+/**
+ * A GET, following up to 5 redirects (https only, except on this computer): the response once its headers
+ * are in. Node's own http client, not fetch: fetch's (undici) can end the process with an assertion of its
+ * own when a server closes the connection while a download waits for the disk.
+ */
+function get(url: string, idleMs: number, hops = 5): Promise<IncomingMessage> {
+  return new Promise((resolve, reject) => {
+    const u = new URL(url);
+    const send = u.protocol === 'https:' ? httpsRequest : httpRequest;
+    const req = send(u, { method: 'GET', headers: { 'user-agent': 'holo-desk-updater' } }, (res) => {
+      const status = res.statusCode ?? 0;
+      if (status >= 300 && status < 400 && res.headers.location) {
+        res.resume();
+        let next: URL;
+        try {
+          next = new URL(res.headers.location, u);
+        } catch {
+          return reject(new Error(`${url} sent this to an address that isn't one`));
+        }
+        if (hops <= 0) return reject(new Error(`${url}: too many redirects`));
+        if (!allowed(next)) return reject(new Error(`${url} sent this elsewhere than https: ${next.href}`));
+        return resolve(get(next.href, idleMs, hops - 1));
+      }
+      if (status !== 200) {
+        res.resume();
+        return reject(new Error(`${url} answered ${status}`));
+      }
+      resolve(res);
+    });
+    req.setTimeout(idleMs, () => req.destroy(new Error(`${url}: nothing came for ${Math.round(idleMs / 1000)} s`)));
+    req.on('error', reject);
+    req.end();
+  });
+}
+
 /** The release on offer at `base` (its holo-release.json). */
 export async function fetchManifest(base: string, timeoutMs = 60_000): Promise<Manifest> {
   const where = new URL('holo-release.json', base);
   if (!allowed(where)) throw new Error(`Releases are looked for over https only (or on this computer): ${where.href}`);
   const url = where.href;
-  let res: Response;
+  let text = '';
   try {
-    res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs), redirect: 'follow' });
+    const res = await get(url, timeoutMs);
+    res.setEncoding('utf8');
+    for await (const chunk of res) {
+      text += chunk;
+      if (text.length > 1024 * 1024) throw new Error('it is far too long');
+    }
   } catch (err) {
-    throw new Error(`Couldn't reach ${url}: ${said(err)}`);
+    throw new Error(`Couldn't read ${url}: ${said(err)}`);
   }
-  if (!res.ok) throw new Error(`${url} answered ${res.status}`);
   // a name in it is a file of the release, beside it: never beside wherever a redirect landed (GitHub's
   // latest/download/ answers from a signed address of its own)
-  return parseManifest(await res.text(), url);
+  return parseManifest(text, url);
 }
 
 /**
  * A file downloaded whole and checked: written to `<to>.part`, hashed as it comes, and only renamed to `to`
- * when its sha256 (and size, when given) is the release's.
+ * when its sha256 (and size, when given) is the release's. Given up when nothing comes for a minute.
  */
-export async function downloadFile(d: Download, to: string, timeoutMs = 30 * 60_000): Promise<void> {
+export async function downloadFile(d: Download, to: string, idleMs = 60_000): Promise<void> {
   const part = `${to}.part`;
   mkdirSync(join(to, '..'), { recursive: true });
   rmSync(part, { force: true });
   try {
-    const res = await fetch(d.url, { signal: AbortSignal.timeout(timeoutMs), redirect: 'follow' });
-    if (!res.ok || !res.body) throw new Error(`${d.url} answered ${res.status}`);
+    const res = await get(d.url, idleMs);
     const hash = createHash('sha256');
     let size = 0;
     const count = new Transform({
@@ -127,11 +166,7 @@ export async function downloadFile(d: Download, to: string, timeoutMs = 30 * 60_
         done(null, chunk);
       },
     });
-    await pipeline(
-      Readable.fromWeb(res.body as import('node:stream/web').ReadableStream),
-      count,
-      createWriteStream(part),
-    );
+    await pipeline(res, count, createWriteStream(part));
     const sum = hash.digest('hex');
     if (sum !== d.sha256) throw new Error(`${d.url} isn't what the release says it is (its checksum doesn't match)`);
     if (d.size !== undefined && size !== d.size) throw new Error(`${d.url} isn't the size the release says`);
@@ -350,9 +385,11 @@ export interface Health {
 export async function health(here: Here, timeoutMs = 5000): Promise<Health | null> {
   const host = here.host.includes(':') ? `[${here.host}]` : here.host;
   try {
-    const res = await fetch(`http://${host}:${here.port}/api/health`, { signal: AbortSignal.timeout(timeoutMs) });
-    if (!res.ok) return null;
-    const h = (await res.json()) as Health;
+    const res = await get(`http://${host}:${here.port}/api/health`, timeoutMs, 0);
+    res.setEncoding('utf8');
+    let text = '';
+    for await (const chunk of res) text += chunk;
+    const h = JSON.parse(text) as Health;
     return here.id && h.host !== here.id ? null : h;
   } catch {
     return null;

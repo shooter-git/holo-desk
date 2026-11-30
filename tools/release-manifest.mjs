@@ -1,10 +1,11 @@
-// `node tools/release-manifest.mjs --bundle FILE --out DIR [--engine DIR] [--asset-base URL]`: what a
+// `node tools/release-manifest.mjs --bundle FILE --out DIR [--engine DIR] [--asset-base URL] [--extra FILE]…`: what a
 // release offers an installed copy, written beside its files for the release workflow to attach:
 //
 //   holo-release.json   the version and commit, the bundle and its sha256, the Node it runs on (each
 //                       computer's file on nodejs.org and its sha256, from Node's own SHASUMS256.txt), and
 //                       HO[LO] Engine's downloads with theirs (when --engine names a folder of them)
-//   SHA256SUMS          every file's sha256, for anyone checking by hand
+//   SHA256SUMS          every file's sha256, for anyone checking by hand (--extra files too: the
+//                       installer, deploy/installer/install.ps1, copied beside them)
 //
 // The version, commit and Node come from the bundle's own release.json, so the description can't name
 // anything else. --asset-base names where the release's own files are downloaded from (the release
@@ -93,6 +94,7 @@ async function main() {
       engine: { type: 'string' },
       'node-base': { type: 'string', default: 'https://nodejs.org/dist/' },
       'asset-base': { type: 'string', default: '' },
+      extra: { type: 'string', multiple: true, default: [] },
     },
   });
   if (!values.bundle || !values.out) {
@@ -137,6 +139,10 @@ async function main() {
   parseManifest(text, 'https://example.com/releases/latest/download/');
   writeFileSync(join(out, 'holo-release.json'), text);
   attached.push('holo-release.json');
+  for (const file of values.extra) {
+    copyFileSync(file, join(out, basename(file)));
+    attached.push(basename(file));
+  }
   writeFileSync(join(out, 'SHA256SUMS'), attached.map((f) => `${sha256(join(out, f))}  ${f}\n`).join(''));
   console.log(
     `holo-release.json: HO[LO] ${m.version} on Node ${m.node.version}, ${Object.keys(engine).length} engine downloads`,

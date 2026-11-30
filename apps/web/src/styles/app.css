@@ -3632,6 +3632,99 @@ button.list-item {
   gap: 14px;
 }
 
+/* Settings › Other devices: the steps on the host, one at a time, then the address and its code */
+.other-devices p {
+  margin: 0;
+}
+
+.device-steps {
+  display: grid;
+  gap: 10px;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.device-steps > li {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.device-step-mark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-3);
+  color: var(--text-3);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.device-steps > li.done .device-step-mark {
+  border-color: transparent;
+  background: rgb(126 224 138 / 0.16);
+  color: var(--ok);
+}
+
+.device-steps > li.now .device-step-mark {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.device-step {
+  gap: 6px;
+  min-width: 0;
+  padding-top: 2px;
+}
+
+.device-step-title {
+  font-weight: 600;
+}
+
+.device-steps > li.done .device-step-title,
+.device-steps > li.later .device-step-title {
+  color: var(--text-3);
+  font-weight: 500;
+}
+
+.device-problem {
+  color: var(--warn-text);
+}
+
+/* a step's buttons keep their size, and what's beside them goes under where there's no room (a phone) */
+.device-step > .hstack {
+  flex-wrap: wrap;
+}
+
+.device-step .btn {
+  flex: none;
+}
+
+.device-reach {
+  align-items: flex-start;
+  gap: 18px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.device-on {
+  gap: 6px;
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.device-how {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 18px;
+  color: var(--text-2);
+}
+
 /* the Notes view's Macros: narrow, to the right, over a lighter scrim, so the notes it changes show beside it */
 .scrim:has(> .dialog.macros) {
   justify-items: end;

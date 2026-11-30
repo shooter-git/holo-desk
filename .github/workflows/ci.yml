@@ -118,7 +118,9 @@ jobs:
           retention-days: 7
       # what a release would offer of it (holo-release.json), for the installed copy's smoke test below
       - name: Describe it as a release would
-        run: node tools/release-manifest.mjs --bundle "$RUNNER_TEMP"/bundle/holo-desk-*.tar.gz --out "$RUNNER_TEMP/release"
+        run: |
+          node tools/release-manifest.mjs --bundle "$RUNNER_TEMP"/bundle/holo-desk-*.tar.gz --out "$RUNNER_TEMP/release" \
+            --extra deploy/installer/install.ps1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-files
@@ -166,8 +168,9 @@ jobs:
       - name: The installed copy's pieces
         run: pnpm exec vitest run packages/host
 
-  # An installed copy from this bundle, as a person's would be (tools/host-smoke.mjs): installed (Node from
-  # nodejs.org, checked), started, updated, a broken update refused, rolled back, stopped. The release
+  # An installed copy from this bundle, as a person's would be (tools/host-smoke.mjs): installed (on Windows
+  # by the one-line installer itself, install.ps1; elsewhere as it will), started, updated, a broken update
+  # refused, rolled back, then stopped (Windows: uninstalled, and checked that nothing's left). The release
   # workflow runs the same on macOS too before a release becomes the latest.
   host-smoke:
     needs: bundle
@@ -186,4 +189,4 @@ jobs:
           name: release-files
           path: ${{ runner.temp }}/release
       - name: Install it, start it, update it, roll it back, stop it
-        run: node tools/host-smoke.mjs --release "${{ runner.temp }}/release"
+        run: node tools/host-smoke.mjs --release "${{ runner.temp }}/release" ${{ runner.os == 'Windows' && '--installer' || '' }}

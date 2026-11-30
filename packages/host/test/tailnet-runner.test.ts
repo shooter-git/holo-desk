@@ -1,0 +1,242 @@
+/**
+ * The runner's part in Settings › Other devices: it looks when asked, says a change is under way, passes
+ * on the link Tailscale waits on, can stop waiting, keeps why a change didn't happen until the next one,
+ * and takes one change at a time. What a runner says is checked on its way to the studio.
+ */
+import { describe, expect, it } from 'vitest';
+import { type TailnetReport, tailnetRunner } from '../src/tailnet-runner.ts';
+import { tailnetChange } from '../src/tailnet-state.ts';
+import type { Said, Tailscale } from '../src/tailscale.ts';
+
+const HOST = 'studio.example.ts.net';
+const URL_ = `https://${HOST}:47801`;
+const SERVE_ON = 'serve --bg --https=47801 http://127.0.0.1:47800';
+const ok = (stdout: string): Said => ({ code: 0, stdout, stderr: '' });
+const status = (certs = true) =>
+  JSON.stringify({ BackendState: 'Running', Self: { DNSName: `${HOST}.` }, CertDomains: certs ? [HOST] : null });
+const served = (on: boolean) =>
+  on
+    ? JSON.stringify({
+        TCP: { '47801': { HTTPS: true } },
+        Web: { [`${HOST}:47801`]: { Handlers: { '/': { Proxy: 'http://127.0.0.1:47800' } } } },
+      })
+    : '{}';
+const tick = () => new Promise((r) => setTimeout(r, 5));
+
+/** A runner on a stand-in Tailscale: `serve` answers turning on (it may wait, given `wait`). */
+function setup(o: { certs?: boolean; serve?: (opts: Parameters<Tailscale>[1]) => Promise<Said> } = {}) {
+  const said: TailnetReport[] = [];
+  let on = false;
+  let certs = o.certs ?? true;
+  const run: Tailscale = async (args, opts) => {
+    const key = args.join(' ');
+    if (key === 'status --json') return ok(status(certs));
+    if (key === 'serve status --json') return ok(served(on));
+    if (key === SERVE_ON) {
+      const r = o.serve ? await o.serve(opts) : ok('');
+      if (r.code === 0) {
+        on = true;
+        certs = true;
+      }
+      return r;
+    }
+    if (key === 'serve --https=47801 off') {
+      on = false;
+      return ok('');
+    }
+    return { code: 1, stdout: '', stderr: `unexpected ${key}` };
+  };
+  const runner = tailnetRunner((m) => said.push(m), {
+    env: { HOLO_PORT: '47800', HOLO_TAILNET_HTTPS: '47801' },
+    platform: 'linux',
+    find: () => '/stand-in/tailscale',
+    run: () => run,
+  });
+  return { runner, said };
+}
+
+describe('the runner’s part', () => {
+  it('looks when asked, and leaves other messages alone', async () => {
+    const { runner, said } = setup();
+    expect(runner.caps).toEqual({ tailnet: true });
+    expect(runner.handle({ type: 'render' })).toBe(false);
+    expect(runner.handle({ type: 'host-tailnet', action: 'look' })).toBe(true);
+    await tick();
+    expect(said).toEqual([
+      {
+        type: 'host-tailnet-state',
+        state: { state: 'off', url: URL_ },
+        problem: null,
+        link: null,
+        working: null,
+        platform: 'linux',
+      },
+    ]);
+  });
+
+  it('says a change is under way, then where it ended; one change at a time', async () => {
+    let release: (s: Said) => void = () => undefined;
+    const { runner, said } = setup({ serve: () => new Promise((r) => (release = r)) });
+    runner.handle({ type: 'host-tailnet', action: 'on' });
+    await tick();
+    expect(said.at(-1)).toMatchObject({ state: { state: 'off' }, working: 'on' });
+    // asked again meanwhile: where it is, and the same change still going
+    runner.handle({ type: 'host-tailnet', action: 'off' });
+    await tick();
+    expect(said.at(-1)).toMatchObject({ working: 'on' });
+    release(ok(''));
+    await tick();
+    expect(said.at(-1)).toMatchObject({ state: { state: 'on', url: URL_ }, working: null, problem: null });
+    runner.handle({ type: 'host-tailnet', action: 'off' });
+    await tick();
+    expect(said.at(-1)).toMatchObject({ state: { state: 'off' }, working: null });
+  });
+
+  it('passes on the link Tailscale waits on, and stops waiting when asked', async () => {
+    const { runner, said } = setup({
+      certs: false,
+      serve: (opts) =>
+        new Promise((done) => {
+          opts?.onOutput?.('\nTo enable, visit:\n\n         https://login.tailscale.com/f/serve?node=nEXAMPLE1\n');
+          opts?.signal?.addEventListener('abort', () => done({ code: null, stdout: '', stderr: '' }));
+        }),
+    });
+    runner.handle({ type: 'host-tailnet', action: 'look' });
+    await tick();
+    expect(said.at(-1)?.state).toEqual({ state: 'no-https', host: HOST });
+    runner.handle({ type: 'host-tailnet', action: 'on' });
+    await tick();
+    expect(said.at(-1)).toMatchObject({
+      state: { state: 'no-https' },
+      working: 'on',
+      link: 'https://login.tailscale.com/f/serve?node=nEXAMPLE1',
+    });
+    runner.handle({ type: 'host-tailnet', action: 'cancel' });
+    await tick();
+    expect(said.at(-1)).toMatchObject({ state: { state: 'no-https' }, working: null, link: null, problem: null });
+  });
+
+  it('keeps why a change didn’t happen until the next one', async () => {
+    let refuse = true;
+    const { runner, said } = setup({
+      serve: async () =>
+        refuse
+          ? {
+              code: 1,
+              stdout: '',
+              stderr:
+                "Access denied: serve config denied\n\nUse 'sudo tailscale serve'.\nTo not require root, use 'sudo tailscale set --operator=$USER' once.",
+            }
+          : ok(''),
+    });
+    runner.handle({ type: 'host-tailnet', action: 'on' });
+    await tick();
+    expect(said.at(-1)).toMatchObject({
+      state: { state: 'off' },
+      problem: { state: 'operator', command: 'sudo tailscale set --operator=$USER' },
+    });
+    runner.handle({ type: 'host-tailnet', action: 'look' });
+    await tick();
+    expect(said.at(-1)?.problem).toMatchObject({ state: 'operator' });
+    refuse = false;
+    runner.handle({ type: 'host-tailnet', action: 'on' });
+    await tick();
+    expect(said.at(-1)).toMatchObject({ state: { state: 'on' }, problem: null });
+  });
+
+  it('says Tailscale isn’t installed, looked for again each time', async () => {
+    const said: TailnetReport[] = [];
+    let installed = false;
+    const runner = tailnetRunner((m) => said.push(m), {
+      env: {},
+      platform: 'win32',
+      find: () => (installed ? '/stand-in/tailscale' : null),
+      run: () => async () => ok(status()),
+    });
+    runner.handle({ type: 'host-tailnet', action: 'look' });
+    await tick();
+    expect(said.at(-1)).toMatchObject({ state: { state: 'not-installed' }, platform: 'win32' });
+    installed = true;
+    runner.handle({ type: 'host-tailnet', action: 'look' });
+    await tick();
+    expect(said.at(-1)?.state.state).not.toBe('not-installed');
+  });
+});
+
+describe('the runner’s answers', () => {
+  it('name the ask they answer, in the order asked', async () => {
+    const { runner, said } = setup();
+    runner.handle({ type: 'host-tailnet', action: 'look', id: 't1' });
+    runner.handle({ type: 'host-tailnet', action: 'on', id: 't2' });
+    await tick();
+    await tick();
+    // (the look's answer goes once the change has begun: it says so)
+    expect(said.map((m) => [m.answers ?? null, m.state.state, m.working])).toEqual([
+      ['t1', 'off', 'on'],
+      ['t2', 'off', 'on'],
+      [null, 'on', null],
+    ]);
+  });
+
+  it('stop a change asked to stop before Tailscale was even started', async () => {
+    let started = false;
+    const { runner, said } = setup({
+      serve: () => {
+        started = true;
+        return new Promise(() => undefined);
+      },
+    });
+    runner.handle({ type: 'host-tailnet', action: 'on', id: 't1' });
+    runner.handle({ type: 'host-tailnet', action: 'cancel', id: 't2' });
+    await tick();
+    await tick();
+    expect(started).toBe(false);
+    expect(said.at(-1)).toMatchObject({ state: { state: 'off' }, working: null });
+    expect(said.some((m) => m.answers === 't2')).toBe(true);
+  });
+
+  it('answer a stop with nothing to stop at once', async () => {
+    const { runner, said } = setup();
+    runner.handle({ type: 'host-tailnet', action: 'cancel', id: 't9' });
+    await tick();
+    expect(said).toMatchObject([{ answers: 't9', state: { state: 'off' }, working: null }]);
+  });
+
+  it('let go of why a change didn’t happen once things change', async () => {
+    const { runner, said } = setup({
+      serve: async () => ({ code: 1, stdout: '', stderr: 'error: something unexpected' }),
+    });
+    runner.handle({ type: 'host-tailnet', action: 'on' });
+    await tick();
+    expect(said.at(-1)?.problem).toEqual({ state: 'failed', said: 'error: something unexpected' });
+    runner.handle({ type: 'host-tailnet', action: 'look' });
+    await tick();
+    expect(said.at(-1)?.problem).not.toBeNull();
+  });
+});
+
+describe('what a runner says, checked', () => {
+  it('keeps each state’s own fields, of the kind they should be', () => {
+    expect(tailnetChange({ state: 'on', url: URL_, extra: 'dropped' })).toEqual({ state: 'on', url: URL_ });
+    expect(tailnetChange({ state: 'signed-out', url: null })).toEqual({ state: 'signed-out', url: null });
+    expect(tailnetChange({ state: 'operator', command: 'rm -rf /' })).toEqual({
+      state: 'operator',
+      command: 'sudo tailscale set --operator=$USER',
+    });
+    expect(tailnetChange({ state: 'not-installed', url: 'x' })).toEqual({ state: 'not-installed' });
+  });
+
+  it('refuses what isn’t a state, or a link that isn’t https', () => {
+    for (const bad of [
+      null,
+      'on',
+      { state: 'sideways' },
+      { state: 'on', url: 'javascript:alert(1)' },
+      { state: 'on', url: 'http://studio.example.ts.net:47801' },
+      { state: 'signed-out', url: 'https://x y' },
+      { state: 'port-taken', url: URL_ },
+      { state: 'failed', said: 'x'.repeat(5000) },
+    ])
+      expect(tailnetChange(bad), JSON.stringify(bad)).toBeNull();
+  });
+});

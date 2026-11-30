@@ -31,8 +31,16 @@ afterEach(() => {
 });
 
 describe('Settings’ tabs', () => {
-  it('are General, Audio, MIDI, Metronome, View and Agent, in that order', () => {
-    expect(SETTINGS_TABS.map(([, label]) => label)).toEqual(['General', 'Audio', 'MIDI', 'Metronome', 'View', 'Agent']);
+  it('are General, Audio, MIDI, Metronome, View, Other devices and Agent, in that order', () => {
+    expect(SETTINGS_TABS.map(([, label]) => label)).toEqual([
+      'General',
+      'Audio',
+      'MIDI',
+      'Metronome',
+      'View',
+      'Other devices',
+      'Agent',
+    ]);
   });
 
   it('move with the arrows (round the ends), Home and End; other keys leave them', () => {

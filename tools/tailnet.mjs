@@ -3,53 +3,56 @@
 // Browsers only allow MIDI and low-latency audio on a secure page, so a laptop, another computer or a
 // phone on your tailnet opens https://<this machine>.<tailnet>.ts.net:<HOLO_TAILNET_HTTPS>. Only
 // devices signed in to your tailnet can reach it. Nothing else in Tailscale's configuration changes.
-import { execFileSync } from 'node:child_process';
+// How Tailscale is read and driven is packages/host/src/tailscale.ts (`holo tailnet` uses it too).
+import {
+  findTailscale,
+  readTailnet,
+  serveTarget,
+  tailnetOff,
+  tailnetOn,
+  tailnetPorts,
+  tailnetSays,
+  tailscale,
+} from '../packages/host/src/tailscale.ts';
 
 const [command = 'status'] = process.argv.slice(2);
-const local = Number(process.env.HOLO_PORT ?? 47800);
-const port = Number(process.env.HOLO_TAILNET_HTTPS ?? 47801);
-const target = `http://127.0.0.1:${local}`;
+const ports = tailnetPorts();
+const target = serveTarget(ports);
+const bin = findTailscale();
+const run = bin ? tailscale(bin) : null;
 
-const tailscale = (...args) => execFileSync('tailscale', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-
-let host;
-try {
-  host = JSON.parse(tailscale('status', '--json')).Self.DNSName.replace(/\.$/, '');
-} catch {
-  console.error('Tailscale is not installed or not connected on this machine.');
+/** Tailscale isn't ready to serve: what it says, as before for "not installed or not connected". */
+function notReady(s) {
+  if (['not-installed', 'not-running', 'signed-out', 'stopped', 'starting', 'other-user'].includes(s.state))
+    console.error('Tailscale is not installed or not connected on this machine.');
+  else for (const line of tailnetSays(s, process.platform, '.env')) console.error(line);
   process.exit(1);
 }
 
-const serving = () => {
-  try {
-    const config = JSON.parse(tailscale('serve', 'status', '--json') || '{}');
-    if (!config.TCP?.[String(port)]) return null;
-    return config.Web?.[`${host}:${port}`]?.Handlers?.['/']?.Proxy ?? 'something else';
-  } catch {
-    return null;
-  }
-};
-
-const url = `https://${host}:${port}`;
+const now = await readTailnet(run, ports);
 if (command === 'on') {
-  const now = serving();
-  if (now && now !== target) {
-    console.error(`Tailnet port ${port} already serves ${now}. Set HOLO_TAILNET_HTTPS in .env to a free port.`);
+  if (now.state === 'port-taken') {
+    console.error(
+      `Tailnet port ${ports.https} already serves ${now.serves}. Set HOLO_TAILNET_HTTPS in .env to a free port.`,
+    );
     process.exit(1);
   }
-  tailscale('serve', '--bg', `--https=${port}`, target);
-  console.log(`On: ${url}`);
+  if (now.state !== 'on' && now.state !== 'off' && now.state !== 'no-https') notReady(now);
+  const done = await tailnetOn(run, ports, {
+    onLink: (url) => console.log(`Your tailnet doesn't give its devices HTTPS certificates yet. Turn them on: ${url}`),
+  });
+  if (done.state !== 'on') notReady(done);
+  console.log(`On: ${done.url}`);
   console.log('Open it on any device signed in to your Tailscale (with Tailscale on).');
 } else if (command === 'off') {
-  if (serving() === target) tailscale('serve', `--https=${port}`, 'off');
+  if (now.state === 'on') {
+    const done = await tailnetOff(run, ports);
+    if (done.state === 'on' || done.state === 'operator' || done.state === 'failed') notReady(done);
+  } else if (now.state !== 'off' && now.state !== 'port-taken' && now.state !== 'no-https') notReady(now);
   console.log('Off.');
 } else {
-  const now = serving();
-  console.log(
-    now === target
-      ? `On: ${url} → ${target}`
-      : now
-        ? `Port ${port} serves ${now}`
-        : `Off (${url} would serve ${target})`,
-  );
+  if (now.state === 'on') console.log(`On: ${now.url} → ${target}`);
+  else if (now.state === 'port-taken') console.log(`Port ${ports.https} serves ${now.serves}`);
+  else if (now.state === 'off') console.log(`Off (${now.url} would serve ${target})`);
+  else notReady(now);
 }

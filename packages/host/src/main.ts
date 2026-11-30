@@ -13,6 +13,17 @@ if (command !== 'run') {
   process.exit(2);
 }
 const home = holoHome();
+// whatever escapes everything else (a bug in a library, say) is written down before the supervisor ends:
+// started at sign-in, there's no terminal to show it; bin/holo-host then starts it again
+const crashed = (what: string) => (err: unknown) => {
+  const log = new RotatingLog(join(layout(home).logs, 'host.log'));
+  log.line(`The supervisor stopped (${what}): ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`);
+  log.close();
+  console.error(err);
+  process.exit(70);
+};
+process.on('uncaughtException', crashed('an uncaught error'));
+process.on('unhandledRejection', crashed('an unhandled rejection'));
 try {
   process.exit(await runSupervisor({ home }));
 } catch (err) {

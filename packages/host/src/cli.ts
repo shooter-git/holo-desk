@@ -9,12 +9,17 @@
  *   logs [host|server|runner] [--lines N] [--follow]
  *   run       the supervisor itself (bin/holo-host runs it at sign-in)
  */
-import { closeSync, existsSync, openSync, readFileSync, readSync, rmSync, statSync, watch } from 'node:fs';
+import { closeSync, existsSync, openSync, readFileSync, readSync, statSync, watch } from 'node:fs';
 import { join } from 'node:path';
 import { askHost, readHostFile } from './control.ts';
-import { killTree } from './keeper.ts';
-import { holoHome, layout, writeAtomic } from './layout.ts';
-import { hostProcesses, startHost } from './os.ts';
+import { installHost, openHost, uninstallHost } from './install/host.ts';
+import { holoHome, layout } from './layout.ts';
+import { hostProcesses } from './os.ts';
+import { bringUp } from './start.ts';
+import { alive, type StopOptions, type StopResult, stopHost } from './stop.ts';
+
+export { type StopOptions, type StopResult, stopHost };
+
 import { type HostStatus, runSupervisor } from './supervisor.ts';
 import { readState, rollbackHere, type UpdateResult, updateHere } from './update.ts';
 
@@ -26,6 +31,11 @@ export const HOST_HELP = `holo host: HO[LO] installed on this computer
   holo host update                    look for a newer release now and switch to it (it also looks by
                                       itself every 15 minutes); one that didn't start before is tried again
   holo host rollback                  go back to the version before
+  holo host open                      open the studio in its own window (started first if it isn't running)
+  holo host uninstall [--delete-data] [--yes]
+                                      take HO[LO] off this computer; your songs stay unless --delete-data
+  holo host install --version V --node N [--no-start] [--no-open]
+                                      set HO[LO] up here (the installer runs this once it has downloaded it)
   holo host logs [host|server|runner] [--lines N] [--follow]
                                       its logs (host: the supervisor's own)`;
 
@@ -41,76 +51,6 @@ function describe(s: HostStatus): string {
     );
   }
   return lines.join('\n');
-}
-
-async function waitRunning(home: string, ms: number): Promise<HostStatus | null> {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
-    const s = (await askHost(home, 'status', 2000)) as HostStatus | null;
-    if (s?.pid) return s;
-    await sleep(500);
-  }
-  return null;
-}
-
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    // someone else's process (EPERM) is alive too, but it's never one of ours
-    return (err as NodeJS.ErrnoException).code === 'EPERM';
-  }
-}
-
-async function gone(pid: number, ms: number): Promise<boolean> {
-  const end = Date.now() + ms;
-  while (alive(pid) && Date.now() < end) await sleep(300);
-  return !alive(pid);
-}
-
-export interface StopOptions {
-  /** Also end every other process started from this copy's Node (an update or uninstalling, which
-   * must replace or remove that Node): a `holo` command running in a terminal, say. */
-  sweep?: boolean;
-  /** How long the supervisor gets to stop by itself (ms). */
-  grace?: number;
-}
-
-/** How a stop went: stopped; nothing was running; or it couldn't be ended (still running as `pid`). */
-export interface StopResult {
-  result: 'stopped' | 'not running' | 'stuck';
-  pid: number | null;
-}
-
-/**
- * Stop HO[LO] installed in `home`, and every process it started. Resolves once they're gone, or once
- * it's clear they can't be ended from here (Windows: a sign-in over SSH can't end what runs in the
- * desktop session, even the same person's; asking over the control channel still works from there).
- *
- * host.json's pid is only trusted as the supervisor's when the supervisor answered, or when that pid
- * runs from this copy's Node: a supervisor that died leaves a host.json whose pid may be anyone's by now.
- */
-export async function stopHost(home: string, o: StopOptions = {}): Promise<StopResult> {
-  const L = layout(home);
-  const host = readHostFile(L.host);
-  const answer = (await askHost(home, 'stop', 5000)) as { ok?: boolean } | null;
-  const pid = host && Number.isSafeInteger(host.pid) && host.pid > 0 && host.pid !== process.pid ? host.pid : null;
-  const ours = pid !== null && (answer?.ok === true || hostProcesses(home).includes(pid));
-  let result: StopResult['result'] = ours ? 'stopped' : 'not running';
-  if (pid !== null && ours && !(await gone(pid, o.grace ?? 20_000))) {
-    // it didn't stop by itself: bin/holo-host must end too, not start it again
-    writeAtomic(L.stopping, `${pid}\n`);
-    killTree(pid);
-    if (!(await gone(pid, 5000))) {
-      rmSync(L.stopping, { force: true });
-      result = 'stuck';
-    }
-  }
-  // a supervisor ended by force (or one that died) couldn't remove its host.json
-  if (host && result !== 'stuck' && readHostFile(L.host)?.token === host.token) rmSync(L.host, { force: true });
-  if (o.sweep) for (const p of hostProcesses(home)) if (p !== process.pid) killTree(p);
-  return { result, pid: result === 'stuck' ? pid : null };
 }
 
 /** The last `lines` lines of a log file. */
@@ -245,8 +185,9 @@ export async function hostCommand(args: string[], home = holoHome()): Promise<nu
         console.log(describe(running));
         return 0;
       }
-      const how = startHost(home);
-      const s = await waitRunning(home, 60_000);
+      const up = await bringUp<HostStatus>(home);
+      const s = up?.status;
+      const how = up?.how;
       if (!s) {
         console.log(`HO[LO] didn't start: see holo host logs host (${join(L.logs, 'host.log')})`);
         return 1;
@@ -283,6 +224,31 @@ export async function hostCommand(args: string[], home = holoHome()): Promise<nu
     case 'update':
     case 'rollback':
       return switchCommand(home, sub);
+    case 'install': {
+      const flag = (name: string) => {
+        const i = rest.indexOf(name);
+        return i >= 0 ? rest[i + 1] : undefined;
+      };
+      const version = flag('--version');
+      const node = flag('--node');
+      if (!version || !node) {
+        console.log('holo host install --version V --node N: the installer runs this once it has downloaded them');
+        return 2;
+      }
+      return installHost(home, {
+        version,
+        node,
+        start: !rest.includes('--no-start'),
+        open: !rest.includes('--no-open'),
+      });
+    }
+    case 'uninstall':
+      return uninstallHost(home, {
+        deleteData: rest.includes('--delete-data') ? true : rest.includes('--keep-data') ? false : undefined,
+        yes: rest.includes('--yes'),
+      });
+    case 'open':
+      return openHost(home);
     case 'logs': {
       const name = ['host', 'server', 'runner'].includes(rest[0] ?? '') ? (rest[0] as string) : 'server';
       const i = rest.indexOf('--lines');

@@ -1,4 +1,6 @@
 /** The server's API, as the studio uses it. */
+
+import type { HostDevices } from '@holo/host/tailnet-state';
 import type { Project } from '@holo/session';
 
 export interface ProjectRow {
@@ -140,6 +142,11 @@ async function call<T>(path: string, init?: RequestInit, idleMs?: number): Promi
 }
 
 export const api = {
+  /** Settings › Other devices: HO[LO] on the tailnet, as the runner on the host last said (host-devices.ts). */
+  hostDevices: () => call<HostDevices>('/api/host/devices'),
+  /** Turn HO[LO] on or off on the tailnet, or stop waiting on Tailscale's link (from this computer only). */
+  hostTailnet: (change: { on: boolean } | { cancel: true }) =>
+    call<HostDevices>('/api/host/tailnet', { method: 'POST', body: JSON.stringify(change) }),
   projects: () => call<ProjectRow[]>('/api/projects'),
   project: (id: string) => call<Project>(`/api/projects/${id}`),
   /**

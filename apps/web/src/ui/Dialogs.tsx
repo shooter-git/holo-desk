@@ -21,9 +21,10 @@ import {
   setShareDevice,
 } from '../app/actions.ts';
 import { api, type Creation, type ProjectRow } from '../app/api.ts';
+import { useHostDevices } from '../app/host-devices.ts';
 import { KEY_COMMANDS } from '../app/keys.ts';
 import { device, renameDevice } from '../app/live.ts';
-import { type SettingsTab, store, toast, useApp } from '../app/store.ts';
+import { openSettings, type SettingsTab, store, toast, useApp } from '../app/store.ts';
 import { useInstall, useVersion } from '../app/version.ts';
 import type { BounceOn } from '../audio/bounce-on.ts';
 import { companion, STUDIO_ENGINE } from '../audio/companion.ts';
@@ -35,6 +36,8 @@ import { Wordmark } from './controls.tsx';
 import { useFocusInside } from './focus-inside.ts';
 import { useFrame } from './frame.ts';
 import { MetronomeSettings } from './Metronome.tsx';
+import { OtherDevices } from './OtherDevices.tsx';
+import { QrCode } from './QrCode.tsx';
 import { SongGroups } from './Songs.tsx';
 import { StemsDialog } from './Stems.tsx';
 import { SETTINGS_TABS, tabForKey } from './settings-tabs.ts';
@@ -1014,6 +1017,8 @@ function SettingsDialog() {
           </section>
         ) : tab === 'view' ? (
           <ViewOptions />
+        ) : tab === 'devices' ? (
+          <OtherDevices />
         ) : (
           <AgentSettings />
         )}
@@ -1112,49 +1117,17 @@ function NetworkMidiPanel() {
   );
 }
 
-/** A QR code as SVG (dark modules on white, with the quiet zone scanners need). */
-function QrCode({ text, size = 196 }: { text: string; size?: number }) {
-  // the generator is a file of its own, fetched the first time a code is shown
-  const [code, setCode] = useState<{ n: number; d: string } | null>(null);
-  useEffect(() => {
-    let wanted = true;
-    void import('qrcode-generator').then(({ default: qrcode }) => {
-      const qr = qrcode(0, 'M');
-      qr.addData(text);
-      qr.make();
-      const n = qr.getModuleCount();
-      let d = '';
-      for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) d += `M${c + 4} ${r + 4}h1v1h-1z`;
-      if (wanted) setCode({ n, d });
-    });
-    return () => {
-      wanted = false;
-    };
-  }, [text]);
-  // its white square holds the place while the generator loads
-  if (!code) return <div style={{ width: size, height: size, borderRadius: 10, background: '#fff', flex: 'none' }} />;
-  const { n, d } = code;
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox={`0 0 ${n + 8} ${n + 8}`}
-      role="img"
-      aria-label={`QR code for ${text}`}
-      style={{ borderRadius: 10, background: '#fff', flex: 'none' }}
-      shapeRendering="crispEdges"
-    >
-      <path d={d} fill="#0b0d10" />
-    </svg>
-  );
-}
-
-/** Pairing a phone: HO[LO] Remote at this studio's own address. */
+/**
+ * Pairing a phone: HO[LO] Remote at this studio's own address, or, opened on the host itself (which a
+ * phone can't reach), at its tailnet address when HO[LO] is on the tailnet (Settings › Other devices).
+ */
 function RemoteDialog() {
   const peers = useApp((s) => s.peers);
   const remotes = peers.filter((p) => p.role === 'remote').map((p) => p.name);
-  const url = `${location.origin}/remote`;
   const local = /^(localhost|127\.|\[::1\])/.test(location.hostname);
+  const { devices } = useHostDevices(2500, local);
+  const tailnet = local && devices?.tailnet?.state === 'on' ? devices.tailnet.url : null;
+  const url = `${tailnet ?? location.origin}/remote`;
   const install = useInstall();
   return (
     <Dialog title="Control from your phone">
@@ -1166,17 +1139,25 @@ function RemoteDialog() {
             drives this studio: play, stop, record, cycle, the tracks and their faders, markers, and a keyboard and pads
             that play into the selected track.
           </p>
-          {local && (
+          {local && tailnet && (
+            <p className="muted" style={{ margin: 0 }}>
+              That’s HO[LO]’s tailnet address: the phone needs the Tailscale app, signed in to your Tailscale.
+            </p>
+          )}
+          {local && !tailnet && (
             <p className="muted" style={{ margin: 0, color: 'var(--cycle)' }}>
               This studio is open as {location.hostname}, which a phone can’t reach.{' '}
               {install === 'installer' ? (
-                <>Open HO[LO] at its tailnet address (Settings › Other devices shows it), then scan from there.</>
+                <>Put HO[LO] on your tailnet first (Settings › Other devices), and the code here is for it.</>
               ) : (
                 <>
                   Open HO[LO] at its tailnet address (<kbd>pnpm tailnet</kbd> prints it) or its network address (
                   <kbd>pnpm lan on</kbd>), then scan from there.
                 </>
-              )}
+              )}{' '}
+              <button type="button" className="btn" onClick={() => openSettings('devices')}>
+                Other devices
+              </button>
             </p>
           )}
           <p className="muted" style={{ margin: 0 }}>

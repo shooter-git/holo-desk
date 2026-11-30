@@ -31,17 +31,32 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import * as windows from '../packages/host/src/install/windows.ts';
 import { layout, readPointer, writePointer } from '../packages/host/src/layout.ts';
 import { parseManifest } from '../packages/host/src/manifest.ts';
-import { cmdLine, hostProcesses } from '../packages/host/src/os.ts';
+import { cmdLine, entryStarts, hostProcesses } from '../packages/host/src/os.ts';
+import { windowsPowerShellEnv } from '../packages/host/src/powershell.ts';
 import { prepare, readState } from '../packages/host/src/update.ts';
 
-const { values } = parseArgs({ options: { release: { type: 'string' }, keep: { type: 'boolean' } } });
+const { values } = parseArgs({
+  options: { release: { type: 'string' }, keep: { type: 'boolean' }, installer: { type: 'boolean' } },
+});
 if (!values.release) {
-  console.error('Usage: node tools/host-smoke.mjs --release DIR');
+  console.error('Usage: node tools/host-smoke.mjs --release DIR [--installer]');
   process.exit(2);
 }
 const win = process.platform === 'win32';
+// --installer: installed by deploy/installer/install.ps1, as `irm … | iex` does, and uninstalled at the end.
+// What it registers (the sign-in task, Start menu entries, the entry in Installed apps, PATH) is this
+// user's, so it runs only on a computer of CI's own.
+if (values.installer && (!win || !(process.env.CI || process.env.HOLO_SMOKE_INSTALLER))) {
+  console.error(
+    win
+      ? '--installer registers HO[LO] for this user, over any install here: on CI only (or HOLO_SMOKE_INSTALLER=1)'
+      : '--installer is for Windows for now',
+  );
+  process.exit(2);
+}
 const tar = win ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const sha256 = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
@@ -73,7 +88,9 @@ const port = await new Promise((r) => {
   });
 });
 
-const home = mkdtempSync(join(tmpdir(), 'holo smoke '));
+// (installed by the installer: a folder named with # (holo.env's comments), & (cmd's commands) and a
+// letter outside ASCII (cmd's code page), as a person's user folder can be)
+const home = mkdtempSync(join(tmpdir(), values.installer ? 'holo smoke #1 & Zo\u00eb ' : 'holo smoke '));
 const L = layout(home);
 /** A `holo` command, run as a person would (not blocking this process: it serves the release too). */
 const holo = (...args) =>
@@ -135,18 +152,50 @@ function copyAs(version, main) {
   );
 }
 
+/** The user's own Path, as stored. */
+const userPath = () =>
+  Buffer.from(
+    windows
+      .powershell(
+        `$k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$k.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)))`,
+      )
+      .out.trim(),
+    'base64',
+  ).toString('utf8');
+const pathHasBin = () =>
+  userPath()
+    .split(';')
+    .some((d) => d.replace(/\\+$/, '').toLowerCase() === L.bin.toLowerCase());
+
+/** install.ps1 run as the one-liner runs it, given the release served here: its exit code. */
+const runInstaller = () =>
+  new Promise((resolve) => {
+    const child = spawn(
+      'powershell.exe',
+      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', `irm '${base}install.ps1' | iex; exit $LASTEXITCODE`],
+      // (as a person's Windows PowerShell has it: not PowerShell 7's module path, which CI's steps pass on)
+      { env: windowsPowerShellEnv({ HOLO_HOME: home, HOLO_RELEASE_BASE: base, HOLO_INSTALL_NO_OPEN: '1' }) },
+    );
+    let out = '';
+    child.stdout.on('data', (d) => {
+      out += d;
+    });
+    child.stderr.on('data', (d) => {
+      out += d;
+    });
+    child.on('close', (code) => {
+      console.log(out.trim().replace(/^/gm, '     | '));
+      resolve(code);
+    });
+  });
+
 try {
-  // 1. installed as the installer does
-  const m = parseManifest(readFileSync(join(served, 'holo-release.json'), 'utf8'), base);
-  const p = await prepare(home, m, { say: (l) => console.log(`     ${l}`) });
-  writePointer(L.current, p);
-  mkdirSync(L.data, { recursive: true });
+  // what the copy runs with: this computer's release, no looks of its own (holo.env: what's there stays)
+  mkdirSync(home, { recursive: true });
   writeFileSync(
     L.env,
     [
-      'HOLO_INSTALL=installer',
-      `HOLO_DATA_DIR=${L.data}`,
-      `HOLO_CREATIONS_DIR=${L.creations}`,
       `HOLO_PORT=${port}`,
       'HOLO_HOST=127.0.0.1',
       'HOLO_OMR_URL=',
@@ -156,13 +205,53 @@ try {
       '',
     ].join('\n'),
   );
-  // the wrappers the bundle itself carries
-  const { wrappers } = await import(
-    pathToFileURL(join(L.version(p.version), 'packages', 'host', 'src', 'wrappers.ts')).href
-  );
-  mkdirSync(L.bin, { recursive: true });
-  for (const [name, text] of Object.entries(wrappers())) writeFileSync(join(L.bin, name), text, { mode: 0o755 });
-  check(existsSync(L.node(p.node)), `installed HO[LO] ${p.version} on Node ${p.node}`, home);
+  if (values.installer) {
+    // 1. installed by the installer itself
+    check((await runInstaller()) === 0, 'install.ps1, as irm | iex runs it');
+    check(readPointer(L.current)?.version === first.version, `current names ${first.version}`);
+    const task = windows.taskXml();
+    check(entryStarts(task, home, 'win32'), 'the sign-in task starts this copy');
+    check(
+      /<LogonType>InteractiveToken<\/LogonType>/.test(task) && /PT0S/.test(task),
+      'while signed in, as long as it runs',
+    );
+    const entry = windows.readUninstall();
+    check(entry?.DisplayVersion === first.version, 'listed in Installed apps', JSON.stringify(entry?.DisplayName));
+    check(pathHasBin(), 'holo is on the user’s PATH');
+    const menu = windows.powershell(
+      `Test-Path -LiteralPath (Join-Path ([Environment]::GetFolderPath('Programs')) 'HO[LO] Desk.lnk')`,
+    ).out;
+    check(/True/.test(menu), 'a Start menu entry');
+  }
+  if (!values.installer) {
+    // 1. installed as the installer does
+    const m = parseManifest(readFileSync(join(served, 'holo-release.json'), 'utf8'), base);
+    const p = await prepare(home, m, { say: (l) => console.log(`     ${l}`) });
+    writePointer(L.current, p);
+    mkdirSync(L.data, { recursive: true });
+    writeFileSync(
+      L.env,
+      [
+        'HOLO_INSTALL=installer',
+        `HOLO_DATA_DIR=${L.data}`,
+        `HOLO_CREATIONS_DIR=${L.creations}`,
+        `HOLO_PORT=${port}`,
+        'HOLO_HOST=127.0.0.1',
+        'HOLO_OMR_URL=',
+        `HOLO_RELEASE_BASE=${base}`,
+        'HOLO_UPDATE=off',
+        'HOLO_UPDATE_WAIT_S=60',
+        '',
+      ].join('\n'),
+    );
+    // the wrappers the bundle itself carries
+    const { wrappers } = await import(
+      pathToFileURL(join(L.version(p.version), 'packages', 'host', 'src', 'wrappers.ts')).href
+    );
+    mkdirSync(L.bin, { recursive: true });
+    for (const [name, text] of Object.entries(wrappers())) writeFileSync(join(L.bin, name), text, { mode: 0o755 });
+    check(existsSync(L.node(p.node)), `installed HO[LO] ${p.version} on Node ${p.node}`, home);
+  }
 
   // 2. started
   check((await holo('host', 'start')).code === 0, 'holo host start');
@@ -208,8 +297,23 @@ try {
   check((await health())?.version === first.version, `the server answers as ${first.version}`);
   check(readPointer(L.current)?.version === first.version, `current names ${first.version}`);
 
-  // 6. stopped, all of it
-  check((await holo('host', 'stop')).code === 0, 'holo host stop');
+  if (values.installer) {
+    // 6. uninstalled, the songs kept (as Installed apps' Uninstall does by default): nothing else left
+    check((await holo('host', 'uninstall', '--yes')).code === 0, 'holo host uninstall');
+    check(windows.taskXml() === '', 'no sign-in task');
+    check(windows.readUninstall() === null, 'not in Installed apps');
+    check(!pathHasBin(), 'not on the user’s PATH');
+    const left = () => (existsSync(home) ? readdirSync(home).sort().join(' ') : '');
+    check(
+      (await until(async () => (left() === 'creations data' ? true : null), 60_000)) === true,
+      'only the songs are left (data, creations)',
+      left(),
+    );
+    check(existsSync(join(L.data, 'holo.db')), 'the songs’ database is there');
+  } else {
+    // 6. stopped, all of it
+    check((await holo('host', 'stop')).code === 0, 'holo host stop');
+  }
   await sleep(2000);
   const left = hostProcesses(home);
   check(left.length === 0, 'nothing of it left running', left.join(' '));

@@ -4,6 +4,7 @@ import {
   Circle,
   CircleDashed,
   FastForward,
+  Gauge,
   Keyboard,
   Library,
   ListMusic,
@@ -41,6 +42,7 @@ import { barSign, useAgent } from '../app/agent.ts';
 import { TYPING_PORT } from '../app/keys.ts';
 import { isPhone, useLayout } from '../app/layout.ts';
 import { closeBar, openBar, openSettings, store, useApp, useShow } from '../app/store.ts';
+import { companion } from '../audio/companion.ts';
 import { engine } from '../audio/engine.ts';
 import { useSoundsComing } from '../audio/loading.ts';
 import { midi } from '../audio/midi.ts';
@@ -50,6 +52,7 @@ import { LONG_PRESS_MS } from './gesture.ts';
 import { keyShort } from './key-short.ts';
 import { MetronomeButton } from './Metronome.tsx';
 import { openMenuAt } from './menu.tsx';
+import { type Playback, PlaybackWatch } from './playback-watch.ts';
 import { jog } from './ruler.ts';
 import { Slash } from './slash.tsx';
 import { tapTempo } from './tap-tempo.ts';
@@ -565,52 +568,80 @@ export function dspSummary(d: ReturnType<typeof engine.dsp>): string {
   );
 }
 
-/** How hard the audio thread is working: the share of each block's time the engine takes. */
-export function loadColor(share: number, overloaded: boolean): string {
-  if (overloaded || share >= 0.85) return 'var(--danger, #ff6b6b)';
-  if (share >= 0.6) return 'var(--warn, #ffb74d)';
-  return 'var(--ok, #7ee08a)';
+/** Below this short-term loudness (LUFS) the mix counts as silent: the absolute gate of loudness metering. */
+const HEARD_LUFS = -70;
+const watch = new PlaybackWatch();
+let watched: { at: number; state: Playback } = { at: Number.NEGATIVE_INFINITY, state: 'fine' };
+
+/** HO[LO] Engine's sound card running short, so far (0 when the browser plays). */
+const shortfalls = () => (engine.remote ? (companion.snapshot().stats?.underruns ?? 0) : 0);
+
+/**
+ * Whether playback keeps up (playback-watch.ts), read ten times a second at most: the meter and the
+ * sign share one reading.
+ */
+function playback(now: number): Playback {
+  if (now - watched.at < DSP_EVERY) return watched.state;
+  const d = engine.dsp();
+  // rendering ahead: the song keeps up while the busiest worker does (and the audio thread)
+  const busiest = Math.max(0, ...(d.ahead?.loads ?? []));
+  const short = engine.mixLoudness().short;
+  const state = watch.read(now, {
+    load: Math.max(d.load, busiest),
+    // a block that overran, a block the song waited for (its threads weren't ready), the sound card running short
+    breaks: [d.overloads, d.ahead?.stalls ?? 0, shortfalls()],
+    heard: engine.playing || (short !== null && short > HEARD_LUFS),
+  });
+  watched = { at: now, state };
+  return state;
 }
+
+/** What the meter's colour, and the sign, say. */
+function playbackWords(state: Playback): string {
+  if (state === 'broke') return 'The sound broke up just now: crackles, gaps or a slower song';
+  if (state === 'near') return 'Near this device’s limit: the sound may crackle or the song slow down';
+  return '';
+}
+
+const PLAYBACK_COLOR: Record<Playback, string> = {
+  fine: 'var(--ok, #7ee08a)',
+  near: 'var(--warn, #ffb74d)',
+  broke: 'var(--danger, #ff6b6b)',
+};
 
 function DspMeter() {
   const bar = useRef<HTMLSpanElement>(null);
   const text = useRef<HTMLSpanElement>(null);
   const box = useRef<HTMLButtonElement>(null);
-  const seen = useRef({ overloads: 0, at: 0 });
   // what the meter last showed: only a change is written, so a steady load costs the page no layout
-  const last = useRef({ width: -1, color: '', pct: -1 });
-  const readAt = useRef(0);
+  const last = useRef<{ width: number; state: Playback | null; pct: number }>({ width: -1, state: null, pct: -1 });
   const hover = useRef(false);
   const describe = () => {
-    if (box.current) box.current.title = `DSP load: ${dspSummary(engine.dsp())}. Settings › Audio`;
+    if (!box.current) return;
+    const words = playbackWords(watched.state);
+    const n = shortfalls();
+    const short = n ? `; the sound card ran short ${n} time${n === 1 ? '' : 's'}` : '';
+    box.current.title = `DSP load: ${dspSummary(engine.dsp())}${short}. ${words ? `${words}. ` : ''}Settings › Audio`;
   };
+  const readAt = useRef(0);
   useFrame((now) => {
     // (ten readings a second: a load read every frame is a number nobody can follow)
     if (now - readAt.current < DSP_EVERY) return;
     readAt.current = now;
+    const state = playback(now);
     const d = engine.dsp();
-    // rendering ahead: the song keeps up while the busiest worker does (and the audio thread)
-    const busiest = Math.max(0, ...(d.ahead?.loads ?? []));
-    const load = Math.max(d.load, busiest);
-    // an overrun (or a block the workers weren't ready with) lights the meter red for a few seconds
-    const overloads = d.overloads + (d.ahead?.stalls ?? 0);
-    if (overloads > seen.current.overloads) seen.current = { overloads, at: now };
-    else if (overloads < seen.current.overloads) seen.current = { overloads, at: 0 };
-    const hot = now - seen.current.at < 3000 && seen.current.at > 0;
-    const shown = Math.max(load, d.peak);
-    const width = Math.min(100, Math.round(shown * 100));
-    const color = loadColor(shown, hot);
+    const load = Math.max(d.load, ...(d.ahead?.loads ?? []));
+    const width = Math.min(100, Math.round(Math.max(load, d.peak) * 100));
     const pct = Math.round(load * 100);
     const l = last.current;
     // (the bar is as wide as its track, scaled: a new load is a transform, with nothing laid out)
     if (bar.current && width !== l.width) bar.current.style.transform = `scaleX(${width / 100})`;
-    if (bar.current && color !== l.color) bar.current.style.background = color;
-    if (text.current && pct !== l.pct) {
-      text.current.textContent = `${pct}%`;
-      // the words behind the number are only put together while someone is reading them
-      if (hover.current) describe();
-    }
-    last.current = { width, color, pct };
+    // its colour is playback's: near the limit for a while, or broken up just now (not a moment's peak)
+    if (bar.current && state !== l.state) bar.current.style.background = PLAYBACK_COLOR[state];
+    if (text.current && pct !== l.pct) text.current.textContent = `${pct}%`;
+    // the words behind the number are only put together while someone is reading them
+    if (hover.current && (pct !== l.pct || state !== l.state)) describe();
+    last.current = { width, state, pct };
   });
   return (
     <button
@@ -635,6 +666,33 @@ function DspMeter() {
       <span ref={text} className="dsp-value mono">
         0%
       </span>
+    </button>
+  );
+}
+
+/**
+ * Where there's no meter (a phone, upright or on its side, a window too narrow for it, a tablet), a
+ * sign that shows only while playback isn't fine: a gauge in amber near this device's limit, in red
+ * for a few seconds after the sound broke up. A tap opens Audio settings, which give the readings and
+ * what to do.
+ */
+export function PlaybackSign() {
+  const [state, setState] = useState<Playback>('fine');
+  useFrame((now) => {
+    const next = playback(now);
+    if (next !== state) setState(next);
+  });
+  if (state === 'fine') return null;
+  const label = `${playbackWords(state)}. Settings › Audio`;
+  return (
+    <button
+      type="button"
+      className={`btn ghost icon playback-sign ${state}`}
+      title={label}
+      aria-label={label}
+      onClick={() => openSettings('audio')}
+    >
+      <Gauge />
     </button>
   );
 }
@@ -717,6 +775,8 @@ export function ControlBar() {
           </div>
         </div>
         <div className="right">
+          {/* (no room for the DSP meter: playback shows here only while it isn't fine) */}
+          <PlaybackSign />
           <UndoRedo button="btn ghost icon" />
           {/* the bar, as on a desktop; the metronome and View are in Settings, which has a tab for each */}
           <BarButton />
@@ -848,6 +908,8 @@ export function ControlBar() {
           </button>
         )}
         {show.barDsp && <DspMeter />}
+        {/* (where the bar is too narrow for the meter, the CSS shows this in its place) */}
+        {show.barDsp && <PlaybackSign />}
         {show.barRemote && (
           <button
             type="button"

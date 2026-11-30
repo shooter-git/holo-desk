@@ -117,7 +117,8 @@ What **Audio & MIDI** settings shows while it plays:
   last notes. Add about a millisecond for USB and the sound chip, which no software can see.
 - **DSP load**: the busier of the render thread and the busiest of the threads that render the song
   ahead, as a share of each block's time; the tooltip and the settings list each one, and how often
-  the render thread waited for them.
+  the render thread waited for them. The meter (or, where it has no room, the gauge that stands in
+  for it) turns red when the device runs short too.
 - **Measure with the microphone**: the round trip measured natively, clicks out of the device and heard
   by the system's default input. Audio tracks record from that input through HO[LO] Engine too, moved
   back by this round trip as in the browser.

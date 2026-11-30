@@ -11,7 +11,7 @@ import { closeBar, type MobileTab, openSettings, store, useApp, useShow } from '
 import { useVersion } from '../app/version.ts';
 import { AudioEditor, AudioEditorBar } from './AudioEditor.tsx';
 import { Bar } from './Bar.tsx';
-import { BarButton, ControlBar, Lcd, SaveDot, TransportButtons } from './ControlBar.tsx';
+import { BarButton, ControlBar, Lcd, PlaybackSign, SaveDot, TransportButtons } from './ControlBar.tsx';
 import { Wordmark } from './controls.tsx';
 import { Dialogs } from './Dialogs.tsx';
 import { FramePause, keepAwake, wake } from './frame.ts';
@@ -619,6 +619,8 @@ function PhoneLayout({ layout, inert }: { layout: Layout; inert: boolean }) {
             <TransportButtons minimal={!nav} capture />
             <Lcd compact keyCell />
             <SongTitle />
+            {/* only while playback isn't fine (there's no DSP meter on a phone) */}
+            <PlaybackSign />
             {/* the bar; View is in Settings, as on a phone held upright */}
             <BarButton />
           </div>

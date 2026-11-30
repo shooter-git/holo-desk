@@ -11,7 +11,7 @@
  */
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { delimiter, join } from 'node:path';
+import { posix, win32 } from 'node:path';
 
 /** HO[LO]'s port on this computer, and the tailnet's HTTPS port that serves it (`HOLO_TAILNET_HTTPS`). */
 export interface TailnetPorts {
@@ -26,23 +26,23 @@ export const tailnetPorts = (env: NodeJS.ProcessEnv = process.env): TailnetPorts
 
 /** Where Tailscale's installers put its command, when PATH doesn't have it (a runner started before). */
 export function tailscaleCandidates(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string[] {
-  const path = env.PATH ?? env.Path ?? '';
-  const name = platform === 'win32' ? 'tailscale.exe' : 'tailscale';
-  const sep = platform === 'win32' ? ';' : delimiter;
+  // the paths of the computer named, whichever this is (the tests name each)
+  const win = platform === 'win32';
+  const { join } = win ? win32 : posix;
+  const path = (win ? (env.Path ?? env.PATH) : (env.PATH ?? env.Path)) ?? '';
   const onPath = path
-    .split(sep)
+    .split(win ? ';' : ':')
     .filter(Boolean)
-    .map((dir) => join(dir, name));
-  const fixed =
-    platform === 'win32'
-      ? [join(env.ProgramFiles || env.PROGRAMFILES || 'C:\\Program Files', 'Tailscale', 'tailscale.exe')]
-      : platform === 'darwin'
-        ? [
-            '/Applications/Tailscale.app/Contents/MacOS/Tailscale',
-            '/usr/local/bin/tailscale',
-            '/opt/homebrew/bin/tailscale',
-          ]
-        : ['/usr/bin/tailscale', '/usr/sbin/tailscale', '/usr/local/bin/tailscale', '/snap/bin/tailscale'];
+    .map((dir) => join(dir, win ? 'tailscale.exe' : 'tailscale'));
+  const fixed = win
+    ? [join(env.ProgramFiles || env.PROGRAMFILES || 'C:\\Program Files', 'Tailscale', 'tailscale.exe')]
+    : platform === 'darwin'
+      ? [
+          '/Applications/Tailscale.app/Contents/MacOS/Tailscale',
+          '/usr/local/bin/tailscale',
+          '/opt/homebrew/bin/tailscale',
+        ]
+      : ['/usr/bin/tailscale', '/usr/sbin/tailscale', '/usr/local/bin/tailscale', '/snap/bin/tailscale'];
   return [...onPath, ...fixed];
 }
 

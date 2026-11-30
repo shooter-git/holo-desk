@@ -25,7 +25,15 @@ import { wrappers } from '../src/wrappers.ts';
 const win = process.platform === 'win32';
 const dirs: string[] = [];
 afterAll(() => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  // Windows may hold a folder a moment after the process in it ended: tried again, and a leftover
+  // temporary folder doesn't fail the tests
+  for (const d of dirs) {
+    try {
+      rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    } catch {
+      // left in the temporary folder
+    }
+  }
 });
 
 /** A made-up installed copy: Node as `24`, and versions whose supervisor exits with the codes given. */

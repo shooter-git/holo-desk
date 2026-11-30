@@ -1,4 +1,6 @@
-import { spawn } from 'node:child_process';
+import { fork, spawn } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -42,5 +44,46 @@ describe.skipIf(process.platform === 'win32')('stopping on a signal', () => {
     const ended = await endWith('SIGTERM', "process.on('SIGTERM', () => {});");
     expect(ended.out).toContain('stopped');
     expect(ended).toMatchObject({ code: 143, signal: null });
+  });
+});
+
+/** A process using stopOnSignal, forked with a channel (as a supervisor starts it); then `end` it. */
+function forked(end: 'message' | 'disconnect') {
+  const dir = mkdtempSync(join(tmpdir(), 'holo-stop-test-'));
+  const file = join(dir, 'child.mjs');
+  writeFileSync(
+    file,
+    `import { stopOnSignal } from ${JSON.stringify(helper)};
+stopOnSignal(() => console.log('stopped'));
+setInterval(() => {}, 1000);
+process.send('ready');
+`,
+  );
+  const child = fork(file, [], { stdio: ['ignore', 'pipe', 'inherit', 'ipc'] });
+  let out = '';
+  child.stdout?.on('data', (d: Buffer) => {
+    out += d;
+  });
+  child.once('message', () => (end === 'message' ? child.send('stop') : child.disconnect()));
+  return new Promise<{ code: number | null; signal: NodeJS.Signals | null; out: string }>((resolve) =>
+    child.on('exit', (code, signal) => {
+      rmSync(dir, { recursive: true, force: true });
+      resolve({ code, signal, out });
+    }),
+  );
+}
+
+// a channel, not signals: this is how a supervisor stops it on Windows too
+describe('stopping when a supervisor asks, or is gone', () => {
+  it('stops and exits 0 when asked with stop', async () => {
+    const ended = await forked('message');
+    expect(ended.out).toContain('stopped');
+    expect(ended).toMatchObject({ code: 0, signal: null });
+  });
+
+  it('stops and exits 0 when the channel closes (the supervisor is gone)', async () => {
+    const ended = await forked('disconnect');
+    expect(ended.out).toContain('stopped');
+    expect(ended).toMatchObject({ code: 0, signal: null });
   });
 });

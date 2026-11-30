@@ -45,6 +45,7 @@ export const COMMANDS = [
   'render-audio',
   'init',
   'update-engine',
+  'host',
   'runner',
   'pair',
   'render',

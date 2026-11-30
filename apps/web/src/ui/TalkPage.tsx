@@ -45,7 +45,7 @@ import { markSeen } from '../app/tray.ts';
 import { Chooser, RunsLine } from './AgentChooser.tsx';
 import { Queue } from './AgentQueue.tsx';
 import { movedLine } from './agent-chooser.ts';
-import { atEnd, useShownRoom } from './bar-swipe.ts';
+import { atEnd, typing, useShownRoom, watchShown } from './bar-swipe.ts';
 import { CommandField, CommandList, useCommandField } from './command-field.tsx';
 import { useHoldToSeeThrough, useSwipeToClose } from './page-swipe.ts';
 import { TalkBody } from './talk.tsx';
@@ -145,9 +145,10 @@ function useBelowWindows(page: RefObject<HTMLElement | null>): boolean {
 const KEYBOARD_PX = 100;
 
 /**
- * Whether a keyboard on the screen is up: it covers the foot of the page (iOS: what shows of it gets
- * shorter), or makes the page shorter than it was as the layout came (Android). A keyboard of keys, or
- * a field focused with none come up, isn't one.
+ * Whether a keyboard on the screen is up: something that takes text is in focus, and it covers the
+ * foot of the page (iOS: what shows of it gets shorter) or makes the page shorter than it was as the
+ * layout came (Android). A keyboard of keys, or a field focused with none come up, isn't one; nor is a
+ * visual viewport still saying a keyboard's height after it has gone (iOS, back from another app).
  */
 function useKeyboardUp(layout: Layout): boolean {
   const [up, setUp] = useState(false);
@@ -157,16 +158,12 @@ function useKeyboardUp(layout: Layout): boolean {
     const tall = window.innerHeight;
     const fit = () =>
       setUp(
-        window.innerHeight - (view?.height ?? window.innerHeight) > KEYBOARD_PX ||
-          tall - window.innerHeight > KEYBOARD_PX,
+        typing() &&
+          (window.innerHeight - (view?.height ?? window.innerHeight) > KEYBOARD_PX ||
+            tall - window.innerHeight > KEYBOARD_PX),
       );
     fit();
-    view?.addEventListener('resize', fit);
-    window.addEventListener('resize', fit);
-    return () => {
-      view?.removeEventListener('resize', fit);
-      window.removeEventListener('resize', fit);
-    };
+    return watchShown(fit);
   }, [layout]);
   return up;
 }

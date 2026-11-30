@@ -14,6 +14,7 @@
  * useShownRoom.
  */
 import { type RefObject, useEffect, useLayoutEffect } from 'react';
+import { isTouch } from '../app/layout.ts';
 import { closeBar } from '../app/store.ts';
 
 /** How far a finger goes before it's a swipe or a scroll (less is a tap): judged before the browser scrolls. */
@@ -234,11 +235,110 @@ export function useSwipeUpToClose(ref: RefObject<HTMLElement | null>): void {
   }, [ref]);
 }
 
+/** Inputs that bring up no keyboard: a press, a pick or a slide. */
+const NO_TEXT = new Set([
+  'button',
+  'checkbox',
+  'color',
+  'file',
+  'hidden',
+  'image',
+  'radio',
+  'range',
+  'reset',
+  'submit',
+]);
+
+/** The parts of an element in focus that say whether it takes text (an Element's, or a test's stand-in). */
+export type Focused = {
+  tagName: string;
+  type?: string;
+  isContentEditable?: boolean;
+  shadowRoot?: { activeElement: Focused | null } | null;
+};
+
+/**
+ * Whether what's in focus takes text, as only then can a keyboard on the screen be up: a field, an
+ * editable element, a list to pick from, or a frame (what's in focus inside it can't be seen from here).
+ */
+export function takesText(el: Focused | null): boolean {
+  let at = el;
+  while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement;
+  if (!at) return false;
+  if (at.isContentEditable) return true;
+  const tag = at.tagName.toUpperCase();
+  if (tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'IFRAME') return true;
+  return tag === 'INPUT' && !NO_TEXT.has((at.type ?? 'text').toLowerCase());
+}
+
+/** Whether what's in focus in the document takes text (takesText). */
+export const typing = (): boolean => takesText(document.activeElement);
+
+/** What shows of the page while a keyboard may cover its foot: from the top, how tall, and whether the foot is hidden. */
+export type Shown = { top: number; height: number; covered: boolean };
+
+/**
+ * What shows of the page, the window `tall` and the visual viewport `top` and `height` down it: nothing
+ * kept back (null) unless something takes text, since only then can a keyboard be up. A visual viewport
+ * still saying a keyboard's height after it has gone (iOS, back from another app) leaves the page
+ * whole.
+ */
+export function shownOf(tall: number, top: number, height: number, text: boolean): Shown | null {
+  if (!text) return null;
+  return { top, height, covered: tall - top - height > 1 };
+}
+
+/** How long a keyboard takes to come or go; what shows is measured again after it (iOS can be late saying). */
+const SETTLE_MS = 400;
+
+/**
+ * Calls `fit` whenever what shows of the page may have changed: the visual viewport resized or
+ * scrolled, the window resized, focus going into or out of a field, or the page shown again after
+ * another app (iOS can come back still saying the keyboard's height, and send nothing as it learns
+ * otherwise), and once more after each of the last two, when a keyboard would have settled. On a
+ * touch screen a field in focus lets go of it as the page goes out of sight. Returns what stops it.
+ */
+export function watchShown(fit: () => void): () => void {
+  const view = window.visualViewport;
+  let timer = 0;
+  const settle = () => {
+    fit();
+    window.clearTimeout(timer);
+    timer = window.setTimeout(fit, SETTLE_MS);
+  };
+  const shown = () => {
+    if (document.visibilityState === 'visible') settle();
+    // a field in focus as another app comes lets go of it on a touch screen: its keyboard goes with
+    // the page, and iOS can come back with the field in focus and no keyboard, still saying its height
+    else if (isTouch() && typing()) (document.activeElement as HTMLElement | null)?.blur?.();
+  };
+  view?.addEventListener('resize', fit);
+  view?.addEventListener('scroll', fit);
+  window.addEventListener('resize', fit);
+  document.addEventListener('focusin', settle);
+  document.addEventListener('focusout', settle);
+  document.addEventListener('visibilitychange', shown);
+  window.addEventListener('pageshow', settle);
+  window.addEventListener('focus', settle);
+  return () => {
+    window.clearTimeout(timer);
+    view?.removeEventListener('resize', fit);
+    view?.removeEventListener('scroll', fit);
+    window.removeEventListener('resize', fit);
+    document.removeEventListener('focusin', settle);
+    document.removeEventListener('focusout', settle);
+    document.removeEventListener('visibilitychange', shown);
+    window.removeEventListener('pageshow', settle);
+    window.removeEventListener('focus', settle);
+  };
+}
+
 /**
  * What of the page shows, as --shown-top and --shown-height on the scrim (or the page's room): on a
  * phone, whose keyboard may cover the page rather than make it shorter, the bar or the page keeps
  * within it. data-covered says the foot of the screen is hidden (by the keyboard), and with it the room
- * kept for the home bar.
+ * kept for the home bar. With nothing that takes text in focus, no keyboard can be up: the properties
+ * go, and the style's own (the whole screen) hold.
  */
 export function useShownRoom(ref: RefObject<HTMLElement | null>): void {
   useLayoutEffect(() => {
@@ -246,16 +346,17 @@ export function useShownRoom(ref: RefObject<HTMLElement | null>): void {
     const view = window.visualViewport;
     if (!el || !view) return;
     const fit = () => {
-      el.style.setProperty('--shown-top', `${view.offsetTop}px`);
-      el.style.setProperty('--shown-height', `${view.height}px`);
-      el.toggleAttribute('data-covered', window.innerHeight - view.offsetTop - view.height > 1);
+      const shown = shownOf(window.innerHeight, view.offsetTop, view.height, typing());
+      if (shown) {
+        el.style.setProperty('--shown-top', `${shown.top}px`);
+        el.style.setProperty('--shown-height', `${shown.height}px`);
+      } else {
+        el.style.removeProperty('--shown-top');
+        el.style.removeProperty('--shown-height');
+      }
+      el.toggleAttribute('data-covered', shown?.covered ?? false);
     };
     fit();
-    view.addEventListener('resize', fit);
-    view.addEventListener('scroll', fit);
-    return () => {
-      view.removeEventListener('resize', fit);
-      view.removeEventListener('scroll', fit);
-    };
+    return watchShown(fit);
   }, [ref]);
 }

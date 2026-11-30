@@ -12,8 +12,10 @@ import {
   judge,
   judgeToward,
   MOVE_PX,
+  shownOf,
   speedToward,
   speedUp,
+  takesText,
 } from '../src/ui/bar-swipe.ts';
 
 describe('a finger on the bar', () => {
@@ -149,5 +151,42 @@ describe('the page’s swipes, toward its own side', () => {
     const down = right.map((m) => ({ x: m.y, y: m.x, at: m.at }));
     expect(speedToward(down, 50, 'down')).toBeCloseTo(60 / 48);
     expect(closes(40, speedToward(right, 50, 'right'))).toBe(true);
+  });
+});
+
+describe('what shows of the page, with a keyboard maybe up', () => {
+  it('only a field, an editable element, a list or a frame in focus can have a keyboard up', () => {
+    expect(takesText({ tagName: 'INPUT', type: 'text' })).toBe(true);
+    expect(takesText({ tagName: 'INPUT' })).toBe(true);
+    expect(takesText({ tagName: 'INPUT', type: 'search' })).toBe(true);
+    expect(takesText({ tagName: 'TEXTAREA' })).toBe(true);
+    expect(takesText({ tagName: 'DIV', isContentEditable: true })).toBe(true);
+    expect(takesText({ tagName: 'SELECT' })).toBe(true);
+    expect(takesText({ tagName: 'IFRAME' })).toBe(true);
+    expect(takesText({ tagName: 'INPUT', type: 'range' })).toBe(false);
+    expect(takesText({ tagName: 'INPUT', type: 'checkbox' })).toBe(false);
+    expect(takesText({ tagName: 'BUTTON' })).toBe(false);
+    expect(takesText({ tagName: 'BODY' })).toBe(false);
+    expect(takesText(null)).toBe(false);
+  });
+
+  it('looks into a shadow root for what has the focus', () => {
+    const field = { tagName: 'TEXTAREA' };
+    expect(takesText({ tagName: 'HOLO-FIELD', shadowRoot: { activeElement: field } })).toBe(true);
+    expect(takesText({ tagName: 'HOLO-FIELD', shadowRoot: { activeElement: null } })).toBe(false);
+  });
+
+  it('keeps above a keyboard covering the foot of the screen while typing', () => {
+    expect(shownOf(844, 0, 508, true)).toEqual({ top: 0, height: 508, covered: true });
+    // scrolled up as the keyboard came
+    expect(shownOf(844, 120, 508, true)).toEqual({ top: 120, height: 508, covered: true });
+    // a field in focus with no keyboard up (a keyboard of keys)
+    expect(shownOf(844, 0, 844, true)).toEqual({ top: 0, height: 844, covered: false });
+  });
+
+  it('is the whole screen with nothing taking text, whatever the viewport still says', () => {
+    // back from another app, the viewport still the keyboard's height
+    expect(shownOf(844, 0, 508, false)).toBeNull();
+    expect(shownOf(844, 0, 844, false)).toBeNull();
   });
 });

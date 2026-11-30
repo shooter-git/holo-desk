@@ -185,6 +185,29 @@ function hereOfHome(home: string): Here {
 /** The studio's address, for a browser here. */
 const urlOf = (h: Here) => `http://${h.host.includes(':') ? `[${h.host}]` : h.host}:${h.port}/`;
 
+/**
+ * The address for the studio's window on this computer: with a ticket in its fragment (which no server
+ * sees), asked for with the runner key, so the browser it opens in may use the agent with no code
+ * (apps/server/src/agent/auth.ts). Only whoever can read HO[LO]'s data folder has that key. The plain
+ * address if there's no ticket (no key yet, a HO[LO] from before tickets).
+ */
+export async function windowUrl(home: string, url: string): Promise<string> {
+  const L = layout(home);
+  try {
+    const dataDir = readEnvFile(L.env).HOLO_DATA_DIR || L.data;
+    const key = readFileSync(join(dataDir, 'runner.key'), 'utf8').trim();
+    const res = await fetch(`${url}api/agent/here-ticket`, {
+      method: 'POST',
+      headers: { 'x-holo-runner-key': key },
+      signal: AbortSignal.timeout(5000),
+    });
+    const { ticket } = (await res.json()) as { ticket?: unknown };
+    return res.ok && typeof ticket === 'string' && /^[\w-]{43}$/.test(ticket) ? `${url}#agent-here=${ticket}` : url;
+  } catch {
+    return url;
+  }
+}
+
 /** Started (through what the installer registered, if it isn't running) and answering: whether it did. */
 async function running(home: string, ms: number): Promise<boolean> {
   if (!(await bringUp(home))) return false;
@@ -271,7 +294,7 @@ export async function installHost(home: string, o: InstallOptions): Promise<numb
   }
   const url = urlOf(hereOfHome(home));
   say(`HO[LO] Desk is running: ${url}`);
-  if (o.open !== false) system.open(url);
+  if (o.open !== false) system.open(await windowUrl(home, url));
   return warnings.length ? 2 : 0;
 }
 
@@ -284,7 +307,7 @@ export async function openHost(home: string, platform: NodeJS.Platform = process
   const up = await running(home, 180_000);
   const url = urlOf(hereOfHome(home));
   // opened either way: a page that can't be reached says more than nothing happening
-  if (SYSTEMS.includes(platform)) systemOf(platform, {}).open(url);
+  if (SYSTEMS.includes(platform)) systemOf(platform, {}).open(up ? await windowUrl(home, url) : url);
   else console.log(url);
   return up ? 0 : 1;
 }

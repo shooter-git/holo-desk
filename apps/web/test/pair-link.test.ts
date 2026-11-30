@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { runnerProblem } from '../src/app/agent.ts';
-import { codeIn, readPairLink, takePairCode } from '../src/app/pair-link.ts';
+import { codeIn, readHereTicket, readPairLink, takePairCode, ticketIn } from '../src/app/pair-link.ts';
 
 describe('a pairing link', () => {
   it('carries six digits in the fragment, and nothing else counts', () => {
@@ -23,6 +23,37 @@ describe('a pairing link', () => {
     expect(replaced).toEqual(['/?song=a']);
     expect(takePairCode()).toBe('012345');
     expect(takePairCode()).toBeNull();
+  });
+});
+
+describe('the ticket in the address of the window holo host open opens', () => {
+  const TICKET = 'Ab_-0123456789abcdefghijklmnopqrstuvwxyzABC';
+
+  it('is 43 base64url characters in the fragment, and nothing else counts', () => {
+    expect(TICKET).toHaveLength(43);
+    expect(ticketIn(`#agent-here=${TICKET}`)).toBe(TICKET);
+    for (const hash of [
+      '',
+      `#agent-here=${TICKET}x`,
+      `#agent-here=${TICKET.slice(1)}`,
+      `#agent-here=${TICKET.slice(1)}=`,
+      `#other=${TICKET}`,
+    ])
+      expect(ticketIn(hash)).toBeNull();
+  });
+
+  it('is taken, and the address loses it at once', () => {
+    const replaced: string[] = [];
+    const hist = {
+      state: null,
+      replaceState: (_s: unknown, _t: string, url?: string | URL | null) => {
+        replaced.push(String(url));
+      },
+    };
+    expect(readHereTicket({ hash: '#agent-pair=012345', pathname: '/', search: '' }, hist)).toBeNull();
+    expect(replaced).toEqual([]);
+    expect(readHereTicket({ hash: `#agent-here=${TICKET}`, pathname: '/', search: '' }, hist)).toBe(TICKET);
+    expect(replaced).toEqual(['/']);
   });
 });
 

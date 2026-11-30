@@ -301,6 +301,7 @@ with nothing to install on them but the Tailscale app:
 
 ```bash
 pnpm tailnet on             # https://<this machine>.<your tailnet>.ts.net:47801
+pnpm holo tailnet status    # whether it's on; if Tailscale isn't ready, what's in the way and what to do
 ```
 
 HO[LO] is hosted on one machine and played on others. Plug your keyboard or drum pads into the laptop

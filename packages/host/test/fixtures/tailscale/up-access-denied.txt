@@ -1,0 +1,4 @@
+Access denied: checkprefs access denied
+
+Use 'sudo tailscale up'.
+To not require root, use 'sudo tailscale set --operator=$USER' once.

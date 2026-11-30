@@ -1,19 +1,12 @@
 /**
- * The preload flags a process was started with (`--require …`, `--import …`), to pass on to the Node
- * processes it starts itself. An installed copy of HO[LO] runs every process with
- * `--require <bundle>/packages/host/src/loader.cjs`, which finds HO[LO]'s own packages without links; a
- * child started without it couldn't import them. Other flags (`--watch`, `--env-file`, …) stay behind:
- * the callers pass the ones a child needs themselves. A checkout or the Docker image is started with
- * no preloads, so its children get exactly the flags they always did.
+ * The flags to start a Node child of an installed copy of HO[LO] with: `--require <absolute path of
+ * loader.cjs>`, which finds HO[LO]'s packages without links, when this process was started with it, and
+ * nothing otherwise. Only the loader is passed on, by the absolute path it recorded itself, so a child
+ * started in another folder (the MCP server runs in a job's workspace) still finds it, and no other
+ * tool's preload (a debugger's, a test runner's) is carried along. A checkout or the Docker image never
+ * loads the loader, so their children start exactly as they always did.
  */
-export function preloadFlags(execArgv: readonly string[] = process.execArgv): string[] {
-  const out: string[] = [];
-  for (let i = 0; i < execArgv.length; i++) {
-    const a = execArgv[i] as string;
-    if ((a === '--require' || a === '-r' || a === '--import') && i + 1 < execArgv.length) {
-      out.push(a, execArgv[i + 1] as string);
-      i++;
-    } else if (a.startsWith('--require=') || a.startsWith('--import=')) out.push(a);
-  }
-  return out;
+export function loaderFlags(): string[] {
+  const loader = (globalThis as Record<symbol, unknown>)[Symbol.for('holo.loader')];
+  return typeof loader === 'string' ? ['--require', loader] : [];
 }

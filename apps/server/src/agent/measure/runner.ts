@@ -15,7 +15,7 @@
 import { fork } from 'node:child_process';
 import { setPriority } from 'node:os';
 import { join } from 'node:path';
-import { preloadFlags } from '@holo/host/node-flags';
+import { loaderFlags } from '@holo/host/node-flags';
 import type { ChildInput, MeasureResult } from './tasks.ts';
 
 export type Lane = 'files' | 'render';
@@ -102,7 +102,7 @@ const CHILD = join(import.meta.dirname, 'child.ts');
 const forkChild = (): ChildLike =>
   fork(CHILD, [], {
     // an installed copy's loader (finds HO[LO]'s packages without links): nothing elsewhere
-    execArgv: [...preloadFlags(), '--disable-warning=ExperimentalWarning'],
+    execArgv: [...loaderFlags(), '--disable-warning=ExperimentalWarning'],
     stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
   });
 

@@ -18,7 +18,7 @@ import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs'
 import { setPriority } from 'node:os';
 import { join } from 'node:path';
 import { type StemsBy, stemSongs } from '@holo/agent/edits';
-import { preloadFlags } from '@holo/host/node-flags';
+import { loaderFlags } from '@holo/host/node-flags';
 import { newId, type Project } from '@holo/session';
 import type { ChildLike } from './agent/measure/runner.ts';
 
@@ -101,7 +101,7 @@ const CHILD = join(import.meta.dirname, 'host-bounce-child.ts');
 const forkChild = (): ChildLike =>
   fork(CHILD, [], {
     // an installed copy's loader (finds HO[LO]'s packages without links): nothing elsewhere
-    execArgv: [...preloadFlags(), '--disable-warning=ExperimentalWarning'],
+    execArgv: [...loaderFlags(), '--disable-warning=ExperimentalWarning'],
     stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
   });
 

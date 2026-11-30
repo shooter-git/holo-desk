@@ -76,7 +76,7 @@ export interface McpTarget {
   job: string;
   workspace: string;
   middleC: 'C3' | 'C4';
-  /** Preload flags to start it with (an installed copy's loader, `preloadFlags`): none elsewhere. */
+  /** Flags to start it with: an installed copy's loader (`loaderFlags()`), none elsewhere. */
   nodeFlags?: readonly string[];
 }
 

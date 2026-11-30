@@ -85,7 +85,7 @@ export interface Context {
   root: string;
   repo: string;
   node: string;
-  /** Preload flags for the Node processes it starts (an installed copy's loader): none elsewhere. */
+  /** Flags for the Node processes it starts: an installed copy's loader, none elsewhere. */
   nodeFlags: readonly string[];
   fetchText: (url: string) => Promise<string>;
 }
@@ -197,7 +197,7 @@ export interface AdapterOptions {
   root: string;
   repo: string;
   node?: string;
-  /** Preload flags for HO[LO]'s MCP server (the runner passes its own, `preloadFlags`): none if not given. */
+  /** Flags for HO[LO]'s MCP server: an installed copy's loader (the runner passes `loaderFlags()`), none if not given. */
   nodeFlags?: readonly string[];
   fetchText?: (url: string) => Promise<string>;
   now?: () => number;

@@ -83,7 +83,12 @@
       $holo = Join-Path $holoHome 'bin\holo.cmd'
       if (Test-Path -LiteralPath $holo) {
         Write-Host '  Stopping the HO[LO] running now'
-        & $holo host stop | Out-Null
+        # as best it can: a copy whose files are damaged (what running this again repairs) can't say
+        # anything but an error, which Windows PowerShell would otherwise take as this script's own
+        $before = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try { & $holo host stop 2>&1 | Out-Null } catch { }
+        $ErrorActionPreference = $before
       }
       foreach ($d in 'node', 'versions', 'engine') { New-Item -ItemType Directory -Force -Path (Join-Path $holoHome $d) | Out-Null }
 

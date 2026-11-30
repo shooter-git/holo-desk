@@ -5,6 +5,7 @@ name: Release files
 #   holo-release.json            what the release offers: the bundle, the Node it runs on, HO[LO] Engine's
 #                                downloads, each with its sha256 (tools/release-manifest.mjs)
 #   install.ps1                  the one-line installer for Windows (deploy/installer/install.ps1)
+#   install.sh                   the one-line installer for Linux (deploy/installer/install.sh)
 #   SHA256SUMS                   every file's sha256, for checking by hand
 # with provenance attested. Then it's installed and run on Linux, Windows and macOS from those very files
 # (tools/host-smoke.mjs: installed, started, updated, a broken update refused, rolled back, stopped), and
@@ -73,7 +74,7 @@ jobs:
         run: |
           node tools/release-manifest.mjs --bundle "$RUNNER_TEMP"/bundle/holo-desk-*.tar.gz --out "$RUNNER_TEMP/release" \
             --engine "$RUNNER_TEMP/engine" --asset-base "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/" \
-            --extra deploy/installer/install.ps1
+            --extra deploy/installer/install.ps1 --extra deploy/installer/install.sh
           cat "$RUNNER_TEMP/release/holo-release.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -82,6 +83,7 @@ jobs:
             ${{ runner.temp }}/release/holo-desk-*.tar.gz
             ${{ runner.temp }}/release/holo-release.json
             ${{ runner.temp }}/release/install.ps1
+            ${{ runner.temp }}/release/install.sh
             ${{ runner.temp }}/release/SHA256SUMS
 
   # attached (the release isn't the latest yet: no installed copy sees them), and attested
@@ -99,6 +101,7 @@ jobs:
             ${{ runner.temp }}/release/holo-desk-*.tar.gz
             ${{ runner.temp }}/release/holo-release.json
             ${{ runner.temp }}/release/install.ps1
+            ${{ runner.temp }}/release/install.sh
       - name: Attach them to the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -124,8 +127,15 @@ jobs:
         with:
           name: release-files
           path: ${{ runner.temp }}/release
-      - name: Install it, start it, update it, roll it back, stop it
-        run: node tools/host-smoke.mjs --release "${{ runner.temp }}/release" ${{ runner.os == 'Windows' && '--installer' || '' }}
+      # (Linux: a systemd user session, as a signed-in person has, for the service install.sh registers)
+      - name: A user session for systemd
+        if: runner.os == 'Linux'
+        run: |
+          sudo loginctl enable-linger "$USER"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+          for i in $(seq 1 30); do [ -S "/run/user/$(id -u)/bus" ] && break; sleep 1; done
+      - name: Install it, start it, update it, roll it back, uninstall it
+        run: node tools/host-smoke.mjs --release "${{ runner.temp }}/release" ${{ runner.os != 'macOS' && '--installer' || '' }}
 
   # the latest now (unless a newer release is already): what installed copies update to
   latest:

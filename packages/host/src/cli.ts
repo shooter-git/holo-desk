@@ -34,7 +34,7 @@ export const HOST_HELP = `holo host: HO[LO] installed on this computer
   holo host open                      open the studio in its own window (started first if it isn't running)
   holo host uninstall [--delete-data] [--yes]
                                       take HO[LO] off this computer; your songs stay unless --delete-data
-  holo host install --version V --node N [--no-start] [--no-open]
+  holo host install --version V --node N [--engine-zip FILE] [--no-start] [--no-open]
                                       set HO[LO] up here (the installer runs this once it has downloaded it)
   holo host logs [host|server|runner] [--lines N] [--follow]
                                       its logs (host: the supervisor's own)`;
@@ -235,11 +235,13 @@ export async function hostCommand(args: string[], home = holoHome()): Promise<nu
         console.log('holo host install --version V --node N: the installer runs this once it has downloaded them');
         return 2;
       }
+      const engineZip = flag('--engine-zip');
       return installHost(home, {
         version,
         node,
         start: !rest.includes('--no-start'),
         open: !rest.includes('--no-open'),
+        ...(engineZip ? { engineZip } : {}),
       });
     }
     case 'uninstall':

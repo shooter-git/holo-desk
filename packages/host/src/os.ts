@@ -3,9 +3,10 @@
  * every process of an installed copy (to stop them all, for an update or uninstalling).
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { realpathSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { join, posix, win32 } from 'node:path';
 import { cmdLine } from './cmd.ts';
+import { unitWord } from './install/linux.ts';
 import { NAMES, taskXml } from './install/windows.ts';
 import { windowsPowerShellEnv } from './powershell.ts';
 
@@ -30,7 +31,13 @@ function systemEntry(platform: NodeJS.Platform): string {
   // (through Task Scheduler's own interface, as UTF-8: a folder named in any language survives)
   if (platform === 'win32') return taskXml();
   if (platform === 'darwin') return read('launchctl', ['print', `gui/${process.getuid?.() ?? ''}/${MAC_LABEL}`]);
-  return read('systemctl', ['--user', 'show', '--property=ExecStart', LINUX_UNIT]);
+  // the unit file itself, as written (systemctl's own rendering of its command may escape a space or a letter)
+  const file = read('systemctl', ['--user', 'show', '--property=FragmentPath', '--value', LINUX_UNIT]).trim();
+  try {
+    return file ? readFileSync(file, 'utf8') : '';
+  } catch {
+    return '';
+  }
 }
 
 /**
@@ -59,7 +66,8 @@ export function entryStarts(entry: string, home: string, platform: NodeJS.Platfo
         (lower.includes(`<workingdirectory>${win32.join(h, 'bin').toLowerCase()}</workingdirectory>`) &&
           lower.includes('holo-host.cmd')) ||
         lower.includes(win32.join(h, 'bin', 'holo-host.cmd').toLowerCase())
-      : text.includes(posix.join(h, 'bin', 'holo-host')),
+      : // the unit names it quoted as systemd wants (install/linux.ts): either spelling
+        text.includes(posix.join(h, 'bin', 'holo-host')) || text.includes(unitWord(posix.join(h, 'bin', 'holo-host'))),
   );
 }
 

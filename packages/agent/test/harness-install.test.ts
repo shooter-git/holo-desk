@@ -217,11 +217,109 @@ describe('Install', () => {
     expect((await h.info()).found).toBe(false);
   });
 
-  it('isn’t offered on Windows, where the installers don’t run', async () => {
+  it('never runs the Linux and macOS script on Windows', async () => {
     s = sandbox();
     const h = harness('claude', tools({ script: '' }), { platform: 'win32' });
-    expect((await h.info()).installer).toBeUndefined();
-    await expect(h.install(() => undefined)).rejects.toThrow('Linux and macOS');
+    expect((await h.info()).installer).toBe('irm https://claude.ai/install.ps1 | iex');
     expect(existsSync(join(s.rec, 'curl-argv'))).toBe(false);
   });
+});
+
+describe('Install on Windows', () => {
+  /** Each vendor's Windows installer: its command, and where it puts the program (as its real one does). */
+  const WINDOWS = {
+    claude: { command: 'irm https://claude.ai/install.ps1 | iex', puts: '$HOME/.local/bin/claude.exe' },
+    codex: {
+      command: 'irm https://chatgpt.com/codex/install.ps1 | iex',
+      puts: '$LOCALAPPDATA/Programs/OpenAI/Codex/bin/codex.exe',
+    },
+    cursor: { command: "irm 'https://cursor.com/install?win32=true' | iex", puts: 'cursor' },
+    antigravity: {
+      command: 'irm https://antigravity.google/cli/install.ps1 | iex',
+      puts: '$LOCALAPPDATA/agy/bin/agy.exe',
+    },
+  } as const;
+
+  /** A program that says its version (a sh script here, named as Windows names it). */
+  const program = (version: string) =>
+    `#!/bin/sh\ncase "$*" in *--version*) echo "${version}"; exit 0 ;; esac\nexit 1\n`;
+
+  /**
+   * A stand-in for Windows PowerShell where Windows keeps it (%SystemRoot%\System32\WindowsPowerShell\v1.0):
+   * it records what it was given and whether its input was closed, then puts the program where the
+   * vendor's installer does (Cursor: its launcher and a version folder).
+   */
+  function windowsPowerShell(id: Id): string {
+    const root = join(s.dir, 'Windows');
+    const exe = join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    mkdirSync(join(exe, '..'), { recursive: true });
+    const rec = q(s.rec);
+    const puts = WINDOWS[id].puts;
+    const make =
+      puts === 'cursor'
+        ? `d="$LOCALAPPDATA/cursor-agent"; v="$d/versions/2026.11.22-e9042b2"; mkdir -p "$v"
+printf '%s' ${q('@echo off\r\n%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%SCRIPT_DIR%\\cursor-agent.ps1" %*\r\n')} > "$d/cursor-agent.cmd"
+printf '%s' ${q(program('2026.11.22-e9042b2'))} > "$v/node.exe"; chmod 755 "$v/node.exe"; : > "$v/index.js"`
+        : `p="${puts}"; mkdir -p "$(dirname "$p")"; printf '%s' ${q(program('9.8.7'))} > "$p"; chmod 755 "$p"`;
+    writeFileSync(
+      exe,
+      `#!/bin/sh
+/usr/bin/env -0 > ${rec}/ps-env
+# what it was given is recorded: from here on, a PATH a shell here reads (Windows' Path isn't one)
+PATH=/usr/bin:/bin; export PATH
+for a in "$@"; do printf '%s\\0' "$a"; done > ${rec}/ps-argv
+pwd > ${rec}/ps-cwd
+if [ -z "$(cat)" ]; then echo closed > ${rec}/ps-stdin; fi
+echo "Installing (as the vendor's script would)"
+${make}
+`,
+    );
+    chmodSync(exe, 0o755);
+    return root;
+  }
+
+  for (const id of Object.keys(WINDOWS) as Id[]) {
+    it(`runs ${id}’s own Windows installer in Windows PowerShell, with no input, and finds what it put there`, async () => {
+      s = sandbox();
+      const root = windowsPowerShell(id);
+      const local = join(s.home, 'AppData', 'Local');
+      const h = OFFICIAL[id].make({
+        env: {
+          ...s.env,
+          Path: join(root, 'System32'),
+          SystemRoot: root,
+          LOCALAPPDATA: local,
+          APPDATA: join(s.home, 'AppData', 'Roaming'),
+          PROCESSOR_ARCHITECTURE: 'AMD64',
+          // a PowerShell 7 window's: never handed to Windows PowerShell
+          PSModulePath: 'C:\\Program Files\\PowerShell\\7\\Modules',
+        },
+        platform: 'win32',
+        root: s.root,
+        repo: REPO,
+        fetchText: async () => {
+          throw new Error('offline');
+        },
+      });
+      // the command Settings confirms is the vendor's own
+      expect((await h.info()).installer).toBe(WINDOWS[id].command);
+      await h.install(() => undefined);
+      const args = readFileSync(join(s.rec, 'ps-argv'), 'utf8').split('\0').slice(0, -1);
+      expect(args).toEqual([
+        '-NoProfile',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-Command',
+        `$ProgressPreference = 'SilentlyContinue'; ${WINDOWS[id].command}`,
+      ]);
+      expect(readFileSync(join(s.rec, 'ps-stdin'), 'utf8').trim()).toBe('closed');
+      const env = readFileSync(join(s.rec, 'ps-env'), 'utf8').split('\0');
+      expect(env).toContain('PROCESSOR_ARCHITECTURE=AMD64');
+      expect(env.some((e) => e.toUpperCase().startsWith('PSMODULEPATH='))).toBe(false);
+      expect(env.some((e) => e.startsWith('SECRET_OF_ANOTHER_TOOL=') || e.startsWith('SSH_'))).toBe(false);
+      const info = await h.info();
+      expect(info).toMatchObject({ id, found: true });
+      expect(info.installer).toBeUndefined();
+    });
+  }
 });

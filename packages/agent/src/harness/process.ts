@@ -20,6 +20,17 @@ export function pathOf(env: NodeJS.ProcessEnv): string {
 
 let signedIn: { at: number; dirs: string[] } | null = null;
 
+/** The sign-in's PATH is read again at the next look (an installer just added a folder to it). */
+export function forgetSignInPath(): void {
+  signedIn = null;
+}
+
+/** Windows PowerShell (5.1), where Windows keeps it. */
+export function windowsPowerShell(env: NodeJS.ProcessEnv = process.env): string {
+  const root = env[Object.keys(env).find((k) => k.toUpperCase() === 'SYSTEMROOT') ?? 'SystemRoot'] || 'C:\\Windows';
+  return join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+}
+
 /**
  * Windows: the PATH a new sign-in would have now (the user's and the machine's, from the registry), read
  * again at most every 30 seconds. A harness's installer adds its folder there, which a runner started

@@ -29,10 +29,12 @@ import {
   eachLine,
   type Found,
   findBinary,
+  forgetSignInPath,
   plain,
   type SpawnOptions,
   start,
   stopGroup,
+  windowsPowerShell,
 } from './process.ts';
 import type { AuthStatus, Binary, Harness, HarnessEvent, HarnessId, HarnessInfo, Job, Run, RunEvent } from './types.ts';
 import { MODEL } from './types.ts';
@@ -160,6 +162,12 @@ export interface Spec {
    * says it needs curl.
    */
   installerWget?: string;
+  /**
+   * The vendor's official installer for Windows, as its docs give it: a fixed PowerShell command
+   * (`irm … | iex`) run by Windows PowerShell with no input (a question it asks gets no answer: no).
+   * Without one, Install isn't offered on Windows.
+   */
+  installerWindows?: string;
   /** The workspace's files for a job, and the run's argv and extra environment. */
   prepare(ctx: Context, job: Job): { args: string[]; env: Record<string, string> };
   reader(): Reader;
@@ -251,8 +259,15 @@ const INSTALL_LIMIT_MS = 10 * 60_000;
 /** Said when an installer finished but the runner still can't find what it installed (a checkout's words). */
 export const NOT_SEEN = notSeen('checkout');
 
-/** Where the installers run: they're bash scripts. */
-export const INSTALLS_ON: readonly NodeJS.Platform[] = ['linux', 'darwin'];
+/** Where the installers run: their bash scripts, and on Windows their PowerShell ones (installerWindows). */
+export const INSTALLS_ON: readonly NodeJS.Platform[] = ['linux', 'darwin', 'win32'];
+
+/** Whether Install is offered for `spec` on `platform`. */
+export const installsOn = (spec: Pick<Spec, 'installerWindows'>, platform: NodeJS.Platform) =>
+  INSTALLS_ON.includes(platform) && (platform !== 'win32' || !!spec.installerWindows);
+
+/** What Windows PowerShell runs for a vendor's installer: with no progress bars (5.1's stall a hidden run). */
+export const windowsInstallCommand = (installer: string) => `$ProgressPreference = 'SilentlyContinue'; ${installer}`;
 
 async function defaultFetchText(url: string): Promise<string> {
   const res = await fetch(url, { signal: AbortSignal.timeout(10_000), headers: { accept: '*/*' } });
@@ -472,6 +487,8 @@ export function defineHarness(spec: Spec, o: AdapterOptions): Harness {
    * installer's PATH; else the curl one, with what's `missing` said before anything runs.
    */
   const installCommand = (): { command: string; missing?: string } => {
+    // Windows has curl.exe and PowerShell of its own: the vendor's PowerShell installer
+    if (platform === 'win32') return { command: spec.installerWindows ?? '' };
     const onPath = (name: string) => {
       const hit = findBinary(candidates([name], [], undefined, installEnv(), platform), platform);
       return hit !== null && 'binary' in hit;
@@ -702,7 +719,7 @@ export function defineHarness(spec: Spec, o: AdapterOptions): Harness {
               reason: `Its launcher (${unresolved}) couldn’t be resolved to the program it runs`,
             };
           const missing: HarnessInfo = { ...base, reason: `${spec.name} isn’t installed on this computer` };
-          if (INSTALLS_ON.includes(platform)) missing.installer = installCommand().command;
+          if (installsOn(spec, platform)) missing.installer = installCommand().command;
           return missing;
         }
         const info: HarnessInfo = { ...base, found: true };
@@ -851,11 +868,32 @@ export function defineHarness(spec: Spec, o: AdapterOptions): Harness {
     },
 
     async install(onLine) {
-      if (!INSTALLS_ON.includes(platform))
-        throw new Error(`HO[LO] installs ${spec.name} on Linux and macOS: install it by hand here`);
+      if (!installsOn(spec, platform))
+        throw new Error(`HO[LO] can’t install ${spec.name} on this computer: install it by hand`);
       if ((await found(true)) || unresolved) throw new Error(`${spec.name} is installed already`);
       const { command, missing } = installCommand();
       if (missing) throw new Error(missing);
+      if (platform === 'win32') {
+        // the fixed command, run by Windows PowerShell (never anything from input), as the user's own
+        // update runs: their home and environment (the allowlist: no PowerShell 7 module path)
+        const powershell = windowsPowerShell(installEnv());
+        const where: SpawnOptions = { cwd: privateDir(join(o.root, '.probe')), env: installEnv() };
+        const { ok, tail } = await relay(
+          { path: powershell, prefix: [] },
+          ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', windowsInstallCommand(command)],
+          where,
+          'install',
+          fewLines(onLine),
+          INSTALL_LIMIT_MS,
+        );
+        memory.set(`update:${spec.id}`, undefined);
+        // its folder, just added to the user's Path, is looked through at once
+        forgetSignInPath();
+        const after = await found(true);
+        if (!ok) throw new Error(cleanError(tailError(tail) || 'The installer failed'));
+        if (!after) throw new Error(notSeen(installKind()));
+        return;
+      }
       // the fixed command, run by bash: nothing from input reaches it. pipefail: a download that fails
       // fails the install, rather than handing bash nothing to run
       const bash = findBinary(candidates(['bash'], ['/bin', '/usr/bin'], undefined, env, platform), platform);

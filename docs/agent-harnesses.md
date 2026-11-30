@@ -99,7 +99,7 @@ How it runs (`install` in `packages/agent/src/harness/adapter.ts`, the command i
 - **As the user's own update runs:** the allowlisted environment of `harnessEnv` with the user's real
   `HOME` (no sealed run's private home, no `SSH_*`, no other tools' keys), in `<root>/.probe`. Only on a
   click (the studio asks first), never while that harness has a job or another relay, and refused when
-  the harness is found (Update is for that). Linux and macOS only: on Windows no `installer` is reported.
+  the harness is found (Update is for that).
 - **Then a fresh look.** The runner looks again before it says `done`, so Settings shows the version
   and Sign in at once. The adapters look in `~/.local/bin` whatever PATH says, so what the installers
   put there is found; if nothing can be found after an installer that succeeded, the install fails
@@ -108,6 +108,25 @@ How it runs (`install` in `packages/agent/src/harness/adapter.ts`, the command i
 - The tests run fake installers only: `packages/agent/test/harness-install.test.ts` gives the installer a
   PATH holding a fake `curl` and/or `wget` (each records what it was asked for and prints a fake
   script) and links to the few tools that script uses, so no real download can happen.
+
+**On Windows** Install runs each vendor's own PowerShell installer instead (`installerWindows` in the spec),
+as its docs give it, through Windows PowerShell (`%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe
+-NoProfile -ExecutionPolicy Bypass -Command "$ProgressPreference = 'SilentlyContinue'; <command>"`), with the
+same allowlisted environment (so no PowerShell 7 module path reaches it, which would stop 5.1's own
+commands) and no input: Codex's installer asks "Start Codex now?" at the end, and the answer is then no.
+The vendors' installers read `PROCESSOR_ARCHITECTURE` to pick their download, so it's in the Windows
+allowlist. Progress bars are off: Windows PowerShell 5.1's stall a run that has no window.
+
+| Harness | Windows command |
+|---|---|
+| Claude Code | `irm https://claude.ai/install.ps1 \| iex` |
+| Codex | `irm https://chatgpt.com/codex/install.ps1 \| iex` |
+| Cursor | `irm 'https://cursor.com/install?win32=true' \| iex` |
+| Antigravity | `irm https://antigravity.google/cli/install.ps1 \| iex` |
+
+Each was run this way on a fresh Windows 11 VM (Codex 33 s, Cursor 23 s, Antigravity 22 s) and found at
+once afterwards: the folder an installer adds to the user's Path is read from the registry as soon as it
+finishes. Cursor's says Git for Windows is needed for its private worker.
 
 **Finding them on Windows** (`packages/agent/src/harness/process.ts`; checked on a fresh Windows 11 VM
 with each vendor's own PowerShell installer):

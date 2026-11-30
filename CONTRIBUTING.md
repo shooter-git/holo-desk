@@ -38,6 +38,22 @@ pnpm lint && pnpm typecheck && pnpm test
   and tools with a stand-in for the harnesses, so it needs no sign-in (`docs/agent-harnesses.md`, "The
   stand-in harness"); CI runs it too. A behaviour it doesn't cover yet gets a scenario there.
 
+## Releases
+
+A release is a tag `vX.Y.Z` on a commit of `main` whose version (in every `package.json` and the server's
+`app.ts`) is `X.Y.Z`. Publish it as not the latest; the release workflow makes it the latest:
+
+```sh
+gh release create vX.Y.Z --target <commit> --title "HO[LO] Desk vX.Y.Z" --notes-file notes.md --latest=false
+```
+
+Publishing builds the Docker image (`image.yml`) and HO[LO] Engine's downloads (`engine.yml`), as before.
+`release.yml` attaches what installed copies update from (the bundle, `holo-release.json`, `SHA256SUMS`),
+installs and runs them on Linux, Windows and macOS, and only then marks the release as the latest.
+Installed copies look at `releases/latest/download/`, so they never see a release before its files are
+there and checked. If that workflow fails, fix it and run it again for the tag (Actions → Release files →
+Run workflow).
+
 ## Commits
 
 Commits are signed off with GitHub's private noreply address, never a personal one; the pre-commit

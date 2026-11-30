@@ -1,0 +1,232 @@
+// `node tools/host-smoke.mjs --release DIR`: a release's files (holo-release.json and its bundle, as
+// tools/release-manifest.mjs writes them) installed and run on this computer as a person's would be, in
+// a folder whose name has a space, served from here as the release would be:
+//
+//   1. installed as the installer does: Node downloaded from nodejs.org and checked, the bundle unpacked,
+//      bin/holo and bin/holo-host written from the bundle's own wrappers;
+//   2. `holo host start`: the server answers as an installed copy, the runner connects;
+//   3. `holo host update` to a copy of the bundle marked as a newer version: it switches;
+//   4. `holo host update` to a copy whose server ends at once: it goes back, and says so;
+//   5. `holo host rollback`: back to the release's version;
+//   6. `holo host stop`: nothing of it left running.
+//
+// The release workflow runs it on Linux, Windows and macOS before a release becomes the latest, with the
+// description it attached (whose urls name the release's own files on GitHub: those are what's installed
+// first); CI runs it on each pull request with the bundle it built, everything served from here.
+import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import {
+  copyFileSync,
+  createReadStream,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
+import { layout, readPointer, writePointer } from '../packages/host/src/layout.ts';
+import { parseManifest } from '../packages/host/src/manifest.ts';
+import { cmdLine, hostProcesses } from '../packages/host/src/os.ts';
+import { prepare, readState } from '../packages/host/src/update.ts';
+
+const { values } = parseArgs({ options: { release: { type: 'string' }, keep: { type: 'boolean' } } });
+if (!values.release) {
+  console.error('Usage: node tools/host-smoke.mjs --release DIR');
+  process.exit(2);
+}
+const win = process.platform === 'win32';
+const tar = win ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const sha256 = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
+let failed = false;
+const check = (ok, what, detail = '') => {
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}${detail ? ` (${detail})` : ''}`);
+  if (!ok) failed = true;
+  return ok;
+};
+
+// the release, served from here (an installed copy fetches plain http only from this computer)
+const served = mkdtempSync(join(tmpdir(), 'holo-release-'));
+for (const f of readdirSync(values.release)) copyFileSync(join(values.release, f), join(served, f));
+const first = JSON.parse(readFileSync(join(served, 'holo-release.json'), 'utf8'));
+const server = createServer((req, res) => {
+  const f = join(served, decodeURIComponent((req.url ?? '/').slice(1)));
+  if (!existsSync(f)) {
+    res.statusCode = 404;
+    return res.end();
+  }
+  createReadStream(f).pipe(res);
+});
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const base = `http://127.0.0.1:${server.address().port}/`;
+const port = await new Promise((r) => {
+  const s = createServer().listen(0, '127.0.0.1', () => {
+    const p = s.address().port;
+    s.close(() => r(p));
+  });
+});
+
+const home = mkdtempSync(join(tmpdir(), 'holo smoke '));
+const L = layout(home);
+/** A `holo` command, run as a person would (not blocking this process: it serves the release too). */
+const holo = (...args) =>
+  new Promise((resolve) => {
+    const child = win
+      ? spawn('cmd.exe', [cmdLine(join(L.bin, 'holo.cmd'), args)], { windowsVerbatimArguments: true })
+      : spawn(join(L.bin, 'holo'), args);
+    let out = '';
+    child.stdout.on('data', (d) => {
+      out += d;
+    });
+    child.stderr.on('data', (d) => {
+      out += d;
+    });
+    const timer = setTimeout(() => child.kill(), 15 * 60_000);
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      console.log(out.trim().replace(/^/gm, '     | '));
+      resolve({ code, out });
+    });
+  });
+const health = async () => {
+  try {
+    return await (await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(3000) })).json();
+  } catch {
+    return null;
+  }
+};
+const until = async (f, ms) => {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    const v = await f();
+    if (v) return v;
+    await sleep(1000);
+  }
+  return null;
+};
+
+/** A copy of the release's bundle marked as `version`, its server's main replaced when `main` is given. */
+function copyAs(version, main) {
+  const dir = mkdtempSync(join(tmpdir(), 'holo-copy-'));
+  // the release's bundle, here (named in the description by its name, or by a whole url ending in it)
+  const bundle = join(served, basename(new URL(first.bundle.url, 'http://x/').pathname));
+  if (spawnSync(tar, ['-xzf', bundle, '-C', dir]).status !== 0) throw new Error(`couldn't unpack ${bundle}`);
+  const app = join(dir, 'apps', 'server', 'src', 'app.ts');
+  const text = readFileSync(app, 'utf8');
+  if (!/const version = '[^']+';/.test(text)) throw new Error("the server's version isn't where this expects it");
+  writeFileSync(app, text.replace(/const version = '[^']+';/, `const version = '${version}';`));
+  const release = JSON.parse(readFileSync(join(dir, 'release.json'), 'utf8'));
+  writeFileSync(join(dir, 'release.json'), JSON.stringify({ ...release, version }));
+  if (main) writeFileSync(join(dir, 'apps', 'server', 'src', 'main.ts'), main);
+  const name = `holo-desk-${version}.tar.gz`;
+  if (spawnSync(tar, ['-czf', join(served, name), '-C', dir, '.']).status !== 0)
+    throw new Error(`couldn't pack ${name}`);
+  rmSync(dir, { recursive: true, force: true });
+  writeFileSync(
+    join(served, 'holo-release.json'),
+    JSON.stringify({ ...first, version, bundle: { url: name, sha256: sha256(join(served, name)) } }),
+  );
+}
+
+try {
+  // 1. installed as the installer does
+  const m = parseManifest(readFileSync(join(served, 'holo-release.json'), 'utf8'), base);
+  const p = await prepare(home, m, { say: (l) => console.log(`     ${l}`) });
+  writePointer(L.current, p);
+  mkdirSync(L.data, { recursive: true });
+  writeFileSync(
+    L.env,
+    [
+      'HOLO_INSTALL=installer',
+      `HOLO_DATA_DIR=${L.data}`,
+      `HOLO_CREATIONS_DIR=${L.creations}`,
+      `HOLO_PORT=${port}`,
+      'HOLO_HOST=127.0.0.1',
+      'HOLO_OMR_URL=',
+      `HOLO_RELEASE_BASE=${base}`,
+      'HOLO_UPDATE=off',
+      'HOLO_UPDATE_WAIT_S=60',
+      '',
+    ].join('\n'),
+  );
+  // the wrappers the bundle itself carries
+  const { wrappers } = await import(
+    pathToFileURL(join(L.version(p.version), 'packages', 'host', 'src', 'wrappers.ts')).href
+  );
+  mkdirSync(L.bin, { recursive: true });
+  for (const [name, text] of Object.entries(wrappers())) writeFileSync(join(L.bin, name), text, { mode: 0o755 });
+  check(existsSync(L.node(p.node)), `installed HO[LO] ${p.version} on Node ${p.node}`, home);
+
+  // 2. started
+  check((await holo('host', 'start')).code === 0, 'holo host start');
+  const h = await until(async () => {
+    const x = await health();
+    return x?.ok ? x : null;
+  }, 90_000);
+  check(
+    h?.version === first.version && h?.install === 'installer',
+    'the server answers as an installed copy',
+    `${h?.version} ${h?.install}`,
+  );
+  const runner = await until(async () => {
+    try {
+      const a = await (await fetch(`http://127.0.0.1:${port}/api/agent`)).json();
+      return a.runner?.connected ? a.runner : null;
+    } catch {
+      return null;
+    }
+  }, 60_000);
+  check(!!runner, 'the runner connects', JSON.stringify(runner));
+  check((await holo('host', 'status')).code === 0, 'holo host status');
+
+  // 3. an update
+  const next = `${first.version}-smoke.1`;
+  copyAs(next);
+  check((await holo('host', 'update')).code === 0, `holo host update to ${next}`);
+  check((await health())?.version === next, `the server answers as ${next}`);
+  check(!existsSync(L.trial), 'confirmed by its own supervisor (no trial left)');
+
+  // 4. an update whose server ends at once: back where it was
+  const broken = `${first.version}-smoke.2`;
+  copyAs(broken, 'process.exit(1);\n');
+  check((await holo('host', 'update')).code === 1, `holo host update to ${broken}, whose server doesn't start, fails`);
+  check(
+    (await until(async () => ((await health())?.version === next ? true : null), 60_000)) === true,
+    `the server answers as ${next} again`,
+  );
+  check(readState(L.state).failed.includes(broken), `${broken} is skipped from now on`);
+
+  // 5. back to the release's version
+  check((await holo('host', 'rollback')).code === 0, 'holo host rollback');
+  check((await health())?.version === first.version, `the server answers as ${first.version}`);
+  check(readPointer(L.current)?.version === first.version, `current names ${first.version}`);
+
+  // 6. stopped, all of it
+  check((await holo('host', 'stop')).code === 0, 'holo host stop');
+  await sleep(2000);
+  const left = hostProcesses(home);
+  check(left.length === 0, 'nothing of it left running', left.join(' '));
+  check((await health()) === null, 'its port is closed');
+} catch (err) {
+  check(false, 'the smoke test ran through', err instanceof Error ? err.stack : String(err));
+  if (existsSync(L.bin)) await holo('host', 'stop');
+} finally {
+  server.close();
+  for (const f of ['host.log', 'server.log', 'runner.log']) {
+    if (failed && existsSync(join(L.logs, f)))
+      console.log(`--- ${f}\n${readFileSync(join(L.logs, f), 'utf8').slice(-6000)}`);
+  }
+  if (!values.keep) {
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+    rmSync(served, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+  }
+}
+console.log(failed ? 'The smoke test FAILED' : 'The smoke test passed');
+process.exit(failed ? 1 : 0);

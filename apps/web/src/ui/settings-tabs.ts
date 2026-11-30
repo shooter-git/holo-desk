@@ -7,6 +7,7 @@ export const SETTINGS_TABS: readonly [SettingsTab, string][] = [
   ['midi', 'MIDI'],
   ['metronome', 'Metronome'],
   ['view', 'View'],
+  ['devices', 'Other devices'],
   ['agent', 'Agent'],
 ];
 

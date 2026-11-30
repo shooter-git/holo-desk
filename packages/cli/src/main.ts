@@ -355,6 +355,7 @@ Files and creations
   holo runner [--creations DIR]       run creations' renderers for the studio (keep it running on the host)
   holo host status|start|stop|restart|logs
                                       HO[LO] installed on this computer by its installer (holo host help)
+  holo tailnet on|off|status          HO[LO] on your tailnet for your other devices, over HTTPS (Tailscale)
   holo pair                           a code (and a link) that pairs a phone or computer with the agent in
                                       Settings › Agent: run it on the computer HO[LO] runs on
   holo render-audio [--session FILE] [--out FILE.wav] [--rate 44100] [--format float|24] [--from 9 --to 17]
@@ -1231,6 +1232,13 @@ async function main(): Promise<void> {
       // an installed copy of HO[LO] on this computer (its supervisor, logs, start and stop)
       const { hostCommand } = await import('@holo/host/cli');
       process.exitCode = await hostCommand(argv);
+      return;
+    }
+
+    case 'tailnet': {
+      // HO[LO] on your tailnet, for your other devices (Tailscale Serve)
+      const { tailnetCommand } = await import('@holo/host/tailnet-cli');
+      process.exitCode = await tailnetCommand(argv, process.env, installKind() === 'installer' ? 'holo.env' : '.env');
       return;
     }
 

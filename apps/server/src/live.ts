@@ -64,6 +64,8 @@ export interface RunnerCaps {
   render: boolean;
   /** It runs the in-app agent's jobs (it says which harnesses it has in a `harnesses` message). */
   agent: boolean;
+  /** It reads and drives Tailscale on its computer for Settings › Other devices (`host-tailnet`). */
+  tailnet: boolean;
 }
 
 export interface LiveClient {
@@ -179,6 +181,8 @@ export class Live {
   latestRevision: (project: string) => number | null = () => null;
   /** The in-app agent (agent/jobs.ts), once it's set up. */
   agent: AgentHooks | null = null;
+  /** What a keyed runner said of Tailscale on its computer (host-devices.ts), once that's set up. */
+  hostTailnet: ((client: LiveClient, msg: Record<string, unknown>) => void) | null = null;
 
   constructor(options: LiveOptions = {}) {
     this.key = options.key ?? null;
@@ -323,6 +327,10 @@ export class Live {
         this.tell({ type: 'render-status', job }, job.project);
         break;
       }
+      case 'host-tailnet-state':
+        // only a runner with the key speaks for this computer
+        if (client.role === 'runner' && client.keyed && client.caps?.tailnet) this.hostTailnet?.(client, msg);
+        break;
       case 'played':
         // a studio reports what was played on its own device; notes from the network are counted below
         if (client.role === 'editor' && Array.isArray(msg.events)) this.recordPlayed(msg.events as unknown[], client);
@@ -540,6 +548,11 @@ export class Live {
     return [...this.clients].filter((c) => c.role === 'runner' && c.keyed);
   }
 
+  /** The runner that reads and drives Tailscale on this computer (keyed, and able to), if one is connected. */
+  tailnetRunner(): Client | null {
+    return this.keyedRunners().find((c) => c.caps?.tailnet) ?? null;
+  }
+
   /** Whether a creation runner is connected (only it can run a creation's renderer). */
   runner(): boolean {
     return [...this.clients].some((c) => c.role === 'runner');
@@ -585,5 +598,5 @@ export class Live {
 /** A runner's word on what it can do, checked (anything else it says, an old runner's `ai`, is left out). */
 function runnerCaps(v: unknown): RunnerCaps {
   const caps = (typeof v === 'object' && v !== null ? v : {}) as Record<string, unknown>;
-  return { render: caps.render !== false, agent: caps.agent === true };
+  return { render: caps.render !== false, agent: caps.agent === true, tailnet: caps.tailnet === true };
 }

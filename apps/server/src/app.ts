@@ -64,6 +64,7 @@ import { Creations, sessionText } from './creations.ts';
 import { type SongDetails, Store } from './db.ts';
 import { guard } from './guard.ts';
 import { bounceFileName, bounceDir as bounceFolder, HostBounces, type HostBouncesOptions } from './host-bounce.ts';
+import { hostDevicesRoutes } from './host-devices.ts';
 import { Live, NO_ANSWER, type RenderJob } from './live.ts';
 import { NetworkMidi } from './network-midi.ts';
 import { omrRoutes } from './omr.ts';
@@ -320,6 +321,9 @@ export async function buildApp(
     save: scans.save,
     project: (id) => store.get(id),
   });
+
+  // Settings › Other devices: HO[LO] on the tailnet, through the runner on this computer
+  hostDevicesRoutes(app, { live, install: config.install });
 
   // the in-app agent: devices, settings, requests and their jobs, and the routes its tools call
   const agent = agentRoutes(app, {

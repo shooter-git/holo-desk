@@ -97,7 +97,8 @@ describe('stopping an installed copy', () => {
     await sleep(300);
     expect(alive(unrelated)).toBe(true);
     expect(existsSync(L.host)).toBe(false);
-    expect(existsSync(L.stopping)).toBe(false);
+    // its supervisor died: bin/holo-host, if it waits to start it again, ends instead
+    expect(existsSync(L.stopping)).toBe(true);
   }, 30_000);
 
   it('ends a supervisor that doesn’t answer or stop, and marks the stop for bin/holo-host', async () => {

@@ -2,7 +2,8 @@
  * Installing HO[LO] on Linux: the systemd user unit and the apps menu's entries quoted so a folder can be
  * named anything, the `holo` link (never over something else), HO[LO] Engine out of its zip with Node's own
  * zlib, a whole install and uninstall with a stand-in systemctl (songs kept, the rest gone), and the
- * installer script itself (POSIX sh, reading nothing from its input).
+ * installer script itself (POSIX sh, reading nothing from its input). All but the zip are Linux's own,
+ * tested on Linux.
  */
 import { spawnSync } from 'node:child_process';
 import {
@@ -42,6 +43,8 @@ import { addNode, cleanUp, tempDir } from './made-up.ts';
 afterAll(cleanUp);
 
 const REPO = join(import.meta.dirname, '..', '..', '..');
+// (Linux's own parts, which run only there, are tested there: their paths are Linux's)
+const win = process.platform === 'win32';
 const places = (root: string): LinuxPlaces => ({
   units: join(root, 'config', 'systemd', 'user'),
   applications: join(root, 'share', 'applications'),
@@ -91,7 +94,7 @@ function zipOf(name: string, data: Buffer, method: 0 | 8 = 8): Buffer {
   return Buffer.concat([local, n, body, central, n, end]);
 }
 
-describe('the systemd user unit', () => {
+describe.skipIf(win)('the systemd user unit', () => {
   it('runs bin/holo-host, quoted as systemd wants, whatever the folder is called', () => {
     const home = '/srv/Zoë & "co" $HOME 100%/holo';
     const unit = unitText(home);
@@ -108,7 +111,7 @@ describe('the systemd user unit', () => {
   });
 });
 
-describe('the apps menu', () => {
+describe.skipIf(win)('the apps menu', () => {
   it('quotes what needs it in Exec, and doubles every %', () => {
     expect(execWord('/srv/holo/bin/holo')).toBe('/srv/holo/bin/holo');
     expect(execWord('/srv/Jane Doe/holo')).toBe('"/srv/Jane Doe/holo"');
@@ -158,7 +161,7 @@ describe('the apps menu', () => {
   });
 });
 
-describe('the holo command', () => {
+describe.skipIf(win)('the holo command', () => {
   it('is a link in ~/.local/bin, made again for a new copy, never over something else', () => {
     const root = tempDir('holo-linux-link-');
     const p = places(root);
@@ -231,7 +234,7 @@ describe('HO[LO] Engine out of its zip', () => {
   });
 });
 
-describe.skipIf(process.platform === 'win32')('installed and taken off again on Linux', () => {
+describe.skipIf(win)('installed and taken off again on Linux', () => {
   /** A made-up copy: this Node as node/24, a version with the studio's icons and nothing else it needs. */
   function madeUp() {
     const root = tempDir('holo linux install ');
@@ -358,7 +361,7 @@ describe.skipIf(process.platform === 'win32')('installed and taken off again on 
   });
 });
 
-describe('the installer script for Linux', () => {
+describe.skipIf(win)('the installer script for Linux', () => {
   const file = join(REPO, 'deploy', 'installer', 'install.sh');
   const script = readFileSync(file, 'utf8');
 

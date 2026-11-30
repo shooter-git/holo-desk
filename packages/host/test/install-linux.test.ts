@@ -21,7 +21,7 @@ import {
 import { dirname, join } from 'node:path';
 import { crc32, deflateRawSync } from 'node:zlib';
 import { afterAll, describe, expect, it } from 'vitest';
-import { installHost, uninstallHost } from '../src/install/host.ts';
+import { installHost, linuxInstalled, uninstallHost } from '../src/install/host.ts';
 import {
   appBrowser,
   desktopEntry,
@@ -429,5 +429,24 @@ describe.skipIf(win)('the installer script for Linux', () => {
     mkdirSync(join(root, 'dot'));
     writeFileSync(join(root, 'dot', '.profile'), '');
     expect(ok(join(root, 'dot'))).toBe(false);
+  });
+});
+
+describe('what a Linux install says last', () => {
+  const bin = '/u/jane/.local/bin';
+
+  it('names holo as it is once ~/.local/bin is on the PATH', () => {
+    const lines = linuxInstalled(bin, { HOME: '/u/jane', PATH: `/usr/bin:${bin}/` });
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).toMatch(/^ {2}In a terminal: holo host status/);
+  });
+
+  it('until the next sign-in puts it there, says it with its folder', () => {
+    const lines = linuxInstalled(bin, { HOME: '/u/jane', PATH: '/usr/bin:/bin' });
+    expect(lines[2]).toBe('  Until you sign in again, type holo with its folder: ~/.local/bin/holo host status');
+    // a folder outside home, with a space: as a shell takes it
+    expect(linuxInstalled('/opt/my bin', { HOME: '/u/jane', PATH: '/usr/bin' })[2]).toMatch(
+      /folder: '\/opt\/my bin\/holo' host status$/,
+    );
   });
 });

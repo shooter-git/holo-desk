@@ -32,7 +32,7 @@ server of ours as its only tools. The adapters in `packages/agent/src/harness/` 
 | Model / effort | `--model=<alias>` `--effort=<low…max>` | `--model=<id>` `-c model_reasoning_effort="…"` | effort is part of the model id | `--model=<slug>`; a model's effort variants (`…-low`) or `--effort` with the model's family name |
 | Signed-in check | `claude auth status` (JSON, exit 0/1) | `codex login status` (stderr text, exit 0/1) | `cursor-agent status --format json` (exit 0 both) | none: `agy models` lists (exit 0), or says "Please sign in" (exit 1) |
 | Sign-in without a TTY | URL printed, pasted `code#state` on stdin (source) | `codex login --device-auth`: URL + one-time code (source) | `NO_OPEN_BROWSER=1`: URL printed, then polls (source) | hidden `agy acp --login`: URL printed, pasted code (or landing URL) on stdin |
-| Check for an update without installing | the `stable` channel file on downloads.claude.ai | npm registry / GitHub releases | `cursor-agent about --format json` | the manifest `install.sh` reads (`…/manifests/<os>_<arch>.json`) |
+| Check for an update without installing | the `stable` channel file on downloads.claude.ai | npm registry / GitHub releases | `cursor-agent about --format json` | the manifest its installer reads (`…/manifests/<os>_<arch>.json`, `windows_amd64` on Windows) |
 | Official installer (Install) | `curl -fsSL https://claude.ai/install.sh \| bash` | `curl -fsSL https://chatgpt.com/codex/install.sh \| sh` | `curl https://cursor.com/install -fsS \| bash` | `curl -fsSL https://antigravity.google/cli/install.sh \| bash` |
 | Models / efforts from | `--help` (aliases; `--effort`'s choices), per version | `codex debug models`, per version and hourly | `cursor-agent models` at each look; effort is in the model id | `agy models` at each look; a model's `-low`…`-max` variants are one model with those efforts |
 | What the account has left | each run's `rate_limit_event`: a five-hour and a seven-day window | `codex app-server`, `account/rateLimits/read`: each limit's windows, the plan | **not reported** outside its interactive `/usage`; `about` gives the plan only | `agy -p "/usage" --output-format json`: a weekly and a five-hour limit for each group of models |
@@ -52,6 +52,13 @@ Each run, sign-in, update and probe gets an environment built by `harnessEnv`
   what a program needs to start), plus that harness's own sign-in variables. Then each adapter's switches
   (below).
 - **No ssh agent.** No `SSH_*` variable is passed (`SSH_AUTH_SOCK` among them), whatever sets it.
+- **A private home on Windows** (Cursor's and Antigravity's, `homeEnv`) is `USERPROFILE`, where Node, Go and
+  Rust's own library look for the home folder, with `HOME`, `HOMEDRIVE` and `HOMEPATH` to match. `APPDATA` and
+  `LOCALAPPDATA` stay the user's. An adapter's switch replaces the runner's variable whatever its capitals there.
+  A program that asked Windows itself for the profile folder would find the real one: that's why each private
+  home was checked on Windows with the versions named below, and a version that changed how it finds its home
+  would read the user's settings again without any check at run time noticing (as one that stopped reading
+  `HOME` would on Linux). The tripwire would still stop a call to anything but HO[LO]'s tools.
 - **`PATH` without scripts folders.** `pnpm runner` puts the repository's `node_modules/.bin` first, and pnpm
   its `node-gyp-bin`; a harness gets neither, and no empty or relative entry (those would be looked up in its
   workspace). Only absolute folders are kept, in order.
@@ -99,7 +106,7 @@ How it runs (`install` in `packages/agent/src/harness/adapter.ts`, the command i
 - **As the user's own update runs:** the allowlisted environment of `harnessEnv` with the user's real
   `HOME` (no sealed run's private home, no `SSH_*`, no other tools' keys), in `<root>/.probe`. Only on a
   click (the studio asks first), never while that harness has a job or another relay, and refused when
-  the harness is found (Update is for that). Linux and macOS only: on Windows no `installer` is reported.
+  the harness is found (Update is for that).
 - **Then a fresh look.** The runner looks again before it says `done`, so Settings shows the version
   and Sign in at once. The adapters look in `~/.local/bin` whatever PATH says, so what the installers
   put there is found; if nothing can be found after an installer that succeeded, the install fails
@@ -108,6 +115,49 @@ How it runs (`install` in `packages/agent/src/harness/adapter.ts`, the command i
 - The tests run fake installers only: `packages/agent/test/harness-install.test.ts` gives the installer a
   PATH holding a fake `curl` and/or `wget` (each records what it was asked for and prints a fake
   script) and links to the few tools that script uses, so no real download can happen.
+
+**On Windows** Install runs each vendor's own PowerShell installer instead (`installerWindows` in the spec),
+as its docs give it, through Windows PowerShell (`%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe
+-NoProfile -ExecutionPolicy Bypass -Command "$ProgressPreference = 'SilentlyContinue'; <command>"`), with the
+same allowlisted environment (so no PowerShell 7 module path reaches it, which would stop 5.1's own
+commands) and no input: Codex's installer asks "Start Codex now?" at the end, and the answer is then no.
+The vendors' installers read `PROCESSOR_ARCHITECTURE` to pick their download, so it's in the Windows
+allowlist. Progress bars are off: Windows PowerShell 5.1's stall a run that has no window.
+
+| Harness | Windows command |
+|---|---|
+| Claude Code | `irm https://claude.ai/install.ps1 \| iex` |
+| Codex | `irm https://chatgpt.com/codex/install.ps1 \| iex` |
+| Cursor | `irm 'https://cursor.com/install?win32=true' \| iex` |
+| Antigravity | `irm https://antigravity.google/cli/install.ps1 \| iex` |
+
+Each was run this way on a fresh Windows 11 VM (Codex 33 s, Cursor 23 s, Antigravity 22 s) and found at
+once afterwards: the folder an installer adds to the user's Path is read from the registry as soon as it
+finishes. Cursor's says Git for Windows is needed for its private worker.
+
+**Finding them on Windows** (`packages/agent/src/harness/process.ts`; checked on a fresh Windows 11 VM
+with each vendor's own PowerShell installer):
+
+| Harness | Its Windows installer puts it in | Run as |
+|---|---|---|
+| Claude Code | `%USERPROFILE%\.local\bin\claude.exe` (not added to PATH) | itself |
+| Codex | `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin\codex.exe` | itself |
+| Cursor | `%LOCALAPPDATA%\cursor-agent\cursor-agent.cmd` | its newest `versions\<date>-<commit>\node.exe index.js` |
+| Antigravity | `%LOCALAPPDATA%\agy\bin\agy.exe` | itself |
+
+- Each adapter looks in those folders (and npm's `%APPDATA%\npm` for Claude Code and Codex) whatever PATH
+  says, after PATH and after the PATH a new sign-in would have: the user's and the machine's Path from
+  the registry, read again at most every 30 seconds, so a harness installed after the runner started is
+  found without a restart.
+- A `.cmd` is never run through cmd: it's resolved to what it starts. npm's shim (`%dp0%\node_modules\…\cli.js`,
+  quoted or not; the `%dp0%\node.exe` it names first is its interpreter) runs as node with that script.
+  Cursor's launcher runs PowerShell, which picks its newest version folder by Cursor's own naming rule:
+  the adapter picks the same one and starts its `node.exe` with `index.js` directly, with
+  `CURSOR_INVOKED_AS` set as the `.cmd` sets it. A staged update (`versions\<name>.new`) is put in place
+  first by Cursor's own `versions\promote-staged.cmd` (no arguments), as the launcher does before each
+  run. A launcher that can't be resolved doesn't hide a program further on; it's reported only when
+  nothing else is found.
+- The environment keeps Windows' own `Path` (names there ignore case: the allowlist matches them so).
 
 ## Models and efforts
 
@@ -528,8 +578,10 @@ cursor-agent -p --output-format=stream-json --workspace=<ws> --trust --approve-m
 ```
 
 **Environment.**
-- `HOME=<ws>/home`: a private home kept with the thread.
+- `HOME=<ws>/home`: a private home kept with the thread (on Windows `USERPROFILE` and its kin too).
 - `XDG_CONFIG_HOME=<real home>/.config`: on Linux the sign-in is read from `$XDG_CONFIG_HOME/cursor/auth.json`.
+  On Windows it's read from `%APPDATA%\Cursor`, which stays the user's, and HO[LO] sets no `XDG_CONFIG_HOME`
+  (one the runner has is passed on, as on Linux).
 - `CURSOR_CONFIG_DIR=<ws>/home/.cursor`.
 - In the adapter, also `XDG_CACHE_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME` inside the private home
   (`<ws>/home/.cache`, `.local/share`, `.local/state`).
@@ -585,8 +637,9 @@ rewrites.
   - `--approve-mcps` approves every server Cursor loads (source).
   - Cursor also loads Claude Code plugins from the home folder (source).
   - So the user's servers are kept out only by not giving Cursor the real `HOME`.
-  - On macOS and Windows the sign-in is stored elsewhere (macOS `~/.cursor/auth.json`, Windows
-    `%APPDATA%\Cursor\auth.json`, source), so this needs checking there before Cursor is offered.
+  - On macOS the sign-in is stored under the home (`~/.cursor/auth.json`, source), so this needs checking
+    there before Cursor is offered. On Windows it's in `%APPDATA%\Cursor` (seen: `auth.dpapi`, protected with
+    Windows' DPAPI, and a small `auth.json`), outside the home, so a private home keeps it (see "On Windows").
 - **`CURSOR_CONFIG_DIR`** is required: Cursor saves `--model` as the default model in the config folder's
   `cli-config.json` (`model`, `selectedModel`, `modelSelectionHistory`, `hasChangedDefaultModel: true`).
   Without it, that lands in the user's `~/.cursor/cli-config.json`, which happened during this spike. With
@@ -681,15 +734,30 @@ be refreshed by Cursor itself.
 absent. The caveats:
 - it depends on two hidden flags (`--allowed-tools`, `--disable-auto-update`);
 - the account's plugin MCP servers are still connected and visible, though not callable;
-- the private `HOME` is verified on Linux only;
+- the private `HOME` is verified on Linux and Windows only;
 - tools must return within 60 s.
 
 The adapter should run the init-time checks (the `cli.json` read back, `mcp list` showing `holo`) and mark
 Cursor unavailable when they fail. What it does instead is the flag probe below.
 
 **In the adapter** (`packages/agent/src/harness/cursor.ts`):
-- **Linux only, so far.** On macOS and Windows Cursor is listed as unavailable, since the sign-in's place there
+- **Linux and Windows, so far.** On macOS Cursor is listed as unavailable, since the sign-in's place there
   hasn't been checked.
+- **On Windows** (Cursor 2026.11.22-e9042b2, on a fresh Windows 11 VM as a standard user, signed in at the
+  desktop):
+  - The sign-in is `%APPDATA%\Cursor\auth.dpapi` and `auth.json`. The user's settings are
+    `%USERPROFILE%\.cursor\cli-config.json`, with `mcp.json` and rules beside it when they have them.
+  - With a private `USERPROFILE` (and `CURSOR_CONFIG_DIR` inside it), `status` says it's signed in and the flag
+    probe passes.
+  - A `user-marker` server in the real `%USERPROFILE%\.cursor\mcp.json` was listed (and started) by
+    `cursor-agent mcp list` as the user runs it, and wasn't with the private home ("No MCP servers
+    configured").
+  - Through an installed HO[LO], a request was answered with HO[LO]'s tools. The marker server never started,
+    and an always-applied rule in `%USERPROFILE%\.cursor\rules` wasn't followed. Nothing was written in the
+    real `.cursor` or `%APPDATA%\Cursor`; Cursor's own logs go to `%TEMP%\cursor-agent-logs-<user>`. Nothing
+    of it was left running after the run.
+  - Its sandbox isn't available there: the first run took the sandbox fallback below and ran with
+    `--sandbox=disabled`. The seal doesn't depend on it.
 - **The flag probe.** Before Cursor is offered (once per version, remembered in `<root>/.harnesses.json`), the
   adapter runs `cursor-agent -p --output-format=stream-json --workspace=<probe> --trust --disable-auto-update
   --allowed-tools=holo_probe`, with no prompt and a private home of its own (`<root>/.cursor-home`). An unknown
@@ -748,6 +816,20 @@ the XDG folders inside it, as Cursor's is.
   in the user's home, made again before each run (a token renewed in there may replace the link with a
   file). HO[LO] never reads it. With a keyring the link points at nothing and isn't used.
 - **Its sign-in has the `cloud-platform` scope**, besides the email and Antigravity's own.
+- **On Windows** the sign-in is in Credential Manager (a generic credential, `gemini:antigravity`), reached
+  whatever the home is, and the rest is under `%USERPROFILE%\.gemini` as above (`antigravity-cli\`,
+  `config\mcp_config.json`, `config\config.json`). So a run's `USERPROFILE` is the private home (see "Every
+  harness's environment"). Seen with 1.5.20, on a fresh Windows 11 VM as a standard user, signed in at the
+  desktop:
+  - with the private home, `agy models` listed the account's models;
+  - a `user-marker` server in the real `config\mcp_config.json` was listed by `agy mcp list` as the user runs
+    it, and wasn't with the private home;
+  - through an installed HO[LO], a request was answered with HO[LO]'s tools; the marker server never started,
+    a rule in the real `%USERPROFILE%\.gemini\GEMINI.md` wasn't followed, nothing was written in the real
+    `.gemini`, and nothing was left running.
+  - It keeps nothing of the user's in `APPDATA` or `LOCALAPPDATA` (seen: its program, `agy\bin`, and its update
+    staging, `antigravity\staging`), so those stay the user's, as Cursor's do.
+  - The link to a sign-in file is tried there too; it fails without the right to make links, and isn't needed.
 - **No API key:** `GEMINI_API_KEY` (and `AGY_ADC_AUTH`) aren't passed. They'd need `"modelProvider": "gemini"`
   in settings anyway; HO[LO] runs on the subscription only.
 
@@ -884,7 +966,7 @@ with HO[LO]'s own MCP server had all its tools and called `song_status`.
   none of HO[LO]'s tools without the mark fails: "HO[LO]'s tools didn't start in Antigravity, so it
   answered without them". The server starts before the model is asked (its tools are in the first
   request: with the server gone, the model didn't have them, cached schemas or not).
-- Linux only, so far: on macOS the keyring and the private home are unchecked.
+- Linux and Windows, so far: on macOS the keyring and the private home are unchecked.
 - **A refused conversation stays refused.** Seen on 2026-11-22: a resumed turn's result was
   `ERROR`, "INVALID_ARGUMENT (code 400): Request contains an invalid argument.", with nothing more.
   Its log showed the reply streaming (the model had written several tool calls, some with an

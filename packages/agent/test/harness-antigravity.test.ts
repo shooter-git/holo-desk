@@ -126,6 +126,8 @@ interface FakeOptions {
   /** What `-p /usage` does (sh): the recorded answer unless said. */
   usage?: string;
   platform?: NodeJS.Platform;
+  /** More of the runner's environment (Windows' own variables, say). */
+  env?: Record<string, string>;
   startupMs?: number;
 }
 
@@ -181,6 +183,7 @@ ${o.usage ?? `cat ${q(join(FIXTURES, 'antigravity-usage.jsonl'))}; exit 0`}`,
   const h = antigravityHarness({
     env: {
       ...s.env,
+      ...o.env,
       HOLO_ANTIGRAVITY: path,
       DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/1000/bus',
       GEMINI_API_KEY: 'nope',
@@ -299,7 +302,7 @@ describe('Antigravity: finding it', () => {
     expect(events.at(-1)?.error).toContain('Malformed auth code');
   });
 
-  it('isn’t offered without the options a sealed run needs, when the probe isn’t refused, or off Linux', async () => {
+  it('isn’t offered without the options a sealed run needs, when the probe isn’t refused, or on macOS', async () => {
     s = sandbox();
     const old = await fake({ signedIn: true, help: HELP.replace(/ {2}--agent .*\n/, '') }).info();
     expect(old.sealed).toBe(false);
@@ -321,6 +324,53 @@ describe('Antigravity: finding it', () => {
     const mac = await fake({ signedIn: true, platform: 'darwin' }).info();
     expect(mac.sealed).toBe(false);
     expect(mac.reason).toContain('Linux');
+  });
+
+  it('is offered on Windows too, with a private home (its sign-in is in Credential Manager)', async () => {
+    s = sandbox();
+    const appData = join(s.home, 'AppData', 'Roaming');
+    // (and a PATH a Windows runner would keep: one absolute entry, where the fakes' tools are)
+    const windows = {
+      UserProfile: s.home,
+      HOMEDRIVE: 'X:',
+      HOMEPATH: '\\real',
+      APPDATA: appData,
+      XDG_CONFIG_HOME: '/runner/config',
+      PATH: s.path,
+    };
+    const h = fake({
+      signedIn: true,
+      platform: 'win32',
+      env: windows,
+      run: `env -0 > ${q(join(s.rec, 'run-env'))}; touch .holo-mcp-ready; ${replay('antigravity-normal')}`,
+    });
+    expect(await h.info()).toMatchObject({ found: true, signedIn: true, sealed: true });
+    expect(probes()).toBe(1);
+    const probeHome = join(s.root, '.antigravity-home');
+    const listed = readFileSync(join(s.rec, 'models-env'), 'utf8').split('\0');
+    expect(listed.filter((e) => /^(userprofile|home|homedrive|homepath)=/i.test(e)).sort()).toEqual(
+      [`HOME=${probeHome}`, 'HOMEDRIVE=', `HOMEPATH=${probeHome}`, `USERPROFILE=${probeHome}`].sort(),
+    );
+    // the runner's own XDG_CONFIG_HOME is replaced too, as on Linux
+    expect(listed.filter((e) => e.startsWith('XDG_CONFIG_HOME='))).toEqual([
+      `XDG_CONFIG_HOME=${join(probeHome, '.config')}`,
+    ]);
+    expect(listed).toContain(`APPDATA=${appData}`);
+    // its newest version, as its Windows installer reads it
+    await h.info(true);
+    expect(h.fetched).toContain(`${ANTIGRAVITY_MANIFESTS}/${antigravityPlatform('win32')}.json`);
+    // a run: the thread's own private home
+    const j = job(s);
+    await runToEnd(h, j);
+    const run = readFileSync(join(s.rec, 'run-env'), 'utf8').split('\0');
+    const home = join(j.workspace, 'home');
+    expect(run).toContain(`USERPROFILE=${home}`);
+    expect(run).toContain(`HOME=${home}`);
+    expect(run.some((e) => /^userprofile=/i.test(e) && e !== `USERPROFILE=${home}`)).toBe(false);
+    expect(existsSync(join(s.home, '.gemini'))).toBe(false);
+    // updating is for the user's own Antigravity: their own home
+    await h.update(() => undefined);
+    expect(envOf('update-env').filter((e) => /^userprofile=/i.test(e))).toEqual([`UserProfile=${s.home}`]);
   });
 
   it('reads its models, sign-in, help, probe and platforms', () => {
@@ -363,7 +413,9 @@ describe('Antigravity: finding it', () => {
     expect(antigravityProbe('')).toBeNull();
     expect(antigravityPlatform('linux', 'x64')).toBe('linux_amd64');
     expect(antigravityPlatform('darwin', 'arm64')).toBe('darwin_arm64');
-    expect(antigravityPlatform('win32', 'x64')).toBeNull();
+    expect(antigravityPlatform('win32', 'x64')).toBe('windows_amd64');
+    expect(antigravityPlatform('win32', 'arm64')).toBe('windows_arm64');
+    expect(antigravityPlatform('aix', 'x64')).toBeNull();
   });
 });
 

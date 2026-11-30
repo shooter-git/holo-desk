@@ -2,13 +2,15 @@
 // tools/release-manifest.mjs writes them) installed and run on this computer as a person's would be, in
 // a folder whose name has a space, served from here as the release would be:
 //
-//   1. installed as the installer does: Node downloaded from nodejs.org and checked, the bundle unpacked,
-//      bin/holo and bin/holo-host written from the bundle's own wrappers;
+//   1. installed by the one-line installer itself (--installer: install.ps1 on Windows, install.sh on
+//      Linux), or as it does: Node downloaded from nodejs.org and checked, the bundle unpacked, bin/holo
+//      and bin/holo-host written from the bundle's own wrappers;
 //   2. `holo host start`: the server answers as an installed copy, the runner connects;
 //   3. `holo host update` to a copy of the bundle marked as a newer version: it switches;
 //   4. `holo host update` to a copy whose server ends at once: it goes back, and says so;
 //   5. `holo host rollback`: back to the release's version;
-//   6. `holo host stop`: nothing of it left running.
+//   6. `holo host uninstall` (--installer: the songs kept, nothing else left) or `holo host stop`: nothing
+//      of it left running.
 //
 // The release workflow runs it on Linux, Windows and macOS before a release becomes the latest, with the
 // description it attached (whose urls name the release's own files on GitHub: those are what's installed
@@ -19,6 +21,7 @@ import {
   copyFileSync,
   createReadStream,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -31,6 +34,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import * as linuxParts from '../packages/host/src/install/linux.ts';
 import * as windows from '../packages/host/src/install/windows.ts';
 import { layout, readPointer, writePointer } from '../packages/host/src/layout.ts';
 import { parseManifest } from '../packages/host/src/manifest.ts';
@@ -46,14 +50,17 @@ if (!values.release) {
   process.exit(2);
 }
 const win = process.platform === 'win32';
-// --installer: installed by deploy/installer/install.ps1, as `irm … | iex` does, and uninstalled at the end.
-// What it registers (the sign-in task, Start menu entries, the entry in Installed apps, PATH) is this
-// user's, so it runs only on a computer of CI's own.
-if (values.installer && (!win || !(process.env.CI || process.env.HOLO_SMOKE_INSTALLER))) {
+const linux = process.platform === 'linux';
+// --installer: installed by the one-line installer, deploy/installer/install.ps1 as `irm … | iex` runs it
+// (Windows) or install.sh as `curl … | sh` does (Linux), and uninstalled at the end. What it registers
+// (Windows: the sign-in task, Start menu entries, the entry in Installed apps, PATH; Linux: the systemd
+// user unit, the apps menu's entries, ~/.local/bin/holo) is this user's, so it runs only on a computer of
+// CI's own.
+if (values.installer && (!(win || linux) || !(process.env.CI || process.env.HOLO_SMOKE_INSTALLER))) {
   console.error(
-    win
+    win || linux
       ? '--installer registers HO[LO] for this user, over any install here: on CI only (or HOLO_SMOKE_INSTALLER=1)'
-      : '--installer is for Windows for now',
+      : '--installer is for Windows and Linux for now',
   );
   process.exit(2);
 }
@@ -168,15 +175,33 @@ const pathHasBin = () =>
     .split(';')
     .some((d) => d.replace(/\\+$/, '').toLowerCase() === L.bin.toLowerCase());
 
-/** install.ps1 run as the one-liner runs it, given the release served here: its exit code. */
+/** The installer run as the one-liner runs it, given the release served here: its exit code. */
 const runInstaller = () =>
   new Promise((resolve) => {
-    const child = spawn(
-      'powershell.exe',
-      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', `irm '${base}install.ps1' | iex; exit $LASTEXITCODE`],
-      // (as a person's Windows PowerShell has it: not PowerShell 7's module path, which CI's steps pass on)
-      { env: windowsPowerShellEnv({ HOLO_HOME: home, HOLO_RELEASE_BASE: base, HOLO_INSTALL_NO_OPEN: '1' }) },
-    );
+    const settings = { HOLO_HOME: home, HOLO_RELEASE_BASE: base, HOLO_INSTALL_NO_OPEN: '1' };
+    const child = win
+      ? spawn(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-ExecutionPolicy',
+            'Bypass',
+            '-Command',
+            `irm '${base}install.ps1' | iex; exit $LASTEXITCODE`,
+          ],
+          // (as a person's Windows PowerShell has it: not PowerShell 7's module path, which CI's steps pass on)
+          { env: windowsPowerShellEnv(settings) },
+        )
+      : // (curl, or wget where there's no curl: a fresh Ubuntu desktop has only wget)
+        spawn(
+          'sh',
+          [
+            '-c',
+            'if command -v curl >/dev/null; then curl -fsSL "$0"; else wget -qO- "$0"; fi | sh',
+            `${base}install.sh`,
+          ],
+          { env: { ...process.env, ...settings } },
+        );
     let out = '';
     child.stdout.on('data', (d) => {
       out += d;
@@ -205,7 +230,27 @@ try {
       '',
     ].join('\n'),
   );
-  if (values.installer) {
+  if (values.installer && linux) {
+    // 1. installed by the installer itself
+    check((await runInstaller()) === 0, 'install.sh, as curl | sh runs it');
+    check(readPointer(L.current)?.version === first.version, `current names ${first.version}`);
+    const places = linuxParts.linuxPlaces();
+    const unit = join(places.units, 'holo-desk.service');
+    check(
+      existsSync(unit) && entryStarts(readFileSync(unit, 'utf8'), home, 'linux'),
+      'the systemd unit starts this copy',
+    );
+    check(
+      spawnSync('systemctl', ['--user', 'is-enabled', 'holo-desk.service']).status === 0,
+      'it’s enabled for sign-in',
+    );
+    check(existsSync(join(places.applications, 'holo-desk.desktop')), 'an entry in the apps menu');
+    check(
+      spawnSync('readlink', [join(places.bin, 'holo')], { encoding: 'utf8' }).stdout.trim() === join(L.bin, 'holo'),
+      'holo is linked in ~/.local/bin',
+    );
+  }
+  if (values.installer && win) {
     // 1. installed by the installer itself
     check((await runInstaller()) === 0, 'install.ps1, as irm | iex runs it');
     check(readPointer(L.current)?.version === first.version, `current names ${first.version}`);
@@ -300,9 +345,23 @@ try {
   if (values.installer) {
     // 6. uninstalled, the songs kept (as Installed apps' Uninstall does by default): nothing else left
     check((await holo('host', 'uninstall', '--yes')).code === 0, 'holo host uninstall');
-    check(windows.taskXml() === '', 'no sign-in task');
-    check(windows.readUninstall() === null, 'not in Installed apps');
-    check(!pathHasBin(), 'not on the user’s PATH');
+    if (win) {
+      check(windows.taskXml() === '', 'no sign-in task');
+      check(windows.readUninstall() === null, 'not in Installed apps');
+      check(!pathHasBin(), 'not on the user’s PATH');
+    } else {
+      const places = linuxParts.linuxPlaces();
+      check(!existsSync(join(places.units, 'holo-desk.service')), 'no systemd unit');
+      check(!existsSync(join(places.applications, 'holo-desk.desktop')), 'not in the apps menu');
+      const linked = (() => {
+        try {
+          return lstatSync(join(places.bin, 'holo')).isSymbolicLink();
+        } catch {
+          return false;
+        }
+      })();
+      check(!linked && !existsSync(join(places.bin, 'holo')), 'no holo link');
+    }
     const left = () => (existsSync(home) ? readdirSync(home).sort().join(' ') : '');
     check(
       (await until(async () => (left() === 'creations data' ? true : null), 60_000)) === true,

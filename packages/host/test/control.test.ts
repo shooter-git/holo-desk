@@ -3,19 +3,20 @@
  * connection that sends nothing is closed, the token is checked, and a socket file a dead supervisor
  * left is taken over by one supervisor only, even when two start at once.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { connect, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { ask, type Command, controlPath, listen } from '../src/control.ts';
+import { removeTemp } from './made-up.ts';
 
 const win = process.platform === 'win32';
 const dir = mkdtempSync(join(tmpdir(), 'holo-control-test-'));
 const servers: Server[] = [];
 afterAll(async () => {
   await Promise.all(servers.map((s) => new Promise((r) => s.close(r))));
-  rmSync(dir, { recursive: true, force: true });
+  removeTemp(dir);
 });
 
 let n = 0;

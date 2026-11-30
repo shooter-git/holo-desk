@@ -43,6 +43,7 @@ import {
   type SpawnOptions,
   start,
   stopGroup,
+  windowsDir,
 } from './process.ts';
 import type { Binary, Harness, Job } from './types.ts';
 import { agentsFile, privateDir, TOOL_TIMEOUT_MS } from './workspace.ts';
@@ -480,7 +481,15 @@ export function codexSpec(): Spec {
       return findBinary(
         candidates(
           ['codex'],
-          [join(h, '.local', 'bin'), join(h, '.npm-global', 'bin'), '/usr/local/bin', '/opt/homebrew/bin'],
+          [
+            join(h, '.local', 'bin'),
+            join(h, '.npm-global', 'bin'),
+            // its Windows installer's, and npm's
+            ...windowsDir(env, platform, 'LOCALAPPDATA', 'Programs', 'OpenAI', 'Codex', 'bin'),
+            ...windowsDir(env, platform, 'APPDATA', 'npm'),
+            '/usr/local/bin',
+            '/opt/homebrew/bin',
+          ],
           env.HOLO_CODEX,
           env,
           platform,
@@ -544,6 +553,8 @@ export function codexSpec(): Spec {
     // https://developers.openai.com/codex/cli (standalone install): ~/.local/bin/codex
     installer: 'curl -fsSL https://chatgpt.com/codex/install.sh | sh',
     installerWget: 'wget -qO- https://chatgpt.com/codex/install.sh | sh',
+    // (it asks "Start Codex now?" at the end: with no input, the answer is no)
+    installerWindows: 'irm https://chatgpt.com/codex/install.ps1 | iex',
     prepare(ctx, job) {
       agentsFile(job.workspace, job.instructions);
       return { args: codexArgs(job, serverFor(ctx, job)), env: {} };

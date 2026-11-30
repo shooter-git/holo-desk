@@ -39,6 +39,7 @@ import {
   type SpawnOptions,
   start,
   stopGroup,
+  windowsDir,
 } from './process.ts';
 import { type Binary, type Harness, type Job, MODEL } from './types.ts';
 import { claudeFiles, privateDir } from './workspace.ts';
@@ -603,6 +604,7 @@ export function claudeSpec(): Spec {
             join(h, '.local', 'bin'),
             join(h, '.claude', 'local'),
             join(h, '.npm-global', 'bin'),
+            ...windowsDir(env, platform, 'APPDATA', 'npm'),
             '/usr/local/bin',
             '/opt/homebrew/bin',
           ],
@@ -704,6 +706,7 @@ export function claudeSpec(): Spec {
     // https://code.claude.com/docs/en/setup (native install): ~/.local/bin/claude
     installer: 'curl -fsSL https://claude.ai/install.sh | bash',
     installerWget: 'wget -qO- https://claude.ai/install.sh | bash',
+    installerWindows: 'irm https://claude.ai/install.ps1 | iex',
     prepare(ctx, job) {
       const files = claudeFiles(job.workspace, serverFor(ctx, job), job.instructions);
       return { args: claudeArgs(job, files), env: { ...CLAUDE_ENV } };

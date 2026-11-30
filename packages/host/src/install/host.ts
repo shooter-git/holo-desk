@@ -1,10 +1,20 @@
 /**
  * `holo host install | uninstall | open`: HO[LO] set up on this computer for this person (the one-line
  * installer puts Node and a version in place, then runs `holo host install`), taken off it again, and
- * opened. Windows for now; Linux and macOS follow. Only Node's own modules here.
+ * opened. Windows and Linux (each system's own part: install/windows.ts, install/linux.ts); macOS
+ * follows. Only Node's own modules here.
  */
-import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { killTree } from '../keeper.ts';
 import { layout, readEnvFile, readPointer } from '../layout.ts';
@@ -22,6 +32,24 @@ import {
   writeIcon,
   writeWrappers,
 } from './common.ts';
+import {
+  enginePath,
+  type LinuxPlaces,
+  linkCommand,
+  linuxPlaces,
+  onPath,
+  openWindow as openLinuxWindow,
+  registerUnit,
+  removeEntries,
+  removeUnit,
+  type Systemctl,
+  systemctl,
+  unitRunning,
+  unlinkCommand,
+  writeEntries,
+  writePngIcon,
+} from './linux.ts';
+import { unzipOne } from './unzip.ts';
 import {
   changeUserPath,
   NAMES,
@@ -49,9 +77,104 @@ export interface InstallOptions {
   /** Start it now, and open the studio once it answers. */
   start?: boolean;
   open?: boolean;
+  /** HO[LO] Engine as the installer downloaded it, zipped (Linux): put in place from it. */
+  engineZip?: string;
   say?: (line: string) => void;
   names?: WindowsNames;
+  /** Linux: where its unit, menu entries and `holo` link go, and how systemd is asked (tests). */
+  places?: LinuxPlaces;
+  systemctl?: Systemctl;
   platform?: NodeJS.Platform;
+}
+
+/** The systems `holo host install` sets HO[LO] up on, so far. */
+const SYSTEMS: readonly NodeJS.Platform[] = ['win32', 'linux'];
+
+/**
+ * Each system's own part of an install: registering it (each step a name and what it does), whether
+ * what it registered still runs, the studio opened in its own window, taking it all down, and what to
+ * tell the person.
+ */
+interface System {
+  steps(home: string, version: string): [string, () => void][];
+  stillRunning(): boolean;
+  open(url: string): void;
+  unregister(home: string, say: (line: string) => void): void;
+  installed: string[];
+}
+
+function systemOf(platform: NodeJS.Platform, o: { names?: WindowsNames; places?: LinuxPlaces; systemctl?: Systemctl }) {
+  if (platform === 'win32') {
+    const names = o.names ?? NAMES;
+    return {
+      steps: (home, version) => {
+        const L = layout(home);
+        const icon = writeIcon(home, version);
+        return [
+          ['Starting when you sign in', () => registerTask(home, names)],
+          ['The Start menu', () => void writeShortcuts(home, icon, names)],
+          [
+            'Installed apps',
+            () => registerUninstall(uninstallValues(home, version, folderSize(home) / 1024, icon), names),
+          ],
+          ['The holo command', () => changeUserPath((raw) => withPathEntry(raw, L.bin))],
+        ];
+      },
+      stillRunning: () => taskRunning(names),
+      open: openWindow,
+      unregister: (home, say) => {
+        removeTask(names);
+        removeShortcut(names.desk);
+        removeShortcut(names.engine);
+        removeUninstall(names);
+        try {
+          changeUserPath((raw) => withoutPathEntry(raw, layout(home).bin));
+        } catch (err) {
+          say(`Your PATH still has ${layout(home).bin}: ${said(err)}`);
+        }
+      },
+      installed: [
+        '  It starts when you sign in. Open it from the Start menu: HO[LO] Desk.',
+        '  In a new terminal: holo host status, holo host stop, holo host update. Your songs stay on this computer.',
+      ],
+    } satisfies System;
+  }
+  const places = o.places ?? linuxPlaces();
+  const run = o.systemctl ?? systemctl;
+  return {
+    steps: (home, version) => {
+      const icon = writePngIcon(home, version);
+      return [
+        ['Starting when you sign in', () => registerUnit(home, places, run)],
+        ['The apps menu', () => void writeEntries(home, icon, places)],
+        ['The holo command', () => linkCommand(home, places)],
+      ];
+    },
+    stillRunning: () => unitRunning(run),
+    open: openLinuxWindow,
+    unregister: (home) => {
+      removeUnit(places, run);
+      removeEntries(places);
+      unlinkCommand(home, places);
+    },
+    installed: [
+      '  It starts when you sign in. Open it from your apps: HO[LO] Desk.',
+      onPath(places.bin)
+        ? '  In a terminal: holo host status, holo host stop, holo host update. Your songs stay on this computer.'
+        : `  In a terminal (once you've signed in again, which puts ${places.bin} on your PATH): holo host status, holo host stop, holo host update. Your songs stay on this computer.`,
+    ],
+  } satisfies System;
+}
+
+/** HO[LO] Engine put in place from its zip (Linux), whole or not at all; one running now is replaced as it runs. */
+function placeEngine(home: string, zip: string): void {
+  const { data } = unzipOne(readFileSync(zip));
+  const file = enginePath(home);
+  mkdirSync(dirname(file), { recursive: true });
+  const part = `${file}.part`;
+  writeFileSync(part, data);
+  chmodSync(part, 0o755);
+  renameSync(part, file);
 }
 
 /** Where an installed copy's server answers, as its holo.env says (read as the server reads it). */
@@ -74,7 +197,7 @@ async function running(home: string, ms: number): Promise<boolean> {
 }
 
 /** HO[LO] stopped for good before its files change: false (said why) when it couldn't be. */
-async function stoppedForGood(home: string, say: (line: string) => void, names: WindowsNames): Promise<boolean> {
+async function stoppedForGood(home: string, say: (line: string) => void, system: System): Promise<boolean> {
   const r = await stopHost(home);
   if (r.result === 'stuck') {
     say(
@@ -84,7 +207,7 @@ async function stoppedForGood(home: string, say: (line: string) => void, names: 
   }
   // the wrapper it ran in ends a moment after it: its file isn't rewritten while cmd still reads it
   const end = Date.now() + 15_000;
-  while (Date.now() < end && taskRunning(names)) await sleep(500);
+  while (Date.now() < end && system.stillRunning()) await sleep(500);
   await sleep(1000);
   return true;
 }
@@ -93,11 +216,11 @@ async function stoppedForGood(home: string, say: (line: string) => void, names: 
 export async function installHost(home: string, o: InstallOptions): Promise<number> {
   const say = o.say ?? console.log;
   const platform = o.platform ?? process.platform;
-  const names = o.names ?? NAMES;
-  if (platform !== 'win32') {
-    say('holo host install sets HO[LO] up on Windows for now: on this computer, see the README');
+  if (!SYSTEMS.includes(platform)) {
+    say('holo host install sets HO[LO] up on Windows and Linux for now: on this computer, see the README');
     return 1;
   }
+  const system = systemOf(platform, o);
   const L = layout(home);
   if (!existsSync(L.version(o.version)) || !existsSync(L.node(o.node, platform))) {
     say(`HO[LO] ${o.version} on Node ${o.node} isn't in ${home}: run the installer`);
@@ -107,7 +230,7 @@ export async function installHost(home: string, o: InstallOptions): Promise<numb
   // runs it, line by line from where it was
   if (existsSync(L.host) || !wrappersCurrent(home, platform)) {
     if (existsSync(L.host)) say('Stopping the HO[LO] running now');
-    if (!(await stoppedForGood(home, say, names))) return 1;
+    if (!(await stoppedForGood(home, say, system))) return 1;
   }
   // over another version: the songs' database copied first, as every update does
   const before = readPointer(L.current);
@@ -119,7 +242,6 @@ export async function installHost(home: string, o: InstallOptions): Promise<numb
   writeWrappers(home, platform);
   const { port, moved } = await writeEnv(home);
   if (moved) say(`Port ${PORT} is taken (another HO[LO]?): this one uses ${port}`);
-  const icon = writeIcon(home, o.version);
 
   const warnings: string[] = [];
   const step = (what: string, f: () => void) => {
@@ -129,12 +251,8 @@ export async function installHost(home: string, o: InstallOptions): Promise<numb
       warnings.push(`${what}: ${said(err)}`);
     }
   };
-  step('Starting when you sign in', () => registerTask(home, names));
-  step('The Start menu', () => void writeShortcuts(home, icon, names));
-  step('Installed apps', () =>
-    registerUninstall(uninstallValues(home, o.version, folderSize(home) / 1024, icon), names),
-  );
-  step('The holo command', () => changeUserPath((raw) => withPathEntry(raw, L.bin)));
+  if (o.engineZip) step('HO[LO] Engine', () => placeEngine(home, o.engineZip as string));
+  for (const [what, f] of system.steps(home, o.version)) step(what, f);
   for (const w of warnings) say(`Not set up: ${w}`);
 
   say(
@@ -142,18 +260,18 @@ export async function installHost(home: string, o: InstallOptions): Promise<numb
       ? `HO[LO] Desk ${o.version} is installed, over the version that was here (which comes back if this one doesn't start)`
       : `HO[LO] Desk ${o.version} is installed in ${home}`,
   );
-  say('  It starts when you sign in. Open it from the Start menu: HO[LO] Desk.');
-  say('  In a new terminal: holo host status, holo host stop, holo host update. Your songs stay on this computer.');
+  for (const line of system.installed) say(line);
   if (o.start === false) return warnings.length ? 2 : 0;
   say('Starting HO[LO]…');
   const up = await running(home, 180_000);
   if (!up) {
+    // installed all the same: it may be slow to start the first time
     say(`HO[LO] hasn't answered yet: holo host logs host says why (${join(L.logs, 'host.log')})`);
-    return 1;
+    return 2;
   }
   const url = urlOf(hereOfHome(home));
   say(`HO[LO] Desk is running: ${url}`);
-  if (o.open !== false) openWindow(url);
+  if (o.open !== false) system.open(url);
   return warnings.length ? 2 : 0;
 }
 
@@ -166,10 +284,33 @@ export async function openHost(home: string, platform: NodeJS.Platform = process
   const up = await running(home, 180_000);
   const url = urlOf(hereOfHome(home));
   // opened either way: a page that can't be reached says more than nothing happening
-  if (platform === 'win32') openWindow(url);
+  if (SYSTEMS.includes(platform)) systemOf(platform, {}).open(url);
   else console.log(url);
   return up ? 0 : 1;
 }
+
+/** What HO[LO] keeps in its folder (layout.ts, the updater's downloads, the icons, files on their way). */
+const OWN = new Set([
+  'bin',
+  'node',
+  'versions',
+  'engine',
+  'logs',
+  'downloads',
+  'data',
+  'creations',
+  'current',
+  'trial',
+  'state.json',
+  'host.json',
+  'host.sock',
+  'stopping',
+  'settled',
+  'holo.env',
+  'holo.ico',
+  'holo.png',
+]);
+export const holoOwn = (name: string) => OWN.has(name) || /\.\d+\.tmp$/.test(name);
 
 export interface UninstallOptions {
   /** Remove the songs, packs and keys too (else asked, at a terminal; kept by default). */
@@ -178,6 +319,8 @@ export interface UninstallOptions {
   yes?: boolean;
   say?: (line: string) => void;
   names?: WindowsNames;
+  places?: LinuxPlaces;
+  systemctl?: Systemctl;
   platform?: NodeJS.Platform;
 }
 
@@ -185,12 +328,12 @@ export interface UninstallOptions {
 export async function uninstallHost(home: string, o: UninstallOptions = {}): Promise<number> {
   const say = o.say ?? console.log;
   const platform = o.platform ?? process.platform;
-  const names = o.names ?? NAMES;
   const L = layout(home);
-  if (platform !== 'win32') {
-    say('holo host uninstall is for Windows for now: on this computer, see the README');
+  if (!SYSTEMS.includes(platform)) {
+    say('holo host uninstall is for Windows and Linux for now: on this computer, see the README');
     return 1;
   }
+  const system = systemOf(platform, o);
   if (!existsSync(home)) {
     say(`HO[LO] isn't installed in ${home}`);
     return 1;
@@ -213,28 +356,35 @@ export async function uninstallHost(home: string, o: UninstallOptions = {}): Pro
   // and anything else run from its folder (HO[LO] Engine, say), but not this command
   for (const pid of processesUnder(home, platform)) if (pid !== process.pid) killTree(pid, platform);
 
-  removeTask(names);
-  removeShortcut(names.desk);
-  removeShortcut(names.engine);
-  removeUninstall(names);
-  try {
-    changeUserPath((raw) => withoutPathEntry(raw, L.bin));
-  } catch (err) {
-    say(`Your PATH still has ${L.bin}: ${said(err)}`);
-  }
+  system.unregister(home, say);
 
-  // all but what this command runs from (removed once it ends) and, unless asked, the songs
-  const later = [join(home, 'node'), L.bin];
-  const keep = new Set(['node', 'bin', ...(deleteData ? [] : ['data', 'creations'])]);
+  // HO[LO]'s own files only (a folder given as HOLO_HOME may hold others): all but what this command
+  // runs from (Windows: removed once it ends) and, unless asked, the songs
+  const win = platform === 'win32';
+  const later = win ? [join(home, 'node'), L.bin] : [];
+  const keep = new Set([...(win ? ['node', 'bin'] : []), ...(deleteData ? [] : ['data', 'creations'])]);
   for (const name of readdirSync(home)) {
-    if (keep.has(name)) continue;
+    if (keep.has(name) || !holoOwn(name)) continue;
     try {
       rmSync(join(home, name), { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
     } catch {
       later.push(join(home, name));
     }
   }
-  removeAfterExit(later, home);
+  if (win) removeAfterExit(later, home);
+  // (elsewhere a running program's files can go: what was left is removed now, and the folder if empty)
+  else {
+    const left: string[] = [];
+    for (const d of later) {
+      try {
+        rmSync(d, { recursive: true, force: true });
+      } catch {
+        left.push(d);
+      }
+    }
+    if (left.length) say(`Not removed (remove them yourself): ${left.join(', ')}`);
+    if (existsSync(home) && readdirSync(home).length === 0) rmSync(home, { recursive: true, force: true });
+  }
   say(
     deleteData
       ? 'HO[LO] Desk is uninstalled, and everything of it removed'

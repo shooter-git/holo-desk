@@ -5,9 +5,9 @@
  * setup already opens HO[LO] to other devices (`pnpm tailnet on`, `pnpm lan on`) and for this computer,
  * which opens Settings › Agent with the code filled in, and a QR code for the first one a phone can reach.
  */
-import { execFileSync } from 'node:child_process';
 import { connect } from 'node:net';
 import { installKind } from '@holo/host/install-kind';
+import { findTailscale, readTailnet, type Tailscale, tailnetPorts, tailscale } from '@holo/host/tailscale';
 import { otherDevices, startHolo } from '@holo/host/words';
 import qrcode from 'qrcode-generator';
 import { readRunnerKey, runnerKeyFile } from './runner-key.ts';
@@ -23,20 +23,8 @@ export interface StudioLink {
 /** The link that fills a code in: in the fragment, which never reaches a server, and the studio drops once read. */
 export const pairLink = (origin: string, code: string): string => `${origin.replace(/\/+$/, '')}/#agent-pair=${code}`;
 
-/**
- * The address `pnpm tailnet on` serves HO[LO] at (tools/tailnet.mjs), from Tailscale's status and Serve
- * configuration (each as JSON): only while it serves this HO[LO] there.
- */
-export function tailnetOrigin(status: string, serve: string, port: number, local: number): string | null {
-  try {
-    const host = String(JSON.parse(status)?.Self?.DNSName ?? '').replace(/\.$/, '');
-    if (!/^[\w.-]+$/.test(host)) return null;
-    const proxy = JSON.parse(serve || '{}')?.Web?.[`${host}:${port}`]?.Handlers?.['/']?.Proxy;
-    return proxy === `http://127.0.0.1:${local}` ? `https://${host}:${port}` : null;
-  } catch {
-    return null;
-  }
-}
+/** The address `holo tailnet on` (or `pnpm tailnet on`) serves HO[LO] at: @holo/host/tailscale. */
+export { tailnetOrigin } from '@holo/host/tailscale';
 
 /** The addresses `pnpm lan on` wrote (HOLO_LAN_SITES in .env, tools/lan.mjs). */
 export function lanSites(value: string | undefined): string[] {
@@ -64,19 +52,11 @@ function answers(site: string, ms = 800): Promise<boolean> {
 /** The studio's addresses this setup serves: the tailnet's, the network's, then the server's own. */
 export async function studioLinks(base: string, env: NodeJS.ProcessEnv = process.env): Promise<StudioLink[]> {
   const links: StudioLink[] = [];
-  const local = Number(env.HOLO_PORT ?? 47800);
-  try {
-    const run = (...args: string[]) =>
-      execFileSync('tailscale', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 4000 });
-    const origin = tailnetOrigin(
-      run('status', '--json'),
-      run('serve', 'status', '--json'),
-      Number(env.HOLO_TAILNET_HTTPS ?? 47801),
-      local,
-    );
-    if (origin) links.push({ url: origin, where: 'your tailnet', remote: true });
-  } catch {
-    // no Tailscale here
+  const bin = findTailscale(env);
+  if (bin) {
+    const run: Tailscale = (args, o) => tailscale(bin)(args, { timeoutMs: 4000, ...o });
+    const tailnet = await readTailnet(run, tailnetPorts(env));
+    if (tailnet.state === 'on') links.push({ url: tailnet.url, where: 'your tailnet', remote: true });
   }
   const sites = lanSites(env.HOLO_LAN_SITES);
   if (sites[0] && (await answers(sites[0])))

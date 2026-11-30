@@ -1,0 +1,430 @@
+/**
+ * Tailscale, as HO[LO] reads and drives it: every state from what Tailscale says (recorded from a fresh
+ * install on Ubuntu 24.04, 1.104.7: signed out, refused for want of the operator, its service stopped;
+ * a running one's status with documentation-style names, as 1.104 prints it), turning Serve on and off,
+ * where its command is looked for, what each state tells the person, and `pnpm tailnet`'s output, which
+ * is as it was.
+ */
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterAll, describe, expect, it, vi } from 'vitest';
+import { tailnetCommand } from '../src/tailnet-cli.ts';
+import {
+  findTailscale,
+  readTailnet,
+  type Said,
+  servedAt,
+  type TailnetState,
+  type Tailscale,
+  tailnetOff,
+  tailnetOn,
+  tailnetOrigin,
+  tailnetSays,
+  tailnetState,
+  tailscale,
+  tailscaleLink,
+} from '../src/tailscale.ts';
+
+const FIXTURES = join(import.meta.dirname, 'fixtures', 'tailscale');
+const fixture = (name: string) => readFileSync(join(FIXTURES, name), 'utf8');
+const REPO = resolve(import.meta.dirname, '..', '..', '..');
+
+const dirs: string[] = [];
+afterAll(() => {
+  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+});
+const temp = () => {
+  const d = mkdtempSync(join(tmpdir(), 'holo-tailscale-'));
+  dirs.push(d);
+  return d;
+};
+
+const PORTS = { local: 47800, https: 47801 };
+const HOST = 'studio.example.ts.net';
+const URL_ = `https://${HOST}:47801`;
+const ok = (stdout: string): Said => ({ code: 0, stdout, stderr: '' });
+const failed = (stderr: string, code = 1): Said => ({ code, stdout: '', stderr });
+const running = (over: Record<string, unknown> = {}) =>
+  JSON.stringify({ ...JSON.parse(fixture('status-running.json')), ...over });
+/** A running Tailscale's answer to `status --json`. */
+const up = (over: Record<string, unknown> = {}) => ok(running(over));
+/** Serve's configuration with `proxy` on the tailnet's port `port`, as `tailscale serve status --json` prints it. */
+const serving = (proxy: string, port = 47801) =>
+  JSON.stringify({
+    TCP: { [String(port)]: { HTTPS: true } },
+    Web: { [`${HOST}:${port}`]: { Handlers: { '/': { Proxy: proxy } } } },
+  });
+
+/** A stand-in for Tailscale: answers by arguments, and notes what it was asked. */
+function fake(answers: Record<string, Said | ((o: { onOutput?: (t: string) => void }) => Said)>) {
+  const asked: string[] = [];
+  const run: Tailscale = async (args, o = {}) => {
+    const key = args.join(' ');
+    asked.push(key);
+    const a = answers[key];
+    if (!a) return failed(`no answer for ${key}`);
+    return typeof a === 'function' ? a(o) : a;
+  };
+  return { run, asked };
+}
+
+describe('where Tailscale stands', () => {
+  const state = (status: Said, serve: Said | null = ok('{}')) => tailnetState(status, serve, PORTS);
+
+  it('reads each of Tailscale’s states', () => {
+    // a fresh install, never signed in (recorded)
+    expect(state(ok(fixture('status-signed-out.json')))).toEqual({ state: 'signed-out', url: null });
+    // a sign-in under way gives its link
+    const signing = JSON.stringify({
+      ...JSON.parse(fixture('status-signed-out.json')),
+      AuthURL: 'https://login.tailscale.com/a/0123456789ab',
+    });
+    expect(state(ok(signing))).toEqual({ state: 'signed-out', url: 'https://login.tailscale.com/a/0123456789ab' });
+    // its service stopped (recorded): nothing on stdout, exit 1
+    expect(state(failed(fixture('status-not-running.txt')))).toEqual({ state: 'not-running' });
+    expect(state(up({ BackendState: 'Stopped' }))).toEqual({ state: 'stopped' });
+    expect(state(up({ BackendState: 'NeedsMachineAuth' }))).toEqual({ state: 'needs-approval' });
+    expect(state(up({ BackendState: 'InUseOtherUser' }))).toEqual({ state: 'other-user' });
+    expect(state(up({ BackendState: 'Starting' }))).toEqual({ state: 'starting' });
+    expect(state(up({ BackendState: 'NoState' }))).toEqual({ state: 'starting' });
+  });
+
+  it('needs the tailnet’s HTTPS certificates before it can serve', () => {
+    expect(state(up({ CertDomains: null }))).toEqual({ state: 'no-https', host: HOST });
+    const noName = JSON.parse(running());
+    noName.Self.DNSName = '';
+    expect(state(ok(JSON.stringify(noName)))).toEqual({ state: 'no-https', host: '' });
+  });
+
+  it('is on only while Serve proxies the tailnet port to this HO[LO]', () => {
+    expect(state(up(), ok('{}'))).toEqual({ state: 'off', url: URL_ });
+    expect(state(up(), ok(serving('http://127.0.0.1:47800')))).toEqual({ state: 'on', url: URL_ });
+    expect(state(up(), ok(serving('http://127.0.0.1:3000')))).toEqual({
+      state: 'port-taken',
+      url: URL_,
+      serves: 'http://127.0.0.1:3000',
+    });
+    // the port used another way (TCP forwarding, say)
+    expect(state(up(), ok(JSON.stringify({ TCP: { '47801': { TCPForward: '127.0.0.1:22' } } })))).toEqual({
+      state: 'port-taken',
+      url: URL_,
+      serves: 'something else',
+    });
+    // another port served is nobody's business here
+    expect(state(up(), ok(serving('http://127.0.0.1:47800', 443)))).toEqual({ state: 'off', url: URL_ });
+    expect(servedAt('not json', HOST, 47801)).toBeNull();
+  });
+
+  it('asks only what it needs, and knows a computer without Tailscale', async () => {
+    expect(await readTailnet(null, PORTS)).toEqual({ state: 'not-installed' });
+    const signedOut = fake({ 'status --json': ok(fixture('status-signed-out.json')) });
+    expect(await readTailnet(signedOut.run, PORTS)).toMatchObject({ state: 'signed-out' });
+    expect(signedOut.asked).toEqual(['status --json']);
+    const on = fake({ 'status --json': ok(running()), 'serve status --json': ok(serving('http://127.0.0.1:47800')) });
+    expect(await readTailnet(on.run, PORTS)).toEqual({ state: 'on', url: URL_ });
+    expect(on.asked).toEqual(['status --json', 'serve status --json']);
+    const gone = fake({ 'status --json': { code: null, stdout: '', stderr: 'spawn tailscale ENOENT' } });
+    expect(await readTailnet(gone.run, PORTS)).toEqual({ state: 'not-installed' });
+  });
+
+  it('links the tailnet address only while it serves this HO[LO] (holo pair)', () => {
+    expect(tailnetOrigin(running(), serving('http://127.0.0.1:47800'), 47801, 47800)).toBe(URL_);
+    expect(tailnetOrigin(running(), serving('http://127.0.0.1:3000'), 47801, 47800)).toBeNull();
+    expect(tailnetOrigin(fixture('status-signed-out.json'), '{}', 47801, 47800)).toBeNull();
+  });
+});
+
+describe('turning it on and off', () => {
+  const SERVE_ON = 'serve --bg --https=47801 http://127.0.0.1:47800';
+
+  it('serves HO[LO] on the tailnet, and takes only its own off again', async () => {
+    let serve = '{}';
+    const t = fake({
+      'status --json': ok(running()),
+      'serve status --json': {
+        code: 0,
+        get stdout() {
+          return serve;
+        },
+        stderr: '',
+      } as Said,
+      [SERVE_ON]: () => {
+        serve = serving('http://127.0.0.1:47800');
+        return ok(
+          'Available within your tailnet:\n\nhttps://studio.example.ts.net:47801/\n|-- proxy http://127.0.0.1:47800\n',
+        );
+      },
+      'serve --https=47801 off': () => {
+        serve = '{}';
+        return ok('');
+      },
+    });
+    expect(await tailnetOn(t.run, PORTS)).toEqual({ state: 'on', url: URL_ });
+    expect(t.asked).toContain(SERVE_ON);
+    // on already: nothing more
+    t.asked.length = 0;
+    expect(await tailnetOn(t.run, PORTS)).toEqual({ state: 'on', url: URL_ });
+    expect(t.asked).not.toContain(SERVE_ON);
+    expect(await tailnetOff(t.run, PORTS)).toEqual({ state: 'off', url: URL_ });
+    expect(t.asked).toContain('serve --https=47801 off');
+  });
+
+  it('leaves another program’s port alone, on or off', async () => {
+    const t = fake({ 'status --json': ok(running()), 'serve status --json': ok(serving('http://127.0.0.1:3000')) });
+    expect(await tailnetOn(t.run, PORTS)).toMatchObject({ state: 'port-taken' });
+    expect(await tailnetOff(t.run, PORTS)).toMatchObject({ state: 'port-taken' });
+    expect(t.asked.filter((a) => !a.startsWith('status') && !a.startsWith('serve status'))).toEqual([]);
+  });
+
+  it('says when Linux needs the operator set once (recorded refusal)', async () => {
+    const t = fake({
+      'status --json': ok(running()),
+      'serve status --json': ok('{}'),
+      [SERVE_ON]: failed(fixture('up-access-denied.txt')),
+    });
+    expect(await tailnetOn(t.run, PORTS)).toEqual({
+      state: 'operator',
+      command: 'sudo tailscale set --operator=$USER',
+    });
+  });
+
+  it('passes on the link that turns the tailnet’s HTTPS on, and serves once it is', async () => {
+    let certs: string[] | null = null;
+    const links: string[] = [];
+    let serve = '{}';
+    const t = fake({
+      'status --json': {
+        code: 0,
+        get stdout() {
+          return running({ CertDomains: certs });
+        },
+        stderr: '',
+      } as Said,
+      'serve status --json': {
+        code: 0,
+        get stdout() {
+          return serve;
+        },
+        stderr: '',
+      } as Said,
+      // as Tailscale's CLI prints a feature's link (serve_v2.go): its words, then the link; then it waits
+      [SERVE_ON]: (o) => {
+        o.onOutput?.('\nServe is not enabled on your tailnet.\nTo enable, visit:\n');
+        o.onOutput?.('\n         https://login.tailscale.com/f/serve?node=nEXAMPLE1CNTRL\n\n');
+        certs = [HOST];
+        serve = serving('http://127.0.0.1:47800');
+        return ok('');
+      },
+    });
+    expect(await readTailnet(t.run, PORTS)).toEqual({ state: 'no-https', host: HOST });
+    expect(await tailnetOn(t.run, PORTS, { onLink: (u) => links.push(u) })).toEqual({ state: 'on', url: URL_ });
+    expect(links).toEqual(['https://login.tailscale.com/f/serve?node=nEXAMPLE1CNTRL']);
+    expect(tailscaleLink('To authenticate, visit:\n\n\thttps://login.tailscale.com/a/0123456789ab\n')).toBe(
+      'https://login.tailscale.com/a/0123456789ab',
+    );
+  });
+
+  it('reports a sign-out, a stopped service, or a refusal it doesn’t know as such', async () => {
+    const out = fake({ 'status --json': ok(fixture('status-signed-out.json')) });
+    expect(await tailnetOn(out.run, PORTS)).toEqual({ state: 'signed-out', url: null });
+    const stopped = fake({ 'status --json': failed(fixture('status-not-running.txt')) });
+    expect(await tailnetOn(stopped.run, PORTS)).toEqual({ state: 'not-running' });
+    expect(await tailnetOff(stopped.run, PORTS)).toEqual({ state: 'not-running' });
+    const odd = fake({
+      'status --json': ok(running()),
+      'serve status --json': ok('{}'),
+      [SERVE_ON]: failed('error: something unexpected'),
+    });
+    expect(await tailnetOn(odd.run, PORTS)).toEqual({ state: 'failed', said: 'error: something unexpected' });
+  });
+});
+
+describe('its command', () => {
+  it('is found on PATH, or where its installer puts it', () => {
+    const at =
+      (...paths: string[]) =>
+      (p: string) =>
+        paths.includes(p);
+    expect(findTailscale({ PATH: '/opt/bin:/usr/bin' }, 'linux', at('/opt/bin/tailscale', '/usr/bin/tailscale'))).toBe(
+      '/opt/bin/tailscale',
+    );
+    // a runner started before Tailscale was installed has an older PATH
+    expect(findTailscale({ PATH: '/opt/bin' }, 'linux', at('/usr/sbin/tailscale'))).toBe('/usr/sbin/tailscale');
+    expect(findTailscale({ PATH: '' }, 'darwin', at('/Applications/Tailscale.app/Contents/MacOS/Tailscale'))).toBe(
+      '/Applications/Tailscale.app/Contents/MacOS/Tailscale',
+    );
+    const win = findTailscale({ Path: 'C:\\Windows', ProgramFiles: 'C:\\Program Files' }, 'win32', (p) =>
+      p.replace(/\\/g, '/').endsWith('Program Files/Tailscale/tailscale.exe'),
+    );
+    expect(win?.replace(/\\/g, '/')).toBe('C:/Program Files/Tailscale/tailscale.exe');
+    expect(findTailscale({ PATH: '/opt/bin' }, 'linux', () => false)).toBeNull();
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'runs with its output heard as it comes, and is stopped at its time',
+    async () => {
+      const dir = temp();
+      const bin = join(dir, 'tailscale');
+      writeFileSync(bin, '#!/bin/sh\necho "first $*"\nsleep 5\necho never\n');
+      chmodSync(bin, 0o755);
+      const heard: string[] = [];
+      const t0 = Date.now();
+      const said = await tailscale(bin)(['serve', 'status'], { timeoutMs: 600, onOutput: (t) => heard.push(t) });
+      expect(Date.now() - t0).toBeLessThan(4000);
+      expect(said.code).toBeNull();
+      expect(heard.join('')).toBe('first serve status\n');
+      const controller = new AbortController();
+      const stopped = tailscale(bin)(['up'], { signal: controller.signal });
+      setTimeout(() => controller.abort(), 200);
+      expect((await stopped).stdout).toBe('first up\n');
+      expect((await tailscale(join(dir, 'missing'))(['status'])).code).toBeNull();
+    },
+  );
+});
+
+describe('what it tells the person', () => {
+  const each: TailnetState[] = [
+    { state: 'not-installed' },
+    { state: 'not-running' },
+    { state: 'signed-out', url: null },
+    { state: 'needs-approval' },
+    { state: 'other-user' },
+    { state: 'stopped' },
+    { state: 'starting' },
+    { state: 'no-https', host: HOST },
+    { state: 'port-taken', url: URL_, serves: 'http://127.0.0.1:3000' },
+    { state: 'off', url: URL_ },
+    { state: 'on', url: URL_ },
+  ];
+
+  it('has words for every state, and what to do next', () => {
+    for (const s of each) expect(tailnetSays(s, 'linux').length, s.state).toBeGreaterThan(0);
+    expect(tailnetSays({ state: 'not-installed' }, 'win32').join('\n')).toContain(
+      'https://tailscale.com/download/windows',
+    );
+    // Linux: the first sign-in needs sudo (an operator alone can't sign in: recorded), and sets the operator too
+    expect(tailnetSays({ state: 'signed-out', url: null }, 'linux').join('\n')).toContain(
+      'sudo tailscale up --operator=$USER',
+    );
+    expect(tailnetSays({ state: 'signed-out', url: null }, 'win32').join('\n')).toContain('Tailscale app');
+    expect(tailnetSays({ state: 'signed-out', url: 'https://login.tailscale.com/a/x' }, 'linux').join('\n')).toContain(
+      'https://login.tailscale.com/a/x',
+    );
+    expect(
+      tailnetSays({ state: 'operator', command: 'sudo tailscale set --operator=$USER' }, 'linux').join('\n'),
+    ).toContain('sudo tailscale set --operator=$USER');
+    expect(tailnetSays(each[8] as TailnetState, 'linux', '.env').join('\n')).toContain('HOLO_TAILNET_HTTPS in .env');
+  });
+});
+
+/** A stand-in `tailscale` on PATH for the scripts: answers from files in `dir`, as Tailscale would. */
+function fakeTailscale(dir: string, status: string, serve: string) {
+  writeFileSync(join(dir, 'status.json'), status);
+  writeFileSync(join(dir, 'serve.json'), serve);
+  const bin = join(dir, 'bin');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(
+    join(bin, 'tailscale'),
+    `#!/bin/sh
+case "$*" in
+  "status --json") cat '${dir}/status.json' ;;
+  "serve status --json") cat '${dir}/serve.json' ;;
+  "serve --bg --https=47801 http://127.0.0.1:47800") printf '%s' '${serving('http://127.0.0.1:47800')}' > '${dir}/serve.json' ;;
+  "serve --https=47801 off") echo '{}' > '${dir}/serve.json' ;;
+  *) echo "unexpected: $*" >&2; exit 1 ;;
+esac
+`,
+  );
+  chmodSync(join(bin, 'tailscale'), 0o755);
+  return bin;
+}
+
+describe.skipIf(process.platform === 'win32')('pnpm tailnet, as before', () => {
+  const tailnet = (bin: string, ...args: string[]) => {
+    const r = spawnSync(process.execPath, [join(REPO, 'tools', 'tailnet.mjs'), ...args], {
+      encoding: 'utf8',
+      env: { PATH: `${bin}:/usr/bin:/bin`, HOLO_PORT: '47800', HOLO_TAILNET_HTTPS: '47801' },
+    });
+    return { code: r.status, out: r.stdout.trim(), err: r.stderr.trim() };
+  };
+
+  it('says what it always said, on, off and in between', () => {
+    const dir = temp();
+    const bin = fakeTailscale(dir, running(), '{}');
+    expect(tailnet(bin, 'status')).toEqual({
+      code: 0,
+      out: `Off (${URL_} would serve http://127.0.0.1:47800)`,
+      err: '',
+    });
+    expect(tailnet(bin, 'on')).toEqual({
+      code: 0,
+      out: `On: ${URL_}\nOpen it on any device signed in to your Tailscale (with Tailscale on).`,
+      err: '',
+    });
+    expect(tailnet(bin, 'status').out).toBe(`On: ${URL_} → http://127.0.0.1:47800`);
+    expect(tailnet(bin, 'off')).toEqual({ code: 0, out: 'Off.', err: '' });
+    expect(tailnet(bin, 'off')).toEqual({ code: 0, out: 'Off.', err: '' });
+    writeFileSync(join(dir, 'serve.json'), serving('http://127.0.0.1:3000'));
+    expect(tailnet(bin, 'status').out).toBe('Port 47801 serves http://127.0.0.1:3000');
+    expect(tailnet(bin, 'on')).toEqual({
+      code: 1,
+      out: '',
+      err: 'Tailnet port 47801 already serves http://127.0.0.1:3000. Set HOLO_TAILNET_HTTPS in .env to a free port.',
+    });
+  });
+
+  it('says Tailscale isn’t connected when it’s signed out, or not there', () => {
+    const dir = temp();
+    const bin = fakeTailscale(dir, fixture('status-signed-out.json'), '{}');
+    for (const c of ['status', 'on', 'off'])
+      expect(tailnet(bin, c)).toEqual({
+        code: 1,
+        out: '',
+        err: 'Tailscale is not installed or not connected on this machine.',
+      });
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('holo tailnet', () => {
+  /** What `holo tailnet …` printed, and its exit code. */
+  async function holo(bin: string, ...args: string[]) {
+    const lines: string[] = [];
+    const log = vi.spyOn(console, 'log').mockImplementation((l: string) => void lines.push(l));
+    try {
+      // looked for in `bin` only, never where this computer's own Tailscale may be
+      const only = (env: NodeJS.ProcessEnv) => findTailscale(env, 'linux', (p) => p.startsWith(bin) && existsSync(p));
+      const code = await tailnetCommand(
+        args,
+        { PATH: bin, HOLO_PORT: '47800', HOLO_TAILNET_HTTPS: '47801' },
+        'holo.env',
+        only,
+      );
+      return { code, out: lines.join('\n') };
+    } finally {
+      log.mockRestore();
+    }
+  }
+
+  it('turns HO[LO] on and off on the tailnet, and says where', async () => {
+    const dir = temp();
+    const bin = fakeTailscale(dir, running(), '{}');
+    expect(await holo(bin, 'status')).toEqual({ code: 0, out: `Off. On, your devices open ${URL_}` });
+    expect(await holo(bin, 'on')).toEqual({
+      code: 0,
+      out: `On: ${URL_}\nOpen it on any device signed in to your Tailscale (with Tailscale on).`,
+    });
+    expect(await holo(bin, 'off')).toEqual({ code: 0, out: 'Off.' });
+  });
+
+  it('says what’s in the way, and what to do', async () => {
+    const dir = temp();
+    const bin = fakeTailscale(dir, fixture('status-signed-out.json'), '{}');
+    const said = await holo(bin, 'on');
+    expect(said.code).toBe(1);
+    expect(said.out).toContain('Tailscale isn’t signed in on this computer.');
+    expect((await holo(join(dir, 'nowhere'), 'status')).out).toContain('Tailscale isn’t installed on this computer.');
+    expect((await holo(bin, 'sideways')).code).toBe(1);
+  });
+});

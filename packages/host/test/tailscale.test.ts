@@ -84,6 +84,8 @@ describe('where Tailscale stands', () => {
     expect(state(ok(signing))).toEqual({ state: 'signed-out', url: 'https://login.tailscale.com/a/0123456789ab' });
     // its service stopped (recorded): nothing on stdout, exit 1
     expect(state(failed(fixture('status-not-running.txt')))).toEqual({ state: 'not-running' });
+    // Windows' words for it (recorded on Windows 11, 1.104.7, its service stopped)
+    expect(state(failed(fixture('status-not-running-windows.txt')))).toEqual({ state: 'not-running' });
     expect(state(up({ BackendState: 'Stopped' }))).toEqual({ state: 'stopped' });
     expect(state(up({ BackendState: 'NeedsMachineAuth' }))).toEqual({ state: 'needs-approval' });
     expect(state(up({ BackendState: 'InUseOtherUser' }))).toEqual({ state: 'other-user' });

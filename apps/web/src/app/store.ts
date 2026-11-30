@@ -33,7 +33,7 @@ export type AudioMode = 'wave' | 'notes';
 export type MobileTab = 'tracks' | 'editor' | 'mixer' | 'play' | 'library';
 export type Dialog = null | 'projects' | 'settings' | 'creations' | 'shortcuts' | 'about' | 'remote' | 'stems';
 /** Settings' tabs. */
-export type SettingsTab = 'general' | 'audio' | 'midi' | 'metronome' | 'view' | 'agent';
+export type SettingsTab = 'general' | 'audio' | 'midi' | 'metronome' | 'view' | 'devices' | 'agent';
 
 export interface Toast {
   id: number;

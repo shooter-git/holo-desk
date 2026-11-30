@@ -23,6 +23,7 @@ import {
 import { hostname, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { startAgentRunner } from '@holo/agent/runner';
+import { tailnetRunner } from '@holo/host/tailnet-runner';
 import { newAudioTrack, newRegion, type Op, type Project, secondsToTick } from '@holo/session';
 import { readRunnerKey, runnerKeyFile } from './runner-key.ts';
 import { stopOnSignal } from './stop-on-signal.ts';
@@ -98,6 +99,8 @@ export async function runner(base: string, creationsDir: string): Promise<void> 
 
   // the in-app agent's jobs, sign-ins and updates (@holo/agent): they run beside renders, never in their queue
   const agent = startAgentRunner({ base, send, repo });
+  // Settings › Other devices: Tailscale on this computer, read and driven here (the server runs no commands)
+  const tailnet = tailnetRunner(send);
   // a harness runs in a process group of its own: it doesn't hear the terminal's Ctrl C
   stopOnSignal(() => agent.stop());
 
@@ -260,7 +263,7 @@ export async function runner(base: string, creationsDir: string): Promise<void> 
     const socket = new WebSocket(`${base.replace(/^http/, 'ws')}/api/live`);
     ws = socket;
     socket.onopen = () => {
-      const caps = { render: true, ...agent.caps };
+      const caps = { render: true, ...agent.caps, ...tailnet.caps };
       const key = readRunnerKey(repo);
       socket.send(JSON.stringify({ type: 'hello', role: 'runner', name, caps, ...(key ? { key } : {}) }));
       // the agent's harnesses are looked for without holding up the socket (only a keyed runner gets its jobs)
@@ -277,6 +280,7 @@ export async function runner(base: string, creationsDir: string): Promise<void> 
       try {
         const msg = JSON.parse(String(e.data)) as Record<string, unknown>;
         if (agent.handle(msg)) return;
+        if (tailnet.handle(msg)) return;
         if (msg.type !== 'render') return;
         queue.push({
           id: String(msg.id),

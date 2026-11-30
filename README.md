@@ -169,8 +169,15 @@ irm https://github.com/shooter-git/holo-desk/releases/latest/download/install.ps
 ```
 
 ```sh
-# Linux (wget -qO- … | sh where there's no curl, as on a fresh Ubuntu)
+# Linux
 curl -fsSL https://github.com/shooter-git/holo-desk/releases/latest/download/install.sh | sh
+```
+
+On Linux without curl (a fresh Ubuntu has only wget):
+
+```sh
+# Linux, with wget
+wget -qO- https://github.com/shooter-git/holo-desk/releases/latest/download/install.sh | sh
 ```
 
 It downloads Node, HO[LO] Desk and HO[LO] Engine into a folder of its own (`%LOCALAPPDATA%\HOLO` on

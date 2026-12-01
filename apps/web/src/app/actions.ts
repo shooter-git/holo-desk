@@ -1681,6 +1681,13 @@ export function loadInstruments(written: Project): void {
   loadSampleInstruments(project);
 }
 
+// a pack installed again under its id (or gone): the open song's instruments on it loaded again, as
+// the pack that's there now (the library has let go of what it kept of the other)
+library.onPacksChanged(() => {
+  const p = store.get().project;
+  if (p) loadInstruments(p);
+});
+
 // ---- live routing ----
 
 /**

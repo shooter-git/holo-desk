@@ -5,8 +5,8 @@
  * the context's rate.
  */
 import type { InstrumentManifest } from '@holo/engine';
-
-const CACHE = 'holo-samples-v1';
+import { fetchPackFile, forgetCache, forgetLegacy, LEGACY_CLOCK, StalePack } from './pack-fetch.ts';
+import { askOf, cacheNamed, LEGACY_CACHE, PACK_META, type PackInstall } from './pack-urls.ts';
 
 /** Sample files on their way at once, the whole library over (a song opens many instruments at once). */
 const IN_FLIGHT = 6;
@@ -15,10 +15,15 @@ const IN_FLIGHT = 6;
 const decoded = new Map<string, Promise<[Float32Array, Float32Array]>>();
 
 /** An instrument's map as the studio reads it: what the engine plays, and what the studio shows of it. */
-export type InstrumentMap = InstrumentManifest & {
-  /** Its name in the Library ("Rock Kit"). */
-  title?: string;
-};
+export type InstrumentMap = InstrumentManifest &
+  PackInstall & {
+    /** Its name in the Library ("Rock Kit"). */
+    title?: string;
+    /** The sha256 of each file it plays, by path (their addresses), where it's known. */
+    hashes?: Record<string, string>;
+    /** What a page holds of it: another once its map or its files are. */
+    stamp?: string;
+  };
 
 /** An instrument's manifest (with its Performance data), fetched once. */
 const manifests = new Map<string, Promise<InstrumentMap>>();
@@ -77,35 +82,286 @@ function turn(priority: number): Promise<() => void> {
   });
 }
 
-/** A pack's file, from the device's cache when it has it (else fetched and kept there). */
-/** Let go of a pack's files kept on this device (it was removed): how many went. */
-export async function forgetPackFiles(pack: string): Promise<number> {
-  if (!('caches' in globalThis)) return 0;
-  try {
-    const cache = await caches.open(CACHE);
-    const prefix = `/packs/${encodeURIComponent(pack)}/`;
-    let n = 0;
-    for (const req of await cache.keys()) {
-      if (new URL(req.url).pathname.startsWith(prefix) && (await cache.delete(req))) n++;
-    }
-    return n;
-  } catch {
-    return 0;
+// ---- what the library says of each pack ----
+
+/** Which install of each pack this is, as the library last listed them (each install's files kept apart). */
+const gens = new Map<string, string>();
+/** Each pack's spaces' sha256, by name (their addresses), as the library last listed them. */
+const impulseHashes = new Map<string, Record<string, string>>();
+/** The stamp of what this page holds of each instrument (its map, its decoded files), by `pack/name`. */
+const held = new Map<string, string>();
+/** The same of each space, by `pack/name`. */
+const heldSpaces = new Map<string, string>();
+/** The caches of each pack's other installs this device has (what's in them is moved over as it's asked for). */
+const others = new Map<string, string[]>();
+/** Each pack's caches deleted so many times: a file fetched before isn't kept after (its cache isn't made again for it). */
+const generations = new Map<string, number>();
+const generation = (pack: string) => generations.get(pack) ?? 0;
+const letGo = (pack: string) => generations.set(pack, generation(pack) + 1);
+
+/** What a worker needs of the library (it has none): each pack's install, the caches of its others, its spaces' sha256. */
+export const packImpulses = (): {
+  impulses: Record<string, Record<string, string>>;
+  gens: Record<string, string>;
+  others: Record<string, string[]>;
+} => ({
+  impulses: Object.fromEntries(impulseHashes),
+  gens: Object.fromEntries(gens),
+  others: Object.fromEntries(others),
+});
+
+/** How a pack's space is asked for: by its sha256, as the library lists it (none yet: as it is). */
+export function impulseAsk(pack: string, name: string): { h?: string } {
+  const h = impulseHashes.get(pack)?.[name];
+  return h ? { h } : {};
+}
+
+/** Called when the server says a pack's file isn't the one the page asked by (the library asks for the list again). */
+let stale: (pack: string) => void = () => undefined;
+export function onStalePack(fn: (pack: string) => void): void {
+  stale = fn;
+}
+/** The server said a pack's file is another now (a space's worker found it). */
+export const stalePack = (pack: string): void => stale(pack);
+
+/** Lets go of what this page holds of an instrument (`pack/name`): its map, and the files it decoded. */
+export function forgetInstrument(key: string): void {
+  const map = known.get(key);
+  manifests.delete(key);
+  known.delete(key);
+  held.delete(key);
+  if (map) {
+    const pack = key.slice(0, key.indexOf('/'));
+    const files = new Set(map.zones.map((z) => `${pack}/${z.file}`));
+    for (const k of [...decoded.keys()]) if (files.has(k.slice(0, k.lastIndexOf('#')))) decoded.delete(k);
   }
 }
 
-export async function packFileData(pack: string, file: string, priority = 1): Promise<ArrayBuffer> {
-  const url = `/packs/${encodeURIComponent(pack)}/files/${file.split('/').map(encodeURIComponent).join('/')}`;
+/** Lets go of what this page holds of a pack: its maps, its decoded files (what it has now is fetched next). */
+export function forgetHeld(pack: string): void {
+  const prefix = `${pack}/`;
+  for (const k of [...manifests.keys()]) if (k.startsWith(prefix)) manifests.delete(k);
+  for (const k of [...known.keys()]) if (k.startsWith(prefix)) known.delete(k);
+  for (const k of [...decoded.keys()]) if (k.startsWith(prefix)) decoded.delete(k);
+  for (const k of [...held.keys()]) if (k.startsWith(prefix)) held.delete(k);
+}
+
+/** The device's caches of packs' files, by name (the names alone: what's in them is never looked through). */
+async function packCaches(): Promise<{ name: string; pack: string; gen: string }[]> {
+  if (!('caches' in globalThis)) return [];
+  try {
+    return (await caches.keys()).flatMap((name) => {
+      const of = cacheNamed(name);
+      return of ? [{ name, ...of }] : [];
+    });
+  } catch {
+    return [];
+  }
+}
+
+/** Where the time a cache stopped being an install the library lists is kept. */
+const goneKey = (name: string) => `/gone/${encodeURIComponent(name)}`;
+
+/** Let go of what this device kept of a pack (it was removed here): every install's. How many caches went. */
+export async function forgetPackFiles(pack: string): Promise<number> {
+  forgetHeld(pack);
+  letGo(pack);
+  others.delete(pack);
+  let n = 0;
+  const meta = 'caches' in globalThis ? await caches.open(PACK_META).catch(() => null) : null;
+  for (const c of await packCaches())
+    if (c.pack === pack) {
+      forgetCache(c.name);
+      if (await caches.delete(c.name).catch(() => false)) n++;
+      await meta?.delete(goneKey(c.name)).catch(() => false);
+    }
+  return n;
+}
+
+/**
+ * How long a pack's other install's cache is kept once it isn't the one listed (what's in it is moved
+ * over as it's asked for: a file no song played for a while still comes from the device, not again).
+ */
+const OTHER_KEPT = 60 * 24 * 3600 * 1000;
+/** How long the caches of a pack the library doesn't list are kept (a list without it may be a moment's). */
+const ABSENT_KEPT = 60 * 24 * 3600 * 1000;
+/** How full the device's storage for this studio may be before what's kept of other installs goes sooner. */
+const FULL = 0.8;
+
+/**
+ * Each cache of a pack's that isn't the install listed: its clock started the first time that's seen,
+ * and deleted, by its name, once it has run (OTHER_KEPT, or ABSENT_KEPT for a pack not listed), or
+ * sooner, the longest gone first, while the device's storage for this studio is more than FULL. A cache
+ * that's the install listed again has its clock let go of.
+ */
+async function tendCaches(listed: ReadonlyMap<string, string>): Promise<void> {
+  if (!('caches' in globalThis)) return;
+  try {
+    const all = await packCaches();
+    const meta = await caches.open(PACK_META);
+    const now = Date.now();
+    others.clear();
+    /** The caches that aren't the install listed, and since when. */
+    const gone: { name: string; pack: string; gen: string; since: number }[] = [];
+    for (const c of all) {
+      const gen = listed.get(c.pack);
+      if (gen === c.gen) {
+        await meta.delete(goneKey(c.name));
+        continue;
+      }
+      const since = Number(await (await meta.match(goneKey(c.name)))?.text());
+      if (!Number.isFinite(since) || since <= 0) await meta.put(goneKey(c.name), new Response(String(now)));
+      else if (now - since > (gen === undefined ? ABSENT_KEPT : OTHER_KEPT)) {
+        // (what's on its way of a pack not listed isn't kept after: its cache isn't made again; a listed
+        // pack's files on their way go to the install listed, whose cache stays)
+        if (gen === undefined) letGo(c.pack);
+        forgetCache(c.name);
+        await caches.delete(c.name);
+        await meta.delete(goneKey(c.name));
+        continue;
+      }
+      gone.push({ ...c, since: Number.isFinite(since) && since > 0 ? since : now });
+      if (gen !== undefined) others.set(c.pack, [...(others.get(c.pack) ?? []), c.name]);
+    }
+    // the device's storage nearly full: what was kept before files were kept by what they are goes
+    // first (nothing in it is any install's: a file asked for again comes from the server), then what's
+    // kept of other installs, the longest gone first
+    if ((await caches.has(LEGACY_CACHE)) && (await fuller(FULL))) {
+      forgetLegacy();
+      await caches.delete(LEGACY_CACHE);
+      await meta.delete(LEGACY_CLOCK.key);
+    }
+    gone.sort((x, y) => x.since - y.since);
+    while (gone.length && (await fuller(FULL))) {
+      const c = gone.shift() as (typeof gone)[number];
+      if (!listed.has(c.pack)) letGo(c.pack);
+      forgetCache(c.name);
+      await caches.delete(c.name);
+      await meta.delete(goneKey(c.name));
+      const left = (others.get(c.pack) ?? []).filter((n) => n !== c.name);
+      if (left.length) others.set(c.pack, left);
+      else others.delete(c.pack);
+    }
+  } catch {
+    // (asked again next time)
+  }
+}
+
+/** Whether the device's storage for this studio is fuller than `share` of what it may use (false: it doesn't say). */
+async function fuller(share: number): Promise<boolean> {
+  try {
+    const e = await navigator.storage?.estimate?.();
+    return Boolean(e?.quota && e.usage !== undefined && e.usage / e.quota > share);
+  } catch {
+    return false;
+  }
+}
+
+/** How long the old cache is kept once nothing has come from it (pack-fetch.ts takes from it). */
+const LEGACY_KEPT = 30 * 24 * 3600 * 1000;
+
+/**
+ * The old cache (files kept by their plain addresses, before they were kept by what they are): each
+ * file is taken from it once, as it's asked for, so a device fetches nothing it had. It goes once
+ * nothing has come from it for a month (its clock starts the first time this is asked).
+ */
+async function tendLegacy(): Promise<void> {
+  if (!('caches' in globalThis)) return;
+  try {
+    if (!(await caches.has(LEGACY_CACHE))) return;
+    const clock = await caches.open(LEGACY_CLOCK.cache);
+    const at = Number(await (await clock.match(LEGACY_CLOCK.key))?.text());
+    if (!Number.isFinite(at) || at <= 0) await clock.put(LEGACY_CLOCK.key, new Response(String(Date.now())));
+    else if (Date.now() - at > LEGACY_KEPT) {
+      forgetLegacy();
+      await caches.delete(LEGACY_CACHE);
+      await clock.delete(LEGACY_CLOCK.key);
+    }
+  } catch {
+    // (asked again next time)
+  }
+}
+
+/** A pack as the library lists it, as far as what a device holds and keeps of it goes. */
+export type ListedPack = { id: string } & PackInstall & {
+    instruments?: readonly { name: string; stamp?: string }[];
+    impulses?: readonly { name: string; h?: string; stamp?: string }[];
+  };
+
+/**
+ * The packs the server has now (the library's list). An instrument or space whose stamp isn't the one
+ * this page holds of it has what the page holds of it let go (its map, its decoded files: its files may
+ * be others), and is said (`changed`, `spaces`); one of a pack not listed before is said too (`arrived`:
+ * what failed of it while it wasn't here may load now). Instruments of the same pack that didn't change
+ * are left as they are (one added by a song file changes nothing of the others). A pack that isn't listed
+ * (removed elsewhere, or the list came before the data folder did) has only what the page holds let go:
+ * what this device kept of it goes after a while, and of an install that isn't the one listed, after a
+ * shorter one (both by their caches' names).
+ */
+export async function followPacks(
+  list: readonly ListedPack[],
+): Promise<{ changed: string[]; spaces: string[]; arrived: string[] }> {
+  const changed: string[] = [];
+  const spaces: string[] = [];
+  const arrived: string[] = [];
+  const listed = new Map<string, string>();
+  for (const p of list) {
+    if (!gens.has(p.id)) arrived.push(p.id);
+    if (p.gen) {
+      listed.set(p.id, p.gen);
+      gens.set(p.id, p.gen);
+    }
+    impulseHashes.set(p.id, Object.fromEntries((p.impulses ?? []).flatMap((i) => (i.h ? [[i.name, i.h]] : []))));
+    for (const i of p.instruments ?? []) {
+      if (!i.stamp) continue;
+      const key = `${p.id}/${i.name}`;
+      const was = held.get(key);
+      if (was !== undefined && was !== i.stamp) {
+        changed.push(key);
+        forgetInstrument(key);
+      }
+      held.set(key, i.stamp);
+    }
+    for (const i of p.impulses ?? []) {
+      if (!i.stamp) continue;
+      const key = `${p.id}/${i.name}`;
+      const was = heldSpaces.get(key);
+      if (was !== undefined && was !== i.stamp) spaces.push(key);
+      heldSpaces.set(key, i.stamp);
+    }
+  }
+  const ids = new Set(list.map((p) => p.id));
+  for (const id of [...gens.keys()])
+    if (!ids.has(id)) {
+      gens.delete(id);
+      impulseHashes.delete(id);
+      forgetHeld(id);
+      for (const k of [...heldSpaces.keys()]) if (k.startsWith(`${id}/`)) heldSpaces.delete(k);
+    }
+  await tendCaches(listed);
+  await tendLegacy();
+  return { changed, spaces, arrived };
+}
+
+/**
+ * A pack's file, from the device's cache when it has it (else fetched and kept there): asked for by its
+ * sha256 as `map` says it (the instrument's map it's of), kept with its pack's install as the library
+ * lists it. The server saying it's another file now asks for the library again.
+ */
+export async function packFileData(
+  pack: string,
+  file: string,
+  priority = 1,
+  map: { hashes?: Record<string, string>; gen?: string } | null = null,
+): Promise<ArrayBuffer> {
+  const ask = askOf(pack, file, map?.hashes, gens.get(pack) ?? map?.gen);
+  const since = generation(pack);
   const release = await turn(priority);
   try {
-    const cache = 'caches' in globalThis ? await caches.open(CACHE).catch(() => null) : null;
-    let response = cache ? await cache.match(url) : undefined;
-    if (!response) {
-      response = await fetch(url);
-      if (!response.ok) throw new Error(`Missing sample ${file}`);
-      if (cache) await cache.put(url, response.clone()).catch(() => undefined);
-    }
-    return await response.arrayBuffer();
+    return await fetchPackFile(ask, { still: () => generation(pack) === since, others: others.get(pack) ?? [] });
+  } catch (err) {
+    if (err instanceof StalePack) stale(pack);
+    throw err;
   } finally {
     release();
   }
@@ -207,19 +463,25 @@ export function channelData(audio: AudioBuffer, channel: number, start: number, 
   return data.slice(start, end);
 }
 
-/** Lets go of a pack's decoded sample files, at every rate (a Performance instrument no part plays any more). */
+/** Lets go of a pack's decoded sample files, at every rate and of every sha256 (a Performance instrument no part plays any more). */
 export function forgetSampleFiles(pack: string, files: Iterable<string>): void {
   const names = new Set([...files].map((f) => `${pack}/${f}`));
-  for (const key of [...decoded.keys()]) if (names.has(key.slice(0, key.lastIndexOf('@')))) decoded.delete(key);
+  for (const key of [...decoded.keys()]) if (names.has(key.slice(0, key.lastIndexOf('#')))) decoded.delete(key);
 }
 
-/** A pack's sample file, decoded (the decoder resamples it to the context's rate). */
-export function sampleFile(pack: string, file: string, ctx: BaseAudioContext): Promise<[Float32Array, Float32Array]> {
-  const key = `${pack}/${file}@${ctx.sampleRate}`;
+/** A pack's sample file, decoded (the decoder resamples it to the context's rate); `map`: the instrument's map it's of. */
+export function sampleFile(
+  pack: string,
+  file: string,
+  ctx: BaseAudioContext,
+  map: { hashes?: Record<string, string>; gen?: string } | null = null,
+): Promise<[Float32Array, Float32Array]> {
+  const ask = askOf(pack, file, map?.hashes);
+  const key = `${pack}/${file}#${ask.h ?? ''}@${ctx.sampleRate}`;
   let d = decoded.get(key);
   if (!d) {
     d = (async () => {
-      const audio = await ctx.decodeAudioData(await packFileData(pack, file));
+      const audio = await ctx.decodeAudioData(await packFileData(pack, file, 1, map));
       const left = channelData(audio, 0, 0, audio.length);
       const right = audio.numberOfChannels > 1 ? channelData(audio, 1, 0, audio.length) : left;
       return [left, right] as [Float32Array, Float32Array];

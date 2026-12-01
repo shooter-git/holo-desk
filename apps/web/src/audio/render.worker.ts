@@ -6,6 +6,8 @@
 
 import { encodeWav, type RenderSource, renderSession } from '@holo/engine';
 import type { Project } from '@holo/session';
+import { fetchPackFile, fetchSpace } from './pack-fetch.ts';
+import { askOf, impulseUrl } from './pack-urls.ts';
 
 interface Job {
   project: Project;
@@ -14,9 +16,14 @@ interface Job {
   to: number;
   tail: number;
   format: 'pcm24' | 'float32';
+  /** Each pack's spaces' sha256 (their addresses), as the page's library lists them. */
+  impulses?: Record<string, Record<string, string>>;
+  /** Which install of each pack the page's library lists (where its files are kept). */
+  gens?: Record<string, string>;
+  /** The caches of each pack's other installs on this device (what's in them is moved over). */
+  others?: Record<string, string[]>;
 }
 
-const SAMPLES = 'holo-samples-v1';
 const AUDIO = 'holo-audio-v1';
 
 async function cached(cacheName: string, url: string): Promise<Uint8Array> {
@@ -30,20 +37,33 @@ async function cached(cacheName: string, url: string): Promise<Uint8Array> {
   return new Uint8Array(await res.arrayBuffer());
 }
 
-const path = (s: string) => s.split('/').map(encodeURIComponent).join('/');
-
 self.onmessage = async (e: MessageEvent<Job>) => {
   const job = e.data;
+  // (a pack's files asked for by their sha256, as its instruments' maps say them)
+  const hashes = new Map<string, Record<string, string>>();
   const source: RenderSource = {
     async instrument(pack, name) {
       const res = await fetch(`/api/packs/${encodeURIComponent(pack)}/instruments/${encodeURIComponent(name)}`);
       if (!res.ok) throw new Error(`No instrument ${pack}/${name}`);
-      return res.json();
+      const map = (await res.json()) as Awaited<ReturnType<RenderSource['instrument']>> & {
+        hashes?: Record<string, string>;
+      };
+      if (map.hashes) hashes.set(pack, { ...hashes.get(pack), ...map.hashes });
+      return map;
     },
-    sample: (pack, file) => cached(SAMPLES, `/packs/${encodeURIComponent(pack)}/files/${path(file)}`),
+    // (kept where the page keeps them, but never in a cache the page has let go of: a pack removed meanwhile)
+    sample: async (pack, file) =>
+      new Uint8Array(
+        await fetchPackFile(askOf(pack, file, hashes.get(pack), job.gens?.[pack]), {
+          create: false,
+          others: job.others?.[pack] ?? [],
+        }),
+      ),
     audio: (file) => cached(AUDIO, `/api/projects/${job.project.id}/files/${file}`),
-    impulse: (pack, name) =>
-      cached(SAMPLES, `/api/packs/${encodeURIComponent(pack)}/impulses/${encodeURIComponent(name)}`),
+    impulse: async (pack, name) => {
+      const h = job.impulses?.[pack]?.[name];
+      return new Uint8Array(await fetchSpace(impulseUrl(pack, name, h), pack, h));
+    },
   };
   try {
     const out = await renderSession(job.project, source, {

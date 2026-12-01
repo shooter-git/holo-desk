@@ -404,6 +404,11 @@ async function onMessage(msg: Record<string, unknown>): Promise<void> {
       listening = Date.now() + Number(msg.ms ?? 0);
       toast('The AI is listening: play something', 'info', Number(msg.ms ?? 4000));
       return;
+    case 'packs':
+      // the host's packs changed (one installed, removed, or brought by a song file, from any device): the
+      // library's list again, and what this page holds of a pack that's another install now let go
+      library.refreshSoon();
+      return;
     case 'saved':
       // saved somewhere else: the agent's changes saved there while this studio was away come in as
       // its job's step; anyone else's open as the song now is (or this studio's own unsaved changes
@@ -786,6 +791,9 @@ async function checkBuild(): Promise<void> {
   }
 }
 
+/** Whether the socket has been open before (one opening again is a reconnect). */
+let wasOnline = false;
+
 export function connectLive(): void {
   enabled = true;
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
@@ -798,6 +806,10 @@ export function connectLive(): void {
     void checkBuild();
     hello();
     report();
+    // back after a while away (a phone in the background, the host restarted): the packs may have
+    // changed meanwhile, and the server's word of it went to no one
+    if (wasOnline) library.refreshSoon();
+    wasOnline = true;
     // how the agent stands now (turned on or off, this device let go, the host restarted, while away)
     void catchUp().then(jobEffects);
   };

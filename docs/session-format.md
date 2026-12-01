@@ -445,7 +445,8 @@ it. It's worked out from what the pack holds (its id, its map, and the sha256 of
 hashed before the packs' turn), so a copy of the folder made before that first song file gets the same
 one, and a pack that sounds otherwise another. Where the map can't be written (a folder HO[LO] may only
 read), the song file carries the uid all the same, worked out again the next time. No two packs here
-ever have one uid (a uid is which pack it is, what the studio may keep a pack's samples by).
+ever have one uid (a uid is which pack it is: the studio lets go of what it kept of another pack under
+the same id by it, and keeps a pack's samples by their own sha256).
 
 Each file goes in at its path as every computer keeps it (`portablePaths`). A path every computer keeps
 as it is keeps it. In one that isn't, each part that isn't has what Windows refuses made `_`, its dots

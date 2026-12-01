@@ -85,6 +85,10 @@ vi.mock('../src/audio/pack-files.ts', () => ({
   channelData: () => new Float32Array(10),
   channelPcm: () => new Int16Array(10),
   pcmChannel: () => new Float32Array(10),
+  // (what the library says of each pack: no list asked for here)
+  onStalePack: () => undefined,
+  followPacks: async () => ({ changed: [], spaces: [], arrived: [] }),
+  forgetHeld: () => undefined,
 }));
 
 const { SampleLibrary } = await import('../src/audio/samples.ts');

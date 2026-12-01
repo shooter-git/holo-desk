@@ -634,6 +634,64 @@ and hands them to the audio thread (transferred, not copied). Files are kept in 
 storage, so the next load needs no network. Zones that play the same stretch of one file (a drum on two
 pads) share one copy.
 
+**What a device keeps of a pack**, and by what, so it never plays one file's bytes as another's, and
+never fetches again a file it has. Every pack's files are known by their sha256, and a file is asked
+for at `?h=<sha256>`, as each instrument's map says it. A pinned pack's come from the pinned map the
+installed one was written from (`installedPinnedFiles` in `apps/server/src/pack-install.ts`: the
+lock's own, or an older lock's, found through an index of the maps' folder read once). Any other's (a
+pack of your own, or a pinned pack with no pinned map of it here) are worked out on the server
+(`apps/server/src/pack-hashes.ts`): by the importers as they write them (a song file's packs and the
+Library's import, hashed as they're unpacked, so they're known when the import answers; `pnpm packs
+import`, before it ends), and the rest by a background reader off the server's thread
+(`hash-worker.ts`), one file at a time with a rest after each, an instrument just asked for first.
+Nothing waits for it: a file whose sha256 isn't known yet is left out of its instrument's map (a
+device fetches it as it is and keeps nothing of it), the packs' list never waits, and a pinned file is
+served without being read through for it (the device checks the bytes it gets). They're kept beside
+the packs, a file per pack named by its folder (`pack-hashes/<folder>.jsonl`), by each file's path in
+the pack, appended to (a line cut short by a stop costs only itself), written whole again only once it
+holds many more lines than files, and removed with the pack. A file's sha256 holds while its size and
+write time do (a copy or a move of the data folder keeps them); a file whose change time has changed
+too (its inode isn't asked: some network file systems number files afresh at each mount), or that was
+read just as it changed, is read again in the background, and read through as it's served (one file,
+ahead of everything else) before an address of it is answered. At start, the packs are read again
+after their maps are checked only if a map changed or a pinned pack was read before its map was here. Nothing is written to a pack for it. An address that is a file's sha256, known for a
+file nothing has written to since, is answered for good (`immutable`). One that isn't the file's now (a
+page still on an older map, or a file written since) is refused (409): the page asks for the list again
+(`library.refresh`, at most a few times a minute for a pack) rather than keep those bytes under it.
+
+The studio (`apps/web/src/audio/pack-fetch.ts` and `pack-files.ts`, the same code in the bounce's
+worker) keeps each install of a pack in a cache of its own, `holo-pack:<id>@<gen>`, each file by its
+sha256 alone, so a file renamed is still the one kept. The install (`gen`) is a pinned pack's set of
+files' sha256 (the same through a map brought up to date), a pack of your own's uid, else its map's
+hash. A file is kept only once its bytes are checked against its sha256, and bytes asked for by a sha256
+they aren't are never played as it, kept or not: the server saying they're that sha256's refuses them
+(the list is asked for again); saying they're other bytes (a pinned pack installed from a folder of
+other files), or not knowing yet, plays them and keeps nothing. Bytes the server vouches for are put as
+they come (and taken out again should they not check); any other, only once checked. Fetches use `no-store`, so the browser's
+own cache keeps no second copy. Nothing is copied that needn't be: the first to ask for a file takes its
+bytes (only someone asking meanwhile gets a copy), what's kept is put as the response it came in, and
+only so many bytes are being kept at once. Another install of a pack has what's still the same moved
+over from the old install's cache as it's asked for; that cache is deleted, by its name, two months
+after it stopped being the one listed, as are a pack's caches two months after the library stopped
+listing it (a list without it may be a moment's), or sooner, the longest gone first, while the device's
+storage for the studio is more than 80% full. A pack removed here has its caches deleted at once, and a bounce's
+worker never makes a cache again. Deleting is always by the cache's name, never by looking through
+what's in it (Chromium can't list a cache of some 16,000 entries or more). The server tells every open
+studio when its packs may have changed (`packs`, after each scan), and the studio asks for the list
+again then, and whenever its live connection opens again (a phone back from the background). What a
+page holds is let go of instrument by instrument: an instrument whose stamp changed (its map, or its
+files) has its map, its decoded files and the audio thread's instrument let go, and loads again; the
+others of its pack are left alone (one added by a song file, or a uid written, changes none of them). A
+pack that comes (installed from another device) has what failed of it while it wasn't here loaded
+again, and the line saying it isn't installed goes. A pack the list doesn't name has only what the page
+holds let go. What a device kept before (`holo-samples-v1`, by plain addresses) is taken over once,
+file by file as it's asked for, never looked through, and only if its bytes are the file's sha256's (a
+file whose sha256 isn't known yet is played from it if the server says it's the file there now: asked
+with `Cache-Control: max-age=0`, as a browser's own `no-cache` would have the whole file sent). It
+goes once nothing has come from it for a month, or first, before any install's cache, while the device's
+storage for the studio is more than 80% full. A device opening the studio the first time after this
+fetches nothing it had.
+
 **A render loads the samples its song can sound** (`packages/engine/src/played.ts`): a bounce, in the
 page or on the host, `holo render-audio`, a measurement, a creation's build. A big sampled
 instrument is thousands of zones, gigabytes once decoded, and a song plays a few dozen keys of it.
@@ -719,7 +777,7 @@ each pack's size first) or `pnpm packs install`, from their pinned source:
 
 **Remove** (`DELETE /api/packs/:id`, or `pnpm packs remove`) frees a pack's folder. The Library first
 names the songs that play it (`GET /api/packs/:id/songs`), and clears the pack's files from this
-device's cache.
+device's cache; another device keeps them until a pack of that id is installed again (above).
 
 **Palettes.** A pack may also carry ready-made sounds (`sounds`, typed in
 `packages/session/src/palettes.ts`): each an instrument (a pack's, or a synth with its knobs set), the

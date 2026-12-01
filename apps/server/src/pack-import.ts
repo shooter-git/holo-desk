@@ -1652,7 +1652,11 @@ export function instrumentFromKit(
  * gigabytes is never in memory; a deflated entry is inflated whole (a sample is never near that big), a
  * stored one copied a megabyte at a time.
  */
-export function extractZip(zipPath: string, dest: string): void {
+/**
+ * A ZIP unpacked into `dest`. `onFile`: each file's path as unpacked and its sha256, worked out from the
+ * bytes as they're written (the files needn't be read again for it).
+ */
+export function extractZip(zipPath: string, dest: string, onFile?: (path: string, sha: string) => void): void {
   const zip = openZip(zipPath);
   try {
     const root = resolve(dest);
@@ -1663,12 +1667,14 @@ export function extractZip(zipPath: string, dest: string): void {
       if (!out.startsWith(root + sep)) throw new Error(`Refusing ${name}: it points outside the pack`);
       if (flags & 1) throw new Error(`${name} is encrypted: unpack the ZIP yourself and import the folder`);
       mkdirSync(dirname(out), { recursive: true });
+      const hash = onFile ? createHash('sha256') : null;
       if (method === 0) {
         const to = openSync(out, 'w');
         try {
           for (let done = 0; done < compressed; ) {
             const chunk = zip.read(data + done, Math.min(1 << 20, compressed - done));
             writeSync(to, chunk);
+            hash?.update(chunk);
             done += chunk.length;
           }
         } finally {
@@ -1678,7 +1684,9 @@ export function extractZip(zipPath: string, dest: string): void {
         const body = inflateRawSync(zip.read(data, compressed));
         if (body.length !== length) throw new Error(`Damaged ZIP file (${name})`);
         writeFileSync(out, body);
+        hash?.update(body);
       } else throw new Error(`${name} uses a ZIP compression this importer doesn't read (method ${method})`);
+      if (hash && onFile) onFile(out, hash.digest('hex'));
     }
   } finally {
     zip.close();
@@ -1782,6 +1790,8 @@ export function importFolder(
     from?: string;
     trim?: boolean | TrimOptions;
     log?: (line: string) => void;
+    /** Each sample put into the pack: where it was, and its path in the pack. */
+    placed?: (source: string, rel: string) => void;
   },
 ): Pack {
   const name = opts.name ?? basename(source).replace(/\.(zip)$/i, '');
@@ -2515,7 +2525,7 @@ function writeOwnPack(
   instruments: PackInstrument[],
   source: string,
   packsDir: string,
-  opts: { id?: string; name: string; license?: string },
+  opts: { id?: string; name: string; license?: string; placed?: (source: string, rel: string) => void },
   from: string,
 ): Pack {
   const name = opts.name;
@@ -2547,7 +2557,10 @@ function writeOwnPack(
       for (const z of inst.zones) {
         const rel = portable.get(rels.get(z.file) as string) as string;
         const dest = join(target, rel);
-        if (!existsSync(dest)) placeSample(z.file, dest);
+        if (!existsSync(dest)) {
+          placeSample(z.file, dest);
+          opts.placed?.(z.file, rel);
+        }
         z.file = rel;
       }
     }

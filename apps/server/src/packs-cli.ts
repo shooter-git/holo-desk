@@ -44,6 +44,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { basename, dirname, join, resolve } from 'node:path';
 import { formatLock, LOCK_FILE, lockAt, PackMaps, readLock } from '@holo/music';
 import { loadConfig } from './config.ts';
+import { hashWritten } from './pack-hashes.ts';
 import { extractZip, importBfd, importFolder, importPrograms, PRIVATE_AUDIO_NOTE } from './pack-import.ts';
 import {
   availablePacks,
@@ -57,7 +58,7 @@ import {
   shippedMaps,
   tidyRenamed,
 } from './pack-install.ts';
-import type { Pack } from './packs.ts';
+import { type Pack, packFileList } from './packs.ts';
 
 const config = loadConfig();
 const packsDir = join(config.dataDir, 'packs');
@@ -191,7 +192,7 @@ async function main(): Promise<void> {
           log: (line) => console.log(`  ${line}`),
         },
       );
-      imported(pack);
+      await imported(pack);
       await rescan();
       return;
     }
@@ -215,7 +216,7 @@ async function main(): Promise<void> {
         ...(trim ? { trim } : {}),
         log: (line) => console.log(`  ${line}`),
       });
-      imported(pack);
+      await imported(pack);
     } finally {
       if (temp) rmSync(temp, { recursive: true, force: true });
     }
@@ -236,7 +237,7 @@ async function main(): Promise<void> {
       process.exitCode = 1;
       return;
     }
-    imported(r.pack);
+    await imported(r.pack);
     await rescan();
     return;
   }
@@ -276,7 +277,9 @@ async function main(): Promise<void> {
 }
 
 /** What an import made, and what becomes of a private pack's sound in a song. */
-function imported(pack: Pack): void {
+async function imported(pack: Pack): Promise<void> {
+  // its files' sha256 worked out as written (a pack's files are kept on devices by them)
+  await hashWritten(config.dataDir, pack.id, join(packsDir, pack.id, pack.root || 'samples'), packFileList(pack));
   console.log(
     `Imported "${pack.name}" as ${pack.id}: ${pack.instruments
       .map((i) => `${i.title} (${i.zones.length}${i.mics?.length ? `, ${i.mics.length} microphones` : ''})`)

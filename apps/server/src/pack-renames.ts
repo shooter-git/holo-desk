@@ -707,13 +707,22 @@ export class MovedFiles {
   private readonly failed = new Map<string, string>();
   private readonly said = new Set<string>();
   private readonly log: (line: string) => void;
+  private readonly hash: (path: string) => Promise<string | null>;
 
-  constructor(log: (line: string) => void = () => undefined) {
+  /**
+   * `hash`: how a file's sha256 is worked out (the server's: off its thread, ahead of its background;
+   * else read through here).
+   */
+  constructor(
+    log: (line: string) => void = () => undefined,
+    hash: (path: string) => Promise<string | null> = (path) => hashFile(path).catch(() => null),
+  ) {
     this.log = log;
+    this.hash = hash;
   }
 
   /** The file to answer `rel` with, null for none, or undefined when the pack's moves don't name it. */
-  file(packDir: string, root: string, rel: string): string | null | undefined {
+  async file(packDir: string, root: string, rel: string): Promise<string | null | undefined> {
     const rec = this.record(packDir);
     if (!rec) return undefined;
     const inside = (r: string) => {
@@ -726,9 +735,9 @@ export class MovedFiles {
     if (!here) return null;
     if (asNew) {
       // a new name: its bytes checked first, else its old file's (the same bytes) while that's there
-      if (this.ok(here, asNew[2])) return here;
+      if (await this.ok(here, asNew[2])) return here;
       const old = inside(asNew[0]);
-      if (old && this.ok(old, asNew[2])) return old;
+      if (old && (await this.ok(old, asNew[2]))) return old;
     } else if (isFile(here)) return here;
     // gone, or not its bytes: the names it was moved to since, in turn
     let name = rel;
@@ -738,7 +747,7 @@ export class MovedFiles {
       if (!move) break;
       const p = inside(move[1]);
       if (!p) break;
-      if (this.ok(p, move[2])) return p;
+      if (await this.ok(p, move[2])) return p;
       if (isFile(p)) last = p;
       name = move[1];
     }
@@ -767,8 +776,11 @@ export class MovedFiles {
     return rec;
   }
 
-  /** Whether a file is there with these bytes: read once, then remembered (either way, while it's unchanged). */
-  private ok(path: string, sha256: string): boolean {
+  /**
+   * Whether a file is there with these bytes: read once (off the server's thread, as `hash` does it), then
+   * remembered (either way, while it's unchanged).
+   */
+  private async ok(path: string, sha256: string): Promise<boolean> {
     const key = `${sha256}\0${path}`;
     try {
       const st = statSync(path);
@@ -776,7 +788,7 @@ export class MovedFiles {
       if (this.checked.has(key)) return true;
       const stamp = `${st.size} ${st.mtimeMs} ${st.ctimeMs} ${st.ino}`;
       if (this.failed.get(key) === stamp) return false;
-      if (sha256Of(readFileSync(path)) !== sha256) {
+      if ((await this.hash(path)) !== sha256) {
         this.failed.set(key, stamp);
         return false;
       }

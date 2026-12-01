@@ -442,17 +442,24 @@ line waiting.
 
 ## A song as a file
 
-**Export song** writes the song and its own audio files as one ZIP (`.holo`, docs/session-format.md):
-each audio file streamed in (`ZipWriter.addFile`: read once for its CRC, then copied in pieces), in a
-folder of its own under the data folder, sent and then removed. A song whose audio is more than a song
-file carries (4 GB) isn't written: the studio asks first (`/song/check`) and says why in a toast, and
+**Export song** writes the song, its own audio files and what it plays of your own packs as one ZIP
+(`.holo`, docs/session-format.md): each audio file and sample streamed in (`ZipWriter.addFile`: read
+once for its CRC, then copied in pieces), in a folder of its own under the data folder, sent and then
+removed. A pack is yours when it's installed and `packs.lock.json` doesn't pin it; HO[LO]'s own never go
+in. A song whose audio and samples are more than a song file carries (4 GB) isn't written: the studio
+asks first (`/song/check`) and says why in a toast, and
 the download never takes the page's place. **Import** saves the upload there (refused past 4 GB, by the
 studio and `holo import-song` before they send it, and by the server as it comes: a refusal while it's
 still arriving, too big or out of room, closes the connection, and what's still coming is read and let
 go meanwhile, so the one sending hears it at once), checks it before
 anything is unpacked, unpacks its audio files beside it under new ids, and moves them into the new
 song's folder only as the song is saved (`apps/server/src/song-file.ts`, reading the ZIP through
-`zip-read.ts`, which a sample pack's import uses too). A body that isn't a file to stream (another
+`zip-read.ts`, which a sample pack's import uses too). The packs of your own it carries
+(`apps/server/src/song-packs.ts`) are unpacked there too, and where each goes is decided before
+anything moves: a new pack under its id, the same pack here added to, or a different one's id left alone
+and the carried pack installed under `<id>-2`, the song changed to name it. They're moved in just before
+the song is saved, and taken back (a new pack removed, one added to put back as it was) if it isn't;
+the library then reads its packs again, and the studio asks for its list before it opens the song. A body that isn't a file to stream (another
 content type) is refused (415) before anything is made, here as for a pack's ZIP and an audio upload. A
 refused file, or an import a stop cut short, leaves nothing behind.
 

@@ -967,8 +967,8 @@ export async function buildApp(
     },
   );
 
-  // a song as one file, its audio files with it (song-file.ts): to take it to another computer
-  songFileRoutes(app, { store, dataDir: config.dataDir, audioDir, version });
+  // a song as one file, its audio files and its packs of your own with it (song-file.ts): to take it to another computer
+  songFileRoutes(app, { store, dataDir: config.dataDir, audioDir, version, packs });
 
   /** Where a song's audio file is kept, whatever its ending (null: no such file). */
   const audioPath = (id: string, file: string): string | null => {

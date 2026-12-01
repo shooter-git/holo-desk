@@ -31,6 +31,8 @@ import type { Pack, PackInstrument, Zone } from './packs.ts';
 import { openZip, zipEntries } from './zip-read.ts';
 
 const AUDIO = new Set(['.wav', '.flac', '.ogg', '.mp3']);
+/** The kinds of sample a pack of your own plays (what an import takes in). */
+export const SAMPLE_TYPES: ReadonlySet<string> = AUDIO;
 /** The files a kit's hits are measured from (decoded here); others play, placed by their names alone. */
 const DECODABLE = new Set(['.wav', '.flac']);
 

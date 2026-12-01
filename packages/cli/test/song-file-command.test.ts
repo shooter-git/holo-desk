@@ -2,8 +2,9 @@
  * `holo import-song` says a song file is too big before it sends it (the host would stop taking it
  * part-way, and all the command could say then is that the connection broke).
  */
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { closeSync, mkdtempSync, openSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -33,6 +34,41 @@ describe('holo import-song', () => {
     },
     30_000,
   );
+
+  it('says what it brought: its tracks, audio files and packs of your own', async () => {
+    // a host that takes any song file: the one the command sends is read through, and answered
+    const host = createServer((req, res) => {
+      req.resume();
+      req.on('end', () => {
+        res.writeHead(201, { 'content-type': 'application/json', 'holo-own-packs': '1' });
+        res.end(
+          JSON.stringify({ id: 'prj_new', title: 'Own', tracks: [{}], files: [{ id: 'aud_a' }, { id: 'aud_b' }] }),
+        );
+      });
+    });
+    await new Promise<void>((ok) => host.listen(0, '127.0.0.1', ok));
+    const song = join(dir, 'Own.holo');
+    writeFileSync(song, 'PK');
+    try {
+      const port = (host.address() as { port: number }).port;
+      const out = await new Promise<string>((ok) => {
+        const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', main, 'import-song', song], {
+          env: { ...process.env, HOLO_URL: `http://127.0.0.1:${port}` },
+        });
+        let text = '';
+        child.stdout.on('data', (b: Buffer) => {
+          text += b.toString();
+        });
+        child.stderr.on('data', (b: Buffer) => {
+          text += b.toString();
+        });
+        child.on('close', () => ok(text));
+      });
+      expect(out).toMatch(/Imported "Own" \[prj_new\]: 1 track, 2 audio files, 1 pack of your own/);
+    } finally {
+      host.close();
+    }
+  }, 30_000);
 
   it('asks for a .holo file', () => {
     const notSong = join(dir, 'song.txt');

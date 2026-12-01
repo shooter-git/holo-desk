@@ -190,6 +190,12 @@ export class Packs {
     return found ? this.file(packId, found.file) : null;
   }
 
+  /** An installed pack as it's kept: its map, its folder and its samples' folder (null: none of that id). */
+  loaded(packId: string): { pack: Pack; dir: string; root: string } | null {
+    const found = this.packs.get(packId);
+    return found ? { pack: found.pack, dir: found.dir, root: found.root } : null;
+  }
+
   instrument(packId: string, name: string) {
     const loaded = this.packs.get(packId);
     const inst = loaded?.pack.instruments.find((i) => i.name === name);

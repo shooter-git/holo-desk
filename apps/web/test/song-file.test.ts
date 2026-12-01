@@ -18,12 +18,25 @@ describe('a song file in the Songs dialog', () => {
     });
     const file = new File([new Uint8Array([0x50, 0x4b, 3, 4])], 'Night Window.holo');
     const got = await api.importSong(file);
-    expect(got).toMatchObject({ id: 'prj_new' });
+    expect(got).toEqual({ project: { id: 'prj_new', title: 'Night Window' }, ownPacks: 0 });
     expect(asked).toHaveLength(1);
     expect(asked[0]?.path).toBe('/api/import/song');
     expect(asked[0]?.init.method).toBe('POST');
     expect(asked[0]?.init.body).toBe(file);
     expect(asked[0]?.init.headers).toEqual({ 'content-type': 'application/zip' });
+  });
+
+  it('says how many packs of your own it brought, as the host says', async () => {
+    vi.stubGlobal(
+      'fetch',
+      async () =>
+        new Response(JSON.stringify({ id: 'prj_new', title: 'Own' }), {
+          status: 201,
+          headers: { 'holo-own-packs': '2' },
+        }),
+    );
+    const got = await api.importSong(new File(['PK'], 'Own.holo'));
+    expect(got.ownPacks).toBe(2);
   });
 
   it('says why when the host refuses it', async () => {

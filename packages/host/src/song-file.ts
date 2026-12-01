@@ -24,6 +24,11 @@ export function songFileTooBig(max = SONG_FILE_MAX_BYTES): string {
 /** What's said of one bigger than HO[LO] takes. */
 export const SONG_FILE_TOO_BIG = songFileTooBig();
 
+/** The packs of your own a song file brought, as the studio and the command line say it ("1 pack of your own"). */
+export function ownPacksText(count: number): string {
+  return `${count} ${count === 1 ? 'pack' : 'packs'} of your own`;
+}
+
 /** Why a song file of this size isn't sent, or null when it may be. */
 export function songFileSizeProblem(bytes: number, max = SONG_FILE_MAX_BYTES): string | null {
   return bytes > max ? songFileTooBig(max) : null;

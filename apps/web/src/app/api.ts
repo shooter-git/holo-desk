@@ -218,17 +218,28 @@ export const api = {
    * A song file (.holo, from Export song on another computer): a new song here, with its recordings. One
    * too big is refused here, with the host's words, rather than cut off part-way through sending.
    */
-  importSong: (file: File) => {
+  importSong: async (file: File): Promise<{ project: Project; ownPacks: number }> => {
     const tooBig = songFileSizeProblem(file.size);
-    if (tooBig) return Promise.reject(new Error(tooBig));
-    return call<Project>('/api/import/song', {
+    if (tooBig) throw new Error(tooBig);
+    const res = await fetch('/api/import/song', {
       method: 'POST',
       body: file,
       headers: { 'content-type': 'application/zip' },
     });
+    const text = await res.text();
+    const body = text ? (JSON.parse(text) as unknown) : null;
+    if (!res.ok)
+      throw new ApiError(
+        (body as { error?: string } | null)?.error ?? `${res.status} ${res.statusText}`,
+        res.status,
+        body,
+      );
+    // (the packs of your own it brought, installed here or found here already)
+    return { project: body as Project, ownPacks: Number(res.headers.get('holo-own-packs')) || 0 };
   },
-  /** Whether a song can be written as a song file (its size; else why not, as an error). */
-  songFileCheck: (id: string) => call<{ bytes: number; missing: number }>(`/api/projects/${id}/song/check`),
+  /** Whether a song can be written as a song file (its size, the audio it lacks and the packs of your own it carries; else why not, as an error). */
+  songFileCheck: (id: string) =>
+    call<{ bytes: number; missing: number; packs: number }>(`/api/projects/${id}/song/check`),
   creations: () => call<Creation[]>('/api/creations'),
   openPiece: (creation: string, piece: string, mode: 'new' | 'replace' = 'replace') =>
     call<Project>(`/api/creations/${creation}/pieces/${piece}/open`, {

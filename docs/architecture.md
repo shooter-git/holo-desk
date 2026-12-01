@@ -440,6 +440,14 @@ outside HO[LO]): it sends its agent token with the request, and the host, when t
 sends it a notice by the rule the agent's follow. A tap opens HO[LO] on the song, with the bounce's
 line waiting.
 
+## A song as a file
+
+**Export song** writes the song and its own audio files as one ZIP (`.holo`, docs/session-format.md),
+in a folder of its own under the data folder, sent and then removed; **Import** saves the upload there
+(refused past 4 GB), checks it before anything is unpacked, and makes it a new song, its audio files
+streamed into the new song's folder (`apps/server/src/song-file.ts`, reading the ZIP through
+`zip-read.ts`, which a sample pack's import uses too). A file that's refused leaves nothing behind.
+
 ## A recording's waveform
 
 A recording is drawn from its peaks: the lowest and the highest value of every 256 frames. The host

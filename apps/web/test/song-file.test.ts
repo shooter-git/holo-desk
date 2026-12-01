@@ -1,0 +1,36 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { IMPORT_ACCEPT } from '../src/app/actions.ts';
+import { api } from '../src/app/api.ts';
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('a song file in the Songs dialog', () => {
+  it('is one of the files its import takes, with MIDI and MusicXML', () => {
+    const kinds = IMPORT_ACCEPT.split(',');
+    for (const k of ['.holo', '.mid', '.midi', '.musicxml', '.mxl']) expect(kinds).toContain(k);
+  });
+
+  it('is sent whole, as a ZIP, to be made a new song', async () => {
+    const asked: { path: string; init: RequestInit }[] = [];
+    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+      asked.push({ path, init });
+      return new Response(JSON.stringify({ id: 'prj_new', title: 'Night Window' }), { status: 201 });
+    });
+    const file = new File([new Uint8Array([0x50, 0x4b, 3, 4])], 'Night Window.holo');
+    const got = await api.importSong(file);
+    expect(got).toMatchObject({ id: 'prj_new' });
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.path).toBe('/api/import/song');
+    expect(asked[0]?.init.method).toBe('POST');
+    expect(asked[0]?.init.body).toBe(file);
+    expect(asked[0]?.init.headers).toEqual({ 'content-type': 'application/zip' });
+  });
+
+  it('says why when the host refuses it', async () => {
+    vi.stubGlobal(
+      'fetch',
+      async () => new Response(JSON.stringify({ error: 'This isn’t a HO[LO] song file (.holo)' }), { status: 400 }),
+    );
+    await expect(api.importSong(new File(['nope'], 'x.holo'))).rejects.toThrow(/isn’t a HO\[LO\] song file/);
+  });
+});

@@ -213,6 +213,9 @@ export const api = {
       body: file,
       headers: { 'content-type': 'application/vnd.recordare.musicxml+xml' },
     }),
+  /** A song file (.holo, from Export song on another computer): a new song here, with its recordings. */
+  importSong: (file: File) =>
+    call<Project>('/api/import/song', { method: 'POST', body: file, headers: { 'content-type': 'application/zip' } }),
   creations: () => call<Creation[]>('/api/creations'),
   openPiece: (creation: string, piece: string, mode: 'new' | 'replace' = 'replace') =>
     call<Project>(`/api/creations/${creation}/pieces/${piece}/open`, {

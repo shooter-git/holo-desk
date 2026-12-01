@@ -1144,11 +1144,16 @@ export async function createProject(title = 'Untitled'): Promise<void> {
   if (await openSong(await api.create(title))) store.set({ dialog: null });
 }
 
+/** The kinds of file the Songs dialog imports (a song file, MIDI, a score), for its file picker. */
+export const IMPORT_ACCEPT = '.holo,.mid,.midi,audio/midi,.musicxml,.xml,.mxl';
+
 export async function importMidiFile(file: File): Promise<void> {
   try {
-    // a score (MusicXML, .mxl) or a MIDI file, by its name
+    // a song file (another computer's Export song), a score (MusicXML, .mxl) or a MIDI file, by its name
+    const song = /\.holo$/i.test(file.name);
     const score = /\.(musicxml|xml|mxl)$/i.test(file.name);
-    if (!(await openSong(await (score ? api.importScore(file) : api.importMidi(file))))) return;
+    const project = await (song ? api.importSong(file) : score ? api.importScore(file) : api.importMidi(file));
+    if (!(await openSong(project))) return;
     if (score) store.set({ editor: 'piano', noteView: 'score', scoreAll: true });
     store.set({ dialog: null });
     toast(`Imported ${file.name}`);
@@ -1163,6 +1168,17 @@ export function exportScore(): void {
   void saveNow().then(() => {
     const a = document.createElement('a');
     a.href = `/api/projects/${p.id}/musicxml`;
+    a.click();
+  });
+}
+
+/** The song as one file (.holo), its recordings with it: for another computer's Songs › Import. */
+export function exportSong(): void {
+  const p = store.get().project;
+  if (!p) return;
+  void saveNow().then(() => {
+    const a = document.createElement('a');
+    a.href = `/api/projects/${p.id}/song`;
     a.click();
   });
 }

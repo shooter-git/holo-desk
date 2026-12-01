@@ -83,6 +83,7 @@ import {
 import { Packs } from './packs.ts';
 import { peaksOf } from './peaks.ts';
 import { scanRoutes } from './scans.ts';
+import { songFileRoutes } from './song-file.ts';
 
 const ISOLATION = {
   'cross-origin-opener-policy': 'same-origin',
@@ -960,6 +961,9 @@ export async function buildApp(
       });
     },
   );
+
+  // a song as one file, its audio files with it (song-file.ts): to take it to another computer
+  songFileRoutes(app, { store, dataDir: config.dataDir, audioDir, version });
 
   /** Where a song's audio file is kept, whatever its ending (null: no such file). */
   const audioPath = (id: string, file: string): string | null => {

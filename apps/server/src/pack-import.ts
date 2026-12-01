@@ -11,7 +11,6 @@ import {
   copyFileSync,
   createWriteStream,
   existsSync,
-  fstatSync,
   linkSync,
   mkdirSync,
   openSync,
@@ -28,6 +27,7 @@ import { type DecodedInput, decodeInput, loudness, onset, peakDb, spreadLayers }
 import { MIC_OFF, type SampleMic } from '@holo/session';
 import { type ExsGroup, type ExsSample, readExs } from './exs.ts';
 import type { Pack, PackInstrument, Zone } from './packs.ts';
+import { openZip, zipEntries } from './zip-read.ts';
 
 const AUDIO = new Set(['.wav', '.flac', '.ogg', '.mp3']);
 /** The files a kit's hits are measured from (decoded here); others play, placed by their names alone. */
@@ -1637,93 +1637,26 @@ export function instrumentFromKit(
 
 /**
  * Unpack a ZIP (stored or deflated entries, ZIP64 too) into a folder, refusing any path that would
- * escape it. It's read at offsets through a file descriptor, so an archive of many gigabytes is never
- * in memory; a deflated entry is inflated whole (a sample is never near that big), a stored one copied
- * a megabyte at a time.
+ * escape it. It's read at offsets through a file descriptor (zip-read.ts), so an archive of many
+ * gigabytes is never in memory; a deflated entry is inflated whole (a sample is never near that big), a
+ * stored one copied a megabyte at a time.
  */
 export function extractZip(zipPath: string, dest: string): void {
-  const fd = openSync(zipPath, 'r');
+  const zip = openZip(zipPath);
   try {
-    const size = fstatSync(fd).size;
-    const read = (at: number, length: number): Buffer => {
-      const b = Buffer.alloc(length);
-      let got = 0;
-      while (got < length) {
-        const n = readSync(fd, b, got, length - got, at + got);
-        if (!n) throw new Error('Damaged ZIP file');
-        got += n;
-      }
-      return b;
-    };
-    // the end record: in the last 22 bytes and its comment (up to 64 KB)
-    const tailLength = Math.min(size, 22 + 65535);
-    const tail = read(size - tailLength, tailLength);
-    let end = -1;
-    for (let i = tail.length - 22; i >= 0; i--) {
-      if (tail.readUInt32LE(i) === 0x06054b50) {
-        end = i;
-        break;
-      }
-    }
-    if (end < 0) throw new Error('Not a ZIP file');
-    let count = tail.readUInt16LE(end + 10);
-    let cdSize = tail.readUInt32LE(end + 12);
-    let cdAt = tail.readUInt32LE(end + 16);
-    // ZIP64: a locator just before the end record points to the 64-bit end record
-    const locator = size - tailLength + end - 20;
-    if (locator >= 0 && read(locator, 4).readUInt32LE(0) === 0x07064b50) {
-      const record = read(Number(read(locator + 8, 8).readBigUInt64LE(0)), 56);
-      if (record.readUInt32LE(0) !== 0x06064b50) throw new Error('Damaged ZIP file');
-      count = Number(record.readBigUInt64LE(32));
-      cdSize = Number(record.readBigUInt64LE(40));
-      cdAt = Number(record.readBigUInt64LE(48));
-    }
-    const cd = read(cdAt, cdSize);
     const root = resolve(dest);
-    let at = 0;
-    for (let n = 0; n < count; n++) {
-      if (at + 46 > cd.length || cd.readUInt32LE(at) !== 0x02014b50) throw new Error('Damaged ZIP file');
-      const flags = cd.readUInt16LE(at + 8);
-      const method = cd.readUInt16LE(at + 10);
-      let compressed = cd.readUInt32LE(at + 20);
-      let length = cd.readUInt32LE(at + 24);
-      const nameLen = cd.readUInt16LE(at + 28);
-      const extraLen = cd.readUInt16LE(at + 30);
-      const commentLen = cd.readUInt16LE(at + 32);
-      let local = cd.readUInt32LE(at + 42);
-      const name = cd.toString('utf8', at + 46, at + 46 + nameLen);
-      // ZIP64's extra field: the 64-bit size, compressed size and offset, each whose 32-bit field is full
-      for (let x = at + 46 + nameLen; x + 4 <= at + 46 + nameLen + extraLen; ) {
-        const id = cd.readUInt16LE(x);
-        const len = cd.readUInt16LE(x + 2);
-        if (id === 0x0001) {
-          let p = x + 4;
-          const next = () => {
-            if (p + 8 > x + 4 + len) throw new Error('Damaged ZIP file');
-            const v = Number(cd.readBigUInt64LE(p));
-            p += 8;
-            return v;
-          };
-          if (length === 0xffffffff) length = next();
-          if (compressed === 0xffffffff) compressed = next();
-          if (local === 0xffffffff) local = next();
-        }
-        x += 4 + len;
-      }
-      at += 46 + nameLen + extraLen + commentLen;
+    for (const entry of zipEntries(zip)) {
+      const { name, method, flags, compressed, length, dataAt: data } = entry;
       if (name.endsWith('/') || name.startsWith('__MACOSX')) continue;
       const out = resolve(root, name.replace(/\\/g, '/'));
       if (!out.startsWith(root + sep)) throw new Error(`Refusing ${name}: it points outside the pack`);
       if (flags & 1) throw new Error(`${name} is encrypted: unpack the ZIP yourself and import the folder`);
-      const head = read(local, 30);
-      if (head.readUInt32LE(0) !== 0x04034b50) throw new Error('Damaged ZIP file');
-      const data = local + 30 + head.readUInt16LE(26) + head.readUInt16LE(28);
       mkdirSync(dirname(out), { recursive: true });
       if (method === 0) {
         const to = openSync(out, 'w');
         try {
           for (let done = 0; done < compressed; ) {
-            const chunk = read(data + done, Math.min(1 << 20, compressed - done));
+            const chunk = zip.read(data + done, Math.min(1 << 20, compressed - done));
             writeSync(to, chunk);
             done += chunk.length;
           }
@@ -1731,13 +1664,13 @@ export function extractZip(zipPath: string, dest: string): void {
           closeSync(to);
         }
       } else if (method === 8) {
-        const body = inflateRawSync(read(data, compressed));
+        const body = inflateRawSync(zip.read(data, compressed));
         if (body.length !== length) throw new Error(`Damaged ZIP file (${name})`);
         writeFileSync(out, body);
       } else throw new Error(`${name} uses a ZIP compression this importer doesn't read (method ${method})`);
     }
   } finally {
-    closeSync(fd);
+    zip.close();
   }
 }
 

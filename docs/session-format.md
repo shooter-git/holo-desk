@@ -406,3 +406,31 @@ on both sides of a cut. Pieces of one recording that end up side by side, playin
 stopped, are one region again, so deleting inserted bars gives the song back as it was. The operation is
 worked out on the song where it's applied, so it never acts on an old copy; in the studio it's one undo
 step. Positions off a bar line, and edits at the start of a song with a pickup, are refused.
+
+## A song as a file (`.holo`)
+
+**Songs › Export song** (`GET /api/projects/:id/song`, `holo export-song`) writes a song and its own
+audio files as one ZIP, to open on another computer with **Import** (`POST /api/import/song` with the
+file as `application/zip`, `holo import-song`):
+
+```text
+song.json                 { "format": "holo-song", "version": 1, "app": "HO[LO] Desk 0.13.5",
+                            "exported": "…", "details": { "artist": "…", "album": "…" },
+                            "missing": ["aud_…"],          // files it names that weren't there to send
+                            "song": { /* the song, as above */ } }
+audio/aud_….wav           each file it lists in `files` or names anywhere else by id (an audio region's,
+                          a Sampler's, a drift curve's), as the host keeps it (WAV, MP3, OGG, M4A, AAC)
+```
+
+Nothing else goes in: no bounces, no history, no conversation with the agent. An import is always a new
+song: a new id, no `origin` (that creation is the other computer's), the artist and album it carried; its
+audio files keep their ids, in the new song's own folder. Packs it plays that aren't installed are said in
+the studio, which offers to install them.
+
+A song file comes from anyone, so `apps/server/src/song-file.ts` reads one with care: the file is at most
+4 GB, has at most 10,000 entries, and what it takes unpacks to at most 8 GB (song.json at most 32 MB), all
+checked before anything is unpacked; an entry is never unpacked past the size the archive says, and must
+match its CRC; a name that points outside the archive (`..`, an absolute path) refuses the whole file; only
+`song.json` and the audio files the song names are taken (anything else in it is let go), a WAV checked as
+one; the song is checked as every song is (`validate.ts`), and a file from a newer HO[LO] (a later
+`version`) is refused with a word to update. A refused file leaves nothing behind.

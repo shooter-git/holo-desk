@@ -4,8 +4,10 @@
  * there is one (so you see and hear it at once, and can undo it), or straight to the saved song.
  * Run `holo help` for the commands.
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { createReadStream, createWriteStream, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { MONITOR_MODES, MONITOR_NAMES, type MonitorMode } from '@holo/engine';
 import { installKind } from '@holo/host/install-kind';
@@ -343,6 +345,8 @@ Files and creations
                                       ZIP the host makes and keeps with the song's bounces (the cycle when it's
                                       on, unless --whole; --out saves the ZIP here too; --by stacks: a file for each
                                       stack, its tracks together, and each track in none). No studio need be open
+  holo import-song FILE.holo | holo export-song [FILE.holo]   the song as one file, its recordings with it:
+                                      to open on another computer (an import is always a new song)
   holo import-midi FILE.mid | holo export-midi [FILE.mid]
   holo import-score FILE.musicxml|.mxl | holo export-score [FILE.musicxml]   scores, for and from notation programs
   holo audio FILE.wav|.flac [--track T] [--at 9] [--name N]   a recording or stem on an audio track
@@ -1327,6 +1331,35 @@ async function main(): Promise<void> {
       if (!res.ok) throw new Error(await res.text());
       const out = words[0] ?? `${id}.musicxml`;
       writeFileSync(out, await res.text());
+      console.log(`Wrote ${out}`);
+      return;
+    }
+
+    case 'import-song': {
+      const file = resolve(words[0] ?? '');
+      if (!existsSync(file) || !/\.holo$/i.test(file)) throw new Error('holo import-song FILE.holo');
+      // (streamed: a song's recordings can be big)
+      const res = await fetch(`${BASE}/api/import/song`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/zip' },
+        body: Readable.toWeb(createReadStream(file)) as ReadableStream,
+        duplex: 'half',
+      } as RequestInit);
+      const body = (await res.json()) as Project & { error?: string };
+      if (!res.ok) throw new Error(body.error ?? `${res.status}`);
+      const files = body.files?.length ?? 0;
+      console.log(
+        `Imported "${body.title}" [${body.id}]: ${body.tracks.length} track${body.tracks.length === 1 ? '' : 's'}, ${files} audio file${files === 1 ? '' : 's'}`,
+      );
+      return;
+    }
+
+    case 'export-song': {
+      const id = await songId();
+      const res = await fetch(`${BASE}/api/projects/${id}/song`);
+      if (!res.ok || !res.body) throw new Error(await res.text());
+      const out = words[0] ?? `${id}.holo`;
+      await pipeline(Readable.fromWeb(res.body as never), createWriteStream(out));
       console.log(`Wrote ${out}`);
       return;
     }

@@ -80,6 +80,7 @@ import {
   refreshMaps,
   removePack,
   shippedMaps,
+  tidyRenamed,
   useDataDir,
 } from './pack-install.ts';
 import { type Pack, Packs } from './packs.ts';
@@ -155,13 +156,14 @@ export async function buildApp(
     hashAfterMs: options.hashAfterMs ?? 5000,
     ...(options.hashClock ? { hashClock: options.hashClock } : {}),
   });
-  // the installed packs whose pinned map changed (their samples didn't) play by the new one (and the maps
-  // fetched meanwhile say the files of the others)
-  void refreshMaps(join(config.dataDir, 'packs'))
+  // the installed packs whose pinned map changed (their samples didn't, or were only renamed) play by
+  // the new one, read here as each is switched; a renamed file's old name goes after (pack-renames.ts)
+  void refreshMaps(join(config.dataDir, 'packs'), { log: (line) => console.warn(line), switched: () => packs.scan() })
     .then((names) => {
       for (const name of names) console.log(`${name}: its map is brought up to date`);
-      // (read again only if a map changed, or a pinned pack was read before its map was here)
-      if (names.length || packs.unmappedPinned()) packs.scan();
+      // (read again if a pinned pack was read before its map was here: its files are known by it now)
+      if (packs.unmappedPinned()) packs.scan();
+      return tidyRenamed(join(config.dataDir, 'packs'));
     })
     .catch((err: unknown) =>
       console.warn(`The packs' maps couldn't be checked (${err instanceof Error ? err.message : String(err)})`),

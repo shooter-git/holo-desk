@@ -3714,6 +3714,20 @@ button.list-item {
   flex: none;
 }
 
+/* a line for a terminal: it takes the room and wraps anywhere; its Copy keeps beside it (under it on a phone) */
+.device-line {
+  align-items: flex-start;
+}
+
+.device-line kbd {
+  flex: 1 1 240px;
+  min-width: 0;
+  white-space: normal;
+  text-align: left;
+  line-height: 1.5;
+  user-select: all;
+}
+
 .device-reach {
   align-items: flex-start;
   gap: 18px;
@@ -7931,6 +7945,16 @@ html[data-layout="phone-landscape"] .toasts {
 .remote-deck.stale .remote-lcd,
 .remote-deck.stale .remote-transport {
   opacity: 0.5;
+}
+
+/* where the sound is: on the computer whose studio this drives (a line, out of the way) */
+.remote-where {
+  margin: -4px 0 0;
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1.3;
+  text-align: center;
+  overflow-wrap: anywhere;
 }
 
 .remote-banner {

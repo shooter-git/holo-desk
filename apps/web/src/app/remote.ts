@@ -80,6 +80,8 @@ export interface StudioState {
   middleC: MiddleC;
   device: string;
   audio: boolean;
+  /** It said whether its audio runs (a studio before this didn't: its `audio` is taken as running). */
+  saysAudio?: boolean;
   seconds: number;
   sig: string;
   key: string | null;
@@ -214,6 +216,28 @@ export function isStale(entry: StudioEntry, now = Date.now()): boolean {
   return outOfTouch(entry.state, silence(entry, now), sent === undefined ? null : now - sent);
 }
 
+/**
+ * Where what the remote plays is heard: a remote is a controller, and the sound plays where the studios
+ * run, each named by its device (as Settings › General sets it, or "Edge on Windows"). The transport
+ * drives `active`, but the Play tab's keys and pads reach every open studio, so each whose audio runs is
+ * named, `active` first; past two, how many. Null when none says its audio runs (the remote says so of
+ * `active`; one that doesn't say, an older studio, isn't counted), or out of touch.
+ */
+export function whereSoundPlays(
+  studios: Record<string, StudioEntry>,
+  active: StudioEntry | null,
+  lost: boolean,
+): string | null {
+  if (lost) return null;
+  const on = Object.values(studios)
+    .filter((e) => e.state.audio && e.state.saysAudio)
+    .map((e) => e.name)
+    .sort((a, b) => (a === active?.name ? -1 : b === active?.name ? 1 : 0));
+  if (!on.length) return null;
+  if (on.length > 2) return `Sound plays on ${on.length} devices`;
+  return `Sound plays on ${on.join(' and ')}`;
+}
+
 /** The studio being driven: the chosen one if it's open, else the one heard from last. */
 export function activeStudio(s: RemoteState = state): StudioEntry | null {
   const chosen = s.chosen ? s.studios[s.chosen] : undefined;
@@ -295,6 +319,7 @@ function complete(raw: unknown): StudioState {
     middleC: s.middleC ?? 'C3',
     device: s.device ?? '',
     audio: s.audio !== false,
+    saysAudio: typeof s.audio === 'boolean',
     seconds: s.seconds ?? 0,
     sig: s.sig ?? '4/4',
     key: s.key ?? null,

@@ -8,6 +8,7 @@ import { type Dirent, existsSync, readdirSync, readFileSync, type Stats, statSyn
 import { dirname, join, normalize, resolve, sep } from 'node:path';
 import type { KitPad, PackSound, SampleMic } from '@holo/session';
 import { Hasher, type HashJob, holds, PackHashes } from './pack-hashes.ts';
+import { MovedFiles } from './pack-renames.ts';
 
 export interface Zone {
   file: string;
@@ -179,6 +180,8 @@ export class Packs {
   private packs = new Map<string, Loaded>();
   /** The same, by folder name. */
   private byFolder = new Map<string, Loaded>();
+  /** Files a pack's moves name (pack-renames.ts): a new name checked first, an old one still answered. */
+  private readonly moved = new MovedFiles((line) => console.warn(line));
 
   private readonly dir: string;
   private readonly pinned: (id: string) => boolean;
@@ -429,8 +432,13 @@ export class Packs {
     h: string | null,
   ): Promise<{ path: string; refuse: boolean; said: string | null; forGood: boolean } | null> {
     const loaded = this.packs.get(packId);
-    const path = loaded ? this.within(loaded, rel) : null;
-    if (!loaded || !path) return null;
+    const named = loaded ? this.within(loaded, rel) : null;
+    if (!loaded || !named) return null;
+    // (a file the pack's moves name: its new name, or an old one a page still asks for, answered with
+    // the file that has its bytes now: pack-renames.ts)
+    const moved = this.moved.file(loaded.dir, loaded.root, rel);
+    if (moved === null) return null;
+    const path = moved ?? named;
     let st: Stats;
     try {
       st = statSync(path);
@@ -583,7 +591,9 @@ export class Packs {
   file(packId: string, rel: string): string | null {
     const loaded = this.packs.get(packId);
     const path = loaded ? this.within(loaded, rel) : null;
-    if (!path) return null;
+    if (!loaded || !path) return null;
+    const moved = this.moved.file(loaded.dir, loaded.root, rel);
+    if (moved !== undefined) return moved;
     return existsSync(path) && statSync(path).isFile() ? path : null;
   }
 }

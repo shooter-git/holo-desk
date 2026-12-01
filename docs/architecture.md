@@ -754,6 +754,26 @@ each pack's size first) or `pnpm packs install`, from their pinned source:
   whose sines are summed out by hand. Its downloads may be files in an archive. It's all plain
   arithmetic, so the same downloads make the same bytes anywhere.
 
+**A new lock.** When HO[LO] starts pinning another map of a pack installed here (`refreshMaps`, in
+`apps/server/src/pack-install.ts`):
+- its samples the same (the same pinned source, every file there): the new map is written, no download;
+- its files only renamed (the source the same but for its files' names, each new name's sha256 an
+  installed file's): each file is moved to its new name, no download (`apps/server/src/pack-renames.ts`),
+  one pack at a time and one HO[LO] at a time on a pack (a lock in its folder). Every new name is
+  matched by sha256 before anything is written; the moves are written down; each new file is a second
+  name of its old one (a copy where it can't be: a Windows stream, room for it checked first), under a
+  name of that run's own until its sha256 is checked; then the new map, read by the studio; then the
+  old names go; what stopped runs left is swept. Stopped anywhere, the next start goes on. The moves
+  are kept: an old name asked for later (a tab open across the update, or between two) is answered
+  with its newest file, and a new name once its bytes are checked (else its old file while that's
+  there; a file its owner edited is played as it is, as any pack's file is, and the log says so once).
+  This is how the packs whose files had a ":" in their names (on Windows, streams no copy keeps) got
+  names any computer keeps;
+- anything else is left as it was, playing the map it was installed with, for a reinstall. Where a
+  rename isn't safe, the log says why; a reason found reading every file cleanly is kept, and not looked
+  into again until the map, the lock or one of the renamed files changes (`pnpm packs refresh` always
+  looks again). No map is ever written whose files aren't all here.
+
 **Remove** (`DELETE /api/packs/:id`, or `pnpm packs remove`) frees a pack's folder. The Library first
 names the songs that play it (`GET /api/packs/:id/songs`), and clears the pack's files from this
 device's cache; another device keeps them until a pack of that id is installed again (above).
@@ -941,6 +961,13 @@ engine/, logs/, data/, creations/
   back and uninstalls, and only then makes the release the latest that installed copies see.
 - **Other devices:** the runner reads and drives Tailscale for **Settings › Other devices**
   (`@holo/host/tailnet-runner`, through `@holo/host/tailscale`); the server only relays it
-  (apps/server/src/host-devices.ts). Turning it on or off is taken only from a browser on that computer:
+  (apps/server/src/host-devices.ts). Its **Sign in** (Windows, macOS) asks the runner to start
+  `tailscale login --timeout=10m` as its user, whose link Tailscale's status then has (any https link: a
+  tailnet may have a login server of its own); a runner that can't (one started before an update) isn't
+  asked, and the page says the way by hand (the Tailscale icon's Log in). Only for a computer never
+  signed in, or signed out: one whose key expired, or that was removed from the tailnet (NeedsLogin with
+  `HaveNodeKey`), is signed in again in Tailscale's app, since `tailscale login` adds an empty profile
+  whose settings replace the computer's once it's followed. The runner ends a sign-in under way as it
+  stops. Turning it on or off, or signing in, is taken only from a browser on that computer:
   - a loopback address, `Host` and `Origin`, with the `Origin` the `Host`;
   - no proxy's or Tailscale Serve's headers.

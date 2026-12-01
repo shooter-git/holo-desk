@@ -3,6 +3,7 @@
  * the server (which asks the runner on the host) while one of them is open, every couple of seconds.
  */
 import type { HostDevices, TailnetState } from '@holo/host/tailnet-state';
+import { signInByHand } from '@holo/host/tailnet-state';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from './api.ts';
 
@@ -71,4 +72,44 @@ export function stepOf(s: TailnetState): number {
     case 'on':
       return STEPS.length;
   }
+}
+
+/** Linux's first sign-in: root's, once (it also makes this user Tailscale's operator). */
+export const LINUX_SIGN_IN = 'sudo tailscale up --operator=$USER';
+
+/**
+ * Signed out: how the page signs the computer in. `link`: a sign-in under way (Tailscale's status says
+ * its link, `url`; or the runner's, as Tailscale printed it); `command`: Linux's line for a terminal;
+ * `button`: the runner starts one, asked from a browser on that computer; `waiting`: one started, its
+ * link not given yet, as it's said here; `byHand`: where Tailscale is an app, the way in by hand (its
+ * window's own buttons don't sign in), as it's said there. `expired`: it was signed in, and its key
+ * expired or it was removed from the tailnet: no button then, only Tailscale's app, which keeps its
+ * settings (the runner's `tailscale login` would start a profile without them).
+ */
+export function signInWay(
+  d: Pick<HostDevices, 'here' | 'signIn' | 'working' | 'link' | 'platform'>,
+  url: string | null,
+  expired = false,
+): { link: string | null; command: string | null; button: boolean; waiting: string | null; byHand: string | null } {
+  const link = url ?? (d.working === 'login' ? d.link : null);
+  if (link) return { link, command: null, button: false, waiting: null, byHand: null };
+  if (d.platform === 'linux') return { link: null, command: LINUX_SIGN_IN, button: false, waiting: null, byHand: null };
+  // (another device never has the link: only the host's browser is given it)
+  const waiting =
+    d.working !== 'login'
+      ? null
+      : d.here
+        ? 'Asking Tailscale for a link to sign in with…'
+        : 'Signing in at the computer HO[LO] runs on…';
+  const button = !waiting && !expired && d.here && d.signIn;
+  const hand = signInByHand(d.platform ?? '', expired);
+  const lower = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
+  const byHand = !hand
+    ? null
+    : !d.here
+      ? `At the computer HO[LO] runs on: ${lower(hand)}`
+      : button || waiting
+        ? `Or: ${lower(hand)}`
+        : hand;
+  return { link: null, command: null, button, waiting, byHand };
 }

@@ -53,6 +53,12 @@ export function instrumentManifestNow(pack: string, name: string): InstrumentMap
   return known.get(`${pack}/${name}`) ?? null;
 }
 
+/** Let an instrument's manifest go, so the next ask fetches it again (its pack's files were renamed). */
+export function forgetInstrumentManifest(pack: string, name: string): void {
+  manifests.delete(`${pack}/${name}`);
+  known.delete(`${pack}/${name}`);
+}
+
 let inFlight = 0;
 const waiting: { priority: number; start: () => void }[] = [];
 

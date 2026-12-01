@@ -146,7 +146,7 @@ export const api = {
   /** Settings › Other devices: HO[LO] on the tailnet, as the runner on the host last said (host-devices.ts). */
   hostDevices: () => call<HostDevices>('/api/host/devices'),
   /** Turn HO[LO] on or off on the tailnet, or stop waiting on Tailscale's link (from this computer only). */
-  hostTailnet: (change: { on: boolean } | { cancel: true }) =>
+  hostTailnet: (change: { on: boolean } | { login: true } | { cancel: true }) =>
     call<HostDevices>('/api/host/tailnet', { method: 'POST', body: JSON.stringify(change) }),
   projects: () => call<ProjectRow[]>('/api/projects'),
   project: (id: string) => call<Project>(`/api/projects/${id}`),

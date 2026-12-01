@@ -1,14 +1,18 @@
 /**
  * The runner's part in Settings › Other devices: the server runs no commands, so the runner, on the
  * computer HO[LO] runs on, reads and drives Tailscale when the server asks (`host-tailnet`: `look`,
- * `on`, `off`, `cancel`), and says where things stand (`host-tailnet-state`) after each look, as a
- * change starts, when Tailscale gives a link to follow, and when the change is done.
+ * `on`, `off`, `login`, `cancel`), and says where things stand (`host-tailnet-state`) after each look,
+ * as a change starts, when Tailscale gives a link to follow, and when the change is done. `login` starts
+ * a sign-in as the user the runner runs as (`tailscale login`, where Tailscale is an app): its link is
+ * then in Tailscale's status, which the page shows. `stop()`, as the runner stops, ends a change under
+ * way, so no `tailscale` it started is left running on its own.
  */
 import type { TailnetChange, TailnetState } from './tailnet-state.ts';
 import {
   findTailscale,
   readTailnet,
   type Tailscale,
+  tailnetLogin,
   tailnetOff,
   tailnetOn,
   tailnetPorts,
@@ -23,10 +27,10 @@ export interface TailnetReport {
   state: TailnetState;
   /** Why the last change didn't happen (the operator setting on Linux, or Tailscale's refusal); null: none. */
   problem: Extract<TailnetChange, { state: 'operator' | 'failed' }> | null;
-  /** A link Tailscale gave while a change waits for it to be followed (turning HTTPS certificates on). */
+  /** A link Tailscale gave while a change waits for it to be followed (turning HTTPS certificates on, signing in). */
   link: string | null;
   /** The change under way, if any. */
-  working: 'on' | 'off' | null;
+  working: 'on' | 'off' | 'login' | null;
   /** The host's, as Node names it (the words differ: Linux has commands, the others an app). */
   platform: string;
 }
@@ -52,6 +56,8 @@ export function tailnetRunner(send: (msg: TailnetReport) => void, o: TailnetRunn
   /** The state a problem was found in: once it's another, the problem is old news. */
   let problemIn: TailnetState['state'] | null = null;
   let stop: AbortController | null = null;
+  /** The runner is stopping: no change starts. */
+  let closed = false;
 
   const run = (): Tailscale | null => {
     const bin = find();
@@ -76,24 +82,24 @@ export function tailnetRunner(send: (msg: TailnetReport) => void, o: TailnetRunn
     return reports;
   };
 
-  const change = async (action: 'on' | 'off', answers?: string) => {
+  const change = async (action: 'on' | 'off' | 'login', answers?: string) => {
     working = action;
     link = null;
     problem = null;
     stop = new AbortController();
     await report(undefined, answers);
     let done: TailnetChange;
+    const onLink = (url: string) => {
+      link = url;
+      void report();
+    };
     try {
       done =
         action === 'on'
-          ? await tailnetOn(run(), ports, {
-              signal: stop.signal,
-              onLink: (url) => {
-                link = url;
-                void report();
-              },
-            })
-          : await tailnetOff(run(), ports);
+          ? await tailnetOn(run(), ports, { signal: stop.signal, onLink })
+          : action === 'login'
+            ? await tailnetLogin(run(), ports, { signal: stop.signal, onLink })
+            : await tailnetOff(run(), ports);
     } catch (err) {
       done = { state: 'failed', said: err instanceof Error ? err.message : String(err) };
     }
@@ -109,8 +115,8 @@ export function tailnetRunner(send: (msg: TailnetReport) => void, o: TailnetRunn
   };
 
   return {
-    /** What the runner's hello adds to its caps: it can do this. */
-    caps: { tailnet: true } as const,
+    /** What the runner's hello adds to its caps: it can do this, and start a sign-in. */
+    caps: { tailnet: true, tailnetLogin: true } as const,
     /** Whether `msg` was for it (it's then handled; the answer comes as a `host-tailnet-state`). */
     handle(msg: Record<string, unknown>): boolean {
       if (msg.type !== 'host-tailnet') return false;
@@ -121,10 +127,19 @@ export function tailnetRunner(send: (msg: TailnetReport) => void, o: TailnetRunn
         const asked = answers;
         stop.abort();
         if (asked) void report(undefined, asked);
-      } else if ((action === 'on' || action === 'off') && !working) void change(action, answers);
+      } else if ((action === 'on' || action === 'off' || action === 'login') && !working && !closed)
+        void change(action, answers);
       // a look, or a change asked while another is under way: where things stand
       else void report(undefined, answers);
       return true;
+    },
+    /**
+     * The runner is stopping: the change under way ends now (its `tailscale`, which may wait up to ten
+     * minutes for a link to be followed, is stopped at once: the process exits right after this).
+     */
+    stop(): void {
+      closed = true;
+      stop?.abort();
     },
   };
 }

@@ -142,6 +142,18 @@
     $code = $LASTEXITCODE
     $env:HOLO_HOME = $homeBefore
     if ($code -ne 0 -and $code -ne 2) { throw 'setting it up failed (above)' }
+    # the studio's window in front of this one: opened from a terminal by a browser starting cold (a new
+    # computer), Windows leaves it behind the terminal. This window had the last keystroke, so it may hand
+    # the front to another; the studio's title ends with HO[LO] Desk
+    if (-not $env:HOLO_INSTALL_NO_OPEN) {
+      try {
+        $shell = New-Object -ComObject WScript.Shell
+        for ($i = 0; $i -lt 30; $i++) {
+          if ($shell.AppActivate('HO[LO] Desk')) { break }
+          Start-Sleep -Milliseconds 500
+        }
+      } catch { }
+    }
     # `holo` in this window too, not only in new ones
     $bin = Join-Path $holoHome 'bin'
     if (($env:Path -split ';') -notcontains $bin) { $env:Path = "$env:Path;$bin" }

@@ -155,7 +155,7 @@ describe('runners and the runner key', () => {
     const old = runner('older runner', KEY, oldCaps);
     // its other caps still count; its word on Claude Code is left out
     expect(names(live.agentRunners())).toEqual(['older runner']);
-    expect(live.keyedRunners()[0]?.caps).toEqual({ render: true, agent: true, tailnet: false });
+    expect(live.keyedRunners()[0]?.caps).toEqual({ render: true, agent: true, tailnet: false, tailnetLogin: false });
 
     const before = studio.sent.length;
     for (const type of ['job-progress', 'job-done', 'job-failed', 'ai', 'ai-cancel', 'ai-status']) {

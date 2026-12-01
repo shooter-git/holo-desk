@@ -5,14 +5,14 @@
  * what it last said.
  *
  *   GET  /api/host/devices   where things stand (the runner is asked for a fresh look, briefly waited for)
- *   POST /api/host/tailnet   {on: true|false} or {cancel: true}: only from a browser on this computer
+ *   POST /api/host/tailnet   {on: true|false}, {login: true} or {cancel: true}: only from a browser on this computer
  *
  * Turning it on opens the studio to every device on the tailnet, so only someone at this computer may:
  * the request comes from this computer's loopback, for a loopback name, from a page on a loopback name,
  * and through no proxy (Tailscale Serve's own requests come from 127.0.0.1 too, but name the tailnet
  * address and carry its forwarding and Tailscale-User headers).
  */
-import { type HostDevices, tailnetChange } from '@holo/host/tailnet-state';
+import { type HostDevices, httpsLink, tailnetChange } from '@holo/host/tailnet-state';
 import { type Install, startRunner } from '@holo/host/words';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Live } from './live.ts';
@@ -48,14 +48,13 @@ export function fromThisComputer(req: FastifyRequest, page = false): boolean {
   }
 }
 
-const LINK = /^https:\/\/login\.tailscale\.com\/[^\s"'<>]{1,300}$/;
 const PLATFORM = /^[a-z0-9]{2,16}$/;
 
 /** What became of an ask: answered, not answered in time, or no runner here to ask. */
 type Asked = 'answered' | 'quiet' | 'none';
 
 export function hostDevicesRoutes(app: FastifyInstance, o: { live: Live; install: Install; answerMs?: number }) {
-  let last: Omit<HostDevices, 'install' | 'runner' | 'runnerState' | 'here'> & { at: number } = {
+  let last: Omit<HostDevices, 'install' | 'runner' | 'runnerState' | 'here' | 'signIn'> & { at: number } = {
     tailnet: null,
     problem: null,
     link: null,
@@ -76,8 +75,9 @@ export function hostDevicesRoutes(app: FastifyInstance, o: { live: Live; install
     last = {
       tailnet: state,
       problem: problem?.state === 'operator' || problem?.state === 'failed' ? problem : null,
-      link: typeof msg.link === 'string' && LINK.test(msg.link) ? msg.link : null,
-      working: msg.working === 'on' || msg.working === 'off' ? msg.working : null,
+      // (any https address: a tailnet may sign in with a login server of its own, Headscale say)
+      link: httpsLink(msg.link),
+      working: msg.working === 'on' || msg.working === 'off' || msg.working === 'login' ? msg.working : null,
       platform: typeof msg.platform === 'string' && PLATFORM.test(msg.platform) ? msg.platform : null,
       at: Date.now(),
     };
@@ -85,7 +85,7 @@ export function hostDevicesRoutes(app: FastifyInstance, o: { live: Live; install
   };
 
   /** Asks the runner, and waits a little for its answer to this ask. */
-  const ask = (action: 'look' | 'on' | 'off' | 'cancel'): Promise<Asked> => {
+  const ask = (action: 'look' | 'on' | 'off' | 'login' | 'cancel'): Promise<Asked> => {
     const runner = o.live.tailnetRunner();
     if (!runner) return Promise.resolve('none');
     const id = `t${++asks}`;
@@ -130,13 +130,16 @@ export function hostDevicesRoutes(app: FastifyInstance, o: { live: Live; install
       // a runner here that can't do this: an older one, or one without the key
       runnerState: tailnetRunner ? 'ready' : state === 'ready' ? 'old' : state,
       here,
+      signIn: tailnetRunner?.caps?.tailnetLogin === true,
       ...shown,
-      // Tailscale's links act for this computer (a sign-in signs it in to whoever follows it): only for its own browser
+      // Tailscale's links act for this computer (a sign-in signs it in to whoever follows it): only for its own
+      // browser; nor what Tailscale said when it refused, which may have one
       ...(here
         ? {}
         : {
             link: null,
-            tailnet: shown.tailnet?.state === 'signed-out' ? { state: 'signed-out', url: null } : shown.tailnet,
+            tailnet: shown.tailnet?.state === 'signed-out' ? { ...shown.tailnet, url: null } : shown.tailnet,
+            problem: shown.problem?.state === 'failed' ? { state: 'failed', said: '' } : shown.problem,
           }),
     };
   };
@@ -148,10 +151,19 @@ export function hostDevicesRoutes(app: FastifyInstance, o: { live: Live; install
 
   app.post('/api/host/tailnet', async (req, reply) => {
     if (!fromThisComputer(req, true))
-      return reply.code(403).send({ error: 'Only someone at the computer HO[LO] runs on can turn this on or off' });
+      return reply
+        .code(403)
+        .send({ error: 'Only someone at the computer HO[LO] runs on can turn this on or off, or sign it in' });
     const b = (req.body ?? {}) as Record<string, unknown>;
-    const action = b.cancel === true ? 'cancel' : b.on === true ? 'on' : b.on === false ? 'off' : null;
-    if (!action) return reply.code(400).send({ error: 'on is true or false, or cancel is true' });
+    const action =
+      b.cancel === true ? 'cancel' : b.login === true ? 'login' : b.on === true ? 'on' : b.on === false ? 'off' : null;
+    if (!action) return reply.code(400).send({ error: 'on is true or false, or login or cancel is true' });
+    // (a runner started before HO[LO] was updated would only look)
+    if (action === 'login' && o.live.tailnetRunner() && !o.live.tailnetRunner()?.caps?.tailnetLogin)
+      return reply.code(409).send({
+        error: `The runner here doesn’t start a sign-in yet: ${o.install === 'installer' ? 'restart HO[LO] (holo host restart)' : 'start it again (pnpm runner)'}`,
+        reason: 'old-runner',
+      });
     const asked = await ask(action);
     if (asked === 'none')
       return reply.code(409).send({ error: `No runner is connected: ${startRunner(o.install)}`, reason: 'no-runner' });

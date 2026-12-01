@@ -66,6 +66,8 @@ export interface RunnerCaps {
   agent: boolean;
   /** It reads and drives Tailscale on its computer for Settings › Other devices (`host-tailnet`). */
   tailnet: boolean;
+  /** It starts a sign-in to Tailscale when asked (`host-tailnet` `login`: a runner before this didn't). */
+  tailnetLogin: boolean;
 }
 
 export interface LiveClient {
@@ -598,5 +600,10 @@ export class Live {
 /** A runner's word on what it can do, checked (anything else it says, an old runner's `ai`, is left out). */
 function runnerCaps(v: unknown): RunnerCaps {
   const caps = (typeof v === 'object' && v !== null ? v : {}) as Record<string, unknown>;
-  return { render: caps.render !== false, agent: caps.agent === true, tailnet: caps.tailnet === true };
+  return {
+    render: caps.render !== false,
+    agent: caps.agent === true,
+    tailnet: caps.tailnet === true,
+    tailnetLogin: caps.tailnet === true && caps.tailnetLogin === true,
+  };
 }

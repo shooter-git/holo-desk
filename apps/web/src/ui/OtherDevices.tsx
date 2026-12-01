@@ -6,12 +6,12 @@
  * or off works only in a browser on that computer.
  */
 import type { HostDevices, TailnetState } from '@holo/host/tailnet-state';
-import { tailscaleDownload } from '@holo/host/tailnet-state';
+import { TAILSCALE_INSTALL_LINE, tailscaleDownload } from '@holo/host/tailnet-state';
 import { startRunner } from '@holo/host/words';
 import { Check } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { api } from '../app/api.ts';
-import { STEPS, stepOf, useHostDevices } from '../app/host-devices.ts';
+import { STEPS, signInWay, stepOf, useHostDevices } from '../app/host-devices.ts';
 import { toast } from '../app/store.ts';
 import { QrCode } from './QrCode.tsx';
 
@@ -21,10 +21,32 @@ const Link = ({ href, children }: { href: string; children: ReactNode }) => (
   </a>
 );
 
+/** What the page asks the runner to do: turn HO[LO] on or off, start a sign-in, or stop waiting. */
+type Change = { on: boolean } | { login: true } | { cancel: true };
+
+const copy = (text: string) =>
+  void navigator.clipboard
+    ?.writeText(text)
+    .then(() => toast('Copied'))
+    .catch(() => undefined);
+
+/** What Tailscale said when it refused, after `lead` (another device isn't told: it may hold a link). */
+const said = (lead: string, what: string) => (what ? `${lead}: ${what}` : `${lead}.`);
+
+/** A line for a terminal, and a button that copies it. */
+const TerminalLine = ({ line }: { line: string }) => (
+  <div className="hstack device-line">
+    <kbd className="wrap-any">{line}</kbd>
+    <button type="button" className="btn" onClick={() => copy(line)}>
+      Copy
+    </button>
+  </div>
+);
+
 export function OtherDevices() {
   const { devices, error, set } = useHostDevices();
   const [asking, setAsking] = useState(false);
-  const change = async (c: { on: boolean } | { cancel: true }) => {
+  const change = async (c: Change) => {
     setAsking(true);
     try {
       set(await api.hostTailnet(c));
@@ -50,15 +72,7 @@ export function OtherDevices() {
   );
 }
 
-function Steps({
-  devices: d,
-  asking,
-  change,
-}: {
-  devices: HostDevices;
-  asking: boolean;
-  change: (c: { on: boolean } | { cancel: true }) => void;
-}) {
+function Steps({ devices: d, asking, change }: { devices: HostDevices; asking: boolean; change: (c: Change) => void }) {
   const installed = d.install === 'installer';
   if (!d.runner && (d.runnerState === 'old' || d.runnerState === 'no-key' || d.runnerState === 'wrong-key'))
     return (
@@ -119,7 +133,7 @@ function Now({
   devices: HostDevices;
   state: TailnetState;
   asking: boolean;
-  change: (c: { on: boolean } | { cancel: true }) => void;
+  change: (c: Change) => void;
 }) {
   const linux = d.platform === 'linux';
   const elsewhere = d.here ? null : (
@@ -141,7 +155,7 @@ function Now({
           <kbd className="wrap-any">{d.problem.command}</kbd>, then turn it on again.
         </>
       ) : (
-        <>Tailscale refused: {d.problem.said}</>
+        said('Tailscale refused', d.problem.said)
       )}
     </p>
   ) : null;
@@ -150,6 +164,12 @@ function Now({
       return (
         <>
           <span>Install Tailscale on the computer HO[LO] runs on. It needs an administrator, once.</span>
+          {linux && (
+            <>
+              <span className="muted">In a terminal there:</span>
+              <TerminalLine line={TAILSCALE_INSTALL_LINE} />
+            </>
+          )}
           <div className="hstack">
             <Link href={tailscaleDownload(d.platform ?? 'linux')}>Get Tailscale</Link>
           </div>
@@ -173,24 +193,40 @@ function Now({
       );
     case 'starting':
       return <span className="muted">Tailscale is starting…</span>;
-    case 'signed-out':
+    case 'signed-out': {
+      const way = signInWay(d, s.url, s.expired === true);
       return (
         <>
-          {s.url ? (
+          {s.expired && (
+            <span>Tailscale’s sign-in on this computer has expired, or it was removed from your tailnet.</span>
+          )}
+          {way.link ? (
             <div className="hstack">
-              <Link href={s.url}>Sign in to Tailscale</Link>
+              <Link href={way.link}>Sign in to Tailscale</Link>
             </div>
-          ) : linux ? (
+          ) : way.command ? (
             <span>
-              Sign in once, in a terminal: <kbd className="wrap-any">sudo tailscale up --operator=$USER</kbd> (it also
-              lets HO[LO] turn this on and off).
+              Sign in {s.expired ? 'again' : 'once'}, in a terminal: <kbd className="wrap-any">{way.command}</kbd> (it
+              also lets HO[LO] turn this on and off).
             </span>
-          ) : (
-            <span>Open the Tailscale app and sign in.</span>
+          ) : way.waiting ? (
+            <span className="muted">{way.waiting}</span>
+          ) : way.button ? (
+            <div className="hstack">
+              <button type="button" className="btn primary" disabled={asking} onClick={() => change({ login: true })}>
+                Sign in
+              </button>
+            </div>
+          ) : null}
+          {way.byHand && <span className="muted">{way.byHand}</span>}
+          {/* (a link shown: it started after all) */}
+          {d.problem?.state === 'failed' && !way.link && (
+            <p className="device-problem">{said('Signing in didn’t start', d.problem.said)}</p>
           )}
           <span className="muted">Use the same Tailscale account on your other devices.</span>
         </>
       );
+    }
     case 'needs-approval':
       return (
         <>
@@ -285,7 +321,7 @@ function Reach({
   devices: HostDevices;
   url: string;
   asking: boolean;
-  change: (c: { on: boolean } | { cancel: true }) => void;
+  change: (c: Change) => void;
 }) {
   return (
     <div className="hstack device-reach">
@@ -309,21 +345,12 @@ function Reach({
                 <kbd className="wrap-any">{d.problem.command}</kbd>, then turn it off again.
               </>
             ) : (
-              <>Tailscale refused: {d.problem.said}</>
+              said('Tailscale refused', d.problem.said)
             )}
           </p>
         )}
         <div className="hstack" style={{ flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            className="btn"
-            onClick={() =>
-              void navigator.clipboard
-                ?.writeText(url)
-                .then(() => toast('Copied'))
-                .catch(() => undefined)
-            }
-          >
+          <button type="button" className="btn" onClick={() => copy(url)}>
             Copy the address
           </button>
           {d.here &&

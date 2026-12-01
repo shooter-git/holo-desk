@@ -1,12 +1,17 @@
 /**
  * The runner's part in Settings › Other devices: it looks when asked, says a change is under way, passes
  * on the link Tailscale waits on, can stop waiting, keeps why a change didn't happen until the next one,
- * and takes one change at a time. What a runner says is checked on its way to the studio.
+ * takes one change at a time, and ends a change under way as it stops. What a runner says is checked on
+ * its way to the studio.
  */
-import { describe, expect, it } from 'vitest';
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
 import { type TailnetReport, tailnetRunner } from '../src/tailnet-runner.ts';
 import { tailnetChange } from '../src/tailnet-state.ts';
-import type { Said, Tailscale } from '../src/tailscale.ts';
+import { type Said, type Tailscale, tailscale } from '../src/tailscale.ts';
+import { removeTemp } from './made-up.ts';
 
 const HOST = 'studio.example.ts.net';
 const URL_ = `https://${HOST}:47801`;
@@ -58,7 +63,7 @@ function setup(o: { certs?: boolean; serve?: (opts: Parameters<Tailscale>[1]) =>
 describe('the runner’s part', () => {
   it('looks when asked, and leaves other messages alone', async () => {
     const { runner, said } = setup();
-    expect(runner.caps).toEqual({ tailnet: true });
+    expect(runner.caps).toEqual({ tailnet: true, tailnetLogin: true });
     expect(runner.handle({ type: 'render' })).toBe(false);
     expect(runner.handle({ type: 'host-tailnet', action: 'look' })).toBe(true);
     await tick();
@@ -163,6 +168,165 @@ describe('the runner’s part', () => {
   });
 });
 
+describe('a sign-in the runner starts', () => {
+  const LINK = 'https://login.tailscale.com/a/0123456789ab';
+  /**
+   * A runner on a stand-in Tailscale on Windows, signed out: `login` prints its link and waits to be
+   * followed. `expired`: signed in before (its node key still there), its key expired.
+   */
+  function signedOut(o: { link?: boolean; expired?: boolean } = {}) {
+    const said: TailnetReport[] = [];
+    const asked: string[] = [];
+    let signingIn = false;
+    let signedIn = false;
+    let follow: () => void = () => undefined;
+    const run: Tailscale = async (args, opts) => {
+      const key = args.join(' ');
+      asked.push(key);
+      if (key === 'status --json')
+        return ok(
+          signedIn
+            ? status()
+            : JSON.stringify({
+                BackendState: 'NeedsLogin',
+                AuthURL: signingIn ? LINK : '',
+                Self: { DNSName: '' },
+                ...(o.expired ? { HaveNodeKey: true } : {}),
+              }),
+        );
+      if (key === 'serve status --json') return ok(served(false));
+      if (key === 'login --timeout=10m')
+        return new Promise((done) => {
+          if (o.link !== false) {
+            signingIn = true;
+            // (as Go's fmt prints it, on Windows too: \n)
+            opts?.onOutput?.(`\nTo authenticate, visit:\n\n\t${LINK}\n\n`);
+          }
+          follow = () => {
+            signedIn = true;
+            done(ok(''));
+          };
+          opts?.signal?.addEventListener('abort', () => done({ code: null, stdout: '', stderr: '' }));
+        });
+      return { code: 1, stdout: '', stderr: `unexpected ${key}` };
+    };
+    const runner = tailnetRunner((m) => said.push(m), {
+      env: { HOLO_PORT: '47800', HOLO_TAILNET_HTTPS: '47801' },
+      platform: 'win32',
+      find: () => 'C:\\Program Files\\Tailscale\\tailscale.exe',
+      run: () => run,
+    });
+    return { runner, said, asked, follow: () => follow() };
+  }
+
+  it('says it’s under way, passes on Tailscale’s link, and where things stand once it’s followed', async () => {
+    const t = signedOut();
+    t.runner.handle({ type: 'host-tailnet', action: 'login', id: 't1' });
+    await tick();
+    await tick();
+    expect(t.said[0]).toMatchObject({ answers: 't1', state: { state: 'signed-out' }, working: 'login' });
+    expect(t.said.at(-1)).toMatchObject({
+      state: { state: 'signed-out', url: LINK },
+      working: 'login',
+      link: LINK,
+      platform: 'win32',
+    });
+    // one at a time: asked again meanwhile, where it is
+    t.runner.handle({ type: 'host-tailnet', action: 'login' });
+    await tick();
+    expect(t.said.at(-1)).toMatchObject({ working: 'login' });
+    t.follow();
+    await tick();
+    expect(t.said.at(-1)).toMatchObject({
+      state: { state: 'off', url: URL_ },
+      working: null,
+      link: null,
+      problem: null,
+    });
+  });
+
+  it('stops waiting when asked, Tailscale’s link still in its status', async () => {
+    const t = signedOut();
+    t.runner.handle({ type: 'host-tailnet', action: 'login' });
+    await tick();
+    t.runner.handle({ type: 'host-tailnet', action: 'cancel' });
+    await tick();
+    expect(t.said.at(-1)).toMatchObject({ state: { state: 'signed-out', url: LINK }, working: null, problem: null });
+  });
+
+  it('starts none on a computer signed in before, its key expired: Tailscale’s app signs it in again', async () => {
+    const t = signedOut({ expired: true });
+    t.runner.handle({ type: 'host-tailnet', action: 'login', id: 't1' });
+    await tick();
+    await tick();
+    expect(t.asked.some((a) => a.startsWith('login'))).toBe(false);
+    expect(t.said.at(-1)).toMatchObject({
+      state: { state: 'signed-out', url: null, expired: true },
+      working: null,
+      link: null,
+      problem: null,
+    });
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('a runner stopping', () => {
+  const dirs: string[] = [];
+  afterAll(() => {
+    for (const d of dirs) removeTemp(d);
+  });
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  it('ends a tailscale login under way, which would otherwise wait on its own', async () => {
+    // a stand-in Tailscale, signed out: its login prints a link, then sleeps (as one waits to be followed)
+    const dir = mkdtempSync(join(tmpdir(), 'holo-tailnet-stop-'));
+    dirs.push(dir);
+    const bin = join(dir, 'tailscale');
+    writeFileSync(
+      bin,
+      `#!/bin/sh
+case "$*" in
+  "status --json") printf '%s' '{"BackendState":"NeedsLogin","AuthURL":"","Self":{"DNSName":""}}' ;;
+  "login --timeout=10m") echo $$ >> '${dir}/login.pid'
+    printf '\nTo authenticate, visit:\n\n\thttps://login.tailscale.com/a/0123456789ab\n\n' >&2
+    exec sleep 600 ;;
+  *) exit 1 ;;
+esac
+`,
+    );
+    chmodSync(bin, 0o755);
+    const said: TailnetReport[] = [];
+    const runner = tailnetRunner((m) => said.push(m), {
+      env: { HOLO_PORT: '47800', HOLO_TAILNET_HTTPS: '47801' },
+      platform: 'darwin',
+      find: () => bin,
+      run: tailscale,
+    });
+    runner.handle({ type: 'host-tailnet', action: 'login', id: 't1' });
+    for (let i = 0; i < 250 && !said.some((m) => m.link); i++) await new Promise((r) => setTimeout(r, 20));
+    expect(said.at(-1)).toMatchObject({ working: 'login', link: 'https://login.tailscale.com/a/0123456789ab' });
+    const pid = Number(readFileSync(join(dir, 'login.pid'), 'utf8'));
+    expect(alive(pid)).toBe(true);
+    // as the runner stops: at once, since its process exits right after
+    runner.stop();
+    for (let i = 0; i < 100 && alive(pid); i++) await new Promise((r) => setTimeout(r, 20));
+    expect(alive(pid)).toBe(false);
+    // its change ends, and no new one starts
+    for (let i = 0; i < 100 && said.at(-1)?.working; i++) await new Promise((r) => setTimeout(r, 20));
+    expect(said.at(-1)).toMatchObject({ working: null });
+    runner.handle({ type: 'host-tailnet', action: 'login', id: 't2' });
+    await new Promise((r) => setTimeout(r, 200));
+    expect(said.at(-1)).toMatchObject({ answers: 't2', working: null });
+    expect(readFileSync(join(dir, 'login.pid'), 'utf8').trim().split('\n')).toHaveLength(1);
+  });
+});
+
 describe('the runner’s answers', () => {
   it('name the ask they answer, in the order asked', async () => {
     const { runner, said } = setup();
@@ -219,6 +383,16 @@ describe('what a runner says, checked', () => {
   it('keeps each state’s own fields, of the kind they should be', () => {
     expect(tailnetChange({ state: 'on', url: URL_, extra: 'dropped' })).toEqual({ state: 'on', url: URL_ });
     expect(tailnetChange({ state: 'signed-out', url: null })).toEqual({ state: 'signed-out', url: null });
+    // signed in before, its key expired: said only as true
+    expect(tailnetChange({ state: 'signed-out', url: null, expired: true })).toEqual({
+      state: 'signed-out',
+      url: null,
+      expired: true,
+    });
+    expect(tailnetChange({ state: 'signed-out', url: null, expired: 'yes' })).toEqual({
+      state: 'signed-out',
+      url: null,
+    });
     expect(tailnetChange({ state: 'operator', command: 'rm -rf /' })).toEqual({
       state: 'operator',
       command: 'sudo tailscale set --operator=$USER',

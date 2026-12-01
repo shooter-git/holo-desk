@@ -101,8 +101,12 @@ export async function runner(base: string, creationsDir: string): Promise<void> 
   const agent = startAgentRunner({ base, send, repo });
   // Settings › Other devices: Tailscale on this computer, read and driven here (the server runs no commands)
   const tailnet = tailnetRunner(send);
-  // a harness runs in a process group of its own: it doesn't hear the terminal's Ctrl C
-  stopOnSignal(() => agent.stop());
+  // a harness runs in a process group of its own: it doesn't hear the terminal's Ctrl C; nor would a
+  // `tailscale login` the runner started be stopped by the runner's exit
+  stopOnSignal(() => {
+    tailnet.stop();
+    agent.stop();
+  });
 
   const api = async <T>(path: string, init?: RequestInit): Promise<T> => {
     const res = await fetch(`${base}${path}`, init);

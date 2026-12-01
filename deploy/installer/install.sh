@@ -1,13 +1,16 @@
 #!/bin/sh
 # HO[LO] Desk's installer for Linux: for you alone, with no administrator. In a terminal:
 #
-#   curl -fsSL https://github.com/shooter-git/holo-desk/releases/latest/download/install.sh | sh
-#   wget -qO- https://github.com/shooter-git/holo-desk/releases/latest/download/install.sh | sh
+#   sh -c 'if command -v curl >/dev/null; then curl -fsSL "$0"; else wget -qO- "$0"; fi | sh' \
+#     https://github.com/shooter-git/holo-desk/releases/latest/download/install.sh
+#
+# (curl, or wget where there's no curl; `curl -fsSL <that address> | sh` and `wget -qO- <it> | sh` do the same.)
 #
 # It reads what the latest release offers (holo-release.json) and downloads Node, HO[LO] Desk and
 # HO[LO] Engine, each checked against its sha256, into ~/.local/share/holo. Then `holo host install`
 # sets the rest up: HO[LO] starts when you sign in (a systemd user service); your apps have HO[LO] Desk
-# and HO[LO] Engine; `holo` works in a terminal. It opens the studio when it's done. Run it again to
+# and HO[LO] Engine; `holo` works in a terminal (a new one: when ~/.local/bin isn't on the PATH yet, two
+# marked lines in ~/.bashrc and ~/.zshrc put it there). It opens the studio when it's done. Run it again to
 # update or repair HO[LO]; `holo host uninstall` takes it off (your songs stay unless you say otherwise).
 #
 # Settings, for testing: HOLO_HOME (where it goes), HOLO_RELEASE_BASE (another release's folder),

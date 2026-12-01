@@ -168,15 +168,8 @@ irm https://github.com/shooter-git/holo-desk/releases/latest/download/install.ps
 ```
 
 ```sh
-# Linux
-curl -fsSL https://github.com/shooter-git/holo-desk/releases/latest/download/install.sh | sh
-```
-
-On Linux without curl (a fresh Ubuntu has only wget):
-
-```sh
-# Linux, with wget
-wget -qO- https://github.com/shooter-git/holo-desk/releases/latest/download/install.sh | sh
+# Linux (with curl, or wget where there's no curl: a fresh Ubuntu has only wget)
+sh -c 'if command -v curl >/dev/null; then curl -fsSL "$0"; else wget -qO- "$0"; fi | sh' https://github.com/shooter-git/holo-desk/releases/latest/download/install.sh
 ```
 
 It downloads Node, HO[LO] Desk and HO[LO] Engine into a folder of its own (`%LOCALAPPDATA%\HOLO` on
@@ -187,21 +180,22 @@ Windows, `~/.local/share/holo` on Linux), and keeps each one only if its checksu
 - opens the studio on "Night Window", the demo song. Its sample packs aren't downloaded with HO[LO]:
   the song says which it plays, and **Install** fetches them (about 1.9 GB).
 
-Run the same line again to repair it. In a terminal:
+Run the same line again to repair it. In a terminal (the one you installed from too, on Windows):
 
 - `holo host status` says whether it runs;
 - `holo host update` updates it now, and `holo host rollback` goes back;
 - `holo host logs` shows what it did.
 
-On Linux, a terminal finds `holo` by name once you've signed in again. Until then, type it with its
-folder: `~/.local/bin/holo host status`.
+On Linux, a new terminal finds `holo` at once: when `~/.local/bin` isn't on your PATH yet, the installer
+adds two marked lines that put it there to `~/.bashrc` (and `~/.zshrc`). In the terminal you installed
+from, type it with its folder: `~/.local/bin/holo host status`.
 
 **Updates.** It looks for a new release every 15 minutes, as the Docker setup below does. It never
 switches while a studio is playing or recording, the host is making a bounce, or the agent is working.
 It copies your songs' database first, and goes back by itself when a new version doesn't start.
 
-**Uninstalling.** Use **Settings › Apps** (Windows) or `holo host uninstall` (Linux). Your songs stay
-unless you say otherwise (`--delete-data`).
+**Uninstalling.** Use **Settings › Apps** (Windows) or `holo host uninstall` (Linux, which also takes
+those two lines out of `~/.bashrc` and `~/.zshrc`). Your songs stay unless you say otherwise (`--delete-data`).
 
 To reach it from your other devices, see [Your other devices](#your-other-devices).
 

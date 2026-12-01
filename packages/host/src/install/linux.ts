@@ -7,13 +7,26 @@
  *   - entries in the apps menu: "HO[LO] Desk" (`holo host open`: started if it isn't, then the studio
  *     in a Chrome, Chromium, Edge or Brave app window, else the default browser) and "HO[LO] Engine";
  *   - ~/.local/bin/holo, a link to bin/holo, so `holo` works in a terminal (Ubuntu and most others put
- *     ~/.local/bin on PATH at sign-in when it's there).
+ *     ~/.local/bin on PATH at sign-in when it's there);
+ *   - when ~/.local/bin isn't on the PATH yet (it wasn't there at sign-in), two marked lines in ~/.bashrc
+ *     (and ~/.zshrc) that add it, so a new terminal finds `holo` without signing in again.
  *
  * Folders follow the XDG settings (XDG_CONFIG_HOME, XDG_DATA_HOME). Paths in the unit and the menu
  * entries are quoted as each format wants, so a folder can be named anything. Only Node's own modules here.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readlinkSync, rmSync, symlinkSync } from 'node:fs';
+import {
+  appendFileSync,
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { layout, writeAtomic } from '../layout.ts';
@@ -26,6 +39,8 @@ export interface LinuxPlaces {
   applications: string;
   /** Where the `holo` link goes. */
   bin: string;
+  /** The shells' startup files that may get the lines putting `bin` on the PATH (bash's, then zsh's). */
+  shells: string[];
 }
 
 export function linuxPlaces(env: NodeJS.ProcessEnv = process.env): LinuxPlaces {
@@ -36,6 +51,7 @@ export function linuxPlaces(env: NodeJS.ProcessEnv = process.env): LinuxPlaces {
     units: join(config, 'systemd', 'user'),
     applications: join(data, 'applications'),
     bin: join(home, '.local', 'bin'),
+    shells: [join(home, '.bashrc'), join(home, '.zshrc')],
   };
 }
 
@@ -251,6 +267,55 @@ export function linkCommand(home: string, places = linuxPlaces()): void {
 export function unlinkCommand(home: string, places = linuxPlaces()): void {
   const link = join(places.bin, 'holo');
   if (linkTarget(link) === join(layout(home).bin, 'holo')) rmSync(link, { force: true });
+}
+
+/** The first of the lines a shell's startup file gets: what they're for, and that uninstalling takes them off. */
+const PATH_MARK = '# HO[LO] Desk: the holo command in new terminals (holo host uninstall removes these two lines)';
+
+/** The lines themselves: `bin` put on the PATH when it isn't there (quoted as sh, bash and zsh read it). */
+export function pathLines(bin: string): string {
+  const q = bin.replace(/[\\"$`]/g, '\\$&');
+  return `${PATH_MARK}\ncase ":$PATH:" in *":${q}:"*) ;; *) export PATH="${q}:$PATH" ;; esac\n`;
+}
+
+/**
+ * A new terminal finds `holo` before the next sign-in. ~/.local/bin joins the PATH at sign-in, and only when
+ * it was there then (Ubuntu's ~/.profile), so right after a first install it isn't on it, even in a new
+ * window. The startup files of bash and zsh that are there get the marked lines; the one of the person's
+ * own shell ($SHELL) is made when it's missing. Nothing when `bin` is on the PATH now, or the lines are
+ * there already. The files changed.
+ */
+export function addToShellPath(places: LinuxPlaces, env: NodeJS.ProcessEnv = process.env): string[] {
+  if (onPath(places.bin, env)) return [];
+  const own = basename(env.SHELL ?? '');
+  const changed: string[] = [];
+  for (const file of places.shells) {
+    const there = existsSync(file);
+    if (!there && basename(file) !== `.${own}rc`) continue;
+    const text = there ? readFileSync(file, 'utf8') : '';
+    if (text.includes(PATH_MARK)) continue;
+    appendFileSync(file, `${text === '' || text.endsWith('\n') ? '' : '\n'}\n${pathLines(places.bin)}`);
+    changed.push(file);
+  }
+  return changed;
+}
+
+/** Whether one of the shells' startup files has the marked lines (so a new terminal finds `holo`). */
+export function inShellPath(places: LinuxPlaces): boolean {
+  return places.shells.some((f) => existsSync(f) && readFileSync(f, 'utf8').includes(PATH_MARK));
+}
+
+/** The marked lines taken off again, exactly them (and the blank line put before them): nothing else changes. */
+export function removeFromShellPath(places: LinuxPlaces): void {
+  for (const file of places.shells) {
+    if (!existsSync(file)) continue;
+    const lines = readFileSync(file, 'utf8').split('\n');
+    const at = lines.indexOf(PATH_MARK);
+    if (at < 0 || !lines[at + 1]?.startsWith('case ":$PATH:" in ')) continue;
+    const from = at > 0 && lines[at - 1] === '' ? at - 1 : at;
+    lines.splice(from, at + 2 - from);
+    writeFileSync(file, lines.join('\n'));
+  }
 }
 
 /** Whether `dir` is on this PATH (so `holo` works in a terminal now). */

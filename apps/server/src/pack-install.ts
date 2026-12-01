@@ -81,7 +81,7 @@ const installedFrom = new Map<string, { files: Record<string, string>; digest: s
  * An installed pinned pack's files' sha256, as the pinned map it was installed from has them (its map
  * is that map's, as installPack and refreshPack write it): the lock's own, or an older lock's kept in
  * the maps' folder (a pack not installed again since an update changed its files). The map's hash says
- * which. Null when neither is here (its files are then known by its install record instead).
+ * which. Null when neither is here (its files' sha256 are then worked out from their bytes instead).
  */
 export function installedPinnedFiles(
   id: string,

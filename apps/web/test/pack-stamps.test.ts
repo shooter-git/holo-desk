@@ -1,12 +1,13 @@
 /**
- * What a device keeps of a pack's files, and what it plays: a pinned pack's by their sha256, any other's
- * by which install it's of, each pack's install in a cache of its own; never what the server says isn't
- * the pack's now; what it kept before taken over once (a pinned file only if it's the file); nothing
- * fetched again while the pack stays as it is, and nothing deleted because the list came without it.
+ * What a device keeps of a pack's files, and what it plays: every pack's by their sha256, kept only once
+ * checked to be those bytes, each pack's in a cache of its own; never what the server says isn't the
+ * file now, whatever the pack's id, map or uid say; what it kept before taken over once (only if it's
+ * the file); nothing fetched again while the pack stays as it is, and nothing deleted because the list
+ * came without it.
  */
 import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { askOf, cacheNamed, fileUrl, impulseUrl } from '../src/audio/pack-urls.ts';
+import { askOf, cacheOf as cacheNameOf, fileUrl, impulseUrl } from '../src/audio/pack-urls.ts';
 
 /** The device's cache storage: caches by name, each holding responses by address. */
 const stores = new Map<string, Map<string, Response>>();
@@ -44,18 +45,20 @@ const keptIn = async (name: string) => {
   return [...(stores.get(name)?.keys() ?? [])];
 };
 
-/** The server: each file's bytes now, each pack's install now, and what's asked of it. */
+/** The server: each file's bytes now (and the sha256 a pinned map says of it, where that's other), and what's asked of it. */
 const files = new Map<string, Uint8Array>();
-const installOf = new Map<string, string>();
+const claimed = new Map<string, string>();
+/** A file written while it's sent: these bytes go instead, said as the ones it had. */
+const writtenMeanwhile = new Map<string, Uint8Array>();
 const asked: string[] = [];
 let hold: Promise<void> | null = null;
 const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
-const tagOf = (b: Uint8Array) => `W/"${sha(b).slice(0, 12)}"`;
 
 beforeEach(() => {
   stores.clear();
   files.clear();
-  installOf.clear();
+  claimed.clear();
+  writtenMeanwhile.clear();
   asked.length = 0;
   hold = null;
   keysTooLarge = false;
@@ -69,24 +72,18 @@ beforeEach(() => {
       throw new Error('local storage');
     },
   });
-  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+  vi.stubGlobal('fetch', async (url: string) => {
     asked.push(url);
     const u = new URL(url, 'http://studio');
-    const pack = decodeURIComponent(u.pathname.split('/')[2] ?? '');
-    const body = files.get(decodeURIComponent(u.pathname));
+    const path = decodeURIComponent(u.pathname);
+    const body = files.get(path);
     if (hold) await hold;
     if (!body) return new Response('', { status: 404 });
-    // as the server: an address of another file, or another install, is refused
+    // as the server: an address that isn't the file's now is refused; its bytes said as what they are
     const h = u.searchParams.get('h');
-    const v = u.searchParams.get('v');
-    if (h && h !== sha(body)) return new Response('{}', { status: 409 });
-    if (v && v !== installOf.get(pack)) return new Response('{}', { status: 409 });
-    // (its tag, as the server's: the same file, the same tag; asked with it, an answer without the bytes)
-    const etag = tagOf(body);
-    const headers = { 'holo-pack-stamp': h ?? v ?? '', etag };
-    if ((init?.headers as Record<string, string> | undefined)?.['if-none-match'] === etag)
-      return new Response(null, { status: 304, headers });
-    return new Response(body.slice(), { headers });
+    if (h && h !== (claimed.get(path) ?? sha(body))) return new Response('{}', { status: 409 });
+    const headers = { 'holo-pack-stamp': sha(body) };
+    return new Response((writtenMeanwhile.get(path) ?? body).slice(), { headers });
   });
 });
 
@@ -99,104 +96,138 @@ const bytes = (n: number) => new Uint8Array([82, 73, 70, 70, n, n, n, n]);
 const read = async (b: Promise<ArrayBuffer>) => new Uint8Array(await b);
 const PINNED = '/packs/vsco2/files/a.wav';
 const OWN = '/packs/mine-x/files/Keys/k.wav';
+/** An instrument's map, as the server says its files' sha256. */
+const mapOf = (h: Record<string, Uint8Array>) => ({
+  hashes: Object.fromEntries(Object.entries(h).map(([f, b]) => [f, sha(b)])),
+});
+const UID1 = '1'.repeat(32);
+const UID2 = '2'.repeat(32);
 
 describe('a pack’s files’ addresses', () => {
-  it('a pinned pack’s by their sha256, any other’s by its install; the cache each is kept in', () => {
+  it('by their sha256, as the instrument’s map says them; kept in their pack’s cache; nothing kept without one', () => {
     const h = 'ab'.repeat(32);
-    expect(fileUrl(askOf('vsco2', 'a b.wav', { hashed: true }, { 'a b.wav': h }))).toBe(
-      `/packs/vsco2/files/a%20b.wav?h=${h}`,
-    );
-    expect(fileUrl(askOf('mine-x', 'Keys/k.wav', { v: '12ab' }))).toBe('/packs/mine-x/files/Keys/k.wav?v=12ab');
-    expect(impulseUrl('mine-x', 'Hall', { v: '12ab' })).toBe('/api/packs/mine-x/impulses/Hall?v=12ab');
-    expect(cacheNamed('holo-pack:mine-x@12ab')).toEqual({ pack: 'mine-x', v: '12ab' });
-    expect(cacheNamed('holo-pack:vsco2')).toEqual({ pack: 'vsco2', v: null });
-    expect(cacheNamed('holo-samples-v1')).toBeNull();
+    expect(fileUrl(askOf('vsco2', 'a b.wav', { 'a b.wav': h }))).toBe(`/packs/vsco2/files/a%20b.wav?h=${h}`);
+    expect(fileUrl(askOf('mine-x', 'Keys/k.wav', { 'Keys/k.wav': h }))).toBe(`/packs/mine-x/files/Keys/k.wav?h=${h}`);
+    expect(impulseUrl('mine-x', 'Hall', h)).toBe(`/api/packs/mine-x/impulses/Hall?h=${h}`);
+    expect(cacheNameOf({ pack: 'mine-x', file: 'Keys/k.wav', h })).toBe('holo-pack:mine-x');
+    expect(fileUrl(askOf('mine-x', 'Keys/k.wav', {}))).toBe('/packs/mine-x/files/Keys/k.wav');
+    expect(cacheNameOf({ pack: 'mine-x', file: 'Keys/k.wav' })).toBeNull();
   });
 });
 
-describe('a pack of your own installed again under its id', () => {
-  it('another device: the next visit fetches the new install’s file, and lets go of the first’s cache', async () => {
+describe('a pack of your own', () => {
+  it('put in place of one alike in its id, map, uid and sizes, but not its bytes: the new bytes, never the old', async () => {
     files.set(OWN, bytes(1));
-    installOf.set('mine-x', 'aaaa');
     let f = await page();
-    await f.followPacks([{ id: 'mine-x', stamp: 's1', v: 'aaaa' }]);
-    expect(await read(f.packFileData('mine-x', 'Keys/k.wav'))).toEqual(bytes(1));
-    expect(await keptIn('holo-pack:mine-x@aaaa')).toEqual([`${OWN}?v=aaaa`]);
+    await f.followPacks([{ id: 'mine-x', stamp: 's1', uid: UID1 }]);
+    expect(await read(f.packFileData('mine-x', 'Keys/k.wav', 1, mapOf({ 'Keys/k.wav': bytes(1) })))).toEqual(bytes(1));
+    expect(await keptIn('holo-pack:mine-x')).toEqual([`${OWN}?h=${sha(bytes(1))}`]);
+    // (the same stamp, the same uid: only its file's bytes are others)
     files.set(OWN, bytes(2));
-    installOf.set('mine-x', 'bbbb');
     f = await page();
-    await f.followPacks([{ id: 'mine-x', stamp: 's2', v: 'bbbb' }]);
-    expect(stores.has('holo-pack:mine-x@aaaa')).toBe(false);
-    expect(await read(f.packFileData('mine-x', 'Keys/k.wav'))).toEqual(bytes(2));
+    expect(await f.followPacks([{ id: 'mine-x', stamp: 's1', uid: UID1 }])).toEqual([]);
+    expect(await read(f.packFileData('mine-x', 'Keys/k.wav', 1, mapOf({ 'Keys/k.wav': bytes(2) })))).toEqual(bytes(2));
+    expect(asked.at(-1)).toBe(`${OWN}?h=${sha(bytes(2))}`);
   });
 
-  it('a page still on the old map: refused by the server, nothing kept under the old install, the list asked again', async () => {
+  it('a page still on the old map: refused by the server, nothing kept, the list asked again', async () => {
     files.set(OWN, bytes(1));
-    installOf.set('mine-x', 'aaaa');
     const f = await page();
     const said: string[] = [];
     f.onStalePack((p) => said.push(p));
-    await f.followPacks([{ id: 'mine-x', stamp: 's1', v: 'aaaa' }]);
+    await f.followPacks([{ id: 'mine-x', stamp: 's1', uid: UID1 }]);
     files.set(OWN, bytes(2));
-    installOf.set('mine-x', 'bbbb');
     const { StalePack } = await import('../src/audio/pack-fetch.ts');
-    await expect(f.packFileData('mine-x', 'Keys/k.wav', 1, { v: 'aaaa' })).rejects.toBeInstanceOf(StalePack);
-    expect(await keptIn('holo-pack:mine-x@aaaa')).toEqual([]);
+    await expect(f.packFileData('mine-x', 'Keys/k.wav', 1, mapOf({ 'Keys/k.wav': bytes(1) }))).rejects.toBeInstanceOf(
+      StalePack,
+    );
+    expect(await keptIn('holo-pack:mine-x')).toEqual([]);
     expect(said).toEqual(['mine-x']);
   });
 
-  it('a file still coming when the page lets go of its install isn’t kept (nor its cache made again)', async () => {
+  it('a file written while it came: not kept, its map asked for again', async () => {
     files.set(OWN, bytes(1));
-    installOf.set('mine-x', 'aaaa');
+    writtenMeanwhile.set(OWN, bytes(2));
     const f = await page();
-    await f.followPacks([{ id: 'mine-x', stamp: 's1', v: 'aaaa' }]);
+    const said: string[] = [];
+    f.onStalePack((p) => said.push(p));
+    await f.followPacks([{ id: 'mine-x', stamp: 's1' }]);
+    const { StalePack } = await import('../src/audio/pack-fetch.ts');
+    await expect(f.packFileData('mine-x', 'Keys/k.wav', 1, mapOf({ 'Keys/k.wav': bytes(1) }))).rejects.toBeInstanceOf(
+      StalePack,
+    );
+    expect(await keptIn('holo-pack:mine-x')).toEqual([]);
+    expect(said).toEqual(['mine-x']);
+  });
+
+  it('another pack under its id (another uid): what was kept of the last goes; a uid given to one that had none lets go of nothing', async () => {
+    files.set(OWN, bytes(1));
+    let f = await page();
+    await f.followPacks([{ id: 'mine-x', stamp: 's1' }]);
+    await f.packFileData('mine-x', 'Keys/k.wav', 1, mapOf({ 'Keys/k.wav': bytes(1) }));
+    // given a uid (a song file took it): nothing let go of, nothing fetched again
+    f = await page();
+    await f.followPacks([{ id: 'mine-x', stamp: 's2', uid: UID1 }]);
+    const n = asked.length;
+    expect(await read(f.packFileData('mine-x', 'Keys/k.wav', 1, mapOf({ 'Keys/k.wav': bytes(1) })))).toEqual(bytes(1));
+    expect(asked.length).toBe(n);
+    // removed elsewhere, another imported under its id
+    files.set(OWN, bytes(2));
+    f = await page();
+    await f.followPacks([{ id: 'mine-x', stamp: 's3', uid: UID2 }]);
+    expect(stores.has('holo-pack:mine-x')).toBe(false);
+    expect(await read(f.packFileData('mine-x', 'Keys/k.wav', 1, mapOf({ 'Keys/k.wav': bytes(2) })))).toEqual(bytes(2));
+  });
+
+  it('two tabs: the one noticing later doesn’t let go of what the other fetched of the new pack', async () => {
+    files.set(OWN, bytes(1));
+    const tabA = await page();
+    await tabA.followPacks([{ id: 'mine-x', stamp: 's1', uid: UID1 }]);
+    await tabA.packFileData('mine-x', 'Keys/k.wav', 1, mapOf({ 'Keys/k.wav': bytes(1) }));
+    files.set(OWN, bytes(2));
+    const tabB = await page();
+    await tabB.followPacks([{ id: 'mine-x', stamp: 's2', uid: UID2 }]);
+    await tabB.packFileData('mine-x', 'Keys/k.wav', 1, mapOf({ 'Keys/k.wav': bytes(2) }));
+    const n = asked.length;
+    expect(await tabA.followPacks([{ id: 'mine-x', stamp: 's2', uid: UID2 }])).toEqual(['mine-x']);
+    expect(await keptIn('holo-pack:mine-x')).toEqual([`${OWN}?h=${sha(bytes(2))}`]);
+    expect(await read(tabA.packFileData('mine-x', 'Keys/k.wav', 1, mapOf({ 'Keys/k.wav': bytes(2) })))).toEqual(
+      bytes(2),
+    );
+    expect(asked.length).toBe(n);
+  });
+
+  it('a file still coming when the pack is removed here isn’t kept (nor its cache made again)', async () => {
+    files.set(OWN, bytes(1));
+    const f = await page();
+    await f.followPacks([{ id: 'mine-x', stamp: 's1', uid: UID1 }]);
     let release!: () => void;
     hold = new Promise<void>((ok) => {
       release = ok;
     });
-    const coming = f.packFileData('mine-x', 'Keys/k.wav');
+    const coming = f.packFileData('mine-x', 'Keys/k.wav', 1, mapOf({ 'Keys/k.wav': bytes(1) }));
     await new Promise((ok) => setTimeout(ok, 0));
-    await f.followPacks([{ id: 'mine-x', stamp: 's2', v: 'bbbb' }]);
+    await f.forgetPackFiles('mine-x');
     release();
     await coming;
-    expect(stores.has('holo-pack:mine-x@aaaa')).toBe(false);
+    expect(await keptIn('holo-pack:mine-x')).toEqual([]);
+    expect(stores.has('holo-pack:mine-x')).toBe(false);
   });
 
-  it('two tabs: the one noticing later doesn’t let go of what the other fetched of the new install', async () => {
-    files.set(OWN, bytes(1));
-    installOf.set('mine-x', 'aaaa');
-    const tabA = await page();
-    await tabA.followPacks([{ id: 'mine-x', stamp: 's1', v: 'aaaa' }]);
-    await tabA.packFileData('mine-x', 'Keys/k.wav');
-    files.set(OWN, bytes(2));
-    installOf.set('mine-x', 'bbbb');
-    const tabB = await page();
-    await tabB.followPacks([{ id: 'mine-x', stamp: 's2', v: 'bbbb' }]);
-    await tabB.packFileData('mine-x', 'Keys/k.wav');
-    const n = asked.length;
-    expect(await tabA.followPacks([{ id: 'mine-x', stamp: 's2', v: 'bbbb' }])).toEqual(['mine-x']);
-    expect(await keptIn('holo-pack:mine-x@bbbb')).toEqual([`${OWN}?v=bbbb`]);
-    expect(await read(tabA.packFileData('mine-x', 'Keys/k.wav'))).toEqual(bytes(2));
-    expect(asked.length).toBe(n);
-  });
-
-  it('mine-x installed again leaves mine-x-2’s files as they are', async () => {
+  it('mine-x another pack leaves mine-x-2’s files as they are', async () => {
     files.set(OWN, bytes(1));
     files.set('/packs/mine-x-2/files/Keys/k.wav', bytes(5));
-    installOf.set('mine-x', 'aaaa');
-    installOf.set('mine-x-2', 'cccc');
     const f = await page();
-    const list = (v: string) => [
-      { id: 'mine-x', stamp: v, v },
-      { id: 'mine-x-2', stamp: 'k2', v: 'cccc' },
+    const list = (uid: string) => [
+      { id: 'mine-x', stamp: uid, uid },
+      { id: 'mine-x-2', stamp: 'k2', uid: '3'.repeat(32) },
     ];
-    await f.followPacks(list('aaaa'));
-    await f.packFileData('mine-x', 'Keys/k.wav');
-    await f.packFileData('mine-x-2', 'Keys/k.wav');
-    installOf.set('mine-x', 'bbbb');
-    expect(await f.followPacks(list('bbbb'))).toEqual(['mine-x']);
-    expect(stores.has('holo-pack:mine-x-2@cccc')).toBe(true);
-    expect(stores.has('holo-pack:mine-x@aaaa')).toBe(false);
+    await f.followPacks(list(UID1));
+    await f.packFileData('mine-x', 'Keys/k.wav', 1, mapOf({ 'Keys/k.wav': bytes(1) }));
+    await f.packFileData('mine-x-2', 'Keys/k.wav', 1, mapOf({ 'Keys/k.wav': bytes(5) }));
+    expect(await f.followPacks(list(UID2))).toEqual(['mine-x']);
+    expect(stores.has('holo-pack:mine-x-2')).toBe(true);
+    expect(stores.has('holo-pack:mine-x')).toBe(false);
   });
 });
 
@@ -204,9 +235,9 @@ describe('a pinned pack', () => {
   it('a file another version changed is fetched; one it didn’t isn’t; one coming meanwhile is kept only as its own sha256', async () => {
     files.set(PINNED, bytes(1));
     files.set('/packs/vsco2/files/b.wav', bytes(3));
-    const map1 = { hashed: true, hashes: { 'a.wav': sha(bytes(1)), 'b.wav': sha(bytes(3)) } };
+    const map1 = mapOf({ 'a.wav': bytes(1), 'b.wav': bytes(3) });
     let f = await page();
-    await f.followPacks([{ id: 'vsco2', stamp: 'p1', hashed: true }]);
+    await f.followPacks([{ id: 'vsco2', stamp: 'p1' }]);
     let release!: () => void;
     hold = new Promise<void>((ok) => {
       release = ok;
@@ -215,34 +246,50 @@ describe('a pinned pack', () => {
     await new Promise((ok) => setTimeout(ok, 0));
     // installed again from a newer lock: a's bytes another, b's the same
     files.set(PINNED, bytes(2));
-    await f.followPacks([{ id: 'vsco2', stamp: 'p2', hashed: true }]);
+    await f.followPacks([{ id: 'vsco2', stamp: 'p2' }]);
     hold = null;
     release();
     // (the server had read the old file: those bytes, kept at their own sha256's address, never another's)
     expect(await read(coming)).toEqual(bytes(1));
     expect(await keptIn('holo-pack:vsco2')).toEqual([`${PINNED}?h=${sha(bytes(1))}`]);
     await f.packFileData('vsco2', 'b.wav', 1, map1);
-    const map2 = { hashed: true, hashes: { 'a.wav': sha(bytes(2)), 'b.wav': sha(bytes(3)) } };
+    const map2 = mapOf({ 'a.wav': bytes(2), 'b.wav': bytes(3) });
     f = await page();
-    await f.followPacks([{ id: 'vsco2', stamp: 'p2', hashed: true }]);
+    await f.followPacks([{ id: 'vsco2', stamp: 'p2' }]);
     const n = asked.length;
     expect(await read(f.packFileData('vsco2', 'a.wav', 1, map2))).toEqual(bytes(2));
     expect(await read(f.packFileData('vsco2', 'b.wav', 1, map2))).toEqual(bytes(3));
     expect(asked.slice(n)).toEqual([`${PINNED}?h=${sha(bytes(2))}`]);
   });
+
+  it('a file whose bytes aren’t its pinned sha256’s (the server says so): played, not kept', async () => {
+    files.set(PINNED, bytes(7));
+    claimed.set(PINNED, sha(bytes(1)));
+    const f = await page();
+    await f.followPacks([{ id: 'vsco2', stamp: 'p1' }]);
+    expect(await read(f.packFileData('vsco2', 'a.wav', 1, mapOf({ 'a.wav': bytes(1) })))).toEqual(bytes(7));
+    expect(await keptIn('holo-pack:vsco2')).toEqual([]);
+  });
 });
 
 describe('what a device kept before files were kept by what they are', () => {
-  it('a pinned file is taken over if its bytes are the file’s (nothing fetched), and let go of there; one that isn’t, fetched', async () => {
+  it('a file is taken over if its bytes are the file’s (nothing fetched), and let go of there; one that isn’t, fetched', async () => {
     files.set(PINNED, bytes(1));
     files.set('/packs/vsco2/files/b.wav', bytes(3));
+    files.set(OWN, bytes(4));
     const legacy = cacheOf('holo-samples-v1');
     await legacy.put(PINNED, new Response(bytes(1)));
     await legacy.put('/packs/vsco2/files/b.wav', new Response(bytes(9)));
+    // (a pack of your own's: the same, its sha256 worked out by the server)
+    await legacy.put(OWN, new Response(bytes(4)));
     const f = await page();
-    await f.followPacks([{ id: 'vsco2', stamp: 'p1', hashed: true }]);
-    const map = { hashed: true, hashes: { 'a.wav': sha(bytes(1)), 'b.wav': sha(bytes(3)) } };
+    await f.followPacks([
+      { id: 'vsco2', stamp: 'p1' },
+      { id: 'mine-x', stamp: 's1' },
+    ]);
+    const map = mapOf({ 'a.wav': bytes(1), 'b.wav': bytes(3) });
     expect(await read(f.packFileData('vsco2', 'a.wav', 1, map))).toEqual(bytes(1));
+    expect(await read(f.packFileData('mine-x', 'Keys/k.wav', 1, mapOf({ 'Keys/k.wav': bytes(4) })))).toEqual(bytes(4));
     expect(asked).toEqual([]);
     expect(await read(f.packFileData('vsco2', 'b.wav', 1, map))).toEqual(bytes(3));
     expect(asked).toEqual([`/packs/vsco2/files/b.wav?h=${sha(bytes(3))}`]);
@@ -251,44 +298,23 @@ describe('what a device kept before files were kept by what they are', () => {
       `${PINNED}?h=${sha(bytes(1))}`,
       `/packs/vsco2/files/b.wav?h=${sha(bytes(3))}`,
     ]);
-  });
-
-  it('a pack of your own’s is taken over if the server says it’s the file there now (no bytes sent); else the new one', async () => {
-    files.set(OWN, bytes(1));
-    installOf.set('mine-x', 'aaaa');
-    await cacheOf('holo-samples-v1').put(OWN, new Response(bytes(1), { headers: { etag: tagOf(bytes(1)) } }));
-    let f = await page();
-    await f.followPacks([{ id: 'mine-x', stamp: 's1', v: 'aaaa' }]);
-    expect(await read(f.packFileData('mine-x', 'Keys/k.wav'))).toEqual(bytes(1));
-    // asked once, answered without its bytes
-    expect(asked).toEqual([`${OWN}?v=aaaa`]);
-    expect(await keptIn('holo-samples-v1')).toEqual([]);
-    // what was kept before is of another pack installed under the id since: the new file comes instead
-    await cacheOf('holo-samples-v1').put(OWN, new Response(bytes(1), { headers: { etag: tagOf(bytes(1)) } }));
-    files.set(OWN, bytes(2));
-    installOf.set('mine-x', 'bbbb');
-    f = await page();
-    await f.followPacks([{ id: 'mine-x', stamp: 's2', v: 'bbbb' }]);
-    expect(await read(f.packFileData('mine-x', 'Keys/k.wav'))).toEqual(bytes(2));
-    expect(await keptIn('holo-pack:mine-x@bbbb')).toEqual([`${OWN}?v=bbbb`]);
+    expect(await keptIn('holo-pack:mine-x')).toEqual([`${OWN}?h=${sha(bytes(4))}`]);
   });
 
   it('is never looked through (Chromium can’t past some 16k entries), and goes after a month with nothing taken from it', async () => {
     keysTooLarge = true;
     await cacheOf('holo-samples-v1').put(PINNED, new Response(bytes(1)));
     files.set(OWN, bytes(1));
-    installOf.set('mine-x', 'aaaa');
     const now = Date.now();
     const f = await page();
-    await f.followPacks([{ id: 'mine-x', stamp: 's1', v: 'aaaa' }]);
-    await f.packFileData('mine-x', 'Keys/k.wav');
-    // swapped: let go of by its cache's name alone
-    installOf.set('mine-x', 'bbbb');
-    expect(await f.followPacks([{ id: 'mine-x', stamp: 's2', v: 'bbbb' }])).toEqual(['mine-x']);
-    expect(stores.has('holo-pack:mine-x@aaaa')).toBe(false);
+    await f.followPacks([{ id: 'mine-x', stamp: 's1', uid: UID1 }]);
+    await f.packFileData('mine-x', 'Keys/k.wav', 1, mapOf({ 'Keys/k.wav': bytes(1) }));
+    // another pack: let go of by its cache's name alone
+    expect(await f.followPacks([{ id: 'mine-x', stamp: 's2', uid: UID2 }])).toEqual(['mine-x']);
+    expect(stores.has('holo-pack:mine-x')).toBe(false);
     expect(stores.has('holo-samples-v1')).toBe(true);
     vi.spyOn(Date, 'now').mockReturnValue(now + 31 * 24 * 3600 * 1000);
-    await f.followPacks([{ id: 'mine-x', stamp: 's2', v: 'bbbb' }]);
+    await f.followPacks([{ id: 'mine-x', stamp: 's2', uid: UID2 }]);
     expect(stores.has('holo-samples-v1')).toBe(false);
     vi.restoreAllMocks();
   });
@@ -298,21 +324,21 @@ describe('a pack that stays as it is', () => {
   it('is never fetched again, visit after visit', async () => {
     files.set(OWN, bytes(1));
     files.set(PINNED, bytes(3));
-    installOf.set('mine-x', 'aaaa');
     const list = [
-      { id: 'mine-x', stamp: 's1', v: 'aaaa' },
-      { id: 'vsco2', stamp: 'p1', hashed: true },
+      { id: 'mine-x', stamp: 's1', uid: UID1 },
+      { id: 'vsco2', stamp: 'p1' },
     ];
-    const map = { hashed: true, hashes: { 'a.wav': sha(bytes(3)) } };
+    const own = mapOf({ 'Keys/k.wav': bytes(1) });
+    const map = mapOf({ 'a.wav': bytes(3) });
     let f = await page();
     await f.followPacks(list);
-    await f.packFileData('mine-x', 'Keys/k.wav');
+    await f.packFileData('mine-x', 'Keys/k.wav', 1, own);
     await f.packFileData('vsco2', 'a.wav', 1, map);
     const n = asked.length;
     for (let visit = 0; visit < 3; visit++) {
       f = await page();
       expect(await f.followPacks(list)).toEqual([]);
-      expect(await read(f.packFileData('mine-x', 'Keys/k.wav'))).toEqual(bytes(1));
+      expect(await read(f.packFileData('mine-x', 'Keys/k.wav', 1, own))).toEqual(bytes(1));
       expect(await read(f.packFileData('vsco2', 'a.wav', 1, map))).toEqual(bytes(3));
     }
     expect(asked.length).toBe(n);
@@ -320,21 +346,21 @@ describe('a pack that stays as it is', () => {
 
   it('a list without it (the data folder not there yet) deletes nothing this device kept', async () => {
     files.set(OWN, bytes(1));
-    installOf.set('mine-x', 'aaaa');
+    const own = mapOf({ 'Keys/k.wav': bytes(1) });
     const f = await page();
-    await f.followPacks([{ id: 'mine-x', stamp: 's1', v: 'aaaa' }]);
-    await f.packFileData('mine-x', 'Keys/k.wav');
+    await f.followPacks([{ id: 'mine-x', stamp: 's1', uid: UID1 }]);
+    await f.packFileData('mine-x', 'Keys/k.wav', 1, own);
     expect(await f.followPacks([])).toEqual([]);
-    expect(await keptIn('holo-pack:mine-x@aaaa')).toEqual([`${OWN}?v=aaaa`]);
+    expect(await keptIn('holo-pack:mine-x')).toEqual([`${OWN}?h=${sha(bytes(1))}`]);
     // back: nothing fetched again
     const n = asked.length;
-    await f.followPacks([{ id: 'mine-x', stamp: 's1', v: 'aaaa' }]);
-    await f.packFileData('mine-x', 'Keys/k.wav');
+    await f.followPacks([{ id: 'mine-x', stamp: 's1', uid: UID1 }]);
+    await f.packFileData('mine-x', 'Keys/k.wav', 1, own);
     expect(asked.length).toBe(n);
   });
 });
 
-describe('the library, once a pack is another install', () => {
+describe('the library, once a pack is another', () => {
   it('lets the audio thread go of it, and says so; and asks again when the server says so, the list unchanged', async () => {
     vi.resetModules();
     const forgotten: string[][] = [];
@@ -352,7 +378,7 @@ describe('the library, once a pack is another install', () => {
     library.onPacksChanged((packs) => told.push(packs));
     const listing = (stamp: string) =>
       new TextEncoder().encode(
-        JSON.stringify([{ id: 'mine-x', name: 'X', license: '', credit: '', stamp, v: stamp, instruments: [] }]),
+        JSON.stringify([{ id: 'mine-x', name: 'X', license: '', credit: '', stamp, uid: UID1, instruments: [] }]),
       );
     files.set('/api/packs', listing('aaaa'));
     await library.refresh();

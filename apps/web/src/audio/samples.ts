@@ -69,11 +69,10 @@ export interface PackSummary {
   credit: string;
   /** Where its samples came from: `imported` for a pack of your own. */
   source?: { kind: string };
-  /** Which install of it this is, and what its files' addresses carry (none for a pack HO[LO] pins). */
+  /** What a page holds of it (another once its map, or its pinned files, are). */
   stamp?: string;
-  v?: string;
-  /** A pinned pack's: its files are asked for by their sha256. */
-  hashed?: boolean;
+  /** A pack of your own's uid (which pack it is: another under its id has what's kept of this one let go). */
+  uid?: string;
   /** Its folder's size on disk (what removing it frees). */
   bytes?: number;
   instruments: InstrumentSummary[];

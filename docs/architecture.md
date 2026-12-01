@@ -632,38 +632,42 @@ and hands them to the audio thread (transferred, not copied). Files are kept in 
 storage, so the next load needs no network. Zones that play the same stretch of one file (a drum on two
 pads) share one copy.
 
-**What a device keeps of a pack**, and by what, so it never plays one install's file as another's, and
-never fetches again a file it has. A pinned pack's files are known by their sha256: the server finds
-the pinned map the installed one was written from (`installedPinnedFiles` in
-`apps/server/src/pack-install.ts`: the lock's own, or an older lock's kept in the maps' folder), each
-instrument's map says its files' hashes, and a file is asked for at `?h=<sha256>`. Any other pack's are
-known by which install it is (`?v=`): a pack of your own's uid (its map's hash for one imported before
-there were uids), or a pinned pack's map's hash where no pinned map of it is here (one installed before
-its map was pinned). None of it hangs on where the data folder is or when its files were written, so a copy or
-a backup's restore is the same. An address the server knows is answered for good (`immutable`), and
-an address that isn't the file's or the install's now (a page still on the map of a pack installed
-again since) is refused (409): the page asks for the list again (`library.refresh`, at most a few
-times a minute for a pack) rather than keep those bytes under it. The server checks a pinned file's
-own sha256 the first time it serves it, and a file whose bytes aren't its pinned hash's (a pack
-installed from a folder of other files) is served to be played, never kept.
+**What a device keeps of a pack**, and by what, so it never plays one file's bytes as another's, and
+never fetches again a file it has. Every pack's files are known by their sha256, and a file is asked
+for at `?h=<sha256>`, as each instrument's map says it. A pinned pack's come from the pinned map the
+installed one was written from (`installedPinnedFiles` in `apps/server/src/pack-install.ts`: the
+lock's own, or an older lock's kept in the maps' folder). Any other's (a pack of your own, or a pinned
+pack with no pinned map of it here) are worked out by the server from the bytes the first time they're
+asked for, and kept beside the packs in `pack-hashes.json` (`apps/server/src/file-hashes.ts`) while
+the file's size, write time, change time and inode stay. A file written again, even in place with its
+size and time put back, is read again. Nothing is written to a pack for it. None of this hangs on
+where the data folder is, what a pack is called, or what its map or uid say: a copy, a backup's
+restore, or another pack put in one's place with the same id, map and sizes all give each file the
+address of its own bytes. The uid only tells the studio when a pack of your own is another pack. An
+address that is a file's sha256 is answered for good (`immutable`). One that isn't the file's now (a
+page still on an older map, or a file written since) is refused (409): the page asks for the list
+again (`library.refresh`, at most a few times a minute for a pack) rather than keep those bytes under
+it. The server checks a pinned file's own sha256 the first time it serves it, and a file whose bytes
+aren't its pinned hash's (a pack installed from a folder of other files) is served to be played, never
+kept.
 
 The studio (`apps/web/src/audio/pack-fetch.ts` and `pack-files.ts`, the same code in the bounce's
-worker) keeps each pack's files in a cache of their own: `holo-pack:<id>` for a pinned pack's (by
-their sha256: an update fetches only the files it changed), `holo-pack:<id>@<install>` for any
-other's. A pinned file is kept only once its bytes are checked against its sha256; an install's only
-as the install the server says it served. Letting go of an install is deleting its cache by name,
-never looking through what's in it (Chromium can't list a cache of some 16,000 entries or more);
-another tab's new install's cache is never another's to delete. The server tells every open studio
-when its packs may have changed (`packs`, after each scan), and the studio asks for the list: a pack
-whose stamp isn't the one the page holds has what the page holds of it (its maps, its decoded files)
-and the audio thread's instruments, spaces (each space's latest job only) and Performance parts let
-go, and its instruments loaded again. A pack the list doesn't name (removed elsewhere, or the list
-came before the data folder) has only what the page holds let go: nothing the device kept is deleted.
-What a device kept before (`holo-samples-v1`, by plain addresses) is taken over once, file by file as
-it's asked for, never looked through: a pinned file if its bytes are its sha256's, a pack of your own's
-if the server says its tag is the file's now (an answer without the bytes); it goes once nothing has
-come from it for a month. A device opening the studio the first time after this fetches nothing it
-had.
+worker) keeps each pack's files in a cache of their own, `holo-pack:<id>`, by their sha256: an update
+fetches only the files it changed. A file is kept only once its bytes are checked against its sha256,
+and fetched with `no-store`, so the browser's own cache keeps no second copy. A pack of your own whose
+uid isn't the one this device last kept under its id (`holo-pack-meta`) is another pack: its cache is
+deleted by name. A pack without a uid, or one given one later, keeps its cache. Deleting is always by
+the cache's name, never by looking through what's in it (Chromium can't list a cache of some 16,000
+entries or more), and another tab's files of the new pack are never deleted by the tab that notices
+later. The server tells every open studio when its packs may have changed (`packs`, after each scan),
+and the studio asks for the list. A pack whose stamp isn't the one the page holds, or a file the server
+refused, has what the page holds of it (its maps, its decoded files) and the audio thread's
+instruments, spaces (each space's latest job only) and Performance parts let go, and its instruments
+loaded again. A pack the list doesn't name (removed elsewhere, or the list came before the data folder)
+has only what the page holds let go: nothing the device kept is deleted. What a device kept before
+(`holo-samples-v1`, by plain addresses) is taken over once, file by file as it's asked for, never looked
+through, and only if its bytes are the file's sha256's. It goes once nothing has come from it for a
+month. A device opening the studio the first time after this fetches nothing it had.
 
 **A render loads the samples its song can sound** (`packages/engine/src/played.ts`): a bounce, in the
 page or on the host, `holo render-audio`, a measurement, a creation's build. A big sampled

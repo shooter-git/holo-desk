@@ -20,8 +20,8 @@ interface Job {
   rate: number;
   /** The studio's engine: a generated hall is kept on the device under it (none: nothing kept). */
   engine: string;
-  /** A pack's response: by its sha256, else the install of its pack. */
-  ask?: { h?: string; v?: string };
+  /** A pack's response: by its sha256 (as the library lists it). */
+  ask?: { h?: string };
 }
 
 self.onmessage = async (e: MessageEvent<Job>) => {
@@ -37,13 +37,13 @@ self.onmessage = async (e: MessageEvent<Job>) => {
       source.kind === 'space'
         ? generateSpace(source.name, source.seed, source.decay, rate)
         : await (() => {
-            const url = impulseUrl(source.pack, source.name, ask);
+            const url = impulseUrl(source.pack, source.name, ask?.h);
             return fetch(url, url.includes('?') ? {} : { cache: 'no-cache' });
           })()
             .then((r) => {
-              // (its pack is another install than the page asked by: the page asks for its list again)
+              // (it isn't that file now: the page asks for the packs' list again)
               if (r.status === 409)
-                throw Object.assign(new Error(`${source.pack} is another install now`), { stale: true });
+                throw Object.assign(new Error(`${source.pack}'s ${source.name} is another file now`), { stale: true });
               if (!r.ok) throw new Error(`No impulse response ${source.pack}/${source.name}`);
               return r.arrayBuffer();
             })

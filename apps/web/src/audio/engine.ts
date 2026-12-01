@@ -1436,7 +1436,7 @@ export class AudioEngine {
     source: ImpulseSource;
     rate: number;
     engine: string;
-    ask: { h?: string; v?: string };
+    ask: { h?: string };
     made: number;
   }[] = [];
   /** Each response's latest job, by key. */

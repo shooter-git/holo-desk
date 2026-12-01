@@ -19,7 +19,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { crc32 } from 'node:zlib';
 import { encodeWav, renderSession, songKits } from '@holo/engine';
@@ -1485,6 +1485,40 @@ describe('a pack’s folder taken, and a stop before it’s put in (claims)', ()
     30_000,
   );
 
+  it.runIf(process.platform === 'linux')(
+    'a claim this container made in a run before this one is let go (its name the same, its pid namespace new)',
+    () => {
+      const packsDir = join(scratch(), 'packs');
+      const { boot } = here();
+      const started = Date.now() - process.uptime() * 1000;
+      const ago = (ms: number) => ({ pid: 1, start: 'ticks:5', boot, ns: 'pid:[4026532999]', at: started - ms });
+      marked(packsDir, 'mine-last-run', { ...ago(60_000), host: hostname() });
+      marked(packsDir, 'mine-other-host', { ...ago(60_000), host: 'another-computer' });
+      marked(packsDir, 'mine-since', { ...ago(-1000), host: hostname() });
+      // (not in a container: none of them is known to be gone)
+      clearClaims(packsDir, Date.now(), false);
+      expect(ids(packsDir)).toEqual(['mine-last-run', 'mine-other-host', 'mine-since']);
+      clearClaims(packsDir, Date.now(), true);
+      expect(ids(packsDir)).toEqual(['mine-other-host', 'mine-since']);
+    },
+  );
+
+  it('a folder a stop left taken is cleared at each import too, not only at start', async () => {
+    const dataDir = scratch();
+    const h = host(dataDir);
+    try {
+      // (left since this server started, by a process that's gone)
+      put(
+        join(dataDir, 'packs', 'mine-x', '.holo-claim'),
+        JSON.stringify({ pid: 999_999_999, start: 'ticks:1', boot: '', ns: '', at: Date.now() }),
+      );
+      const r = await h.import(one());
+      expect([r.status, plays(r.body)]).toEqual([201, ['mine-x']]);
+    } finally {
+      await h.close();
+    }
+  });
+
   it('a pack the importer makes is taken the same way, its mark gone once its map is written (or its folder, if it fails)', () => {
     const dataDir = scratch();
     const packsDir = join(dataDir, 'packs');
@@ -1783,6 +1817,96 @@ describe('which pack it is: no two packs here share a uid', () => {
         chmodSync(join(dir, 'holo-pack.json'), 0o644);
         await h.close();
       }
+    },
+  );
+});
+
+describe('which pack it is, when many say one uid; a pack HO[LO] can’t write', () => {
+  it('eighteen packs saying one uid, each sounding otherwise: never two share one', async () => {
+    const dataDir = scratch();
+    const U = 'd'.repeat(32);
+    packHere(dataDir, 'mine-x', map('mine-x', { uid: U }), { 'Keys/k.wav': tone(200) });
+    const h = host(dataDir);
+    try {
+      for (let i = 0; i < 18; i++)
+        expect(
+          (await h.import(one({ map: map('mine-x', { uid: U }), files: { 'Keys/k.wav': tone(300 + i * 50) } }))).status,
+        ).toBe(201);
+      expect(ids(join(dataDir, 'packs'))).toHaveLength(19);
+      expect(sharedUids([join(dataDir, '..')])).toEqual([]);
+    } finally {
+      await h.close();
+    }
+  }, 120_000);
+
+  it.skipIf(process.getuid?.() === 0)(
+    'a pack HO[LO] can only read isn’t added to: a copy goes in, the pack as it was',
+    async () => {
+      const dataDir = scratch();
+      const dir = packHere(dataDir, 'mine-ro', map('mine-ro'), { 'Keys/k.wav': tone(261.63) });
+      const had = snapshot(dir);
+      for (const d of [join(dir, 'samples', 'Keys'), join(dir, 'samples'), dir]) chmodSync(d, 0o555);
+      chmodSync(join(dir, 'holo-pack.json'), 0o444);
+      const h = host(dataDir);
+      try {
+        // the same pack (its keys as here), one instrument more
+        const carried = map('mine-ro', {
+          instruments: [instrument(), instrument({ name: 'lead', zones: [zone({ file: 'Lead/l.wav' })] })],
+        });
+        const r = await h.import(
+          fileOf({
+            song: songPlaying(['mine-ro', 'keys'], ['mine-ro', 'lead']),
+            packs: [{ id: 'mine-ro', map: carried, files: { 'Keys/k.wav': tone(261.63), 'Lead/l.wav': tone(440) } }],
+          }),
+        );
+        expect([r.status, plays(r.body)]).toEqual([201, ['mine-ro-2', 'mine-ro-2']]);
+        expect(snapshot(dir)).toEqual(had);
+        expect((await sounds(dataDir, r.body)).loudest).toBeGreaterThan(0.01);
+      } finally {
+        for (const d of [dir, join(dir, 'samples'), join(dir, 'samples', 'Keys')]) chmodSync(d, 0o755);
+        chmodSync(join(dir, 'holo-pack.json'), 0o644);
+        await h.close();
+      }
+    },
+  );
+
+  it.skipIf(process.getuid?.() === 0)(
+    'a pack that can’t be written midway is put back as it was, and said so',
+    async () => {
+      const dataDir = scratch();
+      const packsDir = join(dataDir, 'packs');
+      const dir = packHere(dataDir, 'mine-x', map('mine-x', { uid: UID_A }), { 'Keys/k.wav': tone(261.63) });
+      const had = snapshot(dir);
+      const file = join(dataDir, 'f.holo');
+      writeFileSync(
+        file,
+        one({
+          map: map('mine-x', {
+            uid: UID_A,
+            instruments: [instrument(), instrument({ name: 'lead', zones: [zone({ file: 'Lead/l.wav' })] })],
+          }),
+          files: { 'Keys/k.wav': tone(261.63), 'Lead/l.wav': tone(440) },
+          song: songPlaying(['mine-x', 'keys'], ['mine-x', 'lead']),
+        }),
+      );
+      const zip = openZip(file);
+      const contents = readSongFile(zip);
+      zip.close();
+      mkdirSync(join(dataDir, 'work'));
+      const carried = await unpackCarriedPacks(file, contents.packs, join(dataDir, 'work'));
+      const placing = await placeCarriedPacks(carried, { packsDir, packs: new Packs(packsDir), catalog: () => false });
+      expect(placing.renamed.size).toBe(0);
+      // its folder made read-only after it was found writable: its new file goes in, then its map can't be
+      chmodSync(dir, 0o555);
+      try {
+        await expect(placing.commit()).rejects.toMatchObject({
+          status: 409,
+          message: expect.stringMatching(/couldn’t be written/),
+        });
+      } finally {
+        chmodSync(dir, 0o755);
+      }
+      expect(snapshot(dir)).toEqual(had);
     },
   );
 });

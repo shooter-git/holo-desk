@@ -638,6 +638,9 @@ export function songFileRoutes(app: FastifyInstance, deps: SongFileDeps): void {
         // its packs go (the folder looked at again: it may have changed) to saving its song
         await lookAtCarriedPacks(carried, choose);
         endTurn = await packsTurn(deps.dataDir);
+        // (a folder another run's stop left taken, cleared here as at start: a container started again
+        // sees its last run's only now)
+        clearClaims(packsDir);
         placing = await placeCarriedPacks(carried, choose);
         placed = placing;
       }

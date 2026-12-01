@@ -43,7 +43,7 @@ import { ZipWriter } from '@holo/music';
 import { type Instrument, newId, type Project, parseProject } from '@holo/session';
 import type { FastifyInstance } from 'fastify';
 import { cleanDetail, DETAIL_MAX, type SongDetails, type Store } from './db.ts';
-import { isUpload } from './pack-import.ts';
+import { clearClaims, isUpload } from './pack-import.ts';
 import { shippedMaps } from './pack-install.ts';
 import { packIdsNamed, withPackIds } from './pack-refs.ts';
 import type { Packs } from './packs.ts';
@@ -107,6 +107,9 @@ export const SONG_FILE_LIMITS: SongFileLimits = {
   packMaps: 32 * 1024 ** 2,
   packs: 100,
 };
+
+/** Songs' text worked out at once, at most, by the background pass over songs saved before their packs were kept. */
+const INDEX_TURN = 2 * 1024 * 1024;
 
 /** Room left over on the computer once a song's audio is in, at least. */
 const SPARE_BYTES = 64 * 1024 * 1024;
@@ -453,16 +456,18 @@ export function songFileRoutes(app: FastifyInstance, deps: SongFileDeps): void {
   if (existsSync(packsDir))
     for (const name of readdirSync(packsDir))
       if (MOVING.test(name)) rmSync(join(packsDir, name), { recursive: true, force: true, maxRetries: 3 });
-  // the packs each song saved before the store kept them names, worked out a few at a time in the
-  // background (what an import asks of the songs here: Store.namesPack)
+  // and a pack's folder taken for one that was never put in (its map never written): it would hold its id
+  clearClaims(packsDir);
+  // the packs each song saved before the store kept them names, worked out in the background a little
+  // at a time, the server answering between (what an import asks of the songs here: Store.namesPack)
   const index = () => {
     try {
-      if (deps.store.indexPacks(4) > 0) setTimeout(index, 10).unref();
+      if (deps.store.indexPacks(INDEX_TURN) > 0) setTimeout(index, 5).unref();
     } catch {
       // (the store closed: the server is stopping)
     }
   };
-  setTimeout(index, 10).unref();
+  setTimeout(index, 5).unref();
   const catalog = deps.catalog ?? ((id: string) => Boolean(shippedMaps()?.lock.packs[id]));
   const library = deps.packs;
   const own = (id: string): OwnPack | null => (library && !catalog(id) ? library.loaded(id) : null);
@@ -471,25 +476,32 @@ export function songFileRoutes(app: FastifyInstance, deps: SongFileDeps): void {
     mkdirSync(dir, { recursive: true });
     return dir;
   };
-  const plan = (id: string) => {
+  const plan = async (id: string) => {
     const project = deps.store.get(id);
     if (!project) return null;
     const row = deps.store.row(project.id);
-    return {
-      project,
-      plan: planSongFile(project, {
-        audioDir: deps.audioDir(project.id),
-        app: `HO[LO] Desk ${deps.version}`,
-        details: { artist: row?.artist ?? null, album: row?.album ?? null },
-        limits,
-        own,
-      }),
-    };
+    // (a pack of your own it plays may be given its uid as it's planned, written into its map: in the
+    // packs' turn, so no import is adding to that map meanwhile)
+    const endTurn = [...packIdsNamed(project)].some((pack) => own(pack)) ? await packsTurn(deps.dataDir) : null;
+    try {
+      return {
+        project,
+        plan: planSongFile(project, {
+          audioDir: deps.audioDir(project.id),
+          app: `HO[LO] Desk ${deps.version}`,
+          details: { artist: row?.artist ?? null, album: row?.album ?? null },
+          limits,
+          own,
+        }),
+      };
+    } finally {
+      endTurn?.();
+    }
   };
 
   app.get<{ Params: { id: string } }>('/api/projects/:id/song/check', async (req, reply) => {
     try {
-      const got = plan(req.params.id);
+      const got = await plan(req.params.id);
       if (!got) return reply.code(404).send({ error: 'No such project' });
       return { bytes: got.plan.bytes, missing: got.plan.missing.length, packs: got.plan.packs.carried.length };
     } catch (err) {
@@ -499,9 +511,9 @@ export function songFileRoutes(app: FastifyInstance, deps: SongFileDeps): void {
   });
 
   app.get<{ Params: { id: string } }>('/api/projects/:id/song', async (req, reply) => {
-    let got: ReturnType<typeof plan>;
+    let got: Awaited<ReturnType<typeof plan>>;
     try {
-      got = plan(req.params.id);
+      got = await plan(req.params.id);
     } catch (err) {
       if (err instanceof SongFileError) return reply.code(err.status).send({ error: err.message });
       throw err;

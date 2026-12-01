@@ -18,6 +18,7 @@ import {
   readdirSync,
   readFileSync,
   readSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -25,7 +26,7 @@ import {
 } from 'node:fs';
 import { basename, dirname, extname, join, normalize, relative, resolve, sep } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
-import { type DecodedInput, decodeInput, loudness, onset, peakDb, spreadLayers } from '@holo/music';
+import { type DecodedInput, decodeInput, loudness, onset, packPaths, peakDb, spreadLayers } from '@holo/music';
 import { MIC_OFF, type SampleMic } from '@holo/session';
 import { type ExsGroup, type ExsSample, readExs } from './exs.ts';
 import type { Pack, PackInstrument, Zone } from './packs.ts';
@@ -2062,6 +2063,8 @@ const NOT_IN_NAMES = new Set([...':*?"<>|\\']);
 const DEVICES = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])$/i;
 /** A sample's path at most, as a pack's map and a song file carry it. */
 export const PATH_MAX = 1024;
+/** One part of a path at most, in bytes of UTF-8 (what ext4 keeps; APFS and NTFS keep at least as much). */
+export const PART_MAX = 255;
 
 /** A sample's path that names a file inside its pack: relative, and no part of it empty, `.` or `..`. */
 export const insidePack = (path: string): boolean =>
@@ -2070,8 +2073,10 @@ export const insidePack = (path: string): boolean =>
 /** A path as Windows and macOS compare names (case and Unicode's two ways of writing an accent aside). */
 export const sameFileKey = (path: string): string => path.normalize('NFC').toLowerCase();
 
-/** One part of a path as every computer keeps it: what Windows refuses made `_`, no dot or space at its end, a device's name followed by `_`. */
-function portablePart(part: string): string {
+const hashOf = (text: string, length: number) => createHash('sha256').update(text).digest('hex').slice(0, length);
+
+/** A part with what Windows refuses made `_`, no dot or space at its end, a device's name followed by `_`. */
+function fixedPart(part: string): string {
   let s =
     [...part]
       .map((c) => (c.charCodeAt(0) < 32 || NOT_IN_NAMES.has(c) ? '_' : c))
@@ -2082,23 +2087,54 @@ function portablePart(part: string): string {
   return s;
 }
 
-/** A path inside a pack as every computer keeps it: each part so, and one too long made short (by its hash). Any other path as it is. */
-function portablePath(path: string): string {
+/** Whether a part is kept as it is everywhere: nothing fixedPart changes, and no longer than PART_MAX. */
+const keptPart = (part: string) => fixedPart(part) === part && Buffer.byteLength(part) <= PART_MAX;
+
+/** A part with `~` and a tag before its ending (a file's: `.wav`), shortened to PART_MAX bytes. */
+function tagged(part: string, tag: string, file: boolean): string {
+  const ext = file ? extname(part).slice(0, 16) : '';
+  const room = PART_MAX - Buffer.byteLength(`~${tag}${ext}`);
+  const stem = [...part.slice(0, part.length - ext.length)];
+  while (Buffer.byteLength(stem.join('')) > room) stem.splice(Math.max(0, stem.length - 16));
+  return `${stem.join('')}~${tag}${ext}`;
+}
+
+/**
+ * A path as every computer keeps it, worked out from it alone: each part that isn't kept everywhere
+ * (keptPart) made one that is, followed by `~` and a hash of the path up to it (`FX/Riser?.wav`:
+ * `FX/Riser_~1c2d3e4f.wav`), so no other file ever moves it; one too long for a map made short by its
+ * hash. A path that isn't inside a pack as it is (refused where it's checked).
+ */
+function derivedPath(path: string): string {
   if (!insidePack(path)) return path;
-  const p = path.split('/').map(portablePart).join('/');
-  if (p.length <= PATH_MAX) return p;
-  return `long/${createHash('sha256').update(path).digest('hex').slice(0, 24)}${extname(p).slice(0, 16)}`;
+  const parts = path.split('/');
+  const out = parts
+    .map((part, i) =>
+      keptPart(part)
+        ? part
+        : tagged(fixedPart(part), hashOf(parts.slice(0, i + 1).join('/'), 8), i === parts.length - 1),
+    )
+    .join('/');
+  return out.length <= PATH_MAX ? out : `long/${hashOf(path, 24)}${extname(out).slice(0, 16)}`;
+}
+
+/** The path with its file's name tagged with a hash of the path itself, `length` long. */
+function taggedFile(path: string, length: number): string {
+  const at = path.lastIndexOf('/');
+  const out = `${path.slice(0, at + 1)}${tagged(path.slice(at + 1), hashOf(path, length), true)}`;
+  return out.length <= PATH_MAX ? out : `long/${hashOf(path, 24)}${extname(out).slice(0, 16)}`;
 }
 
 /** Whether a sample's path is one file, and the same one, on every computer (as `portablePaths` makes them). */
-export const isPortablePath = (path: string): boolean => insidePack(path) && portablePath(path) === path;
+export const isPortablePath = (path: string): boolean => insidePack(path) && derivedPath(path) === path;
 
 /**
- * The paths of a pack's samples as every computer keeps them: each path to its own, always the same for
- * the same paths. One that's kept everywhere already keeps its name; in the rest what Windows refuses is
- * made `_` (`Riser?.wav`: `Riser_.wav`), a part's dots and spaces at its end go, a device's name is
- * followed by `_` (`Aux`: `Aux_`), and a path one other is on Windows or macOS (`A.wav` beside `a.wav`)
- * is numbered (`a-2.wav`).
+ * The paths of a pack's samples as every computer keeps them: each path to its own, never two to one
+ * file. One kept everywhere as it is keeps its name; one that isn't takes a name worked out from itself
+ * alone (derivedPath), so files a pack gains never move it. Of paths that are one file on Windows or
+ * macOS (`A.wav` and `a.wav`), the first in order keeps its name and each other has its file's name
+ * tagged with a hash of its own path (`a~5e6f7a8b.wav`): only they are touched, and a twin added later
+ * moves the one it's a twin of only if it comes first.
  */
 export function portablePaths(paths: Iterable<string>): Map<string, string> {
   const all = [...new Set(paths)].sort();
@@ -2108,23 +2144,138 @@ export function portablePaths(paths: Iterable<string>): Map<string, string> {
     out.set(from, to);
     taken.add(sameFileKey(to));
   };
-  for (const p of all) if (portablePath(p) === p && !taken.has(sameFileKey(p))) take(p, p);
+  for (const p of all) if ((!insidePack(p) || isPortablePath(p)) && !taken.has(sameFileKey(p))) take(p, p);
   for (const p of all) {
     if (out.has(p)) continue;
-    const want = portablePath(p);
-    const ext = extname(want);
-    let to = want;
-    for (let n = 2; taken.has(sameFileKey(to)); n++) to = `${want.slice(0, want.length - ext.length)}-${n}${ext}`;
+    let to = derivedPath(p);
+    // (a twin of one that kept its name; and, should two hashes ever meet, a longer one)
+    for (let n = 8; (to === p || taken.has(sameFileKey(to))) && n <= 64; n += 8) to = taggedFile(derivedPath(p), n);
     take(p, to);
   }
   return out;
 }
 
+/** JSON with every object's keys in order: the same map however its file happened to be written. */
+export const canonicalJson = (v: unknown): string =>
+  JSON.stringify(v, (_k, x: unknown) =>
+    typeof x === 'object' && x !== null && !Array.isArray(x)
+      ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : x,
+  );
+
+// ---- a pack's folder, taken ----
+
+/** The file in a pack's folder that says it's being put in place (by the process it names). */
+export const CLAIM = '.holo-claim';
+
+/**
+ * A pack's folder made, and marked as being put in place, so that no other import (another process's
+ * too) takes it: false when there's one of that name already. The mark goes once its map is written
+ * (releaseClaim); one left by a stop is cleared at start (clearClaims).
+ */
+export function claimPackFolder(dir: string): boolean {
+  try {
+    mkdirSync(dir);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'EEXIST') return false;
+    throw err;
+  }
+  writeFileSync(join(dir, CLAIM), String(process.pid));
+  return true;
+}
+
+/** A pack's folder put in place: its mark removed, the last step, after its map is written. */
+export function releaseClaim(dir: string): void {
+  rmSync(join(dir, CLAIM), { force: true, maxRetries: 3 });
+}
+
+/**
+ * The packs' folders a stop left marked as being put in place, by a process that's gone: removed where
+ * no map was written (nothing plays it, and it would hold its id for good), else only its mark.
+ */
+export function clearClaims(packsDir: string): void {
+  if (!existsSync(packsDir)) return;
+  for (const name of readdirSync(packsDir)) {
+    const dir = join(packsDir, name);
+    const mark = join(dir, CLAIM);
+    if (name.startsWith('.') || !existsSync(mark)) continue;
+    const pid = Number(readFileSync(mark, 'utf8'));
+    if (pid > 0 && pid !== process.pid) {
+      try {
+        process.kill(pid, 0);
+        continue; // (still putting it in place)
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'EPERM') continue;
+      }
+    }
+    if (existsSync(join(dir, 'holo-pack.json'))) releaseClaim(dir);
+    else rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
+// ---- which pack it is ----
+
+/** A file replaced whole, at once (a reader never sees half of it), tried again while Windows holds it. */
+function replaceWhole(path: string, text: string): void {
+  const part = `${path}.${randomBytes(6).toString('hex')}.part`;
+  writeFileSync(part, text);
+  for (let wait = 50; ; wait *= 2) {
+    try {
+      renameSync(part, path);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if ((code === 'EPERM' || code === 'EBUSY') && wait <= 800) {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait);
+        continue;
+      }
+      rmSync(part, { force: true });
+      throw err;
+    }
+  }
+}
+
+/**
+ * Which pack of your own `packsDir/<id>` is, wherever a song file takes it: its map's `uid`. One imported
+ * before there were uids is given one the first time it's asked (a song file carrying it), worked out
+ * from what it holds (its id, its map, its files' sizes), so a copy of the folder made before then gets
+ * the same; it's written into its map (`uid` the only thing added, the map replaced whole) and kept from
+ * then on, wherever the folder goes. The caller holds the packs' turn (packsTurn): nothing else writes
+ * the map meanwhile.
+ */
+export function ensureOwnUid(packsDir: string, id: string): string {
+  const path = join(packsDir, id, 'holo-pack.json');
+  const map = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+  if (typeof map.uid === 'string') return map.uid;
+  const root = resolve(packsDir, id, typeof map.root === 'string' ? map.root : 'samples');
+  let sizes: [string, number][] = [];
+  try {
+    sizes = packPaths(map as never).map((rel) => {
+      try {
+        return [rel, statSync(join(root, rel)).size];
+      } catch {
+        return [rel, -1];
+      }
+    });
+  } catch {
+    // (a map whose instruments can't be read: what it says is enough)
+  }
+  const uid = hashOf(canonicalJson(['holo-pack-uid', id, map, sizes]), 32);
+  const next: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(map)) {
+    next[k] = v;
+    if (k === 'id') next.uid = uid;
+  }
+  next.uid ??= uid;
+  replaceWhole(path, `${JSON.stringify(next, null, 1)}\n`);
+  return uid;
+}
+
 /**
  * Instruments put into a new pack of your own: unique names, every sample hard-linked (else copied)
  * into its samples folder at its path below `source` (as every computer keeps it: portablePaths), and
- * its holo-pack.json written. Its folder is taken first, so another import (another process's too)
- * never takes the same.
+ * its holo-pack.json written. Its folder is taken first (claimPackFolder), so another import (another
+ * process's too) never takes the same.
  */
 function writeOwnPack(
   instruments: PackInstrument[],
@@ -2137,15 +2288,7 @@ function writeOwnPack(
   const base = privateId(opts.id ?? name);
   mkdirSync(packsDir, { recursive: true });
   let id = base;
-  for (let n = 2; ; n++) {
-    try {
-      mkdirSync(join(packsDir, id));
-      break;
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
-      id = `${base}-${n}`;
-    }
-  }
+  for (let n = 2; !claimPackFolder(join(packsDir, id)); n++) id = `${base}-${n}`;
   try {
     // each sample's path relative to the folder (one a program found outside it in a folder of its own,
     // never above the pack), then as every computer keeps it
@@ -2189,6 +2332,7 @@ function writeOwnPack(
       join(packsDir, id, 'holo-pack.json'),
       `${JSON.stringify({ format: 'holo-pack', version: 1, ...pack }, null, 1)}\n`,
     );
+    releaseClaim(join(packsDir, id));
     return pack;
   } catch (err) {
     rmSync(join(packsDir, id), { recursive: true, force: true, maxRetries: 3 });

@@ -409,32 +409,119 @@ step. Positions off a bar line, and edits at the start of a song with a pickup, 
 
 ## A song as a file (`.holo`)
 
-**Songs › Export song** (`GET /api/projects/:id/song`, `holo export-song`) writes a song and its own
-audio files as one ZIP, to open on another computer with **Import** (`POST /api/import/song` with the
-file as `application/zip`, `holo import-song`):
+**Songs › Export song** (`GET /api/projects/:id/song`, `holo export-song`) writes a song, its own
+audio files and what it plays of your own packs as one ZIP, to open on another computer with **Import**
+(`POST /api/import/song` with the file as `application/zip`, `holo import-song`):
 
 ```text
 song.json                 { "format": "holo-song", "version": 1, "app": "HO[LO] Desk 0.13.5",
                             "exported": "…", "details": { "artist": "…", "album": "…" },
                             "missing": ["aud_…"],          // files it names that weren't there to send
+                            "packs": [{ "id": "mine-…", "name": "…", "instruments": ["…"],
+                                        "impulses": ["…"], "missing": ["…"] }],
                             "song": { /* the song, as above */ } }
 audio/aud_….wav           each file the song plays: those it lists in `files`, an audio region's, a
                           Sampler's (a track's or an articulation's), a Wow & Flutter's drift curve
                           (`settings.curve`, above); as the host keeps it (WAV, MP3, OGG, M4A, AAC),
                           stored (not compressed)
+packs/<id>/holo-pack.json a pack of your own the song plays: its map, with only the instruments and
+                          spaces the song plays of it
+packs/<id>/files/…        exactly the files those name, at their paths in the pack as every computer
+                          keeps them (every zone: release, round-robin and microphone ones too; a
+                          Performance instrument's files; a space's response), stored
 ```
 
+A pack of your own is one you imported (**Library › Import a sample pack**, `pnpm packs import`: SFZ,
+EXS, folders of samples): one no other computer can install. What a song plays of it is every
+instrument of it its tracks and their articulations play, the kits its Drum Replacers play, and the
+responses its Space Designers and Shimmers play (`songInstruments` and `songImpulseFiles` in
+`packages/music/src/packs.ts`). HO[LO]'s own packs (`packs.lock.json`) never go in: the studio offers to
+install those. `missing` under a pack lists files its map names that weren't there to send; they play
+without them there too. A pack's map always says which pack it is (`uid`): every pack of your own an
+import has made since song files carried packs has one, and one imported before that is given one the
+first time a song file carries it (`ensureOwnUid` in `apps/server/src/pack-import.ts`), written into its
+map (`uid` the only thing added) and kept from then on, so a data folder moved, copied or restored keeps
+it. It's worked out from what the pack holds (its id, its map, and the sha256 of each file it names,
+hashed before the packs' turn), so a copy of the folder made before that first song file gets the same
+one, and a pack that sounds otherwise another. Where the map can't be written (a folder HO[LO] may only
+read), the song file carries the uid all the same, worked out again the next time. No two packs here
+ever have one uid (a uid is which pack it is, what the studio may keep a pack's samples by).
+
+Each file goes in at its path as every computer keeps it (`portablePaths`). A path every computer keeps
+as it is keeps it. In one that isn't, each part that isn't has what Windows refuses made `_`, its dots
+and spaces at its end dropped and a device's name followed by `_`, is cut to 255 bytes of UTF-8, and is
+followed by `~` and a hash of the path up to it (`FX/Riser?.wav`: `FX/Riser_~1c2d3e4f.wav`, `Kit/Aux/…`:
+`Kit/Aux_~5a6b7c8d/…`); a path past 1024 characters is made short by its hash. Such a name comes from its
+own path alone, so the same file has it in every song file, whatever else the pack holds or gains. The
+one exception is two paths that are one file on Windows or macOS (`A.wav` and `a.wav`, or an accent
+written two ways): the first by code point keeps its name and the other has its file's name followed by
+a hash of its own path (`a~9e8d7c6b.wav`). A twin added later that comes first moves the one it's a twin
+of, which a computer that already has the pack then takes as another (it goes in under `<id>-2`, and
+plays the same). The map says those paths; the pack here is never changed for them (a pack imported since
+is written with such paths already). Words longer than a map holds are cut, ending `…` (a title past 200
+characters, a license past 2000). A song file carries at most 100 packs, their maps 32 MB together; a
+song past that, or past 10,000 files or a 32 MB list of them, isn't written (413, with why), so a file
+HO[LO] writes is one it reads.
+
+Every kind of pack this HO[LO] imports (SFZ, EXS, folders, kits, several microphones, BFD) goes into a
+song file and plays the same, to the sample, on the computer that takes it in. What still can't go is
+refused at export (409, with why) rather than taken there wrongly: a zone louder than +72 dB (a sample
+under about −90 dB made up to the kit's level), a kit of more than 128 pieces or with a piece past key 127
+(one of about 92 pieces or more, its keys counted on from C1), and a kit microphone's id past 64
+characters.
+
 Nothing else goes in: no bounces, no history, no conversation with the agent. A song file is at most
-4 GB: a song whose audio comes to more isn't written as one (413, and `GET /api/projects/:id/song/check`
-says so first, which the studio asks before it downloads), and the studio and `holo import-song` say a
-file is too big before they send it.
+4 GB: a song whose audio and samples come to more isn't written as one (413, and
+`GET /api/projects/:id/song/check` says so first, with the size and how many packs it carries, which the
+studio asks before it downloads), and the studio and `holo import-song` say a file is too big before
+they send it.
 
 An import is always a new song: a new id, its audio files new ids too (changed in those places, and
 only there: a track named like one keeps its name; only ids shaped as HO[LO] makes them, `aud_…`,
 are files of the song's), no `origin` and no
 track's `origin` (those creations are the other computer's), the artist and album it carried, kept as
-**Details** keeps them. Packs it plays that aren't installed are said in the studio, which offers to
-install them.
+**Details** keeps them. Each pack of your own it carries becomes one of yours here: its `source` is
+"imported" whatever its map said, and its id starts `mine-` as every pack of your own's does (one that
+doesn't, or has other characters, is made one: `mine.x` becomes `mine-x`, `Foo` `mine-foo`). When a pack here under that id, or under `<id>-2`, `<id>-3`…, is the same pack, what it lacks is added
+to it. The same pack: where the pack here has a `uid`, the same one; where it has none (imported before
+there were uids), one that something carried is in already, the same (an instrument or space of the same
+name mapped alike, or a file at the same path with the same bytes by sha256); and either way nothing
+conflicting (an instrument or space of the same name mapped otherwise, a file at the same path with
+other bytes, a file one of the pack's is on Windows or macOS, or a file the pack here names but lacks,
+which would change what its songs play). The pack here is compared as a song file would carry it (its
+paths and words as above), so a song file of its own, back on the computer it came from, finds it; what
+it adds names its files where they are here. Otherwise it's installed under the first of those ids that's
+free, with the carried `uid` (so the next song from that computer finds it), or, where another pack here
+has that uid already (one read from a song file shared, say), one worked out from it (`uidAgain`): the
+same each time, so the same file again, or a later song from there, finds the pack it went into, which
+counts as the same pack as one with the carried uid (past 16 of those, one at random). A pack here HO[LO]
+can't write (a folder it may only read) isn't added to: a copy goes in, and a write that fails midway is
+put back as it was (409, said). No pack or folder here has the id it's installed
+under
+(case and trailing dots aside, as Windows and macOS see names), and it's never an id HO[LO] pins, one the
+song names for something else, or one a song here names, one in the bin too (saving it again takes it
+out). That last holds for the pack's own id too: a song here whose pack of that id is gone stays silent
+where it was, rather than starting to play the carried pack, which goes in under `<id>-2`. (A song's
+history isn't asked: an earlier version of it brought back from there may play the carried pack.) Every
+place the song names the pack is changed to its id here: its tracks' and articulations' instruments, its
+Drum Replacers' kits (read as the engine reads them, trimmed: `" mine-x/Kit"` names `mine-x`), its
+spaces' responses (`settings.ir`, `ir1`…, read as written, as the engine reads them and an instrument's
+`pack`). Nothing already there is changed or
+removed (a pack added to only gains instruments, spaces and files). Its files are unpacked and hashed
+first; then one import runs at a time per data folder, from deciding where its packs go (on what's there
+then) to saving its song, as does a pack's import or removal in the Library (an import that carries no
+packs waits for none). The folder of a pack to install is made as it's chosen, with a mark in it
+(`.holo-claim`: the process's id, when it started, its machine's boot and the processes it sees) taken
+off once its map is written, so another process (`pnpm packs import`, which takes its folders the same
+way) never takes it meanwhile; one taken first is passed over for the next id. At start, a folder marked
+and without a map is removed unless the process that marked it still runs, started when the mark says
+(a process id is used again); one marked by a process the server can't see (a command run on the host
+of a container) is left a day, but for one a server in a container made in a run before this one (its
+host name the same), and none is kept longer. That's asked at start and at each import. Where the map
+was written, only the mark goes. The answer
+says how many packs of your own it installed or added to (`holo-own-packs`; none when all it carries was
+here already), as the studio and `holo import-song` do ("1 pack of your own"). HO[LO]'s packs it plays
+that aren't installed are said in the studio, which offers to install them.
 
 A song file comes from anyone, so `apps/server/src/song-file.ts` reads one with care. Before anything is
 unpacked: the file is at most 4 GB, has at most 10,000 entries and a list of them of at most 32 MB, no two
@@ -445,6 +532,22 @@ most 32 MB) and must match its CRC, as each audio file it takes must; only the a
 are taken (anything else in it is let go), each one of the kinds the host keeps by its name's ending.
 Their bytes aren't judged beyond their CRC: an audio file comes in as an upload to the song does (which
 takes any bytes under those endings), so every file HO[LO] took and wrote into a song file is taken back.
+A carried pack's map (its CRC matched; no more than 100 packs, and 32 MB of maps, read at all) must be
+one, as the engine and the studio read it (`apps/server/src/song-packs.ts`): its id the one the file
+says; each instrument's name, title and category words; its microphones, pads and zones lists of what
+they are; every setting of the type it is and within what a real pack has (keys and velocities whole
+numbers 0 to 127, a zone's root −1000 to 1000 and its gain −1000 to 72 dB, its rate 1 to 768 kHz,
+offsets from 0 to 4 GB, a pad's
+settings within its knobs, a Performance row's sample one of its files, and so on); every file it
+names a sample (WAV, FLAC, OGG, MP3) at a path that's the same file on every computer (no `..`, `.` or
+empty part, no `/` or drive at the start, no `\` or control character, none of `:*?"<>|`, no part
+ending in a dot or a space, no device name such as `NUL` or `COM1`, at most 1024 characters and each
+part at most 255 bytes, and no two
+paths that differ only by case); no two
+instruments, spaces or microphones of one name. Anything else refuses the whole file with what's wrong;
+a pack of yours that couldn't be read back is refused at export instead (409), with why. Only the packs
+the song plays, and only what it plays of them, are taken; each file they name must be in the file,
+stored and matching its CRC, unless the pack's `missing` lists it.
 The song is checked as every song is (`validate.ts`), and a file from a newer HO[LO] (a later `version`)
 is refused with a word to update. It's unpacked in a folder of its own and moved in place only as the song is saved, so a
 refused file, or an import a stop cut short, leaves nothing behind.

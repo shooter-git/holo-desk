@@ -1,20 +1,24 @@
 /**
  * A song as one file, to take it to another computer (`.holo`): a ZIP holding `song.json` (the song,
- * its artist and album, and what made the file) and the song's own audio files, `audio/<id>.<ext>` (its
+ * its artist and album, and what made the file), the song's own audio files, `audio/<id>.<ext>` (its
  * recordings, the audio it imported, a Sampler's files: what it lists in `files` and names anywhere
- * else by id), stored as they are. Nothing else goes in: no bounces, no history, no conversations with
- * the agent. A song whose audio comes to more than a song file carries isn't written as one.
+ * else by id), and of the packs of your own it plays, what it plays (`packs/<id>/`: song-packs.ts), all
+ * stored as they are. Nothing else goes in: no bounces, no history, no conversations with the agent, no
+ * pack HO[LO] pins. A song whose audio and samples come to more than a song file carries isn't written
+ * as one.
  *
  * Importing one makes a new song, whatever is on this computer already: a new id, its audio files new
  * ids too (the song's references to them made the same), no creation (that link, the song's and its
- * tracks', is the other computer's). Packs it plays that aren't installed here are said in the studio,
- * which offers to install them.
+ * tracks', is the other computer's). The packs of your own it carries are installed as yours (or found
+ * here already); HO[LO]'s packs it plays that aren't installed here are said in the studio, which offers
+ * to install them.
  *
  * A file comes from anyone, so reading one is careful. Before anything is unpacked: the file is at most
  * 4 GB (said before it's sent, too), its list of entries is of a bounded size, no two entries share
  * bytes, the audio files it takes are stored (so they unpack to no more than the file is) and the
  * computer has room for them. A name that points outside the archive's own folder (`..`, a `/` or a
- * drive at the start, any `\`) refuses the whole file. song.json is read at its own size only and must
+ * drive at the start, any `\`) refuses the whole file, as a pack's map naming a file outside the pack
+ * does (song-packs.ts checks each map). song.json is read at its own size only and must
  * match its CRC, as every audio file it takes must; only the audio files the song names are taken, each
  * one of the kinds HO[LO] keeps (WAV, MP3, OGG, M4A, AAC, by its name's ending). Their bytes aren't
  * judged beyond that: an audio file is taken as a song's upload is (whatever HO[LO] took and wrote
@@ -29,20 +33,46 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
-  renameSync,
   rmSync,
   statfsSync,
   statSync,
 } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { crc32, inflateRawSync } from 'node:zlib';
+import { basename, dirname, join } from 'node:path';
 import { SONG_FILE_MAX_BYTES, songFileSize, songFileTooBig } from '@holo/host/song-file';
 import { ZipWriter } from '@holo/music';
 import { type Instrument, newId, type Project, parseProject } from '@holo/session';
 import type { FastifyInstance } from 'fastify';
 import { cleanDetail, DETAIL_MAX, type SongDetails, type Store } from './db.ts';
-import { isUpload } from './pack-import.ts';
+import { clearClaims, type HashedHere, isUpload, keepOwnUid, ownUid } from './pack-import.ts';
+import { shippedMaps } from './pack-install.ts';
+import { packIdsNamed, withPackIds } from './pack-refs.ts';
+import type { Packs } from './packs.ts';
+import {
+  MOVING,
+  moveInto,
+  NO_ROOM,
+  NOT_A_SONG,
+  packsTurn,
+  pointsOutside,
+  readJsonEntry,
+  SongFileError,
+} from './song-file-shared.ts';
+import {
+  type CarriedContents,
+  type CarriedPack,
+  lookAtCarriedPacks,
+  type OwnPack,
+  type PackPlacement,
+  type PackPlan,
+  type PlaceOptions,
+  placeCarriedPacks,
+  planOwnPacks,
+  readCarriedPacks,
+  unpackCarriedPacks,
+} from './song-packs.ts';
 import { extractEntry, openZip, type ZipEntry, type ZipFile, zipEntries } from './zip-read.ts';
+
+export { pointsOutside, SongFileError };
 
 /** What a song file says it is. */
 export const SONG_FORMAT = 'holo-song';
@@ -58,6 +88,12 @@ export interface SongFileLimits {
   directory: number;
   /** song.json. */
   songJson: number;
+  /** A carried pack's map. */
+  packMap: number;
+  /** All the carried packs' maps together. */
+  packMaps: number;
+  /** Packs of your own carried. */
+  packs: number;
 }
 
 /** Long recordings are big (as an upload's 4 GB); a song's own text is never near 32 MB. */
@@ -66,7 +102,13 @@ export const SONG_FILE_LIMITS: SongFileLimits = {
   entries: 10_000,
   directory: 32 * 1024 ** 2,
   songJson: 32 * 1024 ** 2,
+  packMap: 32 * 1024 ** 2,
+  packMaps: 32 * 1024 ** 2,
+  packs: 100,
 };
+
+/** Songs' text worked out at once, at most, by the background pass over songs saved before their packs were kept. */
+const INDEX_TURN = 2 * 1024 * 1024;
 
 /** Room left over on the computer once a song's audio is in, at least. */
 const SPARE_BYTES = 64 * 1024 * 1024;
@@ -87,20 +129,10 @@ export interface SongFileHeader {
   details?: SongDetails;
   /** Audio files the song names that the computer it came from no longer had: it plays silence there. */
   missing?: string[];
+  /** The packs of your own it carries (song-packs.ts): each one's map and files under `packs/<id>/`. */
+  packs?: CarriedPack[];
   song: Project;
 }
-
-/** Why a file isn't taken (or a song isn't written as one): said to whoever asked. */
-export class SongFileError extends Error {
-  readonly status: number;
-  constructor(message: string, status = 400) {
-    super(message);
-    this.status = status;
-  }
-}
-
-const NOT_A_SONG = 'This isn’t a HO[LO] song file (.holo)';
-const NO_ROOM = 'There isn’t room on this computer for this song';
 
 /**
  * Every place a song names one of its audio files, each with the way to change it: its list of files,
@@ -177,12 +209,13 @@ function keptFile(dir: string, id: string): string | null {
   return found ? join(dir, found) : null;
 }
 
-/** What a song's file would hold: its audio files that are here (and their sizes), those that aren't, and its size. */
+/** What a song's file would hold: its audio files that are here (and their sizes), those that aren't, the packs of your own it carries, and its size. */
 export interface SongFilePlan {
   header: SongFileHeader;
   json: Uint8Array;
   present: { id: string; path: string; name: string; size: number }[];
   missing: string[];
+  packs: PackPlan;
   bytes: number;
 }
 
@@ -192,7 +225,17 @@ export interface SongFilePlan {
  */
 export function planSongFile(
   project: Project,
-  o: { audioDir: string; app: string; details?: SongDetails; now?: Date; limits?: SongFileLimits },
+  o: {
+    audioDir: string;
+    app: string;
+    details?: SongDetails;
+    now?: Date;
+    limits?: SongFileLimits;
+    /** An installed pack of your own (not one of HO[LO]'s), or null: what it carries of the packs the song plays. */
+    own?: (id: string) => OwnPack | null;
+    /** The uids worked out for those whose maps have none (by id). */
+    uids?: ReadonlyMap<string, string>;
+  },
 ): SongFilePlan {
   const limits = o.limits ?? SONG_FILE_LIMITS;
   const present: SongFilePlan['present'] = [];
@@ -208,6 +251,7 @@ export function planSongFile(
       });
     else missing.push(id);
   }
+  const packs = planOwnPacks(project, o.own ?? (() => null), o.uids);
   const header: SongFileHeader = {
     format: SONG_FORMAT,
     version: SONG_FORMAT_VERSION,
@@ -215,42 +259,68 @@ export function planSongFile(
     exported: (o.now ?? new Date()).toISOString(),
     ...(o.details && (o.details.artist || o.details.album) ? { details: o.details } : {}),
     ...(missing.length ? { missing } : {}),
+    ...(packs.carried.length ? { packs: packs.carried } : {}),
     song: project,
   };
   const json = new TextEncoder().encode(`${JSON.stringify(header, null, 1)}\n`);
   // each entry's two headers (its name in each), and the directory's end
   const entry = (name: string, size: number) => size + 30 + 46 + 2 * new TextEncoder().encode(name).length;
-  const bytes = present.reduce((sum, f) => sum + entry(f.name, f.size), entry('song.json', json.length) + 22);
+  const bytes = [...present, ...packs.maps.map((m) => ({ name: m.name, size: m.json.length })), ...packs.files].reduce(
+    (sum, f) => sum + entry(f.name, f.size),
+    entry('song.json', json.length) + 22,
+  );
   if (json.length > limits.songJson) throw new SongFileError('This song is too big to be written as a song file', 413);
+  // what an import refuses, refused here instead (with why): a file HO[LO] writes is one HO[LO] reads
+  const tooBig = (why: string) => new SongFileError(`This song can’t be written as a song file: ${why}`, 413);
+  if (packs.carried.length > limits.packs)
+    throw tooBig(
+      `it plays ${packs.carried.length === 1 ? 'a pack' : `${packs.carried.length} packs`} of your own, and a song file carries ${limits.packs} at most`,
+    );
+  for (const m of packs.maps)
+    if (m.json.length > limits.packMap) throw tooBig(`the map of your pack ${m.pack} is too big for one`);
+  const maps = packs.maps.reduce((sum, m) => sum + m.json.length, 0);
+  if (maps > limits.packMaps)
+    throw tooBig(
+      `the maps of your packs it plays come to ${songFileSize(maps)}, and a song file carries ${songFileSize(limits.packMaps)} of them at most`,
+    );
+  const names = [
+    'song.json',
+    ...present.map((f) => f.name),
+    ...packs.maps.map((m) => m.name),
+    ...packs.files.map((f) => f.name),
+  ];
+  if (names.length > limits.entries)
+    throw tooBig(`it and what it plays come to ${names.length} files, and a song file holds ${limits.entries} at most`);
+  // (the archive's list of its files: each one's entry, a ZIP64 note's room counted for each)
+  const directory = names.reduce((sum, n) => sum + 46 + 12 + new TextEncoder().encode(n).length, 0);
+  if (directory > limits.directory) throw tooBig('the list of what it holds is too long for one');
   if (bytes > limits.bytes)
     throw new SongFileError(
       `This song is ${songFileSize(bytes - limits.bytes)} more than a song file carries (${songFileSize(limits.bytes)})`,
       413,
     );
-  return { header, json, present, missing, bytes };
+  return { header, json, present, missing, packs, bytes };
 }
 
-/** A song's file written to `out` as planned: song.json first, then each audio file streamed in. */
+/** A song's file written to `out` as planned: song.json first, then each audio file streamed in, then its packs. */
 export async function writeSongFile(out: string, plan: SongFilePlan, now = new Date()): Promise<void> {
   const zip = new ZipWriter(out);
   try {
     zip.add('song.json', plan.json, now);
     for (const f of plan.present) await zip.addFile(f.name, f.path, now);
+    for (const m of plan.packs.maps) zip.add(m.name, m.json, now);
+    for (const f of plan.packs.files) await zip.addFile(f.name, f.path, now);
   } finally {
     zip.close();
   }
 }
 
-/** What a song file holds, once it's been checked: the song, and the archive's entry for each audio file. */
+/** What a song file holds, once it's been checked: the song, the archive's entry for each audio file, and the packs it carries. */
 export interface SongFileContents {
   header: SongFileHeader;
   project: Project;
   audio: Map<string, ZipEntry>;
-}
-
-/** A name that points outside the archive's own folder: `..`, a `/` or a drive at the start, or any `\` (never in a name HO[LO] writes). */
-export function pointsOutside(name: string): boolean {
-  return name.includes('\\') || name.startsWith('/') || /^[a-z]:/i.test(name) || name.split('/').includes('..');
+  packs: CarriedContents[];
 }
 
 /** A song file read and checked (nothing unpacked yet but song.json): refused with a SongFileError. */
@@ -270,24 +340,7 @@ export function readSongFile(zip: ZipFile, limits: SongFileLimits = SONG_FILE_LI
     if ((spans[i]?.[0] ?? 0) < (spans[i - 1]?.[1] ?? 0)) throw new SongFileError(`${NOT_A_SONG}: its entries overlap`);
   const songEntry = entries.find((e) => e.name === 'song.json');
   if (!songEntry) throw new SongFileError(NOT_A_SONG);
-  // read at its own size only (a deflated one hardly bigger than what it unpacks to)
-  if (songEntry.length > limits.songJson || songEntry.compressed > limits.songJson + 64 * 1024)
-    throw new SongFileError(`${NOT_A_SONG}: its song.json is too big`);
-  let header: SongFileHeader;
-  try {
-    const raw = zip.read(songEntry.dataAt, songEntry.compressed);
-    const text =
-      songEntry.method === 0
-        ? raw
-        : songEntry.method === 8
-          ? inflateRawSync(raw, { maxOutputLength: Math.max(1, songEntry.length) })
-          : null;
-    if (!text || text.length !== songEntry.length || crc32(text) >>> 0 !== songEntry.crc >>> 0)
-      throw new Error('damaged');
-    header = JSON.parse(text.toString('utf8')) as SongFileHeader;
-  } catch {
-    throw new SongFileError(`${NOT_A_SONG}: its song.json can’t be read`);
-  }
+  const header = readJsonEntry(zip, songEntry, limits.songJson, 'song.json') as SongFileHeader;
   if (!header || typeof header !== 'object' || header.format !== SONG_FORMAT) throw new SongFileError(NOT_A_SONG);
   if (!Number.isInteger(header.version) || header.version < 1) throw new SongFileError(NOT_A_SONG);
   if (header.version > SONG_FORMAT_VERSION)
@@ -322,8 +375,10 @@ export function readSongFile(zip: ZipFile, limits: SongFileLimits = SONG_FILE_LI
     unpacked += e.length;
     audio.set(id, e);
   }
+  const packs = readCarriedPacks(zip, entries, header.packs, project, limits);
+  for (const p of packs) for (const e of p.files.values()) unpacked += e.length;
   if (unpacked > zip.size) throw new SongFileError(`${NOT_A_SONG}: it says it holds more than it does`);
-  return { header, project, audio };
+  return { header, project, audio, packs };
 }
 
 /**
@@ -376,6 +431,10 @@ export interface SongFileDeps {
   audioDir: (song: string) => string;
   /** This HO[LO]'s version, said in the files it writes. */
   version: string;
+  /** The library: the packs of your own a song file carries go into it (none without it). */
+  packs?: Packs;
+  /** Whether a pack is one of HO[LO]'s (packs.lock.json): those never go in a song file, and their ids are never taken. */
+  catalog?: (id: string) => boolean;
   limits?: SongFileLimits;
   /** The room left on the disk the data folder is on (bytes), for a test. */
   free?: (dir: string) => number;
@@ -393,15 +452,71 @@ export function songFileRoutes(app: FastifyInstance, deps: SongFileDeps): void {
   const free = deps.free ?? ((dir: string) => Number(statfsSync(dir).bavail) * Number(statfsSync(dir).bsize));
   const root = join(deps.dataDir, '.song-files');
   rmSync(root, { recursive: true, force: true });
+  // a pack's copy a stop cut short on its way in (another disk's: moveInto), left beside the packs
+  const packsDir = join(deps.dataDir, 'packs');
+  if (existsSync(packsDir))
+    for (const name of readdirSync(packsDir))
+      if (MOVING.test(name)) rmSync(join(packsDir, name), { recursive: true, force: true, maxRetries: 3 });
+  // and a pack's folder taken for one that was never put in (its map never written): it would hold its id
+  clearClaims(packsDir);
+  // the packs each song saved before the store kept them names, worked out in the background a little
+  // at a time, the server answering between (what an import asks of the songs here: Store.namesPack)
+  const index = () => {
+    try {
+      if (deps.store.indexPacks(INDEX_TURN) > 0) setTimeout(index, 5).unref();
+    } catch {
+      // (the store closed: the server is stopping)
+    }
+  };
+  setTimeout(index, 5).unref();
+  const catalog = deps.catalog ?? ((id: string) => Boolean(shippedMaps()?.lock.packs[id]));
+  const library = deps.packs;
+  const own = (id: string): OwnPack | null => (library && !catalog(id) ? library.loaded(id) : null);
   const work = () => {
     const dir = join(root, randomBytes(8).toString('hex'));
     mkdirSync(dir, { recursive: true });
     return dir;
   };
-  const plan = (id: string) => {
+  // (the files of packs hashed for their uids, kept for the next song file: a pack that can't keep its
+  // uid has it worked out again)
+  const hashedHere: HashedHere = new Map();
+  const plan = async (id: string) => {
     const project = deps.store.get(id);
     if (!project) return null;
     const row = deps.store.row(project.id);
+    // which pack each of your own it plays is: one made before there were uids has one worked out (its
+    // files hashed, outside the packs' turn), then kept in its map in the turn (no import adds to that map
+    // meanwhile), never one another pack here has
+    const uids = new Map<string, string>();
+    const toKeep: [string, OwnPack][] = [];
+    for (const pack of packIdsNamed(project)) {
+      const found = own(pack);
+      if (!found) continue;
+      try {
+        const got = await ownUid(dirname(found.dir), basename(found.dir), hashedHere);
+        uids.set(pack, got.uid);
+        if (!got.kept) toKeep.push([pack, found]);
+      } catch {
+        // (a map that can't be read: the plan says why)
+      }
+    }
+    if (hashedHere.size > 200_000) hashedHere.clear();
+    if (toKeep.length && library) {
+      const endTurn = await packsTurn(deps.dataDir);
+      try {
+        // (another pack's: this one's own, kept nowhere where its map can't be written, is its)
+        const taken = library.uids();
+        for (const [pack, found] of toKeep) {
+          const other = (u: string) => (taken.get(u) ?? pack) !== pack;
+          const uid = keepOwnUid(dirname(found.dir), basename(found.dir), uids.get(pack) as string, other);
+          uids.set(pack, uid);
+          taken.set(uid, pack);
+          library.keptUid(pack, uid);
+        }
+      } finally {
+        endTurn();
+      }
+    }
     return {
       project,
       plan: planSongFile(project, {
@@ -409,15 +524,17 @@ export function songFileRoutes(app: FastifyInstance, deps: SongFileDeps): void {
         app: `HO[LO] Desk ${deps.version}`,
         details: { artist: row?.artist ?? null, album: row?.album ?? null },
         limits,
+        own,
+        uids,
       }),
     };
   };
 
   app.get<{ Params: { id: string } }>('/api/projects/:id/song/check', async (req, reply) => {
     try {
-      const got = plan(req.params.id);
+      const got = await plan(req.params.id);
       if (!got) return reply.code(404).send({ error: 'No such project' });
-      return { bytes: got.plan.bytes, missing: got.plan.missing.length };
+      return { bytes: got.plan.bytes, missing: got.plan.missing.length, packs: got.plan.packs.carried.length };
     } catch (err) {
       if (err instanceof SongFileError) return reply.code(err.status).send({ error: err.message });
       throw err;
@@ -425,9 +542,9 @@ export function songFileRoutes(app: FastifyInstance, deps: SongFileDeps): void {
   });
 
   app.get<{ Params: { id: string } }>('/api/projects/:id/song', async (req, reply) => {
-    let got: ReturnType<typeof plan>;
+    let got: Awaited<ReturnType<typeof plan>>;
     try {
-      got = plan(req.params.id);
+      got = await plan(req.params.id);
     } catch (err) {
       if (err instanceof SongFileError) return reply.code(err.status).send({ error: err.message });
       throw err;
@@ -467,6 +584,8 @@ export function songFileRoutes(app: FastifyInstance, deps: SongFileDeps): void {
     const audioDir = deps.audioDir(id);
     let saved = false;
     let uploading = true;
+    let placed: PackPlacement | null = null;
+    let endTurn: (() => void) | null = null;
     try {
       const file = join(dir, 'song.holo');
       const got = await saveCapped(req.body, file, limits.bytes);
@@ -479,8 +598,11 @@ export function songFileRoutes(app: FastifyInstance, deps: SongFileDeps): void {
       } finally {
         zip.close();
       }
-      // room for its audio, and some to spare, before any of it is unpacked
-      const need = [...contents.audio.values()].reduce((sum, e) => sum + e.length, 0);
+      // room for its audio and its packs' samples, and some to spare, before any of it is unpacked
+      const need = [...contents.audio.values(), ...contents.packs.flatMap((p) => [...p.files.values()])].reduce(
+        (sum, e) => sum + e.length,
+        0,
+      );
       if (free(deps.dataDir) < need + SPARE_BYTES) throw new SongFileError(`${NO_ROOM} (${songFileSize(need)})`, 507);
       // its audio files, new ids: unpacked beside the upload, then moved in as the song is saved
       const ids = new Map(songAudioIds(contents.project).map((old) => [old, newId('aud')]));
@@ -496,8 +618,34 @@ export function songFileRoutes(app: FastifyInstance, deps: SongFileDeps): void {
           throw new SongFileError(`This song file is damaged (${entry.name})`);
         }
       }
+      // its packs of your own: unpacked and hashed beside it too, before the packs here are looked at
+      if (contents.packs.length && !library)
+        throw new SongFileError('This HO[LO] can’t take the packs this song carries');
+      const carried = library ? await unpackCarriedPacks(file, contents.packs, dir) : [];
+      let placing: PackPlacement | null = null;
+      if (library && carried.length) {
+        const hashed: HashedHere = new Map();
+        const choose: PlaceOptions = {
+          packsDir,
+          packs: library,
+          catalog,
+          namedBySong: packIdsNamed(contents.project),
+          // the songs here naming it: what the store keeps of each song's packs (none read whole)
+          namedHere: (pack) => deps.store.namesPack(pack),
+          hashed,
+        };
+        // a first look (the files here it compares hashed now), then the packs' turn, from deciding where
+        // its packs go (the folder looked at again: it may have changed) to saving its song
+        await lookAtCarriedPacks(carried, choose);
+        endTurn = await packsTurn(deps.dataDir);
+        // (a folder another run's stop left taken, cleared here as at start: a container started again
+        // sees its last run's only now)
+        clearClaims(packsDir);
+        placing = await placeCarriedPacks(carried, choose);
+        placed = placing;
+      }
       const now = new Date().toISOString();
-      const renamed = withAudioIds(contents.project, ids);
+      const renamed = withPackIds(withAudioIds(contents.project, ids), placing?.renamed ?? new Map());
       const project = parseProject({
         ...renamed,
         id,
@@ -508,13 +656,17 @@ export function songFileRoutes(app: FastifyInstance, deps: SongFileDeps): void {
         // (where a track came from is the other computer's creation too)
         tracks: renamed.tracks.map(({ origin: _o, ...t }) => t),
       });
+      // put in place only now, the packs first: the song that plays them is saved right after
+      await placing?.commit();
       if (contents.audio.size) {
         mkdirSync(dirname(audioDir), { recursive: true });
-        renameSync(staged, audioDir);
+        await moveInto(staged, audioDir);
       }
       const done = deps.store.save(project, null, 'import');
       if (!done) throw new SongFileError('The song couldn’t be saved');
       saved = true;
+      endTurn?.();
+      endTurn = null;
       // the artist and album it carried, as any are kept (nothing undoes the song now if they can't be)
       const details = contents.header.details;
       const detail = (v: unknown) =>
@@ -526,16 +678,24 @@ export function songFileRoutes(app: FastifyInstance, deps: SongFileDeps): void {
       } catch {
         // the song stands without them
       }
-      return reply.code(201).send(done);
+      // (how many packs of your own it brought: said by the studio and the command line)
+      return reply
+        .code(201)
+        .header('holo-own-packs', String(placing?.count ?? 0))
+        .send(done);
     } catch (err) {
-      if (!saved) rmSync(audioDir, { recursive: true, force: true });
+      if (!saved) {
+        rmSync(audioDir, { recursive: true, force: true, maxRetries: 3 });
+        await placed?.undo();
+      }
       // (refused while it was still arriving: too big, no room, cut short. The rest of it isn't wanted on
       // this connection, and the one sending learns now rather than once it's all sent)
       if (uploading) reply.header('connection', 'close');
       if (err instanceof SongFileError) return reply.code(err.status).send({ error: err.message });
       throw err;
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      endTurn?.();
+      rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
     }
   });
 }

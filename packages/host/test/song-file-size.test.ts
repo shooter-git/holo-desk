@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ownPacksText,
   SONG_FILE_MAX_BYTES,
   SONG_FILE_TOO_BIG,
   songFileSize,
@@ -13,6 +14,11 @@ describe('how big a song file may be', () => {
     expect(songFileSizeProblem(SONG_FILE_MAX_BYTES)).toBeNull();
     expect(songFileSizeProblem(SONG_FILE_MAX_BYTES + 1)).toBe(SONG_FILE_TOO_BIG);
     expect(SONG_FILE_TOO_BIG).toBe('This song file is bigger than HO[LO] takes (4 GB)');
+  });
+
+  it('says the packs of your own a song brought, one or more', () => {
+    expect(ownPacksText(1)).toBe('1 pack of your own');
+    expect(ownPacksText(3)).toBe('3 packs of your own');
   });
 
   it('says the limit a file is over as it is, not always 4 GB', () => {

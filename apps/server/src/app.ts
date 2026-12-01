@@ -80,10 +80,11 @@ import {
   shippedMaps,
   useDataDir,
 } from './pack-install.ts';
-import { Packs } from './packs.ts';
+import { type Pack, Packs } from './packs.ts';
 import { peaksOf } from './peaks.ts';
 import { scanRoutes } from './scans.ts';
 import { songFileRoutes } from './song-file.ts';
+import { packsTurn } from './song-file-shared.ts';
 
 const ISOLATION = {
   'cross-origin-opener-policy': 'same-origin',
@@ -556,19 +557,35 @@ export async function buildApp(
     const id = req.params.id;
     if (installer.installing() === id)
       return reply.code(409).send({ error: `${installer.job?.name ?? id} is installing: remove it once it's done` });
+    // (not while a song file's import is deciding where its packs go)
+    const endTurn = await packsTurn(config.dataDir);
     try {
       const freed = removePack(packsDir, id);
       packs.scan();
       return { ok: true, id, freed };
     } catch (err) {
       return reply.code(404).send({ error: err instanceof Error ? err.message : String(err) });
+    } finally {
+      endTurn();
     }
   });
   // your own pack, uploaded as a ZIP (SFZ instruments, or folders of samples named by note)
   app.addContentTypeParser(['application/zip', 'application/x-zip-compressed'], (_req, payload, done) =>
     done(null, payload),
   );
-  app.post<{ Querystring: { name?: string; license?: string } }>('/api/packs/import', async (req, reply) => {
+  /**
+   * A pack's ZIP: the name it's given, its license, and the upload's own file name (what it came from).
+   * Each is taken only as one value (a query naming one twice is a list): anything else is let go.
+   */
+  type PackUpload = { Querystring: { name?: unknown; license?: unknown; file?: unknown } };
+  const said = (v: unknown) =>
+    typeof v === 'string'
+      ? [...v]
+          .map((c) => (c.charCodeAt(0) < 32 ? ' ' : c))
+          .join('')
+          .trim()
+      : '';
+  app.post<PackUpload>('/api/packs/import', async (req, reply) => {
     // (a body of another kind isn't streamed here: refused before anything is made)
     if (!isUpload(req.body)) return reply.code(415).send({ error: 'A pack is sent as a ZIP (application/zip)' });
     // unpacked beside the packs (on the same disk), so its samples are hard-linked into the pack, not copied
@@ -580,11 +597,22 @@ export async function buildApp(
       await saveStream(req.body as NodeJS.ReadableStream, zip);
       const unpacked = join(work, 'unpacked');
       extractZip(zip, unpacked);
-      const pack = importFolder(unpacked, packsDir, {
-        name: req.query.name?.trim() || 'Imported pack',
-        ...(req.query.license ? { license: req.query.license } : {}),
-      });
-      packs.scan();
+      // (its id chosen, and the pack put there, one change to the packs at a time: song files' imports too)
+      const endTurn = await packsTurn(config.dataDir);
+      let pack: Pack;
+      try {
+        const name = said(req.query.name) || 'Imported pack';
+        const license = typeof req.query.license === 'string' ? req.query.license : '';
+        pack = importFolder(unpacked, packsDir, {
+          name,
+          // (not the folder it was unpacked in here: two packs from that would look alike)
+          from: basename(said(req.query.file)).slice(0, 200).trim() || `${name}.zip`,
+          ...(license ? { license } : {}),
+        });
+        packs.scan();
+      } finally {
+        endTurn();
+      }
       return reply.code(201).send({ id: pack.id, name: pack.name, instruments: pack.instruments.map((i) => i.title) });
     } catch (err) {
       return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
@@ -967,8 +995,8 @@ export async function buildApp(
     },
   );
 
-  // a song as one file, its audio files with it (song-file.ts): to take it to another computer
-  songFileRoutes(app, { store, dataDir: config.dataDir, audioDir, version });
+  // a song as one file, its audio files and its packs of your own with it (song-file.ts): to take it to another computer
+  songFileRoutes(app, { store, dataDir: config.dataDir, audioDir, version, packs });
 
   /** Where a song's audio file is kept, whatever its ending (null: no such file). */
   const audioPath = (id: string, file: string): string | null => {

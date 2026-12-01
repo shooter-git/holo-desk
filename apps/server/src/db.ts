@@ -7,6 +7,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { backup, DatabaseSync } from 'node:sqlite';
 import { type Project, parseProject } from '@holo/session';
+import { namesInText, packsInText } from './pack-refs.ts';
 
 export interface ProjectRow {
   id: string;
@@ -42,6 +43,18 @@ export interface HistoryRow {
   saved: string;
   author: string | null;
 }
+
+/**
+ * The packs a song names, as they're kept beside it: found in its saved text (pack-refs.ts's
+ * packsInText), each id on a line of its own, between line breaks (`\nmine-x\nmine-y\n`).
+ */
+function packsNamed(doc: string): string {
+  const ids = [...packsInText(doc)].sort();
+  return `\n${ids.join('\n')}${ids.length ? '\n' : ''}`;
+}
+
+/** Stored songs' text looked through at once, at most, by namesPack (then the server answers what's waiting). */
+const TEXT_TURN = 8 * 1024 * 1024;
 
 const SNAPSHOT_EVERY_MS = 3 * 60 * 1000;
 const KEEP_SNAPSHOTS = 200;
@@ -81,6 +94,11 @@ export class Store {
     );
     for (const column of ['artist', 'album'])
       if (!columns.has(column)) this.db.exec(`ALTER TABLE projects ADD COLUMN ${column} TEXT`);
+    // the packs each song names, as it was last saved (`modified`): a table of its own, its rows small, so
+    // looking through it never reads a song (see packsNamed)
+    this.db.exec(
+      'CREATE TABLE IF NOT EXISTS song_packs (id TEXT PRIMARY KEY, modified TEXT NOT NULL, packs TEXT NOT NULL)',
+    );
   }
 
   list(): ProjectRow[] {
@@ -96,6 +114,83 @@ export class Store {
       | { doc: string }
       | undefined;
     return row ? parseProject(JSON.parse(row.doc)) : null;
+  }
+
+  /**
+   * Whether a song names a pack of this id anywhere (pack-refs.ts), as it is: one in the bin too (saving
+   * it again takes it out). Looked up in what's kept of each song's packs; a song not kept yet (saved
+   * before that was kept, or by an older HO[LO] since, worked out in the background: indexPacks) is
+   * looked through as text, a few megabytes at a time, the server answering whatever's waiting between
+   * them. Nothing is worked out or written here.
+   */
+  async namesPack(id: string): Promise<boolean> {
+    const kept = this.db
+      .prepare(
+        'SELECT 1 FROM song_packs s JOIN projects p ON p.id = s.id WHERE s.modified = p.modified AND instr(s.packs, ?) > 0 LIMIT 1',
+      )
+      .get(`\n${id}\n`);
+    if (kept) return true;
+    // (from the last, as the background pass works from the first: one kept meanwhile is looked up)
+    const rest = this.db
+      .prepare(
+        `SELECT p.id AS id, octet_length(p.doc) AS bytes FROM projects p LEFT JOIN song_packs s ON s.id = p.id
+         WHERE s.modified IS NOT p.modified ORDER BY p.rowid DESC`,
+      )
+      .all() as { id: string; bytes: number }[];
+    const keptNow = this.db.prepare(
+      'SELECT s.packs AS packs FROM song_packs s JOIN projects p ON p.id = s.id WHERE s.id = ? AND s.modified = p.modified',
+    );
+    const one = this.db.prepare('SELECT doc FROM projects WHERE id = ?');
+    let read = 0;
+    for (const { id: song, bytes } of rest) {
+      const now = keptNow.get(song) as { packs: string } | undefined;
+      if (now) {
+        if (now.packs.includes(`\n${id}\n`)) return true;
+        continue;
+      }
+      const row = one.get(song) as { doc: string } | undefined;
+      if (row && namesInText(row.doc, id)) return true;
+      read += bytes;
+      if (read >= TEXT_TURN) {
+        read = 0;
+        await new Promise((ok) => setImmediate(ok));
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The packs songs name, worked out for those not kept as they were last saved (saved before they were
+   * kept, or by an older HO[LO] since), as many as come to `bytes` of their text (one at least), in one
+   * transaction: how many were. In the background from start, a little at a time.
+   */
+  indexPacks(bytes = Number.POSITIVE_INFINITY): number {
+    const stale = this.db
+      .prepare(
+        `SELECT p.id AS id, p.modified AS modified, octet_length(p.doc) AS bytes FROM projects p
+         LEFT JOIN song_packs s ON s.id = p.id WHERE s.modified IS NOT p.modified ORDER BY p.rowid`,
+      )
+      .all() as { id: string; modified: string; bytes: number }[];
+    if (!stale.length) return 0;
+    const one = this.db.prepare('SELECT doc FROM projects WHERE id = ? AND modified = ?');
+    const keep = this.db.prepare('INSERT OR REPLACE INTO song_packs (id, modified, packs) VALUES (?, ?, ?)');
+    let done = 0;
+    let read = 0;
+    this.db.exec('BEGIN');
+    try {
+      for (const row of stale) {
+        if (done && read + row.bytes > bytes) break;
+        read += row.bytes;
+        done++;
+        const found = one.get(row.id, row.modified) as { doc: string } | undefined;
+        if (found) keep.run(row.id, row.modified, packsNamed(found.doc));
+      }
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+    return done;
   }
 
   /** One song as the list has it, or null. */
@@ -147,6 +242,9 @@ export class Store {
         saved.origin?.creation ?? null,
         saved.origin?.piece ?? null,
       );
+    this.db
+      .prepare('INSERT OR REPLACE INTO song_packs (id, modified, packs) VALUES (?, ?, ?)')
+      .run(saved.id, saved.modified, packsNamed(doc));
     this.snapshot(saved, doc, author);
     return saved;
   }

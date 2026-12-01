@@ -442,17 +442,44 @@ line waiting.
 
 ## A song as a file
 
-**Export song** writes the song and its own audio files as one ZIP (`.holo`, docs/session-format.md):
-each audio file streamed in (`ZipWriter.addFile`: read once for its CRC, then copied in pieces), in a
-folder of its own under the data folder, sent and then removed. A song whose audio is more than a song
-file carries (4 GB) isn't written: the studio asks first (`/song/check`) and says why in a toast, and
+**Export song** writes the song, its own audio files and what it plays of your own packs as one ZIP
+(`.holo`, docs/session-format.md): each audio file and sample streamed in (`ZipWriter.addFile`: read
+once for its CRC, then copied in pieces), in a folder of its own under the data folder, sent and then
+removed. A pack is yours when it's installed and `packs.lock.json` doesn't pin it; HO[LO]'s own never go
+in. A song whose audio and samples are more than a song file carries (4 GB) isn't written: the studio
+asks first (`/song/check`) and says why in a toast, and
 the download never takes the page's place. **Import** saves the upload there (refused past 4 GB, by the
 studio and `holo import-song` before they send it, and by the server as it comes: a refusal while it's
 still arriving, too big or out of room, closes the connection, and what's still coming is read and let
 go meanwhile, so the one sending hears it at once), checks it before
 anything is unpacked, unpacks its audio files beside it under new ids, and moves them into the new
 song's folder only as the song is saved (`apps/server/src/song-file.ts`, reading the ZIP through
-`zip-read.ts`, which a sample pack's import uses too). A body that isn't a file to stream (another
+`zip-read.ts`, which a sample pack's import uses too). The packs of your own it carries
+(`apps/server/src/song-packs.ts`) are unpacked and hashed there too, and then where each goes is
+decided before anything moves: a new pack of your own (`mine-…`), the same pack here added to (by its
+`uid`, which every pack an import makes now gets and every carried pack has, one made before there were
+uids given one at its first song file, worked out from its files' sha256 outside the packs' turn and
+kept in its map in the turn, `ensureOwnUid`; never one another pack here has; a pack here without one only when
+something carried is in it already, the same), or a different one left alone and the carried pack
+installed under `<id>-2`, the song changed to name it. An export puts each file at its path as every
+computer keeps it (`portablePaths`, which a pack's import writes with now: a path that isn't kept
+everywhere named from itself alone, so what else a pack gains never moves it), the pack itself untouched.
+From deciding where its packs go to saving the song, one import runs at a time per data folder
+(`packsTurn`, which the Library's pack import and removal take too, and an export that may give a pack
+its uid; an import carrying no packs never waits, and the unpacking and hashing come first), the folders
+here looked at again then, a pack's folder made and marked as it's chosen (another process's import
+passes over it and takes the next; one a stop left marked, without a map, is removed at start, once the
+process the mark names, by its id and its start, has gone, or a day has). The
+packs each song names are kept beside it (`song_packs` in `db.ts`: found in its saved text as it's
+saved, `packsInText`, and in the background for songs saved before, a couple of megabytes of them a
+turn, each turn one transaction), so the songs here that name a pack are looked up (`Store.namesPack`),
+none read whole; one not kept yet is looked through as text, a few megabytes at a time, the server
+answering between them, and nothing is worked out as it's asked. The packs are moved in just before the song is saved (a rename
+Windows refuses for a moment tried again), and taken back (a new pack removed, one added to put back as
+it was) if it isn't; the library then reads its
+packs again (never a folder whose name starts with a dot), and the studio asks for its list, and
+forgets the instruments that couldn't load, before it opens the song. An export holds itself to the
+limits an import reads within, so a file HO[LO] writes is one it reads. A body that isn't a file to stream (another
 content type) is refused (415) before anything is made, here as for a pack's ZIP and an audio upload. A
 refused file, or an import a stop cut short, leaves nothing behind.
 

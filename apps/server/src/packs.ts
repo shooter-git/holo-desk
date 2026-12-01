@@ -84,6 +84,8 @@ export type PackSource =
 
 export interface Pack {
   id: string;
+  /** Which pack of your own it is, wherever a song file takes it (one imported before there were uids has none). */
+  uid?: string;
   name: string;
   license: string;
   credit: string;
@@ -122,7 +124,8 @@ export class Packs {
     this.packs.clear();
     if (!existsSync(this.dir)) return;
     for (const entry of readdirSync(this.dir, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
+      // (a folder being put in place, or left by one that was cut short, isn't a pack)
+      if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
       const dir = join(this.dir, entry.name);
       const file = join(dir, 'holo-pack.json');
       if (!existsSync(file)) continue;
@@ -188,6 +191,25 @@ export class Packs {
   impulse(packId: string, name: string): string | null {
     const found = this.packs.get(packId)?.pack.impulses?.find((i) => i.name === name);
     return found ? this.file(packId, found.file) : null;
+  }
+
+  /** An installed pack as it's kept: its map, its folder and its samples' folder (null: none of that id). */
+  loaded(packId: string): { pack: Pack; dir: string; root: string } | null {
+    const found = this.packs.get(packId);
+    return found ? { pack: found.pack, dir: found.dir, root: found.root } : null;
+  }
+
+  /** The uids the packs here have (which pack each is, wherever a song file takes it), and whose each is. */
+  uids(): Map<string, string> {
+    const out = new Map<string, string>();
+    for (const { pack } of this.packs.values()) if (typeof pack.uid === 'string') out.set(pack.uid, pack.id);
+    return out;
+  }
+
+  /** A uid written into a pack's map since it was read: the library knows it too. */
+  keptUid(packId: string, uid: string): void {
+    const found = this.packs.get(packId);
+    if (found) found.pack.uid = uid;
   }
 
   instrument(packId: string, name: string) {

@@ -63,13 +63,13 @@ import type { Config } from './config.ts';
 import { Creations, sessionText } from './creations.ts';
 import { cleanDetail, DETAIL_MAX, type SongDetails, Store } from './db.ts';
 import { addDemoSong } from './demo-song.ts';
-import { FileHashes } from './file-hashes.ts';
 import { guard } from './guard.ts';
 import { bounceFileName, bounceDir as bounceFolder, HostBounces, type HostBouncesOptions } from './host-bounce.ts';
 import { hostDevicesRoutes } from './host-devices.ts';
 import { Live, NO_ANSWER, type RenderJob } from './live.ts';
 import { NetworkMidi } from './network-midi.ts';
 import { omrRoutes } from './omr.ts';
+import { PackHashes } from './pack-hashes.ts';
 import { audioInfo, extractZip, importFolder, isUpload, saveStream } from './pack-import.ts';
 import {
   availablePacks,
@@ -119,6 +119,10 @@ export interface Services {
 export interface AppOptions {
   /** The process a bounce on the host is rendered in (host-bounce.ts). */
   bounceSpawn?: HostBouncesOptions['spawn'];
+  /** How long after start the packs' files start being read in the background (default 5 s). */
+  hashAfterMs?: number;
+  /** The clock the packs' files are read by (a test's). */
+  hashClock?: () => number;
 }
 
 export async function buildApp(
@@ -143,11 +147,13 @@ export async function buildApp(
   useDataDir(config.dataDir);
   // (a pack HO[LO] pins: its files known by their pinned sha256, as the map it was installed from has them;
   // any other's worked out as they're first asked for, and kept beside the packs)
-  const fileHashes = new FileHashes(join(config.dataDir, 'pack-hashes.json'));
   const packs = new Packs(join(config.dataDir, 'packs'), {
     pinned: (id) => Boolean(shippedMaps()?.lock.packs[id.toLowerCase()]),
     pinnedFiles: installedPinnedFiles,
-    fileHashes,
+    hashes: new PackHashes(join(config.dataDir, 'pack-hashes')),
+    // (the server up first: the background starts reading files a little after)
+    hashAfterMs: options.hashAfterMs ?? 5000,
+    ...(options.hashClock ? { hashClock: options.hashClock } : {}),
   });
   // the installed packs whose pinned map changed (their samples didn't) play by the new one (and the maps
   // fetched meanwhile say the files of the others)
@@ -508,11 +514,11 @@ export async function buildApp(
 
   // ---- sample packs ----
 
-  // (with each space's address: the sha256 of those no pinned map says, worked out once)
-  app.get('/api/packs', async () => packs.listed());
+  // (nothing waits for a file's sha256: one not known yet isn't said)
+  app.get('/api/packs', async () => packs.summaries());
   app.post('/api/packs/rescan', async () => {
     packs.scan();
-    return packs.listed();
+    return packs.summaries();
   });
   // the libraries HO[LO] ships maps for, installed from the Library (one at a time) as from `pnpm packs install`
   const packsDir = join(config.dataDir, 'packs');
@@ -624,6 +630,8 @@ export async function buildApp(
           ...(license ? { license } : {}),
         });
         packs.scan();
+        // (its files' sha256 worked out now, as written, ahead of the rest of the background)
+        packs.hashSoon(pack.id);
       } finally {
         endTurn();
       }
@@ -651,49 +659,45 @@ export async function buildApp(
     const instrument = packs.instrument(req.params.pack, req.params.name);
     if (!instrument) return reply.code(404).send({ error: 'No such instrument' });
     // tagged by its content, so a studio that has it already gets a short answer and no body; with
-    // what its files are asked for by (their sha256: a pinned map's, else worked out the first time)
-    const hashes = await packs.instrumentHashes(req.params.pack, req.params.name);
-    const body = JSON.stringify({ ...instrument, ...packs.stampOf(req.params.pack), ...(hashes ? { hashes } : {}) });
+    // what its files are asked for by (their sha256, where known: nothing waits for one) and its stamp
+    const known = packs.instrumentHashes(req.params.pack, req.params.name);
+    const body = JSON.stringify({
+      ...instrument,
+      ...packs.genOf(req.params.pack),
+      ...(known ? { stamp: known.stamp, hashes: known.hashes } : {}),
+    });
     const etag = `W/"${createHash('sha256').update(body).digest('base64url').slice(0, 16)}"`;
     reply.header('etag', etag).header('cache-control', 'no-cache');
     if (req.headers['if-none-match'] === etag) return reply.code(304).send();
     return reply.type('application/json; charset=utf-8').send(body);
   });
   /**
-   * A pack's file as a device asks for it: by its sha256 (`?h=`), so the bytes at that address never
-   * change and are kept for good. An address that isn't this file's now (a page still on the map of a
-   * pack since installed again, or a file written since) is refused (409), for the page to ask for the
-   * pack's map again rather than keep these bytes under it. Said with what they are (`holo-pack-stamp`,
-   * their sha256), for the device to check what it got. An address without one (an older studio's) is
-   * answered as the file is now, asked again each time.
+   * A pack's file as a device asks for it: by its sha256 (`?h=`). An address that isn't the file's now (a
+   * page still on the map of a pack since installed again, or a file written since) is refused (409), for
+   * the page to ask for the pack's map again rather than keep these bytes under it. Said with its bytes'
+   * sha256 where it's known (`holo-pack-stamp`), and kept for good only when that's the address's and
+   * nothing has written to the file since: a pinned pack's isn't read through for it (the device checks
+   * the bytes it gets), and one installed from a folder of other files has other bytes under the pinned
+   * name. An address without one (an older studio's, or a file whose sha256 isn't known yet) is answered as
+   * the file is now, asked again each time.
    */
-  const packFile = async (
-    reply: FastifyReply,
-    pack: string,
-    rel: string,
-    query: unknown,
-    path: string,
-    type: string,
-  ) => {
+  const packFile = async (reply: FastifyReply, pack: string, rel: string, query: unknown, type: string) => {
     const q = query as { h?: unknown };
-    if (typeof q.h !== 'string') return sendFile(reply, path, type, 'no-cache');
-    if ((await packs.fileHash(pack, rel)) !== q.h)
-      return reply.code(409).send({ error: `${pack}'s ${rel} isn't that file now: ask for its map again` });
-    // kept for good only if these are the bytes of that sha256 (a pinned pack installed from a folder of
-    // other files has them under the pinned name): else as they are, their own sha256 said
-    const actual = await packs.contentHash(path);
-    return sendFile(reply.header('holo-pack-stamp', actual), path, type, actual === q.h ? PACK_FILE_KEPT : 'no-cache');
+    const a = await packs.ask(pack, rel, typeof q.h === 'string' ? q.h : null);
+    if (!a) return reply.code(404).send({ error: 'No such file' });
+    if (a.refuse) return reply.code(409).send({ error: `${pack}'s ${rel} isn't that file now: ask for its map again` });
+    if (a.said) reply.header('holo-pack-stamp', a.said);
+    return sendFile(reply, a.path, type, a.forGood ? PACK_FILE_KEPT : 'no-cache');
   };
   app.get<{ Params: { pack: string; name: string } }>('/api/packs/:pack/impulses/:name', async (req, reply) => {
     const found = packs.impulse(req.params.pack, req.params.name);
     if (!found) return reply.code(404).send({ error: 'No such impulse response' });
-    return packFile(reply, req.params.pack, found.rel, req.query, found.path, 'audio/wav');
+    return packFile(reply, req.params.pack, found.rel, req.query, 'audio/wav');
   });
   app.get<{ Params: { pack: string; '*': string } }>('/packs/:pack/files/*', async (req, reply) => {
-    const path = packs.file(req.params.pack, req.params['*']);
-    if (!path) return reply.code(404).send({ error: 'No such file' });
-    const type = path.endsWith('.flac') ? 'audio/flac' : path.endsWith('.ogg') ? 'audio/ogg' : 'audio/wav';
-    return packFile(reply, req.params.pack, req.params['*'], req.query, path, type);
+    const rel = req.params['*'];
+    const type = rel.endsWith('.flac') ? 'audio/flac' : rel.endsWith('.ogg') ? 'audio/ogg' : 'audio/wav';
+    return packFile(reply, req.params.pack, rel, req.query, type);
   });
 
   // ---- HO[LO] Engine: where to get the one that carries a studio's engine ----
@@ -1419,7 +1423,7 @@ export async function buildApp(
   }));
 
   app.addHook('onClose', async () => {
-    fileHashes.save();
+    packs.close();
     if (dropping) clearTimeout(dropping);
     bounces.close();
     agent.close();

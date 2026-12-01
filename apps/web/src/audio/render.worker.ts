@@ -6,7 +6,7 @@
 
 import { encodeWav, type RenderSource, renderSession } from '@holo/engine';
 import type { Project } from '@holo/session';
-import { fetchPackFile } from './pack-fetch.ts';
+import { fetchPackFile, fetchSpace } from './pack-fetch.ts';
 import { askOf, impulseUrl } from './pack-urls.ts';
 
 interface Job {
@@ -18,6 +18,10 @@ interface Job {
   format: 'pcm24' | 'float32';
   /** Each pack's spaces' sha256 (their addresses), as the page's library lists them. */
   impulses?: Record<string, Record<string, string>>;
+  /** Which install of each pack the page's library lists (where its files are kept). */
+  gens?: Record<string, string>;
+  /** The caches of each pack's other installs on this device (what's in them is moved over). */
+  others?: Record<string, string[]>;
 }
 
 const AUDIO = 'holo-audio-v1';
@@ -47,13 +51,18 @@ self.onmessage = async (e: MessageEvent<Job>) => {
       if (map.hashes) hashes.set(pack, { ...hashes.get(pack), ...map.hashes });
       return map;
     },
-    sample: async (pack, file) => new Uint8Array(await fetchPackFile(askOf(pack, file, hashes.get(pack)))),
+    // (kept where the page keeps them, but never in a cache the page has let go of: a pack removed meanwhile)
+    sample: async (pack, file) =>
+      new Uint8Array(
+        await fetchPackFile(askOf(pack, file, hashes.get(pack), job.gens?.[pack]), {
+          create: false,
+          others: job.others?.[pack] ?? [],
+        }),
+      ),
     audio: (file) => cached(AUDIO, `/api/projects/${job.project.id}/files/${file}`),
     impulse: async (pack, name) => {
-      const url = impulseUrl(pack, name, job.impulses?.[pack]?.[name]);
-      const res = await fetch(url, url.includes('?') ? {} : { cache: 'no-cache' });
-      if (!res.ok) throw new Error(`${url}: ${res.status}`);
-      return new Uint8Array(await res.arrayBuffer());
+      const h = job.impulses?.[pack]?.[name];
+      return new Uint8Array(await fetchSpace(impulseUrl(pack, name, h), pack, h));
     },
   };
   try {

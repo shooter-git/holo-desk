@@ -889,6 +889,9 @@ export async function placeCarriedPacks(staged: readonly StagedPack[], o: PlaceO
     await undo();
     throw err;
   }
+  // the sha256 of each file put in place, as it was hashed when it was unpacked: kept for the library,
+  // which then needn't read them through again (a pack's files are kept on devices by them)
+  const written: [string, [string, string][]][] = [];
   const install = async (p: Place) => {
     // into the folder taken for it: its samples, then its map (the library reads a folder with a map),
     // then its mark taken off (a folder a stop left marked and without a map is cleared at start)
@@ -897,6 +900,7 @@ export async function placeCarriedPacks(staged: readonly StagedPack[], o: PlaceO
     const map = { ...p.s.c.map, id: p.to, ...(p.uid ? { uid: p.uid } : {}) };
     await writeWhole(join(dest, 'holo-pack.json'), `${JSON.stringify(map, null, 1)}\n`);
     releaseClaim(dest);
+    written.push([p.to, [...p.s.hashes]]);
   };
   const addTo = async (p: Place, here: OwnPack) => {
     const adds = p.adds;
@@ -908,6 +912,8 @@ export async function placeCarriedPacks(staged: readonly StagedPack[], o: PlaceO
       mkdirSync(dirname(dest), { recursive: true });
       await moveInto(join(p.s.stage, 'samples', rel), dest);
       done.push(() => remove(made ?? dest));
+      const sha = p.s.hashes.get(rel);
+      if (sha) written.push([p.to, [[rel, sha]]]);
     }
     if (!adds.instruments.length && !adds.impulses.length) return;
     const path = join(here.dir, 'holo-pack.json');
@@ -944,6 +950,7 @@ export async function placeCarriedPacks(staged: readonly StagedPack[], o: PlaceO
           );
         throw err;
       }
+      for (const [id, hashes] of written) o.packs.record(id, hashes);
       o.packs.scan();
     },
     undo,

@@ -1,17 +1,18 @@
 /**
  * Where a pack's files are fetched from, and where a device keeps them (the page and its workers alike).
- * Every pack's file is asked for by its sha256 (`?h=`, as the instrument's map says it: a pinned pack's
- * from the map it was installed from, any other's worked out by the server): those bytes at that address,
- * ever, whatever the pack is called or says it is, so an update fetches only the files it changed. A
- * pack's are kept together in a cache of their own, so letting go of a pack is deleting its cache (by its
- * name, never looking through what's in it).
+ * A pack's file is asked for by its sha256 (`?h=`, as the instrument's map says it: a pinned pack's from
+ * the map it was installed from, any other's as the server has worked it out; a file whose sha256 isn't
+ * known yet is asked for as it is, and kept nowhere). It's kept by its sha256 alone (`blobKey`): those
+ * bytes, whatever the pack calls the file, so a file renamed is still the one kept. Each install of a
+ * pack is kept in a cache of its own (`holo-pack:<id>@<gen>`): what another install still has is moved
+ * over as it's asked for, and an install's cache is let go of whole, by its name, never looked through.
  */
 
 /** What the library says of a pack, for what a device holds and keeps of it. */
 export interface PackInstall {
-  /** What a page holds of it: another once its map, or its pinned files, are. */
-  stamp?: string;
-  /** A pack of your own's uid: another one under its id is another pack (what's kept of the last goes). */
+  /** Which install of it this is: its files are kept in a cache of their own. */
+  gen?: string;
+  /** A pack of your own's uid: which pack it is. */
   uid?: string;
 }
 
@@ -20,12 +21,14 @@ export interface FileAsk {
   pack: string;
   file: string;
   h?: string;
+  /** Which install of its pack it's of (where it's kept). */
+  gen?: string;
 }
 
 /** How to ask for a pack's file: by its sha256, as the instrument's map says it. */
-export function askOf(pack: string, file: string, hashes?: Record<string, string> | null): FileAsk {
+export function askOf(pack: string, file: string, hashes?: Record<string, string> | null, gen?: string): FileAsk {
   const h = hashes?.[file];
-  return h ? { pack, file, h } : { pack, file };
+  return { pack, file, ...(h ? { h } : {}), ...(h && gen ? { gen } : {}) };
 }
 
 const path = (s: string) => s.split('/').map(encodeURIComponent).join('/');
@@ -42,19 +45,26 @@ export const fileUrl = (a: FileAsk): string => carrying(plainFileUrl(a.pack, a.f
 export const impulseUrl = (pack: string, name: string, h?: string): string =>
   carrying(`/api/packs/${encodeURIComponent(pack)}/impulses/${encodeURIComponent(name)}`, h);
 
+/** What a file is kept under in its pack's cache: its sha256 alone. */
+export const blobKey = (h: string): string => `/holo-pack-blob/${h}`;
+
 export const PACK_CACHE = 'holo-pack:';
 
-/** The cache storage a pack's files are kept in. */
-export const packCache = (pack: string): string => `${PACK_CACHE}${pack}`;
+/** The cache an install of a pack is kept in. */
+export const packCache = (pack: string, gen: string): string => `${PACK_CACHE}${pack}@${gen}`;
 
-/** The cache storage a file is kept in (null: it isn't kept, nothing saying which bytes it is). */
-export const cacheOf = (a: FileAsk): string | null => (a.h ? packCache(a.pack) : null);
+/** The cache a file is kept in (null: it isn't kept, nothing saying which bytes it is or which install). */
+export const cacheOf = (a: FileAsk): string | null => (a.h && a.gen ? packCache(a.pack, a.gen) : null);
 
-/** The pack a cache's name is of (null: not a pack's). */
-export const cacheNamed = (name: string): string | null =>
-  name.startsWith(PACK_CACHE) ? name.slice(PACK_CACHE.length) : null;
+/** The pack and install a cache's name is of (null: not a pack's). */
+export function cacheNamed(name: string): { pack: string; gen: string } | null {
+  if (!name.startsWith(PACK_CACHE)) return null;
+  const rest = name.slice(PACK_CACHE.length);
+  const at = rest.lastIndexOf('@');
+  return at > 0 ? { pack: rest.slice(0, at), gen: rest.slice(at + 1) } : null;
+}
 
-/** What's kept of what's kept: when the old cache was last taken from, and which pack of your own each id was. */
+/** What's kept of what's kept: when the old cache was last taken from, and since when an install or pack has gone. */
 export const PACK_META = 'holo-pack-meta';
 
 /** Where every pack's files were kept before (by their plain address): taken over once each, never looked through. */

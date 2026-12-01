@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { type Dirent, existsSync, readdirSync, readFileSync, type Stats, statSync } from 'node:fs';
 import { join, normalize, resolve, sep } from 'node:path';
 import type { KitPad, PackSound, SampleMic } from '@holo/session';
-import { FileHashes } from './file-hashes.ts';
+import { Hasher, type HashJob, holds, PackHashes } from './pack-hashes.ts';
 
 export interface Zone {
   file: string;
@@ -111,12 +111,24 @@ interface Loaded {
   root: string;
   /** Its folder's size on disk. */
   bytes: number;
-  /** What a page holds of it (its map, which pinned files): another when either is. */
-  stamp: string;
-  /** A pack of your own's uid (as its map has it): which pack it is, so a device lets go of another's files. */
+  /**
+   * Which install of it this is, so a device keeps its files apart from another's (and lets go of
+   * those): a pinned pack's by the files its pinned map says (the same through a map brought up to date
+   * or its files renamed), a pack of your own's uid, else its map's hash.
+   */
+  gen: string;
+  /** A pack of your own's uid (as its map has it): which pack it is. */
   uid?: string;
   /** A pinned pack's files' sha256 (the pinned map it was installed from), by path. */
   hashes?: Record<string, string>;
+  /** Each instrument's stamp, by name: what a page holds of it is let go of only when it changes. */
+  stamps: Map<string, string>;
+  /** Each space's stamp, by name. */
+  spaceStamps: Map<string, string>;
+  /** The sha256 known of the files of a pack no pinned map says, by path (what its instruments' maps say). */
+  known: Map<string, string>;
+  /** Each file it names, by path. */
+  files: Set<string>;
 }
 
 /** A pinned pack's files' sha256 as the map it was installed from has them, and which map that is (null: not known here). */
@@ -127,7 +139,34 @@ export interface PacksOptions {
   pinned?: (id: string) => boolean;
   pinnedFiles?: PinnedFiles;
   /** Where the sha256 of files no pinned map says are kept (default: only while this runs). */
-  fileHashes?: FileHashes;
+  hashes?: PackHashes;
+  /** How long after it's made the background starts reading files (the server starting first). */
+  hashAfterMs?: number;
+  /** The clock files are read by (a test's: files it has just written, read as if a while after). */
+  hashClock?: () => number;
+}
+
+const short = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 16);
+
+/** Each file a pack's map names, by its path in the pack. */
+export function packFileList(pack: Pack): string[] {
+  const named = namedFiles(pack);
+  return [...new Set([...[...named.instruments.values()].flat(), ...named.spaces.values()])];
+}
+
+/** Each file a pack's map names: its instruments' samples (Performance data's too) and its spaces'. */
+function namedFiles(pack: Pack): { instruments: Map<string, string[]>; spaces: Map<string, string> } {
+  const instruments = new Map<string, string[]>();
+  for (const i of pack.instruments)
+    instruments.set(i.name, [
+      ...new Set([
+        ...i.zones.map((z) => z.file),
+        ...((i as { performance?: { files?: string[] } }).performance?.files ?? []),
+      ]),
+    ]);
+  const spaces = new Map<string, string>();
+  for (const i of pack.impulses ?? []) spaces.set(i.name, i.file);
+  return { instruments, spaces };
 }
 
 export class Packs {
@@ -136,13 +175,24 @@ export class Packs {
   private readonly dir: string;
   private readonly pinned: (id: string) => boolean;
   private readonly pinnedFiles: PinnedFiles;
-  private readonly fileHashes: FileHashes;
+  private readonly store: PackHashes;
+  /** Works out the files' sha256 no pinned map says, in the background (and one a request waits for). */
+  readonly hasher: Hasher;
   private readonly scanned = new Set<() => void>();
   constructor(dir: string, opts: PacksOptions = {}) {
     this.dir = dir;
     this.pinned = opts.pinned ?? (() => false);
     this.pinnedFiles = opts.pinnedFiles ?? (() => null);
-    this.fileHashes = opts.fileHashes ?? new FileHashes(null);
+    this.store = opts.hashes ?? new PackHashes(null);
+    this.hasher = new Hasher(this.store, {
+      startAfterMs: opts.hashAfterMs ?? 0,
+      ...(opts.hashClock ? { now: opts.hashClock } : {}),
+    });
+    // (each worked out: its instruments' maps say it from now on)
+    this.hasher.onHashed((id, rel, sha) => {
+      const loaded = this.packs.get(id);
+      if (loaded && !loaded.hashes && loaded.files.has(rel)) loaded.known.set(rel, sha);
+    });
     this.scan();
   }
 
@@ -158,77 +208,120 @@ export class Packs {
     for (const fn of this.scanned) fn();
   }
 
-  private read(): void {
-    this.packs.clear();
-    if (!existsSync(this.dir)) return;
-    for (const entry of readdirSync(this.dir, { withFileTypes: true })) {
-      // (a folder being put in place, or left by one that was cut short, isn't a pack)
-      if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
-      const dir = join(this.dir, entry.name);
-      const file = join(dir, 'holo-pack.json');
-      if (!existsSync(file)) continue;
-      try {
-        const text = readFileSync(file, 'utf8');
-        const pack = JSON.parse(text) as Pack;
-        // a palette may have no instruments of its own
-        pack.instruments ??= [];
-        const root = resolve(dir, pack.root || 'samples');
-        // each file looked at once (zones share them), for its size
-        const stats = new Map<string, Stats | null>();
-        const stat = (rel: string): Stats | null => {
-          let st = stats.get(rel);
-          if (st === undefined) {
-            try {
-              st = statSync(join(root, rel));
-            } catch {
-              // a missing file shows up when it's loaded
-              st = null;
-            }
-            stats.set(rel, st);
-          }
-          return st;
-        };
-        // a pack's size on disk, per instrument, for the library to show
-        for (const inst of pack.instruments) {
-          let bytes = 0;
-          for (const z of inst.zones) bytes += stat(z.file)?.size ?? 0;
-          inst.size = Math.round((bytes / 1048576) * 10) / 10;
-        }
-        // a pinned pack's files' sha256 as the pinned map it was installed from says them (any other's are
-        // worked out as they're asked for: fileHash)
-        const pinned = this.pinned(pack.id) ? this.pinnedFiles(pack.id, text) : null;
-        const uid =
-          !this.pinned(pack.id) && typeof pack.uid === 'string' && /^[0-9a-f]{32}$/.test(pack.uid) ? pack.uid : null;
-        const stamp = createHash('sha256')
-          .update(`${text}\0${pinned?.digest ?? ''}`)
-          .digest('hex')
-          .slice(0, 16);
-        // the whole folder (what removing it frees)
-        this.packs.set(pack.id, {
-          pack,
-          dir,
-          root,
-          bytes: folderBytes(dir),
-          stamp,
-          ...(uid ? { uid } : {}),
-          ...(pinned ? { hashes: pinned.files } : {}),
-        });
-      } catch (err) {
-        console.error(`Skipping pack ${entry.name}: ${err instanceof Error ? err.message : String(err)}`);
-      }
-    }
-    // (the sha256 kept of the files of packs that aren't here any more let go of)
-    this.fileHashes.keepOnly([...this.packs.values()].map((l) => l.root + sep));
+  /** What's been worked out kept on disk now, and nothing more started (the server is closing). */
+  close(): void {
+    this.hasher.stop();
+    this.store.flush();
   }
 
-  /** The packs as the library lists them; `spaces`: each space's sha256 worked out (impulseHashes), by pack and file. */
-  summaries(spaces: ReadonlyMap<string, string> = new Map()) {
-    return [...this.packs.values()].map(({ pack, root, bytes, stamp, uid, hashes }) => ({
+  private read(): void {
+    this.packs.clear();
+    const present = new Map<string, Set<string>>();
+    const later: HashJob[] = [];
+    if (existsSync(this.dir))
+      for (const entry of readdirSync(this.dir, { withFileTypes: true })) {
+        // (a folder being put in place, or left by one that was cut short, isn't a pack)
+        if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+        const dir = join(this.dir, entry.name);
+        const file = join(dir, 'holo-pack.json');
+        if (!existsSync(file)) continue;
+        try {
+          const text = readFileSync(file, 'utf8');
+          const pack = JSON.parse(text) as Pack;
+          // a palette may have no instruments of its own
+          pack.instruments ??= [];
+          const root = resolve(dir, pack.root || 'samples');
+          // each file looked at once (zones share them): its size, and whether it's the one hashed
+          const stats = new Map<string, Stats | null>();
+          const stat = (rel: string): Stats | null => {
+            let st = stats.get(rel);
+            if (st === undefined) {
+              try {
+                st = statSync(join(root, rel));
+              } catch {
+                // a missing file shows up when it's loaded
+                st = null;
+              }
+              stats.set(rel, st);
+            }
+            return st;
+          };
+          // a pack's size on disk, per instrument, for the library to show
+          for (const inst of pack.instruments) {
+            let bytes = 0;
+            for (const z of inst.zones) bytes += stat(z.file)?.size ?? 0;
+            inst.size = Math.round((bytes / 1048576) * 10) / 10;
+          }
+          const named = namedFiles(pack);
+          const files = new Set([...[...named.instruments.values()].flat(), ...named.spaces.values()]);
+          // a pinned pack's files' sha256 as the pinned map it was installed from says them; any other's as
+          // they're known here (worked out in the background: a file not known yet is left out of its map)
+          const pinned = this.pinned(pack.id) ? this.pinnedFiles(pack.id, text) : null;
+          const known = new Map<string, string>();
+          if (!pinned) {
+            const kept = this.store.of(pack.id);
+            for (const rel of files) {
+              const st = stat(rel);
+              if (!st) continue;
+              const h = kept.get(rel);
+              const is = holds(h, st);
+              if (is && h) known.set(rel, h.sha);
+              // (one known by a copy of it alone is read through again, in the background)
+              if (is !== 'strong') later.push({ id: pack.id, rel, path: join(root, rel) });
+            }
+          }
+          // what a page holds of each instrument and space: its map, and its files (their pinned sha256,
+          // else their size and write time: another only once a file is written again)
+          const sig = (rel: string) => {
+            const h = pinned?.files[rel];
+            if (h) return h;
+            const st = stat(rel);
+            return st ? `${st.size}:${st.mtimeMs}` : '-';
+          };
+          const stamps = new Map<string, string>();
+          for (const inst of pack.instruments)
+            stamps.set(
+              inst.name,
+              short(`${JSON.stringify(inst)}\0${(named.instruments.get(inst.name) ?? []).map(sig).join('\0')}`),
+            );
+          const spaceStamps = new Map<string, string>();
+          for (const [name, rel] of named.spaces) spaceStamps.set(name, short(`${rel}\0${sig(rel)}`));
+          const uid =
+            !this.pinned(pack.id) && typeof pack.uid === 'string' && /^[0-9a-f]{32}$/.test(pack.uid) ? pack.uid : null;
+          const gen = pinned
+            ? short(`pinned\0${[...new Set(Object.values(pinned.files))].sort().join('\0')}`)
+            : (uid ?? short(text));
+          present.set(pack.id, files);
+          // the whole folder (what removing it frees)
+          this.packs.set(pack.id, {
+            pack,
+            dir,
+            root,
+            bytes: folderBytes(dir),
+            gen,
+            ...(uid ? { uid } : {}),
+            ...(pinned ? { hashes: pinned.files } : {}),
+            stamps,
+            spaceStamps,
+            known,
+            files,
+          });
+        } catch (err) {
+          console.error(`Skipping pack ${entry.name}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+    // (the sha256 kept of packs that aren't here any more let go of; the files not known yet worked out)
+    this.store.keepOnly(present);
+    this.hasher.want(later, 'later');
+  }
+
+  /** The packs as the library lists them (nothing waits: a space whose sha256 isn't known yet has none). */
+  summaries() {
+    return [...this.packs.values()].map(({ pack, bytes, gen, uid, hashes, known, stamps, spaceStamps }) => ({
       id: pack.id,
       name: pack.name,
-      // what a page holds of it (its files are asked for by their sha256, as the instruments' maps say),
-      // and which pack of your own it is
-      stamp,
+      // which install of it this is (a device keeps each one's files apart), and which pack of your own
+      gen,
       ...(uid ? { uid } : {}),
       license: pack.license,
       credit: pack.credit,
@@ -242,19 +335,25 @@ export class Packs {
         category: i.category,
         zones: i.zones.length,
         size: i.size ?? 0,
+        // what a page holds of it: let go of when this changes
+        stamp: stamps.get(i.name) ?? '',
         // its knobs' window: a kit's tune and decay, and a level for each microphone
         ...(i.pads?.length || i.pitched === false ? { kit: true } : {}),
         ...(i.mics?.length ? { mics: i.mics } : {}),
         // it plays through a synth: that synth's window
         ...(i.synth ? { synth: i.synth } : {}),
       })),
-      impulses: (pack.impulses ?? []).map((i) => ({
-        name: i.name,
-        title: i.title ?? i.name,
-        seconds: i.seconds ?? null,
-        // its address (a pinned map's, else worked out from its bytes)
-        ...this.knownHash(root, hashes, i.file, spaces.get(`${pack.id}\0${i.file}`)),
-      })),
+      impulses: (pack.impulses ?? []).map((i) => {
+        const h = hashes?.[i.file] ?? known.get(i.file);
+        return {
+          name: i.name,
+          title: i.title ?? i.name,
+          seconds: i.seconds ?? null,
+          stamp: spaceStamps.get(i.name) ?? '',
+          // its address, where its sha256 is known
+          ...(h ? { h } : {}),
+        };
+      }),
       ...(pack.description ? { description: pack.description } : {}),
       ...(pack.requires?.length ? { requires: pack.requires } : {}),
       ...(pack.sounds?.length ? { sounds: pack.sounds } : {}),
@@ -268,82 +367,111 @@ export class Packs {
     return found && path ? { path, rel: found.file } : null;
   }
 
-  /** What a page holds of a pack, and which pack of your own it is (as the library lists them). */
-  stampOf(packId: string): { stamp: string; uid?: string } | null {
+  /** Which install of a pack this is, and which pack of your own (as the library lists them). */
+  genOf(packId: string): { gen: string; uid?: string } | null {
     const found = this.packs.get(packId);
     if (!found) return null;
-    return { stamp: found.stamp, ...(found.uid ? { uid: found.uid } : {}) };
-  }
-
-  /** A file's sha256 as a pinned map says it, else as it's known already (`{}`: not known yet). */
-  private knownHash(
-    root: string,
-    hashes: Record<string, string> | undefined,
-    rel: string,
-    found: string | undefined,
-  ): { h?: string } {
-    const h = hashes?.[rel] ?? found ?? this.fileHashes.known(join(root, rel));
-    return h ? { h } : {};
+    return { gen: found.gen, ...(found.uid ? { uid: found.uid } : {}) };
   }
 
   /**
-   * A pack's file's address: its sha256 as the pinned map it was installed from says it, else (a pack of
-   * your own, or one installed before its map was pinned) as its bytes are, worked out the first time
-   * and kept while the file stays the one it was (null: no such file).
+   * The address (sha256) of each file an instrument plays, by path, as known now: a pinned map's, else
+   * worked out here. Nothing waits: one not known yet is left out (a device fetches it as it is, and keeps
+   * nothing of it), and asked for soon, ahead of the rest of the background. Its stamp with it.
    */
-  async fileHash(packId: string, rel: string): Promise<string | null> {
-    const pinned = this.packs.get(packId)?.hashes?.[rel];
-    if (pinned) return pinned;
-    const path = this.file(packId, rel);
-    return path ? this.fileHashes.of(path) : null;
-  }
-
-  /** A file's sha256 as its bytes are now (a pinned file's, checked against its pinned one before it's kept for good). */
-  contentHash(path: string): Promise<string> {
-    return this.fileHashes.of(path);
-  }
-
-  /** The address (sha256) of each file an instrument plays, by path (a file that can't be read has none). */
-  async instrumentHashes(packId: string, name: string): Promise<Record<string, string> | null> {
+  instrumentHashes(packId: string, name: string): { hashes: Record<string, string>; stamp: string } | null {
     const loaded = this.packs.get(packId);
-    const inst = loaded?.pack.instruments.find((i) => i.name === name);
-    if (!loaded || !inst) return null;
-    const files = [
-      ...new Set([
-        ...inst.zones.map((z) => z.file),
-        ...((inst as { performance?: { files?: string[] } }).performance?.files ?? []),
-      ]),
-    ];
-    const got = await Promise.all(files.map((f) => this.fileHash(packId, f).catch(() => null)));
-    // (in the files' order, however they came: the same map, the same tag)
+    const files = loaded ? namedFiles(loaded.pack).instruments.get(name) : undefined;
+    if (!loaded || !files) return null;
     const out: Record<string, string> = {};
-    files.forEach((f, i) => {
-      const h = got[i];
+    const soon: HashJob[] = [];
+    for (const f of files) {
+      const h = loaded.hashes?.[f] ?? loaded.known.get(f);
       if (h) out[f] = h;
-    });
-    return out;
+      else if (!loaded.hashes) soon.push({ id: packId, rel: f, path: join(loaded.root, f) });
+    }
+    if (soon.length) this.hasher.want(soon, 'soon');
+    return { hashes: out, stamp: loaded.stamps.get(name) ?? '' };
   }
 
-  /** The sha256 of every space no pinned map says, by pack and file (small files, read once each while they stay). */
-  async impulseHashes(): Promise<Map<string, string>> {
-    const out = new Map<string, string>();
-    const all: Promise<unknown>[] = [];
-    for (const [id, loaded] of this.packs)
-      for (const i of loaded.pack.impulses ?? [])
-        if (!loaded.hashes?.[i.file])
-          all.push(
-            this.fileHash(id, i.file).then(
-              (h) => h && out.set(`${id}\0${i.file}`, h),
-              () => null,
-            ),
-          );
-    await Promise.all(all);
-    return out;
+  /**
+   * A file a device asks for (`h`: by its sha256): null, no such file; else where it is, whether the
+   * address isn't the file's now (`refuse`), its bytes' sha256 where known (`said`), and whether they're
+   * known to be the address's for good (`forGood`, as nothing has written to the file since). A pinned
+   * pack's file isn't read through for it (the device checks the bytes it gets): its own sha256 is said
+   * where it's known, else worked out in the background. Any other's is known (strongly: nothing has
+   * written to it since), else read through now, ahead of the background (one a copy of the data folder
+   * has, or read just as it changed, is read again as it's served: its map said it as it was known).
+   */
+  async ask(
+    packId: string,
+    rel: string,
+    h: string | null,
+  ): Promise<{ path: string; refuse: boolean; said: string | null; forGood: boolean } | null> {
+    const loaded = this.packs.get(packId);
+    const path = loaded ? this.within(loaded, rel) : null;
+    if (!loaded || !path) return null;
+    let st: Stats;
+    try {
+      st = statSync(path);
+    } catch {
+      return null;
+    }
+    if (!st.isFile()) return null;
+    if (h === null) return { path, refuse: false, said: null, forGood: false };
+    const kept = this.store.of(packId).get(rel);
+    const is = holds(kept, st);
+    const job = { id: packId, rel, path };
+    const pinned = loaded.hashes?.[rel];
+    if (pinned) {
+      if (h !== pinned) return { path, refuse: true, said: null, forGood: false };
+      if (is === 'strong' && kept) return { path, refuse: false, said: kept.sha, forGood: kept.sha === h };
+      this.hasher.want([job], 'later');
+      return { path, refuse: false, said: null, forGood: false };
+    }
+    let sha = is === 'strong' && kept ? kept.sha : null;
+    if (!sha) {
+      sha = await this.hasher.one(job);
+      if (!sha) return null;
+      // (its maps say it now, kept or not: a file just written is kept once it has settled)
+      if (loaded.files.has(rel)) loaded.known.set(rel, sha);
+    }
+    return { path, refuse: sha !== h, said: sha, forGood: is === 'strong' && sha === h };
   }
 
-  /** The packs as the library lists them, each space with its address. */
-  async listed() {
-    return this.summaries(await this.impulseHashes());
+  /**
+   * Files an importer wrote and hashed as it did (a song file's packs): kept as it says, each with what its
+   * stat says now (`hashes`: sha256 by path in the pack). Read before the scan that lists them.
+   */
+  record(packId: string, hashes: Iterable<[string, string]>): void {
+    const root = this.packs.get(packId)?.root ?? resolve(this.dir, packId, this.rootOf(packId));
+    for (const [rel, sha] of hashes) {
+      try {
+        const st = statSync(join(root, rel));
+        this.store.set(packId, rel, { size: st.size, mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, ino: st.ino, sha });
+      } catch {
+        // (a file that isn't there: nothing to say of it)
+      }
+    }
+  }
+
+  /** A pack just made here (an import): its files worked out soon, as written (ahead of the rest of the background). */
+  hashSoon(packId: string): void {
+    const loaded = this.packs.get(packId);
+    if (!loaded || loaded.hashes) return;
+    const jobs = [...loaded.files]
+      .filter((rel) => !loaded.known.has(rel))
+      .map((rel) => ({ id: packId, rel, path: join(loaded.root, rel) }));
+    this.hasher.want(jobs, 'soon', true);
+  }
+
+  private rootOf(packId: string): string {
+    try {
+      const map = JSON.parse(readFileSync(join(this.dir, packId, 'holo-pack.json'), 'utf8')) as { root?: string };
+      return map.root || 'samples';
+    } catch {
+      return 'samples';
+    }
   }
 
   /** An installed pack as it's kept: its map, its folder and its samples' folder (null: none of that id). */
@@ -374,12 +502,16 @@ export class Packs {
     return { pack: packId, ...inst };
   }
 
+  private within(loaded: Loaded, rel: string): string | null {
+    const path = normalize(join(loaded.root, rel));
+    return path.startsWith(loaded.root + sep) ? path : null;
+  }
+
   /** The path of a sample file, only if it really is inside the pack's root. */
   file(packId: string, rel: string): string | null {
     const loaded = this.packs.get(packId);
-    if (!loaded) return null;
-    const path = normalize(join(loaded.root, rel));
-    if (!path.startsWith(loaded.root + sep)) return null;
+    const path = loaded ? this.within(loaded, rel) : null;
+    if (!path) return null;
     return existsSync(path) && statSync(path).isFile() ? path : null;
   }
 }

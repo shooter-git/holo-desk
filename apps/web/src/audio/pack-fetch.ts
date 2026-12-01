@@ -1,11 +1,20 @@
 /**
  * A pack's file, as the page and the bounce's worker fetch it (pack-urls.ts says where): from what this
- * device kept of it, else (once) from what it kept before files were kept by what they are, else from
- * the server. What's kept is only ever what it says it is: a file's bytes are kept at its sha256's
- * address only once they're checked to be that sha256's. An address that isn't the file's any more is
- * refused by the server (StalePack): the pack's map is asked for again.
+ * device kept of its install, else from what it kept of another install of the pack (moved over), else
+ * (once) from what it kept before files were kept by what they are, else from the server.
+ *
+ * What's kept is only ever what it says it is: a file's bytes are kept under its sha256 only once they're
+ * checked to be that sha256's, and bytes asked for by a sha256 they aren't are never played as it. Where
+ * the server says they're other bytes (a pinned pack installed from a folder of other files) they're
+ * played and kept nowhere; where it says they're those (`holo-pack-stamp`) and they aren't (a file written
+ * as it was sent), or the server refuses the address (409), the pack's map is asked for again (StalePack).
+ *
+ * Nothing is copied that needn't be: the first to ask for a file takes its bytes, and only someone else
+ * asking for it meanwhile gets a copy; what's kept is put as the response it came in (a clone), not a
+ * copy made here; and a file is put in the background, so what plays needn't wait for the device's disk,
+ * with only so many bytes being kept at once (a phone's memory).
  */
-import { cacheOf, type FileAsk, fileUrl, LEGACY_CACHE, PACK_META, plainFileUrl } from './pack-urls.ts';
+import { blobKey, cacheOf, type FileAsk, fileUrl, LEGACY_CACHE, PACK_META, plainFileUrl } from './pack-urls.ts';
 
 /** A pack's file here isn't the one a map said (its map is asked for again). */
 export class StalePack extends Error {
@@ -23,6 +32,9 @@ export async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
   for (const b of d) out += b.toString(16).padStart(2, '0');
   return out;
 }
+
+/** Whether bytes can be checked here (a page served over plain http on the network has no WebCrypto). */
+const canCheck = (): boolean => typeof crypto !== 'undefined' && Boolean(crypto.subtle);
 
 /** When something was last taken from the old cache (a clock for letting it go, pack-files.ts). */
 export const LEGACY_CLOCK = { cache: PACK_META, key: '/legacy/last-taken' };
@@ -48,85 +60,216 @@ async function tookFromLegacy(): Promise<void> {
   }
 }
 
-/** Files on their way, by address: two asking for one at once (two instruments of a pack) share it. */
-const coming = new Map<string, Promise<ArrayBuffer>>();
+/** Bytes being kept at once, at most (what's taken over or fetched waits for room: a phone's memory). */
+const KEEPING_BYTES = 48 << 20;
+/** A file whose size isn't said, counted as this much. */
+const UNKNOWN_SIZE = 4 << 20;
+let keeping = 0;
+const waitingForRoom: (() => void)[] = [];
+/** Room for `bytes` more being kept (one file always has room, however big). */
+async function room(bytes: number): Promise<void> {
+  while (keeping > 0 && keeping + bytes > KEEPING_BYTES) await new Promise<void>((ok) => waitingForRoom.push(ok));
+  keeping += bytes;
+}
+function freed(bytes: number): void {
+  keeping -= bytes;
+  for (const ok of waitingForRoom.splice(0)) ok();
+}
+const sizeOf = (res: Response) => Number(res.headers.get('content-length')) || UNKNOWN_SIZE;
 
-/**
- * A pack's file's bytes (a copy of their own for each who asks: decoding takes them). `still`: whether
- * what's fetched may still be kept (the page lets go of a pack removed while its files are on their way:
- * its cache isn't made again for them).
- */
-export async function fetchPackFile(a: FileAsk, still: () => boolean = () => true): Promise<ArrayBuffer> {
-  const url = fileUrl(a);
-  let on = coming.get(url);
-  if (!on) {
-    on = fetchOnce(a, still).finally(() => coming.delete(url));
-    coming.set(url, on);
-  }
-  return (await on).slice(0);
+/** How a file is fetched and kept. */
+export interface FetchOptions {
+  /** Whether what's fetched may still be kept (the page lets go of a pack removed while its files come). */
+  still?: () => boolean;
+  /** false: only kept where its install's cache is there already (a worker: it never makes one again). */
+  create?: boolean;
+  /** The caches of the pack's other installs this device has (what's in them is moved over as it's asked for). */
+  others?: readonly string[];
 }
 
-async function fetchOnce(a: FileAsk, still: () => boolean): Promise<ArrayBuffer> {
+/** Files on their way, by address: two asking for one at once share it. */
+const coming = new Map<string, [(b: ArrayBuffer) => void, (e: unknown) => void][]>();
+
+/**
+ * A pack's file's bytes. The first to ask takes them; anyone asking meanwhile gets a copy of their own,
+ * made as they come (before the first can hand them to a decoder, which takes them).
+ */
+export function fetchPackFile(a: FileAsk, o: FetchOptions = {}): Promise<ArrayBuffer> {
   const url = fileUrl(a);
+  let waiting = coming.get(url);
+  if (!waiting) {
+    const all: [(b: ArrayBuffer) => void, (e: unknown) => void][] = [];
+    waiting = all;
+    coming.set(url, all);
+    fetchOnce(a, o).then(
+      (bytes) => {
+        coming.delete(url);
+        // (each copy made here, before the first can hand its bytes to a decoder, which takes them)
+        const each = all.map((_, i) => (i === 0 ? bytes : bytes.slice(0)));
+        for (const [i, [ok]] of all.entries()) ok(each[i] as ArrayBuffer);
+      },
+      (err) => {
+        coming.delete(url);
+        for (const [, no] of all) no(err);
+      },
+    );
+  }
+  const into = waiting;
+  return new Promise((ok, no) => into.push([ok, no]));
+}
+
+async function fetchOnce(a: FileAsk, o: FetchOptions): Promise<ArrayBuffer> {
+  const may = o.still ?? (() => true);
+  const stores = 'caches' in globalThis;
+  if (!a.h) return asItIs(a, stores);
+  const key = blobKey(a.h);
   const name = cacheOf(a);
-  const cache = name && 'caches' in globalThis ? await caches.open(name).catch(() => null) : null;
-  if (cache && a.h) {
+  const cache =
+    stores && name && (o.create !== false || (await caches.has(name).catch(() => false)))
+      ? await caches.open(name).catch(() => null)
+      : null;
+  if (cache) {
     // (kept only once checked: what's here is that sha256's)
-    const hit = await cache.match(url).catch(() => undefined);
+    const hit = await cache.match(key).catch(() => undefined);
     if (hit) return hit.arrayBuffer();
+    // another install's of the pack, the same bytes (kept by their sha256): moved over
+    for (const other of o.others ?? []) {
+      if (other === name || !(await caches.has(other).catch(() => false))) continue;
+      const got = await (await caches.open(other).catch(() => null))?.match(key).catch(() => undefined);
+      if (!got) continue;
+      const size = sizeOf(got);
+      await room(size);
+      keep(cache, key, got.clone(), size, may);
+      return got.arrayBuffer();
+    }
     // from before files were kept by what they are: taken over once, if its bytes are the file's, and
     // let go of there
     const old = await legacyCache();
     const plain = plainFileUrl(a.pack, a.file);
     const kept = old ? await old.match(plain).catch(() => undefined) : undefined;
     if (kept && old) {
+      const size = sizeOf(kept);
+      await room(size);
+      const copy = kept.clone();
       const bytes = await kept.arrayBuffer();
-      if ((await sha256Hex(bytes)) === a.h) {
+      if (canCheck() && (await sha256Hex(bytes)) === a.h) {
         void tookFromLegacy();
         // (moved over while it's played: kept here first, then let go of there, so whoever asks
         // meanwhile finds it in one or the other)
-        keep(cache, url, bytes, kept.headers.get('content-type'), still, () => old.delete(plain));
+        keep(cache, key, copy, size, may, () => old.delete(plain));
         return bytes;
       }
+      freed(size);
       await old.delete(plain).catch(() => undefined);
     } else if (old) {
       // (moved over meanwhile by another asking for it: kept here before it's let go of there)
-      const moved = await cache.match(url).catch(() => undefined);
+      const moved = await cache.match(key).catch(() => undefined);
       if (moved) return moved.arrayBuffer();
     }
   }
-  // (kept in the pack's cache, not in the browser's as well; where there's no pack's cache, in the browser's)
-  const res = await fetch(url, cache ? { cache: 'no-store' } : a.h ? {} : { cache: 'no-cache' });
+  // (kept in the pack's cache, not in the browser's as well; where there's none, in the browser's)
+  const res = await fetch(fileUrl(a), cache ? { cache: 'no-store' } : {});
   if (res.status === 409) throw new StalePack(a.pack);
   if (!res.ok) throw new Error(`Missing sample ${a.file}`);
-  const bytes = await res.arrayBuffer();
-  if (!cache || !a.h) return bytes;
-  if ((await sha256Hex(bytes)) === a.h) {
-    // (kept while the file is played: what plays needn't wait for the device's disk)
-    keep(cache, url, bytes, res.headers.get('content-type'), still, undefined);
+  const said = res.headers.get('holo-pack-stamp');
+  if (cache && said === a.h && may()) {
+    // the server knows these are that sha256's: kept as they come, and checked as they're read (let go
+    // of again if they aren't, which they are unless the file was written as it was sent)
+    const size = sizeOf(res);
+    await room(size);
+    const put = cache
+      .put(key, res.clone())
+      .catch(() => undefined)
+      .finally(() => freed(size));
+    const bytes = await res.arrayBuffer();
+    if (canCheck() && (await sha256Hex(bytes)) !== a.h) {
+      // (let go of as soon as it's put: never kept under a sha256 that isn't its)
+      await put;
+      await cache.delete(key).catch(() => false);
+      throw new StalePack(a.pack);
+    }
     return bytes;
   }
-  // not that sha256's bytes: the server said they're other bytes (a pinned pack installed from a folder
-  // of other files has them under the pinned name), played and not kept; else the file was written
-  // while it came, and its map is asked for again
-  const said = res.headers.get('holo-pack-stamp');
-  if (!said || said === a.h) throw new StalePack(a.pack);
+  const bytes = await res.arrayBuffer();
+  // (nothing to check them with: a page with no WebCrypto has no cache storage either, nothing kept)
+  if (!canCheck()) return bytes;
+  if ((await sha256Hex(bytes)) !== a.h) {
+    // the server said they're those, and they aren't: its map is asked for again
+    if (said === a.h) throw new StalePack(a.pack);
+    // other bytes than the map says, as the server says (or doesn't know yet): played, kept nowhere
+    return bytes;
+  }
+  // those bytes, though the server didn't know it yet: kept (a copy: the response is read)
+  if (cache && may()) {
+    const size = bytes.byteLength;
+    await room(size);
+    keep(
+      cache,
+      key,
+      new Response(bytes.slice(0), { headers: { 'content-type': res.headers.get('content-type') ?? 'audio/wav' } }),
+      size,
+      may,
+    );
+  }
   return bytes;
 }
 
-/** Bytes kept at an address, in the background (if they still may be, as they're put), then `after`. */
+/**
+ * A file whose sha256 isn't known yet (the server is still working it out): kept nowhere. What this device
+ * kept of it before (by its plain address) is played if the server says it's the file there now (its tag:
+ * an answer without the bytes); else the file as it is.
+ */
+async function asItIs(a: FileAsk, stores: boolean): Promise<ArrayBuffer> {
+  const plain = plainFileUrl(a.pack, a.file);
+  const old = stores ? await legacyCache() : null;
+  const kept = old ? await old.match(plain).catch(() => undefined) : undefined;
+  const tag = kept?.headers.get('etag');
+  const since = kept?.headers.get('last-modified');
+  if (kept && (tag || since)) {
+    const res = await fetch(plain, {
+      cache: 'no-store',
+      headers: tag ? { 'if-none-match': tag } : { 'if-modified-since': since as string },
+    });
+    if (res.status === 304) return kept.arrayBuffer();
+    if (res.ok) return res.arrayBuffer();
+  }
+  const res = await fetch(plain, { cache: 'no-cache' });
+  if (!res.ok) throw new Error(`Missing sample ${a.file}`);
+  return res.arrayBuffer();
+}
+
+/**
+ * A pack's space (an impulse response: kept in the browser's own cache, small) by its sha256, checked:
+ * bytes the server says are that sha256's and aren't (a file written as it was sent) refused (StalePack);
+ * other bytes it says are something else, or doesn't know yet, played as they are.
+ */
+export async function fetchSpace(url: string, pack: string, h: string | undefined): Promise<ArrayBuffer> {
+  const res = await fetch(url, h ? {} : { cache: 'no-cache' });
+  if (res.status === 409) throw new StalePack(pack);
+  if (!res.ok) throw new Error(`${url}: ${res.status}`);
+  const bytes = await res.arrayBuffer();
+  if (h && canCheck() && res.headers.get('holo-pack-stamp') === h && (await sha256Hex(bytes)) !== h)
+    throw new StalePack(pack);
+  return bytes;
+}
+
+/** A response kept in the background (if it still may be, as it's put), then `after`; its room given back. */
 function keep(
   cache: Cache,
-  url: string,
-  bytes: ArrayBuffer,
-  type: string | null,
+  key: string,
+  res: Response,
+  size: number,
   may: () => boolean,
-  after: (() => Promise<unknown>) | undefined,
+  after?: () => Promise<unknown>,
 ): void {
-  const headers = { 'content-type': type ?? 'audio/wav' };
-  const copy = bytes.slice(0);
   void (async () => {
-    if (may()) await cache.put(url, new Response(copy, { headers }));
-    await after?.();
-  })().catch(() => undefined);
+    try {
+      if (may()) await cache.put(key, res);
+      await after?.();
+    } catch {
+      // (not kept: fetched again next time)
+    } finally {
+      freed(size);
+    }
+  })();
 }

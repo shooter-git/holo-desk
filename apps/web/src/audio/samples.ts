@@ -52,6 +52,8 @@ export interface InstrumentSummary {
   title: string;
   category: string;
   zones: number;
+  /** What a page holds of it: let go of when this changes (its map, or its files). */
+  stamp?: string;
   /** Megabytes the samples take on disk. */
   size: number;
   /** A kit (pads of its pieces, or one sound): it has Tune and Decay knobs. */
@@ -69,15 +71,15 @@ export interface PackSummary {
   credit: string;
   /** Where its samples came from: `imported` for a pack of your own. */
   source?: { kind: string };
-  /** What a page holds of it (another once its map, or its pinned files, are). */
-  stamp?: string;
-  /** A pack of your own's uid (which pack it is: another under its id has what's kept of this one let go). */
+  /** Which install of it this is (a device keeps each one's files apart, and lets go of another's). */
+  gen?: string;
+  /** A pack of your own's uid (which pack it is). */
   uid?: string;
   /** Its folder's size on disk (what removing it frees). */
   bytes?: number;
   instruments: InstrumentSummary[];
   /** Impulse responses for Space Designer. */
-  impulses?: { name: string; title: string; seconds: number | null; h?: string }[];
+  impulses?: { name: string; title: string; seconds: number | null; h?: string; stamp?: string }[];
   /** A palette's ready-made sounds, the packs they play, and what it is in a line. */
   sounds?: PackSound[];
   requires?: string[];
@@ -109,7 +111,7 @@ export class SampleLibrary {
   /** Instruments loaded in part, and the keys asked of each (null: the whole of it). */
   private parts = new Map<string, Part>();
   private asked = new Map<string, Set<number> | null>();
-  /** How many times each pack has been another install while this page was open: a load begun before is let go. */
+  /** How many times each instrument (`pack/name`) has changed while this page was open: a load begun before is let go. */
   private installs = new Map<string, number>();
   private changedListeners = new Set<(packs: string[]) => void>();
 
@@ -206,31 +208,36 @@ export class SampleLibrary {
     } catch {
       this.packs = [];
     }
-    // a pack installed again under its id (another map, another install): what this page holds of it is
-    // let go (a pack of your own's other installs' files on this device too), the audio thread's too,
-    // and the song's instruments on it are loaded again (as that pack's). A pack that isn't listed
-    // has only what the page holds let go
+    // an instrument whose map or files changed (a pack installed again, a file written again): what this
+    // page holds of it is let go, the audio thread's too, and the song's instruments on it are loaded
+    // again. The others of its pack are left as they are (one added by a song file changes none of them).
+    // A pack that's come (installed from another device, say) has what failed of it while it wasn't here
+    // asked for again. A pack that isn't listed has only what the page holds let go
     if (listed) {
-      // (and those the server said were another install than the page asked by, whatever the list says:
-      // the page held a map of theirs from before)
+      // (and every instrument of a pack the server refused a file of, whatever the list says: the page
+      // held a map of its from before)
       const stale = [...this.stale];
       this.stale.clear();
       for (const pack of stale) forgetHeld(pack);
-      const changed = [...new Set([...(await followPacks(this.packs)), ...stale])];
-      if (changed.length) {
-        for (const pack of changed) this.installs.set(pack, (this.installs.get(pack) ?? 0) + 1);
+      const { changed, spaces, arrived } = await followPacks(this.packs);
+      const keys = new Set(changed);
+      const of = (packs: readonly string[], key: string) => packs.some((pack) => key.startsWith(`${pack}/`));
+      for (const key of [...this.states.keys(), ...this.asked.keys(), ...this.parts.keys()])
+        if (of(stale, key) || (of(arrived, key) && this.states.get(key)?.state === 'error')) keys.add(key);
+      if (keys.size || spaces.length) {
+        for (const key of keys) this.installs.set(key, (this.installs.get(key) ?? 0) + 1);
         // (what's asked of it, what's loading and what came: asked for again from the start)
-        const of = (key: string) => changed.some((pack) => key.startsWith(`${pack}/`));
         for (const map of [this.states, this.loading, this.parts, this.asked] as Map<string, unknown>[])
-          for (const key of [...map.keys()]) if (of(key)) map.delete(key);
-        engine.forgetPacks(changed);
-        for (const fn of this.changedListeners) fn(changed);
+          for (const key of keys) map.delete(key);
+        engine.forgetInstruments([...keys], [...spaces, ...stale.map((pack) => `${pack}/`)]);
+        const packs = [...new Set([...keys, ...spaces].map((k) => k.slice(0, k.indexOf('/'))))];
+        for (const fn of this.changedListeners) fn(packs);
       }
     }
     this.emit();
   }
 
-  /** Called with the packs another install of has taken the place of (or that are gone), once what was kept of them is let go. */
+  /** Called with the packs some instruments or spaces of changed (or came), once what was kept of those is let go. */
   onPacksChanged(fn: (packs: string[]) => void): () => void {
     this.changedListeners.add(fn);
     return () => this.changedListeners.delete(fn);
@@ -291,7 +298,7 @@ export class SampleLibrary {
 
   private async load(pack: string, name: string, priority: number): Promise<void> {
     const key = `${pack}/${name}`;
-    const install = this.installs.get(pack) ?? 0;
+    const install = this.installs.get(key) ?? 0;
     const ctx = engine.ctx;
     if (!ctx) throw new Error('Start the audio first');
     const asked = this.asked.get(key);
@@ -316,8 +323,8 @@ export class SampleLibrary {
       this.emitSoon();
     };
     const { indices, zones, ...rest } = await this.build(pack, name, ctx, progress, priority, only);
-    // (another install of the pack came while these did: they're let go, and its own are loaded)
-    if ((this.installs.get(pack) ?? 0) !== install) return;
+    // (the instrument changed while these came: they're let go, and its own are loaded)
+    if ((this.installs.get(key) ?? 0) !== install) return;
     // what came joins what had (if any), in the instrument's order
     let all = zones;
     if (part || asked !== null) {

@@ -1654,35 +1654,40 @@ export class AudioEngine {
   }
 
   /**
-   * Packs another install of has taken the place of (or that are gone): what this side and the audio
-   * thread hold of them (their instruments, their spaces' responses, their Performance parts' samples)
-   * let go, and the song's spaces and parts asked for again; its instruments are loaded again by
-   * whoever loads them (the library says so).
+   * Instruments (`pack/name`) whose map or files changed, and spaces (`pack/name`, or `pack/` for every
+   * one of a pack): what this side and the audio thread hold of them (the instruments, their Performance
+   * parts' samples, the spaces' responses) let go, and the song's spaces and parts asked for again; its
+   * instruments are loaded again by whoever loads them (the library says so). Nothing else of their packs
+   * is let go.
    */
-  forgetPacks(packs: readonly string[]): void {
-    const of = (key: string) => packs.some((p) => key.startsWith(`${p}/`));
+  forgetInstruments(instruments: readonly string[], spaces: readonly string[]): void {
+    const of = new Set(instruments);
     const gone: string[] = [];
     for (const key of [...this.samplers]) {
-      if (!of(key)) continue;
+      if (!of.has(key)) continue;
       this.samplers.delete(key);
       this.kept.delete(key);
       this.unused.delete(key);
       this.post({ type: 'forgetSampler', key });
       gone.push(key);
     }
-    // a response from one of them (its key "file:pack/name@rate"): made again from the file there now
-    const fromThem = (key: string) => key.startsWith('file:') && of(key.slice(5));
+    // a space's response (its key "file:pack/name@rate"): made again from the file there now
+    const fromThem = (key: string) => {
+      if (!key.startsWith('file:')) return false;
+      const space = key.slice(5, key.lastIndexOf('@'));
+      return spaces.some((s) => (s.endsWith('/') ? space.startsWith(s) : space === s));
+    };
     for (const key of [...this.impulsesSent]) {
       if (!fromThem(key)) continue;
       this.impulsesSent.delete(key);
-      // (a job still on its way for it is of the install let go of: what it brings is dropped)
+      // (a job still on its way for it is of the file let go of: what it brings is dropped)
       this.impulseMade.forget(key);
       this.unused.delete(HALL + key);
       this.post({ type: 'forgetImpulse', key });
     }
     this.impulseQueue = this.impulseQueue.filter((j) => !fromThem(j.key));
     for (const key of [...this.perfSent.keys()]) {
-      if (!of(key)) continue;
+      if (!of.has(key)) continue;
       this.perfSent.delete(key);
       this.unused.delete(PERFORMANCE + key);
       this.post({ type: 'forgetPerformance', key });
@@ -1691,7 +1696,8 @@ export class AudioEngine {
       if (files) forgetSampleFiles(files.pack, files.files);
     }
     for (const t of this.project?.tracks ?? [])
-      if (t.instrument.type === 'performance' && packs.includes(t.instrument.pack)) this.sentParts.delete(t.id);
+      if (t.instrument.type === 'performance' && of.has(`${t.instrument.pack}/${t.instrument.name}`))
+        this.sentParts.delete(t.id);
     if (gone.length) for (const fn of this.forgetListeners) fn(gone);
     if (this.project) {
       // (the song's parts planned again where theirs were let go, and its spaces asked for again: the

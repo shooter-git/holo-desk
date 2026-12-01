@@ -791,6 +791,9 @@ async function checkBuild(): Promise<void> {
   }
 }
 
+/** Whether the socket has been open before (one opening again is a reconnect). */
+let wasOnline = false;
+
 export function connectLive(): void {
   enabled = true;
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
@@ -803,6 +806,10 @@ export function connectLive(): void {
     void checkBuild();
     hello();
     report();
+    // back after a while away (a phone in the background, the host restarted): the packs may have
+    // changed meanwhile, and the server's word of it went to no one
+    if (wasOnline) library.refreshSoon();
+    wasOnline = true;
     // how the agent stands now (turned on or off, this device let go, the host restarted, while away)
     void catchUp().then(jobEffects);
   };

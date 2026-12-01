@@ -12,6 +12,7 @@ import {
   prepareImpulse,
 } from '@holo/engine';
 import { keepImpulse, keptImpulse, packImpulse } from './impulse-cache.ts';
+import { fetchSpace, StalePack } from './pack-fetch.ts';
 import { impulseUrl } from './pack-urls.ts';
 
 interface Job {
@@ -36,16 +37,12 @@ self.onmessage = async (e: MessageEvent<Job>) => {
     const ir =
       source.kind === 'space'
         ? generateSpace(source.name, source.seed, source.decay, rate)
-        : await (() => {
-            const url = impulseUrl(source.pack, source.name, ask?.h);
-            return fetch(url, url.includes('?') ? {} : { cache: 'no-cache' });
-          })()
-            .then((r) => {
+        : await fetchSpace(impulseUrl(source.pack, source.name, ask?.h), source.pack, ask?.h)
+            .catch((err: unknown) => {
               // (it isn't that file now: the page asks for the packs' list again)
-              if (r.status === 409)
+              if (err instanceof StalePack)
                 throw Object.assign(new Error(`${source.pack}'s ${source.name} is another file now`), { stale: true });
-              if (!r.ok) throw new Error(`No impulse response ${source.pack}/${source.name}`);
-              return r.arrayBuffer();
+              throw err;
             })
             .then((b) => impulseFromAudio(decodeWav(new Uint8Array(b)), rate));
     const data = prepareImpulse(ir);

@@ -74,14 +74,42 @@ export async function availablePacks(): Promise<Manifest[]> {
   return (await m.all()).map((p) => manifestOf(p) as unknown as Manifest).sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** What an installed pinned pack's map was found to be, by its id and its map's text. */
-const installedFrom = new Map<string, { files: Record<string, string>; digest: string } | null>();
+/** What an installed pinned pack's map was found to be, by its id and its map's text (null: none of these). */
+const installedFrom = new Map<
+  string,
+  { found: { files: Record<string, string>; digest: string } | null; at: number }
+>();
+/**
+ * The maps in the maps' folder, by the hash of the map an install of each writes (`manifestOf`): each read
+ * once (a map is kept under its own hash, so a name is always the same map), new ones as they come.
+ */
+const byInstalled = new Map<string, { files: Record<string, string>; digest: string }>();
+const indexed = new Set<string>();
+/** How many maps have been read into it: a pack not found before may be found once more are. */
+let mapsRead = 0;
+function indexMaps(dir: string): void {
+  for (const name of readdirSync(dir)) {
+    if (indexed.has(name) || !/^[0-9a-f]{64}\.json$/.test(name)) continue;
+    indexed.add(name);
+    try {
+      const text = readFileSync(join(dir, name), 'utf8');
+      if (sha256(Buffer.from(text)) !== name.slice(0, 64)) continue;
+      const p = JSON.parse(text) as PinnedPack;
+      const installed = `${JSON.stringify(manifestOf(p))}\n`;
+      byInstalled.set(`${p.id}\0${sha256(Buffer.from(installed))}`, { files: p.files, digest: name.slice(0, 64) });
+      mapsRead++;
+    } catch {
+      // (a map that can't be read: not one an install was written from)
+    }
+  }
+}
 
 /**
  * An installed pinned pack's files' sha256, as the pinned map it was installed from has them (its map
  * is that map's, as installPack and refreshPack write it): the lock's own, or an older lock's kept in
  * the maps' folder (a pack not installed again since an update changed its files). The map's hash says
  * which. Null when neither is here (its files' sha256 are then worked out from their bytes instead).
+ * What's found, or not, is kept: the maps' folder is read through once, then only for maps new to it.
  */
 export function installedPinnedFiles(
   id: string,
@@ -89,28 +117,22 @@ export function installedPinnedFiles(
 ): { files: Record<string, string>; digest: string } | null {
   const m = shippedMaps();
   if (!m) return null;
+  const textHash = sha256(Buffer.from(mapText));
   // (what the lock pins of it, and its map: a later lock may say other files for the same map)
-  const key = `${id}\0${m.lock.packs[id] ?? ''}\0${sha256(Buffer.from(mapText))}`;
-  if (installedFrom.has(key)) return installedFrom.get(key) ?? null;
-  const is = (p: PinnedPack) => `${JSON.stringify(manifestOf(p))}\n` === mapText;
-  let found: { files: Record<string, string>; digest: string } | null = null;
+  const key = `${id}\0${m.lock.packs[id] ?? ''}\0${textHash}`;
+  const had = installedFrom.get(key);
+  if (had?.found) return had.found;
   const current = m.cached(id);
-  if (current && is(current)) found = { files: current.files, digest: m.lock.packs[id] as string };
-  else if (m.dir && existsSync(m.dir)) {
-    for (const name of readdirSync(m.dir)) {
-      if (!/^[0-9a-f]{64}\.json$/.test(name)) continue;
-      const text = readFileSync(join(m.dir, name), 'utf8');
-      // (a map is kept under its own hash; only one naming this pack is read through)
-      if (!text.includes(`"id":${JSON.stringify(id)}`) || sha256(Buffer.from(text)) !== name.slice(0, 64)) continue;
-      const p = JSON.parse(text) as PinnedPack;
-      if (p.id === id && is(p)) {
-        found = { files: p.files, digest: name.slice(0, 64) };
-        break;
-      }
-    }
+  if (current && `${JSON.stringify(manifestOf(current))}\n` === mapText) {
+    const found = { files: current.files, digest: m.lock.packs[id] as string };
+    installedFrom.set(key, { found, at: mapsRead });
+    return found;
   }
-  // (not kept when not found: the lock's map may come yet)
-  if (found) installedFrom.set(key, found);
+  if (m.dir && existsSync(m.dir)) indexMaps(m.dir);
+  // (not found when the folder was last read, and no map has come since: not found)
+  if (had && had.at === mapsRead) return null;
+  const found = byInstalled.get(`${id}\0${textHash}`) ?? null;
+  installedFrom.set(key, { found, at: mapsRead });
   return found;
 }
 

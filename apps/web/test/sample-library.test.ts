@@ -49,7 +49,7 @@ vi.mock('../src/audio/pack-files.ts', () => ({
   pcmChannel: () => new Float32Array(0),
   // (which install each pack is: no list asked for here)
   onStalePack: () => undefined,
-  followPacks: async () => [],
+  followPacks: async () => ({ changed: [], spaces: [], arrived: [] }),
   forgetHeld: () => undefined,
 }));
 

@@ -37,9 +37,33 @@ import {
 import type { Pack } from '../src/packs.ts';
 import { openZip, zipEntries } from '../src/zip-read.ts';
 
+/** Packs in one data folder that share a uid (which pack each is: never two), as `folder: a and b`. */
+function sharedUids(dirs: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const dir of dirs) {
+    const packsDir = join(dir, 'data', 'packs');
+    if (!existsSync(packsDir)) continue;
+    const seen = new Map<string, string>();
+    for (const id of readdirSync(packsDir)) {
+      let uid: unknown;
+      try {
+        uid = (JSON.parse(readFileSync(join(packsDir, id, 'holo-pack.json'), 'utf8')) as { uid?: unknown }).uid;
+      } catch {
+        continue;
+      }
+      if (typeof uid !== 'string') continue;
+      if (seen.has(uid)) out.push(`${packsDir}: ${seen.get(uid)} and ${id}`);
+      seen.set(uid, id);
+    }
+  }
+  return out;
+}
 const made: string[] = [];
 afterAll(() => {
+  // whatever an import did, here and in every test: no two packs of a data folder share a uid
+  const shared = sharedUids(made);
   for (const dir of made) rmSync(dir, { recursive: true, force: true });
+  expect(shared).toEqual([]);
 });
 const scratch = () => {
   const dir = mkdtempSync(join(tmpdir(), 'holo-song-packs-portable-'));
@@ -831,6 +855,6 @@ describe('a pack of your own as this HO[LO] imports one, in a song file', () => 
     expect(uids[0]).toMatch(/^[0-9a-f]{32}$/);
     expect(uids[1]).toBe(uids[0]);
     // (another pack's is another)
-    expect(ensureOwnUid(join(aDir, 'packs'), made.id)).toBe(uids[0]);
+    expect(await ensureOwnUid(join(aDir, 'packs'), made.id)).toBe(uids[0]);
   }, 60_000);
 });

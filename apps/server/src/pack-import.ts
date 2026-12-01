@@ -6,10 +6,12 @@
  * describing every sample's key, velocity, pitch, level, loop and microphone, and what sets it off (a key
  * struck or let go, the sustain pedal going down or coming up).
  */
+import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import {
   closeSync,
   copyFileSync,
+  createReadStream,
   createWriteStream,
   existsSync,
   linkSync,
@@ -17,6 +19,7 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   readSync,
   renameSync,
   rmSync,
@@ -24,6 +27,7 @@ import {
   writeFileSync,
   writeSync,
 } from 'node:fs';
+import { hostname } from 'node:os';
 import { basename, dirname, extname, join, normalize, relative, resolve, sep } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 import { type DecodedInput, decodeInput, loudness, onset, packPaths, peakDb, spreadLayers } from '@holo/music';
@@ -2180,7 +2184,8 @@ export function claimPackFolder(dir: string): boolean {
     if ((err as NodeJS.ErrnoException).code === 'EEXIST') return false;
     throw err;
   }
-  writeFileSync(join(dir, CLAIM), String(process.pid));
+  const mark: ClaimMark = { pid: process.pid, start: startOf(process.pid) ?? '', ...whereNow(), at: Date.now() };
+  writeFileSync(join(dir, CLAIM), JSON.stringify(mark));
   return true;
 }
 
@@ -2189,27 +2194,117 @@ export function releaseClaim(dir: string): void {
   rmSync(join(dir, CLAIM), { force: true, maxRetries: 3 });
 }
 
+/** What a claim's mark says of the process that made it: which, when it started, where it ran, and when. */
+interface ClaimMark {
+  pid: number;
+  /** When it started, as the system says (`ticks:` since boot on Linux, else `ms:` since 1970). */
+  start: string;
+  /** The machine's boot it ran in (Linux's boot id), and the processes it could see (its pid namespace, or system). */
+  boot: string;
+  ns: string;
+  at: number;
+}
+
+/** A claim older than this is let go whatever its mark says. */
+const CLAIM_DAY = 24 * 60 * 60 * 1000;
+
+/** This process's boot and the processes it can see. */
+function whereNow(): { boot: string; ns: string } {
+  if (process.platform !== 'linux') return { boot: '', ns: `${process.platform}:${hostname()}` };
+  const read = (f: () => string) => {
+    try {
+      return f().trim();
+    } catch {
+      return '?';
+    }
+  };
+  return {
+    boot: read(() => readFileSync('/proc/sys/kernel/random/boot_id', 'utf8')),
+    ns: read(() => readlinkSync('/proc/self/ns/pid')),
+  };
+}
+
+/** When a running process started, as the system says it (null: it can't be told). */
+function startOf(pid: number): string | null {
+  try {
+    if (process.platform === 'linux') {
+      const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+      const ticks = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19];
+      return ticks ? `ticks:${ticks}` : null;
+    }
+    if (pid === process.pid) return `ms:${Math.round(Date.now() - process.uptime() * 1000)}`;
+    const out =
+      process.platform === 'win32'
+        ? spawnSync(
+            'powershell',
+            [
+              '-NoProfile',
+              '-NonInteractive',
+              '-Command',
+              `(Get-Process -Id ${pid}).StartTime.ToUniversalTime().ToString('o')`,
+            ],
+            { encoding: 'utf8', timeout: 5000, windowsHide: true },
+          ).stdout
+        : spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', timeout: 5000 }).stdout;
+    const ms = Date.parse((out ?? '').trim());
+    return Number.isFinite(ms) ? `ms:${ms}` : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether two starts are one: the same ticks, or within two seconds (where they're told in milliseconds). */
+function sameStart(a: string, b: string): boolean {
+  if (a.startsWith('ms:') && b.startsWith('ms:')) return Math.abs(Number(a.slice(3)) - Number(b.slice(3))) <= 2000;
+  return a === b;
+}
+
 /**
- * The packs' folders a stop left marked as being put in place, by a process that's gone: removed where
- * no map was written (nothing plays it, and it would hold its id for good), else only its mark.
+ * Whether a claim's mark is of a process still putting the pack in place: one that can't be read (or says
+ * too little), one older than a day, one of a boot since gone or of this very process (it starts with none
+ * in hand) isn't; one of a process this one can see is only if that process runs and started when the mark
+ * says (a process id is used again); one of a process it can't see (another pid namespace: a command run
+ * on the host of a container; another system) is, until a day has gone.
  */
-export function clearClaims(packsDir: string): void {
+function claimIsLive(text: string, now: number): boolean {
+  let mark: Partial<ClaimMark>;
+  try {
+    mark = JSON.parse(text) as Partial<ClaimMark>;
+  } catch {
+    return false;
+  }
+  if (typeof mark !== 'object' || mark === null) return false;
+  const { pid, start, boot, ns, at } = mark;
+  if (typeof pid !== 'number' || typeof start !== 'string' || !start || typeof at !== 'number') return false;
+  if (now - at > CLAIM_DAY || now < at - CLAIM_DAY) return false;
+  const here = whereNow();
+  if (boot !== here.boot) return false;
+  if (ns !== here.ns) return true;
+  if (pid === process.pid) return false;
+  try {
+    process.kill(pid, 0);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EPERM') return false;
+  }
+  // (one whose start can't be told: kept, until a day has gone)
+  const started = startOf(pid);
+  return started === null || sameStart(started, start);
+}
+
+/**
+ * The packs' folders a stop left marked as being put in place (claimPackFolder), by a process that's gone
+ * (claimIsLive): removed where no map was written (nothing plays it, and it would hold its id for good).
+ * Where its map was written, only the mark goes.
+ */
+export function clearClaims(packsDir: string, now = Date.now()): void {
   if (!existsSync(packsDir)) return;
   for (const name of readdirSync(packsDir)) {
     const dir = join(packsDir, name);
     const mark = join(dir, CLAIM);
     if (name.startsWith('.') || !existsSync(mark)) continue;
-    const pid = Number(readFileSync(mark, 'utf8'));
-    if (pid > 0 && pid !== process.pid) {
-      try {
-        process.kill(pid, 0);
-        continue; // (still putting it in place)
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === 'EPERM') continue;
-      }
-    }
     if (existsSync(join(dir, 'holo-pack.json'))) releaseClaim(dir);
-    else rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+    else if (!claimIsLive(readFileSync(mark, 'utf8'), now))
+      rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
   }
 }
 
@@ -2235,40 +2330,152 @@ function replaceWhole(path: string, text: string): void {
   }
 }
 
-/**
- * Which pack of your own `packsDir/<id>` is, wherever a song file takes it: its map's `uid`. One imported
- * before there were uids is given one the first time it's asked (a song file carrying it), worked out
- * from what it holds (its id, its map, its files' sizes), so a copy of the folder made before then gets
- * the same; it's written into its map (`uid` the only thing added, the map replaced whole) and kept from
- * then on, wherever the folder goes. The caller holds the packs' turn (packsTurn): nothing else writes
- * the map meanwhile.
- */
-export function ensureOwnUid(packsDir: string, id: string): string {
+/** Files hashed already, by path, with what their stat said then: a second look reads only what changed. */
+export type HashedHere = Map<string, { stat: string; sha: string }>;
+
+const statOf = (path: string) => {
+  const st = statSync(path, { bigint: true });
+  return `${st.size}:${st.mtimeNs}:${st.ctimeNs}:${st.ino}`;
+};
+
+/** A file's sha256, read again only if it changed since `hashed` last had it. */
+export async function fileSha256(path: string, hashed?: HashedHere): Promise<string> {
+  const stat = statOf(path);
+  const had = hashed?.get(path);
+  if (had?.stat === stat) return had.sha;
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
+  const sha = hash.digest('hex');
+  hashed?.set(path, { stat, sha });
+  return sha;
+}
+
+/** The same, read through at once (where nothing can wait: ownUidSync). */
+function fileSha256Sync(path: string): string {
+  const hash = createHash('sha256');
+  const buf = Buffer.alloc(1 << 20);
+  const fd = openSync(path, 'r');
+  try {
+    for (;;) {
+      const n = readSync(fd, buf, 0, buf.length, null);
+      if (!n) break;
+      hash.update(buf.subarray(0, n));
+    }
+  } finally {
+    closeSync(fd);
+  }
+  return hash.digest('hex');
+}
+
+/** A pack of your own's map as it's kept, and each file it names (its path in the pack, and where it is). */
+function packAsKept(packsDir: string, id: string) {
   const path = join(packsDir, id, 'holo-pack.json');
   const map = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
-  if (typeof map.uid === 'string') return map.uid;
   const root = resolve(packsDir, id, typeof map.root === 'string' ? map.root : 'samples');
-  let sizes: [string, number][] = [];
+  let files: [string, string][] = [];
   try {
-    sizes = packPaths(map as never).map((rel) => {
-      try {
-        return [rel, statSync(join(root, rel)).size];
-      } catch {
-        return [rel, -1];
-      }
-    });
+    files = packPaths(map as never).map((rel) => [rel, join(root, rel)]);
   } catch {
     // (a map whose instruments can't be read: what it says is enough)
   }
-  const uid = hashOf(canonicalJson(['holo-pack-uid', id, map, sizes]), 32);
+  return { path, map, files };
+}
+
+/** A uid worked out from a pack's id, its map and its files' sha256 (null: a file that isn't there). */
+const uidFrom = (id: string, map: unknown, shas: [string, string | null][]) =>
+  hashOf(canonicalJson(['holo-pack-uid', id, map, shas]), 32);
+
+/** The uid to take after `uid`, where another pack here has it already: the same each time. */
+export const uidAgain = (uid: string): string => hashOf(`holo-pack-uid-again\n${uid}`, 32);
+/** How many times over a uid is taken again at most (each one of the same pack's, wherever it went). */
+export const UID_AGAIN = 16;
+/** A uid and the ones taken after it: any of them is the same pack's. */
+export function uidAndAfter(uid: string): string[] {
+  const out = [uid];
+  while (out.length <= UID_AGAIN) out.push(uidAgain(out[out.length - 1] as string));
+  return out;
+}
+
+/**
+ * Which pack of your own `packsDir/<id>` is, wherever a song file takes it: its map's `uid` (`kept`), or,
+ * for one imported before there were uids, the one it would be given, worked out from what it holds (its
+ * id, its map, its files' sha256: a copy of the folder gets the same, a pack that sounds otherwise
+ * another). Its files are hashed as they're read (`hashed` keeps what's hashed); nothing is written.
+ */
+export async function ownUid(
+  packsDir: string,
+  id: string,
+  hashed?: HashedHere,
+): Promise<{ uid: string; kept: boolean }> {
+  const { map, files } = packAsKept(packsDir, id);
+  if (typeof map.uid === 'string') return { uid: map.uid, kept: true };
+  const shas: [string, string | null][] = [];
+  for (const [rel, path] of files) {
+    try {
+      shas.push([rel, await fileSha256(path, hashed)]);
+    } catch {
+      shas.push([rel, null]);
+    }
+  }
+  return { uid: uidFrom(id, map, shas), kept: false };
+}
+
+/** The same, its files read through at once (for a caller that can't wait: nothing is written). */
+export function ownUidSync(packsDir: string, id: string): string {
+  const { map, files } = packAsKept(packsDir, id);
+  if (typeof map.uid === 'string') return map.uid;
+  const shas = files.map(([rel, path]): [string, string | null] => {
+    try {
+      return [rel, fileSha256Sync(path)];
+    } catch {
+      return [rel, null];
+    }
+  });
+  return uidFrom(id, map, shas);
+}
+
+/**
+ * A uid kept in the map of `packsDir/<id>` (`uid` the only thing added, the map replaced whole), unless it
+ * has one already: the uid it has now. One another pack here has (`taken`) is passed over for the ones
+ * after it (uidAgain). Where the map can't be written (a folder HO[LO] may only read), the uid is given
+ * back all the same, kept nowhere: what's carried says it, and the next song file works it out again. The
+ * caller holds the packs' turn (packsTurn): nothing else writes the map meanwhile.
+ */
+export function keepOwnUid(
+  packsDir: string,
+  id: string,
+  uid: string,
+  taken: (uid: string) => boolean = () => false,
+): string {
+  const { path, map } = packAsKept(packsDir, id);
+  if (typeof map.uid === 'string') return map.uid;
+  let mine = uid;
+  for (let n = 0; n < UID_AGAIN && taken(mine); n++) mine = uidAgain(mine);
   const next: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(map)) {
     next[k] = v;
-    if (k === 'id') next.uid = uid;
+    if (k === 'id') next.uid = mine;
   }
-  next.uid ??= uid;
-  replaceWhole(path, `${JSON.stringify(next, null, 1)}\n`);
-  return uid;
+  next.uid ??= mine;
+  try {
+    replaceWhole(path, `${JSON.stringify(next, null, 1)}\n`);
+  } catch {
+    // (kept nowhere: given all the same)
+  }
+  return mine;
+}
+
+/**
+ * Which pack of your own `packsDir/<id>` is: its uid (ownUid), given one and kept if it has none
+ * (keepOwnUid), so a data folder moved, copied or restored is still the same pack. In the packs' turn.
+ */
+export async function ensureOwnUid(
+  packsDir: string,
+  id: string,
+  o: { hashed?: HashedHere; taken?: (uid: string) => boolean } = {},
+): Promise<string> {
+  const got = await ownUid(packsDir, id, o.hashed);
+  return got.kept ? got.uid : keepOwnUid(packsDir, id, got.uid, o.taken);
 }
 
 /**

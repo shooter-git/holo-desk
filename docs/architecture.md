@@ -458,7 +458,8 @@ song's folder only as the song is saved (`apps/server/src/song-file.ts`, reading
 (`apps/server/src/song-packs.ts`) are unpacked and hashed there too, and then where each goes is
 decided before anything moves: a new pack of your own (`mine-…`), the same pack here added to (by its
 `uid`, which every pack an import makes now gets and every carried pack has, one made before there were
-uids given one at its first song file and keeping it, `ensureOwnUid`; a pack here without one only when
+uids given one at its first song file, worked out from its files' sha256 outside the packs' turn and
+kept in its map in the turn, `ensureOwnUid`; never one another pack here has; a pack here without one only when
 something carried is in it already, the same), or a different one left alone and the carried pack
 installed under `<id>-2`, the song changed to name it. An export puts each file at its path as every
 computer keeps it (`portablePaths`, which a pack's import writes with now: a path that isn't kept
@@ -467,7 +468,8 @@ From deciding where its packs go to saving the song, one import runs at a time p
 (`packsTurn`, which the Library's pack import and removal take too, and an export that may give a pack
 its uid; an import carrying no packs never waits, and the unpacking and hashing come first), the folders
 here looked at again then, a pack's folder made and marked as it's chosen (another process's import
-passes over it and takes the next; one a stop left marked, without a map, is removed at start). The
+passes over it and takes the next; one a stop left marked, without a map, is removed at start, once the
+process the mark names, by its id and its start, has gone, or a day has). The
 packs each song names are kept beside it (`song_packs` in `db.ts`: found in its saved text as it's
 saved, `packsInText`, and in the background for songs saved before, a couple of megabytes of them a
 turn, each turn one transaction), so the songs here that name a pack are looked up (`Store.namesPack`),

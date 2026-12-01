@@ -22,9 +22,10 @@ function packRefs(project: Project): { id: string; set: (id: string) => void }[]
         },
       });
   };
-  // "pack/name", as a kit or a response is named
-  const named = (s: Record<string, string>, k: string) => {
-    const v = s[k] ?? '';
+  // "pack/name", as a kit or a response is named: a kit as the engine reads it, trimmed (insertKit); a
+  // response as it's written (the engine splits it as it is, as it takes an instrument's pack)
+  const named = (s: Record<string, string>, k: string, trimmed: boolean) => {
+    const v = trimmed ? (s[k] ?? '').trim() : (s[k] ?? '');
     const at = v.indexOf('/');
     if (at > 0)
       refs.push({
@@ -42,9 +43,9 @@ function packRefs(project: Project): { id: string; set: (id: string) => void }[]
     for (const p of c.inserts ?? []) {
       const s = p.settings;
       if (!s) continue;
-      if (p.type === 'replacer' && s.kit) named(s, 'kit');
+      if (p.type === 'replacer' && s.kit) named(s, 'kit', true);
       if (p.type === 'space' || p.type === 'shimmer')
-        for (const k of Object.keys(s)) if (/^ir\d*$/.test(k)) named(s, k);
+        for (const k of Object.keys(s)) if (/^ir\d*$/.test(k)) named(s, k, false);
     }
   return refs;
 }
@@ -69,24 +70,42 @@ const PACK_IN_TEXT = /"pack":"((?:[^"\\]|\\.)*)"/g;
 const KIT_IN_TEXT = /"kit":"((?:[^"\\/]|\\.)*)\//g;
 const RESPONSE_IN_TEXT = /"ir\d*":"((?:[^"\\/]|\\.)*)\//g;
 
+/** A string's text as JSON wrote it (its escapes read), or as it is where it can't be read. */
+const unescaped = (raw: string): string => {
+  if (!raw.includes('\\')) return raw;
+  try {
+    return JSON.parse(`"${raw}"`) as string;
+  } catch {
+    return raw;
+  }
+};
+
 /**
  * The pack ids a song's saved text names, found in the text (no song read whole): every `"pack":"<id>"`,
- * every kit's and response's `"kit":"<id>/…"`, `"ir…":"<id>/…"`. At least what packRefs finds in the
- * song (more only where something else is so written: a pack that then goes in under another id), and
- * for a stored song that can't be read as one, what it says all the same.
+ * every kit's and response's `"kit":"<id>/…"`, `"ir…":"<id>/…"` (a kit's as the engine reads it, what's
+ * before it trimmed). At least what packRefs finds in the song (more only where something else is so
+ * written: a pack that then goes in under another id), and for a stored song that can't be read as one,
+ * what it says all the same.
  */
 export function packsInText(doc: string): Set<string> {
   const ids = new Set<string>();
-  for (const re of [PACK_IN_TEXT, KIT_IN_TEXT, RESPONSE_IN_TEXT])
-    for (const m of doc.matchAll(re)) {
-      const raw = m[1] ?? '';
-      try {
-        ids.add(raw.includes('\\') ? (JSON.parse(`"${raw}"`) as string) : raw);
-      } catch {
-        ids.add(raw);
-      }
-    }
+  for (const m of doc.matchAll(PACK_IN_TEXT)) ids.add(unescaped(m[1] ?? ''));
+  for (const m of doc.matchAll(KIT_IN_TEXT)) {
+    const id = unescaped(m[1] ?? '').trimStart();
+    if (id) ids.add(id);
+  }
+  for (const m of doc.matchAll(RESPONSE_IN_TEXT)) ids.add(unescaped(m[1] ?? ''));
   return ids;
+}
+
+/** Whether a song's saved text names a pack of this id (what packsInText would find, the fast way first). */
+export function namesInText(doc: string, id: string): boolean {
+  const [pack, other] = namedInText(id) as [string, string];
+  if (doc.includes(pack) || doc.includes(other)) return true;
+  // (a kit written with space before it, which the engine trims)
+  if (!doc.includes('"kit":"')) return false;
+  for (const m of doc.matchAll(KIT_IN_TEXT)) if (unescaped(m[1] ?? '').trimStart() === id) return true;
+  return false;
 }
 
 /** The song with the packs it plays named as `ids` says, wherever it names one: an instrument, a Drum Replacer's kit, a space's response. */

@@ -37,13 +37,13 @@ import {
   statfsSync,
   statSync,
 } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { SONG_FILE_MAX_BYTES, songFileSize, songFileTooBig } from '@holo/host/song-file';
 import { ZipWriter } from '@holo/music';
 import { type Instrument, newId, type Project, parseProject } from '@holo/session';
 import type { FastifyInstance } from 'fastify';
 import { cleanDetail, DETAIL_MAX, type SongDetails, type Store } from './db.ts';
-import { clearClaims, isUpload } from './pack-import.ts';
+import { clearClaims, type HashedHere, isUpload, keepOwnUid, ownUid } from './pack-import.ts';
 import { shippedMaps } from './pack-install.ts';
 import { packIdsNamed, withPackIds } from './pack-refs.ts';
 import type { Packs } from './packs.ts';
@@ -60,7 +60,6 @@ import {
 import {
   type CarriedContents,
   type CarriedPack,
-  type HashedHere,
   lookAtCarriedPacks,
   type OwnPack,
   type PackPlacement,
@@ -234,6 +233,8 @@ export function planSongFile(
     limits?: SongFileLimits;
     /** An installed pack of your own (not one of HO[LO]'s), or null: what it carries of the packs the song plays. */
     own?: (id: string) => OwnPack | null;
+    /** The uids worked out for those whose maps have none (by id). */
+    uids?: ReadonlyMap<string, string>;
   },
 ): SongFilePlan {
   const limits = o.limits ?? SONG_FILE_LIMITS;
@@ -250,7 +251,7 @@ export function planSongFile(
       });
     else missing.push(id);
   }
-  const packs = planOwnPacks(project, o.own ?? (() => null));
+  const packs = planOwnPacks(project, o.own ?? (() => null), o.uids);
   const header: SongFileHeader = {
     format: SONG_FORMAT,
     version: SONG_FORMAT_VERSION,
@@ -476,27 +477,57 @@ export function songFileRoutes(app: FastifyInstance, deps: SongFileDeps): void {
     mkdirSync(dir, { recursive: true });
     return dir;
   };
+  // (the files of packs hashed for their uids, kept for the next song file: a pack that can't keep its
+  // uid has it worked out again)
+  const hashedHere: HashedHere = new Map();
   const plan = async (id: string) => {
     const project = deps.store.get(id);
     if (!project) return null;
     const row = deps.store.row(project.id);
-    // (a pack of your own it plays may be given its uid as it's planned, written into its map: in the
-    // packs' turn, so no import is adding to that map meanwhile)
-    const endTurn = [...packIdsNamed(project)].some((pack) => own(pack)) ? await packsTurn(deps.dataDir) : null;
-    try {
-      return {
-        project,
-        plan: planSongFile(project, {
-          audioDir: deps.audioDir(project.id),
-          app: `HO[LO] Desk ${deps.version}`,
-          details: { artist: row?.artist ?? null, album: row?.album ?? null },
-          limits,
-          own,
-        }),
-      };
-    } finally {
-      endTurn?.();
+    // which pack each of your own it plays is: one made before there were uids has one worked out (its
+    // files hashed, outside the packs' turn), then kept in its map in the turn (no import adds to that map
+    // meanwhile), never one another pack here has
+    const uids = new Map<string, string>();
+    const toKeep: [string, OwnPack][] = [];
+    for (const pack of packIdsNamed(project)) {
+      const found = own(pack);
+      if (!found) continue;
+      try {
+        const got = await ownUid(dirname(found.dir), basename(found.dir), hashedHere);
+        uids.set(pack, got.uid);
+        if (!got.kept) toKeep.push([pack, found]);
+      } catch {
+        // (a map that can't be read: the plan says why)
+      }
     }
+    if (hashedHere.size > 200_000) hashedHere.clear();
+    if (toKeep.length && library) {
+      const endTurn = await packsTurn(deps.dataDir);
+      try {
+        // (another pack's: this one's own, kept nowhere where its map can't be written, is its)
+        const taken = library.uids();
+        for (const [pack, found] of toKeep) {
+          const other = (u: string) => (taken.get(u) ?? pack) !== pack;
+          const uid = keepOwnUid(dirname(found.dir), basename(found.dir), uids.get(pack) as string, other);
+          uids.set(pack, uid);
+          taken.set(uid, pack);
+          library.keptUid(pack, uid);
+        }
+      } finally {
+        endTurn();
+      }
+    }
+    return {
+      project,
+      plan: planSongFile(project, {
+        audioDir: deps.audioDir(project.id),
+        app: `HO[LO] Desk ${deps.version}`,
+        details: { artist: row?.artist ?? null, album: row?.album ?? null },
+        limits,
+        own,
+        uids,
+      }),
+    };
   };
 
   app.get<{ Params: { id: string } }>('/api/projects/:id/song/check', async (req, reply) => {

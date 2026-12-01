@@ -16,14 +16,15 @@
  * On another computer each carried pack becomes a pack of your own there (`source` "imported", an id
  * starting `mine-`: one that isn't becomes one, the song changed to name it). It's added to a pack there
  * that's the same pack, adding only what it lacks: one under that id or a later `<id>-2`, `<id>-3`…,
- * with the same `uid`; or one without a uid (imported before there were any) that something carried is
- * in already, the same (an instrument or space mapped alike, or a file at the same path with the same
- * bytes); and in either case nothing conflicting (an instrument or space of the same name mapped
- * otherwise, a file at the same path with other bytes, one another file is on Windows or macOS, or a file
- * the pack there names but lacks: adding it would change what songs there play). Else it's installed
- * under the first of those ids that's free, its uid the carried one (so the next song from where it came
- * finds it), the song changed to name it. A free id is one no pack or folder there has (case and trailing
- * dots aside), never one HO[LO] pins, one the song names for something else, or one a song there names,
+ * with the same `uid` (or one taken after it); or one without a uid (imported before there were any)
+ * that something carried is in already, the same (an instrument or space mapped alike, or a file at the
+ * same path with the same bytes); and in either case nothing conflicting (an instrument or space of the
+ * same name mapped otherwise, a file at the same path with other bytes, one another file is on Windows
+ * or macOS, or a file the pack there names but lacks: adding it would change what songs there play).
+ * Else it's installed under the first of those ids that's free, its uid the carried one (so the next song
+ * from where it came finds it; one after it, uidAgain, where another pack there has that one: never two
+ * packs one uid), the song changed to name it. A free id is one no pack or folder there has (case and
+ * trailing dots aside), never one HO[LO] pins, one the song names for something else, or one a song there names,
  * one in the bin too (the carried pack's own too: a song there whose pack is gone would start playing
  * this one). Nothing already there is changed or removed: a pack added to only gains instruments, spaces
  * and files. The pack there is compared as a song file would carry it, so its own song file finds it.
@@ -33,25 +34,18 @@
  * FLAC, OGG, MP3) at a path that's the same file on every computer; anything else refuses the whole file
  * with what's wrong. An export that couldn't be read back is refused there, with why.
  */
-import { createHash, randomBytes } from 'node:crypto';
-import {
-  createReadStream,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, join, normalize, sep } from 'node:path';
 import { packPaths, songImpulseFiles, songInstruments } from '@holo/music';
 import { type Project, padKnobs } from '@holo/session';
 import {
   canonicalJson,
   claimPackFolder,
-  ensureOwnUid,
+  fileSha256,
+  type HashedHere,
   isPortablePath,
+  ownUidSync,
   PRIVATE_PREFIX,
   portablePaths,
   privateId,
@@ -59,6 +53,9 @@ import {
   SAMPLE_TYPES,
   sameFileKey,
   slug,
+  UID_AGAIN,
+  uidAgain,
+  uidAndAfter,
 } from './pack-import.ts';
 import type { Pack, Packs } from './packs.ts';
 import { moveInto, NO_ROOM, NOT_A_SONG, readJsonEntry, SongFileError } from './song-file-shared.ts';
@@ -423,7 +420,12 @@ function carriedInstrument(i: Record<string, unknown>, path: (f: unknown) => unk
  * cut to what a map holds. One that still couldn't be read back on another computer is refused (409)
  * here, with why, rather than there. (song-file.ts holds the plan to a song file's limits.)
  */
-export function planOwnPacks(project: Project, own: (id: string) => OwnPack | null): PackPlan {
+export function planOwnPacks(
+  project: Project,
+  own: (id: string) => OwnPack | null,
+  /** The uids worked out for packs whose maps have none (song-file.ts: hashed, and kept where they can be). */
+  uids: ReadonlyMap<string, string> = new Map(),
+): PackPlan {
   const plan: PackPlan = { carried: [], maps: [], files: [] };
   for (const [id, wants] of [...played(project)].sort(([a], [b]) => a.localeCompare(b))) {
     const found = own(id);
@@ -449,8 +451,9 @@ export function planOwnPacks(project: Project, own: (id: string) => OwnPack | nu
       format: 'holo-pack',
       version: 1,
       id,
-      // which pack it is, always: one made before there were uids is given one now, kept in its map
-      uid: typeof kept.uid === 'string' ? kept.uid : ensureOwnUid(dirname(found.dir), basename(found.dir)),
+      // which pack it is, always: one made before there were uids is given one (worked out, kept in its map)
+      uid:
+        typeof kept.uid === 'string' ? kept.uid : (uids.get(id) ?? ownUidSync(dirname(found.dir), basename(found.dir))),
       name: clip(name, 200),
       license: clip(kept.license ?? '', 2000),
       credit: clip(kept.credit ?? '', 4000),
@@ -563,25 +566,7 @@ export function readCarriedPacks(
 
 // ---- import: put in place ----
 
-async function sha256Of(path: string): Promise<string> {
-  const hash = createHash('sha256');
-  for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
-  return hash.digest('hex');
-}
-
-/** Files here already hashed, by path, with what their stat said then: a second look reads only what changed. */
-export type HashedHere = Map<string, { stat: string; sha: string }>;
-
-/** A file here's sha256, read again only if it changed since it was last read (as `hashed` has it). */
-async function shaHere(path: string, hashed?: HashedHere): Promise<string> {
-  const st = statSync(path, { bigint: true });
-  const stat = `${st.size}:${st.mtimeNs}:${st.ctimeNs}:${st.ino}`;
-  const had = hashed?.get(path);
-  if (had?.stat === stat) return had.sha;
-  const sha = await sha256Of(path);
-  hashed?.set(path, { stat, sha });
-  return sha;
-}
+export type { HashedHere };
 
 /** Written whole or not at all (a reader never sees half a map); a rename Windows holds a moment tried again. */
 async function writeWhole(path: string, text: string): Promise<void> {
@@ -631,7 +616,8 @@ async function addingTo(
   } catch {
     return null;
   }
-  if (kept.uid !== undefined && kept.uid !== map.uid) return null;
+  // (one installed beside another pack that had its uid took one after it: still the same pack)
+  if (kept.uid !== undefined && !(map.uid && uidAndAfter(map.uid).includes(kept.uid))) return null;
   // each path as a song file carries it, and back
   const carriedPath = (f: unknown) => (typeof f === 'string' ? (paths.get(f) ?? f) : f);
   const original = new Map([...paths].map(([from, to]) => [to, from]));
@@ -667,7 +653,7 @@ async function addingTo(
     // (one the pack here doesn't name but one of its files is, on Windows or macOS)
     if (!named.has(at) && keys.has(sameFileKey(at))) return null;
     if (existsSync(path)) {
-      if ((await shaHere(path, hashed)) !== want) return null;
+      if ((await fileSha256(path, hashed)) !== want) return null;
       shown = true;
     } else if (named.has(at)) return null;
     else files.push(rel);
@@ -716,7 +702,7 @@ export async function unpackCarriedPacks(
           throw new SongFileError(`A sample in this song file has a name too long for this computer (${c.id}: ${rel})`);
         throw new SongFileError(`This song file is damaged (${entry.name})`);
       }
-      hashes.set(rel, await sha256Of(out));
+      hashes.set(rel, await fileSha256(out));
     }
     staged.push({ c, stage, hashes });
   }
@@ -741,6 +727,8 @@ interface Place {
   to: string;
   here: OwnPack | null;
   adds: Adds | null;
+  /** The uid a pack installed takes: the carried one, or one after it where another pack here has that. */
+  uid?: string;
 }
 
 /**
@@ -756,6 +744,8 @@ async function decide(
 ): Promise<Place[]> {
   const places: Place[] = [];
   const folders = new Set(existsSync(o.packsDir) ? readdirSync(o.packsDir).map(folderKey) : []);
+  // the uids the packs here have: one installed never takes another pack's
+  const uids = o.packs.uids();
   const taken = new Set<string>();
   const bySong = new Set([...(o.namedBySong ?? [])].map(folderKey));
   const named = new Map<string, boolean>();
@@ -795,7 +785,10 @@ async function decide(
         folders.add(folderKey(id));
         continue;
       }
-      place = { s, to: id, here: null, adds: null };
+      let uid = s.c.map.uid;
+      for (let n = 0; uid && n < UID_AGAIN && uids.has(uid); n++) uid = uidAgain(uid);
+      if (uid) uids.set(uid, id);
+      place = { s, to: id, here: null, adds: null, ...(uid ? { uid } : {}) };
       break;
     }
     if (!place) throw new SongFileError(`There’s no room here for another pack called ${s.c.map.name}`, 409);
@@ -867,7 +860,8 @@ export async function placeCarriedPacks(staged: readonly StagedPack[], o: PlaceO
     // then its mark taken off (a folder a stop left marked and without a map is cleared at start)
     const dest = join(o.packsDir, p.to);
     await moveInto(join(p.s.stage, 'samples'), join(dest, 'samples'));
-    await writeWhole(join(dest, 'holo-pack.json'), `${JSON.stringify({ ...p.s.c.map, id: p.to }, null, 1)}\n`);
+    const map = { ...p.s.c.map, id: p.to, ...(p.uid ? { uid: p.uid } : {}) };
+    await writeWhole(join(dest, 'holo-pack.json'), `${JSON.stringify(map, null, 1)}\n`);
     releaseClaim(dest);
   };
   const addTo = async (p: Place, here: OwnPack) => {

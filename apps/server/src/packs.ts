@@ -6,6 +6,7 @@
 import { type Dirent, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, normalize, resolve, sep } from 'node:path';
 import type { KitPad, PackSound, SampleMic } from '@holo/session';
+import { MovedFiles } from './pack-renames.ts';
 
 export interface Zone {
   file: string;
@@ -113,6 +114,8 @@ interface Loaded {
 
 export class Packs {
   private packs = new Map<string, Loaded>();
+  /** Files a pack's moves name (pack-renames.ts): a new name checked first, an old one still answered. */
+  private readonly moved = new MovedFiles((line) => console.warn(line));
 
   private readonly dir: string;
   constructor(dir: string) {
@@ -225,6 +228,8 @@ export class Packs {
     if (!loaded) return null;
     const path = normalize(join(loaded.root, rel));
     if (!path.startsWith(loaded.root + sep)) return null;
+    const moved = this.moved.file(loaded.dir, loaded.root, rel);
+    if (moved !== undefined) return moved;
     return existsSync(path) && statSync(path).isFile() ? path : null;
   }
 }

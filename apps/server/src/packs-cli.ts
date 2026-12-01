@@ -30,7 +30,9 @@
  *                                the data folder (bfd-inventory.txt). Plain WAV or FLAC files in a folder for each
  *                                piece are imported as a multi-microphone kit (mine-bfd-…); BFD's own sample
  *                                format isn't mapped yet, so otherwise it stops and asks for the inventory
- *   refresh                      bring installed packs' maps up to date with the pinned ones (no download)
+ *   refresh                      bring installed packs' maps up to date with the pinned ones (no download):
+ *                                those whose samples are here, or only renamed (moved to their new names);
+ *                                any other says why, and waits for an install
  *   remove ID                    uninstall a pack
  *   lock [REF] [--check]         pin the packs repository (github.com/shooter-git/holo-packs) at REF, main
  *                                by default: every pack's map fetched and hashed into packs.lock.json.
@@ -50,9 +52,10 @@ import {
   installPack,
   packChecksums,
   presentFiles,
-  refreshPack,
+  refreshMaps,
   removePack,
   shippedMaps,
+  tidyRenamed,
 } from './pack-install.ts';
 import type { Pack } from './packs.ts';
 
@@ -71,11 +74,13 @@ function flag(name: string): string | undefined {
 const installed = (id: string) => installedPack(packsDir, id);
 const present = (pack: Parameters<typeof presentFiles>[1]) => presentFiles(packsDir, pack);
 
-async function rescan(): Promise<void> {
+/** A running server told to read the packs again: whether one answered. */
+async function rescan(): Promise<boolean> {
   try {
-    await fetch(`http://127.0.0.1:${config.port}/api/packs/rescan`, { method: 'POST' });
+    return (await fetch(`http://127.0.0.1:${config.port}/api/packs/rescan`, { method: 'POST' })).ok;
   } catch {
     // the server picks packs up when it next starts
+    return false;
   }
 }
 
@@ -236,8 +241,23 @@ async function main(): Promise<void> {
     return;
   }
   if (command === 'refresh') {
-    for (const m of await available()) if (refreshPack(packsDir, m)) console.log(`${m.name}: map refreshed`);
-    await rescan();
+    // each map whose samples are here (the same, or only renamed: moved to their new names, no download),
+    // a running studio told as each is switched; never a map naming files that aren't here
+    let told = true;
+    const names = await refreshMaps(packsDir, {
+      log: (line) => console.log(line),
+      again: true,
+      switched: async () => {
+        told = (await rescan()) && told;
+      },
+    });
+    await tidyRenamed(packsDir);
+    for (const name of names) console.log(`${name}: map refreshed`);
+    if (!names.length) console.log('No map to refresh: each installed pack plays the one it can.');
+    else if (!told)
+      console.log(
+        `No HO[LO] answered on port ${config.port}: one running elsewhere reads the new maps when it next starts (until then the old names still answer).`,
+      );
     return;
   }
   if (command === 'remove') {

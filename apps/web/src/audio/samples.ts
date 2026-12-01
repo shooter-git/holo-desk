@@ -25,7 +25,15 @@ import {
 } from '@holo/session';
 import { engine } from './engine.ts';
 import { Turns } from './files.ts';
-import { channelData, channelPcm, instrumentManifest, packFileData, pcm16, pcmChannel } from './pack-files.ts';
+import {
+  channelData,
+  channelPcm,
+  forgetInstrumentManifest,
+  instrumentManifest,
+  packFileData,
+  pcm16,
+  pcmChannel,
+} from './pack-files.ts';
 import { zonesForKeys } from './song-samples.ts';
 
 /**
@@ -204,7 +212,7 @@ export class SampleLibrary {
     return p;
   }
 
-  private async load(pack: string, name: string, priority: number): Promise<void> {
+  private async load(pack: string, name: string, priority: number, again = true): Promise<void> {
     const key = `${pack}/${name}`;
     const ctx = engine.ctx;
     if (!ctx) throw new Error('Start the audio first');
@@ -229,7 +237,18 @@ export class SampleLibrary {
       this.states.set(key, { state: 'loading', done: had + done, total: had + total });
       this.emitSoon();
     };
-    const { indices, zones, ...rest } = await this.build(pack, name, ctx, progress, priority, only);
+    let built: Awaited<ReturnType<SampleLibrary['build']>>;
+    try {
+      built = await this.build(pack, name, ctx, progress, priority, only);
+    } catch (err) {
+      if (!again || !missingSample(err)) throw err;
+      // its pack's files were renamed since its map came (a new HO[LO]): its map again, and the zones it
+      // needs worked out from that one, once
+      forgetInstrumentManifest(pack, name);
+      this.parts.delete(key);
+      return this.load(pack, name, priority, false);
+    }
+    const { indices, zones, ...rest } = built;
     // what came joins what had (if any), in the instrument's order
     let all = zones;
     if (part || asked !== null) {
@@ -278,9 +297,28 @@ export class SampleLibrary {
 
   /**
    * An instrument's samples, decoded at a context's rate and trimmed to their measured start and
-   * end (from the device's cache when it has them). Used for the live engine and for bouncing.
+   * end (from the device's cache when it has them). Used for the live engine and for bouncing. For the
+   * whole instrument, a sample missing from its pack has its map fetched again, once: a new HO[LO] may
+   * have renamed its files (`only`, zones by their place in the map, is worked out again by its caller).
    */
   async build(
+    pack: string,
+    name: string,
+    ctx: BaseAudioContext,
+    progress?: (done: number, total: number) => void,
+    priority = 1,
+    only?: readonly number[],
+  ): Promise<SamplerSpec & { indices: number[] }> {
+    try {
+      return await this.buildOnce(pack, name, ctx, progress, priority, only);
+    } catch (err) {
+      if (only || !missingSample(err)) throw err;
+      forgetInstrumentManifest(pack, name);
+      return await this.buildOnce(pack, name, ctx, progress, priority);
+    }
+  }
+
+  private async buildOnce(
     pack: string,
     name: string,
     ctx: BaseAudioContext,
@@ -390,6 +428,11 @@ export class SampleLibrary {
 }
 
 export const library = new SampleLibrary();
+
+/** A sample its pack doesn't have (pack-files.ts says so). */
+function missingSample(err: unknown): boolean {
+  return err instanceof Error && err.message.startsWith('Missing sample');
+}
 
 /**
  * A sampler instrument's knobs (a level for each microphone it was recorded with, a kit's tune and

@@ -13,6 +13,7 @@ import {
   linkSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -32,6 +33,7 @@ import {
   withRequired,
 } from '@holo/music';
 import { PRIVATE_PREFIX } from './pack-import.ts';
+import { RENAMES_FILE, type RenameOptions, tidyPack, upgradePack } from './pack-renames.ts';
 import { folderBytes, type Pack } from './packs.ts';
 
 const run = promisify(execFile);
@@ -301,33 +303,85 @@ export function removePack(packsDir: string, id: string): number {
   return bytes;
 }
 
-/** Bring an installed pack's map up to date with the shipped one (no download). */
+/**
+ * Bring an installed pack's map up to date with the shipped one (no download), only where its samples
+ * are the ones the new map plays: the same pinned source, and every file it names here. Never a map
+ * naming files that aren't here (its tracks would be silent, and nothing would bring them back): one
+ * whose files were renamed is moved by `refreshMaps`, and anything else waits for a reinstall.
+ */
 export function refreshPack(packsDir: string, m: Manifest): boolean {
-  if (!installedPack(packsDir, m.id) || ownPack(packsDir, m.id)) return false;
+  const have = installedPack(packsDir, m.id);
+  if (!have || ownPack(packsDir, m.id)) return false;
+  if (JSON.stringify(have.source) !== JSON.stringify(m.source)) return false;
+  if (presentFiles(packsDir, m) !== packFiles(m).length) return false;
   writeFileSync(join(packsDir, m.id, 'holo-pack.json'), `${JSON.stringify(m)}\n`);
   return true;
 }
 
 /**
+ * The old names renamed packs' files had, gone where their maps play the new ones (pack-renames.ts):
+ * `refreshMaps` does it for each pack it moves, this for any a stopped start left. Returns how many went.
+ */
+export async function tidyRenamed(packsDir: string, opts: RenameOptions = {}): Promise<number> {
+  if (!existsSync(packsDir)) return 0;
+  let gone = 0;
+  for (const id of readdirSync(packsDir)) {
+    if (!existsSync(join(packsDir, id, RENAMES_FILE))) continue;
+    try {
+      gone += await tidyPack(join(packsDir, id), installedPack(packsDir, id), opts);
+    } catch {
+      // the next start tries again
+    }
+  }
+  return gone;
+}
+
+/**
  * The installed packs whose shipped map changed while their samples didn't (the same pinned source,
  * and every file the new map plays is there), brought up to date: a new HO[LO] brings its packs'
- * fixes (a kit's pad names, say) without a download. A pack whose samples changed is left as it is,
- * for a reinstall. Returns the packs' names.
+ * fixes (a kit's pad names, say) without a download. One whose files were only renamed (the same
+ * bytes under names any computer keeps) has them moved to their new names, still with no download
+ * (pack-renames.ts): one pack at a time, each switched (`switched`: the studio reads its new map) and
+ * its old names gone before the next. A pack whose samples changed is left as it is, for a reinstall;
+ * where a move isn't safe, or stops, `log` says why (a refusal once, until its map or the lock changes).
+ * Returns the packs' names.
  */
-export async function refreshMaps(packsDir: string): Promise<string[]> {
+export async function refreshMaps(packsDir: string, opts: RenameOptions = {}): Promise<string[]> {
   const done: string[] = [];
   const shipped = shippedMaps();
   if (!shipped) return done;
   for (const id of shipped.ids()) {
     // only the packs installed here: no map is fetched for one that isn't
     if (!installedPack(packsDir, id)) continue;
-    const m = manifestOf(await shipped.get(id)) as unknown as Manifest;
+    const pinned = await shipped.get(id);
+    const m = manifestOf(pinned) as unknown as Manifest;
     const have = installedPack(packsDir, m.id);
-    if (!have || JSON.stringify(have) === JSON.stringify(m)) continue;
-    if (JSON.stringify(have.source) !== JSON.stringify(m.source)) continue;
-    if (presentFiles(packsDir, m) !== packFiles(m).length) continue;
-    refreshPack(packsDir, m);
+    if (!have || ownPack(packsDir, m.id)) continue;
+    // a move stopped after its map was switched: its old names go now
+    if (existsSync(join(packsDir, m.id, RENAMES_FILE))) await tidyPack(join(packsDir, m.id), have, opts).catch(() => 0);
+    if (JSON.stringify(have) === JSON.stringify(m)) continue;
+    if (JSON.stringify(have.source) !== JSON.stringify(m.source)) {
+      // its files renamed, their bytes the same: each moved to its new name, checked, then the map
+      try {
+        const r = await upgradePack(join(packsDir, m.id), have, m, pinned.files, shipped.lock.packs[id] ?? '', opts);
+        if ('moved' in r) done.push(m.name);
+        else if ('busy' in r) opts.log?.(`${m.name}: its files weren't moved to their new names: ${r.busy}`);
+        else if ('refused' in r && !r.before)
+          opts.log?.(
+            `${m.name}: its files weren't moved to their new names (${r.refused}). It plays the map it was ` +
+              `installed with; installing it again brings the new one (pnpm packs install ${m.id}).`,
+          );
+      } catch (err) {
+        opts.log?.(
+          `${m.name}: moving its files to their new names stopped (${err instanceof Error ? err.message : String(err)}); ` +
+            'the next start goes on.',
+        );
+      }
+      continue;
+    }
+    if (!refreshPack(packsDir, m)) continue;
     done.push(m.name);
+    await opts.switched?.(m.id);
   }
   return done;
 }

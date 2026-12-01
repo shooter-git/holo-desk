@@ -89,6 +89,10 @@ async function fetchOnce(a: FileAsk, still: () => boolean): Promise<ArrayBuffer>
         return bytes;
       }
       await old.delete(plain).catch(() => undefined);
+    } else if (old) {
+      // (moved over meanwhile by another asking for it: kept here before it's let go of there)
+      const moved = await cache.match(url).catch(() => undefined);
+      if (moved) return moved.arrayBuffer();
     }
   }
   // (kept in the pack's cache, not in the browser's as well; where there's no pack's cache, in the browser's)

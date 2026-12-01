@@ -16,12 +16,14 @@ const where = (u: string) => {
   return x.pathname + x.search;
 };
 let keysTooLarge = false;
+/** Addresses whose next look-up misses (what another asking puts there meanwhile isn't there yet). */
+const notYet = new Set<string>();
 const cacheOf = (name: string) => {
   // (opening one makes it, as the browser does)
   const store = stores.get(name) ?? new Map<string, Response>();
   stores.set(name, store);
   return {
-    match: async (u: string) => store.get(where(u))?.clone(),
+    match: async (u: string) => (notYet.delete(where(u)) ? undefined : store.get(where(u))?.clone()),
     put: async (u: string, r: Response) => {
       store.set(where(u), new Response(await r.arrayBuffer(), { headers: r.headers }));
     },
@@ -62,6 +64,7 @@ beforeEach(() => {
   asked.length = 0;
   hold = null;
   keysTooLarge = false;
+  notYet.clear();
   vi.stubGlobal('caches', fakeCaches);
   // (there's no record kept in local storage any more: one that throws on any use proves it)
   vi.stubGlobal('localStorage', {
@@ -299,6 +302,19 @@ describe('what a device kept before files were kept by what they are', () => {
       `/packs/vsco2/files/b.wav?h=${sha(bytes(3))}`,
     ]);
     expect(await keptIn('holo-pack:mine-x')).toEqual([`${OWN}?h=${sha(bytes(4))}`]);
+  });
+
+  it('a file another asking moved over meanwhile is found where it went (nothing fetched)', async () => {
+    files.set(OWN, bytes(4));
+    const url = `${OWN}?h=${sha(bytes(4))}`;
+    // (the other asking: kept in the pack's cache, then let go of in the old one, between this one's two looks)
+    await cacheOf('holo-pack:mine-x').put(url, new Response(bytes(4)));
+    await cacheOf('holo-samples-v1').put('/packs/mine-x/files/other.wav', new Response(bytes(5)));
+    notYet.add(url);
+    const f = await page();
+    await f.followPacks([{ id: 'mine-x', stamp: 's1' }]);
+    expect(await read(f.packFileData('mine-x', 'Keys/k.wav', 1, mapOf({ 'Keys/k.wav': bytes(4) })))).toEqual(bytes(4));
+    expect(asked).toEqual([]);
   });
 
   it('is never looked through (Chromium can’t past some 16k entries), and goes after a month with nothing taken from it', async () => {

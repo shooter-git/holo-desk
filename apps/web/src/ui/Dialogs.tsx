@@ -149,7 +149,7 @@ function ProjectsDialog() {
             <button
               type="button"
               className="btn"
-              title="The song as one file (.holo), its recordings with it, to open on another computer"
+              title="The song as one file (.holo), with its recordings and what it plays of your own packs, to open on another computer (a big pack of yours from before song files takes a while the first time: its files are read through once)"
               onClick={() => void exportSong()}
             >
               <Download /> Export song

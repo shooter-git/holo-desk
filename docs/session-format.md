@@ -494,7 +494,9 @@ it adds names its files where they are here. Otherwise it's installed under the 
 free, with the carried `uid` (so the next song from that computer finds it), or, where another pack here
 has that uid already (one read from a song file shared, say), one worked out from it (`uidAgain`): the
 same each time, so the same file again, or a later song from there, finds the pack it went into, which
-counts as the same pack as one with the carried uid. No pack or folder here has the id it's installed
+counts as the same pack as one with the carried uid (past 16 of those, one at random). A pack here HO[LO]
+can't write (a folder it may only read) isn't added to: a copy goes in, and a write that fails midway is
+put back as it was (409, said). No pack or folder here has the id it's installed
 under
 (case and trailing dots aside, as Windows and macOS see names), and it's never an id HO[LO] pins, one the
 song names for something else, or one a song here names, one in the bin too (saving it again takes it
@@ -514,7 +516,9 @@ off once its map is written, so another process (`pnpm packs import`, which take
 way) never takes it meanwhile; one taken first is passed over for the next id. At start, a folder marked
 and without a map is removed unless the process that marked it still runs, started when the mark says
 (a process id is used again); one marked by a process the server can't see (a command run on the host
-of a container) is left a day, and none is kept longer. Where the map was written, only the mark goes. The answer
+of a container) is left a day, but for one a server in a container made in a run before this one (its
+host name the same), and none is kept longer. That's asked at start and at each import. Where the map
+was written, only the mark goes. The answer
 says how many packs of your own it installed or added to (`holo-own-packs`; none when all it carries was
 here already), as the studio and `holo import-song` do ("1 pack of your own"). HO[LO]'s packs it plays
 that aren't installed are said in the studio, which offers to install them.

@@ -2184,7 +2184,13 @@ export function claimPackFolder(dir: string): boolean {
     if ((err as NodeJS.ErrnoException).code === 'EEXIST') return false;
     throw err;
   }
-  const mark: ClaimMark = { pid: process.pid, start: startOf(process.pid) ?? '', ...whereNow(), at: Date.now() };
+  const mark: ClaimMark = {
+    pid: process.pid,
+    start: startOf(process.pid) ?? '',
+    ...whereNow(),
+    host: hostname(),
+    at: Date.now(),
+  };
   writeFileSync(join(dir, CLAIM), JSON.stringify(mark));
   return true;
 }
@@ -2202,8 +2208,13 @@ interface ClaimMark {
   /** The machine's boot it ran in (Linux's boot id), and the processes it could see (its pid namespace, or system). */
   boot: string;
   ns: string;
+  /** Its computer's name (a container's own, started again: the same name, another pid namespace). */
+  host?: string;
   at: number;
 }
+
+/** Whether this process runs in a container (Docker's, Podman's: what config.ts asks too). */
+const inContainer = () => existsSync('/.dockerenv') || existsSync('/run/.containerenv');
 
 /** A claim older than this is let go whatever its mark says. */
 const CLAIM_DAY = 24 * 60 * 60 * 1000;
@@ -2261,12 +2272,13 @@ function sameStart(a: string, b: string): boolean {
 
 /**
  * Whether a claim's mark is of a process still putting the pack in place: one that can't be read (or says
- * too little), one older than a day, one of a boot since gone or of this very process (it starts with none
- * in hand) isn't; one of a process this one can see is only if that process runs and started when the mark
- * says (a process id is used again); one of a process it can't see (another pid namespace: a command run
- * on the host of a container; another system) is, until a day has gone.
+ * too little), one older than a day, one of a boot since gone or of this very process (it has none in
+ * hand where this is asked: at start, and in the packs' turn) isn't; one of a process this one can see
+ * is only if that process runs and started when the mark says (a process id is used again); one of a
+ * process it can't see (another pid namespace: a command run on the host of a container; another system)
+ * is, until a day has gone, but for one this container made in a run before this one.
  */
-function claimIsLive(text: string, now: number): boolean {
+function claimIsLive(text: string, now: number, container: boolean): boolean {
   let mark: Partial<ClaimMark>;
   try {
     mark = JSON.parse(text) as Partial<ClaimMark>;
@@ -2274,12 +2286,17 @@ function claimIsLive(text: string, now: number): boolean {
     return false;
   }
   if (typeof mark !== 'object' || mark === null) return false;
-  const { pid, start, boot, ns, at } = mark;
+  const { pid, start, boot, ns, host, at } = mark;
   if (typeof pid !== 'number' || typeof start !== 'string' || !start || typeof at !== 'number') return false;
   if (now - at > CLAIM_DAY || now < at - CLAIM_DAY) return false;
   const here = whereNow();
   if (boot !== here.boot) return false;
-  if (ns !== here.ns) return true;
+  if (ns !== here.ns) {
+    // this server's container started again (its name the same, its pid namespace new): a claim made
+    // before this process started is its last run's
+    if (container && host === hostname() && at < Date.now() - process.uptime() * 1000) return false;
+    return true;
+  }
   if (pid === process.pid) return false;
   try {
     process.kill(pid, 0);
@@ -2296,14 +2313,14 @@ function claimIsLive(text: string, now: number): boolean {
  * (claimIsLive): removed where no map was written (nothing plays it, and it would hold its id for good).
  * Where its map was written, only the mark goes.
  */
-export function clearClaims(packsDir: string, now = Date.now()): void {
+export function clearClaims(packsDir: string, now = Date.now(), container = inContainer()): void {
   if (!existsSync(packsDir)) return;
   for (const name of readdirSync(packsDir)) {
     const dir = join(packsDir, name);
     const mark = join(dir, CLAIM);
     if (name.startsWith('.') || !existsSync(mark)) continue;
     if (existsSync(join(dir, 'holo-pack.json'))) releaseClaim(dir);
-    else if (!claimIsLive(readFileSync(mark, 'utf8'), now))
+    else if (!claimIsLive(readFileSync(mark, 'utf8'), now, container))
       rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
   }
 }
@@ -2389,6 +2406,17 @@ const uidFrom = (id: string, map: unknown, shas: [string, string | null][]) =>
 export const uidAgain = (uid: string): string => hashOf(`holo-pack-uid-again\n${uid}`, 32);
 /** How many times over a uid is taken again at most (each one of the same pack's, wherever it went). */
 export const UID_AGAIN = 16;
+/**
+ * A uid no other pack here has (`taken`): this one, else the first after it no other has (uidAgain), else
+ * (all of those had: packs made to say one uid) one of its own at random. Never one two packs share.
+ */
+export function freeUid(uid: string, taken: (uid: string) => boolean): string {
+  let mine = uid;
+  for (let n = 0; n < UID_AGAIN && taken(mine); n++) mine = uidAgain(mine);
+  while (taken(mine)) mine = randomBytes(16).toString('hex');
+  return mine;
+}
+
 /** A uid and the ones taken after it: any of them is the same pack's. */
 export function uidAndAfter(uid: string): string[] {
   const out = [uid];
@@ -2449,8 +2477,7 @@ export function keepOwnUid(
 ): string {
   const { path, map } = packAsKept(packsDir, id);
   if (typeof map.uid === 'string') return map.uid;
-  let mine = uid;
-  for (let n = 0; n < UID_AGAIN && taken(mine); n++) mine = uidAgain(mine);
+  const mine = freeUid(uid, taken);
   const next: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(map)) {
     next[k] = v;

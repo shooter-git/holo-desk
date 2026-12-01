@@ -35,7 +35,17 @@
  * with what's wrong. An export that couldn't be read back is refused there, with why.
  */
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  accessSync,
+  constants,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { basename, dirname, extname, join, normalize, sep } from 'node:path';
 import { packPaths, songImpulseFiles, songInstruments } from '@holo/music';
 import { type Project, padKnobs } from '@holo/session';
@@ -43,6 +53,7 @@ import {
   canonicalJson,
   claimPackFolder,
   fileSha256,
+  freeUid,
   type HashedHere,
   isPortablePath,
   ownUidSync,
@@ -53,8 +64,6 @@ import {
   SAMPLE_TYPES,
   sameFileKey,
   slug,
-  UID_AGAIN,
-  uidAgain,
   uidAndAfter,
 } from './pack-import.ts';
 import type { Pack, Packs } from './packs.ts';
@@ -658,7 +667,33 @@ async function addingTo(
     } else if (named.has(at)) return null;
     else files.push(rel);
   }
-  return shown ? { files, instruments, impulses } : null;
+  if (!shown) return null;
+  // what it adds is written into the pack here: one HO[LO] can't write isn't added to (a copy goes in)
+  if ((files.length || instruments.length || impulses.length) && !canWrite(here, files)) return null;
+  return { files, instruments, impulses };
+}
+
+/** Whether a path may be written (a folder: what's in it). */
+function writable(path: string): boolean {
+  try {
+    accessSync(path, constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether what adding to a pack here writes can be: its map (replaced whole, in its folder), and each file's folder. */
+function canWrite(here: OwnPack, files: readonly string[]): boolean {
+  if (!writable(here.dir) || !writable(join(here.dir, 'holo-pack.json'))) return false;
+  for (const rel of files) {
+    const dest = inside(here.root, rel);
+    if (!dest) return false;
+    let dir = dirname(dest);
+    while (!existsSync(dir) && dirname(dir) !== dir) dir = dirname(dir);
+    if (!writable(dir)) return false;
+  }
+  return true;
 }
 
 /** The highest folder of `dir` that isn't there yet (what making it makes), or null when it's there. */
@@ -785,8 +820,7 @@ async function decide(
         folders.add(folderKey(id));
         continue;
       }
-      let uid = s.c.map.uid;
-      for (let n = 0; uid && n < UID_AGAIN && uids.has(uid); n++) uid = uidAgain(uid);
+      const uid = s.c.map.uid && freeUid(s.c.map.uid, (u) => uids.has(u));
       if (uid) uids.set(uid, id);
       place = { s, to: id, here: null, adds: null, ...(uid ? { uid } : {}) };
       break;
@@ -901,7 +935,13 @@ export async function placeCarriedPacks(staged: readonly StagedPack[], o: PlaceO
         }
       } catch (err) {
         await undo();
-        if ((err as NodeJS.ErrnoException).code === 'ENOSPC') throw new SongFileError(NO_ROOM, 507);
+        const code = (err as NodeJS.ErrnoException).code;
+        if (code === 'ENOSPC') throw new SongFileError(NO_ROOM, 507);
+        if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS')
+          throw new SongFileError(
+            'A pack here couldn’t be written to as this song file was taken: nothing was changed',
+            409,
+          );
         throw err;
       }
       o.packs.scan();

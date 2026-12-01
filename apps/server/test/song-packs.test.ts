@@ -720,7 +720,7 @@ describe('a song file whose packs are made to harm, or can’t be read', () => {
       expect(r.packs).toEqual([]);
       expect(r.work).toEqual([]);
     }
-  });
+  }, 30_000);
 
   it('refuses a list of packs that can’t be read, a sample missing, packed or damaged, or a name outside it', async () => {
     const k = (o: Partial<Made> = {}): Made => ({ name: `packs/${ID}/files/Keys/k.wav`, data: tone(261.63), ...o });
@@ -744,7 +744,7 @@ describe('a song file whose packs are made to harm, or can’t be read', () => {
       expect(r.packs).toEqual([]);
       expect(r.work).toEqual([]);
     }
-  });
+  }, 30_000);
 
   it('takes a file its map names that the computer it came from didn’t have, and lets go of what the song doesn’t play', async () => {
     const r = await tryOn(

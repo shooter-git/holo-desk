@@ -58,12 +58,36 @@ export function packIdsNamed(project: Project): Set<string> {
  * What a song's saved text (JSON, as the store writes it) has where it names a pack of this id, every
  * place packRefs knows: an instrument's (a track's, an articulation's) `"pack":"<id>"`, and a Drum
  * Replacer's kit's or a space's response's `"…":"<id>/…"` (any setting so begun is taken for one: a
- * Shimmer's responses are `ir`, `ir1`, `ir2`…). For a stored song that can't be read as one.
+ * Shimmer's responses are `ir`, `ir1`, `ir2`…).
  */
 export const namedInText = (id: string): string[] => {
   const quoted = JSON.stringify(id);
   return [`"pack":${quoted}`, `":${quoted.slice(0, -1)}/`];
 };
+
+const PACK_IN_TEXT = /"pack":"((?:[^"\\]|\\.)*)"/g;
+const KIT_IN_TEXT = /"kit":"((?:[^"\\/]|\\.)*)\//g;
+const RESPONSE_IN_TEXT = /"ir\d*":"((?:[^"\\/]|\\.)*)\//g;
+
+/**
+ * The pack ids a song's saved text names, found in the text (no song read whole): every `"pack":"<id>"`,
+ * every kit's and response's `"kit":"<id>/…"`, `"ir…":"<id>/…"`. At least what packRefs finds in the
+ * song (more only where something else is so written: a pack that then goes in under another id), and
+ * for a stored song that can't be read as one, what it says all the same.
+ */
+export function packsInText(doc: string): Set<string> {
+  const ids = new Set<string>();
+  for (const re of [PACK_IN_TEXT, KIT_IN_TEXT, RESPONSE_IN_TEXT])
+    for (const m of doc.matchAll(re)) {
+      const raw = m[1] ?? '';
+      try {
+        ids.add(raw.includes('\\') ? (JSON.parse(`"${raw}"`) as string) : raw);
+      } catch {
+        ids.add(raw);
+      }
+    }
+  return ids;
+}
 
 /** The song with the packs it plays named as `ids` says, wherever it names one: an instrument, a Drum Replacer's kit, a space's response. */
 export function withPackIds(project: Project, ids: ReadonlyMap<string, string>): Project {

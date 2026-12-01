@@ -26,7 +26,14 @@ import { packPaths } from '@holo/music';
 import { newProject, newRegion, newTrack, PPQ, type Project } from '@holo/session';
 import { afterAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
-import { importBfd, importFolder, importPrograms, isPortablePath, portablePaths } from '../src/pack-import.ts';
+import {
+  ensureOwnUid,
+  importBfd,
+  importFolder,
+  importPrograms,
+  isPortablePath,
+  portablePaths,
+} from '../src/pack-import.ts';
 import type { Pack } from '../src/packs.ts';
 import { openZip, zipEntries } from '../src/zip-read.ts';
 
@@ -490,6 +497,39 @@ function snapshot(dir: string): Record<string, string> {
 }
 const mapOf = (dir: string) => JSON.parse(readFileSync(join(dir, 'holo-pack.json'), 'utf8')) as Pack;
 
+/** Every folder under `dir` left empty, removed. */
+function prune(dir: string): void {
+  for (const e of readdirSync(dir, { withFileTypes: true }))
+    if (e.isDirectory()) {
+      prune(join(dir, e.name));
+      if (!readdirSync(join(dir, e.name)).length) rmSync(join(dir, e.name), { recursive: true });
+    }
+}
+
+/**
+ * A pack as an importer before this one left it: its files at the paths it found (a part made portable
+ * taken back to what it was: `Aux_~…` to `Aux`, `Riser_~….wav` to `Riser?.wav`, `Strings~…` to
+ * `Strings `), and no uid. Its map, as it is now.
+ */
+function olden(dir: string): Pack {
+  const back = (rel: string) =>
+    rel
+      .replace(/\/Aux_~[0-9a-f]{8}\//, '/Aux/')
+      .replace(/^FX\/(Riser|Hit)_~[0-9a-f]{8}\.wav$/, 'FX/$1?.wav')
+      .replace(/^Strings~[0-9a-f]{8}\//, 'Strings /');
+  const map = mapOf(dir) as Pack & { uid?: string };
+  delete map.uid;
+  for (const rel of packPaths(map)) {
+    if (back(rel) === rel) continue;
+    mkdirSync(join(dir, 'samples', back(rel), '..'), { recursive: true });
+    renameSync(join(dir, 'samples', rel), join(dir, 'samples', back(rel)));
+  }
+  prune(join(dir, 'samples'));
+  for (const i of map.instruments) for (const z of i.zones) z.file = back(z.file);
+  writeFileSync(join(dir, 'holo-pack.json'), JSON.stringify(map));
+  return map;
+}
+
 type Server = Awaited<ReturnType<typeof buildApp>>;
 /** The song saved on A and exported: its id there, the file (or the refusal), and the maps the file carries. */
 async function exportFrom(a: Server, song: Project) {
@@ -576,9 +616,11 @@ describe('a pack of your own as this HO[LO] imports one, in a song file', () => 
     }
   }, 180_000);
 
-  it('makes the paths no other computer would keep ones every computer keeps, the same way every time', () => {
+  it('makes the paths no other computer would keep ones every computer keeps, each from its own path', () => {
+    const LONG = `Keys/${'鍵'.repeat(100)}.wav`;
     const paths = [
       'Kit/Aux/Kick_v1.wav',
+      'Kit/Aux/Snare_v1.wav',
       'Strings /Strings C4.wav',
       'FX/Riser?.wav',
       'FX/Riser_.wav',
@@ -590,31 +632,113 @@ describe('a pack of your own as this HO[LO] imports one, in a song file', () => 
       'Keys/COM1.x.wav',
       'Keys/x:y.wav',
       'Keys/tab\there.wav',
+      LONG,
       `Deep/${'Folder/'.repeat(200)}k.wav`,
       'Keys/ok.wav',
     ];
     const got = portablePaths(paths);
-    expect(Object.fromEntries([...got].filter(([from]) => !from.startsWith('Deep/')))).toEqual({
-      'Kit/Aux/Kick_v1.wav': 'Kit/Aux_/Kick_v1.wav',
-      'Strings /Strings C4.wav': 'Strings/Strings C4.wav',
-      // one that's portable already keeps its name; the one made like it is numbered
-      'FX/Riser_.wav': 'FX/Riser_.wav',
-      'FX/Riser?.wav': 'FX/Riser_-2.wav',
-      'Keys./k.wav': 'Keys/k.wav',
-      'Keys/A.wav': 'Keys/A.wav',
-      'Keys/a-2.wav': 'Keys/a-2.wav',
-      'Keys/a.wav': 'Keys/a-3.wav',
-      'Keys/nul.wav': 'Keys/nul_.wav',
-      'Keys/COM1.x.wav': 'Keys/COM1_.x.wav',
-      'Keys/x:y.wav': 'Keys/x_y.wav',
-      'Keys/tab\there.wav': 'Keys/tab_here.wav',
-      'Keys/ok.wav': 'Keys/ok.wav',
-    });
-    expect(got.get(`Deep/${'Folder/'.repeat(200)}k.wav`)).toMatch(/^long\/[0-9a-f]{24}\.wav$/);
+    const h = '[0-9a-f]{8}';
+    const want: Record<string, RegExp> = {
+      // a part no other computer keeps: made one that is, with a hash of the path up to it
+      'Kit/Aux/Kick_v1.wav': new RegExp(`^Kit/Aux_~(${h})/Kick_v1\\.wav$`),
+      'Strings /Strings C4.wav': new RegExp(`^Strings~${h}/Strings C4\\.wav$`),
+      'FX/Riser?.wav': new RegExp(`^FX/Riser_~${h}\\.wav$`),
+      'Keys./k.wav': new RegExp(`^Keys~${h}/k\\.wav$`),
+      'Keys/nul.wav': new RegExp(`^Keys/nul_~${h}\\.wav$`),
+      'Keys/COM1.x.wav': new RegExp(`^Keys/COM1_\\.x~${h}\\.wav$`),
+      'Keys/x:y.wav': new RegExp(`^Keys/x_y~${h}\\.wav$`),
+      'Keys/tab\there.wav': new RegExp(`^Keys/tab_here~${h}\\.wav$`),
+      // one past 255 bytes (100 characters of 3 bytes each) made short, the same way
+      [LONG]: new RegExp(`^Keys/鍵+~${h}\\.wav$`),
+      // of two that are one file on Windows and macOS, the first in order keeps its name
+      'Keys/a.wav': new RegExp(`^Keys/a~${h}\\.wav$`),
+      [`Deep/${'Folder/'.repeat(200)}k.wav`]: /^long\/[0-9a-f]{24}\.wav$/,
+    };
+    for (const [from, to] of Object.entries(want)) expect(got.get(from), from).toMatch(to);
+    // (both files of a folder in one folder)
+    expect(got.get('Kit/Aux/Snare_v1.wav')?.split('/')[1]).toBe(got.get('Kit/Aux/Kick_v1.wav')?.split('/')[1]);
+    for (const kept of ['FX/Riser_.wav', 'Keys/A.wav', 'Keys/a-2.wav', 'Keys/ok.wav']) expect(got.get(kept)).toBe(kept);
+    expect(Buffer.byteLength(got.get(LONG)?.split('/')[1] ?? '')).toBeLessThanOrEqual(255);
     for (const to of got.values()) expect(isPortablePath(to), to).toBe(true);
-    // one path each, the same in any order
+    expect(isPortablePath(LONG)).toBe(false);
     expect(new Set([...got.values()].map((p) => p.toLowerCase())).size).toBe(paths.length);
     expect(portablePaths([...paths].reverse())).toEqual(got);
+    // a path's name is its own: the same in any other pack, beside any other files
+    for (const p of paths.filter((x) => !isPortablePath(x) && x !== 'Keys/a.wav'))
+      expect(portablePaths([p, 'Other/o.wav']).get(p), p).toBe(got.get(p));
+  });
+
+  /** Paths made of parts no other computer keeps as they are, or that are one file there. */
+  const rnd = (seed: number) => () => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    return seed / 0x7fffffff;
+  };
+  const PARTS = [
+    'A',
+    'a',
+    'Kick',
+    'kick',
+    'Aux',
+    'aux',
+    'nul',
+    'CON',
+    'x?',
+    'x_',
+    'x:',
+    'Hit.',
+    'Hit',
+    'é',
+    'é',
+    'Riser?',
+    'Riser_',
+    'a-2',
+    'A-2',
+    'lpt1',
+    'Lpt1_',
+    'Snare ',
+    '鍵'.repeat(90),
+  ];
+  const randomPath = (r: () => number) =>
+    `${Array.from({ length: 1 + Math.floor(r() * 3) }, () => PARTS[Math.floor(r() * PARTS.length)]).join('/')}${r() < 0.5 ? '.wav' : '.WAV'}`;
+  const key = (p: string) => p.normalize('NFC').toLowerCase();
+
+  it('maps the same paths the same way in any order, never two to one file, always to ones kept everywhere, and leaves those alone', () => {
+    const problems: string[] = [];
+    for (let t = 0; t < 3000; t++) {
+      const r = rnd(t + 1);
+      const paths = [...new Set(Array.from({ length: 2 + Math.floor(r() * 12) }, () => randomPath(r)))];
+      const m = portablePaths(paths);
+      const reversed = portablePaths([...paths].reverse());
+      for (const p of paths) if (m.get(p) !== reversed.get(p)) problems.push(`order: ${p}`);
+      const outs = [...m.values()];
+      if (new Set(outs.map(key)).size !== outs.length) problems.push(`one file for two: ${JSON.stringify([...m])}`);
+      for (const o of outs) if (!isPortablePath(o)) problems.push(`not portable: ${o}`);
+      if (paths.every(isPortablePath) && new Set(paths.map(key)).size === paths.length)
+        for (const p of paths) if (m.get(p) !== p) problems.push(`portable renamed: ${p}`);
+    }
+    expect(problems.slice(0, 5)).toEqual([]);
+  });
+
+  it('moves no file a pack had when it gains files, but one a twin added later comes before', () => {
+    const changed: string[] = [];
+    let twins = 0;
+    for (let t = 0; t < 3000; t++) {
+      const r = rnd(t + 7);
+      const paths = [...new Set(Array.from({ length: 2 + Math.floor(r() * 8) }, () => randomPath(r)))];
+      const before = portablePaths(paths);
+      // what a pack gains: what's carried (paths every computer keeps), or anything a pack made by hand has
+      const added = randomPath(r);
+      if (paths.includes(added)) continue;
+      const after = portablePaths([...paths, added]);
+      for (const p of paths) {
+        if (before.get(p) === after.get(p)) continue;
+        // only a twin of the one added (one file with it on Windows and macOS), which comes before it
+        if (key(p) === key(added) && added < p) twins++;
+        else changed.push(`${p}: ${before.get(p)} → ${after.get(p)} (added ${added})`);
+      }
+    }
+    expect(changed.slice(0, 3)).toEqual([]);
+    expect(twins).toBeGreaterThan(0);
   });
 
   it('goes when it was made before its paths were made portable: they are made so in the file, the pack here untouched', async () => {
@@ -631,30 +755,15 @@ describe('a pack of your own as this HO[LO] imports one, in a song file', () => 
       'Strings /Strings C4.wav': null,
     });
     const made = importFolder(src, join(aDir, 'packs'), { name: 'Old Install' });
-    // as an earlier importer left it: its files at the paths it found, and no uid
     const dir = join(aDir, 'packs', made.id);
-    const old = (rel: string) =>
-      rel
-        .replace('Kit/Aux_/', 'Kit/Aux/')
-        .replace(/^FX\/(Riser|Hit)_\.wav$/, 'FX/$1?.wav')
-        .replace(/^Strings\//, 'Strings /');
-    const map = mapOf(dir) as Pack & { uid?: string };
-    delete map.uid;
-    for (const rel of packPaths(map)) {
-      if (old(rel) === rel) continue;
-      mkdirSync(join(dir, 'samples', old(rel), '..'), { recursive: true });
-      renameSync(join(dir, 'samples', rel), join(dir, 'samples', old(rel)));
-    }
-    for (const i of map.instruments) for (const z of i.zones) z.file = old(z.file);
-    writeFileSync(join(dir, 'holo-pack.json'), JSON.stringify(map));
-    for (const leftover of ['Kit/Aux_', 'Strings'])
-      rmSync(join(dir, 'samples', leftover), { recursive: true, force: true });
+    const map = olden(dir);
     expect(packPaths(map).filter((p) => !isPortablePath(p)).length).toBe(5);
     const had = snapshot(dir);
     const a = await buildApp(config(aDir));
     const b = await buildApp(config(bDir));
     try {
       const song = songOf({ ...map, id: made.id });
+      const unchanged = await render(aDir, song);
       const first = await exportFrom(a, song);
       expect(first.res.statusCode, first.res.body.slice(0, 300)).toBe(200);
       // every name in the file one every computer keeps, the map's and the entries' alike
@@ -663,33 +772,65 @@ describe('a pack of your own as this HO[LO] imports one, in a song file', () => 
         expect(isPortablePath(rel), rel).toBe(true);
         expect(first.names).toContain(`packs/${made.id}/files/${rel}`);
       }
-      expect(packPaths(carried)).toContain('Kit/Aux_/Kick_v1.wav');
-      // which pack it is, worked out from its install here: the same at the next export, nothing written here
+      expect(packPaths(carried).some((p) => /^Kit\/Aux_~[0-9a-f]{8}\/Kick_v1\.wav$/.test(p))).toBe(true);
+      // which pack it is: given a uid at its first song file, written into its map (that only), kept since
       expect(carried.uid).toMatch(/^[0-9a-f]{32}$/);
+      const now = snapshot(dir);
+      expect(Object.keys(now)).toEqual(Object.keys(had));
+      for (const [rel, sha] of Object.entries(had)) if (rel !== 'holo-pack.json') expect(now[rel], rel).toBe(sha);
+      expect(mapOf(dir)).toEqual({ ...map, uid: carried.uid });
+      expect(difference(unchanged, await render(aDir, song))).toBe(0);
       const again = await exportFrom(a, song);
-      expect((JSON.parse(again.maps[`packs/${made.id}/holo-pack.json`] as string) as { uid: string }).uid).toBe(
-        carried.uid,
-      );
-      expect(snapshot(dir)).toEqual(had);
+      expect(again.maps).toEqual(first.maps);
       const r = await importInto(b, first.res.rawPayload);
       expect([r.status, r.project.error ?? '']).toEqual([201, '']);
       expect(
         difference(await render(aDir, a.services.store.get(first.id) as Project), await render(bDir, r.project)),
       ).toBe(0);
       expect(mapOf(join(bDir, 'packs', made.id)).uid).toBe(carried.uid);
-      // and the same pack installed anew (another install, here or anywhere) is another pack
-      const moved = join(aDir, 'packs', `${made.id}-moved`);
-      cpSync(dir, moved, { recursive: true });
-      rmSync(dir, { recursive: true });
-      renameSync(moved, dir);
-      a.services.packs?.scan();
-      const other = await exportFrom(a, song);
-      expect((JSON.parse(other.maps[`packs/${made.id}/holo-pack.json`] as string) as { uid: string }).uid).not.toBe(
-        carried.uid,
-      );
+      // the data folder moved or restored elsewhere: the same pack, its song files found on B as it
+      const moved = scratch();
+      rmSync(moved, { recursive: true });
+      cpSync(aDir, moved, { recursive: true });
+      const m = await buildApp(config(moved));
+      try {
+        const there = await exportFrom(m, song);
+        expect(JSON.parse(there.maps[`packs/${made.id}/holo-pack.json`] as string).uid).toBe(carried.uid);
+        const into = await importInto(b, there.res.rawPayload);
+        expect(into.project.tracks.map((t) => (t.instrument as { pack: string }).pack)).toEqual(
+          song.tracks.map(() => made.id),
+        );
+      } finally {
+        await m.app.close();
+      }
     } finally {
       await a.app.close();
       await b.app.close();
     }
+  }, 60_000);
+
+  it('gives a pack made before uids the same uid in a copy of its folder made before its first song file', async () => {
+    const aDir = scratch();
+    const src = mkdtempSync(join(aDir, '..', 'src-'));
+    folder(src, { 'Keys/Keys C4.wav': null, 'Keys/Keys G4.wav': null });
+    const made = importFolder(src, join(aDir, 'packs'), { name: 'Copied' });
+    olden(join(aDir, 'packs', made.id));
+    const copy = scratch();
+    rmSync(copy, { recursive: true });
+    cpSync(aDir, copy, { recursive: true });
+    const uids: string[] = [];
+    for (const dataDir of [aDir, copy]) {
+      const a = await buildApp(config(dataDir));
+      try {
+        const out = await exportFrom(a, songOf({ ...made, uid: undefined } as Pack));
+        uids.push(JSON.parse(out.maps[`packs/${made.id}/holo-pack.json`] as string).uid);
+      } finally {
+        await a.app.close();
+      }
+    }
+    expect(uids[0]).toMatch(/^[0-9a-f]{32}$/);
+    expect(uids[1]).toBe(uids[0]);
+    // (another pack's is another)
+    expect(ensureOwnUid(join(aDir, 'packs'), made.id)).toBe(uids[0]);
   }, 60_000);
 });

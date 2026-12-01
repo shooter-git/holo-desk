@@ -13,6 +13,7 @@ import {
   linkSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -32,6 +33,7 @@ import {
   withRequired,
 } from '@holo/music';
 import { PRIVATE_PREFIX } from './pack-import.ts';
+import { moveRenamed, RENAMES_FILE, type RenameOptions, tidyPack } from './pack-renames.ts';
 import { folderBytes, type Pack } from './packs.ts';
 
 const run = promisify(execFile);
@@ -309,22 +311,52 @@ export function refreshPack(packsDir: string, m: Manifest): boolean {
 }
 
 /**
+ * The old names renamed packs' files had, gone once their maps play the new ones (pack-renames.ts):
+ * after `refreshMaps`, and once the studio has read the maps it wrote. Returns how many went.
+ */
+export async function tidyRenamed(packsDir: string, opts: RenameOptions = {}): Promise<number> {
+  if (!existsSync(packsDir)) return 0;
+  let gone = 0;
+  for (const id of readdirSync(packsDir)) {
+    if (!existsSync(join(packsDir, id, RENAMES_FILE))) continue;
+    try {
+      gone += await tidyPack(join(packsDir, id), installedPack(packsDir, id), opts);
+    } catch {
+      // the next start tries again
+    }
+  }
+  return gone;
+}
+
+/**
  * The installed packs whose shipped map changed while their samples didn't (the same pinned source,
  * and every file the new map plays is there), brought up to date: a new HO[LO] brings its packs'
- * fixes (a kit's pad names, say) without a download. A pack whose samples changed is left as it is,
- * for a reinstall. Returns the packs' names.
+ * fixes (a kit's pad names, say) without a download. One whose files were only renamed (the same
+ * bytes under names any computer keeps) has them moved to their new names first, still with no
+ * download (pack-renames.ts); `tidyRenamed`, once the studio reads the new maps, lets the old names go.
+ * A pack whose samples changed is left as it is, for a reinstall. Returns the packs' names.
  */
-export async function refreshMaps(packsDir: string): Promise<string[]> {
+export async function refreshMaps(packsDir: string, opts: RenameOptions = {}): Promise<string[]> {
   const done: string[] = [];
   const shipped = shippedMaps();
   if (!shipped) return done;
   for (const id of shipped.ids()) {
     // only the packs installed here: no map is fetched for one that isn't
     if (!installedPack(packsDir, id)) continue;
-    const m = manifestOf(await shipped.get(id)) as unknown as Manifest;
+    const pinned = await shipped.get(id);
+    const m = manifestOf(pinned) as unknown as Manifest;
     const have = installedPack(packsDir, m.id);
     if (!have || JSON.stringify(have) === JSON.stringify(m)) continue;
-    if (JSON.stringify(have.source) !== JSON.stringify(m.source)) continue;
+    if (JSON.stringify(have.source) !== JSON.stringify(m.source)) {
+      // its files renamed, their bytes the same: each moved to its new name, checked, then the map
+      if (ownPack(packsDir, m.id)) continue;
+      try {
+        if (await moveRenamed(join(packsDir, m.id), have, m, pinned.files, opts)) done.push(m.name);
+      } catch {
+        // stopped part way: its map still plays the old names, all there; the next start goes on
+      }
+      continue;
+    }
     if (presentFiles(packsDir, m) !== packFiles(m).length) continue;
     refreshPack(packsDir, m);
     done.push(m.name);

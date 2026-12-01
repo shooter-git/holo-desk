@@ -50,9 +50,11 @@ import {
   installPack,
   packChecksums,
   presentFiles,
+  refreshMaps,
   refreshPack,
   removePack,
   shippedMaps,
+  tidyRenamed,
 } from './pack-install.ts';
 import type { Pack } from './packs.ts';
 
@@ -234,6 +236,11 @@ async function main(): Promise<void> {
     return;
   }
   if (command === 'refresh') {
+    // a pack whose files were renamed has them moved to their new names first (no download); their old
+    // names go once a running studio has read the new map
+    await refreshMaps(packsDir);
+    await rescan();
+    await tidyRenamed(packsDir);
     for (const m of await available()) if (refreshPack(packsDir, m)) console.log(`${m.name}: map refreshed`);
     await rescan();
     return;

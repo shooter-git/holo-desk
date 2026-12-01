@@ -78,6 +78,7 @@ import {
   refreshMaps,
   removePack,
   shippedMaps,
+  tidyRenamed,
   useDataDir,
 } from './pack-install.ts';
 import { Packs } from './packs.ts';
@@ -139,11 +140,13 @@ export async function buildApp(
   // the packs' maps (from the packs repository, at the commit packs.lock.json pins) kept in the data folder
   useDataDir(config.dataDir);
   const packs = new Packs(join(config.dataDir, 'packs'));
-  // the installed packs whose pinned map changed (their samples didn't) play by the new one
+  // the installed packs whose pinned map changed (their samples didn't, or were only renamed) play by
+  // the new one; a renamed file's old name goes once the studio reads the new map
   void refreshMaps(join(config.dataDir, 'packs'))
     .then((names) => {
       for (const name of names) console.log(`${name}: its map is brought up to date`);
       if (names.length) packs.scan();
+      return tidyRenamed(join(config.dataDir, 'packs'));
     })
     .catch((err: unknown) =>
       console.warn(`The packs' maps couldn't be checked (${err instanceof Error ? err.message : String(err)})`),

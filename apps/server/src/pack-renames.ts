@@ -24,7 +24,7 @@
  * 5, making a new file again from its old one first if it isn't right.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { createReadStream, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { createReadStream, type Dirent, existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { link, mkdir, open, readFile, rename, rm, statfs, utimes } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { dirname, join, normalize, sep } from 'node:path';
@@ -217,8 +217,9 @@ async function look(path: string): Promise<Look> {
 
 /**
  * Why a pack's files can't be moved. `kept`: it was found reading every file it read cleanly (the maps,
- * or a file's real bytes), so it holds until they change: it's remembered, and not looked into again
- * until then. A file that couldn't be read, or isn't there, is never remembered: the next start looks.
+ * a file's real bytes, a file that isn't there), so it holds until they change: it's remembered, and not
+ * looked into again until then. One found with a file that couldn't be read is never remembered: the
+ * next start looks.
  */
 export type Refusal = { why: string; kept: boolean };
 
@@ -252,7 +253,7 @@ export async function planRenames(
     return kept('a folder of it has a ":" in its name');
   const root = rootOf(packDir, m);
   const lost = now.filter((f) => was.has(f) && !existsSync(join(root, f)));
-  if (lost.length) return looked(`${lost.length} of its files aren't here, e.g. ${lost[0]}`);
+  if (lost.length) return kept(`${lost.length} of its files aren't here, e.g. ${lost[0]}`);
   const looks = new Map<string, Look>();
   const lookAt = async (f: string) => {
     let l = looks.get(f);
@@ -289,7 +290,7 @@ export async function planRenames(
     if (unread) return looked(`${unread[0]} couldn't be read (${(unread[1] as { unread: string }).unread})`);
     if ('unread' in there) return looked(`${to} couldn't be read (${there.unread})`);
     const missing = gone.find((f) => 'missing' in (looks.get(f) ?? {}));
-    if (missing) return looked(`no file here is ${to}'s bytes: ${missing} isn't here`);
+    if (missing) return kept(`no file here is ${to}'s bytes: ${missing} isn't here`);
     return kept(`no file here is ${to}'s bytes (one was changed)`);
   }
   return { moves };
@@ -351,7 +352,7 @@ const runs = new Set<string>();
  * folder can't be written). One left by a HO[LO] that stopped (not touched for a while, or its process
  * gone on this computer) is taken over.
  */
-async function lockPack(packDir: string): Promise<Lock | string> {
+async function lockPack(packDir: string, folders: string[]): Promise<Lock | string> {
   const file = join(packDir, RENAMES_LOCK);
   const run = randomBytes(6).toString('hex');
   const mine = JSON.stringify({ pid: process.pid, host: hostname(), started: Date.now(), run });
@@ -360,7 +361,7 @@ async function lockPack(packDir: string): Promise<Lock | string> {
     runs.add(run);
     try {
       await writeNew(file, mine);
-      await sweep(packDir);
+      await sweep(packDir, folders);
       return {
         release: async () => {
           runs.delete(run);
@@ -428,27 +429,53 @@ async function lockPack(packDir: string): Promise<Lock | string> {
 const OWN = /\.(\d+)-[0-9a-f]{12}\.moving$/;
 
 /**
- * With the pack's lock held: what runs that stopped left in its folder (a half-written copy, a map or
- * record not put in place). None of it is a run's still going: none holds the lock, and this process's
- * own (its id) are made only while it does. Left by a process still running here, it waits till it's old.
+ * The folders a pack's runs write in, where what one left can be: the pack's own (its map, its record),
+ * and those its maps' files are in (each file made beside where it goes). No other.
  */
-async function sweep(packDir: string): Promise<void> {
-  let names: string[];
+function foldersOf(packDir: string, maps: PackMap[], also: string[] = []): string[] {
+  const out = new Set([packDir]);
+  for (const m of maps) {
+    const root = rootOf(packDir, m);
+    for (const f of [...files(m), ...also]) out.add(dirname(join(root, f)));
+  }
+  return [...out];
+}
+
+/**
+ * With the pack's lock held: what runs that stopped left in the folders it writes in (a half-written
+ * copy, a map or record not put in place). None of it is a run's still going: none holds the lock, and
+ * this process's own (its id) are made only while it does. Left by a process still running here, it
+ * waits till it's old. Each folder is read alone, never through a link or a junction, and only inside the
+ * pack: one that is, or leads, elsewhere is passed over.
+ */
+async function sweep(packDir: string, folders: string[]): Promise<void> {
+  let pack: string;
   try {
-    names = readdirSync(packDir, { recursive: true }) as string[];
+    pack = realpathSync(packDir);
   } catch {
     return;
   }
-  for (const name of names) {
-    const m = OWN.exec(String(name));
-    if (!m) continue;
-    const path = join(packDir, String(name));
-    const pid = Number(m[1]);
+  for (const dir of folders) {
+    let entries: Dirent[];
     try {
-      const old = Date.now() - statSync(path).mtimeMs > STALE_MS;
-      if (pid === process.pid || !alive(pid) || old) await rm(path, { force: true });
+      const real = realpathSync(dir);
+      if (real !== pack && !real.startsWith(pack + sep)) continue;
+      entries = readdirSync(dir, { withFileTypes: true });
     } catch {
-      // gone already
+      continue;
+    }
+    for (const e of entries) {
+      // a file of its own (a link, a folder: never followed)
+      const m = e.isFile() ? OWN.exec(e.name) : null;
+      if (!m) continue;
+      const path = join(dir, e.name);
+      const pid = Number(m[1]);
+      try {
+        const old = Date.now() - statSync(path).mtimeMs > STALE_MS;
+        if (pid === process.pid || !alive(pid) || old) await rm(path, { force: true });
+      } catch {
+        // gone already
+      }
     }
   }
 }
@@ -464,15 +491,18 @@ const textSha = (path: string) => {
 };
 
 /**
- * What a refusal was found with: the installed map, the lock's hash of the new one, and each file only
- * one of them names, as it was then (its size and when it last changed: a file put right is looked at).
+ * What a refusal was found with: the installed map, the lock's hash of the new one, each file only one
+ * of them names as it was then, and those both name that weren't there. A file is known by its size,
+ * when its bytes last changed, when it itself last changed and its inode: a file put right, even from a
+ * backup that keeps its old size and times (its change time and inode are the restore's), is looked at.
  */
 function refusalKey(packDir: string, pinned: string, have: PackMap, m: PackMap) {
   const root = rootOf(packDir, m);
-  const { gone, fresh } = renamesOf(have, m);
-  const stamps = [...gone, ...fresh].sort().map((f) => {
+  const { gone, fresh, now, was } = renamesOf(have, m);
+  const lost = now.filter((f) => was.has(f) && !existsSync(join(root, f)));
+  const stamps = [...gone, ...fresh, ...lost].sort().map((f) => {
     const st = statSync(join(root, f), { throwIfNoEntry: false });
-    return st ? `${f} ${st.size} ${st.mtimeMs}` : `${f} -`;
+    return st ? `${f} ${st.size} ${st.mtimeMs} ${st.ctimeMs} ${st.ino}` : `${f} -`;
   });
   return {
     installed: textSha(join(packDir, 'holo-pack.json')),
@@ -527,12 +557,16 @@ export async function upgradePack(
     const before = refusedBefore(packDir, pinned, installed, m);
     if (before !== null) return { refused: before, before: true };
   }
-  const lock = await lockPack(packDir);
+  const lock = await lockPack(packDir, foldersOf(packDir, [installed, m]));
   if (typeof lock === 'string') return { busy: lock };
   try {
     // the map as it is now the lock is held (another HO[LO] may have moved them meanwhile)
     const text = readFileSync(join(packDir, 'holo-pack.json'), 'utf8');
-    if (text === `${JSON.stringify(m)}\n`) return { current: true };
+    if (text === `${JSON.stringify(m)}\n`) {
+      // (the studio reads it: this one may have read the map before the other switched it)
+      await opts.switched?.(m.id);
+      return { current: true };
+    }
     const have = JSON.parse(text) as PackMap;
     const root = rootOf(packDir, m);
     // a Windows stream's bytes are copied (it has no name to give a second one): room for them first
@@ -633,7 +667,14 @@ async function tidyHeld(
 /** The old names a pack's moves left (step 5), once its lock can be had. Returns how many went. */
 export async function tidyPack(packDir: string, have: PackMap | null, opts: RenameOptions = {}): Promise<number> {
   if (!have || !existsSync(join(packDir, RENAMES_FILE))) return 0;
-  const lock = await lockPack(packDir);
+  const lock = await lockPack(
+    packDir,
+    foldersOf(
+      packDir,
+      [have],
+      movesIn(packDir).flatMap(([from, to]) => [from, to]),
+    ),
+  );
   if (typeof lock === 'string') return 0;
   try {
     return await tidyHeld(packDir, have, opts.platform ?? process.platform, opts);
@@ -662,6 +703,8 @@ interface MovesRecord {
 export class MovedFiles {
   private readonly records = new Map<string, MovesRecord>();
   private readonly checked = new Set<string>();
+  /** Files found not to be the bytes moved there, by how they were then (not read again till they change). */
+  private readonly failed = new Map<string, string>();
   private readonly said = new Set<string>();
   private readonly log: (line: string) => void;
 
@@ -724,13 +767,20 @@ export class MovedFiles {
     return rec;
   }
 
-  /** Whether a file is there with these bytes: read once, then remembered. */
+  /** Whether a file is there with these bytes: read once, then remembered (either way, while it's unchanged). */
   private ok(path: string, sha256: string): boolean {
     const key = `${sha256}\0${path}`;
     try {
-      if (!statSync(path).isFile()) return false;
+      const st = statSync(path);
+      if (!st.isFile()) return false;
       if (this.checked.has(key)) return true;
-      if (sha256Of(readFileSync(path)) !== sha256) return false;
+      const stamp = `${st.size} ${st.mtimeMs} ${st.ctimeMs} ${st.ino}`;
+      if (this.failed.get(key) === stamp) return false;
+      if (sha256Of(readFileSync(path)) !== sha256) {
+        this.failed.set(key, stamp);
+        return false;
+      }
+      this.failed.delete(key);
       this.checked.add(key);
       return true;
     } catch {

@@ -10,6 +10,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   linkSync,
   mkdirSync,
@@ -18,6 +19,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -70,6 +72,7 @@ const hooks: {
   open?: (path: string, flags: string) => Promise<FileHandle>;
   rename?: (from: string, to: string) => Promise<void>;
   read?: (path: string) => void;
+  readWhole?: (path: string) => void;
 } = {};
 vi.mock('node:fs/promises', async (importOriginal) => {
   const orig = await importOriginal<typeof import('node:fs/promises')>();
@@ -89,6 +92,10 @@ vi.mock('node:fs', async (importOriginal) => {
     createReadStream: (p: string, ...rest: unknown[]) => {
       hooks.read?.(String(p));
       return (orig.createReadStream as (...a: unknown[]) => unknown)(p, ...rest);
+    },
+    readFileSync: (p: string, ...rest: unknown[]) => {
+      hooks.readWhole?.(String(p));
+      return (orig.readFileSync as (...a: unknown[]) => unknown)(p, ...rest);
     },
   };
 });
@@ -1021,15 +1028,72 @@ describe('the details that keep it right (each fails without its guard)', () => 
     expect(await refreshMaps(packsOf(other))).toEqual([NAME]);
   });
 
-  it("never keeps a refusal for an old file that isn't there (it may come back)", async () => {
+  it("keeps a refusal for an old file that isn't there until it's back, reading and saying nothing till then", async () => {
     const third = dataDir();
     await install(third, before());
     useShippedMaps(pinned(after()));
-    rmSync(samples(third, 'strokes/dhec/sonic:tabla_dhec.wav'));
+    const dhec = samples(third, 'strokes/dhec/sonic:tabla_dhec.wav');
+    const aside = `${dhec}.kept`;
+    copyFileSync(dhec, aside);
+    rmSync(dhec);
     const why: string[] = [];
     expect(await refreshMaps(packsOf(third), said(why))).toEqual([]);
     expect(why[0]).toMatch(/strokes\/dhec\/sonic:tabla_dhec.wav isn't here/);
-    expect(existsSync(join(packsOf(third), ID, RENAMES_REFUSED))).toBe(false);
+    expect(existsSync(join(packsOf(third), ID, RENAMES_REFUSED))).toBe(true);
+    const reads: string[] = [];
+    hooks.read = (p) => reads.push(p);
+    expect(await refreshMaps(packsOf(third), said(why))).toEqual([]);
+    expect(why).toHaveLength(1);
+    expect(reads).toEqual([]);
+    // back: the next start looks, and moves them
+    copyFileSync(aside, dhec);
+    rmSync(aside);
+    expect(await refreshMaps(packsOf(third))).toEqual([NAME]);
+  });
+
+  it("keeps a refusal for a file both maps play that isn't there until it's back", async () => {
+    const data = dataDir();
+    await install(data, before());
+    useShippedMaps(pinned(after()));
+    const ge = samples(data, 'strokes/ge/tabla_ge.wav');
+    const bytes = readFileSync(ge);
+    rmSync(ge);
+    const why: string[] = [];
+    expect(await refreshMaps(packsOf(data), said(why))).toEqual([]);
+    expect(why[0]).toMatch(/1 of its files aren't here, e.g. strokes\/ge\/tabla_ge.wav/);
+    expect(await refreshMaps(packsOf(data), said(why))).toEqual([]);
+    expect(why).toHaveLength(1);
+    writeFileSync(ge, bytes);
+    expect(await refreshMaps(packsOf(data))).toEqual([NAME]);
+  });
+
+  it('looks again at a file put right from a backup that keeps its old size and times', async () => {
+    const data = dataDir();
+    await install(data, before());
+    useShippedMaps(pinned(after()));
+    const f = samples(data, 'strokes/tun/sonic:tabla_tun2.wav');
+    const good = readFileSync(f);
+    // (its times whole seconds, as a backup keeps them)
+    const t = new Date(Math.floor(Date.now() / 1000) * 1000 - 60_000);
+    utimesSync(f, t, t);
+    const st = statSync(f);
+    // damaged in place: the same size, the same time (a disk's bit rot)
+    const bad = Buffer.from(good);
+    bad[100] = (bad[100] as number) ^ 0xff;
+    writeFileSync(f, bad);
+    utimesSync(f, st.atime, st.mtime);
+    expect(await refreshMaps(packsOf(data))).toEqual([]);
+    expect(existsSync(join(packsOf(data), ID, RENAMES_REFUSED))).toBe(true);
+    // put right from a backup that keeps times (cp -p, rsync): its change time is the restore's
+    const restored = `${f}.restored`;
+    writeFileSync(restored, good);
+    utimesSync(restored, st.atime, st.mtime);
+    rmSync(f);
+    linkSync(restored, f);
+    rmSync(restored);
+    expect(statSync(f).size).toBe(st.size);
+    expect(statSync(f).mtimeMs).toBe(st.mtimeMs);
+    expect(await refreshMaps(packsOf(data))).toEqual([NAME]);
   });
 
   it("takes over a lock with this process's id that none of its runs holds (a restarted container)", async () => {
@@ -1165,10 +1229,108 @@ describe('a HO[LO] that waited for the lock', () => {
     expect(await refreshMaps(packsOf(data))).toEqual([NAME]);
     const record = readFileSync(join(packsOf(data), ID, RENAMES_FILE), 'utf8');
     const switched = vi.fn();
-    const r = await upgradePack(join(packsOf(data), ID), was, after().map as never, after().sums, 'pin', { switched });
+    const r = await upgradePack(join(packsOf(data), ID), was, after().map as never, after().sums, 'pin', {
+      switched,
+    });
     expect(r).toEqual({ current: true });
-    expect(switched).not.toHaveBeenCalled();
+    // the studio told all the same: this one may have read the old map before the other switched it
+    expect(switched).toHaveBeenCalledTimes(1);
     expect(readFileSync(join(packsOf(data), ID, RENAMES_FILE), 'utf8')).toBe(record);
     expect(existsSync(join(packsOf(data), ID, RENAMES_REFUSED))).toBe(false);
+  });
+});
+
+describe('the sweep, and an edited file', () => {
+  it('sweeps only the folders a run writes in: never a file outside the pack, through a link', async () => {
+    const data = dataDir();
+    await install(data, before());
+    useShippedMaps(pinned(after()));
+    const dir = join(packsOf(data), ID);
+    const outside = mkdtempSync(join(work, 'outside-'));
+    const dead = spawnSync(process.execPath, ['-e', '']).pid as number;
+    const put = (p: string, age = 0) => {
+      mkdirSync(dirname(p), { recursive: true });
+      writeFileSync(p, 'x');
+      if (age) utimesSync(p, new Date(Date.now() - age), new Date(Date.now() - age));
+    };
+    // the owner's files, some with names near a run's own
+    const mine = [
+      samples(data, 'strokes/dhec/my-take.wav'),
+      samples(data, 'strokes/dhec/my-take.wav.moving'),
+      samples(data, 'strokes/dhec/my-take.1-ABCDEFABCDEF.moving'),
+      samples(data, 'strokes/dhec/my-take.1-abcdefabcde.moving'),
+      join(dir, 'notes.txt'),
+    ];
+    for (const p of mine) put(p);
+    // a stopped run's (its process gone), and one long untouched
+    const left = [
+      samples(data, `strokes/na/sonic-tabla_na.wav.${dead}-0123456789ab.moving`),
+      join(dir, `holo-pack.json.${dead}-0123456789ab.moving`),
+      join(dir, `${RENAMES_FILE}.${process.ppid}-0123456789ab.moving`),
+    ];
+    put(left[0] as string);
+    put(left[1] as string);
+    put(left[2] as string, 3600_000);
+    // outside the pack, through links in it (a folder elsewhere, and a folder of it): never looked at
+    const far = join(outside, `keep.${dead}-0123456789ab.moving`);
+    put(far);
+    // (a link with a run's kind of name is no run's: runs make no links)
+    const named = samples(data, `strokes/na/x.wav.${dead}-0123456789ab.moving`);
+    symlinkSync(far, named);
+    symlinkSync(outside, samples(data, 'strokes/linked'));
+    symlinkSync(outside, join(dir, 'linked'));
+    // nor a folder its map plays from that is a link out of the pack
+    const elsewhere = mkdtempSync(join(work, 'elsewhere-'));
+    copyFileSync(samples(data, 'strokes/ge/tabla_ge.wav'), join(elsewhere, 'tabla_ge.wav'));
+    rmSync(samples(data, 'strokes/ge'), { recursive: true });
+    symlinkSync(elsewhere, samples(data, 'strokes/ge'));
+    const there = join(elsewhere, `tabla_ge.wav.${dead}-0123456789ab.moving`);
+    put(there);
+    expect(await refreshMaps(packsOf(data))).toEqual([NAME]);
+    for (const p of mine) expect(existsSync(p)).toBe(true);
+    for (const p of left) expect(existsSync(p)).toBe(false);
+    expect(existsSync(far)).toBe(true);
+    expect(existsSync(named)).toBe(true);
+    expect(existsSync(there)).toBe(true);
+  });
+
+  it('finishes at once when a pack has links back into itself', async () => {
+    const data = dataDir();
+    await install(data, before());
+    useShippedMaps(pinned(after()));
+    const dir = join(packsOf(data), ID);
+    for (const at of [dir, samples(data, 'strokes/na')]) {
+      symlinkSync('.', join(at, 'a'));
+      symlinkSync('.', join(at, 'b'));
+    }
+    const started = Date.now();
+    expect(await refreshMaps(packsOf(data))).toEqual([NAME]);
+    expect(await tidyRenamed(packsOf(data))).toBe(0);
+    expect(Date.now() - started).toBeLessThan(3000);
+  });
+
+  it('reads an edited file once, and again only once it changes', async () => {
+    const data = dataDir();
+    await install(data, before());
+    useShippedMaps(pinned(after()));
+    expect(await refreshMaps(packsOf(data))).toEqual([NAME]);
+    const na = samples(data, 'strokes/na/sonic-tabla_na.wav');
+    writeFileSync(na, 'my own stroke');
+    const packs = new Packs(packsOf(data));
+    const reads: string[] = [];
+    hooks.readWhole = (p) => {
+      if (p === na) reads.push(p);
+    };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      for (let i = 0; i < 3; i++) expect(packs.file(ID, 'strokes/na/sonic-tabla_na.wav')).toBe(na);
+      expect(reads).toHaveLength(1);
+      // edited again: read again
+      writeFileSync(na, 'my own stroke, longer');
+      expect(packs.file(ID, 'strokes/na/sonic-tabla_na.wav')).toBe(na);
+      expect(reads).toHaveLength(2);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

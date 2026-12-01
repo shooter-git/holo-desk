@@ -141,11 +141,10 @@ export async function buildApp(
   useDataDir(config.dataDir);
   const packs = new Packs(join(config.dataDir, 'packs'));
   // the installed packs whose pinned map changed (their samples didn't, or were only renamed) play by
-  // the new one; a renamed file's old name goes once the studio reads the new map
-  void refreshMaps(join(config.dataDir, 'packs'))
+  // the new one, read here as each is switched; a renamed file's old name goes after (pack-renames.ts)
+  void refreshMaps(join(config.dataDir, 'packs'), { log: (line) => console.warn(line), switched: () => packs.scan() })
     .then((names) => {
       for (const name of names) console.log(`${name}: its map is brought up to date`);
-      if (names.length) packs.scan();
       return tidyRenamed(join(config.dataDir, 'packs'));
     })
     .catch((err: unknown) =>

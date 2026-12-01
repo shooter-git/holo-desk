@@ -674,13 +674,18 @@ each pack's size first) or `pnpm packs install`, from their pinned source:
 `apps/server/src/pack-install.ts`):
 - its samples the same (the same pinned source, every file there): the new map is written, no download;
 - its files only renamed (the source the same but for its files' names, each new name's sha256 an
-  installed file's): each file is moved to its new name, no download (`apps/server/src/pack-renames.ts`).
-  Every new name is matched by sha256 before anything is written; the moves are written down; each new
-  file is a second name of its old one (a copy, checked, where it can't be: a Windows stream); then the
-  new map; then, once the studio reads it, the old names go. Stopped anywhere, the next start goes on.
-  This is how the packs whose files had a ":" in their names (on Windows, streams no copy keeps) got
-  names any computer keeps;
-- anything else is left as it was, playing the map it was installed with, for a reinstall.
+  installed file's): each file is moved to its new name, no download (`apps/server/src/pack-renames.ts`),
+  one pack at a time and one HO[LO] at a time on a pack (a lock in its folder). Every new name is
+  matched by sha256 before anything is written; the moves are written down; each new file is a second
+  name of its old one (a copy where it can't be: a Windows stream, room for it checked first), under a
+  name of that run's own until its sha256 is checked; then the new map, read by the studio; then the
+  old names go. Stopped anywhere, the next start goes on. The moves are kept: an old name asked for
+  later (a tab open across the update) is answered with its new file, and a new name only once its
+  bytes are checked. This is how the packs whose files had a ":" in their names (on Windows, streams no
+  copy keeps) got names any computer keeps;
+- anything else is left as it was, playing the map it was installed with, for a reinstall. Where a
+  rename isn't safe, the log says why, once (until the map or the lock changes);
+  `pnpm packs refresh` says it each time. No map is ever written whose files aren't all here.
 
 **Remove** (`DELETE /api/packs/:id`, or `pnpm packs remove`) frees a pack's folder. The Library first
 names the songs that play it (`GET /api/packs/:id/songs`), and clears the pack's files from this

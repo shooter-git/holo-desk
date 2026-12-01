@@ -25,7 +25,15 @@ import {
 } from '@holo/session';
 import { engine } from './engine.ts';
 import { Turns } from './files.ts';
-import { channelData, channelPcm, instrumentManifest, packFileData, pcm16, pcmChannel } from './pack-files.ts';
+import {
+  channelData,
+  channelPcm,
+  forgetInstrumentManifest,
+  instrumentManifest,
+  packFileData,
+  pcm16,
+  pcmChannel,
+} from './pack-files.ts';
 import { zonesForKeys } from './song-samples.ts';
 
 /**
@@ -278,9 +286,27 @@ export class SampleLibrary {
 
   /**
    * An instrument's samples, decoded at a context's rate and trimmed to their measured start and
-   * end (from the device's cache when it has them). Used for the live engine and for bouncing.
+   * end (from the device's cache when it has them). Used for the live engine and for bouncing. A sample
+   * missing from its pack has its map fetched again, once: a new HO[LO] may have renamed its files.
    */
   async build(
+    pack: string,
+    name: string,
+    ctx: BaseAudioContext,
+    progress?: (done: number, total: number) => void,
+    priority = 1,
+    only?: readonly number[],
+  ): Promise<SamplerSpec & { indices: number[] }> {
+    try {
+      return await this.buildOnce(pack, name, ctx, progress, priority, only);
+    } catch (err) {
+      if (!(err instanceof Error && err.message.startsWith('Missing sample'))) throw err;
+      forgetInstrumentManifest(pack, name);
+      return await this.buildOnce(pack, name, ctx, progress, priority, only);
+    }
+  }
+
+  private async buildOnce(
     pack: string,
     name: string,
     ctx: BaseAudioContext,

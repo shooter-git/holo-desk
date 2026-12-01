@@ -1,21 +1,28 @@
 /**
  * A pinned pack whose files the packs repository renamed (their bytes the same: "sonic:tabla_dhec.wav",
  * a stream on Windows, is "sonic-tabla_dhec.wav" now): where it's installed, a new HO[LO] moves each
- * file to its new name with no download, and its songs play the same to the bit. Stopped part way, the
+ * file to its new name with no download, and its songs play the same to the bit. Stopped anywhere, the
  * next start goes on; a file that isn't the one pinned is never moved; anything it can't do safely is
- * left as it was, the installed map playing. An install from scratch gets the new names.
+ * left as it was, the installed map playing, and said once. One HO[LO] at a time on a pack. An old name
+ * asked for after (a tab open across the update) is still answered. An install from scratch gets the
+ * new names. Each guard has a test that fails without it.
  */
+import { spawnSync } from 'node:child_process';
 import {
+  chmodSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
+import type { FileHandle } from 'node:fs/promises';
+import { hostname, tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { encodeWav, renderSession } from '@holo/engine';
 import { dataFolderSource } from '@holo/engine/node';
@@ -39,16 +46,55 @@ import {
   mismatchedFiles,
   packFiles,
   refreshMaps,
+  refreshPack,
   tidyRenamed,
   useShippedMaps,
 } from '../src/pack-install.ts';
-import { RENAMES_FILE, sameButNames } from '../src/pack-renames.ts';
+import {
+  type Move,
+  RENAMES_FILE,
+  RENAMES_LOCK,
+  RENAMES_REFUSED,
+  type RenameOptions,
+  sameButNames,
+  writeMoves,
+} from '../src/pack-renames.ts';
+import { Packs } from '../src/packs.ts';
+
+/** Hooks on the file calls pack-renames.ts makes (none: the real ones). */
+const hooks: {
+  link?: (src: string, dest: string) => Promise<void>;
+  open?: (path: string, flags: string) => Promise<FileHandle>;
+  read?: (path: string) => void;
+} = {};
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('node:fs/promises')>();
+  return {
+    ...orig,
+    default: orig,
+    link: (s: string, d: string) => (hooks.link ? hooks.link(s, d) : orig.link(s, d)),
+    open: (p: string, flags: string, mode?: number) => (hooks.open ? hooks.open(p, flags) : orig.open(p, flags, mode)),
+  };
+});
+vi.mock('node:fs', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('node:fs')>();
+  return {
+    ...orig,
+    default: orig,
+    createReadStream: (p: string, ...rest: unknown[]) => {
+      hooks.read?.(String(p));
+      return (orig.createReadStream as (...a: unknown[]) => unknown)(p, ...rest);
+    },
+  };
+});
+const realFs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
 
 const work = mkdtempSync(join(tmpdir(), 'holo-pack-renames-'));
 afterAll(() => rmSync(work, { recursive: true, force: true }));
 afterEach(() => {
   useShippedMaps(undefined);
   vi.unstubAllGlobals();
+  for (const k of Object.keys(hooks)) delete hooks[k as keyof typeof hooks];
 });
 let n = 0;
 const dataDir = () => {
@@ -89,8 +135,10 @@ const DOWNLOADS = new Map(STROKES.flatMap(([, , takes]) => takes.map(([t, hz]) =
 const OLD = (download: string) => download.slice(download.lastIndexOf('/') + 1).replace(/\.wav$/, '');
 const NEW = (download: string) => OLD(download).replace(/:/g, '-');
 
+type Pin = { map: PackManifest; sums: Record<string, string> };
+
 /** The pack as the packs repository maps it, its files named by `name`, and their sha256. */
-function tabla(name: (download: string) => string): { map: PackManifest; sums: Record<string, string> } {
+function tabla(name: (download: string) => string, id = ID): Pin {
   const files: Record<string, MixRecipe> = {};
   const sums: Record<string, string> = {};
   const zones: Record<string, unknown>[] = [];
@@ -122,8 +170,8 @@ function tabla(name: (download: string) => string): { map: PackManifest; sums: R
   const map = {
     format: 'holo-pack',
     version: 1,
-    id: ID,
-    name: 'Tabla, for the tests',
+    id,
+    name: id === ID ? 'Tabla, for the tests' : `Tabla ${id}, for the tests`,
     license: 'CC0-1.0',
     credit: 'Tones made for the tests',
     source: {
@@ -152,23 +200,21 @@ function tabla(name: (download: string) => string): { map: PackManifest; sums: R
   } as unknown as PackManifest;
   return { map, sums };
 }
-const before = () => tabla(OLD);
-const after = () => tabla(NEW);
+const before = (id = ID) => tabla(OLD, id);
+const after = (id = ID) => tabla(NEW, id);
+const NAME = 'Tabla, for the tests';
 
-/** The packs repository at a commit pinning this map of the pack. */
-function pinned({ map, sums }: { map: PackManifest; sums: Record<string, string> }): PackMaps {
-  const commit = sha256(Buffer.from(JSON.stringify(map))).slice(0, 40);
-  const texts = new Map([
-    [`packs/${ID}/pack.json`, `${JSON.stringify(map, null, 1)}\n`],
-    [`packs/${ID}/files.sha256`, formatChecksums(sums)],
-  ]);
-  const lock: PackLock = {
-    format: 'holo-packs-lock',
-    version: 1,
-    repo: 'test/packs',
-    commit,
-    packs: { [ID]: packSha256(pinPack(map, sums)) },
-  };
+/** The packs repository at a commit pinning these maps. */
+function pinned(...pins: Pin[]): PackMaps {
+  const commit = sha256(Buffer.from(JSON.stringify(pins.map((p) => p.map)))).slice(0, 40);
+  const texts = new Map<string, string>();
+  const packs: Record<string, string> = {};
+  for (const { map, sums } of pins) {
+    texts.set(`packs/${map.id}/pack.json`, `${JSON.stringify(map, null, 1)}\n`);
+    texts.set(`packs/${map.id}/files.sha256`, formatChecksums(sums));
+    packs[map.id] = packSha256(pinPack(map, sums));
+  }
+  const lock: PackLock = { format: 'holo-packs-lock', version: 1, repo: 'test/packs', commit, packs };
   return new PackMaps(lock, null, async (url: string) => {
     const text = texts.get(url.replace(`https://raw.githubusercontent.com/test/packs/${commit}/`, ''));
     return { ok: text !== undefined, status: text === undefined ? 404 : 200, text: async () => text ?? '' };
@@ -188,24 +234,30 @@ function host(): string[] {
 }
 
 /** The pack installed (downloaded and made, as `pnpm packs install` does) under this map of it. */
-async function install(data: string, pin: ReturnType<typeof tabla>): Promise<void> {
+async function install(data: string, pin: Pin): Promise<void> {
   useShippedMaps(pinned(pin));
   host();
-  const r = await installPack(join(data, 'packs'), ID);
+  const r = await installPack(join(data, 'packs'), pin.map.id);
   expect(r).toMatchObject({ present: packFiles(pin.map as never).length, checked: true, wrong: [] });
   vi.unstubAllGlobals();
 }
 
-/** Every file in the pack's folder, by its path there. */
-function listing(data: string): string[] {
-  const dir = join(data, 'packs', ID);
+/** Every file in the pack's folder, by its path there (its moves' record, lock and refusal aside). */
+function listing(data: string, id = ID): string[] {
+  const dir = join(data, 'packs', id);
   return readdirSync(dir, { recursive: true, withFileTypes: true })
     .filter((e) => e.isFile())
     .map((e) => relative(dir, join(e.parentPath, e.name)))
+    .filter((f) => ![RENAMES_FILE, RENAMES_LOCK, RENAMES_REFUSED].includes(f))
     .sort();
 }
-const samples = (data: string, file: string) => join(data, 'packs', ID, 'samples', file);
-const mapText = (data: string) => readFileSync(join(data, 'packs', ID, 'holo-pack.json'), 'utf8');
+const packsOf = (data: string) => join(data, 'packs');
+const samples = (data: string, file: string, id = ID) => join(data, 'packs', id, 'samples', file);
+const mapText = (data: string, id = ID) => readFileSync(join(data, 'packs', id, 'holo-pack.json'), 'utf8');
+const zoneFiles = (data: string) => [
+  ...new Set((installedPack(packsOf(data), ID)?.instruments ?? []).flatMap((i) => i.zones.map((z) => z.file))),
+];
+const leftovers = (data: string) => listing(data).filter((f) => f.endsWith('.moving'));
 
 /** A song striking every stroke, each take in turn. */
 function song(): Project {
@@ -239,37 +291,76 @@ const loudest = (chs: Float32Array[]) => Math.max(...chs.map((c) => c.reduce((m,
 
 const OLD_FILES = Object.keys(before().sums).sort();
 const NEW_FILES = Object.keys(after().sums).sort();
+const RENAMED = OLD_FILES.filter((f) => f.includes(':'));
+const AS_FILES = ['holo-pack.json', ...NEW_FILES.map((f) => `samples/${f}`)].sort();
+const WIN = { platform: 'win32' as const };
+const said = (lines: string[]): RenameOptions => ({ log: (l) => lines.push(l) });
 
 describe('a pack whose files were renamed, installed under its old names', () => {
   it('has them moved to their new names with no download, and plays the same to the bit', async () => {
     const data = dataDir();
     await install(data, before());
-    expect(OLD_FILES.filter((f) => f.includes(':'))).toHaveLength(4);
+    expect(RENAMED).toHaveLength(4);
     const was = await render(data);
     expect(loudest(was)).toBeGreaterThan(0.05);
     const oldBytes = Object.fromEntries(OLD_FILES.map((f) => [f, readFileSync(samples(data, f))]));
-
-    useShippedMaps(pinned(after()));
     const asked = host();
-    expect(await refreshMaps(join(data, 'packs'))).toEqual(['Tabla, for the tests']);
-    // the new map, its files all here: each a second name of its old file (nothing copied), not one download
-    expect(installedPack(join(data, 'packs'), ID)).toEqual(after().map);
-    for (const [f, sha] of Object.entries(after().sums)) expect(sha256(readFileSync(samples(data, f)))).toBe(sha);
-    const dhec = 'strokes/dhec/sonic-tabla_dhec.wav';
-    expect(statSync(samples(data, dhec)).ino).toBe(statSync(samples(data, 'strokes/dhec/sonic:tabla_dhec.wav')).ino);
+    useShippedMaps(pinned(after()));
+    // each new file a second name of its old one (nothing copied); the studio told before the old names go
+    const shared: boolean[] = [];
+    const seen: string[] = [];
+    const opts: RenameOptions = {
+      placed: (f) => {
+        const old = f.replace('sonic-', 'sonic:');
+        shared.push(statSync(samples(data, f)).ino === statSync(samples(data, old)).ino);
+      },
+      switched: (id) => {
+        seen.push(id);
+        expect(installedPack(packsOf(data), ID)).toEqual(after().map);
+        for (const f of RENAMED) expect(existsSync(samples(data, f))).toBe(true);
+      },
+    };
+    expect(await refreshMaps(packsOf(data), opts)).toEqual([NAME]);
+    expect(shared).toEqual([true, true, true, true]);
+    expect(seen).toEqual([ID]);
     expect(asked).toEqual([]);
-    // the old names go once the studio reads the new map
-    expect(await tidyRenamed(join(data, 'packs'))).toBe(4);
-    expect(listing(data)).toEqual(['holo-pack.json', ...NEW_FILES.map((f) => `samples/${f}`)].sort());
-    expect(mismatchedFiles(join(data, 'packs'), after().map as never)).toEqual([]);
-    for (const [f, sha] of Object.entries(after().sums)) expect(sha256(readFileSync(samples(data, f)))).toBe(sha);
-    // the bytes are the ones it had
+    // the new map, its files, and the old names gone
+    expect(installedPack(packsOf(data), ID)).toEqual(after().map);
+    expect(listing(data)).toEqual(AS_FILES);
+    expect(mismatchedFiles(packsOf(data), after().map as never)).toEqual([]);
     for (const f of OLD_FILES) expect(readFileSync(samples(data, f.replace(/:/g, '-')))).toEqual(oldBytes[f]);
     expect(difference(was, await render(data))).toBe(0);
+    // the moves are kept (an old name is still answered); and once current, nothing more to do or read
+    expect(existsSync(join(packsOf(data), ID, RENAMES_FILE))).toBe(true);
+    expect(existsSync(join(packsOf(data), ID, RENAMES_LOCK))).toBe(false);
+    const reads: string[] = [];
+    hooks.read = (p) => reads.push(p);
+    expect(await refreshMaps(packsOf(data))).toEqual([]);
+    expect(await tidyRenamed(packsOf(data))).toBe(0);
+    expect(reads).toEqual([]);
+  });
 
-    // and once current, nothing more to do
-    expect(await refreshMaps(join(data, 'packs'))).toEqual([]);
-    expect(await tidyRenamed(join(data, 'packs'))).toBe(0);
+  it('is done one pack at a time: moved, switched, told and tidied before the next', async () => {
+    const data = dataDir();
+    await install(data, before());
+    await install(data, before('tabla-two'));
+    useShippedMaps(pinned(after(), after('tabla-two')));
+    const switched: string[] = [];
+    let checked = 0;
+    const opts: RenameOptions = {
+      placed: () => {
+        // by the second pack's files, the first pack's old names are gone
+        if (switched.length !== 1) return;
+        checked++;
+        for (const f of RENAMED) expect(existsSync(samples(data, f, switched[0]))).toBe(false);
+      },
+      switched: (id) => {
+        switched.push(id);
+      },
+    };
+    expect((await refreshMaps(packsOf(data), opts)).sort()).toEqual(['Tabla tabla-two, for the tests', NAME].sort());
+    expect(switched).toHaveLength(2);
+    expect(checked).toBe(4);
   });
 
   it('goes on where it stopped: part way through its files, or after its map before the old names went', async () => {
@@ -278,50 +369,222 @@ describe('a pack whose files were renamed, installed under its old names', () =>
     const was = await render(data);
     const oldMap = mapText(data);
     useShippedMaps(pinned(after()));
+    const lines: string[] = [];
 
     // stopped after its second file
     let placed = 0;
     const stop = (file: string) => {
       if (++placed === 2) throw new Error(`stopped at ${file}`);
     };
-    expect(await refreshMaps(join(data, 'packs'), { placed: stop })).toEqual([]);
+    expect(await refreshMaps(packsOf(data), { ...said(lines), placed: stop })).toEqual([]);
+    expect(lines).toEqual([expect.stringMatching(/^Tabla, for the tests: moving its files .* stopped \(stopped at/)]);
     // the map is the old one, every old name there: it plays as it did
     expect(mapText(data)).toBe(oldMap);
     for (const f of OLD_FILES) expect(existsSync(samples(data, f))).toBe(true);
     expect(NEW_FILES.filter((f) => existsSync(samples(data, f))).length).toBe(3);
-    expect(existsSync(join(data, 'packs', ID, RENAMES_FILE))).toBe(true);
-    expect(await tidyRenamed(join(data, 'packs'))).toBe(0);
+    expect(await tidyRenamed(packsOf(data))).toBe(0);
     expect(difference(was, await render(data))).toBe(0);
+    expect(leftovers(data)).toEqual([]);
+    expect(existsSync(join(packsOf(data), ID, RENAMES_LOCK))).toBe(false);
 
-    // the next start goes on (the two there already are checked)
-    expect(await refreshMaps(join(data, 'packs'))).toEqual(['Tabla, for the tests']);
-    expect(installedPack(join(data, 'packs'), ID)).toEqual(after().map);
-
-    // stopped after its map, before the old names went; and a disk lost one of the new files
+    // the next start goes on, and stops after the map is switched (the studio's rescan fails)
+    expect(
+      await refreshMaps(packsOf(data), {
+        switched: () => {
+          throw new Error('the studio is gone');
+        },
+      }),
+    ).toEqual([]);
+    expect(installedPack(packsOf(data), ID)).toEqual(after().map);
+    for (const f of RENAMED) expect(existsSync(samples(data, f))).toBe(true);
+    // and a disk lost one of the new files
     rmSync(samples(data, 'strokes/na/sonic-tabla_na.wav'));
-    expect(existsSync(samples(data, 'strokes/na/sonic:tabla_na.wav'))).toBe(true);
-    expect(await tidyRenamed(join(data, 'packs'))).toBe(4);
-    // it was made again from its old one before that went
-    expect(listing(data)).toEqual(['holo-pack.json', ...NEW_FILES.map((f) => `samples/${f}`)].sort());
+
+    // the next start makes it again from its old one, then lets the old names go
+    expect(await refreshMaps(packsOf(data))).toEqual([]);
+    expect(listing(data)).toEqual(AS_FILES);
     for (const [f, sha] of Object.entries(after().sums)) expect(sha256(readFileSync(samples(data, f)))).toBe(sha);
     expect(difference(was, await render(data))).toBe(0);
   });
 
-  it("never moves a file that isn't the one pinned, or over another file: the pack stays as it was", async () => {
+  it('stopped during a copy, leaves nothing of its own and the old files whole; the next start finishes', async () => {
+    const data = dataDir();
+    await install(data, before());
+    const oldBytes = Object.fromEntries(OLD_FILES.map((f) => [f, readFileSync(samples(data, f))]));
+    const oldMap = mapText(data);
+    useShippedMaps(pinned(after()));
+    // the third copy is stopped half written (the process killed, or the disk full)
+    let copies = 0;
+    hooks.open = async (p, flags) => {
+      const fh = await realFs.open(p, flags);
+      if (!p.endsWith('.moving') || !p.includes(join('samples', 'strokes')) || ++copies !== 3) return fh;
+      return new Proxy(fh, {
+        get(t, k) {
+          if (k === 'writeFile')
+            return async (bytes: Uint8Array) => {
+              await t.write(bytes.subarray(0, bytes.length >> 1));
+              throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
+            };
+          const v = Reflect.get(t, k);
+          return typeof v === 'function' ? v.bind(t) : v;
+        },
+      });
+    };
+    const lines: string[] = [];
+    expect(await refreshMaps(packsOf(data), { ...WIN, ...said(lines) })).toEqual([]);
+    expect(lines[0]).toMatch(/ENOSPC/);
+    expect(copies).toBe(3);
+    // its own half-written copy went; the old map plays its old files, each whole
+    expect(leftovers(data)).toEqual([]);
+    expect(mapText(data)).toBe(oldMap);
+    for (const f of OLD_FILES) expect(readFileSync(samples(data, f))).toEqual(oldBytes[f]);
+    delete hooks.open;
+    expect(await refreshMaps(packsOf(data), WIN)).toEqual([NAME]);
+    for (const [f, sha] of Object.entries(after().sums)) expect(sha256(readFileSync(samples(data, f)))).toBe(sha);
+  });
+
+  it('goes on past what another run left (a half-written copy, a second name of an old file), and leaves it be', async () => {
     const data = dataDir();
     await install(data, before());
     useShippedMaps(pinned(after()));
-    // one of its files isn't the one HO[LO] pins
+    // what a stopped run of an older HO[LO] left beside two new names
+    writeFileSync(`${samples(data, 'strokes/na/sonic-tabla_na.wav')}.moving`, 'half');
+    linkSync(
+      samples(data, 'strokes/tun/sonic:tabla_tun1.wav'),
+      `${samples(data, 'strokes/tun/sonic-tabla_tun1.wav')}.moving`,
+    );
+    const tun1 = readFileSync(samples(data, 'strokes/tun/sonic:tabla_tun1.wav'));
+    expect(await refreshMaps(packsOf(data), WIN)).toEqual([NAME]);
+    expect(readFileSync(samples(data, 'strokes/tun/sonic-tabla_tun1.wav'))).toEqual(tun1);
+    for (const [f, sha] of Object.entries(after().sums)) expect(sha256(readFileSync(samples(data, f)))).toBe(sha);
+    // another run's: never this one's to remove (it may be going still)
+    expect(readFileSync(`${samples(data, 'strokes/na/sonic-tabla_na.wav')}.moving`, 'utf8')).toBe('half');
+  });
+
+  it('only gives a copy its name once its sha256 is the one pinned', async () => {
+    const data = dataDir();
+    await install(data, before());
+    const oldMap = mapText(data);
+    useShippedMaps(pinned(after()));
+    // a copy written wrong (a disk's error): the bytes that land aren't the ones read
+    hooks.open = async (p, flags) => {
+      const fh = await realFs.open(p, flags);
+      if (!p.endsWith('.moving') || !p.includes('sonic-tabla_dhec')) return fh;
+      return new Proxy(fh, {
+        get(t, k) {
+          if (k === 'writeFile')
+            return async (bytes: Uint8Array) => {
+              const wrong = Buffer.from(bytes);
+              wrong[100] = (wrong[100] as number) ^ 1;
+              await t.writeFile(wrong);
+            };
+          const v = Reflect.get(t, k);
+          return typeof v === 'function' ? v.bind(t) : v;
+        },
+      });
+    };
+    const lines: string[] = [];
+    expect(await refreshMaps(packsOf(data), { ...WIN, ...said(lines) })).toEqual([]);
+    expect(lines[0]).toMatch(/sonic-tabla_dhec.wav, copied, isn't the file HO\[LO\] pins/);
+    expect(existsSync(samples(data, 'strokes/dhec/sonic-tabla_dhec.wav'))).toBe(false);
+    expect(mapText(data)).toBe(oldMap);
+    expect(leftovers(data)).toEqual([]);
+  });
+
+  it('never switches the map while a file it plays is missing', async () => {
+    const data = dataDir();
+    await install(data, before());
+    const oldMap = mapText(data);
+    useShippedMaps(pinned(after()));
+    // a file both maps play goes while the others move (a cleaner, a disk)
+    const lines: string[] = [];
+    const placed = () => rmSync(samples(data, 'strokes/ge/tabla_ge.wav'), { force: true });
+    expect(await refreshMaps(packsOf(data), { ...said(lines), placed })).toEqual([]);
+    expect(lines[0]).toMatch(/strokes\/ge\/tabla_ge.wav went missing/);
+    expect(mapText(data)).toBe(oldMap);
+    for (const f of RENAMED) expect(existsSync(samples(data, f))).toBe(true);
+  });
+
+  it('on Windows, copies each stream to its file, then lets go of the empty file that held them', async () => {
+    // On Windows "strokes/tun/sonic:tabla_tun1.wav" is the stream "tabla_tun1.wav" of an empty file
+    // "strokes/tun/sonic". Here (no streams) that's a file of that name, and the empty file beside it.
+    const data = dataDir();
+    await install(data, before());
+    const was = await render(data);
+    const holders = [...new Set(RENAMED.map((f) => f.slice(0, f.indexOf(':'))))];
+    for (const h of holders) writeFileSync(samples(data, h), '');
+    useShippedMaps(pinned(after()));
+    // a stream has no name to give a second one: none is asked for
+    const linked: string[] = [];
+    hooks.link = async (s, d) => {
+      linked.push(d);
+      return realFs.link(s, d);
+    };
+    const copied: string[] = [];
+    expect(await refreshMaps(packsOf(data), { ...WIN, placed: (f) => copied.push(f) })).toEqual([NAME]);
+    expect(linked).toEqual([]);
+    expect(copied).toHaveLength(4);
+    for (const f of NEW_FILES.filter((x) => x.includes('sonic-'))) expect(statSync(samples(data, f)).nlink).toBe(1);
+    for (const [f, sha] of Object.entries(after().sums)) expect(sha256(readFileSync(samples(data, f)))).toBe(sha);
+    // the empty files went (on Windows their streams with them)
+    for (const h of holders) expect(existsSync(samples(data, h))).toBe(false);
+    expect(difference(was, await render(data))).toBe(0);
+  });
+
+  it('on Windows, waits for room on its disk before copying, and tries again at the next start', async () => {
+    const data = dataDir();
+    await install(data, before());
+    const oldMap = mapText(data);
+    const files = listing(data);
+    useShippedMaps(pinned(after()));
+    const lines: string[] = [];
+    expect(await refreshMaps(packsOf(data), { ...WIN, ...said(lines), free: async () => 1000 })).toEqual([]);
+    expect(lines[0]).toMatch(/hasn't room for the copies/);
+    expect(mapText(data)).toBe(oldMap);
+    expect(listing(data)).toEqual(files);
+    // not a refusal: the next start, with room, moves them
+    expect(existsSync(join(packsOf(data), ID, RENAMES_REFUSED))).toBe(false);
+    expect(await refreshMaps(packsOf(data), { ...WIN, free: async () => 1e12 })).toEqual([NAME]);
+  });
+});
+
+describe('a rename that is not safe: the pack plays its installed map, and it is said once', () => {
+  it("never moves a file that isn't the one pinned, or over another file", async () => {
+    const data = dataDir();
+    await install(data, before());
+    useShippedMaps(pinned(after()));
+    // one of its files isn't the one HO[LO] pins (edited by its owner, or a disk's error)
     const odd = samples(data, 'strokes/tun/sonic:tabla_tun2.wav');
     writeFileSync(odd, 'not the stroke');
     const oldMap = mapText(data);
     const files = listing(data);
-    expect(await refreshMaps(join(data, 'packs'))).toEqual([]);
-    expect(await tidyRenamed(join(data, 'packs'))).toBe(0);
+    const lines: string[] = [];
+    expect(await refreshMaps(packsOf(data), said(lines))).toEqual([]);
+    expect(await tidyRenamed(packsOf(data))).toBe(0);
     // nothing moved, nothing made, nothing gone: not even the files that are right
     expect(mapText(data)).toBe(oldMap);
     expect(listing(data)).toEqual(files);
     expect(readFileSync(odd, 'utf8')).toBe('not the stroke');
+    expect(lines).toEqual([
+      expect.stringMatching(
+        /^Tabla, for the tests: its files weren't moved .*no file here is strokes\/tun\/sonic-tabla_tun2.wav's bytes.*pnpm packs install tabla-test/,
+      ),
+    ]);
+
+    // said once: the next start reads none of its files for it, until its map or the lock changes (the
+    // command line says it again, still reading none)
+    const reads: string[] = [];
+    hooks.read = (p) => reads.push(p);
+    expect(await refreshMaps(packsOf(data), said(lines))).toEqual([]);
+    expect(lines).toHaveLength(1);
+    const again: string[] = [];
+    expect(await refreshMaps(packsOf(data), { ...said(again), again: true })).toEqual([]);
+    expect(again).toEqual(lines);
+    expect(reads).toEqual([]);
+    useShippedMaps(pinned({ ...after(), map: { ...after().map, credit: 'A newer credit' } as PackManifest }));
+    expect(await refreshMaps(packsOf(data), said(lines))).toEqual([]);
+    expect(lines).toHaveLength(2);
+    expect(reads.length).toBeGreaterThan(0);
 
     // its files right again, but something else under one of the new names: never replaced
     const other = dataDir();
@@ -330,21 +593,24 @@ describe('a pack whose files were renamed, installed under its old names', () =>
     const there = samples(other, 'strokes/na/sonic-tabla_na.wav');
     writeFileSync(there, 'a file of yours');
     const otherFiles = listing(other);
-    expect(await refreshMaps(join(other, 'packs'))).toEqual([]);
+    expect(await refreshMaps(packsOf(other), said(lines))).toEqual([]);
+    expect(lines[2]).toMatch(/sonic-tabla_na.wav is there already/);
     expect(listing(other)).toEqual(otherFiles);
     expect(readFileSync(there, 'utf8')).toBe('a file of yours');
   });
 
-  it('leaves a rename it cannot do safely as it was: names one only by case, or a source that changed', async () => {
+  it('leaves a rename only by case, or a source that changed otherwise, as it was', async () => {
     // "Tabla_na.wav" to "tabla_na.wav" is one file where case doesn't count (Windows, macOS)
     const upper = (d: string) => NEW(d).replace(/tabla/, 'Tabla');
     const data = dataDir();
     await install(data, tabla(upper));
     useShippedMaps(pinned(after()));
     const files = listing(data);
-    expect(await refreshMaps(join(data, 'packs'))).toEqual([]);
+    const lines: string[] = [];
+    expect(await refreshMaps(packsOf(data), said(lines))).toEqual([]);
+    expect(lines[0]).toMatch(/renamed only by case/);
     expect(listing(data)).toEqual(files);
-    expect(installedPack(join(data, 'packs'), ID)).toEqual(tabla(upper).map);
+    expect(installedPack(packsOf(data), ID)).toEqual(tabla(upper).map);
 
     // what a file is made from changed too: its bytes may have, so it waits for a reinstall
     const a = before().map.source as unknown as { files: Record<string, MixRecipe> };
@@ -358,25 +624,317 @@ describe('a pack whose files were renamed, installed under its old names', () =>
     expect(sameButNames({ kind: 'git', url: 'x' } as never, { kind: 'git', url: 'x' } as never)).toBe(false);
   });
 
-  it('on Windows, copies each stream to its file, then lets go of the empty file that held them', async () => {
-    // On Windows "strokes/tun/sonic:tabla_tun1.wav" is the stream "tabla_tun1.wav" of an empty file
-    // "strokes/tun/sonic". Here (no streams) that's a file of that name, and the empty file beside it.
+  it('a read-only pack folder: nothing changes, and it plays its old map', async () => {
     const data = dataDir();
     await install(data, before());
-    const was = await render(data);
-    const hosts = [...new Set(OLD_FILES.filter((f) => f.includes(':')).map((f) => f.slice(0, f.indexOf(':'))))];
-    for (const h of hosts) writeFileSync(samples(data, h), '');
+    const dir = join(packsOf(data), ID);
+    const all = [
+      dir,
+      ...readdirSync(dir, { recursive: true, withFileTypes: true })
+        .filter((e) => e.isDirectory())
+        .map((e) => join(e.parentPath, e.name)),
+    ];
+    for (const d of all) chmodSync(d, 0o555);
+    try {
+      useShippedMaps(pinned(after()));
+      const lines: string[] = [];
+      expect(await refreshMaps(packsOf(data), said(lines))).toEqual([]);
+      expect(lines[0]).toMatch(/its folder can't be written/);
+      expect(await tidyRenamed(packsOf(data))).toBe(0);
+      expect(zoneFiles(data).every((f) => existsSync(samples(data, f)))).toBe(true);
+      expect(zoneFiles(data).some((f) => f.includes(':'))).toBe(true);
+    } finally {
+      for (const d of all) chmodSync(d, 0o755);
+    }
+  });
+});
+
+describe('one HO[LO] at a time on a pack (a second server, a refresh while one starts)', () => {
+  it('leaves a pack another HO[LO] is moving to it, and takes over a lock left by one that stopped', async () => {
+    const data = dataDir();
+    await install(data, before());
     useShippedMaps(pinned(after()));
-    const win = { platform: 'win32' as const };
-    expect(await refreshMaps(join(data, 'packs'), win)).toEqual(['Tabla, for the tests']);
-    // a stream has no name to give a second one: its bytes were read, written and checked
-    for (const f of NEW_FILES.filter((x) => x.includes('sonic-'))) expect(statSync(samples(data, f)).nlink).toBe(1);
-    for (const [f, sha] of Object.entries(after().sums)) expect(sha256(readFileSync(samples(data, f)))).toBe(sha);
-    expect(await tidyRenamed(join(data, 'packs'), win)).toBe(4);
-    // the empty files went (on Windows their streams with them)
-    for (const h of hosts) expect(existsSync(samples(data, h))).toBe(false);
-    expect(existsSync(join(data, 'packs', ID, RENAMES_FILE))).toBe(false);
-    expect(difference(was, await render(data))).toBe(0);
+    const lock = join(packsOf(data), ID, RENAMES_LOCK);
+    const oldMap = mapText(data);
+    const lines: string[] = [];
+    // held by a HO[LO] that's still going (this process stands in for it)
+    writeFileSync(lock, JSON.stringify({ pid: process.pid, host: hostname(), started: Date.now() }));
+    expect(await refreshMaps(packsOf(data), said(lines))).toEqual([]);
+    expect(lines[0]).toMatch(/another HO\[LO\] \(process \d+\) is moving its files/);
+    expect(mapText(data)).toBe(oldMap);
+    // on another computer (a container on the same folder), not long ago: still held
+    writeFileSync(lock, JSON.stringify({ pid: 1, host: 'elsewhere', started: Date.now() }));
+    expect(await refreshMaps(packsOf(data))).toEqual([]);
+    expect(readFileSync(lock, 'utf8')).toContain('elsewhere');
+    // its process gone, here: taken over
+    const gone = spawnSync(process.execPath, ['-e', '']).pid as number;
+    writeFileSync(lock, JSON.stringify({ pid: gone, host: hostname(), started: Date.now() }));
+    expect(await refreshMaps(packsOf(data))).toEqual([NAME]);
+    expect(existsSync(lock)).toBe(false);
+
+    // elsewhere and not touched for long (a container that stopped): taken over too
+    const other = dataDir();
+    await install(other, before());
+    useShippedMaps(pinned(after()));
+    const stale = join(packsOf(other), ID, RENAMES_LOCK);
+    writeFileSync(stale, JSON.stringify({ pid: 1, host: 'elsewhere', started: 0 }));
+    utimesSync(stale, new Date(Date.now() - 3600_000), new Date(Date.now() - 3600_000));
+    expect(await refreshMaps(packsOf(other))).toEqual([NAME]);
+  });
+
+  it('two at once: one moves the files, the other leaves them, and no installed file is ever written into', async () => {
+    const data = dataDir();
+    await install(data, before());
+    useShippedMaps(pinned(after()));
+    const oldBytes = Object.fromEntries(OLD_FILES.map((f) => [f, readFileSync(samples(data, f))]));
+    // every file opened for writing: a new one, never one that's there (another run's second name of an old file)
+    const writes: string[] = [];
+    hooks.open = async (p, flags) => {
+      if (flags !== 'r') writes.push(flags);
+      return realFs.open(p, flags);
+    };
+    // the link step slowed, so the two overlap
+    hooks.link = async (s, d) => {
+      await new Promise((r) => setTimeout(r, 5));
+      return realFs.link(s, d);
+    };
+    const linesA: string[] = [];
+    const linesB: string[] = [];
+    const [a, b] = await Promise.all([
+      refreshMaps(packsOf(data), { ...WIN, ...said(linesA) }),
+      refreshMaps(packsOf(data), said(linesB)),
+    ]);
+    expect([...a, ...b]).toEqual([NAME]);
+    expect([...linesA, ...linesB]).toEqual([expect.stringMatching(/another HO\[LO\] .* is moving its files/)]);
+    expect(writes.length).toBeGreaterThan(0);
+    expect(new Set(writes)).toEqual(new Set(['wx']));
+    for (const f of OLD_FILES) expect(readFileSync(samples(data, f.replace(/:/g, '-')))).toEqual(oldBytes[f]);
+    expect(await refreshMaps(packsOf(data))).toEqual([]);
+    expect(leftovers(data)).toEqual([]);
+  });
+});
+
+describe('`pnpm packs refresh`', () => {
+  it("never writes a map naming files that aren't here: a pack whose rename was refused plays its old names", async () => {
+    const data = dataDir();
+    await install(data, before());
+    writeFileSync(samples(data, 'strokes/tun/sonic:tabla_tun2.wav'), 'not the stroke');
+    useShippedMaps(pinned(after()));
+    // what packs-cli.ts does for `refresh`; and refreshPack itself, asked for the new map
+    await refreshMaps(packsOf(data));
+    await tidyRenamed(packsOf(data));
+    expect(refreshPack(packsOf(data), after().map as never)).toBe(false);
+    expect(zoneFiles(data).filter((f) => !existsSync(samples(data, f)))).toEqual([]);
+    expect(installedPack(packsOf(data), ID)).toEqual(before().map);
+    // a map whose samples are the same and all here: written
+    const same = { ...before().map, credit: 'A newer credit' } as PackManifest;
+    expect(refreshPack(packsOf(data), same as never)).toBe(true);
+    // nor one whose samples changed (its source), though every name it plays is here
+    const remade = structuredClone(before().map) as unknown as { source: { files: Record<string, MixRecipe> } };
+    (remade.source.files['strokes/ge/tabla_ge.wav'] as MixRecipe).fadeOut = 32;
+    expect(refreshPack(packsOf(data), remade as never)).toBe(false);
+    expect(installedPack(packsOf(data), ID)).toEqual(same);
+    // nor one naming a file that's gone, though its source is the same
+    rmSync(samples(data, 'strokes/ge/tabla_ge.wav'));
+    expect(refreshPack(packsOf(data), before().map as never)).toBe(false);
+  });
+});
+
+describe('an old name asked for after the update (a studio tab open across it, a server not told)', () => {
+  it('is answered with its new file, the same bytes; a new name only once its bytes are checked', async () => {
+    const data = dataDir();
+    await install(data, before());
+    // the server running (its Packs read at start), a tab that read the old instrument map
+    const packs = new Packs(packsOf(data));
+    const tabMap = zoneFiles(data);
+    const oldBytes = Object.fromEntries(tabMap.map((f) => [f, readFileSync(samples(data, f))]));
+    expect(tabMap.every((f) => packs.file(ID, f) !== null)).toBe(true);
+    // a `pnpm packs refresh` that didn't reach it (another port): its map stays the old one
+    useShippedMaps(pinned(after()));
+    expect(await refreshMaps(packsOf(data))).toEqual([NAME]);
+    for (const f of RENAMED) expect(existsSync(samples(data, f))).toBe(false);
+    for (const f of tabMap) {
+      const path = packs.file(ID, f);
+      expect(path).not.toBeNull();
+      expect(readFileSync(path as string)).toEqual(oldBytes[f]);
+    }
+    // and once it reads the new map, the new names
+    packs.scan();
+    for (const f of NEW_FILES) expect(packs.file(ID, f)).toBe(samples(data, f));
+
+    // a new file that isn't the bytes moved there (a disk's error) is never answered
+    const bad = new Packs(packsOf(data));
+    writeFileSync(samples(data, 'strokes/na/sonic-tabla_na.wav'), 'not the stroke');
+    expect(bad.file(ID, 'strokes/na/sonic-tabla_na.wav')).toBeNull();
+    expect(bad.file(ID, 'strokes/na/sonic:tabla_na.wav')).toBeNull();
+    // nor a name outside the pack, whatever its moves say
+    expect(bad.file(ID, '../../tabla-test/holo-pack.json')).toBeNull();
+  });
+
+  it('a new name that is not right yet is answered with its old file while that is there', async () => {
+    const data = dataDir();
+    await install(data, before());
+    useShippedMaps(pinned(after()));
+    // stopped after the map was switched, before the old names went; then a new file (a copy: Windows)
+    // lost its bytes
+    await refreshMaps(packsOf(data), {
+      ...WIN,
+      switched: () => {
+        throw new Error('stopped');
+      },
+    });
+    writeFileSync(samples(data, 'strokes/dhec/sonic-tabla_dhec.wav'), 'half');
+    const packs = new Packs(packsOf(data));
+    expect(packs.file(ID, 'strokes/dhec/sonic-tabla_dhec.wav')).toBe(
+      samples(data, 'strokes/dhec/sonic:tabla_dhec.wav'),
+    );
+  });
+});
+
+/** A pack as a stopped or later state left it: its map naming `plays`, these files, and these moves. */
+async function laidOut(files: Record<string, string>, plays: string[], moves: Move[]): Promise<string> {
+  const data = dataDir();
+  const dir = join(packsOf(data), ID);
+  for (const [f, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, 'samples', f)), { recursive: true });
+    writeFileSync(join(dir, 'samples', f), text);
+  }
+  const map = {
+    format: 'holo-pack',
+    version: 1,
+    id: ID,
+    name: NAME,
+    license: 'CC0-1.0',
+    credit: 'for the tests',
+    source: { kind: 'mix', files: {} },
+    root: 'samples',
+    instruments: [{ name: 'strokes', zones: plays.map((file) => ({ file })) }],
+  };
+  writeFileSync(join(dir, 'holo-pack.json'), `${JSON.stringify(map)}\n`);
+  await writeMoves(dir, moves);
+  return data;
+}
+const S = (text: string) => sha256(Buffer.from(text));
+const there = (data: string, f: string) => existsSync(samples(data, f));
+
+describe('the old names, once the map plays the new ones: each goes only where that is safe', () => {
+  it('goes when the map plays its new name, holding its bytes', async () => {
+    const data = await laidOut(
+      { 'a/old.wav': 'A', 'a/new.wav': 'A' },
+      ['a/new.wav'],
+      [['a/old.wav', 'a/new.wav', S('A')]],
+    );
+    expect(await tidyRenamed(packsOf(data))).toBe(1);
+    expect(there(data, 'a/old.wav')).toBe(false);
+  });
+
+  it('stays while the map plays it', async () => {
+    const data = await laidOut(
+      { 'a/old.wav': 'A', 'a/new.wav': 'A' },
+      ['a/old.wav', 'a/new.wav'],
+      [['a/old.wav', 'a/new.wav', S('A')]],
+    );
+    expect(await tidyRenamed(packsOf(data))).toBe(0);
+    expect(there(data, 'a/old.wav')).toBe(true);
+  });
+
+  it("stays while the map doesn't play its new name", async () => {
+    const data = await laidOut(
+      { 'a/old.wav': 'A', 'a/new.wav': 'A', 'a/third.wav': 'A' },
+      ['a/third.wav'],
+      [['a/old.wav', 'a/new.wav', S('A')]],
+    );
+    expect(await tidyRenamed(packsOf(data))).toBe(0);
+    expect(there(data, 'a/old.wav')).toBe(true);
+  });
+
+  it('stays when its new name is it but for case, or the map plays another name it is where case does not count', async () => {
+    const byCase = await laidOut(
+      { 'a/Old.wav': 'A', 'a/old.wav': 'A' },
+      ['a/old.wav'],
+      [['a/Old.wav', 'a/old.wav', S('A')]],
+    );
+    expect(await tidyRenamed(packsOf(byCase))).toBe(0);
+    expect(there(byCase, 'a/Old.wav')).toBe(true);
+    const twin = await laidOut(
+      { 'a/x.wav': 'A', 'a/new.wav': 'A', 'a/X.wav': 'B' },
+      ['a/new.wav', 'a/X.wav'],
+      [['a/x.wav', 'a/new.wav', S('A')]],
+    );
+    expect(await tidyRenamed(packsOf(twin))).toBe(0);
+    expect(there(twin, 'a/x.wav')).toBe(true);
+  });
+
+  it("stays when it isn't the bytes moved (its owner put another file there)", async () => {
+    const data = await laidOut(
+      { 'a/old.wav': 'mine', 'a/new.wav': 'A' },
+      ['a/new.wav'],
+      [['a/old.wav', 'a/new.wav', S('A')]],
+    );
+    expect(await tidyRenamed(packsOf(data))).toBe(0);
+    expect(readFileSync(samples(data, 'a/old.wav'), 'utf8')).toBe('mine');
+  });
+
+  it("stays when its new file isn't right and can't be made again from it", async () => {
+    const data = await laidOut(
+      { 'a/old.wav': 'B', 'a/new.wav': 'C' },
+      ['a/new.wav'],
+      [['a/old.wav', 'a/new.wav', S('A')]],
+    );
+    expect(await tidyRenamed(packsOf(data))).toBe(0);
+    expect(there(data, 'a/old.wav')).toBe(true);
+  });
+
+  it("keeps the owner's own files, and a Windows holder that has data of its own", async () => {
+    const data = dataDir();
+    await install(data, before());
+    writeFileSync(samples(data, 'strokes/tun/sonic'), 'my own notes');
+    writeFileSync(samples(data, 'strokes/dhec/sonic'), '');
+    writeFileSync(samples(data, 'strokes/dhec/my-take.wav'), 'mine');
+    writeFileSync(join(packsOf(data), ID, 'README.txt'), 'mine');
+    useShippedMaps(pinned(after()));
+    expect(await refreshMaps(packsOf(data), WIN)).toEqual([NAME]);
+    expect(readFileSync(samples(data, 'strokes/tun/sonic'), 'utf8')).toBe('my own notes');
+    expect(existsSync(samples(data, 'strokes/dhec/sonic'))).toBe(false);
+    expect(readFileSync(samples(data, 'strokes/dhec/my-take.wav'), 'utf8')).toBe('mine');
+    expect(readFileSync(join(packsOf(data), ID, 'README.txt'), 'utf8')).toBe('mine');
+  });
+
+  it('on Windows, keeps a holder the map plays, or plays a stream of; lets go of one whose streams all moved', async () => {
+    const plays = await laidOut(
+      { 'a/sp': '', 'a/sp:x.wav': 'A', 'a/sp-x.wav': 'A' },
+      ['a/sp-x.wav', 'a/sp'],
+      [['a/sp:x.wav', 'a/sp-x.wav', S('A')]],
+    );
+    await tidyRenamed(packsOf(plays), WIN);
+    expect(there(plays, 'a/sp')).toBe(true);
+    const stream = await laidOut(
+      { 'a/sp': '', 'a/sp:x.wav': 'A', 'a/sp-x.wav': 'A', 'a/sp:y.wav': 'B' },
+      ['a/sp-x.wav', 'a/sp:y.wav'],
+      [['a/sp:x.wav', 'a/sp-x.wav', S('A')]],
+    );
+    await tidyRenamed(packsOf(stream), WIN);
+    expect(there(stream, 'a/sp')).toBe(true);
+    const done = await laidOut(
+      { 'a/sp': '', 'a/sp:x.wav': 'A', 'a/sp-x.wav': 'A' },
+      ['a/sp-x.wav'],
+      [['a/sp:x.wav', 'a/sp-x.wav', S('A')]],
+    );
+    expect(await tidyRenamed(packsOf(done), WIN)).toBe(1);
+    expect(there(done, 'a/sp')).toBe(false);
+  });
+
+  it("on Windows, keeps a holder one of whose streams isn't under its new name", async () => {
+    const data = await laidOut(
+      { 'a/sp': '', 'a/sp:x.wav': 'A', 'a/sp-x.wav': 'A', 'a/sp:y.wav': 'B', 'a/sp-y.wav': 'C' },
+      ['a/sp-x.wav', 'a/sp-y.wav'],
+      [
+        ['a/sp:x.wav', 'a/sp-x.wav', S('A')],
+        ['a/sp:y.wav', 'a/sp-y.wav', S('Y')],
+      ],
+    );
+    expect(await tidyRenamed(packsOf(data), WIN)).toBe(0);
+    expect(there(data, 'a/sp')).toBe(true);
   });
 });
 
@@ -385,19 +943,14 @@ describe('the pack installed from scratch', () => {
     const moved = dataDir();
     await install(moved, before());
     useShippedMaps(pinned(after()));
-    await refreshMaps(join(moved, 'packs'));
-    await tidyRenamed(join(moved, 'packs'));
+    await refreshMaps(packsOf(moved));
 
     const fresh = dataDir();
     await install(fresh, after());
-    expect(listing(fresh)).toEqual(['holo-pack.json', ...NEW_FILES.map((f) => `samples/${f}`)].sort());
+    expect(listing(fresh)).toEqual(AS_FILES);
     expect(listing(fresh).some((f) => f.includes(':'))).toBe(false);
-    expect(installedPack(join(fresh, 'packs'), ID)).toEqual(after().map);
+    expect(installedPack(packsOf(fresh), ID)).toEqual(after().map);
     expect(difference(await render(moved), await render(fresh))).toBe(0);
     for (const f of NEW_FILES) expect(readFileSync(samples(fresh, f))).toEqual(readFileSync(samples(moved, f)));
-    // dirname: every file in its piece's folder
-    expect(new Set(NEW_FILES.map((f) => dirname(f)))).toEqual(
-      new Set(['strokes/na', 'strokes/tun', 'strokes/dhec', 'strokes/ge']),
-    );
   });
 });

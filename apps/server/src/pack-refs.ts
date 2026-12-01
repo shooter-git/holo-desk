@@ -1,0 +1,77 @@
+/**
+ * Where a song names packs: every place (an instrument, an articulation's, a Drum Replacer's kit, a
+ * space's response), what the store keeps of them beside each song (db.ts), and the song with them named
+ * otherwise (song-file.ts, for the packs a song file brings in under other ids). A pack is found by its
+ * id as it is: a song naming `MINE-X` never plays `mine-x`.
+ */
+import type { Instrument, Project } from '@holo/session';
+
+/**
+ * Every place a song names a pack (an instrument, an articulation's, a Drum Replacer's kit, a space's
+ * response, played now or not), each with the way to name another: what withPackIds changes, and what
+ * packIdsNamed lists.
+ */
+function packRefs(project: Project): { id: string; set: (id: string) => void }[] {
+  const refs: { id: string; set: (id: string) => void }[] = [];
+  const instrument = (i: Instrument) => {
+    if (i.type === 'sampler' || i.type === 'performance')
+      refs.push({
+        id: i.pack,
+        set: (id) => {
+          i.pack = id;
+        },
+      });
+  };
+  // "pack/name", as a kit or a response is named
+  const named = (s: Record<string, string>, k: string) => {
+    const v = s[k] ?? '';
+    const at = v.indexOf('/');
+    if (at > 0)
+      refs.push({
+        id: v.slice(0, at),
+        set: (id) => {
+          s[k] = `${id}${v.slice(at)}`;
+        },
+      });
+  };
+  for (const t of project.tracks) {
+    instrument(t.instrument);
+    for (const a of t.articulations ?? []) instrument(a.instrument);
+  }
+  for (const c of [project.master, ...project.buses.map((b) => b.channel), ...project.tracks.map((t) => t.channel)])
+    for (const p of c.inserts ?? []) {
+      const s = p.settings;
+      if (!s) continue;
+      if (p.type === 'replacer' && s.kit) named(s, 'kit');
+      if (p.type === 'space' || p.type === 'shimmer')
+        for (const k of Object.keys(s)) if (/^ir\d*$/.test(k)) named(s, k);
+    }
+  return refs;
+}
+
+/** Every pack id a song names, anywhere. */
+export function packIdsNamed(project: Project): Set<string> {
+  return new Set(packRefs(project).map((r) => r.id));
+}
+
+/**
+ * What a song's saved text (JSON, as the store writes it) has where it names a pack of this id, every
+ * place packRefs knows: an instrument's (a track's, an articulation's) `"pack":"<id>"`, and a Drum
+ * Replacer's kit's or a space's response's `"…":"<id>/…"` (any setting so begun is taken for one: a
+ * Shimmer's responses are `ir`, `ir1`, `ir2`…). For a stored song that can't be read as one.
+ */
+export const namedInText = (id: string): string[] => {
+  const quoted = JSON.stringify(id);
+  return [`"pack":${quoted}`, `":${quoted.slice(0, -1)}/`];
+};
+
+/** The song with the packs it plays named as `ids` says, wherever it names one: an instrument, a Drum Replacer's kit, a space's response. */
+export function withPackIds(project: Project, ids: ReadonlyMap<string, string>): Project {
+  if (!ids.size) return project;
+  const copy = structuredClone(project);
+  for (const r of packRefs(copy)) {
+    const to = ids.get(r.id);
+    if (to) r.set(to);
+  }
+  return copy;
+}

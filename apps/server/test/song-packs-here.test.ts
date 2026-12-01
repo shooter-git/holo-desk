@@ -18,7 +18,8 @@ import {
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { crc32 } from 'node:zlib';
-import { encodeWav } from '@holo/engine';
+import { encodeWav, renderSession } from '@holo/engine';
+import { dataFolderSource } from '@holo/engine/node';
 import { PackMaps } from '@holo/music';
 import { newProject, newRegion, newTrack, PPQ, type Project } from '@holo/session';
 import Fastify from 'fastify';
@@ -29,8 +30,8 @@ import { importFolder } from '../src/pack-import.ts';
 import { refreshMaps, useShippedMaps } from '../src/pack-install.ts';
 import { Packs } from '../src/packs.ts';
 import { SONG_FILE_LIMITS, type SongFileLimits, songFileRoutes } from '../src/song-file.ts';
-import { moveInto } from '../src/song-file-shared.ts';
-import { ownPackId, stageCarriedPacks } from '../src/song-packs.ts';
+import { moveInto, packsTurn } from '../src/song-file-shared.ts';
+import { ownPackId, placeCarriedPacks, unpackCarriedPacks } from '../src/song-packs.ts';
 
 const made: string[] = [];
 afterAll(() => {
@@ -284,16 +285,22 @@ describe('what a carried pack may do to the pack here of its id', () => {
     }
   });
 
-  it('isn’t the same pack with another name, credit or license (neither having a uid), nor another uid', async () => {
+  it('isn’t the same pack with another uid, nor, where the pack here has none, without something carried in it already', async () => {
     const cases: [Record<string, unknown>, Record<string, unknown>][] = [
+      // neither has a uid: names, credits and licenses alike or not, nothing carried is here
       [
         { name: 'Imported pack', license: 'Mine' },
         { name: 'Imported pack', license: 'CC BY-NC 4.0' },
       ],
       [{ credit: 'Me' }, { credit: 'Someone else' }],
       [{ name: 'Strings' }, { name: 'Brass' }],
+      [{}, {}],
+      // the pack here has none (imported before there were uids), the carried one has: alike in every word
+      [{}, { uid: UID_A }],
       // the same name, credit and license, but two packs: their uids say so
       [{ uid: UID_A }, { uid: UID_B }],
+      // the pack here has one, the carried has none
+      [{ uid: UID_A }, {}],
     ];
     for (const [ours, carried] of cases) {
       const dataDir = scratch();
@@ -316,43 +323,55 @@ describe('what a carried pack may do to the pack here of its id', () => {
           }),
         );
         expect(r.status, JSON.stringify(carried)).toBe(201);
-        expect(plays(r.body)).toEqual(['mine-x-2']);
+        expect(plays(r.body), JSON.stringify([ours, carried])).toEqual(['mine-x-2']);
         expect(snapshot(theirs)).toEqual(had);
+        // installed as the carried pack says it is: a later song from where it came finds it
+        const installed = JSON.parse(readFileSync(join(dataDir, 'packs', 'mine-x-2', 'holo-pack.json'), 'utf8')) as {
+          uid?: string;
+        };
+        expect(installed.uid).toBe(carried.uid);
       } finally {
         await h.close();
       }
     }
   });
 
-  it('is the same pack with the same uid, whatever its name; or, where either has none, the same name, credit and license', async () => {
-    const cases: [Record<string, unknown>, Record<string, unknown>][] = [
-      [
-        { uid: UID_A, name: 'Old name' },
-        { uid: UID_A, name: 'New name' },
-      ],
-      [{ name: 'X' }, { uid: UID_A, name: 'X' }],
+  it('is the same pack with the same uid, whatever its name; or, where the pack here has none, one something carried is in already, the same', async () => {
+    const drums = instrument({ name: 'drums', zones: [zone({ file: 'Drums/d.wav' })] });
+    const cases: { ours: Record<string, unknown>; carried: Record<string, unknown>; plays: string[] }[] = [
+      { ours: { uid: UID_A, name: 'Old name' }, carried: { uid: UID_A, name: 'New name' }, plays: ['piano'] },
+      // here without a uid: an instrument carried is here, mapped alike, its file the same
+      {
+        ours: { name: 'X' },
+        carried: { uid: UID_A, name: 'Y', license: 'Other' },
+        plays: ['drums', 'piano'],
+      },
+      // here without a uid: a file carried is here, at its path, the same bytes
+      {
+        ours: { name: 'X' },
+        carried: {
+          uid: UID_A,
+          instruments: [instrument({ name: 'piano', zones: [zone({ file: 'Drums/d.wav' })] })],
+        },
+        plays: ['piano'],
+      },
     ];
-    for (const [ours, carried] of cases) {
+    for (const { ours, carried, plays: wants } of cases) {
       const dataDir = scratch();
-      const theirs = packHere(
-        dataDir,
-        'mine-x',
-        map('mine-x', {
-          ...ours,
-          instruments: [instrument({ name: 'drums', zones: [zone({ file: 'Drums/d.wav' })] })],
-        }),
-        { 'Drums/d.wav': tone(80) },
-      );
+      const theirs = packHere(dataDir, 'mine-x', map('mine-x', { ...ours, instruments: [drums] }), {
+        'Drums/d.wav': tone(80),
+      });
       const h = host(dataDir);
       try {
         const r = await h.import(
           one({
-            map: map('mine-x', { ...carried, instruments: [instrument({ name: 'piano' })] }),
-            song: songPlaying(['mine-x', 'piano']),
+            map: map('mine-x', { instruments: [drums, instrument({ name: 'piano' })], ...carried }),
+            files: { 'Keys/k.wav': tone(261.63), 'Drums/d.wav': tone(80) },
+            song: songPlaying(...wants.map((n): [string, string] => ['mine-x', n])),
           }),
         );
         expect(r.status).toBe(201);
-        expect(plays(r.body)).toEqual(['mine-x']);
+        expect(plays(r.body), JSON.stringify(carried)).toEqual(wants.map(() => 'mine-x'));
         expect(r.packs).toBe('1');
         const kept = JSON.parse(readFileSync(join(theirs, 'holo-pack.json'), 'utf8')) as {
           name: string;
@@ -503,7 +522,7 @@ describe('two song files imported at once', () => {
   });
   const small = (id: string, hz: number, gain: number) => ({
     id,
-    map: map(id, { instruments: [instrument({ zones: [zone({ gain })] })] }),
+    map: map(id, { uid: UID_A, instruments: [instrument({ zones: [zone({ gain })] })] }),
     files: { 'Keys/k.wav': tone(hz) },
   });
 
@@ -512,7 +531,10 @@ describe('two song files imported at once', () => {
     packHere(
       dataDir,
       'mine-x',
-      map('mine-x', { instruments: [instrument({ name: 'other', zones: [zone({ file: 'Other/o.wav' })] })] }),
+      map('mine-x', {
+        uid: UID_A,
+        instruments: [instrument({ name: 'other', zones: [zone({ file: 'Other/o.wav' })] })],
+      }),
       {
         'Other/o.wav': tone(500),
       },
@@ -602,11 +624,12 @@ describe('a pack whose files were all missing where it was made', () => {
     const dir = scratch();
     writeFileSync(join(dir, 'f'), '');
     const packs = new Packs(join(dir, 'packs'));
-    const placing = await stageCarriedPacks(
+    const staged = await unpackCarriedPacks(
       join(dir, 'f'),
       [{ id: 'mine-gone', map: map('mine-gone', { instruments: [] }) as never, files: new Map() }],
-      { work: join(dir, 'work'), packsDir: join(dir, 'packs'), packs, catalog: () => false },
+      join(dir, 'work'),
     );
+    const placing = await placeCarriedPacks(staged, { packsDir: join(dir, 'packs'), packs, catalog: () => false });
     await placing.commit();
     expect(ids(join(dir, 'packs'))).toEqual(['mine-gone']);
   });
@@ -747,8 +770,9 @@ describe('what a carried map may hold', () => {
       [inst({ undamped: 300 }), /its undamped isn’t a whole number from 0 to 128/],
       [inst({ params: { cutoff: 'high' } }), /its setting cutoff isn’t a number/],
       [inst({ release: -1 }), /its release isn’t a number from 0 to 600/],
-      [z({ gain: 1e300 }), /zone 1: its gain isn’t a number from -120 to 72/],
-      [z({ root: 1000 }), /zone 1: its root isn’t a number/],
+      [z({ gain: 1e300 }), /zone 1: its gain isn’t a number from -1000 to 72/],
+      [z({ gain: -1001 }), /zone 1: its gain isn’t a number from -1000 to 72/],
+      [z({ root: 1001 }), /zone 1: its root isn’t a number from -1000 to 1000/],
       [z({ lo: 70, hi: 60 }), /zone 1: its hi isn’t a whole number from 70 to 127/],
       [z({ lovel: 0.5 }), /zone 1: its lovel isn’t a whole number/],
       [z({ rate: 0 }), /zone 1: its rate isn’t a number from 1000 to 768000/],
@@ -855,5 +879,413 @@ describe('the library and its folders', () => {
     await expect(moveInto(join(dataDir, 'to'), join(dataDir, 'again'), busy('EBUSY'))).rejects.toMatchObject({
       code: 'EBUSY',
     });
+  });
+});
+
+const appConfig = (dataDir: string) => ({
+  port: 0,
+  host: '127.0.0.1',
+  dataDir,
+  creationsDir: null,
+  webDir: join(dataDir, 'no-web'),
+  install: 'checkout' as const,
+  repoDir: resolve(import.meta.dirname, '../../..'),
+  networkMidi: null,
+});
+/** A ZIP of a Library upload, sent as the studio sends one (its name, and the file it came from). */
+async function libraryImport(
+  server: Awaited<ReturnType<typeof buildApp>>,
+  query: string,
+  files: Record<string, Buffer>,
+) {
+  const r = await server.app.inject({
+    method: 'POST',
+    url: `/api/packs/import?${query}`,
+    headers: { 'content-type': 'application/zip' },
+    payload: zipOf(Object.entries(files).map(([name, data]) => ({ name, data }))),
+  });
+  expect(r.statusCode, r.body).toBe(201);
+  return r.json() as { id: string };
+}
+/** How a song sounds here: how loud, or why it doesn't render (a pack it plays isn't here). */
+async function sounds(dataDir: string, song: Project) {
+  try {
+    const out = await renderSession(song, dataFolderSource(dataDir, song.id), { sampleRate: 48000, tail: 0.5 });
+    return {
+      errors: out.errors.length,
+      loudest: Math.max(...out.channels.map((c) => c.reduce((m, x) => Math.max(m, Math.abs(x)), 0))),
+    };
+  } catch (err) {
+    return { failed: err instanceof Error ? err.message : String(err) };
+  }
+}
+/** Until `ready` holds (polled), or a few seconds. */
+async function until(ready: () => boolean) {
+  for (let i = 0; i < 600 && !ready(); i++) await new Promise((ok) => setTimeout(ok, 10));
+  expect(ready()).toBe(true);
+}
+/** The files an import has unpacked in its work folder so far, under its packs' or its audio's folder. */
+function staged(dataDir: string, under: string): string[] {
+  const work = join(dataDir, '.song-files');
+  if (!existsSync(work)) return [];
+  return readdirSync(work).flatMap((d) => Object.keys(snapshot(join(work, d, under))));
+}
+
+describe('which pack is the same one (B2)', () => {
+  it('a pack the Library imports says the upload it came from, not the folder it was unpacked in', async () => {
+    const dataDir = scratch();
+    const server = await buildApp(appConfig(dataDir));
+    try {
+      const named = await libraryImport(server, 'name=Drums&file=Drums%20(1).zip', { 'Toms/Tom C3.wav': tone(130.81) });
+      const plain = await libraryImport(server, 'name=Shakers', { 'Shakers/Shaker C3.wav': tone(1200) });
+      const of = (id: string) =>
+        JSON.parse(readFileSync(join(dataDir, 'packs', id, 'holo-pack.json'), 'utf8')) as {
+          credit: string;
+          source: { from: string };
+        };
+      expect([of(named.id).credit, of(named.id).source.from]).toEqual([
+        'Imported from Drums (1).zip.',
+        'Drums (1).zip',
+      ]);
+      expect(of(plain.id).credit).toBe('Imported from Shakers.zip.');
+    } finally {
+      await server.app.close();
+    }
+  });
+
+  it('two different packs imported from ZIPs of one name, the one here made before uids, are two packs', async () => {
+    const aDir = scratch();
+    const bDir = scratch();
+    const a = await buildApp(appConfig(aDir));
+    const b = await buildApp(appConfig(bDir));
+    try {
+      const ap = await libraryImport(a, 'name=Drums&file=Drums.zip', {
+        'Toms/Tom C3.wav': tone(130.81),
+        'Toms/Tom G3.wav': tone(196),
+      });
+      const bp = await libraryImport(b, 'name=Drums&file=Drums.zip', {
+        'Shakers/Shaker C3.wav': tone(1200),
+        'Shakers/Shaker G3.wav': tone(1500),
+      });
+      expect(ap.id).toBe(bp.id);
+      // B's imported before this release: no uid, as every pack of your own made until now
+      const bMap = join(bDir, 'packs', bp.id, 'holo-pack.json');
+      const kept = JSON.parse(readFileSync(bMap, 'utf8')) as { uid?: string; instruments: { name: string }[] };
+      delete kept.uid;
+      writeFileSync(bMap, JSON.stringify(kept));
+      b.services.packs?.scan();
+      const had = snapshot(join(bDir, 'packs', bp.id));
+      const aMap = JSON.parse(readFileSync(join(aDir, 'packs', ap.id, 'holo-pack.json'), 'utf8')) as {
+        instruments: { name: string }[];
+      };
+      const song = songPlaying([ap.id, aMap.instruments[0]?.name as string]);
+      const saved = (await a.app.inject({ method: 'POST', url: '/api/projects', payload: { doc: song } })).json() as {
+        id: string;
+      };
+      const file = (await a.app.inject({ method: 'GET', url: `/api/projects/${saved.id}/song` })).rawPayload;
+      const r = await b.app.inject({
+        method: 'POST',
+        url: '/api/import/song',
+        headers: { 'content-type': 'application/zip' },
+        payload: file,
+      });
+      expect(r.statusCode).toBe(201);
+      expect(plays(r.json() as Project)).toEqual([`${bp.id}-2`]);
+      expect(snapshot(join(bDir, 'packs', bp.id))).toEqual(had);
+    } finally {
+      await a.app.close();
+      await b.app.close();
+    }
+  });
+
+  it('a pack made before uids goes as one pack: a later song from the same install finds the one installed for the first', async () => {
+    const aDir = scratch();
+    const bDir = scratch();
+    // on A, a pack of keys and bells imported before there were uids; on B, another of that id (pads), as old
+    const pre = (dataDir: string, files: Record<string, Buffer>) => {
+      const src = mkdtempSync(join(dataDir, '..', 'src-'));
+      for (const [rel, data] of Object.entries(files)) put(join(src, rel), data);
+      const made = importFolder(src, join(dataDir, 'packs'), { name: 'Drums' });
+      const path = join(dataDir, 'packs', made.id, 'holo-pack.json');
+      const m = JSON.parse(readFileSync(path, 'utf8')) as { uid?: string };
+      delete m.uid;
+      writeFileSync(path, JSON.stringify(m));
+      return made;
+    };
+    const ap = pre(aDir, { 'Keys/Keys C3.wav': tone(130.81), 'Bells/Bells C5.wav': tone(523.25) });
+    const bp = pre(bDir, { 'Pads/Pad C3.wav': tone(1200) });
+    const of = (folder: string) => ap.instruments.find((i) => i.zones[0]?.file.startsWith(folder))?.name as string;
+    const keys = of('Keys/');
+    const bells = of('Bells/');
+    expect([keys, bells].every(Boolean)).toBe(true);
+    const had = snapshot(join(bDir, 'packs', bp.id));
+    const a = await buildApp(appConfig(aDir));
+    const b = await buildApp(appConfig(bDir));
+    try {
+      const send = async (instrument: string) => {
+        const doc = songPlaying([ap.id, instrument]);
+        const saved = (await a.app.inject({ method: 'POST', url: '/api/projects', payload: { doc } })).json() as {
+          id: string;
+        };
+        const exported = await a.app.inject({ method: 'GET', url: `/api/projects/${saved.id}/song` });
+        expect(exported.statusCode, exported.body.slice(0, 300)).toBe(200);
+        const r = await b.app.inject({
+          method: 'POST',
+          url: '/api/import/song',
+          headers: { 'content-type': 'application/zip' },
+          payload: exported.rawPayload,
+        });
+        expect(r.statusCode, r.body).toBe(201);
+        return { song: r.json() as Project, a: a.services.store.get(saved.id) as Project };
+      };
+      const first = await send(keys);
+      expect(plays(first.song)).toEqual([`${ap.id}-2`]);
+      const second = await send(bells);
+      expect(plays(second.song)).toEqual([`${ap.id}-2`]);
+      expect(ids(join(bDir, 'packs'))).toEqual([bp.id, `${ap.id}-2`]);
+      const there = JSON.parse(readFileSync(join(bDir, 'packs', `${ap.id}-2`, 'holo-pack.json'), 'utf8')) as {
+        uid: string;
+        instruments: { name: string }[];
+      };
+      expect(there.instruments.map((i) => i.name)).toEqual([keys, bells]);
+      expect(there.uid).toMatch(/^[0-9a-f]{32}$/);
+      // B's own pack as it was; A's pack nothing written to; both songs play there as here
+      expect(snapshot(join(bDir, 'packs', bp.id))).toEqual(had);
+      expect(JSON.parse(readFileSync(join(aDir, 'packs', ap.id, 'holo-pack.json'), 'utf8')).uid).toBeUndefined();
+      for (const { song, a: here } of [first, second])
+        expect(await sounds(bDir, song)).toEqual(await sounds(aDir, here));
+    } finally {
+      await a.app.close();
+      await b.app.close();
+    }
+  });
+});
+
+describe('the packs’ turn (B3, B5)', () => {
+  it('isn’t taken by an import that carries no packs', async () => {
+    const dataDir = scratch();
+    const h = host(dataDir);
+    const endTurn = await packsTurn(dataDir);
+    try {
+      const song = newProject('Recordings');
+      song.files = [{ id: 'aud_rec1', name: 'take.wav', seconds: 0.2, rate: 48000, channels: 1 }] as never;
+      const body = zipOf([
+        {
+          name: 'song.json',
+          data: json({ format: 'holo-song', version: 1, app: 'x', exported: '2026-12-01T00:00:00.000Z', song }),
+        },
+        { name: 'audio/aud_rec1.wav', data: tone(300) },
+      ]);
+      const r = await h.import(body);
+      expect([r.status, r.body.error ?? '']).toEqual([201, '']);
+    } finally {
+      endTurn();
+      await h.close();
+    }
+  });
+
+  it('is taken once the packs are unpacked and hashed, and where they go is decided on what’s there then', async () => {
+    const dataDir = scratch();
+    const h = host(dataDir);
+    const endTurn = await packsTurn(dataDir);
+    let done = false;
+    try {
+      const files = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`Keys/k${i}.wav`, tone(200 + i)]));
+      const waiting = h
+        .import(
+          one({
+            map: map('mine-x', {
+              instruments: [instrument({ zones: Object.keys(files).map((file, i) => zone({ file, lo: i, hi: i })) })],
+            }),
+            files,
+          }),
+        )
+        .finally(() => {
+          done = true;
+        });
+      // every file unpacked while it waits for the turn
+      await until(() => staged(dataDir, 'packs').length === 20);
+      await new Promise((ok) => setTimeout(ok, 100));
+      expect(done).toBe(false);
+      // meanwhile, a folder of that id made here (something else's)
+      put(join(dataDir, 'packs', 'mine-x', 'theirs.txt'), 'not a pack');
+      endTurn();
+      const r = await waiting;
+      expect([r.status, plays(r.body)]).toEqual([201, ['mine-x-2']]);
+      expect(readdirSync(join(dataDir, 'packs', 'mine-x'))).toEqual(['theirs.txt']);
+    } finally {
+      endTurn();
+      await h.close();
+    }
+  });
+
+  it('a pack the command line imports while a song file’s import waits takes its id; the import takes the next', async () => {
+    const dataDir = scratch();
+    const packsDir = join(dataDir, 'packs');
+    const h = host(dataDir);
+    const endTurn = await packsTurn(dataDir);
+    try {
+      const waiting = h.import(one({ id: 'mine-new' }));
+      await until(() => staged(dataDir, 'packs').length === 1);
+      // what `pnpm packs import ./New` does, in its own process: no turn to wait for
+      const src = mkdtempSync(join(dataDir, '..', 'src-'));
+      put(join(src, 'Keys', 'Keys C4.wav'), tone(261.63));
+      const cli = importFolder(src, packsDir, { name: 'New' });
+      endTurn();
+      const r = await waiting;
+      expect([cli.id, r.status, plays(r.body)]).toEqual(['mine-new', 201, ['mine-new-2']]);
+      expect(JSON.parse(readFileSync(join(packsDir, 'mine-new', 'holo-pack.json'), 'utf8')).uid).toBe(cli.uid);
+    } finally {
+      endTurn();
+      await h.close();
+    }
+  });
+
+  it('takes the folder of each pack it installs as it decides: one something else made since it looked goes to the next id', async () => {
+    const dir = scratch();
+    writeFileSync(join(dir, 'f'), '');
+    const packsDir = join(dir, 'packs');
+    mkdirSync(packsDir);
+    const packs = new Packs(packsDir);
+    const carried = await unpackCarriedPacks(
+      join(dir, 'f'),
+      [{ id: 'mine-new', map: map('mine-new', { instruments: [] }) as never, files: new Map() }],
+      join(dir, 'work'),
+    );
+    const placing = await placeCarriedPacks(carried, {
+      packsDir,
+      packs,
+      catalog: () => false,
+      // asked once the folders here are read: another process makes mine-new now
+      namedHere: (id) => {
+        if (id === 'mine-new') put(join(packsDir, 'mine-new', 'theirs.txt'), 'x');
+        return false;
+      },
+    });
+    expect(placing.renamed).toEqual(new Map([['mine-new', 'mine-new-2']]));
+    // taken already, before anything is put in it; given back when the song isn't saved
+    expect(ids(packsDir)).toEqual(['mine-new', 'mine-new-2']);
+    await placing.undo();
+    expect(ids(packsDir)).toEqual(['mine-new']);
+    expect(readdirSync(join(packsDir, 'mine-new'))).toEqual(['theirs.txt']);
+  });
+});
+
+describe('the songs here naming a pack (B4)', () => {
+  it('a song here whose pack is gone never starts playing a carried pack of that id', async () => {
+    const dataDir = scratch();
+    const h = host(dataDir);
+    try {
+      const old = songPlaying(['mine-x', 'keys']);
+      h.store.save(old, null, 'test');
+      const before = await sounds(dataDir, h.store.get(old.id) as Project);
+      const r = await h.import(one());
+      expect([r.status, plays(r.body)]).toEqual([201, ['mine-x-2']]);
+      expect(await sounds(dataDir, h.store.get(old.id) as Project)).toEqual(before);
+      expect(before).toMatchObject({ failed: expect.stringMatching(/No instrument mine-x\/keys/) });
+      expect(await sounds(dataDir, r.body)).toMatchObject({ errors: 0, loudest: expect.any(Number) });
+    } finally {
+      await h.close();
+    }
+  });
+
+  it('are found in their stored text: none read whole, one HO[LO] can’t read as a song counted all the same, none in the bin', async () => {
+    const dataDir = scratch();
+    const h = host(dataDir);
+    try {
+      for (let i = 0; i < 40; i++) h.store.save(songPlaying([`mine-lib-${i % 4}`, 'keys']), null, 'test');
+      // in the bin: it names mine-x
+      const binned = songPlaying(['mine-x', 'keys']);
+      h.store.save(binned, null, 'test');
+      h.store.remove(binned.id);
+      // a stored song HO[LO] can't read as a song: it names mine-y; another only mentions mine-z
+      const now = new Date().toISOString();
+      const insert = h.store.database.prepare(
+        'INSERT INTO projects (id, title, revision, created, modified, doc, deleted) VALUES (?, ?, 1, ?, ?, ?, 0)',
+      );
+      const broken = { title: 'Broken', tracks: [{ instrument: { type: 'sampler', pack: 'mine-y', name: 'keys' } }] };
+      insert.run('prj_broken', 'Broken', now, now, JSON.stringify(broken));
+      insert.run('prj_mention', 'mine-z', now, now, JSON.stringify({ title: 'mine-z', note: 'see mine-z/keys' }));
+      expect(() => h.store.get('prj_broken')).toThrow();
+      let read = 0;
+      const get = h.store.get.bind(h.store);
+      h.store.get = (id: string) => {
+        read++;
+        return get(id);
+      };
+      const x = await h.import(one());
+      const y = await h.import(one({ id: 'mine-y' }));
+      const z = await h.import(one({ id: 'mine-z' }));
+      const lib = await h.import(one({ id: 'mine-lib-1' }));
+      // (mine-lib is no pack a song here names: mine-lib-1 is)
+      const prefix = await h.import(one({ id: 'mine-lib' }));
+      expect([x.status, y.status, z.status, lib.status, prefix.status]).toEqual([201, 201, 201, 201, 201]);
+      expect([plays(x.body), plays(y.body), plays(z.body), plays(lib.body), plays(prefix.body)]).toEqual([
+        ['mine-x'],
+        ['mine-y-2'],
+        ['mine-z'],
+        ['mine-lib-1-2'],
+        ['mine-lib'],
+      ]);
+      expect(read).toBe(0);
+    } finally {
+      await h.close();
+    }
+  });
+});
+
+describe('what the store keeps of the packs each song names (B4)', () => {
+  it('kept as each song is saved, worked out again for one saved without (before, or by an older HO[LO])', () => {
+    const store = new Store(scratch());
+    try {
+      const song = songPlaying(['mine-a', 'keys']);
+      store.save(song, null, 'test');
+      // a kit and a space's response name packs too
+      const kit = songPlaying(['mine-b', 'keys']);
+      (kit.tracks[0] as { channel: { inserts: unknown[] } }).channel.inserts.push({
+        id: 'plg_k',
+        type: 'replacer',
+        bypass: false,
+        settings: { kit: 'mine-kit/Studio' },
+      });
+      store.save(kit, null, 'test');
+      expect(['mine-a', 'mine-b', 'mine-kit', 'mine-c', 'mine'].map((id) => store.namesPack(id))).toEqual([
+        true,
+        true,
+        true,
+        false,
+        false,
+      ]);
+      // an older HO[LO] saves it playing mine-c (what it keeps of its packs it doesn't change)
+      const doc = JSON.stringify({ ...songPlaying(['mine-c', 'keys']), id: song.id });
+      store.database
+        .prepare('UPDATE projects SET doc = ?, modified = ? WHERE id = ?')
+        .run(doc, '2099-01-01T00:00:00.000Z', song.id);
+      expect([store.namesPack('mine-a'), store.namesPack('mine-c')]).toEqual([false, true]);
+      // in the bin: it names none
+      store.remove(song.id);
+      expect(store.namesPack('mine-c')).toBe(false);
+      expect(store.indexPacks()).toBe(0);
+    } finally {
+      store.close();
+    }
+  });
+});
+
+describe('what a stop cut short leaves', () => {
+  it('a copy beside the packs, on its way in, is removed at start: only one of the name a move gives it, only there', async () => {
+    const dataDir = scratch();
+    const packsDir = join(dataDir, 'packs');
+    const leftover = join(packsDir, '.moving-0123456789ab');
+    const kept = [
+      join(packsDir, '.moving-x'),
+      join(packsDir, '.moving-0123456789abc'),
+      join(packsDir, 'mine-x', '.moving-0123456789ab'),
+      join(dataDir, '.moving-0123456789ab'),
+    ];
+    for (const d of [leftover, ...kept]) put(join(d, 'f'), 'x');
+    await host(dataDir).close();
+    expect(existsSync(leftover)).toBe(false);
+    for (const d of kept) expect(existsSync(join(d, 'f')), d).toBe(true);
   });
 });

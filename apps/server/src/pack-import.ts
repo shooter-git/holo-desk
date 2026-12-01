@@ -6,7 +6,7 @@
  * describing every sample's key, velocity, pitch, level, loop and microphone, and what sets it off (a key
  * struck or let go, the sustain pedal going down or coming up).
  */
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import {
   closeSync,
   copyFileSync,
@@ -1769,7 +1769,15 @@ function placeSample(src: string, dest: string): void {
 export function importFolder(
   source: string,
   packsDir: string,
-  opts: { id?: string; name?: string; license?: string; trim?: boolean | TrimOptions; log?: (line: string) => void },
+  opts: {
+    id?: string;
+    name?: string;
+    license?: string;
+    /** What it was imported from, as its credit says (the folder's name, else this: an upload's file name). */
+    from?: string;
+    trim?: boolean | TrimOptions;
+    log?: (line: string) => void;
+  },
 ): Pack {
   const name = opts.name ?? basename(source).replace(/\.(zip)$/i, '');
   const all = walk(source);
@@ -1813,7 +1821,7 @@ export function importFolder(
     instruments.push(instrumentFromFolder(dir, files, opts.log ? { log: opts.log } : {}));
   if (!instruments.length) throw new Error('No SFZ or EXS instruments or audio files (WAV, FLAC, OGG) were found');
   if (opts.trim) trimAll(instruments, opts.trim === true ? {} : opts.trim, opts.log);
-  return writeOwnPack(instruments, source, packsDir, { ...opts, name }, basename(source));
+  return writeOwnPack(instruments, source, packsDir, { ...opts, name }, opts.from || basename(source));
 }
 
 /** Sampler programs: each maps its samples to keys and velocities. */
@@ -2046,9 +2054,77 @@ export function trimInstrument(inst: PackInstrument, opts: TrimOptions = {}): { 
   return { before: Math.round(before), after: Math.round(after) };
 }
 
+// ---- paths every computer keeps ----
+
+/** Characters Windows doesn't take in a file's name (`\` its separator), made `_` (control characters too). */
+const NOT_IN_NAMES = new Set([...':*?"<>|\\']);
+/** The names Windows keeps for devices, whatever ending follows (`AUX`, `nul.wav`, `COM1.x.wav`). */
+const DEVICES = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])$/i;
+/** A sample's path at most, as a pack's map and a song file carry it. */
+export const PATH_MAX = 1024;
+
+/** A sample's path that names a file inside its pack: relative, and no part of it empty, `.` or `..`. */
+export const insidePack = (path: string): boolean =>
+  path !== '' && path.split('/').every((s) => s !== '' && s !== '.' && s !== '..');
+
+/** A path as Windows and macOS compare names (case and Unicode's two ways of writing an accent aside). */
+export const sameFileKey = (path: string): string => path.normalize('NFC').toLowerCase();
+
+/** One part of a path as every computer keeps it: what Windows refuses made `_`, no dot or space at its end, a device's name followed by `_`. */
+function portablePart(part: string): string {
+  let s =
+    [...part]
+      .map((c) => (c.charCodeAt(0) < 32 || NOT_IN_NAMES.has(c) ? '_' : c))
+      .join('')
+      .replace(/[. ]+$/, '') || '_';
+  const stem = s.split('.')[0] ?? '';
+  if (DEVICES.test(stem)) s = `${stem}_${s.slice(stem.length)}`;
+  return s;
+}
+
+/** A path inside a pack as every computer keeps it: each part so, and one too long made short (by its hash). Any other path as it is. */
+function portablePath(path: string): string {
+  if (!insidePack(path)) return path;
+  const p = path.split('/').map(portablePart).join('/');
+  if (p.length <= PATH_MAX) return p;
+  return `long/${createHash('sha256').update(path).digest('hex').slice(0, 24)}${extname(p).slice(0, 16)}`;
+}
+
+/** Whether a sample's path is one file, and the same one, on every computer (as `portablePaths` makes them). */
+export const isPortablePath = (path: string): boolean => insidePack(path) && portablePath(path) === path;
+
+/**
+ * The paths of a pack's samples as every computer keeps them: each path to its own, always the same for
+ * the same paths. One that's kept everywhere already keeps its name; in the rest what Windows refuses is
+ * made `_` (`Riser?.wav`: `Riser_.wav`), a part's dots and spaces at its end go, a device's name is
+ * followed by `_` (`Aux`: `Aux_`), and a path one other is on Windows or macOS (`A.wav` beside `a.wav`)
+ * is numbered (`a-2.wav`).
+ */
+export function portablePaths(paths: Iterable<string>): Map<string, string> {
+  const all = [...new Set(paths)].sort();
+  const out = new Map<string, string>();
+  const taken = new Set<string>();
+  const take = (from: string, to: string) => {
+    out.set(from, to);
+    taken.add(sameFileKey(to));
+  };
+  for (const p of all) if (portablePath(p) === p && !taken.has(sameFileKey(p))) take(p, p);
+  for (const p of all) {
+    if (out.has(p)) continue;
+    const want = portablePath(p);
+    const ext = extname(want);
+    let to = want;
+    for (let n = 2; taken.has(sameFileKey(to)); n++) to = `${want.slice(0, want.length - ext.length)}-${n}${ext}`;
+    take(p, to);
+  }
+  return out;
+}
+
 /**
  * Instruments put into a new pack of your own: unique names, every sample hard-linked (else copied)
- * into its samples folder at its path below `source`, and its holo-pack.json written.
+ * into its samples folder at its path below `source` (as every computer keeps it: portablePaths), and
+ * its holo-pack.json written. Its folder is taken first, so another import (another process's too)
+ * never takes the same.
  */
 function writeOwnPack(
   instruments: PackInstrument[],
@@ -2059,45 +2135,65 @@ function writeOwnPack(
 ): Pack {
   const name = opts.name;
   const base = privateId(opts.id ?? name);
+  mkdirSync(packsDir, { recursive: true });
   let id = base;
-  for (let n = 2; existsSync(join(packsDir, id)); n++) id = `${base}-${n}`;
-  // unique names, and the files put into the pack with paths relative to its samples folder
-  const names = new Set<string>();
-  const target = join(packsDir, id, 'samples');
-  const outside = new Map<string, string>();
-  for (const inst of instruments) {
-    let n = inst.name;
-    while (names.has(n)) n = `${n}-2`;
-    names.add(n);
-    inst.name = n;
-    for (const z of inst.zones) {
-      let rel = relative(source, z.file).split(sep).join('/');
-      // a sample a program found outside the folder goes in a folder of its own, never above the pack
-      if (rel.startsWith('../') || rel === '..' || /^([a-z]:)?\//i.test(rel)) {
-        rel = outside.get(z.file) ?? `outside/${outside.size + 1}-${basename(z.file)}`;
-        outside.set(z.file, rel);
-      }
-      const dest = join(target, rel);
-      if (!existsSync(dest)) placeSample(z.file, dest);
-      z.file = rel;
+  for (let n = 2; ; n++) {
+    try {
+      mkdirSync(join(packsDir, id));
+      break;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+      id = `${base}-${n}`;
     }
   }
-  const pack: Pack = {
-    id,
-    // which pack it is wherever a song file takes it, whatever its id there
-    uid: randomBytes(16).toString('hex'),
-    name,
-    license: opts.license ?? 'Imported (check its own license)',
-    credit: `Imported from ${from}.`,
-    source: { kind: 'imported', from },
-    root: 'samples',
-    instruments,
-  };
-  writeFileSync(
-    join(packsDir, id, 'holo-pack.json'),
-    `${JSON.stringify({ format: 'holo-pack', version: 1, ...pack }, null, 1)}\n`,
-  );
-  return pack;
+  try {
+    // each sample's path relative to the folder (one a program found outside it in a folder of its own,
+    // never above the pack), then as every computer keeps it
+    const rels = new Map<string, string>();
+    let outside = 0;
+    for (const inst of instruments)
+      for (const z of inst.zones) {
+        if (rels.has(z.file)) continue;
+        const rel = relative(source, z.file).split(sep).join('/');
+        const out = rel.startsWith('../') || rel === '..' || /^([a-z]:)?\//i.test(rel);
+        rels.set(z.file, out ? `outside/${++outside}-${basename(z.file)}` : rel);
+      }
+    const portable = portablePaths(rels.values());
+    // unique names, and the files put into the pack with paths relative to its samples folder
+    const names = new Set<string>();
+    const target = join(packsDir, id, 'samples');
+    for (const inst of instruments) {
+      let n = inst.name;
+      while (names.has(n)) n = `${n}-2`;
+      names.add(n);
+      inst.name = n;
+      for (const z of inst.zones) {
+        const rel = portable.get(rels.get(z.file) as string) as string;
+        const dest = join(target, rel);
+        if (!existsSync(dest)) placeSample(z.file, dest);
+        z.file = rel;
+      }
+    }
+    const pack: Pack = {
+      id,
+      // which pack it is wherever a song file takes it, whatever its id there
+      uid: randomBytes(16).toString('hex'),
+      name,
+      license: opts.license ?? 'Imported (check its own license)',
+      credit: `Imported from ${from}.`,
+      source: { kind: 'imported', from },
+      root: 'samples',
+      instruments,
+    };
+    writeFileSync(
+      join(packsDir, id, 'holo-pack.json'),
+      `${JSON.stringify({ format: 'holo-pack', version: 1, ...pack }, null, 1)}\n`,
+    );
+    return pack;
+  } catch (err) {
+    rmSync(join(packsDir, id), { recursive: true, force: true, maxRetries: 3 });
+    throw err;
+  }
 }
 
 // ---- BFD ----

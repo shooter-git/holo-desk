@@ -203,6 +203,8 @@ async function main(): Promise<void> {
     try {
       const pack = importFolder(source, packsDir, {
         name: name ?? basename(path).replace(/\.(zip|sfz)$/i, ''),
+        // a ZIP's own name, not the folder it was unpacked in
+        ...(temp ? { from: basename(path) } : {}),
         ...(id ? { id } : {}),
         ...(license ? { license } : {}),
         ...(trim ? { trim } : {}),

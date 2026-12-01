@@ -797,23 +797,27 @@ describe('a song file whose packs are made to harm, or can’t be read', () => {
     expect(fresh.songs).toBe(0);
     expect(fresh.packs).toEqual([]);
     expect(fresh.work).toEqual([]);
-    // a pack here already, the same but for the instrument the song plays: added to, then put back
+    // a pack here already, the same (its uid) but for the instrument the song plays: added to, then put back
+    const uid = 'c'.repeat(32);
     const dataDir = scratch();
     const theirs = join(dataDir, 'packs', ID);
     mkdirSync(join(theirs, 'samples', 'Other'), { recursive: true });
     writeFileSync(join(theirs, 'samples', 'Other', 'o.wav'), tone(500));
     writeFileSync(
       join(theirs, 'holo-pack.json'),
-      JSON.stringify(map({ instruments: [instrument({ name: 'other', zones: [zone({ file: 'Other/o.wav' })] })] })),
+      JSON.stringify(
+        map({ uid, instruments: [instrument({ name: 'other', zones: [zone({ file: 'Other/o.wav' })] })] }),
+      ),
     );
     const had = snapshot(theirs);
-    const added = await tryOn(fileOf(), { dataDir, failSave: true });
+    const same = () => fileOf({ map: json(map({ uid })) });
+    const added = await tryOn(same(), { dataDir, failSave: true });
     expect(added.status).toBe(500);
     expect(added.songs).toBe(0);
     expect(snapshot(theirs)).toEqual(had);
     expect(existsSync(join(theirs, 'samples', 'Keys'))).toBe(false);
     // and saved, it's added to: its own instrument as it was
-    const kept = await tryOn(fileOf(), { dataDir });
+    const kept = await tryOn(same(), { dataDir });
     expect(kept.status).toBe(201);
     expect(mapOf(theirs).instruments.map((i) => i.name)).toEqual(['other', 'keys']);
     expect(readFileSync(join(theirs, 'samples', 'Other', 'o.wav'))).toEqual(tone(500));

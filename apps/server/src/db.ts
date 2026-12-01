@@ -7,6 +7,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { backup, DatabaseSync } from 'node:sqlite';
 import { type Project, parseProject } from '@holo/session';
+import { namedInText, packIdsNamed } from './pack-refs.ts';
 
 export interface ProjectRow {
   id: string;
@@ -41,6 +42,20 @@ export interface HistoryRow {
   revision: number;
   saved: string;
   author: string | null;
+}
+
+/**
+ * The packs a song names, as they're kept beside it: each id on a line of its own, between line breaks
+ * (`\nmine-x\nmine-y\n`), or `*` for a stored song that can't be read as one (namesPack then looks
+ * through its text).
+ */
+function packsNamed(song: Project | string): string {
+  try {
+    const ids = packIdsNamed(typeof song === 'string' ? (JSON.parse(song) as Project) : song);
+    return `\n${[...ids].sort().join('\n')}${ids.size ? '\n' : ''}`;
+  } catch {
+    return '*';
+  }
 }
 
 const SNAPSHOT_EVERY_MS = 3 * 60 * 1000;
@@ -81,6 +96,11 @@ export class Store {
     );
     for (const column of ['artist', 'album'])
       if (!columns.has(column)) this.db.exec(`ALTER TABLE projects ADD COLUMN ${column} TEXT`);
+    // the packs each song names, as it was last saved (`modified`): a table of its own, its rows small, so
+    // looking through it never reads a song (see packsNamed)
+    this.db.exec(
+      'CREATE TABLE IF NOT EXISTS song_packs (id TEXT PRIMARY KEY, modified TEXT NOT NULL, packs TEXT NOT NULL)',
+    );
   }
 
   list(): ProjectRow[] {
@@ -96,6 +116,50 @@ export class Store {
       | { doc: string }
       | undefined;
     return row ? parseProject(JSON.parse(row.doc)) : null;
+  }
+
+  /**
+   * Whether a song (none in the bin) names a pack of this id anywhere (pack-refs.ts), as it is: looked
+   * up in what's kept of each song's packs, no song read whole. Songs saved before that was kept (or by
+   * an older HO[LO] since) are worked out first, each once; one that can't be read as a song is looked
+   * through as text.
+   */
+  namesPack(id: string): boolean {
+    this.indexPacks();
+    const kept = this.db
+      .prepare("SELECT id, modified, packs FROM song_packs WHERE instr(packs, ?) > 0 OR packs = '*'")
+      .all(`\n${id}\n`) as { id: string; modified: string; packs: string }[];
+    const song = this.db.prepare('SELECT 1 FROM projects WHERE id = ? AND modified = ? AND deleted = 0');
+    const text = this.db.prepare('SELECT 1 FROM projects WHERE id = ? AND (instr(doc, ?) > 0 OR instr(doc, ?) > 0)');
+    const [pack, kit] = namedInText(id);
+    for (const k of kept) {
+      if (!song.get(k.id, k.modified)) continue;
+      if (k.packs !== '*' || text.get(k.id, pack as string, kit as string)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * The packs songs name, worked out for up to `most` of those not kept as they were last saved (saved
+   * before they were kept, or by an older HO[LO] since): how many were. In the background at start, and
+   * whatever's left before namesPack looks. (A song in the bin names none; saving it again keeps its own.)
+   */
+  indexPacks(most = Number.POSITIVE_INFINITY): number {
+    const stale = this.db
+      .prepare(
+        'SELECT p.id, p.modified FROM projects p LEFT JOIN song_packs s ON s.id = p.id WHERE s.modified IS NOT p.modified',
+      )
+      .all() as { id: string; modified: string }[];
+    const one = this.db.prepare('SELECT doc, deleted FROM projects WHERE id = ? AND modified = ?');
+    const keep = this.db.prepare('INSERT OR REPLACE INTO song_packs (id, modified, packs) VALUES (?, ?, ?)');
+    let done = 0;
+    for (const { id, modified } of stale.slice(0, most)) {
+      const row = one.get(id, modified) as { doc: string; deleted: number } | undefined;
+      if (!row) continue;
+      keep.run(id, modified, row.deleted ? '\n' : packsNamed(row.doc));
+      done++;
+    }
+    return done;
   }
 
   /** One song as the list has it, or null. */
@@ -147,6 +211,9 @@ export class Store {
         saved.origin?.creation ?? null,
         saved.origin?.piece ?? null,
       );
+    this.db
+      .prepare('INSERT OR REPLACE INTO song_packs (id, modified, packs) VALUES (?, ?, ?)')
+      .run(saved.id, saved.modified, packsNamed(saved));
     this.snapshot(saved, doc, author);
     return saved;
   }

@@ -5,6 +5,7 @@
  * same song gives.
  */
 import { type Project, tickToSeconds } from '@holo/session';
+import { packStamps } from './pack-files.ts';
 import RenderWorker from './render.worker.ts?worker';
 
 export interface BounceOptions {
@@ -48,6 +49,8 @@ export function bounce(project: Project, opts: BounceOptions): Promise<{ wav: Bl
       to: opts.to,
       tail: opts.tail,
       format: opts.format ?? 'pcm24',
+      // which install of each pack the library knows: its files are fetched, and kept, as that install's
+      stamps: packStamps(),
     });
   });
 }

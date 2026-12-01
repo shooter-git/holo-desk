@@ -5,6 +5,7 @@
  * the context's rate.
  */
 import type { InstrumentManifest } from '@holo/engine';
+import { askFor, type PackStamp, packFileUrl, packOfUrl } from './pack-urls.ts';
 
 const CACHE = 'holo-samples-v1';
 
@@ -15,10 +16,11 @@ const IN_FLIGHT = 6;
 const decoded = new Map<string, Promise<[Float32Array, Float32Array]>>();
 
 /** An instrument's map as the studio reads it: what the engine plays, and what the studio shows of it. */
-export type InstrumentMap = InstrumentManifest & {
-  /** Its name in the Library ("Rock Kit"). */
-  title?: string;
-};
+export type InstrumentMap = InstrumentManifest &
+  PackStamp & {
+    /** Its name in the Library ("Rock Kit"). */
+    title?: string;
+  };
 
 /** An instrument's manifest (with its Performance data), fetched once. */
 const manifests = new Map<string, Promise<InstrumentMap>>();
@@ -71,16 +73,57 @@ function turn(priority: number): Promise<() => void> {
   });
 }
 
-/** A pack's file, from the device's cache when it has it (else fetched and kept there). */
-/** Let go of a pack's files kept on this device (it was removed): how many went. */
-export async function forgetPackFiles(pack: string): Promise<number> {
-  if (!('caches' in globalThis)) return 0;
+// ---- which install of each pack ----
+
+/** Which install of each pack the library last said (setPackStamps): what's fetched of a pack is of it. */
+const stamps = new Map<string, PackStamp>();
+
+/** A pack's stamp as the library last said it (null: not known yet). */
+export const packStamp = (pack: string): PackStamp | null => stamps.get(pack) ?? null;
+
+/** Every pack's, as the library last said them (for a worker, which has no library). */
+export const packStamps = (): Record<string, PackStamp> => Object.fromEntries(stamps);
+
+/** The stamps this device saw last, kept from one visit to the next. */
+const RECORD = 'holo-pack-stamps-v1';
+function recorded(): Record<string, string> {
+  try {
+    return JSON.parse(globalThis.localStorage?.getItem(RECORD) ?? '{}') as Record<string, string>;
+  } catch {
+    return {};
+  }
+}
+function record(now: Record<string, string>): void {
+  try {
+    globalThis.localStorage?.setItem(RECORD, JSON.stringify(now));
+  } catch {
+    // (no storage: a pack's change is seen within the visit, and its files at other addresses go anyway)
+  }
+}
+
+/** Lets go of what this page holds of a pack: its manifests, its decoded files (another install's are fetched next). */
+function forgetHeld(pack: string): void {
+  const prefix = `${pack}/`;
+  for (const k of [...manifests.keys()]) if (k.startsWith(prefix)) manifests.delete(k);
+  for (const k of [...known.keys()]) if (k.startsWith(prefix)) known.delete(k);
+  for (const k of [...decoded.keys()]) if (k.startsWith(prefix)) decoded.delete(k);
+}
+
+/**
+ * Let go of packs' files kept on this device, in one look through what's kept: for each pack, all of
+ * them (`null`), or those at addresses of another install than `v`'s. Says how many went.
+ */
+async function forgetKept(packs: ReadonlyMap<string, string | null>): Promise<number> {
+  if (!packs.size || !('caches' in globalThis)) return 0;
   try {
     const cache = await caches.open(CACHE);
-    const prefix = `/packs/${encodeURIComponent(pack)}/`;
     let n = 0;
     for (const req of await cache.keys()) {
-      if (new URL(req.url).pathname.startsWith(prefix) && (await cache.delete(req))) n++;
+      const of = packOfUrl(req.url);
+      if (!of || !packs.has(of.pack)) continue;
+      const keep = packs.get(of.pack);
+      if (keep && of.v === keep) continue;
+      if (await cache.delete(req)) n++;
     }
     return n;
   } catch {
@@ -88,14 +131,62 @@ export async function forgetPackFiles(pack: string): Promise<number> {
   }
 }
 
-export async function packFileData(pack: string, file: string, priority = 1): Promise<ArrayBuffer> {
-  const url = `/packs/${encodeURIComponent(pack)}/files/${file.split('/').map(encodeURIComponent).join('/')}`;
+/** Let go of a pack's files kept on this device (it was removed; with `keep`, those of other installs than it): how many went. */
+export function forgetPackFiles(pack: string, keep?: string): Promise<number> {
+  return forgetKept(new Map([[pack, keep ?? null]]));
+}
+
+/**
+ * The packs the server has now, with which install of each (the library's list). A pack whose stamp
+ * isn't the one this device last saw (another was installed under its id), or that's gone, has what
+ * this page holds of it and what this device kept of it let go: the next play fetches the files of the
+ * pack that's there. A pack of your own seen for the first time has what's kept of it at another
+ * install's address let go (from before its addresses said one). Says which packs changed.
+ */
+export async function setPackStamps(list: readonly ({ id: string } & PackStamp)[]): Promise<string[]> {
+  const before = recorded();
+  const now: Record<string, string> = {};
+  const changed: string[] = [];
+  const clear = new Map<string, string | null>();
+  const listed = new Set<string>();
+  for (const p of list) {
+    listed.add(p.id);
+    const was = stamps.get(p.id)?.stamp ?? before[p.id];
+    stamps.set(p.id, { ...(p.stamp ? { stamp: p.stamp } : {}), ...(p.v ? { v: p.v } : {}) });
+    if (!p.stamp) continue;
+    now[p.id] = p.stamp;
+    if (was !== undefined && was !== p.stamp) {
+      changed.push(p.id);
+      forgetHeld(p.id);
+      clear.set(p.id, p.v ?? null);
+    } else if (was === undefined && p.v) clear.set(p.id, p.v);
+  }
+  for (const id of new Set([...stamps.keys(), ...Object.keys(before)])) {
+    if (listed.has(id)) continue;
+    stamps.delete(id);
+    changed.push(id);
+    forgetHeld(id);
+    clear.set(id, null);
+  }
+  record(now);
+  await forgetKept(clear);
+  return changed;
+}
+
+/** A pack's file, from the device's cache when it has it (else fetched and kept there); `stamp`: the install it's of. */
+export async function packFileData(
+  pack: string,
+  file: string,
+  priority = 1,
+  stamp: PackStamp | null = packStamp(pack),
+): Promise<ArrayBuffer> {
+  const url = packFileUrl(pack, file, stamp);
   const release = await turn(priority);
   try {
     const cache = 'caches' in globalThis ? await caches.open(CACHE).catch(() => null) : null;
     let response = cache ? await cache.match(url) : undefined;
     if (!response) {
-      response = await fetch(url);
+      response = await fetch(url, askFor(url));
       if (!response.ok) throw new Error(`Missing sample ${file}`);
       if (cache) await cache.put(url, response.clone()).catch(() => undefined);
     }
@@ -201,19 +292,24 @@ export function channelData(audio: AudioBuffer, channel: number, start: number, 
   return data.slice(start, end);
 }
 
-/** Lets go of a pack's decoded sample files, at every rate (a Performance instrument no part plays any more). */
+/** Lets go of a pack's decoded sample files, at every rate and of every install (a Performance instrument no part plays any more). */
 export function forgetSampleFiles(pack: string, files: Iterable<string>): void {
   const names = new Set([...files].map((f) => `${pack}/${f}`));
-  for (const key of [...decoded.keys()]) if (names.has(key.slice(0, key.lastIndexOf('@')))) decoded.delete(key);
+  for (const key of [...decoded.keys()]) if (names.has(key.slice(0, key.lastIndexOf('#')))) decoded.delete(key);
 }
 
-/** A pack's sample file, decoded (the decoder resamples it to the context's rate). */
-export function sampleFile(pack: string, file: string, ctx: BaseAudioContext): Promise<[Float32Array, Float32Array]> {
-  const key = `${pack}/${file}@${ctx.sampleRate}`;
+/** A pack's sample file, decoded (the decoder resamples it to the context's rate); `stamp`: the install it's of. */
+export function sampleFile(
+  pack: string,
+  file: string,
+  ctx: BaseAudioContext,
+  stamp: PackStamp | null = packStamp(pack),
+): Promise<[Float32Array, Float32Array]> {
+  const key = `${pack}/${file}#${stamp?.stamp ?? ''}@${ctx.sampleRate}`;
   let d = decoded.get(key);
   if (!d) {
     d = (async () => {
-      const audio = await ctx.decodeAudioData(await packFileData(pack, file));
+      const audio = await ctx.decodeAudioData(await packFileData(pack, file, 1, stamp));
       const left = channelData(audio, 0, 0, audio.length);
       const right = audio.numberOfChannels > 1 ? channelData(audio, 1, 0, audio.length) : left;
       return [left, right] as [Float32Array, Float32Array];

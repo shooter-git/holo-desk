@@ -139,7 +139,8 @@ export async function buildApp(
     });
   // the packs' maps (from the packs repository, at the commit packs.lock.json pins) kept in the data folder
   useDataDir(config.dataDir);
-  const packs = new Packs(join(config.dataDir, 'packs'));
+  // (a pack HO[LO] pins: its files' addresses carry no stamp, so no device fetches them again for one)
+  const packs = new Packs(join(config.dataDir, 'packs'), (id) => Boolean(shippedMaps()?.lock.packs[id]));
   // the installed packs whose pinned map changed (their samples didn't) play by the new one
   void refreshMaps(join(config.dataDir, 'packs'))
     .then((names) => {
@@ -614,29 +615,42 @@ export async function buildApp(
       .type(type)
       .header('cache-control', cacheControl)
       .sendFile(basename(path), dirname(path), { contentType: false });
-  // a sample is kept a week, then checked: a pack can be brought up to date in place
-  const SAMPLE_CACHE = 'public, max-age=604800';
+  // a pack's file at the address of its install never changes
+  const PACK_FILE_KEPT = 'public, max-age=31536000, immutable';
 
   app.get<{ Params: { pack: string; name: string } }>('/api/packs/:pack/instruments/:name', async (req, reply) => {
     const instrument = packs.instrument(req.params.pack, req.params.name);
     if (!instrument) return reply.code(404).send({ error: 'No such instrument' });
-    // tagged by its content, so a studio that has it already gets a short answer and no body
-    const body = JSON.stringify(instrument);
+    // tagged by its content, so a studio that has it already gets a short answer and no body; with
+    // which install of the pack it is, so the samples it names are fetched as that install's
+    const body = JSON.stringify({ ...instrument, ...packs.stampOf(req.params.pack) });
     const etag = `W/"${createHash('sha256').update(body).digest('base64url').slice(0, 16)}"`;
     reply.header('etag', etag).header('cache-control', 'no-cache');
     if (req.headers['if-none-match'] === etag) return reply.code(304).send();
     return reply.type('application/json; charset=utf-8').send(body);
   });
+  /**
+   * How long a device keeps a pack's file: asked for with the install it's of (`?v=`, a pack of your
+   * own's: never another file at that address), for good; else (a pinned pack's, whose file a later
+   * install may change) asked again each time, answered short when it's the same. Said with the
+   * pack's stamp, for whoever wants to check what it got.
+   */
+  const packFile = (reply: FastifyReply, pack: string, query: unknown, path: string, type: string) => {
+    const v = (query as { v?: unknown }).v;
+    const stamp = packs.stampOf(pack)?.stamp;
+    if (stamp) reply.header('holo-pack-stamp', stamp);
+    return sendFile(reply, path, type, typeof v === 'string' && v === stamp ? PACK_FILE_KEPT : 'no-cache');
+  };
   app.get<{ Params: { pack: string; name: string } }>('/api/packs/:pack/impulses/:name', async (req, reply) => {
     const path = packs.impulse(req.params.pack, req.params.name);
     if (!path) return reply.code(404).send({ error: 'No such impulse response' });
-    return sendFile(reply, path, 'audio/wav', SAMPLE_CACHE);
+    return packFile(reply, req.params.pack, req.query, path, 'audio/wav');
   });
   app.get<{ Params: { pack: string; '*': string } }>('/packs/:pack/files/*', async (req, reply) => {
     const path = packs.file(req.params.pack, req.params['*']);
     if (!path) return reply.code(404).send({ error: 'No such file' });
     const type = path.endsWith('.flac') ? 'audio/flac' : path.endsWith('.ogg') ? 'audio/ogg' : 'audio/wav';
-    return sendFile(reply, path, type, SAMPLE_CACHE);
+    return packFile(reply, req.params.pack, req.query, path, type);
   });
 
   // ---- HO[LO] Engine: where to get the one that carries a studio's engine ----

@@ -619,6 +619,26 @@ and hands them to the audio thread (transferred, not copied). Files are kept in 
 storage, so the next load needs no network. Zones that play the same stretch of one file (a drum on two
 pads) share one copy.
 
+**Which install of a pack** a device has kept is its stamp (`packStamp` in `apps/server/src/packs.ts`,
+said in `/api/packs`, in each instrument's map and on each file): a pack of your own's uid, or else a
+hash of its source and of every file it names, each file's size, the time it was last written and its
+inode. So it's the same across restarts and while the files are (a pinned pack's map brought up to
+date, an instrument a song file adds to a pack with a uid), and another once a pack of that id is
+installed again with other files. A pack of your own's files are asked for with it (`?v=`), and kept
+for good under that address (`immutable`): another install's are at other addresses. A pinned pack's
+addresses stay as they are, so no device fetches gigabytes again because of this; they're checked with
+the server each time they're fetched (`no-cache`), and a device lets go of everything it kept of one
+whose stamp changed (a reinstall from a newer lock, or a git pack checked out at another commit, can put
+other bytes at the same path; `refreshMaps` never does). The studio keeps the stamps it last saw
+(`apps/web/src/audio/pack-files.ts`, in the browser's local storage); when the library's list says
+another for a pack, or no longer lists it, what the page holds of it (its maps, its decoded files) and
+what the device kept of it go, the audio thread lets go of its instruments, spaces and Performance parts
+(`engine.forgetPacks`), and the song's instruments are loaded again: within a visit (a pack removed and
+imported again in the Library), or on the next one (a pack swapped from another device). A pack of your
+own seen for the first time has what was kept of it at another address let go (from before addresses
+said one). The workers ask for the same addresses: a bounce's (`render.worker.ts`, given the stamps) and
+a space's (`impulse.worker.ts`).
+
 **A render loads the samples its song can sound** (`packages/engine/src/played.ts`): a bounce, in the
 page or on the host, `holo render-audio`, a measurement, a creation's build. A big sampled
 instrument is thousands of zones, gigabytes once decoded, and a song plays a few dozen keys of it.
@@ -684,7 +704,7 @@ each pack's size first) or `pnpm packs install`, from their pinned source:
 
 **Remove** (`DELETE /api/packs/:id`, or `pnpm packs remove`) frees a pack's folder. The Library first
 names the songs that play it (`GET /api/packs/:id/songs`), and clears the pack's files from this
-device's cache.
+device's cache; another device clears them when it next sees the library (its stamps, above).
 
 **Palettes.** A pack may also carry ready-made sounds (`sounds`, typed in
 `packages/session/src/palettes.ts`): each an instrument (a pack's, or a synth with its knobs set), the

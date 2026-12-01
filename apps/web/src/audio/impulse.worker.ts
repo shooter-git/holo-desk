@@ -12,6 +12,7 @@ import {
   prepareImpulse,
 } from '@holo/engine';
 import { keepImpulse, keptImpulse, packImpulse } from './impulse-cache.ts';
+import { askFor, type PackStamp, packImpulseUrl } from './pack-urls.ts';
 
 interface Job {
   key: string;
@@ -19,10 +20,12 @@ interface Job {
   rate: number;
   /** The studio's engine: a generated hall is kept on the device under it (none: nothing kept). */
   engine: string;
+  /** A pack's response: the install of the pack it's of. */
+  stamp?: PackStamp | null;
 }
 
 self.onmessage = async (e: MessageEvent<Job>) => {
-  const { key, source, rate, engine } = e.data;
+  const { key, source, rate, engine, stamp } = e.data;
   try {
     // a generated hall as it was made the last time, when this device kept it
     const kept = source.kind === 'space' ? await keptImpulse(engine, key) : null;
@@ -33,7 +36,10 @@ self.onmessage = async (e: MessageEvent<Job>) => {
     const ir =
       source.kind === 'space'
         ? generateSpace(source.name, source.seed, source.decay, rate)
-        : await fetch(`/api/packs/${encodeURIComponent(source.pack)}/impulses/${encodeURIComponent(source.name)}`)
+        : await (() => {
+            const url = packImpulseUrl(source.pack, source.name, stamp);
+            return fetch(url, askFor(url));
+          })()
             .then((r) => {
               if (!r.ok) throw new Error(`No impulse response ${source.pack}/${source.name}`);
               return r.arrayBuffer();

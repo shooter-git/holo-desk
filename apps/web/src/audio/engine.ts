@@ -89,7 +89,8 @@ import { audioFiles } from './files.ts';
 import ImpulseWorker from './impulse.worker.ts?worker';
 import { type Listening, listeningCopy } from './listening.ts';
 import { OnceAFrame } from './once-a-frame.ts';
-import { forgetSampleFiles, instrumentManifest, sampleFile } from './pack-files.ts';
+import { forgetSampleFiles, type InstrumentMap, instrumentManifest, packStamp, sampleFile } from './pack-files.ts';
+import type { PackStamp } from './pack-urls.ts';
 import { PatchStore } from './patch-store.ts';
 import { PatchRenderer, type PatchWorker, patchesWithin, planPatches, recordingOf } from './patches.ts';
 import processorUrl from './worklet/processor.ts?worker&url';
@@ -802,8 +803,10 @@ export class AudioEngine {
     try {
       const inst = t.instrument;
       let perf: PerformanceManifest | undefined;
+      let map: InstrumentMap | undefined;
       if (inst.type === 'performance') {
-        perf = (await instrumentManifest(inst.pack, inst.name)).performance;
+        map = await instrumentManifest(inst.pack, inst.name);
+        perf = map.performance;
         if (!perf) throw new Error(`${inst.pack}/${inst.name} has no Performance data`);
         perf = atRate(perf, ctx.sampleRate);
       }
@@ -821,7 +824,8 @@ export class AudioEngine {
             const files = this.perfFiles.get(plans.key) ?? { pack: inst.pack, files: new Set<string>() };
             this.perfFiles.set(plans.key, files);
             files.files.add(file);
-            const [left, right] = await sampleFile(inst.pack, file, ctx);
+            // (as the install its map is of)
+            const [left, right] = await sampleFile(inst.pack, file, ctx, map);
             const l = this.share(left);
             return { index, left: l, right: right === left ? l : this.share(right) };
           }),
@@ -1359,7 +1363,14 @@ export class AudioEngine {
       this.impulsesSent.add(key);
       // (a new audio thread asks again for what's still waiting)
       if (!this.impulseQueue.some((j) => j.key === key))
-        this.impulseQueue.push({ key, source, rate: ctx.sampleRate, engine: STUDIO_ENGINE });
+        this.impulseQueue.push({
+          key,
+          source,
+          rate: ctx.sampleRate,
+          engine: STUDIO_ENGINE,
+          // (a pack's response, fetched as the install the library knows)
+          stamp: source.kind === 'file' ? packStamp(source.pack) : null,
+        });
     }
     this.makeImpulses();
     this.pendingChanged();
@@ -1405,7 +1416,13 @@ export class AudioEngine {
       w.postMessage(job);
     }
   }
-  private impulseQueue: { key: string; source: ImpulseSource; rate: number; engine: string }[] = [];
+  private impulseQueue: {
+    key: string;
+    source: ImpulseSource;
+    rate: number;
+    engine: string;
+    stamp: PackStamp | null;
+  }[] = [];
   private impulsesMaking = 0;
 
   /**
@@ -1616,6 +1633,53 @@ export class AudioEngine {
     }
     if (gone.length) for (const fn of this.forgetListeners) fn(gone);
     this.scheduleForget();
+  }
+
+  /**
+   * Packs another install of has taken the place of (or that are gone): what this side and the audio
+   * thread hold of them (their instruments, their spaces' responses, their Performance parts' samples)
+   * let go, and the song's spaces and parts asked for again; its instruments are loaded again by
+   * whoever loads them (the library says so).
+   */
+  forgetPacks(packs: readonly string[]): void {
+    const of = (key: string) => packs.some((p) => key.startsWith(`${p}/`));
+    const gone: string[] = [];
+    for (const key of [...this.samplers]) {
+      if (!of(key)) continue;
+      this.samplers.delete(key);
+      this.kept.delete(key);
+      this.unused.delete(key);
+      this.post({ type: 'forgetSampler', key });
+      gone.push(key);
+    }
+    // a response from one of them (its key "file:pack/name@rate"): made again from the file there now
+    const fromThem = (key: string) => key.startsWith('file:') && of(key.slice(5));
+    for (const key of [...this.impulsesSent]) {
+      if (!fromThem(key)) continue;
+      this.impulsesSent.delete(key);
+      this.unused.delete(HALL + key);
+      this.post({ type: 'forgetImpulse', key });
+    }
+    this.impulseQueue = this.impulseQueue.filter((j) => !fromThem(j.key));
+    for (const key of [...this.perfSent.keys()]) {
+      if (!of(key)) continue;
+      this.perfSent.delete(key);
+      this.unused.delete(PERFORMANCE + key);
+      this.post({ type: 'forgetPerformance', key });
+      const files = this.perfFiles.get(key);
+      this.perfFiles.delete(key);
+      if (files) forgetSampleFiles(files.pack, files.files);
+    }
+    for (const t of this.project?.tracks ?? [])
+      if (t.instrument.type === 'performance' && packs.includes(t.instrument.pack)) this.sentParts.delete(t.id);
+    if (gone.length) for (const fn of this.forgetListeners) fn(gone);
+    if (this.project) {
+      // (the song's parts planned again where theirs were let go, and its spaces asked for again: the
+      // same song otherwise, so nothing else is sent again)
+      this.synced = null;
+      this.sync(this.project);
+      this.syncImpulses(performed(this.project));
+    }
   }
 
   /** Called with the sampler keys a restarted audio thread needs again. */

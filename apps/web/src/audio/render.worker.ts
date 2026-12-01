@@ -6,6 +6,7 @@
 
 import { encodeWav, type RenderSource, renderSession } from '@holo/engine';
 import type { Project } from '@holo/session';
+import { askFor, type PackStamp, packFileUrl, packImpulseUrl } from './pack-urls.ts';
 
 interface Job {
   project: Project;
@@ -14,6 +15,8 @@ interface Job {
   to: number;
   tail: number;
   format: 'pcm24' | 'float32';
+  /** Which install of each pack the page's library knows (its files are fetched, and kept, as that install's). */
+  stamps?: Record<string, PackStamp>;
 }
 
 const SAMPLES = 'holo-samples-v1';
@@ -23,27 +26,28 @@ async function cached(cacheName: string, url: string): Promise<Uint8Array> {
   const cache = await caches.open(cacheName).catch(() => null);
   let res = cache ? await cache.match(url) : undefined;
   if (!res) {
-    res = await fetch(url);
+    res = await fetch(url, askFor(url));
     if (!res.ok) throw new Error(`${url}: ${res.status}`);
     if (cache) await cache.put(url, res.clone()).catch(() => undefined);
   }
   return new Uint8Array(await res.arrayBuffer());
 }
 
-const path = (s: string) => s.split('/').map(encodeURIComponent).join('/');
-
 self.onmessage = async (e: MessageEvent<Job>) => {
   const job = e.data;
+  // (a pack's install as its instruments' maps say it, else as the page's library knew it)
+  const stamps = new Map(Object.entries(job.stamps ?? {}));
   const source: RenderSource = {
     async instrument(pack, name) {
       const res = await fetch(`/api/packs/${encodeURIComponent(pack)}/instruments/${encodeURIComponent(name)}`);
       if (!res.ok) throw new Error(`No instrument ${pack}/${name}`);
-      return res.json();
+      const map = (await res.json()) as Awaited<ReturnType<RenderSource['instrument']>> & PackStamp;
+      if (map.stamp) stamps.set(pack, { stamp: map.stamp, ...(map.v ? { v: map.v } : {}) });
+      return map;
     },
-    sample: (pack, file) => cached(SAMPLES, `/packs/${encodeURIComponent(pack)}/files/${path(file)}`),
+    sample: (pack, file) => cached(SAMPLES, packFileUrl(pack, file, stamps.get(pack))),
     audio: (file) => cached(AUDIO, `/api/projects/${job.project.id}/files/${file}`),
-    impulse: (pack, name) =>
-      cached(SAMPLES, `/api/packs/${encodeURIComponent(pack)}/impulses/${encodeURIComponent(name)}`),
+    impulse: (pack, name) => cached(SAMPLES, packImpulseUrl(pack, name, stamps.get(pack))),
   };
   try {
     const out = await renderSession(job.project, source, {

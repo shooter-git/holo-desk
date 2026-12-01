@@ -3,8 +3,10 @@
  * instruments (every sample's key and velocity range, true pitch, level and loop) and the sample
  * files under its root.
  */
-import { type Dirent, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { type Dirent, existsSync, readdirSync, readFileSync, type Stats, statSync } from 'node:fs';
 import { join, normalize, resolve, sep } from 'node:path';
+import { type PackManifest, packPaths } from '@holo/music';
 import type { KitPad, PackSound, SampleMic } from '@holo/session';
 
 export interface Zone {
@@ -109,14 +111,42 @@ interface Loaded {
   root: string;
   /** Its folder's size on disk. */
   bytes: number;
+  /** Which install of it this is (packStamp). */
+  stamp: string;
+  /** One HO[LO] pins (packs.lock.json), not one of your own. */
+  pinned: boolean;
+}
+
+/**
+ * Which install of a pack this is, as a device keeps its files (by their address): the same while the
+ * pack is, another once a pack of that id is installed again with other files. A pack of your own with
+ * a uid: its uid (a pack's files never change under it: a song file only ever adds files to one).
+ * Otherwise its source (where its files came from) and every file it names, each with its size, the
+ * time it was last written and its inode, hashed: a file written again, or by another install, is
+ * another file then (even within one tick of a coarse clock), while a restart, an update's new map for
+ * the same files, or samples linked again from the same source, leave them as they were. (Not the
+ * folder's birth time and inode: Docker's file systems may have no birth time, and a removed folder's
+ * inode is soon another's.) `stat`: a file's, by its path in the pack.
+ */
+export function packStamp(pack: Pack, stat: (rel: string) => Stats | null): string {
+  if (pack.uid && /^[0-9a-f]{32}$/.test(pack.uid)) return pack.uid.slice(0, 16);
+  const hash = createHash('sha256').update(JSON.stringify(pack.source ?? null));
+  for (const rel of packPaths(pack as unknown as PackManifest)) {
+    const st = stat(rel);
+    hash.update(`\n${rel}\0${st ? `${st.size}\0${st.mtimeMs}\0${st.ino}` : '-'}`);
+  }
+  return hash.digest('hex').slice(0, 16);
 }
 
 export class Packs {
   private packs = new Map<string, Loaded>();
 
   private readonly dir: string;
-  constructor(dir: string) {
+  private readonly pinned: (id: string) => boolean;
+  /** `pinned`: whether a pack is one HO[LO] pins (its files' addresses then carry no stamp). */
+  constructor(dir: string, pinned: (id: string) => boolean = () => false) {
     this.dir = dir;
+    this.pinned = pinned;
     this.scan();
   }
 
@@ -134,20 +164,36 @@ export class Packs {
         // a palette may have no instruments of its own
         pack.instruments ??= [];
         const root = resolve(dir, pack.root || 'samples');
+        // each file looked at once (zones share them), for its size and for the pack's stamp
+        const stats = new Map<string, Stats | null>();
+        const stat = (rel: string): Stats | null => {
+          let st = stats.get(rel);
+          if (st === undefined) {
+            try {
+              st = statSync(join(root, rel));
+            } catch {
+              // a missing file shows up when it's loaded
+              st = null;
+            }
+            stats.set(rel, st);
+          }
+          return st;
+        };
         // a pack's size on disk, per instrument, for the library to show
         for (const inst of pack.instruments) {
           let bytes = 0;
-          for (const z of inst.zones) {
-            try {
-              bytes += statSync(join(root, z.file)).size;
-            } catch {
-              // a missing file shows up when it's loaded
-            }
-          }
+          for (const z of inst.zones) bytes += stat(z.file)?.size ?? 0;
           inst.size = Math.round((bytes / 1048576) * 10) / 10;
         }
         // the whole folder (what removing it frees)
-        this.packs.set(pack.id, { pack, dir, root, bytes: folderBytes(dir) });
+        this.packs.set(pack.id, {
+          pack,
+          dir,
+          root,
+          bytes: folderBytes(dir),
+          stamp: packStamp(pack, stat),
+          pinned: this.pinned(pack.id),
+        });
       } catch (err) {
         console.error(`Skipping pack ${entry.name}: ${err instanceof Error ? err.message : String(err)}`);
       }
@@ -155,9 +201,13 @@ export class Packs {
   }
 
   summaries() {
-    return [...this.packs.values()].map(({ pack, bytes }) => ({
+    return [...this.packs.values()].map(({ pack, bytes, stamp, pinned }) => ({
       id: pack.id,
       name: pack.name,
+      // which install of it this is: a device's kept files of another are let go; a pack of your own's
+      // files' addresses carry it (`?v=`), a pinned pack's stay as they are (its files are checked)
+      stamp,
+      ...(pinned ? {} : { v: stamp }),
       license: pack.license,
       credit: pack.credit,
       // what kind of pack it is (yours, or one HO[LO] pins): its recipe, a large map for a kit kept on
@@ -191,6 +241,12 @@ export class Packs {
   impulse(packId: string, name: string): string | null {
     const found = this.packs.get(packId)?.pack.impulses?.find((i) => i.name === name);
     return found ? this.file(packId, found.file) : null;
+  }
+
+  /** Which install of a pack this is, and what its files' addresses carry (`v`: none for a pinned pack). */
+  stampOf(packId: string): { stamp: string; v?: string } | null {
+    const found = this.packs.get(packId);
+    return found ? { stamp: found.stamp, ...(found.pinned ? {} : { v: found.stamp }) } : null;
   }
 
   /** An installed pack as it's kept: its map, its folder and its samples' folder (null: none of that id). */

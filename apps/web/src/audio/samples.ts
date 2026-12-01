@@ -25,7 +25,15 @@ import {
 } from '@holo/session';
 import { engine } from './engine.ts';
 import { Turns } from './files.ts';
-import { channelData, channelPcm, instrumentManifest, packFileData, pcm16, pcmChannel } from './pack-files.ts';
+import {
+  channelData,
+  channelPcm,
+  instrumentManifest,
+  packFileData,
+  pcm16,
+  pcmChannel,
+  setPackStamps,
+} from './pack-files.ts';
 import { zonesForKeys } from './song-samples.ts';
 
 /**
@@ -58,6 +66,9 @@ export interface PackSummary {
   credit: string;
   /** Where its samples came from: `imported` for a pack of your own. */
   source?: { kind: string };
+  /** Which install of it this is, and what its files' addresses carry (none for a pack HO[LO] pins). */
+  stamp?: string;
+  v?: string;
   /** Its folder's size on disk (what removing it frees). */
   bytes?: number;
   instruments: InstrumentSummary[];
@@ -94,6 +105,9 @@ export class SampleLibrary {
   /** Instruments loaded in part, and the keys asked of each (null: the whole of it). */
   private parts = new Map<string, Part>();
   private asked = new Map<string, Set<number> | null>();
+  /** How many times each pack has been another install while this page was open: a load begun before is let go. */
+  private installs = new Map<string, number>();
+  private changedListeners = new Set<(packs: string[]) => void>();
 
   constructor() {
     engine.onRestart((keys) => {
@@ -149,13 +163,37 @@ export class SampleLibrary {
   }
 
   async refresh(): Promise<void> {
+    let listed = false;
     try {
       const res = await fetch('/api/packs');
-      if (res.ok) this.packs = (await res.json()) as PackSummary[];
+      if (res.ok) {
+        this.packs = (await res.json()) as PackSummary[];
+        listed = true;
+      }
     } catch {
       this.packs = [];
     }
+    // a pack installed again under its id (or gone): what this page and this device kept of it is let
+    // go, the audio thread's too, and the song's instruments on it are loaded again (as that pack's)
+    if (listed) {
+      const changed = await setPackStamps(this.packs);
+      if (changed.length) {
+        for (const pack of changed) this.installs.set(pack, (this.installs.get(pack) ?? 0) + 1);
+        // (what's asked of it, what's loading and what came: asked for again from the start)
+        const of = (key: string) => changed.some((pack) => key.startsWith(`${pack}/`));
+        for (const map of [this.states, this.loading, this.parts, this.asked] as Map<string, unknown>[])
+          for (const key of [...map.keys()]) if (of(key)) map.delete(key);
+        engine.forgetPacks(changed);
+        for (const fn of this.changedListeners) fn(changed);
+      }
+    }
     this.emit();
+  }
+
+  /** Called with the packs another install of has taken the place of (or that are gone), once what was kept of them is let go. */
+  onPacksChanged(fn: (packs: string[]) => void): () => void {
+    this.changedListeners.add(fn);
+    return () => this.changedListeners.delete(fn);
   }
 
   state(pack: string, name: string): LoadState | undefined {
@@ -206,6 +244,7 @@ export class SampleLibrary {
 
   private async load(pack: string, name: string, priority: number): Promise<void> {
     const key = `${pack}/${name}`;
+    const install = this.installs.get(pack) ?? 0;
     const ctx = engine.ctx;
     if (!ctx) throw new Error('Start the audio first');
     const asked = this.asked.get(key);
@@ -230,6 +269,8 @@ export class SampleLibrary {
       this.emitSoon();
     };
     const { indices, zones, ...rest } = await this.build(pack, name, ctx, progress, priority, only);
+    // (another install of the pack came while these did: they're let go, and its own are loaded)
+    if ((this.installs.get(pack) ?? 0) !== install) return;
     // what came joins what had (if any), in the instrument's order
     let all = zones;
     if (part || asked !== null) {
@@ -303,7 +344,8 @@ export class SampleLibrary {
       let p = shared.get(key);
       if (!p) {
         p = (async () => {
-          const bytes = await packFileData(pack, z.file, priority);
+          // (fetched as the install its map is of)
+          const bytes = await packFileData(pack, z.file, priority, manifest);
           // (read before decoding: the decoder takes the bytes)
           const wav = pcm16(bytes);
           let left: SampleFrames;
@@ -346,7 +388,7 @@ export class SampleLibrary {
         const z = manifest.zones[indices[index] as number] as ZoneManifest;
         if (z.partials) {
           // a partial set for a synth's source: data, not audio
-          const zone = partialZone(z, new Uint8Array(await packFileData(pack, z.file, priority)));
+          const zone = partialZone(z, new Uint8Array(await packFileData(pack, z.file, priority, manifest)));
           if (!zone) throw new Error(`${z.file} isn't a partial set`);
           zones[index] = zone;
           done++;

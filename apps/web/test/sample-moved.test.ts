@@ -24,13 +24,16 @@ vi.mock('../src/audio/engine.ts', () => ({
   },
 }));
 
-/** The server: its files renamed (or not), what was asked of it, and how often a map was let go. */
-const server = { renamed: false, gone: false, asked: [] as string[], forgotten: 0 };
-const zone = (file: string) => ({
+/**
+ * The server: its files renamed (or not), its new map's zones in another order (or not), what was asked
+ * of it, and how often a map was let go.
+ */
+const server = { renamed: false, reordered: false, gone: false, asked: [] as string[], forgotten: 0 };
+const zone = (file: string, key = 36) => ({
   file,
-  root: 36,
-  lo: 36,
-  hi: 36,
+  root: key,
+  lo: key,
+  hi: key,
   lovel: 1,
   hivel: 127,
   gain: 0,
@@ -50,7 +53,15 @@ const map = () => ({
   attack: 0,
   oneShot: true,
   velocityRange: 24,
-  zones: [zone(server.renamed ? 'strokes/na/sonic-tabla_na.wav' : 'strokes/na/sonic:tabla_na.wav')],
+  zones: server.reordered
+    ? [
+        zone('strokes/tun/sonic-tabla_tun.wav', 60),
+        zone('strokes/ge/tabla_ge.wav', 84),
+        zone('strokes/na/sonic-tabla_na.wav'),
+      ]
+    : [zone(server.renamed ? 'strokes/na/sonic-tabla_na.wav' : 'strokes/na/sonic:tabla_na.wav')].concat(
+        server.renamed ? [] : [zone('strokes/tun/sonic:tabla_tun.wav', 60)],
+      ),
 });
 /** The tab's copy of the map (pack-files.ts keeps one an instrument). */
 let kept: ReturnType<typeof map> | null = null;
@@ -80,7 +91,7 @@ const { SampleLibrary } = await import('../src/audio/samples.ts');
 
 beforeEach(() => {
   given.clear();
-  Object.assign(server, { renamed: false, gone: false, asked: [], forgotten: 0 });
+  Object.assign(server, { renamed: false, reordered: false, gone: false, asked: [], forgotten: 0 });
   kept = null;
 });
 
@@ -92,9 +103,23 @@ describe('an instrument whose pack’s files were renamed while its map was open
     server.renamed = true;
     await lib.ensure('tabla', 'strokes');
     expect(lib.state('tabla', 'strokes')).toEqual({ state: 'ready' });
-    expect(server.asked).toEqual(['strokes/na/sonic:tabla_na.wav', 'strokes/na/sonic-tabla_na.wav']);
+    expect(server.asked).toContain('strokes/na/sonic-tabla_na.wav');
     expect(server.forgotten).toBe(1);
     expect(given.get('tabla/strokes')?.zones).toHaveLength(1);
+  });
+
+  it('works out the zones a phone needs from the new map, whose zones may be in another order', async () => {
+    const lib = new SampleLibrary();
+    // the old map: the na stroke first; the new: it last
+    kept = map();
+    expect(kept.zones.map((z) => z.lo)).toEqual([36, 60]);
+    Object.assign(server, { renamed: true, reordered: true });
+    // a phone asks for the key the song plays: 36, the na stroke
+    await lib.ensure('tabla', 'strokes', 1, new Set([36]));
+    expect(lib.state('tabla', 'strokes')).toEqual({ state: 'ready' });
+    expect(server.forgotten).toBe(1);
+    expect(given.get('tabla/strokes')?.zones.map((z) => z.lo)).toEqual([36]);
+    expect(server.asked.at(-1)).toBe('strokes/na/sonic-tabla_na.wav');
   });
 
   it('says a sample is missing when it is, after one more look', async () => {
@@ -106,6 +131,9 @@ describe('an instrument whose pack’s files were renamed while its map was open
       message: expect.stringMatching(/^Missing sample/),
     });
     expect(server.forgotten).toBe(1);
-    expect(server.asked).toHaveLength(2);
+    // each of its files asked for twice at most: once from each map
+    const times = new Map<string, number>();
+    for (const f of server.asked) times.set(f, (times.get(f) ?? 0) + 1);
+    expect(Math.max(...times.values())).toBe(2);
   });
 });

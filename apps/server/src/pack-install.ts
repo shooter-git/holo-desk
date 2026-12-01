@@ -366,7 +366,7 @@ export async function refreshMaps(packsDir: string, opts: RenameOptions = {}): P
         const r = await upgradePack(join(packsDir, m.id), have, m, pinned.files, shipped.lock.packs[id] ?? '', opts);
         if ('moved' in r) done.push(m.name);
         else if ('busy' in r) opts.log?.(`${m.name}: its files weren't moved to their new names: ${r.busy}`);
-        else if (!r.before || opts.again)
+        else if ('refused' in r && !r.before)
           opts.log?.(
             `${m.name}: its files weren't moved to their new names (${r.refused}). It plays the map it was ` +
               `installed with; installing it again brings the new one (pnpm packs install ${m.id}).`,

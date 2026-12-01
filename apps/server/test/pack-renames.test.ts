@@ -7,7 +7,7 @@
  * asked for after (a tab open across the update) is still answered. An install from scratch gets the
  * new names. Each guard has a test that fails without it.
  */
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -52,11 +52,14 @@ import {
 } from '../src/pack-install.ts';
 import {
   type Move,
+  MovedFiles,
+  movesIn,
   RENAMES_FILE,
   RENAMES_LOCK,
   RENAMES_REFUSED,
   type RenameOptions,
   sameButNames,
+  upgradePack,
   writeMoves,
 } from '../src/pack-renames.ts';
 import { Packs } from '../src/packs.ts';
@@ -65,6 +68,7 @@ import { Packs } from '../src/packs.ts';
 const hooks: {
   link?: (src: string, dest: string) => Promise<void>;
   open?: (path: string, flags: string) => Promise<FileHandle>;
+  rename?: (from: string, to: string) => Promise<void>;
   read?: (path: string) => void;
 } = {};
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -74,6 +78,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     default: orig,
     link: (s: string, d: string) => (hooks.link ? hooks.link(s, d) : orig.link(s, d)),
     open: (p: string, flags: string, mode?: number) => (hooks.open ? hooks.open(p, flags) : orig.open(p, flags, mode)),
+    rename: (a: string, b: string) => (hooks.rename ? hooks.rename(a, b) : orig.rename(a, b)),
   };
 });
 vi.mock('node:fs', async (importOriginal) => {
@@ -571,19 +576,22 @@ describe('a rename that is not safe: the pack plays its installed map, and it is
       ),
     ]);
 
-    // said once: the next start reads none of its files for it, until its map or the lock changes (the
-    // command line says it again, still reading none)
+    // said once: the next start reads none of its files for it, until its map, the lock or one of its
+    // renamed files changes
     const reads: string[] = [];
     hooks.read = (p) => reads.push(p);
     expect(await refreshMaps(packsOf(data), said(lines))).toEqual([]);
     expect(lines).toHaveLength(1);
-    const again: string[] = [];
-    expect(await refreshMaps(packsOf(data), { ...said(again), again: true })).toEqual([]);
-    expect(again).toEqual(lines);
     expect(reads).toEqual([]);
     useShippedMaps(pinned({ ...after(), map: { ...after().map, credit: 'A newer credit' } as PackManifest }));
     expect(await refreshMaps(packsOf(data), said(lines))).toEqual([]);
     expect(lines).toHaveLength(2);
+    expect(reads.length).toBeGreaterThan(0);
+    // the command line looks again, whatever was found before
+    reads.length = 0;
+    const again: string[] = [];
+    expect(await refreshMaps(packsOf(data), { ...said(again), again: true })).toEqual([]);
+    expect(again).toEqual([lines[1]]);
     expect(reads.length).toBeGreaterThan(0);
 
     // its files right again, but something else under one of the new names: never replaced
@@ -657,17 +665,23 @@ describe('one HO[LO] at a time on a pack (a second server, a refresh while one s
     const lock = join(packsOf(data), ID, RENAMES_LOCK);
     const oldMap = mapText(data);
     const lines: string[] = [];
-    // held by a HO[LO] that's still going (this process stands in for it)
-    writeFileSync(lock, JSON.stringify({ pid: process.pid, host: hostname(), started: Date.now() }));
-    expect(await refreshMaps(packsOf(data), said(lines))).toEqual([]);
-    expect(lines[0]).toMatch(/another HO\[LO\] \(process \d+\) is moving its files/);
-    expect(mapText(data)).toBe(oldMap);
-    // on another computer (a container on the same folder), not long ago: still held
-    writeFileSync(lock, JSON.stringify({ pid: 1, host: 'elsewhere', started: Date.now() }));
+    // held by a HO[LO] that's still going, in another process here
+    const going = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)']);
+    try {
+      writeFileSync(lock, JSON.stringify({ pid: going.pid, host: hostname(), started: Date.now(), run: 'r' }));
+      expect(await refreshMaps(packsOf(data), said(lines))).toEqual([]);
+      expect(lines[0]).toMatch(/another HO\[LO\] \(process \d+\) is moving its files/);
+      expect(mapText(data)).toBe(oldMap);
+    } finally {
+      going.kill();
+    }
+    // on another computer (a container on the same folder), not long ago: still held, even with a
+    // process id that's no process here (it means nothing here)
+    const gone = spawnSync(process.execPath, ['-e', '']).pid as number;
+    writeFileSync(lock, JSON.stringify({ pid: gone, host: 'elsewhere', started: Date.now() }));
     expect(await refreshMaps(packsOf(data))).toEqual([]);
     expect(readFileSync(lock, 'utf8')).toContain('elsewhere');
     // its process gone, here: taken over
-    const gone = spawnSync(process.execPath, ['-e', '']).pid as number;
     writeFileSync(lock, JSON.stringify({ pid: gone, host: hostname(), started: Date.now() }));
     expect(await refreshMaps(packsOf(data))).toEqual([NAME]);
     expect(existsSync(lock)).toBe(false);
@@ -753,22 +767,39 @@ describe('an old name asked for after the update (a studio tab open across it, a
     useShippedMaps(pinned(after()));
     expect(await refreshMaps(packsOf(data))).toEqual([NAME]);
     for (const f of RENAMED) expect(existsSync(samples(data, f))).toBe(false);
-    for (const f of tabMap) {
-      const path = packs.file(ID, f);
-      expect(path).not.toBeNull();
-      expect(readFileSync(path as string)).toEqual(oldBytes[f]);
+    // each answered with its new file, its bytes checked (nothing said of a file played as it is)
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      for (const f of tabMap) {
+        const path = packs.file(ID, f);
+        expect(path).not.toBeNull();
+        expect(readFileSync(path as string)).toEqual(oldBytes[f]);
+      }
+      expect(warned).not.toHaveBeenCalled();
+    } finally {
+      warned.mockRestore();
     }
     // and once it reads the new map, the new names
     packs.scan();
     for (const f of NEW_FILES) expect(packs.file(ID, f)).toBe(samples(data, f));
 
-    // a new file that isn't the bytes moved there (a disk's error) is never answered
-    const bad = new Packs(packsOf(data));
-    writeFileSync(samples(data, 'strokes/na/sonic-tabla_na.wav'), 'not the stroke');
-    expect(bad.file(ID, 'strokes/na/sonic-tabla_na.wav')).toBeNull();
-    expect(bad.file(ID, 'strokes/na/sonic:tabla_na.wav')).toBeNull();
-    // nor a name outside the pack, whatever its moves say
-    expect(bad.file(ID, '../../tabla-test/holo-pack.json')).toBeNull();
+    // a new file that isn't the bytes moved there, with no old one that is (its owner edited it): played
+    // as it is, as a pack that never moved plays its files, and said once
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const edited = new Packs(packsOf(data));
+      const na = samples(data, 'strokes/na/sonic-tabla_na.wav');
+      writeFileSync(na, 'my own stroke');
+      expect(edited.file(ID, 'strokes/na/sonic-tabla_na.wav')).toBe(na);
+      expect(edited.file(ID, 'strokes/na/sonic:tabla_na.wav')).toBe(na);
+      expect(warn.mock.calls.map((c) => String(c[0]))).toEqual([
+        expect.stringMatching(/sonic-tabla_na.wav isn't the file HO\[LO\] moved there/),
+      ]);
+      // nor a name outside the pack, whatever its moves say
+      expect(edited.file(ID, '../../tabla-test/holo-pack.json')).toBeNull();
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('a new name that is not right yet is answered with its old file while that is there', async () => {
@@ -795,6 +826,7 @@ describe('an old name asked for after the update (a studio tab open across it, a
 async function laidOut(files: Record<string, string>, plays: string[], moves: Move[]): Promise<string> {
   const data = dataDir();
   const dir = join(packsOf(data), ID);
+  mkdirSync(join(dir, 'samples'), { recursive: true });
   for (const [f, text] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, 'samples', f)), { recursive: true });
     writeFileSync(join(dir, 'samples', f), text);
@@ -952,5 +984,191 @@ describe('the pack installed from scratch', () => {
     expect(installedPack(packsOf(fresh), ID)).toEqual(after().map);
     expect(difference(await render(moved), await render(fresh))).toBe(0);
     for (const f of NEW_FILES) expect(readFileSync(samples(fresh, f))).toEqual(readFileSync(samples(moved, f)));
+  });
+});
+
+describe('the details that keep it right (each fails without its guard)', () => {
+  it('looks again at a refusal it found reading a file it could not', async () => {
+    const data = dataDir();
+    await install(data, before());
+    useShippedMaps(pinned(after()));
+    // one old file can't be read at this start (another program holds it, a disk's hiccup)
+    const f = samples(data, 'strokes/tun/sonic:tabla_tun2.wav');
+    chmodSync(f, 0o000);
+    const lines: string[] = [];
+    try {
+      expect(await refreshMaps(packsOf(data), said(lines))).toEqual([]);
+    } finally {
+      chmodSync(f, 0o644);
+    }
+    expect(lines.join('\n')).toMatch(/couldn't be read/);
+    // not kept: the next start looks, and moves them
+    expect(existsSync(join(packsOf(data), ID, RENAMES_REFUSED))).toBe(false);
+    expect(await refreshMaps(packsOf(data))).toEqual([NAME]);
+  });
+
+  it('keeps a refusal for a file that is not the one pinned only until that file is put right', async () => {
+    // a file that isn't the one pinned: kept, until that file is put right
+    const other = dataDir();
+    await install(other, before());
+    useShippedMaps(pinned(after()));
+    const odd = samples(other, 'strokes/tun/sonic:tabla_tun2.wav');
+    const right = readFileSync(odd);
+    writeFileSync(odd, 'not the stroke');
+    expect(await refreshMaps(packsOf(other))).toEqual([]);
+    expect(existsSync(join(packsOf(other), ID, RENAMES_REFUSED))).toBe(true);
+    writeFileSync(odd, right);
+    expect(await refreshMaps(packsOf(other))).toEqual([NAME]);
+  });
+
+  it("never keeps a refusal for an old file that isn't there (it may come back)", async () => {
+    const third = dataDir();
+    await install(third, before());
+    useShippedMaps(pinned(after()));
+    rmSync(samples(third, 'strokes/dhec/sonic:tabla_dhec.wav'));
+    const why: string[] = [];
+    expect(await refreshMaps(packsOf(third), said(why))).toEqual([]);
+    expect(why[0]).toMatch(/strokes\/dhec\/sonic:tabla_dhec.wav isn't here/);
+    expect(existsSync(join(packsOf(third), ID, RENAMES_REFUSED))).toBe(false);
+  });
+
+  it("takes over a lock with this process's id that none of its runs holds (a restarted container)", async () => {
+    const data = dataDir();
+    await install(data, before());
+    useShippedMaps(pinned(after()));
+    // left by the server before this one, killed part way: the same computer's name, the same process id
+    writeFileSync(
+      join(packsOf(data), ID, RENAMES_LOCK),
+      JSON.stringify({ pid: process.pid, host: hostname(), started: Date.now() - 5000, run: 'a-run-that-stopped' }),
+    );
+    expect(await refreshMaps(packsOf(data))).toEqual([NAME]);
+  });
+
+  it('takes over a stale lock only if what it moved aside is the one it read', async () => {
+    const data = dataDir();
+    await install(data, before());
+    useShippedMaps(pinned(after()));
+    const lock = join(packsOf(data), ID, RENAMES_LOCK);
+    writeFileSync(lock, JSON.stringify({ pid: 1, host: 'elsewhere', started: 0 }));
+    utimesSync(lock, new Date(Date.now() - 3600_000), new Date(Date.now() - 3600_000));
+    // between reading the stale lock and moving it aside, another HO[LO] took it over and holds it
+    const fresh = JSON.stringify({ pid: 1, host: 'elsewhere-too', started: Date.now() });
+    hooks.rename = async (a, b) => {
+      if (a === lock && b.endsWith('.moving')) {
+        delete hooks.rename;
+        writeFileSync(lock, fresh);
+      }
+      return realFs.rename(a, b);
+    };
+    const lines: string[] = [];
+    expect(await refreshMaps(packsOf(data), said(lines))).toEqual([]);
+    expect(lines[0]).toMatch(/another HO\[LO\] is moving its files/);
+    // its lock put back as it was
+    expect(readFileSync(lock, 'utf8')).toBe(fresh);
+    for (const f of RENAMED) expect(existsSync(samples(data, f))).toBe(true);
+  });
+
+  it('lets go only of its own lock, and says it is still at it as each file moves', async () => {
+    const data = dataDir();
+    await install(data, before());
+    useShippedMaps(pinned(after()));
+    const lock = join(packsOf(data), ID, RENAMES_LOCK);
+    const touched: number[] = [];
+    let placed = 0;
+    const theirs = JSON.stringify({ pid: 1, host: 'elsewhere', started: Date.now() });
+    const opts: RenameOptions = {
+      placed: () => {
+        placed++;
+        touched.push(statSync(lock).mtimeMs);
+        // as if not touched for long
+        utimesSync(lock, new Date(Date.now() - 3600_000), new Date(Date.now() - 3600_000));
+        // the last file: another HO[LO] took the lock over meanwhile (a clock behind, say)
+        if (placed === 4) writeFileSync(lock, theirs);
+      },
+    };
+    expect(await refreshMaps(packsOf(data), opts)).toEqual([NAME]);
+    // each file moved said so (the lock touched since it was made old)
+    for (const t of touched.slice(1)) expect(Date.now() - t).toBeLessThan(60_000);
+    // and the lock that isn't its own is left
+    expect(readFileSync(lock, 'utf8')).toBe(theirs);
+  });
+
+  it("sweeps what stopped runs left (theirs gone, this process's, or old), never a running one's", async () => {
+    const data = dataDir();
+    await install(data, before());
+    useShippedMaps(pinned(after()));
+    const going = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)']);
+    try {
+      const gone = spawnSync(process.execPath, ['-e', '']).pid as number;
+      const at = (pid: number, hex: string) => `${samples(data, 'strokes/na/sonic-tabla_na.wav')}.${pid}-${hex}.moving`;
+      const dead = at(gone, 'a1a1a1a1a1a1');
+      const ours = at(process.pid, 'b2b2b2b2b2b2');
+      const old = at(going.pid as number, 'c3c3c3c3c3c3');
+      const live = at(going.pid as number, 'd4d4d4d4d4d4');
+      const mine = `${samples(data, 'strokes/na/my-take.wav')}`;
+      for (const f of [dead, ours, old, live, mine]) writeFileSync(f, 'half a copy');
+      utimesSync(old, new Date(Date.now() - 3600_000), new Date(Date.now() - 3600_000));
+      expect(await refreshMaps(packsOf(data))).toEqual([NAME]);
+      expect([dead, ours, old].filter((f) => existsSync(f))).toEqual([]);
+      expect(existsSync(live)).toBe(true);
+      expect(readFileSync(mine, 'utf8')).toBe('half a copy');
+    } finally {
+      going.kill();
+    }
+  });
+
+  it('keeps the moves made before when it writes new ones, and reads the record again when it changes', async () => {
+    const data = await laidOut({ 'a/c.wav': 'A' }, ['a/c.wav'], [['a/a.wav', 'a/b.wav', S('A')]]);
+    const dir = join(packsOf(data), ID);
+    const root = join(dir, 'samples');
+    const moved = new MovedFiles();
+    // read once: a's moves to b (not here) say nothing of c yet
+    expect(moved.file(dir, root, 'a/b.wav')).toBeNull();
+    // a second update moved b to c: written beside the first
+    await writeMoves(dir, [['a/b.wav', 'a/c.wav', S('A')]]);
+    expect(movesIn(dir)).toEqual([
+      ['a/a.wav', 'a/b.wav', S('A')],
+      ['a/b.wav', 'a/c.wav', S('A')],
+    ]);
+    // the record read again: a tab from before both, and one from between them
+    expect(moved.file(dir, root, 'a/a.wav')).toBe(join(root, 'a/c.wav'));
+    expect(moved.file(dir, root, 'a/b.wav')).toBe(join(root, 'a/c.wav'));
+  });
+
+  it('never answers with a file outside the pack, whatever its moves say', async () => {
+    const data = await laidOut({}, [], []);
+    const dir = join(packsOf(data), ID);
+    const root = join(dir, 'samples');
+    writeFileSync(join(dir, 'outside.txt'), 'A');
+    writeFileSync(
+      join(dir, RENAMES_FILE),
+      `${JSON.stringify({
+        moves: [
+          ['a/x.wav', '../outside.txt', S('A')],
+          ['../outside.txt', 'a/y.wav', S('A')],
+        ],
+      })}\n`,
+    );
+    const moved = new MovedFiles();
+    expect(moved.file(dir, root, 'a/x.wav')).toBeNull();
+    expect(moved.file(dir, root, '../outside.txt')).toBeNull();
+  });
+});
+
+describe('a HO[LO] that waited for the lock', () => {
+  it('reads the map again once it has it: moved meanwhile by another, there is nothing for it to do', async () => {
+    const data = dataDir();
+    await install(data, before());
+    useShippedMaps(pinned(after()));
+    // what this one read before the other HO[LO] moved the files and let the lock go
+    const was = installedPack(packsOf(data), ID) as never;
+    expect(await refreshMaps(packsOf(data))).toEqual([NAME]);
+    const record = readFileSync(join(packsOf(data), ID, RENAMES_FILE), 'utf8');
+    const switched = vi.fn();
+    const r = await upgradePack(join(packsOf(data), ID), was, after().map as never, after().sums, 'pin', { switched });
+    expect(r).toEqual({ current: true });
+    expect(switched).not.toHaveBeenCalled();
+    expect(readFileSync(join(packsOf(data), ID, RENAMES_FILE), 'utf8')).toBe(record);
+    expect(existsSync(join(packsOf(data), ID, RENAMES_REFUSED))).toBe(false);
   });
 });

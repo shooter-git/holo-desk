@@ -24,7 +24,7 @@
  * 5, making a new file again from its old one first if it isn't right.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { link, mkdir, open, readFile, rename, rm, statfs, utimes } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { dirname, join, normalize, sep } from 'node:path';
@@ -56,7 +56,7 @@ export interface RenameOptions {
   switched?: (id: string) => void | Promise<void>;
   /** The bytes free on a folder's disk (tests: a full disk). */
   free?: (dir: string) => Promise<number>;
-  /** Say a refusal found at an earlier start again (the command line), still reading none of its files. */
+  /** Look again at a pack whose files were found not to move at an earlier start (the command line). */
   again?: boolean;
 }
 
@@ -199,6 +199,29 @@ async function place(
   }
 }
 
+/** A file looked at: its sha256, or that it isn't there, or that it couldn't be read. */
+type Look = { sha256: string } | { missing: true } | { unread: string };
+
+async function look(path: string): Promise<Look> {
+  try {
+    if (!statSync(path).isFile()) return { missing: true };
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? { missing: true } : { unread: (err as Error).message };
+  }
+  try {
+    return { sha256: await hashFile(path) };
+  } catch (err) {
+    return { unread: (err as Error).message };
+  }
+}
+
+/**
+ * Why a pack's files can't be moved. `kept`: it was found reading every file it read cleanly (the maps,
+ * or a file's real bytes), so it holds until they change: it's remembered, and not looked into again
+ * until then. A file that couldn't be read, or isn't there, is never remembered: the next start looks.
+ */
+export type Refusal = { why: string; kept: boolean };
+
 /**
  * The moves that bring an installed pack's files to the names the new map gives them, or why that
  * can't be done safely (nothing is changed then):
@@ -215,55 +238,69 @@ export async function planRenames(
   m: PackMap,
   sums: Record<string, string>,
   platform: NodeJS.Platform = process.platform,
-): Promise<{ moves: Move[] } | { why: string }> {
-  if ((have.root || 'samples') !== (m.root || 'samples')) return { why: 'its files are in another folder now' };
-  if (!sameButNames(have.source, m.source)) return { why: 'its files changed, not only their names' };
-  const was = new Set(files(have));
-  const now = files(m);
-  const kept = new Set(now);
-  const gone = [...was].filter((f) => !kept.has(f));
-  const fresh = now.filter((f) => !was.has(f));
-  if (!gone.length || !fresh.length) return { why: 'no file of it was renamed' };
+): Promise<{ moves: Move[] } | Refusal> {
+  const kept = (why: string): Refusal => ({ why, kept: true });
+  const looked = (why: string): Refusal => ({ why, kept: false });
+  if ((have.root || 'samples') !== (m.root || 'samples')) return kept('its files are in another folder now');
+  if (!sameButNames(have.source, m.source)) return kept('its files changed, not only their names');
+  const { gone, fresh, now, was } = renamesOf(have, m);
+  if (!gone.length || !fresh.length) return kept('no file of it was renamed');
   const nowFolded = new Set(now.map(folded));
   const twin = gone.find((f) => nowFolded.has(folded(f)));
-  if (twin !== undefined) return { why: `${twin} is renamed only by case, one name where case doesn't count` };
+  if (twin !== undefined) return kept(`${twin} is renamed only by case, one name where case doesn't count`);
   if (platform === 'win32' && gone.some((f) => f.slice(0, Math.max(0, f.lastIndexOf('/'))).includes(':')))
-    return { why: 'a folder of it has a ":" in its name' };
+    return kept('a folder of it has a ":" in its name');
   const root = rootOf(packDir, m);
   const lost = now.filter((f) => was.has(f) && !existsSync(join(root, f)));
-  if (lost.length) return { why: `${lost.length} of its files aren't here, e.g. ${lost[0]}` };
-  const hashes = new Map<string, string>();
-  const hashOf = async (f: string) => {
-    let h = hashes.get(f);
-    if (h === undefined) {
-      try {
-        h = statSync(join(root, f)).isFile() ? await hashFile(join(root, f)) : '';
-      } catch {
-        h = '';
-      }
-      hashes.set(f, h);
+  if (lost.length) return looked(`${lost.length} of its files aren't here, e.g. ${lost[0]}`);
+  const looks = new Map<string, Look>();
+  const lookAt = async (f: string) => {
+    let l = looks.get(f);
+    if (!l) {
+      l = await look(join(root, f));
+      looks.set(f, l);
     }
-    return h;
+    return l;
   };
   const moves: Move[] = [];
   for (const to of fresh) {
     const sha256 = sums[to];
-    if (!sha256) return { why: `${to} has no checksum` };
+    if (!sha256) return kept(`${to} has no checksum`);
     let from: string | undefined;
-    for (const f of gone)
-      if ((await hashOf(f)) === sha256) {
+    for (const f of gone) {
+      const l = await lookAt(f);
+      if ('sha256' in l && l.sha256 === sha256) {
         from = f;
         break;
       }
+    }
+    const there = await look(join(root, to));
     if (from !== undefined) {
       // something else under the new name is never replaced
-      if (existsSync(join(root, to)) && !(await holds(join(root, to), sha256)))
-        return { why: `${to} is there already, and isn't the file HO[LO] pins` };
+      if ('sha256' in there && there.sha256 !== sha256)
+        return kept(`${to} is there already, and isn't the file HO[LO] pins`);
+      if ('unread' in there) return looked(`${to} is there already, and couldn't be read (${there.unread})`);
       moves.push([from, to, sha256]);
-    } else if (!(await holds(join(root, to), sha256)))
-      return { why: `no file here is ${to}'s bytes (one was changed, or is missing)` };
+      continue;
+    }
+    if ('sha256' in there && there.sha256 === sha256) continue;
+    // no file here is its bytes: for good only if every old file was read, and was there
+    const unread = [...looks.entries()].find(([, l]) => 'unread' in l);
+    if (unread) return looked(`${unread[0]} couldn't be read (${(unread[1] as { unread: string }).unread})`);
+    if ('unread' in there) return looked(`${to} couldn't be read (${there.unread})`);
+    const missing = gone.find((f) => 'missing' in (looks.get(f) ?? {}));
+    if (missing) return looked(`no file here is ${to}'s bytes: ${missing} isn't here`);
+    return kept(`no file here is ${to}'s bytes (one was changed)`);
   }
   return { moves };
+}
+
+/** What two maps of a pack name: the files only the old one names, only the new one, all the new one's. */
+function renamesOf(have: PackMap, m: PackMap) {
+  const was = new Set(files(have));
+  const now = files(m);
+  const kept = new Set(now);
+  return { was, now, gone: [...was].filter((f) => !kept.has(f)), fresh: now.filter((f) => !was.has(f)) };
 }
 
 // ---- the moves a pack folder has made ----
@@ -303,23 +340,30 @@ interface Lock {
 }
 
 /**
+ * The locks this process holds now, by their run. A lock with this process's id that isn't one of them
+ * was left by an earlier process with the same id (in Docker the server is always process 1, and a
+ * container restarted after a crash has the same computer's name too): it stopped.
+ */
+const runs = new Set<string>();
+
+/**
  * The pack's lock, taken: what lets it go, or why it can't be had (another HO[LO] holds it, or the
  * folder can't be written). One left by a HO[LO] that stopped (not touched for a while, or its process
  * gone on this computer) is taken over.
  */
 async function lockPack(packDir: string): Promise<Lock | string> {
   const file = join(packDir, RENAMES_LOCK);
-  const mine = JSON.stringify({
-    pid: process.pid,
-    host: hostname(),
-    started: Date.now(),
-    run: randomBytes(6).toString('hex'),
-  });
+  const run = randomBytes(6).toString('hex');
+  const mine = JSON.stringify({ pid: process.pid, host: hostname(), started: Date.now(), run });
   for (let tries = 0; tries < 3; tries++) {
+    // (known as this process's before the lock says so: another of its runs reading it then sees it held)
+    runs.add(run);
     try {
       await writeNew(file, mine);
+      await sweep(packDir);
       return {
         release: async () => {
+          runs.delete(run);
           try {
             if (readFileSync(file, 'utf8') === mine) await rm(file, { force: true });
           } catch {
@@ -332,6 +376,7 @@ async function lockPack(packDir: string): Promise<Lock | string> {
         },
       };
     } catch (err) {
+      runs.delete(run);
       if ((err as NodeJS.ErrnoException).code !== 'EEXIST')
         return `its folder can't be written (${(err as Error).message})`;
     }
@@ -344,15 +389,18 @@ async function lockPack(packDir: string): Promise<Lock | string> {
     } catch {
       continue;
     }
-    let held: { pid?: number; host?: string } = {};
+    let held: { pid?: number; host?: string; run?: string } = {};
     try {
       held = JSON.parse(text) as typeof held;
     } catch {
       // being written, or left half written
     }
+    // (a process id means something only on the computer it's on)
+    const here = held.host === hostname() && typeof held.pid === 'number';
     const stopped =
       Date.now() - touched > STALE_MS ||
-      (held.host === hostname() && typeof held.pid === 'number' && held.pid !== process.pid && !alive(held.pid));
+      (here && held.pid === process.pid && !runs.has(held.run ?? '')) ||
+      (here && held.pid !== process.pid && !alive(held.pid as number));
     if (!stopped) return `another HO[LO] (process ${held.pid ?? '?'}) is moving its files`;
     // taken over: moved aside under a name of this run's, and gone only if it's the one read
     const aside = ownName(file);
@@ -361,13 +409,48 @@ async function lockPack(packDir: string): Promise<Lock | string> {
     } catch {
       continue;
     }
-    if (readFileSync(aside, 'utf8') !== text) {
+    let movedAside = '';
+    try {
+      movedAside = readFileSync(aside, 'utf8');
+    } catch {
+      return 'another HO[LO] is moving its files';
+    }
+    if (movedAside !== text) {
       await rename(aside, file).catch(() => undefined);
       return 'another HO[LO] is moving its files';
     }
     await rm(aside, { force: true });
   }
   return 'another HO[LO] is moving its files';
+}
+
+/** A name `ownName` gave: the process that gave it. */
+const OWN = /\.(\d+)-[0-9a-f]{12}\.moving$/;
+
+/**
+ * With the pack's lock held: what runs that stopped left in its folder (a half-written copy, a map or
+ * record not put in place). None of it is a run's still going: none holds the lock, and this process's
+ * own (its id) are made only while it does. Left by a process still running here, it waits till it's old.
+ */
+async function sweep(packDir: string): Promise<void> {
+  let names: string[];
+  try {
+    names = readdirSync(packDir, { recursive: true }) as string[];
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    const m = OWN.exec(String(name));
+    if (!m) continue;
+    const path = join(packDir, String(name));
+    const pid = Number(m[1]);
+    try {
+      const old = Date.now() - statSync(path).mtimeMs > STALE_MS;
+      if (pid === process.pid || !alive(pid) || old) await rm(path, { force: true });
+    } catch {
+      // gone already
+    }
+  }
 }
 
 // ---- a refusal, said once ----
@@ -380,31 +463,46 @@ const textSha = (path: string) => {
   }
 };
 
-/** Why the pack's files were found not to move, for this installed map and this pinned one (else null). */
-export function refusedBefore(packDir: string, pinned: string): string | null {
+/**
+ * What a refusal was found with: the installed map, the lock's hash of the new one, and each file only
+ * one of them names, as it was then (its size and when it last changed: a file put right is looked at).
+ */
+function refusalKey(packDir: string, pinned: string, have: PackMap, m: PackMap) {
+  const root = rootOf(packDir, m);
+  const { gone, fresh } = renamesOf(have, m);
+  const stamps = [...gone, ...fresh].sort().map((f) => {
+    const st = statSync(join(root, f), { throwIfNoEntry: false });
+    return st ? `${f} ${st.size} ${st.mtimeMs}` : `${f} -`;
+  });
+  return {
+    installed: textSha(join(packDir, 'holo-pack.json')),
+    pinned,
+    files: sha256Of(Buffer.from(stamps.join('\n'))),
+  };
+}
+
+/** Why the pack's files were found not to move, with all the same as now (else null). */
+export function refusedBefore(packDir: string, pinned: string, have: PackMap, m: PackMap): string | null {
   try {
-    const r = JSON.parse(readFileSync(join(packDir, RENAMES_REFUSED), 'utf8')) as {
-      installed?: string;
-      pinned?: string;
-      why?: string;
-    };
-    return r.pinned === pinned && r.installed === textSha(join(packDir, 'holo-pack.json')) ? (r.why ?? '') : null;
+    const r = JSON.parse(readFileSync(join(packDir, RENAMES_REFUSED), 'utf8')) as Record<string, string>;
+    const key = refusalKey(packDir, pinned, have, m);
+    return r.installed === key.installed && r.pinned === key.pinned && r.files === key.files ? (r.why ?? '') : null;
   } catch {
     return null;
   }
 }
 
-async function markRefused(packDir: string, pinned: string, why: string): Promise<void> {
-  const installed = textSha(join(packDir, 'holo-pack.json'));
-  await replaceFile(join(packDir, RENAMES_REFUSED), `${JSON.stringify({ installed, pinned, why })}\n`).catch(
-    () => undefined,
-  );
+async function markRefused(packDir: string, pinned: string, have: PackMap, m: PackMap, why: string): Promise<void> {
+  const key = refusalKey(packDir, pinned, have, m);
+  await replaceFile(join(packDir, RENAMES_REFUSED), `${JSON.stringify({ ...key, why })}\n`).catch(() => undefined);
 }
 
 // ---- a pack, start to end ----
 
 export type Upgrade =
   | { moved: number }
+  /** Another HO[LO] moved them while this one waited for the lock. */
+  | { current: true }
   /** Not safe to do (see planRenames): the pack plays the map it was installed with. */
   | { refused: string; before?: true }
   /** Another HO[LO] is at it, or the folder can't be written: the next start tries again. */
@@ -412,24 +510,30 @@ export type Upgrade =
 
 /**
  * Bring an installed pack's files to the names its new map gives them, its map switched, and the old
- * names gone (steps 1-5 above), its lock held. `pinned`: the lock's hash of the new map (a refusal is
- * kept until the installed map or this changes, and isn't looked into again till then). Throws when it
- * stops part way (the next start goes on).
+ * names gone (steps 1-5 above), its lock held. `pinned`: the lock's hash of the new map (a refusal found
+ * reading every file cleanly is kept until the installed map, this, or a file it read changes, and isn't
+ * looked into again till then, unless `again`). Throws when it stops part way (the next start goes on).
  */
 export async function upgradePack(
   packDir: string,
-  have: PackMap,
+  installed: PackMap,
   m: PackMap,
   sums: Record<string, string>,
   pinned: string,
   opts: RenameOptions = {},
 ): Promise<Upgrade> {
   const platform = opts.platform ?? process.platform;
-  const before = refusedBefore(packDir, pinned);
-  if (before !== null) return { refused: before, before: true };
+  if (!opts.again) {
+    const before = refusedBefore(packDir, pinned, installed, m);
+    if (before !== null) return { refused: before, before: true };
+  }
   const lock = await lockPack(packDir);
   if (typeof lock === 'string') return { busy: lock };
   try {
+    // the map as it is now the lock is held (another HO[LO] may have moved them meanwhile)
+    const text = readFileSync(join(packDir, 'holo-pack.json'), 'utf8');
+    if (text === `${JSON.stringify(m)}\n`) return { current: true };
+    const have = JSON.parse(text) as PackMap;
     const root = rootOf(packDir, m);
     // a Windows stream's bytes are copied (it has no name to give a second one): room for them first
     if (platform === 'win32') {
@@ -442,7 +546,9 @@ export async function upgradePack(
     }
     const plan = await planRenames(packDir, have, m, sums, platform);
     if ('why' in plan) {
-      await markRefused(packDir, pinned, plan.why);
+      // only what was found reading every file cleanly holds till something changes
+      if (plan.kept) await markRefused(packDir, pinned, have, m, plan.why);
+      else await rm(join(packDir, RENAMES_REFUSED), { force: true });
       return { refused: plan.why };
     }
     await writeMoves(packDir, plan.moves);
@@ -539,20 +645,29 @@ export async function tidyPack(packDir: string, have: PackMap | null, opts: Rena
 // ---- what a pack folder answers for a file asked for by name ----
 
 interface MovesRecord {
-  touched: number;
+  stamp: string;
   byTo: Map<string, Move>;
   byFrom: Map<string, Move>;
 }
 
 /**
- * The files a pack's moves name, as the server answers for them (`Packs.file`): a new name only once
- * its bytes are checked (else its old file, the same bytes, while that's there), and an old name that's
- * gone with its new file (a studio tab that read the old map, or a server a `pnpm packs refresh` didn't
- * reach). Each pack's record is read again when it changes; a file checked is remembered.
+ * The files a pack's moves name, as the server answers for them (`Packs.file`): a new name once its
+ * bytes are checked (else its old file, the same bytes, while that's there), and an old name that's gone
+ * with its new file (a studio tab that read the old map, or a server a `pnpm packs refresh` didn't
+ * reach), along every rename since (a tab from between two updates asks for the middle name). Where no
+ * name holds the bytes moved (its owner edited the file, say), the file there is answered as it is, as
+ * any pack's file is, and that's said once: one sample missing would leave a whole instrument silent.
+ * Each pack's record is read again when it changes; a file checked is remembered.
  */
 export class MovedFiles {
   private readonly records = new Map<string, MovesRecord>();
   private readonly checked = new Set<string>();
+  private readonly said = new Set<string>();
+  private readonly log: (line: string) => void;
+
+  constructor(log: (line: string) => void = () => undefined) {
+    this.log = log;
+  }
 
   /** The file to answer `rel` with, null for none, or undefined when the pack's moves don't name it. */
   file(packDir: string, root: string, rel: string): string | null | undefined {
@@ -563,40 +678,48 @@ export class MovedFiles {
       return p.startsWith(root + sep) ? p : null;
     };
     const asNew = rec.byTo.get(rel);
-    if (asNew) {
-      const [from, , sha256] = asNew;
-      const p = inside(rel);
-      if (p && this.ok(p, sha256)) return p;
-      const old = inside(from);
-      return old && this.ok(old, sha256) ? old : null;
-    }
-    if (!rec.byFrom.has(rel)) return undefined;
+    if (!asNew && !rec.byFrom.has(rel)) return undefined;
     const here = inside(rel);
-    if (here && existsSync(here) && statSync(here).isFile()) return here;
-    // gone: its new name (and the next one's, if that was renamed again)
+    if (!here) return null;
+    if (asNew) {
+      // a new name: its bytes checked first, else its old file's (the same bytes) while that's there
+      if (this.ok(here, asNew[2])) return here;
+      const old = inside(asNew[0]);
+      if (old && this.ok(old, asNew[2])) return old;
+    } else if (isFile(here)) return here;
+    // gone, or not its bytes: the names it was moved to since, in turn
     let name = rel;
-    for (let hops = 0; hops < 8; hops++) {
+    let last: string | null = isFile(here) ? here : null;
+    for (let hops = 0; hops < 16; hops++) {
       const move = rec.byFrom.get(name);
-      if (!move) return null;
+      if (!move) break;
       const p = inside(move[1]);
-      if (p && this.ok(p, move[2])) return p;
+      if (!p) break;
+      if (this.ok(p, move[2])) return p;
+      if (isFile(p)) last = p;
       name = move[1];
     }
-    return null;
+    // no name holds the bytes moved: the file there, as it is
+    if (last && !this.said.has(last)) {
+      this.said.add(last);
+      this.log(`${last} isn't the file HO[LO] moved there (edited, or damaged): it's played as it is`);
+    }
+    return last;
   }
 
   private record(packDir: string): MovesRecord | null {
-    let touched = 0;
+    let stamp = '';
     try {
-      touched = statSync(join(packDir, RENAMES_FILE)).mtimeMs;
+      const st = statSync(join(packDir, RENAMES_FILE));
+      stamp = `${st.mtimeMs} ${st.ino} ${st.size}`;
     } catch {
       this.records.delete(packDir);
       return null;
     }
     const had = this.records.get(packDir);
-    if (had && had.touched === touched) return had;
+    if (had && had.stamp === stamp) return had;
     const moves = movesIn(packDir);
-    const rec = { touched, byTo: new Map(moves.map((x) => [x[1], x])), byFrom: new Map(moves.map((x) => [x[0], x])) };
+    const rec = { stamp, byTo: new Map(moves.map((x) => [x[1], x])), byFrom: new Map(moves.map((x) => [x[0], x])) };
     this.records.set(packDir, rec);
     return rec;
   }
@@ -615,3 +738,11 @@ export class MovedFiles {
     }
   }
 }
+
+const isFile = (path: string) => {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+};

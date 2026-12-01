@@ -113,7 +113,7 @@ interface Loaded {
 export class Packs {
   private packs = new Map<string, Loaded>();
   /** Files a pack's moves name (pack-renames.ts): a new name checked first, an old one still answered. */
-  private readonly moved = new MovedFiles();
+  private readonly moved = new MovedFiles((line) => console.warn(line));
 
   private readonly dir: string;
   constructor(dir: string) {

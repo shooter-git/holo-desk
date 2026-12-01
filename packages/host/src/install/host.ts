@@ -15,10 +15,10 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, posix } from 'node:path';
+import { dirname, join, posix, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { killTree } from '../keeper.ts';
-import { layout, readEnvFile, readPointer } from '../layout.ts';
+import { holoHome, layout, readEnvFile, readPointer } from '../layout.ts';
 import { processesUnder } from '../os.ts';
 import { bringUp } from '../start.ts';
 import { stopHost } from '../stop.ts';
@@ -347,6 +347,7 @@ const OWN = new Set([
   'node',
   'versions',
   'engine',
+  'agent',
   'logs',
   'downloads',
   'data',
@@ -369,6 +370,13 @@ export interface UninstallOptions {
   deleteData?: boolean;
   /** Ask nothing: songs are kept unless deleteData. */
   yes?: boolean;
+  /**
+   * Wait for Enter before ending, at a terminal: Windows' Installed apps runs the uninstall in a window
+   * that closes the moment it ends, and what it said (where the songs stay) would go unread.
+   */
+  pause?: boolean;
+  /** HO[LO] Engine's cache of the native module it unpacks (engineCache), for tests. */
+  engineCache?: string;
   say?: (line: string) => void;
   names?: WindowsNames;
   places?: LinuxPlaces;
@@ -376,8 +384,32 @@ export interface UninstallOptions {
   platform?: NodeJS.Platform;
 }
 
-/** `holo host uninstall`: the exit code. */
+/**
+ * Where HO[LO] Engine unpacks its native module when it starts (apps/companion/src/sea.ts's cacheDir, kept
+ * the same): a cache any HO[LO] Engine makes again, so uninstalling removes it.
+ */
+export function engineCache(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const home = env.HOME || env.USERPROFILE || homedir();
+  if (platform === 'win32') return join(env.LOCALAPPDATA ?? join(home, 'AppData', 'Local'), 'HOLO Engine');
+  if (platform === 'darwin') return join(home, 'Library', 'Caches', 'HOLO Engine');
+  return join(env.XDG_CACHE_HOME ?? join(home, '.cache'), 'holo-engine');
+}
+
+/** `holo host uninstall`: the exit code. With `pause`, at a terminal, it waits for Enter before ending. */
 export async function uninstallHost(home: string, o: UninstallOptions = {}): Promise<number> {
+  const code = await uninstallNow(home, o);
+  if (o.pause && process.stdin.isTTY) {
+    const rl = createInterface({ input: process.stdin, output: process.stdout });
+    await rl.question('Press Enter to close this window. ');
+    rl.close();
+  }
+  return code;
+}
+
+async function uninstallNow(home: string, o: UninstallOptions): Promise<number> {
   const say = o.say ?? console.log;
   const platform = o.platform ?? process.platform;
   const L = layout(home);
@@ -409,6 +441,18 @@ export async function uninstallHost(home: string, o: UninstallOptions = {}): Pro
   for (const pid of processesUnder(home, platform)) if (pid !== process.pid) killTree(pid, platform);
 
   system.unregister(home, say);
+  // HO[LO] Engine's unpacked native module: a cache, made again by any HO[LO] Engine that starts. Only for
+  // the copy in the system's own place (never a test's, or one in a folder of HOLO_HOME's)
+  const cache =
+    o.engineCache ??
+    (resolve(home) === resolve(holoHome({ ...process.env, HOLO_HOME: '' }, platform)) ? engineCache(platform) : null);
+  if (cache) {
+    try {
+      rmSync(cache, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+    } catch {
+      // in use: left, and harmless
+    }
+  }
 
   // HO[LO]'s own files only (a folder given as HOLO_HOME may hold others): all but what this command
   // runs from (Windows: removed once it ends) and, unless asked, the songs

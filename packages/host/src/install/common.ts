@@ -147,6 +147,9 @@ export async function writeEnv(home: string, free = portFree): Promise<{ port: n
       HOLO_DATA_DIR: L.data,
       HOLO_CREATIONS_DIR: L.creations,
       HOLO_PORT: String(port),
+      // the agent's workspaces in this folder, so uninstalling takes them too. Only for a new holo.env
+      // (or one that has it): a copy installed before keeps them where its conversations' harness sessions are
+      ...(text === '' || envValue(text, 'HOLO_AGENT_DIR') !== undefined ? { HOLO_AGENT_DIR: L.agent } : {}),
     }),
   );
   for (const dir of [L.data, L.creations, L.logs]) mkdirSync(dir, { recursive: true });

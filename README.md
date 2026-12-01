@@ -195,7 +195,8 @@ switches while a studio is playing or recording, the host is making a bounce, or
 It copies your songs' database first, and goes back by itself when a new version doesn't start.
 
 **Uninstalling.** Use **Settings › Apps** (Windows) or `holo host uninstall` (Linux, which also takes
-those two lines out of `~/.bashrc` and `~/.zshrc`). Your songs stay unless you say otherwise (`--delete-data`).
+those two lines out of `~/.bashrc` and `~/.zshrc`). It takes the agent's workspaces and HO[LO] Engine's cache
+with it. Your songs stay unless you say otherwise (`--delete-data`).
 
 To reach it from your other devices, see [Your other devices](#your-other-devices).
 

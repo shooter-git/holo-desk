@@ -279,13 +279,20 @@ describe.skipIf(win)('installed and taken off again on Linux', () => {
     expect(statSync(placed).mode & 0o111).not.toBe(0);
     expect(existsSync(join(home, 'holo.png'))).toBe(true);
     expect(lines.join('\n')).toContain('Open it from your apps: HO[LO] Desk');
-    // a song, then uninstalled
+    // a song, a conversation's workspace and HO[LO] Engine's unpacked module, then uninstalled
     writeFileSync(join(layout(home).data, 'holo.db'), 'songs');
+    mkdirSync(join(layout(home).agent, 'thr_000000000001'), { recursive: true });
+    const engineCache = join(home, '..', 'cache', 'holo-engine');
+    mkdirSync(engineCache, { recursive: true });
+    writeFileSync(join(engineCache, 'holo_native-0123456789abcdef.node'), 'native');
     const out = await uninstallHost(home, {
       yes: true,
+      // (no terminal here: it doesn't wait)
+      pause: true,
       platform: 'linux',
       places: p,
       systemctl: sc.run,
+      engineCache,
       say: () => undefined,
     });
     expect(out).toBe(0);
@@ -298,6 +305,7 @@ describe.skipIf(win)('installed and taken off again on Linux', () => {
       expect(existsSync(f), f).toBe(false);
     expect(readdirSync(home).sort()).toEqual(['creations', 'data']);
     expect(readFileSync(join(layout(home).data, 'holo.db'), 'utf8')).toBe('songs');
+    expect(existsSync(engineCache)).toBe(false);
   }, 30_000);
 
   it('still installs where systemd has no user session for it, saying so', async () => {

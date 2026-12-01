@@ -67,7 +67,8 @@ keeps it to the open song:
   shows the command's own title, and a request button shows the request it sends.
 - **The harness, sealed.** The runner starts the harness with HO[LO]'s MCP tools and nothing else: no
   shell, file or web tools, and none of the user's own MCP servers, skills, hooks or settings. Each
-  conversation has its own workspace, `${XDG_CACHE_HOME:-~/.cache}/holo/agent/<thread>` (mode 0700). The
+  conversation has its own workspace, `${XDG_CACHE_HOME:-~/.cache}/holo/agent/<thread>` (an installed copy's own
+  `agent/<thread>`, so uninstalling it removes them) (mode 0700). The
   harness gets an allowlisted environment (what a program needs to start and reach the network, and its
   own sign-in variables; never the ssh agent's `SSH_AUTH_SOCK` or any `SSH_*`, and a `PATH` without
   `node_modules/.bin`), the request on stdin and never in its arguments, and the job's token in a file

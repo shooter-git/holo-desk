@@ -106,6 +106,21 @@ describe('holo.env', () => {
     expect(envValue(text, 'HOLO_DATA_DIR')).toBe(L.data);
     expect(envValue(text, 'HOLO_CREATIONS_DIR')).toBe(L.creations);
     for (const d of [L.data, L.creations, L.logs]) expect(existsSync(d)).toBe(true);
+    // the agent's workspaces in the copy's own folder, so uninstalling takes them
+    expect(envValue(text, 'HOLO_AGENT_DIR')).toBe(L.agent);
+  });
+
+  it('leaves the agent’s workspaces where they are for a copy installed before there was a folder for them', async () => {
+    const home = tempDir('holo-install-env-');
+    const L = layout(home);
+    // installed before: its holo.env has no HOLO_AGENT_DIR (its conversations' workspaces are in the user's cache)
+    writeFileSync(L.env, `HOLO_INSTALL=installer\nHOLO_DATA_DIR=${L.data}\nHOLO_PORT=47800\n`);
+    await writeEnv(home, async () => true);
+    expect(envValue(readFileSync(L.env, 'utf8'), 'HOLO_AGENT_DIR')).toBeUndefined();
+    // one that has it keeps it
+    writeFileSync(L.env, `HOLO_INSTALL=installer\nHOLO_AGENT_DIR=${L.agent}\nHOLO_PORT=47800\n`);
+    await writeEnv(home, async () => true);
+    expect(envValue(readFileSync(L.env, 'utf8'), 'HOLO_AGENT_DIR')).toBe(L.agent);
   });
 });
 
@@ -183,7 +198,7 @@ describe('Windows’ part, as written', () => {
       DisplayName: 'HO[LO] Desk',
       DisplayVersion: '0.13.0',
       InstallLocation: 'C:\\Users\\Jane Doe\\AppData\\Local\\HOLO',
-      UninstallString: '"C:\\Users\\Jane Doe\\AppData\\Local\\HOLO\\bin\\holo.cmd" host uninstall',
+      UninstallString: '"C:\\Users\\Jane Doe\\AppData\\Local\\HOLO\\bin\\holo.cmd" host uninstall --pause',
       QuietUninstallString: '"C:\\Users\\Jane Doe\\AppData\\Local\\HOLO\\bin\\holo.cmd" host uninstall --yes',
       NoModify: 1,
       NoRepair: 1,

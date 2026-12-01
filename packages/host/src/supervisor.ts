@@ -28,7 +28,7 @@ import { fork } from 'node:child_process';
 import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { type Command, controlPath, type HostFile, listen, newToken, readHostFile } from './control.ts';
-import { setDisplayVersion } from './install/windows.ts';
+import { refreshUninstallEntry } from './install/windows.ts';
 import { type ChildLike, DELAYS, type Delays, Keeper, type KeeperStatus } from './keeper.ts';
 import { launchOf } from './launch.ts';
 import { layout, type Pointer, readEnvFile, readPointer, writeAtomic, writePointer } from './layout.ts';
@@ -449,8 +449,8 @@ export async function runSupervisor(o: SupervisorOptions): Promise<number> {
     );
   }
   run(pointer);
-  // the version Settings > Apps shows is the one running (put back, too): when its entry is this copy's
-  if (platform === 'win32') setDisplayVersion(o.home, pointer.version);
+  // Settings > Apps' entry is the copy running (its version, put back too, and its commands): when it's this copy's
+  if (platform === 'win32') refreshUninstallEntry(o.home, pointer.version);
 
   const trial = readPointer(L.trial);
   if (trial && trial.version !== pointer.version) {

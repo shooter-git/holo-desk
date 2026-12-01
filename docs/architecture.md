@@ -547,7 +547,8 @@ the studio that asked ◄── server ◄── /api/agent/jobs/:job/* ◄─�
   shows (view, selection, playhead, cycle, an open scan), what was attached, then the request. It hands
   the job, with a token of its own, to a runner that said the key.
 - **The runner** (`packages/agent/src/runner.ts`) starts the harness chosen in Settings (Claude Code,
-  Codex, Cursor or Antigravity) in the conversation's workspace, `${XDG_CACHE_HOME:-~/.cache}/holo/agent/<thread>`,
+  Codex, Cursor or Antigravity) in the conversation's workspace, `${XDG_CACHE_HOME:-~/.cache}/holo/agent/<thread>`
+(an installed copy's own `agent/<thread>`: `HOLO_AGENT_DIR`),
   with HO[LO]'s MCP server (`packages/agent/src/mcp.ts`) as its only tools, the prompt on stdin and the
   token in a file there. Each harness's command line is in [agent-harnesses.md](agent-harnesses.md).
   Tripwires stop the run at the first tool that isn't HO[LO]'s.
@@ -801,8 +802,10 @@ node/<version>/            Node from nodejs.org, side by side
 versions/<version>/        a release's bundle (tools/bundle.mjs): the TypeScript sources as they are, no links
 current, trial             "<version> <node version>": what runs, and the version a new one replaced while
                            it's on trial
-holo.env                   HOLO_INSTALL=installer, its data folder, its port (what's there already stays)
+holo.env                   HOLO_INSTALL=installer, its data folder, its port, its agent folder
+                           (HOLO_AGENT_DIR, written only into a new holo.env; what's there already stays)
 state.json, host.json      the updater's state; the running supervisor's pid and control channel
+agent/                     the agent's workspaces, one per conversation (removed on uninstalling)
 engine/, logs/, data/, creations/
 ```
 

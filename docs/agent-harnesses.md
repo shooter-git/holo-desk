@@ -364,7 +364,7 @@ process-group SIGTERM ended Claude (exit 143) and the MCP server, which got SIGT
   an install on `latest` is usually ahead of it and updates itself. An npm install (its path has
   `node_modules`) is checked against the `stable` tag, `https://registry.npmjs.org/@anthropic-ai/claude-code/stable`,
   instead. The answer is kept for 6 hours, per version, in `<root>/.harnesses.json` (`<root>` is
-  `${XDG_CACHE_HOME:-~/.cache}/holo/agent`).
+  `${XDG_CACHE_HOME:-~/.cache}/holo/agent`, or an installed copy's own `agent` folder: `HOLO_AGENT_DIR`).
 - `claude update` runs only when the user clicks Update in Settings › Agent, with `DISABLE_AUTOUPDATER` left out
   of its environment.
 - **A HO[LO] tool named without its prefix doesn't trip the run.** At low effort the model once called

@@ -481,7 +481,7 @@ describe('a song file and the packs of your own its song plays', () => {
         const r = await a.app.inject({ method: 'GET', url });
         expect(r.statusCode, url).toBe(409);
         expect((r.json() as { error: string }).error).toBe(
-          `Your pack Test Pack can’t go in a song file: its instrument ${pack.keys}’s zone 1 isn’t a file inside the pack (../elsewhere.wav)`,
+          `Your pack Test Pack can’t go in a song file: its instrument ${pack.keys}’s zone 1 isn’t a file inside the pack that every computer can keep (../elsewhere.wav)`,
         );
       }
     } finally {
@@ -769,7 +769,7 @@ describe('a song file whose packs are made to harm, or can’t be read', () => {
     expect(mapOf(join(r.dataDir, 'packs', ID)).instruments.map((i) => i.name)).toEqual(['keys']);
   });
 
-  it('takes no id of HO[LO]’s packs: one of yours called so is installed under another', async () => {
+  it('takes no id of HO[LO]’s packs: one of yours called so is installed as one of your own', async () => {
     const id = CATALOG_ID;
     const body = zipOf([
       {
@@ -788,7 +788,7 @@ describe('a song file whose packs are made to harm, or can’t be read', () => {
     ]);
     const r = await tryOn(body);
     expect(r.status).toBe(201);
-    expect(r.packs).toEqual([`${id}-2`]);
+    expect(r.packs).toEqual([`mine-${id}`]);
   });
 
   it('leaves nothing behind when the song can’t be saved: a pack it installed taken away, one it added to as it was', async () => {

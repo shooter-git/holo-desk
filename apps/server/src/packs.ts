@@ -84,6 +84,8 @@ export type PackSource =
 
 export interface Pack {
   id: string;
+  /** Which pack of your own it is, wherever a song file takes it (one imported before there were uids has none). */
+  uid?: string;
   name: string;
   license: string;
   credit: string;
@@ -122,7 +124,8 @@ export class Packs {
     this.packs.clear();
     if (!existsSync(this.dir)) return;
     for (const entry of readdirSync(this.dir, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
+      // (a folder being put in place, or left by one that was cut short, isn't a pack)
+      if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
       const dir = join(this.dir, entry.name);
       const file = join(dir, 'holo-pack.json');
       if (!existsSync(file)) continue;

@@ -5,7 +5,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { cpSync, renameSync, rmSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { crc32, inflateRawSync } from 'node:zlib';
 import type { ZipEntry, ZipFile } from './zip-read.ts';
 
@@ -51,20 +51,58 @@ export function readJsonEntry(zip: ZipFile, entry: ZipEntry, cap: number, what: 
 /**
  * A file or folder moved to where it goes: renamed, or (another disk: a data folder's packs kept
  * elsewhere) copied beside it under a name of its own first, then renamed, so it's never half there.
+ * A rename refused for a moment (Windows, while an antivirus or the indexer has the folder open) is
+ * tried again for a second or two.
  */
-export function moveInto(from: string, to: string): void {
-  try {
-    renameSync(from, to);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'EXDEV') throw err;
-    const beside = join(dirname(to), `.moving-${randomBytes(6).toString('hex')}`);
+export async function moveInto(
+  from: string,
+  to: string,
+  rename: (a: string, b: string) => void = renameSync,
+): Promise<void> {
+  for (let wait = 50; ; wait *= 2) {
     try {
-      cpSync(from, beside, { recursive: true });
-      renameSync(beside, to);
-    } catch (copying) {
-      rmSync(beside, { recursive: true, force: true });
-      throw copying;
+      rename(from, to);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if ((code === 'EPERM' || code === 'EBUSY') && wait <= 800) {
+        await new Promise((ok) => setTimeout(ok, wait));
+        continue;
+      }
+      if (code !== 'EXDEV') throw err;
+      break;
     }
-    rmSync(from, { recursive: true, force: true });
   }
+  const beside = join(dirname(to), `.moving-${randomBytes(6).toString('hex')}`);
+  try {
+    cpSync(from, beside, { recursive: true });
+    rename(beside, to);
+  } catch (copying) {
+    rmSync(beside, { recursive: true, force: true });
+    throw copying;
+  }
+  rmSync(from, { recursive: true, force: true });
+}
+
+const turns = new Map<string, Promise<void>>();
+
+/**
+ * One at a time, per data folder: what changes its packs (a song file's import, from deciding where its
+ * packs go to saving the song; a pack imported or removed in the Library) waits for what came before.
+ * Called with the data folder; what it gives back ends the turn.
+ */
+export async function packsTurn(dataDir: string): Promise<() => void> {
+  const key = resolve(dataDir);
+  const before = turns.get(key) ?? Promise.resolve();
+  let end = () => {};
+  const mine = new Promise<void>((ok) => {
+    end = ok;
+  });
+  const queued = before.then(() => mine);
+  turns.set(key, queued);
+  await before;
+  return () => {
+    end();
+    if (turns.get(key) === queued) turns.delete(key);
+  };
 }

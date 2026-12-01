@@ -456,10 +456,15 @@ anything is unpacked, unpacks its audio files beside it under new ids, and moves
 song's folder only as the song is saved (`apps/server/src/song-file.ts`, reading the ZIP through
 `zip-read.ts`, which a sample pack's import uses too). The packs of your own it carries
 (`apps/server/src/song-packs.ts`) are unpacked there too, and where each goes is decided before
-anything moves: a new pack under its id, the same pack here added to, or a different one's id left alone
-and the carried pack installed under `<id>-2`, the song changed to name it. They're moved in just before
-the song is saved, and taken back (a new pack removed, one added to put back as it was) if it isn't;
-the library then reads its packs again, and the studio asks for its list before it opens the song. A body that isn't a file to stream (another
+anything moves: a new pack of your own (`mine-…`), the same pack here (by its `uid`, which every pack an
+import makes now gets) added to, or a different one left alone and the carried pack installed under
+`<id>-2`, the song changed to name it. From reading the file to saving the song, one import runs at a
+time per data folder (`packsTurn`, which the Library's pack import and removal take too). The packs are
+moved in just before the song is saved (a rename Windows refuses for a moment tried again), and taken
+back (a new pack removed, one added to put back as it was) if it isn't; the library then reads its
+packs again (never a folder whose name starts with a dot), and the studio asks for its list, and
+forgets the instruments that couldn't load, before it opens the song. An export holds itself to the
+limits an import reads within, so a file HO[LO] writes is one it reads. A body that isn't a file to stream (another
 content type) is refused (415) before anything is made, here as for a pack's ZIP and an audio upload. A
 refused file, or an import a stop cut short, leaves nothing behind.
 

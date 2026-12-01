@@ -47,13 +47,14 @@ import { cleanDetail, DETAIL_MAX, type SongDetails, type Store } from './db.ts';
 import { isUpload } from './pack-import.ts';
 import { shippedMaps } from './pack-install.ts';
 import type { Packs } from './packs.ts';
-import { NO_ROOM, NOT_A_SONG, pointsOutside, readJsonEntry, SongFileError } from './song-file-shared.ts';
+import { NO_ROOM, NOT_A_SONG, packsTurn, pointsOutside, readJsonEntry, SongFileError } from './song-file-shared.ts';
 import {
   type CarriedContents,
   type CarriedPack,
   type OwnPack,
   type PackPlacement,
   type PackPlan,
+  packIdsNamed,
   planOwnPacks,
   readCarriedPacks,
   stageCarriedPacks,
@@ -79,6 +80,10 @@ export interface SongFileLimits {
   songJson: number;
   /** A carried pack's map. */
   packMap: number;
+  /** All the carried packs' maps together. */
+  packMaps: number;
+  /** Packs of your own carried. */
+  packs: number;
 }
 
 /** Long recordings are big (as an upload's 4 GB); a song's own text is never near 32 MB. */
@@ -88,6 +93,8 @@ export const SONG_FILE_LIMITS: SongFileLimits = {
   directory: 32 * 1024 ** 2,
   songJson: 32 * 1024 ** 2,
   packMap: 32 * 1024 ** 2,
+  packMaps: 32 * 1024 ** 2,
+  packs: 100,
 };
 
 /** Room left over on the computer once a song's audio is in, at least. */
@@ -248,6 +255,30 @@ export function planSongFile(
     entry('song.json', json.length) + 22,
   );
   if (json.length > limits.songJson) throw new SongFileError('This song is too big to be written as a song file', 413);
+  // what an import refuses, refused here instead (with why): a file HO[LO] writes is one HO[LO] reads
+  const tooBig = (why: string) => new SongFileError(`This song can’t be written as a song file: ${why}`, 413);
+  if (packs.carried.length > limits.packs)
+    throw tooBig(
+      `it plays ${packs.carried.length === 1 ? 'a pack' : `${packs.carried.length} packs`} of your own, and a song file carries ${limits.packs} at most`,
+    );
+  for (const m of packs.maps)
+    if (m.json.length > limits.packMap) throw tooBig(`the map of your pack ${m.pack} is too big for one`);
+  const maps = packs.maps.reduce((sum, m) => sum + m.json.length, 0);
+  if (maps > limits.packMaps)
+    throw tooBig(
+      `the maps of your packs it plays come to ${songFileSize(maps)}, and a song file carries ${songFileSize(limits.packMaps)} of them at most`,
+    );
+  const names = [
+    'song.json',
+    ...present.map((f) => f.name),
+    ...packs.maps.map((m) => m.name),
+    ...packs.files.map((f) => f.name),
+  ];
+  if (names.length > limits.entries)
+    throw tooBig(`it and what it plays come to ${names.length} files, and a song file holds ${limits.entries} at most`);
+  // (the archive's list of its files: each one's entry, a ZIP64 note's room counted for each)
+  const directory = names.reduce((sum, n) => sum + 46 + 12 + new TextEncoder().encode(n).length, 0);
+  if (directory > limits.directory) throw tooBig('the list of what it holds is too long for one');
   if (bytes > limits.bytes)
     throw new SongFileError(
       `This song is ${songFileSize(bytes - limits.bytes)} more than a song file carries (${songFileSize(limits.bytes)})`,
@@ -329,7 +360,7 @@ export function readSongFile(zip: ZipFile, limits: SongFileLimits = SONG_FILE_LI
     unpacked += e.length;
     audio.set(id, e);
   }
-  const packs = readCarriedPacks(zip, entries, header.packs, project, limits.packMap);
+  const packs = readCarriedPacks(zip, entries, header.packs, project, limits);
   for (const p of packs) for (const e of p.files.values()) unpacked += e.length;
   if (unpacked > zip.size) throw new SongFileError(`${NOT_A_SONG}: it says it holds more than it does`);
   return { header, project, audio, packs };
@@ -485,11 +516,15 @@ export function songFileRoutes(app: FastifyInstance, deps: SongFileDeps): void {
     let saved = false;
     let uploading = true;
     let placed: PackPlacement | null = null;
+    let endTurn: (() => void) | null = null;
     try {
       const file = join(dir, 'song.holo');
       const got = await saveCapped(req.body, file, limits.bytes);
       uploading = false;
       if (!got) throw new SongFileError(NOT_A_SONG);
+      // one import at a time here, from reading it to saving its song: where its packs go is decided on
+      // what's there, and stays so until they're in
+      endTurn = await packsTurn(deps.dataDir);
       const zip = openZip(file);
       let contents: SongFileContents;
       try {
@@ -526,6 +561,15 @@ export function songFileRoutes(app: FastifyInstance, deps: SongFileDeps): void {
             packsDir: join(deps.dataDir, 'packs'),
             packs: library,
             catalog,
+            namedBySong: packIdsNamed(contents.project),
+            namedHere: () => {
+              const named = new Set<string>();
+              for (const row of deps.store.list()) {
+                const song = deps.store.get(row.id);
+                if (song) for (const pack of packIdsNamed(song)) named.add(pack);
+              }
+              return named;
+            },
           })
         : null;
       const now = new Date().toISOString();
@@ -541,7 +585,7 @@ export function songFileRoutes(app: FastifyInstance, deps: SongFileDeps): void {
         tracks: renamed.tracks.map(({ origin: _o, ...t }) => t),
       });
       // put in place only now, the packs first: the song that plays them is saved right after
-      placing?.commit();
+      await placing?.commit();
       placed = placing;
       if (contents.audio.size) {
         mkdirSync(dirname(audioDir), { recursive: true });
@@ -577,6 +621,7 @@ export function songFileRoutes(app: FastifyInstance, deps: SongFileDeps): void {
       if (err instanceof SongFileError) return reply.code(err.status).send({ error: err.message });
       throw err;
     } finally {
+      endTurn?.();
       rmSync(dir, { recursive: true, force: true });
     }
   });

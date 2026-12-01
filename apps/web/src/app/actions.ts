@@ -1155,8 +1155,12 @@ export async function importMidiFile(file: File): Promise<void> {
     const score = /\.(musicxml|xml|mxl)$/i.test(file.name);
     const carried = song ? await api.importSong(file) : null;
     const project = carried?.project ?? (await (score ? api.importScore(file) : api.importMidi(file)));
-    // the packs of your own it brought are in the library now: its list knows them before the song plays them
-    if (carried?.ownPacks) await library.refresh();
+    // the packs of your own it brought are in the library now: its list knows them before the song plays
+    // them, and an instrument of theirs that couldn't load before (not there then) is asked for again
+    if (carried?.ownPacks) {
+      await library.refresh();
+      library.forgetFailed();
+    }
     if (!(await openSong(project))) return;
     if (score) store.set({ editor: 'piano', noteView: 'score', scoreAll: true });
     store.set({ dialog: null });

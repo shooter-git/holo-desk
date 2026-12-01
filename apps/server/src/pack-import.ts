@@ -6,6 +6,7 @@
  * describing every sample's key, velocity, pitch, level, loop and microphone, and what sets it off (a key
  * struck or let go, the sustain pedal going down or coming up).
  */
+import { randomBytes } from 'node:crypto';
 import {
   closeSync,
   copyFileSync,
@@ -2083,6 +2084,8 @@ function writeOwnPack(
   }
   const pack: Pack = {
     id,
+    // which pack it is wherever a song file takes it, whatever its id there
+    uid: randomBytes(16).toString('hex'),
     name,
     license: opts.license ?? 'Imported (check its own license)',
     credit: `Imported from ${from}.`,

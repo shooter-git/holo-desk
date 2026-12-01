@@ -80,10 +80,11 @@ import {
   shippedMaps,
   useDataDir,
 } from './pack-install.ts';
-import { Packs } from './packs.ts';
+import { type Pack, Packs } from './packs.ts';
 import { peaksOf } from './peaks.ts';
 import { scanRoutes } from './scans.ts';
 import { songFileRoutes } from './song-file.ts';
+import { packsTurn } from './song-file-shared.ts';
 
 const ISOLATION = {
   'cross-origin-opener-policy': 'same-origin',
@@ -556,12 +557,16 @@ export async function buildApp(
     const id = req.params.id;
     if (installer.installing() === id)
       return reply.code(409).send({ error: `${installer.job?.name ?? id} is installing: remove it once it's done` });
+    // (not while a song file's import is deciding where its packs go)
+    const endTurn = await packsTurn(config.dataDir);
     try {
       const freed = removePack(packsDir, id);
       packs.scan();
       return { ok: true, id, freed };
     } catch (err) {
       return reply.code(404).send({ error: err instanceof Error ? err.message : String(err) });
+    } finally {
+      endTurn();
     }
   });
   // your own pack, uploaded as a ZIP (SFZ instruments, or folders of samples named by note)
@@ -580,11 +585,18 @@ export async function buildApp(
       await saveStream(req.body as NodeJS.ReadableStream, zip);
       const unpacked = join(work, 'unpacked');
       extractZip(zip, unpacked);
-      const pack = importFolder(unpacked, packsDir, {
-        name: req.query.name?.trim() || 'Imported pack',
-        ...(req.query.license ? { license: req.query.license } : {}),
-      });
-      packs.scan();
+      // (its id chosen, and the pack put there, one change to the packs at a time: song files' imports too)
+      const endTurn = await packsTurn(config.dataDir);
+      let pack: Pack;
+      try {
+        pack = importFolder(unpacked, packsDir, {
+          name: req.query.name?.trim() || 'Imported pack',
+          ...(req.query.license ? { license: req.query.license } : {}),
+        });
+        packs.scan();
+      } finally {
+        endTurn();
+      }
       return reply.code(201).send({ id: pack.id, name: pack.name, instruments: pack.instruments.map((i) => i.title) });
     } catch (err) {
       return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });

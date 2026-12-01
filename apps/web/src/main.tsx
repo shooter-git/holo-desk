@@ -33,7 +33,7 @@ if (root) {
 }
 
 if (isRemote) {
-  connectRemote(`Remote (${device().replace(/ on an? /, ', ')})`);
+  connectRemote(`Remote (${device().replace(/ on (an? )?/, ', ')})`);
 } else {
   installKeys();
   // an iPhone's swipe from the side of the screen doesn't take the studio away

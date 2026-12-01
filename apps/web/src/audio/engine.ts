@@ -87,10 +87,17 @@ import { companion, STUDIO_ENGINE } from './companion.ts';
 import { engineRate } from './engine-rate.ts';
 import { audioFiles } from './files.ts';
 import ImpulseWorker from './impulse.worker.ts?worker';
+import { Latest } from './latest.ts';
 import { type Listening, listeningCopy } from './listening.ts';
 import { OnceAFrame } from './once-a-frame.ts';
-import { forgetSampleFiles, type InstrumentMap, instrumentManifest, packStamp, sampleFile } from './pack-files.ts';
-import type { PackStamp } from './pack-urls.ts';
+import {
+  forgetSampleFiles,
+  type InstrumentMap,
+  impulseAsk,
+  instrumentManifest,
+  sampleFile,
+  stalePack,
+} from './pack-files.ts';
 import { PatchStore } from './patch-store.ts';
 import { PatchRenderer, type PatchWorker, patchesWithin, planPatches, recordingOf } from './patches.ts';
 import processorUrl from './worklet/processor.ts?worker&url';
@@ -1368,8 +1375,10 @@ export class AudioEngine {
           source,
           rate: ctx.sampleRate,
           engine: STUDIO_ENGINE,
-          // (a pack's response, fetched as the install the library knows)
-          stamp: source.kind === 'file' ? packStamp(source.pack) : null,
+          // (a pack's response: by its sha256, else its pack's install, as the library knows it)
+          ask: source.kind === 'file' ? impulseAsk(source.pack, source.name) : {},
+          // (this job's, for the key: one made for an install let go of meanwhile isn't handed over)
+          made: this.impulseMade.next(key),
         });
     }
     this.makeImpulses();
@@ -1400,13 +1409,19 @@ export class AudioEngine {
         this.impulsesSent.delete(key);
         for (const fn of this.errorListeners) fn(error);
       };
-      w.onmessage = (e: MessageEvent<{ key: string; data?: PreparedImpulse; error?: string }>) => {
-        const { key: k, data, error } = e.data;
-        if (data && this.impulsesSent.has(k)) {
+      w.onmessage = (e: MessageEvent<{ key: string; data?: PreparedImpulse; error?: string; stale?: boolean }>) => {
+        const { key: k, data, error, stale } = e.data;
+        // (only the latest job for the key: an older one's, for an install let go of since, is dropped)
+        const latest = this.impulseMade.is(k, job.made);
+        if (data && latest && this.impulsesSent.has(k)) {
           if (this.ahead) this.post({ type: 'impulse', key: k, data: sharedImpulse(data) });
           else this.post({ type: 'impulse', key: k, data }, impulseBuffers(data));
         }
-        if (error) failed(k, error);
+        if (stale && job.source.kind === 'file') {
+          // its pack is another install than the library said: the library asks again (and it comes again)
+          if (latest) this.impulsesSent.delete(k);
+          stalePack(job.source.pack);
+        } else if (error && latest) failed(k, error);
         done();
       };
       w.onerror = (e) => {
@@ -1421,8 +1436,11 @@ export class AudioEngine {
     source: ImpulseSource;
     rate: number;
     engine: string;
-    stamp: PackStamp | null;
+    ask: { h?: string; v?: string };
+    made: number;
   }[] = [];
+  /** Each response's latest job, by key. */
+  private impulseMade = new Latest();
   private impulsesMaking = 0;
 
   /**
@@ -1657,6 +1675,8 @@ export class AudioEngine {
     for (const key of [...this.impulsesSent]) {
       if (!fromThem(key)) continue;
       this.impulsesSent.delete(key);
+      // (a job still on its way for it is of the install let go of: what it brings is dropped)
+      this.impulseMade.forget(key);
       this.unused.delete(HALL + key);
       this.post({ type: 'forgetImpulse', key });
     }

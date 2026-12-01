@@ -13,6 +13,7 @@ import {
   linkSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -25,6 +26,7 @@ import {
   mapsDir,
   type PackManifest,
   PackMaps,
+  type PinnedPack,
   packPaths,
   readLock,
   SampleCache,
@@ -70,6 +72,46 @@ export async function availablePacks(): Promise<Manifest[]> {
   const m = shippedMaps();
   if (!m) return [];
   return (await m.all()).map((p) => manifestOf(p) as unknown as Manifest).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** What an installed pinned pack's map was found to be, by its id and its map's text. */
+const installedFrom = new Map<string, { files: Record<string, string>; digest: string } | null>();
+
+/**
+ * An installed pinned pack's files' sha256, as the pinned map it was installed from has them (its map
+ * is that map's, as installPack and refreshPack write it): the lock's own, or an older lock's kept in
+ * the maps' folder (a pack not installed again since an update changed its files). The map's hash says
+ * which. Null when neither is here (its files are then known by its install record instead).
+ */
+export function installedPinnedFiles(
+  id: string,
+  mapText: string,
+): { files: Record<string, string>; digest: string } | null {
+  const m = shippedMaps();
+  if (!m) return null;
+  // (what the lock pins of it, and its map: a later lock may say other files for the same map)
+  const key = `${id}\0${m.lock.packs[id] ?? ''}\0${sha256(Buffer.from(mapText))}`;
+  if (installedFrom.has(key)) return installedFrom.get(key) ?? null;
+  const is = (p: PinnedPack) => `${JSON.stringify(manifestOf(p))}\n` === mapText;
+  let found: { files: Record<string, string>; digest: string } | null = null;
+  const current = m.cached(id);
+  if (current && is(current)) found = { files: current.files, digest: m.lock.packs[id] as string };
+  else if (m.dir && existsSync(m.dir)) {
+    for (const name of readdirSync(m.dir)) {
+      if (!/^[0-9a-f]{64}\.json$/.test(name)) continue;
+      const text = readFileSync(join(m.dir, name), 'utf8');
+      // (a map is kept under its own hash; only one naming this pack is read through)
+      if (!text.includes(`"id":${JSON.stringify(id)}`) || sha256(Buffer.from(text)) !== name.slice(0, 64)) continue;
+      const p = JSON.parse(text) as PinnedPack;
+      if (p.id === id && is(p)) {
+        found = { files: p.files, digest: name.slice(0, 64) };
+        break;
+      }
+    }
+  }
+  // (not kept when not found: the lock's map may come yet)
+  if (found) installedFrom.set(key, found);
+  return found;
 }
 
 /** One of the packs HO[LO] pins, or null when it pins none by that id. */

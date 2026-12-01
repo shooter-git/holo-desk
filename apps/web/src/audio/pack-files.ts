@@ -5,9 +5,8 @@
  * the context's rate.
  */
 import type { InstrumentManifest } from '@holo/engine';
-import { askFor, type PackStamp, packFileUrl, packOfUrl } from './pack-urls.ts';
-
-const CACHE = 'holo-samples-v1';
+import { fetchPackFile, LEGACY_CLOCK, StalePack } from './pack-fetch.ts';
+import { askOf, cacheNamed, LEGACY_CACHE, type PackInstall } from './pack-urls.ts';
 
 /** Sample files on their way at once, the whole library over (a song opens many instruments at once). */
 const IN_FLIGHT = 6;
@@ -17,9 +16,11 @@ const decoded = new Map<string, Promise<[Float32Array, Float32Array]>>();
 
 /** An instrument's map as the studio reads it: what the engine plays, and what the studio shows of it. */
 export type InstrumentMap = InstrumentManifest &
-  PackStamp & {
+  PackInstall & {
     /** Its name in the Library ("Rock Kit"). */
     title?: string;
+    /** A pinned pack's: the sha256 of each file it plays, by path (their addresses). */
+    hashes?: Record<string, string>;
   };
 
 /** An instrument's manifest (with its Performance data), fetched once. */
@@ -75,122 +76,164 @@ function turn(priority: number): Promise<() => void> {
 
 // ---- which install of each pack ----
 
-/** Which install of each pack the library last said (setPackStamps): what's fetched of a pack is of it. */
-const stamps = new Map<string, PackStamp>();
+/** How each pack's files are asked for, as the library last listed them. */
+const installs = new Map<string, PackInstall>();
+/** A pinned pack's spaces' sha256, by name (their addresses), as the library last listed them. */
+const impulseHashes = new Map<string, Record<string, string>>();
+/** The stamp of what this page holds of each pack (its maps, its decoded files). */
+const held = new Map<string, string>();
+/** Each pack let go of so many times: a file fetched before isn't kept after. */
+const generations = new Map<string, number>();
+const generation = (pack: string) => generations.get(pack) ?? 0;
+const letGo = (pack: string) => generations.set(pack, generation(pack) + 1);
 
-/** A pack's stamp as the library last said it (null: not known yet). */
-export const packStamp = (pack: string): PackStamp | null => stamps.get(pack) ?? null;
+/** How a pack's files are asked for, as the library last listed it (null: not listed yet). */
+export const packInstall = (pack: string): PackInstall | null => installs.get(pack) ?? null;
 
-/** Every pack's, as the library last said them (for a worker, which has no library). */
-export const packStamps = (): Record<string, PackStamp> => Object.fromEntries(stamps);
+/** Every pack's, and their spaces' sha256 (for a worker, which has no library). */
+export const packInstalls = (): {
+  installs: Record<string, PackInstall>;
+  impulses: Record<string, Record<string, string>>;
+} => ({
+  installs: Object.fromEntries(installs),
+  impulses: Object.fromEntries(impulseHashes),
+});
 
-/** The stamps this device saw last, kept from one visit to the next. */
-const RECORD = 'holo-pack-stamps-v1';
-function recorded(): Record<string, string> {
-  try {
-    return JSON.parse(globalThis.localStorage?.getItem(RECORD) ?? '{}') as Record<string, string>;
-  } catch {
-    return {};
-  }
+/** How a pack's space is asked for: by its sha256, else its pack's install. */
+export function impulseAsk(pack: string, name: string): { h?: string; v?: string } {
+  const h = impulseHashes.get(pack)?.[name];
+  if (h) return { h };
+  const v = installs.get(pack)?.v;
+  return v ? { v } : {};
 }
-function record(now: Record<string, string>): void {
-  try {
-    globalThis.localStorage?.setItem(RECORD, JSON.stringify(now));
-  } catch {
-    // (no storage: a pack's change is seen within the visit, and its files at other addresses go anyway)
-  }
+
+/** Called when the server says a pack is another install than the page asked by (the library asks for the list again). */
+let stale: (pack: string) => void = () => undefined;
+export function onStalePack(fn: (pack: string) => void): void {
+  stale = fn;
 }
+/** The server said a pack is another install now (a space's worker found it). */
+export const stalePack = (pack: string): void => stale(pack);
 
 /** Lets go of what this page holds of a pack: its manifests, its decoded files (another install's are fetched next). */
-function forgetHeld(pack: string): void {
+export function forgetHeld(pack: string): void {
   const prefix = `${pack}/`;
   for (const k of [...manifests.keys()]) if (k.startsWith(prefix)) manifests.delete(k);
   for (const k of [...known.keys()]) if (k.startsWith(prefix)) known.delete(k);
   for (const k of [...decoded.keys()]) if (k.startsWith(prefix)) decoded.delete(k);
+  letGo(pack);
 }
 
-/**
- * Let go of packs' files kept on this device, in one look through what's kept: for each pack, all of
- * them (`null`), or those at addresses of another install than `v`'s. Says how many went.
- */
-async function forgetKept(packs: ReadonlyMap<string, string | null>): Promise<number> {
-  if (!packs.size || !('caches' in globalThis)) return 0;
+/** The device's caches of packs' files, by name (the names alone: what's in them is never looked through). */
+async function packCaches(): Promise<{ name: string; pack: string; v: string | null }[]> {
+  if (!('caches' in globalThis)) return [];
   try {
-    const cache = await caches.open(CACHE);
-    let n = 0;
-    for (const req of await cache.keys()) {
-      const of = packOfUrl(req.url);
-      if (!of || !packs.has(of.pack)) continue;
-      const keep = packs.get(of.pack);
-      if (keep && of.v === keep) continue;
-      if (await cache.delete(req)) n++;
-    }
-    return n;
+    return (await caches.keys()).flatMap((name) => {
+      const of = cacheNamed(name);
+      return of ? [{ name, ...of }] : [];
+    });
   } catch {
-    return 0;
+    return [];
   }
 }
 
-/** Let go of a pack's files kept on this device (it was removed; with `keep`, those of other installs than it): how many went. */
-export function forgetPackFiles(pack: string, keep?: string): Promise<number> {
-  return forgetKept(new Map([[pack, keep ?? null]]));
+/** Let go of what this device kept of a pack (it was removed here): every install's. How many caches went. */
+export async function forgetPackFiles(pack: string): Promise<number> {
+  forgetHeld(pack);
+  let n = 0;
+  for (const c of await packCaches()) if (c.pack === pack && (await caches.delete(c.name).catch(() => false))) n++;
+  return n;
+}
+
+/** How long the old cache is kept once nothing has come from it (pack-fetch.ts takes from it). */
+const LEGACY_KEPT = 30 * 24 * 3600 * 1000;
+
+/**
+ * The old cache (files kept by their plain addresses, before they were kept by what they are): each
+ * file is taken from it once, as it's asked for, so a device fetches nothing it had. It goes once
+ * nothing has come from it for a month (its clock starts the first time this is asked).
+ */
+async function tendLegacy(): Promise<void> {
+  if (!('caches' in globalThis)) return;
+  try {
+    if (!(await caches.has(LEGACY_CACHE))) return;
+    const clock = await caches.open(LEGACY_CLOCK.cache);
+    const at = Number(await (await clock.match(LEGACY_CLOCK.key))?.text());
+    if (!Number.isFinite(at) || at <= 0) await clock.put(LEGACY_CLOCK.key, new Response(String(Date.now())));
+    else if (Date.now() - at > LEGACY_KEPT) {
+      await caches.delete(LEGACY_CACHE);
+      await clock.delete(LEGACY_CLOCK.key);
+    }
+  } catch {
+    // (asked again next time)
+  }
 }
 
 /**
- * The packs the server has now, with which install of each (the library's list). A pack whose stamp
- * isn't the one this device last saw (another was installed under its id), or that's gone, has what
- * this page holds of it and what this device kept of it let go: the next play fetches the files of the
- * pack that's there. A pack of your own seen for the first time has what's kept of it at another
- * install's address let go (from before its addresses said one). Says which packs changed.
+ * The packs the server has now (the library's list). A pack whose stamp isn't the one this page holds
+ * of it has what the page holds let go (its maps, its decoded files: they're of another install, or
+ * another map); a pack of your own's caches of other installs than the one listed are deleted (by name).
+ * A pack that isn't listed (removed elsewhere, or the list came before the data folder did) has only
+ * what the page holds let go: what this device kept of it stays. Says which packs changed.
  */
-export async function setPackStamps(list: readonly ({ id: string } & PackStamp)[]): Promise<string[]> {
-  const before = recorded();
-  const now: Record<string, string> = {};
+export async function followPacks(
+  list: readonly ({ id: string; impulses?: { name: string; h?: string }[] } & PackInstall)[],
+): Promise<string[]> {
   const changed: string[] = [];
-  const clear = new Map<string, string | null>();
   const listed = new Set<string>();
   for (const p of list) {
     listed.add(p.id);
-    const was = stamps.get(p.id)?.stamp ?? before[p.id];
-    stamps.set(p.id, { ...(p.stamp ? { stamp: p.stamp } : {}), ...(p.v ? { v: p.v } : {}) });
+    installs.set(p.id, {
+      ...(p.stamp ? { stamp: p.stamp } : {}),
+      ...(p.v ? { v: p.v } : {}),
+      ...(p.hashed ? { hashed: true } : {}),
+    });
+    impulseHashes.set(p.id, Object.fromEntries((p.impulses ?? []).flatMap((i) => (i.h ? [[i.name, i.h]] : []))));
     if (!p.stamp) continue;
-    now[p.id] = p.stamp;
+    const was = held.get(p.id);
     if (was !== undefined && was !== p.stamp) {
       changed.push(p.id);
       forgetHeld(p.id);
-      clear.set(p.id, p.v ?? null);
-    } else if (was === undefined && p.v) clear.set(p.id, p.v);
+    }
+    held.set(p.id, p.stamp);
   }
-  for (const id of new Set([...stamps.keys(), ...Object.keys(before)])) {
-    if (listed.has(id)) continue;
-    stamps.delete(id);
-    changed.push(id);
-    forgetHeld(id);
-    clear.set(id, null);
+  for (const id of [...held.keys()])
+    if (!listed.has(id)) {
+      held.delete(id);
+      installs.delete(id);
+      impulseHashes.delete(id);
+      forgetHeld(id);
+    }
+  // another install's files, kept apart: let go of whole (a pinned pack's are kept by their sha256: never another's)
+  for (const c of await packCaches()) {
+    const now = installs.get(c.pack);
+    if (!c.v || !now || c.v === now.v) continue;
+    letGo(c.pack);
+    await caches.delete(c.name).catch(() => false);
   }
-  record(now);
-  await forgetKept(clear);
+  await tendLegacy();
   return changed;
 }
 
-/** A pack's file, from the device's cache when it has it (else fetched and kept there); `stamp`: the install it's of. */
+/**
+ * A pack's file, from the device's cache when it has it (else fetched and kept there): asked for as
+ * `map` says (the instrument's map it's of: its sha256, or its install), else as the library lists the
+ * pack. The server saying it's another install now asks for the library again.
+ */
 export async function packFileData(
   pack: string,
   file: string,
   priority = 1,
-  stamp: PackStamp | null = packStamp(pack),
+  map: (PackInstall & { hashes?: Record<string, string> }) | null = null,
 ): Promise<ArrayBuffer> {
-  const url = packFileUrl(pack, file, stamp);
+  const ask = askOf(pack, file, map?.v ? map : installs.get(pack), map?.hashes);
+  const since = generation(pack);
   const release = await turn(priority);
   try {
-    const cache = 'caches' in globalThis ? await caches.open(CACHE).catch(() => null) : null;
-    let response = cache ? await cache.match(url) : undefined;
-    if (!response) {
-      response = await fetch(url, askFor(url));
-      if (!response.ok) throw new Error(`Missing sample ${file}`);
-      if (cache) await cache.put(url, response.clone()).catch(() => undefined);
-    }
-    return await response.arrayBuffer();
+    return await fetchPackFile(ask, () => generation(pack) === since);
+  } catch (err) {
+    if (err instanceof StalePack) stale(pack);
+    throw err;
   } finally {
     release();
   }
@@ -298,18 +341,19 @@ export function forgetSampleFiles(pack: string, files: Iterable<string>): void {
   for (const key of [...decoded.keys()]) if (names.has(key.slice(0, key.lastIndexOf('#')))) decoded.delete(key);
 }
 
-/** A pack's sample file, decoded (the decoder resamples it to the context's rate); `stamp`: the install it's of. */
+/** A pack's sample file, decoded (the decoder resamples it to the context's rate); `map`: the instrument's map it's of. */
 export function sampleFile(
   pack: string,
   file: string,
   ctx: BaseAudioContext,
-  stamp: PackStamp | null = packStamp(pack),
+  map: (PackInstall & { hashes?: Record<string, string> }) | null = null,
 ): Promise<[Float32Array, Float32Array]> {
-  const key = `${pack}/${file}#${stamp?.stamp ?? ''}@${ctx.sampleRate}`;
+  const ask = askOf(pack, file, map?.v ? map : installs.get(pack), map?.hashes);
+  const key = `${pack}/${file}#${ask.h ?? ask.v ?? ''}@${ctx.sampleRate}`;
   let d = decoded.get(key);
   if (!d) {
     d = (async () => {
-      const audio = await ctx.decodeAudioData(await packFileData(pack, file, 1, stamp));
+      const audio = await ctx.decodeAudioData(await packFileData(pack, file, 1, map));
       const left = channelData(audio, 0, 0, audio.length);
       const right = audio.numberOfChannels > 1 ? channelData(audio, 1, 0, audio.length) : left;
       return [left, right] as [Float32Array, Float32Array];

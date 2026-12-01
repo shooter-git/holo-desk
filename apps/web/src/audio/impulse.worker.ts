@@ -12,7 +12,7 @@ import {
   prepareImpulse,
 } from '@holo/engine';
 import { keepImpulse, keptImpulse, packImpulse } from './impulse-cache.ts';
-import { askFor, type PackStamp, packImpulseUrl } from './pack-urls.ts';
+import { impulseUrl } from './pack-urls.ts';
 
 interface Job {
   key: string;
@@ -20,12 +20,12 @@ interface Job {
   rate: number;
   /** The studio's engine: a generated hall is kept on the device under it (none: nothing kept). */
   engine: string;
-  /** A pack's response: the install of the pack it's of. */
-  stamp?: PackStamp | null;
+  /** A pack's response: by its sha256, else the install of its pack. */
+  ask?: { h?: string; v?: string };
 }
 
 self.onmessage = async (e: MessageEvent<Job>) => {
-  const { key, source, rate, engine, stamp } = e.data;
+  const { key, source, rate, engine, ask } = e.data;
   try {
     // a generated hall as it was made the last time, when this device kept it
     const kept = source.kind === 'space' ? await keptImpulse(engine, key) : null;
@@ -37,10 +37,13 @@ self.onmessage = async (e: MessageEvent<Job>) => {
       source.kind === 'space'
         ? generateSpace(source.name, source.seed, source.decay, rate)
         : await (() => {
-            const url = packImpulseUrl(source.pack, source.name, stamp);
-            return fetch(url, askFor(url));
+            const url = impulseUrl(source.pack, source.name, ask);
+            return fetch(url, url.includes('?') ? {} : { cache: 'no-cache' });
           })()
             .then((r) => {
+              // (its pack is another install than the page asked by: the page asks for its list again)
+              if (r.status === 409)
+                throw Object.assign(new Error(`${source.pack} is another install now`), { stale: true });
               if (!r.ok) throw new Error(`No impulse response ${source.pack}/${source.name}`);
               return r.arrayBuffer();
             })
@@ -51,6 +54,10 @@ self.onmessage = async (e: MessageEvent<Job>) => {
     postMessage({ key, data }, impulseBuffers(data));
     if (packed) void keepImpulse(engine, key, packed);
   } catch (err) {
-    postMessage({ key, error: err instanceof Error ? err.message : String(err) });
+    postMessage({
+      key,
+      error: err instanceof Error ? err.message : String(err),
+      ...((err as { stale?: boolean }).stale ? { stale: true } : {}),
+    });
   }
 };

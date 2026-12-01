@@ -25,14 +25,17 @@ import {
 } from '@holo/session';
 import { engine } from './engine.ts';
 import { Turns } from './files.ts';
+import { StalePack } from './pack-fetch.ts';
 import {
   channelData,
   channelPcm,
+  followPacks,
+  forgetHeld,
   instrumentManifest,
+  onStalePack,
   packFileData,
   pcm16,
   pcmChannel,
-  setPackStamps,
 } from './pack-files.ts';
 import { zonesForKeys } from './song-samples.ts';
 
@@ -69,11 +72,13 @@ export interface PackSummary {
   /** Which install of it this is, and what its files' addresses carry (none for a pack HO[LO] pins). */
   stamp?: string;
   v?: string;
+  /** A pinned pack's: its files are asked for by their sha256. */
+  hashed?: boolean;
   /** Its folder's size on disk (what removing it frees). */
   bytes?: number;
   instruments: InstrumentSummary[];
   /** Impulse responses for Space Designer. */
-  impulses?: { name: string; title: string; seconds: number | null }[];
+  impulses?: { name: string; title: string; seconds: number | null; h?: string }[];
   /** A palette's ready-made sounds, the packs they play, and what it is in a line. */
   sounds?: PackSound[];
   requires?: string[];
@@ -110,6 +115,8 @@ export class SampleLibrary {
   private changedListeners = new Set<(packs: string[]) => void>();
 
   constructor() {
+    // the server said a pack is another install than a file was asked by: the list asked for again
+    onStalePack((pack) => this.refreshFor(pack));
     engine.onRestart((keys) => {
       for (const key of keys) {
         // (a Sampler instrument's is one of the song's own files: sample-instruments.ts loads those)
@@ -162,6 +169,33 @@ export class SampleLibrary {
     else setTimeout(flush, 16);
   }
 
+  /** Packs the server said are another install, and when each last was (a few times a minute at most). */
+  private stale = new Set<string>();
+  private staleAt = new Map<string, number[]>();
+  private staleTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** The list asked for again soon (once for many files), for a pack the server says is another install. */
+  private refreshFor(pack: string): void {
+    const now = Date.now();
+    const recent = (this.staleAt.get(pack) ?? []).filter((t) => now - t < 60_000);
+    // (the server saying so again and again: left as it is, its instruments' loads failing as they do)
+    if (recent.length >= 3) return;
+    this.staleAt.set(pack, [...recent, now]);
+    this.stale.add(pack);
+    this.staleTimer ??= setTimeout(() => {
+      this.staleTimer = null;
+      void this.refresh();
+    }, 300);
+  }
+
+  /** The list asked for again soon (the server says packs changed: one installed, removed, brought by a song file). */
+  refreshSoon(): void {
+    this.staleTimer ??= setTimeout(() => {
+      this.staleTimer = null;
+      void this.refresh();
+    }, 300);
+  }
+
   async refresh(): Promise<void> {
     let listed = false;
     try {
@@ -173,10 +207,17 @@ export class SampleLibrary {
     } catch {
       this.packs = [];
     }
-    // a pack installed again under its id (or gone): what this page and this device kept of it is let
-    // go, the audio thread's too, and the song's instruments on it are loaded again (as that pack's)
+    // a pack installed again under its id (another map, another install): what this page holds of it is
+    // let go (a pack of your own's other installs' files on this device too), the audio thread's too,
+    // and the song's instruments on it are loaded again (as that pack's). A pack that isn't listed
+    // has only what the page holds let go
     if (listed) {
-      const changed = await setPackStamps(this.packs);
+      // (and those the server said were another install than the page asked by, whatever the list says:
+      // the page held a map of theirs from before)
+      const stale = [...this.stale];
+      this.stale.clear();
+      for (const pack of stale) forgetHeld(pack);
+      const changed = [...new Set([...(await followPacks(this.packs)), ...stale])];
       if (changed.length) {
         for (const pack of changed) this.installs.set(pack, (this.installs.get(pack) ?? 0) + 1);
         // (what's asked of it, what's loading and what came: asked for again from the start)
@@ -230,6 +271,13 @@ export class SampleLibrary {
     const p: Promise<void> = before
       .then(() => this.load(pack, name, priority))
       .catch((err: unknown) => {
+        // another install than its map was of: loaded again as the one there, once the list is (no error)
+        if (err instanceof StalePack) {
+          this.states.delete(key);
+          this.asked.delete(key);
+          this.parts.delete(key);
+          return;
+        }
         this.states.set(key, { state: 'error', message: err instanceof Error ? err.message : String(err) });
         this.emit();
       })

@@ -619,25 +619,38 @@ and hands them to the audio thread (transferred, not copied). Files are kept in 
 storage, so the next load needs no network. Zones that play the same stretch of one file (a drum on two
 pads) share one copy.
 
-**Which install of a pack** a device has kept is its stamp (`packStamp` in `apps/server/src/packs.ts`,
-said in `/api/packs`, in each instrument's map and on each file): a pack of your own's uid, or else a
-hash of its source and of every file it names, each file's size, the time it was last written and its
-inode. So it's the same across restarts and while the files are (a pinned pack's map brought up to
-date, an instrument a song file adds to a pack with a uid), and another once a pack of that id is
-installed again with other files. A pack of your own's files are asked for with it (`?v=`), and kept
-for good under that address (`immutable`): another install's are at other addresses. A pinned pack's
-addresses stay as they are, so no device fetches gigabytes again because of this; they're checked with
-the server each time they're fetched (`no-cache`), and a device lets go of everything it kept of one
-whose stamp changed (a reinstall from a newer lock, or a git pack checked out at another commit, can put
-other bytes at the same path; `refreshMaps` never does). The studio keeps the stamps it last saw
-(`apps/web/src/audio/pack-files.ts`, in the browser's local storage); when the library's list says
-another for a pack, or no longer lists it, what the page holds of it (its maps, its decoded files) and
-what the device kept of it go, the audio thread lets go of its instruments, spaces and Performance parts
-(`engine.forgetPacks`), and the song's instruments are loaded again: within a visit (a pack removed and
-imported again in the Library), or on the next one (a pack swapped from another device). A pack of your
-own seen for the first time has what was kept of it at another address let go (from before addresses
-said one). The workers ask for the same addresses: a bounce's (`render.worker.ts`, given the stamps) and
-a space's (`impulse.worker.ts`).
+**What a device keeps of a pack**, and by what, so it never plays one install's file as another's, and
+never fetches again a file it has. A pinned pack's files are known by their sha256: the server finds
+the pinned map the installed one was written from (`installedPinnedFiles` in
+`apps/server/src/pack-install.ts`: the lock's own, or an older lock's kept in the maps' folder), each
+instrument's map says its files' hashes, and a file is asked for at `?h=<sha256>`. Any other pack's are
+known by which install it is (`?v=`): a pack of your own's uid (its map's hash for one imported before
+there were uids), or a pinned pack's map's hash where no pinned map of it is here (one installed before
+its map was pinned). None of it hangs on where the data folder is or when its files were written, so a copy or
+a backup's restore is the same. An address the server knows is answered for good (`immutable`), and
+an address that isn't the file's or the install's now (a page still on the map of a pack installed
+again since) is refused (409): the page asks for the list again (`library.refresh`, at most a few
+times a minute for a pack) rather than keep those bytes under it. The server checks a pinned file's
+own sha256 the first time it serves it, and a file whose bytes aren't its pinned hash's (a pack
+installed from a folder of other files) is served to be played, never kept.
+
+The studio (`apps/web/src/audio/pack-fetch.ts` and `pack-files.ts`, the same code in the bounce's
+worker) keeps each pack's files in a cache of their own: `holo-pack:<id>` for a pinned pack's (by
+their sha256: an update fetches only the files it changed), `holo-pack:<id>@<install>` for any
+other's. A pinned file is kept only once its bytes are checked against its sha256; an install's only
+as the install the server says it served. Letting go of an install is deleting its cache by name,
+never looking through what's in it (Chromium can't list a cache of some 16,000 entries or more);
+another tab's new install's cache is never another's to delete. The server tells every open studio
+when its packs may have changed (`packs`, after each scan), and the studio asks for the list: a pack
+whose stamp isn't the one the page holds has what the page holds of it (its maps, its decoded files)
+and the audio thread's instruments, spaces (each space's latest job only) and Performance parts let
+go, and its instruments loaded again. A pack the list doesn't name (removed elsewhere, or the list
+came before the data folder) has only what the page holds let go: nothing the device kept is deleted.
+What a device kept before (`holo-samples-v1`, by plain addresses) is taken over once, file by file as
+it's asked for, never looked through: a pinned file if its bytes are its sha256's, a pack of your own's
+if the server says its tag is the file's now (an answer without the bytes); it goes once nothing has
+come from it for a month. A device opening the studio the first time after this fetches nothing it
+had.
 
 **A render loads the samples its song can sound** (`packages/engine/src/played.ts`): a bounce, in the
 page or on the host, `holo render-audio`, a measurement, a creation's build. A big sampled
@@ -704,7 +717,7 @@ each pack's size first) or `pnpm packs install`, from their pinned source:
 
 **Remove** (`DELETE /api/packs/:id`, or `pnpm packs remove`) frees a pack's folder. The Library first
 names the songs that play it (`GET /api/packs/:id/songs`), and clears the pack's files from this
-device's cache; another device clears them when it next sees the library (its stamps, above).
+device's cache; another device keeps them until a pack of that id is installed again (above).
 
 **Palettes.** A pack may also carry ready-made sounds (`sounds`, typed in
 `packages/session/src/palettes.ts`): each an instrument (a pack's, or a synth with its knobs set), the

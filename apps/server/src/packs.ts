@@ -6,7 +6,6 @@
 import { createHash } from 'node:crypto';
 import { type Dirent, existsSync, readdirSync, readFileSync, type Stats, statSync } from 'node:fs';
 import { join, normalize, resolve, sep } from 'node:path';
-import { type PackManifest, packPaths } from '@holo/music';
 import type { KitPad, PackSound, SampleMic } from '@holo/session';
 
 export interface Zone {
@@ -111,31 +110,29 @@ interface Loaded {
   root: string;
   /** Its folder's size on disk. */
   bytes: number;
-  /** Which install of it this is (packStamp). */
+  /** What a page holds of it (its map, which install, which pinned files): another when any of it is. */
   stamp: string;
-  /** One HO[LO] pins (packs.lock.json), not one of your own. */
-  pinned: boolean;
+  /**
+   * Which install of it this is, for a pack whose files aren't known by their sha256: a pack of your
+   * own's uid, else (one HO[LO] pins, installed before its map was pinned) its map's hash.
+   */
+  v?: string;
+  /** A pinned pack's files' sha256 (the pinned map it was installed from), by path. */
+  hashes?: Record<string, string>;
 }
 
-/**
- * Which install of a pack this is, as a device keeps its files (by their address): the same while the
- * pack is, another once a pack of that id is installed again with other files. A pack of your own with
- * a uid: its uid (a pack's files never change under it: a song file only ever adds files to one).
- * Otherwise its source (where its files came from) and every file it names, each with its size, the
- * time it was last written and its inode, hashed: a file written again, or by another install, is
- * another file then (even within one tick of a coarse clock), while a restart, an update's new map for
- * the same files, or samples linked again from the same source, leave them as they were. (Not the
- * folder's birth time and inode: Docker's file systems may have no birth time, and a removed folder's
- * inode is soon another's.) `stat`: a file's, by its path in the pack.
- */
-export function packStamp(pack: Pack, stat: (rel: string) => Stats | null): string {
-  if (pack.uid && /^[0-9a-f]{32}$/.test(pack.uid)) return pack.uid.slice(0, 16);
-  const hash = createHash('sha256').update(JSON.stringify(pack.source ?? null));
-  for (const rel of packPaths(pack as unknown as PackManifest)) {
-    const st = stat(rel);
-    hash.update(`\n${rel}\0${st ? `${st.size}\0${st.mtimeMs}\0${st.ino}` : '-'}`);
-  }
-  return hash.digest('hex').slice(0, 16);
+/** A pinned pack's files' sha256 as the map it was installed from has them, and which map that is (null: not known here). */
+export type PinnedFiles = (id: string, mapText: string) => { files: Record<string, string>; digest: string } | null;
+
+export interface PacksOptions {
+  /** Whether a pack is one HO[LO] pins (packs.lock.json). */
+  pinned?: (id: string) => boolean;
+  pinnedFiles?: PinnedFiles;
+  /**
+   * A uid for a pack of your own that has none (written into its own map), or null where it can't be:
+   * which pack it is, so which pack a device keeps the files of. Without one, its map's hash says it.
+   */
+  ownUid?: (id: string, dir: string) => string | null;
 }
 
 export class Packs {
@@ -143,14 +140,30 @@ export class Packs {
 
   private readonly dir: string;
   private readonly pinned: (id: string) => boolean;
-  /** `pinned`: whether a pack is one HO[LO] pins (its files' addresses then carry no stamp). */
-  constructor(dir: string, pinned: (id: string) => boolean = () => false) {
+  private readonly pinnedFiles: PinnedFiles;
+  private readonly ownUid: (id: string, dir: string) => string | null;
+  private readonly scanned = new Set<() => void>();
+  constructor(dir: string, opts: PacksOptions = {}) {
     this.dir = dir;
-    this.pinned = pinned;
+    this.pinned = opts.pinned ?? (() => false);
+    this.pinnedFiles = opts.pinnedFiles ?? (() => null);
+    this.ownUid = opts.ownUid ?? (() => null);
     this.scan();
   }
 
+  /** Called after each scan (an open studio is told its packs may have changed). */
+  onScan(fn: () => void): () => void {
+    this.scanned.add(fn);
+    return () => this.scanned.delete(fn);
+  }
+
+  /** The packs read again from their folders (then whoever asked is told). */
   scan(): void {
+    this.read();
+    for (const fn of this.scanned) fn();
+  }
+
+  private read(): void {
     this.packs.clear();
     if (!existsSync(this.dir)) return;
     for (const entry of readdirSync(this.dir, { withFileTypes: true })) {
@@ -160,11 +173,17 @@ export class Packs {
       const file = join(dir, 'holo-pack.json');
       if (!existsSync(file)) continue;
       try {
-        const pack = JSON.parse(readFileSync(file, 'utf8')) as Pack;
+        let text = readFileSync(file, 'utf8');
+        let pack = JSON.parse(text) as Pack;
+        // a pack of your own without a uid: one made for it (which pack it is, wherever it goes), its map read again
+        if (!this.pinned(pack.id) && typeof pack.uid !== 'string' && this.ownUid(pack.id, dir)) {
+          text = readFileSync(file, 'utf8');
+          pack = JSON.parse(text) as Pack;
+        }
         // a palette may have no instruments of its own
         pack.instruments ??= [];
         const root = resolve(dir, pack.root || 'samples');
-        // each file looked at once (zones share them), for its size and for the pack's stamp
+        // each file looked at once (zones share them), for its size
         const stats = new Map<string, Stats | null>();
         const stat = (rel: string): Stats | null => {
           let st = stats.get(rel);
@@ -185,14 +204,28 @@ export class Packs {
           for (const z of inst.zones) bytes += stat(z.file)?.size ?? 0;
           inst.size = Math.round((bytes / 1048576) * 10) / 10;
         }
+        // which files these are: a pinned pack's by their pinned sha256 (the map it was installed from), a
+        // pack of your own's by its uid, any other (or one whose uid couldn't be written) by its map's hash
+        const pinned = this.pinned(pack.id) ? this.pinnedFiles(pack.id, text) : null;
+        const uid = typeof pack.uid === 'string' && /^[0-9a-f]{32}$/.test(pack.uid) ? pack.uid : null;
+        const v = pinned
+          ? undefined
+          : !this.pinned(pack.id) && uid
+            ? uid
+            : createHash('sha256').update(text).digest('hex').slice(0, 16);
+        const stamp = createHash('sha256')
+          .update(`${text}\0${v ?? ''}\0${pinned?.digest ?? ''}`)
+          .digest('hex')
+          .slice(0, 16);
         // the whole folder (what removing it frees)
         this.packs.set(pack.id, {
           pack,
           dir,
           root,
           bytes: folderBytes(dir),
-          stamp: packStamp(pack, stat),
-          pinned: this.pinned(pack.id),
+          stamp,
+          ...(v ? { v } : {}),
+          ...(pinned ? { hashes: pinned.files } : {}),
         });
       } catch (err) {
         console.error(`Skipping pack ${entry.name}: ${err instanceof Error ? err.message : String(err)}`);
@@ -201,13 +234,14 @@ export class Packs {
   }
 
   summaries() {
-    return [...this.packs.values()].map(({ pack, bytes, stamp, pinned }) => ({
+    return [...this.packs.values()].map(({ pack, bytes, stamp, v, hashes }) => ({
       id: pack.id,
       name: pack.name,
-      // which install of it this is: a device's kept files of another are let go; a pack of your own's
-      // files' addresses carry it (`?v=`), a pinned pack's stay as they are (its files are checked)
+      // what a page holds of it, and how its files are asked for: a pinned pack's by their sha256 (their
+      // addresses in the instruments' maps), any other's by which install it is (`v`)
       stamp,
-      ...(pinned ? {} : { v: stamp }),
+      ...(v ? { v } : {}),
+      ...(hashes ? { hashed: true } : {}),
       license: pack.license,
       credit: pack.credit,
       // what kind of pack it is (yours, or one HO[LO] pins): its recipe, a large map for a kit kept on
@@ -230,6 +264,7 @@ export class Packs {
         name: i.name,
         title: i.title ?? i.name,
         seconds: i.seconds ?? null,
+        ...(hashes?.[i.file] ? { h: hashes[i.file] } : {}),
       })),
       ...(pack.description ? { description: pack.description } : {}),
       ...(pack.requires?.length ? { requires: pack.requires } : {}),
@@ -237,16 +272,40 @@ export class Packs {
     }));
   }
 
-  /** The path of an impulse response file, only if it's inside the pack's root. */
-  impulse(packId: string, name: string): string | null {
+  /** An impulse response's file (its path, only if it's inside the pack's root, and its path in the pack). */
+  impulse(packId: string, name: string): { path: string; rel: string } | null {
     const found = this.packs.get(packId)?.pack.impulses?.find((i) => i.name === name);
-    return found ? this.file(packId, found.file) : null;
+    const path = found ? this.file(packId, found.file) : null;
+    return found && path ? { path, rel: found.file } : null;
   }
 
-  /** Which install of a pack this is, and what its files' addresses carry (`v`: none for a pinned pack). */
-  stampOf(packId: string): { stamp: string; v?: string } | null {
+  /** What a page holds of a pack, and how its files are asked for (as the library lists them). */
+  stampOf(packId: string): { stamp: string; v?: string; hashed?: boolean } | null {
     const found = this.packs.get(packId);
-    return found ? { stamp: found.stamp, ...(found.pinned ? {} : { v: found.stamp }) } : null;
+    if (!found) return null;
+    return { stamp: found.stamp, ...(found.v ? { v: found.v } : {}), ...(found.hashes ? { hashed: true } : {}) };
+  }
+
+  /** A pinned pack's file's sha256 (null: its files aren't known by their hashes, or not this one). */
+  hashOf(packId: string, rel: string): string | null {
+    return this.packs.get(packId)?.hashes?.[rel] ?? null;
+  }
+
+  /** The sha256 of each file an instrument plays (a pinned pack's), by path: its files' addresses. */
+  instrumentHashes(packId: string, name: string): Record<string, string> | null {
+    const loaded = this.packs.get(packId);
+    const inst = loaded?.pack.instruments.find((i) => i.name === name);
+    if (!loaded?.hashes || !inst) return null;
+    const out: Record<string, string> = {};
+    const files = [
+      ...inst.zones.map((z) => z.file),
+      ...((inst as { performance?: { files?: string[] } }).performance?.files ?? []),
+    ];
+    for (const f of files) {
+      const h = loaded.hashes[f];
+      if (h) out[f] = h;
+    }
+    return out;
   }
 
   /** An installed pack as it's kept: its map, its folder and its samples' folder (null: none of that id). */

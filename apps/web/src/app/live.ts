@@ -404,6 +404,11 @@ async function onMessage(msg: Record<string, unknown>): Promise<void> {
       listening = Date.now() + Number(msg.ms ?? 0);
       toast('The AI is listening: play something', 'info', Number(msg.ms ?? 4000));
       return;
+    case 'packs':
+      // the host's packs changed (one installed, removed, or brought by a song file, from any device): the
+      // library's list again, and what this page holds of a pack that's another install now let go
+      library.refreshSoon();
+      return;
     case 'saved':
       // saved somewhere else: the agent's changes saved there while this studio was away come in as
       // its job's step; anyone else's open as the song now is (or this studio's own unsaved changes

@@ -830,7 +830,7 @@ engine/, logs/, data/, creations/
 - **Registered with the system** (packages/host/src/install):
   - **Windows:** a sign-in task with an interactive token, Start menu entries, an entry in Installed apps,
     and `bin` on the user's PATH.
-  - **Linux:** a systemd user unit (`holo-desk.service`), `.desktop` entries, and `~/.local/bin/holo`.
+  - **Linux:** a systemd user unit (`holo-desk.service`), `.desktop` entries, `~/.local/bin/holo`, and (when `~/.local/bin` isn't on the PATH yet) two marked lines in `~/.bashrc` and `~/.zshrc` that put it there.
   - **Uninstall:** takes these down and removes only HO[LO]'s own names from the folder, the songs too
     only when asked.
 - **Releases:** `release.yml` attaches the bundle, `holo-release.json`, the installers and `SHA256SUMS`.

@@ -23,11 +23,15 @@ import { crc32, deflateRawSync } from 'node:zlib';
 import { afterAll, describe, expect, it } from 'vitest';
 import { installHost, linuxInstalled, uninstallHost } from '../src/install/host.ts';
 import {
+  addToShellPath,
   appBrowser,
   desktopEntry,
   execWord,
+  inShellPath,
   type LinuxPlaces,
   linkCommand,
+  pathLines,
+  removeFromShellPath,
   type Systemctl,
   unitText,
   unitWord,
@@ -49,6 +53,7 @@ const places = (root: string): LinuxPlaces => ({
   units: join(root, 'config', 'systemd', 'user'),
   applications: join(root, 'share', 'applications'),
   bin: join(root, 'local', 'bin'),
+  shells: [join(root, '.bashrc'), join(root, '.zshrc')],
 });
 
 /** A stand-in systemctl --user: notes what it was asked; `fails` makes each call fail. */
@@ -448,5 +453,66 @@ describe('what a Linux install says last', () => {
     expect(linuxInstalled('/opt/my bin', { HOME: '/u/jane', PATH: '/usr/bin' })[2]).toMatch(
       /folder: '\/opt\/my bin\/holo' host status$/,
     );
+  });
+});
+
+describe.skipIf(win)('new terminals finding holo before the next sign-in', () => {
+  const PATH = '/usr/bin:/bin';
+  /** What a new terminal's PATH would be: the startup file read by sh, as bash and zsh read it. */
+  const pathAfter = (file: string, path = PATH) =>
+    spawnSync('sh', ['-c', '. "$0"; printf %s "$PATH"', file], { env: { PATH: path }, encoding: 'utf8' }).stdout;
+
+  function made(bashrc: string | null = '# my own settings\nalias ll="ls -l"\n') {
+    const root = tempDir('holo shell path ');
+    const p = places(root);
+    if (bashrc !== null) writeFileSync(join(root, '.bashrc'), bashrc);
+    return { root, p, bashrc: join(root, '.bashrc'), zshrc: join(root, '.zshrc') };
+  }
+
+  it('adds ~/.local/bin to a new terminal’s PATH, once, and takes exactly its lines off again', () => {
+    const { p, bashrc, zshrc } = made();
+    const env = { PATH, SHELL: '/bin/bash' };
+    expect(addToShellPath(p, env)).toEqual([bashrc]);
+    expect(inShellPath(p)).toBe(true);
+    // zsh isn't this person's shell and has no startup file: it isn't made
+    expect(existsSync(zshrc)).toBe(false);
+    expect(pathAfter(bashrc)).toBe(`${p.bin}:${PATH}`);
+    // already there in a new terminal (signed in again): not added twice
+    expect(pathAfter(bashrc, `${p.bin}:${PATH}`)).toBe(`${p.bin}:${PATH}`);
+    // installed again: the lines aren't written twice
+    expect(addToShellPath(p, env)).toEqual([]);
+    expect(readFileSync(bashrc, 'utf8').split('HO[LO] Desk').length).toBe(2);
+    removeFromShellPath(p);
+    expect(readFileSync(bashrc, 'utf8')).toBe('# my own settings\nalias ll="ls -l"\n');
+    expect(inShellPath(p)).toBe(false);
+  });
+
+  it('changes nothing when ~/.local/bin is on the PATH already', () => {
+    const { p, bashrc } = made();
+    expect(addToShellPath(p, { PATH: `${p.bin}:${PATH}`, SHELL: '/bin/bash' })).toEqual([]);
+    expect(readFileSync(bashrc, 'utf8')).toBe('# my own settings\nalias ll="ls -l"\n');
+  });
+
+  it('makes the startup file of the person’s own shell when it’s missing, and leaves the other alone', () => {
+    const { p, zshrc, bashrc } = made(null);
+    expect(addToShellPath(p, { PATH, SHELL: '/usr/bin/zsh' })).toEqual([zshrc]);
+    expect(existsSync(bashrc)).toBe(false);
+    expect(pathAfter(zshrc)).toBe(`${p.bin}:${PATH}`);
+  });
+
+  it('quotes a folder with spaces, quotes and dollars as the shell reads it', () => {
+    const { root } = made();
+    const odd = join(root, 'a "b" $c `d`', '.local', 'bin');
+    const file = join(root, 'rc');
+    writeFileSync(file, pathLines(odd));
+    expect(pathAfter(file)).toBe(`${odd}:${PATH}`);
+  });
+
+  it('says how to type holo in this terminal, and that a new one finds it', () => {
+    const lines = linuxInstalled('/u/jane/.local/bin', { HOME: '/u/jane', PATH }, true);
+    expect(lines.slice(1)).toEqual([
+      '  In a new terminal: holo host status, holo host stop, holo host update. Your songs stay on this computer.',
+      '  In this one, type holo with its folder: ~/.local/bin/holo host status',
+    ]);
   });
 });

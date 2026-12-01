@@ -34,7 +34,9 @@ import {
   writeWrappers,
 } from './common.ts';
 import {
+  addToShellPath,
   enginePath,
+  inShellPath,
   type LinuxPlaces,
   linkCommand,
   linuxPlaces,
@@ -42,6 +44,7 @@ import {
   openWindow as openLinuxWindow,
   registerUnit,
   removeEntries,
+  removeFromShellPath,
   removeUnit,
   type Systemctl,
   systemctl,
@@ -101,7 +104,8 @@ interface System {
   stillRunning(): boolean;
   open(url: string): void;
   unregister(home: string, say: (line: string) => void): void;
-  installed: string[];
+  /** Said once it's set up (after the steps: what they did can change it). */
+  installed(): string[];
 }
 
 function systemOf(platform: NodeJS.Platform, o: { names?: WindowsNames; places?: LinuxPlaces; systemctl?: Systemctl }) {
@@ -134,9 +138,10 @@ function systemOf(platform: NodeJS.Platform, o: { names?: WindowsNames; places?:
           say(`Your PATH still has ${layout(home).bin}: ${said(err)}`);
         }
       },
-      installed: [
+      // (the installer puts bin\ on the PATH of the window it ran in too, not only of new ones)
+      installed: () => [
         '  It starts when you sign in. Open it from the Start menu: HO[LO] Desk.',
-        '  In a new terminal: holo host status, holo host stop, holo host update. Your songs stay on this computer.',
+        '  In this terminal or a new one: holo host status, holo host stop, holo host update. Your songs stay on this computer.',
       ],
     } satisfies System;
   }
@@ -149,6 +154,7 @@ function systemOf(platform: NodeJS.Platform, o: { names?: WindowsNames; places?:
         ['Starting when you sign in', () => registerUnit(home, places, run)],
         ['The apps menu', () => void writeEntries(home, icon, places)],
         ['The holo command', () => linkCommand(home, places)],
+        ['The holo command in new terminals', () => void addToShellPath(places)],
       ];
     },
     stillRunning: () => unitRunning(run),
@@ -157,22 +163,22 @@ function systemOf(platform: NodeJS.Platform, o: { names?: WindowsNames; places?:
       removeUnit(places, run);
       removeEntries(places);
       unlinkCommand(home, places);
+      removeFromShellPath(places);
     },
-    installed: linuxInstalled(places.bin),
+    installed: () => linuxInstalled(places.bin, process.env, inShellPath(places)),
   } satisfies System;
 }
 
 /**
- * What a Linux install says once it's in place. `bin` (~/.local/bin, where the `holo` link is) joins
- * the PATH only at the next sign-in when it didn't exist before (Ubuntu's ~/.profile), so until then
- * `holo` is said by its full name: a terminal wouldn't find it, and would offer other commands instead.
+ * What a Linux install says once it's in place. `bin` (~/.local/bin, where the `holo` link is) joins the
+ * PATH at sign-in, and only when it was there then (Ubuntu's ~/.profile). Until then a terminal wouldn't
+ * find `holo`, and would offer other commands instead. `shells`: a shell's startup file has the lines that
+ * put it on the PATH (addToShellPath), so a new terminal finds it, and only this one needs its full name.
  */
-export function linuxInstalled(bin: string, env: NodeJS.ProcessEnv = process.env): string[] {
-  const lines = [
-    '  It starts when you sign in. Open it from your apps: HO[LO] Desk.',
-    '  In a terminal: holo host status, holo host stop, holo host update. Your songs stay on this computer.',
-  ];
-  if (onPath(bin, env)) return lines;
+export function linuxInstalled(bin: string, env: NodeJS.ProcessEnv = process.env, shells = false): string[] {
+  const open = '  It starts when you sign in. Open it from your apps: HO[LO] Desk.';
+  const commands = 'holo host status, holo host stop, holo host update. Your songs stay on this computer.';
+  if (onPath(bin, env)) return [open, `  In a terminal: ${commands}`];
   const full = posix.join(bin, 'holo');
   const home = (env.HOME || homedir()).replace(/\/+$/, '');
   const said = full.startsWith(`${home}/`)
@@ -180,8 +186,13 @@ export function linuxInstalled(bin: string, env: NodeJS.ProcessEnv = process.env
     : /[^\w./-]/.test(full)
       ? `'${full.replaceAll("'", `'\\''`)}'`
       : full;
-  lines.push(`  Until you sign in again, type holo with its folder: ${said} host status`);
-  return lines;
+  return shells
+    ? [open, `  In a new terminal: ${commands}`, `  In this one, type holo with its folder: ${said} host status`]
+    : [
+        open,
+        `  In a terminal: ${commands}`,
+        `  Until you sign in again, type holo with its folder: ${said} host status`,
+      ];
 }
 
 /** HO[LO] Engine put in place from its zip (Linux), whole or not at all; one running now is replaced as it runs. */
@@ -301,7 +312,7 @@ export async function installHost(home: string, o: InstallOptions): Promise<numb
       ? `HO[LO] Desk ${o.version} is installed, over the version that was here (which comes back if this one doesn't start)`
       : `HO[LO] Desk ${o.version} is installed in ${home}`,
   );
-  for (const line of system.installed) say(line);
+  for (const line of system.installed()) say(line);
   if (o.start === false) return warnings.length ? 2 : 0;
   say('Starting HO[LO]…');
   const up = await running(home, 180_000);

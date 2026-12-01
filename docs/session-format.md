@@ -418,8 +418,9 @@ song.json                 { "format": "holo-song", "version": 1, "app": "HO[LO] 
                             "exported": "…", "details": { "artist": "…", "album": "…" },
                             "missing": ["aud_…"],          // files it names that weren't there to send
                             "song": { /* the song, as above */ } }
-audio/aud_….wav           each file it lists in `files` or names anywhere else by id (an audio region's,
-                          a Sampler's, a drift curve's), as the host keeps it (WAV, MP3, OGG, M4A, AAC),
+audio/aud_….wav           each file the song plays: those it lists in `files`, an audio region's, a
+                          Sampler's (a track's or an articulation's), a Wow & Flutter's drift curve
+                          (`settings.curve`, above); as the host keeps it (WAV, MP3, OGG, M4A, AAC),
                           stored (not compressed)
 ```
 
@@ -428,8 +429,9 @@ Nothing else goes in: no bounces, no history, no conversation with the agent. A 
 says so first, which the studio asks before it downloads), and the studio and `holo import-song` say a
 file is too big before they send it.
 
-An import is always a new song: a new id, its audio files new ids too (the song's references to them
-made the same: its `files`, its audio regions, a Sampler's file, a drift curve), no `origin` and no
+An import is always a new song: a new id, its audio files new ids too (changed in those places, and
+only there: a track named like one keeps its name; only ids shaped as HO[LO] makes them, `aud_…`,
+are files of the song's), no `origin` and no
 track's `origin` (those creations are the other computer's), the artist and album it carried, kept as
 **Details** keeps them. Packs it plays that aren't installed are said in the studio, which offers to
 install them.
@@ -440,7 +442,9 @@ entries share bytes, the audio files it takes are stored (so they come to no mor
 and the computer has room for them (else 507). A name that points outside the archive (a `..` part, a
 `/` or a drive at the start, or any `\`) refuses the whole file. `song.json` is read at its own size (at
 most 32 MB) and must match its CRC, as each audio file it takes must; only the audio files the song names
-are taken (anything else in it is let go), each one's first bytes those of its kind; the song is checked
-as every song is (`validate.ts`), and a file from a newer HO[LO] (a later `version`) is refused with a
-word to update. It's unpacked in a folder of its own and moved in place only as the song is saved, so a
+are taken (anything else in it is let go), each one of the kinds the host keeps by its name's ending.
+Their bytes aren't judged beyond their CRC: an audio file comes in as an upload to the song does (which
+takes any bytes under those endings), so every file HO[LO] took and wrote into a song file is taken back.
+The song is checked as every song is (`validate.ts`), and a file from a newer HO[LO] (a later `version`)
+is refused with a word to update. It's unpacked in a folder of its own and moved in place only as the song is saved, so a
 refused file, or an import a stop cut short, leaves nothing behind.

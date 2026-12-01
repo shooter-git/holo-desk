@@ -16,20 +16,19 @@
  * computer has room for them. A name that points outside the archive's own folder (`..`, a `/` or a
  * drive at the start, any `\`) refuses the whole file. song.json is read at its own size only and must
  * match its CRC, as every audio file it takes must; only the audio files the song names are taken, each
- * one of the kinds HO[LO] keeps (WAV, MP3, OGG, M4A, AAC) and looking like one; the song is checked as
- * every song is (parseProject). Everything is unpacked in a folder of its own and moved in place only
- * as the song is saved: a refused or interrupted import leaves nothing behind.
+ * one of the kinds HO[LO] keeps (WAV, MP3, OGG, M4A, AAC, by its name's ending). Their bytes aren't
+ * judged beyond that: an audio file is taken as a song's upload is (whatever HO[LO] took and wrote
+ * into a song file comes back in), and what plays it reads it as it would there. The song is checked
+ * as every song is (parseProject). Everything is unpacked in a folder of its own and moved in place
+ * only as the song is saved: a refused or interrupted import leaves nothing behind.
  */
 import { randomBytes } from 'node:crypto';
 import {
-  closeSync,
   createReadStream,
   createWriteStream,
   existsSync,
   mkdirSync,
-  openSync,
   readdirSync,
-  readSync,
   renameSync,
   rmSync,
   statfsSync,
@@ -37,12 +36,12 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { crc32, inflateRawSync } from 'node:zlib';
-import { SONG_FILE_MAX_BYTES, SONG_FILE_TOO_BIG } from '@holo/host/song-file';
+import { SONG_FILE_MAX_BYTES, songFileSize, songFileTooBig } from '@holo/host/song-file';
 import { ZipWriter } from '@holo/music';
-import { newId, type Project, parseProject } from '@holo/session';
+import { type Instrument, newId, type Project, parseProject } from '@holo/session';
 import type { FastifyInstance } from 'fastify';
 import { cleanDetail, DETAIL_MAX, type SongDetails, type Store } from './db.ts';
-import { audioInfo, isUpload } from './pack-import.ts';
+import { isUpload } from './pack-import.ts';
 import { extractEntry, openZip, type ZipEntry, type ZipFile, zipEntries } from './zip-read.ts';
 
 /** What a song file says it is. */
@@ -103,23 +102,72 @@ export class SongFileError extends Error {
 const NOT_A_SONG = 'This isn’t a HO[LO] song file (.holo)';
 const NO_ROOM = 'There isn’t room on this computer for this song';
 
-const gb = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
-
-/** The audio files a song plays: those it lists, and any other of its ids it names (a Sampler's, a drift curve). */
-export function songAudioIds(project: Project): string[] {
-  const ids = new Set((project.files ?? []).map((f) => f.id));
-  JSON.stringify(project, (_k, v: unknown) => {
-    if (typeof v === 'string' && AUDIO_ID.test(v)) ids.add(v);
-    return v;
-  });
-  return [...ids].sort();
+/**
+ * Every place a song names one of its audio files, each with the way to change it: its list of files,
+ * an audio region's clip, a Sampler (a track's, or an articulation's), a Wow & Flutter's drift curve (on
+ * any channel: the engine's pluginClips). Only ids shaped as HO[LO] makes them (`aud_…`): nothing else
+ * can be a file of the song's. A new place for an audio file's id goes here too, or an imported song
+ * loses that file.
+ */
+function audioRefs(project: Project): { id: string; set: (id: string) => void }[] {
+  const refs: { id: string; set: (id: string) => void }[] = [];
+  for (const f of project.files ?? [])
+    refs.push({
+      id: f.id,
+      set: (id) => {
+        f.id = id;
+      },
+    });
+  const sample = (i: Instrument) => {
+    if (i.type === 'sample')
+      refs.push({
+        id: i.file,
+        set: (id) => {
+          i.file = id;
+        },
+      });
+  };
+  for (const t of project.tracks) {
+    for (const r of t.regions) {
+      const clip = r.audio;
+      if (clip)
+        refs.push({
+          id: clip.file,
+          set: (id) => {
+            clip.file = id;
+          },
+        });
+    }
+    sample(t.instrument);
+    for (const a of t.articulations ?? []) sample(a.instrument);
+  }
+  for (const c of [project.master, ...project.buses.map((b) => b.channel), ...project.tracks.map((t) => t.channel)])
+    for (const p of c.inserts ?? []) {
+      const settings = p.settings;
+      if (p.type === 'wow' && settings?.curve)
+        refs.push({
+          id: settings.curve,
+          set: (id) => {
+            settings.curve = id;
+          },
+        });
+    }
+  return refs.filter((r) => typeof r.id === 'string' && AUDIO_ID.test(r.id));
 }
 
-/** The song with its audio files' ids changed as `ids` says, wherever it names them (where songAudioIds finds them). */
+/** The audio files a song plays: those it lists, and those it names anywhere else (a region, a Sampler, a drift curve). */
+export function songAudioIds(project: Project): string[] {
+  return [...new Set(audioRefs(project).map((r) => r.id))].sort();
+}
+
+/** The song with its audio files' ids changed as `ids` says, in the places audioRefs knows (nowhere else). */
 export function withAudioIds(project: Project, ids: ReadonlyMap<string, string>): Project {
-  return JSON.parse(
-    JSON.stringify(project, (_k, v: unknown) => (typeof v === 'string' && ids.has(v) ? ids.get(v) : v)),
-  ) as Project;
+  const copy = structuredClone(project);
+  for (const r of audioRefs(copy)) {
+    const to = ids.get(r.id);
+    if (to) r.set(to);
+  }
+  return copy;
 }
 
 /** One of a song's audio files as the host keeps it (`<id>.<ext>`), or null. */
@@ -176,7 +224,7 @@ export function planSongFile(
   if (json.length > limits.songJson) throw new SongFileError('This song is too big to be written as a song file', 413);
   if (bytes > limits.bytes)
     throw new SongFileError(
-      `This song’s recordings come to ${gb(bytes)}: more than a song file carries (${gb(limits.bytes)})`,
+      `This song is ${songFileSize(bytes - limits.bytes)} more than a song file carries (${songFileSize(limits.bytes)})`,
       413,
     );
   return { header, json, present, missing, bytes };
@@ -259,7 +307,8 @@ export function readSongFile(zip: ZipFile, limits: SongFileLimits = SONG_FILE_LI
     if (m?.[1] && m[2] && KEPT.has(m[2]) && !byId.has(m[1])) byId.set(m[1], e);
   }
   const audio = new Map<string, ZipEntry>();
-  let unpacked = songEntry.length;
+  // (song.json is read on its own, at its own size, above: what's counted here is what's unpacked to disk)
+  let unpacked = 0;
   for (const id of songAudioIds(project)) {
     const e = byId.get(id);
     if (!e) {
@@ -277,44 +326,13 @@ export function readSongFile(zip: ZipFile, limits: SongFileLimits = SONG_FILE_LI
   return { header, project, audio };
 }
 
-/** Whether an audio file's first bytes are those of its kind (a WAV, an MP3, an Ogg file, an MPEG-4 file, AAC). */
-function looksLike(path: string, ext: string): boolean {
-  const head = Buffer.alloc(16);
-  const fd = openSync(path, 'r');
-  let n = 0;
-  try {
-    n = readSync(fd, head, 0, 16, 0);
-  } finally {
-    closeSync(fd);
-  }
-  const b = head.subarray(0, n);
-  const tag = (at: number) => b.toString('latin1', at, at + 4);
-  switch (ext) {
-    case '.wav':
-      try {
-        return (tag(0) === 'RIFF' || tag(0) === 'RF64') && tag(8) === 'WAVE' && audioInfo(path).frames > 0;
-      } catch {
-        return false;
-      }
-    case '.mp3':
-      return b.toString('latin1', 0, 3) === 'ID3' || (b[0] === 0xff && ((b[1] ?? 0) & 0xe0) === 0xe0);
-    case '.ogg':
-      return tag(0) === 'OggS';
-    case '.m4a':
-      return tag(4) === 'ftyp';
-    case '.aac':
-      return tag(0) === 'ADIF' || (b[0] === 0xff && ((b[1] ?? 0) & 0xf6) === 0xf0);
-    default:
-      return false;
-  }
-}
-
 /**
  * An upload saved to a file, refused past `max` bytes: what comes after is read and let go (the request
- * isn't cut off, so the refusal can be answered). Settled only once the file is closed, so its folder
- * may be removed then; a disk that fills is said as such.
+ * isn't cut off, so the refusal can be answered), as it is when the disk refuses it, even while the
+ * upload waits for the disk to catch up. Settled only once the file is closed, so its folder may be
+ * removed then; a disk that fills is said as such.
  */
-function saveCapped(stream: NodeJS.ReadableStream, path: string, max: number): Promise<number> {
+export function saveCapped(stream: NodeJS.ReadableStream, path: string, max: number): Promise<number> {
   return new Promise((ok, fail) => {
     const out = createWriteStream(path);
     let got = 0;
@@ -324,6 +342,8 @@ function saveCapped(stream: NodeJS.ReadableStream, path: string, max: number): P
       if (failed) return;
       failed = err;
       out.destroy();
+      // the rest is read and let go: one paused for the disk would otherwise wait for good
+      stream.resume();
     };
     out.on('error', (err: NodeJS.ErrnoException) =>
       stop(err.code === 'ENOSPC' ? new SongFileError(NO_ROOM, 507) : err),
@@ -333,7 +353,7 @@ function saveCapped(stream: NodeJS.ReadableStream, path: string, max: number): P
     stream.on('data', (chunk: Buffer) => {
       if (failed) return;
       got += chunk.length;
-      if (got > max) return stop(new SongFileError(SONG_FILE_TOO_BIG, 413));
+      if (got > max) return stop(new SongFileError(songFileTooBig(max), 413));
       if (!out.write(chunk)) {
         stream.pause();
         out.once('drain', () => stream.resume());
@@ -446,9 +466,12 @@ export function songFileRoutes(app: FastifyInstance, deps: SongFileDeps): void {
     const id = newId('prj');
     const audioDir = deps.audioDir(id);
     let saved = false;
+    let uploading = true;
     try {
       const file = join(dir, 'song.holo');
-      if (!(await saveCapped(req.body, file, limits.bytes))) throw new SongFileError(NOT_A_SONG);
+      const got = await saveCapped(req.body, file, limits.bytes);
+      uploading = false;
+      if (!got) throw new SongFileError(NOT_A_SONG);
       const zip = openZip(file);
       let contents: SongFileContents;
       try {
@@ -458,7 +481,7 @@ export function songFileRoutes(app: FastifyInstance, deps: SongFileDeps): void {
       }
       // room for its audio, and some to spare, before any of it is unpacked
       const need = [...contents.audio.values()].reduce((sum, e) => sum + e.length, 0);
-      if (free(deps.dataDir) < need + SPARE_BYTES) throw new SongFileError(`${NO_ROOM} (${gb(need)})`, 507);
+      if (free(deps.dataDir) < need + SPARE_BYTES) throw new SongFileError(`${NO_ROOM} (${songFileSize(need)})`, 507);
       // its audio files, new ids: unpacked beside the upload, then moved in as the song is saved
       const ids = new Map(songAudioIds(contents.project).map((old) => [old, newId('aud')]));
       const staged = join(dir, 'audio');
@@ -472,8 +495,6 @@ export function songFileRoutes(app: FastifyInstance, deps: SongFileDeps): void {
           if ((err as NodeJS.ErrnoException).code === 'ENOSPC') throw new SongFileError(NO_ROOM, 507);
           throw new SongFileError(`This song file is damaged (${entry.name})`);
         }
-        if (!looksLike(out, ext))
-          throw new SongFileError(`One of this song file’s recordings isn’t the audio it says it is (${entry.name})`);
       }
       const now = new Date().toISOString();
       const renamed = withAudioIds(contents.project, ids);
@@ -508,11 +529,10 @@ export function songFileRoutes(app: FastifyInstance, deps: SongFileDeps): void {
       return reply.code(201).send(done);
     } catch (err) {
       if (!saved) rmSync(audioDir, { recursive: true, force: true });
-      if (err instanceof SongFileError) {
-        // (one too big: the rest of it isn't wanted on this connection)
-        if (err.status === 413) reply.header('connection', 'close');
-        return reply.code(err.status).send({ error: err.message });
-      }
+      // (refused while it was still arriving: too big, no room, cut short. The rest of it isn't wanted on
+      // this connection, and the one sending learns now rather than once it's all sent)
+      if (uploading) reply.header('connection', 'close');
+      if (err instanceof SongFileError) return reply.code(err.status).send({ error: err.message });
       throw err;
     } finally {
       rmSync(dir, { recursive: true, force: true });

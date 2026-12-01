@@ -6,8 +6,10 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { Readable } from 'node:stream';
 import { crc32, deflateRawSync } from 'node:zlib';
 import { encodeWav } from '@holo/engine';
+import { songFileSize } from '@holo/host/song-file';
 import { newAudioTrack, newProject, newRegion, newTrack, PPQ, type Project } from '@holo/session';
 import Fastify from 'fastify';
 import { afterAll, describe, expect, it, vi } from 'vitest';
@@ -20,6 +22,7 @@ import {
   readSongFile,
   SONG_FILE_LIMITS,
   type SongFileLimits,
+  saveCapped,
   songAudioIds,
   songFileRoutes,
   withAudioIds,
@@ -129,6 +132,26 @@ function song(files: { take: string; hit: string }): Project {
   return p;
 }
 
+/**
+ * A song naming audio files in every place one can be (song() and an articulation's Sampler, a drift
+ * curve on the master and on a bus), with a file listed under an id HO[LO] never makes ("Bass", gone)
+ * and tracks named as both.
+ */
+function everyPlace(): Project {
+  const p = song({ take: 'aud_take1', hit: 'aud_hit1' });
+  p.files = [...(p.files ?? []), { id: 'Bass', name: 'Bass.wav', seconds: 1, rate: 48000, channels: 1 }];
+  const [vox, hits] = p.tracks as [Project['tracks'][number], Project['tracks'][number]];
+  vox.name = 'Bass';
+  hits.name = 'aud_take1';
+  hits.articulations = [{ id: 'soft', name: 'Soft', instrument: { type: 'sample', file: 'aud_art1' } }];
+  const wow = (curve: string) => ({ id: `plg_${curve}`, type: 'wow', bypass: false, params: {}, settings: { curve } });
+  p.master.inserts = [wow('aud_curve1')];
+  p.buses = [
+    { id: 'bus_room', name: 'Room', color: '#888888', channel: { ...vox.channel, inserts: [wow('aud_curve2')] } },
+  ];
+  return p;
+}
+
 /** Without what each copy makes its own (its id, revision, times, creation links). */
 const content = (p: Project) => {
   const { id: _id, revision: _r, created: _c, modified: _m, origin: _o, ...rest } = p;
@@ -233,18 +256,28 @@ describe('a song as one file', () => {
     }
   }, 30_000);
 
-  it('names every audio file a song plays, and changes them all', () => {
-    const p = song({ take: 'aud_take1', hit: 'aud_hit1' });
-    p.files = p.files?.slice(0, 1);
-    expect(songAudioIds(p)).toEqual(['aud_hit1', 'aud_take1']);
-    const moved = withAudioIds(
-      p,
-      new Map([
-        ['aud_take1', 'aud_new1'],
-        ['aud_hit1', 'aud_new2'],
-      ]),
-    );
-    expect(songAudioIds(moved)).toEqual(['aud_new1', 'aud_new2']);
+  it('names every audio file a song plays, wherever it plays it, and changes them there alone', () => {
+    const p = everyPlace();
+    expect(songAudioIds(p)).toEqual(['aud_art1', 'aud_curve1', 'aud_curve2', 'aud_hit1', 'aud_take1']);
+    const ids = new Map([
+      ['aud_take1', 'aud_new1'],
+      ['aud_hit1', 'aud_new2'],
+      ['aud_art1', 'aud_new3'],
+      ['aud_curve1', 'aud_new4'],
+      ['aud_curve2', 'aud_new5'],
+      // (what a crafted file's list could make of a name)
+      ['Bass', 'aud_new6'],
+    ]);
+    const moved = withAudioIds(p, ids);
+    expect(songAudioIds(moved)).toEqual(['aud_new1', 'aud_new2', 'aud_new3', 'aud_new4', 'aud_new5']);
+    expect(moved.tracks[1]?.articulations[0]?.instrument).toMatchObject({ file: 'aud_new3' });
+    expect(moved.master.inserts[0]?.settings?.curve).toBe('aud_new4');
+    expect(moved.buses[0]?.channel.inserts[0]?.settings?.curve).toBe('aud_new5');
+    // a track named as a file is, or a file listed under a name, is left as it was
+    expect(moved.tracks.map((t) => t.name)).toEqual(['Bass', 'aud_take1']);
+    expect(moved.files?.map((f) => f.id)).toEqual(['aud_new1', 'aud_new2', 'Bass']);
+    // and the song it came from is as it was
+    expect(songAudioIds(p)).toEqual(['aud_art1', 'aud_curve1', 'aud_curve2', 'aud_hit1', 'aud_take1']);
   });
 
   it('says what the computer it came from no longer had, and is taken all the same', async () => {
@@ -283,7 +316,19 @@ describe('a song as one file', () => {
     writeFileSync(join(audioDir, 'aud_hit1.wav'), wav);
     const p = { ...song({ take: 'aud_take1', hit: 'aud_hit1' }), id: 'prj_big' };
     const limits: SongFileLimits = { ...SONG_FILE_LIMITS, bytes: wav.length + 4000 };
-    expect(() => planSongFile(p, { audioDir, app: 'test', limits })).toThrow(/more than a song file carries/);
+    // by how much, and the limit: two numbers that differ (once "4.0 GB … (4.0 GB)", from rounding)
+    const over = (() => {
+      try {
+        planSongFile(p, { audioDir, app: 'test', limits });
+      } catch (err) {
+        return (err as Error).message;
+      }
+      return '';
+    })();
+    const [, by, cap] = /^This song is (.+) more than a song file carries \((.+)\)$/.exec(over) ?? [];
+    expect(cap).toBe(songFileSize(limits.bytes));
+    expect(by).toMatch(/^\d+(\.\d)? (bytes|KB)$/);
+    expect(by).not.toBe(cap);
     // the routes say so, before and instead of a file
     const store = new Store(dataDir);
     store.save(p, null, 'test');
@@ -337,6 +382,25 @@ describe('what a POST of another kind does (it once crashed the server)', () => 
       await app.close();
     }
   }, 60_000);
+});
+
+describe('an upload the disk refuses (it once waited for good)', () => {
+  // (/dev/full: a file every write to fails as a full disk's does)
+  it.skipIf(!existsSync('/dev/full'))(
+    'is said to be out of room, and the rest of it read and let go, even when it was waiting for the disk',
+    async () => {
+      let sent = 0;
+      const upload = new Readable({
+        read() {
+          // pieces bigger than a file stream takes at once: the upload waits for the disk after the first
+          this.push(sent++ < 16 ? Buffer.alloc(256 * 1024, 1) : null);
+        },
+      });
+      await expect(saveCapped(upload, '/dev/full', 1024 ** 3)).rejects.toMatchObject({ status: 507 });
+      await vi.waitFor(() => expect(upload.readableEnded).toBe(true), { timeout: 3000 });
+      expect(sent).toBe(17);
+    },
+  );
 });
 
 describe('a song file that isn’t one, or is made to harm', () => {
@@ -470,7 +534,8 @@ describe('a song file that isn’t one, or is made to harm', () => {
     const ok = good();
     const big = await tryOn(ok, { limits: { ...SONG_FILE_LIMITS, bytes: ok.length - 1 } });
     expect(big.status).toBe(413);
-    expect(big.error).toMatch(/bigger than HO\[LO\] takes \(4 GB\)/);
+    // (the cap it's over, as it is: a test's is a few kilobytes, not 4 GB)
+    expect(big.error).toBe(`This song file is bigger than HO[LO] takes (${songFileSize(ok.length - 1)})`);
     expect(big.left).toEqual(nothingLeft);
     const many = await tryOn(ok, { limits: { ...SONG_FILE_LIMITS, entries: 2 } });
     expect(many.error).toMatch(/Too many files/);
@@ -536,52 +601,176 @@ describe('a song file that isn’t one, or is made to harm', () => {
     expect(wrong.left).toEqual(nothingLeft);
   });
 
-  it('refuses audio that isn’t what it says it is, a WAV cut short included, with a word and not a crash', async () => {
-    // a 52-byte "WAV" whose fmt chunk is cut short: audioInfo used to read past its end
+  it('takes back every audio file HO[LO] took and wrote into it, whatever its first bytes', async () => {
+    // RIFF chunks, each as given (a pad byte after an odd one)
+    const riff = (chunks: [string, Buffer][]) => {
+      const body = Buffer.concat(
+        chunks.flatMap(([id, data]) => {
+          const head = Buffer.alloc(8);
+          head.write(id, 0, 'latin1');
+          head.writeUInt32LE(data.length, 4);
+          return [head, data, Buffer.alloc(data.length & 1)];
+        }),
+      );
+      const head = Buffer.alloc(12);
+      head.write('RIFF', 0);
+      head.writeUInt32LE(4 + body.length, 4);
+      head.write('WAVE', 8);
+      return Buffer.concat([head, body]);
+    };
+    const fmt = Buffer.alloc(16);
+    fmt.writeUInt16LE(1, 0);
+    fmt.writeUInt16LE(1, 2);
+    fmt.writeUInt32LE(48000, 4);
+    fmt.writeUInt32LE(96000, 8);
+    fmt.writeUInt16LE(2, 12);
+    fmt.writeUInt16LE(16, 14);
+    // a 52-byte "WAV" whose fmt chunk is cut short: audioInfo once read past its end
     const short = Buffer.alloc(52);
     short.write('RIFF', 0);
     short.writeUInt32LE(44, 4);
     short.write('WAVE', 8);
-    short.write('fmt ', 12);
-    short.writeUInt32LE(16, 16);
-    short.write('fmt ', 28);
-    short.writeUInt32LE(16, 32);
-    short.write('fmt ', 44);
-    short.writeUInt32LE(16, 48);
+    for (const at of [12, 28, 44]) {
+      short.write('fmt ', at);
+      short.writeUInt32LE(16, at + 4);
+    }
+    const kinds: [string, Buffer][] = [
+      // a WAV with 100 KB of tags before its sound (audioInfo reads its first 64 KB: no frames found there)
+      [
+        'Tagged.wav',
+        riff([
+          ['fmt ', fmt],
+          ['LIST', Buffer.alloc(100 * 1024, 0x20)],
+          ['data', Buffer.alloc(9600, 1)],
+        ]),
+      ],
+      // a WAV of no length (44 bytes)
+      [
+        'Empty.wav',
+        riff([
+          ['fmt ', fmt],
+          ['data', Buffer.alloc(0)],
+        ]),
+      ],
+      ['Short.wav', short],
+      // an MP3 named .wav (a browser plays it by what it is)
+      ['Renamed.wav', Buffer.concat([Buffer.from('ID3\u0004\0\0\0\0\0\0', 'latin1'), Buffer.alloc(400, 0xff)])],
+      // AAC after an ID3 tag; an M4A whose first box isn't ftyp; an Ogg file of anything
+      [
+        'Loop.aac',
+        Buffer.concat([Buffer.from('ID3\u0004\0\0\0\0\0\0', 'latin1'), Buffer.from([0xff, 0xf1, 0x50, 0x80])]),
+      ],
+      [
+        'Take.m4a',
+        Buffer.concat([
+          Buffer.from([0, 0, 0, 8]),
+          Buffer.from('free'),
+          Buffer.from([0, 0, 0, 12]),
+          Buffer.from('ftypM4A '),
+        ]),
+      ],
+      ['Room.ogg', Buffer.from('not what an Ogg file starts with')],
+    ];
     const path = join(scratch(), 'short.wav');
     mkdirSync(join(path, '..'), { recursive: true });
     writeFileSync(path, short);
     expect(() => audioInfo(path)).not.toThrow();
-    const files = (song({ take: 'aud_take1', hit: 'aud_hit1' }).files ?? []).map((f) => ({ ...f, name: f.name }));
-    const asMp3 = header({
-      song: {
-        ...song({ take: 'aud_take1', hit: 'aud_hit1' }),
-        id: 'prj_abcdefghij',
-        files,
-      },
-    });
-    for (const [entries, why] of [
-      [
-        [
-          { name: 'song.json', data: text(withFile()) },
-          { name: 'audio/aud_take1.wav', data: short },
-          { name: 'audio/aud_hit1.wav', data: wav },
-        ],
-        /isn’t the audio it says it is/,
-      ],
-      [
-        [
-          { name: 'song.json', data: text(asMp3) },
-          { name: 'audio/aud_take1.mp3', data: new Uint8Array(64 * 1024) },
-          { name: 'audio/aud_hit1.wav', data: wav },
-        ],
-        /isn’t the audio it says it is/,
-      ],
-    ] as [Made[], RegExp][]) {
-      const r = await tryOn(zipOf(entries));
-      expect(r.status).toBe(400);
-      expect(r.error).toMatch(why);
-      expect(r.left).toEqual(nothingLeft);
+
+    const here = await buildApp(config(scratch()));
+    const there = await buildApp(config(scratch()));
+    try {
+      const made = (
+        await here.app.inject({ method: 'POST', url: '/api/projects', payload: { title: 'Kinds' } })
+      ).json() as { id: string };
+      const files: NonNullable<Project['files']> = [];
+      for (const [name, bytes] of kinds) {
+        const up = await here.app.inject({
+          method: 'POST',
+          url: `/api/projects/${made.id}/files?name=${name}`,
+          headers: { 'content-type': 'application/x-holo-audio' },
+          payload: bytes,
+        });
+        // the host takes each one
+        expect(up.statusCode, name).toBe(201);
+        files.push({ id: (up.json() as { id: string }).id, name, seconds: 1, rate: 48000, channels: 1 });
+      }
+      const doc = { ...newProject('Kinds'), id: made.id, revision: 0, files };
+      const put = await here.app.inject({
+        method: 'PUT',
+        url: `/api/projects/${made.id}`,
+        payload: { doc, baseRevision: 0 },
+      });
+      expect(put.statusCode).toBe(200);
+      const exported = await here.app.inject({ method: 'GET', url: `/api/projects/${made.id}/song` });
+      expect(exported.statusCode).toBe(200);
+      const imported = await there.app.inject({
+        method: 'POST',
+        url: '/api/import/song',
+        headers: { 'content-type': 'application/zip' },
+        payload: exported.rawPayload,
+      });
+      expect(imported.json()).not.toHaveProperty('error');
+      expect(imported.statusCode).toBe(201);
+      const got = imported.json() as Project;
+      for (const [i, f] of files.entries()) {
+        const a = await here.app.inject({ method: 'GET', url: `/api/projects/${made.id}/files/${f.id}` });
+        const b = await there.app.inject({ method: 'GET', url: `/api/projects/${got.id}/files/${got.files?.[i]?.id}` });
+        expect(b.statusCode, f.name).toBe(200);
+        expect(Buffer.compare(a.rawPayload, b.rawPayload), f.name).toBe(0);
+      }
+    } finally {
+      await here.app.close();
+      await there.app.close();
+    }
+  }, 30_000);
+
+  it('takes a song.json packed bigger than the whole file unpacked (its recordings stored, as always)', async () => {
+    // song.json with a lot of room in it (JSON allows spaces at its end): deflated to almost nothing
+    const json = new TextEncoder().encode(`${JSON.stringify(withFile())}${' '.repeat(400 * 1024)}`);
+    const body = zipOf([
+      { name: 'song.json', data: json, method: 8 },
+      { name: 'audio/aud_take1.wav', data: wav },
+      { name: 'audio/aud_hit1.wav', data: wav },
+    ]);
+    expect(json.length).toBeGreaterThan(body.length);
+    const r = await tryOn(body);
+    expect(r.error).toBe('');
+    expect(r.status).toBe(201);
+  });
+
+  it('changes only its audio files’ ids, where the song plays them: a track named as one keeps its name', async () => {
+    const p = everyPlace();
+    const r = await tryOn(
+      zipOf([
+        { name: 'song.json', data: text(header({ song: { ...p, id: 'prj_abcdefghij' }, missing: ['Bass'] })) },
+        ...['aud_take1', 'aud_hit1', 'aud_art1', 'aud_curve1', 'aud_curve2'].map((id) => ({
+          name: `audio/${id}.wav`,
+          data: wav,
+        })),
+      ]),
+    );
+    expect(r.status).toBe(201);
+    const store = new Store(r.dataDir);
+    try {
+      const got = store.get(store.list()[0]?.id as string) as Project;
+      expect(got.tracks.map((t) => t.name)).toEqual(['Bass', 'aud_take1']);
+      expect(got.files?.[2]?.id).toBe('Bass');
+      // every place it plays a file: the file's new id, and that file here
+      const played = [
+        got.tracks[0]?.regions[0]?.audio?.file,
+        (got.tracks[1]?.instrument as { file?: string } | undefined)?.file,
+        (got.tracks[1]?.articulations[0]?.instrument as { file?: string } | undefined)?.file,
+        got.master.inserts[0]?.settings?.curve,
+        got.buses[0]?.channel.inserts[0]?.settings?.curve,
+      ];
+      const kept = readdirSync(join(r.dataDir, 'audio', got.id)).map((f) => f.replace(/\.wav$/, ''));
+      expect(played.every((id) => id && kept.includes(id))).toBe(true);
+      expect(new Set(played).size).toBe(5);
+      expect(
+        played.some((id) => ['aud_take1', 'aud_hit1', 'aud_art1', 'aud_curve1', 'aud_curve2'].includes(id ?? '')),
+      ).toBe(false);
+    } finally {
+      store.close();
     }
   });
 

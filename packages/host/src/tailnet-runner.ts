@@ -4,7 +4,8 @@
  * `on`, `off`, `login`, `cancel`), and says where things stand (`host-tailnet-state`) after each look,
  * as a change starts, when Tailscale gives a link to follow, and when the change is done. `login` starts
  * a sign-in as the user the runner runs as (`tailscale login`, where Tailscale is an app): its link is
- * then in Tailscale's status, which the page shows.
+ * then in Tailscale's status, which the page shows. `stop()`, as the runner stops, ends a change under
+ * way, so no `tailscale` it started is left running on its own.
  */
 import type { TailnetChange, TailnetState } from './tailnet-state.ts';
 import {
@@ -55,6 +56,8 @@ export function tailnetRunner(send: (msg: TailnetReport) => void, o: TailnetRunn
   /** The state a problem was found in: once it's another, the problem is old news. */
   let problemIn: TailnetState['state'] | null = null;
   let stop: AbortController | null = null;
+  /** The runner is stopping: no change starts. */
+  let closed = false;
 
   const run = (): Tailscale | null => {
     const bin = find();
@@ -124,10 +127,19 @@ export function tailnetRunner(send: (msg: TailnetReport) => void, o: TailnetRunn
         const asked = answers;
         stop.abort();
         if (asked) void report(undefined, asked);
-      } else if ((action === 'on' || action === 'off' || action === 'login') && !working) void change(action, answers);
+      } else if ((action === 'on' || action === 'off' || action === 'login') && !working && !closed)
+        void change(action, answers);
       // a look, or a change asked while another is under way: where things stand
       else void report(undefined, answers);
       return true;
+    },
+    /**
+     * The runner is stopping: the change under way ends now (its `tailscale`, which may wait up to ten
+     * minutes for a link to be followed, is stopped at once: the process exits right after this).
+     */
+    stop(): void {
+      closed = true;
+      stop?.abort();
     },
   };
 }

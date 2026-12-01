@@ -30,6 +30,9 @@ const copy = (text: string) =>
     .then(() => toast('Copied'))
     .catch(() => undefined);
 
+/** What Tailscale said when it refused, after `lead` (another device isn't told: it may hold a link). */
+const said = (lead: string, what: string) => (what ? `${lead}: ${what}` : `${lead}.`);
+
 /** A line for a terminal, and a button that copies it. */
 const TerminalLine = ({ line }: { line: string }) => (
   <div className="hstack device-line">
@@ -152,7 +155,7 @@ function Now({
           <kbd className="wrap-any">{d.problem.command}</kbd>, then turn it on again.
         </>
       ) : (
-        <>Tailscale refused: {d.problem.said}</>
+        said('Tailscale refused', d.problem.said)
       )}
     </p>
   ) : null;
@@ -191,20 +194,23 @@ function Now({
     case 'starting':
       return <span className="muted">Tailscale is starting…</span>;
     case 'signed-out': {
-      const way = signInWay(d, s.url);
+      const way = signInWay(d, s.url, s.expired === true);
       return (
         <>
+          {s.expired && (
+            <span>Tailscale’s sign-in on this computer has expired, or it was removed from your tailnet.</span>
+          )}
           {way.link ? (
             <div className="hstack">
               <Link href={way.link}>Sign in to Tailscale</Link>
             </div>
           ) : way.command ? (
             <span>
-              Sign in once, in a terminal: <kbd className="wrap-any">{way.command}</kbd> (it also lets HO[LO] turn this
-              on and off).
+              Sign in {s.expired ? 'again' : 'once'}, in a terminal: <kbd className="wrap-any">{way.command}</kbd> (it
+              also lets HO[LO] turn this on and off).
             </span>
           ) : way.waiting ? (
-            <span className="muted">Asking Tailscale for a link to sign in with…</span>
+            <span className="muted">{way.waiting}</span>
           ) : way.button ? (
             <div className="hstack">
               <button type="button" className="btn primary" disabled={asking} onClick={() => change({ login: true })}>
@@ -213,7 +219,10 @@ function Now({
             </div>
           ) : null}
           {way.byHand && <span className="muted">{way.byHand}</span>}
-          {d.problem?.state === 'failed' && <p className="device-problem">Signing in didn’t start: {d.problem.said}</p>}
+          {/* (a link shown: it started after all) */}
+          {d.problem?.state === 'failed' && !way.link && (
+            <p className="device-problem">{said('Signing in didn’t start', d.problem.said)}</p>
+          )}
           <span className="muted">Use the same Tailscale account on your other devices.</span>
         </>
       );
@@ -336,7 +345,7 @@ function Reach({
                 <kbd className="wrap-any">{d.problem.command}</kbd>, then turn it off again.
               </>
             ) : (
-              <>Tailscale refused: {d.problem.said}</>
+              said('Tailscale refused', d.problem.said)
             )}
           </p>
         )}

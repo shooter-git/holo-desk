@@ -215,7 +215,7 @@ describe('Settings › Other devices', () => {
     expect(await get()).toMatchObject({ tailnet: { state: 'off' } });
     reply = said(
       { state: 'no-https', host: 'studio.example.ts.net' },
-      { working: 'on', link: 'https://evil.example/f/serve', platform: 'Windows NT', problem: { state: 'odd' } },
+      { working: 'on', link: 'javascript:alert(1)', platform: 'Windows NT', problem: { state: 'odd' } },
     );
     expect(await get()).toMatchObject({
       tailnet: { state: 'no-https' },
@@ -229,8 +229,19 @@ describe('Settings › Other devices', () => {
       { working: 'on', link: 'https://login.tailscale.com/f/serve?node=nEXAMPLE1' },
     );
     expect(await get()).toMatchObject({ link: 'https://login.tailscale.com/f/serve?node=nEXAMPLE1' });
+    // a link of a login server of the tailnet's own (Headscale, say): https, any host; never plain http
+    reply = said(
+      { state: 'signed-out', url: null },
+      { working: 'login', link: 'https://headscale.example.com/register/nodekey:0123', platform: 'win32' },
+    );
+    expect(await get()).toMatchObject({ link: 'https://headscale.example.com/register/nodekey:0123' });
+    reply = said(
+      { state: 'signed-out', url: null },
+      { working: 'login', link: 'http://headscale.example.com/register/nodekey:0123', platform: 'win32' },
+    );
+    expect(await get()).toMatchObject({ link: null });
     // (each look waits out the second and a half between looks)
-  }, 15_000);
+  }, 20_000);
 
   it('asks one look at a time, however many studios ask at once', async () => {
     const t = await setup();
@@ -263,6 +274,31 @@ describe('Settings › Other devices', () => {
       const away = (await t.app.inject({ method: 'GET', url: '/api/host/devices', headers, remoteAddress })).json();
       expect(away).toMatchObject({ here: false, tailnet: { state: 'signed-out', url: null }, link: null });
     }
+  });
+
+  it('gives what Tailscale said when it refused only to the host’s own browser (it may hold a link)', async () => {
+    const t = await setup();
+    const refused = 'To authenticate, visit:\n\n\thttps://headscale.example.com/register/nodekey:0123\n\ntimeout';
+    tailnetRunner(t, () =>
+      said({ state: 'signed-out', url: null, expired: true }, { problem: { state: 'failed', said: refused } }),
+    );
+    const here = (await t.app.inject({ method: 'GET', url: '/api/host/devices', headers: HERE })).json();
+    expect(here).toMatchObject({ problem: { state: 'failed', said: refused } });
+    const away = (
+      await t.app.inject({
+        method: 'GET',
+        url: '/api/host/devices',
+        headers: { host: 'studio.example.ts.net:47801', origin: URL_ },
+        remoteAddress: '100.64.0.2',
+      })
+    ).json();
+    // that it refused, and that the computer's sign-in expired, still said
+    expect(away).toMatchObject({
+      here: false,
+      problem: { state: 'failed', said: '' },
+      tailnet: { state: 'signed-out', url: null, expired: true },
+    });
+    expect(JSON.stringify(away)).not.toContain('headscale.example.com');
   });
 
   it('takes the host by any spelling of loopback, but only a page of this server’s own', async () => {

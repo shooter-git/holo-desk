@@ -14,7 +14,9 @@ export interface TailnetPorts {
  * Where HO[LO] stands on the tailnet:
  * - `not-installed`: no Tailscale here (installing it needs an administrator);
  * - `not-running`: installed, but its service (tailscaled) isn't running;
- * - `signed-out`: this computer isn't signed in to a tailnet (`url`: a sign-in under way);
+ * - `signed-out`: this computer isn't signed in to a tailnet (`url`: a sign-in under way; `expired`: it
+ *   was, and its key has expired or it was removed from the tailnet, so it's signed in again where
+ *   Tailscale keeps its settings, never with `tailscale login`, which starts a fresh profile over them);
  * - `needs-approval`: signed in, waiting for the tailnet's admin to approve this computer;
  * - `other-user`: Tailscale here is signed in by another user of this computer (Windows);
  * - `stopped`: signed in, but Tailscale is turned off here;
@@ -28,7 +30,7 @@ export interface TailnetPorts {
 export type TailnetState =
   | { state: 'not-installed' }
   | { state: 'not-running' }
-  | { state: 'signed-out'; url: string | null }
+  | { state: 'signed-out'; url: string | null; expired?: true }
   | { state: 'needs-approval' }
   | { state: 'other-user' }
   | { state: 'stopped' }
@@ -58,15 +60,18 @@ export const TAILSCALE_INSTALL_LINE =
 
 /**
  * Where Tailscale is an app (Windows, macOS), signing in by hand: its own window's buttons don't (on
- * Windows, Get Started opened only the browser's first-run screen). Null on Linux, where it's a command
+ * Windows, Get Started opened only the browser's first-run screen). `expired`: signed in before, its key
+ * expired or removed (the menu may say Reauthenticate). Null on Linux, where it's a command
  * (`sudo tailscale up --operator=$USER`).
  */
-export const signInByHand = (platform: string): string | null =>
-  platform === 'win32'
-    ? 'Click the Tailscale icon by the clock (it may be under ^) and choose Log in.'
+export const signInByHand = (platform: string, expired = false): string | null => {
+  const choose = expired ? 'choose Reauthenticate or Log in' : 'choose Log in';
+  return platform === 'win32'
+    ? `Click the Tailscale icon by the clock (it may be under ^) and ${choose}.`
     : platform === 'darwin'
-      ? 'Click the Tailscale icon in the menu bar and choose Log in.'
+      ? `Click the Tailscale icon in the menu bar and ${choose}.`
       : null;
+};
 
 /** Where to get Tailscale for this computer. */
 /** `platform`: the host's, as Node names it. */
@@ -93,7 +98,11 @@ const STATES = new Set([
   'failed',
 ]);
 const text = (v: unknown, max: number): string | null => (typeof v === 'string' && v.length <= max ? v : null);
-const https = (v: unknown): string | null => {
+/**
+ * `v` if it's an https address the studio can take apart, of at most 300 characters; else null. Any
+ * host: a tailnet may sign in with a login server of its own (Headscale, say), not Tailscale's.
+ */
+export const httpsLink = (v: unknown): string | null => {
   const t = text(v, 300);
   if (!t || !/^https:\/\/[^\s"'<>]+$/.test(t)) return null;
   try {
@@ -115,21 +124,22 @@ export function tailnetChange(v: unknown): TailnetChange | null {
   const state = typeof o.state === 'string' && STATES.has(o.state) ? o.state : null;
   switch (state) {
     case 'signed-out': {
-      const url = o.url === null ? null : https(o.url);
-      return o.url === null || url ? { state, url } : null;
+      const url = o.url === null ? null : httpsLink(o.url);
+      if (o.url !== null && !url) return null;
+      return o.expired === true ? { state, url, expired: true } : { state, url };
     }
     case 'no-https': {
       const host = text(o.host, 253);
       return host !== null ? { state, host } : null;
     }
     case 'port-taken': {
-      const url = https(o.url);
+      const url = httpsLink(o.url);
       const serves = text(o.serves, 300);
       return url && serves !== null ? { state, url, serves } : null;
     }
     case 'off':
     case 'on': {
-      const url = https(o.url);
+      const url = httpsLink(o.url);
       return url ? { state, url } : null;
     }
     case 'operator':

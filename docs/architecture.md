@@ -858,8 +858,12 @@ engine/, logs/, data/, creations/
 - **Other devices:** the runner reads and drives Tailscale for **Settings › Other devices**
   (`@holo/host/tailnet-runner`, through `@holo/host/tailscale`); the server only relays it
   (apps/server/src/host-devices.ts). Its **Sign in** (Windows, macOS) asks the runner to start
-  `tailscale login` as its user, whose link Tailscale's status then has; a runner that can't (one started
-  before an update) isn't asked, and the page says the way by hand (the Tailscale icon's Log in).
-  Turning it on or off, or signing in, is taken only from a browser on that computer:
+  `tailscale login --timeout=10m` as its user, whose link Tailscale's status then has (any https link: a
+  tailnet may have a login server of its own); a runner that can't (one started before an update) isn't
+  asked, and the page says the way by hand (the Tailscale icon's Log in). Only for a computer never
+  signed in, or signed out: one whose key expired, or that was removed from the tailnet (NeedsLogin with
+  `HaveNodeKey`), is signed in again in Tailscale's app, since `tailscale login` adds an empty profile
+  whose settings replace the computer's once it's followed. The runner ends a sign-in under way as it
+  stops. Turning it on or off, or signing in, is taken only from a browser on that computer:
   - a loopback address, `Host` and `Origin`, with the `Origin` the `Host`;
   - no proxy's or Tailscale Serve's headers.

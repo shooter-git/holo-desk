@@ -12,7 +12,7 @@
  * and through no proxy (Tailscale Serve's own requests come from 127.0.0.1 too, but name the tailnet
  * address and carry its forwarding and Tailscale-User headers).
  */
-import { type HostDevices, tailnetChange } from '@holo/host/tailnet-state';
+import { type HostDevices, httpsLink, tailnetChange } from '@holo/host/tailnet-state';
 import { type Install, startRunner } from '@holo/host/words';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Live } from './live.ts';
@@ -48,7 +48,6 @@ export function fromThisComputer(req: FastifyRequest, page = false): boolean {
   }
 }
 
-const LINK = /^https:\/\/login\.tailscale\.com\/[^\s"'<>]{1,300}$/;
 const PLATFORM = /^[a-z0-9]{2,16}$/;
 
 /** What became of an ask: answered, not answered in time, or no runner here to ask. */
@@ -76,7 +75,8 @@ export function hostDevicesRoutes(app: FastifyInstance, o: { live: Live; install
     last = {
       tailnet: state,
       problem: problem?.state === 'operator' || problem?.state === 'failed' ? problem : null,
-      link: typeof msg.link === 'string' && LINK.test(msg.link) ? msg.link : null,
+      // (any https address: a tailnet may sign in with a login server of its own, Headscale say)
+      link: httpsLink(msg.link),
       working: msg.working === 'on' || msg.working === 'off' || msg.working === 'login' ? msg.working : null,
       platform: typeof msg.platform === 'string' && PLATFORM.test(msg.platform) ? msg.platform : null,
       at: Date.now(),
@@ -132,12 +132,14 @@ export function hostDevicesRoutes(app: FastifyInstance, o: { live: Live; install
       here,
       signIn: tailnetRunner?.caps?.tailnetLogin === true,
       ...shown,
-      // Tailscale's links act for this computer (a sign-in signs it in to whoever follows it): only for its own browser
+      // Tailscale's links act for this computer (a sign-in signs it in to whoever follows it): only for its own
+      // browser; nor what Tailscale said when it refused, which may have one
       ...(here
         ? {}
         : {
             link: null,
-            tailnet: shown.tailnet?.state === 'signed-out' ? { state: 'signed-out', url: null } : shown.tailnet,
+            tailnet: shown.tailnet?.state === 'signed-out' ? { ...shown.tailnet, url: null } : shown.tailnet,
+            problem: shown.problem?.state === 'failed' ? { state: 'failed', said: '' } : shown.problem,
           }),
     };
   };

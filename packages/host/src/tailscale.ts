@@ -13,6 +13,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
 import {
+  httpsLink,
   OPERATOR_COMMAND,
   signInByHand,
   TAILSCALE_INSTALL_LINE,
@@ -186,6 +187,15 @@ export function tailscaleLink(said: string): string | null {
   return /https:\/\/login\.tailscale\.com\/[^\s"'<>]+/.exec(said)?.[0] ?? null;
 }
 
+/**
+ * The link `tailscale login` prints to sign in with: "To authenticate, visit:", then the link on a line
+ * of its own (Tailscale's up.go). Any https address: a tailnet may have a login server of its own
+ * (Headscale, say). Only once its line has ended, so a link half printed isn't taken.
+ */
+export function signInLink(said: string): string | null {
+  return httpsLink(/To authenticate, visit:\s+(https:\/\/[^\s"'<>]+)\s/.exec(said)?.[1]);
+}
+
 /** The state, from what `tailscale status --json` and `tailscale serve status --json` said. */
 export function tailnetState(status: Said, serve: Said | null, ports: TailnetPorts): TailnetState {
   const s = json(status.stdout);
@@ -195,8 +205,11 @@ export function tailnetState(status: Said, serve: Said | null, ports: TailnetPor
       : { state: 'starting' };
   }
   switch (s.BackendState) {
-    case 'NeedsLogin':
-      return { state: 'signed-out', url: typeof s.AuthURL === 'string' && s.AuthURL ? s.AuthURL : null };
+    case 'NeedsLogin': {
+      const url = typeof s.AuthURL === 'string' && s.AuthURL ? s.AuthURL : null;
+      // a node key: it was signed in, and its key has expired or the computer was removed from the tailnet
+      return s.HaveNodeKey === true ? { state: 'signed-out', url, expired: true } : { state: 'signed-out', url };
+    }
     case 'NeedsMachineAuth':
       return { state: 'needs-approval' };
     case 'InUseOtherUser':
@@ -267,12 +280,22 @@ export async function tailnetOn(
   return readTailnet(run, ports);
 }
 
+/** How long `tailscale login` waits for its link to be followed, by its own `--timeout` (else it waits forever). */
+export const LOGIN_TIMEOUT = '10m';
+const LOGIN_TIMEOUT_MS = 10 * 60_000;
+
 /**
  * Sign this computer in, where Tailscale is an app (Windows, macOS: on Linux the first sign-in needs root,
  * `sudo tailscale up --operator=$USER`). `tailscale login` prints a link to follow ("To authenticate,
- * visit:") and waits until it's followed; Tailscale's status says the link too (AuthURL), which is what
- * the page shows. `onLink` gets it as it's printed. Given no link within `linkMs`, it's stopped (and
- * that's said); with one, it waits at most `waitMs`, or until `signal`.
+ * visit:") and waits until it's followed, at most LOGIN_TIMEOUT; Tailscale's status says the link too
+ * (AuthURL), which is what the page shows. `onLink` gets it as it's printed, or from the status. Given no
+ * link within `linkMs`, it's stopped (and that's said); with one, it waits a little longer than
+ * Tailscale's own time (`waitMs`), or until `signal`.
+ *
+ * Only for a computer that was never signed in, or was signed out: `tailscale login` adds an account (an
+ * empty profile), and once it's followed, that profile's settings replace those of the one signed in
+ * before (Tailscale's own TODO, tailscale/corp#28014). One whose key expired, or that was removed from
+ * the tailnet, is signed in again in Tailscale's app, which keeps them: nothing is started.
  */
 export async function tailnetLogin(
   run: Tailscale | null,
@@ -280,31 +303,41 @@ export async function tailnetLogin(
   o: { onLink?: (url: string) => void; linkMs?: number; waitMs?: number; signal?: AbortSignal } = {},
 ): Promise<TailnetChange> {
   const now = await readTailnet(run, ports);
-  // (signed in meanwhile, or stopped while it looked: nothing is started)
-  if (!run || now.state !== 'signed-out' || o.signal?.aborted) return now;
+  // (signed in meanwhile, signed in before, or stopped while it looked: nothing is started)
+  if (!run || now.state !== 'signed-out' || now.expired || o.signal?.aborted) return now;
   const stop = new AbortController();
   const stopped = () => stop.abort();
   o.signal?.addEventListener('abort', stopped);
   let link: string | null = null;
   let heard = '';
+  let ended = false;
+  const found = (url: string) => {
+    link = url;
+    o.onLink?.(url);
+  };
+  // no link printed in time: Tailscale's status may have it; else it's stopped
   const noLink = setTimeout(() => {
-    if (!link) stop.abort();
+    if (link || ended) return;
+    void readTailnet(run, ports).then((s) => {
+      if (link || ended) return;
+      const url = s.state === 'signed-out' ? s.url : null;
+      if (url) found(url);
+      else stop.abort();
+    });
   }, o.linkMs ?? 30_000);
   let said: Said;
   try {
-    said = await run(['login'], {
-      timeoutMs: o.waitMs ?? 600_000,
+    said = await run(['login', `--timeout=${LOGIN_TIMEOUT}`], {
+      timeoutMs: o.waitMs ?? LOGIN_TIMEOUT_MS + 60_000,
       signal: stop.signal,
       onOutput: (text) => {
         heard += text;
-        const found = link ? null : tailscaleLink(heard);
-        if (found) {
-          link = found;
-          o.onLink?.(found);
-        }
+        const url = link ? null : signInLink(heard);
+        if (url) found(url);
       },
     });
   } finally {
+    ended = true;
     clearTimeout(noLink);
     o.signal?.removeEventListener('abort', stopped);
   }
@@ -359,18 +392,23 @@ export function tailnetSays(
         'Tailscale is installed, but it isn’t running.',
         linux ? 'Start it: sudo systemctl enable --now tailscaled' : 'Open the Tailscale app to start it.',
       ];
-    case 'signed-out':
+    case 'signed-out': {
+      const app = signInByHand(platform, s.expired === true) ?? 'Open the Tailscale app and sign in.';
       return [
-        'Tailscale isn’t signed in on this computer.',
+        s.expired
+          ? 'Tailscale’s sign-in on this computer has expired, or it was removed from your tailnet.'
+          : 'Tailscale isn’t signed in on this computer.',
         ...(s.url
           ? [`Sign in: ${s.url}`]
           : linux
             ? ['Sign in: sudo tailscale up --operator=$USER (once; it also lets HO[LO] turn this on and off)']
-            : [
-                `Sign in: tailscale login, or ${lower(signInByHand(platform) ?? 'Open the Tailscale app and sign in.')}`,
-              ]),
+            : // (not `tailscale login` once it was signed in: that starts a profile without its settings)
+              s.expired
+              ? [`Sign in again in the Tailscale app, which keeps its settings: ${lower(app)}`]
+              : [`Sign in: tailscale login, or ${lower(app)}`]),
         'Use the same Tailscale account on your other devices.',
       ];
+    }
     case 'needs-approval':
       return ['Tailscale is waiting for your tailnet’s admin to approve this computer (in its admin console).'];
     case 'other-user':

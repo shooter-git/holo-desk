@@ -130,10 +130,11 @@ export function Remote() {
   const connection = useRemote((s) => s.connection);
   const stale = useRemote((s) => s.stale);
   const studio = useRemote((s) => activeStudio(s));
+  const studios = useRemote((s) => s.studios);
   // out of touch: the host is unreachable, or the studio has gone quiet while it should be talking
   const lost = connection !== 'online' || stale !== null;
-  // (a remote is a controller: what it plays is heard where the studio it drives runs)
-  const where = whereSoundPlays(studio, lost);
+  // (a remote is a controller: what it plays is heard where the studios run, its keys and pads on each)
+  const where = whereSoundPlays(studios, studio, lost);
   useWakeLock();
   // the screen's pace while the studio plays, and for a moment after anything it says
   useEffect(() => keepAwake(() => activeStudio()?.state.playing === true), []);

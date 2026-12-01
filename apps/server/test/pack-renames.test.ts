@@ -769,7 +769,7 @@ describe('an old name asked for after the update (a studio tab open across it, a
     const packs = new Packs(packsOf(data));
     const tabMap = zoneFiles(data);
     const oldBytes = Object.fromEntries(tabMap.map((f) => [f, readFileSync(samples(data, f))]));
-    expect(tabMap.every((f) => packs.file(ID, f) !== null)).toBe(true);
+    expect((await Promise.all(tabMap.map((f) => packs.file(ID, f)))).every((p) => p !== null)).toBe(true);
     // a `pnpm packs refresh` that didn't reach it (another port): its map stays the old one
     useShippedMaps(pinned(after()));
     expect(await refreshMaps(packsOf(data))).toEqual([NAME]);
@@ -778,7 +778,7 @@ describe('an old name asked for after the update (a studio tab open across it, a
     const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
       for (const f of tabMap) {
-        const path = packs.file(ID, f);
+        const path = await packs.file(ID, f);
         expect(path).not.toBeNull();
         expect(readFileSync(path as string)).toEqual(oldBytes[f]);
       }
@@ -788,7 +788,7 @@ describe('an old name asked for after the update (a studio tab open across it, a
     }
     // and once it reads the new map, the new names
     packs.scan();
-    for (const f of NEW_FILES) expect(packs.file(ID, f)).toBe(samples(data, f));
+    for (const f of NEW_FILES) expect(await packs.file(ID, f)).toBe(samples(data, f));
 
     // a new file that isn't the bytes moved there, with no old one that is (its owner edited it): played
     // as it is, as a pack that never moved plays its files, and said once
@@ -797,13 +797,13 @@ describe('an old name asked for after the update (a studio tab open across it, a
       const edited = new Packs(packsOf(data));
       const na = samples(data, 'strokes/na/sonic-tabla_na.wav');
       writeFileSync(na, 'my own stroke');
-      expect(edited.file(ID, 'strokes/na/sonic-tabla_na.wav')).toBe(na);
-      expect(edited.file(ID, 'strokes/na/sonic:tabla_na.wav')).toBe(na);
+      expect(await edited.file(ID, 'strokes/na/sonic-tabla_na.wav')).toBe(na);
+      expect(await edited.file(ID, 'strokes/na/sonic:tabla_na.wav')).toBe(na);
       expect(warn.mock.calls.map((c) => String(c[0]))).toEqual([
         expect.stringMatching(/sonic-tabla_na.wav isn't the file HO\[LO\] moved there/),
       ]);
       // nor a name outside the pack, whatever its moves say
-      expect(edited.file(ID, '../../tabla-test/holo-pack.json')).toBeNull();
+      expect(await edited.file(ID, '../../tabla-test/holo-pack.json')).toBeNull();
     } finally {
       warn.mockRestore();
     }
@@ -823,7 +823,7 @@ describe('an old name asked for after the update (a studio tab open across it, a
     });
     writeFileSync(samples(data, 'strokes/dhec/sonic-tabla_dhec.wav'), 'half');
     const packs = new Packs(packsOf(data));
-    expect(packs.file(ID, 'strokes/dhec/sonic-tabla_dhec.wav')).toBe(
+    expect(await packs.file(ID, 'strokes/dhec/sonic-tabla_dhec.wav')).toBe(
       samples(data, 'strokes/dhec/sonic:tabla_dhec.wav'),
     );
   });
@@ -1187,7 +1187,7 @@ describe('the details that keep it right (each fails without its guard)', () => 
     const root = join(dir, 'samples');
     const moved = new MovedFiles();
     // read once: a's moves to b (not here) say nothing of c yet
-    expect(moved.file(dir, root, 'a/b.wav')).toBeNull();
+    expect(await moved.file(dir, root, 'a/b.wav')).toBeNull();
     // a second update moved b to c: written beside the first
     await writeMoves(dir, [['a/b.wav', 'a/c.wav', S('A')]]);
     expect(movesIn(dir)).toEqual([
@@ -1195,8 +1195,8 @@ describe('the details that keep it right (each fails without its guard)', () => 
       ['a/b.wav', 'a/c.wav', S('A')],
     ]);
     // the record read again: a tab from before both, and one from between them
-    expect(moved.file(dir, root, 'a/a.wav')).toBe(join(root, 'a/c.wav'));
-    expect(moved.file(dir, root, 'a/b.wav')).toBe(join(root, 'a/c.wav'));
+    expect(await moved.file(dir, root, 'a/a.wav')).toBe(join(root, 'a/c.wav'));
+    expect(await moved.file(dir, root, 'a/b.wav')).toBe(join(root, 'a/c.wav'));
   });
 
   it('never answers with a file outside the pack, whatever its moves say', async () => {
@@ -1214,8 +1214,8 @@ describe('the details that keep it right (each fails without its guard)', () => 
       })}\n`,
     );
     const moved = new MovedFiles();
-    expect(moved.file(dir, root, 'a/x.wav')).toBeNull();
-    expect(moved.file(dir, root, '../outside.txt')).toBeNull();
+    expect(await moved.file(dir, root, 'a/x.wav')).toBeNull();
+    expect(await moved.file(dir, root, '../outside.txt')).toBeNull();
   });
 });
 
@@ -1317,18 +1317,28 @@ describe('the sweep, and an edited file', () => {
     const na = samples(data, 'strokes/na/sonic-tabla_na.wav');
     writeFileSync(na, 'my own stroke');
     const packs = new Packs(packsOf(data));
+    // (read off the server's thread, by the request hash worker: each read counted as it's asked of it)
     const reads: string[] = [];
+    const onThread: string[] = [];
     hooks.readWhole = (p) => {
-      if (p === na) reads.push(p);
+      if (p === na) onThread.push(p);
     };
+    const whole = packs.hasher.whole.bind(packs.hasher);
+    const spy = vi.spyOn(packs.hasher, 'whole').mockImplementation((p) => {
+      if (p === na) reads.push(p);
+      return whole(p);
+    });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
-      for (let i = 0; i < 3; i++) expect(packs.file(ID, 'strokes/na/sonic-tabla_na.wav')).toBe(na);
+      for (let i = 0; i < 3; i++) expect(await packs.file(ID, 'strokes/na/sonic-tabla_na.wav')).toBe(na);
       expect(reads).toHaveLength(1);
       // edited again: read again
       writeFileSync(na, 'my own stroke, longer');
-      expect(packs.file(ID, 'strokes/na/sonic-tabla_na.wav')).toBe(na);
+      expect(await packs.file(ID, 'strokes/na/sonic-tabla_na.wav')).toBe(na);
       expect(reads).toHaveLength(2);
+      // (never read whole on the server's thread)
+      expect(spy).toHaveBeenCalled();
+      expect(onThread).toEqual([]);
     } finally {
       warn.mockRestore();
     }

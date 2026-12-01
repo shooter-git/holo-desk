@@ -5,7 +5,7 @@
  * the context's rate.
  */
 import type { InstrumentManifest } from '@holo/engine';
-import { fetchPackFile, forgetCache, LEGACY_CLOCK, StalePack } from './pack-fetch.ts';
+import { fetchPackFile, forgetCache, forgetLegacy, LEGACY_CLOCK, StalePack } from './pack-fetch.ts';
 import { askOf, cacheNamed, LEGACY_CACHE, PACK_META, type PackInstall } from './pack-urls.ts';
 
 /** Sample files on their way at once, the whole library over (a song opens many instruments at once). */
@@ -223,7 +223,14 @@ async function tendCaches(listed: ReadonlyMap<string, string>): Promise<void> {
       gone.push({ ...c, since: Number.isFinite(since) && since > 0 ? since : now });
       if (gen !== undefined) others.set(c.pack, [...(others.get(c.pack) ?? []), c.name]);
     }
-    // the device's storage nearly full: what's kept of other installs, the longest gone first
+    // the device's storage nearly full: what was kept before files were kept by what they are goes
+    // first (nothing in it is any install's: a file asked for again comes from the server), then what's
+    // kept of other installs, the longest gone first
+    if ((await caches.has(LEGACY_CACHE)) && (await fuller(FULL))) {
+      forgetLegacy();
+      await caches.delete(LEGACY_CACHE);
+      await meta.delete(LEGACY_CLOCK.key);
+    }
     gone.sort((x, y) => x.since - y.since);
     while (gone.length && (await fuller(FULL))) {
       const c = gone.shift() as (typeof gone)[number];
@@ -266,6 +273,7 @@ async function tendLegacy(): Promise<void> {
     const at = Number(await (await clock.match(LEGACY_CLOCK.key))?.text());
     if (!Number.isFinite(at) || at <= 0) await clock.put(LEGACY_CLOCK.key, new Response(String(Date.now())));
     else if (Date.now() - at > LEGACY_KEPT) {
+      forgetLegacy();
       await caches.delete(LEGACY_CACHE);
       await clock.delete(LEGACY_CLOCK.key);
     }

@@ -688,7 +688,8 @@ holds let go. What a device kept before (`holo-samples-v1`, by plain addresses) 
 file by file as it's asked for, never looked through, and only if its bytes are the file's sha256's (a
 file whose sha256 isn't known yet is played from it if the server says it's the file there now: asked
 with `Cache-Control: max-age=0`, as a browser's own `no-cache` would have the whole file sent). It
-goes once nothing has come from it for a month. A device opening the studio the first time after this
+goes once nothing has come from it for a month, or first, before any install's cache, while the device's
+storage for the studio is more than 80% full. A device opening the studio the first time after this
 fetches nothing it had.
 
 **A render loads the samples its song can sound** (`packages/engine/src/played.ts`): a bounce, in the

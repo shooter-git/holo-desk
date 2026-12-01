@@ -369,6 +369,12 @@ export class Hasher {
     return this.hash({ ...job, trusted: false }, true);
   }
 
+  /** Any file's sha256 now, off the server's thread, ahead of the background (nothing kept of it here). */
+  whole(path: string): Promise<string | null> {
+    const chunk = 1 << 20;
+    return this.askedWorker.hash(path, chunk) ?? hashHere(path, chunk);
+  }
+
   /** Files to work out in the background: `soon` (an instrument asked for) before `later`. `trusted`: an importer's (kept as read). */
   want(jobs: Iterable<HashJob>, priority: Priority, trusted = false): void {
     for (const j of jobs) {

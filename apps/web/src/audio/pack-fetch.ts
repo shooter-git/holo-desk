@@ -49,6 +49,11 @@ function legacyCache(): Promise<Cache | null> {
   );
   return legacy;
 }
+/** The old cache deleted (its time ran out, or the device's storage is nearly full): never asked again. */
+export function forgetLegacy(): void {
+  legacy = Promise.resolve(null);
+}
+
 /** Something came from the old cache: its clock starts again (once a visit is enough). */
 async function tookFromLegacy(): Promise<void> {
   if (clocked) return;

@@ -181,7 +181,11 @@ export class Packs {
   /** The same, by folder name. */
   private byFolder = new Map<string, Loaded>();
   /** Files a pack's moves name (pack-renames.ts): a new name checked first, an old one still answered. */
-  private readonly moved = new MovedFiles((line) => console.warn(line));
+  private readonly moved = new MovedFiles(
+    (line) => console.warn(line),
+    // (a renamed file's bytes checked off the server's thread, ahead of the background)
+    (path) => this.hasher.whole(path),
+  );
 
   private readonly dir: string;
   private readonly pinned: (id: string) => boolean;
@@ -383,11 +387,12 @@ export class Packs {
     }));
   }
 
-  /** An impulse response's file (its path, only if it's inside the pack's root, and its path in the pack). */
-  impulse(packId: string, name: string): { path: string; rel: string } | null {
-    const found = this.packs.get(packId)?.pack.impulses?.find((i) => i.name === name);
-    const path = found ? this.file(packId, found.file) : null;
-    return found && path ? { path, rel: found.file } : null;
+  /** An impulse response's path in its pack, as its map names it (only if that's inside the pack's root). */
+  impulse(packId: string, name: string): { rel: string } | null {
+    const loaded = this.packs.get(packId);
+    const found = loaded?.pack.impulses?.find((i) => i.name === name);
+    // (its file looked at as it's served: ask)
+    return loaded && found && this.within(loaded, found.file) ? { rel: found.file } : null;
   }
 
   /** Which install of a pack this is, and which pack of your own (as the library lists them). */
@@ -436,7 +441,7 @@ export class Packs {
     if (!loaded || !named) return null;
     // (a file the pack's moves name: its new name, or an old one a page still asks for, answered with
     // the file that has its bytes now: pack-renames.ts)
-    const moved = this.moved.file(loaded.dir, loaded.root, rel);
+    const moved = await this.moved.file(loaded.dir, loaded.root, rel);
     if (moved === null) return null;
     const path = moved ?? named;
     let st: Stats;
@@ -587,12 +592,12 @@ export class Packs {
     return path.startsWith(loaded.root + sep) ? path : null;
   }
 
-  /** The path of a sample file, only if it really is inside the pack's root. */
-  file(packId: string, rel: string): string | null {
+  /** The path of a sample file, only if it really is inside the pack's root (a renamed file's, as its moves say). */
+  async file(packId: string, rel: string): Promise<string | null> {
     const loaded = this.packs.get(packId);
     const path = loaded ? this.within(loaded, rel) : null;
     if (!loaded || !path) return null;
-    const moved = this.moved.file(loaded.dir, loaded.root, rel);
+    const moved = await this.moved.file(loaded.dir, loaded.root, rel);
     if (moved !== undefined) return moved;
     return existsSync(path) && statSync(path).isFile() ? path : null;
   }

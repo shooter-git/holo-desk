@@ -350,6 +350,29 @@ describe('an install of a pack', () => {
     vi.unstubAllGlobals();
   });
 
+  it('the device’s storage nearly full: what was kept before files were kept by what they are goes first, before any install’s', async () => {
+    await cacheOf('holo-samples-v1').put(PINNED, new Response(bytes(1)));
+    await cacheOf('holo-pack:vsco2@g1').put(blob(bytes(1)), new Response(bytes(1)));
+    let f = await page();
+    // (g1 another install's now)
+    await f.followPacks([pinned('g2')]);
+    // nearly full until the old cache goes
+    let left = 1;
+    vi.stubGlobal('navigator', {
+      storage: { estimate: async () => ({ quota: 100, usage: left-- > 0 ? 95 : 50 }) },
+    });
+    f = await page();
+    await f.followPacks([pinned('g2')]);
+    expect(stores.has('holo-samples-v1')).toBe(false);
+    expect(stores.has('holo-pack:vsco2@g1')).toBe(true);
+    // (what the other install kept is still moved over as it's asked for: nothing fetched)
+    files.set(PINNED, bytes(1));
+    const n = asked.length;
+    expect(await read(f.packFileData('vsco2', 'a.wav', 1, mapOf({ 'a.wav': bytes(1) })))).toEqual(bytes(1));
+    expect(asked.length).toBe(n);
+    vi.unstubAllGlobals();
+  });
+
   it('removed here: every install’s cache deleted, and a file still coming isn’t kept (nor its cache made again)', async () => {
     files.set(OWN, bytes(1));
     const f = await page();

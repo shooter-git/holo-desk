@@ -129,6 +129,10 @@ interface Loaded {
   known: Map<string, string>;
   /** Each file it names, by path. */
   files: Set<string>;
+  /** Each instrument's files, by its name (as the scan found them: a map needn't look again). */
+  instrumentFiles: Map<string, string[]>;
+  /** How many times `known` has changed (an instrument's answer made for an earlier one is made again). */
+  knownVersion: number;
 }
 
 /** A pinned pack's files' sha256 as the map it was installed from has them, and which map that is (null: not known here). */
@@ -179,6 +183,8 @@ export class Packs {
   /** Works out the files' sha256 no pinned map says, in the background (and one a request waits for). */
   readonly hasher: Hasher;
   private readonly scanned = new Set<() => void>();
+  /** Each instrument's answer (its map, as a device asks for it) as last made, by pack and name. */
+  private readonly answers = new Map<string, { version: number; body: Buffer; etag: string; unknown: HashJob[] }>();
   constructor(dir: string, opts: PacksOptions = {}) {
     this.dir = dir;
     this.pinned = opts.pinned ?? (() => false);
@@ -191,7 +197,10 @@ export class Packs {
     // (each worked out: its instruments' maps say it from now on)
     this.hasher.onHashed((id, rel, sha) => {
       const loaded = this.packs.get(id);
-      if (loaded && !loaded.hashes && loaded.files.has(rel)) loaded.known.set(rel, sha);
+      if (loaded && !loaded.hashes && loaded.files.has(rel) && loaded.known.get(rel) !== sha) {
+        loaded.known.set(rel, sha);
+        loaded.knownVersion++;
+      }
     });
     this.scan();
   }
@@ -216,6 +225,7 @@ export class Packs {
 
   private read(): void {
     this.packs.clear();
+    this.answers.clear();
     const present = new Map<string, Set<string>>();
     const later: HashJob[] = [];
     if (existsSync(this.dir))
@@ -305,6 +315,8 @@ export class Packs {
             spaceStamps,
             known,
             files,
+            instrumentFiles: named.instruments,
+            knownVersion: 0,
           });
         } catch (err) {
           console.error(`Skipping pack ${entry.name}: ${err instanceof Error ? err.message : String(err)}`);
@@ -381,7 +393,7 @@ export class Packs {
    */
   instrumentHashes(packId: string, name: string): { hashes: Record<string, string>; stamp: string } | null {
     const loaded = this.packs.get(packId);
-    const files = loaded ? namedFiles(loaded.pack).instruments.get(name) : undefined;
+    const files = loaded?.instrumentFiles.get(name);
     if (!loaded || !files) return null;
     const out: Record<string, string> = {};
     const soon: HashJob[] = [];
@@ -398,8 +410,8 @@ export class Packs {
    * A file a device asks for (`h`: by its sha256): null, no such file; else where it is, whether the
    * address isn't the file's now (`refuse`), its bytes' sha256 where known (`said`), and whether they're
    * known to be the address's for good (`forGood`, as nothing has written to the file since). A pinned
-   * pack's file isn't read through for it (the device checks the bytes it gets): its own sha256 is said
-   * where it's known, else worked out in the background. Any other's is known (strongly: nothing has
+   * pack's file isn't read through for it, now or later (the device checks the bytes it gets): its own
+   * sha256 is said only where it's known already. Any other's is known (strongly: nothing has
    * written to it since), else read through now, ahead of the background (one a copy of the data folder
    * has, or read just as it changed, is read again as it's served: its map said it as it was known).
    */
@@ -426,7 +438,6 @@ export class Packs {
     if (pinned) {
       if (h !== pinned) return { path, refuse: true, said: null, forGood: false };
       if (is === 'strong' && kept) return { path, refuse: false, said: kept.sha, forGood: kept.sha === h };
-      this.hasher.want([job], 'later');
       return { path, refuse: false, said: null, forGood: false };
     }
     let sha = is === 'strong' && kept ? kept.sha : null;
@@ -434,7 +445,10 @@ export class Packs {
       sha = await this.hasher.one(job);
       if (!sha) return null;
       // (its maps say it now, kept or not: a file just written is kept once it has settled)
-      if (loaded.files.has(rel)) loaded.known.set(rel, sha);
+      if (loaded.files.has(rel) && loaded.known.get(rel) !== sha) {
+        loaded.known.set(rel, sha);
+        loaded.knownVersion++;
+      }
     }
     return { path, refuse: sha !== h, said: sha, forGood: is === 'strong' && sha === h };
   }
@@ -474,6 +488,41 @@ export class Packs {
     }
   }
 
+  /**
+   * An instrument's map as a device asks for it (its instrument, its install, its stamp, its files'
+   * sha256 where known), and its tag: made once, and again only once a file of its pack's sha256 has
+   * come to be known (or the packs are read again). Null: no such instrument.
+   */
+  instrumentAnswer(packId: string, name: string): { body: Buffer; etag: string } | null {
+    const loaded = this.packs.get(packId);
+    if (!loaded) return null;
+    const key = `${packId}\0${name}`;
+    const had = this.answers.get(key);
+    if (had && had.version === loaded.knownVersion) {
+      // (its files not known yet asked for soon all the same: the background may not have come to them)
+      if (had.unknown.length) this.hasher.want(had.unknown, 'soon');
+      return had;
+    }
+    const instrument = this.instrument(packId, name);
+    const files = loaded.instrumentFiles.get(name);
+    if (!instrument || !files) return null;
+    const hashes: Record<string, string> = {};
+    const unknown: HashJob[] = [];
+    for (const f of files) {
+      const h = loaded.hashes?.[f] ?? loaded.known.get(f);
+      if (h) hashes[f] = h;
+      else if (!loaded.hashes) unknown.push({ id: packId, rel: f, path: join(loaded.root, f) });
+    }
+    if (unknown.length) this.hasher.want(unknown, 'soon');
+    const body = Buffer.from(
+      JSON.stringify({ ...instrument, ...this.genOf(packId), stamp: loaded.stamps.get(name) ?? '', hashes }),
+    );
+    const etag = `W/"${createHash('sha256').update(body).digest('base64url').slice(0, 16)}"`;
+    const made = { version: loaded.knownVersion, body, etag, unknown };
+    this.answers.set(key, made);
+    return made;
+  }
+
   /** An installed pack as it's kept: its map, its folder and its samples' folder (null: none of that id). */
   loaded(packId: string): { pack: Pack; dir: string; root: string } | null {
     const found = this.packs.get(packId);
@@ -493,6 +542,8 @@ export class Packs {
     if (!found) return;
     found.pack.uid = uid;
     if (!this.pinned(packId) && /^[0-9a-f]{32}$/.test(uid)) found.uid = uid;
+    // (its instruments' maps say it: made again)
+    found.knownVersion++;
   }
 
   instrument(packId: string, name: string) {

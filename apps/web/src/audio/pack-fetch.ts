@@ -87,6 +87,21 @@ export interface FetchOptions {
   others?: readonly string[];
 }
 
+/** Each pack install's cache, opened once (each opening is a round trip to the browser). */
+const opened = new Map<string, Promise<Cache | null>>();
+function openCache(name: string): Promise<Cache | null> {
+  let c = opened.get(name);
+  if (!c) {
+    c = caches.open(name).catch(() => null);
+    opened.set(name, c);
+  }
+  return c;
+}
+/** A cache deleted: opened again (made again) only if it's asked for again. */
+export function forgetCache(name: string): void {
+  opened.delete(name);
+}
+
 /** Files on their way, by address: two asking for one at once share it. */
 const coming = new Map<string, [(b: ArrayBuffer) => void, (e: unknown) => void][]>();
 
@@ -125,8 +140,8 @@ async function fetchOnce(a: FileAsk, o: FetchOptions): Promise<ArrayBuffer> {
   const key = blobKey(a.h);
   const name = cacheOf(a);
   const cache =
-    stores && name && (o.create !== false || (await caches.has(name).catch(() => false)))
-      ? await caches.open(name).catch(() => null)
+    stores && name && (opened.has(name) || o.create !== false || (await caches.has(name).catch(() => false)))
+      ? await openCache(name)
       : null;
   if (cache) {
     // (kept only once checked: what's here is that sha256's)
@@ -172,45 +187,27 @@ async function fetchOnce(a: FileAsk, o: FetchOptions): Promise<ArrayBuffer> {
   if (res.status === 409) throw new StalePack(a.pack);
   if (!res.ok) throw new Error(`Missing sample ${a.file}`);
   const said = res.headers.get('holo-pack-stamp');
-  if (cache && said === a.h && may()) {
-    // the server knows these are that sha256's: kept as they come, and checked as they're read (let go
-    // of again if they aren't, which they are unless the file was written as it was sent)
-    const size = sizeOf(res);
-    await room(size);
-    const put = cache
-      .put(key, res.clone())
-      .catch(() => undefined)
-      .finally(() => freed(size));
-    const bytes = await res.arrayBuffer();
-    if (canCheck() && (await sha256Hex(bytes)) !== a.h) {
-      // (let go of as soon as it's put: never kept under a sha256 that isn't its)
-      await put;
-      await cache.delete(key).catch(() => false);
-      throw new StalePack(a.pack);
-    }
-    return bytes;
-  }
+  // kept as they come (a clone of the response, not a copy made here), unless the server says they're
+  // other bytes; checked as they're read, and let go of again at once if they aren't those
+  const keeping = cache && canCheck() && (said === null || said === a.h) && may() ? cache : null;
+  const size = sizeOf(res);
+  if (keeping) await room(size);
+  const put = keeping
+    ? keeping
+        .put(key, res.clone())
+        .catch(() => undefined)
+        .finally(() => freed(size))
+    : null;
   const bytes = await res.arrayBuffer();
   // (nothing to check them with: a page with no WebCrypto has no cache storage either, nothing kept)
-  if (!canCheck()) return bytes;
-  if ((await sha256Hex(bytes)) !== a.h) {
-    // the server said they're those, and they aren't: its map is asked for again
-    if (said === a.h) throw new StalePack(a.pack);
-    // other bytes than the map says, as the server says (or doesn't know yet): played, kept nowhere
-    return bytes;
+  if (!canCheck() || (await sha256Hex(bytes)) === a.h) return bytes;
+  if (put && keeping) {
+    await put;
+    await keeping.delete(key).catch(() => false);
   }
-  // those bytes, though the server didn't know it yet: kept (a copy: the response is read)
-  if (cache && may()) {
-    const size = bytes.byteLength;
-    await room(size);
-    keep(
-      cache,
-      key,
-      new Response(bytes.slice(0), { headers: { 'content-type': res.headers.get('content-type') ?? 'audio/wav' } }),
-      size,
-      may,
-    );
-  }
+  // the server said they're those, and they aren't (a file written as it was sent): its map is asked for again
+  if (said === a.h) throw new StalePack(a.pack);
+  // other bytes than the map says (a pinned pack installed from a folder of other files): played, kept nowhere
   return bytes;
 }
 

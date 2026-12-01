@@ -656,17 +656,12 @@ export async function buildApp(
   const PACK_FILE_KEPT = 'public, max-age=31536000, immutable';
 
   app.get<{ Params: { pack: string; name: string } }>('/api/packs/:pack/instruments/:name', async (req, reply) => {
-    const instrument = packs.instrument(req.params.pack, req.params.name);
-    if (!instrument) return reply.code(404).send({ error: 'No such instrument' });
     // tagged by its content, so a studio that has it already gets a short answer and no body; with
     // what its files are asked for by (their sha256, where known: nothing waits for one) and its stamp
-    const known = packs.instrumentHashes(req.params.pack, req.params.name);
-    const body = JSON.stringify({
-      ...instrument,
-      ...packs.genOf(req.params.pack),
-      ...(known ? { stamp: known.stamp, hashes: known.hashes } : {}),
-    });
-    const etag = `W/"${createHash('sha256').update(body).digest('base64url').slice(0, 16)}"`;
+    // (made once, and again as more of its pack's files come to be known)
+    const answer = packs.instrumentAnswer(req.params.pack, req.params.name);
+    if (!answer) return reply.code(404).send({ error: 'No such instrument' });
+    const { body, etag } = answer;
     reply.header('etag', etag).header('cache-control', 'no-cache');
     if (req.headers['if-none-match'] === etag) return reply.code(304).send();
     return reply.type('application/json; charset=utf-8').send(body);

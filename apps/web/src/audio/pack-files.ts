@@ -5,7 +5,7 @@
  * the context's rate.
  */
 import type { InstrumentManifest } from '@holo/engine';
-import { fetchPackFile, LEGACY_CLOCK, StalePack } from './pack-fetch.ts';
+import { fetchPackFile, forgetCache, LEGACY_CLOCK, StalePack } from './pack-fetch.ts';
 import { askOf, cacheNamed, LEGACY_CACHE, PACK_META, type PackInstall } from './pack-urls.ts';
 
 /** Sample files on their way at once, the whole library over (a song opens many instruments at once). */
@@ -165,6 +165,7 @@ export async function forgetPackFiles(pack: string): Promise<number> {
   const meta = 'caches' in globalThis ? await caches.open(PACK_META).catch(() => null) : null;
   for (const c of await packCaches())
     if (c.pack === pack) {
+      forgetCache(c.name);
       if (await caches.delete(c.name).catch(() => false)) n++;
       await meta?.delete(goneKey(c.name)).catch(() => false);
     }
@@ -198,6 +199,7 @@ async function tendCaches(listed: ReadonlyMap<string, string>): Promise<void> {
       if (!Number.isFinite(since) || since <= 0) await meta.put(goneKey(c.name), new Response(String(now)));
       else if (now - since > (gen === undefined ? ABSENT_KEPT : OTHER_KEPT)) {
         letGo(c.pack);
+        forgetCache(c.name);
         await caches.delete(c.name);
         await meta.delete(goneKey(c.name));
         continue;

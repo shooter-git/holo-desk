@@ -395,6 +395,26 @@ describe('what a page holds of an instrument', () => {
   });
 });
 
+describe('an instrument’s map, as a device asks for it', () => {
+  it('is made once, and again only once more of its pack is known, or its uid written', async () => {
+    const dataDir = scratch();
+    own(dataDir, 'mine-x', 'AAAA', { uid: false });
+    const lib = new Packs(join(dataDir, 'packs'), { hashAfterMs: 60_000 });
+    const a = lib.instrumentAnswer('mine-x', 'keys');
+    expect(lib.instrumentAnswer('mine-x', 'keys')).toBe(a);
+    expect(JSON.parse(String(a?.body ?? '{}')).hashes).toEqual({});
+    // (a file asked for by a sha256 it isn't: read through now, and known from then on)
+    expect(await lib.ask('mine-x', 'Keys/k.wav', 'f'.repeat(64))).toMatchObject({ refuse: true });
+    const b = lib.instrumentAnswer('mine-x', 'keys');
+    expect(b?.etag).not.toBe(a?.etag);
+    expect(JSON.parse(String(b?.body ?? '{}')).hashes).toEqual({ 'Keys/k.wav': sha('AAAA') });
+    lib.keptUid('mine-x', 'e'.repeat(32));
+    expect(JSON.parse(String(lib.instrumentAnswer('mine-x', 'keys')?.body ?? '{}')).uid).toBe('e'.repeat(32));
+    expect(lib.instrumentAnswer('mine-x', 'nothing')).toBeNull();
+    lib.close();
+  });
+});
+
 describe('a pinned pack’s files', () => {
   it('are known by their pinned sha256: the lock’s map, or the older one it was installed from', () => {
     const dataDir = scratch();
@@ -490,32 +510,24 @@ describe('a pack’s files, as the server gives them', () => {
     const packs = server.services.packs;
     try {
       const get = (url: string) => server.app.inject({ method: 'GET', url });
-      // a pinned pack's file: not read through as it's asked for (the device checks it); its sha256 said
-      // and kept for good once the background has
+      // a pinned pack's file: never read through for it (the device checks what it gets), so neither said
+      // nor kept for good, its own bytes or other ones (a pack installed from a folder of other files)
       const inst = (await get('/api/packs/pinned-x/instruments/i0')).json() as { hashes: Record<string, string> };
       expect(inst.hashes).toEqual({ 'Keys/a.wav': sha('A') });
-      const first = await get(`/packs/pinned-x/files/Keys/a.wav?h=${sha('A')}`);
-      expect([first.statusCode, first.headers['cache-control'], first.headers['holo-pack-stamp']]).toEqual([
-        200,
-        'no-cache',
-        undefined,
-      ]);
+      for (const [file, h] of [
+        ['a', sha('A')],
+        ['wrong', sha('W')],
+      ]) {
+        const r = await get(`/packs/pinned-x/files/Keys/${file}.wav?h=${h}`);
+        expect([r.statusCode, r.headers['cache-control'], r.headers['holo-pack-stamp']]).toEqual([
+          200,
+          'no-cache',
+          undefined,
+        ]);
+      }
       expect((await get(`/packs/pinned-x/files/Keys/a.wav?h=${sha('B')}`)).statusCode).toBe(409);
-      await get(`/packs/pinned-x/files/Keys/wrong.wav?h=${sha('W')}`);
+      // (and nothing of it read in the background: below, only the pack of your own's hashes are kept)
       await packs.hasher.idle();
-      const ok = await get(`/packs/pinned-x/files/Keys/a.wav?h=${sha('A')}`);
-      expect([ok.statusCode, ok.headers['cache-control'], ok.headers['holo-pack-stamp']]).toEqual([
-        200,
-        'public, max-age=31536000, immutable',
-        sha('A'),
-      ]);
-      // a file whose bytes aren't its pinned sha256's (installed from a folder of other files): said, not kept for good
-      const wrong = await get(`/packs/pinned-x/files/Keys/wrong.wav?h=${sha('W')}`);
-      expect([wrong.statusCode, wrong.headers['cache-control'], wrong.headers['holo-pack-stamp']]).toEqual([
-        200,
-        'no-cache',
-        sha('NOT-THE-PINNED-BYTES'),
-      ]);
       // a pack of your own's: by its bytes' sha256, as its map says once known; its space listed with its address
       const mine = (await get('/api/packs/mine-x/instruments/keys')).json() as { hashes: Record<string, string> };
       expect(mine.hashes).toEqual({ 'Keys/k.wav': sha('OLD-INSTALL-BYTES') });
@@ -548,7 +560,7 @@ describe('a pack’s files, as the server gives them', () => {
       await server.app.close();
     }
     // what was worked out kept beside the packs (never in them), by path in the pack
-    expect(readdirSync(join(dataDir, 'pack-hashes')).sort()).toEqual(['mine-x.jsonl', 'pinned-x.jsonl']);
+    expect(readdirSync(join(dataDir, 'pack-hashes')).sort()).toEqual(['mine-x.jsonl']);
     expect(readFileSync(join(dataDir, 'pack-hashes', 'mine-x.jsonl'), 'utf8')).toContain('"Keys/k.wav"');
   });
 

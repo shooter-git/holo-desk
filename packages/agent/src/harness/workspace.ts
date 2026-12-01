@@ -1,5 +1,6 @@
 /**
- * A thread's workspace: one folder per conversation, `${XDG_CACHE_HOME:-~/.cache}/holo/agent/<thread>`,
+ * A thread's workspace: one folder per conversation, `${XDG_CACHE_HOME:-~/.cache}/holo/agent/<thread>`
+ * (an installed copy's own `agent` folder instead: HOLO_AGENT_DIR, so uninstalling it takes them too),
  * mode 0700, outside every repository so a harness's sessions there never mix with the user's own.
  * It stays as long as the thread does (the harnesses find their sessions by it, Cursor's and
  * Antigravity's private homes live in it), and holds:
@@ -14,11 +15,13 @@
  */
 import { chmodSync, lstatSync, mkdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { THREAD } from './types.ts';
 
-/** Where every thread's workspace is. */
+/** Where every thread's workspace is: HOLO_AGENT_DIR (an absolute path) if it's set, else the user's cache. */
 export function agentRoot(env: NodeJS.ProcessEnv = process.env): string {
+  const own = env.HOLO_AGENT_DIR?.trim();
+  if (own && isAbsolute(own)) return own;
   const cache = env.XDG_CACHE_HOME?.trim() || join(env.HOME?.trim() || homedir(), '.cache');
   return join(cache, 'holo', 'agent');
 }

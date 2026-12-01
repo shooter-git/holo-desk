@@ -15,6 +15,8 @@
  *   holo.env              the settings HO[LO] runs with (HOLO_INSTALL=installer, HOLO_DATA_DIR, …)
  *   logs/                 host.log, server.log, runner.log, rotated
  *   engine/               HO[LO] Engine
+ *   agent/                the agent's workspaces, one per conversation (HOLO_AGENT_DIR; a copy installed
+ *                         before there was one keeps them in the user's cache, where they were)
  *   data/, creations/     songs, packs and keys (kept when HO[LO] is uninstalled, unless asked)
  *
  * Only Node's own modules here: the supervisor imports this, and must start whatever else is broken.
@@ -47,6 +49,8 @@ export interface Layout {
   data: string;
   creations: string;
   engine: string;
+  /** The agent's workspaces. */
+  agent: string;
   /** A version's folder. */
   version(v: string): string;
   /** A Node version's folder. */
@@ -71,6 +75,7 @@ export function layout(home: string): Layout {
     data: join(home, 'data'),
     creations: join(home, 'creations'),
     engine: join(home, 'engine'),
+    agent: join(home, 'agent'),
     version: (v) => join(home, 'versions', v),
     nodeDir: (v) => join(home, 'node', v),
     node: (v, platform = process.platform) =>

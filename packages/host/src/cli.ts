@@ -32,7 +32,7 @@ export const HOST_HELP = `holo host: HO[LO] installed on this computer
                                       itself every 15 minutes); one that didn't start before is tried again
   holo host rollback                  go back to the version before
   holo host open                      open the studio in its own window (started first if it isn't running)
-  holo host uninstall [--delete-data] [--yes]
+  holo host uninstall [--delete-data] [--yes] [--pause]
                                       take HO[LO] off this computer; your songs stay unless --delete-data
   holo host install --version V --node N [--engine-zip FILE] [--no-start] [--no-open]
                                       set HO[LO] up here (the installer runs this once it has downloaded it)
@@ -248,6 +248,7 @@ export async function hostCommand(args: string[], home = holoHome()): Promise<nu
       return uninstallHost(home, {
         deleteData: rest.includes('--delete-data') ? true : rest.includes('--keep-data') ? false : undefined,
         yes: rest.includes('--yes'),
+        pause: rest.includes('--pause'),
       });
     case 'open':
       return openHost(home);

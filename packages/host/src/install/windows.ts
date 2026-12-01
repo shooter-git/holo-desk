@@ -179,7 +179,8 @@ export function uninstallValues(
     URLInfoAbout: 'https://github.com/shooter-git/holo-desk',
     InstallLocation: home,
     ...(icon ? { DisplayIcon: icon } : {}),
-    UninstallString: `${holo} host uninstall`,
+    // (its window closes as it ends: --pause keeps it open until Enter, for what it said to be read)
+    UninstallString: `${holo} host uninstall --pause`,
     QuietUninstallString: `${holo} host uninstall --yes`,
     NoModify: 1,
     NoRepair: 1,
@@ -210,16 +211,28 @@ export function removeUninstall(names: WindowsNames = NAMES): void {
 }
 
 /**
- * The version the entry in Installed apps shows, kept to the one running: only when that entry is this
+ * The entry in Installed apps kept to the copy that runs: its version, and the commands it runs (so a
+ * copy installed before a change to them gets it with its next update). Only when that entry is this
  * copy's (its InstallLocation is `home`), never another install's (or a test's).
  */
-export function setDisplayVersion(home: string, version: string, names: WindowsNames = NAMES): void {
+export function refreshUninstallEntry(home: string, version: string, names: WindowsNames = NAMES): void {
+  const v = uninstallValues(home, version, 0, null);
   powershell(
     `$k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($env:HOLO_KEY, $true)
 if (-not $k) { exit 0 }
-if ([string]$k.GetValue('InstallLocation', '') -ieq $env:HOLO_HOME_DIR) { $k.SetValue('DisplayVersion', $env:HOLO_VERSION) }
+if ([string]$k.GetValue('InstallLocation', '') -ieq $env:HOLO_HOME_DIR) {
+  $k.SetValue('DisplayVersion', $env:HOLO_VERSION)
+  $k.SetValue('UninstallString', $env:HOLO_UNINSTALL)
+  $k.SetValue('QuietUninstallString', $env:HOLO_QUIET_UNINSTALL)
+}
 $k.Close()`,
-    { HOLO_KEY: UNINSTALL + names.uninstallKey, HOLO_HOME_DIR: home, HOLO_VERSION: version },
+    {
+      HOLO_KEY: UNINSTALL + names.uninstallKey,
+      HOLO_HOME_DIR: home,
+      HOLO_VERSION: version,
+      HOLO_UNINSTALL: String(v.UninstallString),
+      HOLO_QUIET_UNINSTALL: String(v.QuietUninstallString),
+    },
   );
 }
 

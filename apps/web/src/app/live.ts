@@ -62,6 +62,7 @@ import {
 import { answerAgentRequest } from './agent-studio.ts';
 import { goTo } from './agent-view.ts';
 import { captured, heardBy } from './capture.ts';
+import { deviceLabel } from './device-name.ts';
 import { PlayedMemory } from './played.ts';
 import { store, toast } from './store.ts';
 
@@ -99,20 +100,11 @@ function deviceKind(): 'phone' | 'tablet' | 'computer' {
   return /iPhone|Android.+Mobile/.test(ua) ? 'phone' : /iPad|Android/.test(ua) ? 'tablet' : 'computer';
 }
 
-/** This device's name for the others: the one set in Settings › General, or the browser and kind. */
+/** This device's name for the others: the one set in Settings › General, or its browser and device (device-name.ts). */
 export function device(): string {
   const named = store.get().deviceName.trim();
   if (named) return named;
-  const ua = navigator.userAgent;
-  const kind = deviceKind();
-  const browser = /Edg\//.test(ua)
-    ? 'Edge'
-    : /Firefox\//.test(ua)
-      ? 'Firefox'
-      : /Chrome\//.test(ua)
-        ? 'Chrome'
-        : 'Safari';
-  return `${browser} on a ${kind}`;
+  return deviceLabel(navigator.userAgent, navigator.maxTouchPoints ?? 0);
 }
 
 /**

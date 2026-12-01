@@ -6,6 +6,7 @@ import {
   describeProject,
   formatNotation,
   formatParam,
+  isDrumTrack,
   MIC_OFF,
   micParam,
   newAudioTrack,
@@ -139,6 +140,36 @@ describe('MIDI files and validation', () => {
       [PPQ * 3, 0],
     ]);
     expect(notes?.cc.pb).toEqual([[PPQ, 4096]]);
+  });
+  it('puts drums on channel 10, as General MIDI does, and the rest around it; and reads them back as drums', () => {
+    const project = newProject('Band');
+    const notes = parseNotation('C4:1', { unit: PPQ, velocity: 90 });
+    const withNotes = (name: string, instrument: Parameters<typeof newTrack>[1]) => {
+      const t = newTrack(name, instrument, '#fff');
+      t.regions = [{ ...newRegion(0, PPQ * 4), notes }];
+      return t;
+    };
+    project.tracks = [
+      withNotes('Keys', { type: 'synth', preset: 'Soft Keys' }),
+      withNotes('Beat', { type: 'synth', preset: 'Drum Synth' }),
+      withNotes('Bass', { type: 'synth', preset: 'Analog Bass' }),
+      withNotes('Kit', { type: 'sampler', pack: 'salamander-drums', name: 'kit' }),
+    ];
+    const file = readMidi(writeMidi(project));
+    expect(file.tracks.map((t) => [t.name, t.channel])).toEqual([
+      ['Keys', 0],
+      ['Beat', 9],
+      ['Bass', 1],
+      ['Kit', 9],
+    ]);
+    const back = projectFromMidi(file, 'x');
+    expect(back.tracks.map((t) => (t.instrument.type === 'synth' ? t.instrument.preset : t.instrument.type))).toEqual([
+      'Soft Keys',
+      'Drum Synth',
+      'Soft Keys',
+      'Drum Synth',
+    ]);
+    expect(project.tracks.map(isDrumTrack)).toEqual([false, true, false, true]);
   });
   it('accepts its own sessions and rejects other JSON', () => {
     const project = newProject('Valid');

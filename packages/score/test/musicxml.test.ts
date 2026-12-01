@@ -148,6 +148,33 @@ describe('MusicXML', () => {
   });
 });
 
+describe('the tempo, in a file for another program', () => {
+  it('plays at the song’s tempo where no mark shows it, and reads back with no mark', () => {
+    const p = newProject('Slow');
+    p.tempo = [{ tick: 0, bpm: 84 }];
+    const t = p.tracks[0];
+    if (!t) throw new Error('no track');
+    t.regions = [{ ...newRegion(0, PPQ * 4), notes: [{ t: 0, d: PPQ, p: 60, v: 90 }] }];
+    const doc = notate(p);
+    // the score shows no mark: the song has none
+    expect(doc.bars[0]?.tempos).toEqual([]);
+    const xml = toMusicXml(doc);
+    expect(xml).toContain('<sound tempo="84"/>');
+    expect(xml).not.toContain('<metronome>');
+    const back = readMusicXml(xml).project;
+    expect(back.tempo[0]).toEqual({ tick: 0, bpm: 84 });
+    expect(notate(back).bars[0]?.tempos).toEqual([]);
+  });
+
+  it('writes a mark the song has once, as the mark', () => {
+    const p = newProject('Marked');
+    p.tempo = [{ tick: 0, bpm: 96, text: 'Andante', mm: true }];
+    const xml = toMusicXml(notate(p));
+    expect(xml.match(/<sound tempo=/g)).toHaveLength(1);
+    expect(xml).toContain('<per-minute>96</per-minute>');
+  });
+});
+
 describe('MusicXML from elsewhere', () => {
   it('reads a score as another program writes it', () => {
     const xml = `<?xml version="1.0" encoding="UTF-8"?>

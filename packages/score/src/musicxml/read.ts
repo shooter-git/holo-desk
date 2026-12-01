@@ -313,7 +313,8 @@ export function readMusicXml(source: string, fallbackTitle = 'Imported'): Import
             }
             break;
           case 'sound':
-            sound(e, start + cursor);
+            // at the very start of the first bar (a pickup's too): the song's from its start, as a key is
+            sound(e, mi === 0 && cursor === 0 ? 0 : start + cursor);
             break;
           case 'note': {
             const isChord = !!child(e, 'chord');
@@ -513,8 +514,9 @@ export function readMusicXml(source: string, fallbackTitle = 'Imported'): Import
       if (words && !isJump(words)) marks.push({ t: at, k: above ? 'text' : 'expr', v: words, ...st });
     }
 
+    // (a <sound> of its own, outside a direction: the tempo, with no mark written to show it)
     function sound(e: XmlNode, at: number) {
-      if (e.attrs.tempo && firstPart) tempo.push({ tick: at, bpm: Number(e.attrs.tempo), mm: true });
+      if (e.attrs.tempo && firstPart) tempo.push({ tick: at, bpm: Number(e.attrs.tempo) });
       jumps(e, at, '');
     }
 

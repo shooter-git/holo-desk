@@ -232,6 +232,9 @@ function measure(doc: ScoreDoc, part: Part, bar: Bar, first: boolean, drumPart: 
   }
   if (attrs.length) out.push(`<attributes>${attrs.join('')}</attributes>`);
   if (first) {
+    // the song's tempo where no mark says it (a score shows none, but another program plays at it)
+    if (bar === doc.bars[0] && doc.tempo !== undefined && !bar.tempos.some((t) => t.tick <= bar.start))
+      out.push(`<sound tempo="${Math.round(doc.tempo * 100) / 100}"/>`);
     for (const t of bar.tempos) {
       const words = t.text ? `<direction-type><words>${esc(t.text)}</words></direction-type>` : '';
       const mm = t.mm

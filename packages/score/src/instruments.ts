@@ -3,7 +3,7 @@
  * the bass clef, a clarinet a tone above how it sounds, a kit on a drum staff. Read from the track's
  * name and its instrument, so it works for whatever is loaded.
  */
-import type { Track } from '@holo/session';
+import { isDrumTrack, type Track } from '@holo/session';
 
 export interface PartDefaults {
   staves: number;
@@ -73,13 +73,9 @@ const RULES: Rule[] = [
   { match: /\bbass\b/i, clefs: ['F'] },
 ];
 
-/** Whether a track plays drums (each key a sound, not a pitch). */
+/** Whether a track plays drums (each key a sound, not a pitch): the session's own test, as its MIDI files use. */
 export function isDrums(track: Track): boolean {
-  if (track.score?.drums) return true;
-  const i = track.instrument;
-  if (i.type === 'synth' && i.preset === 'Drum Synth') return true;
-  const pack = i.type === 'sampler' || i.type === 'performance' ? `${i.pack}/${i.name}` : '';
-  return /kit|drum|perc/i.test(pack) || /\b(drums?|kit|percussion)\b/i.test(track.name);
+  return isDrumTrack(track);
 }
 
 export function partDefaults(track: Track, pitches: readonly number[]): PartDefaults {

@@ -88,7 +88,16 @@ export function notate(project: Project, opts: NotateOptions = {}): ScoreDoc {
     parts.push(part);
     staffNumber += part.staves.length + (part.tab ? 1 : 0);
   }
-  return { title: project.title, credits: project.score ?? {}, bars, parts, refs, warnings };
+  const start = project.tempo[0];
+  return {
+    title: project.title,
+    credits: project.score ?? {},
+    bars,
+    parts,
+    refs,
+    warnings,
+    ...(start && start.tick === 0 ? { tempo: start.bpm } : {}),
+  };
 }
 
 // ---- bars ----

@@ -48,6 +48,9 @@ export function readJsonEntry(zip: ZipFile, entry: ZipEntry, cap: number, what: 
   }
 }
 
+/** The name moveInto gives a copy it makes beside where it goes (one a stop cut short is removed at start: song-file.ts). */
+export const MOVING = /^\.moving-[0-9a-f]{12}$/;
+
 /**
  * A file or folder moved to where it goes: renamed, or (another disk: a data folder's packs kept
  * elsewhere) copied beside it under a name of its own first, then renamed, so it's never half there.
@@ -78,10 +81,10 @@ export async function moveInto(
     cpSync(from, beside, { recursive: true });
     rename(beside, to);
   } catch (copying) {
-    rmSync(beside, { recursive: true, force: true });
+    rmSync(beside, { recursive: true, force: true, maxRetries: 3 });
     throw copying;
   }
-  rmSync(from, { recursive: true, force: true });
+  rmSync(from, { recursive: true, force: true, maxRetries: 3 });
 }
 
 const turns = new Map<string, Promise<void>>();

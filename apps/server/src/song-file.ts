@@ -33,7 +33,6 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
-  renameSync,
   rmSync,
   statfsSync,
   statSync,
@@ -46,19 +45,31 @@ import type { FastifyInstance } from 'fastify';
 import { cleanDetail, DETAIL_MAX, type SongDetails, type Store } from './db.ts';
 import { isUpload } from './pack-import.ts';
 import { shippedMaps } from './pack-install.ts';
+import { packIdsNamed, withPackIds } from './pack-refs.ts';
 import type { Packs } from './packs.ts';
-import { NO_ROOM, NOT_A_SONG, packsTurn, pointsOutside, readJsonEntry, SongFileError } from './song-file-shared.ts';
+import {
+  MOVING,
+  moveInto,
+  NO_ROOM,
+  NOT_A_SONG,
+  packsTurn,
+  pointsOutside,
+  readJsonEntry,
+  SongFileError,
+} from './song-file-shared.ts';
 import {
   type CarriedContents,
   type CarriedPack,
+  type HashedHere,
+  lookAtCarriedPacks,
   type OwnPack,
   type PackPlacement,
   type PackPlan,
-  packIdsNamed,
+  type PlaceOptions,
+  placeCarriedPacks,
   planOwnPacks,
   readCarriedPacks,
-  stageCarriedPacks,
-  withPackIds,
+  unpackCarriedPacks,
 } from './song-packs.ts';
 import { extractEntry, openZip, type ZipEntry, type ZipFile, zipEntries } from './zip-read.ts';
 
@@ -437,6 +448,21 @@ export function songFileRoutes(app: FastifyInstance, deps: SongFileDeps): void {
   const free = deps.free ?? ((dir: string) => Number(statfsSync(dir).bavail) * Number(statfsSync(dir).bsize));
   const root = join(deps.dataDir, '.song-files');
   rmSync(root, { recursive: true, force: true });
+  // a pack's copy a stop cut short on its way in (another disk's: moveInto), left beside the packs
+  const packsDir = join(deps.dataDir, 'packs');
+  if (existsSync(packsDir))
+    for (const name of readdirSync(packsDir))
+      if (MOVING.test(name)) rmSync(join(packsDir, name), { recursive: true, force: true, maxRetries: 3 });
+  // the packs each song saved before the store kept them names, worked out a few at a time in the
+  // background (what an import asks of the songs here: Store.namesPack)
+  const index = () => {
+    try {
+      if (deps.store.indexPacks(4) > 0) setTimeout(index, 10).unref();
+    } catch {
+      // (the store closed: the server is stopping)
+    }
+  };
+  setTimeout(index, 10).unref();
   const catalog = deps.catalog ?? ((id: string) => Boolean(shippedMaps()?.lock.packs[id]));
   const library = deps.packs;
   const own = (id: string): OwnPack | null => (library && !catalog(id) ? library.loaded(id) : null);
@@ -522,9 +548,6 @@ export function songFileRoutes(app: FastifyInstance, deps: SongFileDeps): void {
       const got = await saveCapped(req.body, file, limits.bytes);
       uploading = false;
       if (!got) throw new SongFileError(NOT_A_SONG);
-      // one import at a time here, from reading it to saving its song: where its packs go is decided on
-      // what's there, and stays so until they're in
-      endTurn = await packsTurn(deps.dataDir);
       const zip = openZip(file);
       let contents: SongFileContents;
       try {
@@ -552,26 +575,29 @@ export function songFileRoutes(app: FastifyInstance, deps: SongFileDeps): void {
           throw new SongFileError(`This song file is damaged (${entry.name})`);
         }
       }
-      // its packs of your own: unpacked beside it too, and where each goes here decided
+      // its packs of your own: unpacked and hashed beside it too, before the packs here are looked at
       if (contents.packs.length && !library)
         throw new SongFileError('This HO[LO] can’t take the packs this song carries');
-      const placing = library
-        ? await stageCarriedPacks(file, contents.packs, {
-            work: dir,
-            packsDir: join(deps.dataDir, 'packs'),
-            packs: library,
-            catalog,
-            namedBySong: packIdsNamed(contents.project),
-            namedHere: () => {
-              const named = new Set<string>();
-              for (const row of deps.store.list()) {
-                const song = deps.store.get(row.id);
-                if (song) for (const pack of packIdsNamed(song)) named.add(pack);
-              }
-              return named;
-            },
-          })
-        : null;
+      const carried = library ? await unpackCarriedPacks(file, contents.packs, dir) : [];
+      let placing: PackPlacement | null = null;
+      if (library && carried.length) {
+        const hashed: HashedHere = new Map();
+        const choose: PlaceOptions = {
+          packsDir,
+          packs: library,
+          catalog,
+          namedBySong: packIdsNamed(contents.project),
+          // the songs here naming it: what the store keeps of each song's packs (none read whole)
+          namedHere: (pack) => deps.store.namesPack(pack),
+          hashed,
+        };
+        // a first look (the files here it compares hashed now), then the packs' turn, from deciding where
+        // its packs go (the folder looked at again: it may have changed) to saving its song
+        await lookAtCarriedPacks(carried, choose);
+        endTurn = await packsTurn(deps.dataDir);
+        placing = await placeCarriedPacks(carried, choose);
+        placed = placing;
+      }
       const now = new Date().toISOString();
       const renamed = withPackIds(withAudioIds(contents.project, ids), placing?.renamed ?? new Map());
       const project = parseProject({
@@ -586,14 +612,15 @@ export function songFileRoutes(app: FastifyInstance, deps: SongFileDeps): void {
       });
       // put in place only now, the packs first: the song that plays them is saved right after
       await placing?.commit();
-      placed = placing;
       if (contents.audio.size) {
         mkdirSync(dirname(audioDir), { recursive: true });
-        renameSync(staged, audioDir);
+        await moveInto(staged, audioDir);
       }
       const done = deps.store.save(project, null, 'import');
       if (!done) throw new SongFileError('The song couldn’t be saved');
       saved = true;
+      endTurn?.();
+      endTurn = null;
       // the artist and album it carried, as any are kept (nothing undoes the song now if they can't be)
       const details = contents.header.details;
       const detail = (v: unknown) =>
@@ -612,8 +639,8 @@ export function songFileRoutes(app: FastifyInstance, deps: SongFileDeps): void {
         .send(done);
     } catch (err) {
       if (!saved) {
-        rmSync(audioDir, { recursive: true, force: true });
-        placed?.undo();
+        rmSync(audioDir, { recursive: true, force: true, maxRetries: 3 });
+        await placed?.undo();
       }
       // (refused while it was still arriving: too big, no room, cut short. The rest of it isn't wanted on
       // this connection, and the one sending learns now rather than once it's all sent)
@@ -622,7 +649,7 @@ export function songFileRoutes(app: FastifyInstance, deps: SongFileDeps): void {
       throw err;
     } finally {
       endTurn?.();
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
     }
   });
 }

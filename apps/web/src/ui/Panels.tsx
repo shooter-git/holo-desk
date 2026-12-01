@@ -709,7 +709,8 @@ export function LibraryPanel({ overlay = false, full = false }: { overlay?: bool
   const importPack = async (f: File) => {
     setImporting(true);
     try {
-      const res = await fetch(`/api/packs/import?name=${encodeURIComponent(f.name.replace(/\.zip$/i, ''))}`, {
+      const name = encodeURIComponent(f.name.replace(/\.zip$/i, ''));
+      const res = await fetch(`/api/packs/import?name=${name}&file=${encodeURIComponent(f.name)}`, {
         method: 'POST',
         headers: { 'content-type': 'application/zip' },
         body: f,

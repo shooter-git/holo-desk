@@ -573,7 +573,9 @@ export async function buildApp(
   app.addContentTypeParser(['application/zip', 'application/x-zip-compressed'], (_req, payload, done) =>
     done(null, payload),
   );
-  app.post<{ Querystring: { name?: string; license?: string } }>('/api/packs/import', async (req, reply) => {
+  /** A pack's ZIP: the name it's given, its license, and the upload's own file name (what it came from). */
+  type PackUpload = { Querystring: { name?: string; license?: string; file?: string } };
+  app.post<PackUpload>('/api/packs/import', async (req, reply) => {
     // (a body of another kind isn't streamed here: refused before anything is made)
     if (!isUpload(req.body)) return reply.code(415).send({ error: 'A pack is sent as a ZIP (application/zip)' });
     // unpacked beside the packs (on the same disk), so its samples are hard-linked into the pack, not copied
@@ -589,8 +591,11 @@ export async function buildApp(
       const endTurn = await packsTurn(config.dataDir);
       let pack: Pack;
       try {
+        const name = req.query.name?.trim() || 'Imported pack';
         pack = importFolder(unpacked, packsDir, {
-          name: req.query.name?.trim() || 'Imported pack',
+          name,
+          // (not the folder it was unpacked in here: two packs from that would look alike)
+          from: basename(req.query.file?.trim() ?? '').slice(0, 200) || `${name}.zip`,
           ...(req.query.license ? { license: req.query.license } : {}),
         });
         packs.scan();

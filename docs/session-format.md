@@ -426,9 +426,9 @@ audio/aud_….wav           each file the song plays: those it lists in `files`,
                           stored (not compressed)
 packs/<id>/holo-pack.json a pack of your own the song plays: its map, with only the instruments and
                           spaces the song plays of it
-packs/<id>/files/…        exactly the files those name, at their paths in the pack (every zone: release,
-                          round-robin and microphone ones too; a Performance instrument's files; a
-                          space's response), stored
+packs/<id>/files/…        exactly the files those name, at their paths in the pack as every computer
+                          keeps them (every zone: release, round-robin and microphone ones too; a
+                          Performance instrument's files; a space's response), stored
 ```
 
 A pack of your own is one you imported (**Library › Import a sample pack**, `pnpm packs import`: SFZ,
@@ -437,10 +437,20 @@ instrument of it its tracks and their articulations play, the kits its Drum Repl
 responses its Space Designers and Shimmers play (`songInstruments` and `songImpulseFiles` in
 `packages/music/src/packs.ts`). HO[LO]'s own packs (`packs.lock.json`) never go in: the studio offers to
 install those. `missing` under a pack lists files its map names that weren't there to send; they play
-without them there too. A pack's map carries its `uid` when it has one (every pack of your own an import
-has made since song files carried packs: which pack it is, whatever its id). A song file carries at most
-100 packs, their maps 32 MB together; a song past that, or past 10,000 files or a 32 MB list of them,
-isn't written (413, with why), so a file HO[LO] writes is one it reads.
+without them there too. A pack's map always says which pack it is (`uid`): its own (every pack of your
+own an import has made since song files carried packs has one), or for one imported before that, one
+worked out from its install here (its id and its folder's birth time and inode, hashed: the same at every
+export from that install, another for another; nothing is written to the pack). Each file goes in at its
+path as every computer keeps it (`portablePaths` in `apps/server/src/pack-import.ts`, worked out over the
+whole pack, so a file's path is the same whatever song carries it): what Windows refuses in a name made
+`_` (`Riser?.wav`: `Riser_.wav`), a part's dots and spaces at its end dropped, a device's name followed
+by `_` (`Aux`: `Aux_`), one of two paths that are one file on Windows or macOS numbered (`a-2.wav`), a
+path past 1024 characters made short. The map says those paths; the pack here is never changed (a pack
+imported since is written with such paths already). Words longer than a map holds are cut, ending `…` (a
+title past 200 characters, a license past 2000). A song file carries at most 100 packs, their maps 32 MB
+together; a song past that, or past 10,000 files or a 32 MB list of them, isn't written (413, with
+why), so a file HO[LO] writes is one it reads. Whatever pack of your own this HO[LO] imports goes into a
+song file and plays the same, to the sample, on the computer that takes it in.
 
 Nothing else goes in: no bounces, no history, no conversation with the agent. A song file is at most
 4 GB: a song whose audio and samples come to more isn't written as one (413, and
@@ -454,18 +464,25 @@ are files of the song's), no `origin` and no
 track's `origin` (those creations are the other computer's), the artist and album it carried, kept as
 **Details** keeps them. Each pack of your own it carries becomes one of yours here: its `source` is
 "imported" whatever its map said, and its id starts `mine-` as every pack of your own's does (one that
-doesn't, or has other characters, is made one: `mine.x` becomes `mine-x`, `Foo` `mine-foo`). Under that id
-it's installed when no pack or folder here has it (case and trailing dots aside, as Windows and macOS
-see names). When the pack here of that id is the same pack, what it lacks is added to it: the same
-`uid`, or where either has none the same name, credit and license; and nothing conflicting (an
-instrument or space of the same name mapped otherwise, a file at the same path with other bytes by
-sha256, or a file the pack here names but lacks, which would change what its songs play). Otherwise
-it's installed under the first free `<id>-2`, `<id>-3`…: never an id HO[LO] pins, one the song names for
-something else, or (unless it's installed) one a song here names. Every place the song names the pack is
+doesn't, or has other characters, is made one: `mine.x` becomes `mine-x`, `Foo` `mine-foo`). When a pack here under that id, or under `<id>-2`, `<id>-3`…, is the same pack, what it lacks is added
+to it. The same pack: where the pack here has a `uid`, the same one; where it has none (imported before
+there were uids), one that something carried is in already, the same (an instrument or space of the same
+name mapped alike, or a file at the same path with the same bytes by sha256); and either way nothing
+conflicting (an instrument or space of the same name mapped otherwise, a file at the same path with
+other bytes, a file one of the pack's is on Windows or macOS, or a file the pack here names but lacks,
+which would change what its songs play). Otherwise it's installed under the first of those ids that's
+free, with the carried `uid` (so the next song from that computer finds it): no pack or folder here has it
+(case and trailing dots aside, as Windows and macOS see names), and it's never an id HO[LO] pins, one the
+song names for something else, or one a song here names (none in the bin). That last holds for the
+pack's own id too: a song here whose pack of that id is gone stays silent where it was, rather than
+starting to play the carried pack, which goes in under `<id>-2`. Every place the song names the pack is
 changed to its id here: its tracks' and articulations' instruments, its Drum Replacers' kits, its
 spaces' responses (`settings.ir`, `ir1`…). Nothing already there is changed or removed (a pack added to
-only gains instruments, spaces and files). One import runs at a time per data folder, from deciding
-where its packs go to saving its song, as does a pack's import or removal in the Library. The answer
+only gains instruments, spaces and files). Its files are unpacked and hashed first; then one import runs
+at a time per data folder, from deciding where its packs go (on what's there then) to saving its song, as
+does a pack's import or removal in the Library (an import that carries no packs waits for none). The
+folder of a pack to install is made as it's chosen, so another process (`pnpm packs import`) never
+takes it meanwhile; one taken first is passed over for the next id. The answer
 says how many packs of your own it installed or added to (`holo-own-packs`; none when all it carries was
 here already), as the studio and `holo import-song` do ("1 pack of your own"). HO[LO]'s packs it plays
 that aren't installed are said in the studio, which offers to install them.
@@ -483,11 +500,13 @@ A carried pack's map (its CRC matched; no more than 100 packs, and 32 MB of maps
 one, as the engine and the studio read it (`apps/server/src/song-packs.ts`): its id the one the file
 says; each instrument's name, title and category words; its microphones, pads and zones lists of what
 they are; every setting of the type it is and within what a real pack has (keys and velocities whole
-numbers 0 to 127, a zone's gain −120 to 72 dB, its rate 1 to 768 kHz, offsets from 0 to 4 GB, a pad's
+numbers 0 to 127, a zone's root −1000 to 1000 and its gain −1000 to 72 dB, its rate 1 to 768 kHz,
+offsets from 0 to 4 GB, a pad's
 settings within its knobs, a Performance row's sample one of its files, and so on); every file it
 names a sample (WAV, FLAC, OGG, MP3) at a path that's the same file on every computer (no `..`, `.` or
-empty part, no `/` or drive at the start, no `\`, none of `:*?"<>|`, no part ending in a dot or a
-space, no device name such as `NUL` or `COM1`, and no two paths that differ only by case); no two
+empty part, no `/` or drive at the start, no `\` or control character, none of `:*?"<>|`, no part
+ending in a dot or a space, no device name such as `NUL` or `COM1`, at most 1024 characters, and no two
+paths that differ only by case); no two
 instruments, spaces or microphones of one name. Anything else refuses the whole file with what's wrong;
 a pack of yours that couldn't be read back is refused at export instead (409), with why. Only the packs
 the song plays, and only what it plays of them, are taken; each file they name must be in the file,

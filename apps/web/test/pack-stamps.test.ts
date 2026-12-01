@@ -57,6 +57,8 @@ const unknown = new Set<string>();
 /** A file written while it's sent: these bytes go instead, said as the ones it had. */
 const writtenMeanwhile = new Map<string, Uint8Array>();
 const asked: string[] = [];
+/** The headers each was asked with. */
+const askedWith: Record<string, string>[] = [];
 let hold: Promise<void> | null = null;
 const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 const tagOf = (b: Uint8Array) => `W/"${sha(b).slice(0, 12)}"`;
@@ -69,11 +71,13 @@ beforeEach(() => {
   writtenMeanwhile.clear();
   notYet.clear();
   asked.length = 0;
+  askedWith.length = 0;
   hold = null;
   keysTooLarge = false;
   vi.stubGlobal('caches', fakeCaches);
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     asked.push(url);
+    askedWith.push({ ...((init?.headers as Record<string, string> | undefined) ?? {}) });
     const u = new URL(url, 'http://studio');
     const path = decodeURIComponent(u.pathname);
     const body = files.get(path);
@@ -213,6 +217,29 @@ describe('a pack’s file', () => {
     expect(await keptIn('holo-pack:vsco2@g1')).toEqual([]);
   });
 
+  it('a pinned file the server says nothing of is kept only once checked: a page closed meanwhile leaves nothing kept', async () => {
+    files.set(PINNED, bytes(7));
+    claimed.set(PINNED, sha(bytes(1)));
+    unknown.add(PINNED);
+    let f = await page();
+    await f.followPacks([pinned('g1')]);
+    // the page closed while the bytes were being checked: the check never comes back
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
+    const spy = vi.spyOn(crypto.subtle, 'digest').mockImplementation(() => new Promise(() => undefined));
+    void f.packFileData('vsco2', 'a.wav', 1, mapOf({ 'a.wav': bytes(1) }));
+    await new Promise((ok) => setTimeout(ok, 20));
+    spy.mockImplementation(digest);
+    expect(await keptIn('holo-pack:vsco2@g1')).toEqual([]);
+    // the next visit: asked of the server again, played (not the pinned bytes), kept nowhere
+    f = await page();
+    await f.followPacks([pinned('g1')]);
+    const n = asked.length;
+    expect(await read(f.packFileData('vsco2', 'a.wav', 1, mapOf({ 'a.wav': bytes(1) })))).toEqual(bytes(7));
+    expect(asked.length).toBe(n + 1);
+    expect(await keptIn('holo-pack:vsco2@g1')).toEqual([]);
+    spy.mockRestore();
+  });
+
   it('those bytes, though the server didn’t know it yet: kept', async () => {
     files.set(PINNED, bytes(3));
     unknown.add(PINNED);
@@ -229,6 +256,8 @@ describe('a pack’s file', () => {
     await f.followPacks([own('u1')]);
     expect(await read(f.packFileData('mine-x', 'Keys/k.wav', 1, mapOf({})))).toEqual(bytes(1));
     expect(asked).toEqual([OWN]);
+    // (asked to be checked, not sent again: `no-cache`, which a browser adds otherwise, gets the whole file)
+    expect(askedWith[0]).toMatchObject({ 'cache-control': 'max-age=0', 'if-none-match': tagOf(bytes(1)) });
     files.set(OWN, bytes(2));
     expect(await read(f.packFileData('mine-x', 'Keys/k.wav', 1, mapOf({})))).toEqual(bytes(2));
     expect(await keptIn('holo-pack:mine-x@u1')).toEqual([]);
@@ -255,16 +284,19 @@ describe('an install of a pack', () => {
     expect(await read(f.packFileData('vsco2', 'B renamed.wav', 1, map))).toEqual(bytes(3));
     expect(asked.slice(n)).toEqual([`${PINNED}?h=${sha(bytes(2))}`]);
     expect((await keptIn('holo-pack:vsco2@g2')).sort()).toEqual([blob(bytes(2)), blob(bytes(3))].sort());
-    // the old install's cache: kept a week (what's left in it moved over as it's asked for), then gone
+    // the old install's cache: kept two months (what's left in it moved over as it's asked for), then gone
     expect(stores.has('holo-pack:vsco2@g1')).toBe(true);
-    vi.spyOn(Date, 'now').mockReturnValue(now + 8 * 24 * 3600 * 1000);
+    vi.spyOn(Date, 'now').mockReturnValue(now + 30 * 24 * 3600 * 1000);
+    await f.followPacks([pinned('g2', 'p2')]);
+    expect(stores.has('holo-pack:vsco2@g1')).toBe(true);
+    vi.spyOn(Date, 'now').mockReturnValue(now + 61 * 24 * 3600 * 1000);
     await f.followPacks([pinned('g2', 'p2')]);
     expect(stores.has('holo-pack:vsco2@g1')).toBe(false);
     expect(stores.has('holo-pack:vsco2@g2')).toBe(true);
     vi.restoreAllMocks();
   });
 
-  it('a pack the list doesn’t name: nothing deleted at once (the list may be a moment’s); gone after two weeks; back meanwhile, kept', async () => {
+  it('a pack the list doesn’t name: nothing deleted at once (the list may be a moment’s); gone after two months; back meanwhile, kept', async () => {
     files.set(OWN, bytes(1));
     files.set('/packs/gone/files/g.wav', bytes(9));
     const f = await page();
@@ -279,11 +311,43 @@ describe('an install of a pack', () => {
     await f.followPacks([own('u1')]);
     await f.packFileData('mine-x', 'Keys/k.wav', 1, mapOf({ 'Keys/k.wav': bytes(1) }));
     expect(asked.length).toBe(n);
-    vi.spyOn(Date, 'now').mockReturnValue(now + 15 * 24 * 3600 * 1000);
+    vi.spyOn(Date, 'now').mockReturnValue(now + 61 * 24 * 3600 * 1000);
     await f.followPacks([own('u1')]);
     expect(stores.has('holo-pack:gone@g1')).toBe(false);
     expect(stores.has('holo-pack:mine-x@u1')).toBe(true);
     vi.restoreAllMocks();
+  });
+
+  it('the device’s storage nearly full: other installs’ caches go sooner, the longest gone first, the ones listed never', async () => {
+    const now = Date.now();
+    for (const name of ['holo-pack:vsco2@g1', 'holo-pack:vsco2@g2', 'holo-pack:vsco2@g3', 'holo-pack:gone@x'])
+      await cacheOf(name).put('/holo-pack-blob/x', new Response(bytes(1)));
+    let f = await page();
+    // (g1 gone longest, then the pack not listed, then g2)
+    await f.followPacks([pinned('g2'), { id: 'gone', gen: 'x' }]);
+    vi.spyOn(Date, 'now').mockReturnValue(now + 1000);
+    await f.followPacks([pinned('g3'), { id: 'gone', gen: 'x' }]);
+    vi.spyOn(Date, 'now').mockReturnValue(now + 2000);
+    await f.followPacks([pinned('g3')]);
+    expect([...stores.keys()].filter((n) => n.startsWith('holo-pack:')).sort()).toEqual([
+      'holo-pack:gone@x',
+      'holo-pack:vsco2@g1',
+      'holo-pack:vsco2@g2',
+      'holo-pack:vsco2@g3',
+    ]);
+    // nearly full: one at a time, until it isn't
+    let left = 2;
+    vi.stubGlobal('navigator', {
+      storage: { estimate: async () => ({ quota: 100, usage: left-- > 0 ? 95 : 50 }) },
+    });
+    f = await page();
+    await f.followPacks([pinned('g3')]);
+    expect([...stores.keys()].filter((n) => n.startsWith('holo-pack:')).sort()).toEqual([
+      'holo-pack:gone@x',
+      'holo-pack:vsco2@g3',
+    ]);
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it('removed here: every install’s cache deleted, and a file still coming isn’t kept (nor its cache made again)', async () => {

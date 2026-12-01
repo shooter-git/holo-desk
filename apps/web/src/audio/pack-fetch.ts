@@ -187,24 +187,35 @@ async function fetchOnce(a: FileAsk, o: FetchOptions): Promise<ArrayBuffer> {
   if (res.status === 409) throw new StalePack(a.pack);
   if (!res.ok) throw new Error(`Missing sample ${a.file}`);
   const said = res.headers.get('holo-pack-stamp');
-  // kept as they come (a clone of the response, not a copy made here), unless the server says they're
-  // other bytes; checked as they're read, and let go of again at once if they aren't those
+  // kept as the response they came in (a clone of it, not a copy made here). The server saying they're
+  // those: put as they come, and let go of again at once if they aren't. Saying nothing of them (a pinned
+  // pack's file, never read on the server): put only once they're checked, so a page closed meanwhile
+  // never leaves bytes that aren't the file's kept as it. Saying they're others: kept nowhere
   const keeping = cache && canCheck() && (said === null || said === a.h) && may() ? cache : null;
   const size = sizeOf(res);
   if (keeping) await room(size);
-  const put = keeping
-    ? keeping
-        .put(key, res.clone())
-        .catch(() => undefined)
-        .finally(() => freed(size))
-    : null;
-  const bytes = await res.arrayBuffer();
-  // (nothing to check them with: a page with no WebCrypto has no cache storage either, nothing kept)
-  if (!canCheck() || (await sha256Hex(bytes)) === a.h) return bytes;
-  if (put && keeping) {
-    await put;
-    await keeping.delete(key).catch(() => false);
+  const clone = keeping ? res.clone() : null;
+  const early = keeping && clone && said === a.h ? keeping.put(key, clone).catch(() => undefined) : null;
+  let bytes: ArrayBuffer;
+  try {
+    bytes = await res.arrayBuffer();
+  } catch (err) {
+    if (keeping) freed(size);
+    throw err;
   }
+  // (nothing to check them with: a page with no WebCrypto has no cache storage either, nothing kept)
+  const right = !canCheck() || (await sha256Hex(bytes)) === a.h;
+  if (early && keeping) {
+    void early.finally(() => freed(size));
+    if (!right) {
+      await early;
+      await keeping.delete(key).catch(() => false);
+    }
+  } else if (keeping && clone) {
+    if (right) keep(keeping, key, clone, size, may);
+    else freed(size);
+  }
+  if (right) return bytes;
   // the server said they're those, and they aren't (a file written as it was sent): its map is asked for again
   if (said === a.h) throw new StalePack(a.pack);
   // other bytes than the map says (a pinned pack installed from a folder of other files): played, kept nowhere
@@ -223,9 +234,14 @@ async function asItIs(a: FileAsk, stores: boolean): Promise<ArrayBuffer> {
   const tag = kept?.headers.get('etag');
   const since = kept?.headers.get('last-modified');
   if (kept && (tag || since)) {
+    // (`max-age=0`: asked to be checked, not fetched again whole; `no-store` alone has a browser send
+    // `no-cache`, which a server answers with the whole file)
     const res = await fetch(plain, {
       cache: 'no-store',
-      headers: tag ? { 'if-none-match': tag } : { 'if-modified-since': since as string },
+      headers: {
+        'cache-control': 'max-age=0',
+        ...(tag ? { 'if-none-match': tag } : { 'if-modified-since': since as string }),
+      },
     });
     if (res.status === 304) return kept.arrayBuffer();
     if (res.ok) return res.arrayBuffer();

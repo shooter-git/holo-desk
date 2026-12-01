@@ -5,7 +5,7 @@
  */
 import { createHash } from 'node:crypto';
 import { type Dirent, existsSync, readdirSync, readFileSync, type Stats, statSync } from 'node:fs';
-import { join, normalize, resolve, sep } from 'node:path';
+import { dirname, join, normalize, resolve, sep } from 'node:path';
 import type { KitPad, PackSound, SampleMic } from '@holo/session';
 import { Hasher, type HashJob, holds, PackHashes } from './pack-hashes.ts';
 
@@ -107,6 +107,8 @@ export interface Pack {
 
 interface Loaded {
   pack: Pack;
+  /** Its folder's name here (what its hashes are kept by: a map's id may say anything). */
+  folder: string;
   dir: string;
   root: string;
   /** Its folder's size on disk. */
@@ -175,6 +177,8 @@ function namedFiles(pack: Pack): { instruments: Map<string, string[]>; spaces: M
 
 export class Packs {
   private packs = new Map<string, Loaded>();
+  /** The same, by folder name. */
+  private byFolder = new Map<string, Loaded>();
 
   private readonly dir: string;
   private readonly pinned: (id: string) => boolean;
@@ -195,8 +199,8 @@ export class Packs {
       ...(opts.hashClock ? { now: opts.hashClock } : {}),
     });
     // (each worked out: its instruments' maps say it from now on)
-    this.hasher.onHashed((id, rel, sha) => {
-      const loaded = this.packs.get(id);
+    this.hasher.onHashed((folder, rel, sha) => {
+      const loaded = this.byFolder.get(folder);
       if (loaded && !loaded.hashes && loaded.files.has(rel) && loaded.known.get(rel) !== sha) {
         loaded.known.set(rel, sha);
         loaded.knownVersion++;
@@ -225,6 +229,7 @@ export class Packs {
 
   private read(): void {
     this.packs.clear();
+    this.byFolder.clear();
     this.answers.clear();
     const present = new Map<string, Set<string>>();
     const later: HashJob[] = [];
@@ -269,7 +274,7 @@ export class Packs {
           const pinned = this.pinned(pack.id) ? this.pinnedFiles(pack.id, text) : null;
           const known = new Map<string, string>();
           if (!pinned) {
-            const kept = this.store.of(pack.id);
+            const kept = this.store.of(entry.name);
             for (const rel of files) {
               const st = stat(rel);
               if (!st) continue;
@@ -277,7 +282,7 @@ export class Packs {
               const is = holds(h, st);
               if (is && h) known.set(rel, h.sha);
               // (one known by a copy of it alone is read through again, in the background)
-              if (is !== 'strong') later.push({ id: pack.id, rel, path: join(root, rel) });
+              if (is !== 'strong') later.push({ id: entry.name, rel, path: join(root, rel) });
             }
           }
           // what a page holds of each instrument and space: its map, and its files (their pinned sha256,
@@ -301,10 +306,11 @@ export class Packs {
           const gen = pinned
             ? short(`pinned\0${[...new Set(Object.values(pinned.files))].sort().join('\0')}`)
             : (uid ?? short(text));
-          present.set(pack.id, files);
+          present.set(entry.name, files);
           // the whole folder (what removing it frees)
-          this.packs.set(pack.id, {
+          const loaded: Loaded = {
             pack,
+            folder: entry.name,
             dir,
             root,
             bytes: folderBytes(dir),
@@ -317,7 +323,9 @@ export class Packs {
             files,
             instrumentFiles: named.instruments,
             knownVersion: 0,
-          });
+          };
+          this.packs.set(pack.id, loaded);
+          this.byFolder.set(entry.name, loaded);
         } catch (err) {
           console.error(`Skipping pack ${entry.name}: ${err instanceof Error ? err.message : String(err)}`);
         }
@@ -400,7 +408,7 @@ export class Packs {
     for (const f of files) {
       const h = loaded.hashes?.[f] ?? loaded.known.get(f);
       if (h) out[f] = h;
-      else if (!loaded.hashes) soon.push({ id: packId, rel: f, path: join(loaded.root, f) });
+      else if (!loaded.hashes) soon.push({ id: loaded.folder, rel: f, path: join(loaded.root, f) });
     }
     if (soon.length) this.hasher.want(soon, 'soon');
     return { hashes: out, stamp: loaded.stamps.get(name) ?? '' };
@@ -431,9 +439,9 @@ export class Packs {
     }
     if (!st.isFile()) return null;
     if (h === null) return { path, refuse: false, said: null, forGood: false };
-    const kept = this.store.of(packId).get(rel);
+    const kept = this.store.of(loaded.folder).get(rel);
     const is = holds(kept, st);
-    const job = { id: packId, rel, path };
+    const job = { id: loaded.folder, rel, path };
     const pinned = loaded.hashes?.[rel];
     if (pinned) {
       if (h !== pinned) return { path, refuse: true, said: null, forGood: false };
@@ -458,11 +466,15 @@ export class Packs {
    * stat says now (`hashes`: sha256 by path in the pack). Read before the scan that lists them.
    */
   record(packId: string, hashes: Iterable<[string, string]>): void {
-    const root = this.packs.get(packId)?.root ?? resolve(this.dir, packId, this.rootOf(packId));
+    const loaded = this.packs.get(packId);
+    // (a pack not read yet: an importer makes its folder by its id, one folder right in the packs')
+    const folder = loaded?.folder ?? packId;
+    if (!loaded && (dirname(resolve(this.dir, folder)) !== resolve(this.dir) || folder.startsWith('.'))) return;
+    const root = loaded?.root ?? resolve(this.dir, folder, this.rootOf(folder));
     for (const [rel, sha] of hashes) {
       try {
         const st = statSync(join(root, rel));
-        this.store.set(packId, rel, { size: st.size, mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, ino: st.ino, sha });
+        this.store.set(folder, rel, { size: st.size, mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, ino: st.ino, sha });
       } catch {
         // (a file that isn't there: nothing to say of it)
       }
@@ -475,7 +487,7 @@ export class Packs {
     if (!loaded || loaded.hashes) return;
     const jobs = [...loaded.files]
       .filter((rel) => !loaded.known.has(rel))
-      .map((rel) => ({ id: packId, rel, path: join(loaded.root, rel) }));
+      .map((rel) => ({ id: loaded.folder, rel, path: join(loaded.root, rel) }));
     this.hasher.want(jobs, 'soon', true);
   }
 
@@ -511,7 +523,7 @@ export class Packs {
     for (const f of files) {
       const h = loaded.hashes?.[f] ?? loaded.known.get(f);
       if (h) hashes[f] = h;
-      else if (!loaded.hashes) unknown.push({ id: packId, rel: f, path: join(loaded.root, f) });
+      else if (!loaded.hashes) unknown.push({ id: loaded.folder, rel: f, path: join(loaded.root, f) });
     }
     if (unknown.length) this.hasher.want(unknown, 'soon');
     const body = Buffer.from(
@@ -521,6 +533,15 @@ export class Packs {
     const made = { version: loaded.knownVersion, body, etag, unknown };
     this.answers.set(key, made);
     return made;
+  }
+
+  /**
+   * Whether a pack HO[LO] pins was read without its pinned map (not here yet: the packs' maps are fetched
+   * at start), so its files are known only as they're read: the packs are read again once the maps are.
+   */
+  unmappedPinned(): boolean {
+    for (const l of this.packs.values()) if (this.pinned(l.pack.id) && !l.hashes) return true;
+    return false;
   }
 
   /** An installed pack as it's kept: its map, its folder and its samples' folder (null: none of that id). */

@@ -3,22 +3,26 @@
  * side). Nothing waits for them: a file whose sha256 isn't known yet is left out of its instrument's map
  * (a device then fetches it as it is, and keeps nothing of it), and they're worked out in the background.
  *
- * Each pack's are kept beside the packs, in the data folder (`pack-hashes/<id>.jsonl`, never in the pack),
- * by each file's path in the pack, so a data folder moved or copied keeps them. A line is a file's path,
- * its size, its write time, its change time, its inode and its sha256, appended as it's worked out; the
- * file is written whole again only once it holds many more lines than files (each file's last line is
- * the one that counts), and a pack's goes when the pack does.
+ * Each pack's are kept beside the packs, in the data folder (`pack-hashes/<folder>.jsonl`, by the pack's
+ * folder's name, never in the pack), by each file's path in the pack, so a data folder moved or copied
+ * keeps them. A line is a file's path, its size, its write time, its change time, its inode and its
+ * sha256, appended as it's worked out; the file is written whole again only once it holds many more lines
+ * than files (each file's last line is the one that counts), and a pack's goes when the pack does. A
+ * line cut short (a stop as it was written) costs only itself.
  *
  * A file's sha256 holds while the file is the one it was: its size and write time the same (`weak`: a
- * copy of the data folder keeps those), and its change time and inode too (`strong`: nothing wrote to it
- * since). A weak one is used, and read through again in the background. One read within a few seconds of
+ * copy of the data folder keeps those), and its change time too (`strong`: nothing wrote to it since; its
+ * inode isn't asked, as some network file systems number a file afresh each time they're mounted). A
+ * weak one is used, and read through again in the background. One read within a few seconds of
  * the file's last change is kept as weak until it's read again (`racy`): a file system stamps a change
  * with a clock that moves in steps, so a file written again in the step it was read in would look the
  * same. What an importer wrote (and read as it wrote it: a song file's packs, `pnpm packs import`) is
  * kept as it says.
  *
  * The hasher reads one file at a time in the background, the files of an instrument just asked for
- * first, and a file a request is waiting on at once, ahead of all of it.
+ * first, with a pause after each (a small computer's processor isn't held for hours), and a file a
+ * request is waiting on at once, ahead of all of it. The reading and hashing is done off the server's
+ * thread (hash-worker.ts).
  */
 import { createHash } from 'node:crypto';
 import {
@@ -35,6 +39,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import { Worker } from 'node:worker_threads';
 
 /** What's kept of a file: its sha256, and what its stat said then. */
 export interface Hashed {
@@ -50,7 +55,7 @@ export interface Hashed {
 /** How far a file's stat says it's still the one hashed: `strong`, `weak` (a copy of it, or read as it changed), or not (null). */
 export function holds(h: Hashed | undefined, st: Stats): 'strong' | 'weak' | null {
   if (!h || h.size !== st.size || h.mtimeMs !== st.mtimeMs) return null;
-  return h.ctimeMs === st.ctimeMs && h.ino === st.ino && !h.racy ? 'strong' : 'weak';
+  return h.ctimeMs === st.ctimeMs && !h.racy ? 'strong' : 'weak';
 }
 
 /** How long before or after a file last changed it must be read for its sha256 to be kept. */
@@ -61,8 +66,10 @@ export const settled = (st: Stats, at: number): boolean =>
   Math.abs(at - st.ctimeMs) > SETTLED_MS && Math.abs(at - st.mtimeMs) > SETTLED_MS;
 
 const SHA = /^[0-9a-f]{64}$/;
-/** A pack's file of hashes, by the pack's id (a pack's id is a folder's name here: it's a file's name as well). */
-const fileOf = (dir: string, id: string) => join(dir, `${id}.jsonl`);
+/** Whether a pack's folder's name can name its file of hashes (only ever one in the data folder's pack-hashes). */
+const nameable = (folder: string) => /^[^/\\\0]{1,200}$/.test(folder) && !folder.startsWith('.');
+/** A pack's file of hashes, by its folder's name (null: a name that can't be one). */
+const fileOf = (dir: string, folder: string) => (nameable(folder) ? join(dir, `${folder}.jsonl`) : null);
 const statKey = (path: string): string => {
   try {
     const st = statSync(path);
@@ -107,10 +114,22 @@ export class PackHashes {
     if (k && (!file || k.pending.length || statKey(file) === k.seen)) return k;
     k = { files: new Map(), lines: 0, pending: [], seen: '' };
     if (file && existsSync(file)) {
+      let text = '';
       try {
-        for (const line of readFileSync(file, 'utf8').split('\n')) {
-          if (!line) continue;
-          k.lines++;
+        text = readFileSync(file, 'utf8');
+        // a line cut short at its end (a stop as it was written): ended, so what's appended next starts a line of its own
+        if (text && !text.endsWith('\n')) {
+          appendFileSync(file, '\n');
+          text += '\n';
+        }
+      } catch {
+        // (worked out again as they're asked for)
+      }
+      for (const line of text.split('\n')) {
+        if (!line) continue;
+        k.lines++;
+        // (each line on its own: one cut short is skipped, and the ones after it still count)
+        try {
           const v = JSON.parse(line) as unknown;
           if (!Array.isArray(v) || v.length < 6 || typeof v[0] !== 'string' || !SHA.test(String(v[5]))) continue;
           const [rel, size, mtimeMs, ctimeMs, ino, sha, racy] = v as [
@@ -123,9 +142,9 @@ export class PackHashes {
             1?,
           ];
           k.files.set(rel, { size, mtimeMs, ctimeMs, ino, sha, ...(racy ? { racy: true } : {}) });
+        } catch {
+          // (a line cut short)
         }
-      } catch {
-        // (a line cut short by a stop: what came before it holds, the rest is read again)
       }
       k.seen = statKey(file);
     }
@@ -143,12 +162,11 @@ export class PackHashes {
       had.size === h.size &&
       had.mtimeMs === h.mtimeMs &&
       had.ctimeMs === h.ctimeMs &&
-      had.ino === h.ino &&
       Boolean(had.racy) === Boolean(h.racy)
     )
       return;
     k.files.set(rel, h);
-    if (!this.dir) return;
+    if (!this.dir || !fileOf(this.dir, id)) return;
     k.pending.push(line(rel, h));
     this.flushSoon();
   }
@@ -164,6 +182,7 @@ export class PackHashes {
     for (const name of readdirSync(this.dir)) {
       if (!name.endsWith('.jsonl')) continue;
       const id = name.slice(0, -'.jsonl'.length);
+      if (!nameable(id)) continue;
       const files = present.get(id);
       if (!files) {
         rmSync(join(this.dir, name), { force: true });
@@ -175,9 +194,9 @@ export class PackHashes {
   }
 
   private rewrite(id: string, k: Kept, files: ReadonlySet<string>): void {
-    if (!this.dir) return;
+    const file = this.dir ? fileOf(this.dir, id) : null;
+    if (!file) return;
     for (const rel of [...k.files.keys()]) if (!files.has(rel)) k.files.delete(rel);
-    const file = fileOf(this.dir, id);
     const part = `${file}.${process.pid}.part`;
     try {
       const text = [...k.files].map(([rel, h]) => line(rel, h));
@@ -208,10 +227,10 @@ export class PackHashes {
     }
     if (!this.dir) return;
     for (const [id, k] of this.packs) {
-      if (!k.pending.length) continue;
+      const file = fileOf(this.dir, id);
+      if (!k.pending.length || !file) continue;
       try {
         mkdirSync(this.dir, { recursive: true });
-        const file = fileOf(this.dir, id);
         appendFileSync(file, `${k.pending.join('\n')}\n`);
         k.lines += k.pending.length;
         k.pending = [];
@@ -222,6 +241,75 @@ export class PackHashes {
     }
   }
 }
+
+/** Files read through and hashed off the server's thread, as many at once as are sent (null: no worker here). */
+class HashWorker {
+  private worker: Worker | null = null;
+  private failed = false;
+  private n = 0;
+  private readonly waiting = new Map<number, (sha: string | null) => void>();
+
+  /** A file's sha256 (null: it couldn't be read), read `chunk` bytes at a time; undefined: no worker could be made. */
+  hash(path: string, chunk: number): Promise<string | null> | undefined {
+    const w = this.ready();
+    if (!w) return undefined;
+    const id = ++this.n;
+    return new Promise((done) => {
+      this.waiting.set(id, done);
+      w.ref();
+      w.postMessage({ id, path, chunk });
+    });
+  }
+
+  private ready(): Worker | null {
+    if (this.worker || this.failed) return this.worker;
+    try {
+      const w = new Worker(new URL('./hash-worker.ts', import.meta.url));
+      w.on('message', (m: { id: number; sha?: string }) => {
+        const done = this.waiting.get(m.id);
+        this.waiting.delete(m.id);
+        if (!this.waiting.size) w.unref();
+        done?.(m.sha ?? null);
+      });
+      w.on('error', () => this.lost(w));
+      w.on('exit', () => this.lost(w));
+      w.unref();
+      this.worker = w;
+    } catch {
+      this.failed = true;
+    }
+    return this.worker;
+  }
+
+  /** The worker gone: what it was asked answered as unread (asked again by whoever needs it), another made next time. */
+  private lost(w: Worker): void {
+    if (this.worker !== w) return;
+    this.worker = null;
+    for (const done of this.waiting.values()) done(null);
+    this.waiting.clear();
+  }
+
+  stop(): void {
+    const w = this.worker;
+    this.worker = null;
+    this.failed = true;
+    void w?.terminate();
+  }
+}
+
+/** A file's sha256 read through here, on this thread (where no worker can be made). */
+async function hashHere(path: string, chunk: number): Promise<string | null> {
+  try {
+    const hash = createHash('sha256');
+    for await (const c of createReadStream(path, { highWaterMark: chunk })) hash.update(c as Buffer);
+    return hash.digest('hex');
+  } catch {
+    return null;
+  }
+}
+
+/** How long the background rests after a file, for each millisecond it took (a small computer's processor isn't held). */
+const REST = 0.5;
 
 /** A file to hash: its pack, its path in the pack, where it is. */
 export interface HashJob {
@@ -250,6 +338,9 @@ export class Hasher {
   private idlers: (() => void)[] = [];
   /** Files read in the background since start (for tests and the log). */
   reads = 0;
+  /** Reading for requests, and for the background: apart, so a request never waits behind a big file. */
+  private readonly askedWorker = new HashWorker();
+  private readonly bulkWorker = new HashWorker();
 
   /** `startAfterMs`: the background waits this long first (a server starting); `now`: the clock (a test's). */
   constructor(store: PackHashes, o: { now?: () => number; startAfterMs?: number } = {}) {
@@ -295,6 +386,8 @@ export class Hasher {
     this.queues.soon.clear();
     this.queues.later.clear();
     if (this.startTimer) clearTimeout(this.startTimer);
+    this.askedWorker.stop();
+    this.bulkWorker.stop();
     for (const done of this.idlers.splice(0)) done();
   }
 
@@ -325,12 +418,16 @@ export class Hasher {
     const [path, job] = first.value;
     q.delete(path);
     this.bulk = true;
+    const began = Date.now();
     void this.hash(job, false)
       .catch(() => null)
       .finally(() => {
         this.bulk = false;
-        // (a moment between files: requests and their reads come first)
-        setImmediate(() => this.next());
+        // (a rest after each file, as long as half the time it took: requests come first, and a small
+        // computer's processor isn't held for hours)
+        const rest = Math.min(2000, Math.max(5, (Date.now() - began) * REST));
+        const t = setTimeout(() => this.next(), rest);
+        t.unref?.();
       });
   }
 
@@ -353,14 +450,9 @@ export class Hasher {
     // (one the background is asked for again: kept already, and the file still the one hashed)
     if (holds(had, before) === 'strong' && had) return had.sha;
     const at = this.now();
-    const hash = createHash('sha256');
-    try {
-      for await (const chunk of createReadStream(job.path, { highWaterMark: asked ? 1 << 20 : 256 << 10 }))
-        hash.update(chunk as Buffer);
-    } catch {
-      return null;
-    }
-    const sha = hash.digest('hex');
+    const chunk = asked ? 1 << 20 : 256 << 10;
+    const sha = await ((asked ? this.askedWorker : this.bulkWorker).hash(job.path, chunk) ?? hashHere(job.path, chunk));
+    if (!sha) return null;
     if (!asked) this.reads++;
     let after: Stats;
     try {

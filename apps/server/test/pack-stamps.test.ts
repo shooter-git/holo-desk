@@ -9,7 +9,9 @@
  */
 import { createHash } from 'node:crypto';
 import {
+  appendFileSync,
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -21,6 +23,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { crc32 } from 'node:zlib';
 import { manifestOf, PackMaps, type PinnedPack } from '@holo/music';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.ts';
@@ -189,7 +192,9 @@ describe('what’s kept of a pack’s files’ sha256', () => {
     const st = statSync(join(dir, K));
     const h = { size: st.size, mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, ino: st.ino, sha: sha('AAAA') };
     expect(holds(h, st)).toBe('strong');
-    expect(holds({ ...h, ino: h.ino + 1 }, st)).toBe('weak');
+    // (its inode not asked: some network file systems number a file afresh each time they're mounted)
+    expect(holds({ ...h, ino: h.ino + 1 }, st)).toBe('strong');
+    expect(holds({ ...h, ctimeMs: h.ctimeMs - 1 }, st)).toBe('weak');
     expect(holds({ ...h, mtimeMs: h.mtimeMs - 1 }, st)).toBeNull();
     expect(holds(undefined, st)).toBeNull();
     // (a file is kept only once it has settled; one whose time is ahead of this computer's clock has too)
@@ -215,6 +220,61 @@ describe('what’s kept of a pack’s files’ sha256', () => {
     expect(new PackHashes(dir).of('mine-x').get('b.wav')).toBeUndefined();
     store.keepOnly(new Map());
     expect(readdirSync(dir)).toEqual([]);
+  });
+});
+
+describe('a pack’s file of hashes', () => {
+  it('with a line cut short (a stop as it was written): only that line lost, the file ended and written whole again in time', () => {
+    const dataDir = scratch();
+    const dir = join(dataDir, 'pack-hashes');
+    const h = (n: number) => ({
+      size: 10 + n,
+      mtimeMs: 1000 + n,
+      ctimeMs: 2000 + n,
+      ino: 3000 + n,
+      sha: String(n % 10).repeat(64),
+    });
+    let store = new PackHashes(dir);
+    for (let i = 0; i < 3; i++) store.set('mine-x', `f${i}.wav`, h(i));
+    store.flush();
+    appendFileSync(join(dir, 'mine-x.jsonl'), '["f3.wav",13,1003,20');
+    store = new PackHashes(dir);
+    expect(store.of('mine-x').size).toBe(3);
+    for (let i = 3; i < 6; i++) store.set('mine-x', `f${i}.wav`, h(i));
+    store.flush();
+    for (let start = 0; start < 3; start++) {
+      store = new PackHashes(dir);
+      expect([...store.of('mine-x').keys()].sort()).toEqual([
+        'f0.wav',
+        'f1.wav',
+        'f2.wav',
+        'f3.wav',
+        'f4.wav',
+        'f5.wav',
+      ]);
+    }
+    // (lines counted whole, the cut one too: written whole once there are many more than files)
+    for (let i = 0; i < 80; i++) store.set('mine-x', 'f0.wav', h(i * 10));
+    store.flush();
+    store.keepOnly(new Map([['mine-x', new Set(['f0.wav', 'f1.wav', 'f2.wav', 'f3.wav', 'f4.wav', 'f5.wav'])]]));
+    expect(readFileSync(join(dir, 'mine-x.jsonl'), 'utf8').trim().split('\n')).toHaveLength(6);
+  });
+
+  it('is named by the pack’s folder, never by what its map says (one saying "../../x" writes nothing outside)', async () => {
+    const dataDir = scratch();
+    const dir = own(dataDir, 'mine-x', 'AAAA');
+    const map = JSON.parse(readFileSync(join(dir, 'holo-pack.json'), 'utf8'));
+    writeFileSync(join(dir, 'holo-pack.json'), JSON.stringify({ ...map, id: '../../escaped' }));
+    const { lib } = await settledLibrary(dataDir);
+    lib.close();
+    expect(readdirSync(join(dataDir, 'pack-hashes'))).toEqual(['mine-x.jsonl']);
+    expect(existsSync(join(dataDir, '..', 'escaped.jsonl'))).toBe(false);
+    expect(existsSync(join(dataDir, 'escaped.jsonl'))).toBe(false);
+    // (and nothing kept for a name that isn't a folder's)
+    const store = new PackHashes(join(dataDir, 'pack-hashes'));
+    store.set('../x', 'a.wav', { size: 1, mtimeMs: 1, ctimeMs: 1, ino: 1, sha: 'a'.repeat(64) });
+    store.flush();
+    expect(readdirSync(join(dataDir, 'pack-hashes'))).toEqual(['mine-x.jsonl']);
   });
 });
 
@@ -564,6 +624,71 @@ describe('a pack’s files, as the server gives them', () => {
     expect(readFileSync(join(dataDir, 'pack-hashes', 'mine-x.jsonl'), 'utf8')).toContain('"Keys/k.wav"');
   });
 
+  it('a pack imported in the Library: its files known when the import answers (hashed as they were unpacked)', async () => {
+    const dataDir = scratch();
+    const server = await buildApp(config(dataDir), { hashAfterMs: 3_600_000 });
+    try {
+      const wav = (n: number) => {
+        const b = Buffer.alloc(44 + 200);
+        b.write('RIFF', 0);
+        b.writeUInt32LE(36 + 200, 4);
+        b.write('WAVEfmt ', 8);
+        b.writeUInt32LE(16, 16);
+        b.writeUInt16LE(1, 20);
+        b.writeUInt16LE(1, 22);
+        b.writeUInt32LE(48000, 24);
+        b.writeUInt32LE(96000, 28);
+        b.writeUInt16LE(2, 32);
+        b.writeUInt16LE(16, 34);
+        b.write('data', 36);
+        b.writeUInt32LE(200, 40);
+        b.fill(n, 44);
+        return b;
+      };
+      const files = { 'Keys/Keys C4.wav': wav(1), 'Keys/Keys E4.wav': wav(2) };
+      const res = await server.app.inject({
+        method: 'POST',
+        url: '/api/packs/import?name=Zipped',
+        headers: { 'content-type': 'application/zip', host: '127.0.0.1:47800', origin: 'http://127.0.0.1:47800' },
+        payload: zipOf(files),
+      });
+      expect(res.statusCode).toBe(201);
+      const { id } = res.json() as { id: string };
+      const loaded = server.services.packs.loaded(id);
+      const inst = loaded?.pack.instruments[0]?.name as string;
+      const map = JSON.parse(String(server.services.packs.instrumentAnswer(id, inst)?.body)) as {
+        hashes: Record<string, string>;
+      };
+      expect(Object.values(map.hashes).sort()).toEqual(
+        [sha(files['Keys/Keys C4.wav']), sha(files['Keys/Keys E4.wav'])].sort(),
+      );
+    } finally {
+      await server.app.close();
+    }
+  });
+
+  it('reads the packs again after their maps are checked at start only if something changed', () => {
+    const dataDir = scratch();
+    const files = { 'Keys/a.wav': 'A' };
+    installPinned(dataDir, pinnedMap('pinned-x', files), files);
+    expect(pinnedLibrary(dataDir).unmappedPinned()).toBe(false);
+    rmSync(join(dataDir, 'pack-maps'), { recursive: true });
+    useShippedMaps(
+      new PackMaps(
+        {
+          format: 'holo-packs-lock',
+          version: 1,
+          repo: 'o/r',
+          commit: '0'.repeat(40),
+          packs: { 'pinned-x': 'f'.repeat(64) },
+        },
+        join(dataDir, 'pack-maps'),
+      ),
+    );
+    expect(pinnedLibrary(dataDir).unmappedPinned()).toBe(true);
+    expect(new Packs(join(dataDir, 'packs')).unmappedPinned()).toBe(false);
+  });
+
   it('never makes the list or a map wait for a file to be read through', async () => {
     const dataDir = scratch();
     const dir = own(dataDir, 'mine-x', 'X'.repeat(1 << 20));
@@ -587,3 +712,41 @@ describe('a pack’s files, as the server gives them', () => {
     }
   });
 });
+
+/** A ZIP of these files, stored (as a Library import gets one). */
+function zipOf(files: Record<string, Buffer>): Buffer {
+  const locals: Buffer[] = [];
+  const centrals: Buffer[] = [];
+  let at = 0;
+  for (const [name, data] of Object.entries(files)) {
+    const n = Buffer.from(name, 'utf8');
+    const crc = crc32(data);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(n.length, 26);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(data.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(n.length, 28);
+    central.writeUInt32LE(at, 42);
+    locals.push(local, n, data);
+    centrals.push(central, n);
+    at += 30 + n.length + data.length;
+  }
+  const dir = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(Object.keys(files).length, 8);
+  end.writeUInt16LE(Object.keys(files).length, 10);
+  end.writeUInt32LE(dir.length, 12);
+  end.writeUInt32LE(at, 16);
+  return Buffer.concat([...locals, dir, end]);
+}

@@ -172,15 +172,21 @@ export async function forgetPackFiles(pack: string): Promise<number> {
   return n;
 }
 
-/** How long a pack's other install's cache is kept once it isn't the one listed (what's in it moved over as it's asked for). */
-const OTHER_KEPT = 7 * 24 * 3600 * 1000;
+/**
+ * How long a pack's other install's cache is kept once it isn't the one listed (what's in it is moved
+ * over as it's asked for: a file no song played for a while still comes from the device, not again).
+ */
+const OTHER_KEPT = 60 * 24 * 3600 * 1000;
 /** How long the caches of a pack the library doesn't list are kept (a list without it may be a moment's). */
-const ABSENT_KEPT = 14 * 24 * 3600 * 1000;
+const ABSENT_KEPT = 60 * 24 * 3600 * 1000;
+/** How full the device's storage for this studio may be before what's kept of other installs goes sooner. */
+const FULL = 0.8;
 
 /**
- * Each cache of a pack's that isn't the install listed: its clock started the first time that's seen
- * (another install's: OTHER_KEPT; a pack not listed: ABSENT_KEPT), and deleted, by its name, once it has
- * run. A cache that's the install listed again has its clock let go of.
+ * Each cache of a pack's that isn't the install listed: its clock started the first time that's seen,
+ * and deleted, by its name, once it has run (OTHER_KEPT, or ABSENT_KEPT for a pack not listed), or
+ * sooner, the longest gone first, while the device's storage for this studio is more than FULL. A cache
+ * that's the install listed again has its clock let go of.
  */
 async function tendCaches(listed: ReadonlyMap<string, string>): Promise<void> {
   if (!('caches' in globalThis)) return;
@@ -189,6 +195,8 @@ async function tendCaches(listed: ReadonlyMap<string, string>): Promise<void> {
     const meta = await caches.open(PACK_META);
     const now = Date.now();
     others.clear();
+    /** The caches that aren't the install listed, and since when. */
+    const gone: { name: string; pack: string; gen: string; since: number }[] = [];
     for (const c of all) {
       const gen = listed.get(c.pack);
       if (gen === c.gen) {
@@ -198,16 +206,41 @@ async function tendCaches(listed: ReadonlyMap<string, string>): Promise<void> {
       const since = Number(await (await meta.match(goneKey(c.name)))?.text());
       if (!Number.isFinite(since) || since <= 0) await meta.put(goneKey(c.name), new Response(String(now)));
       else if (now - since > (gen === undefined ? ABSENT_KEPT : OTHER_KEPT)) {
-        letGo(c.pack);
+        // (what's on its way of a pack not listed isn't kept after: its cache isn't made again; a listed
+        // pack's files on their way go to the install listed, whose cache stays)
+        if (gen === undefined) letGo(c.pack);
         forgetCache(c.name);
         await caches.delete(c.name);
         await meta.delete(goneKey(c.name));
         continue;
       }
+      gone.push({ ...c, since: Number.isFinite(since) && since > 0 ? since : now });
       if (gen !== undefined) others.set(c.pack, [...(others.get(c.pack) ?? []), c.name]);
+    }
+    // the device's storage nearly full: what's kept of other installs, the longest gone first
+    gone.sort((x, y) => x.since - y.since);
+    while (gone.length && (await fuller(FULL))) {
+      const c = gone.shift() as (typeof gone)[number];
+      if (!listed.has(c.pack)) letGo(c.pack);
+      forgetCache(c.name);
+      await caches.delete(c.name);
+      await meta.delete(goneKey(c.name));
+      const left = (others.get(c.pack) ?? []).filter((n) => n !== c.name);
+      if (left.length) others.set(c.pack, left);
+      else others.delete(c.pack);
     }
   } catch {
     // (asked again next time)
+  }
+}
+
+/** Whether the device's storage for this studio is fuller than `share` of what it may use (false: it doesn't say). */
+async function fuller(share: number): Promise<boolean> {
+  try {
+    const e = await navigator.storage?.estimate?.();
+    return Boolean(e?.quota && e.usage !== undefined && e.usage / e.quota > share);
+  } catch {
+    return false;
   }
 }
 

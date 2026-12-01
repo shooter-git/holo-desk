@@ -640,18 +640,21 @@ for at `?h=<sha256>`, as each instrument's map says it. A pinned pack's come fro
 installed one was written from (`installedPinnedFiles` in `apps/server/src/pack-install.ts`: the
 lock's own, or an older lock's, found through an index of the maps' folder read once). Any other's (a
 pack of your own, or a pinned pack with no pinned map of it here) are worked out on the server
-(`apps/server/src/pack-hashes.ts`): by the importers as they write them (a song file's packs, which are
-hashed as they're unpacked; the Library's import and `pnpm packs import`, as soon as the pack is
-written), and the rest by a background reader, one file at a time, an instrument just asked for first.
+(`apps/server/src/pack-hashes.ts`): by the importers as they write them (a song file's packs and the
+Library's import, hashed as they're unpacked, so they're known when the import answers; `pnpm packs
+import`, before it ends), and the rest by a background reader off the server's thread
+(`hash-worker.ts`), one file at a time with a rest after each, an instrument just asked for first.
 Nothing waits for it: a file whose sha256 isn't known yet is left out of its instrument's map (a
 device fetches it as it is and keeps nothing of it), the packs' list never waits, and a pinned file is
 served without being read through for it (the device checks the bytes it gets). They're kept beside
-the packs, a file per pack (`pack-hashes/<id>.jsonl`), by each file's path in the pack, appended to,
-written whole again only once it holds many more lines than files, and removed with the pack. A file's
-sha256 holds while its size and write time do (a copy or a move of the data folder keeps them); a file
-whose change time or inode has changed too, or that was read just as it changed, is read again in the
-background, and read through as it's served (one file, ahead of everything else) before an address of
-it is answered. Nothing is written to a pack for it. An address that is a file's sha256, known for a
+the packs, a file per pack named by its folder (`pack-hashes/<folder>.jsonl`), by each file's path in
+the pack, appended to (a line cut short by a stop costs only itself), written whole again only once it
+holds many more lines than files, and removed with the pack. A file's sha256 holds while its size and
+write time do (a copy or a move of the data folder keeps them); a file whose change time has changed
+too (its inode isn't asked: some network file systems number files afresh at each mount), or that was
+read just as it changed, is read again in the background, and read through as it's served (one file,
+ahead of everything else) before an address of it is answered. At start, the packs are read again
+after their maps are checked only if a map changed or a pinned pack was read before its map was here. Nothing is written to a pack for it. An address that is a file's sha256, known for a
 file nothing has written to since, is answered for good (`immutable`). One that isn't the file's now (a
 page still on an older map, or a file written since) is refused (409): the page asks for the list again
 (`library.refresh`, at most a few times a minute for a pack) rather than keep those bytes under it.
@@ -663,13 +666,15 @@ files' sha256 (the same through a map brought up to date), a pack of your own's 
 hash. A file is kept only once its bytes are checked against its sha256, and bytes asked for by a sha256
 they aren't are never played as it, kept or not: the server saying they're that sha256's refuses them
 (the list is asked for again); saying they're other bytes (a pinned pack installed from a folder of
-other files), or not knowing yet, plays them and keeps nothing. Fetches use `no-store`, so the browser's
+other files), or not knowing yet, plays them and keeps nothing. Bytes the server vouches for are put as
+they come (and taken out again should they not check); any other, only once checked. Fetches use `no-store`, so the browser's
 own cache keeps no second copy. Nothing is copied that needn't be: the first to ask for a file takes its
 bytes (only someone asking meanwhile gets a copy), what's kept is put as the response it came in, and
 only so many bytes are being kept at once. Another install of a pack has what's still the same moved
-over from the old install's cache as it's asked for; that cache is deleted, by its name, a week after
-it stopped being the one listed, and a pack's caches two weeks after the library stopped listing it (a
-list without it may be a moment's). A pack removed here has its caches deleted at once, and a bounce's
+over from the old install's cache as it's asked for; that cache is deleted, by its name, two months
+after it stopped being the one listed, as are a pack's caches two months after the library stopped
+listing it (a list without it may be a moment's), or sooner, the longest gone first, while the device's
+storage for the studio is more than 80% full. A pack removed here has its caches deleted at once, and a bounce's
 worker never makes a cache again. Deleting is always by the cache's name, never by looking through
 what's in it (Chromium can't list a cache of some 16,000 entries or more). The server tells every open
 studio when its packs may have changed (`packs`, after each scan), and the studio asks for the list
@@ -681,7 +686,8 @@ pack that comes (installed from another device) has what failed of it while it w
 again, and the line saying it isn't installed goes. A pack the list doesn't name has only what the page
 holds let go. What a device kept before (`holo-samples-v1`, by plain addresses) is taken over once,
 file by file as it's asked for, never looked through, and only if its bytes are the file's sha256's (a
-file whose sha256 isn't known yet is played from it if the server says it's the file there now). It
+file whose sha256 isn't known yet is played from it if the server says it's the file there now: asked
+with `Cache-Control: max-age=0`, as a browser's own `no-cache` would have the whole file sent). It
 goes once nothing has come from it for a month. A device opening the studio the first time after this
 fetches nothing it had.
 

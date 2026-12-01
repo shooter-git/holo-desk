@@ -160,7 +160,8 @@ export async function buildApp(
   void refreshMaps(join(config.dataDir, 'packs'))
     .then((names) => {
       for (const name of names) console.log(`${name}: its map is brought up to date`);
-      packs.scan();
+      // (read again only if a map changed, or a pinned pack was read before its map was here)
+      if (names.length || packs.unmappedPinned()) packs.scan();
     })
     .catch((err: unknown) =>
       console.warn(`The packs' maps couldn't be checked (${err instanceof Error ? err.message : String(err)})`),
@@ -616,21 +617,29 @@ export async function buildApp(
       const zip = join(work, 'pack.zip');
       await saveStream(req.body as NodeJS.ReadableStream, zip);
       const unpacked = join(work, 'unpacked');
-      extractZip(zip, unpacked);
+      // (each file's sha256 worked out as it's unpacked: the pack's files are known when the import answers)
+      const sums = new Map<string, string>();
+      extractZip(zip, unpacked, (path, sha) => sums.set(path, sha));
       // (its id chosen, and the pack put there, one change to the packs at a time: song files' imports too)
       const endTurn = await packsTurn(config.dataDir);
       let pack: Pack;
       try {
         const name = said(req.query.name) || 'Imported pack';
         const license = typeof req.query.license === 'string' ? req.query.license : '';
+        const placed: [string, string][] = [];
         pack = importFolder(unpacked, packsDir, {
           name,
           // (not the folder it was unpacked in here: two packs from that would look alike)
           from: basename(said(req.query.file)).slice(0, 200).trim() || `${name}.zip`,
           ...(license ? { license } : {}),
+          placed: (source, rel) => {
+            const sha = sums.get(source);
+            if (sha) placed.push([rel, sha]);
+          },
         });
+        packs.record(pack.id, placed);
         packs.scan();
-        // (its files' sha256 worked out now, as written, ahead of the rest of the background)
+        // (any file not known yet worked out now, ahead of the rest of the background)
         packs.hashSoon(pack.id);
       } finally {
         endTurn();

@@ -13,6 +13,8 @@ import {
   ensureAudio,
   exportMidi,
   exportScore,
+  exportSong,
+  IMPORT_ACCEPT,
   importMidiFile,
   renderInCreation,
   sendToCreation,
@@ -131,18 +133,28 @@ function ProjectsDialog() {
           <input
             ref={file}
             type="file"
-            accept=".mid,.midi,audio/midi,.musicxml,.xml,.mxl"
+            accept={IMPORT_ACCEPT}
             hidden
             onChange={(e) => e.target.files?.[0] && void importMidiFile(e.target.files[0])}
           />
           <button
             type="button"
             className="btn"
-            title="A MIDI file, or a score from MuseScore, Sibelius, Finale or Dorico (MusicXML, .mxl)"
+            title="A song from another computer's Export song (.holo), a MIDI file, or a score from MuseScore, Sibelius, Finale or Dorico (MusicXML, .mxl)"
             onClick={() => file.current?.click()}
           >
-            <Upload /> Import MIDI or MusicXML
+            <Upload /> Import a song, MIDI or MusicXML
           </button>
+          {current && (
+            <button
+              type="button"
+              className="btn"
+              title="The song as one file (.holo), its recordings with it, to open on another computer"
+              onClick={() => void exportSong()}
+            >
+              <Download /> Export song
+            </button>
+          )}
           {current && (
             <button type="button" className="btn" onClick={exportMidi}>
               <Download /> Export MIDI

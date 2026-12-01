@@ -30,6 +30,13 @@ export interface SongDetails {
   album?: string | null;
 }
 
+/** An artist's or album's name, at most. */
+export const DETAIL_MAX = 120;
+
+/** An artist's or album's name as it's kept: trimmed, its spaces each one; none (null) when empty. */
+export const cleanDetail = (raw: string | null): string | null =>
+  raw === null ? null : raw.trim().replace(/\s+/g, ' ') || null;
+
 export interface HistoryRow {
   revision: number;
   saved: string;

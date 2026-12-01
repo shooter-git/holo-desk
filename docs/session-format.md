@@ -406,3 +406,45 @@ on both sides of a cut. Pieces of one recording that end up side by side, playin
 stopped, are one region again, so deleting inserted bars gives the song back as it was. The operation is
 worked out on the song where it's applied, so it never acts on an old copy; in the studio it's one undo
 step. Positions off a bar line, and edits at the start of a song with a pickup, are refused.
+
+## A song as a file (`.holo`)
+
+**Songs › Export song** (`GET /api/projects/:id/song`, `holo export-song`) writes a song and its own
+audio files as one ZIP, to open on another computer with **Import** (`POST /api/import/song` with the
+file as `application/zip`, `holo import-song`):
+
+```text
+song.json                 { "format": "holo-song", "version": 1, "app": "HO[LO] Desk 0.13.5",
+                            "exported": "…", "details": { "artist": "…", "album": "…" },
+                            "missing": ["aud_…"],          // files it names that weren't there to send
+                            "song": { /* the song, as above */ } }
+audio/aud_….wav           each file the song plays: those it lists in `files`, an audio region's, a
+                          Sampler's (a track's or an articulation's), a Wow & Flutter's drift curve
+                          (`settings.curve`, above); as the host keeps it (WAV, MP3, OGG, M4A, AAC),
+                          stored (not compressed)
+```
+
+Nothing else goes in: no bounces, no history, no conversation with the agent. A song file is at most
+4 GB: a song whose audio comes to more isn't written as one (413, and `GET /api/projects/:id/song/check`
+says so first, which the studio asks before it downloads), and the studio and `holo import-song` say a
+file is too big before they send it.
+
+An import is always a new song: a new id, its audio files new ids too (changed in those places, and
+only there: a track named like one keeps its name; only ids shaped as HO[LO] makes them, `aud_…`,
+are files of the song's), no `origin` and no
+track's `origin` (those creations are the other computer's), the artist and album it carried, kept as
+**Details** keeps them. Packs it plays that aren't installed are said in the studio, which offers to
+install them.
+
+A song file comes from anyone, so `apps/server/src/song-file.ts` reads one with care. Before anything is
+unpacked: the file is at most 4 GB, has at most 10,000 entries and a list of them of at most 32 MB, no two
+entries share bytes, the audio files it takes are stored (so they come to no more than the file does),
+and the computer has room for them (else 507). A name that points outside the archive (a `..` part, a
+`/` or a drive at the start, or any `\`) refuses the whole file. `song.json` is read at its own size (at
+most 32 MB) and must match its CRC, as each audio file it takes must; only the audio files the song names
+are taken (anything else in it is let go), each one of the kinds the host keeps by its name's ending.
+Their bytes aren't judged beyond their CRC: an audio file comes in as an upload to the song does (which
+takes any bytes under those endings), so every file HO[LO] took and wrote into a song file is taken back.
+The song is checked as every song is (`validate.ts`), and a file from a newer HO[LO] (a later `version`)
+is refused with a word to update. It's unpacked in a folder of its own and moved in place only as the song is saved, so a
+refused file, or an import a stop cut short, leaves nothing behind.

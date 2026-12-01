@@ -1,10 +1,12 @@
 /**
- * A ZIP archive written to a file, one entry after another: what a song's stems are handed over in.
- * Entries are stored as they are (a WAV hardly packs, and nothing has to unpack it), each written
- * and let go before the next, so an archive of many long files costs the memory of one. ZIP64 where
- * it's needed: an archive past 4 GB, or more than 65,535 entries.
+ * A ZIP archive written to a file, one entry after another: what a song's stems and a song file are
+ * handed over in. Entries are stored as they are (a WAV hardly packs, and nothing has to unpack it),
+ * each written and let go before the next, so an archive of many long files costs the memory of one;
+ * one taken from a file on disk (addFile) is streamed through, never held whole. ZIP64 where it's
+ * needed: an archive past 4 GB, or more than 65,535 entries.
  */
-import { closeSync, openSync, writeSync } from 'node:fs';
+import { closeSync, createReadStream, openSync, writeSync } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import { crc32 } from 'node:zlib';
 
 const FOUR_GB = 0xffffffff;
@@ -43,14 +45,38 @@ export class ZipWriter {
 
   /** A file into the archive, under a name (forward slashes for folders). `when`: the time it's stamped with. */
   add(name: string, bytes: Uint8Array, when: Date = new Date()): void {
+    this.begin(name, crc32(bytes), bytes.length, when);
+    this.write(bytes);
+  }
+
+  /**
+   * A file on disk into the archive, streamed: read through once for its CRC, then copied in pieces, so
+   * it's never whole in memory and the event loop has a turn between pieces. A file that changes on the
+   * way is refused (the archive is then not to be used).
+   */
+  async addFile(name: string, path: string, when: Date = new Date()): Promise<void> {
+    const size = (await stat(path)).size;
+    let crc = 0;
+    for await (const chunk of createReadStream(path)) crc = crc32(chunk as Buffer, crc);
+    this.begin(name, crc >>> 0, size, when);
+    let copied = 0;
+    for await (const chunk of createReadStream(path)) {
+      this.write(chunk as Buffer);
+      copied += (chunk as Buffer).length;
+    }
+    if (copied !== size) throw new Error(`${name} changed while it was being put in the archive`);
+  }
+
+  /** An entry's local header, written, and the entry kept for the directory. */
+  private begin(name: string, crc: number, size: number, when: Date): void {
     if (this.closed) throw new Error('The archive is closed');
-    if (bytes.length >= FOUR_GB) throw new Error(`${name} is too large for one file of an archive (4 GB)`);
+    if (size >= FOUR_GB) throw new Error(`${name} is too large for one file of an archive (4 GB)`);
     const named = new TextEncoder().encode(name.replace(/\\/g, '/').replace(/^\/+/, ''));
     if (!named.length || named.length > 0xffff) throw new Error('A file in an archive needs a name');
     const entry: Entry = {
       name: named,
-      crc: crc32(bytes),
-      size: bytes.length,
+      crc,
+      size,
       offset: this.at,
       // (MS-DOS's time and date: two seconds to a step, years from 1980)
       time: (when.getHours() << 11) | (when.getMinutes() << 5) | (when.getSeconds() >> 1),
@@ -71,7 +97,6 @@ export class ZipWriter {
     v.setUint16(28, 0, true);
     head.set(named, 30);
     this.write(head);
-    this.write(bytes);
     this.entries.push(entry);
   }
 

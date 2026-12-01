@@ -53,6 +53,8 @@ export const COMMANDS = [
   'import-midi',
   'import-score',
   'export-score',
+  'import-song',
+  'export-song',
   'export-midi',
   'creations',
   'pull',

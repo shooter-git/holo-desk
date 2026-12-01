@@ -49,6 +49,22 @@ const channelFor = (index: number) => {
   return c >= 9 ? c + 1 : c;
 };
 
+/** General MIDI's drum channel (10, counted from 0). */
+const DRUMS = 9;
+
+/**
+ * Whether a track plays drums, each key a sound rather than a pitch: a part written as drums, the
+ * Drum Synth, a kit or drums from a pack, or a track named so. A MIDI file has it on channel 10, as
+ * General MIDI wants (other programs then play it as drums), and the score writes it as a drum part.
+ */
+export function isDrumTrack(track: Track): boolean {
+  if (track.score?.drums) return true;
+  const i = track.instrument;
+  if (i.type === 'synth' && i.preset === 'Drum Synth') return true;
+  const pack = i.type === 'sampler' || i.type === 'performance' ? `${i.pack}/${i.name}` : '';
+  return /kit|drum|perc/i.test(pack) || /\b(drums?|kit|percussion)\b/i.test(track.name);
+}
+
 export function writeMidi(project: Project): Uint8Array {
   const conductor: Ev[] = [{ tick: 0, order: 0, bytes: meta(0x03, text(project.title)) }];
   for (const t of project.tempo) {
@@ -64,8 +80,10 @@ export function writeMidi(project: Project): Uint8Array {
     conductor.push({ tick: k.tick, order: 1, bytes: meta(0x59, [k.fifths & 0xff, k.mode === 'minor' ? 1 : 0]) });
   }
 
-  const tracks = project.tracks.map((track, index) => {
-    const ch = channelFor(index);
+  // drums on channel 10, the rest in order around it
+  let melodic = 0;
+  const tracks = project.tracks.map((track) => {
+    const ch = isDrumTrack(track) ? DRUMS : channelFor(melodic++);
     const events: Ev[] = [{ tick: 0, order: 0, bytes: meta(0x03, text(track.name)) }];
     for (const region of track.regions) {
       if (region.muted) continue;

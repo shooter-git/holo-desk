@@ -15,6 +15,11 @@ export interface ScoreDoc {
   refs: Map<string, NoteRef>;
   /** Things the layout couldn't write as they are (a note before a pickup, say). */
   warnings: string[];
+  /**
+   * The song's tempo where it starts. A score shows it only as a mark the song has, but a file written
+   * for another program still plays at it (MusicXML's `<sound tempo>`).
+   */
+  tempo?: number;
 }
 
 export interface NoteRef {

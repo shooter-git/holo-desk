@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "@fastify/compress": "9.3.0",
-    "@fastify/static": "10.1.10",
+    "@fastify/static": "11.0.0",
     "@fastify/websocket": "11.3.7",
     "@holo/agent": "workspace:*",
     "@holo/engine": "workspace:*",

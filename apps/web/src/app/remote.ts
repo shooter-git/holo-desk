@@ -214,6 +214,15 @@ export function isStale(entry: StudioEntry, now = Date.now()): boolean {
   return outOfTouch(entry.state, silence(entry, now), sent === undefined ? null : now - sent);
 }
 
+/**
+ * Where what the remote plays is heard: a remote is a controller, and the sound plays where the studio it
+ * drives runs (its device's name, as Settings › General sets it, or "Edge on Windows"). Null while that
+ * studio's audio hasn't started (the remote says so instead), or it's out of touch.
+ */
+export function whereSoundPlays(studio: StudioEntry | null, lost: boolean): string | null {
+  return studio && !lost && studio.state.audio ? `Sound plays on ${studio.name}` : null;
+}
+
 /** The studio being driven: the chosen one if it's open, else the one heard from last. */
 export function activeStudio(s: RemoteState = state): StudioEntry | null {
   const chosen = s.chosen ? s.studios[s.chosen] : undefined;

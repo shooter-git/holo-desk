@@ -59,6 +59,7 @@ describe('Settings › Other devices', () => {
       runner: false,
       runnerState: 'none',
       here: true,
+      signIn: false,
       tailnet: null,
       problem: null,
       link: null,
@@ -109,6 +110,59 @@ describe('Settings › Other devices', () => {
     expect((await post({ cancel: true })).statusCode).toBe(200);
     expect(runner.asked).toEqual(['on', 'off', 'cancel']);
     expect((await post({ on: 'yes' })).statusCode).toBe(400);
+  });
+
+  it('starts a sign-in for a browser on this computer, with a runner that can; its link only for that browser', async () => {
+    const t = await setup();
+    const link = 'https://login.tailscale.com/a/0123456789ab';
+    let started = false;
+    const runner = tailnetRunner(
+      t,
+      (action) => {
+        if (action === 'login') started = true;
+        // (as a runner on Windows says it: the sign-in under way, Tailscale's link, then its status has it)
+        return said(
+          { state: 'signed-out', url: started ? link : null },
+          { working: started ? 'login' : null, link: started ? link : null, platform: 'win32' },
+        );
+      },
+      { key: t.key, caps: { render: true, agent: true, tailnet: true, tailnetLogin: true } },
+    );
+    const get = (headers: Record<string, string> = HERE, remoteAddress = '127.0.0.1') =>
+      t.app.inject({ method: 'GET', url: '/api/host/devices', headers, remoteAddress });
+    expect((await get()).json()).toMatchObject({ signIn: true, tailnet: { state: 'signed-out', url: null } });
+    const post = (headers: Record<string, string>, remoteAddress = '127.0.0.1') =>
+      t.app.inject({ method: 'POST', url: '/api/host/tailnet', headers, remoteAddress, payload: { login: true } });
+    // another device can't (whoever followed its link would sign this computer in to their tailnet)
+    expect((await post({ host: 'studio.example.ts.net:47801', origin: URL_ }, '100.64.0.2')).statusCode).toBe(403);
+    expect(runner.asked).toEqual(['look']);
+    const asked = await post(HERE);
+    expect(asked.statusCode).toBe(200);
+    expect(asked.json()).toMatchObject({
+      working: 'login',
+      link,
+      tailnet: { state: 'signed-out', url: link },
+      platform: 'win32',
+    });
+    expect(runner.asked).toEqual(['look', 'login']);
+    const away = await get({ host: 'studio.example.ts.net:47801', origin: URL_ }, '100.64.0.2');
+    expect(away.json()).toMatchObject({ here: false, working: 'login', link: null, tailnet: { url: null } });
+  });
+
+  it('asks no runner to sign in that would only look (one started before HO[LO] was updated)', async () => {
+    const t = await setup();
+    const runner = tailnetRunner(t, () => said({ state: 'signed-out', url: null }, { platform: 'win32' }));
+    const get = await t.app.inject({ method: 'GET', url: '/api/host/devices', headers: HERE });
+    expect(get.json()).toMatchObject({ signIn: false, tailnet: { state: 'signed-out' } });
+    const post = await t.app.inject({
+      method: 'POST',
+      url: '/api/host/tailnet',
+      headers: HERE,
+      payload: { login: true },
+    });
+    expect([post.statusCode, post.json().reason]).toEqual([409, 'old-runner']);
+    expect(post.json().error).toContain('pnpm runner');
+    expect(runner.asked).toEqual(['look']);
   });
 
   it('never turns it on for another device, Tailscale Serve, another site or a proxy', async () => {

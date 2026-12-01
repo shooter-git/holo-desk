@@ -58,7 +58,7 @@ function setup(o: { certs?: boolean; serve?: (opts: Parameters<Tailscale>[1]) =>
 describe('the runner’s part', () => {
   it('looks when asked, and leaves other messages alone', async () => {
     const { runner, said } = setup();
-    expect(runner.caps).toEqual({ tailnet: true });
+    expect(runner.caps).toEqual({ tailnet: true, tailnetLogin: true });
     expect(runner.handle({ type: 'render' })).toBe(false);
     expect(runner.handle({ type: 'host-tailnet', action: 'look' })).toBe(true);
     await tick();
@@ -160,6 +160,82 @@ describe('the runner’s part', () => {
     runner.handle({ type: 'host-tailnet', action: 'look' });
     await tick();
     expect(said.at(-1)?.state.state).not.toBe('not-installed');
+  });
+});
+
+describe('a sign-in the runner starts', () => {
+  const LINK = 'https://login.tailscale.com/a/0123456789ab';
+  /** A runner on a stand-in Tailscale on Windows, signed out: `login` prints its link and waits to be followed. */
+  function signedOut(o: { link?: boolean } = {}) {
+    const said: TailnetReport[] = [];
+    let signingIn = false;
+    let signedIn = false;
+    let follow: () => void = () => undefined;
+    const run: Tailscale = async (args, opts) => {
+      const key = args.join(' ');
+      if (key === 'status --json')
+        return ok(
+          signedIn
+            ? status()
+            : JSON.stringify({ BackendState: 'NeedsLogin', AuthURL: signingIn ? LINK : '', Self: { DNSName: '' } }),
+        );
+      if (key === 'serve status --json') return ok(served(false));
+      if (key === 'login')
+        return new Promise((done) => {
+          if (o.link !== false) {
+            signingIn = true;
+            opts?.onOutput?.(`\r\nTo authenticate, visit:\r\n\r\n\t${LINK}\r\n\r\n`);
+          }
+          follow = () => {
+            signedIn = true;
+            done(ok(''));
+          };
+          opts?.signal?.addEventListener('abort', () => done({ code: null, stdout: '', stderr: '' }));
+        });
+      return { code: 1, stdout: '', stderr: `unexpected ${key}` };
+    };
+    const runner = tailnetRunner((m) => said.push(m), {
+      env: { HOLO_PORT: '47800', HOLO_TAILNET_HTTPS: '47801' },
+      platform: 'win32',
+      find: () => 'C:\\Program Files\\Tailscale\\tailscale.exe',
+      run: () => run,
+    });
+    return { runner, said, follow: () => follow() };
+  }
+
+  it('says it’s under way, passes on Tailscale’s link, and where things stand once it’s followed', async () => {
+    const t = signedOut();
+    t.runner.handle({ type: 'host-tailnet', action: 'login', id: 't1' });
+    await tick();
+    await tick();
+    expect(t.said[0]).toMatchObject({ answers: 't1', state: { state: 'signed-out' }, working: 'login' });
+    expect(t.said.at(-1)).toMatchObject({
+      state: { state: 'signed-out', url: LINK },
+      working: 'login',
+      link: LINK,
+      platform: 'win32',
+    });
+    // one at a time: asked again meanwhile, where it is
+    t.runner.handle({ type: 'host-tailnet', action: 'login' });
+    await tick();
+    expect(t.said.at(-1)).toMatchObject({ working: 'login' });
+    t.follow();
+    await tick();
+    expect(t.said.at(-1)).toMatchObject({
+      state: { state: 'off', url: URL_ },
+      working: null,
+      link: null,
+      problem: null,
+    });
+  });
+
+  it('stops waiting when asked, Tailscale’s link still in its status', async () => {
+    const t = signedOut();
+    t.runner.handle({ type: 'host-tailnet', action: 'login' });
+    await tick();
+    t.runner.handle({ type: 'host-tailnet', action: 'cancel' });
+    await tick();
+    expect(t.said.at(-1)).toMatchObject({ state: { state: 'signed-out', url: LINK }, working: null, problem: null });
   });
 });
 

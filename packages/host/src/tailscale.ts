@@ -14,6 +14,8 @@ import { existsSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
 import {
   OPERATOR_COMMAND,
+  signInByHand,
+  TAILSCALE_INSTALL_LINE,
   type TailnetChange,
   type TailnetPorts,
   type TailnetState,
@@ -22,6 +24,8 @@ import {
 
 export {
   OPERATOR_COMMAND,
+  signInByHand,
+  TAILSCALE_INSTALL_LINE,
   type TailnetChange,
   type TailnetPorts,
   type TailnetState,
@@ -263,6 +267,55 @@ export async function tailnetOn(
   return readTailnet(run, ports);
 }
 
+/**
+ * Sign this computer in, where Tailscale is an app (Windows, macOS: on Linux the first sign-in needs root,
+ * `sudo tailscale up --operator=$USER`). `tailscale login` prints a link to follow ("To authenticate,
+ * visit:") and waits until it's followed; Tailscale's status says the link too (AuthURL), which is what
+ * the page shows. `onLink` gets it as it's printed. Given no link within `linkMs`, it's stopped (and
+ * that's said); with one, it waits at most `waitMs`, or until `signal`.
+ */
+export async function tailnetLogin(
+  run: Tailscale | null,
+  ports: TailnetPorts,
+  o: { onLink?: (url: string) => void; linkMs?: number; waitMs?: number; signal?: AbortSignal } = {},
+): Promise<TailnetChange> {
+  const now = await readTailnet(run, ports);
+  // (signed in meanwhile, or stopped while it looked: nothing is started)
+  if (!run || now.state !== 'signed-out' || o.signal?.aborted) return now;
+  const stop = new AbortController();
+  const stopped = () => stop.abort();
+  o.signal?.addEventListener('abort', stopped);
+  let link: string | null = null;
+  let heard = '';
+  const noLink = setTimeout(() => {
+    if (!link) stop.abort();
+  }, o.linkMs ?? 30_000);
+  let said: Said;
+  try {
+    said = await run(['login'], {
+      timeoutMs: o.waitMs ?? 600_000,
+      signal: stop.signal,
+      onOutput: (text) => {
+        heard += text;
+        const found = link ? null : tailscaleLink(heard);
+        if (found) {
+          link = found;
+          o.onLink?.(found);
+        }
+      },
+    });
+  } finally {
+    clearTimeout(noLink);
+    o.signal?.removeEventListener('abort', stopped);
+  }
+  const after = await readTailnet(run, ports);
+  // signed in (or Tailscale moved on); or stopped, or waited out, with its link given (status still has it)
+  if (said.code === 0 || after.state !== 'signed-out' || link || o.signal?.aborted) return after;
+  const all = `${said.stdout}\n${said.stderr}`.trim();
+  if (notRunning(all)) return { state: 'not-running' };
+  return { state: 'failed', said: all || 'Tailscale didn’t give a link to sign in with.' };
+}
+
 /** Stop serving HO[LO] on the tailnet; anything else served there is left alone. */
 export async function tailnetOff(run: Tailscale | null, ports: TailnetPorts): Promise<TailnetChange> {
   const now = await readTailnet(run, ports);
@@ -275,6 +328,8 @@ export async function tailnetOff(run: Tailscale | null, ports: TailnetPorts): Pr
   }
   return readTailnet(run, ports);
 }
+
+const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
 /**
  * What to tell someone at this computer's terminal about a state or a change, line by line: what it
@@ -291,7 +346,12 @@ export function tailnetSays(
     case 'not-installed':
       return [
         'Tailscale isn’t installed on this computer.',
-        `Install it (it needs an administrator, once): ${tailscaleDownload(platform)}`,
+        ...(linux
+          ? [
+              `Install it (it needs an administrator, once): ${TAILSCALE_INSTALL_LINE}`,
+              `(or see ${tailscaleDownload(platform)})`,
+            ]
+          : [`Install it (it needs an administrator, once): ${tailscaleDownload(platform)}`]),
         'Then sign in, and sign in to the same Tailscale account on your other devices.',
       ];
     case 'not-running':
@@ -304,11 +364,11 @@ export function tailnetSays(
         'Tailscale isn’t signed in on this computer.',
         ...(s.url
           ? [`Sign in: ${s.url}`]
-          : [
-              linux
-                ? 'Sign in: sudo tailscale up --operator=$USER (once; it also lets HO[LO] turn this on and off)'
-                : 'Open the Tailscale app and sign in.',
-            ]),
+          : linux
+            ? ['Sign in: sudo tailscale up --operator=$USER (once; it also lets HO[LO] turn this on and off)']
+            : [
+                `Sign in: tailscale login, or ${lower(signInByHand(platform) ?? 'Open the Tailscale app and sign in.')}`,
+              ]),
         'Use the same Tailscale account on your other devices.',
       ];
     case 'needs-approval':

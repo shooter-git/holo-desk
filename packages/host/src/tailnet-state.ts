@@ -49,6 +49,25 @@ export type TailnetChange =
 /** The command that makes this user Tailscale's operator on Linux, once (Tailscale's own advice). */
 export const OPERATOR_COMMAND = 'sudo tailscale set --operator=$USER';
 
+/**
+ * Linux: Tailscale's own installer, in a line for a terminal. Fetched with curl or, where there's none (a
+ * fresh Ubuntu desktop has only wget), wget: the installer itself downloads with either.
+ */
+export const TAILSCALE_INSTALL_LINE =
+  'sh -c \'if command -v curl >/dev/null; then curl -fsSL "$0"; else wget -qO- "$0"; fi | sh\' https://tailscale.com/install.sh';
+
+/**
+ * Where Tailscale is an app (Windows, macOS), signing in by hand: its own window's buttons don't (on
+ * Windows, Get Started opened only the browser's first-run screen). Null on Linux, where it's a command
+ * (`sudo tailscale up --operator=$USER`).
+ */
+export const signInByHand = (platform: string): string | null =>
+  platform === 'win32'
+    ? 'Click the Tailscale icon by the clock (it may be under ^) and choose Log in.'
+    : platform === 'darwin'
+      ? 'Click the Tailscale icon in the menu bar and choose Log in.'
+      : null;
+
 /** Where to get Tailscale for this computer. */
 /** `platform`: the host's, as Node names it. */
 export const tailscaleDownload = (platform: string): string =>
@@ -138,14 +157,16 @@ export interface HostDevices {
   runnerState: 'ready' | 'old' | 'no-key' | 'wrong-key' | 'none';
   /** The studio asking is a browser on that computer (only it may turn HO[LO] on or off). */
   here: boolean;
+  /** The runner starts a sign-in to Tailscale when asked (one started before HO[LO] was updated doesn't). */
+  signIn: boolean;
   /** null: no runner to ask, or it hasn't said yet. */
   tailnet: TailnetState | null;
   /** Why the last change didn't happen. */
   problem: Extract<TailnetChange, { state: 'operator' | 'failed' }> | null;
-  /** A link Tailscale gave that the change waits on (turning the tailnet's HTTPS certificates on). */
+  /** A link Tailscale gave that the change waits on (turning the tailnet's HTTPS certificates on, or signing in). */
   link: string | null;
-  /** The change under way. */
-  working: 'on' | 'off' | null;
+  /** The change under way (`login`: a sign-in started, waiting for its link to be followed). */
+  working: 'on' | 'off' | 'login' | null;
   /** The host's, as Node names it (win32, darwin, linux). */
   platform: string | null;
 }

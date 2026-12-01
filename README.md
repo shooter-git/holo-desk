@@ -347,8 +347,8 @@ with nothing to install on them but the Tailscale app, signed in to the same acc
 **Installed with the one-line installer:** open **Settings › Other devices** on the computer HO[LO] runs
 on. It walks through what's needed there, one step at a time:
 
-1. Tailscale installed (once, as an administrator);
-2. signed in;
+1. Tailscale installed (once, as an administrator; on Linux, a line to paste in a terminal, with curl or wget);
+2. signed in (**Sign in** on Windows and macOS gives Tailscale's link; on Linux, a line for a terminal);
 3. your tailnet's HTTPS certificates turned on (a link Tailscale gives);
 4. **Turn it on**.
 

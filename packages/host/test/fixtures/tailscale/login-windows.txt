@@ -1,0 +1,5 @@
+
+To authenticate, visit:
+
+	https://login.tailscale.com/a/0123456789ab
+

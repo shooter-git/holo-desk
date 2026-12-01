@@ -56,6 +56,7 @@ import {
   type StudioTrack,
   sendMidi,
   useRemote,
+  whereSoundPlays,
 } from '../app/remote.ts';
 import { foldsOf, keepFolds } from '../app/track-rows.ts';
 import { dbToFader, Fader, faderToDb, formatDb, Wordmark } from './controls.tsx';
@@ -131,6 +132,8 @@ export function Remote() {
   const studio = useRemote((s) => activeStudio(s));
   // out of touch: the host is unreachable, or the studio has gone quiet while it should be talking
   const lost = connection !== 'online' || stale !== null;
+  // (a remote is a controller: what it plays is heard where the studio it drives runs)
+  const where = whereSoundPlays(studio, lost);
   useWakeLock();
   // the screen's pace while the studio plays, and for a moment after anything it says
   useEffect(() => keepAwake(() => activeStudio()?.state.playing === true), []);
@@ -185,6 +188,7 @@ export function Remote() {
             )}
             <RemoteLcd />
             <RemoteTransport />
+            {where && <p className="remote-where">{where}</p>}
           </section>
           <main className="remote-main">
             {tab === 'tracks' && <TracksTab />}

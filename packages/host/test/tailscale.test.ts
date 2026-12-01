@@ -2,8 +2,10 @@
  * Tailscale, as HO[LO] reads and drives it: every state from what Tailscale says (recorded from a fresh
  * install on Ubuntu 24.04, 1.104.7: signed out, refused for want of the operator, its service stopped;
  * a running one's status with documentation-style names, as 1.104 prints it), turning Serve on and off,
- * where its command is looked for, what each state tells the person, and `pnpm tailnet`'s output, which
- * is as it was.
+ * starting a sign-in (a sign-in under way on Windows, `login-windows.txt` and
+ * `status-signing-in-windows.json`: the words Tailscale's CLI prints, with a Windows console's line ends,
+ * and its status then, made from the recorded signed-out one, not recordings), where its command is
+ * looked for, what each state tells the person, and `pnpm tailnet`'s output, which is as it was.
  */
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -16,8 +18,10 @@ import {
   readTailnet,
   type Said,
   servedAt,
+  TAILSCALE_INSTALL_LINE,
   type TailnetState,
   type Tailscale,
+  tailnetLogin,
   tailnetOff,
   tailnetOn,
   tailnetOrigin,
@@ -311,7 +315,14 @@ describe('what it tells the person', () => {
     expect(tailnetSays({ state: 'signed-out', url: null }, 'linux').join('\n')).toContain(
       'sudo tailscale up --operator=$USER',
     );
-    expect(tailnetSays({ state: 'signed-out', url: null }, 'win32').join('\n')).toContain('Tailscale app');
+    // where it's an app: its own window's buttons don't sign in; the icon's menu does (or tailscale login)
+    const windows = tailnetSays({ state: 'signed-out', url: null }, 'win32').join('\n');
+    expect(windows).toContain('tailscale login');
+    expect(windows).toContain('click the Tailscale icon by the clock (it may be under ^) and choose Log in');
+    expect(tailnetSays({ state: 'signed-out', url: null }, 'darwin').join('\n')).toContain('menu bar');
+    // Linux: a line that works with curl or, on a fresh Ubuntu desktop, wget alone
+    expect(tailnetSays({ state: 'not-installed' }, 'linux').join('\n')).toContain(TAILSCALE_INSTALL_LINE);
+    expect(tailnetSays({ state: 'not-installed' }, 'win32').join('\n')).not.toContain('install.sh');
     expect(tailnetSays({ state: 'signed-out', url: 'https://login.tailscale.com/a/x' }, 'linux').join('\n')).toContain(
       'https://login.tailscale.com/a/x',
     );
@@ -336,6 +347,9 @@ case "$*" in
   "serve status --json") cat '${dir}/serve.json' ;;
   "serve --bg --https=47801 http://127.0.0.1:47800") printf '%s' '${serving('http://127.0.0.1:47800')}' > '${dir}/serve.json' ;;
   "serve --https=47801 off") echo '{}' > '${dir}/serve.json' ;;
+  "login") cat '${dir}/login.txt' >&2; cp '${dir}/signing-in.json' '${dir}/status.json'
+    while [ ! -f '${dir}/followed' ]; do sleep 0.05; done
+    cp '${dir}/running.json' '${dir}/status.json'; printf 'Success.\n' >&2 ;;
   *) echo "unexpected: $*" >&2; exit 1 ;;
 esac
 `,
@@ -429,5 +443,97 @@ describe.skipIf(process.platform === 'win32')('holo tailnet', () => {
     expect(said.out).toContain('Tailscale isn’t signed in on this computer.');
     expect((await holo(join(dir, 'nowhere'), 'status')).out).toContain('Tailscale isn’t installed on this computer.');
     expect((await holo(bin, 'sideways')).code).toBe(1);
+  });
+});
+
+const LOGIN_LINK = 'https://login.tailscale.com/a/0123456789ab';
+/** Waits (a little at a time, at most a few seconds) until `done` says so. */
+async function until(done: () => boolean) {
+  for (let i = 0; i < 250 && !done(); i++) await new Promise((r) => setTimeout(r, 20));
+}
+
+describe('signing in, where Tailscale is an app', () => {
+  /** A stand-in Tailscale, signed out: `login` prints its link (as on Windows), and waits until it's followed. */
+  function signedOut() {
+    let status = ok(fixture('status-signed-out.json'));
+    let follow: () => void = () => undefined;
+    const asked: string[] = [];
+    const run: Tailscale = async (args, o) => {
+      const key = args.join(' ');
+      asked.push(key);
+      if (key === 'status --json') return status;
+      if (key === 'serve status --json') return ok('{}');
+      if (key === 'login') {
+        o?.onOutput?.(fixture('login-windows.txt'));
+        status = ok(fixture('status-signing-in-windows.json'));
+        return new Promise((done) => {
+          follow = () => {
+            status = up();
+            done(ok(''));
+          };
+          o?.signal?.addEventListener('abort', () => done({ code: null, stdout: '', stderr: '' }));
+        });
+      }
+      return failed(`unexpected ${key}`);
+    };
+    return { run, asked, follow: () => follow() };
+  }
+
+  it('starts tailscale login, passes on its link, and ends where Tailscale is once it’s followed', async () => {
+    const t = signedOut();
+    const links: string[] = [];
+    const going = tailnetLogin(t.run, PORTS, { onLink: (l) => links.push(l) });
+    await until(() => links.length > 0);
+    expect(links).toEqual([LOGIN_LINK]);
+    // (Tailscale's status says it too: what the page shows)
+    expect(await readTailnet(t.run, PORTS)).toEqual({ state: 'signed-out', url: LOGIN_LINK });
+    t.follow();
+    expect(await going).toEqual({ state: 'off', url: URL_ });
+  });
+
+  it('starts nothing once it’s signed in, and stops when asked, its link still Tailscale’s', async () => {
+    const signedIn = fake({ 'status --json': up(), 'serve status --json': ok('{}') });
+    expect(await tailnetLogin(signedIn.run, PORTS)).toEqual({ state: 'off', url: URL_ });
+    expect(signedIn.asked).not.toContain('login');
+    const t = signedOut();
+    const stop = new AbortController();
+    const going = tailnetLogin(t.run, PORTS, { signal: stop.signal });
+    await until(() => t.asked.includes('login'));
+    stop.abort();
+    expect(await going).toEqual({ state: 'signed-out', url: LOGIN_LINK });
+  });
+
+  it('says so when Tailscale gives no link in time, or refuses', async () => {
+    const silent: Tailscale = async (args, o) =>
+      args[0] === 'login'
+        ? new Promise((done) =>
+            o?.signal?.addEventListener('abort', () => done({ code: null, stdout: '', stderr: '' })),
+          )
+        : ok(fixture('status-signed-out.json'));
+    expect(await tailnetLogin(silent, PORTS, { linkMs: 30 })).toEqual({
+      state: 'failed',
+      said: 'Tailscale didn’t give a link to sign in with.',
+    });
+    const refusing: Tailscale = async (args) =>
+      args[0] === 'login' ? failed('error: something unexpected') : ok(fixture('status-signed-out.json'));
+    expect(await tailnetLogin(refusing, PORTS)).toEqual({ state: 'failed', said: 'error: something unexpected' });
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('signing in, with Tailscale’s command', () => {
+  it('passes on the link as login prints it, and ends once it’s followed', async () => {
+    const dir = temp();
+    const bin = fakeTailscale(dir, fixture('status-signed-out.json'), '{}');
+    writeFileSync(join(dir, 'login.txt'), fixture('login-windows.txt'));
+    writeFileSync(join(dir, 'signing-in.json'), fixture('status-signing-in-windows.json'));
+    writeFileSync(join(dir, 'running.json'), running());
+    const run = tailscale(join(bin, 'tailscale'));
+    const links: string[] = [];
+    const going = tailnetLogin(run, PORTS, { onLink: (l) => links.push(l) });
+    await until(() => links.length > 0);
+    expect(links).toEqual([LOGIN_LINK]);
+    expect(await readTailnet(run, PORTS)).toEqual({ state: 'signed-out', url: LOGIN_LINK });
+    writeFileSync(join(dir, 'followed'), '');
+    expect(await going).toEqual({ state: 'off', url: URL_ });
   });
 });

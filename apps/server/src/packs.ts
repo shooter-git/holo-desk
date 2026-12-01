@@ -352,6 +352,21 @@ export class Packs {
     return found ? { pack: found.pack, dir: found.dir, root: found.root } : null;
   }
 
+  /** The uids the packs here have (which pack each is, wherever a song file takes it), and whose each is. */
+  uids(): Map<string, string> {
+    const out = new Map<string, string>();
+    for (const { pack } of this.packs.values()) if (typeof pack.uid === 'string') out.set(pack.uid, pack.id);
+    return out;
+  }
+
+  /** A uid written into a pack's map since it was read: the library knows it too (and lists it). */
+  keptUid(packId: string, uid: string): void {
+    const found = this.packs.get(packId);
+    if (!found) return;
+    found.pack.uid = uid;
+    if (!this.pinned(packId) && /^[0-9a-f]{32}$/.test(uid)) found.uid = uid;
+  }
+
   instrument(packId: string, name: string) {
     const loaded = this.packs.get(packId);
     const inst = loaded?.pack.instruments.find((i) => i.name === name);

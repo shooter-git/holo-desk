@@ -7,7 +7,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { backup, DatabaseSync } from 'node:sqlite';
 import { type Project, parseProject } from '@holo/session';
-import { namedInText, packsInText } from './pack-refs.ts';
+import { namesInText, packsInText } from './pack-refs.ts';
 
 export interface ProjectRow {
   id: string;
@@ -137,7 +137,6 @@ export class Store {
          WHERE s.modified IS NOT p.modified ORDER BY p.rowid DESC`,
       )
       .all() as { id: string; bytes: number }[];
-    const [pack, kit] = namedInText(id) as [string, string];
     const keptNow = this.db.prepare(
       'SELECT s.packs AS packs FROM song_packs s JOIN projects p ON p.id = s.id WHERE s.id = ? AND s.modified = p.modified',
     );
@@ -150,7 +149,7 @@ export class Store {
         continue;
       }
       const row = one.get(song) as { doc: string } | undefined;
-      if (row && (row.doc.includes(pack) || row.doc.includes(kit))) return true;
+      if (row && namesInText(row.doc, id)) return true;
       read += bytes;
       if (read >= TEXT_TURN) {
         read = 0;

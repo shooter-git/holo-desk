@@ -4,21 +4,25 @@
  * what a map may hold, checked as the engine and the studio read it; and a file HO[LO] writes is one it
  * reads, within the same limits.
  */
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { crc32 } from 'node:zlib';
-import { encodeWav, renderSession } from '@holo/engine';
+import { encodeWav, renderSession, songKits } from '@holo/engine';
 import { dataFolderSource } from '@holo/engine/node';
 import { PackMaps } from '@holo/music';
 import { newPlugin, newProject, newRegion, newTrack, PPQ, type Project } from '@holo/session';
@@ -26,19 +30,43 @@ import Fastify from 'fastify';
 import { afterAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { Store } from '../src/db.ts';
-import { importFolder } from '../src/pack-import.ts';
+import { clearClaims, ensureOwnUid, importFolder, uidAgain } from '../src/pack-import.ts';
 import { refreshMaps, useShippedMaps } from '../src/pack-install.ts';
-import { namedInText, packIdsNamed, packsInText } from '../src/pack-refs.ts';
+import { namedInText, namesInText, packIdsNamed, packsInText, withPackIds } from '../src/pack-refs.ts';
 import { Packs } from '../src/packs.ts';
 import { readSongFile, SONG_FILE_LIMITS, type SongFileLimits, songFileRoutes } from '../src/song-file.ts';
 import { moveInto, packsTurn } from '../src/song-file-shared.ts';
 import { ownPackId, placeCarriedPacks, unpackCarriedPacks } from '../src/song-packs.ts';
 import { openZip, zipEntries } from '../src/zip-read.ts';
 
+/** Packs in one data folder that share a uid (which pack each is: never two), as `folder: a and b`. */
+function sharedUids(dirs: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const dir of dirs) {
+    const packsDir = join(dir, 'data', 'packs');
+    if (!existsSync(packsDir)) continue;
+    const seen = new Map<string, string>();
+    for (const id of readdirSync(packsDir)) {
+      let uid: unknown;
+      try {
+        uid = (JSON.parse(readFileSync(join(packsDir, id, 'holo-pack.json'), 'utf8')) as { uid?: unknown }).uid;
+      } catch {
+        continue;
+      }
+      if (typeof uid !== 'string') continue;
+      if (seen.has(uid)) out.push(`${packsDir}: ${seen.get(uid)} and ${id}`);
+      seen.set(uid, id);
+    }
+  }
+  return out;
+}
 const made: string[] = [];
 afterAll(() => {
+  // whatever an import did, here and in every test: no two packs of a data folder share a uid
+  const shared = sharedUids(made);
   for (const dir of made) rmSync(dir, { recursive: true, force: true });
   useShippedMaps(undefined);
+  expect(shared).toEqual([]);
 });
 const scratch = () => {
   const dir = mkdtempSync(join(tmpdir(), 'holo-song-packs-here-'));
@@ -1370,13 +1398,12 @@ describe('a pack’s folder taken, and a stop before it’s put in (claims)', ()
     // the folder taken, then a stop: no commit, no undo
     await placeCarriedPacks(carried, { packsDir, packs: new Packs(packsDir), catalog: () => false });
     expect(readdirSync(join(packsDir, 'mine-x'))).toEqual(['.holo-claim']);
-    // one a process still at work took (it's running): left; one put in but for its mark: only the mark goes
-    put(join(packsDir, 'mine-busy', '.holo-claim'), String(process.ppid));
-    put(join(packsDir, 'mine-done', '.holo-claim'), '999999999');
+    // one put in but for its mark: only the mark goes, whatever it says
+    put(join(packsDir, 'mine-done', '.holo-claim'), 'not a mark');
     put(join(packsDir, 'mine-done', 'holo-pack.json'), JSON.stringify(map('mine-done')));
     const h = host(dataDir);
     try {
-      expect(ids(packsDir)).toEqual(['mine-busy', 'mine-done']);
+      expect(ids(packsDir)).toEqual(['mine-done']);
       expect(readdirSync(join(packsDir, 'mine-done'))).toEqual(['holo-pack.json']);
       const r = await h.import(body);
       expect([r.status, plays(r.body)]).toEqual([201, ['mine-x']]);
@@ -1385,6 +1412,78 @@ describe('a pack’s folder taken, and a stop before it’s put in (claims)', ()
       await h.close();
     }
   });
+
+  // (what a mark says of where its process runs, as this process sees it: Linux's)
+  const proc = (path: string) => readFileSync(path, 'utf8').trim();
+  const here = () => ({ boot: proc('/proc/sys/kernel/random/boot_id'), ns: readlinkSync('/proc/self/ns/pid') });
+  const ticksOf = (pid: number) => {
+    const stat = proc(`/proc/${pid}/stat`);
+    return `ticks:${stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]}`;
+  };
+  const marked = (packsDir: string, id: string, mark: unknown) =>
+    put(join(packsDir, id, '.holo-claim'), typeof mark === 'string' ? mark : JSON.stringify(mark));
+
+  it.runIf(process.platform === 'linux')(
+    'a claim is live only while the process that made it runs (its id and its start alike), and a day at most',
+    async () => {
+      const dataDir = scratch();
+      const packsDir = join(dataDir, 'packs');
+      mkdirSync(packsDir, { recursive: true });
+      // a process still putting a pack in place (`pnpm packs import`, say): it took its folder as this does
+      const busy = join(packsDir, 'mine-busy');
+      const child = spawn(
+        process.execPath,
+        [
+          '--disable-warning=ExperimentalWarning',
+          '-e',
+          `import(${JSON.stringify(resolve(import.meta.dirname, '../src/pack-import.ts'))}).then((m) => { m.claimPackFolder(${JSON.stringify(busy)}); console.log('taken'); setInterval(() => {}, 1000); })`,
+        ],
+        { stdio: ['ignore', 'pipe', 'inherit'] },
+      );
+      try {
+        await new Promise<void>((ok, fail) => {
+          child.stdout?.on('data', (d) => String(d).includes('taken') && ok());
+          child.on('exit', () => fail(new Error('the process that takes a folder stopped')));
+        });
+        const now = Date.now();
+        const { boot, ns } = here();
+        // the id a process that's gone had, now another running process's (this one's parent): not its claim
+        marked(packsDir, 'mine-reused', { pid: process.ppid, start: 'ticks:1', boot, ns, at: now });
+        // its id and its start, as an earlier format said only its id
+        marked(packsDir, 'mine-bare', String(process.ppid));
+        // a boot since gone
+        marked(packsDir, 'mine-rebooted', {
+          pid: process.ppid,
+          start: ticksOf(process.ppid),
+          boot: 'another',
+          ns,
+          at: now,
+        });
+        // a process this one can't see (a command on the host of a container): kept, until a day has gone
+        marked(packsDir, 'mine-unseen', { pid: 1, start: 'ticks:1', boot, ns: 'pid:[1]', at: now });
+        marked(packsDir, 'mine-unseen-old', { pid: 1, start: 'ticks:1', boot, ns: 'pid:[1]', at: now - 25 * 3600_000 });
+        // a process still running, its start as it was: kept, until a day has gone
+        marked(packsDir, 'mine-parent', { pid: process.ppid, start: ticksOf(process.ppid), boot, ns, at: now });
+        marked(packsDir, 'mine-parent-old', {
+          pid: process.ppid,
+          start: ticksOf(process.ppid),
+          boot,
+          ns,
+          at: now - 25 * 3600_000,
+        });
+        clearClaims(packsDir);
+        expect(ids(packsDir)).toEqual(['mine-busy', 'mine-parent', 'mine-unseen']);
+        // the process stopped before it was done: its folder is let go
+        child.kill('SIGKILL');
+        await new Promise((ok) => child.once('exit', ok));
+        clearClaims(packsDir);
+        expect(ids(packsDir)).toEqual(['mine-parent', 'mine-unseen']);
+      } finally {
+        child.kill('SIGKILL');
+      }
+    },
+    30_000,
+  );
 
   it('a pack the importer makes is taken the same way, its mark gone once its map is written (or its folder, if it fails)', () => {
     const dataDir = scratch();
@@ -1566,6 +1665,251 @@ describe('names longer than a computer keeps', () => {
       store.close();
     }
   });
+});
+
+describe('which pack it is: no two packs here share a uid', () => {
+  /** A pack of your own as an import before there were uids left it: one instrument on one sample. */
+  const legacy = (dataDir: string, hz: number) => {
+    const dir = join(dataDir, 'packs', 'mine-pad');
+    put(join(dir, 'samples', 'Pad', 'Pad C3.wav'), tone(hz, 1));
+    put(
+      join(dir, 'holo-pack.json'),
+      JSON.stringify(
+        map('mine-pad', {
+          name: 'Pad',
+          instruments: [instrument({ name: 'pad', zones: [zone({ file: 'Pad/Pad C3.wav' })] })],
+        }),
+      ),
+    );
+    return dir;
+  };
+  const uidOf = (dir: string) =>
+    (JSON.parse(readFileSync(join(dir, 'holo-pack.json'), 'utf8')) as { uid?: string }).uid;
+
+  it('a pack made before uids is given one from its files’ bytes: two that differ only in how they sound are two', async () => {
+    const aDir = scratch();
+    const bDir = scratch();
+    const a = legacy(aDir, 130.81);
+    const b = legacy(bDir, 523.25);
+    expect(statSync(join(a, 'samples', 'Pad', 'Pad C3.wav')).size).toBe(
+      statSync(join(b, 'samples', 'Pad', 'Pad C3.wav')).size,
+    );
+    const ua = await ensureOwnUid(join(aDir, 'packs'), 'mine-pad');
+    const ub = await ensureOwnUid(join(bDir, 'packs'), 'mine-pad');
+    expect(ua).not.toBe(ub);
+    // and a copy of A's, made before it had one, the same as A's
+    const copy = scratch();
+    legacy(copy, 130.81);
+    expect(await ensureOwnUid(join(copy, 'packs'), 'mine-pad')).toBe(ua);
+    const ah = host(aDir);
+    const bh = host(bDir);
+    try {
+      const song = songPlaying(['mine-pad', 'pad']);
+      ah.store.save(song, null, 'test');
+      const r = await bh.import(
+        (await ah.app.inject({ method: 'GET', url: `/api/projects/${song.id}/song` })).rawPayload,
+      );
+      expect([r.status, plays(r.body)]).toEqual([201, ['mine-pad-2']]);
+      expect([uidOf(join(bDir, 'packs', 'mine-pad')), uidOf(join(bDir, 'packs', 'mine-pad-2'))]).toEqual([ub, ua]);
+    } finally {
+      await ah.close();
+      await bh.close();
+    }
+  });
+
+  it('a carried uid another pack here has: installed beside it under one after it; the same file again finds that one, and so does a later song from there', async () => {
+    const dataDir = scratch();
+    const U = 'c'.repeat(32);
+    const theirs = packHere(dataDir, 'mine-x', map('mine-x', { uid: U }), { 'Keys/k.wav': tone(261.63) });
+    const had = snapshot(theirs);
+    const h = host(dataDir);
+    try {
+      // a file that says it's that pack (the uid read from a song file the owner shared), other sounds
+      const file = one({ map: map('mine-x', { uid: U }), files: { 'Keys/k.wav': tone(3000) } });
+      const first = await h.import(file);
+      expect([first.status, plays(first.body), first.packs]).toEqual([201, ['mine-x-2'], '1']);
+      expect(uidOf(join(dataDir, 'packs', 'mine-x-2'))).toBe(uidAgain(U));
+      const again = await h.import(file);
+      expect([again.status, plays(again.body), again.packs]).toEqual([201, ['mine-x-2'], '0']);
+      const later = await h.import(
+        fileOf({
+          song: songPlaying(['mine-x', 'keys'], ['mine-x', 'bell']),
+          packs: [
+            {
+              id: 'mine-x',
+              map: map('mine-x', {
+                uid: U,
+                instruments: [instrument(), instrument({ name: 'bell', zones: [zone({ file: 'Bell/b.wav' })] })],
+              }),
+              files: { 'Keys/k.wav': tone(3000), 'Bell/b.wav': tone(1046.5) },
+            },
+          ],
+        }),
+      );
+      expect([later.status, plays(later.body)]).toEqual([201, ['mine-x-2', 'mine-x-2']]);
+      expect(ids(join(dataDir, 'packs'))).toEqual(['mine-x', 'mine-x-2']);
+      expect(snapshot(theirs)).toEqual(had);
+      expect(sharedUids([join(dataDir, '..')])).toEqual([]);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it.skipIf(process.getuid?.() === 0)(
+    'a pack whose folder can’t be written still goes into a song file: its uid worked out and carried, the same each time, its map as it was',
+    async () => {
+      const dataDir = scratch();
+      const dir = packHere(dataDir, 'mine-ro', map('mine-ro'), { 'Keys/k.wav': tone(261.63) });
+      const had = readFileSync(join(dir, 'holo-pack.json'), 'utf8');
+      chmodSync(join(dir, 'holo-pack.json'), 0o444);
+      chmodSync(dir, 0o555);
+      const h = host(dataDir);
+      try {
+        const song = songPlaying(['mine-ro', 'keys']);
+        h.store.save(song, null, 'test');
+        const check = await h.app.inject({ method: 'GET', url: `/api/projects/${song.id}/song/check` });
+        expect([check.statusCode, check.json()]).toEqual([200, expect.objectContaining({ packs: 1 })]);
+        const carried: string[] = [];
+        for (let i = 0; i < 2; i++) {
+          const res = await h.app.inject({ method: 'GET', url: `/api/projects/${song.id}/song` });
+          expect(res.statusCode, res.body.slice(0, 200)).toBe(200);
+          carried.push(/"uid":"([0-9a-f]{32})"/.exec(res.rawPayload.toString('latin1'))?.[1] ?? '');
+        }
+        expect(carried[0]).toMatch(/^[0-9a-f]{32}$/);
+        expect(carried[1]).toBe(carried[0]);
+        expect(readFileSync(join(dir, 'holo-pack.json'), 'utf8')).toBe(had);
+      } finally {
+        chmodSync(dir, 0o755);
+        chmodSync(join(dir, 'holo-pack.json'), 0o644);
+        await h.close();
+      }
+    },
+  );
+});
+
+describe('a Drum Replacer kit written with space before it', () => {
+  it('is the pack the engine plays: named, found in the text and among the songs here, and renamed; a response is as written', async () => {
+    const song = songPlaying();
+    song.master.inserts.push({ ...newPlugin('replacer'), settings: { kit: ' mine-x/Kit' } });
+    const shimmer = newPlugin('shimmer');
+    shimmer.settings = { ir: ' mine-hall/Hall' };
+    song.master.inserts.push(shimmer);
+    expect(songKits(song)).toEqual(['mine-x/Kit']);
+    expect([...packIdsNamed(song)]).toEqual(['mine-x', ' mine-hall']);
+    const doc = JSON.stringify(song);
+    expect([...packsInText(doc)].sort()).toEqual([' mine-hall', 'mine-x']);
+    expect([namesInText(doc, 'mine-x'), namesInText(doc, 'mine-hall'), namesInText(doc, ' mine-hall')]).toEqual([
+      true,
+      false,
+      true,
+    ]);
+    const renamed = withPackIds(song, new Map([['mine-x', 'mine-x-2']]));
+    expect(songKits(renamed)).toEqual(['mine-x-2/Kit']);
+    const store = new Store(scratch());
+    try {
+      store.save(song, null, 'test');
+      expect(await store.namesPack('mine-x')).toBe(true);
+      // (one not kept yet: looked through as text)
+      store.database.exec('DELETE FROM song_packs');
+      expect(await store.namesPack('mine-x')).toBe(true);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('carried, installed under another id, the song made to name that', async () => {
+    const dataDir = scratch();
+    packHere(dataDir, 'mine-k', map('mine-k', { uid: UID_B, instruments: [instrument({ name: 'Kit' })] }), {
+      'Keys/k.wav': tone(100),
+    });
+    const song = songPlaying();
+    song.master.inserts.push({ ...newPlugin('replacer'), settings: { kit: ' mine-k/Kit' } });
+    const h = host(dataDir);
+    try {
+      const r = await h.import(
+        fileOf({
+          song,
+          packs: [
+            {
+              id: 'mine-k',
+              map: map('mine-k', { uid: UID_A, instruments: [instrument({ name: 'Kit' })] }),
+              files: { 'Keys/k.wav': tone(200) },
+            },
+          ],
+        }),
+      );
+      expect(r.status).toBe(201);
+      expect(songKits(r.body)).toEqual(['mine-k-2/Kit']);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it('every id packRefs finds, whatever it holds, the text finds too, and the store (2000 songs)', async () => {
+    let seed = 11;
+    const rnd = () => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return seed / 0x7fffffff;
+    };
+    const CH = [
+      'm',
+      'i',
+      'n',
+      'e',
+      '-',
+      'x',
+      '"',
+      '\\',
+      '/',
+      '\n',
+      '\u0001',
+      'é',
+      '\ud800',
+      '\udc00',
+      '😀',
+      ':',
+      ' ',
+      '\t',
+      '0',
+      '{',
+      '}',
+      ',',
+    ];
+    const randomId = () =>
+      Array.from({ length: 1 + Math.floor(rnd() * 8) }, () => CH[Math.floor(rnd() * CH.length)]).join('');
+    const misses: string[] = [];
+    const store = new Store(scratch());
+    try {
+      for (let t = 0; t < 2000; t++) {
+        const song = songPlaying([randomId(), 'keys']);
+        const track = song.tracks[0] as Project['tracks'][number];
+        track.articulations = [
+          { id: 'a', name: 'A', instrument: { type: 'performance', pack: randomId(), name: 'p' } },
+        ];
+        track.channel.inserts.push({
+          ...newPlugin('replacer'),
+          settings: { kit: `${randomId().replace(/\//g, '')}/Kit` },
+        });
+        const space = newPlugin('shimmer');
+        space.settings = { [`ir${Math.floor(rnd() * 3) || ''}`]: `${randomId().replace(/\//g, '')}/Hall` };
+        song.master.inserts.push(space);
+        const doc = JSON.stringify(song);
+        const found = packsInText(doc);
+        for (const id of packIdsNamed(song)) {
+          if (!found.has(id)) misses.push(`text: ${JSON.stringify(id)}`);
+          if (!namesInText(doc, id)) misses.push(`namesInText: ${JSON.stringify(id)}`);
+        }
+        if (t < 300) {
+          store.save(song, null, 'test');
+          for (const id of packIdsNamed(song))
+            if (!(await store.namesPack(id))) misses.push(`namesPack: ${JSON.stringify(id)}`);
+        }
+      }
+    } finally {
+      store.close();
+    }
+    expect(misses.slice(0, 5)).toEqual([]);
+  }, 60_000);
 });
 
 describe('what a stop cut short leaves', () => {

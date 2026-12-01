@@ -441,8 +441,12 @@ without them there too. A pack's map always says which pack it is (`uid`): every
 import has made since song files carried packs has one, and one imported before that is given one the
 first time a song file carries it (`ensureOwnUid` in `apps/server/src/pack-import.ts`), written into its
 map (`uid` the only thing added) and kept from then on, so a data folder moved, copied or restored keeps
-it. It's worked out from what the pack holds (its id, its map, its files' sizes), so a copy of the
-folder made before that first song file gets the same one.
+it. It's worked out from what the pack holds (its id, its map, and the sha256 of each file it names,
+hashed before the packs' turn), so a copy of the folder made before that first song file gets the same
+one, and a pack that sounds otherwise another. Where the map can't be written (a folder HO[LO] may only
+read), the song file carries the uid all the same, worked out again the next time. No two packs here
+ever have one uid (a uid is which pack it is: the studio lets go of what it kept of another pack under
+the same id by it, and keeps a pack's samples by their own sha256).
 
 Each file goes in at its path as every computer keeps it (`portablePaths`). A path every computer keeps
 as it is keeps it. In one that isn't, each part that isn't has what Windows refuses made `_`, its dots
@@ -488,21 +492,30 @@ other bytes, a file one of the pack's is on Windows or macOS, or a file the pack
 which would change what its songs play). The pack here is compared as a song file would carry it (its
 paths and words as above), so a song file of its own, back on the computer it came from, finds it; what
 it adds names its files where they are here. Otherwise it's installed under the first of those ids that's
-free, with the carried `uid` (so the next song from that computer finds it): no pack or folder here has it
+free, with the carried `uid` (so the next song from that computer finds it), or, where another pack here
+has that uid already (one read from a song file shared, say), one worked out from it (`uidAgain`): the
+same each time, so the same file again, or a later song from there, finds the pack it went into, which
+counts as the same pack as one with the carried uid. No pack or folder here has the id it's installed
+under
 (case and trailing dots aside, as Windows and macOS see names), and it's never an id HO[LO] pins, one the
 song names for something else, or one a song here names, one in the bin too (saving it again takes it
 out). That last holds for the pack's own id too: a song here whose pack of that id is gone stays silent
 where it was, rather than starting to play the carried pack, which goes in under `<id>-2`. (A song's
 history isn't asked: an earlier version of it brought back from there may play the carried pack.) Every
 place the song names the pack is changed to its id here: its tracks' and articulations' instruments, its
-Drum Replacers' kits, its spaces' responses (`settings.ir`, `ir1`…). Nothing already there is changed or
+Drum Replacers' kits (read as the engine reads them, trimmed: `" mine-x/Kit"` names `mine-x`), its
+spaces' responses (`settings.ir`, `ir1`…, read as written, as the engine reads them and an instrument's
+`pack`). Nothing already there is changed or
 removed (a pack added to only gains instruments, spaces and files). Its files are unpacked and hashed
 first; then one import runs at a time per data folder, from deciding where its packs go (on what's there
 then) to saving its song, as does a pack's import or removal in the Library (an import that carries no
 packs waits for none). The folder of a pack to install is made as it's chosen, with a mark in it
-(`.holo-claim`) taken off once its map is written, so another process (`pnpm packs import`, which takes
-its folders the same way) never takes it meanwhile; one taken first is passed over for the next id, and
-one a stop left marked without a map is removed at start. The answer
+(`.holo-claim`: the process's id, when it started, its machine's boot and the processes it sees) taken
+off once its map is written, so another process (`pnpm packs import`, which takes its folders the same
+way) never takes it meanwhile; one taken first is passed over for the next id. At start, a folder marked
+and without a map is removed unless the process that marked it still runs, started when the mark says
+(a process id is used again); one marked by a process the server can't see (a command run on the host
+of a container) is left a day, and none is kept longer. Where the map was written, only the mark goes. The answer
 says how many packs of your own it installed or added to (`holo-own-packs`; none when all it carries was
 here already), as the studio and `holo import-song` do ("1 pack of your own"). HO[LO]'s packs it plays
 that aren't installed are said in the studio, which offers to install them.

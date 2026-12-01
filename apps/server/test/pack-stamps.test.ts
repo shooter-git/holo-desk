@@ -261,6 +261,13 @@ describe('a pack of your own’s files', () => {
     const second = new Packs(join(dataDir, 'packs')).stampOf(b.id);
     expect(second?.uid).not.toBe(first?.uid);
     expect(second?.stamp).not.toBe(first?.stamp);
+    // one from before uids given one since it was read (a song file took it): listed with it
+    own(dataDir, 'mine-old', 'OLD', { uid: false });
+    const lib = new Packs(join(dataDir, 'packs'));
+    expect(lib.stampOf('mine-old')?.uid).toBeUndefined();
+    lib.keptUid('mine-old', 'd'.repeat(32));
+    expect(lib.stampOf('mine-old')?.uid).toBe('d'.repeat(32));
+    expect(lib.summaries().find((p) => p.id === 'mine-old')?.uid).toBe('d'.repeat(32));
   });
 });
 

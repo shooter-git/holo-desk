@@ -21,8 +21,16 @@ export interface ZipEntry {
   /** Its size in the archive, and unpacked. */
   compressed: number;
   length: number;
-  /** Where its bytes start in the archive. */
+  /** Where its local header starts in the archive, and where its bytes start (they end at dataAt + compressed). */
+  headerAt: number;
   dataAt: number;
+}
+
+export interface ZipLimits {
+  /** Entries, at most: more and it's refused before any is read (a file made to tie the reader up). */
+  maxEntries?: number;
+  /** The central directory's bytes, at most: it's read in one piece. */
+  maxDirectory?: number;
 }
 
 /** A reader of a ZIP file's bytes at offsets (from openZip). */
@@ -51,11 +59,10 @@ export function openZip(path: string): ZipFile {
   };
 }
 
-/**
- * The archive's entries, from its central directory. `maxEntries`: more than that and it's refused
- * before any is read (a file made to tie the reader up).
- */
-export function zipEntries(zip: ZipFile, maxEntries = Number.POSITIVE_INFINITY): ZipEntry[] {
+/** The archive's entries, from its central directory (refused past `limits`, before it's read). */
+export function zipEntries(zip: ZipFile, limits: ZipLimits = {}): ZipEntry[] {
+  const maxEntries = limits.maxEntries ?? Number.POSITIVE_INFINITY;
+  const maxDirectory = limits.maxDirectory ?? Number.POSITIVE_INFINITY;
   const { size, read } = zip;
   // the end record: in the last 22 bytes and its comment (up to 64 KB)
   const tailLength = Math.min(size, 22 + 65535);
@@ -82,6 +89,7 @@ export function zipEntries(zip: ZipFile, maxEntries = Number.POSITIVE_INFINITY):
     cdAt = Number(record.readBigUInt64LE(48));
   }
   if (count > maxEntries) throw new Error(`Too many files in the ZIP (${count})`);
+  if (cdSize > maxDirectory) throw new Error('The ZIP’s list of files is too big');
   if (cdAt + cdSize > size) throw new Error('Damaged ZIP file');
   const cd = read(cdAt, cdSize);
   const entries: ZipEntry[] = [];
@@ -122,7 +130,7 @@ export function zipEntries(zip: ZipFile, maxEntries = Number.POSITIVE_INFINITY):
     if (head.readUInt32LE(0) !== 0x04034b50) throw new Error('Damaged ZIP file');
     const dataAt = local + 30 + head.readUInt16LE(26) + head.readUInt16LE(28);
     if (dataAt + compressed > size) throw new Error('Damaged ZIP file');
-    entries.push({ name, method, flags, crc, compressed, length, dataAt });
+    entries.push({ name, method, flags, crc, compressed, length, headerAt: local, dataAt });
   }
   return entries;
 }

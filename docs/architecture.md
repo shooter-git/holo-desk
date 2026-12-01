@@ -442,11 +442,17 @@ line waiting.
 
 ## A song as a file
 
-**Export song** writes the song and its own audio files as one ZIP (`.holo`, docs/session-format.md),
-in a folder of its own under the data folder, sent and then removed; **Import** saves the upload there
-(refused past 4 GB), checks it before anything is unpacked, and makes it a new song, its audio files
-streamed into the new song's folder (`apps/server/src/song-file.ts`, reading the ZIP through
-`zip-read.ts`, which a sample pack's import uses too). A file that's refused leaves nothing behind.
+**Export song** writes the song and its own audio files as one ZIP (`.holo`, docs/session-format.md):
+each audio file streamed in (`ZipWriter.addFile`: read once for its CRC, then copied in pieces), in a
+folder of its own under the data folder, sent and then removed. A song whose audio is more than a song
+file carries (4 GB) isn't written: the studio asks first (`/song/check`) and says why in a toast, and
+the download never takes the page's place. **Import** saves the upload there (refused past 4 GB, by the
+studio and `holo import-song` before they send it, and by the server as it comes), checks it before
+anything is unpacked, unpacks its audio files beside it under new ids, and moves them into the new
+song's folder only as the song is saved (`apps/server/src/song-file.ts`, reading the ZIP through
+`zip-read.ts`, which a sample pack's import uses too). A body that isn't a file to stream (another
+content type) is refused (415) before anything is made, here as for a pack's ZIP and an audio upload. A
+refused file, or an import a stop cut short, leaves nothing behind.
 
 ## A recording's waveform
 

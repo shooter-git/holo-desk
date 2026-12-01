@@ -17,6 +17,7 @@ import {
   readdirSync,
   readFileSync,
   readSync,
+  rmSync,
   statSync,
   writeFileSync,
   writeSync,
@@ -63,6 +64,8 @@ export function audioInfo(path: string): AudioInfo {
       const id = b.toString('ascii', at, at + 4);
       const size = b.readUInt32LE(at + 4);
       if (id === 'fmt ') {
+        // (a header cut short is no WAV: what it says is read only where it's there)
+        if (at + 24 > b.length) break;
         channels = b.readUInt16LE(at + 10) || 2;
         rate = b.readUInt32LE(at + 12);
         block = b.readUInt16LE(at + 20) || 4;
@@ -74,7 +77,7 @@ export function audioInfo(path: string): AudioInfo {
     }
     return { rate, frames: 0, channels };
   }
-  if (b.toString('ascii', 0, 4) === 'fLaC') {
+  if (b.toString('ascii', 0, 4) === 'fLaC' && b.length >= 26) {
     // STREAMINFO: sample rate (20 bits) and total samples (36 bits)
     const s = 8;
     const rate = (b.readUInt8(s + 10) << 12) | (b.readUInt8(s + 11) << 4) | (b.readUInt8(s + 12) >> 4);
@@ -2244,14 +2247,41 @@ export function importBfd(
   return { inventory: path, pack };
 }
 
-/** Save an upload stream to a file. */
+/** Whether a request's body is an upload to stream to a file (its content type's parser passes the stream on). */
+export function isUpload(body: unknown): body is NodeJS.ReadableStream {
+  const b = body as { pipe?: unknown; on?: unknown } | null | undefined;
+  return !!b && typeof b.pipe === 'function' && typeof b.on === 'function';
+}
+
+/**
+ * Save an upload stream to a file. Settled only once the file is closed: on a failure (the upload cut
+ * short, the disk full) the part written is removed first, so the caller may remove the folder it's in.
+ */
 export function saveStream(stream: NodeJS.ReadableStream, path: string): Promise<void> {
+  if (!isUpload(stream)) return Promise.reject(new TypeError('Not an upload'));
   mkdirSync(dirname(path), { recursive: true });
   return new Promise((ok, fail) => {
     const out = createWriteStream(path);
+    let failed: Error | null = null;
+    let ended = false;
+    const stop = (err: Error) => {
+      if (failed) return;
+      failed = err;
+      out.destroy();
+    };
+    out.on('error', stop);
+    out.on('close', () => {
+      if (!failed) return ok();
+      rmSync(path, { force: true });
+      fail(failed);
+    });
+    stream.on('error', stop);
+    stream.on('end', () => {
+      ended = true;
+    });
+    stream.on('close', () => {
+      if (!ended) stop(new Error('The upload was cut short'));
+    });
     stream.pipe(out);
-    out.on('finish', () => ok());
-    out.on('error', fail);
-    stream.on('error', fail);
   });
 }

@@ -1,5 +1,6 @@
 /** The server's API, as the studio uses it. */
 
+import { songFileSizeProblem } from '@holo/host/song-file';
 import type { HostDevices } from '@holo/host/tailnet-state';
 import type { Project } from '@holo/session';
 
@@ -213,9 +214,21 @@ export const api = {
       body: file,
       headers: { 'content-type': 'application/vnd.recordare.musicxml+xml' },
     }),
-  /** A song file (.holo, from Export song on another computer): a new song here, with its recordings. */
-  importSong: (file: File) =>
-    call<Project>('/api/import/song', { method: 'POST', body: file, headers: { 'content-type': 'application/zip' } }),
+  /**
+   * A song file (.holo, from Export song on another computer): a new song here, with its recordings. One
+   * too big is refused here, with the host's words, rather than cut off part-way through sending.
+   */
+  importSong: (file: File) => {
+    const tooBig = songFileSizeProblem(file.size);
+    if (tooBig) return Promise.reject(new Error(tooBig));
+    return call<Project>('/api/import/song', {
+      method: 'POST',
+      body: file,
+      headers: { 'content-type': 'application/zip' },
+    });
+  },
+  /** Whether a song can be written as a song file (its size; else why not, as an error). */
+  songFileCheck: (id: string) => call<{ bytes: number; missing: number }>(`/api/projects/${id}/song/check`),
   creations: () => call<Creation[]>('/api/creations'),
   openPiece: (creation: string, piece: string, mode: 'new' | 'replace' = 'replace') =>
     call<Project>(`/api/creations/${creation}/pieces/${piece}/open`, {

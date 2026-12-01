@@ -33,4 +33,30 @@ describe('a song file in the Songs dialog', () => {
     );
     await expect(api.importSong(new File(['nope'], 'x.holo'))).rejects.toThrow(/isn’t a HO\[LO\] song file/);
   });
+
+  it('is refused before it’s sent when it’s bigger than the host takes (not cut off part-way)', async () => {
+    const asked: string[] = [];
+    vi.stubGlobal('fetch', async (path: string) => {
+      asked.push(path);
+      return new Response('{}', { status: 201 });
+    });
+    // (a file's size, as the browser says it: no 4 GB made here)
+    const big = { name: 'Big.holo', size: 4 * 1024 ** 3 + 1 } as File;
+    await expect(api.importSong(big)).rejects.toThrow(/bigger than HO\[LO\] takes \(4 GB\)/);
+    expect(asked).toEqual([]);
+  });
+
+  it('asks whether a song can be written as one before it’s downloaded, the host’s reason said', async () => {
+    vi.stubGlobal(
+      'fetch',
+      async () =>
+        new Response(
+          JSON.stringify({ error: 'This song’s recordings come to 5.1 GB: more than a song file carries' }),
+          {
+            status: 413,
+          },
+        ),
+    );
+    await expect(api.songFileCheck('prj_x')).rejects.toThrow(/more than a song file carries/);
+  });
 });

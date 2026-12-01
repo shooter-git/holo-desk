@@ -419,18 +419,28 @@ song.json                 { "format": "holo-song", "version": 1, "app": "HO[LO] 
                             "missing": ["aud_…"],          // files it names that weren't there to send
                             "song": { /* the song, as above */ } }
 audio/aud_….wav           each file it lists in `files` or names anywhere else by id (an audio region's,
-                          a Sampler's, a drift curve's), as the host keeps it (WAV, MP3, OGG, M4A, AAC)
+                          a Sampler's, a drift curve's), as the host keeps it (WAV, MP3, OGG, M4A, AAC),
+                          stored (not compressed)
 ```
 
-Nothing else goes in: no bounces, no history, no conversation with the agent. An import is always a new
-song: a new id, no `origin` (that creation is the other computer's), the artist and album it carried; its
-audio files keep their ids, in the new song's own folder. Packs it plays that aren't installed are said in
-the studio, which offers to install them.
+Nothing else goes in: no bounces, no history, no conversation with the agent. A song file is at most
+4 GB: a song whose audio comes to more isn't written as one (413, and `GET /api/projects/:id/song/check`
+says so first, which the studio asks before it downloads), and the studio and `holo import-song` say a
+file is too big before they send it.
 
-A song file comes from anyone, so `apps/server/src/song-file.ts` reads one with care: the file is at most
-4 GB, has at most 10,000 entries, and what it takes unpacks to at most 8 GB (song.json at most 32 MB), all
-checked before anything is unpacked; an entry is never unpacked past the size the archive says, and must
-match its CRC; a name that points outside the archive (`..`, an absolute path) refuses the whole file; only
-`song.json` and the audio files the song names are taken (anything else in it is let go), a WAV checked as
-one; the song is checked as every song is (`validate.ts`), and a file from a newer HO[LO] (a later
-`version`) is refused with a word to update. A refused file leaves nothing behind.
+An import is always a new song: a new id, its audio files new ids too (the song's references to them
+made the same: its `files`, its audio regions, a Sampler's file, a drift curve), no `origin` and no
+track's `origin` (those creations are the other computer's), the artist and album it carried, kept as
+**Details** keeps them. Packs it plays that aren't installed are said in the studio, which offers to
+install them.
+
+A song file comes from anyone, so `apps/server/src/song-file.ts` reads one with care. Before anything is
+unpacked: the file is at most 4 GB, has at most 10,000 entries and a list of them of at most 32 MB, no two
+entries share bytes, the audio files it takes are stored (so they come to no more than the file does),
+and the computer has room for them (else 507). A name that points outside the archive (a `..` part, a
+`/` or a drive at the start, or any `\`) refuses the whole file. `song.json` is read at its own size (at
+most 32 MB) and must match its CRC, as each audio file it takes must; only the audio files the song names
+are taken (anything else in it is let go), each one's first bytes those of its kind; the song is checked
+as every song is (`validate.ts`), and a file from a newer HO[LO] (a later `version`) is refused with a
+word to update. It's unpacked in a folder of its own and moved in place only as the song is saved, so a
+refused file, or an import a stop cut short, leaves nothing behind.

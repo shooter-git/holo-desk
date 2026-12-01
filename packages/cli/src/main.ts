@@ -4,13 +4,14 @@
  * there is one (so you see and hear it at once, and can undo it), or straight to the saved song.
  * Run `holo help` for the commands.
  */
-import { createReadStream, createWriteStream, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { createReadStream, createWriteStream, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { MONITOR_MODES, MONITOR_NAMES, type MonitorMode } from '@holo/engine';
 import { installKind } from '@holo/host/install-kind';
+import { songFileSizeProblem } from '@holo/host/song-file';
 import { newerStudio, renderNeeds, startHolo } from '@holo/host/words';
 import {
   DIVISIONS,
@@ -1338,6 +1339,9 @@ async function main(): Promise<void> {
     case 'import-song': {
       const file = resolve(words[0] ?? '');
       if (!existsSync(file) || !/\.holo$/i.test(file)) throw new Error('holo import-song FILE.holo');
+      // said before it's sent: the host would stop taking it part-way
+      const tooBig = songFileSizeProblem(statSync(file).size);
+      if (tooBig) throw new Error(tooBig);
       // (streamed: a song's recordings can be big)
       const res = await fetch(`${BASE}/api/import/song`, {
         method: 'POST',
@@ -1357,7 +1361,18 @@ async function main(): Promise<void> {
     case 'export-song': {
       const id = await songId();
       const res = await fetch(`${BASE}/api/projects/${id}/song`);
-      if (!res.ok || !res.body) throw new Error(await res.text());
+      if (!res.ok || !res.body) {
+        const text = await res.text();
+        throw new Error(
+          ((): string => {
+            try {
+              return (JSON.parse(text) as { error?: string }).error ?? text;
+            } catch {
+              return text;
+            }
+          })(),
+        );
+      }
       const out = words[0] ?? `${id}.holo`;
       await pipeline(Readable.fromWeb(res.body as never), createWriteStream(out));
       console.log(`Wrote ${out}`);

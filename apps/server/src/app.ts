@@ -61,7 +61,7 @@ import { convertToWav, sweepAudio, TO_WAV } from './audio-files.ts';
 import { type Backup, backupDatabase } from './backup.ts';
 import type { Config } from './config.ts';
 import { Creations, sessionText } from './creations.ts';
-import { type SongDetails, Store } from './db.ts';
+import { cleanDetail, DETAIL_MAX, type SongDetails, Store } from './db.ts';
 import { addDemoSong } from './demo-song.ts';
 import { guard } from './guard.ts';
 import { bounceFileName, bounceDir as bounceFolder, HostBounces, type HostBouncesOptions } from './host-bounce.ts';
@@ -69,7 +69,7 @@ import { hostDevicesRoutes } from './host-devices.ts';
 import { Live, NO_ANSWER, type RenderJob } from './live.ts';
 import { NetworkMidi } from './network-midi.ts';
 import { omrRoutes } from './omr.ts';
-import { audioInfo, extractZip, importFolder, saveStream } from './pack-import.ts';
+import { audioInfo, extractZip, importFolder, isUpload, saveStream } from './pack-import.ts';
 import {
   availablePacks,
   Installer,
@@ -374,9 +374,9 @@ export async function buildApp(
         if (raw === undefined) continue;
         if (raw !== null && typeof raw !== 'string')
           return reply.code(400).send({ error: `${field} is a name, or null for none` });
-        const name = raw === null ? null : raw.trim().replace(/\s+/g, ' ') || null;
-        if (name && name.length > 120)
-          return reply.code(400).send({ error: `An ${field}'s name is 120 characters at most` });
+        const name = cleanDetail(raw);
+        if (name && name.length > DETAIL_MAX)
+          return reply.code(400).send({ error: `An ${field}'s name is ${DETAIL_MAX} characters at most` });
         details[field] = name;
       }
       const project = store.get(req.params.id);
@@ -569,6 +569,8 @@ export async function buildApp(
     done(null, payload),
   );
   app.post<{ Querystring: { name?: string; license?: string } }>('/api/packs/import', async (req, reply) => {
+    // (a body of another kind isn't streamed here: refused before anything is made)
+    if (!isUpload(req.body)) return reply.code(415).send({ error: 'A pack is sent as a ZIP (application/zip)' });
     // unpacked beside the packs (on the same disk), so its samples are hard-linked into the pack, not copied
     const packsDir = join(config.dataDir, 'packs');
     mkdirSync(packsDir, { recursive: true });
@@ -929,6 +931,9 @@ export async function buildApp(
     { bodyLimit: 4 * 1024 ** 3 },
     async (req, reply) => {
       if (!store.get(req.params.id)) return reply.code(404).send({ error: 'No such project' });
+      // (a body of another kind isn't streamed here: refused before any file is made)
+      if (!isUpload(req.body))
+        return reply.code(415).send({ error: 'An audio file is sent as application/x-holo-audio' });
       const name = (req.query.name ?? 'audio.wav').slice(0, 120);
       const ext = (/\.[a-z0-9]{2,5}$/i.exec(name)?.[0] ?? '.wav').toLowerCase();
       if (!AUDIO_EXT[ext])

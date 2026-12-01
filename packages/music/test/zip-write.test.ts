@@ -1,5 +1,5 @@
 /** A ZIP written entry by entry, read back by the archive reader the packs use. */
-import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -55,5 +55,26 @@ describe('writing a ZIP', () => {
     expect(() => zip.add('/', bytes(3, 1))).toThrow(/name/);
     zip.close();
     expect(new ZipFile(fileAccess(path)).names()).toEqual([]);
+  });
+
+  it('takes a file from disk streamed (never whole in memory), the same archive as one handed over in bytes', async () => {
+    // a few megabytes: read in many pieces
+    const data = bytes(5 * 1024 * 1024 + 13, 9);
+    const source = join(dir, 'take.wav');
+    writeFileSync(source, data);
+    const when = new Date(2026, 11, 1, 12, 0, 0);
+    const streamed = join(dir, 'streamed.zip');
+    const z1 = new ZipWriter(streamed);
+    z1.add('song.json', bytes(100, 1), when);
+    await z1.addFile('audio/aud_1.wav', source, when);
+    z1.close();
+    const whole = join(dir, 'whole.zip');
+    const z2 = new ZipWriter(whole);
+    z2.add('song.json', bytes(100, 1), when);
+    z2.add('audio/aud_1.wav', data, when);
+    z2.close();
+    expect(readFileSync(streamed).equals(readFileSync(whole))).toBe(true);
+    const read = new ZipFile(fileAccess(streamed));
+    expect(Buffer.from(read.read('audio/aud_1.wav')).equals(Buffer.from(data))).toBe(true);
   });
 });

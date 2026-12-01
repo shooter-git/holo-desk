@@ -1172,15 +1172,25 @@ export function exportScore(): void {
   });
 }
 
-/** The song as one file (.holo), its recordings with it: for another computer's Songs › Import. */
-export function exportSong(): void {
+/**
+ * The song as one file (.holo), its recordings with it: for another computer's Songs › Import. The host
+ * is asked first whether it can be one, so a song too big is said in a toast; the file is then only
+ * downloaded, never opened in the page (an answer that isn't the file never takes the studio's place).
+ */
+export async function exportSong(): Promise<void> {
   const p = store.get().project;
   if (!p) return;
-  void saveNow().then(() => {
-    const a = document.createElement('a');
-    a.href = `/api/projects/${p.id}/song`;
-    a.click();
-  });
+  await saveNow();
+  try {
+    await api.songFileCheck(p.id);
+  } catch (err) {
+    toast(err instanceof Error ? err.message : String(err), 'error', 10000);
+    return;
+  }
+  const a = document.createElement('a');
+  a.href = `/api/projects/${p.id}/song`;
+  a.download = '';
+  a.click();
 }
 
 export function exportMidi(): void {

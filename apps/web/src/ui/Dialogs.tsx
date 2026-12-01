@@ -150,7 +150,7 @@ function ProjectsDialog() {
               type="button"
               className="btn"
               title="The song as one file (.holo), its recordings with it, to open on another computer"
-              onClick={exportSong}
+              onClick={() => void exportSong()}
             >
               <Download /> Export song
             </button>

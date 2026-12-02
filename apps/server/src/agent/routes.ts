@@ -24,7 +24,6 @@ import { describeProject, type Op } from '@holo/session';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Store } from '../db.ts';
 import { secureOrigin } from '../guard.ts';
-import { fromThisComputer } from '../host-devices.ts';
 import type { Live } from '../live.ts';
 import {
   ATTACHMENT_ID,
@@ -498,35 +497,22 @@ export function agentRoutes(
     }),
   );
   /**
-   * An API key added for a harness, or removed: from an allowed device's page that came over https or from
-   * this computer (never plain http across a network: the key could be read on the way), or from `holo agent
-   * key` in a terminal on this computer, with the runner key. It's handed to the runner that has the harness,
-   * which keeps it there and says how that went; nothing here keeps or logs it.
+   * An API key added for a harness, from an allowed device's page that came over a way the browser counts
+   * as secure (https, or this computer: never plain http across a network, where the key could be read on
+   * the way). It's handed to the runner that has the harness, which keeps it there and says how that went;
+   * nothing here keeps or logs it. (`holo agent key`, in a terminal on that computer, writes the runner's
+   * keys file itself.)
    */
-  const forKey =
-    (handler: (harness: HarnessId, req: FastifyRequest) => Promise<unknown>) =>
-    async (req: FastifyRequest, reply: FastifyReply) => {
-      const harness = harnessId((req.params as Params).id);
-      if (req.headers['x-holo-runner-key'] !== undefined) {
-        if (!live.isRunnerKey(req.headers['x-holo-runner-key']) || !fromThisComputer(req))
-          return reply.code(403).send({ error: 'That isn’t this HO[LO]’s runner key, on this computer' });
-        try {
-          return await handler(harness, req);
-        } catch (err) {
-          if (err instanceof Refusal) return refuse(reply, err);
-          throw err;
-        }
-      }
-      if (!secureOrigin(req.headers.origin))
-        return reply.code(403).send({
-          error: 'Add a key from the computer HO[LO] runs on, or over Tailscale: here it could be read on the way',
-          reason: 'not-secure',
-        });
-      return forDevice(async () => handler(harness, req))(req, reply);
-    };
   app.put(
     '/api/agent/harnesses/:id/key',
-    forKey(async (harness, req) => {
+    forDevice(async (req) => {
+      const harness = harnessId((req.params as Params).id);
+      if (!secureOrigin(req.headers.origin))
+        throw new Refusal(
+          403,
+          'Add a key from the computer HO[LO] runs on, or over Tailscale: here it could be read on the way',
+          'not-secure',
+        );
       const key = body(req).key;
       // (its shape is the runner's to check: here only that it's one line of what a key is made of)
       if (typeof key !== 'string' || !/^[\x21-\x7e]{8,400}$/.test(key.trim()))
@@ -535,12 +521,13 @@ export function agentRoutes(
       return { ok: true };
     }),
   );
+  // a key forgotten: no secret goes, so from any allowed device, and with the agent off too
   app.delete(
     '/api/agent/harnesses/:id/key',
-    forKey(async (harness) => {
-      theJobs.setKey(harness, null);
+    forDevice(async (req) => {
+      theJobs.setKey(harnessId((req.params as Params).id), null);
       return { ok: true };
-    }),
+    }, true),
   );
 
   // the vendor's official installer, on the runner's computer: the runner runs its own fixed command

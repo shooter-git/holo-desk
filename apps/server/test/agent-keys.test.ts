@@ -3,7 +3,7 @@
  * runner that has the harness, never kept here; each harness has its plan or its key ("Uses"); a song may
  * choose either; a request runs on what it's billed to, and its usage is kept by it.
  */
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { monthStart } from '../src/agent/jobs.ts';
@@ -74,24 +74,17 @@ describe('an API key added from Settings › Agent', () => {
     const res = await putKey(w, 'claude', `  ${KEY}\n`);
     expect(res.statusCode, res.body).toBe(200);
     expect(w.run.got('agent-key')).toEqual([{ type: 'agent-key', harness: 'claude', key: KEY }]);
-    // over https too (a page HO[LO] serves there, as Tailscale's does)
-    const https = await putKey(w, 'codex', ['sk-proj', 'y'.repeat(24)].join('-'), {
-      host: '127.0.0.1:47899',
-      origin: 'https://127.0.0.1:47899',
-    });
-    expect(https.statusCode, https.body).toBe(200);
-    // never in the database, nor what the studio reads
-    const db = readFileSync(join(w.t.dataDir, 'holo.db'));
-    expect(db.includes(KEY.slice(8, 30))).toBe(false);
+    // over https too (a page HO[LO] serves there, as Tailscale's does), and from *.localhost
+    for (const origin of ['https://127.0.0.1:47899', 'http://studio.localhost:47899']) {
+      const ok = await putKey(w, 'codex', ['sk-proj', 'y'.repeat(24)].join('-'), { host: '127.0.0.1:47899', origin });
+      expect(ok.statusCode, `${origin} ${ok.body}`).toBe(200);
+    }
+    // never in the database's files (its write-ahead log included), nor what the studio reads
+    const files = readdirSync(w.t.dataDir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile());
+    expect(files.length).toBeGreaterThan(0);
+    for (const f of files)
+      expect(readFileSync(join(f.parentPath, f.name)).includes(KEY.slice(8, 30)), f.name).toBe(false);
     expect(JSON.stringify(await settings(w))).not.toContain(KEY.slice(8, 30));
-    // removed: said to the runner, as null
-    const gone = await w.t.app.inject({
-      method: 'DELETE',
-      url: '/api/agent/harnesses/claude/key',
-      headers: { ...auth(w.token), ...HERE },
-    });
-    expect(gone.statusCode, gone.body).toBe(200);
-    expect(w.run.got('agent-key').at(-1)).toEqual({ type: 'agent-key', harness: 'claude', key: null });
   });
 
   it('is refused over plain http across a network, from a page that isn’t one, for Cursor, and by a runner before keys', async () => {
@@ -99,14 +92,15 @@ describe('an API key added from Settings › Agent', () => {
     const lan = await putKey(w, 'claude', KEY, { host: '192.168.1.20:47899', origin: 'http://192.168.1.20:47899' });
     expect(lan.statusCode).toBe(403);
     expect(lan.json()).toMatchObject({ reason: 'not-secure' });
-    // (no page at all, and no runner key: not a page's, so not sure)
+    // (no page at all: not a page's, so not sure)
     expect((await putKey(w, 'claude', KEY, { host: '127.0.0.1:47899' })).statusCode).toBe(403);
     // Cursor: its own key is another sign-in to its plan
     const cursor = await putKey(w, 'cursor', KEY);
     expect(cursor.statusCode).toBe(409);
     expect(cursor.json()).toMatchObject({ reason: 'no-key' });
-    // nothing that isn't one line of a key's characters
+    // nothing that isn't one line of a key's characters; a harness that isn't one
     expect((await putKey(w, 'claude', 'two words')).statusCode).toBe(400);
+    expect((await putKey(w, 'gemini-cli', KEY)).statusCode).toBe(404);
     expect(w.run.got('agent-key')).toEqual([]);
     // a runner from before keys can't keep one
     const old = await world([CLAUDE], false);
@@ -115,31 +109,73 @@ describe('an API key added from Settings › Agent', () => {
     expect(refused.json()).toMatchObject({ reason: 'old-runner' });
   });
 
-  it('comes from `holo agent key` on this computer with the runner key, and no other way without a device', async () => {
-    const w = await world();
-    const cli = (key: string, headers: Record<string, string>) =>
-      w.t.app.inject({
-        method: 'PUT',
-        url: '/api/agent/harnesses/claude/key',
-        headers: { host: '127.0.0.1:47899', ...headers },
-        payload: { key },
-      });
-    expect((await cli(KEY, { 'x-holo-runner-key': w.t.key })).statusCode).toBe(200);
-    expect(w.run.got('agent-key').at(-1)).toEqual({ type: 'agent-key', harness: 'claude', key: KEY });
-    expect((await cli(KEY, { 'x-holo-runner-key': 'not-it' })).statusCode).toBe(403);
-    // through a proxy (not straight from this computer): refused, runner key or not
-    expect((await cli(KEY, { 'x-holo-runner-key': w.t.key, 'x-forwarded-for': '10.0.0.9' })).statusCode).toBe(403);
+  it('is forgotten on every runner that keeps keys, from any page, with the agent off too', async () => {
+    const w = await world([{ ...CLAUDE, key: { ends: 'Qx4F' } }]);
+    const off = await w.t.app.inject({
+      method: 'PUT',
+      url: '/api/agent/settings',
+      headers: auth(w.token),
+      payload: { enabled: false },
+    });
+    expect(off.statusCode).toBe(200);
+    const gone = await w.t.app.inject({
+      method: 'DELETE',
+      url: '/api/agent/harnesses/claude/key',
+      headers: { ...auth(w.token), host: '192.168.1.20:47899', origin: 'http://192.168.1.20:47899' },
+    });
+    expect(gone.statusCode, gone.body).toBe(200);
+    expect(w.run.got('agent-key').at(-1)).toEqual({ type: 'agent-key', harness: 'claude', key: null });
   });
 
-  it('becomes what a harness that isn’t signed in uses', async () => {
+  it('becomes what a harness that isn’t signed in uses, once its runner has kept it; and stops when it’s gone', async () => {
     const w = await world([{ ...CLAUDE, signedIn: false }]);
     expect((await settings(w)).auths).toEqual({});
     await putKey(w, 'claude', KEY);
+    // (not before the runner says it kept it: a key it refused changes nothing)
+    expect((await settings(w)).auths).toEqual({});
+    w.run.say({ type: 'agent-harness', harness: 'claude', kind: 'key', state: 'done' });
+    await waitFor(() => w.desk.got('agent-settings').some((m) => (m.auths as Msg | undefined)?.claude === 'key'));
     expect((await settings(w)).auths).toEqual({ claude: 'key' });
+    // removed: no longer said to use it
+    await w.t.app.inject({
+      method: 'DELETE',
+      url: '/api/agent/harnesses/claude/key',
+      headers: { ...auth(w.token), ...HERE },
+    });
+    w.run.say({ type: 'agent-harness', harness: 'claude', kind: 'key', state: 'done' });
+    await waitFor(() => w.desk.got('agent-settings').some((m) => JSON.stringify(m.auths) === '{}'));
     // one signed in keeps what it had
     const signed = await world();
     await putKey(signed, 'claude', KEY);
+    signed.run.say({ type: 'agent-harness', harness: 'claude', kind: 'key', state: 'done' });
+    await new Promise((r) => setTimeout(r, 20));
     expect((await settings(signed)).auths).toEqual({});
+  });
+
+  it('goes to the runner that keeps keys, with two; and a key’s request to the one that runs on it', async () => {
+    const t = await agentApp();
+    open.push(t);
+    // an older runner, signed in, joined first; one that keeps keys and runs on them, with Claude Code's
+    const old = t.connect({ role: 'runner', name: 'old', key: t.key, caps: { render: true, agent: true } });
+    old.say({ type: 'harnesses', list: [CLAUDE] });
+    const keyed = keyRunner(t, [{ ...CLAUDE, signedIn: false, key: { ends: 'Qx4F' } }]);
+    const { token } = await t.pair(old);
+    const s = await t.song('Lantern Sketch');
+    t.studio(token, s.id, 'desk');
+    const w = { t, run: keyed, token, s, desk: t.studio(token, s.id, 'desk2') } as unknown as World;
+    expect((await putKey(w, 'claude', KEY)).statusCode).toBe(200);
+    expect(keyed.got('agent-key')).toHaveLength(1);
+    expect(old.got('agent-key')).toEqual([]);
+    const choose = await t.app.inject({
+      method: 'PUT',
+      url: `/api/agent/threads/${s.id}/choice`,
+      headers: auth(token),
+      payload: { harness: 'claude', model: '', effort: '', auth: 'key' },
+    });
+    expect(choose.statusCode, choose.body).toBe(200);
+    const job = ((await ask(w)).json() as { job: string }).job;
+    expect(sentFor(keyed, job)).toMatchObject({ auth: 'key' });
+    expect(old.got('agent-run')).toEqual([]);
   });
 });
 
@@ -153,7 +189,24 @@ describe('a request on a plan or a key', () => {
     expect(w.t.services.jobs.get(job)?.view).toMatchObject({ harness: 'claude', auth: 'key' });
   });
 
-  it('runs on the plan unless Settings says the key, and on the other when one can’t be had', async () => {
+  it('never spends a key nobody chose: Settings’ plan, signed out, is refused, saying to use the key', async () => {
+    const w = await world([{ ...CLAUDE, signedIn: false, key: { ends: 'Qx4F' } }]);
+    await w.t.app.inject({
+      method: 'PUT',
+      url: '/api/agent/settings',
+      headers: auth(w.token),
+      payload: { auths: { claude: 'plan' } },
+    });
+    const refused = await ask(w);
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json()).toMatchObject({
+      reason: 'signed-out',
+      error: 'Claude Code is signed out: sign in, or use its API key, in Settings › Agent',
+    });
+    expect(w.run.got('agent-run')).toEqual([]);
+  });
+
+  it('runs on the plan unless Settings says the key', async () => {
     const w = await world([{ ...CLAUDE, key: { ends: 'Qx4F' } }]);
     const first = (await ask(w)).json() as { job: string };
     expect(sentFor(w.run, first.job).auth).toBeUndefined();

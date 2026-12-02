@@ -82,18 +82,12 @@ function entryName(entry: string): string | null {
 }
 
 /**
- * Whether a request carrying this Origin may go on. Allowed: no Origin at all (not a browser); the
- * request's own Host (the studio served by this server, or through a proxy that keeps the Host, as
- * Tailscale Serve and `pnpm lan`'s Caddy do); this computer, the local network (the machine's bare
- * name included) and tailnets on any port (the Vite dev server on :47810 proxies to the server); and
- * the hosts in HOLO_ALLOWED_HOSTS, each a host name (any port), a host and port, or an origin
- * (`https://holo.example.com`).
- */
-/**
- * Whether a page's request comes over a way that can't be read on the way: its origin is https, or this
- * computer (localhost, 127.x, [::1]: where the browser counts plain http as secure too). Not plain http
- * across a network, nor a request with no origin (not a page's). What an API key added in Settings › Agent
- * must come over, as the studio's `window.isSecureContext` says it may.
+ * Whether a page's request came to HO[LO] over a way the browser counts as secure: its origin is https, or
+ * this computer (localhost, 127.x, [::1], *.localhost: where the browser counts plain http as secure too).
+ * Not plain http across a network, nor a request with no origin (not a page's). What an API key added in
+ * Settings › Agent must come over, as the studio's `window.isSecureContext` says it may. That's as far as
+ * the browser's own connection goes: a proxy that ends https on another computer carries the request on
+ * to this server as it's set up to (Tailscale Serve and `pnpm lan`'s Caddy run on this one).
  */
 export function secureOrigin(origin: string | undefined): boolean {
   if (!origin) return false;
@@ -106,9 +100,22 @@ export function secureOrigin(origin: string | undefined): boolean {
   if (url.protocol === 'https:') return true;
   if (url.protocol !== 'http:') return false;
   const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
-  return host === 'localhost' || host === '::1' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
+  return (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host === '::1' ||
+    /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
+  );
 }
 
+/**
+ * Whether a request carrying this Origin may go on. Allowed: no Origin at all (not a browser); the
+ * request's own Host (the studio served by this server, or through a proxy that keeps the Host, as
+ * Tailscale Serve and `pnpm lan`'s Caddy do); this computer, the local network (the machine's bare
+ * name included) and tailnets on any port (the Vite dev server on :47810 proxies to the server); and
+ * the hosts in HOLO_ALLOWED_HOSTS, each a host name (any port), a host and port, or an origin
+ * (`https://holo.example.com`).
+ */
 export function originAllowed(
   origin: string | undefined,
   host: string | undefined,

@@ -76,6 +76,11 @@ export interface HarnessInfo {
   host?: string;
   /** Not found: the official installer Install runs there (fixed in the adapter, never from input). */
   installer?: string;
+  /**
+   * An API key added for it on the runner's computer (keys.ts): only its last four characters ever leave
+   * that computer. None for a harness without one, or that takes none (Cursor).
+   */
+  key?: { ends: string };
 }
 
 /** What to start for a harness: the program, and any arguments before ours (a Windows shim's script). */
@@ -150,9 +155,12 @@ export interface Run {
 }
 
 /** What a harness's relay is (the `agent-harness` message's `kind`). */
-export type HarnessAction = 'login' | 'update' | 'install' | 'refresh';
+export type HarnessAction = 'login' | 'update' | 'install' | 'refresh' | 'key';
 
-/** How a sign-in, an update, an install or a refresh goes (the `agent-harness` message, less its harness and kind). */
+/**
+ * How a sign-in, an update, an install, a refresh or a key added or removed goes (the `agent-harness`
+ * message, less its harness and kind).
+ */
 export interface HarnessEvent {
   state: 'running' | 'done' | 'failed';
   url?: string;

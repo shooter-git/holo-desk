@@ -1060,6 +1060,34 @@ describe('harnesses', () => {
     expect(cursor?.host).toBeUndefined();
   });
 
+  it('keeps of an API key a runner says only its last four characters, and none for Cursor', () => {
+    const [claude, codex, cursor, antigravity] = parseHarnesses([
+      { id: 'claude', found: true, sealed: true, key: { ends: 'Qx4F', key: 'sk-ant-whole' } },
+      { id: 'codex', found: true, sealed: true, key: { ends: 'sk-proj-much-more' } },
+      { id: 'cursor', found: true, sealed: true, key: { ends: 'abcd' } },
+      { id: 'antigravity', found: true, sealed: true, key: 'Ab-9' },
+    ]);
+    expect(claude?.key).toEqual({ ends: 'Qx4F' });
+    expect(codex?.key).toBeUndefined();
+    expect(cursor?.key).toBeUndefined();
+    expect(antigravity?.key).toBeUndefined();
+    // and how adding or removing one went, as the runner says it
+    expect(
+      parseHarnessEvent({
+        harness: 'claude',
+        kind: 'key',
+        state: 'failed',
+        error: 'That doesn’t look like an Anthropic API key',
+      }),
+    ).toEqual({
+      harness: 'claude',
+      kind: 'key',
+      state: 'failed',
+      error: 'That doesn’t look like an Anthropic API key',
+    });
+    expect(parseHarnessEvent({ harness: 'claude', kind: 'other', state: 'done' })).toBeNull();
+  });
+
   it('keeps a harness’s defaults as settings check models and efforts, and nothing that isn’t one', () => {
     const [claude, codex] = parseHarnesses([
       {

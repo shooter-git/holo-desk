@@ -21,7 +21,7 @@ import {
 import { dirname, join } from 'node:path';
 import { crc32, deflateRawSync } from 'node:zlib';
 import { afterAll, describe, expect, it } from 'vitest';
-import { installHost, linuxInstalled, uninstallHost } from '../src/install/host.ts';
+import { holoOwn, installHost, linuxInstalled, uninstallHost } from '../src/install/host.ts';
 import {
   addToShellPath,
   appBrowser,
@@ -435,6 +435,11 @@ describe.skipIf(win)('the installer script for Linux', () => {
     mkdirSync(join(root, 'kept', 'creations'));
     writeFileSync(join(root, 'kept', 'holo.env'), '');
     expect(ok(join(root, 'kept'))).toBe(true);
+    // a runner from a checkout keeps its API keys and its workspaces there: the same list as uninstalling's
+    mkdirSync(join(root, 'runner', 'agent'), { recursive: true });
+    writeFileSync(join(root, 'runner', 'agent-keys.json'), '{}');
+    expect(ok(join(root, 'runner'))).toBe(true);
+    for (const name of ['agent', 'agent-keys.json', 'holo.env', 'data']) expect(holoOwn(name), name).toBe(true);
     // a home of the person's own
     mkdirSync(join(root, 'person', 'Documents'), { recursive: true });
     writeFileSync(join(root, 'person', '.bashrc'), '');

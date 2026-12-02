@@ -540,9 +540,11 @@ The server hands the agent only `harnesses`, `agent-queued`, `agent-started`, `a
 agent's other traffic uses the existing `state`, `played`, `ack`, `transport`, `play-notes` and `saved`.
 
 **Runner → server**
-- `hello {role:'runner', name, key?, caps:{render, agent}}`. `caps.render` is unchanged; `caps.agent:
+- `hello {role:'runner', name, key?, caps:{render, agent, keys?}}`. `caps.render` is unchanged; `caps.agent:
   true` means it runs agent jobs. Only a keyed runner with `caps.agent` is handed jobs, sign-ins and
-  `agent-on`.
+  `agent-on`. `caps.keys: true`: it takes API keys for its harnesses (`agent-key`); a runner before this
+  doesn't say it, and one that reaches the server over plain http across a network says no (a key going
+  to it could be read on the way: only https, this computer, or the tailnet).
 - `harnesses {list:[HarnessInfo], from?:'run'}`. Allowed devices hear the result as `agent-settings`.
   `from:'run'`: said again with no look made, because a run said what an alias stood for (Claude
   Code's) or what its account has left, or because only the limits were read again (`agent-limits`);
@@ -569,9 +571,10 @@ agent's other traffic uses the existing `state`, `played`, `ack`, `transport`, `
   ms, when the limit that refused it starts again, when that's known), `signed-out` or `not-installed`
   (below, "Why a request failed, and Try again"). The server keeps what it knows of (`checkFailureKind`
   in `@holo/agent/limits`: a reset ahead, within 35 days).
-- `agent-harness {harness, kind:'login'|'update'|'install'|'refresh', state:'running'|'done'|'failed', url?, code?, ask?:'code', line?, error?}`.
+- `agent-harness {harness, kind:'login'|'update'|'install'|'refresh'|'key', state:'running'|'done'|'failed', url?, code?, ask?:'code', line?, error?}`.
   A sign-in, an update or an install says `done` or `failed` only after the runner has looked at its
-  harnesses again (its `harnesses` comes first).
+  harnesses again (its `harnesses` comes first). `key`: an API key added or removed (`agent-key`), said
+  after the `harnesses` that has it (or no longer has it).
 
 All of these but `hello` are taken only from a keyed runner. The `agent-*` messages about a job are
 taken only from the runner it was handed to, while it runs.
@@ -595,6 +598,12 @@ taken only from the runner it was handed to, while it runs.
 - `agent-update {harness}`
 - `agent-install {harness}`: run the harness's official installer (the runner's own fixed command),
   then look again.
+- `agent-key {harness, key: string|null}`: keep `key` as the harness's API key (null: forget it), to a
+  runner with `caps.keys` only. The runner keeps it in HO[LO]'s own folder on its computer
+  (`agent-keys.json`, only its user can read it: `packages/agent/src/harness/keys.ts`), checks only its
+  shape (an Anthropic key for Claude Code, an OpenAI key for Codex, a Google key for Antigravity; Cursor
+  takes none), says the list again with `key: {ends}` (its last four characters, all of it that ever leaves
+  that computer), then `agent-harness {kind:'key'}`. The server keeps nothing of it, and logs nothing.
 - `agent-refresh {light?}`. Without `light` (Look again), the runner forgets any seal check that failed
   for a version, looks again, and answers `harnesses`, then `agent-harness {kind:'refresh', state:'done'}`
   for each harness. With `light: true` (Settings › Agent was opened), it looks again quietly, unless a

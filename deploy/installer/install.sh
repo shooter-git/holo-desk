@@ -81,8 +81,9 @@ holo_folder() {
   for f in "$1"/* "$1"/.[!.]* "$1"/..?*; do
     [ -e "$f" ] || [ -L "$f" ] || continue
     case ${f##*/} in
-      bin | node | versions | engine | logs | downloads | data | creations | current | trial | state.json | \
-        host.json | host.sock | stopping | settled | holo.env | holo.ico | holo.png | *.tmp | *.part) ;;
+      bin | node | versions | engine | agent | agent-keys.json | logs | downloads | data | creations | current | \
+        trial | state.json | host.json | host.sock | stopping | settled | holo.env | holo.ico | holo.png | *.tmp | \
+        *.part) ;;
       *) return 1 ;;
     esac
   done

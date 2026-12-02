@@ -225,6 +225,19 @@ export interface Choice {
  * (`interrupted`), its harness's account is out of usage (till `resets`, when that's known), or the
  * harness is signed out or no longer installed. With the last three, trying again as it is won't help.
  */
+/**
+ * A request the host turned down before it ran: what was asked, and the host's words. `harness` and
+ * `context`: turned down because the harness the song runs with was chosen on its plan and is signed
+ * out: "Continue with…" offers it on its API key (or another), and sends the request again as it was asked.
+ */
+export interface Refused {
+  project: string;
+  request: string;
+  error: string;
+  at: number;
+  signedOut?: { harness: HarnessId; context: RequestContext };
+}
+
 export interface TurnStop {
   /** (`bad-key`: the API key it ran on was refused, or none is kept for it now.) */
   why: 'interrupted' | 'usage' | 'signed-out' | 'not-installed' | 'bad-key';
@@ -301,7 +314,7 @@ export interface AgentState {
   /** A request on its way to the host (it has no job yet); `continues`: an earlier go it carries on. */
   sending: { project: string; request: string; at: number; continues?: string } | null;
   /** A request the host turned down: what was asked, and why (shown as the reply). */
-  refused: { project: string; request: string; error: string; at: number } | null;
+  refused: Refused | null;
   /** The job listening to what's played, until the user says Done. */
   listening: string | null;
   /**
@@ -364,7 +377,7 @@ export type AgentEvent =
   | { type: 'choosing'; project: string | null }
   | { type: 'sending'; project: string; request: string; at: number; continues?: string }
   | { type: 'sent'; job: JobView }
-  | { type: 'refused'; project: string; request: string; error: string; at: number }
+  | ({ type: 'refused' } & Refused)
   | { type: 'reset'; project: string }
   | { type: 'seen'; project: string | null }
   | { type: 'removed' }
@@ -464,7 +477,13 @@ export function reduce(a: AgentState, e: AgentEvent): AgentState {
       return {
         ...a,
         sending: null,
-        refused: { project: e.project, request: e.request, error: e.error, at: e.at },
+        refused: {
+          project: e.project,
+          request: e.request,
+          error: e.error,
+          at: e.at,
+          ...(e.signedOut ? { signedOut: e.signedOut } : {}),
+        },
       };
     case 'reset': {
       // a new conversation: what was said on this song goes from the bar (a job still running stays)
@@ -635,6 +654,11 @@ function told(a: AgentState, project: string, turns: readonly Turn[]): Seen[] {
         line: null,
         reply: r.error,
         mine: true,
+        // turned down for its harness's plan, signed out: a failure on that plan, so the chooser offers
+        // the harness on its key (or another)
+        ...(r.signedOut
+          ? { failed: true, stop: { why: 'signed-out' as const }, harness: r.signedOut.harness, auth: 'plan' as const }
+          : {}),
       }),
     });
   }
@@ -1768,9 +1792,32 @@ export async function ask(
   } catch (err) {
     answered();
     if (waits) return (err as Error).message;
-    agent.dispatch({ type: 'refused', project, request, error: (err as Error).message, at });
+    const harness = err instanceof AgentError && err.reason === 'signed-out' ? songHarness(state, project) : null;
+    agent.dispatch({
+      type: 'refused',
+      project,
+      request,
+      error: (err as Error).message,
+      at,
+      ...(harness ? { signedOut: { harness, context } } : {}),
+    });
     return null;
   }
+}
+
+/** The harness a song's requests go to: its own choice, else Settings › Agent's. */
+function songHarness(a: AgentState, project: string): HarnessId | null {
+  return (a.thread?.project === project ? a.thread.choice?.harness : null) ?? a.settings?.harness ?? null;
+}
+
+/**
+ * "Continue with…" under a request the host turned down before it ran (its harness chosen on its plan,
+ * signed out), once what's picked is the song's own choice: the request is sent again, as it was asked.
+ */
+export async function askAgain(project: string): Promise<void> {
+  const r = state.refused;
+  if (r?.project !== project || !r.signedOut) return;
+  await ask(r.request, project, r.signedOut.context);
 }
 
 /** The requests this page is sending now (the host hasn't answered yet): they aren't lost ones. */

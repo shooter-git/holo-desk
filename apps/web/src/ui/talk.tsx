@@ -329,8 +329,9 @@ export function TalkBody({
         Don’t carry on
       </button>
     ),
-    // (it shows only where another harness, or another model, could take the request)
-    after && job && !choosing && <MoveButton key="move" ex={ex} project={project} />,
+    // (it shows only where another harness, or another model, could take the request: one that ran,
+    // or one turned down before it ran for its harness's plan, signed out)
+    after && !choosing && <MoveButton key="move" ex={ex} project={project} />,
     ex.brief && <CopyBrief key="brief" text={ex.brief} />,
   ].filter(Boolean);
   return (
@@ -357,7 +358,8 @@ export function TalkBody({
       ) : (
         ex.reply && <div className="reply">{ex.reply}</div>
       )}
-      {!ex.working && after?.say && <div className="reply-after">{after.say}</div>}
+      {/* (a request turned down before it ran has the host's own words as its reply) */}
+      {!ex.working && after?.say && job && <div className="reply-after">{after.say}</div>}
       {/* (the time its limit starts again, as the button said it: it's carried on a moment after) */}
       {!ex.working && waits && (
         <div className="reply-after">It carries on by itself {atClock(ex.stop?.resets ?? waits, { now })}.</div>

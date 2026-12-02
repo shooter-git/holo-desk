@@ -59,7 +59,8 @@ export const KEY_PROVIDERS: Readonly<
   },
   antigravity: {
     provider: 'Google',
-    shape: /^AIza[0-9A-Za-z_-]{35}$/,
+    // an AI Studio key as it makes them now (AQ.…), or an older one (AIza…)
+    shape: /^(?:AQ\.[A-Za-z0-9_-]{30,200}|AIza[0-9A-Za-z_-]{35})$/,
     page: 'https://aistudio.google.com/app/apikey',
   },
 };

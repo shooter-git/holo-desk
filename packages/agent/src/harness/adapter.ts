@@ -426,7 +426,7 @@ export function toolWords(name: string): string {
  * knows them, a little looser): an error that quotes one says it as `…`.
  */
 const KEY_SHAPES =
-  /\bsk-ant-[A-Za-z0-9_-]{16,}|\bsk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{24,}|\bAIza[0-9A-Za-z_-]{30,}/g;
+  /\bsk-ant-[A-Za-z0-9_-]{16,}|\bsk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{24,}|\bAIza[0-9A-Za-z_-]{30,}|\bAQ\.[A-Za-z0-9_-]{30,}/g;
 
 /** A short, one-line, token-free error for the studio: no secret it's given, and nothing shaped like a key. */
 export function cleanError(text: string, secrets: readonly string[] = []): string {

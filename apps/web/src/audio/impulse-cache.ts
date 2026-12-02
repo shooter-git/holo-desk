@@ -1,5 +1,5 @@
 /**
- * Generated halls kept on the device. Making one (a Space Designer's space, a Shimmer's) is seconds
+ * Generated halls kept on the device. Making one (a Convolution Reverb's space, a Shimmer's) is seconds
  * of work, the same work every time the song is opened: the prepared response is kept in the device's
  * cache, under the engine that made it (another engine may make another hall) and the hall's own
  * key (its space, seed, decay and rate), and read back the next time. Responses from a pack's file

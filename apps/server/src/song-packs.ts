@@ -4,7 +4,7 @@
  * HO[LO]'s own packs (packs.lock.json) never go in: the studio offers to install those.
  *
  * Only what the song plays goes in: of each such pack, the instruments its tracks, their articulations
- * and its Drum Replacers play and the spaces its Space Designers and Shimmers play, in its map
+ * and its Drum Replacers play and the spaces its Convolution Reverbs and Shimmers play, in its map
  * (`packs/<id>/holo-pack.json`, trimmed to those), and exactly the files they name (every zone, the
  * release, round-robin and microphone ones among them, and a Performance instrument's files) under
  * `packs/<id>/files/`. Each file goes in at its path in the pack as every computer keeps it

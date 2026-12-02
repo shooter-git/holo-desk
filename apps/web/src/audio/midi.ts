@@ -1,5 +1,5 @@
 /**
- * Live MIDI in: USB keyboards and drum pads (Web MIDI), the computer keyboard (Musical Typing),
+ * Live MIDI in: USB keyboards and drum pads (Web MIDI), the computer keyboard (Keyboard Piano),
  * notes from other devices on your network and notes the AI plays. Every source goes through
  * `receive`, which writes the event straight to the audio thread before anything else happens,
  * then tells the recorder and the screen.
@@ -114,7 +114,7 @@ export class MidiHub {
     this.changed();
   }
 
-  /** A port that isn't USB: Musical Typing, a device on the network, the AI. */
+  /** A port that isn't USB: Keyboard Piano, a device on the network, the AI. */
   addVirtualPort(name: string, source: PortInfo['source']): void {
     if (this.extra.has(name)) return;
     this.extra.set(name, { id: `virtual:${name}`, name, manufacturer: 'HO[LO]', connected: true, source });

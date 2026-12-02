@@ -41,7 +41,7 @@ export const plainFileUrl = (pack: string, file: string): string =>
 /** A sample file's address, as it's asked for. */
 export const fileUrl = (a: FileAsk): string => carrying(plainFileUrl(a.pack, a.file), a.h);
 
-/** A pack's impulse response (a Space Designer's space), by its sha256 as the library lists it. */
+/** A pack's impulse response (a Convolution Reverb's space), by its sha256 as the library lists it. */
 export const impulseUrl = (pack: string, name: string, h?: string): string =>
   carrying(`/api/packs/${encodeURIComponent(pack)}/impulses/${encodeURIComponent(name)}`, h);
 

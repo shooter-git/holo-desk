@@ -45,6 +45,9 @@ export function newPlugin(type: string, params: Record<string, number> = {}): Pl
   return { id: newId('fx'), type, bypass: false, params: { ...defaultParams(type), ...params } };
 }
 
+/** The computer keyboard's MIDI input: the port its notes come from, which a track's input can choose. */
+export const TYPING_PORT = 'Keyboard Piano';
+
 export function newTrack(name: string, instrument: Instrument, color?: string): Track {
   return {
     id: newId('trk'),

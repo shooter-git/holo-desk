@@ -11,7 +11,7 @@ interface PackFile {
   id: string;
   root?: string;
   instruments: Omit<InstrumentManifest, 'pack'>[];
-  /** Impulse responses (Space Designer), as files under the root. */
+  /** Impulse responses (Convolution Reverb), as files under the root. */
   impulses?: { name: string; title?: string; file: string }[];
 }
 

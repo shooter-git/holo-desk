@@ -419,7 +419,7 @@ export async function loadClipAudio(
 
 const BLOCK = 128;
 
-/** A Space Designer's response at a rate: generated, or read from a pack. */
+/** A Convolution Reverb's response at a rate: generated, or read from a pack. */
 export async function loadImpulse(source: RenderSource, from: ImpulseSource, rate: number) {
   if (from.kind === 'space') return generateSpace(from.name, from.seed, from.decay, rate);
   return impulseFromAudio(decodeWav(await source.impulse(from.pack, from.name)), rate);

@@ -28,6 +28,7 @@ import {
   samplerKnobs,
   samplerKnobValue,
   secondsToTick,
+  TYPING_PORT,
   tickToBarBeat,
   tickToSeconds,
   writeMidi,
@@ -171,6 +172,15 @@ describe('MIDI files and validation', () => {
     ]);
     expect(project.tracks.map(isDrumTrack)).toEqual([false, true, false, true]);
   });
+  it("reads a track's input from the computer keyboard under the port's present name", () => {
+    const project = newProject('Typed');
+    const read = (input: { port: string; channel: number }) =>
+      parseProject(JSON.parse(JSON.stringify({ ...project, tracks: project.tracks.map((t) => ({ ...t, input })) })))
+        .tracks[0]?.input;
+    expect(read({ port: 'Musical Typing', channel: 0 })).toEqual({ port: TYPING_PORT, channel: 0 });
+    expect(read({ port: 'USB Keys', channel: 2 })).toEqual({ port: 'USB Keys', channel: 2 });
+  });
+
   it('accepts its own sessions and rejects other JSON', () => {
     const project = newProject('Valid');
     expect(parseProject(JSON.parse(JSON.stringify(project)))).toEqual(project);

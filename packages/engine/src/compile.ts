@@ -376,7 +376,7 @@ export function graphKits(graph: GraphSpec): string[] {
   return [...out];
 }
 
-/** Every response a song's spaces need at a rate (Space Designer's, Shimmer's), once each. */
+/** Every response a song's spaces need at a rate (Convolution Reverb's, Shimmer's), once each. */
 export function songImpulses(project: Project, rate: number): { key: string; source: ImpulseSource }[] {
   const out = new Map<string, ImpulseSource>();
   const channels = [project.master, ...project.buses.map((b) => b.channel), ...project.tracks.map((t) => t.channel)];

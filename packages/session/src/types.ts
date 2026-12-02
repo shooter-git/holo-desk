@@ -579,7 +579,7 @@ export interface Plugin {
   type: string;
   bypass: boolean;
   params: Record<string, number>;
-  /** Settings that aren't numbers (a Space Designer's impulse response file: "pack/name"). */
+  /** Settings that aren't numbers (a Convolution Reverb's impulse response file: "pack/name"). */
   settings?: Record<string, string>;
 }
 

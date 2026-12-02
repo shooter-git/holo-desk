@@ -79,7 +79,7 @@ export interface PackSummary {
   /** Its folder's size on disk (what removing it frees). */
   bytes?: number;
   instruments: InstrumentSummary[];
-  /** Impulse responses for Space Designer. */
+  /** Impulse responses for Convolution Reverb. */
   impulses?: { name: string; title: string; seconds: number | null; h?: string; stamp?: string }[];
   /** A palette's ready-made sounds, the packs they play, and what it is in a line. */
   sounds?: PackSound[];

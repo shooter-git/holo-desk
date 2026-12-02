@@ -7488,7 +7488,7 @@ html[data-layout="phone-landscape"] .tray {
   font-size: 9px;
 }
 
-/* ---------- play pads and keyboard (phones, tablets, Musical Typing) ---------- */
+/* ---------- play pads and keyboard (phones, tablets, Keyboard Piano) ---------- */
 
 .playpad {
   display: grid;
@@ -7721,7 +7721,7 @@ html[data-layout="phone-landscape"] .toasts {
   color: #ffd6da;
 }
 
-/* Musical Typing's floating note */
+/* Keyboard Piano's floating note */
 .banner.floating {
   position: fixed;
   left: 50%;

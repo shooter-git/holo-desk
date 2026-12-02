@@ -53,7 +53,7 @@ from the plugin's id (`scopeTag`), so a window only ever draws its own plugin's.
 below those floats' place (`METER_STRIPS`).
 
 The effects Hallowed Lanterns' music is made with are ported from its own code and checked against it:
-Parametric EQ, Transient Softener, Stereo Width, the compressor's linear detector and Space Designer
+Parametric EQ, Transient Softener, Stereo Width, the compressor's linear detector and Convolution Reverb
 (with the game's halls) agree with the game's output to within 140 dB; Shimmer too, with Look-ahead
 on; Tape Warmth exactly but for a constant offset any low cut takes out; and Wow & Flutter plays the
 game's own drift when the creation hands it over as a curve.
@@ -97,7 +97,7 @@ wraps `EngineCore` from `@holo/engine`):
   and the per-sample helpers pass their numbers through fields and typed arrays rather than returning
   them: a call the JavaScript engine doesn't inline boxes every raw double it takes or returns, and the
   garbage that makes costs a collection pause every few blocks.
-- **A generated hall is made once on a device.** A Space Designer's space (or a Shimmer's) is a few
+- **A generated hall is made once on a device.** A Convolution Reverb's space (or a Shimmer's) is a few
   seconds of work: the studio makes a song's halls on up to three workers, side by side, and keeps
   each prepared response in the device's cache under the engine that made it, so a song opened again
   has its halls at once.

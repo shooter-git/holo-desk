@@ -1,5 +1,5 @@
 /**
- * Shimmer: a space (convolution, as Space Designer's), whose sound is sent an octave up into another
+ * Shimmer: a space (a convolution, as Convolution Reverb's), whose sound is sent an octave up into another
  * of its kind, and that one's into the next, a generation at a time, each darker and quieter. The
  * game's shimmer (hlaudio.effects.shimmer) as it plays: its granular octave (Hann grains of 4096
  * samples read at double speed, three-quarters overlapped, a little longer on the right for width)

@@ -296,7 +296,7 @@ and an older HO[LO] still plays it.
 Plugin types and every parameter's range are in `packages/session/src/plugins.ts`; `holo plugins`
 lists them. A plugin may also carry text `settings`:
 
-- Space Designer's impulse response file is `"settings": { "ir": "my-halls/concert" }`
+- Convolution Reverb's impulse response file is `"settings": { "ir": "my-halls/concert" }`
   (a pack and a response in it) with its Space parameter set to "From a file".
 - Shimmer's is the same, and each later generation may have its own: `ir1`, `ir2`… (else it plays `ir`).
 - Wow & Flutter can follow a drift curve instead of making its own: `"settings": { "curve": "aud_…" }`
@@ -434,7 +434,7 @@ packs/<id>/files/…        exactly the files those name, at their paths in the 
 A pack of your own is one you imported (**Library › Import a sample pack**, `pnpm packs import`: SFZ,
 EXS, folders of samples): one no other computer can install. What a song plays of it is every
 instrument of it its tracks and their articulations play, the kits its Drum Replacers play, and the
-responses its Space Designers and Shimmers play (`songInstruments` and `songImpulseFiles` in
+responses its Convolution Reverbs and Shimmers play (`songInstruments` and `songImpulseFiles` in
 `packages/music/src/packs.ts`). HO[LO]'s own packs (`packs.lock.json`) never go in: the studio offers to
 install those. `missing` under a pack lists files its map names that weren't there to send; they play
 without them there too. A pack's map always says which pack it is (`uid`): every pack of your own an

@@ -1,6 +1,6 @@
 /// <reference lib="webworker" />
 /**
- * Spaces for Space Designer, made away from the page: a generated hall (a few seconds of work for a
+ * Spaces for Convolution Reverb, made away from the page: a generated hall (a few seconds of work for a
  * long one) or a pack's response file, prepared for the audio thread and handed back without copying.
  */
 import {

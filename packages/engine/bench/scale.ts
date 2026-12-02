@@ -12,7 +12,7 @@
  *
  * A song here is made up, nothing recorded: built-in synths playing chords and runs (so many voices
  * sound at once), plugins on every track, automation lanes on every track, sends to buses, and
- * convolution halls (Space Designer, generated). On one thread, "load" is the share of each block's
+ * convolution halls (Convolution Reverb, generated). On one thread, "load" is the share of each block's
  * time the engine took (the studio's DSP meter without rendering ahead). With --ahead, the song is
  * played by worker threads and the audio thread plays only the master: "load" is then the audio
  * thread's, each worker's share is listed, and "speed" says whether they keep up (above 1×).
@@ -134,7 +134,7 @@ function song(size: Size, seconds: number): Project {
   p.buses = [];
   const halls = Array.from({ length: size.halls }, (_, i) => {
     const b = newBus(`Hall ${i + 1}`);
-    // room, hall, concert, cathedral, plate, scoring (Space Designer's menu): short to long
+    // room, hall, concert, cathedral, plate, scoring (Convolution Reverb's menu): short to long
     b.channel.inserts = [newPlugin('space', { space: [0, 2, 4, 6, 8, 3][i % 6] as number, dry: -60, wet: 0 })];
     return b;
   });

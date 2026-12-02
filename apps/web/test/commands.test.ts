@@ -142,7 +142,7 @@ describe('the bar’s commands', () => {
     expect(empty).toContain('mixer');
     expect(empty).not.toContain('play');
     expect(empty).not.toContain('save');
-    // a phone has no Inspector, no Musical Typing and no keys to list
+    // a phone has no Inspector, no Keyboard Piano and no keys to list
     const phone = ids(studio({ project, phone: true }));
     expect(phone).not.toContain('inspector');
     expect(phone).not.toContain('typing');
@@ -214,10 +214,10 @@ describe('the bar’s commands', () => {
   });
 
   it('has a command for every key command that does something', () => {
-    // not commands: the Score's note entry (the keys type notes while writing), Musical Typing's keys
+    // not commands: the Score's note entry (the keys type notes while writing), Keyboard Piano's keys
     // (they play notes), and the bar's own key
     const skip = (k: (typeof KEY_COMMANDS)[number]) =>
-      k.group === 'Musical Typing' || (k.group === 'Score' && k.keys !== 'Shift N') || k.keys === 'Ctrl /';
+      k.group === 'Keyboard Piano' || (k.group === 'Score' && k.keys !== 'Shift N') || k.keys === 'Ctrl /';
     const table = commandTable(studio(), recorder().act);
     const missing = KEY_COMMANDS.filter((k) => !skip(k))
       .flatMap((k) => k.keys.split(' / '))

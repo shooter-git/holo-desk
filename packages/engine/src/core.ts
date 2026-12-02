@@ -1034,7 +1034,7 @@ export class EngineCore implements Host {
   private audio = new Map<string, SampleFrames[]>();
   /** What one step is worth in each buffer held as 16-bit (every one of them, and no buffer of floats). */
   private audioScale = new Map<string, number>();
-  /** Space Designer responses, prepared, by key. */
+  /** Convolution Reverb responses, prepared, by key. */
   private impulses = new Map<string, PreparedImpulse>();
   /** Performance instruments' sample files, by instrument and file index. */
   private perfData = new Map<string, Map<number, SampleData>>();

@@ -67,7 +67,7 @@ export const GROUPS: [string, [ShowKey, string][]][] = [
       ['barSig', 'Time signature'],
       ['barKey', 'Key'],
       ['barMetronome', 'Metronome'],
-      ['barTyping', 'Musical Typing'],
+      ['barTyping', 'Keyboard Piano'],
       ['barMidi', 'MIDI devices'],
       ['barDsp', 'DSP load'],
       ['barRemote', 'Remote'],

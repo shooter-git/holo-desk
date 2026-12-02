@@ -19,10 +19,10 @@ describe('what was just played', () => {
     m.add(on(2000, 64));
     // (a note on at velocity 0 is a note off)
     m.add({ at: 2250, status: 0x90, d1: 64, d2: 0, port: 'Keys', tick: null });
-    m.add(on(2500, 67, 'Musical Typing'));
+    m.add(on(2500, 67, 'Keyboard Piano'));
     expect(m.played(1.5, 3000)).toEqual([
       { tick: null, time: 500, pitch: 64, velocity: 100, length: 250, port: 'Keys' },
-      { tick: null, time: 1000, pitch: 67, velocity: 100, length: null, port: 'Musical Typing' },
+      { tick: null, time: 1000, pitch: 67, velocity: 100, length: null, port: 'Keyboard Piano' },
     ]);
     // the last minute: its stretch began 57 s before the first note
     expect(m.played(60, 3000).map((n) => [n.pitch, n.time, n.tick])).toEqual([

@@ -332,7 +332,7 @@ export type ToWorklet =
   | { type: 'sampler'; spec: SamplerSpec }
   /** No track plays this instrument any more: its samples are let go. */
   | { type: 'forgetSampler'; key: string }
-  /** A Space Designer's response, prepared (transferred). */
+  /** A Convolution Reverb's response, prepared (transferred). */
   | { type: 'impulse'; key: string; data: PreparedImpulse }
   /** No plugin plays this response any more: it's let go (engines before it keep it). */
   | { type: 'forgetImpulse'; key: string }

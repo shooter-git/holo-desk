@@ -395,7 +395,7 @@ export function commandTable(s: BarState, act: Actions): Command[] {
     },
     {
       id: 'typing',
-      title: 'Musical Typing',
+      title: 'Keyboard Piano',
       group: 'Windows',
       keys: 'Ctrl K',
       also: 'computer keyboard piano',

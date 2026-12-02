@@ -178,7 +178,7 @@ export function songInstruments(project: Project): { pack: string; name: string 
   return [...seen.values()];
 }
 
-/** Impulse responses from packs a song's Space Designers and Shimmers play (as the engine asks for them). */
+/** Impulse responses from packs a song's Convolution Reverbs and Shimmers play (as the engine asks for them). */
 export function songImpulseFiles(project: Project): { pack: string; name: string }[] {
   const out: { pack: string; name: string }[] = [];
   for (const { source } of songImpulses(project, 48000)) if (source.kind === 'file') out.push(source);

@@ -121,7 +121,7 @@ Turning the agent off cancels every job, so the job-scoped routes answer 403.
 | `POST /api/agent/devices/requests/:id/approve` and `/deny` | | `{ok}`; 404 if none of that id is waiting. |
 | `DELETE /api/agent/devices/:id` | | `{ok}`; 404. It takes effect at once: the device's studios get `agent-removed` and lose agent access, its jobs (running or waiting for a click) are cancelled, and allowed devices get `agent-devices`. |
 | `GET /api/agent/settings` | | `{enabled, harness, model, effort, harnesses:[HarnessInfo], relays:[…], usage:{days, rows:[…]}}`. `usage` is what the requests of the last `days` (30) days used, as their harnesses counted it, added up by harness, model and effort: each row is `{harness, model, effort, requests, input, cached, output}` (below, "Usage"). `relays` are the sign-ins, updates and installs under way, each as its runner last told it (its `agent-harness` message, less `type`), for a studio that opens Settings later or reloads; one is let go when it ends, after 15 minutes, or when its runner goes. |
-| `PUT /api/agent/settings` | `{enabled?, harness?, model?, effort?}` | The settings, as GET. `harness` is an id or null (the first that can be sealed, never Antigravity: it runs only once it's chosen, and with none chosen a request is refused `no-harness`, saying so, when it's the only one). `model` and `effort` must match `^[A-Za-z0-9][\w.:\-\[\]=]{0,79}$` or be empty (the harness's own default; Claude Code has none, and refuses requests until both are set). Off stops every job; on sends `agent-on` to the runners; any change is announced as `agent-settings`. |
+| `PUT /api/agent/settings` | `{enabled?, harness?, model?, effort?}` | The settings, as GET. `harness` is an id or null (the first that can be sealed, in the order Claude Code, Codex, Cursor, Antigravity). `model` and `effort` must match `^[A-Za-z0-9][\w.:\-\[\]=]{0,79}$` or be empty (the harness's own default; Claude Code has none, and refuses requests until both are set). Off stops every job; on sends `agent-on` to the runners; any change is announced as `agent-settings`. |
 | `POST /api/agent/harnesses/refresh` | | `{ok}`. **Look again**: the runners look again (`agent-refresh`), a seal check that failed for a version included. 409 `no-runner`. |
 | `POST /api/agent/harnesses/look` | | `{ok, asked}`. Settings › Agent was opened: each runner whose last look (its last `harnesses`, or the last time it was asked) is an hour old or more is sent `agent-refresh {light:true}`; `asked` is how many. At most once an hour per runner, and only when a studio asks. A runner that looked more recently is asked only what its harnesses' accounts have left (`agent-limits`), at most once a minute. |
 | `POST /api/agent/harnesses/:id/login` | | `{ok}`. Sent to the runner that has it; progress arrives as `agent-harness` live messages. 404 for an unknown harness; 409 `no-harness`, `busy` (a job runs on it), or no reason when it's signed in already (HO[LO] never signs out or switches accounts). |
@@ -225,13 +225,7 @@ whether it's opened or not. Through a harness's whole life:
    Codex's page and a one-time code, Cursor's page while it waits, Google's page and a pasted code for
    Antigravity. A harness signed out can't be picked.
 4. **Signed in**: it can be picked, and the one the agent runs with is (**In use**): the one chosen,
-   or with none chosen the first that can be limited to HO[LO]'s tools, as the server picks it (never
-   Antigravity).
-
-For Antigravity, **Sign in** and picking it ask first (`caution` in `harness-row.ts`): Google's FAQ says
-running `agy` inside another app "is not supported under consumer plans", and that third-party software
-with an Antigravity sign-in can get the account suspended, Gemini CLI included; it links the FAQ, then
-**Sign in anyway** or **Use it anyway**, or **Not now**. The server never picks it on the user's behalf.
+   or with none chosen the first that can be limited to HO[LO]'s tools, as the server picks it.
 5. **Update** when a newer version is out; it asks first ("This updates the *Harness* your terminal
    uses too, to *x.y*"), then shows its lines. The runner looks again before it says `done`, so the new
    version's models and efforts show with it. **Up to date** otherwise.

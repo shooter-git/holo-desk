@@ -7,7 +7,6 @@ import { describe, expect, it } from 'vitest';
 import type { AgentSettings, AgentState, HarnessInfo, Turn } from '../src/app/agent.ts';
 import * as A from '../src/app/agent.ts';
 import {
-  asksFirst,
   canMove,
   choiceOf,
   chooserFor,
@@ -108,10 +107,10 @@ describe('what a song’s conversation runs with', () => {
     expect(runsNow(own, P)).toMatchObject({ id: 'codex', model: '', effort: '', own: true });
     // another song's choice isn't this one's
     expect(runsNow(own, 'prj_b')).toMatchObject({ id: 'claude', own: false });
-    // nothing chosen in Settings: the harness the host would pick, never one that asks first
-    expect(runsNow(told(settings([antigravity(), codex()], { harness: null, model: '', effort: '' })), P)?.id).toBe(
-      'codex',
-    );
+    // nothing chosen in Settings: the harness the host would pick, the first that can be sealed in its order
+    const none = { harness: null, model: '', effort: '' };
+    expect(runsNow(told(settings([codex(), antigravity()], none)), P)?.id).toBe('codex');
+    expect(runsNow(told(settings([codex({ sealed: false }), antigravity()], none)), P)?.id).toBe('antigravity');
     // not known yet, or no harness at all: nothing
     expect(runsNow(told(null), P)).toBeNull();
     expect(runsNow(told(settings([], { harness: null })), P)).toBeNull();
@@ -289,16 +288,15 @@ describe('what the chooser offers', () => {
       ]),
     );
     const o = offers(a, P, null, clock);
-    expect(o.ready.map((r) => [r.h.id, r.model, r.effort, r.asks])).toEqual([
-      ['claude', 'opus', 'high', false],
-      ['codex', '', '', false],
-      ['antigravity', '', '', true],
+    expect(o.ready.map((r) => [r.h.id, r.model, r.effort])).toEqual([
+      ['claude', 'opus', 'high'],
+      ['codex', '', ''],
+      ['antigravity', '', ''],
     ]);
     expect(o.notes).toEqual(['Cursor is signed out']);
     expect(o.settings).toEqual({
       id: 'claude',
       text: 'Claude Code, Opus at high effort (now Opus 9.1)',
-      asks: false,
     });
     // the song follows Settings: that's what's picked as it opens
     expect(o).toMatchObject({ selected: 'settings', own: false });
@@ -381,20 +379,19 @@ describe('what the chooser offers', () => {
     expect(choiceOf('settings')).toBeNull();
   });
 
-  it('under a failure picks another harness ahead, never one that asks first', () => {
-    const a = told(settings([claude(), antigravity(), codex()]));
+  it('under a failure picks another harness ahead', () => {
+    const a = told(settings([claude(), codex(), antigravity()]));
     const blip = offers(a, P, failed('claude'), clock);
-    expect(blip.ready.map((r) => r.h.id)).toEqual(['claude', 'antigravity', 'codex']);
+    expect(blip.ready.map((r) => r.h.id)).toEqual(['claude', 'codex', 'antigravity']);
     expect(blip.selected).toBe('codex');
     expect(canMove(blip, failed('claude'))).toBe(true);
+    // Antigravity as much as any other
+    const other = offers(told(settings([claude(), antigravity()])), P, failed('claude'), clock);
+    expect(other.selected).toBe('antigravity');
+    expect(canMove(other, failed('claude'))).toBe(true);
     // only the one that failed is there: Try again is all there is
     const alone = offers(told(settings([claude()])), P, failed('claude'), clock);
     expect(canMove(alone, failed('claude'))).toBe(false);
-    // only one that asks first beside it: offered, not picked ahead; what Settings says is (it failed
-    // in passing, and picking it doesn't make it the song's own)
-    const asks = offers(told(settings([claude(), antigravity()])), P, failed('claude'), clock);
-    expect(asks.selected).toBe('settings');
-    expect(canMove(asks, failed('claude'))).toBe(true);
     // not a failure: nothing to continue with
     expect(canMove(blip, { failed: false, harness: 'claude', stop: null })).toBe(false);
   });
@@ -487,30 +484,6 @@ describe('what the chooser offers', () => {
       o: { selected: 'codex' },
     });
     expect(chooserFor(alone, P, null, clock).carries).toBe(false);
-  });
-
-  it('never picks ahead, or runs without asking, a harness that asks first: by name or as what Settings says', () => {
-    // Settings' harness asks first; the song's own choice is another, which ran out
-    const a = told(settings([claude(), antigravity()], { harness: 'antigravity', model: '', effort: '' }), {
-      project: P,
-      turns: [],
-      choice: { harness: 'claude', model: 'opus', effort: 'high' },
-    });
-    const o = offers(a, P, { failed: true, harness: 'claude', model: 'opus', stop: { why: 'usage' } }, clock);
-    expect(o.ready.map((r) => [r.h.id, r.asks])).toEqual([['antigravity', true]]);
-    expect(o.settings).toMatchObject({ id: 'antigravity', asks: true });
-    expect(o.selected).toBeNull();
-    const runs = runsNow(a, P);
-    expect(asksFirst('settings', o, runs)).toBe('antigravity');
-    expect(asksFirst(o.ready[0] ?? null, o, runs)).toBe('antigravity');
-    // the conversation already runs with it: it was asked then
-    const follows = told(a.settings);
-    expect(asksFirst('settings', offers(follows, P, null, clock), runsNow(follows, P))).toBeNull();
-    // one that doesn't ask
-    const plain = offers(told(settings([claude(), codex()])), P, null, clock);
-    expect(asksFirst(plain.ready[1] ?? null, plain, null)).toBeNull();
-    expect(asksFirst('settings', plain, null)).toBeNull();
-    expect(asksFirst(null, plain, null)).toBeNull();
   });
 
   it('doesn’t call a harness used up when one of its models counts against no limit it reports', () => {

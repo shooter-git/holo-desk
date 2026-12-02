@@ -7,7 +7,6 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type * as AgentModule from '../src/app/agent.ts';
 import type { HarnessEvent, HarnessId, HarnessInfo } from '../src/app/agent.ts';
 import {
-  caution,
   choices,
   defaultLabel,
   effortsFor,
@@ -101,15 +100,7 @@ const HARNESSES: {
   },
 ];
 
-describe('a harness its vendor doesn’t support HO[LO] running', () => {
-  it('asks before Sign in and Use for Antigravity, with Google’s own words and where it says them; none for the others', () => {
-    const warning = caution({ id: 'antigravity' });
-    expect(warning?.text).toContain('“is not supported under consumer plans”');
-    expect(warning?.text).toContain('suspended');
-    expect(warning?.link).toBe('https://antigravity.google/docs/faq/');
-    for (const id of ['claude', 'codex', 'cursor'] as const) expect(caution({ id })).toBeNull();
-  });
-
+describe('the harness in use, and its efforts', () => {
   it('offers the efforts of the model a run uses, and says a model that takes none has its own', () => {
     const h: HarnessInfo = {
       id: 'antigravity',
@@ -137,7 +128,7 @@ describe('a harness its vendor doesn’t support HO[LO] running', () => {
     expect(runsWithText(h, 'gpt-oss-120b', 'low')).toBe('Gpt-oss-120b at Antigravity’s default effort');
   });
 
-  it('is never the one in use unless it’s chosen, as the server runs it', () => {
+  it('is the one chosen, else the first that can be used, as the server runs it', () => {
     const antigravity: HarnessInfo = {
       id: 'antigravity',
       name: 'Antigravity',
@@ -147,10 +138,13 @@ describe('a harness its vendor doesn’t support HO[LO] running', () => {
     };
     const codex: HarnessInfo = { id: 'codex', name: 'Codex', found: true, sealed: true, signedIn: true };
     const claude: HarnessInfo = { id: 'claude', name: 'Claude Code', found: true, sealed: false };
-    // the only one there, sealed and signed in: none is in use
-    expect(inUse([antigravity], null)).toBeNull();
-    // with another that can be used: that one
+    // the only one there, sealed and signed in: it's in use
+    expect(inUse([antigravity], null)).toBe(antigravity);
+    // with others: the first that can be used, in the host's order
     expect(inUse([claude, codex, antigravity], null)).toBe(codex);
+    expect(inUse([claude, antigravity], null)).toBe(antigravity);
+    // none that can be used: none
+    expect(inUse([claude], null)).toBeNull();
     // chosen: it
     expect(inUse([claude, codex, antigravity], 'antigravity')).toBe(antigravity);
     // chosen and gone from the host: the first that can be used instead

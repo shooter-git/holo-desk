@@ -19,7 +19,7 @@ import { memoryPath } from './memory.ts';
 import type { RenderData } from './render.ts';
 import type { ToRenderer } from './renderer.ts';
 
-export const VERSION = '0.13.10';
+export const VERSION = '0.14.0';
 
 export interface Options {
   port: number;

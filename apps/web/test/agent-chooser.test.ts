@@ -375,6 +375,8 @@ describe('what the chooser offers', () => {
       harness: 'claude',
       model: 'opus',
       effort: 'low',
+      // (its plan or its key goes with it, for a harness that takes one)
+      auth: 'plan',
     });
     expect(choiceOf('settings')).toBeNull();
   });
@@ -529,5 +531,98 @@ describe('the bar’s command', () => {
     expect(s.choosing).toBe(P);
     s = A.reduce(s, { type: 'choosing', project: null });
     expect(s.choosing).toBeNull();
+  });
+});
+
+describe('the chooser on a plan or a key', () => {
+  const KEY = { ends: 'Qx4F' };
+  const onKey = (harness: HarnessInfo['id'], why: NonNullable<A.Exchange['stop']>['why']) => ({
+    failed: true,
+    harness,
+    model: '',
+    auth: 'key' as const,
+    stop: { why },
+  });
+  const spend = {
+    since: Date.UTC(2099, 0, 1),
+    rows: [{ harness: 'claude' as const, requests: 4, input: 1, cached: 1, output: 1, cost: 41.2 }],
+  };
+
+  it('carries a key out of credit on with the same harness’s plan, picked ahead, the key greyed and said', () => {
+    const a = told(settings([claude({ key: KEY }), codex()], { auths: { claude: 'key' } }));
+    const o = offers(a, P, onKey('claude', 'usage'), clock);
+    const c = o.ready.find((r) => r.h.id === 'claude');
+    expect(c).toMatchObject({ auth: 'plan', can: { plan: true, key: false } });
+    expect(o.selected).toBe('claude');
+    expect(o.notes).toContain('Claude Code’s API key is out of credit');
+    expect(canMove(o, onKey('claude', 'usage'))).toBe(true);
+    // what's picked goes as the song's choice, plan or key with it
+    expect(choiceOf({ ...(c as NonNullable<typeof c>), model: 'opus', effort: 'high' })).toEqual({
+      harness: 'claude',
+      model: 'opus',
+      effort: 'high',
+      auth: 'plan',
+    });
+    // a key refused: the same
+    expect(offers(a, P, onKey('claude', 'bad-key'), clock).notes).toContain('Claude Code’s API key was refused');
+  });
+
+  it('carries a plan used up on with the same harness’s key, and offers a harness signed out with a key', () => {
+    const used = { at: NOW - 60_000, groups: [{ windows: [week(1)] }] };
+    const a = told(settings([claude({ key: KEY, limits: used }), codex({ signedIn: false, key: { ends: 'b9Zk' } })]));
+    const ran = { failed: true, harness: 'claude' as const, model: 'opus', stop: { why: 'usage' as const } };
+    const o = offers(a, P, ran, clock);
+    expect(o.ready.find((r) => r.h.id === 'claude')).toMatchObject({ auth: 'key', can: { plan: false, key: true } });
+    expect(o.selected).toBe('claude');
+    // Codex is signed out, and has a key: offered on it, not said to be signed out
+    expect(o.ready.find((r) => r.h.id === 'codex')).toMatchObject({ auth: 'key', can: { plan: false, key: true } });
+    expect(o.notes).not.toContain('Codex is signed out');
+  });
+
+  it('says on the line what runs on a key, what it spent, and when the key ran out', () => {
+    const a = told(settings([claude({ key: KEY })], { auths: { claude: 'key' } }));
+    const runs = runsNow(a, P) as NonNullable<ReturnType<typeof runsNow>>;
+    expect(runs.auth).toBe('key');
+    expect(runsLine(runs, clock, null, spend)).toEqual({
+      text: 'Claude Code · API key · Opus · high',
+      usage: { text: '$41.20 this month', warn: false },
+    });
+    expect(runsLine(runs, clock, onKey('claude', 'usage'), spend).usage).toEqual({ text: 'Out of credit', warn: true });
+    // the chooser's note on a key: what it spent, not the plan's limits
+    const offer = offers(a, P, null, clock).ready[0] as NonNullable<ReturnType<typeof offers>['ready'][number]>;
+    expect(chooserNote({ ...offer, auth: 'key' }, [], clock, spend)?.text).toBe(
+      'Claude Code on its API key: $41.20 through HO[LO] since 1 Jan.',
+    );
+  });
+
+  it('says where a conversation went from its plan to its key, or back', () => {
+    expect(
+      movedLine(
+        { harness: 'claude', model: 'opus', auth: 'plan' },
+        { harness: 'claude', model: 'opus', effort: 'high', auth: 'key' },
+      ),
+    ).toBe('Continued with Claude Code on its API key, Opus at high');
+    expect(
+      movedLine(
+        { harness: 'claude', model: 'opus', auth: 'key' },
+        { harness: 'claude', model: 'opus', effort: 'high', auth: 'plan' },
+      ),
+    ).toBe('Continued with Claude Code on its plan, Opus at high');
+    expect(
+      movedLine({ harness: 'claude', model: 'opus' }, { harness: 'claude', model: 'opus', effort: 'high' }),
+    ).toBeNull();
+  });
+
+  it('says under a reply on a key what ran out: its credit, or the key refused', () => {
+    const after = (why: 'usage' | 'bad-key') =>
+      A.afterFailure({ failed: true, harness: 'claude', auth: 'key', stop: { why } }, () => 'later');
+    expect(after('usage')).toEqual({
+      say: 'Claude Code’s API key is out of credit: add credit at Anthropic, or carry on with something else.',
+      again: false,
+    });
+    expect(after('bad-key')).toEqual({
+      say: 'Claude Code’s API key was refused: replace it in Settings › Agent, or carry on with something else.',
+      again: false,
+    });
   });
 });

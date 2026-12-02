@@ -50,7 +50,7 @@
 // system's: the harnesses installed on this computer aren't looked for in your home, signed in or run.
 // Linux and macOS (the stand-in's launchers are sh).
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -512,6 +512,71 @@ const SCENARIOS = {
     await line(/^Claude Code · Opus · low/);
     if ((await api(`/api/agent/threads/${id}`, { token })).choice !== null)
       throw new Error('the song still has its own choice after going back to Settings’');
+    await page.close();
+  },
+
+  /**
+   * An API key added in Settings › Agent, used, run out of credit: the reply says so, and the request is
+   * carried on with the same harness's plan from the chooser. The key is kept on the runner's computer only.
+   */
+  async key({ ctx, id, token }) {
+    // made up, built from parts: as an Anthropic key looks
+    const made = ['sk-ant-api03', 'c'.repeat(24), 'Qx4F'].join('-');
+    const page = await open(ctx, id);
+    const newest = (text) => page.locator('.talk-page .talk.newest .reply', { hasText: text }).waitFor();
+    const line = (text) => page.locator('.talk-page .talk-runs', { hasText: text }).waitFor();
+    try {
+      // a request on the plan first (its account's limits as a run on it says them: an earlier check's
+      // "limit" has since passed)
+      await ask(page, 'standin: finish Ready on the plan');
+      await newest('Ready on the plan');
+      // Settings › Agent: Claude Code's key, added on its line and used
+      await page.locator('button[title^="Settings"], button[aria-label^="Settings"]').first().click();
+      await page.getByRole('tab', { name: 'Agent' }).click();
+      await page.getByRole('button', { name: 'Add an Anthropic API key' }).click();
+      await page.locator('.harness-key-add input[type="password"]').fill(made);
+      await page.locator('.harness-key-add button[type="submit"]').click();
+      await page.locator('.harness-key', { hasText: '…Qx4F' }).waitFor();
+      await page.locator('.harness-uses .btn', { hasText: 'API key' }).click();
+      await page.locator('.harness-uses .btn.on', { hasText: 'API key' }).waitFor();
+      await page.keyboard.press('Escape');
+      // kept on the runner's computer, nowhere in HO[LO]'s data
+      const kept = join(scratch, 'home', '.local', 'share', 'holo', 'agent-keys.json');
+      if (!readFileSync(kept, 'utf8').includes(made)) throw new Error('the key isn’t kept on the runner’s computer');
+      for (const f of readdirSync(data, { recursive: true, withFileTypes: true }))
+        if (f.isFile() && readFileSync(join(f.parentPath, f.name)).includes(made.slice(8, 30)))
+          throw new Error(`the key is in HO[LO]’s data: ${f.name}`);
+      // a request on the key, which runs out of credit
+      await ask(page, 'standin: credit; track_add {"name": "Keys"}; finish Added keys on the plan');
+      await page
+        .locator('.talk-page .reply-after', {
+          hasText: 'Claude Code’s API key is out of credit: add credit at Anthropic, or carry on with something else.',
+        })
+        .waitFor();
+      await line(/^Claude Code · API key · Opus · low · Out of credit/);
+      if (await page.locator('.talk-page button', { hasText: 'Try again' }).count())
+        throw new Error('Try again is offered for a key out of credit');
+      // carried on with its plan: the same harness picked ahead, the key greyed
+      await page.locator('.talk-page button', { hasText: 'Continue with…' }).click();
+      const chooser = page.locator('.talk-page .talk-choose');
+      const on = await chooser.locator('.talk-choose-seg .btn.on, .talk-choose-auth .btn.on').allTextContents();
+      if (on.join(', ') !== 'Claude Code, Its plan')
+        throw new Error(`the chooser picked ${on.join(', ') || 'nothing'} ahead, not Claude Code on its plan`);
+      if (!(await chooser.locator('.talk-choose-auth .btn', { hasText: 'API key' }).isDisabled()))
+        throw new Error('the chooser offers the key that just ran out of credit');
+      await chooser.locator('.btn.primary', { hasText: 'Continue' }).click();
+      await newest('Added keys on the plan');
+      // (one exchange for the one request: the go on the key doesn't show beside the one that carried it on)
+      if (await page.locator('.talk-page .reply-after', { hasText: 'out of credit' }).count())
+        throw new Error('the go that ran out of credit still shows beside the one that carried it on');
+      await line(/^This song: Claude Code · Opus · low/);
+      const choice = (await api(`/api/agent/threads/${id}`, { token })).choice;
+      if (choice?.auth !== 'plan') throw new Error(`the song’s own choice is ${JSON.stringify(choice)}`);
+      if (!(await songTracks(id)).includes('Keys')) throw new Error('the request carried on didn’t add its track');
+    } finally {
+      await api('/api/agent/harnesses/claude/key', { method: 'DELETE', token }).catch(() => undefined);
+      await api('/api/agent/settings', { method: 'PUT', token, body: { auths: { claude: 'plan' } } });
+    }
     await page.close();
   },
 

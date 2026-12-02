@@ -16,6 +16,9 @@
  *   `codex`): only that harness's account is out, and the other goes on to the next step;
  * - `limit-until TIME`: the same, the limit starting again at that time (seconds since 1970): a go
  *   made after it goes on to the next step, so a check can wait for a limit to start again;
+ * - `credit`: on an API key (the run has one in its environment), end the turn as the harness ends one
+ *   whose key is out of credit (Claude Code's "Credit balance is too low", Codex's "Quota exceeded."); on
+ *   a plan, go on to the next step: so a check can run a key out and carry on on the plan;
  * - `recall`: `finish`, the reply saying what it was told of the conversation before the request (which
  *   of HO[LO]'s headings, and how many turns of a record), so a check can see what a harness was handed.
  *
@@ -32,6 +35,7 @@ export type Step =
   | { do: 'say'; text: string }
   | { do: 'fail'; error: string; once?: true }
   | { do: 'limit'; seconds: number; only?: 'claude' | 'codex'; until?: number }
+  | { do: 'credit' }
   | { do: 'recall' };
 
 export const MARK = 'standin:';
@@ -120,6 +124,7 @@ export function parseScript(request: string): Step[] | string {
     else if (verb === 'fail-once')
       steps.push({ do: 'fail', error: rest || 'The stand-in was told to fail, once', once: true });
     else if (verb === 'recall') steps.push({ do: 'recall' });
+    else if (verb === 'credit') steps.push({ do: 'credit' });
     else if (verb === 'limit-until') {
       const [time = '', only, ...more] = rest.split(/\s+/).filter(Boolean);
       const until = Number(time);

@@ -9,6 +9,7 @@
  */
 import { useEffect, useState } from 'react';
 import {
+  type Auth,
   conversation,
   type Exchange,
   type HarnessId,
@@ -31,6 +32,7 @@ import {
   runsNow,
   toPick,
 } from './agent-chooser.ts';
+import { takesKey } from './harness-keys.ts';
 import { choices, effortsFor, runsWith, shown } from './harness-row.ts';
 
 /** A model's name as a harness takes it (as Settings › Agent checks what's typed). */
@@ -54,7 +56,7 @@ export function RunsLine({ project, busy }: { project: string; busy: boolean }) 
   }, []);
   const runs = runsNow(a, project);
   if (!runs) return null;
-  const line = runsLine(runs, { now: serverNow() }, conversation(a, project).at(-1) ?? null);
+  const line = runsLine(runs, { now: serverNow() }, conversation(a, project).at(-1) ?? null, a.settings?.usage?.keys);
   const open = a.choosing === project;
   return (
     <button
@@ -176,6 +178,8 @@ function Choosing({ project, ex }: { project: string; ex: Exchange | null }) {
   const carried = carries ? ex : null;
   const [picked, setPicked] = useState<HarnessId | 'settings' | null>(o.selected);
   const [edits, setEdits] = useState<Partial<Record<HarnessId, { model: string; effort: string; bad?: boolean }>>>({});
+  // its plan or its API key, as picked here (else as offered)
+  const [onKey, setOnKey] = useState<Partial<Record<HarnessId, Auth>>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const offer = o.ready.find((r) => r.h.id === picked);
@@ -186,10 +190,16 @@ function Choosing({ project, ex }: { project: string; ex: Exchange | null }) {
         ? 'settings'
         : null
       : offer
-        ? { ...offer, ...(edit ? { model: edit.model, effort: edit.effort } : {}) }
+        ? {
+            ...offer,
+            ...(edit ? { model: edit.model, effort: edit.effort } : {}),
+            ...(onKey[offer.h.id] ? { auth: onKey[offer.h.id] as Auth } : {}),
+          }
         : null;
   const missing = edit?.bad ? 'That isn’t a model’s name' : toPick(pick);
-  const note = chooserNote(pick && pick !== 'settings' ? pick : null, o.notes, { now });
+  const note = chooserNote(pick && pick !== 'settings' ? pick : null, o.notes, { now }, a.settings?.usage?.keys);
+  // the second row: its plan or its API key, for a harness that has a key (the half it can't have greyed)
+  const both = pick && pick !== 'settings' && takesKey(pick.h) && pick.h.key ? pick : null;
 
   const go = async () => {
     if (!pick) return;
@@ -241,6 +251,29 @@ function Choosing({ project, ex }: { project: string; ex: Exchange | null }) {
         </div>
       ) : (
         <div className="talk-choose-note">No harness on the host is ready: Settings › Agent says what each needs.</div>
+      )}
+      {both && (
+        <div className="seg talk-choose-auth">
+          {(['plan', 'key'] as const).map((auth) => (
+            <button
+              key={auth}
+              type="button"
+              className={`btn${both.auth === auth ? ' on' : ''}`}
+              aria-pressed={both.auth === auth}
+              disabled={!both.can[auth]}
+              title={
+                both.can[auth]
+                  ? undefined
+                  : auth === 'key'
+                    ? 'Its API key can’t carry this on now'
+                    : 'Its plan can’t carry this on now'
+              }
+              onClick={() => setOnKey((was) => ({ ...was, [both.h.id]: auth }))}
+            >
+              {auth === 'key' ? 'API key' : 'Its plan'}
+            </button>
+          ))}
+        </div>
       )}
       {pick && pick !== 'settings' && (
         <RunWith

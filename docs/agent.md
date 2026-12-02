@@ -1014,11 +1014,16 @@ it on the page. That choice is the song's alone: the other songs go on following
 ui/agent-chooser.ts) opens under the conversation from the line under the page's header, from Continue
 with… under a failed reply, and from the bar's command "Continue this conversation with…":
 
-- **The harnesses that are ready, as buttons**: found, signed in, limited to HO[LO]'s tools, nothing
-  under way on them (an update), and not out of usage with every model (a limit every model shares
-  used up, or, where every limit is by model, each of them). Antigravity is listed when it's ready,
+- **The harnesses that are ready, as buttons**: found, limited to HO[LO]'s tools, nothing under way on
+  them (an update), and either on its plan (signed in, and not out of usage with every model: a limit
+  every model shares used up, or, where every limit is by model, each of them) or on an API key kept for
+  it (not the one that just ran out of credit or was refused). Antigravity is listed when it's ready,
   never picked ahead, and asks first as Settings' Use does, unless the conversation already runs with
   it.
+- **Its plan or its API key** (a second row of buttons, `.talk-choose-auth`), for a harness that has a key:
+  the half that can't carry the request on greyed. Picked ahead: under a failure, the other half than the
+  one that failed (the plan for a key out of credit, the key for a plan used up); else the song's own
+  choice, or Settings' ("Uses"). What's picked goes with the choice (`auth`).
 - **Model and Effort** for the one picked, filled in: the song's own choice, else what that harness
   last ran with on this song, else Settings' (when it's the harness Settings uses), else its default.
   The user picks; HO[LO] doesn't judge which models are comparable. A harness with no defaults (Claude
@@ -1026,15 +1031,18 @@ with… under a failed reply, and from the bar's command "Continue this conversa
 - **"As in Settings"**: the song follows Settings › Agent again. Always there outside a failure; under
   a failed request only when what Settings says can carry it on. When what Settings says is a harness
   that asks first, so does this, and it's never picked ahead.
-- **One line** says what's left for what's picked ("Codex has 63% left this week"), then why the
-  others aren't offered ("Cursor is signed out", "Codex is used up, resets in 2 h 10 min").
+- **One line** says what's left for what's picked ("Codex has 63% left this week"; on a key, what it spent
+  through HO[LO] this month: "Claude Code on its API key: $41.20 through HO[LO] since 1 Dec"), then why
+  the others aren't offered ("Cursor is signed out", "Codex is used up, resets in 2 h 10 min", "Claude
+  Code’s API key is out of credit").
 - Under a failed request (the conversation's last, asked from this device) its button is **Continue**,
   and the request carries on with what's picked. The harness that failed isn't offered there while
   what stopped it still holds: signed out, gone, or out of usage till a time still ahead (unless its
-  limits go by model and show another model's still run: then with that model filled in). Once its
-  limit has started again, or it's signed in or installed again, it's offered as any other. Picked
-  ahead: another harness that's ready, else what Settings says, else the one that ran out with its
-  other model.
+  limits go by model and show another model's still run: then with that model filled in), unless its
+  other half can (its key for a plan used up or signed out, its plan for a key out of credit or refused).
+  Once its limit has started again, or it's signed in or installed again, it's offered as any other.
+  Picked ahead: the same harness on its other half, else another harness that's ready, else what Settings
+  says, else the one that ran out with its other model.
 - Otherwise the button is **Use for this song**: nothing runs, and the song's next request does with
   it. That's also the chooser under a failed request nothing can carry on (its only harness ran out),
   so what the song runs with can still be changed (`chooserFor`).

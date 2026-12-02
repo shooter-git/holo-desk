@@ -155,6 +155,18 @@ async function play(steps: readonly Step[], tools: Tools, dialect: Dialect): Pro
     } else if (step.do === 'fail') {
       if (step.once) failedOnce(steps);
       return { last, error: step.error, output };
+    } else if (step.do === 'credit') {
+      // (on its plan: no key to run out, it goes on)
+      const key = dialect.as === 'claude' ? process.env.ANTHROPIC_API_KEY : process.env.CODEX_API_KEY;
+      if (!key) continue;
+      return {
+        last,
+        error:
+          dialect.as === 'claude'
+            ? 'Credit balance is too low'
+            : 'Quota exceeded. Check your plan and billing details.',
+        output,
+      };
     } else if (step.do === 'limit') {
       // (another harness's account: this one goes on)
       if (step.only && step.only !== dialect.as) continue;

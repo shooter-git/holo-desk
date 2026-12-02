@@ -103,8 +103,10 @@ describe('settings, as they change', () => {
         relays: [],
         effort: '',
         harnesses: [expect.objectContaining({ id: 'claude', found: true })],
-        // what the requests used, for Settings › Agent: none yet
-        usage: { days: 30, rows: [] },
+        // what the requests used, for Settings › Agent: none yet, on a plan or a key
+        usage: { days: 30, rows: [], keys: { since: expect.any(Number), rows: [] } },
+        // no harness's plan or key chosen
+        auths: {},
       },
     ]);
     await put({ enabled: true });

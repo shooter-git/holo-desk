@@ -23,6 +23,8 @@ import { SCAN_ID, type Scan } from '@holo/score';
 import { describeProject, type Op } from '@holo/session';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Store } from '../db.ts';
+import { secureOrigin } from '../guard.ts';
+import { fromThisComputer } from '../host-devices.ts';
 import type { Live } from '../live.ts';
 import {
   ATTACHMENT_ID,
@@ -424,6 +426,20 @@ export function agentRoutes(
           throw bad(`${key} is a name of letters, digits and . : - _ [ ] =, or empty for the harness's own`);
         patch[key] = v;
       }
+      // each harness's plan or API key ("Uses"), the ones given changed and the rest as they are
+      if (b.auths !== undefined) {
+        if (typeof b.auths !== 'object' || b.auths === null || Array.isArray(b.auths))
+          throw bad('auths names harnesses, each plan or key');
+        const given = b.auths as Record<string, unknown>;
+        const auths = { ...agentStore.settings().auths };
+        for (const [id, a] of Object.entries(given)) {
+          const harness = harnessIdOr400(id);
+          if (a !== 'plan' && a !== 'key') throw bad('auths names harnesses, each plan or key');
+          if (harness === 'cursor' && a === 'key') throw bad('Cursor takes no API key: it runs on its plan');
+          auths[harness] = a;
+        }
+        patch.auths = auths;
+      }
       const before = agentStore.settings();
       const after = agentStore.setSettings(patch);
       if (before.enabled && !after.enabled) theJobs.stopAll('The agent was turned off');
@@ -434,7 +450,8 @@ export function agentRoutes(
         enabledChanged ||
         before.harness !== after.harness ||
         before.model !== after.model ||
-        before.effort !== after.effort
+        before.effort !== after.effort ||
+        JSON.stringify(before.auths) !== JSON.stringify(after.auths)
       )
         theJobs.announce(enabledChanged);
       return settingsView();
@@ -480,6 +497,52 @@ export function agentRoutes(
       return { ok: true };
     }),
   );
+  /**
+   * An API key added for a harness, or removed: from an allowed device's page that came over https or from
+   * this computer (never plain http across a network: the key could be read on the way), or from `holo agent
+   * key` in a terminal on this computer, with the runner key. It's handed to the runner that has the harness,
+   * which keeps it there and says how that went; nothing here keeps or logs it.
+   */
+  const forKey =
+    (handler: (harness: HarnessId, req: FastifyRequest) => Promise<unknown>) =>
+    async (req: FastifyRequest, reply: FastifyReply) => {
+      const harness = harnessId((req.params as Params).id);
+      if (req.headers['x-holo-runner-key'] !== undefined) {
+        if (!live.isRunnerKey(req.headers['x-holo-runner-key']) || !fromThisComputer(req))
+          return reply.code(403).send({ error: 'That isn’t this HO[LO]’s runner key, on this computer' });
+        try {
+          return await handler(harness, req);
+        } catch (err) {
+          if (err instanceof Refusal) return refuse(reply, err);
+          throw err;
+        }
+      }
+      if (!secureOrigin(req.headers.origin))
+        return reply.code(403).send({
+          error: 'Add a key from the computer HO[LO] runs on, or over Tailscale: here it could be read on the way',
+          reason: 'not-secure',
+        });
+      return forDevice(async () => handler(harness, req))(req, reply);
+    };
+  app.put(
+    '/api/agent/harnesses/:id/key',
+    forKey(async (harness, req) => {
+      const key = body(req).key;
+      // (its shape is the runner's to check: here only that it's one line of what a key is made of)
+      if (typeof key !== 'string' || !/^[\x21-\x7e]{8,400}$/.test(key.trim()))
+        throw bad('key is the API key, as its provider gave it');
+      theJobs.setKey(harness, key.trim());
+      return { ok: true };
+    }),
+  );
+  app.delete(
+    '/api/agent/harnesses/:id/key',
+    forKey(async (harness) => {
+      theJobs.setKey(harness, null);
+      return { ok: true };
+    }),
+  );
+
   // the vendor's official installer, on the runner's computer: the runner runs its own fixed command
   app.post(
     '/api/agent/harnesses/:id/install',
@@ -551,7 +614,14 @@ export function agentRoutes(
         throw bad(`${key} is a name of letters, digits and . : - _ [ ] =, or empty for the harness's own`);
       return v;
     };
-    return { harness: harnessIdOr400(b.harness), model: text('model'), effort: text('effort') };
+    if (b.auth !== undefined && b.auth !== null && b.auth !== 'plan' && b.auth !== 'key')
+      throw bad('auth is plan or key, or none for Settings › Agent’s');
+    return {
+      harness: harnessIdOr400(b.harness),
+      model: text('model'),
+      effort: text('effort'),
+      auth: b.auth === 'plan' || b.auth === 'key' ? (b.auth as 'plan' | 'key') : null,
+    };
   };
 
   // Try again: a request whose last go failed, carried on in the same conversation; with a harness

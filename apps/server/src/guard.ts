@@ -89,6 +89,26 @@ function entryName(entry: string): string | null {
  * the hosts in HOLO_ALLOWED_HOSTS, each a host name (any port), a host and port, or an origin
  * (`https://holo.example.com`).
  */
+/**
+ * Whether a page's request comes over a way that can't be read on the way: its origin is https, or this
+ * computer (localhost, 127.x, [::1]: where the browser counts plain http as secure too). Not plain http
+ * across a network, nor a request with no origin (not a page's). What an API key added in Settings › Agent
+ * must come over, as the studio's `window.isSecureContext` says it may.
+ */
+export function secureOrigin(origin: string | undefined): boolean {
+  if (!origin) return false;
+  let url: URL;
+  try {
+    url = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (url.protocol === 'https:') return true;
+  if (url.protocol !== 'http:') return false;
+  const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  return host === 'localhost' || host === '::1' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
+}
+
 export function originAllowed(
   origin: string | undefined,
   host: string | undefined,

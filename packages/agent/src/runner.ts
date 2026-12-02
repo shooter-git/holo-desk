@@ -220,6 +220,8 @@ export function startAgentRunner(o: AgentRunnerOptions): AgentRunner {
         return { ...h, host, ...(key ? { key: { ends: keyEnds(key) } } : {}) };
       }),
       ...(from ? { from } : {}),
+      // the provider keys set in its own environment, by name: not passed on (Settings › Agent says so)
+      ...(ignored.length ? { envKeys: ignored } : {}),
     });
   }
 

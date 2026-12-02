@@ -10,7 +10,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { type Project, parseProject } from '@holo/session';
-import type { AgentStore, HarnessId, LegRow, ThreadEvent, ThreadRow, TurnExtra } from './store.ts';
+import type { AgentStore, Auth, HarnessId, LegRow, ThreadEvent, ThreadRow, TurnExtra } from './store.ts';
 
 /** At most this many of the user's doings are kept for the next reply (the latest). */
 const KEEP_EVENTS = 20;
@@ -222,11 +222,30 @@ export class Threads {
   }
 
   /**
+   * A request on a harness's leg of a thread is billed to `auth`: kept as what its session last ran on.
+   * When that's other than before and `startOver`, the session isn't carried on (as forgetSession: its
+   * next run starts a new one, told the conversation so far): true then. A leg from before keys ran on
+   * the plan.
+   */
+  billed(threadId: string, harness: HarnessId, auth: Auth, startOver: boolean): boolean {
+    const leg = this.store.leg(threadId, harness);
+    const before = leg?.auth ?? 'plan';
+    const over = startOver && before !== auth && !!leg?.session;
+    if (over) this.forgetSession(threadId, harness);
+    const now = this.store.leg(threadId, harness);
+    if (now && now.auth !== auth) this.store.putLeg({ ...now, auth });
+    return over;
+  }
+
+  /**
    * The song's own choice of what its conversation runs with, or (null) Settings › Agent's again. It's
    * the current thread's, made if the song has none yet: it lasts until it's changed, or the
    * conversation is started over.
    */
-  choose(project: string, choice: { harness: HarnessId; model: string; effort: string } | null): void {
+  choose(
+    project: string,
+    choice: { harness: HarnessId; model: string; effort: string; auth?: Auth | null } | null,
+  ): void {
     const current = this.store.currentThread(project);
     if (!current && !choice) return;
     const thread = current ?? this.forRequest(project, (choice as { harness: HarnessId }).harness);
@@ -266,6 +285,7 @@ export class Threads {
           ...(extra.harness ? { harness: extra.harness } : {}),
           ...(extra.model ? { model: extra.model } : {}),
           ...(extra.effort ? { effort: extra.effort } : {}),
+          ...(extra.auth === 'key' ? { auth: 'key' as const } : {}),
           ...(extra.stop ? { stop: extra.stop } : {}),
           ...(extra.continues ? { continues: extra.continues } : {}),
           ...(extra.wait && t.state === 'failed' ? { wait: extra.wait } : {}),
@@ -293,6 +313,8 @@ export interface TurnView {
   harness?: HarnessId;
   model?: string;
   effort?: string;
+  /** On the harness's API key (none: its plan). */
+  auth?: 'key';
   stop?: TurnExtra['stop'];
   continues?: string;
   /** When it's carried on by itself (its limit having started again), where the user asked for that. */

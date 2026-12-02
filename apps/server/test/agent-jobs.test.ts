@@ -1252,7 +1252,11 @@ describe('usage: what the accounts have left, and what the requests used', () =>
 
   it('keeps what each turn used, as its runner says with the turn’s end, by harness and model', async () => {
     const { app, token, start, s, run, desk, status, runner, tool } = await setup();
-    expect((await settingsOf(app, token)).usage).toEqual({ days: USAGE_DAYS, rows: [] });
+    expect((await settingsOf(app, token)).usage).toEqual({
+      days: USAGE_DAYS,
+      rows: [],
+      keys: { since: expect.any(Number), rows: [] },
+    });
     await app.inject({
       method: 'PUT',
       url: '/api/agent/settings',

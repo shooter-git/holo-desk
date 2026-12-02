@@ -122,6 +122,8 @@ export interface Job {
   limitMs?: number;
   /** What the run is billed to; without it, the harness's plan. */
   auth?: Auth;
+  /** On a key: the key, from the keys file (keys.ts). Only ever in the run's environment: never logged or said. */
+  key?: string;
 }
 
 /** What a run is billed to: the harness's plan, through its own sign-in, or an API key. */

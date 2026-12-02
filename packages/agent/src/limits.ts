@@ -50,10 +50,12 @@ export interface LimitsRead {
 
 /**
  * Why a request couldn't go on, where that's known for sure: the account is out of usage until a
- * limit starts again, the harness is signed out, or it's no longer installed. Trying again as it is
- * wouldn't help with any of them.
+ * limit starts again (or an API key out of credit, with no reset), the harness is signed out, it's no
+ * longer installed, or the API key it ran on was refused. Trying again as it is wouldn't help with any.
  */
-export type StopWhy = 'usage' | 'signed-out' | 'not-installed';
+export type StopWhy = 'usage' | 'signed-out' | 'not-installed' | 'bad-key';
+
+export const STOP_WHYS: readonly StopWhy[] = ['usage', 'signed-out', 'not-installed', 'bad-key'];
 
 export interface FailureKind {
   why: StopWhy;
@@ -69,7 +71,15 @@ export interface RunUsage {
   cached: number;
   /** Written by the model, its thinking included where the harness counts it. */
   output: number;
+  /**
+   * What it cost, in US dollars at the provider's list prices, where the harness says (Claude Code's
+   * `total_cost_usd`); none where it doesn't (Codex, Cursor, Antigravity count tokens only).
+   */
+  cost?: number;
 }
+
+/** The most dollars believed of one request. */
+const COST_MOST = 10_000;
 
 /** The longest window taken as one: a year. */
 const MINUTES_MOST = 366 * 24 * 60;
@@ -172,13 +182,20 @@ export function checkUsage(raw: unknown): RunUsage | null {
   const cached = count(raw.cached);
   const output = count(raw.output);
   if (input === null || cached === null || output === null) return null;
-  return input + cached + output > 0 ? { input, cached, output } : null;
+  const cost =
+    typeof raw.cost === 'number' && Number.isFinite(raw.cost) && raw.cost >= 0 && raw.cost <= COST_MOST
+      ? Math.round(raw.cost * 1e9) / 1e9
+      : null;
+  if (input + cached + output <= 0) return null;
+  return cost === null ? { input, cached, output } : { input, cached, output, cost };
 }
 
 /** Two requests' usage, as one. */
 export function addUsage(a: RunUsage | null, b: RunUsage | null): RunUsage | null {
   if (!a || !b) return a ?? b;
-  return { input: a.input + b.input, cached: a.cached + b.cached, output: a.output + b.output };
+  const sum = { input: a.input + b.input, cached: a.cached + b.cached, output: a.output + b.output };
+  // (a cost only when both said one: half of it would read as the whole)
+  return a.cost !== undefined && b.cost !== undefined ? { ...sum, cost: a.cost + b.cost } : sum;
 }
 
 /** A count a harness gave: a whole number from 0 up, else 0. */
@@ -234,7 +251,10 @@ const RESETS_MOST_MS = 35 * 24 * 3_600_000;
 
 /** Why a request stopped, as a runner said it, checked: one of the known reasons, a reset within reason. */
 export function checkFailureKind(why: unknown, resets: unknown, now: number): FailureKind | null {
-  if (why !== 'usage' && why !== 'signed-out' && why !== 'not-installed') return null;
+  if (!STOP_WHYS.includes(why as StopWhy)) return null;
   const at = typeof resets === 'number' && Number.isFinite(resets) ? Math.round(resets) : null;
-  return at !== null && why === 'usage' && at > now && at - now <= RESETS_MOST_MS ? { why, resets: at } : { why };
+  const known = why as StopWhy;
+  return at !== null && known === 'usage' && at > now && at - now <= RESETS_MOST_MS
+    ? { why: known, resets: at }
+    : { why: known };
 }

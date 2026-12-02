@@ -32,6 +32,7 @@ import {
   alive,
   job as anyJob,
   collect,
+  FIXTURES,
   fakeBinary,
   fixtureEvents,
   PROMPT_MARK,
@@ -73,7 +74,8 @@ const SIGNED_IN = JSON.stringify({
 const SIGNED_OUT = JSON.stringify({ loggedIn: false, authMethod: 'none' });
 
 /** What the recorded run says it used (what it wrote to the cache counts as read anew). */
-const USED = { input: 317, cached: 8636, output: 107 };
+// (with what the run cost at list prices, as its result said: a new conversation's is all its own)
+const USED = { input: 317, cached: 8636, output: 107, cost: 0.00020286 };
 /** What its last `rate_limit_event` says the account has left: the week first. */
 const LEFT = [
   {
@@ -96,6 +98,8 @@ interface Fake {
   signedIn?: boolean;
   /** What it does when started for its handshake (a script that reads the questions on stdin). */
   handshake?: string;
+  /** More of the runner's own environment. */
+  env?: Record<string, string>;
 }
 
 /** `--help` of a Claude Code that can be asked as it starts: it reads a stream of JSON. */
@@ -153,7 +157,13 @@ exit 0`,
 exit 0`,
   );
   return claudeHarness({
-    env: { ...s.env, HOLO_CLAUDE: path, ANTHROPIC_API_KEY: 'sk-ant-test', OPENAI_API_KEY: 'sk-openai-nope' },
+    env: {
+      ...s.env,
+      HOLO_CLAUDE: path,
+      ANTHROPIC_API_KEY: 'sk-ant-test',
+      OPENAI_API_KEY: 'sk-openai-nope',
+      ...o.env,
+    },
     root: s.root,
     repo: REPO,
     // the recorded streams never call finish: no turn is carried on to ask for it
@@ -621,6 +631,69 @@ describe('Claude Code: finding it', () => {
   });
 });
 
+describe('Claude Code on an API key', () => {
+  const KEY = ['sk-ant-api03', 'k'.repeat(24), 'Zz9q'].join('-');
+  /** A recorded run, its init saying it bills the key it was given (as 2.1.322 says it: seen). */
+  const onKey = (fixture: string) =>
+    `sed 's/"apiKeySource":"none"/"apiKeySource":"ANTHROPIC_API_KEY"/' ${q(join(FIXTURES, `${fixture}.jsonl`))}`;
+
+  it('runs with the key in its environment, and not a plan’s token that would win over it', async () => {
+    s = sandbox();
+    const h = fake({
+      env: { CLAUDE_CODE_OAUTH_TOKEN: 'a-plan-token' },
+      run: `case "$*" in *--resume=*) ${onKey('claude-resume')};; *) ${onKey('claude-normal')};; esac\nexit 0`,
+    });
+    const events = await runToEnd(h, job(s, { auth: 'key', key: KEY }));
+    expect(events.at(-1)).toEqual({
+      type: 'done',
+      reply: "Echoed: spike-42. Picture's main colour: blue.",
+      usage: USED,
+    });
+    // what the key's run says of the account's limits isn't the plan's: not kept
+    expect(events.some((e) => e.type === 'limits')).toBe(false);
+    const r = recorded(s);
+    expect(r.env.ANTHROPIC_API_KEY).toBe(KEY);
+    expect(r.env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
+    // and a plan's run has the plan's token, never the key
+    s = sandbox();
+    await runToEnd(fake({ env: { CLAUDE_CODE_OAUTH_TOKEN: 'a-plan-token' } }), job(s));
+    expect(recorded(s).env.CLAUDE_CODE_OAUTH_TOKEN).toBe('a-plan-token');
+    expect(recorded(s).env.ANTHROPIC_API_KEY).toBeUndefined();
+  });
+
+  it('counts a carried-on conversation’s own cost: what was added since its last run', async () => {
+    s = sandbox();
+    const h = fake({
+      run: `case "$*" in *--resume=*) ${onKey('claude-resume')};; *) ${onKey('claude-normal')};; esac\nexit 0`,
+    });
+    const first = await runToEnd(h, job(s, { auth: 'key', key: KEY }));
+    expect(first.at(-1)).toMatchObject({ type: 'done', usage: { cost: 0.00020286 } });
+    // carried on: its result says the whole conversation's ($0.00027477); its own is the rest
+    const second = await runToEnd(
+      h,
+      job(s, { auth: 'key', key: KEY, session: 'c58564bc-c9a7-4e0d-ad72-6461accd9689' }),
+    );
+    const usage = (second.at(-1) as { usage?: { cost?: number } }).usage;
+    expect(usage?.cost).toBeCloseTo(0.00007191, 9);
+    // one carried on with nothing noted (begun before this was counted): its tokens, no cost
+    s = sandbox();
+    const third = await runToEnd(h, job(s, { auth: 'key', key: KEY, session: 'c58564bc-c9a7-4e0d-ad72-6461accd9689' }));
+    expect((third.at(-1) as { usage?: { cost?: number } }).usage?.cost).toBeUndefined();
+  });
+
+  it('says so without running when it has no key, and a key’s refusal is the key’s', async () => {
+    s = sandbox();
+    expect(await runToEnd(fake(), job(s, { auth: 'key' }))).toEqual([
+      {
+        type: 'failed',
+        error: 'No API key is kept for Claude Code on this computer: add one in Settings › Agent',
+        why: 'bad-key',
+      },
+    ]);
+    expect(existsSync(join(s.rec, 'argv0'))).toBe(false);
+  });
+});
+
 describe('Claude Code: a sealed run', () => {
   it('passes the prompt on stdin only, the allowlisted environment, and HO[LO]’s server only', async () => {
     s = sandbox();
@@ -1076,10 +1149,15 @@ const SAID = {
 const authOf = (name: string): Auth =>
   fixtureEvents(name).find((e) => e.subtype === 'init')?.apiKeySource === 'ANTHROPIC_API_KEY' ? 'key' : 'plan';
 
+/** A job's billing as a recording's: on a key, with one (made up, the stand-in API's way). */
+const billing = (name: string): Pick<Job, 'auth' | 'key'> =>
+  authOf(name) === 'key' ? { auth: 'key', key: ['sk-ant-api03', 'x'.repeat(24), 'Qx4F'].join('-') } : {};
+
 /** Why each of those failed, where Claude Code's words make it plain. */
-const WHY: Partial<Record<keyof typeof SAID, { why: 'usage' | 'signed-out' }>> = {
+const WHY: Partial<Record<keyof typeof SAID, { why: 'usage' | 'signed-out' | 'bad-key' }>> = {
   'claude-credit': { why: 'usage' },
-  'claude-unauthorized': { why: 'signed-out' },
+  // (its key refused: a run on a key's sign-in refused is the key)
+  'claude-unauthorized': { why: 'bad-key' },
 };
 
 describe('Claude Code: what the account has left', () => {
@@ -1130,7 +1208,7 @@ describe('Claude Code: what the account has left', () => {
         cache_read_input_tokens: 8636,
         output_tokens: 107,
       }),
-    ).toEqual(USED);
+    ).toEqual({ input: 317, cached: 8636, output: 107 });
   });
 
   it('shows them from then on: at the next look, and only for the account they were read with', async () => {
@@ -1218,7 +1296,7 @@ describe('Claude Code: a conversation its model service refused', () => {
       'claude-model-missing',
     ] as const) {
       s = sandbox();
-      const events = await turn(resumed(name), job(s, { session: OLD, auth: authOf(name) }));
+      const events = await turn(resumed(name), job(s, { session: OLD, ...billing(name) }));
       // (and why, where its words are plain: an API key's credit used up, a sign-in it no longer has;
       // a rate limit by the minute, or a model, says nothing: it may pass, or isn't the account's)
       expect(events.at(-1), name).toEqual({ type: 'failed', error: SAID[name], ...WHY[name] });

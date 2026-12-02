@@ -560,6 +560,9 @@ export function codexSpec(): Spec {
       return { args: codexArgs(job, serverFor(ctx, job)), env: {} };
     },
     reader: codexReader,
+    // `codex exec` takes CODEX_API_KEY over its ChatGPT sign-in (seen with 0.167.1: a wrong one is refused
+    // by the API, 401, though it's signed in)
+    keyEnv: (key) => ({ CODEX_API_KEY: key }),
     classify: codexClassify,
     // AGENTS.md reaches the model as one message when a conversation starts, as Cursor's does
     rulesAtStartOnly: true,

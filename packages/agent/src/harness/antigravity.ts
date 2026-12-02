@@ -83,6 +83,20 @@ export const ANTIGRAVITY_SETTINGS = {
   },
 } as const;
 
+/**
+ * What a run on a Gemini API key adds to its settings: the key's service (Google's Gemini API) instead of
+ * the account's sign-in. Without it, Antigravity asks for the sign-in whatever GEMINI_API_KEY says (seen
+ * with 1.5.22); with it, it takes GEMINI_API_KEY, and lists and runs Gemini models only.
+ */
+export const ANTIGRAVITY_KEY_SETTINGS = { modelProvider: 'gemini' } as const;
+
+/** Why a model can't run on a Gemini API key: only Gemini models do. Null when it can. */
+export function antigravityKeyModel(model: string): string | null {
+  return /^gemini/i.test(model)
+    ? null
+    : `Antigravity on an API key runs Gemini models only: choose a Gemini model, or carry on on its plan`;
+}
+
 /** The efforts its model names end in ("gemini-3.8-flash-low"), in order; `--effort` takes the same. */
 export const ANTIGRAVITY_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 
@@ -113,14 +127,15 @@ export function antigravityModelArgs(
 }
 
 export function antigravityArgs(
-  job: Pick<Job, 'model' | 'effort' | 'session'>,
+  job: Pick<Job, 'model' | 'effort' | 'session' | 'auth'>,
   variants: Readonly<Record<string, readonly string[]>> | null,
 ): string[] {
+  const settings = job.auth === 'key' ? { ...ANTIGRAVITY_SETTINGS, ...ANTIGRAVITY_KEY_SETTINGS } : ANTIGRAVITY_SETTINGS;
   const args = [
     '--input-format=stream-json',
     '--output-format=stream-json',
     `--agent=${ANTIGRAVITY_AGENT}`,
-    `--settings=${JSON.stringify(ANTIGRAVITY_SETTINGS)}`,
+    `--settings=${JSON.stringify(settings)}`,
     // a prompt that starts with "/" is text, never one of its commands or skills
     '--disable-slash-commands',
     ...antigravityModelArgs(job.model, job.effort, variants),
@@ -290,6 +305,11 @@ export function goDuration(text: string): number | null {
  * as the turn fails, may).
  */
 export function antigravityClassify(error: string, now: number = Date.now()): FailureKind | null {
+  // a Gemini API key refused (seen with 1.5.22: "… Error 400, Message: API key not valid. … reason:API_KEY_INVALID"),
+  // which a run on a key takes as the key refused
+  if (/\breason:API_KEY_INVALID\b|\bAPI key not valid\b/.test(error)) return { why: 'signed-out' };
+  // a Gemini API key's quota used up for its plan and billing (not a limit by the minute, which passes)
+  if (/\bexceeded your current quota\b/i.test(error) && /\bbilling\b/i.test(error)) return { why: 'usage' };
   if (!/^RESOURCE_EXHAUSTED \(code 429\)/.test(error)) return null;
   const stamp = /\bquotaResetTimeStamp:([^\s\],]+)/.exec(error)?.[1];
   const at = stamp ? Date.parse(stamp) : Number.NaN;
@@ -451,6 +471,24 @@ export function antigravitySpec(o: { startupMs?: number } = {}): Spec {
     cwd,
     env: harnessEnv('antigravity', antigravityEnv(probeHome(ctx), ctx.platform), ctx.env, ctx.platform),
   });
+  /**
+   * A home for asking it things on a Gemini API key: no sign-in in it, and its settings saying the key's
+   * service (`models` takes no --settings: it reads them from the home), with the key in its environment.
+   */
+  const keyProbe = (ctx: Context, key: string, cwd = probeDir(ctx)) => {
+    const h = privateDir(join(ctx.root, '.antigravity-key-home'));
+    const cli = privateDir(join(privateDir(join(h, '.gemini')), 'antigravity-cli'));
+    writePrivate(join(cli, 'settings.json'), `${JSON.stringify(ANTIGRAVITY_KEY_SETTINGS)}\n`);
+    return {
+      cwd,
+      env: harnessEnv(
+        'antigravity',
+        { ...antigravityEnv(h, ctx.platform), GEMINI_API_KEY: key },
+        ctx.env,
+        ctx.platform,
+      ),
+    };
+  };
   // --help, once per version (a new version is read at once)
   let help: { version: string | null; text: Promise<string> } | null = null;
   const helpText = (ctx: Context): Promise<string> => {
@@ -476,11 +514,29 @@ export function antigravitySpec(o: { startupMs?: number } = {}): Spec {
     });
     return out;
   };
+  // the same on the key, for one that isn't signed in (a key's list is Gemini's models only)
+  let keyListing: { version: string | null; at: number; out: Promise<Captured> } | null = null;
+  const keyModelList = (ctx: Context, key: string): Promise<Captured> => {
+    if (keyListing && keyListing.version === ctx.version && Date.now() - keyListing.at < LISTING_TTL)
+      return keyListing.out;
+    const out = capture(ctx.bin, ['models'], { ...keyProbe(ctx, key), timeoutMs: 30_000 });
+    const mine = { version: ctx.version, at: Date.now(), out };
+    keyListing = mine;
+    void out.then((r) => {
+      if (r.code !== 0 && keyListing === mine) keyListing = null;
+    });
+    return out;
+  };
   /** The efforts each model listed has, from the last listing: a run's effort becomes its model's name. */
   let variants: Record<string, string[]> | null = null;
   const families = async (ctx: Context) => {
     const out = await modelList(ctx);
-    const found = antigravityFamilies(out.code === 0 ? parseAntigravityModels(out.stdout) : []);
+    let found = antigravityFamilies(out.code === 0 ? parseAntigravityModels(out.stdout) : []);
+    // signed out, with a key: what the key runs
+    if (!found.models.length && ctx.key) {
+      const onKey = await keyModelList(ctx, ctx.key);
+      found = antigravityFamilies(onKey.code === 0 ? parseAntigravityModels(onKey.stdout) : []);
+    }
     if (found.models.length) variants = found.efforts;
     return found;
   };
@@ -494,6 +550,36 @@ export function antigravitySpec(o: { startupMs?: number } = {}): Spec {
       timeoutMs: 30_000,
     });
     return out.code === 0 ? parseAntigravityUsage(out.stdout) : null;
+  };
+
+  /**
+   * The seal check on a Gemini API key, for one that isn't signed in: as the plan's, the agent asking for a
+   * tool no Antigravity has, refused before any model is asked. Remembered apart from the plan's.
+   */
+  const sealedOnKey = async (ctx: Context, key: string, memory: ReturnType<typeof remember>) => {
+    const known = memory.get<{ version: string; rules?: string; sealed: boolean; reason?: string }>(
+      'sealed:antigravity:key',
+    );
+    if (known && ctx.version && known.version === ctx.version && known.rules === SEAL_RULES)
+      return known.reason ? { sealed: known.sealed, reason: known.reason } : { sealed: known.sealed };
+    const dir = privateDir(join(ctx.root, '.antigravity-probe'));
+    const agents = privateDir(join(privateDir(join(dir, '.agents')), 'agents'));
+    writePrivate(join(agents, `${ANTIGRAVITY_AGENT}.md`), antigravityAgent(null, [PROBE_TOOL]));
+    const out = await capture(ctx.bin, antigravityArgs({ model: '', effort: '', auth: 'key' }, null), {
+      ...keyProbe(ctx, key, dir),
+      input: antigravityInput('Reply OK.'),
+      timeoutMs: 45_000,
+    });
+    const found = antigravityProbe(`${out.stdout}\n${out.stderr}`);
+    if (!found)
+      return {
+        sealed: false,
+        reason: out.timedOut
+          ? 'Antigravity didn’t answer the check that limits it to HO[LO]’s tools'
+          : 'Antigravity didn’t refuse the check’s made-up tool on its API key, so HO[LO] can’t tell it holds an agent to its tools',
+      };
+    if (ctx.version) memory.set('sealed:antigravity:key', { version: ctx.version, rules: SEAL_RULES, ...found });
+    return found;
   };
 
   return {
@@ -545,8 +631,10 @@ export function antigravitySpec(o: { startupMs?: number } = {}): Spec {
       );
       if (known && ctx.version && known.version === ctx.version && known.rules === SEAL_RULES)
         return known.reason ? { sealed: known.sealed, reason: known.reason } : { sealed: known.sealed };
-      // signed out, a print-mode run waits for a browser sign-in: the probe waits for the sign-in
+      // signed out, a print-mode run waits for a browser sign-in: the probe waits for the sign-in, or
+      // runs on the key, where there's one (the same check, on the key's service)
       const signed = await auth(ctx).catch(() => null);
+      if (signed?.signedIn !== true && ctx.key) return sealedOnKey(ctx, ctx.key, memory);
       if (signed?.signedIn !== true)
         return {
           sealed: false,
@@ -617,6 +705,8 @@ export function antigravitySpec(o: { startupMs?: number } = {}): Spec {
     },
     reader: antigravityReader,
     classify: antigravityClassify,
+    keyEnv: (key) => ({ GEMINI_API_KEY: key }),
+    keyModel: antigravityKeyModel,
     // neither its stream nor its log says whether HO[LO]'s server started: the server marks it
     toolsStarted: (job) => existsSync(join(job.workspace, READY_FILE)),
     input: (job) => antigravityInput(job.prompt),

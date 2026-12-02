@@ -409,6 +409,38 @@ describe('the agent runner', () => {
     expect(parseRun(run(9, { workspace: undefined }))).toMatchObject({ job: 'agj_000000000009' });
   });
 
+  it('runs a job on its harness’s API key when the server says, handing it the key kept here and saying nothing of it', async () => {
+    s = sandbox();
+    const key = ['sk-ant-api03', 'k'.repeat(24), 'Qx4F'].join('-');
+    const { r, claude, logs } = runner();
+    r.handle({ type: 'agent-key', harness: 'claude', key });
+    r.handle(run(1, { auth: 'key' }));
+    await until(() => claude.runs.length === 1);
+    expect(claude.runs[0]?.job).toMatchObject({ auth: 'key', key });
+    expect(logs.some((l) => l.includes('Claude Code on its API key'))).toBe(true);
+    expect(logs.join('\n')).not.toContain(key.slice(8, 30));
+    claude.runs[0]?.finish();
+    // on its plan (anything but the key is the plan): no key handed
+    for (const [n, over] of [
+      [2, {}],
+      [3, { auth: 'plan' }],
+    ] as const) {
+      r.handle(run(n, over));
+      await until(() => claude.runs.length === n);
+      expect(claude.runs[n - 1]?.job.auth).toBeUndefined();
+      expect(claude.runs[n - 1]?.job.key).toBeUndefined();
+      claude.runs[n - 1]?.finish();
+    }
+    expect(parseRun(run(4, { auth: 'card' }))).not.toHaveProperty('auth');
+    // on the key with none kept: handed none, and the adapter says to add one
+    r.handle({ type: 'agent-key', harness: 'claude', key: null });
+    r.handle(run(5, { auth: 'key' }));
+    await until(() => claude.runs.length === 4);
+    expect(claude.runs[3]?.job).toMatchObject({ auth: 'key' });
+    expect(claude.runs[3]?.job.key).toBeUndefined();
+    claude.runs[3]?.finish();
+  });
+
   it('hands the harness the server’s ceiling for the job; one that isn’t a number of ms is left out', async () => {
     s = sandbox();
     const { r, claude } = runner();

@@ -19,6 +19,7 @@ import { providerKeysSet } from './harness/env.ts';
 import { agentRoot, createHarnesses, detectAll } from './harness/index.ts';
 import { keyEnds, keysPath, keysReachable, readKeys, takesKey, writeKey } from './harness/keys.ts';
 import {
+  type Auth,
   HARNESS_IDS,
   type Harness,
   type HarnessAction,
@@ -89,6 +90,8 @@ export interface AgentRun {
   middleC?: 'C3' | 'C4';
   /** The server's ceiling for the job (ms). */
   limitMs?: number;
+  /** What it's billed to: the harness's plan, unless the server says its API key. */
+  auth?: Auth;
 }
 
 const MAX_PROMPT = 400_000;
@@ -121,6 +124,8 @@ export function parseRun(msg: Record<string, unknown>): AgentRun | string {
   const limit = msg.limitMs;
   if (typeof limit === 'number' && Number.isFinite(limit) && limit > 0)
     run.limitMs = Math.min(Math.ceil(limit), MAX_LIMIT_MS);
+  // (anything but the key is the plan)
+  if (msg.auth === 'key') run.auth = 'key';
   return run;
 }
 
@@ -155,14 +160,17 @@ export function startAgentRunner(o: AgentRunnerOptions): AgentRunner {
   const log = o.log ?? ((line: string) => console.log(line));
   const env = o.env ?? process.env;
   const root = o.root ?? agentRoot(env);
-  // an installed copy's loader reaches HO[LO]'s MCP server through the flags this runner was started with
-  const harnesses = o.harnesses ?? createHarnesses({ env, root, repo: o.repo, nodeFlags: loaderFlags() });
-  const maxJobs = o.maxJobs ?? 2;
-  const host = (o.host ?? hostname()).slice(0, 64);
   // the API keys added from Settings › Agent: in HO[LO]'s own folder on this computer (keys.ts), and only
   // for a runner whose way to the server can't be read on the way
   const keysFile = o.keysFile ?? keysPath(env);
   const keysAllowed = keysReachable(o.base);
+  /** The key kept for a harness now (the file is read each time: Settings may have changed it). */
+  const keyFor = (id: HarnessId): string | undefined =>
+    keysAllowed && takesKey(id) ? readKeys(keysFile)[id] : undefined;
+  // an installed copy's loader reaches HO[LO]'s MCP server through the flags this runner was started with
+  const harnesses = o.harnesses ?? createHarnesses({ env, root, repo: o.repo, nodeFlags: loaderFlags(), key: keyFor });
+  const maxJobs = o.maxJobs ?? 2;
+  const host = (o.host ?? hostname()).slice(0, 64);
   // a key in the runner's own environment (a `.env` it loads, a shell's profile) used to reach a harness
   // and bill instead of its plan: it no longer does, and this says so once, by name only
   const ignored = providerKeysSet(env);
@@ -312,10 +320,14 @@ export function startAgentRunner(o: AgentRunnerOptions): AgentRunner {
         middleC: run.middleC ?? (await middleC()),
         ...(run.session ? { session: run.session } : {}),
         ...(run.limitMs ? { limitMs: run.limitMs } : {}),
+        // on its API key: the one kept now (none: the adapter says to add one)
+        ...(run.auth === 'key'
+          ? { auth: 'key' as const, ...(keyFor(run.harness) ? { key: keyFor(run.harness) } : {}) }
+          : {}),
       };
       if (cancelled) return;
       log(
-        `${tag} ${harness.name}${run.model ? ` (${run.model}${run.effort ? `, ${run.effort}` : ''})` : ''}, ${run.session ? 'carrying on its conversation' : 'a new conversation'}`,
+        `${tag} ${harness.name}${run.auth === 'key' ? ' on its API key' : ''}${run.model ? ` (${run.model}${run.effort ? `, ${run.effort}` : ''})` : ''}, ${run.session ? 'carrying on its conversation' : 'a new conversation'}`,
       );
       const handle = harness.run(job, (e: RunEvent) => {
         switch (e.type) {

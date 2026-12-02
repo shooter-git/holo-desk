@@ -165,8 +165,12 @@ export function harnessEnv(
   extra: Readonly<Record<string, string>>,
   from: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
+  drop: readonly string[] = [],
 ): Record<string, string> {
   const base = baseEnv(harness, from, platform);
+  // (what a run goes without, whatever its capitals on Windows: another sign-in that would win over a key)
+  const gone = new Set(drop.map((k) => (platform === 'win32' ? k.toUpperCase() : k)));
+  for (const k of Object.keys(base)) if (gone.has(platform === 'win32' ? k.toUpperCase() : k)) delete base[k];
   if (platform === 'win32') {
     const set = new Set([...Object.keys(extra), ...Object.keys(GIT_ENV)].map((k) => k.toUpperCase()));
     for (const k of Object.keys(base)) if (set.has(k.toUpperCase())) delete base[k];

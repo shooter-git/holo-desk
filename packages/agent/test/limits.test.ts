@@ -77,6 +77,33 @@ describe('limits: what a runner reports, checked', () => {
     });
     expect(addUsage(null, { input: 1, cached: 2, output: 3 })).toEqual({ input: 1, cached: 2, output: 3 });
     expect(addUsage(null, null)).toBeNull();
+    // what it cost, where the harness says: dollars within reason, kept to the billionth
+    expect(checkUsage({ input: 1, cached: 2, output: 3, cost: 0.0002028612345 })).toEqual({
+      input: 1,
+      cached: 2,
+      output: 3,
+      cost: 0.000202861,
+    });
+    for (const cost of [-1, Number.NaN, 1e9, '0.1'])
+      expect(checkUsage({ input: 1, cached: 2, output: 3, cost }), String(cost)).toEqual({
+        input: 1,
+        cached: 2,
+        output: 3,
+      });
+    expect(
+      addUsage({ input: 1, cached: 0, output: 1, cost: 0.5 }, { input: 1, cached: 0, output: 1, cost: 0.25 }),
+    ).toEqual({
+      input: 2,
+      cached: 0,
+      output: 2,
+      cost: 0.75,
+    });
+    // (half a cost would read as the whole: none)
+    expect(addUsage({ input: 1, cached: 0, output: 1, cost: 0.5 }, { input: 1, cached: 0, output: 1 })).toEqual({
+      input: 2,
+      cached: 0,
+      output: 2,
+    });
   });
 });
 
@@ -169,6 +196,8 @@ describe('limits: whether a model is out of usage now', () => {
 describe('why a request stopped, as a runner says it', () => {
   it('is one of the reasons known, with a reset only for usage, ahead and within reason', () => {
     expect(checkFailureKind('usage', NOW + 1000, NOW)).toEqual({ why: 'usage', resets: NOW + 1000 });
+    // an API key refused: no reset, whatever's said
+    expect(checkFailureKind('bad-key', NOW + 1000, NOW)).toEqual({ why: 'bad-key' });
     expect(checkFailureKind('usage', NOW - 1000, NOW)).toEqual({ why: 'usage' });
     expect(checkFailureKind('usage', NOW + 400 * 24 * 3_600_000, NOW)).toEqual({ why: 'usage' });
     expect(checkFailureKind('usage', 'soon', NOW)).toEqual({ why: 'usage' });

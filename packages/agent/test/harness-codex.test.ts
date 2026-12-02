@@ -540,6 +540,20 @@ const FAILED = {
     '{"type":"error","status":400,"error":{"type":"invalid_request_error","code":null,"message":"No tool output found for function call call_MockMockMockMock.","param":"input"}}',
 } as const;
 
+describe('Codex on an API key', () => {
+  it('runs with the key as CODEX_API_KEY, which it takes over its ChatGPT sign-in; a plan’s run has none', async () => {
+    s = sandbox();
+    const key = ['sk-proj', 'y'.repeat(24), 'b9Zk'].join('-');
+    await runToEnd(fake({ signedIn: true }), job(s, { auth: 'key', key }));
+    expect(recorded(s).env.CODEX_API_KEY).toBe(key);
+    // (the runner's own OPENAI_API_KEY never passes)
+    expect(recorded(s).env.OPENAI_API_KEY).toBeUndefined();
+    s = sandbox();
+    await runToEnd(fake({ signedIn: true }), job(s));
+    expect(recorded(s).env.CODEX_API_KEY).toBeUndefined();
+  });
+});
+
 describe('Codex: what a turn used', () => {
   const THREAD = '01a1cbcd-f893-71a1-aa67-6013e3fe50b3';
 

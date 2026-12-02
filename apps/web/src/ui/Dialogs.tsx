@@ -957,6 +957,9 @@ function MidiSettings() {
   );
 }
 
+/** The tabs that take two places where a phone held upright lays them out in rows: the longest name. */
+const WIDE_TABS = new Set<SettingsTab>(['devices']);
+
 /** The tabs under Settings' title: arrows, Home and End move between them, and the one chosen stays in sight. */
 function SettingsTabs({ tab, id }: { tab: SettingsTab; id: string }) {
   const strip = useRef<HTMLDivElement>(null);
@@ -998,7 +1001,7 @@ function SettingsTabs({ tab, id }: { tab: SettingsTab; id: string }) {
             aria-selected={tab === t}
             aria-controls={tab === t ? `${id}-page` : undefined}
             tabIndex={tab === t ? 0 : -1}
-            className={`btn${tab === t ? ' on' : ''}`}
+            className={`btn${tab === t ? ' on' : ''}${WIDE_TABS.has(t) ? ' wide' : ''}`}
             onClick={() => store.set({ settingsTab: t })}
           >
             {label}

@@ -180,7 +180,7 @@ export function contextLines(ctx: RequestContext | undefined, song: Project, abo
   if (ctx.playhead !== undefined) lines.push(`The playhead is at ${at(ctx.playhead)}.`);
   if (ctx.cycle?.on && ctx.cycle.end > ctx.cycle.start)
     lines.push(
-      `The cycle is on, from ${at(ctx.cycle.start)} to ${at(ctx.cycle.end)}${ctx.cycle.from === 'top' ? '; Play and Record start at its start every time' : ''}.`,
+      `The cycle is on, from ${at(ctx.cycle.start)} to ${at(ctx.cycle.end)}${ctx.cycle.from === 'top' ? '; Play and Record start at its start every time' : ctx.cycle.from === 'playhead' ? '; Play starts at the playhead when it’s inside it' : ''}.`,
     );
   if (ctx.scan) lines.push(`The Scan window shows scan ${ctx.scan}.`);
   return lines;

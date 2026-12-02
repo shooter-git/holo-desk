@@ -1118,12 +1118,21 @@ describe('reading', () => {
     expect(r.text).not.toContain('background');
   });
 
-  it('says where Play starts in the cycle when it starts at its top', async () => {
+  it('says where Play starts in the cycle, as the studio has it', async () => {
     const api = setup({ state: { cycle: { on: true, start: BAR * 8, end: BAR * 16, from: 'top' } } });
     const r = await call(api, 'song_status', {}, 'C3');
     expect(r.text).toContain('Cycle: on, bars 9–16; Play and Record start at its start every time (play_from "top")');
-    const plain = setup({ state: { cycle: { on: true, start: BAR * 8, end: BAR * 16, from: 'playhead' } } });
-    expect((await call(plain, 'song_status', {}, 'C3')).text).toContain('Cycle: on, bars 9–16\n');
+    const playhead = setup({ state: { cycle: { on: true, start: BAR * 8, end: BAR * 16, from: 'playhead' } } });
+    expect((await call(playhead, 'song_status', {}, 'C3')).text).toContain(
+      'Cycle: on, bars 9–16; Play starts at the playhead when it\'s inside it (play_from "playhead")\n',
+    );
+    const off = setup({ state: { cycle: { on: false, start: BAR * 8, end: BAR * 16, from: 'top' } } });
+    expect((await call(off, 'song_status', {}, 'C3')).text).toContain(
+      'Cycle: off (when it\'s on, Play and Record start at its start every time (play_from "top"))',
+    );
+    // a studio from before this says nothing of it
+    const older = setup({ state: { cycle: { on: true, start: BAR * 8, end: BAR * 16 } } });
+    expect((await call(older, 'song_status', {}, 'C3')).text).toContain('Cycle: on, bars 9–16\n');
   });
 
   it('says when they’ve left for now, with where they were as they went', async () => {

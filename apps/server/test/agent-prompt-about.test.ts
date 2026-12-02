@@ -28,7 +28,7 @@ describe('what the studio shows, in words', () => {
     const cycle = { on: true, start: 4 * 3840, end: 8 * 3840 };
     expect(contextLines({ cycle }, song)).toEqual(['The cycle is on, from 5.1.1 to 9.1.1.']);
     expect(contextLines({ cycle: { ...cycle, from: 'playhead' } }, song)).toEqual([
-      'The cycle is on, from 5.1.1 to 9.1.1.',
+      'The cycle is on, from 5.1.1 to 9.1.1; Play starts at the playhead when it’s inside it.',
     ]);
     expect(contextLines({ cycle: { ...cycle, from: 'top' } }, song)).toEqual([
       'The cycle is on, from 5.1.1 to 9.1.1; Play and Record start at its start every time.',

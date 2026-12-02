@@ -26,7 +26,7 @@ export const transport: Tool = {
   name: 'transport',
   kind: 'play',
   summary:
-    'The studio\'s transport: "play" (from "bar" if given, else from the playhead), "stop", or "locate" (move the playhead to "bar" without playing). Example: {"action": "play", "bar": 9}.',
+    'The studio\'s transport: "play" (from "bar" if given, else from the playhead), "stop", or "locate" (move the playhead to "bar" without playing). While the cycle is on, "play" starts at the cycle\'s start when "bar" is outside it, and with no "bar" too where Play starts at its top (song_status says; the cycle tool\'s play_from sets it). Example: {"action": "play", "bar": 9}.',
   args: [
     { name: 'action', type: 'enum', values: ['play', 'stop', 'locate'], describe: 'What to do', required: true },
     { name: 'bar', type: 'integer', describe: 'A bar number, e.g. 9', min: 0 },

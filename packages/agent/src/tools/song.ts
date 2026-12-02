@@ -81,9 +81,16 @@ export const songStatus: Tool = {
       lines.push(`Selected: ${bits.join(', ')}`);
     }
     const cycle = state.cycle ?? project.cycle;
-    const top = state.cycle?.from === 'top';
+    // where Play starts while it's on, as that studio has it (one from before this doesn't say)
+    const from = state.cycle?.from;
+    const starts =
+      from === 'top'
+        ? 'Play and Record start at its start every time (play_from "top")'
+        : from === 'playhead'
+          ? 'Play starts at the playhead when it\'s inside it (play_from "playhead")'
+          : '';
     lines.push(
-      `Cycle: ${cycle.on ? `on, ${barsText(project, cycle.start, cycle.end)}` : 'off'}${top ? `${cycle.on ? ';' : ','} Play and Record start at its start every time (play_from "top")` : ''}`,
+      `Cycle: ${cycle.on ? `on, ${barsText(project, cycle.start, cycle.end)}${starts ? `; ${starts}` : ''}` : `off${starts ? ` (when it's on, ${starts})` : ''}`}`,
     );
     if (state.view) lines.push(`View: ${state.view}`);
     if (state.scan) lines.push(`Scan window open on scan ${state.scan}`);
@@ -335,7 +342,7 @@ export const cycle: Tool = {
   name: 'cycle',
   kind: 'change',
   summary:
-    'Set the cycle (the span playback loops over while the user works): {"from": "9", "to": "17"} loops bars 9–16 ("to" is where it ends, not played); "to" left out loops four bars. {"off": true} turns it off. "play_from" is where Play starts while it\'s on, in the user\'s studio (that device\'s setting, not the song\'s): "top", the cycle\'s start every time, Record too, and Stop pressed again goes back there (Logic\'s way; the cycle shows teal); "playhead", from the playhead when it\'s inside the cycle (the cycle shows yellow). It goes alone ({"play_from": "top"}) or with a span.',
+    'Set the cycle (the span playback loops over while the user works): {"from": "9", "to": "17"} loops bars 9–16 ("to" is where it ends, not played); "to" left out loops four bars. {"off": true} turns it off. "play_from" is where Play starts while it\'s on, in the user\'s studio (that device\'s setting, not the song\'s; song_status says which): "top", the default, the cycle\'s start every time, Record too, and Stop pressed again goes back there (Logic\'s way; the cycle shows teal); "playhead", from the playhead when it\'s inside the cycle (the cycle shows yellow). A transport play from a bar inside the cycle plays from that bar either way. It goes alone ({"play_from": "top"}) or with a span.',
   args: [
     { name: 'from', type: 'string', describe: 'Where it starts, bar.beat.sixteenth, e.g. "9"' },
     { name: 'to', type: 'string', describe: 'Where it ends (not played), e.g. "17"' },

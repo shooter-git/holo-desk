@@ -146,9 +146,11 @@ You think in seconds; music happens in milliseconds. So:
   into the bars that follow.
 - **Write while it loops**: `holo loop 9 17` then `holo play`; each `holo write` is heard on the next pass.
 - **Transport**: `holo play [--from 9]`, `holo stop`, `holo locate 1`, `holo loop off`.
-  `holo loop --play-from top` has Play (and Record) start at the cycle's start every time in the open
-  studio, as Logic does (the cycle shows teal there); `--play-from playhead` goes back to playing from the
-  playhead. It's that device's setting, not the song's, and `holo status` says when it's `top`.
+  While the cycle is on, Play (and Record) start at the cycle's start every time in the open studio, as
+  Logic does (the cycle shows teal): `holo play` after a stop goes back to the top of the loop, and
+  `holo play --from 7` inside the cycle still plays from bar 7. `holo loop --play-from playhead` has Play
+  start at the playhead instead (yellow); `--play-from top` goes back. It's that device's setting, not
+  the song's, and `holo status` says which.
 - **Bounce**: `holo bounce` renders the song (or the cycle) to a WAV in the studio and keeps it with the
   song on the host; the command prints where.
 - **Stems**: `holo stems` has the host make a 24-bit WAV for each track the mix is made of, in one ZIP

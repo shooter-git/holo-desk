@@ -332,7 +332,8 @@ Writing (positions are bar.beat.sixteenth: 14, 14.3, 14.3.2; notes as "D5:1 B5:2
 In the studio, live
   holo play [--from 9] | holo stop | holo loop 9 17 | holo loop off | holo locate 9
   holo loop --play-from top|playhead  where Play starts while the cycle is on, in the open studio: its top
-                                      every time (Record too; Logic's way, drawn teal) or the playhead
+                                      every time (the default: Record too; Logic's way, drawn teal) or the
+                                      playhead (drawn yellow)
   holo audition [--track T] [--bpm 90] [--unit 1/8] "NOTES"   play notes now (not recorded)
   holo listen [--seconds 8]           what you play in the next few seconds, as notes
   holo monitor off|mono|side|phone|laptop|earbuds|car   hear the mix as one speaker, its side, or a rough
@@ -412,7 +413,7 @@ async function main(): Promise<void> {
       const s = l.state;
       console.log(`Open: "${s.title}" [${s.project}] on ${s.device}`);
       console.log(
-        `  ${s.playing ? (s.recording ? 'recording' : 'playing') : 'stopped'} at ${s.position.trim()} · ${s.bpm} bpm · cycle ${s.cycle.on ? 'on' : 'off'}${s.cycle.from === 'top' ? ' (Play starts at its top)' : ''}`,
+        `  ${s.playing ? (s.recording ? 'recording' : 'playing') : 'stopped'} at ${s.position.trim()} · ${s.bpm} bpm · cycle ${s.cycle.on ? 'on' : 'off'}${s.cycle.from === 'top' ? ' (Play starts at its top)' : s.cycle.from === 'playhead' ? ' (Play starts at the playhead)' : ''}`,
       );
       console.log(
         `  selected track: ${s.selection.track ?? 'none'}; ${s.selection.regions.length} region(s), ${s.selection.notes} note(s) selected`,

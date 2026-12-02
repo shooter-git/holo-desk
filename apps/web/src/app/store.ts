@@ -164,9 +164,9 @@ export interface AppState {
   metronomeSound: ClickSound;
   countIn: number;
   /**
-   * Where Play (and Record) start while the cycle is on, on this device: "playhead" from the playhead
-   * when it's inside the cycle, else the cycle's start; "top" always the cycle's start, and Stop
-   * pressed again goes back there (Logic's way). The cycle is drawn teal for "top".
+   * Where Play (and Record) start while the cycle is on, on this device: "top" (the default) always
+   * the cycle's start, and Stop pressed again goes back there (Logic's way), the cycle drawn teal;
+   * "playhead" from the playhead when it's inside the cycle, else the cycle's start, drawn yellow.
    */
   cycleFrom: CycleFrom;
   latencyMode: LatencyMode;
@@ -366,8 +366,8 @@ const initial: AppState = {
   ...stored,
   // parts added since this device last saved its view start shown
   show: { ...SHOW_DEFAULTS, ...(stored.show ?? {}) },
-  // (from the playhead until this device chooses the cycle's top)
-  cycleFrom: stored.cycleFrom === 'top' ? 'top' : 'playhead',
+  // (the cycle's top until this device chooses the playhead)
+  cycleFrom: stored.cycleFrom === 'playhead' ? 'playhead' : 'top',
 };
 
 /** Settings that survive a reload on this device (never the song itself). */

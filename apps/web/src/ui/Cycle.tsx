@@ -1,7 +1,7 @@
 /**
  * The Cycle button, and where Play starts while the cycle is on: a click turns the cycle on and off;
- * a right-click (or a finger held on it) opens its panel, to have Play start from the playhead
- * (yellow) or at the cycle's top every time (teal, Logic's way). The choice is this device's.
+ * a right-click (or a finger held on it) opens its panel, to have Play start at the cycle's top
+ * every time (teal, Logic's way, the default) or from the playhead (yellow). The choice is this device's.
  */
 import { Repeat } from 'lucide-react';
 import { useId } from 'react';
@@ -10,8 +10,8 @@ import { type CycleFrom, useApp } from '../app/store.ts';
 import { ButtonPanel } from './button-panel.tsx';
 
 const CHOICES: [CycleFrom, string, string][] = [
-  ['playhead', 'Where the playhead is', 'Stop, then Play carries on from there'],
   ['top', 'At the top of the cycle', 'Play and Record start at the cycle’s start every time'],
+  ['playhead', 'Where the playhead is', 'Stop, then Play carries on from there'],
 ];
 
 /** The cycle on or off, and where Play starts while it's on. */

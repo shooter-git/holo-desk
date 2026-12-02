@@ -152,8 +152,8 @@ Turning the agent off cancels every job, so the job-scoped routes answer 403.
 **`context`** in a request is what the studio sees:
 `{view, selection:{track, regions, notes, from?, to?}, playhead, cycle:{on, start, end, from?}, scan?}`.
 Positions are ticks. Each part is checked; a `scan` that isn't the song's is left out. `cycle.from` is
-where Play starts while the cycle is on in that studio: `"playhead"`, or `"top"` (the cycle's start every
-time). It's that device's setting, not the song's; the `cycle` tool's `play_from` sets it there.
+where Play starts while the cycle is on in that studio: `"top"` (the cycle's start every time, the
+default) or `"playhead"`. It's that device's setting, not the song's; the `cycle` tool's `play_from` sets it there.
 
 **`preset`** is `{kind:'scan', task:'read'|'check'|'fix', scan}`. The bar shows it as "Read this scan",
 "Check this scan" or "Fix what was flagged". Its prompt is fixed words with only the checked scan id in

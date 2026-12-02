@@ -28,13 +28,18 @@ describe('a harness’s API key in Settings › Agent', () => {
     expect(aKey('Gemini')).toBe('a Gemini API key');
   });
 
-  it('uses Settings’ choice where it can be had, else the one that can', () => {
+  it('uses Settings’ choice, never swapped for the other; with none, the plan where signed in, else the key', () => {
     const keyed = claude({ key: { ends: 'Qx4F' } });
     expect(usesOf(keyed, {})).toEqual({ plan: true, key: true, auth: 'plan' });
     expect(usesOf(keyed, { claude: 'key' })).toEqual({ plan: true, key: true, auth: 'key' });
-    // the key chosen and gone: the plan; signed out with a key: the key, whatever was chosen
-    expect(usesOf(claude(), { claude: 'key' })?.auth).toBe('plan');
-    expect(usesOf(claude({ signedIn: false, key: { ends: 'Qx4F' } }), { claude: 'plan' })?.auth).toBe('key');
+    // the plan chosen and signed out: still the plan (a request is refused, saying to use the key)
+    expect(usesOf(claude({ signedIn: false, key: { ends: 'Qx4F' } }), { claude: 'plan' })).toEqual({
+      plan: false,
+      key: true,
+      auth: 'plan',
+    });
+    // nothing chosen, signed out with a key: the key
+    expect(usesOf(claude({ signedIn: false, key: { ends: 'Qx4F' } }), {})?.auth).toBe('key');
     // nothing to say for Cursor, or one not installed
     expect(usesOf({ ...claude(), id: 'cursor', name: 'Cursor' }, {})).toBeNull();
     expect(usesOf(claude({ found: false }), {})).toBeNull();

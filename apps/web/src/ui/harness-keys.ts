@@ -61,22 +61,22 @@ export interface Uses {
 
 /**
  * Its plan and its key, for a harness that takes keys and is installed (null otherwise): which can be had,
- * and which a request uses now, as the host picks it (Settings' choice where that can be had, else the
- * other; the plan when neither, whose refusal says to sign in or add a key).
+ * and which a request uses now, as the host picks it: Settings' choice, whether or not it can be had (it's
+ * refused then, never swapped: a plan's lapsed sign-in doesn't spend a key nobody chose); with nothing
+ * chosen, the plan where it's signed in, else the key.
  */
 export function usesOf(h: HarnessInfo, auths: AgentSettings['auths']): Uses | null {
   if (!h.found || !takesKey(h)) return null;
   const plan = h.signedIn !== false;
   const key = !!h.key;
   const set = auths?.[h.id];
-  const auth: Auth =
-    set === 'key' && key ? 'key' : set === 'plan' && plan ? 'plan' : plan ? 'plan' : key ? 'key' : 'plan';
+  const auth: Auth = set ?? (plan ? 'plan' : key ? 'key' : 'plan');
   return { plan, key, auth };
 }
 
-/** A month's day as the host would write it ("1 Dec"). */
+/** A month's day as the providers' months go, in UTC ("1 Dec"). */
 const day = (at: number) =>
-  new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }).replace(/\.$/, '');
+  new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }).replace(/\.$/, '');
 
 /** Dollars, to the cent (a tenth of a cent shows as "under $0.01"). */
 export function dollars(n: number): string {

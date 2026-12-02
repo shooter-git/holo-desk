@@ -87,7 +87,13 @@ function stub(
 type Limits = () => { limits: HarnessLimits | null; plan?: string } | null;
 
 function runner(
-  over: { delayInfo?: number; missing?: HarnessId[]; codexLimits?: Limits; env?: Record<string, string> } = {},
+  over: {
+    delayInfo?: number;
+    missing?: HarnessId[];
+    codexLimits?: Limits;
+    env?: Record<string, string>;
+    base?: string;
+  } = {},
 ) {
   const sent: Record<string, unknown>[] = [];
   const logs: string[] = [];
@@ -100,13 +106,14 @@ function runner(
   const cursor = stub('cursor', { ...over, missing: over.missing?.includes('cursor') });
   const antigravity = stub('antigravity', { ...over, missing: over.missing?.includes('antigravity') });
   const r = startAgentRunner({
-    base: 'http://127.0.0.1:47998',
+    base: over.base ?? 'http://127.0.0.1:47998',
     send: (m) => sent.push(m),
     repo: REPO,
     log: (l) => logs.push(l),
     harnesses: { claude: claude.h, codex: codex.h, cursor: cursor.h, antigravity: antigravity.h },
     root: s.root,
     env: { ...s.env, ...over.env },
+    keysFile: join(s.dir, 'holo', 'agent-keys.json'),
     middleC: async () => 'C4',
     host: 'studio-host',
   });
@@ -138,6 +145,67 @@ describe('the agent runner', () => {
     ]);
     expect(logs.join('\n')).not.toContain('in-a-dotenv');
     expect(runner().logs.some((l) => l.includes('not passed on'))).toBe(false);
+  });
+
+  it('keeps an API key added from Settings › Agent, says only its end, and refuses what it can’t keep', async () => {
+    s = sandbox();
+    const key = ['sk-ant-api03', 'k'.repeat(24), 'Qx4F'].join('-');
+    const { r, sent, logs } = runner();
+    expect(r.caps).toEqual({ agent: true, keys: true });
+    r.handle({ type: 'agent-on' });
+    await until(() => sent.length > 0);
+    const said = (kind: string) => sent.filter((m) => m.type === 'agent-harness' && m.kind === kind);
+    const lists = () => sent.filter((m) => m.type === 'harnesses') as { list: HarnessInfo[] }[];
+    expect(r.handle({ type: 'agent-key', harness: 'claude', key: ` ${key}\n` })).toBe(true);
+    expect(said('key').at(-1)).toEqual({ type: 'agent-harness', harness: 'claude', kind: 'key', state: 'done' });
+    // the list said again, with the key's last four characters and nothing else of it
+    expect(
+      lists()
+        .at(-1)
+        ?.list.find((h) => h.id === 'claude')?.key,
+    ).toEqual({ ends: 'Qx4F' });
+    expect(
+      lists()
+        .at(-1)
+        ?.list.find((h) => h.id === 'codex')?.key,
+    ).toBeUndefined();
+    expect(JSON.stringify(sent)).not.toContain(key.slice(8, 30));
+    expect(logs.join('\n')).not.toContain(key.slice(8, 30));
+    expect(logs).toContain('An API key was added for Claude Code');
+    if (process.platform !== 'win32') expect(statSync(join(s.dir, 'holo', 'agent-keys.json')).mode & 0o777).toBe(0o600);
+    // what isn't kept: Cursor's (it takes none), a key that isn't one
+    r.handle({ type: 'agent-key', harness: 'cursor', key });
+    expect(said('key').at(-1)).toMatchObject({
+      harness: 'cursor',
+      state: 'failed',
+      error: 'Cursor takes no API key: it runs on its own plan',
+    });
+    r.handle({ type: 'agent-key', harness: 'codex', key: 42 });
+    expect(said('key').at(-1)).toMatchObject({ harness: 'codex', state: 'failed', error: 'That isn’t an API key' });
+    r.handle({ type: 'agent-key', harness: 'codex', key });
+    expect(said('key').at(-1)).toMatchObject({
+      harness: 'codex',
+      state: 'failed',
+      error: 'That doesn’t look like an OpenAI API key',
+    });
+    // removed: said without it
+    r.handle({ type: 'agent-key', harness: 'claude', key: null });
+    expect(said('key').at(-1)).toMatchObject({ harness: 'claude', state: 'done' });
+    expect(
+      lists()
+        .at(-1)
+        ?.list.find((h) => h.id === 'claude')?.key,
+    ).toBeUndefined();
+    expect(existsSync(join(s.dir, 'holo', 'agent-keys.json'))).toBe(false);
+  });
+
+  it('takes no key over plain http across a network, and says it can’t', async () => {
+    s = sandbox();
+    const { r, sent } = runner({ base: 'http://192.168.1.20:47800' });
+    expect(r.caps).toEqual({ agent: true });
+    r.handle({ type: 'agent-key', harness: 'claude', key: ['sk-ant-api03', 'k'.repeat(24), 'Qx4F'].join('-') });
+    expect(sent.at(-1)).toMatchObject({ type: 'agent-harness', harness: 'claude', kind: 'key', state: 'failed' });
+    expect(existsSync(join(s.dir, 'holo', 'agent-keys.json'))).toBe(false);
   });
 
   it('prints the pairing code clearly, and nothing for a code that isn’t one', () => {
@@ -596,6 +664,7 @@ describe('the agent runner with a real adapter', () => {
       harnesses,
       root: s.root,
       env,
+      keysFile: join(s.dir, 'holo', 'agent-keys.json'),
       middleC: async () => 'C3',
     });
     const request = `## The request\n${SECRET_WORDS}: add a marker at bar 3\n`;

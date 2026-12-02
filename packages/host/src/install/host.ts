@@ -341,13 +341,17 @@ export async function openHost(home: string, platform: NodeJS.Platform = process
   return up ? 0 : 1;
 }
 
-/** What HO[LO] keeps in its folder (layout.ts, the updater's downloads, the icons, files on their way). */
+/**
+ * What HO[LO] keeps in its folder (layout.ts, the updater's downloads, the icons, the agent's API keys,
+ * files on their way). install.sh's `holo_folder` has the same list.
+ */
 const OWN = new Set([
   'bin',
   'node',
   'versions',
   'engine',
   'agent',
+  'agent-keys.json',
   'logs',
   'downloads',
   'data',

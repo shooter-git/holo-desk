@@ -17,6 +17,7 @@ import { loaderFlags } from '@holo/host/node-flags';
 import { cleanError } from './harness/adapter.ts';
 import { providerKeysSet } from './harness/env.ts';
 import { agentRoot, createHarnesses, detectAll } from './harness/index.ts';
+import { keyEnds, keysPath, keysReachable, readKeys, takesKey, writeKey } from './harness/keys.ts';
 import {
   HARNESS_IDS,
   type Harness,
@@ -45,6 +46,8 @@ export interface AgentRunnerOptions {
   harnesses?: Record<HarnessId, Harness>;
   root?: string;
   env?: NodeJS.ProcessEnv;
+  /** The keys file (keys.ts): HO[LO]'s own folder's, unless given. */
+  keysFile?: string;
   /** At most this many jobs at once (2). */
   maxJobs?: number;
   /** How the studio names middle C, when the job doesn't say. */
@@ -55,7 +58,8 @@ export interface AgentRunnerOptions {
 
 export interface AgentRunner {
   /** What the runner says it can do in its hello. */
-  caps: { agent: true };
+  /** `keys`: it takes API keys from Settings › Agent (it reaches HO[LO] where a key can't be read on the way). */
+  caps: { agent: true; keys?: true };
   /** The socket is open and the hello sent: say what's known of the harnesses (they're looked for on agent-on). */
   connected(): void;
   /** A message from the server: true when it was one of the agent's. */
@@ -155,6 +159,10 @@ export function startAgentRunner(o: AgentRunnerOptions): AgentRunner {
   const harnesses = o.harnesses ?? createHarnesses({ env, root, repo: o.repo, nodeFlags: loaderFlags() });
   const maxJobs = o.maxJobs ?? 2;
   const host = (o.host ?? hostname()).slice(0, 64);
+  // the API keys added from Settings › Agent: in HO[LO]'s own folder on this computer (keys.ts), and only
+  // for a runner whose way to the server can't be read on the way
+  const keysFile = o.keysFile ?? keysPath(env);
+  const keysAllowed = keysReachable(o.base);
   // a key in the runner's own environment (a `.env` it loads, a shell's profile) used to reach a harness
   // and bill instead of its plan: it no longer does, and this says so once, by name only
   const ignored = providerKeysSet(env);
@@ -192,10 +200,59 @@ export function startAgentRunner(o: AgentRunnerOptions): AgentRunner {
 
   /**
    * Say what's known of the harnesses; `from: 'run'` when no look was made: a run changed it (its
-   * aliases, what its account has left), or only the limits were read again.
+   * aliases, what its account has left), or only the limits were read again. Each key added here is
+   * said by its last four characters, as the keys file has them now.
    */
   function report(list: HarnessInfo[], from?: 'run'): void {
-    o.send({ type: 'harnesses', list: list.map((h) => ({ ...h, host })), ...(from ? { from } : {}) });
+    const keys = keysAllowed ? readKeys(keysFile) : {};
+    o.send({
+      type: 'harnesses',
+      list: list.map((h) => {
+        const key = takesKey(h.id) ? keys[h.id] : undefined;
+        return { ...h, host, ...(key ? { key: { ends: keyEnds(key) } } : {}) };
+      }),
+      ...(from ? { from } : {}),
+    });
+  }
+
+  /**
+   * An API key added (or, `key` null, removed) for a harness from Settings › Agent: kept in the keys file
+   * (keys.ts), the harnesses said again, then how it went. Never logged, nor said back: only its end.
+   */
+  function setKey(id: HarnessId, key: unknown): void {
+    const name = harnesses[id].name;
+    if (!takesKey(id)) {
+      harnessEvent(id, 'key', { state: 'failed', error: `${name} takes no API key: it runs on its own plan` });
+      return;
+    }
+    if (!keysAllowed) {
+      harnessEvent(id, 'key', {
+        state: 'failed',
+        error: 'This runner reaches HO[LO] over plain http across a network: a key would be readable on the way',
+      });
+      return;
+    }
+    if (key !== null && typeof key !== 'string') {
+      harnessEvent(id, 'key', { state: 'failed', error: 'That isn’t an API key' });
+      return;
+    }
+    try {
+      writeKey(keysFile, id, key === null ? null : key.trim());
+    } catch (err) {
+      // (the keys file's own path is the user's home folder: not said)
+      const said = err instanceof Error && !/[\\/]/.test(err.message) ? err.message : 'The key couldn’t be kept';
+      harnessEvent(id, 'key', { state: 'failed', error: cleanError(said) });
+      return;
+    }
+    log(key === null ? `${name}’s API key was removed` : `An API key was added for ${name}`);
+    // the list with it (or without it) comes first, then how it went: before any look, that's a look
+    if (known) {
+      report(known);
+      harnessEvent(id, 'key', { state: 'done' });
+    } else
+      void detect(false)
+        .catch(() => undefined)
+        .then(() => harnessEvent(id, 'key', { state: 'done' }));
   }
 
   /** Look for the harnesses (one look at a time), and tell the server what was found. */
@@ -449,7 +506,7 @@ export function startAgentRunner(o: AgentRunnerOptions): AgentRunner {
   }
 
   return {
-    caps: { agent: true },
+    caps: { agent: true, ...(keysAllowed ? { keys: true } : {}) },
 
     connected() {
       // the jobs still at work here, or held, across a connection that dropped: the server gives a
@@ -521,6 +578,9 @@ export function startAgentRunner(o: AgentRunnerOptions): AgentRunner {
           return true;
         case 'agent-install':
           if (HARNESS_IDS.includes(msg.harness as HarnessId)) void install(msg.harness as HarnessId);
+          return true;
+        case 'agent-key':
+          if (HARNESS_IDS.includes(msg.harness as HarnessId)) setKey(msg.harness as HarnessId, msg.key);
           return true;
         case 'agent-on':
           // the agent is on (it was turned on, or this runner joined while it is): look, from memory

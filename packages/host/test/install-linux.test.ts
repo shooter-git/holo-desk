@@ -21,7 +21,7 @@ import {
 import { dirname, join } from 'node:path';
 import { crc32, deflateRawSync } from 'node:zlib';
 import { afterAll, describe, expect, it } from 'vitest';
-import { installHost, linuxInstalled, uninstallHost } from '../src/install/host.ts';
+import { holoOwn, installHost, linuxInstalled, uninstallHost } from '../src/install/host.ts';
 import {
   addToShellPath,
   appBrowser,
@@ -279,9 +279,12 @@ describe.skipIf(win)('installed and taken off again on Linux', () => {
     expect(statSync(placed).mode & 0o111).not.toBe(0);
     expect(existsSync(join(home, 'holo.png'))).toBe(true);
     expect(lines.join('\n')).toContain('Open it from your apps: HO[LO] Desk');
-    // a song, a conversation's workspace and HO[LO] Engine's unpacked module, then uninstalled
+    // a song, a conversation's workspace, the agent's API keys (one on its way too) and HO[LO] Engine's
+    // unpacked module, then uninstalled: the keys go with it, the songs stay
     writeFileSync(join(layout(home).data, 'holo.db'), 'songs');
     mkdirSync(join(layout(home).agent, 'thr_000000000001'), { recursive: true });
+    writeFileSync(join(home, 'agent-keys.json'), '{}');
+    writeFileSync(join(home, 'agent-keys.json.4242.tmp'), '{}');
     const engineCache = join(home, '..', 'cache', 'holo-engine');
     mkdirSync(engineCache, { recursive: true });
     writeFileSync(join(engineCache, 'holo_native-0123456789abcdef.node'), 'native');
@@ -435,6 +438,11 @@ describe.skipIf(win)('the installer script for Linux', () => {
     mkdirSync(join(root, 'kept', 'creations'));
     writeFileSync(join(root, 'kept', 'holo.env'), '');
     expect(ok(join(root, 'kept'))).toBe(true);
+    // a runner from a checkout keeps its API keys and its workspaces there: the same list as uninstalling's
+    mkdirSync(join(root, 'runner', 'agent'), { recursive: true });
+    writeFileSync(join(root, 'runner', 'agent-keys.json'), '{}');
+    expect(ok(join(root, 'runner'))).toBe(true);
+    for (const name of ['agent', 'agent-keys.json', 'holo.env', 'data']) expect(holoOwn(name), name).toBe(true);
     // a home of the person's own
     mkdirSync(join(root, 'person', 'Documents'), { recursive: true });
     writeFileSync(join(root, 'person', '.bashrc'), '');

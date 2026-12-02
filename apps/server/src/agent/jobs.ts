@@ -163,6 +163,8 @@ export interface HarnessInfo {
   host?: string;
   /** Not found: the official installer Install would run there. */
   installer?: string;
+  /** An API key added for it on the runner's computer: its last four characters, all that ever leaves there. */
+  key?: { ends: string };
 }
 
 /** How often, at most, opening Settings › Agent has a runner look at its harnesses again. */
@@ -3258,6 +3260,11 @@ export function parseHarnesses(list: unknown): HarnessInfo[] {
     }
     const reason = str(h.reason, 300);
     if (reason) info.reason = reason;
+    // a key's last four characters, and nothing else of it (Cursor takes none)
+    if (h.id !== 'cursor' && typeof h.key === 'object' && h.key !== null) {
+      const ends = (h.key as Record<string, unknown>).ends;
+      if (typeof ends === 'string' && /^[A-Za-z0-9_-]{4}$/.test(ends)) info.key = { ends };
+    }
     // (a harness may list hundreds of models: Cursor lists nearly 300; each name is checked as settings check it)
     for (const [key, most] of [
       ['models', 500],
@@ -3313,7 +3320,7 @@ const URL_MOST = 2048;
 /** How a sign-in, update, install or refresh goes, from the runner, checked before the studios see it. */
 export function parseHarnessEvent(msg: Record<string, unknown>): Record<string, unknown> | null {
   if (!HARNESSES.includes(msg.harness as HarnessId)) return null;
-  if (msg.kind !== 'login' && msg.kind !== 'update' && msg.kind !== 'install' && msg.kind !== 'refresh') return null;
+  if (!['login', 'update', 'install', 'refresh', 'key'].includes(msg.kind as string)) return null;
   if (msg.state !== 'running' && msg.state !== 'done' && msg.state !== 'failed') return null;
   const out: Record<string, unknown> = { harness: msg.harness, kind: msg.kind, state: msg.state };
   if (typeof msg.url === 'string' && msg.url.length <= URL_MOST) {

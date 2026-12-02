@@ -69,6 +69,11 @@ export interface RunnerCaps {
   tailnet: boolean;
   /** It starts a sign-in to Tailscale when asked (`host-tailnet` `login`: a runner before this didn't). */
   tailnetLogin: boolean;
+  /**
+   * It takes API keys for its harnesses (`agent-key`) and keeps them: a runner before this didn't, and one
+   * that reaches the server where a key could be read on the way (plain http across a network) says no.
+   */
+  keys: boolean;
 }
 
 export interface LiveClient {
@@ -606,5 +611,6 @@ function runnerCaps(v: unknown): RunnerCaps {
     agent: caps.agent === true,
     tailnet: caps.tailnet === true,
     tailnetLogin: caps.tailnet === true && caps.tailnetLogin === true,
+    keys: caps.agent === true && caps.keys === true,
   };
 }

@@ -1,0 +1,189 @@
+/**
+ * The API keys added in Settings › Agent: one per harness that takes a model provider's key (Claude Code an
+ * Anthropic key, Codex an OpenAI key, Antigravity a Google one; Cursor's own key is only another sign-in to
+ * the same Cursor plan, so it takes none here).
+ *
+ * They're kept on the runner's computer only, in HO[LO]'s own folder (`holoHome`: an installed copy's, else
+ * the system's place for app data): never the user's cache, which cleaners empty, and never the server's
+ * data folder, its database or their backups. The file is written whole and renamed into place, made with
+ * only its user's rights (0600 on Linux and macOS; on Windows, where that mode means nothing, it has the
+ * folder's: %LOCALAPPDATA% is the user's own). The way Claude Code and Codex keep their own sign-ins.
+ * Nothing here prints a key; what leaves this computer about one is its last four characters (`keyEnds`).
+ */
+import {
+  closeSync,
+  existsSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeSync,
+} from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import { holoHome } from '@holo/host/layout';
+import type { HarnessId } from './types.ts';
+
+/** The harnesses that take an API key, in the order they're listed. */
+export const KEY_HARNESSES = ['claude', 'codex', 'antigravity'] as const satisfies readonly HarnessId[];
+export type KeyHarness = (typeof KEY_HARNESSES)[number];
+
+export const takesKey = (id: string): id is KeyHarness => (KEY_HARNESSES as readonly string[]).includes(id);
+
+/**
+ * Whose key each takes, what one looks like (an inference key: not an OAuth token or an admin key, which
+ * can't run a request), and where one is made.
+ */
+export const KEY_PROVIDERS: Readonly<Record<KeyHarness, { provider: string; shape: RegExp; page: string }>> = {
+  claude: {
+    provider: 'Anthropic',
+    shape: /^sk-ant-api\d\d-[A-Za-z0-9_-]{20,300}$/,
+    page: 'https://console.anthropic.com/settings/keys',
+  },
+  codex: {
+    provider: 'OpenAI',
+    // sk-proj-…, sk-svcacct-…, or an older sk-…; not Anthropic's, and not an admin key
+    shape: /^sk-(?!ant-|admin-)[A-Za-z0-9_-]{20,300}$/,
+    page: 'https://platform.openai.com/api-keys',
+  },
+  antigravity: {
+    provider: 'Google',
+    shape: /^AIza[0-9A-Za-z_-]{35}$/,
+    page: 'https://aistudio.google.com/app/apikey',
+  },
+};
+
+/** The file, in HO[LO]'s own folder (HOLO_HOME, else the system's place for app data). */
+export const KEYS_FILE = 'agent-keys.json';
+
+export function keysPath(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
+  return join(holoHome(env, platform), KEYS_FILE);
+}
+
+/**
+ * Why a key can't be one of `harness`'s, in a sentence; null when it can. Only its shape is looked at:
+ * HO[LO] calls no provider's service, so a key that's the right shape but refused says so on its first
+ * request.
+ */
+export function keyShapeError(harness: KeyHarness, key: string): string | null {
+  const { provider, shape } = KEY_PROVIDERS[harness];
+  if (shape.test(key)) return null;
+  const one = `${/^[AEIOU]/.test(provider) ? 'an' : 'a'} ${provider} API key`;
+  if (/\s/.test(key)) return `That isn’t ${one}: it has spaces in it`;
+  return `That doesn’t look like ${one}`;
+}
+
+/** What may be said of a key: its last four characters. */
+export const keyEnds = (key: string): string => key.slice(-4);
+
+/** The keys in a file's text, each checked again (one that isn't the right shape is left out). */
+function parseKeys(text: string): Partial<Record<KeyHarness, string>> {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return {};
+  }
+  const out: Partial<Record<KeyHarness, string>> = {};
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return out;
+  for (const id of KEY_HARNESSES) {
+    const key = (raw as Record<string, unknown>)[id];
+    if (typeof key === 'string' && !keyShapeError(id, key)) out[id] = key;
+  }
+  return out;
+}
+
+/** The keys kept, for a run or a report: none when there's no file, or it can't be read now. */
+export function readKeys(path: string): Partial<Record<KeyHarness, string>> {
+  try {
+    return parseKeys(readFileSync(path, 'utf8'));
+  } catch {
+    return {};
+  }
+}
+
+/** Windows says a file another program has open (an indexer, an antivirus) is busy for a moment. */
+const BUSY = new Set(['EBUSY', 'EPERM', 'EACCES']);
+const code = (err: unknown) => (err as NodeJS.ErrnoException | null)?.code;
+
+/** Run `step`, again a few times while Windows says the file is busy. */
+function patiently<T>(step: () => T): T {
+  for (let i = 0; ; i++) {
+    try {
+      return step();
+    } catch (err) {
+      if (i >= 4 || process.platform !== 'win32' || !BUSY.has(code(err) ?? '')) throw err;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100 * (i + 1));
+    }
+  }
+}
+
+/**
+ * Keep `key` as `harness`'s (null: forget it), the others as they are. The file is read first, and one
+ * that's there but can't be read now stops the write (nothing is lost by writing only the new key). It's
+ * written whole to a new file of its own, made only by this write and with only its user's rights, flushed
+ * to disk, then renamed into place; with no key left, it goes. Anything a write that died left beside it
+ * is removed. Throws when it can't be written (nothing half-written is left), and for a key that isn't the
+ * right shape.
+ */
+export function writeKey(path: string, harness: KeyHarness, key: string | null): void {
+  if (key !== null) {
+    const wrong = keyShapeError(harness, key);
+    if (wrong) throw new Error(wrong);
+  }
+  let keys: Partial<Record<KeyHarness, string>> = {};
+  try {
+    keys = parseKeys(patiently(() => readFileSync(path, 'utf8')));
+  } catch (err) {
+    if (code(err) !== 'ENOENT') throw new Error('The API keys kept on this computer couldn’t be read: try again');
+  }
+  if (key === null) delete keys[harness];
+  else keys[harness] = key;
+  const dir = dirname(path);
+  // (what a write that died left: a whole key, in a file only its user can read, but not to be left)
+  if (existsSync(dir))
+    for (const name of readdirSync(dir))
+      if (name.startsWith(`${basename(path)}.`) && name.endsWith('.tmp')) rmSync(join(dir, name), { force: true });
+  if (!Object.keys(keys).length) {
+    patiently(() => rmSync(path, { force: true }));
+    return;
+  }
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  // (a name the installer and the uninstaller know as a file on its way: `.<digits>.tmp`)
+  const part = `${path}.${process.pid}.tmp`;
+  try {
+    // made by this write only ('wx': never one that's there, nor a link put in its place)
+    const fd = openSync(part, 'wx', 0o600);
+    try {
+      writeSync(fd, `${JSON.stringify(keys)}\n`);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    patiently(() => renameSync(part, path));
+  } catch (err) {
+    rmSync(part, { force: true });
+    throw err;
+  }
+}
+
+/**
+ * Whether a runner that reaches HO[LO] at `base` may be handed keys: over https, or on this computer. Not
+ * over plain http across a network, where a key going from the server to the runner could be read on the
+ * way (a tailnet's name over http is trusted only as far as the DNS that answers for it: HO[LO]'s own way
+ * over the tailnet is https). The server judges the connection from its own side too.
+ */
+export function keysReachable(base: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(base);
+  } catch {
+    return false;
+  }
+  if (url.protocol === 'https:') return true;
+  if (url.protocol !== 'http:') return false;
+  const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  return host === 'localhost' || host === '::1' || /^127\.\d+\.\d+\.\d+$/.test(host);
+}

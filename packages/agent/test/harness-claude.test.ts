@@ -1,11 +1,12 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { refusedRequest } from '../src/harness/adapter.ts';
+import { cleanError, refusedRequest } from '../src/harness/adapter.ts';
 import {
   CLAUDE_EFFORTS,
   CLAUDE_HANDSHAKE_ARGS,
   claudeArgs,
+  claudeBillingWrong,
   claudeEfforts,
   claudeHarness,
   claudeLimits,
@@ -17,8 +18,16 @@ import {
   parseClaudeUsage,
   readClaudeHandshake,
 } from '../src/harness/claude.ts';
-import { allowed, GIT_ENV } from '../src/harness/env.ts';
-import type { Job } from '../src/harness/types.ts';
+import {
+  allowed,
+  dropProviderKeys,
+  GIT_ENV,
+  harnessEnv,
+  PROVIDER_KEYS,
+  PROVIDER_URLS,
+  providerKeysSet,
+} from '../src/harness/env.ts';
+import type { Auth, Job } from '../src/harness/types.ts';
 import {
   alive,
   job as anyJob,
@@ -650,12 +659,12 @@ describe('Claude Code: a sealed run', () => {
       '--disable-slash-commands',
       '--no-chrome',
     ]);
-    // exactly the allowlist (PATH without the scripts folders), its own sign-in, its switches and git's
+    // exactly the allowlist (PATH without the scripts folders), its switches and git's: not the runner's
+    // ANTHROPIC_API_KEY, which would bill the key instead of the plan
     expect(r.env).toEqual({
       PATH: s.path,
       HOME: s.home,
       LANG: 'C.UTF-8',
-      ANTHROPIC_API_KEY: 'sk-ant-test',
       DISABLE_AUTOUPDATER: '1',
       ENABLE_CLAUDEAI_MCP_SERVERS: 'false',
       CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
@@ -873,9 +882,80 @@ sleep 300`,
     expect(claudeReader().event({ type: 'assistant', message: { content: [] } })[0]?.kind).toBe('trip');
   });
 
+  it('stops a plan’s run whose init says it bills a key, as it starts, keeping nothing of it', async () => {
+    s = sandbox();
+    const init = {
+      ...(fixtureEvents('claude-normal')[0] as Record<string, unknown>),
+      apiKeySource: 'ANTHROPIC_API_KEY',
+    };
+    const h = fake({
+      run: `sleep 300 & echo $! > ${q(join(s.rec, 'bg'))}
+echo ${q(JSON.stringify(init))}
+sleep 300`,
+    });
+    const events = await runToEnd(h, job(s));
+    // no session to carry on: the run never was the plan's
+    expect(events).toEqual([
+      { type: 'failed', error: 'Stopped: Claude Code was going to bill an API key (ANTHROPIC_API_KEY), not its plan' },
+    ]);
+    const bg = Number(readFileSync(join(s.rec, 'bg'), 'utf8'));
+    await until(() => !alive(bg));
+  });
+
+  it('stops a run that would bill other than it was given: a key on a plan’s run, or no key on a key’s', () => {
+    // as Claude Code 2.1.322 names them; an init that doesn't say is believed
+    for (const source of ['none', 'oauth', '/login managed key', undefined])
+      expect(claudeBillingWrong(source, 'plan'), String(source)).toBeNull();
+    expect(claudeBillingWrong('ANTHROPIC_API_KEY', 'plan')).toBe(
+      'Claude Code was going to bill an API key (ANTHROPIC_API_KEY), not its plan',
+    );
+    expect(claudeBillingWrong('apiKeyHelper', 'plan')).toBe(
+      'Claude Code was going to bill an API key (apiKeyHelper, from this computer’s managed settings), not its plan',
+    );
+    expect(claudeBillingWrong('ANTHROPIC_API_KEY', 'key')).toBeNull();
+    expect(claudeBillingWrong(undefined, 'key')).toBeNull();
+    for (const source of ['none', 'oauth', 'apiKeyHelper'])
+      expect(claudeBillingWrong(source, 'key'), source).toBe(
+        `Claude Code wasn’t going to bill the API key it was given (${source})`,
+      );
+    // in the stream: the init's first word, before its tools are looked at
+    const init = fixtureEvents('claude-normal')[0] as Record<string, unknown>;
+    expect(
+      claudeReader('plan')
+        .event({ ...init, apiKeySource: 'ANTHROPIC_API_KEY' })
+        .at(-1),
+    ).toEqual({
+      kind: 'trip',
+      why: 'Claude Code was going to bill an API key (ANTHROPIC_API_KEY), not its plan',
+    });
+    expect(claudeReader('key').event(init).at(-1)).toEqual({
+      kind: 'trip',
+      why: 'Claude Code wasn’t going to bill the API key it was given (none)',
+    });
+    expect(
+      claudeReader()
+        .event(init)
+        .some((x) => x.kind === 'trip'),
+    ).toBe(false);
+  });
+
+  it('says no key in an error, given or only shaped like one', () => {
+    const anthropic = `sk-ant-api03-${'a'.repeat(40)}`;
+    const openai = `sk-proj-${'B'.repeat(48)}`;
+    const google = `AIza${'c'.repeat(35)}`;
+    expect(cleanError(`Invalid API key ${anthropic}`)).toBe('Invalid API key …');
+    expect(cleanError(`Incorrect API key provided: ${openai}.`)).toBe('Incorrect API key provided: ….');
+    expect(cleanError(`key=${google} refused`)).toBe('key=… refused');
+    // a masked one, as OpenAI's 401 says it, isn't a key
+    expect(cleanError('Incorrect API key provided: sk-proj-****abcd')).toBe(
+      'Incorrect API key provided: sk-proj-****abcd',
+    );
+    expect(cleanError('the words sk-ant-test stay', ['sk-ant-test'])).toBe('the words … stay');
+  });
+
   it('reads every recorded stream as the spike saw it', () => {
     const read = (name: string) => {
-      const r = claudeReader();
+      const r = claudeReader(authOf(name));
       return fixtureEvents(name).flatMap((e) => r.event(e));
     };
     expect(read('claude-normal')).toEqual([
@@ -907,6 +987,37 @@ sleep 300`,
     expect(args.at(-1)).toBe('--resume=abc');
   });
 
+  it('passes no provider key or provider address from the runner’s environment, to any harness, on any system', () => {
+    for (const id of ['claude', 'codex', 'cursor', 'antigravity'] as const)
+      for (const name of [...PROVIDER_KEYS, ...PROVIDER_URLS])
+        for (const [platform, spelled] of [
+          ['linux', name],
+          ['win32', name],
+          ['win32', name.toLowerCase()],
+          ['win32', `${name[0]}${name.slice(1).toLowerCase()}`],
+        ] as const) {
+          expect(allowed(id, spelled, platform), `${id} ${spelled} ${platform}`).toBe(false);
+          expect(
+            Object.keys(harnessEnv(id, {}, { [spelled]: 'x', PATH: '/usr/bin' }, platform)),
+            spelled,
+          ).not.toContain(spelled);
+        }
+    // HO[LO]'s MCP server takes them out of what it's handed, whatever their capitals
+    const handed: NodeJS.ProcessEnv = {
+      ANTHROPIC_API_KEY: 'a',
+      gemini_api_key: 'b',
+      HOLO_JOB: 'agj_1',
+      PATH: '/usr/bin',
+    };
+    dropProviderKeys(handed);
+    expect(handed).toEqual({ HOLO_JOB: 'agj_1', PATH: '/usr/bin' });
+    // the runner names them, values never
+    expect(providerKeysSet({ ANTHROPIC_BASE_URL: 'https://gateway', OPENAI_API_KEY: 'sk-x', HOME: '/h' })).toEqual([
+      'OPENAI_API_KEY',
+      'ANTHROPIC_BASE_URL',
+    ]);
+  });
+
   it('passes only allowlisted variables', () => {
     for (const ok of [
       'HOME',
@@ -919,11 +1030,13 @@ sleep 300`,
       'HTTPS_PROXY',
       'no_proxy',
       'NODE_EXTRA_CA_CERTS',
-      'ANTHROPIC_API_KEY',
+      'CLAUDE_CODE_OAUTH_TOKEN',
       'CLAUDE_CONFIG_DIR',
     ])
       expect(allowed('claude', ok, 'linux'), ok).toBe(true);
     for (const no of [
+      'ANTHROPIC_API_KEY',
+      'ANTHROPIC_AUTH_TOKEN',
       'OPENAI_API_KEY',
       'CURSOR_API_KEY',
       'GITHUB_TOKEN',
@@ -954,6 +1067,14 @@ const SAID = {
   'claude-model-missing':
     "There's an issue with the selected model (claude-sonnet-4-6). It may not exist or you may not have access to it. Run --model to pick a different model.",
 } as const;
+
+/**
+ * What a recording's run billed, as its init says: the stand-in API was reached with a dummy key, and
+ * the recordings whose words don't depend on it are labelled as a plan's; those whose words only a key
+ * gets (its credit, the key refused) keep the key's.
+ */
+const authOf = (name: string): Auth =>
+  fixtureEvents(name).find((e) => e.subtype === 'init')?.apiKeySource === 'ANTHROPIC_API_KEY' ? 'key' : 'plan';
 
 /** Why each of those failed, where Claude Code's words make it plain. */
 const WHY: Partial<Record<keyof typeof SAID, { why: 'usage' | 'signed-out' }>> = {
@@ -1046,7 +1167,7 @@ describe('Claude Code: a conversation its model service refused', () => {
 
   it('reads each recorded failure as the error its result says, with no tripwire', () => {
     for (const [name, error] of Object.entries(SAID)) {
-      const r = claudeReader();
+      const r = claudeReader(authOf(name));
       const seen = fixtureEvents(name).flatMap((e) => r.event(e));
       expect(
         seen.filter((x) => x.kind === 'failed'),
@@ -1097,7 +1218,7 @@ describe('Claude Code: a conversation its model service refused', () => {
       'claude-model-missing',
     ] as const) {
       s = sandbox();
-      const events = await turn(resumed(name), job(s, { session: OLD }));
+      const events = await turn(resumed(name), job(s, { session: OLD, auth: authOf(name) }));
       // (and why, where its words are plain: an API key's credit used up, a sign-in it no longer has;
       // a rate limit by the minute, or a model, says nothing: it may pass, or isn't the account's)
       expect(events.at(-1), name).toEqual({ type: 'failed', error: SAID[name], ...WHY[name] });

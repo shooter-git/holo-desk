@@ -70,7 +70,8 @@ keeps it to the open song:
   conversation has its own workspace, `${XDG_CACHE_HOME:-~/.cache}/holo/agent/<thread>` (an installed copy's own
   `agent/<thread>`, so uninstalling it removes them) (mode 0700). The
   harness gets an allowlisted environment (what a program needs to start and reach the network, and its
-  own sign-in variables; never the ssh agent's `SSH_AUTH_SOCK` or any `SSH_*`, and a `PATH` without
+  own sign-in variables; never a model provider's API key from the runner's own environment, which would
+  bill the key instead of the plan, never the ssh agent's `SSH_AUTH_SOCK` or any `SSH_*`, and a `PATH` without
   `node_modules/.bin`), the request on stdin and never in its arguments, and the job's token in a file
   only its owner can read. Git, which Cursor uses to fetch its plugins, never runs ssh (ssh would read
   the real `~/.ssh` whatever `HOME` says) and never reads the user's git config or asks for a password:

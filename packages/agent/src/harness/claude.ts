@@ -41,7 +41,7 @@ import {
   stopGroup,
   windowsDir,
 } from './process.ts';
-import { type Binary, type Harness, type Job, MODEL } from './types.ts';
+import { type Auth, type Binary, type Harness, type Job, MODEL } from './types.ts';
 import { claudeFiles, privateDir } from './workspace.ts';
 
 /** The efforts when `--help` doesn't list them (it does: "--effort <level> … (low, medium, …)"). */
@@ -97,8 +97,31 @@ export function claudeArgs(
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/** Reads Claude's stream-json. */
-export function claudeReader(): Reader {
+/**
+ * The `apiKeySource` values of Claude Code's init that bill an API key (2.1.322's list: `ANTHROPIC_API_KEY`,
+ * `apiKeyHelper`, `/login managed key`, `none`, `user`, `project`, `org`, `temporary`, `oauth`). A Console
+ * sign-in (`/login managed key`) is the account's own sign-in, billed by use: a plan's run may have it.
+ */
+const KEY_SOURCES = new Set(['ANTHROPIC_API_KEY', 'apiKeyHelper']);
+
+/**
+ * What a run's init says it bills that it shouldn't, as the reason to stop it: a plan's run that would
+ * bill an API key, or a key's run that wouldn't bill the key it was given. An init that doesn't say
+ * (an older Claude Code, the stand-in) is believed.
+ */
+export function claudeBillingWrong(source: unknown, auth: Auth): string | null {
+  if (typeof source !== 'string') return null;
+  if (auth === 'plan' && KEY_SOURCES.has(source))
+    return source === 'apiKeyHelper'
+      ? 'Claude Code was going to bill an API key (apiKeyHelper, from this computer’s managed settings), not its plan'
+      : `Claude Code was going to bill an API key (${source}), not its plan`;
+  if (auth === 'key' && source !== 'ANTHROPIC_API_KEY')
+    return `Claude Code wasn’t going to bill the API key it was given (${source})`;
+  return null;
+}
+
+/** Reads Claude's stream-json, for a run billed to `auth`. */
+export function claudeReader(auth: Auth = 'plan'): Reader {
   let init = false;
   /** The tools Claude Code said it has (all HO[LO]'s, or the run was stopped). */
   let offered = new Set<string>();
@@ -107,6 +130,14 @@ export function claudeReader(): Reader {
       const out: Seen[] = [];
       if (e.type === 'system' && e.subtype === 'init') {
         init = true;
+        // before anything else, its session too (one stopped here isn't carried on): the API key it
+        // says it bills, if any (the environment is what keeps a key away from a plan's run; this checks
+        // that it did, and stops the run as its first request goes)
+        const billing = claudeBillingWrong(e.apiKeySource, auth);
+        if (billing) {
+          out.push({ kind: 'trip', why: billing });
+          return out;
+        }
         if (typeof e.session_id === 'string') out.push({ kind: 'session', id: e.session_id });
         if (typeof e.model === 'string' && MODEL.test(e.model)) out.push({ kind: 'model', model: e.model });
         const tools = Array.isArray(e.tools) ? e.tools : [];
@@ -711,7 +742,7 @@ export function claudeSpec(): Spec {
       const files = claudeFiles(job.workspace, serverFor(ctx, job), job.instructions);
       return { args: claudeArgs(job, files), env: { ...CLAUDE_ENV } };
     },
-    reader: claudeReader,
+    reader: (job) => claudeReader(job.auth ?? 'plan'),
     classify: claudeClassify,
   };
 }

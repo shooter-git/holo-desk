@@ -115,7 +115,12 @@ export interface Job {
    * if the server hasn't stopped it first. Without it, the adapter's own limit.
    */
   limitMs?: number;
+  /** What the run is billed to; without it, the harness's plan. */
+  auth?: Auth;
 }
+
+/** What a run is billed to: the harness's plan, through its own sign-in, or an API key. */
+export type Auth = 'plan' | 'key';
 
 /**
  * What a run reports, in order: progress lines, its session, then exactly one of done or failed.

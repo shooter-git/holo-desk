@@ -25,15 +25,55 @@ const WINDOWS: readonly RegExp[] = [
   /^(PROCESSOR_ARCHITECTURE|PROCESSOR_ARCHITEW6432|NUMBER_OF_PROCESSORS|OS|SYSTEMDRIVE|PROGRAMW6432|ALLUSERSPROFILE|PUBLIC|COMMONPROGRAMFILES|COMMONPROGRAMFILES\(X86\)|COMMONPROGRAMW6432)$/i,
 ];
 
-/** Each harness's own sign-in (and where it keeps it). */
+/**
+ * Each harness's own sign-in (and where it keeps it). Never a model provider's API key from the
+ * runner's own environment (PROVIDER_KEYS): set there (a `.env` the runner loads, a shell's profile),
+ * it would quietly bill the key instead of the plan the harness is signed in to (Claude Code's print
+ * mode takes ANTHROPIC_API_KEY over its sign-in whenever it's set). Nor another address for the
+ * provider's service (PROVIDER_URLS): a plan's sign-in would be sent there, to a host that isn't the
+ * provider's. Nothing here hands a harness a key.
+ */
 export const AUTH_ENV: Record<HarnessId, RegExp> = {
-  claude: /^(ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|ANTHROPIC_BASE_URL|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CONFIG_DIR)$/,
-  codex: /^(OPENAI_API_KEY|OPENAI_BASE_URL|CODEX_API_KEY|CODEX_HOME)$/,
+  claude: /^(CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CONFIG_DIR)$/,
+  codex: /^(CODEX_HOME)$/,
   cursor: /^(CURSOR_API_KEY|CURSOR_AUTH_TOKEN)$/,
   // the subscription sign-in only (no GEMINI_API_KEY, no AGY_ADC_AUTH): its token is in the desktop's
   // keyring, reached over the session bus, or in a file (antigravity.ts)
   antigravity: /^(DBUS_SESSION_BUS_ADDRESS|AGY_CA_CERT|AGY_PROXY_STRICT_SSL)$/,
 };
+
+/**
+ * The variables that carry a model provider's API key (or a token billed like one, as
+ * ANTHROPIC_AUTH_TOKEN is to a gateway), as the harnesses read them. None reaches a harness from the
+ * runner's environment, and HO[LO]'s MCP server drops any it's handed.
+ */
+export const PROVIDER_KEYS = [
+  'ANTHROPIC_API_KEY',
+  'ANTHROPIC_AUTH_TOKEN',
+  'OPENAI_API_KEY',
+  'CODEX_API_KEY',
+  'GEMINI_API_KEY',
+  'GOOGLE_API_KEY',
+] as const;
+
+/**
+ * Another address for a provider's service (a gateway, a proxy): none reaches a harness from the runner's
+ * environment, since a plan's sign-in would go there with each request.
+ */
+export const PROVIDER_URLS = ['ANTHROPIC_BASE_URL', 'OPENAI_BASE_URL', 'GOOGLE_GEMINI_BASE_URL'] as const;
+
+/**
+ * The provider keys and addresses set in an environment (their names only), for the runner to say it
+ * doesn't pass them on.
+ */
+export function providerKeysSet(from: NodeJS.ProcessEnv = process.env): string[] {
+  return [...PROVIDER_KEYS, ...PROVIDER_URLS].filter((k) => typeof from[k] === 'string' && from[k] !== '');
+}
+
+/** Take every provider key out of an environment (HO[LO]'s MCP server does, as it starts). */
+export function dropProviderKeys(env: NodeJS.ProcessEnv): void {
+  for (const k of Object.keys(env)) if ((PROVIDER_KEYS as readonly string[]).includes(k.toUpperCase())) delete env[k];
+}
 
 /** Set for every Claude Code run: no self-update, none of claude.ai's connectors, no CLAUDE.md. */
 export const CLAUDE_ENV: Readonly<Record<string, string>> = {

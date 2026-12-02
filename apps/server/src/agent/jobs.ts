@@ -75,9 +75,11 @@ import {
 } from './prompt.ts';
 import {
   type AgentStore,
+  type Auth,
   HARNESSES,
   type HarnessId,
   KEEP_CHANGES,
+  type KeySpend,
   type QueuedRow,
   type ThreadRow,
   type TurnExtra,
@@ -122,6 +124,8 @@ export interface JobView {
   harness?: HarnessId;
   model?: string;
   effort?: string;
+  /** On the harness's API key (none: its plan). */
+  auth?: 'key';
   /** Why it didn't go on, when that's known for sure (the studio offers what would help). */
   stop?: TurnStop;
   /** The earlier go at the same request it carries on: its changes join that go's undo step. */
@@ -184,6 +188,8 @@ export interface AgentJob {
   /** The model and effort it was handed to its runner with (empty: the harness's own). */
   model: string;
   effort: string;
+  /** What it's billed to: the harness's plan, or its API key. */
+  auth: Auth;
   /** sha256 of its tools' token; null once revoked. */
   tokenHash: string | null;
   preset: ScanPreset | null;
@@ -596,6 +602,8 @@ export class Jobs implements AgentHooks {
   private readonly assigned = new WeakMap<AgentJob, LiveClient>();
   /** What each runner said it has. */
   private readonly reported = new WeakMap<LiveClient, HarnessInfo[]>();
+  /** The provider keys set in each runner's own environment, by name only: it doesn't pass them on. */
+  private readonly envKeysOf = new WeakMap<LiveClient, string[]>();
   /** When each runner last said what it has, or was last asked to look (whichever came last). */
   private readonly looked = new WeakMap<LiveClient, number>();
   /** When each runner was last asked what its harnesses' accounts have left. */
@@ -782,14 +790,57 @@ export class Jobs implements AgentHooks {
     return found;
   }
 
+  /**
+   * Whether a runner can run a harness on its API key: it has one kept for it (only its end is said), and
+   * it takes keys (a runner before keys, or one whose way here could be read on the way, doesn't).
+   */
+  private keyable(runner: LiveClient, info: HarnessInfo): boolean {
+    return info.id !== 'cursor' && !!info.key && runner.caps?.keyRuns === true;
+  }
+
+  /**
+   * What a harness's request is billed to: `wanted` (the song's own choice) when given, else Settings ›
+   * Agent's for the harness; and when that one can't be had, the other, where it can. Null: neither (the
+   * plan's refusal then says why).
+   */
+  private authFor(found: { runner: LiveClient; info: HarnessInfo }, wanted: Auth | null): Auth | null {
+    // the song's choice, else Settings' for the harness: what was chosen is what's run on, or refused
+    // (a plan's sign-in that lapsed never turns into spending a key nobody asked to spend)
+    const chosen = wanted ?? this.o.agentStore.settings().auths[found.info.id] ?? null;
+    if (chosen) return chosen;
+    // nothing chosen: the plan, where it's signed in; else a key kept for it (a runner that can't run on
+    // it then says what to update)
+    if (found.info.signedIn !== false) return 'plan';
+    return found.info.key && found.info.id !== 'cursor' ? 'key' : null;
+  }
+
+  /**
+   * The best runner with a harness that can run it on `auth` (signed in for the plan; with a key, and able
+   * to run on it, for the key), else the best with it at all (whose refusal then says why).
+   */
+  private runnerOn(harness: HarnessId, auth: Auth): { runner: LiveClient; info: HarnessInfo } | null {
+    let found: { runner: LiveClient; info: HarnessInfo } | null = null;
+    for (const runner of this.o.live.agentRunners()) {
+      const info = this.reported.get(runner)?.find((x) => x.id === harness && x.found);
+      if (!info) continue;
+      const can = auth === 'key' ? this.keyable(runner, info) : info.signedIn !== false;
+      if (can && info.sealed && (!found || rank(info) > rank(found.info))) found = { runner, info };
+    }
+    return found ?? this.runnerFor(harness);
+  }
+
   /** The harness a request runs with, its runner and what it reported; or why there's none. */
-  private pick(wanted: HarnessId | null, own = false): { harness: HarnessId; runner: LiveClient; info: HarnessInfo } {
+  private pick(
+    wanted: HarnessId | null,
+    own = false,
+    auth: Auth | null = null,
+  ): { harness: HarnessId; runner: LiveClient; info: HarnessInfo; auth: Auth } {
     if (!this.o.live.agentRunners().length) throw new Refusal(409, noRunnerText(this.o.live.runners()), 'no-runner');
     // none chosen: the first that can be sealed, else the first found (whose refusal then says why)
     const sealed = HARNESSES.filter((id) => this.runnerFor(id)?.info.sealed);
     const ids = wanted ? [wanted] : sealed.length ? sealed : HARNESSES.filter((id) => this.runnerFor(id));
     const harness = ids[0];
-    const found = harness ? this.runnerFor(harness) : null;
+    let found = harness ? this.runnerFor(harness) : null;
     if (!harness || !found)
       throw new Refusal(
         409,
@@ -798,18 +849,36 @@ export class Jobs implements AgentHooks {
           : 'No harness is on this computer: install Claude Code, Codex or Cursor',
         'no-harness',
       );
+    const name = HARNESS_NAMES[harness];
+    const billed = this.authFor(found, auth) ?? 'plan';
+    // (with two runners, the one that can run it so: one signed in, or one with the key)
+    const best = this.runnerOn(harness, billed);
+    if (best) found = best;
+    if (billed === 'key') {
+      if (harness === 'cursor') throw new Refusal(409, 'Cursor takes no API key: it runs on its plan', 'no-key');
+      if (found.runner.caps?.keyRuns !== true)
+        throw new Refusal(409, `Update HO[LO] on the computer that runs ${name} to run it on an API key`, 'old-runner');
+      if (!found.info.key)
+        throw new Refusal(409, `No API key is kept for ${name}: add one in Settings › Agent`, 'no-key');
+    }
     // signed out, with its seal not yet checked (it asks for its sign-in first): the sign-in is what's missing
-    if (!found.info.sealed && found.info.sealUnknown && found.info.signedIn === false)
-      throw new Refusal(409, `${HARNESS_NAMES[harness]} is signed out: sign in in Settings › Agent`, 'signed-out');
+    if (billed === 'plan' && !found.info.sealed && found.info.sealUnknown && found.info.signedIn === false)
+      throw new Refusal(409, `${name} is signed out: sign in in Settings › Agent`, 'signed-out');
     if (!found.info.sealed)
       throw new Refusal(
         409,
-        `${HARNESS_NAMES[harness]} can’t be limited to HO[LO]’s tools${found.info.reason ? `: ${found.info.reason}` : ''}`,
+        `${name} can’t be limited to HO[LO]’s tools${found.info.reason ? `: ${found.info.reason}` : ''}`,
         'not-sealed',
       );
-    if (found.info.signedIn === false)
-      throw new Refusal(409, `${HARNESS_NAMES[harness]} is signed out: sign in in Settings › Agent`, 'signed-out');
-    return { harness, runner: found.runner, info: found.info };
+    if (billed === 'plan' && found.info.signedIn === false)
+      throw new Refusal(
+        409,
+        found.info.key && this.keyable(found.runner, found.info)
+          ? `${name} is signed out: sign in, or use its API key, in Settings › Agent`
+          : `${name} is signed out: sign in, or add an API key, in Settings › Agent`,
+        'signed-out',
+      );
+    return { harness, runner: found.runner, info: found.info, auth: billed };
   }
 
   /** A harness that lists no defaults runs only with a model and an effort chosen (409 `choose`). */
@@ -822,12 +891,25 @@ export class Jobs implements AgentHooks {
    * What a song's requests run with: its conversation's own choice when it has one, else the host's
    * (Settings › Agent). `harness` null: whichever is available, as the host leaves it.
    */
-  selection(project: string): { harness: HarnessId | null; model: string; effort: string; own: boolean } {
+  selection(project: string): {
+    harness: HarnessId | null;
+    model: string;
+    effort: string;
+    own: boolean;
+    /** Its plan or its API key, as the song chose (null: as Settings › Agent has it for the harness). */
+    auth: Auth | null;
+  } {
     const thread = this.o.threads.current(project);
     if (thread?.own_harness)
-      return { harness: thread.own_harness, model: thread.own_model ?? '', effort: thread.own_effort ?? '', own: true };
+      return {
+        harness: thread.own_harness,
+        model: thread.own_model ?? '',
+        effort: thread.own_effort ?? '',
+        own: true,
+        auth: thread.own_auth === 'plan' || thread.own_auth === 'key' ? thread.own_auth : null,
+      };
     const { harness, model, effort } = this.o.agentStore.settings();
-    return { harness, model, effort, own: false };
+    return { harness, model, effort, own: false, auth: null };
   }
 
   /**
@@ -836,15 +918,82 @@ export class Jobs implements AgentHooks {
    * harness no runner has, one signed out or that can't be limited, a model or effort still to choose
    * are refused as a request with them would be, so a song is never left set to what can't run.
    */
-  choose(project: string, choice: { harness: HarnessId; model: string; effort: string } | null): void {
+  choose(
+    project: string,
+    choice: { harness: HarnessId; model: string; effort: string; auth?: Auth | null } | null,
+  ): void {
     if (!this.o.store.get(project)) throw new Refusal(404, 'No such song');
     this.free(project);
     if (choice) {
-      const { harness, info } = this.pick(choice.harness, true);
+      const { harness, info } = this.pick(choice.harness, true, choice.auth ?? null);
       this.chosen(harness, info, choice, true);
     }
     this.o.threads.choose(project, choice);
     this.toldThread(project);
+  }
+
+  /** The provider keys set in the runners' own environments, by name: not used (Settings › Agent says so). */
+  envKeys(): string[] {
+    const names = new Set<string>();
+    for (const runner of this.o.live.agentRunners()) for (const k of this.envKeysOf.get(runner) ?? []) names.add(k);
+    return [...names].sort();
+  }
+
+  /**
+   * An API key added for a harness (or, `key` null, removed): handed once to the runner that has the
+   * harness, which keeps it on its computer and says how that went (`agent-harness`, kind `key`). Nothing
+   * here keeps or logs it. Added to a harness that isn't signed in, the key becomes what it uses.
+   */
+  setKey(harness: HarnessId, key: string | null): void {
+    if (harness === 'cursor') throw new Refusal(409, 'Cursor takes no API key: it runs on its plan', 'no-key');
+    const runners = this.o.live.agentRunners();
+    if (!runners.length) throw new Refusal(409, noRunnerText(this.o.live.runners()), 'no-runner');
+    // removed: from every runner that keeps keys, whether it has the harness now or not
+    if (key === null) {
+      const keeping = runners.filter((r) => r.caps?.keys === true);
+      if (!keeping.length) throw new Refusal(409, 'No runner here keeps API keys', 'old-runner');
+      for (const r of keeping) this.o.live.sendTo(r, { type: 'agent-key', harness, key: null });
+      this.keyAsked.set(harness, 'remove');
+      return;
+    }
+    // added: to the best runner with the harness that keeps keys
+    let found: { runner: LiveClient; info: HarnessInfo } | null = null;
+    for (const runner of runners) {
+      const info = this.reported.get(runner)?.find((x) => x.id === harness && x.found);
+      if (info && runner.caps?.keys === true && (!found || rank(info) > rank(found.info))) found = { runner, info };
+    }
+    if (!found && !this.runnerFor(harness))
+      throw new Refusal(409, `${HARNESS_NAMES[harness]} isn’t on the computer that runs HO[LO]`, 'no-harness');
+    if (!found)
+      throw new Refusal(
+        409,
+        `Update HO[LO] on the computer that runs ${HARNESS_NAMES[harness]}: it can’t keep an API key yet`,
+        'old-runner',
+      );
+    this.o.live.sendTo(found.runner, { type: 'agent-key', harness, key });
+    this.keyAsked.set(harness, found.info.signedIn === false ? 'add-only' : 'add');
+  }
+
+  /** Keys asked for, until their runner says they're kept: what Uses becomes then (`keyKept`). */
+  private readonly keyAsked = new Map<HarnessId, 'add' | 'add-only' | 'remove'>();
+
+  /**
+   * A runner kept (or forgot) a harness's key: a harness that isn't signed in now uses the key it was
+   * given, where nothing else was chosen; one whose key is gone no longer says it uses one. Settings say so.
+   */
+  private keyKept(harness: HarnessId): void {
+    const asked = this.keyAsked.get(harness);
+    if (!asked) return;
+    this.keyAsked.delete(harness);
+    const { auths } = this.o.agentStore.settings();
+    if (asked === 'add-only' && !auths[harness])
+      this.o.agentStore.setSettings({ auths: { ...auths, [harness]: 'key' } });
+    else if (asked === 'remove' && auths[harness] === 'key') {
+      const rest = { ...auths };
+      delete rest[harness];
+      this.o.agentStore.setSettings({ auths: rest });
+    } else return;
+    this.announce(false);
   }
 
   /**
@@ -968,7 +1117,7 @@ export class Jobs implements AgentHooks {
     }
     const attachments = this.attachments(device, req.project, req.attachments);
     const runs = this.selection(req.project);
-    const { harness, runner, info } = this.pick(runs.harness, runs.own);
+    const { harness, runner, info, auth } = this.pick(runs.harness, runs.own, runs.auth);
     this.chosen(harness, info, runs, runs.own);
     const thread = this.o.threads.forRequest(req.project, harness);
     const request = req.preset ? presetTitle(req.preset) : req.text;
@@ -977,6 +1126,7 @@ export class Jobs implements AgentHooks {
       req.project,
       thread,
       runner,
+      auth,
       request,
       req.preset,
       req.attachments,
@@ -1191,6 +1341,7 @@ export class Jobs implements AgentHooks {
     project: string,
     thread: ThreadRow,
     runner: LiveClient,
+    auth: Auth,
     request: string,
     preset: ScanPreset | null,
     attachments: readonly string[],
@@ -1248,12 +1399,14 @@ export class Jobs implements AgentHooks {
           harness: thread.harness,
           ...(settings.model ? { model: settings.model } : {}),
           ...(settings.effort ? { effort: settings.effort } : {}),
+          ...(auth === 'key' ? { auth } : {}),
           ...(carried?.continues ? { continues: carried.continues } : {}),
         },
         thread: thread.id,
         harness: thread.harness,
         model: settings.model,
         effort: settings.effort,
+        auth,
         tokenHash: hashToken(token),
         preset,
         asked: null,
@@ -1301,6 +1454,10 @@ export class Jobs implements AgentHooks {
       // the folder this harness works in, in this conversation: the runner knows a job's conversation
       // by it (and runs one job at a time in each)
       const workspace = this.o.threads.leg(current).workspace;
+      // billed otherwise than its session's last run: a harness that can't take its session over from
+      // one billing to the other starts a new one, told the conversation so far (Claude Code carries on)
+      const startOver = this.o.threads.billed(current.id, current.harness, auth, current.harness !== 'claude');
+      const session = startOver ? null : current.session;
       this.o.live.sendTo(runner, {
         type: 'agent-run',
         job: job.view.id,
@@ -1310,10 +1467,11 @@ export class Jobs implements AgentHooks {
         effort: settings.effort,
         // how the studio names notes: the tools read and write them the same way
         middleC: this.middleC(),
-        prompt: text,
-        ...(fresh && fresh !== text ? { freshPrompt: fresh } : {}),
+        prompt: startOver && fresh ? fresh : text,
+        ...(!startOver && fresh && fresh !== text ? { freshPrompt: fresh } : {}),
         token,
-        ...(current.session ? { session: current.session } : {}),
+        ...(session ? { session } : {}),
+        ...(auth === 'key' ? { auth } : {}),
         workspace,
         base: this.o.base(),
         // its ceiling: the runner's own limit is set a little past it, so this one comes first
@@ -1404,7 +1562,7 @@ export class Jobs implements AgentHooks {
   async carryOn(
     device: string,
     id: string,
-    choice?: { harness: HarnessId; model: string; effort: string } | null,
+    choice?: { harness: HarnessId; model: string; effort: string; auth?: Auth | null } | null,
     /**
      * Who carries it on: the user (Try again, Continue with…), or HO[LO] by itself (`carryOnPending`):
      * after it was cut short (`itself`), or its limit having started again as the user asked (`reset`).
@@ -1437,9 +1595,9 @@ export class Jobs implements AgentHooks {
       choice === undefined
         ? this.selection(project)
         : choice
-          ? { ...choice, own: true }
-          : { harness: host.harness, model: host.model, effort: host.effort, own: false };
-    const { harness, runner, info } = this.pick(runs.harness, runs.own);
+          ? { ...choice, own: true, auth: choice.auth ?? null }
+          : { harness: host.harness, model: host.model, effort: host.effort, own: false, auth: null };
+    const { harness, runner, info, auth } = this.pick(runs.harness, runs.own, runs.auth);
     this.chosen(harness, info, runs, runs.own);
     const going = this.o.threads.forRequest(project, harness);
     const same = (extra.harness ?? thread.harness) === harness;
@@ -1452,6 +1610,7 @@ export class Jobs implements AgentHooks {
       project,
       going,
       runner,
+      auth,
       row.request,
       preset,
       kept,
@@ -1626,7 +1785,7 @@ export class Jobs implements AgentHooks {
     // a runner with the harness the song runs with, ready as a request needs it
     try {
       const runs = this.selection(thread.project);
-      const { harness, info } = this.pick(runs.harness, runs.own);
+      const { harness, info } = this.pick(runs.harness, runs.own, runs.auth);
       this.chosen(harness, info, runs, runs.own);
     } catch {
       return 'wait';
@@ -1729,14 +1888,17 @@ export class Jobs implements AgentHooks {
     this.free(job.view.project);
     const found = this.runnerFor(thread.harness);
     if (!found) throw new Refusal(409, `${HARNESS_NAMES[thread.harness]} isn’t available now`, 'no-harness');
-    // (with the model and effort its turn had: the song's choice may have moved to another harness since)
+    // (with the model, effort and billing its turn had: the song's choice may have moved since)
     const asked = { model: job.model, effort: job.effort };
     this.chosen(thread.harness, found.info, asked);
+    if (job.auth === 'key' && !this.keyable(found.runner, found.info))
+      throw new Refusal(409, `${HARNESS_NAMES[thread.harness]}’s API key isn’t there now`, 'no-key');
     const next = await this.begin(
       device,
       job.view.project,
       thread,
       found.runner,
+      job.auth,
       job.view.request,
       job.preset,
       attachmentIds,
@@ -1945,6 +2107,7 @@ export class Jobs implements AgentHooks {
     if (client.role !== 'runner' || !client.keyed) return;
     if (msg.type === 'harnesses') {
       this.reported.set(client, parseHarnesses(msg.list));
+      this.envKeysOf.set(client, parseEnvKeys(msg.envKeys));
       // the list said again after a run learned a harness's defaults: no look was made
       if (msg.from !== 'run') this.looked.set(client, Date.now());
       // Settings › Agent shows them as they are now
@@ -1961,6 +2124,7 @@ export class Jobs implements AgentHooks {
     if (msg.type === 'agent-harness') {
       const relay = parseHarnessEvent(msg);
       if (relay) {
+        if (relay.kind === 'key' && relay.state === 'done') this.keyKept(relay.harness as HarnessId);
         this.keepRelay(client, relay);
         this.o.live.toDevices({ type: 'agent-harness', ...relay });
       }
@@ -2048,6 +2212,7 @@ export class Jobs implements AgentHooks {
       model,
       effort: job.effort,
       ...usage,
+      auth: job.auth,
       at: Date.now(),
     });
   }
@@ -2219,7 +2384,10 @@ export class Jobs implements AgentHooks {
     effort: string;
     harnesses: HarnessInfo[];
     relays: Record<string, unknown>[];
-    usage: { days: number; rows: UsageSum[] };
+    usage: { days: number; rows: UsageSum[]; keys?: { since: number; rows: KeySpend[] } };
+    auths: Partial<Record<HarnessId, Auth>>;
+    /** The provider keys set in the environment of a runner, by name only: not used (they'd bill instead of a plan). */
+    envKeys?: string[];
   } {
     const now = Date.now();
     const relays: Record<string, unknown>[] = [];
@@ -2231,8 +2399,13 @@ export class Jobs implements AgentHooks {
       ...this.o.agentStore.settings(),
       harnesses: this.harnesses(),
       relays,
-      // what the requests used, added up by harness and model
-      usage: { days: USAGE_DAYS, rows: this.o.agentStore.usage(now - USAGE_DAYS * 86_400_000) },
+      // what the requests used, added up by harness and model; and on API keys, since the month began
+      usage: {
+        days: USAGE_DAYS,
+        rows: this.o.agentStore.usage(now - USAGE_DAYS * 86_400_000),
+        keys: { since: monthStart(now), rows: this.o.agentStore.keySpend(monthStart(now)) },
+      },
+      ...(this.envKeys().length ? { envKeys: this.envKeys() } : {}),
     };
   }
 
@@ -2289,16 +2462,25 @@ export class Jobs implements AgentHooks {
     const queue = this.queueView(project);
     // (the harness a request would get now: the one chosen, or the one the host would pick; none, null)
     let harness = runs.harness;
+    let auth: Auth = runs.auth ?? 'plan';
     try {
-      harness = this.pick(runs.harness).harness;
+      ({ harness, auth } = this.pick(runs.harness, runs.own, runs.auth));
     } catch {
       // (not available now: a request says why)
     }
     return {
       thread: this.o.threads.view(project),
       job: job?.view ?? null,
-      choice: runs.own && runs.harness ? { harness: runs.harness, model: runs.model, effort: runs.effort } : null,
-      runsWith: { harness, model: runs.model, effort: runs.effort },
+      choice:
+        runs.own && runs.harness
+          ? {
+              harness: runs.harness,
+              model: runs.model,
+              effort: runs.effort,
+              ...(runs.auth ? { auth: runs.auth } : {}),
+            }
+          : null,
+      runsWith: { harness, model: runs.model, effort: runs.effort, ...(auth === 'key' ? { auth } : {}) },
       queue,
       held: queue.length > 0 && !this.busyOn(project),
       asks: queue.length > 0 && !this.busyOn(project) && this.awaitingOn(project),
@@ -3025,6 +3207,7 @@ function turnExtra(job: AgentJob): string {
     harness: job.harness,
     ...(job.model ? { model: job.model } : {}),
     ...(job.effort ? { effort: job.effort } : {}),
+    ...(job.auth === 'key' ? { auth: 'key' as const } : {}),
     ...(job.context ? { context: job.context } : {}),
     ...(job.preset ? { preset: job.preset } : {}),
     ...(job.heard.length ? { heard: job.heard } : {}),
@@ -3071,12 +3254,14 @@ function jobFromTurn(
       harness,
       ...(extra.model ? { model: extra.model } : {}),
       ...(extra.effort ? { effort: extra.effort } : {}),
+      ...(extra.auth === 'key' ? { auth: 'key' as const } : {}),
       ...(extra.continues ? { continues: extra.continues } : {}),
     },
     thread: row.thread,
     harness,
     model: extra.model ?? '',
     effort: extra.effort ?? '',
+    auth: extra.auth === 'key' ? 'key' : 'plan',
     tokenHash: null,
     preset: extra.preset ?? null,
     asked: (extra.permission as Permission | undefined) ?? null,
@@ -3164,9 +3349,21 @@ export function parsePlayed(list: unknown[]): PlayedNote[] {
   return out;
 }
 
-/** Which report of a harness says most: found, then sealed, then signed in. */
+/** The start of this month in UTC, as the providers' own months go: a key's spending is said from there. */
+export function monthStart(now: number): number {
+  const d = new Date(now);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
+}
+
+/** The provider keys a runner says are set in its environment: their names, as env.ts lists them, and no more. */
+export function parseEnvKeys(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((k): k is string => typeof k === 'string' && /^[A-Z][A-Z0-9_]{2,39}$/.test(k)).slice(0, 10);
+}
+
+/** Which report of a harness says most: found, then sealed, then ready (signed in, or with an API key). */
 function rank(h: HarnessInfo): number {
-  return (h.found ? 4 : 0) + (h.sealed ? 2 : 0) + (h.signedIn !== false ? 1 : 0);
+  return (h.found ? 4 : 0) + (h.sealed ? 2 : 0) + (h.signedIn !== false || h.key ? 1 : 0);
 }
 
 /** Programs a brief might ask the user to run (as typed in a terminal: lower case). */

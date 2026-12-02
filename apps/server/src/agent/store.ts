@@ -15,6 +15,9 @@ import type { RequestContext, ScanPreset } from './prompt.ts';
 export type HarnessId = 'claude' | 'codex' | 'cursor' | 'antigravity';
 export const HARNESSES: readonly HarnessId[] = ['claude', 'codex', 'cursor', 'antigravity'];
 
+/** What a request is billed to: the harness's plan (its own sign-in), or the API key kept for it on the host. */
+export type Auth = 'plan' | 'key';
+
 export interface AgentSettings {
   enabled: boolean;
   /** null: whichever is available (Claude Code, then Codex, then Cursor, then Antigravity). */
@@ -22,6 +25,11 @@ export interface AgentSettings {
   /** Empty: the harness's own default. */
   model: string;
   effort: string;
+  /**
+   * Each harness's own choice of plan or API key (Settings › Agent's "Uses"), where one was made. A harness
+   * with only one of the two runs on that one, whatever this says.
+   */
+  auths: Partial<Record<HarnessId, Auth>>;
 }
 
 export interface DeviceRow {
@@ -76,6 +84,8 @@ export interface ThreadRow {
   own_harness?: HarnessId | null;
   own_model?: string | null;
   own_effort?: string | null;
+  /** And its plan or its API key (null: as Settings › Agent has it for the harness). */
+  own_auth?: Auth | null;
 }
 
 /** A request sent while another worked on its song: it's started when that one is done. */
@@ -113,6 +123,8 @@ export interface LegRow {
   told: string | null;
   /** Its workspace's name under the runner's folder for the agent (the thread's id for the conversation's first). */
   workspace: string;
+  /** What its session's last run was billed to (null: the plan, as every run was before keys). */
+  auth?: Auth | null;
   updated: number;
 }
 
@@ -137,6 +149,8 @@ export interface TurnExtra {
   harness?: HarnessId;
   model?: string;
   effort?: string;
+  /** On the harness's API key (none: its plan). */
+  auth?: 'key';
   /** What the studio showed as it was asked, and the preset it was (a scan's): to carry the request on. */
   context?: RequestContext;
   preset?: ScanPreset;
@@ -224,7 +238,20 @@ export interface UsageRow extends RunUsage {
   /** The model it ran with (the harness's default by name, when none was chosen and it lists one). */
   model: string;
   effort: string;
+  /** What it was billed to (the plan, unless said). */
+  auth?: Auth;
   at: number;
+}
+
+/** What requests on a harness's API key used since a time: their tokens, and their cost where every one said it. */
+export interface KeySpend {
+  harness: HarnessId;
+  requests: number;
+  input: number;
+  cached: number;
+  output: number;
+  /** US dollars at list prices; none when any of them didn't say (Codex, Antigravity count tokens only). */
+  cost?: number;
 }
 
 /** The requests that ran with one model and effort of a harness, added up. */
@@ -233,6 +260,25 @@ export interface UsageSum extends RunUsage {
   model: string;
   effort: string;
   requests: number;
+}
+
+/** Each harness's plan or key as kept (JSON), checked: only known harnesses and the two words. */
+export function parseAuths(raw: unknown): Partial<Record<HarnessId, Auth>> {
+  let v = raw;
+  if (typeof raw === 'string') {
+    try {
+      v = JSON.parse(raw);
+    } catch {
+      return {};
+    }
+  }
+  const out: Partial<Record<HarnessId, Auth>> = {};
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return out;
+  for (const id of HARNESSES) {
+    const a = (v as Record<string, unknown>)[id];
+    if (a === 'plan' || a === 'key') out[id] = a;
+  }
+  return out;
 }
 
 const KEEP_TURNS = 50;
@@ -333,8 +379,16 @@ export class AgentStore {
     const threadColumns = new Set(
       (this.db.prepare('PRAGMA table_info(agent_threads)').all() as { name: string }[]).map((c) => c.name),
     );
-    for (const column of ['own_harness', 'own_model', 'own_effort'])
+    for (const column of ['own_harness', 'own_model', 'own_effort', 'own_auth'])
       if (!threadColumns.has(column)) this.db.exec(`ALTER TABLE agent_threads ADD COLUMN ${column} TEXT`);
+    // added with API keys: each harness's plan or key, what a leg's session was billed to, what a
+    // request was billed to and what it cost (nullable: a version from before them still writes here)
+    const has = (table: string) =>
+      new Set((this.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name));
+    if (!has('agent_settings').has('auths')) this.db.exec('ALTER TABLE agent_settings ADD COLUMN auths TEXT');
+    const usageColumns = has('agent_usage');
+    if (!usageColumns.has('auth')) this.db.exec('ALTER TABLE agent_usage ADD COLUMN auth TEXT');
+    if (!usageColumns.has('cost')) this.db.exec('ALTER TABLE agent_usage ADD COLUMN cost REAL');
     // added with the queue: the requests sent while another worked on their song, in the order sent
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS agent_queue (
@@ -369,31 +423,36 @@ export class AgentStore {
         INSERT OR IGNORE INTO agent_legs (thread, harness, session, seen_doc, seen_revision, workspace, updated)
         SELECT id, harness, session, seen_doc, seen_revision, id, updated FROM agent_threads WHERE current = 1;
       `);
+    if (!has('agent_legs').has('auth')) this.db.exec('ALTER TABLE agent_legs ADD COLUMN auth TEXT');
     // (the turns that weren't over when HO[LO] stopped are seen to as it starts: Jobs.recover)
   }
 
   // ---- settings ----
 
   settings(): AgentSettings {
-    const row = this.db.prepare('SELECT enabled, harness, model, effort FROM agent_settings WHERE id = 1').get() as {
+    const row = this.db
+      .prepare('SELECT enabled, harness, model, effort, auths FROM agent_settings WHERE id = 1')
+      .get() as {
       enabled: number;
       harness: string | null;
       model: string;
       effort: string;
+      auths: string | null;
     };
     return {
       enabled: row.enabled === 1,
       harness: HARNESSES.includes(row.harness as HarnessId) ? (row.harness as HarnessId) : null,
       model: row.model,
       effort: row.effort,
+      auths: parseAuths(row.auths),
     };
   }
 
   setSettings(patch: Partial<AgentSettings>): AgentSettings {
     const next = { ...this.settings(), ...patch };
     this.db
-      .prepare('UPDATE agent_settings SET enabled = ?, harness = ?, model = ?, effort = ? WHERE id = 1')
-      .run(next.enabled ? 1 : 0, next.harness, next.model, next.effort);
+      .prepare('UPDATE agent_settings SET enabled = ?, harness = ?, model = ?, effort = ?, auths = ? WHERE id = 1')
+      .run(next.enabled ? 1 : 0, next.harness, next.model, next.effort, JSON.stringify(parseAuths(next.auths)));
     return this.settings();
   }
 
@@ -559,10 +618,22 @@ export class AgentStore {
   }
 
   /** A thread's own choice of what it runs with; null: it follows Settings › Agent again. */
-  setChoice(id: string, choice: { harness: HarnessId; model: string; effort: string } | null): void {
+  setChoice(
+    id: string,
+    choice: { harness: HarnessId; model: string; effort: string; auth?: Auth | null } | null,
+  ): void {
     this.db
-      .prepare('UPDATE agent_threads SET own_harness = ?, own_model = ?, own_effort = ?, updated = ? WHERE id = ?')
-      .run(choice?.harness ?? null, choice?.model ?? null, choice?.effort ?? null, Date.now(), id);
+      .prepare(
+        'UPDATE agent_threads SET own_harness = ?, own_model = ?, own_effort = ?, own_auth = ?, updated = ? WHERE id = ?',
+      )
+      .run(
+        choice?.harness ?? null,
+        choice?.model ?? null,
+        choice?.effort ?? null,
+        choice?.auth ?? null,
+        Date.now(),
+        id,
+      );
   }
 
   // ---- legs: each harness's own part in a conversation ----
@@ -584,13 +655,23 @@ export class AgentStore {
     const updated = Date.now();
     this.db
       .prepare(
-        `INSERT INTO agent_legs (thread, harness, session, seen_doc, seen_revision, told, workspace, updated)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO agent_legs (thread, harness, session, seen_doc, seen_revision, told, workspace, auth, updated)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (thread, harness) DO UPDATE SET
            session = excluded.session, seen_doc = excluded.seen_doc, seen_revision = excluded.seen_revision,
-           told = excluded.told, workspace = excluded.workspace, updated = excluded.updated`,
+           told = excluded.told, workspace = excluded.workspace, auth = excluded.auth, updated = excluded.updated`,
       )
-      .run(leg.thread, leg.harness, leg.session, leg.seen_doc, leg.seen_revision, leg.told, leg.workspace, updated);
+      .run(
+        leg.thread,
+        leg.harness,
+        leg.session,
+        leg.seen_doc,
+        leg.seen_revision,
+        leg.told,
+        leg.workspace,
+        leg.auth ?? null,
+        updated,
+      );
     return { ...leg, updated };
   }
 
@@ -605,9 +686,9 @@ export class AgentStore {
   addUsage(u: UsageRow): void {
     this.db
       .prepare(
-        'INSERT OR REPLACE INTO agent_usage (job, harness, model, effort, input, cached, output, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        'INSERT OR REPLACE INTO agent_usage (job, harness, model, effort, input, cached, output, at, auth, cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       )
-      .run(u.job, u.harness, u.model, u.effort, u.input, u.cached, u.output, u.at);
+      .run(u.job, u.harness, u.model, u.effort, u.input, u.cached, u.output, u.at, u.auth ?? 'plan', u.cost ?? null);
     this.db.prepare('DELETE FROM agent_usage WHERE at < ?').run(u.at - KEEP_USAGE_MS);
   }
 
@@ -623,6 +704,24 @@ export class AgentStore {
       )
       .all(since) as unknown as UsageSum[];
     return rows.filter((r) => HARNESSES.includes(r.harness));
+  }
+
+  /**
+   * What the requests on each harness's API key used since a time (the month's start): added up, with
+   * their cost where every one of them said one.
+   */
+  keySpend(since: number): KeySpend[] {
+    const rows = this.db
+      .prepare(
+        `SELECT harness, COUNT(*) AS requests, SUM(input) AS input, SUM(cached) AS cached, SUM(output) AS output,
+                SUM(cost) AS cost, COUNT(cost) AS costed
+         FROM agent_usage WHERE at >= ? AND auth = 'key'
+         GROUP BY harness ORDER BY harness`,
+      )
+      .all(since) as unknown as (KeySpend & { costed: number; cost: number | null })[];
+    return rows
+      .filter((r) => HARNESSES.includes(r.harness))
+      .map(({ costed, cost, ...r }) => (costed === r.requests && cost !== null ? { ...r, cost } : r));
   }
 
   // ---- turns: what the bar shows of a thread ----

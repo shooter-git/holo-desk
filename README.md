@@ -113,9 +113,11 @@ song without, keep the one you like. The line above the conversation says what i
 much of that account's allowance is left. What matters about it:
 
 - **It's off by default**, and while it's off nothing in the studio mentions it.
-- **It uses an AI subscription you already have**: your own Claude Code, Codex, Cursor or Antigravity,
-  installed on the computer that runs HO[LO] and signed in as you. HO[LO] has no AI service of its own
-  and no API keys.
+- **It uses an AI subscription you already have, or an API key**: your own Claude Code, Codex, Cursor or
+  Antigravity, installed on the computer that runs HO[LO] and signed in as you, on its plan; or, for
+  Claude Code, Codex and Antigravity, an Anthropic, OpenAI or Gemini API key you add in Settings › Agent,
+  kept on that computer only. You choose which each uses, and when one runs out the conversation offers
+  the other. HO[LO] has no AI service of its own.
 - **It can only touch the open song.** No files, no shell, no web. Everything it does for one request
   is a single step you can undo.
 - **You press play.** It doesn't start playback or move your view unless that's what you asked for.
@@ -479,7 +481,7 @@ turn it on in **Settings › Agent**, and while it's off nothing in the studio m
    (it says what runs, and where). One you install yourself in a terminal shows up with **Look
    again**, or, if it went somewhere the runner doesn't look, once you run `pnpm run runner-service on`
    again. Each harness is a line with a button to pick it: the one in use is lit and says **In use**,
-   and one that's signed out can't be picked until you sign it in.
+   and one that's signed out can't be picked until you sign it in, or add an API key for it (below).
 2. **The runner going there**: `pnpm runner`, the one that also renders [creations](docs/creations.md);
    on Linux, `pnpm run runner-service on` keeps it running as a service.
 3. **Pair your first device.** In an installed copy, the window **HO[LO] Desk** opens from the Start menu or
@@ -514,7 +516,24 @@ Folded, the line shows the one limit that counts, as a small bar (or its plan, o
 not installed); its arrow opens it to its version, its sign-in and updates, every limit with when it
 starts again (the week and the five hours, a model family's own week where the vendor keeps one, and for
 Antigravity one set for its own models and one for the others it serves), and what your requests
-through HO[LO] used in the last 30 days, by model and effort. Claude Code's limits and models are read
+through HO[LO] used in the last 30 days, by model and effort.
+
+**An API key beside the plan.** Claude Code, Codex and Antigravity can also run on an API key: an
+Anthropic, OpenAI or Gemini key you paste on the harness's line in Settings › Agent (**Add an … API key**).
+It's kept on the computer that runs HO[LO], in a file only your account there can read, and goes nowhere but
+to its provider: HO[LO] shows only its last four characters, and never stores it anywhere else. It can be
+added only from a page that came over https or from that computer itself (a key sent over plain http across
+your network could be read on the way). **Uses: Its plan | API key** says which each harness's requests are
+billed to; what you choose is what runs, and a plan whose sign-in lapses is never swapped for spending the
+key. On a key, the line says what it spent through HO[LO] since the 1st of the month (in dollars for Claude
+Code, which reports them; in tokens for the others, with a link to the provider's own usage page). Set a
+monthly spending limit with the provider: HO[LO] has no cap of its own. When a key runs out of credit, or a
+plan out of usage, the conversation offers to carry on with the same harness's other half, or another
+harness, a model and an effort (**Continue with…**, below). Cursor runs on its own plan only: its key is
+just another sign-in to the same Cursor account. In a terminal on that computer, `holo agent key set
+claude` keeps a key the same way (asked for and never shown), and `holo agent uses claude key` chooses it.
+A key set in HO[LO]'s environment (a `.env`) isn't used: a harness runs on its sign-in, or a key added
+here. Claude Code's limits and models are read
 as it starts, so they show before a first request. That's how you tell when to switch harness or
 model. Switching keeps the song's conversation: the harness you move to is told what was asked and
 answered so far, and one you go back to carries on where it left off, told what it missed. Cursor
@@ -819,7 +838,7 @@ With **Tell me outside HO[LO]** on, a short notice of each reply (and of a bounc
 (Apple's, Google's, Mozilla's or Microsoft's), encrypted so only the device can read it. The agent is
 off unless you turn it on, and off, no harness is run and nothing is looked up for it. On, it runs your own Claude Code, Codex, Cursor or Antigravity, which sends what
 it reads (the song, a scanned page, a file you attached) to Anthropic, OpenAI, Cursor or Google as any session
-of yours does, as you, and only the devices you've allowed can ask it anything. The recognition engines that read
+of yours does, as you (on your plan, or on the API key you added), and only the devices you've allowed can ask it anything. The recognition engines that read
 scans run on this computer, in a container with no way out to the internet. HO[LO] binds to
 `127.0.0.1`: other devices reach it only when you open it to them, on your own tailnet (`pnpm tailnet
 on`), on your local network (`pnpm lan on`, for as long as it's on), or under a name you list in

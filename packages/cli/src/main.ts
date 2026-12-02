@@ -373,6 +373,9 @@ Files and creations
   holo tailnet on|off|status          HO[LO] on your tailnet for your other devices, over HTTPS (Tailscale)
   holo pair                           a code (and a link) that pairs a phone or computer with the agent in
                                       Settings › Agent: run it on the computer HO[LO] runs on
+  holo agent [key set|remove HARNESS | uses HARNESS plan|key]
+                                      the agent's API keys, kept on this computer, and what each harness's
+                                      requests are billed to (its plan or its key): holo agent help
   holo render-audio [--session FILE] [--out FILE.wav] [--rate 44100] [--format float|24] [--from 9 --to 17]
                     [--no-finish] [--no-loop] [--all-samples] [--stems [--by stacks] --out DIR|FILE.zip]
                                       the song rendered headless by HO[LO]'s engine, exactly as the studio
@@ -1283,6 +1286,16 @@ async function main(): Promise<void> {
     case 'pair': {
       const { pair } = await import('./pair.ts');
       await pair(BASE, resolve(dirname(fileURLToPath(import.meta.url)), '../../..'));
+      return;
+    }
+
+    case 'agent': {
+      // the in-app agent's API keys and plans, on the computer its runner runs on
+      const { agentCommand } = await import('./agent-cli.ts');
+      process.exitCode = await agentCommand(argv, {
+        base: BASE,
+        repo: resolve(dirname(fileURLToPath(import.meta.url)), '../../..'),
+      });
       return;
     }
 

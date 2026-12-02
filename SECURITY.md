@@ -85,10 +85,36 @@ keeps it to the open song:
 - **Antigravity and Google's terms.** Google's Antigravity terms (clause 6, and the FAQ) allow another
   app to run the unmodified `agy` in headless mode. They forbid using its credentials in other software,
   modifying it or using it as a raw model proxy, and sharing one person's plan among several people.
-  HO[LO] runs the official program unmodified, never reads its sign-in, and uses the subscription sign-in
-  only (no API key is passed). Every device allowed to use a host's agent runs on that host's sign-in.
+  HO[LO] runs the official program unmodified, never reads its sign-in, and on its plan uses the
+  subscription sign-in only (no API key is passed); on a Gemini API key the user added (below), the key,
+  with no sign-in in its home and no keyring reachable. Every device allowed to use a host's agent runs on
+  that host's sign-in or key.
   The sign-in has the `cloud-platform` scope; on a host without a keyring it's a file in `~/.gemini`, as
   Antigravity keeps it in a terminal.
+- **API keys.** A harness may run on a model provider's API key instead of its plan: Claude Code an
+  Anthropic key, Codex an OpenAI key, Antigravity a Gemini key (Cursor takes none).
+  - **Where it's kept.** Only on the runner's computer, in HO[LO]'s own folder (`agent-keys.json` under
+    the installed copy's folder, else `~/.local/share/holo`, `~/Library/Application Support/HOLO` or
+    `%LOCALAPPDATA%\HOLO`). The file is written whole and renamed into place, with only its user's
+    rights (0600; on Windows the folder's, the user's own). It's never in the server's data folder, its
+    database or their backups, a song file, the studio's storage, or a log. What leaves that computer
+    about a key is its last four characters.
+  - **How it gets there.** From Settings › Agent, an allowed device's page sends it once to the server,
+    which hands it to the runner over its own connection (`agent-key`) and keeps nothing. The server
+    takes it only from a page whose origin is https or the host itself (localhost: what the browser
+    counts as a secure context), never plain http across a network, where it could be read on the way;
+    that's as far as the browser's own connection goes, so a proxy that ends https on another computer
+    should be one the host trusts. A runner takes keys only when its own way to the server is https or
+    the same computer (`caps.keys`). `holo agent key set` writes the file directly on that computer,
+    asked for at the terminal without echo (or piped in), never as an argument.
+  - **Where it goes.** Only into the environment of a run on that key, of that harness. A plan's run never
+    gets one: provider keys and provider addresses set where the runner starts (a `.env`) aren't passed to
+    any harness, and Claude Code's run is stopped if its init says it would bill a key on the plan, or not
+    the key on a key. HO[LO]'s MCP server drops any provider key it's handed, and errors say anything
+    shaped like a key as `…`. Only a key's shape is checked: HO[LO] calls no provider's service.
+  - **What it costs.** HO[LO] sums what the requests on a key used through it this month, and has no cap:
+    set a spending limit with the provider. What's chosen (Uses, or the song's own choice) is what runs:
+    a plan whose sign-in lapsed is refused, never swapped for spending the key.
 - **Scope.** The agent works on the open song only. It can't change HO[LO]'s code, holo-packs,
   `packs.lock.json`, a creation's code or engine, or any file; asked to, it writes a brief for the user
   to paste into their own coding agent in that repository. A brief is only for such a change: asked to

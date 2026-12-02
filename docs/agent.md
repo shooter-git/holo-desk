@@ -225,9 +225,27 @@ whether it's opened or not. Through a harness's whole life:
 3. **Signed out**: **Sign in**, whatever the seal (a harness that can't be sealed keeps Sign in, and says
    why it can't be used). The sign-in is each harness's own relay: Claude Code's page and a pasted code,
    Codex's page and a one-time code, Cursor's page while it waits, Google's page and a pasted code for
-   Antigravity. A harness signed out can't be picked.
-4. **Signed in**: it can be picked, and the one the agent runs with is (**In use**): the one chosen,
-   or with none chosen the first that can be limited to HO[LO]'s tools, as the server picks it.
+   Antigravity. A harness signed out can't be picked, unless it has an API key (below).
+4. **Signed in** (or with an API key): it can be picked, and the one the agent runs with is (**In use**):
+   the one chosen, or with none chosen the first that can be limited to HO[LO]'s tools, as the server
+   picks it.
+
+**An API key beside the plan** (`HarnessKey` in `AgentSettings.tsx`, its rules in `harness-keys.ts`).
+Opened, a harness that takes a key (Claude Code, Codex, Antigravity) has:
+- **Uses: Its plan | API key**: what its requests are billed to (`PUT /settings {auths}`). The half that
+  can't be had is greyed, with why. What's chosen is what runs, or the request is refused; with nothing
+  chosen, the plan where it's signed in, else the key.
+- **Its key**, by its last four characters (`…Qx4F`), with **Replace** and **Remove** (asked first), what
+  the requests on it spent through HO[LO] since the 1st of the month (UTC: dollars where the harness says
+  them, else tokens), and where its provider says what's left. Or **Add an Anthropic / OpenAI / Gemini API
+  key**: a password field, Save and Cancel, where the provider makes keys, and a word to set a monthly
+  spending limit there. It closes once the runner says it kept the key (`agent-harness {kind:'key'}`), or
+  says why not. A page the browser doesn't count as secure (`isSecureContext`: not https, nor the host's
+  own computer) says to add it from one that is instead, as the server would refuse it.
+
+Cursor says it runs on its own plan only. A harness signed out with a key folds to **API key** and what it
+spent; its states say **API key**, or **Plan and API key**. Provider keys set where HO[LO] runs, and not
+used, are named over the list (`envKeys`).
 5. **Update** when a newer version is out; it asks first ("This updates the *Harness* your terminal
    uses too, to *x.y*"), then shows its lines. The runner looks again before it says `done`, so the new
    version's models and efforts show with it. **Up to date** otherwise.

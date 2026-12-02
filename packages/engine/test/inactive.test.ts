@@ -18,7 +18,7 @@ const SR = 48000;
 
 /**
  * Bass and Keys (synths) with a bar of notes each; Strings (a pack instrument) and Vox (a recording)
- * whose sounds the source below doesn't have, and a Space Designer and a Drum Replacer on Strings.
+ * whose sounds the source below doesn't have, and a Convolution Reverb and a Drum Replacer on Strings.
  */
 function song(): Project {
   const p = newProject('Parked');

@@ -404,7 +404,7 @@ export function PianoRoll() {
           ctx.fillStyle = 'rgba(255,255,255,0.22)';
           ctx.fillRect(x + 1, y + 1, Math.max(1, nw - 2), 1);
         }
-        // the velocity, as a line inside the note (as Logic draws it)
+        // the velocity, as a line inside the note
         if (nw > 10 && nh > 6) {
           ctx.fillStyle = 'rgba(0,0,0,0.35)';
           ctx.fillRect(x + 2, y + nh / 2 - 0.5, Math.max(2, (nw - 4) * (n.v / 127)), 1);

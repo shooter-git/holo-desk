@@ -9,8 +9,8 @@
  *  - a velocity can be given per note: E4:2@96
  *  - a sharp or flat is kept as written on the score (Bb4 stays B♭, A#4 stays A♯)
  *
- * Note names are scientific pitch (middle C, MIDI 60, is C4) unless you ask for Logic's naming,
- * where middle C is C3.
+ * Note names are scientific pitch (middle C, MIDI 60, is C4) unless you ask for middle C to be
+ * named C3.
  */
 import type { Note } from './types.ts';
 

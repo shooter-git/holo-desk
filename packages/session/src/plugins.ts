@@ -134,7 +134,7 @@ const voice = (id: string, name: string, def: number): ParamDef => ({
   unit: 'steps',
 });
 
-/** Space Designer's generated spaces, in its menu's order (the engine makes them: @holo/engine spaces.ts). */
+/** Convolution Reverb's generated spaces, in its menu's order (the engine makes them: @holo/engine spaces.ts). */
 export const SPACE_NAMES = [
   'room',
   'chamber',
@@ -153,7 +153,7 @@ export const SPACE_NAMES = [
 /** The space index that means "the impulse response file in its settings". */
 export const SPACE_FILE = SPACE_NAMES.length;
 
-/** The Space menu Space Designer and Shimmer share: the generated spaces, then a response file. */
+/** The Space menu Convolution Reverb and Shimmer share: the generated spaces, then a response file. */
 const spaceParam = (def: string): ParamDef => ({
   id: 'space',
   name: 'Space',
@@ -1229,7 +1229,7 @@ export const PLUGINS: PluginDef[] = [
   },
   {
     type: 'space',
-    name: 'Space Designer',
+    name: 'Convolution Reverb',
     kind: 'audio',
     category: 'Reverb',
     description:
@@ -1698,7 +1698,7 @@ export const PLUGINS: PluginDef[] = [
     kind: 'audio',
     category: 'Distortion',
     description:
-      "A guitar or bass amplifier and its speaker cabinet: a preamp of valve stages (Clean, Crunch, Lead, Bass), tone controls, a power amp that gives under load, and a cabinet with a microphone you can move from the cone's center (bright) to its edge (dark). Gate quietens the hum between notes. With Cabinet off, a Space Designer after it can play a cabinet's own response.",
+      "A guitar or bass amplifier and its speaker cabinet: a preamp of valve stages (Clean, Crunch, Lead, Bass), tone controls, a power amp that gives under load, and a cabinet with a microphone you can move from the cone's center (bright) to its edge (dark). Gate quietens the hum between notes. With Cabinet off, a Convolution Reverb after it can play a cabinet's own response.",
     params: [
       choice('model', 'Model', AMP_MODELS),
       pct('gain', 'Gain', 50),

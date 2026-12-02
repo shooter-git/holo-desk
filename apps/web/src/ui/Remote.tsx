@@ -1,7 +1,7 @@
 /**
- * HO[LO] Remote: the phone by your instruments, driving the studio open on another device (as Logic
- * Remote drives Logic). The display, the transport, the tracks and their faders, a keyboard and pads
- * that play into the studio, and the song's markers. It plays no sound itself.
+ * HO[LO] Remote: the phone by your instruments, driving the studio open on another device. The
+ * display, the transport, the tracks and their faders, a keyboard and pads that play into the studio,
+ * and the song's markers. It plays no sound itself.
  */
 import {
   barToTick,

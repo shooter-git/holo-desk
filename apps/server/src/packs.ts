@@ -96,7 +96,7 @@ export interface Pack {
   /** Folder of the sample files, relative to the pack's folder. */
   root: string;
   instruments: PackInstrument[];
-  /** Impulse responses for Space Designer (WAV: 1, 2 or 4 channels), under the root. */
+  /** Impulse responses for Convolution Reverb (WAV: 1, 2 or 4 channels), under the root. */
   impulses?: { name: string; title?: string; file: string; seconds?: number }[];
   /** What it is, in a line (a palette's). */
   description?: string;

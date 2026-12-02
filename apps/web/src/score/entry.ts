@@ -523,7 +523,7 @@ export class Entry {
     if (e.ctrlKey || e.metaKey) return false;
     const k = e.key;
     const lower = k.length === 1 ? k.toLowerCase() : k;
-    // Musical Typing plays notes into the score itself (as a MIDI keyboard does)
+    // Keyboard Piano plays notes into the score itself (as a MIDI keyboard does)
     if (store.get().typing && /^[a-z;']$/.test(lower) && !'.0123456789'.includes(lower)) return false;
     if (e.shiftKey && !e.altKey && (lower === 'l' || lower === 'q')) {
       if (lower === 'l') this.lyrics();

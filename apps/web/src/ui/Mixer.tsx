@@ -2332,7 +2332,7 @@ function WowDrift({ target, plugin }: { target: string; plugin: Plugin }) {
   );
 }
 
-/** Space Designer's (or Shimmer's) space: a generated one, or a pack's response file. */
+/** Convolution Reverb's (or Shimmer's) space: a generated one, or a pack's response file. */
 function SpacePicker({ target, plugin }: { target: string; plugin: Plugin }) {
   const packs = useSyncExternalStore(
     (fn) => library.subscribe(fn),
@@ -2480,7 +2480,10 @@ function KitPicker({ target, plugin }: { target: string; plugin: Plugin }) {
   );
 }
 
-/** Space Designer's and Shimmer's knobs: the space has its own menu, and a file's response has no variation or decay. */
+/**
+ * Convolution Reverb's and Shimmer's knobs: the space has its own menu, and a file's response has no
+ * variation or decay.
+ */
 function spaceKnob(type: string, id: string, params: Record<string, number>): boolean {
   if (id === 'space') return false;
   const file = Math.round(paramValue(type, params, 'space')) >= SPACE_FILE;

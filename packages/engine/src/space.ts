@@ -1,5 +1,5 @@
 /**
- * Space Designer: convolution with a space, generated from a design (spaces.ts) or read from a file
+ * Convolution Reverb: a space, generated from a design (spaces.ts) or read from a file
  * ("pack/name"), with pre-delay, the paths' cross-bleed, a low and a high cut on the wet sound, and
  * wet and dry levels. The response itself is prepared away from the audio thread and handed over by
  * key; until it arrives the plugin passes only its dry signal.
@@ -10,13 +10,13 @@ import { Biquad, dbToGain } from './dsp.ts';
 import { resample } from './resample.ts';
 import type { DecodedAudio } from './wav.ts';
 
-/** What a Space Designer needs, in the form the engine is handed it by. */
+/** What a Convolution Reverb needs, in the form the engine is handed it by. */
 export type ImpulseSource =
   | { kind: 'space'; name: string; seed: number; decay: number }
   | { kind: 'file'; pack: string; name: string };
 
 /**
- * The response a Space Designer's (or a Shimmer's) settings ask for, and the key it's handed over by
+ * The response a Convolution Reverb's (or a Shimmer's) settings ask for, and the key it's handed over by
  * at a rate; `nextSeed` asks for another of the same kind (a Shimmer's later generations).
  */
 export function impulseFor(

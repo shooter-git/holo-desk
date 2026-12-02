@@ -1,6 +1,6 @@
 /**
  * View: show or hide the parts of the studio (panes, what the tracks and regions show, the mixer
- * strips' sections, the control bar's items), as Logic's View menu and its Customize Control Bar do.
+ * strips' sections, the control bar's items).
  * The eye's menu in the control bar and Settings › View show the same options; each device remembers
  * its own choice.
  */

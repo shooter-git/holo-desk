@@ -133,7 +133,7 @@ const FORGET_AFTER = 30_000;
 
 /**
  * What waits out that grace besides samplers, by its key under a prefix no sampler key has: a hall
- * (a Space Designer's or Shimmer's response) no plugin plays, a Performance instrument no part plays.
+ * (a Convolution Reverb's or Shimmer's response) no plugin plays, a Performance instrument no part plays.
  */
 const HALL = '\u0000hall:';
 const PERFORMANCE = '\u0000performance:';
@@ -331,7 +331,7 @@ export class AudioEngine {
   } | null = null;
   /** The recording the region shown in the Notes view plays: held by the patch workers, for a drag's patches. */
   private previewBase: { key: string; base: PatchJob['base'] } | null = null;
-  /** Space Designer responses the audio thread has (or is being given), by key. */
+  /** Convolution Reverb responses the audio thread has (or is being given), by key. */
   private impulsesSent = new Set<string>();
   private sentInputs = '';
   /** The track list the inputs were last worked out from. */
@@ -1351,7 +1351,7 @@ export class AudioEngine {
   }
 
   /**
-   * Space Designer's spaces: made (or read) in a worker, then handed to the audio thread. One no
+   * Convolution Reverb's spaces: made (or read) in a worker, then handed to the audio thread. One no
    * plugin plays any more isn't made if it's still waiting, and is let go after a grace if it was.
    */
   private syncImpulses(project: Project): void {
@@ -1875,7 +1875,7 @@ export class AudioEngine {
     if (ctx?.setSinkId) await ctx.setSinkId(deviceId);
   }
 
-  /** Logic's Low Latency Mode: plugins that would delay what you play (the limiter's look-ahead) don't. */
+  /** Low Latency Mode: plugins that would delay what you play (the limiter's look-ahead) don't. */
   setLowLatency(on: boolean): void {
     this.lowLatency = on;
     this.post({ type: 'lowLatency', on });

@@ -2857,7 +2857,7 @@ export function findRegion(project: Project, regionId: string): { track: Track; 
   return null;
 }
 
-/** A region covering a bar, on a track, at a tick (Logic: click with the pencil). */
+/** A region covering a bar, on a track, at a tick (a click with the pencil). */
 export function createRegionAt(trackId: string, tick: number, bars = 1): Region | null {
   const p = store.get().project;
   if (!p) return null;

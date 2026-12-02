@@ -31,7 +31,7 @@ import { Vocoder } from './vocoder.ts';
 
 export interface Host {
   sr: number;
-  /** A prepared impulse response by key (Space Designer's), once it has been handed over. */
+  /** A prepared impulse response by key (Convolution Reverb's), once it has been handed over. */
   impulse(key: string): PreparedImpulse | undefined;
   /** Low Latency Mode: plugins that delay the sound (the limiter's look-ahead) don't, while it's on. */
   lowLatency: boolean;

@@ -16,7 +16,7 @@
  *                                installing HO[LO]'s packs never touches it; its samples are hard-linked into the
  *                                data folder when they can be
  *   import A.exs [B.exs…] [--name N] [--id ID] [--license L]
- *                                Logic's sampler instruments (EXS), exactly those: each an instrument, its
+ *                                EXS sampler instruments, exactly those: each an instrument, its
  *                                samples found where they are now
  *   import … --trim [--trim-floor DB] [--trim-cap S] [--trim-fade S]
  *                                keep notes shorter than their files, so a big library fits in a device's memory:

@@ -177,7 +177,13 @@ async function ops(project: Project, list: Op[], label: string): Promise<void> {
 
 // ---- helpers ----
 
-const names = (): MiddleC => (flag('names') === 'logic' ? 'C3' : 'C4');
+/** How notes are named: --names c3 (middle C is C3), else scientific (middle C is C4). */
+const names = (): MiddleC => {
+  const n = flag('names')?.toUpperCase();
+  if (n === 'C3') return 'C3';
+  if (n === undefined || n === 'C4') return 'C4';
+  throw new Error('--names takes c3 (middle C is C3) or c4 (middle C is C4, the default)');
+};
 
 function unitTicks(): number {
   const u = flag('unit') ?? '1/8';
@@ -281,7 +287,7 @@ const HELP = `holo: HO[LO] Desk from the command line (server: ${BASE})
 Seeing
   holo status                         the studio: song, playhead, selection, MIDI devices, latency
   holo songs                          every song
-  holo show [--track T] [--from 9] [--to 17] [--names logic]
+  holo show [--track T] [--from 9] [--to 17] [--names c3]
                                       the song, or a track's notes bar by bar
   holo score show [--part P1] [--bars 5-8]   the song as a score, bar by bar (holo score help for more)
   holo instruments                    built-in presets and every sample-pack instrument
@@ -332,7 +338,7 @@ Writing (positions are bar.beat.sixteenth: 14, 14.3, 14.3.2; notes as "D5:1 B5:2
 In the studio, live
   holo play [--from 9] | holo stop | holo loop 9 17 | holo loop off | holo locate 9
   holo loop --play-from top|playhead  where Play starts while the cycle is on, in the open studio: its top
-                                      every time (the default: Record too; Logic's way, drawn teal) or the
+                                      every time (the default: Record too; drawn teal) or the
                                       playhead (drawn yellow)
   holo audition [--track T] [--bpm 90] [--unit 1/8] "NOTES"   play notes now (not recorded)
   holo listen [--seconds 8]           what you play in the next few seconds, as notes
@@ -392,7 +398,7 @@ Experiences (a new project whose music is made here and built by the project its
 ${TOOL_HELP}
 
 Every change is one undo step in the studio, labeled "${AUTHOR}: …". --song ID picks a song other than the open one.
-Note names are scientific (middle C = C4 = MIDI 60) unless --names logic (middle C = C3).`;
+Note names are scientific (middle C = C4 = MIDI 60) unless --names c3 (middle C = C3).`;
 
 async function main(): Promise<void> {
   switch (command) {
@@ -419,7 +425,7 @@ async function main(): Promise<void> {
         `  selected track: ${s.selection.track ?? 'none'}; ${s.selection.regions.length} region(s), ${s.selection.notes} note(s) selected`,
       );
       console.log(
-        `  the studio names middle C ${s.middleC}${s.middleC === 'C3' ? ' (Logic): add --names logic to match it' : ''}`,
+        `  the studio names middle C ${s.middleC}${s.middleC === 'C3' ? ': add --names c3 to match it' : ''}`,
       );
       console.log(
         `  MIDI in: ${s.midiPorts.length ? s.midiPorts.join(', ') : 'none'} · output latency ${s.latencyMs ?? '?'} ms`,

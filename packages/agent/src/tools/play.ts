@@ -131,7 +131,7 @@ export const listen: Tool = {
   name: 'listen',
   kind: 'play',
   summary: ({ middleC }) =>
-    `Listen to what the user plays now on a MIDI keyboard or controller (or Musical Typing), until they stop for "quiet" seconds, press Done, or "max" seconds pass in all; the studio shows them it's listening, with a Done button. Each call listens for up to 40 seconds: while they're still playing it answers "Still listening", and you call listen again at once (no arguments needed) to hear the rest of the same listen. When it ends it returns every note: name (middle C is ${middleC}), MIDI number, velocity, where it fell in the song (bar.beat.sixteenth.tick, if the song was playing) or its time from the start, and length in ms; then its tempo, meter and key in a line. Singing or an acoustic instrument isn't heard here: ask_permission with "microphone" lets them record it.`,
+    `Listen to what the user plays now on a MIDI keyboard or controller (or the computer keyboard, Keyboard Piano), until they stop for "quiet" seconds, press Done, or "max" seconds pass in all; the studio shows them it's listening, with a Done button. Each call listens for up to 40 seconds: while they're still playing it answers "Still listening", and you call listen again at once (no arguments needed) to hear the rest of the same listen. When it ends it returns every note: name (middle C is ${middleC}), MIDI number, velocity, where it fell in the song (bar.beat.sixteenth.tick, if the song was playing) or its time from the start, and length in ms; then its tempo, meter and key in a line. Singing or an acoustic instrument isn't heard here: ask_permission with "microphone" lets them record it.`,
   args: [
     {
       name: 'max',

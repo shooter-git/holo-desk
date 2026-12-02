@@ -133,7 +133,7 @@ function ownPack(dataDir: string, name = 'Test Pack'): OwnPackNames {
 
 /**
  * A song playing a pack of your own every way a song can: an instrument, an articulation's, a drum kit
- * (and a Drum Replacer's), a Space Designer's response; with effects and automation; and, if asked, one
+ * (and a Drum Replacer's), a Convolution Reverb's response; with effects and automation; and, if asked, one
  * of HO[LO]'s packs too.
  */
 function songOf(p: OwnPackNames, o: { catalog?: string } = {}): Project {

@@ -320,7 +320,7 @@ export function commandTable(s: BarState, act: Actions): Command[] {
           ? 'Cycle: Play starts where the playhead is'
           : 'Cycle: Play starts at the top of the cycle',
       group: 'Transport',
-      also: 'loop locator logic return start beginning teal yellow',
+      also: 'loop locator return start beginning teal yellow',
       available: song,
       run: () => act.set({ cycleFrom: s.cycleFrom === 'top' ? 'playhead' : 'top' }),
     },
@@ -395,7 +395,7 @@ export function commandTable(s: BarState, act: Actions): Command[] {
     },
     {
       id: 'typing',
-      title: 'Musical Typing',
+      title: 'Keyboard Piano',
       group: 'Windows',
       keys: 'Ctrl K',
       also: 'computer keyboard piano',

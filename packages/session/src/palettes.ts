@@ -38,7 +38,7 @@ export type SoundInstrument = { pack: string; name: string } | { synth: string; 
 export interface SoundEffect {
   type: string;
   params?: Record<string, number>;
-  /** Settings that aren't numbers (a Space Designer's response file: "pack/name"). */
+  /** Settings that aren't numbers (a Convolution Reverb's response file: "pack/name"). */
   settings?: Record<string, string>;
 }
 
@@ -49,7 +49,7 @@ export interface SoundEffect {
 export interface SoundSpace {
   /** The room's name, as its bus is called ("Warm Hall"). */
   name: string;
-  /** Space Designer, Shimmer or Space Reverb. */
+  /** Convolution Reverb, Shimmer or Space Reverb. */
   type: 'space' | 'shimmer' | 'reverb';
   params?: Record<string, number>;
   settings?: Record<string, string>;
@@ -153,7 +153,7 @@ export function checkSound(sound: PackSound): SoundCheck {
     const s = sound.space;
     if (!s.name?.trim()) problems.push('its room has no name');
     if (!['space', 'shimmer', 'reverb'].includes(s.type))
-      problems.push(`its room is a "${s.type}", not a Space Designer, Shimmer or Space Reverb`);
+      problems.push(`its room is a "${s.type}", not a Convolution Reverb, Shimmer or Space Reverb`);
     else effect(s, 'its room’s');
     if (typeof s.send !== 'number' || s.send < -60 || s.send > 6)
       problems.push(`its send is ${s.send} dB, outside −60…6`);

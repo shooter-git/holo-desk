@@ -616,11 +616,11 @@ export function instrumentFromSfz(file: string): { inst: PackInstrument; files: 
   };
 }
 
-// ---- EXS (Logic's sampler instruments) ----
+// ---- EXS (sampler instruments) ----
 
 /**
  * Finds an EXS instrument's samples where they are now. Each sample names the folder it was in on the
- * machine the instrument was made on (".../Logic/Sampler Instruments/Piano/samples/layer01"): the
+ * machine the instrument was made on (".../Sampler Instruments/Piano/samples/layer01"): the
  * folder's last parts are looked for beside the instrument and in the folders above it, the most of
  * them first ("Piano/samples/layer01", then "samples/layer01", then "layer01"), then the instrument's
  * own folder. Each old folder is found once.

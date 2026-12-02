@@ -534,7 +534,7 @@ class Strip {
   }
 
   /**
-   * Automation in Read: the settings at the playhead (playing or not, as Logic does). True when a
+   * Automation in Read: the settings at the playhead (playing or not). True when a
    * plugin's setting moved (a resting strip wakes: the plugin may have something to say now).
    */
   automate(frame: number): boolean {
@@ -1034,7 +1034,7 @@ export class EngineCore implements Host {
   private audio = new Map<string, SampleFrames[]>();
   /** What one step is worth in each buffer held as 16-bit (every one of them, and no buffer of floats). */
   private audioScale = new Map<string, number>();
-  /** Space Designer responses, prepared, by key. */
+  /** Convolution Reverb responses, prepared, by key. */
   private impulses = new Map<string, PreparedImpulse>();
   /** Performance instruments' sample files, by instrument and file index. */
   private perfData = new Map<string, Map<number, SampleData>>();

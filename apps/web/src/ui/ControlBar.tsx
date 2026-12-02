@@ -1,5 +1,13 @@
 /** The control bar: views, the transport, the display (position, time, tempo, signature, key) and status. */
-import { formatBarBeat, KEYS, type MeterPoint, type Project, performed, tickToSeconds } from '@holo/session';
+import {
+  formatBarBeat,
+  KEYS,
+  type MeterPoint,
+  type Project,
+  performed,
+  TYPING_PORT,
+  tickToSeconds,
+} from '@holo/session';
 import {
   Circle,
   CircleDashed,
@@ -37,7 +45,6 @@ import {
   toggleRecord,
 } from '../app/actions.ts';
 import { barSign, useAgent } from '../app/agent.ts';
-import { TYPING_PORT } from '../app/keys.ts';
 import { isPhone, useLayout } from '../app/layout.ts';
 import { closeBar, openBar, openSettings, store, useApp, useShow } from '../app/store.ts';
 import { companion } from '../audio/companion.ts';
@@ -870,8 +877,8 @@ export function ControlBar() {
           <button
             type="button"
             className={`btn icon cb-optional${typing ? ' on' : ''}`}
-            title="Musical Typing (Ctrl K)"
-            aria-label="Musical Typing (Ctrl K)"
+            title="Keyboard Piano (Ctrl K)"
+            aria-label="Keyboard Piano (Ctrl K)"
             aria-pressed={typing}
             onClick={() => {
               store.set({ typing: !typing });

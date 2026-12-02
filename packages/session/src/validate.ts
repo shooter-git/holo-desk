@@ -4,7 +4,7 @@
  */
 
 import { parseAudioNotes } from './audio-notes.ts';
-import { newChannel, TRACK_COLORS } from './defaults.ts';
+import { newChannel, TRACK_COLORS, TYPING_PORT } from './defaults.ts';
 import { KEY_MODES, textForKeys } from './keysig.ts';
 import { type SampleInstrument, sampleParam, sampleSlices } from './sample.ts';
 import { healStacks } from './stacks.ts';
@@ -509,7 +509,7 @@ function track(v: unknown, i: number): Track {
       };
     }),
     input: {
-      port: str(input.port, `${where}.input.port`, '*'),
+      port: inputPort(str(input.port, `${where}.input.port`, '*')),
       channel: num(input.channel, `${where}.input.channel`, 0),
     },
     armed: v.armed === true,
@@ -535,6 +535,9 @@ function track(v: unknown, i: number): Track {
   if (score) t.score = score;
   return t;
 }
+
+/** A track's input port, the computer keyboard's under its present name (songs saved earlier have its old one). */
+const inputPort = (port: string): string => (port === 'Musical Typing' ? TYPING_PORT : port);
 
 /** A session from untrusted JSON: checked, with defaults filled in. Throws SessionError. */
 export function parseProject(value: unknown): Project {

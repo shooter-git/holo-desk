@@ -740,7 +740,7 @@ export function App() {
           {typing && (
             <div className="banner floating" role="status">
               <span>
-                Musical Typing is on: A S D F G H J K play the white keys, W E T Y U the black ones, Z / X change
+                Keyboard Piano is on: A S D F G H J K play the white keys, W E T Y U the black ones, Z / X change
                 octave. <kbd>Ctrl K</kbd> turns it off.
               </span>
             </div>

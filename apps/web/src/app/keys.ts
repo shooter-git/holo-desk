@@ -1,7 +1,8 @@
 /**
- * Key commands, laid out as Logic's (Ctrl stands in for ⌘ off a Mac), and Musical Typing: the
+ * Key commands (Ctrl stands in for ⌘ off a Mac), and Keyboard Piano: the
  * computer keyboard as a piano when there's no MIDI keyboard to hand.
  */
+import { TYPING_PORT } from '@holo/session';
 import { midi } from '../audio/midi.ts';
 import {
   addTrack,
@@ -74,7 +75,7 @@ export const KEY_COMMANDS: KeyCommand[] = [
   { keys: 'I', what: 'Inspector', group: 'Windows' },
   { keys: 'Y', what: 'Library', group: 'Windows' },
   { keys: 'Ctrl /', what: 'Commands', group: 'Windows' },
-  { keys: 'Ctrl K', what: 'Musical Typing', group: 'Windows' },
+  { keys: 'Ctrl K', what: 'Keyboard Piano', group: 'Windows' },
   { keys: '?', what: 'Key commands', group: 'Windows' },
   { keys: 'Ctrl Z / Ctrl Shift Z', what: 'Undo / Redo', group: 'Edit' },
   { keys: 'Delete', what: 'Delete the selection', group: 'Edit' },
@@ -88,12 +89,12 @@ export const KEY_COMMANDS: KeyCommand[] = [
   { keys: 'Ctrl Shift D', what: 'A new stack with the selected track', group: 'Tracks' },
   { keys: 'Ctrl S', what: 'Save now', group: 'Project' },
   { keys: 'Ctrl B', what: 'Bounce to a WAV file (the cycle, when it’s on)', group: 'Project' },
-  { keys: 'A S D F… / W E T…', what: 'Musical Typing: white and black keys', group: 'Musical Typing' },
-  { keys: 'Z / X', what: 'Musical Typing: octave down / up', group: 'Musical Typing' },
-  { keys: 'C / V', what: 'Musical Typing: softer / harder', group: 'Musical Typing' },
+  { keys: 'A S D F… / W E T…', what: 'Keyboard Piano: white and black keys', group: 'Keyboard Piano' },
+  { keys: 'Z / X', what: 'Keyboard Piano: octave down / up', group: 'Keyboard Piano' },
+  { keys: 'C / V', what: 'Keyboard Piano: softer / harder', group: 'Keyboard Piano' },
 ];
 
-/** Musical Typing: Logic's layout. A is C; W, E, T, Y, U, O, P the black keys. */
+/** Keyboard Piano's layout: A is C; W, E, T, Y, U, O, P the black keys. */
 const TYPING: Record<string, number> = {
   KeyA: 0,
   KeyW: 1,
@@ -116,9 +117,8 @@ const TYPING: Record<string, number> = {
 };
 
 const held = new Map<string, number>();
-export const TYPING_PORT = 'Musical Typing';
 
-/** Musical Typing on or off (Ctrl K, its button, the bar). */
+/** Keyboard Piano on or off (Ctrl K, its button, the bar). */
 export function toggleTyping(): void {
   const on = !store.get().typing;
   store.set({ typing: on });

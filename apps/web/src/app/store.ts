@@ -133,7 +133,7 @@ export interface AppState {
   trackPeek: string | null;
   keyHeight: number;
   follow: boolean;
-  /** Automation lanes over the tracks (Logic's A), and the setting each track shows. */
+  /** Automation lanes over the tracks (the A key), and the setting each track shows. */
   automationView: boolean;
   autoParam: Record<string, string>;
   /** The CC lane shown under the piano roll ("velocity", a CC number, "pb", "at"). */
@@ -165,7 +165,7 @@ export interface AppState {
   countIn: number;
   /**
    * Where Play (and Record) start while the cycle is on, on this device: "top" (the default) always
-   * the cycle's start, and Stop pressed again goes back there (Logic's way), the cycle drawn teal;
+   * the cycle's start, and Stop pressed again goes back there, the cycle drawn teal;
    * "playhead" from the playhead when it's inside the cycle, else the cycle's start, drawn yellow.
    */
   cycleFrom: CycleFrom;
@@ -174,7 +174,7 @@ export interface AppState {
   rateChoice: RateChoice;
   /** Where this device's bounces are made (Settings › Audio): Automatic is the host on a phone or a tablet. */
   bounceOn: BounceOn;
-  /** Logic's Low Latency Mode: nothing that delays the sound while you play. */
+  /** Low Latency Mode: nothing that delays the sound while you play. */
   lowLatency: boolean;
   /** This device's chosen sound output ('' = the system's default). */
   outputDevice: string;

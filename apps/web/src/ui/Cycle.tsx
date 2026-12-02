@@ -1,7 +1,7 @@
 /**
  * The Cycle button, and where Play starts while the cycle is on: a click turns the cycle on and off;
  * a right-click (or a finger held on it) opens its panel, to have Play start at the cycle's top
- * every time (teal, Logic's way, the default) or from the playhead (yellow). The choice is this device's.
+ * every time (teal, the default) or from the playhead (yellow). The choice is this device's.
  */
 import { Repeat } from 'lucide-react';
 import { useId } from 'react';

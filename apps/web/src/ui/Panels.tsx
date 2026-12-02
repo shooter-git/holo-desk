@@ -421,7 +421,7 @@ export function Inspector({ overlay = false }: { overlay?: boolean }) {
         </details>
       )}
       {track && (
-        // the track's strip and the one it plays into, side by side (as Logic's inspector shows them)
+        // the track's strip and the one it plays into, side by side
         <div className="inspector-strips" ref={stripRows}>
           <Strip
             id={track.id}

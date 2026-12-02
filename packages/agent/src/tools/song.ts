@@ -342,7 +342,7 @@ export const cycle: Tool = {
   name: 'cycle',
   kind: 'change',
   summary:
-    'Set the cycle (the span playback loops over while the user works): {"from": "9", "to": "17"} loops bars 9–16 ("to" is where it ends, not played); "to" left out loops four bars. {"off": true} turns it off. "play_from" is where Play starts while it\'s on, in the user\'s studio (that device\'s setting, not the song\'s; song_status says which): "top", the default, the cycle\'s start every time, Record too, and Stop pressed again goes back there (Logic\'s way; the cycle shows teal); "playhead", from the playhead when it\'s inside the cycle (the cycle shows yellow). A transport play from a bar inside the cycle plays from that bar either way. It goes alone ({"play_from": "top"}) or with a span.',
+    'Set the cycle (the span playback loops over while the user works): {"from": "9", "to": "17"} loops bars 9–16 ("to" is where it ends, not played); "to" left out loops four bars. {"off": true} turns it off. "play_from" is where Play starts while it\'s on, in the user\'s studio (that device\'s setting, not the song\'s; song_status says which): "top", the default, the cycle\'s start every time, Record too, and Stop pressed again goes back there (the cycle shows teal); "playhead", from the playhead when it\'s inside the cycle (the cycle shows yellow). A transport play from a bar inside the cycle plays from that bar either way. It goes alone ({"play_from": "top"}) or with a span.',
   args: [
     { name: 'from', type: 'string', describe: 'Where it starts, bar.beat.sixteenth, e.g. "9"' },
     { name: 'to', type: 'string', describe: 'Where it ends (not played), e.g. "17"' },

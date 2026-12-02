@@ -24,9 +24,9 @@ export const KEY_PROVIDERS: Readonly<
   claude: {
     provider: 'Anthropic',
     keyName: 'Anthropic',
-    keys: 'https://console.anthropic.com/settings/keys',
+    keys: 'https://platform.claude.com/settings/keys',
     keysName: 'the Claude Console',
-    usage: 'https://console.anthropic.com/usage',
+    usage: 'https://platform.claude.com/usage',
     usageName: 'the Claude Console',
   },
   codex: {

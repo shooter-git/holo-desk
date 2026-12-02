@@ -46,10 +46,25 @@ describe('API keys kept for the harnesses', () => {
     expect(keyShapeError('codex', ANTHROPIC)).toBe('That doesn’t look like an OpenAI API key');
     expect(keyShapeError('antigravity', GOOGLE.slice(0, 20))).toBe('That doesn’t look like a Google API key');
     expect(keyShapeError('claude', `${ANTHROPIC} x`)).toBe('That isn’t an Anthropic API key: it has spaces in it');
-    // what can't run a request: an Anthropic sign-in token or admin key, an OpenAI admin key
-    for (const kind of ['sk-ant-oat01', 'sk-ant-admin01'])
-      expect(keyShapeError('claude', [kind, 'x'.repeat(24), 'Qx4F'].join('-')), kind).not.toBeNull();
-    expect(keyShapeError('codex', ['sk-admin', 'y'.repeat(24)].join('-'))).not.toBeNull();
+    // every kind of Anthropic Console API key: a personal key (as the Console makes them now), a service
+    // account's, an older workspace key
+    expect(keyShapeError('claude', ['sk-ant-usr', 'u'.repeat(66), 'v'.repeat(24), 'Qx4F'].join('-'))).toBeNull();
+    expect(keyShapeError('claude', ['sk-ant-svc01', 's'.repeat(80), 'Qx4F'].join('-'))).toBeNull();
+    // what can't run a request, said as what it is: an Anthropic sign-in token or admin key, an OpenAI admin key
+    expect(keyShapeError('claude', ['sk-ant-oat01', 'x'.repeat(24), 'Qx4F'].join('-'))).toBe(
+      'That’s a Claude sign-in token, not an API key',
+    );
+    expect(keyShapeError('claude', ['sk-ant-ort01', 'x'.repeat(24), 'Qx4F'].join('-'))).toBe(
+      'That’s a Claude sign-in token, not an API key',
+    );
+    expect(keyShapeError('claude', ['sk-ant-admin01', 'x'.repeat(24), 'Qx4F'].join('-'))).toBe(
+      'That’s an Anthropic Admin API key, which can’t run requests: make an API key instead',
+    );
+    expect(keyShapeError('codex', ['sk-admin', 'y'.repeat(24)].join('-'))).toBe(
+      'That’s an OpenAI admin key, which can’t run requests: make an API key instead',
+    );
+    // not a kind of key at all
+    expect(keyShapeError('claude', `sk-ant-${'x'.repeat(40)}`)).toBe('That doesn’t look like an Anthropic API key');
     expect(keyEnds(ANTHROPIC)).toBe('Qx4F');
   });
 

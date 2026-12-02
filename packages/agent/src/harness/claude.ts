@@ -112,7 +112,9 @@ const KEY_SOURCES = new Set(['ANTHROPIC_API_KEY', 'apiKeyHelper']);
 export function claudeBillingWrong(source: unknown, auth: Auth): string | null {
   if (typeof source !== 'string') return null;
   if (auth === 'plan' && KEY_SOURCES.has(source))
-    return `Claude Code was going to bill an API key (${source}), not its plan`;
+    return source === 'apiKeyHelper'
+      ? 'Claude Code was going to bill an API key (apiKeyHelper, from this computer’s managed settings), not its plan'
+      : `Claude Code was going to bill an API key (${source}), not its plan`;
   if (auth === 'key' && source !== 'ANTHROPIC_API_KEY')
     return `Claude Code wasn’t going to bill the API key it was given (${source})`;
   return null;
@@ -128,15 +130,16 @@ export function claudeReader(auth: Auth = 'plan'): Reader {
       const out: Seen[] = [];
       if (e.type === 'system' && e.subtype === 'init') {
         init = true;
-        if (typeof e.session_id === 'string') out.push({ kind: 'session', id: e.session_id });
-        if (typeof e.model === 'string' && MODEL.test(e.model)) out.push({ kind: 'model', model: e.model });
-        // before anything else: what it bills (the environment is what keeps a key away from a plan's
-        // run; this is the check that it did)
+        // before anything else, its session too (one stopped here isn't carried on): the API key it
+        // says it bills, if any (the environment is what keeps a key away from a plan's run; this checks
+        // that it did, and stops the run as its first request goes)
         const billing = claudeBillingWrong(e.apiKeySource, auth);
         if (billing) {
           out.push({ kind: 'trip', why: billing });
           return out;
         }
+        if (typeof e.session_id === 'string') out.push({ kind: 'session', id: e.session_id });
+        if (typeof e.model === 'string' && MODEL.test(e.model)) out.push({ kind: 'model', model: e.model });
         const tools = Array.isArray(e.tools) ? e.tools : [];
         const other = tools.find((t) => typeof t !== 'string' || !t.startsWith(PREFIX));
         offered = new Set(tools.filter((t): t is string => typeof t === 'string'));

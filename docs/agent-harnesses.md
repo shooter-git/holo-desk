@@ -54,14 +54,21 @@ Each run, sign-in, update and probe gets an environment built by `harnessEnv`
 - **No model provider's API key from the runner's environment** (`PROVIDER_KEYS`: `ANTHROPIC_API_KEY`,
   `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY`, `CODEX_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`). Set there, by
   a `.env` the runner loads or a shell's profile, one would bill the key instead of the plan the harness is
-  signed in to (Claude Code's print mode takes `ANTHROPIC_API_KEY` over its sign-in whenever it's set). The
-  runner says once, by name only, which it isn't passing on. HO[LO]'s MCP server drops any it's handed, and an
-  error that quotes something shaped like a key says it as `…` (`cleanError`).
-- **What a Claude Code run bills is checked.** Its `init` says `apiKeySource` (2.1.322's values:
-  `ANTHROPIC_API_KEY`, `apiKeyHelper`, `/login managed key`, `none`, `user`, `project`, `org`, `temporary`,
-  `oauth`). A run on its plan is stopped there, before anything else in its stream, when that's
-  `ANTHROPIC_API_KEY` or `apiKeyHelper` (`claudeBillingWrong`); a Console sign-in (`/login managed key`) is the
-  account's own sign-in, billed by use, and isn't stopped. An `init` that doesn't say is believed. The
+  signed in to (Claude Code's print mode takes `ANTHROPIC_API_KEY` over its sign-in whenever it's set). Nor
+  another address for the provider's service (`PROVIDER_URLS`: `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`,
+  `GOOGLE_GEMINI_BASE_URL`): the plan's sign-in would be sent there with each request. The runner says once,
+  by name only, which it isn't passing on. HO[LO]'s MCP server drops any key it's handed
+  (`dropProviderKeys`), and an error that quotes something shaped like a key says it as `…` (`cleanError`).
+- **The API key a Claude Code run says it bills is checked.** Its `init` says `apiKeySource` (2.1.322's
+  values: `ANTHROPIC_API_KEY`, `apiKeyHelper`, `/login managed key`, `none`, `user`, `project`, `org`,
+  `temporary`, `oauth`). A run on its plan is stopped there, before anything else in its stream (its session
+  isn't kept), when that's `ANTHROPIC_API_KEY` or `apiKeyHelper` (`claudeBillingWrong`; an `apiKeyHelper`
+  can only come from this computer's managed settings, `--setting-sources=project` leaving out the user's).
+  A Console sign-in (`/login managed key`) is the account's own sign-in, billed by use, and isn't stopped.
+  An `init` that doesn't say is believed. What it covers is only what `apiKeySource` names: Claude Code's
+  own description of `none` is "no API key in use", which a claude.ai sign-in, a bearer token, or a cloud
+  provider (Bedrock, Vertex) set by managed settings all are. And it's a check, not a lock: the run's first
+  request goes as the `init` line comes, so that one request may be billed before the run is stopped. The
   environment is what keeps a key away from a plan's run; this checks that it did.
 - **No ssh agent.** No `SSH_*` variable is passed (`SSH_AUTH_SOCK` among them), whatever sets it.
 - **A private home on Windows** (Cursor's and Antigravity's, `homeEnv`) is `USERPROFILE`, where Node, Go and
@@ -1355,7 +1362,9 @@ Claude fixtures predate `--settings`, so their `init` still has `memory_paths`. 
 them there; the tests run them as the agent to reach the tool). The `claude-refused-*`, `claude-credit` and the
 like (Claude Code 2.1.322) and `codex-refused-*`, `codex-quota` and the like (Codex 0.167.1) were recorded
 against a stand-in for the model API ("A refused conversation"), with a one-tool stand-in for HO[LO]'s server
-(`song_status`); their paths are made neutral. They reached the stand-in API with a dummy key, so their `init`
+(`song_status`); their paths are made neutral. (Recording them again takes the harness run by hand with
+the adapter's argv and switches: the adapter itself passes neither `ANTHROPIC_BASE_URL` nor a key from the
+environment.) They reached the stand-in API with a dummy key, so their `init`
 said `"apiKeySource":"ANTHROPIC_API_KEY"`: where the words recorded don't depend on it (the refusals, the rate
 limit, the missing model) that's written as a plan's `"none"`; `claude-credit` and `claude-unauthorized`, whose
 words only a key gets, keep it, and the tests read them as a key's run. A Codex run refused after one of HO[LO]'s calls is the recorded

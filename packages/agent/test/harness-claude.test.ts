@@ -18,7 +18,15 @@ import {
   parseClaudeUsage,
   readClaudeHandshake,
 } from '../src/harness/claude.ts';
-import { allowed, GIT_ENV } from '../src/harness/env.ts';
+import {
+  allowed,
+  dropProviderKeys,
+  GIT_ENV,
+  harnessEnv,
+  PROVIDER_KEYS,
+  PROVIDER_URLS,
+  providerKeysSet,
+} from '../src/harness/env.ts';
 import type { Auth, Job } from '../src/harness/types.ts';
 import {
   alive,
@@ -874,14 +882,36 @@ sleep 300`,
     expect(claudeReader().event({ type: 'assistant', message: { content: [] } })[0]?.kind).toBe('trip');
   });
 
+  it('stops a plan’s run whose init says it bills a key, as it starts, keeping nothing of it', async () => {
+    s = sandbox();
+    const init = {
+      ...(fixtureEvents('claude-normal')[0] as Record<string, unknown>),
+      apiKeySource: 'ANTHROPIC_API_KEY',
+    };
+    const h = fake({
+      run: `sleep 300 & echo $! > ${q(join(s.rec, 'bg'))}
+echo ${q(JSON.stringify(init))}
+sleep 300`,
+    });
+    const events = await runToEnd(h, job(s));
+    // no session to carry on: the run never was the plan's
+    expect(events).toEqual([
+      { type: 'failed', error: 'Stopped: Claude Code was going to bill an API key (ANTHROPIC_API_KEY), not its plan' },
+    ]);
+    const bg = Number(readFileSync(join(s.rec, 'bg'), 'utf8'));
+    await until(() => !alive(bg));
+  });
+
   it('stops a run that would bill other than it was given: a key on a plan’s run, or no key on a key’s', () => {
     // as Claude Code 2.1.322 names them; an init that doesn't say is believed
     for (const source of ['none', 'oauth', '/login managed key', undefined])
       expect(claudeBillingWrong(source, 'plan'), String(source)).toBeNull();
-    for (const source of ['ANTHROPIC_API_KEY', 'apiKeyHelper'])
-      expect(claudeBillingWrong(source, 'plan'), source).toBe(
-        `Claude Code was going to bill an API key (${source}), not its plan`,
-      );
+    expect(claudeBillingWrong('ANTHROPIC_API_KEY', 'plan')).toBe(
+      'Claude Code was going to bill an API key (ANTHROPIC_API_KEY), not its plan',
+    );
+    expect(claudeBillingWrong('apiKeyHelper', 'plan')).toBe(
+      'Claude Code was going to bill an API key (apiKeyHelper, from this computer’s managed settings), not its plan',
+    );
     expect(claudeBillingWrong('ANTHROPIC_API_KEY', 'key')).toBeNull();
     expect(claudeBillingWrong(undefined, 'key')).toBeNull();
     for (const source of ['none', 'oauth', 'apiKeyHelper'])
@@ -955,6 +985,37 @@ sleep 300`,
     expect(args.some((a) => a.startsWith('--append-system-prompt'))).toBe(false);
     expect(args.some((a) => a.startsWith('--model') || a.startsWith('--effort'))).toBe(false);
     expect(args.at(-1)).toBe('--resume=abc');
+  });
+
+  it('passes no provider key or provider address from the runner’s environment, to any harness, on any system', () => {
+    for (const id of ['claude', 'codex', 'cursor', 'antigravity'] as const)
+      for (const name of [...PROVIDER_KEYS, ...PROVIDER_URLS])
+        for (const [platform, spelled] of [
+          ['linux', name],
+          ['win32', name],
+          ['win32', name.toLowerCase()],
+          ['win32', `${name[0]}${name.slice(1).toLowerCase()}`],
+        ] as const) {
+          expect(allowed(id, spelled, platform), `${id} ${spelled} ${platform}`).toBe(false);
+          expect(
+            Object.keys(harnessEnv(id, {}, { [spelled]: 'x', PATH: '/usr/bin' }, platform)),
+            spelled,
+          ).not.toContain(spelled);
+        }
+    // HO[LO]'s MCP server takes them out of what it's handed, whatever their capitals
+    const handed: NodeJS.ProcessEnv = {
+      ANTHROPIC_API_KEY: 'a',
+      gemini_api_key: 'b',
+      HOLO_JOB: 'agj_1',
+      PATH: '/usr/bin',
+    };
+    dropProviderKeys(handed);
+    expect(handed).toEqual({ HOLO_JOB: 'agj_1', PATH: '/usr/bin' });
+    // the runner names them, values never
+    expect(providerKeysSet({ ANTHROPIC_BASE_URL: 'https://gateway', OPENAI_API_KEY: 'sk-x', HOME: '/h' })).toEqual([
+      'OPENAI_API_KEY',
+      'ANTHROPIC_BASE_URL',
+    ]);
   });
 
   it('passes only allowlisted variables', () => {

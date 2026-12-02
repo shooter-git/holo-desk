@@ -200,7 +200,10 @@ export function claudeReader(auth: Auth = 'plan'): Reader {
       }
       if (e.type === 'result') {
         const usage = claudeUsage(e.usage);
-        if (usage) out.push({ kind: 'usage', usage });
+        // with what it cost at list prices: the whole conversation's so far (the adapter takes the run's own)
+        const cost =
+          typeof e.total_cost_usd === 'number' && Number.isFinite(e.total_cost_usd) ? e.total_cost_usd : null;
+        if (usage) out.push({ kind: 'usage', usage: cost === null ? usage : { ...usage, cost } });
         if (Array.isArray(e.permission_denials) && e.permission_denials.length)
           out.push({ kind: 'trip', why: 'Claude Code tried tools that aren’t HO[LO]’s' });
         else if (e.is_error === true || (typeof e.subtype === 'string' && e.subtype !== 'success'))
@@ -744,6 +747,10 @@ export function claudeSpec(): Spec {
     },
     reader: (job) => claudeReader(job.auth ?? 'plan'),
     classify: claudeClassify,
+    costIsTotal: true,
+    // on a key, the key: and not the long-lived token of a plan's sign-in, should one be set
+    keyEnv: (key) => ({ ANTHROPIC_API_KEY: key }),
+    keyDrop: ['CLAUDE_CODE_OAUTH_TOKEN'],
   };
 }
 

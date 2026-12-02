@@ -558,8 +558,9 @@ agent's other traffic uses the existing `state`, `played`, `ack`, `transport`, `
   message of the runner's about the job starts them too). A job that starts at once is said neither.
 - `agent-progress {job, line}`
 - `agent-session {job, session}`
-- `agent-done {job, reply?, usage?}`. `usage: {input, cached, output}` is the tokens the turn used, as
-  its harness counted them (below, "Usage"); the server keeps it by the job's harness, model and
+- `agent-done {job, reply?, usage?}`. `usage: {input, cached, output, cost?}` is the tokens the turn used, as
+  its harness counted them (below, "Usage"), and what it cost in US dollars at list prices where the harness
+  says (Claude Code); the server keeps it by the job's harness, model and
   effort. `reply`, the harness's last chat message, stands as the reply only when
   the agent never called `finish`, even once asked for it (below, "End of the turn"). It's often markdown, so it's made plain first (`plainReply` in
   `apps/server/src/agent/plain.ts`): its markup goes, paragraphs, headings, list items and table rows
@@ -567,8 +568,9 @@ agent's other traffic uses the existing `state`, `played`, `ack`, `transport`, `
 - `agent-failed {job, error, fresh?, usage?, why?, resets?}` (`usage` as for `agent-done`: a failed turn used what it
   used). `fresh: true`: the harness's model service refused the
   conversation itself, and the thread's next request starts a new conversation (below, "Ending early").
-  `why` is said only when the harness made it plain: `usage` (its account is out of usage; `resets`, in
-  ms, when the limit that refused it starts again, when that's known), `signed-out` or `not-installed`
+  `why` is said only when the harness made it plain: `usage` (its account is out of usage, or an API key
+  out of credit; `resets`, in ms, when the limit that refused it starts again, when that's known),
+  `signed-out`, `not-installed`, or `bad-key` (the API key it ran on was refused, or none is kept)
   (below, "Why a request failed, and Try again"). The server keeps what it knows of (`checkFailureKind`
   in `@holo/agent/limits`: a reset ahead, within 35 days).
 - `agent-harness {harness, kind:'login'|'update'|'install'|'refresh'|'key', state:'running'|'done'|'failed', url?, code?, ask?:'code', line?, error?}`.
@@ -584,7 +586,10 @@ taken only from the runner it was handed to, while it runs.
   on, and to every such runner when the agent is turned on (`PUT /settings`, or a pairing while it's
   off). Only then does the runner look for the harnesses. There is no `agent-off`: with the agent off,
   the runner is handed nothing.
-- `agent-run {job, thread, harness, model, effort, middleC, prompt, freshPrompt?, token, session?, workspace, base, limitMs}`.
+- `agent-run {job, thread, harness, model, effort, middleC, prompt, freshPrompt?, token, session?, workspace, base, limitMs, auth?}`.
+  `auth: 'key'`: billed to the harness's API key kept on the runner's computer, which the runner puts in
+  the run's environment (docs/agent-harnesses.md, "On an API key"); anything else, the plan. Sent only to a
+  runner with `caps.keys`.
   `thread` and `workspace` are both the name of the folder this harness works in, in this conversation
   (below, "Threads": the conversation's id for its first harness, the id and the harness for any
   other): the runner knows a job's conversation by it. `freshPrompt` is what a

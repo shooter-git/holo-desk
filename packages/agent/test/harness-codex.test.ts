@@ -540,6 +540,20 @@ const FAILED = {
     '{"type":"error","status":400,"error":{"type":"invalid_request_error","code":null,"message":"No tool output found for function call call_MockMockMockMock.","param":"input"}}',
 } as const;
 
+describe('Codex on an API key', () => {
+  it('runs with the key as CODEX_API_KEY, which it takes over its ChatGPT sign-in; a plan’s run has none', async () => {
+    s = sandbox();
+    const key = ['sk-proj', 'y'.repeat(24), 'b9Zk'].join('-');
+    await runToEnd(fake({ signedIn: true }), job(s, { auth: 'key', key }));
+    expect(recorded(s).env.CODEX_API_KEY).toBe(key);
+    // (the runner's own OPENAI_API_KEY never passes)
+    expect(recorded(s).env.OPENAI_API_KEY).toBeUndefined();
+    s = sandbox();
+    await runToEnd(fake({ signedIn: true }), job(s));
+    expect(recorded(s).env.CODEX_API_KEY).toBeUndefined();
+  });
+});
+
 describe('Codex: what a turn used', () => {
   const THREAD = '01a1cbcd-f893-71a1-aa67-6013e3fe50b3';
 
@@ -758,6 +772,27 @@ sleep 5; exit 0`;
     expect((await runToEnd(failing('codex-unauthorized', 10), job(s))).at(-1)).toMatchObject({ why: 'signed-out' });
     for (const name of ['codex-model-missing', 'codex-context-window'] as const)
       expect((await runToEnd(failing(name, 100), job(s))).at(-1), name).not.toHaveProperty('why');
+  });
+
+  it('on a key: a key refused is the key’s, never quoted; the plan’s limits neither read nor taken for it', async () => {
+    s = sandbox();
+    const key = ['sk-proj', 'q'.repeat(24), 'Zk9b'].join('-');
+    const refused = fake({
+      signedIn: true,
+      appServer: appServer(100),
+      // the API's 401, as it said a wrong key, quoting the key the run had
+      run: `cat <<'EOF'\n${lines('codex-unauthorized').join('\n').replace('dummy', key)}\nEOF\nexit 1`,
+    });
+    const out = await runToEnd(refused, job(s, { auth: 'key', key }));
+    expect(out.at(-1)).toMatchObject({ type: 'failed', why: 'bad-key' });
+    expect(JSON.stringify(out)).not.toContain(key);
+    // a rate limit on the key: its plan's week used up says nothing of it, and isn't asked or said
+    s.cleanup();
+    s = sandbox();
+    const limited = await runToEnd(failing('codex-rate-limited', 100), job(s, { auth: 'key', key }));
+    expect(limited.at(-1)).toEqual({ type: 'failed', error: FAILED['codex-rate-limited'] });
+    expect(limited.some((e) => e.type === 'limits')).toBe(false);
+    expect(existsSync(join(s.rec, 'limits-asked'))).toBe(false);
   });
 
   it('takes a rate limit for the account’s only when its limits, read then, show it used up', async () => {

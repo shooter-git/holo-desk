@@ -36,9 +36,28 @@ import {
   stopGroup,
   windowsPowerShell,
 } from './process.ts';
-import type { AuthStatus, Binary, Harness, HarnessEvent, HarnessId, HarnessInfo, Job, Run, RunEvent } from './types.ts';
+import type {
+  Auth,
+  AuthStatus,
+  Binary,
+  Harness,
+  HarnessEvent,
+  HarnessId,
+  HarnessInfo,
+  Job,
+  Run,
+  RunEvent,
+} from './types.ts';
 import { MODEL } from './types.ts';
-import { FAILED_ONCE_FILE, FINISHED_FILE, mcpServer, privateDir, USAGE_FILE, writePrivate } from './workspace.ts';
+import {
+  COST_FILE,
+  FAILED_ONCE_FILE,
+  FINISHED_FILE,
+  mcpServer,
+  privateDir,
+  USAGE_FILE,
+  writePrivate,
+} from './workspace.ts';
 
 /** What reading one event (or one line of stderr) found. */
 /** How long a failure waits for the account's limits, asked to say why it failed. */
@@ -92,6 +111,11 @@ export interface Context {
   /** Flags for the Node processes it starts: an installed copy's loader, none elsewhere. */
   nodeFlags: readonly string[];
   fetchText: (url: string) => Promise<string>;
+  /**
+   * The API key kept for it on this computer (keys.ts), when there's one: for asking a harness that isn't
+   * signed in what it runs on the key (Antigravity). Never logged or said.
+   */
+  key?: string;
 }
 
 export interface Spec {
@@ -141,12 +165,22 @@ export interface Spec {
    * is out of usage, or the harness is signed out. Null for anything else, a rate limit that passes
    * included: nothing is guessed (a failure with no reason keeps Try again).
    */
-  classify?(error: string): FailureKind | null;
+  classify?(error: string, auth: Auth): FailureKind | null;
   /**
    * Its runs count the tokens of the whole conversation so far, not their own (Codex): a run's own
    * are what was added since the conversation's last run, noted in the workspace.
    */
   usageIsTotal?: boolean;
+  /** Its result says the cost of the whole conversation so far (Claude Code): a run's own is what was added. */
+  costIsTotal?: boolean;
+  /**
+   * A run on an API key: the variables that hand it the key (keys.ts has the harnesses that take one);
+   * none, it takes no key. `keyDrop`: what it goes without then (another sign-in that would win over the
+   * key). `keyModel`: why a model can't run on the key (Antigravity's Gemini models only), or null.
+   */
+  keyEnv?(key: string): Record<string, string>;
+  keyDrop?: readonly string[];
+  keyModel?(model: string): string | null;
   /** The newest version out, from where its installer gets it; null when unknown. */
   latest(ctx: Context): Promise<{ latest: string; available?: boolean } | null>;
   login: { args: string[]; asksCode: boolean; parse(text: string): { url?: string; code?: string } };
@@ -211,6 +245,8 @@ export interface AdapterOptions {
   /** Flags for HO[LO]'s MCP server: an installed copy's loader (the runner passes `loaderFlags()`), none if not given. */
   nodeFlags?: readonly string[];
   fetchText?: (url: string) => Promise<string>;
+  /** The API key kept for a harness on this computer (the runner reads its keys file), when there's one. */
+  key?: (harness: HarnessId) => string | undefined;
   now?: () => number;
   /**
    * The longest a turn may take when its job doesn't say (an older server; the job's `limitMs`, the
@@ -520,8 +556,11 @@ export function defineHarness(spec: Spec, o: AdapterOptions): Harness {
   const sealKey = `sealed:${spec.id}`;
   /** A seal check that failed for this version is done again at the next look. */
   const forgetFailedSeal = () => {
-    const cached = memory.get<{ sealed?: boolean }>(sealKey);
-    if (cached && cached.sealed !== true) memory.set(sealKey, undefined);
+    // (the plan's check and the key's, where a harness checks on its key too)
+    for (const key of [sealKey, `${sealKey}:key`]) {
+      const cached = memory.get<{ sealed?: boolean }>(key);
+      if (cached && cached.sealed !== true) memory.set(key, undefined);
+    }
     // (and what the harness itself kept between looks: asked afresh)
     spec.forget?.();
   };
@@ -613,6 +652,7 @@ export function defineHarness(spec: Spec, o: AdapterOptions): Harness {
     node: o.node ?? process.execPath,
     nodeFlags: o.nodeFlags ?? [],
     fetchText,
+    ...(o.key?.(spec.id) ? { key: o.key(spec.id) as string } : {}),
   });
 
   async function found(fresh = false): Promise<Context | null> {
@@ -970,7 +1010,8 @@ export function defineHarness(spec: Spec, o: AdapterOptions): Harness {
       /** A failure had them asked already (to say why it failed): they aren't asked again a moment later. */
       let askedLimits = false;
       const limitsAfter = (ctx: Context) => {
-        if (!spec.limits || spec.limitsFromRuns || cancelled || askedLimits) return;
+        // (a run on a key says nothing of the plan's limits: they aren't asked for it)
+        if (!spec.limits || spec.limitsFromRuns || cancelled || askedLimits || job.auth === 'key') return;
         void spec
           .limits(ctx)
           .then((read) => {
@@ -991,6 +1032,19 @@ export function defineHarness(spec: Spec, o: AdapterOptions): Harness {
         const checked = await checkJob(spec, ctx, job, offered?.version === ctx.version ? offered.models : null);
         if ('error' in checked) return report({ type: 'failed', error: checked.error });
         const given = checked.job;
+        // on an API key: one it takes, one it has, a model the key can run
+        if (given.auth === 'key') {
+          if (!spec.keyEnv)
+            return report({ type: 'failed', error: `${spec.name} takes no API key: it runs on its plan` });
+          if (!given.key)
+            return report({
+              type: 'failed',
+              error: `No API key is kept for ${spec.name} on this computer: add one in Settings › Agent`,
+              why: 'bad-key',
+            });
+          const wrong = given.model ? (spec.keyModel?.(given.model) ?? null) : null;
+          if (wrong) return report({ type: 'failed', error: wrong });
+        }
         let attempt: Job = withRules(given);
         /** Set once the turn has been carried on to ask for finish: what the turn itself last said. */
         let asked: { said: string } | null = null;
@@ -1101,6 +1155,33 @@ export function defineHarness(spec: Spec, o: AdapterOptions): Harness {
     return checkUsage(own);
   }
 
+  /**
+   * A run's own cost, from a harness whose result says the cost of the whole conversation so far
+   * (`spec.costIsTotal`): what was added since the conversation's last run, as `ownUsage` does tokens.
+   * A new conversation's is all its own; null when it can't be told.
+   */
+  function ownCost(job: Job, session: string | null, total: number): number | null {
+    const file = join(job.workspace, COST_FILE);
+    type Noted = { session?: string; cost?: number };
+    let before: Noted | null = null;
+    try {
+      before = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Noted | null) : null;
+    } catch {
+      // as if it weren't there
+    }
+    const id = session ?? job.session;
+    try {
+      if (id) writePrivate(file, JSON.stringify({ session: id, cost: total }));
+      else rmSync(file, { force: true });
+    } catch {
+      // only a note: without it, the conversation's next run's cost isn't known
+    }
+    if (!job.session) return total;
+    if (!before || before.session !== job.session || typeof before.cost !== 'number') return null;
+    const own = total - before.cost;
+    return own >= 0 ? Math.round(own * 1e9) / 1e9 : null;
+  }
+
   /** A resumed turn's prompt, for a harness that reads its instructions only when a conversation starts: the rules first. */
   function withRules(job: Job): Job {
     const rules = job.instructions?.trim();
@@ -1125,8 +1206,11 @@ export function defineHarness(spec: Spec, o: AdapterOptions): Harness {
     limitsAsked: () => void,
   ): Promise<{ again?: 'fresh' | 'same' } | { again: 'finish'; session: string; said?: string }> {
     return new Promise((resolve) => {
-      const { args, env: extra } = spec.prepare(ctx, job);
-      const runEnv = harnessEnv(spec.id, extra, env, platform);
+      const { args, env: prepared } = spec.prepare(ctx, job);
+      // a run on a key has it in its environment, and nothing that would win over it; a plan's never has one
+      const onKey = job.auth === 'key' && job.key && spec.keyEnv ? spec.keyEnv(job.key) : null;
+      const extra = onKey ? { ...prepared, ...onKey } : prepared;
+      const runEnv = harnessEnv(spec.id, extra, env, platform, onKey ? (spec.keyDrop ?? []) : []);
       const where: SpawnOptions = { cwd: job.workspace, env: runEnv };
       const child = start(ctx.bin, args, where);
       started(child);
@@ -1154,7 +1238,7 @@ export function defineHarness(spec: Spec, o: AdapterOptions): Harness {
       // written by HO[LO]'s MCP server when a finish goes through: this run's own, from nothing
       const finishedFile = join(job.workspace, FINISHED_FILE);
       rmSync(finishedFile, { force: true });
-      const secrets = [job.prompt.length > 40 ? job.prompt : ''];
+      const secrets = [job.prompt.length > 40 ? job.prompt : '', job.key ?? ''];
 
       const handle = (seen: Seen[]) => {
         for (const s of seen) {
@@ -1269,10 +1353,16 @@ export function defineHarness(spec: Spec, o: AdapterOptions): Harness {
         stopGroup(child, 500);
         // what it used counts however it ended, and what it said is left of the account is kept
         if (runUsage) {
-          const own = spec.usageIsTotal ? ownUsage(job, session, runUsage) : runUsage;
+          let own = spec.usageIsTotal ? ownUsage(job, session, runUsage) : runUsage;
+          if (own && spec.costIsTotal) {
+            const { cost, ...tokens } = own;
+            const mine = cost === undefined ? null : ownCost(job, session, cost);
+            own = mine === null ? tokens : { ...tokens, cost: mine };
+          }
           if (own) used(own);
         }
-        if (saidLimits) {
+        // (what a run on a key says of limits is the key's, not the plan's: not kept)
+        if (saidLimits && job.auth !== 'key') {
           const limits = keepLimits(withFamilies(saidLimits));
           if (limits) report({ type: 'limits', limits });
         }
@@ -1313,8 +1403,11 @@ export function defineHarness(spec: Spec, o: AdapterOptions): Harness {
          */
         const kindOf = async (): Promise<Partial<FailureKind>> => {
           if (timedOut || refused || harnessError === null) return {};
-          const said = spec.classify?.(harnessError.trim()) ?? null;
-          if (said) return said;
+          const said = spec.classify?.(harnessError.trim(), job.auth ?? 'plan') ?? null;
+          // on a key, a sign-in refused is the key refused (an invalid one, or revoked)
+          if (said) return job.auth === 'key' && said.why === 'signed-out' ? { why: 'bad-key' } : said;
+          // the plan's limits (and their resets) say nothing of a key's credit: never taken for one
+          if (job.auth === 'key') return {};
           if (limited) return { why: 'usage', ...limited };
           let read: LimitsRead | null = saidLimits;
           // (asked only for an error that reads like a limit: what it says is never taken as why, only

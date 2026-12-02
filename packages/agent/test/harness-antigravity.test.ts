@@ -72,6 +72,10 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)`;
 /** A sign-in link as long as `agy acp --login` prints (about 700 characters: its client, challenge and six scopes). */
 const GOOGLE_LINK =
   'https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=000000000000-abcdefghijklmnopqrstuvwxyz012345.apps.googleusercontent.com&code_challenge=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ&code_challenge_method=S256&prompt=consent&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcloud-platform+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fuserinfo.email+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fuserinfo.profile+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcclog+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fexperimentsandconfigs+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Faicode+openid&state=abcdefghijklmnopqrstuv';
+/** What `models` lists on a Gemini API key (seen with 1.5.22): Gemini's models only. */
+const KEY_MODELS = `Fetching available models...
+gemini-4-neon-high\tGemini 4 Neon (High)
+gemini-4-neon-low\tGemini 4 Neon (Low)`;
 const SIGNED_OUT = `Fetching available models...
 Error: Please sign in to view available models. Launch the CLI without arguments to sign in.`;
 const PROBE_SAID = readFileSync(join(FIXTURES, 'antigravity-probe.stderr.txt'), 'utf8');
@@ -129,6 +133,8 @@ interface FakeOptions {
   /** More of the runner's environment (Windows' own variables, say). */
   env?: Record<string, string>;
   startupMs?: number;
+  /** A Gemini API key kept for it on this computer. */
+  key?: string;
 }
 
 function fake(o: FakeOptions = {}) {
@@ -143,13 +149,17 @@ function fake(o: FakeOptions = {}) {
       {
         when: 'models',
         run: `env -0 > ${q(join(s.rec, 'models-env'))}; pwd > ${q(join(s.rec, 'models-cwd'))}
-if [ -f ${signed} ]; then cat <<'EOF'\n${MODELS}\nEOF\nexit 0; else cat <<'EOF'\n${SIGNED_OUT}\nEOF\nexit 1; fi`,
+if [ -f ${signed} ]; then cat <<'EOF'\n${MODELS}\nEOF\nexit 0; fi
+if [ -n "$GEMINI_API_KEY" ] && grep -q '"modelProvider":"gemini"' "$HOME/.gemini/antigravity-cli/settings.json" 2>/dev/null; then
+  env -0 > ${q(join(s.rec, 'key-models-env'))}; cat <<'EOF'\n${KEY_MODELS}\nEOF\nexit 0; fi
+cat <<'EOF'\n${SIGNED_OUT}\nEOF\nexit 1`,
       },
       {
         // the seal probe: the workspace's agent asks for a tool no Antigravity has
         when: '*--agent=holo*',
         run: `if grep -q holo_probe_not_a_tool .agents/agents/holo.md 2>/dev/null; then
   echo probe >> ${q(join(s.rec, 'probes'))}; cat > ${q(join(s.rec, 'probe-stdin'))}
+  printf '%s\\n' "$@" > ${q(join(s.rec, 'probe-argv'))}; env -0 > ${q(join(s.rec, 'probe-env'))}
   cat <<'EOF' >&2\n${o.probe ?? PROBE_SAID}\nEOF\n  exit 3; fi`,
       },
       {
@@ -198,6 +208,7 @@ ${o.usage ?? `cat ${q(join(FIXTURES, 'antigravity-usage.jsonl'))}; exit 0`}`,
       return JSON.stringify({ version: '1.5.14', url: 'https://example.invalid/agy.tar.gz', sha512: 'abc' });
     },
     ...(o.startupMs ? { startupMs: o.startupMs } : {}),
+    ...(o.key ? { key: (id: string) => (id === 'antigravity' ? o.key : undefined) } : {}),
   });
   return Object.assign(h, { fetched });
 }
@@ -536,6 +547,80 @@ describe('Antigravity: why a turn failed', () => {
     expect(goDuration('250ms')).toBe(250);
     expect(goDuration('soon')).toBeNull();
     expect(goDuration('')).toBeNull();
+  });
+});
+
+describe('Antigravity on a Gemini API key', () => {
+  const GKEY = `AIza${'g'.repeat(31)}Wq-8`;
+
+  it('is ready with only a key: its models and its seal checked on the key, nothing of the sign-in', async () => {
+    s = sandbox();
+    const info = await fake({ key: GKEY }).info();
+    expect(info).toMatchObject({ found: true, signedIn: false, sealed: true, models: ['gemini-4-neon'] });
+    expect(info.sealUnknown).toBeUndefined();
+    // the seal's check ran on the key's service, with the key
+    expect(readFileSync(join(s.rec, 'probe-argv'), 'utf8')).toContain('"modelProvider":"gemini"');
+    expect(envOf('probe-env')).toContain(`GEMINI_API_KEY=${GKEY}`);
+    // and without a key it waits for the sign-in, as before
+    s = sandbox();
+    expect(await fake().info()).toMatchObject({ signedIn: false, sealed: false, sealUnknown: true });
+  });
+
+  it('runs with the key and the key’s service, Gemini models only', async () => {
+    s = sandbox();
+    const h = fake({ signedIn: true, key: GKEY });
+    await runToEnd(h, job(s, { auth: 'key', key: GKEY }));
+    const r = recorded(s);
+    expect(r.argv).toContain(`--settings=${JSON.stringify({ ...ANTIGRAVITY_SETTINGS, modelProvider: 'gemini' })}`);
+    expect(r.env.GEMINI_API_KEY).toBe(GKEY);
+    // a plan's run: neither (the runner's own GEMINI_API_KEY isn't passed either)
+    s = sandbox();
+    await runToEnd(fake({ signedIn: true, key: GKEY }), job(s));
+    expect(recorded(s).argv).toContain(`--settings=${JSON.stringify(ANTIGRAVITY_SETTINGS)}`);
+    expect(recorded(s).env.GEMINI_API_KEY).toBeUndefined();
+    // another vendor's model, on the key: refused before it starts
+    s = sandbox();
+    expect(
+      await runToEnd(fake({ signedIn: true }), job(s, { auth: 'key', key: GKEY, model: 'claude-sonnet-4-6' })),
+    ).toEqual([
+      {
+        type: 'failed',
+        error: 'Antigravity on an API key runs Gemini models only: choose a Gemini model, or carry on on its plan',
+      },
+    ]);
+  });
+
+  it('knows a key refused, and a key’s quota used up, by what Google says: on a key’s run only', () => {
+    const NOW = Date.UTC(2031, 0, 1);
+    const invalid =
+      'agent executor error: generating and executing: Error 400, Message: API key not valid. Please pass a valid API key., Status: INVALID_ARGUMENT, Details: [map[reason:API_KEY_INVALID]]';
+    const quota =
+      'Error 429, Message: You exceeded your current quota, please check your plan and billing details., Status: RESOURCE_EXHAUSTED';
+    expect(antigravityClassify(invalid, NOW, 'key')).toEqual({ why: 'signed-out' });
+    expect(antigravityClassify(quota, NOW, 'key')).toEqual({ why: 'usage' });
+    // on the plan, neither is the key's
+    expect(antigravityClassify(invalid, NOW)).toBeNull();
+    expect(antigravityClassify(quota, NOW)).toBeNull();
+    // a limit by the minute (the free tier's, as the Gemini API words it) passes: not taken for one
+    expect(
+      antigravityClassify(
+        `${quota} For more information on this error, head to: https://ai.google.dev/gemini-api/docs/rate-limits. [quotaId:GenerateRequestsPerMinutePerProjectPerModel-FreeTier] Please retry in 41.3s.`,
+        NOW,
+        'key',
+      ),
+    ).toBeNull();
+  });
+
+  it('puts no sign-in in a key run’s home, nor the keyring’s bus in its environment', async () => {
+    s = sandbox();
+    const j = job(s, { auth: 'key', key: GKEY });
+    await runToEnd(fake({ signedIn: true, key: GKEY }), j);
+    expect(recorded(s).env.DBUS_SESSION_BUS_ADDRESS).toBeUndefined();
+    expect(existsSync(join(j.workspace, 'home', '.gemini', 'antigravity-cli', 'antigravity-oauth-token'))).toBe(false);
+    // a plan's run has both, as before
+    s = sandbox();
+    await runToEnd(fake({ signedIn: true }), job(s));
+    expect(recorded(s).env.DBUS_SESSION_BUS_ADDRESS).toBe('unix:path=/run/user/1000/bus');
   });
 });
 

@@ -1126,6 +1126,56 @@ neither is done. A run's `result` has `usage`: `inputTokens` (not from the cache
 alone); and after each of a harness's runs, a moment after the turn's end for the two that are asked,
 so nothing waits for it.
 
+## On an API key
+
+A run can be billed to an API key instead of the harness's plan (`Job.auth: 'key'`, the server's
+`agent-run {auth}`): Claude Code an Anthropic key, Codex an OpenAI key, Antigravity a Gemini API key. Cursor
+takes none (its own `CURSOR_API_KEY` is another sign-in to the same Cursor account, billed to its plan, and its
+CLI takes no provider's key). The key is the one kept on the runner's computer (`keys.ts`, added in Settings ›
+Agent), read for each run and put in that run's environment only (`Spec.keyEnv`): never in its argv, never
+logged, and said as `…` in any error (`cleanError`'s secrets). The harness hands its environment on to
+HO[LO]'s MCP server, which drops every provider key as it starts (`dropProviderKeys`). A plan's run never has
+one (above). A runner says it runs jobs on a key with `caps.keyRuns` (apart from `caps.keys`, keeping them: a
+runner that kept keys but ran every job on the plan mustn't be handed one). Each was
+checked on 2026-12-02 without spending anything: a dummy key against a stand-in API, or a wrong one against the
+real API.
+
+- **Claude Code (2.1.322):** `ANTHROPIC_API_KEY`, which print mode takes over its sign-in whenever it's set
+  (Anthropic's docs; seen). Its `init` then says `"apiKeySource":"ANTHROPIC_API_KEY"`, and the key goes as
+  `x-api-key`. A key's run is stopped at its `init` unless it says that (`claudeBillingWrong`), and goes
+  without `CLAUDE_CODE_OAUTH_TOKEN` (`keyDrop`). Its `result` says `total_cost_usd`, at list prices, for the
+  whole conversation so far (`claude-resume.jsonl`'s is `claude-normal.jsonl`'s plus its own), so a run's
+  own is what was added since the conversation's last run, noted in the workspace (`.holo-cost`,
+  `costIsTotal`), as Codex's tokens are; one carried on with nothing noted has its tokens and no cost.
+  A key refused: `Invalid API key · Fix external API key` (`claude-unauthorized.jsonl`); its credit used up:
+  `Credit balance is too low` (`claude-credit.jsonl`).
+- **Codex (0.167.1):** `CODEX_API_KEY`, which `codex exec` takes over a ChatGPT sign-in in the same
+  `CODEX_HOME` (seen: signed in with ChatGPT, a wrong key was refused by the API, `unexpected status 401
+  Unauthorized: Incorrect API key provided: sk-proj-****…` (masked by the API), over the WebSocket and then
+  https). Its conversations stay in the same `CODEX_HOME` as the plan's. A quota used up: `Quota exceeded.`
+  (`codex-quota.jsonl`).
+- **Antigravity (1.5.22):** `GEMINI_API_KEY` is taken only with `"modelProvider":"gemini"` in its settings;
+  without it, it asks for the Google sign-in whatever the key. A run's inline `--settings` takes it (seen:
+  accepted, and a wrong key refused: `Error 400, Message: API key not valid. Please pass a valid API key.,
+  Status: INVALID_ARGUMENT, … reason:API_KEY_INVALID`, exit 3). `agy models` takes no `--settings`: it reads
+  `settings.json` in its home, so on a key it's asked in a home of its own (`.antigravity-key-home`, no
+  sign-in in it, that file saying the key's service, the key in its environment), and lists Gemini's models
+  only (seen, even for a wrong key: the list isn't the key's to refuse). So a key's run takes Gemini models
+  only (`keyModel`; a model its listing doesn't have is left out, as for any run, and the key's default
+  runs). On a key its run's home gets no sign-in (the plan's token isn't linked in) and its environment no
+  keyring (`DBUS_SESSION_BUS_ADDRESS`, `keyDrop`), so the key is all it has to run on, whatever a version's
+  settings precedence (on Windows the keyring is Credential Manager, reached without a variable: there
+  `modelProvider` is what makes it the key). `-p /usage` on a key answers `not available with a Gemini API key; see
+  https://aistudio.google.com/usage for the key's usage` (exit 2): there are no limits to show. One that
+  isn't signed in but has a key is ready: its models and its seal are asked on the key (the seal's probe the
+  same as the plan's, on the key's service, remembered as `sealed:antigravity:key`).
+
+On a key, what the run says of the account's limits isn't the plan's, and is neither kept nor asked for
+after it, nor taken as why it failed; a sign-in refused is the key refused (`why: 'bad-key'`); a credit or
+quota used up is `usage` with no reset (a Gemini key's quota by the minute or the day, "Please retry in
+41s", a `PerMinute` quota, passes and isn't one); and a run with no key kept, or for a harness that takes
+none, isn't started. The key's wording is matched only for a run on a key (`classify`'s `auth`).
+
 ## A refused conversation
 
 A conversation the model service refused outright isn't carried on (docs/agent.md, "Ending early").

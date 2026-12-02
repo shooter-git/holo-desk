@@ -33,7 +33,7 @@ import type {
 } from './types.ts';
 
 export interface ChangeOptions {
-  /** How pitches are named: middle C as C4 (scientific, the default) or C3 (Logic). */
+  /** How pitches are named: middle C as C4 (scientific, the default) or C3. */
   middleC?: MiddleC;
   /** At most this many lines (20), the last of them "…and N more changes" when there are more. */
   max?: number;

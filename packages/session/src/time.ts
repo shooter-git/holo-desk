@@ -77,7 +77,7 @@ export interface BarBeat {
   tick: number;
 }
 
-/** A tick as bar, beat, sixteenth and remaining ticks, all from 1 except the ticks (as Logic shows it). */
+/** A tick as bar, beat, sixteenth and remaining ticks, all from 1 except the ticks. */
 export function tickToBarBeat(meter: readonly MeterPoint[], tick: number): BarBeat {
   let barsSoFar = firstBar(meter);
   for (let i = 0; i < meter.length; i++) {

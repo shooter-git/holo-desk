@@ -375,7 +375,6 @@ describe('Codex: a sealed run', () => {
       PATH: s.path,
       HOME: s.home,
       LANG: 'C.UTF-8',
-      OPENAI_API_KEY: 'sk-openai-test',
       ...GIT_ENV,
     });
     expect(r.tokenMode).toBe('600');

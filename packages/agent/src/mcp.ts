@@ -20,6 +20,7 @@ import { format } from 'node:util';
 import type { MiddleC } from '@holo/session';
 import { ApiError, httpJobApi } from './api.ts';
 import { check, toJsonSchema } from './args.ts';
+import { PROVIDER_KEYS } from './harness/env.ts';
 import { FINISHED_FILE } from './harness/workspace.ts';
 import { describeTool, newMemory, type Tool, type ToolContext, ToolError, type ToolResult } from './tools/common.ts';
 import { TOOLS } from './tools/index.ts';
@@ -226,6 +227,9 @@ export async function serveStdio(
 }
 
 async function main(): Promise<void> {
+  // a harness may hand its own environment on (a run on a key has the key in it): HO[LO]'s tools never
+  // need one, so none stays here, whatever a tool is made to do
+  for (const k of PROVIDER_KEYS) delete process.env[k];
   const err = (line: string) => process.stderr.write(`[holo mcp] ${line}\n`);
   // stdout is the protocol: only the answers are written to it. Whatever else is printed (console,
   // a library writing to stdout itself) goes to stderr, where the harness keeps it as a log.

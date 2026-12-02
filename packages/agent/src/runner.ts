@@ -14,6 +14,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { loaderFlags } from '@holo/host/node-flags';
+import { cleanError } from './harness/adapter.ts';
+import { providerKeysSet } from './harness/env.ts';
 import { agentRoot, createHarnesses, detectAll } from './harness/index.ts';
 import {
   HARNESS_IDS,
@@ -153,6 +155,13 @@ export function startAgentRunner(o: AgentRunnerOptions): AgentRunner {
   const harnesses = o.harnesses ?? createHarnesses({ env, root, repo: o.repo, nodeFlags: loaderFlags() });
   const maxJobs = o.maxJobs ?? 2;
   const host = (o.host ?? hostname()).slice(0, 64);
+  // a key in the runner's own environment (a `.env` it loads, a shell's profile) used to reach a harness
+  // and bill instead of its plan: it no longer does, and this says so once, by name only
+  const ignored = providerKeysSet(env);
+  if (ignored.length)
+    log(
+      `${ignored.join(', ')} ${ignored.length === 1 ? 'is' : 'are'} set here, and not passed on: a harness runs on its own sign-in`,
+    );
   const middleC =
     o.middleC ??
     (async (): Promise<'C3' | 'C4'> => {
@@ -303,7 +312,7 @@ export function startAgentRunner(o: AgentRunnerOptions): AgentRunner {
       stop = handle.cancel;
       await handle.done;
     } catch (err) {
-      const error = err instanceof Error ? err.message : String(err);
+      const error = cleanError(err instanceof Error ? err.message : String(err));
       log(`${tag} failed: ${error}`);
       if (!cancelled) o.send({ type: 'agent-failed', job: run.job, error: error.slice(0, 500) });
     } finally {

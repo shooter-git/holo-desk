@@ -347,6 +347,8 @@ async function claude(argv: readonly string[]): Promise<number> {
     subtype: 'init',
     session_id: session,
     model,
+    // what it bills, as Claude Code says it: a key when it was given one, else its plan's sign-in
+    apiKeySource: process.env.ANTHROPIC_API_KEY ? 'ANTHROPIC_API_KEY' : 'none',
     tools: (names ?? []).map((n) => `${PREFIX}${n}`),
     mcp_servers: [{ name: 'holo', status: names ? 'connected' : 'failed' }],
   });

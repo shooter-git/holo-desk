@@ -86,7 +86,9 @@ function stub(
 
 type Limits = () => { limits: HarnessLimits | null; plan?: string } | null;
 
-function runner(over: { delayInfo?: number; missing?: HarnessId[]; codexLimits?: Limits } = {}) {
+function runner(
+  over: { delayInfo?: number; missing?: HarnessId[]; codexLimits?: Limits; env?: Record<string, string> } = {},
+) {
   const sent: Record<string, unknown>[] = [];
   const logs: string[] = [];
   const claude = stub('claude', { ...over, missing: over.missing?.includes('claude') });
@@ -104,7 +106,7 @@ function runner(over: { delayInfo?: number; missing?: HarnessId[]; codexLimits?:
     log: (l) => logs.push(l),
     harnesses: { claude: claude.h, codex: codex.h, cursor: cursor.h, antigravity: antigravity.h },
     root: s.root,
-    env: s.env,
+    env: { ...s.env, ...over.env },
     middleC: async () => 'C4',
     host: 'studio-host',
   });
@@ -126,6 +128,18 @@ const run = (n: number, over: Record<string, unknown> = {}) => ({
 });
 
 describe('the agent runner', () => {
+  it('says once, by name only, that the keys in its own environment aren’t passed on', () => {
+    s = sandbox();
+    const { logs } = runner({
+      env: { ANTHROPIC_API_KEY: 'sk-ant-in-a-dotenv', CODEX_API_KEY: 'sk-codex-in-a-dotenv' },
+    });
+    expect(logs.filter((l) => l.includes('not passed on'))).toEqual([
+      'ANTHROPIC_API_KEY, CODEX_API_KEY are set here, and not passed on: a harness runs on its own sign-in',
+    ]);
+    expect(logs.join('\n')).not.toContain('in-a-dotenv');
+    expect(runner().logs.some((l) => l.includes('not passed on'))).toBe(false);
+  });
+
   it('prints the pairing code clearly, and nothing for a code that isn’t one', () => {
     s = sandbox();
     const { r, logs } = runner();

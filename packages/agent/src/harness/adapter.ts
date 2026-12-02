@@ -170,7 +170,8 @@ export interface Spec {
   installerWindows?: string;
   /** The workspace's files for a job, and the run's argv and extra environment. */
   prepare(ctx: Context, job: Job): { args: string[]; env: Record<string, string> };
-  reader(): Reader;
+  /** How a run's output is read, for that run (what it's billed to, among what it's checked for). */
+  reader(job: Job): Reader;
   /** A run that failed at once for a reason a second try without it avoids (Cursor's sandbox). */
   retry?(ctx: Context, job: Job, output: string): boolean;
   /**
@@ -384,10 +385,18 @@ export function toolWords(name: string): string {
   return TOOL_WORDS[name] ?? 'Working';
 }
 
-/** A short, one-line, token-free error for the studio. */
+/**
+ * What a model provider's API key looks like (Anthropic's, OpenAI's, Google's: as tools/scan-secrets.mjs
+ * knows them, a little looser): an error that quotes one says it as `…`.
+ */
+const KEY_SHAPES =
+  /\bsk-ant-[A-Za-z0-9_-]{16,}|\bsk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{24,}|\bAIza[0-9A-Za-z_-]{30,}/g;
+
+/** A short, one-line, token-free error for the studio: no secret it's given, and nothing shaped like a key. */
 export function cleanError(text: string, secrets: readonly string[] = []): string {
   let out = plain(text);
   for (const s of secrets) if (s) out = out.split(s).join('…');
+  out = out.replace(KEY_SHAPES, '…');
   out = out.replace(/\s+/g, ' ').trim();
   return out.length > 400 ? `${out.slice(0, 399)}…` : out;
 }
@@ -1121,7 +1130,7 @@ export function defineHarness(spec: Spec, o: AdapterOptions): Harness {
       const where: SpawnOptions = { cwd: job.workspace, env: runEnv };
       const child = start(ctx.bin, args, where);
       started(child);
-      const reader = spec.reader();
+      const reader = spec.reader(job);
       const stderrTail: string[] = [];
       const output: string[] = [];
       let session: string | null = null;

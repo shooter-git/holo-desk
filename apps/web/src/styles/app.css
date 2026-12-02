@@ -3856,14 +3856,45 @@ button.list-item {
   .dialog.settings {
     height: 92dvh;
   }
-  /* the tabs share the width (all six fit a phone 375 px wide), and keep their own where they need more:
-     it scrolls then */
+  /* the tabs share the width, and keep their own where they need more: it scrolls then (a phone held
+     upright has them in two rows instead, below) */
   .settings-tabs .seg {
     flex: 1 0 auto;
   }
   .settings-tabs .btn {
     flex: 1 0 auto;
     padding: 0 5px;
+  }
+}
+
+/* a phone held upright: Settings' tabs in two rows of four, all in sight, one segment still (the lines
+   between them are its own, through the gaps); Other devices, the longest, takes two */
+[data-layout="phone-portrait"] .settings-tabs .seg {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--line);
+}
+
+[data-layout="phone-portrait"] .settings-tabs .btn {
+  min-width: 0;
+  padding: 0 4px;
+}
+
+[data-layout="phone-portrait"] .settings-tabs .btn + .btn {
+  border-left: 0;
+}
+
+[data-layout="phone-portrait"] .settings-tabs .btn.wide {
+  grid-column: span 2;
+}
+
+/* (the narrowest phones: smaller words, so Metronome fits its quarter) */
+@media (max-width: 359px) {
+  [data-layout="phone-portrait"] .settings-tabs .btn {
+    padding: 0 2px;
+    font-size: 12px;
   }
 }
 

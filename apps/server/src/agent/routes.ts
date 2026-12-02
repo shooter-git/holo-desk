@@ -332,6 +332,31 @@ export function agentRoutes(
     }),
   );
 
+  // `holo agent`, with the runner key: each harness's plan or API key (Settings › Agent's Uses), read or set
+  app.get(
+    '/api/agent/uses',
+    open(async (req, reply) => {
+      if (!live.isRunnerKey(req.headers['x-holo-runner-key']))
+        return reply.code(403).send({ error: 'That isn’t this HO[LO]’s runner key' });
+      return { auths: agentStore.settings().auths };
+    }),
+  );
+  app.put(
+    '/api/agent/uses',
+    open(async (req, reply) => {
+      if (!live.isRunnerKey(req.headers['x-holo-runner-key']))
+        return reply.code(403).send({ error: 'That isn’t this HO[LO]’s runner key' });
+      const b = body(req);
+      const harness = harnessIdOr400(b.harness);
+      if (b.auth !== 'plan' && b.auth !== 'key') throw bad('auth is plan or key');
+      if (harness === 'cursor' && b.auth === 'key') throw bad('Cursor takes no API key: it runs on its plan');
+      const { auths } = agentStore.settings();
+      const after = agentStore.setSettings({ auths: { ...auths, [harness]: b.auth } });
+      theJobs.announce(false);
+      return { auths: after.auths };
+    }),
+  );
+
   // `holo host open` on this computer, with the runner key: a ticket for the window it opens there
   app.post(
     '/api/agent/here-ticket',

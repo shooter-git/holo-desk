@@ -334,3 +334,8 @@ both write files in the creation's repository.
 - Never delete songs. Don't change tempo, key or meter unless asked.
 - If `holo` says the server isn't answering, tell the user to start HO[LO] (`pnpm dev` or `pnpm up` in
   the holo-desk folder); don't start or stop it yourself.
+- The studio's own agent can run a harness on an API key the user adds (Settings › Agent, or
+  `holo agent key set claude|codex|antigravity` in their own terminal: it asks for the key and never shows
+  it). Never ask for a key, read one, or take one pasted into the conversation: tell the user to run that
+  command, or add it in Settings › Agent, themselves. `holo agent` shows what each harness uses (its plan
+  or its key, by the key's last four characters) and `holo agent uses HARNESS plan|key` changes it.

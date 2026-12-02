@@ -863,8 +863,9 @@ the XDG folders inside it, as Cursor's is.
   - It keeps nothing of the user's in `APPDATA` or `LOCALAPPDATA` (seen: its program, `agy\bin`, and its update
     staging, `antigravity\staging`), so those stay the user's, as Cursor's do.
   - The link to a sign-in file is tried there too; it fails without the right to make links, and isn't needed.
-- **No API key:** `GEMINI_API_KEY` (and `AGY_ADC_AUTH`) aren't passed. They'd need `"modelProvider": "gemini"`
-  in settings anyway; HO[LO] runs on the subscription only.
+- **No API key from the environment:** `GEMINI_API_KEY` (and `AGY_ADC_AUTH`) aren't passed from the
+  runner's own. A run on a Gemini API key the user added is given it with `"modelProvider": "gemini"` in
+  its inline settings, and no sign-in in its home ("On an API key", below).
 
 **The seal.**
 - **A custom agent:** `<ws>/.agents/agents/holo.md`, run with `--agent=holo`, with

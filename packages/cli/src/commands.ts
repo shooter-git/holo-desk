@@ -49,6 +49,7 @@ export const COMMANDS = [
   'tailnet',
   'runner',
   'pair',
+  'agent',
   'render',
   'import-midi',
   'import-score',

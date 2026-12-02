@@ -365,3 +365,23 @@ describe('what requests on a key used', () => {
     expect((await settings(w)).envKeys).toEqual(['ANTHROPIC_API_KEY']);
   });
 });
+
+describe('`holo agent uses`', () => {
+  it('reads and sets a harness’s plan or key with the runner key, and nothing else', async () => {
+    const w = await world();
+    const uses = (method: 'GET' | 'PUT', key: string, payload?: Msg) =>
+      w.t.app.inject({
+        method,
+        url: '/api/agent/uses',
+        headers: { 'x-holo-runner-key': key },
+        ...(payload ? { payload } : {}),
+      });
+    expect((await uses('GET', w.t.key)).json()).toEqual({ auths: {} });
+    const set = await uses('PUT', w.t.key, { harness: 'claude', auth: 'key' });
+    expect(set.statusCode, set.body).toBe(200);
+    expect(set.json()).toEqual({ auths: { claude: 'key' } });
+    expect((await settings(w)).auths).toEqual({ claude: 'key' });
+    expect((await uses('PUT', 'not-it', { harness: 'claude', auth: 'plan' })).statusCode).toBe(403);
+    expect((await uses('PUT', w.t.key, { harness: 'cursor', auth: 'key' })).statusCode).toBe(400);
+  });
+});

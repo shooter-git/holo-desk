@@ -62,7 +62,8 @@ jobs:
           PLAYWRIGHT: ${{ runner.temp }}/playwright/node_modules/playwright/index.mjs
 
   # The agent, end to end in a browser: the real runner, adapters, tools and server, with a stand-in
-  # for the harnesses (packages/agent/stand-in), so no sign-in and no subscription (tools/agent-check.mjs).
+  # for the harnesses (packages/agent/stand-in), so no sign-in, no subscription and no API key
+  # (tools/agent-check.mjs).
   agent:
     runs-on: ubuntu-24.04
     steps:

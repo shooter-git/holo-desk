@@ -590,21 +590,37 @@ describe('Antigravity on a Gemini API key', () => {
     ]);
   });
 
-  it('knows a key refused, and a key’s quota used up, by what Google says', () => {
+  it('knows a key refused, and a key’s quota used up, by what Google says: on a key’s run only', () => {
+    const NOW = Date.UTC(2031, 0, 1);
+    const invalid =
+      'agent executor error: generating and executing: Error 400, Message: API key not valid. Please pass a valid API key., Status: INVALID_ARGUMENT, Details: [map[reason:API_KEY_INVALID]]';
+    const quota =
+      'Error 429, Message: You exceeded your current quota, please check your plan and billing details., Status: RESOURCE_EXHAUSTED';
+    expect(antigravityClassify(invalid, NOW, 'key')).toEqual({ why: 'signed-out' });
+    expect(antigravityClassify(quota, NOW, 'key')).toEqual({ why: 'usage' });
+    // on the plan, neither is the key's
+    expect(antigravityClassify(invalid, NOW)).toBeNull();
+    expect(antigravityClassify(quota, NOW)).toBeNull();
+    // a limit by the minute (the free tier's, as the Gemini API words it) passes: not taken for one
     expect(
       antigravityClassify(
-        'agent executor error: generating and executing: Error 400, Message: API key not valid. Please pass a valid API key., Status: INVALID_ARGUMENT, Details: [map[reason:API_KEY_INVALID]]',
+        `${quota} For more information on this error, head to: https://ai.google.dev/gemini-api/docs/rate-limits. [quotaId:GenerateRequestsPerMinutePerProjectPerModel-FreeTier] Please retry in 41.3s.`,
+        NOW,
+        'key',
       ),
-    ).toEqual({ why: 'signed-out' });
-    expect(
-      antigravityClassify(
-        'Error 429, Message: You exceeded your current quota, please check your plan and billing details., Status: RESOURCE_EXHAUSTED',
-      ),
-    ).toEqual({ why: 'usage' });
-    // a limit by the minute passes: not taken for one
-    expect(
-      antigravityClassify('Error 429, Message: Resource has been exhausted (e.g. check quota). Please retry in 41s.'),
     ).toBeNull();
+  });
+
+  it('puts no sign-in in a key run’s home, nor the keyring’s bus in its environment', async () => {
+    s = sandbox();
+    const j = job(s, { auth: 'key', key: GKEY });
+    await runToEnd(fake({ signedIn: true, key: GKEY }), j);
+    expect(recorded(s).env.DBUS_SESSION_BUS_ADDRESS).toBeUndefined();
+    expect(existsSync(join(j.workspace, 'home', '.gemini', 'antigravity-cli', 'antigravity-oauth-token'))).toBe(false);
+    // a plan's run has both, as before
+    s = sandbox();
+    await runToEnd(fake({ signedIn: true }), job(s));
+    expect(recorded(s).env.DBUS_SESSION_BUS_ADDRESS).toBe('unix:path=/run/user/1000/bus');
   });
 });
 

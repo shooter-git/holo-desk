@@ -774,6 +774,27 @@ sleep 5; exit 0`;
       expect((await runToEnd(failing(name, 100), job(s))).at(-1), name).not.toHaveProperty('why');
   });
 
+  it('on a key: a key refused is the key’s, never quoted; the plan’s limits neither read nor taken for it', async () => {
+    s = sandbox();
+    const key = ['sk-proj', 'q'.repeat(24), 'Zk9b'].join('-');
+    const refused = fake({
+      signedIn: true,
+      appServer: appServer(100),
+      // the API's 401, as it said a wrong key, quoting the key the run had
+      run: `cat <<'EOF'\n${lines('codex-unauthorized').join('\n').replace('dummy', key)}\nEOF\nexit 1`,
+    });
+    const out = await runToEnd(refused, job(s, { auth: 'key', key }));
+    expect(out.at(-1)).toMatchObject({ type: 'failed', why: 'bad-key' });
+    expect(JSON.stringify(out)).not.toContain(key);
+    // a rate limit on the key: its plan's week used up says nothing of it, and isn't asked or said
+    s.cleanup();
+    s = sandbox();
+    const limited = await runToEnd(failing('codex-rate-limited', 100), job(s, { auth: 'key', key }));
+    expect(limited.at(-1)).toEqual({ type: 'failed', error: FAILED['codex-rate-limited'] });
+    expect(limited.some((e) => e.type === 'limits')).toBe(false);
+    expect(existsSync(join(s.rec, 'limits-asked'))).toBe(false);
+  });
+
   it('takes a rate limit for the account’s only when its limits, read then, show it used up', async () => {
     s = sandbox();
     const before = Date.now();

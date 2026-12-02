@@ -1133,7 +1133,10 @@ A run can be billed to an API key instead of the harness's plan (`Job.auth: 'key
 takes none (its own `CURSOR_API_KEY` is another sign-in to the same Cursor account, billed to its plan, and its
 CLI takes no provider's key). The key is the one kept on the runner's computer (`keys.ts`, added in Settings ›
 Agent), read for each run and put in that run's environment only (`Spec.keyEnv`): never in its argv, never
-logged, and said as `…` in any error (`cleanError`'s secrets). A plan's run never has one (above). Each was
+logged, and said as `…` in any error (`cleanError`'s secrets). The harness hands its environment on to
+HO[LO]'s MCP server, which drops every provider key as it starts (`dropProviderKeys`). A plan's run never has
+one (above). A runner says it runs jobs on a key with `caps.keyRuns` (apart from `caps.keys`, keeping them: a
+runner that kept keys but ran every job on the plan mustn't be handed one). Each was
 checked on 2026-12-02 without spending anything: a dummy key against a stand-in API, or a wrong one against the
 real API.
 
@@ -1158,14 +1161,20 @@ real API.
   `settings.json` in its home, so on a key it's asked in a home of its own (`.antigravity-key-home`, no
   sign-in in it, that file saying the key's service, the key in its environment), and lists Gemini's models
   only (seen, even for a wrong key: the list isn't the key's to refuse). So a key's run takes Gemini models
-  only (`keyModel`). `-p /usage` on a key answers `not available with a Gemini API key; see
+  only (`keyModel`; a model its listing doesn't have is left out, as for any run, and the key's default
+  runs). On a key its run's home gets no sign-in (the plan's token isn't linked in) and its environment no
+  keyring (`DBUS_SESSION_BUS_ADDRESS`, `keyDrop`), so the key is all it has to run on, whatever a version's
+  settings precedence (on Windows the keyring is Credential Manager, reached without a variable: there
+  `modelProvider` is what makes it the key). `-p /usage` on a key answers `not available with a Gemini API key; see
   https://aistudio.google.com/usage for the key's usage` (exit 2): there are no limits to show. One that
   isn't signed in but has a key is ready: its models and its seal are asked on the key (the seal's probe the
   same as the plan's, on the key's service, remembered as `sealed:antigravity:key`).
 
 On a key, what the run says of the account's limits isn't the plan's, and is neither kept nor asked for
-after it; a sign-in refused is the key refused (`why: 'bad-key'`); a credit or quota used up is `usage` with
-no reset; and a run with no key kept, or for a harness that takes none, isn't started.
+after it, nor taken as why it failed; a sign-in refused is the key refused (`why: 'bad-key'`); a credit or
+quota used up is `usage` with no reset (a Gemini key's quota by the minute or the day, "Please retry in
+41s", a `PerMinute` quota, passes and isn't one); and a run with no key kept, or for a harness that takes
+none, isn't started. The key's wording is matched only for a run on a key (`classify`'s `auth`).
 
 ## A refused conversation
 

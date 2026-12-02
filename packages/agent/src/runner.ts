@@ -60,7 +60,7 @@ export interface AgentRunnerOptions {
 export interface AgentRunner {
   /** What the runner says it can do in its hello. */
   /** `keys`: it takes API keys from Settings › Agent (it reaches HO[LO] where a key can't be read on the way). */
-  caps: { agent: true; keys?: true };
+  caps: { agent: true; keys?: true; keyRuns?: true };
   /** The socket is open and the hello sent: say what's known of the harnesses (they're looked for on agent-on). */
   connected(): void;
   /** A message from the server: true when it was one of the agent's. */
@@ -520,7 +520,9 @@ export function startAgentRunner(o: AgentRunnerOptions): AgentRunner {
   }
 
   return {
-    caps: { agent: true, ...(keysAllowed ? { keys: true } : {}) },
+    // keys: it keeps them; keyRuns: it runs a job on one (a runner that keeps keys but doesn't say this
+    // would run a key's job on the plan)
+    caps: { agent: true, ...(keysAllowed ? { keys: true, keyRuns: true } : {}) },
 
     connected() {
       // the jobs still at work here, or held, across a connection that dropped: the server gives a

@@ -36,7 +36,18 @@ import {
   stopGroup,
   windowsPowerShell,
 } from './process.ts';
-import type { AuthStatus, Binary, Harness, HarnessEvent, HarnessId, HarnessInfo, Job, Run, RunEvent } from './types.ts';
+import type {
+  Auth,
+  AuthStatus,
+  Binary,
+  Harness,
+  HarnessEvent,
+  HarnessId,
+  HarnessInfo,
+  Job,
+  Run,
+  RunEvent,
+} from './types.ts';
 import { MODEL } from './types.ts';
 import {
   COST_FILE,
@@ -154,7 +165,7 @@ export interface Spec {
    * is out of usage, or the harness is signed out. Null for anything else, a rate limit that passes
    * included: nothing is guessed (a failure with no reason keeps Try again).
    */
-  classify?(error: string): FailureKind | null;
+  classify?(error: string, auth: Auth): FailureKind | null;
   /**
    * Its runs count the tokens of the whole conversation so far, not their own (Codex): a run's own
    * are what was added since the conversation's last run, noted in the workspace.
@@ -545,8 +556,11 @@ export function defineHarness(spec: Spec, o: AdapterOptions): Harness {
   const sealKey = `sealed:${spec.id}`;
   /** A seal check that failed for this version is done again at the next look. */
   const forgetFailedSeal = () => {
-    const cached = memory.get<{ sealed?: boolean }>(sealKey);
-    if (cached && cached.sealed !== true) memory.set(sealKey, undefined);
+    // (the plan's check and the key's, where a harness checks on its key too)
+    for (const key of [sealKey, `${sealKey}:key`]) {
+      const cached = memory.get<{ sealed?: boolean }>(key);
+      if (cached && cached.sealed !== true) memory.set(key, undefined);
+    }
     // (and what the harness itself kept between looks: asked afresh)
     spec.forget?.();
   };
@@ -1389,12 +1403,12 @@ export function defineHarness(spec: Spec, o: AdapterOptions): Harness {
          */
         const kindOf = async (): Promise<Partial<FailureKind>> => {
           if (timedOut || refused || harnessError === null) return {};
-          const said = spec.classify?.(harnessError.trim()) ?? null;
+          const said = spec.classify?.(harnessError.trim(), job.auth ?? 'plan') ?? null;
           // on a key, a sign-in refused is the key refused (an invalid one, or revoked)
           if (said) return job.auth === 'key' && said.why === 'signed-out' ? { why: 'bad-key' } : said;
-          if (limited) return { why: 'usage', ...limited };
-          // the plan's limits say nothing of a key's credit: never asked for one
+          // the plan's limits (and their resets) say nothing of a key's credit: never taken for one
           if (job.auth === 'key') return {};
+          if (limited) return { why: 'usage', ...limited };
           let read: LimitsRead | null = saidLimits;
           // (asked only for an error that reads like a limit: what it says is never taken as why, only
           // what the limits then show)

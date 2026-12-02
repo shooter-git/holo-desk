@@ -151,7 +151,7 @@ describe('the agent runner', () => {
     s = sandbox();
     const key = ['sk-ant-api03', 'k'.repeat(24), 'Qx4F'].join('-');
     const { r, sent, logs } = runner();
-    expect(r.caps).toEqual({ agent: true, keys: true });
+    expect(r.caps).toEqual({ agent: true, keys: true, keyRuns: true });
     r.handle({ type: 'agent-on' });
     await until(() => sent.length > 0);
     const said = (kind: string) => sent.filter((m) => m.type === 'agent-harness' && m.kind === kind);

@@ -256,7 +256,7 @@ export function TalkPage({ docks = false, leaving = false }: { docks?: boolean; 
   // with…, or the bar's command. It carries the newest request on when that failed and was asked here.
   // Not while a request works on the song; and it's put away as the page closes.
   const choosing = !!project && choosingFor === project && !busy && !wide;
-  const carries = choosing && newest?.failed && newest.mine && newest.job ? newest : null;
+  const carries = choosing && newest?.failed && newest.mine ? newest : null;
   useEffect(() => {
     if (busy && choosingFor === project) showChooser(null);
   }, [busy, choosingFor, project]);

@@ -63,6 +63,9 @@ describe('API keys kept for the harnesses', () => {
     expect(keyShapeError('codex', ['sk-admin', 'y'.repeat(24)].join('-'))).toBe(
       'That’s an OpenAI admin key, which can’t run requests: make an API key instead',
     );
+    // a Gemini key as AI Studio makes them now, beside an older one
+    expect(keyShapeError('antigravity', `AQ.${'g'.repeat(46)}Qx4F`)).toBeNull();
+    expect(keyShapeError('antigravity', `AQ.${'g'.repeat(10)}`)).toBe('That doesn’t look like a Google API key');
     // not a kind of key at all
     expect(keyShapeError('claude', `sk-ant-${'x'.repeat(40)}`)).toBe('That doesn’t look like an Anthropic API key');
     expect(keyEnds(ANTHROPIC)).toBe('Qx4F');

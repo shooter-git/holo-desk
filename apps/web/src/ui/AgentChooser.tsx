@@ -10,6 +10,7 @@
 import { useEffect, useState } from 'react';
 import {
   type Auth,
+  askAgain,
   conversation,
   type Exchange,
   type HarnessId,
@@ -207,10 +208,15 @@ function Choosing({ project, ex }: { project: string; ex: Exchange | null }) {
     setBusy(true);
     setError('');
     try {
-      if (carried) {
+      if (carried?.job) {
         // (a refusal shows as the reply, as a request's does)
         showChooser(null);
         await tryAgain(carried, project, choice);
+      } else if (carried) {
+        // turned down before it ran: what's picked is the song's own from now on, and it's asked again
+        await setChoice(project, choice);
+        showChooser(null);
+        await askAgain(project);
       } else {
         await setChoice(project, choice);
         showChooser(null);

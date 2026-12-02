@@ -579,6 +579,27 @@ describe('the chooser on a plan or a key', () => {
     expect(o.notes).not.toContain('Codex is signed out');
   });
 
+  it('offers the key under a request turned down for its harness’s plan, signed out', () => {
+    // Codex chosen on its plan in Settings, signed out, with a key: the host turned the request down
+    const a = told(
+      settings([claude(), codex({ signedIn: false, key: { ends: 'b9Zk' } })], {
+        harness: 'codex',
+        auths: { codex: 'plan' },
+      }),
+    );
+    const turnedDown = {
+      failed: true,
+      harness: 'codex' as const,
+      stop: { why: 'signed-out' as const },
+      auth: 'plan' as const,
+    };
+    const o = offers(a, P, turnedDown, clock);
+    expect(o.ready.find((r) => r.h.id === 'codex')).toMatchObject({ auth: 'key', can: { plan: false, key: true } });
+    expect(o.selected).toBe('codex');
+    expect(canMove(o, turnedDown)).toBe(true);
+    expect(chooserFor(a, P, turnedDown, clock).carries).toBe(true);
+  });
+
   it('says on the line what runs on a key, what it spent, and when the key ran out', () => {
     const a = told(settings([claude({ key: KEY })], { auths: { claude: 'key' } }));
     const runs = runsNow(a, P) as NonNullable<ReturnType<typeof runsNow>>;

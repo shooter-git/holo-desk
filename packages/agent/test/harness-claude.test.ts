@@ -1019,6 +1019,9 @@ sleep 300`,
     expect(cleanError(`Invalid API key ${anthropic}`)).toBe('Invalid API key …');
     expect(cleanError(`Incorrect API key provided: ${openai}.`)).toBe('Incorrect API key provided: ….');
     expect(cleanError(`key=${google} refused`)).toBe('key=… refused');
+    // the kinds the consoles make now: a personal Anthropic key, an AI Studio auth key
+    expect(cleanError(`bad ${['sk-ant-usr', 'u'.repeat(66), 'v'.repeat(28)].join('-')} key`)).toBe('bad … key');
+    expect(cleanError(`API key not valid: AQ.${'d'.repeat(50)}.`)).toBe('API key not valid: ….');
     // a masked one, as OpenAI's 401 says it, isn't a key
     expect(cleanError('Incorrect API key provided: sk-proj-****abcd')).toBe(
       'Incorrect API key provided: sk-proj-****abcd',

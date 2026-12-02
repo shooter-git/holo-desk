@@ -20,6 +20,7 @@ const RULES = [
   ['Slack token', /\bxox[abprs]-[A-Za-z0-9-]{10,}/],
   ['Tailscale key', /\btskey-[a-z]+-[A-Za-z0-9-]{10,}/],
   ['Google API key', /\bAIza[0-9A-Za-z_-]{35}\b/],
+  ['Google auth key', /\bAQ\.[A-Za-z0-9_-]{40,}/],
   ['Stripe live key', /\b[rs]k_live_[0-9a-zA-Z]{20,}/],
   [
     'password or key in the code',

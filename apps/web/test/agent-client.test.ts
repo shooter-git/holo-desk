@@ -356,6 +356,37 @@ describe('a job, as the host tells it', () => {
     expect(exchange(a, 'prj_a')).toMatchObject({ request: 'Add strings', working: false, reply: 'Start the runner' });
   });
 
+  it('makes a request turned down for its harness’s plan, signed out, a failure on that plan', () => {
+    let a = on();
+    a = A.reduce(a, { type: 'sending', project: 'prj_a', request: 'Add strings', at: 5000 });
+    const context = {
+      view: 'tracks',
+      selection: { track: null, regions: [], notes: 0 },
+      playhead: 0,
+      cycle: { on: false, start: 0, end: 0, from: 'top' as const },
+    };
+    a = A.reduce(a, {
+      type: 'refused',
+      project: 'prj_a',
+      request: 'Add strings',
+      error: 'Codex is signed out: sign in, or use its API key, in Settings › Agent',
+      at: 5000,
+      signedOut: { harness: 'codex', context },
+    });
+    expect(exchange(a, 'prj_a')).toMatchObject({
+      request: 'Add strings',
+      reply: 'Codex is signed out: sign in, or use its API key, in Settings › Agent',
+      failed: true,
+      stop: { why: 'signed-out' },
+      harness: 'codex',
+      auth: 'plan',
+      job: null,
+    });
+    // any other refusal is only words, as it was
+    a = A.reduce(a, { type: 'refused', project: 'prj_a', request: 'Again', error: 'Start the runner', at: 6000 });
+    expect(exchange(a, 'prj_a')).toMatchObject({ failed: false, stop: null });
+  });
+
   it('shows the conversation’s last turn until a newer job comes, and forgets it on a new conversation', () => {
     let a = on();
     a = A.reduce(a, {

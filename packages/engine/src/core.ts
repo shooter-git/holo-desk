@@ -534,7 +534,7 @@ class Strip {
   }
 
   /**
-   * Automation in Read: the settings at the playhead (playing or not, as Logic does). True when a
+   * Automation in Read: the settings at the playhead (playing or not). True when a
    * plugin's setting moved (a resting strip wakes: the plugin may have something to say now).
    */
   automate(frame: number): boolean {

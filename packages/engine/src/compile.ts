@@ -113,8 +113,8 @@ export const clipKey = (clip: Pick<AudioClip, 'file' | 'stretch'>): string =>
   Math.abs(clip.stretch - 1) < 1e-4 ? clip.file : `${clip.file}@${clip.stretch.toFixed(4)}`;
 
 /**
- * An audio track's regions as clips in song frames, in start order. Like Logic, a track plays one
- * region at a time: where regions overlap, the later one (drawn on top, the newer take) is heard.
+ * An audio track's regions as clips in song frames, in start order. A track plays one region
+ * at a time: where regions overlap, the later one (drawn on top, the newer take) is heard.
  *
  * A region whose notes are edited plays its patches in place (notes/plan.ts): its pieces split where
  * a patch starts and ends, joined sample to sample. `ready` says which patches have their sound (the

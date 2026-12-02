@@ -1,6 +1,6 @@
 /**
  * Pitch Correction: hears the pitch of one voice as it sings and pulls it to the nearest note of a key
- * and scale, as Logic's does.
+ * and scale.
  *
  * Hearing the pitch: the voice (the middle of the two sides) through a sixth-order Butterworth low pass
  * at 0.3 of the detector's rate, then every fourth frame of it at 48 kHz (about 12 kHz at any rate).

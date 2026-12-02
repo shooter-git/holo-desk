@@ -544,7 +544,7 @@ agent's other traffic uses the existing `state`, `played`, `ack`, `transport`, `
   true` means it runs agent jobs. Only a keyed runner with `caps.agent` is handed jobs, sign-ins and
   `agent-on`. `caps.keys: true`: it takes API keys for its harnesses (`agent-key`); a runner before this
   doesn't say it, and one that reaches the server over plain http across a network says no (a key going
-  to it could be read on the way: only https, this computer, or the tailnet).
+  to it could be read on the way: only https, or this computer).
 - `harnesses {list:[HarnessInfo], from?:'run'}`. Allowed devices hear the result as `agent-settings`.
   `from:'run'`: said again with no look made, because a run said what an alias stood for (Claude
   Code's) or what its account has left, or because only the limits were read again (`agent-limits`);
@@ -600,10 +600,12 @@ taken only from the runner it was handed to, while it runs.
   then look again.
 - `agent-key {harness, key: string|null}`: keep `key` as the harness's API key (null: forget it), to a
   runner with `caps.keys` only. The runner keeps it in HO[LO]'s own folder on its computer
-  (`agent-keys.json`, only its user can read it: `packages/agent/src/harness/keys.ts`), checks only its
-  shape (an Anthropic key for Claude Code, an OpenAI key for Codex, a Google key for Antigravity; Cursor
-  takes none), says the list again with `key: {ends}` (its last four characters, all of it that ever leaves
-  that computer), then `agent-harness {kind:'key'}`. The server keeps nothing of it, and logs nothing.
+  (`agent-keys.json`, made with only its user's rights: 0600, or on Windows the folder's, the user's own
+  %LOCALAPPDATA%; `packages/agent/src/harness/keys.ts`), checks only its shape (an Anthropic inference key
+  for Claude Code, an OpenAI one for Codex, a Google one for Antigravity; Cursor takes none), says the list
+  again with `key: {ends}` (its last four characters, all of it that ever leaves that computer; before its
+  first look, after that look), then `agent-harness {kind:'key'}`. The server keeps nothing of it, and logs
+  nothing.
 - `agent-refresh {light?}`. Without `light` (Look again), the runner forgets any seal check that failed
   for a version, looks again, and answers `harnesses`, then `agent-harness {kind:'refresh', state:'done'}`
   for each harness. With `light: true` (Settings › Agent was opened), it looks again quietly, unless a

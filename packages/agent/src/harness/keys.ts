@@ -1,16 +1,28 @@
 /**
- * The API keys added in Settings › Agent (or with `holo agent key`): one per harness that takes a model
- * provider's key (Claude Code an Anthropic key, Codex an OpenAI key, Antigravity a Google one; Cursor's own
- * key is only another sign-in to the same Cursor plan, so it takes none here).
+ * The API keys added in Settings › Agent: one per harness that takes a model provider's key (Claude Code an
+ * Anthropic key, Codex an OpenAI key, Antigravity a Google one; Cursor's own key is only another sign-in to
+ * the same Cursor plan, so it takes none here).
  *
- * They're kept on the runner's computer only, in a file only its user can read (0600, written whole and
- * renamed into place), in HO[LO]'s own folder (`holoHome`: an installed copy's, else the system's place for
- * app data): never the user's cache, which cleaners empty, and never the server's data folder, its database
- * or their backups. The way Claude Code and Codex keep their own sign-ins. Nothing here prints a key; what
- * leaves this computer about one is its last four characters (`keyEnds`).
+ * They're kept on the runner's computer only, in HO[LO]'s own folder (`holoHome`: an installed copy's, else
+ * the system's place for app data): never the user's cache, which cleaners empty, and never the server's
+ * data folder, its database or their backups. The file is written whole and renamed into place, made with
+ * only its user's rights (0600 on Linux and macOS; on Windows, where that mode means nothing, it has the
+ * folder's: %LOCALAPPDATA% is the user's own). The way Claude Code and Codex keep their own sign-ins.
+ * Nothing here prints a key; what leaves this computer about one is its last four characters (`keyEnds`).
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import {
+  closeSync,
+  existsSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeSync,
+} from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { holoHome } from '@holo/host/layout';
 import type { HarnessId } from './types.ts';
 
@@ -20,17 +32,20 @@ export type KeyHarness = (typeof KEY_HARNESSES)[number];
 
 export const takesKey = (id: string): id is KeyHarness => (KEY_HARNESSES as readonly string[]).includes(id);
 
-/** Whose key each takes, what one looks like, and where one is made. */
+/**
+ * Whose key each takes, what one looks like (an inference key: not an OAuth token or an admin key, which
+ * can't run a request), and where one is made.
+ */
 export const KEY_PROVIDERS: Readonly<Record<KeyHarness, { provider: string; shape: RegExp; page: string }>> = {
   claude: {
     provider: 'Anthropic',
-    shape: /^sk-ant-[A-Za-z0-9_-]{20,300}$/,
+    shape: /^sk-ant-api\d\d-[A-Za-z0-9_-]{20,300}$/,
     page: 'https://console.anthropic.com/settings/keys',
   },
   codex: {
     provider: 'OpenAI',
-    // sk-proj-…, sk-svcacct-…, or an older sk-… (but not Anthropic's)
-    shape: /^sk-(?!ant-)[A-Za-z0-9_-]{20,300}$/,
+    // sk-proj-…, sk-svcacct-…, or an older sk-…; not Anthropic's, and not an admin key
+    shape: /^sk-(?!ant-|admin-)[A-Za-z0-9_-]{20,300}$/,
     page: 'https://platform.openai.com/api-keys',
   },
   antigravity: {
@@ -63,11 +78,11 @@ export function keyShapeError(harness: KeyHarness, key: string): string | null {
 /** What may be said of a key: its last four characters. */
 export const keyEnds = (key: string): string => key.slice(-4);
 
-/** The keys in the file, each checked again (one that isn't the right shape is left out); none when there's no file. */
-export function readKeys(path: string): Partial<Record<KeyHarness, string>> {
+/** The keys in a file's text, each checked again (one that isn't the right shape is left out). */
+function parseKeys(text: string): Partial<Record<KeyHarness, string>> {
   let raw: unknown;
   try {
-    raw = JSON.parse(readFileSync(path, 'utf8'));
+    raw = JSON.parse(text);
   } catch {
     return {};
   }
@@ -80,32 +95,74 @@ export function readKeys(path: string): Partial<Record<KeyHarness, string>> {
   return out;
 }
 
+/** The keys kept, for a run or a report: none when there's no file, or it can't be read now. */
+export function readKeys(path: string): Partial<Record<KeyHarness, string>> {
+  try {
+    return parseKeys(readFileSync(path, 'utf8'));
+  } catch {
+    return {};
+  }
+}
+
+/** Windows says a file another program has open (an indexer, an antivirus) is busy for a moment. */
+const BUSY = new Set(['EBUSY', 'EPERM', 'EACCES']);
+const code = (err: unknown) => (err as NodeJS.ErrnoException | null)?.code;
+
+/** Run `step`, again a few times while Windows says the file is busy. */
+function patiently<T>(step: () => T): T {
+  for (let i = 0; ; i++) {
+    try {
+      return step();
+    } catch (err) {
+      if (i >= 4 || process.platform !== 'win32' || !BUSY.has(code(err) ?? '')) throw err;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100 * (i + 1));
+    }
+  }
+}
+
 /**
- * Keep `key` as `harness`'s (null: forget it), the others as they are. The file is written whole, only its
- * user able to read it, then renamed into place; with no key left, it goes. Throws when it can't be written
- * (nothing half-written is left), and for a key that isn't the right shape.
+ * Keep `key` as `harness`'s (null: forget it), the others as they are. The file is read first, and one
+ * that's there but can't be read now stops the write (nothing is lost by writing only the new key). It's
+ * written whole to a new file of its own, made only by this write and with only its user's rights, flushed
+ * to disk, then renamed into place; with no key left, it goes. Anything a write that died left beside it
+ * is removed. Throws when it can't be written (nothing half-written is left), and for a key that isn't the
+ * right shape.
  */
 export function writeKey(path: string, harness: KeyHarness, key: string | null): void {
   if (key !== null) {
     const wrong = keyShapeError(harness, key);
     if (wrong) throw new Error(wrong);
   }
-  const keys = readKeys(path);
+  let keys: Partial<Record<KeyHarness, string>> = {};
+  try {
+    keys = parseKeys(patiently(() => readFileSync(path, 'utf8')));
+  } catch (err) {
+    if (code(err) !== 'ENOENT') throw new Error('The API keys kept on this computer couldn’t be read: try again');
+  }
   if (key === null) delete keys[harness];
   else keys[harness] = key;
+  const dir = dirname(path);
+  // (what a write that died left: a whole key, in a file only its user can read, but not to be left)
+  if (existsSync(dir))
+    for (const name of readdirSync(dir))
+      if (name.startsWith(`${basename(path)}.`) && name.endsWith('.tmp')) rmSync(join(dir, name), { force: true });
   if (!Object.keys(keys).length) {
-    rmSync(path, { force: true });
+    patiently(() => rmSync(path, { force: true }));
     return;
   }
-  const dir = dirname(path);
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
   // (a name the installer and the uninstaller know as a file on its way: `.<digits>.tmp`)
   const part = `${path}.${process.pid}.tmp`;
-  // (one left by a write that died is removed first: the new one is made with only its user's rights)
-  rmSync(part, { force: true });
   try {
-    writeFileSync(part, `${JSON.stringify(keys)}\n`, { mode: 0o600, flag: 'w' });
-    renameSync(part, path);
+    // made by this write only ('wx': never one that's there, nor a link put in its place)
+    const fd = openSync(part, 'wx', 0o600);
+    try {
+      writeSync(fd, `${JSON.stringify(keys)}\n`);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    patiently(() => renameSync(part, path));
   } catch (err) {
     rmSync(part, { force: true });
     throw err;
@@ -113,9 +170,10 @@ export function writeKey(path: string, harness: KeyHarness, key: string | null):
 }
 
 /**
- * Whether a runner that reaches HO[LO] at `base` may be handed keys: over https, on this computer, or over
- * the tailnet (WireGuard, whatever the scheme). Not over plain http across a network, where a key going
- * from the server to the runner could be read on the way.
+ * Whether a runner that reaches HO[LO] at `base` may be handed keys: over https, or on this computer. Not
+ * over plain http across a network, where a key going from the server to the runner could be read on the
+ * way (a tailnet's name over http is trusted only as far as the DNS that answers for it: HO[LO]'s own way
+ * over the tailnet is https). The server judges the connection from its own side too.
  */
 export function keysReachable(base: string): boolean {
   let url: URL;
@@ -127,6 +185,5 @@ export function keysReachable(base: string): boolean {
   if (url.protocol === 'https:') return true;
   if (url.protocol !== 'http:') return false;
   const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
-  if (host === 'localhost' || host === '::1' || /^127\.\d+\.\d+\.\d+$/.test(host)) return true;
-  return host.endsWith('.ts.net');
+  return host === 'localhost' || host === '::1' || /^127\.\d+\.\d+\.\d+$/.test(host);
 }

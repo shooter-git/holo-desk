@@ -180,6 +180,8 @@ describe('the agent runner', () => {
       state: 'failed',
       error: 'Cursor takes no API key: it runs on its own plan',
     });
+    r.handle({ type: 'agent-key', harness: 'codex', key: 42 });
+    expect(said('key').at(-1)).toMatchObject({ harness: 'codex', state: 'failed', error: 'That isn’t an API key' });
     r.handle({ type: 'agent-key', harness: 'codex', key });
     expect(said('key').at(-1)).toMatchObject({
       harness: 'codex',

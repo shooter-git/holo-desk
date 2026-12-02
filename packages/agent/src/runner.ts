@@ -159,12 +159,12 @@ export function startAgentRunner(o: AgentRunnerOptions): AgentRunner {
   const harnesses = o.harnesses ?? createHarnesses({ env, root, repo: o.repo, nodeFlags: loaderFlags() });
   const maxJobs = o.maxJobs ?? 2;
   const host = (o.host ?? hostname()).slice(0, 64);
-  // a key in the runner's own environment (a `.env` it loads, a shell's profile) used to reach a harness
-  // and bill instead of its plan: it no longer does, and this says so once, by name only
   // the API keys added from Settings › Agent: in HO[LO]'s own folder on this computer (keys.ts), and only
   // for a runner whose way to the server can't be read on the way
   const keysFile = o.keysFile ?? keysPath(env);
   const keysAllowed = keysReachable(o.base);
+  // a key in the runner's own environment (a `.env` it loads, a shell's profile) used to reach a harness
+  // and bill instead of its plan: it no longer does, and this says so once, by name only
   const ignored = providerKeysSet(env);
   if (ignored.length)
     log(
@@ -201,7 +201,7 @@ export function startAgentRunner(o: AgentRunnerOptions): AgentRunner {
   /**
    * Say what's known of the harnesses; `from: 'run'` when no look was made: a run changed it (its
    * aliases, what its account has left), or only the limits were read again. Each key added here is
-   * said by its last four characters, as the keys file has them now (`holo agent key` writes it too).
+   * said by its last four characters, as the keys file has them now.
    */
   function report(list: HarnessInfo[], from?: 'run'): void {
     const keys = keysAllowed ? readKeys(keysFile) : {};
@@ -232,16 +232,27 @@ export function startAgentRunner(o: AgentRunnerOptions): AgentRunner {
       });
       return;
     }
-    if (key !== null && typeof key !== 'string') return;
+    if (key !== null && typeof key !== 'string') {
+      harnessEvent(id, 'key', { state: 'failed', error: 'That isn’t an API key' });
+      return;
+    }
     try {
       writeKey(keysFile, id, key === null ? null : key.trim());
     } catch (err) {
-      harnessEvent(id, 'key', { state: 'failed', error: cleanError(err instanceof Error ? err.message : String(err)) });
+      // (the keys file's own path is the user's home folder: not said)
+      const said = err instanceof Error && !/[\\/]/.test(err.message) ? err.message : 'The key couldn’t be kept';
+      harnessEvent(id, 'key', { state: 'failed', error: cleanError(said) });
       return;
     }
     log(key === null ? `${name}’s API key was removed` : `An API key was added for ${name}`);
-    if (known) report(known);
-    harnessEvent(id, 'key', { state: 'done' });
+    // the list with it (or without it) comes first, then how it went: before any look, that's a look
+    if (known) {
+      report(known);
+      harnessEvent(id, 'key', { state: 'done' });
+    } else
+      void detect(false)
+        .catch(() => undefined)
+        .then(() => harnessEvent(id, 'key', { state: 'done' }));
   }
 
   /** Look for the harnesses (one look at a time), and tell the server what was found. */

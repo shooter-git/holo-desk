@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -46,6 +46,10 @@ describe('API keys kept for the harnesses', () => {
     expect(keyShapeError('codex', ANTHROPIC)).toBe('That doesn’t look like an OpenAI API key');
     expect(keyShapeError('antigravity', GOOGLE.slice(0, 20))).toBe('That doesn’t look like a Google API key');
     expect(keyShapeError('claude', `${ANTHROPIC} x`)).toBe('That isn’t an Anthropic API key: it has spaces in it');
+    // what can't run a request: an Anthropic sign-in token or admin key, an OpenAI admin key
+    for (const kind of ['sk-ant-oat01', 'sk-ant-admin01'])
+      expect(keyShapeError('claude', [kind, 'x'.repeat(24), 'Qx4F'].join('-')), kind).not.toBeNull();
+    expect(keyShapeError('codex', ['sk-admin', 'y'.repeat(24)].join('-'))).not.toBeNull();
     expect(keyEnds(ANTHROPIC)).toBe('Qx4F');
   });
 
@@ -68,6 +72,24 @@ describe('API keys kept for the harnesses', () => {
     expect(() => statSync(path)).toThrow();
   });
 
+  it('never writes over the others when the file can’t be read now, and leaves nothing on its way', () => {
+    const path = file();
+    writeKey(path, 'claude', ANTHROPIC);
+    // what a write that died left beside it goes with the next write
+    writeFileSync(`${path}.4242.tmp`, '{"claude":"left"}');
+    writeKey(path, 'codex', OPENAI);
+    expect(readdirSync(join(dir, 'home'))).toEqual(['agent-keys.json']);
+    expect(readKeys(path)).toEqual({ claude: ANTHROPIC, codex: OPENAI });
+    if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+      chmodSync(path, 0o000);
+      expect(() => writeKey(path, 'antigravity', GOOGLE)).toThrow(
+        'The API keys kept on this computer couldn’t be read: try again',
+      );
+      chmodSync(path, 0o600);
+      expect(readKeys(path)).toEqual({ claude: ANTHROPIC, codex: OPENAI });
+    }
+  });
+
   it('reads a file someone wrote by hand only for the keys that are keys', () => {
     const path = file();
     writeKey(path, 'antigravity', GOOGLE);
@@ -87,11 +109,23 @@ describe('API keys kept for the harnesses', () => {
       'http://127.0.0.1:47800',
       'http://localhost:47800',
       'http://[::1]:47800',
+      'HTTP://LOCALHOST:47800',
       'https://holo.example.com',
-      'http://studio.tail1234.ts.net:47800', // scan-secrets: allow (a made-up tailnet name)
+      'https://studio.tail1234.ts.net', // scan-secrets: allow (a made-up tailnet name)
     ])
       expect(keysReachable(base), base).toBe(true);
-    for (const base of ['http://192.168.1.20:47800', 'http://holo.example.com', 'ftp://127.0.0.1', 'not a url'])
+    for (const base of [
+      'http://192.168.1.20:47800',
+      'http://holo.example.com',
+      // a tailnet's name over http is only as sure as the DNS that answers for it
+      'http://studio.tail1234.ts.net:47800', // scan-secrets: allow (a made-up tailnet name)
+      // a user part, a fragment, a dot at the end: the host is the one after them
+      'http://127.0.0.1@evil.example.com', // scan-secrets: allow (a user part, not an address)
+      'http://evil.example.com#127.0.0.1',
+      'http://localhost.:47800',
+      'ftp://127.0.0.1',
+      'not a url',
+    ])
       expect(keysReachable(base), base).toBe(false);
   });
 });

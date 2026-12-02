@@ -11,7 +11,7 @@ import { startRunner } from '@holo/host/words';
 import { Check } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { api } from '../app/api.ts';
-import { STEPS, signInWay, stepOf, useHostDevices } from '../app/host-devices.ts';
+import { gettingCertificate, STEPS, signInWay, stepOf, useHostDevices } from '../app/host-devices.ts';
 import { toast } from '../app/store.ts';
 import { QrCode } from './QrCode.tsx';
 
@@ -311,7 +311,10 @@ function Now({
   }
 }
 
-/** On: the address, a code to scan, and what each other device needs. */
+/**
+ * On: the address, a code to scan, and what each other device needs. Just turned on, Tailscale may still
+ * be getting the certificate (some seconds, once): said until it has it.
+ */
 function Reach({
   devices: d,
   url,
@@ -327,10 +330,14 @@ function Reach({
     <div className="hstack device-reach">
       <QrCode text={url} size={168} />
       <div className="vstack" style={{ gap: 8, flex: '1 1 240px', minWidth: 0 }}>
-        <span className="hstack device-on">
-          <Check size={14} strokeWidth={2.6} aria-hidden="true" />
-          HO[LO] is on your tailnet, at
-        </span>
+        {gettingCertificate(d) ? (
+          <span className="muted">Getting this computer’s certificate…</span>
+        ) : (
+          <span className="hstack device-on">
+            <Check size={14} strokeWidth={2.6} aria-hidden="true" />
+            HO[LO] is on your tailnet, at
+          </span>
+        )}
         <b className="mono wrap-any">{url}</b>
         <ol className="device-how">
           <li>On each device, install the Tailscale app and sign in with the same account.</li>

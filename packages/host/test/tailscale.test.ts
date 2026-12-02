@@ -7,10 +7,14 @@
  * there too, \n, and its status then, made from the recorded signed-out one, not recordings), never over
  * a computer signed in before (`status-expired.json`: its key expired or removed, made from the recorded
  * running one, NeedsLogin with its HaveNodeKey, not a recording), where its command is looked for, what
- * each state tells the person, and `pnpm tailnet`'s output, which is as it was.
+ * each state tells the person, `pnpm tailnet`'s output, which is as it was, and the first request to
+ * HO[LO]'s tailnet address (a stand-in server holding its answer, as Serve does while Tailscale gets the
+ * certificate).
  */
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
@@ -32,6 +36,8 @@ import {
   tailnetState,
   tailscale,
   tailscaleLink,
+  WARM_TIMEOUT_MS,
+  warmCertificate,
 } from '../src/tailscale.ts';
 import { removeTemp } from './made-up.ts';
 
@@ -250,6 +256,55 @@ describe('turning it on and off', () => {
       [SERVE_ON]: failed('error: something unexpected'),
     });
     expect(await tailnetOn(odd.run, PORTS)).toEqual({ state: 'failed', said: 'error: something unexpected' });
+  });
+});
+
+describe('the first request to its tailnet address', () => {
+  /** A stand-in for Serve: answers each request `ms` later (never, given null). */
+  async function serve(ms: number | null) {
+    const asked: string[] = [];
+    const server = createServer((req, res) => {
+      asked.push(`${req.method} ${req.url} ${req.headers.connection}`);
+      if (ms !== null) setTimeout(() => res.end('{"ok":true}'), ms);
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const close = () => {
+      server.closeAllConnections();
+      return new Promise((r) => server.close(r));
+    };
+    return { url, asked, close };
+  }
+
+  it('waits as long as Tailscale takes to get the certificate, on a connection of its own', async () => {
+    const s = await serve(300);
+    try {
+      const t = Date.now();
+      expect(await warmCertificate(s.url, { timeoutMs: 10_000 })).toBe(true);
+      expect(Date.now() - t).toBeGreaterThanOrEqual(250);
+      // (closed once answered: nothing is kept open)
+      expect(s.asked).toEqual(['GET /api/health close']);
+    } finally {
+      await s.close();
+    }
+    // generous: well past the 12 s or so Tailscale was seen to take
+    expect(WARM_TIMEOUT_MS).toBeGreaterThanOrEqual(60_000);
+  });
+
+  it('gives up after its time, when stopped, or with nothing there; never throwing', async () => {
+    const s = await serve(null);
+    const t = Date.now();
+    expect(await warmCertificate(s.url, { timeoutMs: 200 })).toBe(false);
+    expect(Date.now() - t).toBeLessThan(5000);
+    const stop = new AbortController();
+    const asked = warmCertificate(s.url, { signal: stop.signal });
+    setTimeout(() => stop.abort(), 50);
+    expect(await asked).toBe(false);
+    expect(await warmCertificate(s.url, { signal: AbortSignal.abort() })).toBe(false);
+    await s.close();
+    expect(await warmCertificate(s.url, { timeoutMs: 10_000 })).toBe(false);
+    expect(await warmCertificate(`ftp://${HOST}:47801`)).toBe(false);
+    expect(await warmCertificate('not an address')).toBe(false);
   });
 });
 

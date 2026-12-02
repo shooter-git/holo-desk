@@ -11,6 +11,8 @@
  */
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
 import { posix, win32 } from 'node:path';
 import {
   httpsLink,
@@ -278,6 +280,49 @@ export async function tailnetOn(
     return { state: 'failed', said: all.trim() };
   }
   return readTailnet(run, ports);
+}
+
+/** How long the first request to HO[LO]'s tailnet address may take, at most: Tailscale gets its certificate. */
+export const WARM_TIMEOUT_MS = 120_000;
+
+/**
+ * Tailscale gets this computer's HTTPS certificate when its address is first asked for (some 12 s, once:
+ * then it keeps it), and that first request waits. One asked from here as Serve starts, so a device's
+ * first visit doesn't: whether it was answered (any answer: the certificate is there) within `timeoutMs`,
+ * or before `signal`. Never throws. (Node's own request, not fetch, which gives up on a connection whose
+ * TLS handshake takes over 10 s.)
+ */
+export function warmCertificate(url: string, o: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<boolean> {
+  return new Promise((done) => {
+    let target: URL;
+    try {
+      target = new URL('/api/health', url);
+    } catch {
+      return done(false);
+    }
+    const request = target.protocol === 'https:' ? httpsRequest : target.protocol === 'http:' ? httpRequest : null;
+    if (!request || o.signal?.aborted) return done(false);
+    let ended = false;
+    const end = (answered: boolean) => {
+      if (ended) return;
+      ended = true;
+      clearTimeout(timer);
+      o.signal?.removeEventListener('abort', stop);
+      if (!answered) req.destroy();
+      done(answered);
+    };
+    // (a connection of its own, closed once answered: nothing is kept open)
+    const req = request(target, { agent: false, headers: { accept: 'application/json' } }, (res) => {
+      res.on('error', () => undefined);
+      res.resume();
+      end(true);
+    });
+    const stop = () => end(false);
+    const timer = setTimeout(stop, o.timeoutMs ?? WARM_TIMEOUT_MS);
+    o.signal?.addEventListener('abort', stop);
+    req.on('error', () => end(false));
+    req.end();
+  });
 }
 
 /** How long `tailscale login` waits for its link to be followed, by its own `--timeout` (else it waits forever). */

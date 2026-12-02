@@ -74,6 +74,14 @@ export function stepOf(s: TailnetState): number {
   }
 }
 
+/**
+ * Just turned on, while Tailscale gets the host's HTTPS certificate (the runner asks for the address so a
+ * device's first visit doesn't wait for it): said in the host's own browser only, so what another device
+ * is shown stays as it was.
+ */
+export const gettingCertificate = (d: Pick<HostDevices, 'here' | 'gettingCertificate'>): boolean =>
+  d.here && d.gettingCertificate === true;
+
 /** Linux's first sign-in: root's, once (it also makes this user Tailscale's operator). */
 export const LINUX_SIGN_IN = 'sudo tailscale up --operator=$USER';
 

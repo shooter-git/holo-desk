@@ -1,7 +1,10 @@
-/** Settings › Other devices: which of its steps each of Tailscale's states is at, and how a signed-out computer signs in. */
+/**
+ * Settings › Other devices: which of its steps each of Tailscale's states is at, how a signed-out computer
+ * signs in, and when the page says Tailscale is getting the certificate.
+ */
 import type { HostDevices, TailnetState } from '@holo/host/tailnet-state';
 import { describe, expect, it } from 'vitest';
-import { LINUX_SIGN_IN, STEPS, signInWay, stepOf } from '../src/app/host-devices.ts';
+import { gettingCertificate, LINUX_SIGN_IN, STEPS, signInWay, stepOf } from '../src/app/host-devices.ts';
 
 describe('Other devices’ steps', () => {
   it('put each state at the step it waits on, and on past them all', () => {
@@ -18,6 +21,16 @@ describe('Other devices’ steps', () => {
     expect(at({ state: 'off', url })).toBe('HO[LO] on your tailnet');
     expect(at({ state: 'port-taken', url, serves: 'http://127.0.0.1:3000' })).toBe('HO[LO] on your tailnet');
     expect(at({ state: 'on', url })).toBe('all done');
+  });
+});
+
+describe('just turned on', () => {
+  it('says Tailscale is getting the certificate in the host’s browser only, until it has it', () => {
+    expect(gettingCertificate({ here: true, gettingCertificate: true })).toBe(true);
+    expect(gettingCertificate({ here: true, gettingCertificate: false })).toBe(false);
+    // another device is shown what it was; and a server before this doesn't say
+    expect(gettingCertificate({ here: false, gettingCertificate: true })).toBe(false);
+    expect(gettingCertificate({ here: true } as Pick<HostDevices, 'here' | 'gettingCertificate'>)).toBe(false);
   });
 });
 

@@ -1,16 +1,20 @@
 /**
  * The runner's part in Settings › Other devices: it looks when asked, says a change is under way, passes
  * on the link Tailscale waits on, can stop waiting, keeps why a change didn't happen until the next one,
- * takes one change at a time, and ends a change under way as it stops. What a runner says is checked on
- * its way to the studio.
+ * takes one change at a time, and ends a change under way as it stops. Once it's on, it asks for the
+ * tailnet address itself (so Tailscale gets the certificate before a device's first visit waits for it),
+ * saying so until that's answered, never failing the turning on. What a runner says is checked on its
+ * way to the studio.
  */
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { type TailnetReport, tailnetRunner } from '../src/tailnet-runner.ts';
+import { type TailnetReport, type TailnetRunnerOptions, tailnetRunner } from '../src/tailnet-runner.ts';
 import { tailnetChange } from '../src/tailnet-state.ts';
-import { type Said, type Tailscale, tailscale } from '../src/tailscale.ts';
+import { type Said, type Tailscale, tailscale, warmCertificate } from '../src/tailscale.ts';
 import { removeTemp } from './made-up.ts';
 
 const HOST = 'studio.example.ts.net';
@@ -27,10 +31,31 @@ const served = (on: boolean) =>
       })
     : '{}';
 const tick = () => new Promise((r) => setTimeout(r, 5));
+/** Waits until `ok()`, at most two seconds. */
+const until = async (ok: () => boolean) => {
+  for (let i = 0; i < 200 && !ok(); i++) await new Promise((r) => setTimeout(r, 10));
+};
 
-/** A runner on a stand-in Tailscale: `serve` answers turning on (it may wait, given `wait`). */
-function setup(o: { certs?: boolean; serve?: (opts: Parameters<Tailscale>[1]) => Promise<Said> } = {}) {
+/** A first request to the tailnet address, stood in for: it waits until answered, or stopped. */
+interface Warmed {
+  url: string;
+  signal: AbortSignal;
+  answer: (answered: boolean) => void;
+}
+
+/**
+ * A runner on a stand-in Tailscale: `serve` answers turning on (it may wait, given `wait`); its first
+ * request to the tailnet address, once on, is `warm`'s (else one in `warmed`, waiting to be answered).
+ */
+function setup(
+  o: {
+    certs?: boolean;
+    serve?: (opts: Parameters<Tailscale>[1]) => Promise<Said>;
+    warm?: TailnetRunnerOptions['warm'];
+  } = {},
+) {
   const said: TailnetReport[] = [];
+  const warmed: Warmed[] = [];
   let on = false;
   let certs = o.certs ?? true;
   const run: Tailscale = async (args, opts) => {
@@ -56,8 +81,15 @@ function setup(o: { certs?: boolean; serve?: (opts: Parameters<Tailscale>[1]) =>
     platform: 'linux',
     find: () => '/stand-in/tailscale',
     run: () => run,
+    warm:
+      o.warm ??
+      ((url, signal) =>
+        new Promise((answer) => {
+          warmed.push({ url, signal, answer });
+          signal.addEventListener('abort', () => answer(false));
+        })),
   });
-  return { runner, said };
+  return { runner, said, warmed };
 }
 
 describe('the runner’s part', () => {
@@ -74,6 +106,7 @@ describe('the runner’s part', () => {
         problem: null,
         link: null,
         working: null,
+        gettingCertificate: false,
         platform: 'linux',
       },
     ]);
@@ -165,6 +198,98 @@ describe('the runner’s part', () => {
     runner.handle({ type: 'host-tailnet', action: 'look' });
     await tick();
     expect(said.at(-1)?.state.state).not.toBe('not-installed');
+  });
+});
+
+describe('once it’s on', () => {
+  it('asks for its tailnet address itself, and says so until that’s answered: on all the while', async () => {
+    const { runner, said, warmed } = setup();
+    runner.handle({ type: 'host-tailnet', action: 'on', id: 't1' });
+    await tick();
+    expect(said.at(-1)).toMatchObject({
+      state: { state: 'on', url: URL_ },
+      working: null,
+      gettingCertificate: true,
+      problem: null,
+    });
+    expect(warmed.map((w) => w.url)).toEqual([URL_]);
+    // a look meanwhile says so too; and it can be turned off meanwhile (below)
+    runner.handle({ type: 'host-tailnet', action: 'look', id: 't2' });
+    await tick();
+    expect(said.at(-1)).toMatchObject({ answers: 't2', state: { state: 'on' }, gettingCertificate: true });
+    warmed[0]?.answer(true);
+    await tick();
+    expect(said.at(-1)).toMatchObject({ state: { state: 'on', url: URL_ }, gettingCertificate: false, problem: null });
+    expect(warmed).toHaveLength(1);
+  });
+
+  it('is on all the same when the address doesn’t answer in time, or asking fails', async () => {
+    for (const warm of [
+      async () => false,
+      async () => {
+        throw new Error('no network');
+      },
+    ]) {
+      const { runner, said } = setup({ warm });
+      runner.handle({ type: 'host-tailnet', action: 'on' });
+      await tick();
+      await tick();
+      expect(said.at(-1)).toMatchObject({
+        state: { state: 'on', url: URL_ },
+        working: null,
+        gettingCertificate: false,
+        problem: null,
+      });
+    }
+  });
+
+  it('stops asking when it’s turned off meanwhile, or the runner stops', async () => {
+    const a = setup();
+    a.runner.handle({ type: 'host-tailnet', action: 'on' });
+    await tick();
+    a.runner.handle({ type: 'host-tailnet', action: 'off' });
+    await tick();
+    await tick();
+    expect(a.warmed[0]?.signal.aborted).toBe(true);
+    expect(a.said.at(-1)).toMatchObject({ state: { state: 'off' }, working: null, gettingCertificate: false });
+    const b = setup();
+    b.runner.handle({ type: 'host-tailnet', action: 'on' });
+    await tick();
+    b.runner.stop();
+    expect(b.warmed[0]?.signal.aborted).toBe(true);
+  });
+
+  it('asks as a device would, waiting as long as Serve’s first answer takes', async () => {
+    // a stand-in for Serve at the tailnet address: its first answer held, as while Tailscale gets the certificate
+    const asked: string[] = [];
+    let answer: () => void = () => undefined;
+    const server = createServer((req, res) => {
+      asked.push(`${req.method} ${req.url}`);
+      answer = () => res.end('{"ok":true}');
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const standIn = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const urls: string[] = [];
+    try {
+      const { runner, said } = setup({
+        warm: (url, signal) => {
+          urls.push(url);
+          return warmCertificate(standIn, { signal });
+        },
+      });
+      runner.handle({ type: 'host-tailnet', action: 'on' });
+      await until(() => asked.length > 0);
+      await tick();
+      expect(urls).toEqual([URL_]);
+      expect(asked).toEqual(['GET /api/health']);
+      expect(said.at(-1)).toMatchObject({ state: { state: 'on' }, gettingCertificate: true });
+      answer();
+      await until(() => said.at(-1)?.gettingCertificate === false);
+      expect(said.at(-1)).toMatchObject({ state: { state: 'on', url: URL_ }, gettingCertificate: false });
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
   });
 });
 

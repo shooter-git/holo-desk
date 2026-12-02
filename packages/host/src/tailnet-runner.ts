@@ -4,8 +4,10 @@
  * `on`, `off`, `login`, `cancel`), and says where things stand (`host-tailnet-state`) after each look,
  * as a change starts, when Tailscale gives a link to follow, and when the change is done. `login` starts
  * a sign-in as the user the runner runs as (`tailscale login`, where Tailscale is an app): its link is
- * then in Tailscale's status, which the page shows. `stop()`, as the runner stops, ends a change under
- * way, so no `tailscale` it started is left running on its own.
+ * then in Tailscale's status, which the page shows. Once it's turned on, it asks for HO[LO]'s tailnet
+ * address itself, in the background, so Tailscale gets the certificate before a device's first visit
+ * waits for it (`gettingCertificate` meanwhile; it's on all the same). `stop()`, as the runner stops, ends
+ * a change under way, so no `tailscale` it started is left running on its own.
  */
 import type { TailnetChange, TailnetState } from './tailnet-state.ts';
 import {
@@ -17,6 +19,7 @@ import {
   tailnetOn,
   tailnetPorts,
   tailscale,
+  warmCertificate,
 } from './tailscale.ts';
 
 /** What the runner says. */
@@ -31,6 +34,8 @@ export interface TailnetReport {
   link: string | null;
   /** The change under way, if any. */
   working: 'on' | 'off' | 'login' | null;
+  /** Just turned on: its address asked for from here, while Tailscale gets the certificate. */
+  gettingCertificate: boolean;
   /** The host's, as Node names it (the words differ: Linux has commands, the others an app). */
   platform: string;
 }
@@ -42,6 +47,8 @@ export interface TailnetRunnerOptions {
   find?: () => string | null;
   /** How it's run (tests stand in for it). */
   run?: (bin: string) => Tailscale;
+  /** How its tailnet address is first asked for, once it's on (warmCertificate; tests stand in for it). */
+  warm?: (url: string, signal: AbortSignal) => Promise<boolean>;
 }
 
 export function tailnetRunner(send: (msg: TailnetReport) => void, o: TailnetRunnerOptions = {}) {
@@ -49,6 +56,7 @@ export function tailnetRunner(send: (msg: TailnetReport) => void, o: TailnetRunn
   const platform = o.platform ?? process.platform;
   const find = o.find ?? (() => findTailscale(env, platform));
   const make = o.run ?? tailscale;
+  const warm = o.warm ?? ((url, signal) => warmCertificate(url, { signal }));
   const ports = tailnetPorts(env);
   let working: TailnetReport['working'] = null;
   let link: string | null = null;
@@ -56,6 +64,8 @@ export function tailnetRunner(send: (msg: TailnetReport) => void, o: TailnetRunn
   /** The state a problem was found in: once it's another, the problem is old news. */
   let problemIn: TailnetState['state'] | null = null;
   let stop: AbortController | null = null;
+  /** The first request to its tailnet address, under way. */
+  let warming: AbortController | null = null;
   /** The runner is stopping: no change starts. */
   let closed = false;
 
@@ -76,13 +86,36 @@ export function tailnetRunner(send: (msg: TailnetReport) => void, o: TailnetRunn
         problem,
         link,
         working,
+        gettingCertificate: warming !== null,
         platform,
       });
     });
     return reports;
   };
 
+  /**
+   * Its tailnet address asked for in the background (no change waits for it, and however it ends, it's
+   * on), then said again where things stand.
+   */
+  const warmUp = (url: string) => {
+    const mine = new AbortController();
+    warming = mine;
+    void warm(url, mine.signal)
+      .catch(() => false)
+      .then(() => {
+        // (stopped: turned off meanwhile, or the runner stopping)
+        if (warming !== mine) return;
+        warming = null;
+        void report();
+      });
+  };
+  const stopWarming = () => {
+    warming?.abort();
+    warming = null;
+  };
+
   const change = async (action: 'on' | 'off' | 'login', answers?: string) => {
+    stopWarming();
     working = action;
     link = null;
     problem = null;
@@ -111,7 +144,10 @@ export function tailnetRunner(send: (msg: TailnetReport) => void, o: TailnetRunn
       const now = await readTailnet(run(), ports);
       problemIn = now.state;
       await report(now);
-    } else await report(done);
+    } else {
+      if (action === 'on' && done.state === 'on' && !closed) warmUp(done.url);
+      await report(done);
+    }
   };
 
   return {
@@ -140,6 +176,7 @@ export function tailnetRunner(send: (msg: TailnetReport) => void, o: TailnetRunn
     stop(): void {
       closed = true;
       stop?.abort();
+      stopWarming();
     },
   };
 }

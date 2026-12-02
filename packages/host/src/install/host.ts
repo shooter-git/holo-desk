@@ -467,7 +467,8 @@ async function uninstallNow(home: string, o: UninstallOptions): Promise<number> 
       later.push(join(home, name));
     }
   }
-  if (win) removeAfterExit(later, home);
+  // (once this command's own Node has ended: its window may wait for Enter a long while, or be closed)
+  if (win) removeAfterExit(later, home, process.pid);
   // (elsewhere a running program's files can go: what was left is removed now, and the folder if empty)
   else {
     const left: string[] = [];

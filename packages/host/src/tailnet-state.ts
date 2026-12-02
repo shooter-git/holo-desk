@@ -177,6 +177,11 @@ export interface HostDevices {
   link: string | null;
   /** The change under way (`login`: a sign-in started, waiting for its link to be followed). */
   working: 'on' | 'off' | 'login' | null;
+  /**
+   * Just turned on: Tailscale is getting this computer's HTTPS certificate (asked for from the host, so a
+   * device's first visit doesn't wait for it). It's on meanwhile, and can be turned off.
+   */
+  gettingCertificate: boolean;
   /** The host's, as Node names it (win32, darwin, linux). */
   platform: string | null;
 }

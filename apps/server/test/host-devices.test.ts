@@ -64,6 +64,7 @@ describe('Settings › Other devices', () => {
       problem: null,
       link: null,
       working: null,
+      gettingCertificate: false,
       platform: null,
     });
     const post = await t.app.inject({ method: 'POST', url: '/api/host/tailnet', headers: HERE, payload: { on: true } });
@@ -240,8 +241,15 @@ describe('Settings › Other devices', () => {
       { working: 'login', link: 'http://headscale.example.com/register/nodekey:0123', platform: 'win32' },
     );
     expect(await get()).toMatchObject({ link: null });
+    // just turned on, Tailscale getting the certificate: said only as true (a runner before this says nothing)
+    reply = said({ state: 'on', url: URL_ }, { gettingCertificate: true });
+    expect(await get()).toMatchObject({ tailnet: { state: 'on' }, gettingCertificate: true });
+    reply = said({ state: 'on', url: URL_ }, { gettingCertificate: 'yes' });
+    expect(await get()).toMatchObject({ gettingCertificate: false });
+    reply = said({ state: 'on', url: URL_ });
+    expect(await get()).toMatchObject({ gettingCertificate: false });
     // (each look waits out the second and a half between looks)
-  }, 20_000);
+  }, 30_000);
 
   it('asks one look at a time, however many studios ask at once', async () => {
     const t = await setup();

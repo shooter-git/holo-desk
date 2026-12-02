@@ -9,8 +9,9 @@
 //   3. `holo host update` to a copy of the bundle marked as a newer version: it switches;
 //   4. `holo host update` to a copy whose server ends at once: it goes back, and says so;
 //   5. `holo host rollback`: back to the release's version;
-//   6. `holo host uninstall` (--installer: the songs kept, nothing else left) or `holo host stop`: nothing
-//      of it left running.
+//   6. `holo host uninstall` (--installer: the songs kept, nothing else left; on Windows with its Node
+//      kept running a while after, as when its window waits to be read) or `holo host stop`: nothing of
+//      it left running.
 //
 // The release workflow runs it on Linux, Windows and macOS before a release becomes the latest, with the
 // description it attached (whose urls name the release's own files on GitHub: those are what's installed
@@ -99,12 +100,16 @@ const port = await new Promise((r) => {
 // letter outside ASCII (cmd's code page), as a person's user folder can be)
 const home = mkdtempSync(join(tmpdir(), values.installer ? 'holo smoke #1 & Zo\u00eb ' : 'holo smoke '));
 const L = layout(home);
-/** A `holo` command, run as a person would (not blocking this process: it serves the release too). */
-const holo = (...args) =>
+/**
+ * A `holo` command, run as a person would (not blocking this process: it serves the release too), with
+ * `env` added to this one's.
+ */
+const holoWith = (env, ...args) =>
   new Promise((resolve) => {
+    const options = { env: { ...process.env, ...env } };
     const child = win
-      ? spawn('cmd.exe', [cmdLine(join(L.bin, 'holo.cmd'), args)], { windowsVerbatimArguments: true })
-      : spawn(join(L.bin, 'holo'), args);
+      ? spawn('cmd.exe', [cmdLine(join(L.bin, 'holo.cmd'), args)], { ...options, windowsVerbatimArguments: true })
+      : spawn(join(L.bin, 'holo'), args, options);
     let out = '';
     child.stdout.on('data', (d) => {
       out += d;
@@ -119,6 +124,7 @@ const holo = (...args) =>
       resolve({ code, out });
     });
   });
+const holo = (...args) => holoWith({}, ...args);
 const health = async () => {
   try {
     return await (await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(3000) })).json();
@@ -157,6 +163,21 @@ function copyAs(version, main) {
     join(served, 'holo-release.json'),
     JSON.stringify({ ...first, version, bundle: { url: name, sha256: sha256(join(served, name)) } }),
   );
+}
+
+/**
+ * What makes a `holo` command's Node keep running `seconds` once it's done, before it exits (NODE_OPTIONS:
+ * a module it loads first, whose exit handler waits), and in use all that time. (The module is kept with
+ * the release's files, removed at the end.)
+ */
+function lingering(seconds) {
+  const file = join(served, 'linger.cjs');
+  writeFileSync(
+    file,
+    `process.on('exit', () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${seconds * 1000}));\n`,
+  );
+  // (in NODE_OPTIONS' quotes, a backslash escapes the character after it)
+  return { NODE_OPTIONS: `--require "${file.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"` };
 }
 
 /** The user's own Path, as stored. */
@@ -343,8 +364,11 @@ try {
   check(readPointer(L.current)?.version === first.version, `current names ${first.version}`);
 
   if (values.installer) {
-    // 6. uninstalled, the songs kept (as Installed apps' Uninstall does by default): nothing else left
-    check((await holo('host', 'uninstall', '--yes')).code === 0, 'holo host uninstall');
+    // 6. uninstalled, the songs kept (as Installed apps' Uninstall does by default): nothing else left.
+    // Windows: its Node kept running 20 s once it's done, as when its window waits for Enter (a person
+    // reading it); what it runs from (node\, bin\) can only go once it has ended
+    const linger = win ? lingering(20) : {};
+    check((await holoWith(linger, 'host', 'uninstall', '--yes')).code === 0, 'holo host uninstall');
     if (win) {
       check(windows.taskXml() === '', 'no sign-in task');
       check(windows.readUninstall() === null, 'not in Installed apps');

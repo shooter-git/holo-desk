@@ -591,7 +591,7 @@ taken only from the runner it was handed to, while it runs.
 - `agent-run {job, thread, harness, model, effort, middleC, prompt, freshPrompt?, token, session?, workspace, base, limitMs, auth?}`.
   `auth: 'key'`: billed to the harness's API key kept on the runner's computer, which the runner puts in
   the run's environment (docs/agent-harnesses.md, "On an API key"); anything else, the plan. Sent only to a
-  runner with `caps.keys`.
+  runner with `caps.keyRuns` (one that keeps keys, `caps.keys`, but doesn't say that would run it on the plan).
   `thread` and `workspace` are both the name of the folder this harness works in, in this conversation
   (below, "Threads": the conversation's id for its first harness, the id and the harness for any
   other): the runner knows a job's conversation by it. `freshPrompt` is what a
@@ -1001,7 +1001,7 @@ it on the page. That choice is the song's alone: the other songs go on following
 - **Plan or API key** is part of the choice (`own_auth`; null: as Settings › Agent has it for the
   harness, `auths`, where a harness with only one of the two runs on that one). A request on the key goes
   to the runner as `agent-run {auth:'key'}` and its job and turn say `auth: 'key'`; one that can't be had
-  is refused: `no-key` (none kept for it, or Cursor), `old-runner` (a runner without `caps.keys`),
+  is refused: `no-key` (none kept for it, or Cursor), `old-runner` (a runner without `caps.keyRuns`),
   `signed-out` on the plan ("sign in, or add an API key"). Each harness's leg remembers what its session
   last ran on (`agent_legs.auth`): when that changes, Claude Code carries its session on (the first turn on
   the other billing pays for the conversation again), while Codex and Antigravity start a new session told

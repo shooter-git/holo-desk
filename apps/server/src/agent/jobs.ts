@@ -795,7 +795,7 @@ export class Jobs implements AgentHooks {
    * it takes keys (a runner before keys, or one whose way here could be read on the way, doesn't).
    */
   private keyable(runner: LiveClient, info: HarnessInfo): boolean {
-    return info.id !== 'cursor' && !!info.key && runner.caps?.keys === true;
+    return info.id !== 'cursor' && !!info.key && runner.caps?.keyRuns === true;
   }
 
   /**
@@ -810,7 +810,9 @@ export class Jobs implements AgentHooks {
     const set = this.o.agentStore.settings().auths[found.info.id];
     if (set === 'key' && key) return 'key';
     if (set === 'plan' && plan) return 'plan';
-    return plan ? 'plan' : key ? 'key' : null;
+    if (plan) return 'plan';
+    // (one with a key its runner can't run on: the key, so the refusal says what to update)
+    return key || (found.info.key && found.info.id !== 'cursor') ? 'key' : null;
   }
 
   /** The harness a request runs with, its runner and what it reported; or why there's none. */
@@ -837,7 +839,7 @@ export class Jobs implements AgentHooks {
     const billed = this.authFor(found, auth) ?? 'plan';
     if (billed === 'key') {
       if (harness === 'cursor') throw new Refusal(409, 'Cursor takes no API key: it runs on its plan', 'no-key');
-      if (found.runner.caps?.keys !== true)
+      if (found.runner.caps?.keyRuns !== true)
         throw new Refusal(409, `Update HO[LO] on the computer that runs ${name} to run it on an API key`, 'old-runner');
       if (!found.info.key)
         throw new Refusal(409, `No API key is kept for ${name}: add one in Settings › Agent`, 'no-key');

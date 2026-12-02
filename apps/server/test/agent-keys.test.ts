@@ -22,7 +22,12 @@ const HERE = { host: '127.0.0.1:47899', origin: 'http://127.0.0.1:47899' };
 
 /** A runner that takes keys (or, `keys: false`, one from before them), with the harnesses given. */
 function keyRunner(t: App, harnesses: Msg[], keys = true, extra: Msg = {}): FakeSocket {
-  const ws = t.connect({ role: 'runner', name: 'runner', key: t.key, caps: { render: true, agent: true, keys } });
+  const ws = t.connect({
+    role: 'runner',
+    name: 'runner',
+    key: t.key,
+    caps: { render: true, agent: true, keys, keyRuns: keys },
+  });
   ws.say({ type: 'harnesses', list: harnesses, ...extra });
   return ws;
 }
@@ -198,6 +203,30 @@ describe('a request on a plan or a key', () => {
       payload: { harness: 'claude', model: '', effort: '', auth: 'key' },
     });
     expect(oldChoice.json()).toMatchObject({ reason: 'old-runner' });
+  });
+
+  it('isn’t handed to a runner that keeps keys but doesn’t say it runs on them: update it', async () => {
+    const t = await agentApp();
+    open.push(t);
+    const run = t.connect({
+      role: 'runner',
+      name: 'runner',
+      key: t.key,
+      caps: { render: true, agent: true, keys: true },
+    });
+    run.say({ type: 'harnesses', list: [{ ...CLAUDE, signedIn: false, key: { ends: 'Qx4F' } }] });
+    const { token } = await t.pair(run);
+    const s = await t.song('Lantern Sketch');
+    t.studio(token, s.id, 'desk');
+    const res = await t.app.inject({
+      method: 'POST',
+      url: '/api/agent/requests',
+      headers: auth(token),
+      payload: { project: s.id, text: 'A bass under it' },
+    });
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ reason: 'old-runner' });
+    expect(run.got('agent-run')).toEqual([]);
   });
 
   it('carries a song’s choice of the key, and its line says so', async () => {

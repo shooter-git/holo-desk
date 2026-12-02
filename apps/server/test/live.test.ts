@@ -161,6 +161,7 @@ describe('runners and the runner key', () => {
       tailnet: false,
       tailnetLogin: false,
       keys: false,
+      keyRuns: false,
     });
 
     const before = studio.sent.length;

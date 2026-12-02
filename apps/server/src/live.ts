@@ -74,6 +74,11 @@ export interface RunnerCaps {
    * that reaches the server where a key could be read on the way (plain http across a network) says no.
    */
   keys: boolean;
+  /**
+   * It runs a job on a harness's API key (`agent-run {auth:'key'}`): a runner that keeps keys but doesn't
+   * say this would run such a job on the plan, so it's never handed one.
+   */
+  keyRuns: boolean;
 }
 
 export interface LiveClient {
@@ -612,5 +617,6 @@ function runnerCaps(v: unknown): RunnerCaps {
     tailnet: caps.tailnet === true,
     tailnetLogin: caps.tailnet === true && caps.tailnetLogin === true,
     keys: caps.agent === true && caps.keys === true,
+    keyRuns: caps.agent === true && caps.keys === true && caps.keyRuns === true,
   };
 }

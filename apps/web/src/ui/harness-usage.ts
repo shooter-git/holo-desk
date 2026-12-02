@@ -279,8 +279,11 @@ export type Brief = { meter: MeterView } | { text: string };
 export function brief(
   row: Pick<HarnessRowView, 'label' | 'signIn' | 'version'>,
   usage: UsageView | null,
+  /** On its API key (and what that spent this month, short), when that's what its requests use. */
+  onKey: { spent: string | null } | null = null,
 ): Brief | null {
   if (!row.version && row.label) return { text: row.label };
+  if (onKey) return { text: onKey.spent ? `API key · ${onKey.spent}` : 'API key' };
   if (row.signIn && row.signIn !== 'signed-in') return { text: 'Signed out' };
   if (usage?.summary) return { meter: usage.summary };
   return usage?.plan ? { text: usage.plan } : null;

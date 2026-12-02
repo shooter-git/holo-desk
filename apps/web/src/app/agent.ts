@@ -66,6 +66,21 @@ export interface HarnessInfo {
   host?: string;
   /** Not installed: the official installer Install runs there. */
   installer?: string;
+  /** An API key kept for it on the host: its last four characters, all of it that leaves there. */
+  key?: { ends: string };
+}
+
+/** What a request is billed to: the harness's plan (its own sign-in), or the API key kept for it on the host. */
+export type Auth = 'plan' | 'key';
+
+/** What requests on a harness's API key used since the month began; `cost` where every one said it. */
+export interface KeySpend {
+  harness: HarnessId;
+  requests: number;
+  input: number;
+  cached: number;
+  output: number;
+  cost?: number;
 }
 
 /** What the requests that ran with one model and effort of a harness used, added up. */
@@ -83,8 +98,15 @@ export interface AgentSettings {
   model: string;
   effort: string;
   harnesses: HarnessInfo[];
-  /** What the requests of the last `days` days used, as their harnesses counted it, by harness and model. */
-  usage?: { days: number; rows: UsageSum[] };
+  /**
+   * What the requests of the last `days` days used, as their harnesses counted it, by harness and model;
+   * and on each harness's API key, since the month began (`keys`).
+   */
+  usage?: { days: number; rows: UsageSum[]; keys?: { since: number; rows: KeySpend[] } };
+  /** Each harness's own plan or API key ("Uses"), where one was chosen. */
+  auths?: Partial<Record<HarnessId, Auth>>;
+  /** Provider keys set in the host runner's own environment, by name: not used. */
+  envKeys?: string[];
   /** Sign-ins, updates and installs under way, as the host has them (shown again after a reload, or on another device). */
   relays?: HarnessEvent[];
 }
@@ -229,7 +251,7 @@ export interface Turn {
 /** How a harness's sign-in, update, install or new look goes, from the runner (`agent-harness`). */
 export interface HarnessEvent {
   harness: HarnessId;
-  kind: 'login' | 'update' | 'install' | 'refresh';
+  kind: 'login' | 'update' | 'install' | 'refresh' | 'key';
   state: 'running' | 'done' | 'failed';
   url?: string;
   code?: string;
@@ -1434,6 +1456,25 @@ export async function removeDevice(id: string): Promise<void> {
 
 export async function harnessAction(harness: HarnessId, action: 'login' | 'update' | 'install'): Promise<void> {
   await call('POST', `/api/agent/harnesses/${harness}/${action}`);
+}
+
+/**
+ * An API key for a harness, handed to the host, which hands it to the runner on its computer: it's kept
+ * there, and only its last four characters come back (with the settings, once the runner has it). How
+ * that went comes as `agent-harness` with kind `key`.
+ */
+export async function addKey(harness: HarnessId, key: string): Promise<void> {
+  await call('PUT', `/api/agent/harnesses/${harness}/key`, { key });
+}
+
+/** The API key kept for a harness, forgotten on the host's computer. */
+export async function removeKey(harness: HarnessId): Promise<void> {
+  await call('DELETE', `/api/agent/harnesses/${harness}/key`);
+}
+
+/** What a harness's requests are billed to by default: its plan or its API key ("Uses"). */
+export async function setUses(harness: HarnessId, auth: Auth): Promise<void> {
+  await setSettings({ auths: { [harness]: auth } });
 }
 
 export async function sendLoginCode(harness: HarnessId, code: string): Promise<void> {

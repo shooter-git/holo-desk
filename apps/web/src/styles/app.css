@@ -10444,3 +10444,47 @@ html:not([data-layout="desktop"]) .scan-tools {
 .list-item.renaming.details .input {
   flex: 1 1 120px;
 }
+
+/* a harness's API key beside its plan: Uses, the key's line, the field to add one */
+.harness-uses,
+.harness-key-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.harness-uses {
+  margin-top: 10px;
+}
+
+.harness-key {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.harness-key-acts {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.harness-key-field {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.harness-key-field .input {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.harness-key-note {
+  font-size: calc(var(--fs) - 1px);
+}
+
+.agent-envkeys {
+  display: block;
+  margin: 0 0 8px;
+}

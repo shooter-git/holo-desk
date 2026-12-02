@@ -95,15 +95,6 @@ function parseKeys(text: string): Partial<Record<KeyHarness, string>> {
   return out;
 }
 
-/** The keys kept, for a run or a report: none when there's no file, or it can't be read now. */
-export function readKeys(path: string): Partial<Record<KeyHarness, string>> {
-  try {
-    return parseKeys(readFileSync(path, 'utf8'));
-  } catch {
-    return {};
-  }
-}
-
 /** Windows says a file another program has open (an indexer, an antivirus) is busy for a moment. */
 const BUSY = new Set(['EBUSY', 'EPERM', 'EACCES']);
 const code = (err: unknown) => (err as NodeJS.ErrnoException | null)?.code;
@@ -117,6 +108,15 @@ function patiently<T>(step: () => T): T {
       if (i >= 4 || process.platform !== 'win32' || !BUSY.has(code(err) ?? '')) throw err;
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100 * (i + 1));
     }
+  }
+}
+
+/** The keys kept, for a run or a report: none when there's no file, or it can't be read now. */
+export function readKeys(path: string): Partial<Record<KeyHarness, string>> {
+  try {
+    return parseKeys(patiently(() => readFileSync(path, 'utf8')));
+  } catch {
+    return {};
   }
 }
 

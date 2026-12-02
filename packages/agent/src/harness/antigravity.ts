@@ -304,12 +304,21 @@ export function goDuration(text: string): number | null {
  * `RESOURCE_EXHAUSTED` is a rate limit that may pass, and says nothing here (the account's limits, read
  * as the turn fails, may).
  */
-export function antigravityClassify(error: string, now: number = Date.now()): FailureKind | null {
-  // a Gemini API key refused (seen with 1.5.22: "… Error 400, Message: API key not valid. … reason:API_KEY_INVALID"),
-  // which a run on a key takes as the key refused
-  if (/\breason:API_KEY_INVALID\b|\bAPI key not valid\b/.test(error)) return { why: 'signed-out' };
-  // a Gemini API key's quota used up for its plan and billing (not a limit by the minute, which passes)
-  if (/\bexceeded your current quota\b/i.test(error) && /\bbilling\b/i.test(error)) return { why: 'usage' };
+export function antigravityClassify(
+  error: string,
+  now: number = Date.now(),
+  auth: 'plan' | 'key' = 'plan',
+): FailureKind | null {
+  if (auth === 'key') {
+    // a Gemini API key refused (seen with 1.5.22: "… Error 400, Message: API key not valid. … reason:API_KEY_INVALID"),
+    // which a run on a key takes as the key refused
+    if (/\breason:API_KEY_INVALID\b|\bAPI key not valid\b/.test(error)) return { why: 'signed-out' };
+    // a limit by the minute (or the day) passes: "Please retry in 41s", a PerMinute quota; not taken for one
+    if (/\bretry in\b|\bretryDelay\b|PerMinute|PerDay/i.test(error)) return null;
+    // the key's quota used up for its plan and billing
+    if (/\bexceeded your current quota\b/i.test(error) && /\bbilling\b/i.test(error)) return { why: 'usage' };
+    return null;
+  }
   if (!/^RESOURCE_EXHAUSTED \(code 429\)/.test(error)) return null;
   const stamp = /\bquotaResetTimeStamp:([^\s\],]+)/.exec(error)?.[1];
   const at = stamp ? Date.parse(stamp) : Number.NaN;
@@ -449,7 +458,15 @@ export const ANTIGRAVITY_MANIFESTS = 'https://antigravity-cli-auto-updater-97416
 
 /** What a seal check checks, short: a remembered result holds only under the same. */
 const SEAL_RULES = createHash('sha256')
-  .update(JSON.stringify([ANTIGRAVITY_NEEDS, ANTIGRAVITY_SETTINGS, antigravityAgent(null, [PROBE_TOOL]), PROBE_TOOL]))
+  .update(
+    JSON.stringify([
+      ANTIGRAVITY_NEEDS,
+      ANTIGRAVITY_SETTINGS,
+      ANTIGRAVITY_KEY_SETTINGS,
+      antigravityAgent(null, [PROBE_TOOL]),
+      PROBE_TOOL,
+    ]),
+  )
   .digest('hex')
   .slice(0, 12);
 
@@ -532,8 +549,8 @@ export function antigravitySpec(o: { startupMs?: number } = {}): Spec {
   const families = async (ctx: Context) => {
     const out = await modelList(ctx);
     let found = antigravityFamilies(out.code === 0 ? parseAntigravityModels(out.stdout) : []);
-    // signed out, with a key: what the key runs
-    if (!found.models.length && ctx.key) {
+    // signed out (said so: not a listing that failed), with a key: what the key runs
+    if (!found.models.length && ctx.key && parseAntigravityAuth(out)?.signedIn === false) {
       const onKey = await keyModelList(ctx, ctx.key);
       found = antigravityFamilies(onKey.code === 0 ? parseAntigravityModels(onKey.stdout) : []);
     }
@@ -700,12 +717,15 @@ export function antigravitySpec(o: { startupMs?: number } = {}): Spec {
         job.instructions,
         TOOLS.map((t) => t.name),
       );
-      antigravityHome(files.home, realHome(ctx));
+      // on a key, no sign-in is put in its home (nor the keyring's bus in its environment, `keyDrop`):
+      // the key is all it has to run on, whatever settings precedence a version has
+      if (job.auth !== 'key') antigravityHome(files.home, realHome(ctx));
       return { args: antigravityArgs(job, variants), env: antigravityEnv(files.home, ctx.platform) };
     },
     reader: antigravityReader,
-    classify: antigravityClassify,
+    classify: (error, auth) => antigravityClassify(error, Date.now(), auth),
     keyEnv: (key) => ({ GEMINI_API_KEY: key }),
+    keyDrop: ['DBUS_SESSION_BUS_ADDRESS'],
     keyModel: antigravityKeyModel,
     // neither its stream nor its log says whether HO[LO]'s server started: the server marks it
     toolsStarted: (job) => existsSync(join(job.workspace, READY_FILE)),

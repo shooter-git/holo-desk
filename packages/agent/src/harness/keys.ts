@@ -33,19 +33,28 @@ export type KeyHarness = (typeof KEY_HARNESSES)[number];
 export const takesKey = (id: string): id is KeyHarness => (KEY_HARNESSES as readonly string[]).includes(id);
 
 /**
- * Whose key each takes, what one looks like (an inference key: not an OAuth token or an admin key, which
- * can't run a request), and where one is made.
+ * Whose key each takes, what one looks like (an inference key), what looks like one but can't run a
+ * request (a sign-in token, an admin key: said as such), and where one is made.
  */
-export const KEY_PROVIDERS: Readonly<Record<KeyHarness, { provider: string; shape: RegExp; page: string }>> = {
+export const KEY_PROVIDERS: Readonly<
+  Record<KeyHarness, { provider: string; shape: RegExp; not?: readonly (readonly [RegExp, string])[]; page: string }>
+> = {
   claude: {
     provider: 'Anthropic',
-    shape: /^sk-ant-api\d\d-[A-Za-z0-9_-]{20,300}$/,
-    page: 'https://console.anthropic.com/settings/keys',
+    // a Console API key, of whichever kind (the word after sk-ant-): a personal key (sk-ant-usr-…), a
+    // service account's, or an older workspace key (sk-ant-api03-…)
+    shape: /^sk-ant-[a-z]{2,12}\d{0,3}-[A-Za-z0-9_-]{20,300}$/,
+    not: [
+      [/^sk-ant-admin/, 'That’s an Anthropic Admin API key, which can’t run requests: make an API key instead'],
+      [/^sk-ant-o[ar]t\d/, 'That’s a Claude sign-in token, not an API key'],
+    ],
+    page: 'https://platform.claude.com/settings/keys',
   },
   codex: {
     provider: 'OpenAI',
     // sk-proj-…, sk-svcacct-…, or an older sk-…; not Anthropic's, and not an admin key
     shape: /^sk-(?!ant-|admin-)[A-Za-z0-9_-]{20,300}$/,
+    not: [[/^sk-admin-/, 'That’s an OpenAI admin key, which can’t run requests: make an API key instead']],
     page: 'https://platform.openai.com/api-keys',
   },
   antigravity: {
@@ -68,7 +77,9 @@ export function keysPath(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.
  * request.
  */
 export function keyShapeError(harness: KeyHarness, key: string): string | null {
-  const { provider, shape } = KEY_PROVIDERS[harness];
+  const { provider, shape, not = [] } = KEY_PROVIDERS[harness];
+  const other = not.find(([kind]) => kind.test(key));
+  if (other) return other[1];
   if (shape.test(key)) return null;
   const one = `${/^[AEIOU]/.test(provider) ? 'an' : 'a'} ${provider} API key`;
   if (/\s/.test(key)) return `That isn’t ${one}: it has spaces in it`;

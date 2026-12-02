@@ -386,8 +386,8 @@ function RemoteTransport() {
       </button>
       <button
         type="button"
-        className={`btn cycle${s.cycle.on ? ' on' : ''}`}
-        title="Cycle"
+        className={`btn cycle${s.cycle.on ? ' on' : ''}${s.cycle.from === 'top' ? ' top' : ''}`}
+        title={s.cycle.from === 'top' ? 'Cycle: Play starts at its top' : 'Cycle'}
         onClick={() => {
           optimistic((x) => ({ ...x, cycle: { ...x.cycle, on: !x.cycle.on } }));
           command('cycle');

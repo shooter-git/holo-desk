@@ -19,7 +19,7 @@ import {
   ticksPerBar,
   tickToBarBeat,
 } from '@holo/session';
-import { ApiError } from '../api.ts';
+import { ApiError, type CycleFrom } from '../api.ts';
 import { withChord } from '../edits/chords.ts';
 import { barOf, barsText, bool, change, need, num, plural, position, str, type Tool, ToolError } from './common.ts';
 
@@ -81,7 +81,10 @@ export const songStatus: Tool = {
       lines.push(`Selected: ${bits.join(', ')}`);
     }
     const cycle = state.cycle ?? project.cycle;
-    lines.push(`Cycle: ${cycle.on ? `on, ${barsText(project, cycle.start, cycle.end)}` : 'off'}`);
+    const top = state.cycle?.from === 'top';
+    lines.push(
+      `Cycle: ${cycle.on ? `on, ${barsText(project, cycle.start, cycle.end)}` : 'off'}${top ? `${cycle.on ? ';' : ','} Play and Record start at its start every time (play_from "top")` : ''}`,
+    );
     if (state.view) lines.push(`View: ${state.view}`);
     if (state.scan) lines.push(`Scan window open on scan ${state.scan}`);
     lines.push(`Note names: middle C (MIDI 60) is ${ctx.middleC}.`);
@@ -332,14 +335,30 @@ export const cycle: Tool = {
   name: 'cycle',
   kind: 'change',
   summary:
-    'Set the cycle (the span playback loops over while the user works): {"from": "9", "to": "17"} loops bars 9–16 ("to" is where it ends, not played); "to" left out loops four bars. {"off": true} turns it off.',
+    'Set the cycle (the span playback loops over while the user works): {"from": "9", "to": "17"} loops bars 9–16 ("to" is where it ends, not played); "to" left out loops four bars. {"off": true} turns it off. "play_from" is where Play starts while it\'s on, in the user\'s studio (that device\'s setting, not the song\'s): "top", the cycle\'s start every time, Record too, and Stop pressed again goes back there (Logic\'s way; the cycle shows teal); "playhead", from the playhead when it\'s inside the cycle (the cycle shows yellow). It goes alone ({"play_from": "top"}) or with a span.',
   args: [
     { name: 'from', type: 'string', describe: 'Where it starts, bar.beat.sixteenth, e.g. "9"' },
     { name: 'to', type: 'string', describe: 'Where it ends (not played), e.g. "17"' },
     { name: 'off', type: 'boolean', describe: 'Turn the cycle off', default: false },
+    {
+      name: 'play_from',
+      type: 'enum',
+      values: ['top', 'playhead'],
+      describe: 'Where Play starts while the cycle is on: "top" (its start, every time) or "playhead"',
+    },
   ],
   async run(ctx, args) {
     const project = await ctx.api.song();
+    const playFrom = str(args, 'play_from') as CycleFrom | undefined;
+    const said =
+      playFrom === 'top'
+        ? 'Play and Record start at the top of the cycle'
+        : playFrom === 'playhead'
+          ? 'Play starts at the playhead'
+          : '';
+    if (playFrom) await ctx.api.transport({ action: 'cycleFrom', from: playFrom });
+    if (playFrom && !bool(args, 'off') && str(args, 'from') === undefined)
+      return { text: `${said} while the cycle is on.`, progress: said };
     if (bool(args, 'off')) {
       await change(
         ctx,
@@ -347,7 +366,7 @@ export const cycle: Tool = {
         [{ op: 'setProject', patch: { cycle: { ...project.cycle, on: false } } }],
         'Cycle off',
       );
-      return { text: 'The cycle is off.', progress: 'Cycle off' };
+      return { text: `The cycle is off.${said ? ` ${said} once it's on.` : ''}`, progress: 'Cycle off' };
     }
     const start = position(project, str(args, 'from'), 'start');
     const toText = str(args, 'to');
@@ -355,7 +374,7 @@ export const cycle: Tool = {
     if (end <= start) throw new ToolError('The cycle ends after it starts');
     const label = `Cycle ${barsText(project, start, end)}`;
     await change(ctx, project, [{ op: 'setProject', patch: { cycle: { on: true, start, end } } }], label);
-    return { text: `${label}, on.`, progress: label };
+    return { text: `${label}, on.${said ? ` ${said}.` : ''}`, progress: label };
   },
 };
 

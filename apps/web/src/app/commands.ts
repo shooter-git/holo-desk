@@ -55,6 +55,7 @@ export type BarState = Pick<
   | 'monitor'
   | 'referenceOn'
   | 'streamingLevel'
+  | 'cycleFrom'
 > & {
   playhead: number;
   phone: boolean;
@@ -310,6 +311,18 @@ export function commandTable(s: BarState, act: Actions): Command[] {
       also: 'loop',
       available: song,
       run: act.toggleCycle,
+    },
+    {
+      // where Play starts while the cycle is on, on this device (the Cycle button's right-click has it too)
+      id: 'cycle-from',
+      title:
+        s.cycleFrom === 'top'
+          ? 'Cycle: Play starts where the playhead is'
+          : 'Cycle: Play starts at the top of the cycle',
+      group: 'Transport',
+      also: 'loop locator logic return start beginning teal yellow',
+      available: song,
+      run: () => act.set({ cycleFrom: s.cycleFrom === 'top' ? 'playhead' : 'top' }),
     },
     { id: 'metronome', title: 'Metronome', group: 'Transport', keys: 'K', also: 'click', run: act.toggleMetronome },
     // Listen: the mix as one speaker, its side, or a rough stand-in for where it will be heard

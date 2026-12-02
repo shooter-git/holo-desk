@@ -101,7 +101,7 @@ import {
   takeOutOfStack,
   unstack,
 } from '../app/stack-actions.ts';
-import { type AppState, store, useApp } from '../app/store.ts';
+import { type AppState, type CycleFrom, store, useApp } from '../app/store.ts';
 import { rowId, rowsSong, stackRow, trackRows } from '../app/track-rows.ts';
 import { engine } from '../audio/engine.ts';
 import { audioFiles } from '../audio/files.ts';
@@ -117,6 +117,7 @@ import {
   targetOf,
 } from './automation.ts';
 import { Fader, PanKnob } from './controls.tsx';
+import { cycleInk, cycleRgb } from './cycle-colors.ts';
 import { alpha, movePlayhead, prepare, roundRect, useFrame, useSize } from './frame.ts';
 import {
   capture,
@@ -1122,6 +1123,8 @@ interface Draw {
   project: Project;
   /** The cycle as shown: the one being dragged on the ruler, else the song's. */
   cycle: Project['cycle'];
+  /** Where Play starts while it's on, on this device: its colour (teal for its top). */
+  cycleFrom: CycleFrom;
   show: AppState['show'];
   selectedTrack: string | null;
   selectedRegions: Set<string>;
@@ -1227,7 +1230,7 @@ function drawTimeline(ctx: CanvasRenderingContext2D, d: Draw): void {
   if (d.cycle.on) {
     const x0 = v.tickToX(d.cycle.start);
     const x1 = v.tickToX(d.cycle.end);
-    ctx.fillStyle = 'rgba(246, 196, 83, 0.05)';
+    ctx.fillStyle = `rgba(${cycleRgb(d.cycleFrom)}, 0.05)`;
     ctx.fillRect(x0, 0, x1 - x0, h);
   }
 
@@ -1536,6 +1539,7 @@ function drawRuler(
   ctx: CanvasRenderingContext2D,
   project: Project,
   cycle: Project['cycle'],
+  cycleFrom: CycleFrom,
   showMarkers: boolean,
   w: number,
   h: number,
@@ -1549,13 +1553,14 @@ function drawRuler(
   g.addColorStop(1, '#191c21');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, w, h);
-  // cycle strip (top half): yellow while the cycle is on. Off, its range is still here, to move or
-  // to switch back on, as a grey outline: a fainter yellow read as a cycle that was still lit
+  // cycle strip (top half): yellow while the cycle is on (teal where Play starts at its top). Off, its
+  // range is still here, to move or to switch back on, as a grey outline: a fainter yellow read as a
+  // cycle that was still lit
   const x0 = v.tickToX(cycle.start);
   const x1 = v.tickToX(cycle.end);
   const cw = Math.max(2, x1 - x0);
   if (cycle.on) {
-    ctx.fillStyle = 'rgba(246,196,83,0.9)';
+    ctx.fillStyle = `rgba(${cycleRgb(cycleFrom)}, 0.9)`;
     roundRect(ctx, x0, 2, cw, h / 2 - 4, 3);
     ctx.fill();
   } else {
@@ -1597,6 +1602,16 @@ function drawRuler(
     ctx.fillStyle = '#c792ff';
     ctx.fillRect(x, 0, 1.5, h);
     ctx.fillText(mk.name, x + 4, 11);
+    if (cycle.on) {
+      // where the name runs over the lit strip it's in the strip's dark ink: purple on it can't be read
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x0, 2, cw, h / 2 - 4);
+      ctx.clip();
+      ctx.fillStyle = cycleInk(cycleFrom);
+      ctx.fillText(mk.name, x + 4, 11);
+      ctx.restore();
+    }
   }
   ctx.fillStyle = '#0b0d10';
   ctx.fillRect(0, h - 1, w, 1);
@@ -1627,6 +1642,7 @@ export function TracksArea() {
   const automationView = useApp((s) => s.automationView);
   const autoParam = useApp((s) => s.autoParam);
   const follow = useApp((s) => s.follow);
+  const cycleFrom = useApp((s) => s.cycleFrom);
   // a phone folds the headers to a rail, pulled out as a drawer (and one track's buttons beside it)
   const drawer = useApp((s) => s.trackDrawer) && phone;
   const peek = useApp((s) => (phone && !s.trackDrawer ? s.trackPeek : null));
@@ -1692,7 +1708,7 @@ export function TracksArea() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: the list is what drawing reads, not what the effect touches
   useEffect(() => {
     dirty.current = true;
-  }, [selectedTrack, selectedRegions, trackHeight, show, automationView, autoParam, size, rulerSize, phone]);
+  }, [selectedTrack, selectedRegions, trackHeight, show, automationView, autoParam, size, rulerSize, phone, cycleFrom]);
 
   // waveforms arrive after the regions
   useEffect(
@@ -1799,6 +1815,7 @@ export function TracksArea() {
         drawTimeline(ctx, {
           project: p,
           cycle,
+          cycleFrom: s.cycleFrom,
           show: s.show,
           selectedTrack,
           selectedRegions,
@@ -1813,7 +1830,7 @@ export function TracksArea() {
         });
       const rctx = prepare(rulerCanvas.current, rulerSize.w, rulerSize.h, true);
       // (the Arrangement lane names the markers: the ruler doesn't say them twice)
-      if (rctx) drawRuler(rctx, p, cycle, s.show.markers && !s.show.arrangement, rulerSize.w, rulerSize.h);
+      if (rctx) drawRuler(rctx, p, cycle, s.cycleFrom, s.show.markers && !s.show.arrangement, rulerSize.w, rulerSize.h);
     }
     // what's being recorded is drawn on a layer over the timeline, each frame while there is any
     // (and once more as it ends, to clear it): nothing is drawn there the rest of the time

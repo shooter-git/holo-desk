@@ -417,8 +417,11 @@ describe('what a request carries', () => {
       view: 'tracks and piano roll',
       selection: { track: s.selectedTrack, regions: [], notes: 2, from: 4 * 4 * PPQ, to: 4 * 4 * PPQ + 4 * PPQ + PPQ },
       playhead: 3840,
-      cycle: { on: false, start: s.project?.cycle.start, end: s.project?.cycle.end },
+      cycle: { on: false, start: s.project?.cycle.start, end: s.project?.cycle.end, from: 'playhead' },
     });
+    // where Play starts in the cycle, on this device, goes with it
+    const top = A.requestContext({ ...S.store.get(), ...s, scanView: null, printView: null, cycleFrom: 'top' }, 0, false);
+    expect(top.cycle.from).toBe('top');
     const phone = { ...S.store.get(), mobileTab: 'mixer' as const, scanView: null, printView: null };
     expect(A.viewName(phone, true)).toBe('mixer');
     expect(A.viewName({ ...phone, scanView: { id: 'scn_1' } }, true)).toBe('scan');

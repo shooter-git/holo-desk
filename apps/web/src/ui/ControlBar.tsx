@@ -13,7 +13,6 @@ import {
   PanelLeft,
   Piano,
   Play,
-  Repeat,
   Rewind,
   Settings,
   SkipBack,
@@ -33,7 +32,6 @@ import {
   locate,
   moveBars,
   stop,
-  toggleCycle,
   toggleFullscreen,
   togglePlay,
   toggleRecord,
@@ -46,6 +44,7 @@ import { companion } from '../audio/companion.ts';
 import { engine } from '../audio/engine.ts';
 import { useSoundsComing } from '../audio/loading.ts';
 import { midi } from '../audio/midi.ts';
+import { CycleButton } from './Cycle.tsx';
 import { startDrag, TAP, Wordmark } from './controls.tsx';
 import { useFrame, useMedia, wake } from './frame.ts';
 import { LONG_PRESS_MS } from './gesture.ts';
@@ -388,7 +387,9 @@ export function TransportButtons({ minimal = false, capture = false }: { minimal
   const playing = useApp((s) => s.playing);
   const recording = useApp((s) => s.recording);
   const waiting = useApp((s) => s.playWaiting);
-  const cycle = useApp((s) => s.project?.cycle.on ?? false);
+  // Stop pressed again goes to the cycle's start where Play starts there, else to the beginning
+  const backToCycle = useApp((s) => s.cycleFrom === 'top' && (s.project?.cycle.on ?? false));
+  const stopTitle = `Stop (Space). Again: back to ${backToCycle ? 'the cycle’s start' : 'the beginning'}, all notes off`;
   const kept = useApp((s) => s.captureReady);
   // a finger held on Record keeps what was just played (Capture), wherever there's no button for it
   const held = useRef<{ timer: number; fired: boolean } | null>(null);
@@ -428,13 +429,7 @@ export function TransportButtons({ minimal = false, capture = false }: { minimal
           </button>
         </>
       )}
-      <button
-        type="button"
-        className="btn"
-        title="Stop (Space). Again: back to the beginning, all notes off"
-        aria-label="Stop (Space). Again: back to the beginning, all notes off"
-        onClick={() => stop()}
-      >
+      <button type="button" className="btn" title={stopTitle} aria-label={stopTitle} onClick={() => stop()}>
         <Square fill="currentColor" />
       </button>
       <button
@@ -503,16 +498,7 @@ export function TransportButtons({ minimal = false, capture = false }: { minimal
           <CircleDashed />
         </button>
       )}
-      <button
-        type="button"
-        className={`btn cycle${cycle ? ' on' : ''}`}
-        title="Cycle (C)"
-        aria-label="Cycle (C)"
-        aria-pressed={cycle}
-        onClick={toggleCycle}
-      >
-        <Repeat />
-      </button>
+      <CycleButton />
     </div>
   );
 }

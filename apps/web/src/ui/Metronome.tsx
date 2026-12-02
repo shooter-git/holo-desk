@@ -5,13 +5,12 @@
  */
 import type { ClickSound } from '@holo/engine';
 import { Metronome } from 'lucide-react';
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { setMetronomeLevel, setMetronomeSound, syncMetronome, toggleMetronome } from '../app/actions.ts';
-import { isPhone, useLayout } from '../app/layout.ts';
 import { openSettings, store, useApp } from '../app/store.ts';
 import { companion } from '../audio/companion.ts';
 import { playsClickSounds } from '../audio/engine-features.ts';
-import { LONG_PRESS_MS } from './gesture.ts';
+import { ButtonPanel } from './button-panel.tsx';
 
 const SOUNDS: [ClickSound, string][] = [
   ['beep', 'Beep'],
@@ -158,103 +157,17 @@ export function MetronomeSettings({ inSettings = false }: { inSettings?: boolean
 /** The metronome button in the control bar: a click toggles it, a right-click or long press opens its settings. */
 export function MetronomeButton({ className, title }: { className: string; title: string }) {
   const on = useApp((s) => s.metronome);
-  const [open, setOpen] = useState(false);
-  const button = useRef<HTMLButtonElement>(null);
-  const panel = useRef<HTMLDivElement>(null);
-  const held = useRef<{ timer: number; fired: boolean } | null>(null);
-  const labelId = useId();
-  const sheet = isPhone(useLayout());
-
-  useEffect(() => {
-    if (!open) return;
-    panel.current?.querySelector<HTMLElement>('input, button')?.focus({ preventScroll: true });
-    const away = (e: PointerEvent) => {
-      const t = e.target as Node;
-      if (!panel.current?.contains(t) && !button.current?.contains(t)) setOpen(false);
-    };
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      setOpen(false);
-      button.current?.focus({ preventScroll: true });
-    };
-    // placed under the button as it opens: a resize (or a turn of the phone) moves the button
-    const close = () => setOpen(false);
-    document.addEventListener('pointerdown', away);
-    document.addEventListener('keydown', key);
-    window.addEventListener('resize', close);
-    return () => {
-      document.removeEventListener('pointerdown', away);
-      document.removeEventListener('keydown', key);
-      window.removeEventListener('resize', close);
-    };
-  }, [open]);
-
-  const letGo = () => {
-    if (held.current) clearTimeout(held.current.timer);
-  };
-  const rect = button.current?.getBoundingClientRect();
-  const place = (r: DOMRect) => {
-    const width = Math.min(320, window.innerWidth - 16);
-    const left = Math.max(8, Math.min(r.left + r.width / 2 - width / 2, window.innerWidth - width - 8));
-    return { top: r.bottom + 6, left };
-  };
   return (
-    <>
-      <button
-        ref={button}
-        type="button"
-        className={`${className}${on ? ' on' : ''}`}
-        title={`${title}. Right-click for its sound, volume and count-in`}
-        aria-label={title}
-        aria-pressed={on}
-        aria-haspopup="true"
-        aria-expanded={open}
-        id={labelId}
-        onClick={() => {
-          // a finger held on it opened the settings: lifting it isn't a click as well
-          if (held.current?.fired) {
-            held.current = null;
-            return;
-          }
-          toggleMetronome();
-        }}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          letGo();
-          held.current = null;
-          setOpen(true);
-        }}
-        onPointerDown={(e) => {
-          if (e.pointerType !== 'touch') return;
-          letGo();
-          const press = {
-            fired: false,
-            timer: window.setTimeout(() => {
-              press.fired = true;
-              setOpen(true);
-            }, LONG_PRESS_MS),
-          };
-          held.current = press;
-        }}
-        onPointerUp={letGo}
-        onPointerCancel={letGo}
-        onPointerLeave={letGo}
-      >
-        <Metronome />
-      </button>
-      {open && rect && (
-        // biome-ignore lint/a11y/useSemanticElements: a fieldset brings its own box and sizing; this is a styled popover
-        <div
-          ref={panel}
-          className={`metro-menu${sheet ? ' sheet' : ''}`}
-          role="group"
-          aria-labelledby={labelId}
-          style={sheet ? undefined : place(rect)}
-        >
-          <div className="label">Metronome</div>
-          <MetronomeSettings />
-        </div>
-      )}
-    </>
+    <ButtonPanel
+      className={`${className}${on ? ' on' : ''}`}
+      title={`${title}. Right-click for its sound, volume and count-in`}
+      label={title}
+      pressed={on}
+      onPress={toggleMetronome}
+      icon={<Metronome />}
+      heading="Metronome"
+    >
+      <MetronomeSettings />
+    </ButtonPanel>
   );
 }

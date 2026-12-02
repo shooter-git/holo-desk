@@ -593,6 +593,18 @@ describe("the song's settings", () => {
     expect(api.project.markers).toEqual([]);
     await call(api, 'cycle', { from: '9', to: '17' });
     expect(api.project.cycle).toEqual({ on: true, start: BAR * 8, end: BAR * 16 });
+    // where Play starts in the cycle: the studio's own setting (its device's), not the song's
+    const top = await call(api, 'cycle', { play_from: 'top' });
+    expect(api.calls.filter((c) => c.method === 'transport').map((c) => c.args[0])).toEqual([
+      { action: 'cycleFrom', from: 'top' },
+    ]);
+    expect(top.text).toBe('Play and Record start at the top of the cycle while the cycle is on.');
+    expect(api.project.cycle).toEqual({ on: true, start: BAR * 8, end: BAR * 16 });
+    // with a span, both
+    const both = await call(api, 'cycle', { from: '5', to: '9', play_from: 'playhead' });
+    expect(both.text).toBe('Cycle bars 5–8, on. Play starts at the playhead.');
+    expect(api.project.cycle).toEqual({ on: true, start: BAR * 4, end: BAR * 8 });
+    await expect(call(api, 'cycle', { play_from: 'start' })).rejects.toThrow('must be one of');
     await call(api, 'looping', { start: '1', end: '9', tail: 4 });
     expect(api.project.loop).toEqual({ start: 0, end: BAR * 8, tail: 4 });
     await call(api, 'finish_master', { lufs: -14 });
@@ -1104,6 +1116,14 @@ describe('reading', () => {
     expect(r.text).toContain('Selected: track Strings, 1 region, 2 notes');
     expect(r.text).toContain('middle C (MIDI 60) is C3');
     expect(r.text).not.toContain('background');
+  });
+
+  it('says where Play starts in the cycle when it starts at its top', async () => {
+    const api = setup({ state: { cycle: { on: true, start: BAR * 8, end: BAR * 16, from: 'top' } } });
+    const r = await call(api, 'song_status', {}, 'C3');
+    expect(r.text).toContain('Cycle: on, bars 9–16; Play and Record start at its start every time (play_from "top")');
+    const plain = setup({ state: { cycle: { on: true, start: BAR * 8, end: BAR * 16, from: 'playhead' } } });
+    expect((await call(plain, 'song_status', {}, 'C3')).text).toContain('Cycle: on, bars 9–16\n');
   });
 
   it('says when they’ve left for now, with where they were as they went', async () => {

@@ -18,7 +18,7 @@ import { type Command, selectionSpan } from './commands.ts';
 import { diskSize } from './disk-size.ts';
 import { forgetWords, type Held, heard, keepSending, neverArrived, type Sending, unanswered } from './kept-words.ts';
 import { shownNoteView } from './note-view.ts';
-import { type AppState, store as studio } from './store.ts';
+import { type AppState, type CycleFrom, store as studio } from './store.ts';
 import { studioInstall } from './version.ts';
 
 export type HarnessId = 'claude' | 'codex' | 'cursor' | 'antigravity';
@@ -877,7 +877,8 @@ export interface RequestContext {
   view: string;
   selection: { track: string | null; regions: string[]; notes: number; from?: number; to?: number };
   playhead: number;
-  cycle: { on: boolean; start: number; end: number };
+  /** The cycle, and where Play starts while it's on, on this device. */
+  cycle: { on: boolean; start: number; end: number; from: CycleFrom };
   scan?: string;
 }
 
@@ -894,6 +895,7 @@ export function requestContext(
     | 'mobileTab'
     | 'scanView'
     | 'printView'
+    | 'cycleFrom'
   >,
   playhead: number,
   phone: boolean,
@@ -909,7 +911,9 @@ export function requestContext(
       ...(span ? { from: span.start, to: span.end } : {}),
     },
     playhead: Math.max(0, Math.round(playhead)),
-    cycle: p ? { on: p.cycle.on, start: p.cycle.start, end: p.cycle.end } : { on: false, start: 0, end: 0 },
+    cycle: p
+      ? { on: p.cycle.on, start: p.cycle.start, end: p.cycle.end, from: s.cycleFrom }
+      : { on: false, start: 0, end: 0, from: s.cycleFrom },
     ...(s.scanView?.id ? { scan: s.scanView.id } : {}),
   };
 }

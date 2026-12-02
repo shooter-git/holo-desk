@@ -219,6 +219,7 @@ export function terminalApi(o: TerminalApiOptions): TerminalApi {
       return { ok: true, ...(r.revision !== undefined ? { revision: r.revision } : {}) };
     },
     async transport(body) {
+      if (body.action === 'cycleFrom') return studio('/api/live/transport', { action: body.action, from: body.from });
       const at = body.bar !== undefined ? barToTick((await impl.song?.())?.meter ?? [], body.bar) : undefined;
       return studio('/api/live/transport', { action: body.action, ...(at !== undefined ? { at } : {}) });
     },

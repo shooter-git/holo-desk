@@ -141,7 +141,7 @@ interface LiveState {
     position: string;
     bpm: number;
     selection: { track: string | null; regions: string[]; notes: number };
-    cycle: { on: boolean; start: number; end: number };
+    cycle: { on: boolean; start: number; end: number; from?: 'playhead' | 'top' };
     middleC: MiddleC;
     midiPorts: string[];
     latencyMs: number | null;
@@ -331,6 +331,8 @@ Writing (positions are bar.beat.sixteenth: 14, 14.3, 14.3.2; notes as "D5:1 B5:2
 
 In the studio, live
   holo play [--from 9] | holo stop | holo loop 9 17 | holo loop off | holo locate 9
+  holo loop --play-from top|playhead  where Play starts while the cycle is on, in the open studio: its top
+                                      every time (Record too; Logic's way, drawn teal) or the playhead
   holo audition [--track T] [--bpm 90] [--unit 1/8] "NOTES"   play notes now (not recorded)
   holo listen [--seconds 8]           what you play in the next few seconds, as notes
   holo monitor off|mono|side|phone|laptop|earbuds|car   hear the mix as one speaker, its side, or a rough
@@ -410,7 +412,7 @@ async function main(): Promise<void> {
       const s = l.state;
       console.log(`Open: "${s.title}" [${s.project}] on ${s.device}`);
       console.log(
-        `  ${s.playing ? (s.recording ? 'recording' : 'playing') : 'stopped'} at ${s.position.trim()} · ${s.bpm} bpm · cycle ${s.cycle.on ? 'on' : 'off'}`,
+        `  ${s.playing ? (s.recording ? 'recording' : 'playing') : 'stopped'} at ${s.position.trim()} · ${s.bpm} bpm · cycle ${s.cycle.on ? 'on' : 'off'}${s.cycle.from === 'top' ? ' (Play starts at its top)' : ''}`,
       );
       console.log(
         `  selected track: ${s.selection.track ?? 'none'}; ${s.selection.regions.length} region(s), ${s.selection.notes} note(s) selected`,
@@ -982,6 +984,18 @@ async function main(): Promise<void> {
 
     case 'loop': {
       const project = await song();
+      // where Play starts while it's on: the open studio's own setting (its device's), not the song's
+      const playFrom = flag('play-from');
+      if (playFrom !== undefined) {
+        if (playFrom !== 'top' && playFrom !== 'playhead')
+          throw new Error('holo loop --play-from top|playhead: where Play starts while the cycle is on');
+        await call('/api/live/transport', {
+          method: 'POST',
+          body: JSON.stringify({ action: 'cycleFrom', from: playFrom }),
+        });
+        console.log(playFrom === 'top' ? 'Play starts at the top of the cycle' : 'Play starts at the playhead');
+        if (!words.length) return;
+      }
       if (words[0] === 'off') {
         await ops(project, [{ op: 'setProject', patch: { cycle: { ...project.cycle, on: false } } }], 'Cycle off');
         return;

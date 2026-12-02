@@ -110,6 +110,10 @@ function context(v: unknown): RequestContext | undefined {
       start: num(c.start, 'context.cycle.start', 0, 1e10),
       end: num(c.end, 'context.cycle.end', 0, 1e10),
     };
+    if (c.from !== undefined) {
+      if (c.from !== 'playhead' && c.from !== 'top') throw bad('context.cycle.from is playhead or top');
+      out.cycle.from = c.from;
+    }
   }
   if (v.scan !== undefined && v.scan !== null) {
     if (typeof v.scan !== 'string' || !SCAN_ID.test(v.scan)) throw bad('context.scan is a scan’s id');
@@ -843,8 +847,12 @@ export function agentRoutes(
     `${J}/transport`,
     forJob(async (req, _reply, job) => {
       const b = body(req);
+      if (b.action === 'cycleFrom') {
+        if (b.from !== 'playhead' && b.from !== 'top') throw bad('from is playhead or top');
+        return theJobs.transport(job, 'cycleFrom', undefined, b.from);
+      }
       if (b.action !== 'play' && b.action !== 'stop' && b.action !== 'locate')
-        throw bad('action is play, stop or locate');
+        throw bad('action is play, stop, locate or cycleFrom');
       const bar = b.bar === undefined || b.bar === null ? undefined : int(b.bar, 'bar', 1, 100_000);
       if (b.action === 'locate' && bar === undefined) throw bad('locate needs a bar');
       return theJobs.transport(job, b.action, bar);

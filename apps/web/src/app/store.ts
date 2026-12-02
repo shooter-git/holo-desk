@@ -30,6 +30,10 @@ export type EditorPane = 'piano' | 'mixer' | null;
 export type NoteView = 'roll' | 'score' | 'steps';
 /** What the Audio Editor shows of a recording: its waveform or its notes. */
 export type AudioMode = 'wave' | 'notes';
+/** Where Play starts while the cycle is on: from the playhead (inside the cycle), or always from its start. */
+export type CycleFrom = 'playhead' | 'top';
+export const CYCLE_FROM: readonly CycleFrom[] = ['playhead', 'top'];
+
 export type MobileTab = 'tracks' | 'editor' | 'mixer' | 'play' | 'library';
 export type Dialog = null | 'projects' | 'settings' | 'creations' | 'shortcuts' | 'about' | 'remote' | 'stems';
 /** Settings' tabs. */
@@ -159,6 +163,12 @@ export interface AppState {
   metronomeLevel: number;
   metronomeSound: ClickSound;
   countIn: number;
+  /**
+   * Where Play (and Record) start while the cycle is on, on this device: "playhead" from the playhead
+   * when it's inside the cycle, else the cycle's start; "top" always the cycle's start, and Stop
+   * pressed again goes back there (Logic's way). The cycle is drawn teal for "top".
+   */
+  cycleFrom: CycleFrom;
   latencyMode: LatencyMode;
   /** The rate the studio plays at on this device (Settings › Audio): Automatic, or one of its own. */
   rateChoice: RateChoice;
@@ -356,6 +366,8 @@ const initial: AppState = {
   ...stored,
   // parts added since this device last saved its view start shown
   show: { ...SHOW_DEFAULTS, ...(stored.show ?? {}) },
+  // (from the playhead until this device chooses the cycle's top)
+  cycleFrom: stored.cycleFrom === 'top' ? 'top' : 'playhead',
 };
 
 /** Settings that survive a reload on this device (never the song itself). */
@@ -390,6 +402,7 @@ const REMEMBER: (keyof AppState)[] = [
   'metronomeLevel',
   'metronomeSound',
   'countIn',
+  'cycleFrom',
   'latencyMode',
   'rateChoice',
   'bounceOn',

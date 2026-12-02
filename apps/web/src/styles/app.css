@@ -5042,8 +5042,10 @@ html[data-layout="phone-portrait"] .talk-head:has(.talk-done:focus-visible) {
   overflow-wrap: anywhere;
 }
 
-/* (more harnesses than fit a line, on a phone: they go onto a second, each line filled) */
-.talk-choose-seg {
+/* (more harnesses than fit a line, on a phone: they go onto a second, each line filled); and under the
+   harness picked, its plan or its API key */
+.talk-choose-seg,
+.talk-choose-auth {
   align-self: flex-start;
   display: flex;
   flex-wrap: wrap;
@@ -5052,11 +5054,13 @@ html[data-layout="phone-portrait"] .talk-head:has(.talk-done:focus-visible) {
   background: var(--line);
 }
 
-.talk-choose-seg .btn {
+.talk-choose-seg .btn,
+.talk-choose-auth .btn {
   flex: 1 1 auto;
 }
 
-.talk-choose-seg .btn + .btn {
+.talk-choose-seg .btn + .btn,
+.talk-choose-auth .btn + .btn {
   border-left: 0;
 }
 

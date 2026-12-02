@@ -1462,6 +1462,7 @@ A request that starts with `standin:` is a script, its steps separated by `;` (`
 | `fail-once WORDS` | the same, the first time only: a later go at the same script (Try again) carries on from the step after it |
 | `recall` | `finish`, its reply saying what the prompt told of the conversation before the request: which of HO[LO]'s headings, and how many turns of a record ("Told: The conversation so far, The song now. Turns in the record: 1.") |
 | `limit SECONDS` | ends the turn as that harness ends one its account's limit refused (Claude Code: a `rejected` rate-limit event, starting again in that many seconds, an hour when not said; Codex: `Quota exceeded.`). `limit SECONDS claude` (or `codex`): only that harness's account is out, and the other goes on to the next step |
+| `credit` | on an API key (the run has `ANTHROPIC_API_KEY` or `CODEX_API_KEY`), the turn ends as the harness ends one whose key is out of credit ("Credit balance is too low", "Quota exceeded."); on a plan it goes on to the next step |
 | `limit-until TIME` | the same, the limit starting again at that time (seconds since 1970; `claude` or `codex` after it as for `limit`): a go made once it has passed goes on to the next step |
 
 Any other request reads the song and finishes, changing nothing: so does the go a turn is carried on

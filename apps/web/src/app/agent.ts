@@ -194,6 +194,8 @@ export interface JobView {
   harness?: HarnessId;
   model?: string;
   effort?: string;
+  /** On the harness's API key (none: its plan). */
+  auth?: 'key';
   stop?: TurnStop;
   continues?: string;
   /** When the host carries it on by itself, its limit having started again ("Carry on when it resets"). */
@@ -214,6 +216,8 @@ export interface Choice {
   harness: HarnessId;
   model: string;
   effort: string;
+  /** Its plan or its API key (none: as Settings › Agent has it for the harness). */
+  auth?: Auth;
 }
 
 /**
@@ -222,7 +226,8 @@ export interface Choice {
  * harness is signed out or no longer installed. With the last three, trying again as it is won't help.
  */
 export interface TurnStop {
-  why: 'interrupted' | 'usage' | 'signed-out' | 'not-installed';
+  /** (`bad-key`: the API key it ran on was refused, or none is kept for it now.) */
+  why: 'interrupted' | 'usage' | 'signed-out' | 'not-installed' | 'bad-key';
   resets?: number;
 }
 
@@ -243,6 +248,8 @@ export interface Turn {
   harness?: HarnessId;
   model?: string;
   effort?: string;
+  /** On the harness's API key (none: its plan). */
+  auth?: 'key';
   stop?: TurnStop;
   continues?: string;
   wait?: number;
@@ -555,6 +562,8 @@ export interface Exchange {
   harness: HarnessId | null;
   model: string;
   effort: string;
+  /** What it was billed to: the harness's plan, or its API key. */
+  auth: Auth;
   /** The request's first go, when this one carries it on: the page shows only the latest go of a request. */
   continues: string | null;
   /** It failed out of usage, and the host carries it on by itself at this time (the user asked). */
@@ -590,6 +599,7 @@ function told(a: AgentState, project: string, turns: readonly Turn[]): Seen[] {
     harness: null,
     model: '',
     effort: '',
+    auth: 'plan' as const,
     continues: null,
     wait: null,
   };
@@ -652,6 +662,7 @@ function told(a: AgentState, project: string, turns: readonly Turn[]): Seen[] {
         harness: j.harness ?? null,
         model: j.model ?? '',
         effort: j.effort ?? '',
+        auth: j.auth === 'key' ? 'key' : 'plan',
         continues: j.continues ?? null,
         wait: j.state === 'failed' ? (j.wait ?? null) : null,
       }),
@@ -682,6 +693,7 @@ function told(a: AgentState, project: string, turns: readonly Turn[]): Seen[] {
         harness: t.harness ?? null,
         model: t.model ?? '',
         effort: t.effort ?? '',
+        auth: t.auth === 'key' ? 'key' : 'plan',
         continues: t.continues ?? null,
         wait: t.state === 'failed' ? (t.wait ?? null) : null,
       }),
@@ -734,6 +746,13 @@ export const HARNESS_NAME: Record<HarnessId, string> = {
   antigravity: 'Antigravity',
 };
 
+/** Whose API key each harness runs on, where it takes one (Cursor takes none): where credit is added. */
+export const KEY_PROVIDER_NAME: Partial<Record<HarnessId, string>> = {
+  claude: 'Anthropic',
+  codex: 'OpenAI',
+  antigravity: 'Google AI Studio',
+};
+
 /**
  * What a failed exchange says under its error, and whether it can be tried again as it is: not when
  * the host knows that wouldn't help (the account is out of usage, the harness signed out or gone).
@@ -741,13 +760,25 @@ export const HARNESS_NAME: Record<HarnessId, string> = {
  * (`now`, the host's), it can be tried again. Null for an exchange that didn't fail.
  */
 export function afterFailure(
-  ex: Pick<Exchange, 'failed' | 'stop' | 'harness'>,
+  ex: Pick<Exchange, 'failed' | 'stop' | 'harness'> & Partial<Pick<Exchange, 'auth'>>,
   startsAgain: (resets: number) => string,
   now = 0,
 ): { say: string | null; again: boolean } | null {
   if (!ex.failed) return null;
   const name = ex.harness ? HARNESS_NAME[ex.harness] : 'The harness';
+  const provider = ex.harness ? KEY_PROVIDER_NAME[ex.harness] : null;
+  // on its API key: the key's credit, or the key refused (never the plan's limits: a key has none here)
+  if (ex.auth === 'key' && ex.stop?.why === 'usage')
+    return {
+      say: `${name}’s API key is out of credit: add credit${provider ? ` at ${provider}` : ''}, or carry on with something else.`,
+      again: false,
+    };
   switch (ex.stop?.why) {
+    case 'bad-key':
+      return {
+        say: `${name}’s API key was refused: replace it in Settings › Agent, or carry on with something else.`,
+        again: false,
+      };
     case 'usage':
       // (its limit has started again since: trying again may well do)
       if (ex.stop.resets && ex.stop.resets <= now)

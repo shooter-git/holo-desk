@@ -16,12 +16,14 @@ import { groupFor, type LimitGroup, type LimitWindow, usedUp } from '@holo/agent
 import {
   type AgentSettings,
   type AgentState,
+  type Auth,
   type Choice,
   type Exchange,
   HARNESS_NAME,
   type HarnessId,
   type HarnessInfo,
 } from '../app/agent.ts';
+import { keySpendText, takesKey, usesOf } from './harness-keys.ts';
 import { effortsFor, inUse, modelSaid, runsWith, runsWithText, toChoose } from './harness-row.ts';
 import { type Clock, meter, startsAgain } from './harness-usage.ts';
 
@@ -35,6 +37,8 @@ export interface RunsNow {
   /** The model and effort given it (each empty: the harness's own). */
   model: string;
   effort: string;
+  /** Its plan or its API key, as the host picks it. */
+  auth: Auth;
   /** The song's own choice, not Settings'. */
   own: boolean;
 }
@@ -56,10 +60,13 @@ export function runsNow(a: Told, project: string | null): RunsNow | null {
   const own = a.thread?.project === project ? a.thread.choice : null;
   if (own) {
     const info = a.settings.harnesses.find((h) => h.id === own.harness && h.found) ?? null;
-    return { id: own.harness, info, model: own.model, effort: own.effort, own: true };
+    const auth = own.auth ?? (info ? usesOf(info, a.settings.auths)?.auth : undefined) ?? 'plan';
+    return { id: own.harness, info, model: own.model, effort: own.effort, auth, own: true };
   }
   const host = hostRuns(a.settings);
-  return host ? { ...host, model: a.settings.model, effort: a.settings.effort, own: false } : null;
+  if (!host) return null;
+  const auth = (host.info ? usesOf(host.info, a.settings.auths)?.auth : undefined) ?? 'plan';
+  return { ...host, model: a.settings.model, effort: a.settings.effort, auth, own: false };
 }
 
 /** What's left of an account's usage for a model, as the header's line and the chooser say it. */
@@ -162,10 +169,28 @@ export interface RunsLine {
 export function runsLine(
   r: RunsNow,
   c: Clock,
-  last: Pick<Exchange, 'failed' | 'harness' | 'model' | 'stop'> | null = null,
+  last: (Pick<Exchange, 'failed' | 'harness' | 'model' | 'stop'> & Partial<Pick<Exchange, 'auth'>>) | null = null,
+  spend: NonNullable<AgentSettings['usage']>['keys'] = undefined,
 ): RunsLine {
   const said = named(r.info, r.model, r.effort);
-  const parts = [r.info?.name ?? HARNESS_NAME[r.id], said.model, said.effort].filter(Boolean);
+  const parts = [r.info?.name ?? HARNESS_NAME[r.id], r.auth === 'key' ? 'API key' : '', said.model, said.effort].filter(
+    Boolean,
+  );
+  if (r.auth === 'key') {
+    // on its key: what it spent this month, or that the key is out of credit (or refused) as it last said
+    const stop = last?.failed && last.harness === r.id && last.auth === 'key' ? last.stop : null;
+    const usage = !r.info
+      ? { text: 'not on the host now', warn: true }
+      : stop?.why === 'usage'
+        ? { text: 'Out of credit', warn: true }
+        : stop?.why === 'bad-key'
+          ? { text: 'Key refused', warn: true }
+          : (() => {
+              const short = keySpendText(r.info, spend).short;
+              return short ? { text: short, warn: false } : null;
+            })();
+    return { text: `${r.own ? 'This song: ' : ''}${parts.join(' · ')}`, usage };
+  }
   const left = r.info ? leftFor(r.info, r.model, r.effort, c) : null;
   const stop = last?.failed && last.harness === r.id && last.model === r.model ? last.stop : null;
   const refused = stop?.why === 'usage' && (stop.resets === undefined || stop.resets > c.now) ? stop : null;
@@ -187,13 +212,17 @@ export function runsLine(
  * model, than the turn before it. Null between two that ran with the same (or when either isn't known).
  */
 export function movedLine(
-  before: Pick<Exchange, 'harness' | 'model'>,
-  ex: Pick<Exchange, 'harness' | 'model' | 'effort'>,
+  before: Pick<Exchange, 'harness' | 'model'> & Partial<Pick<Exchange, 'auth'>>,
+  ex: Pick<Exchange, 'harness' | 'model' | 'effort'> & Partial<Pick<Exchange, 'auth'>>,
 ): string | null {
   if (!before.harness || !ex.harness) return null;
-  if (before.harness === ex.harness && before.model === ex.model) return null;
+  const was = before.auth ?? 'plan';
+  const now = ex.auth ?? 'plan';
+  if (before.harness === ex.harness && before.model === ex.model && was === now) return null;
   const model = ex.model ? `, ${modelSaid(ex.model)}` : '';
-  return `Continued with ${HARNESS_NAME[ex.harness]}${model}${ex.effort ? ` at ${ex.effort}` : ''}`;
+  // (its plan or its key, said where it's the key, or where the key was what ran before)
+  const on = now === 'key' ? ' on its API key' : was === 'key' ? ' on its plan' : '';
+  return `Continued with ${HARNESS_NAME[ex.harness]}${on}${model}${ex.effort ? ` at ${ex.effort}` : ''}`;
 }
 
 // ---- the chooser ----
@@ -203,6 +232,10 @@ export interface Offer {
   h: HarnessInfo;
   model: string;
   effort: string;
+  /** Its plan or its API key, as picked ahead (the other half than one that just failed, where it can). */
+  auth: Auth;
+  /** Which of the two can carry the request on: its plan (signed in, not used up), its key (kept, not the one that failed). */
+  can: { plan: boolean; key: boolean };
 }
 
 export interface Offers {
@@ -221,7 +254,7 @@ export interface Offers {
 }
 
 /** The failed exchange the chooser carries on, as far as the offers go. */
-type Failed = Pick<Exchange, 'failed' | 'harness' | 'stop'> & Partial<Pick<Exchange, 'model'>>;
+type Failed = Pick<Exchange, 'failed' | 'harness' | 'stop'> & Partial<Pick<Exchange, 'model' | 'auth'>>;
 
 /**
  * Out of usage whichever model it's run with: a limit every model shares is used up, or (when every
@@ -283,6 +316,7 @@ export function offers(a: Told, project: string, failed: Failed | null, c: Clock
   // started again, a harness signed in or installed again since, is as any other
   const was = stopped ? listed.find((h) => h.id === stopped.harness && h.found) : undefined;
   const stop = stopped?.stop ?? null;
+  const failedOn: Auth = stopped?.auth ?? 'plan';
   const holds =
     stop?.why === 'usage'
       ? stop.resets === undefined || stop.resets > c.now
@@ -290,39 +324,68 @@ export function offers(a: Told, project: string, failed: Failed | null, c: Clock
         ? was?.signedIn !== true
         : stop?.why === 'not-installed'
           ? !was
-          : false;
-  const forGood = stopped && stop && holds ? { id: stopped.harness, why: stop.why } : null;
+          : stop?.why === 'bad-key';
+  const forGood = stopped && stop && holds ? { id: stopped.harness, why: stop.why, auth: failedOn } : null;
   const ready: Offer[] = [];
   const notes: string[] = [];
   for (const h of listed) {
     if (!h.found) continue;
-    const itFailed = forGood?.id === h.id ? forGood.why : undefined;
-    // (the reply already says so of the one that failed)
-    if (itFailed === 'signed-out' || itFailed === 'not-installed') continue;
-    if (h.signedIn === false) {
-      notes.push(`${h.name} is signed out`);
-      continue;
-    }
+    const failedHere = forGood?.id === h.id ? forGood : null;
+    if (failedHere?.why === 'not-installed') continue;
     if (!h.sealed) continue;
     const under = a.harness[h.id];
     if (under?.state === 'running' && under.kind !== 'refresh') {
       if (under.kind === 'update') notes.push(`${h.name} is being updated`);
       continue;
     }
+    // its plan: signed in, and not used up (the plan that failed out of usage: offered only where its
+    // limits go by model and show another model's still running, with that model filled in)
     const groups = groupsOf(h);
-    const out = outForAll(h, groups, c.now);
-    if (itFailed === 'usage') {
-      // out of usage as it said: offered only where its limits go by model and show another model's
-      // still running, with that model filled in
-      const other = out ? null : otherModel(h, groups, stopped?.model ?? '', c.now);
-      if (other) ready.push({ h, model: other, effort: '' });
+    let plan = h.signedIn !== false && !(failedHere?.why === 'signed-out' && failedHere.auth === 'plan');
+    let planModel: string | null = null;
+    let planOut: { resets?: number } | null = null;
+    if (plan) {
+      const out = outForAll(h, groups, c.now);
+      if (failedHere?.why === 'usage' && failedHere.auth === 'plan') {
+        planModel = out ? null : otherModel(h, groups, stopped?.model ?? '', c.now);
+        if (!planModel) plan = false;
+      } else if (out) {
+        plan = false;
+        planOut = out;
+      }
+    }
+    // its key: kept for it, and not the one that just ran out of credit or was refused
+    const keyFailed = failedHere?.auth === 'key' && (failedHere.why === 'usage' || failedHere.why === 'bad-key');
+    const key = takesKey(h) && !!h.key && !keyFailed;
+    if (keyFailed && plan)
+      notes.push(`${h.name}’s API key ${failedHere?.why === 'bad-key' ? 'was refused' : 'is out of credit'}`);
+    if (!plan && !key) {
+      // (the reply already says so of the one that failed)
+      if (failedHere?.why === 'signed-out' || (failedHere && failedHere.why !== 'usage')) continue;
+      if (planOut)
+        notes.push(
+          `${h.name} is used up${planOut.resets === undefined ? '' : `, resets ${startsAgain(planOut.resets, c)}`}`,
+        );
+      else if (h.signedIn === false && !failedHere) notes.push(`${h.name} is signed out`);
       continue;
     }
-    if (out) {
-      notes.push(`${h.name} is used up${out.resets === undefined ? '' : `, resets ${startsAgain(out.resets, c)}`}`);
-      continue;
-    }
-    ready.push({ h, ...prefill(a, project, h) });
+    // what it's picked to run on: under a failure, the other half than the one that failed; else the
+    // song's choice, or Settings' (each where it can be had)
+    const wanted: Auth = failedHere
+      ? failedHere.auth === 'key'
+        ? 'plan'
+        : 'key'
+      : ((thread?.choice?.harness === h.id ? thread.choice.auth : undefined) ??
+        usesOf(h, a.settings?.auths)?.auth ??
+        'plan');
+    const auth: Auth = wanted === 'key' ? (key ? 'key' : 'plan') : plan ? 'plan' : 'key';
+    const pre = prefill(a, project, h);
+    ready.push({
+      h,
+      ...(auth === 'plan' && planModel ? { model: planModel, effort: '' } : pre),
+      auth,
+      can: { plan, key },
+    });
   }
   // following Settings again: always there to go back to; to carry a failed request on, only when
   // what it says can run it (not the harness that just ran out, or one that isn't ready)
@@ -344,6 +407,8 @@ export function offers(a: Told, project: string, failed: Failed | null, c: Clock
     // another harness that's ready; else what Settings says; else the one that ran out, with another
     // model
     selected =
+      // the same harness on the other half (its plan for a key out of credit, its key for a plan used up)
+      ready.find((o) => o.h.id === stopped.harness && o.auth !== failedOn)?.h.id ??
       ready.find((o) => o.h.id !== stopped.harness)?.h.id ??
       (settings ? 'settings' : null) ??
       ready.find((o) => o.h.id === stopped.harness)?.h.id ??
@@ -374,7 +439,11 @@ export function chooserFor(a: Told, project: string, failed: Failed | null, c: C
 export function canMove(o: Offers, failed: Failed): boolean {
   if (!failed.failed) return false;
   if (o.ready.some((r) => r.h.id !== failed.harness)) return true;
-  return failed.stop?.why === 'usage' && o.ready.some((r) => r.h.id === failed.harness);
+  // the same harness: on its other half, or (out of usage) another model
+  const why = failed.stop?.why;
+  return (
+    (why === 'usage' || why === 'bad-key' || why === 'signed-out') && o.ready.some((r) => r.h.id === failed.harness)
+  );
 }
 
 /** What's left to pick before Continue: a harness, or what one with no defaults needs chosen. Null: nothing. */
@@ -390,7 +459,13 @@ export function chooserNote(
   picked: Offer | null,
   notes: readonly string[],
   c: Clock,
+  spend: NonNullable<AgentSettings['usage']>['keys'] = undefined,
 ): { text: string; warn: boolean } | null {
+  // on its key: what it spent through HO[LO] this month (a key has no limits here); on its plan, what's left
+  if (picked?.auth === 'key') {
+    const parts = [`${picked.h.name} on its API key: ${keySpendText(picked.h, spend).line}`, ...notes];
+    return { text: `${parts.join('. ')}.`, warn: false };
+  }
   const left = picked ? leftFor(picked.h, picked.model, picked.effort, c) : null;
   const parts = [...(left && picked ? [`${picked.h.name} ${left.say}`] : []), ...notes];
   return parts.length ? { text: `${parts.join('. ')}.`, warn: left?.level === 'out' } : null;
@@ -398,5 +473,7 @@ export function chooserNote(
 
 /** The choice a pick stands for: a harness with its model and effort, or null for Settings › Agent's again. */
 export function choiceOf(picked: Offer | 'settings'): Choice | null {
-  return picked === 'settings' ? null : { harness: picked.h.id, model: picked.model, effort: picked.effort };
+  if (picked === 'settings') return null;
+  const choice: Choice = { harness: picked.h.id, model: picked.model, effort: picked.effort };
+  return takesKey(picked.h) ? { ...choice, auth: picked.auth } : choice;
 }

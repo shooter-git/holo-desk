@@ -59,6 +59,7 @@ export function hostDevicesRoutes(app: FastifyInstance, o: { live: Live; install
     problem: null,
     link: null,
     working: null,
+    gettingCertificate: false,
     platform: null,
     at: 0,
   };
@@ -78,6 +79,8 @@ export function hostDevicesRoutes(app: FastifyInstance, o: { live: Live; install
       // (any https address: a tailnet may sign in with a login server of its own, Headscale say)
       link: httpsLink(msg.link),
       working: msg.working === 'on' || msg.working === 'off' || msg.working === 'login' ? msg.working : null,
+      // (a runner before this doesn't say: false)
+      gettingCertificate: msg.gettingCertificate === true,
       platform: typeof msg.platform === 'string' && PLATFORM.test(msg.platform) ? msg.platform : null,
       at: Date.now(),
     };
@@ -123,7 +126,9 @@ export function hostDevicesRoutes(app: FastifyInstance, o: { live: Live; install
     const { state } = o.live.runners();
     const here = fromThisComputer(req);
     const { at: _at, ...said } = last;
-    const shown = tailnetRunner ? said : { tailnet: null, problem: null, link: null, working: null, platform: null };
+    const shown = tailnetRunner
+      ? said
+      : { tailnet: null, problem: null, link: null, working: null, gettingCertificate: false, platform: null };
     return {
       install: o.install,
       runner: tailnetRunner !== null,

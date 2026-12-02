@@ -361,20 +361,64 @@ export function writeShortcuts(home: string, icon: string | null, names: Windows
 }
 
 /**
- * What's left once the command removing HO[LO] ends (its own Node and bin\ are in use until then):
- * removed by a cmd started hidden, apart from it, a moment after. `dirs` in order; `home` last, if empty.
- * Every path goes to cmd in its environment (%HOLO_RM_1%…), never in its text: cmd reads a script in the
- * console's code page (a name in another language wouldn't survive) and expands a % in it.
+ * How long what's left waits for the command removing HO[LO] to end, at most, in seconds: its window
+ * waits for Enter, however long the person takes. Windows may give that pid to another process once it
+ * has ended: one started after the wait began is never waited on, and any other only delays the removal.
  */
-export function removeAfterExit(dirs: string[], home: string): void {
-  const env: Record<string, string> = { HOLO_RM_HOME: home };
+export const REMOVE_WAIT_S = 4 * 3600;
+
+/**
+ * The wait, in Windows PowerShell: until the process HOLO_RM_PID ends, at most HOLO_RM_WAIT_S seconds;
+ * none if it has ended, or if that pid is now another process's (one started after this). Cmdlets only,
+ * so it works in PowerShell's constrained language too; whatever goes wrong, it ends.
+ */
+const WAIT_FOR_EXIT = `$ErrorActionPreference = 'SilentlyContinue'
+try {
+  $p = Get-Process -Id ([int]$env:HOLO_RM_PID) -ErrorAction Stop
+  $t = $p.StartTime
+  if ($t -and $t -lt (Get-Process -Id $PID).StartTime) { Wait-Process -InputObject $p -Timeout ([int]$env:HOLO_RM_WAIT_S) }
+} catch { }`;
+
+/**
+ * The cmd line that removes what's left, and the environment it runs with. It waits until the process
+ * `pid` has ended (the person pressed Enter, or closed the window), two seconds more (the cmd running
+ * holo.cmd reads the script's end once Node has: it keeps no file open, but bin\ waits for it), then
+ * tries each of `dirs` up to ten times, a second apart (an antivirus may hold a file a moment), then
+ * `home`, if it's empty. Every path goes to cmd in its environment (%HOLO_RM_1%…), never in its text:
+ * cmd reads a script in the console's code page (a name in another language wouldn't survive) and
+ * expands a % in it. The pid goes the same way: the line is the same for any paths and any pid.
+ */
+export function removerCommand(
+  dirs: string[],
+  home: string,
+  pid: number,
+): { line: string; env: Record<string, string> } {
+  const env: Record<string, string> = {
+    HOLO_RM_HOME: home,
+    HOLO_RM_PID: String(pid),
+    HOLO_RM_WAIT_S: String(REMOVE_WAIT_S),
+  };
   const steps = dirs.map((d, i) => {
     env[`HOLO_RM_${i + 1}`] = d;
     const v = `"%HOLO_RM_${i + 1}%"`;
     return `for /l %i in (1,1,10) do (if exist ${v} (rmdir /s /q ${v} 2>nul & if exist ${v} ping -n 2 127.0.0.1 >nul))`;
   });
-  const line = ['ping -n 4 127.0.0.1 >nul', ...steps, 'rmdir "%HOLO_RM_HOME%" 2>nul'].join(' & ');
-  // (PowerShell returns once it has started it, hidden, outside HO[LO]'s folder: it outlives this command)
+  const powershell = '"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"';
+  const encoded = Buffer.from(WAIT_FOR_EXIT, 'utf16le').toString('base64');
+  const wait = `${powershell} -NoProfile -NonInteractive -EncodedCommand ${encoded}`;
+  const line = [wait, 'ping -n 3 127.0.0.1 >nul', ...steps, 'rmdir "%HOLO_RM_HOME%" 2>nul'].join(' & ');
+  return { line, env };
+}
+
+/**
+ * What's left once the command removing HO[LO] ends (its own Node and bin\ are in use until then): removed
+ * by a cmd started hidden, apart from it, once that Node (`pid`) has ended (removerCommand). `dirs` in
+ * order; `home` last, if empty.
+ */
+export function removeAfterExit(dirs: string[], home: string, pid: number = process.pid): void {
+  const { line, env } = removerCommand(dirs, home, pid);
+  // (PowerShell returns once it has started it: hidden, outside HO[LO]'s folder, in a console of its own,
+  // so it outlives this command, and the window it ran in, whether that's closed or not)
   spawnSync(
     'powershell.exe',
     [

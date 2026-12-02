@@ -5,8 +5,8 @@
  * the person's own window). On Windows, the sign-in task, a Start menu entry, the Installed apps entry
  * and PATH are made and removed for real, under names of the tests' own.
  */
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
@@ -23,9 +23,12 @@ import {
 import {
   changeUserPath,
   powershell,
+  REMOVE_WAIT_S,
   readUninstall,
   registerTask,
   registerUninstall,
+  removeAfterExit,
+  removerCommand,
   removeShortcut,
   removeTask,
   removeUninstall,
@@ -43,6 +46,13 @@ import { readState } from '../src/update.ts';
 import { cleanUp, standIn, tempDir, win } from './made-up.ts';
 
 afterAll(cleanUp);
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Waits until `ok()`, at most `ms`. */
+const until = async (ok: () => boolean, ms: number) => {
+  const end = Date.now() + ms;
+  while (!ok() && Date.now() < end) await sleep(250);
+};
 
 /** A PNG's first bytes, enough for its header: a w x h image. */
 const png = (w: number, h: number) => {
@@ -206,6 +216,51 @@ describe('Windows’ part, as written', () => {
     });
     expect(v.DisplayIcon).toBeUndefined();
   });
+
+  it('removes what’s left once the uninstall’s Node has ended, however long its window waits', () => {
+    const home = 'C:\\Users\\Zoë & 100%\\AppData\\Local\\HOLO';
+    const dirs = [`${home}\\node`, `${home}\\bin`];
+    const { line, env } = removerCommand(dirs, home, 4321);
+    expect(env).toEqual({
+      HOLO_RM_1: dirs[0],
+      HOLO_RM_2: dirs[1],
+      HOLO_RM_HOME: home,
+      HOLO_RM_PID: '4321',
+      HOLO_RM_WAIT_S: String(REMOVE_WAIT_S),
+    });
+    // the paths and the pid only in its environment: the line is the same for any (cmd reads its text in
+    // the console's code page, and expands a % in it), and plain ASCII
+    expect(removerCommand(['D:\\x\\node', 'D:\\x\\bin'], 'D:\\x', 1).line).toBe(line);
+    expect(line).toMatch(/^[ -~]+$/);
+    // first the wait: Windows PowerShell's, its script given as base64 (UTF-16), started by full path
+    const wait =
+      /^"%SystemRoot%\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe" -NoProfile -NonInteractive -EncodedCommand ([A-Za-z0-9+/]+=*) & /.exec(
+        line,
+      );
+    expect(wait).not.toBeNull();
+    const script = Buffer.from(wait?.[1] ?? '', 'base64').toString('utf16le');
+    expect(script).toContain('Get-Process -Id ([int]$env:HOLO_RM_PID) -ErrorAction Stop');
+    expect(script).toContain('Wait-Process -InputObject $p -Timeout ([int]$env:HOLO_RM_WAIT_S)');
+    // never a process given that pid after the uninstall's ended (one started after the wait did)
+    expect(script).toContain('$t -lt (Get-Process -Id $PID).StartTime');
+    // and whatever goes wrong there, the removal goes on
+    expect(script).toMatch(/^\$ErrorActionPreference = 'SilentlyContinue'\ntry \{[\s\S]*\} catch \{ \}$/);
+    // capped: a few hours, within what Wait-Process takes (32767 s)
+    expect(REMOVE_WAIT_S).toBeGreaterThanOrEqual(3600);
+    expect(REMOVE_WAIT_S).toBeLessThanOrEqual(32767);
+    // then a moment for the cmd running holo.cmd to read its end, each folder in order (ten tries,
+    // a second apart), and the folder itself last, if it's empty
+    const at = (s: string) => line.indexOf(s);
+    expect(at('ping -n 3 127.0.0.1 >nul')).toBeGreaterThan(at('-EncodedCommand'));
+    expect(at('rmdir /s /q "%HOLO_RM_1%"')).toBeGreaterThan(at('ping -n 3 127.0.0.1 >nul'));
+    expect(at('rmdir /s /q "%HOLO_RM_2%"')).toBeGreaterThan(at('rmdir /s /q "%HOLO_RM_1%"'));
+    expect(line.endsWith(' & rmdir "%HOLO_RM_HOME%" 2>nul')).toBe(true);
+    expect(
+      line.match(
+        /for \/l %i in \(1,1,10\) do \(if exist "%HOLO_RM_\d%" \(rmdir \/s \/q "%HOLO_RM_\d%" 2>nul & if exist "%HOLO_RM_\d%" ping -n 2 127\.0\.0\.1 >nul\)\)/g,
+      ),
+    ).toHaveLength(2);
+  });
 });
 
 describe('Windows PowerShell started from HO[LO]', () => {
@@ -313,5 +368,38 @@ describe.runIf(win)('Windows’ part, for real', () => {
     expect(raw()).toBe(withPathEntry(before, dir));
     changeUserPath((r) => withoutPathEntry(r, dir));
     expect(raw()).toBe(withoutPathEntry(withPathEntry(before, dir), dir));
+  }, 60_000);
+
+  it('removes what’s left only once the uninstall’s Node has ended, however long that takes', async () => {
+    const home = tempDir('holo remove after Zo\u00eb & 100% ');
+    const node = join(home, 'node', 'v0', 'node.exe');
+    mkdirSync(join(node, '..'), { recursive: true });
+    // (a copy, not a link: a link is the same file as the Node running these tests, which stays in use)
+    copyFileSync(process.execPath, node);
+    mkdirSync(join(home, 'bin'));
+    writeFileSync(join(home, 'bin', 'holo.cmd'), '@echo off\r\n');
+    // the uninstall's own Node, its node.exe in use until it ends 20 s on (its window waiting for Enter)
+    const child = spawn(node, ['-e', 'setTimeout(() => {}, 20000)'], { stdio: 'ignore' });
+    const ended = new Promise((r) => child.on('exit', r));
+    removeAfterExit([join(home, 'node'), join(home, 'bin')], home, child.pid as number);
+    // well past what it waited before (3 s, then ten tries a second apart): nothing gone while it runs
+    await sleep(16_000);
+    expect(existsSync(join(home, 'bin'))).toBe(true);
+    expect(existsSync(node)).toBe(true);
+    await ended;
+    // then all of it, and the folder
+    await until(() => !existsSync(home), 30_000);
+    expect(existsSync(home)).toBe(false);
+  }, 90_000);
+
+  it('removes what’s left at once when the uninstall’s Node has already ended', async () => {
+    const home = tempDir('holo remove after ');
+    mkdirSync(join(home, 'bin'));
+    writeFileSync(join(home, 'bin', 'holo.cmd'), '@echo off\r\n');
+    const child = spawn(process.execPath, ['-e', ''], { stdio: 'ignore' });
+    await new Promise((r) => child.on('exit', r));
+    removeAfterExit([join(home, 'bin')], home, child.pid as number);
+    await until(() => !existsSync(home), 20_000);
+    expect(existsSync(home)).toBe(false);
   }, 60_000);
 });

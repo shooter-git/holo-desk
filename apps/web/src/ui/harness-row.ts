@@ -20,6 +20,8 @@ export interface HarnessRowView {
   update: null | 'up-to-date' | { latest: string; busy: boolean };
   /** "In use", or Use. */
   use: null | 'in-use' | 'use';
+  /** An API key is kept for it on the host. */
+  keyed: boolean;
   /** Under the row: why it can't be used yet, or what to do (muted). */
   note: string | null;
   /** The sign-in under way: its page, its code, whether it waits for a pasted code, how it ended. */
@@ -46,6 +48,7 @@ export function harnessRow(h: HarnessInfo, event: HarnessEvent | undefined, curr
       signIn: null,
       update: null,
       use: null,
+      keyed: false,
       note: h.installer ? null : `Install it on ${h.host ?? 'the host'}, then Look again`,
       signin: null,
       progress: relayed('install'),
@@ -59,8 +62,9 @@ export function harnessRow(h: HarnessInfo, event: HarnessEvent | undefined, curr
     : h.update
       ? 'up-to-date'
       : null;
-  // only one that can be limited to HO[LO]'s tools, and isn't known to be signed out, can be picked
-  const use: HarnessRowView['use'] = current ? 'in-use' : h.sealed && h.signedIn !== false ? 'use' : null;
+  // only one that can be limited to HO[LO]'s tools, and is signed in or has an API key, can be picked
+  const keyed = !!h.key && h.id !== 'cursor';
+  const use: HarnessRowView['use'] = current ? 'in-use' : h.sealed && (h.signedIn !== false || keyed) ? 'use' : null;
   const note = h.sealUnknown
     ? `Once it’s signed in, HO[LO] checks it can be limited to its tools`
     : !h.sealed
@@ -73,6 +77,7 @@ export function harnessRow(h: HarnessInfo, event: HarnessEvent | undefined, curr
     signIn,
     update,
     use,
+    keyed,
     note,
     signin:
       login && h.signedIn === false
@@ -94,10 +99,11 @@ export function harnessRow(h: HarnessInfo, event: HarnessEvent | undefined, curr
  * A harness's states, as the line under its name says them once it's opened: its version, whether
  * it's signed in, and whether it's up to date (what can be done about each is a button in its row).
  */
-export function rowStates(v: HarnessRowView): { key: 'version' | 'signin' | 'update'; text: string }[] {
-  const out: { key: 'version' | 'signin' | 'update'; text: string }[] = [];
+export function rowStates(v: HarnessRowView): { key: 'version' | 'signin' | 'key' | 'update'; text: string }[] {
+  const out: { key: 'version' | 'signin' | 'key' | 'update'; text: string }[] = [];
   if (v.label) out.push({ key: 'version', text: v.label });
   if (v.signIn) out.push({ key: 'signin', text: v.signIn === 'signed-in' ? 'Signed in' : 'Signed out' });
+  if (v.keyed) out.push({ key: 'key', text: v.signIn === 'signed-in' ? 'Plan and API key' : 'API key' });
   if (v.update)
     out.push({ key: 'update', text: v.update === 'up-to-date' ? 'Up to date' : `${v.update.latest} is out` });
   return out;

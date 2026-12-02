@@ -16,11 +16,14 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import {
   AgentError,
+  addKey,
   answerRequest,
   askToJoin,
+  type HarnessEvent,
   type HarnessInfo,
   harnessAction,
   isOn,
+  type KeySpend,
   loadDevices,
   loadSettings,
   lookAtHarnesses,
@@ -29,9 +32,12 @@ import {
   pollJoin,
   refreshAgent,
   removeDevice,
+  removeKey,
   runnerProblem,
+  type AgentSettings as Settings,
   sendLoginCode,
   setSettings,
+  setUses,
   startPairing,
   type UsageSum,
   useAgent,
@@ -50,6 +56,7 @@ import {
 import { takePairCode } from '../app/pair-link.ts';
 import { useInstall } from '../app/version.ts';
 import { HarnessUsage, UsageBrief, useMinute } from './HarnessUsage.tsx';
+import { aKey, canAddKeyHere, KEY_PROVIDERS, keySpendText, takesKey, type Uses, usesOf } from './harness-keys.ts';
 import {
   choices,
   defaultLabel,
@@ -349,6 +356,12 @@ function Allowed() {
         <span className="label">Harness</span>
         {(listed.length > 0 || runner?.keyed) && <LookAgain />}
       </div>
+      {settings.envKeys?.length ? (
+        <span className="muted agent-envkeys">
+          {settings.envKeys.join(', ')} {settings.envKeys.length === 1 ? 'is' : 'are'} set where HO[LO] runs, and not
+          used: a harness runs on its own sign-in, or on an API key added here.
+        </span>
+      ) : null}
       {listed.length ? (
         <Harnesses
           listed={listed}
@@ -356,6 +369,7 @@ function Allowed() {
           model={settings.model}
           effort={settings.effort}
           usage={settings.usage}
+          auths={settings.auths}
         />
       ) : (
         <span className="muted">
@@ -363,7 +377,14 @@ function Allowed() {
         </span>
       )}
       <div className="agent-grid">
-        {current && <HarnessRows harness={current} model={settings.model} effort={settings.effort} />}
+        {current && (
+          <HarnessRows
+            harness={current}
+            model={settings.model}
+            effort={settings.effort}
+            onKey={usesOf(current, settings.auths)?.auth === 'key'}
+          />
+        )}
         <span className="agent-key">Asks first</span>
         <span>
           Before installing a pack, sending the song to its creation, or using the screen, the camera or the microphone
@@ -376,8 +397,8 @@ function Allowed() {
         <Devices />
       </div>
       <p className="muted agent-foot">
-        Runs on this computer as you, with your own sign-in. HO[LO] holds no key. Everything the agent changes in a song
-        can be undone.
+        Runs on this computer as you, with your own sign-in or an API key added here. A key stays on that computer.
+        Everything the agent changes in a song can be undone.
       </p>
     </>
   );
@@ -396,8 +417,8 @@ function LookAgain() {
   );
 }
 
-/** What the requests of the last days used, every harness's (the settings' `usage`). */
-type Usage = { days: number; rows: readonly UsageSum[] } | undefined;
+/** What the requests of the last days used, every harness's (the settings' `usage`), and on keys this month. */
+type Usage = Settings['usage'] | { days: number; rows: readonly UsageSum[] } | undefined;
 
 /**
  * Claude Code, Codex, Cursor and Antigravity, a line each, installed or not, to pick one from: the one
@@ -410,12 +431,14 @@ function Harnesses({
   model,
   effort,
   usage,
+  auths,
 }: {
   listed: HarnessInfo[];
   current: HarnessInfo | null;
   model: string;
   effort: string;
   usage: Usage;
+  auths: Settings['auths'];
 }) {
   // the model a request runs with now: its limits lead, where a harness has them by groups of models
   const runs = current ? runsWith(current, model, effort).model : null;
@@ -429,6 +452,7 @@ function Harnesses({
           chosen={h === current ? model : null}
           runs={h === current ? runs : null}
           usage={usage}
+          auths={auths}
         />
       ))}
     </div>
@@ -450,12 +474,14 @@ function HarnessRow({
   chosen,
   runs,
   usage,
+  auths,
 }: {
   harness: HarnessInfo;
   current: boolean;
   chosen: string | null;
   runs: string | null;
   usage: Usage;
+  auths: Settings['auths'];
 }) {
   const event = useAgent((a) => a.harness[h.id]);
   const now = useMinute();
@@ -467,7 +493,9 @@ function HarnessRow({
   const v = harnessRow(h, event, current);
   const u = usageView(h, { now, current, chosen, runs, ...(usage ? { usage } : {}) });
   const open = h.found && (asked ?? current);
-  const short = open ? null : brief(v, u);
+  const uses = usesOf(h, auths);
+  const spend = usage && 'keys' in usage ? usage.keys : undefined;
+  const short = open ? null : brief(v, u, uses?.auth === 'key' ? { spent: keySpendText(h, spend).short } : null);
   const act = (action: 'login' | 'update' | 'install') => {
     setError('');
     void harnessAction(h.id, action).catch((err: unknown) => setError(message(err)));
@@ -652,8 +680,212 @@ function HarnessRow({
           {v.signin.error && <span className="agent-error">{v.signin.error}</span>}
         </div>
       )}
+      {open && uses && <HarnessKey harness={h} uses={uses} event={event} spend={spend} />}
+      {open && h.id === 'cursor' && (
+        <span className="harness-under muted">
+          Runs on your Cursor plan only: Cursor’s program can’t use a key of its own.
+        </span>
+      )}
       {open && u && <HarnessUsage name={h.name} view={u} />}
     </div>
+  );
+}
+
+/**
+ * A harness's API key, beside its plan (harness-keys.ts): "Uses: Its plan | API key" (the half it can't
+ * have greyed), then the key the host keeps for it, by its last four characters, with Replace and Remove and
+ * what it spent through HO[LO] this month; or Add a key. Adding one opens a field for it, with where its
+ * provider makes keys and a word to set a spending limit there; a page that didn't come over https or from
+ * the host's own computer says to add it from one that does instead (the host would refuse it).
+ */
+function HarnessKey({
+  harness: h,
+  uses,
+  event,
+  spend,
+}: {
+  harness: HarnessInfo;
+  uses: Uses;
+  event: HarnessEvent | undefined;
+  spend: { since: number; rows: readonly KeySpend[] } | undefined;
+}) {
+  const [adding, setAdding] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [typed, setTyped] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  // how the host's computer said it went: kept, the field closes; refused, it says why
+  const said = event?.kind === 'key' ? event : null;
+  useEffect(() => {
+    if (!said || said.state === 'running') return;
+    setBusy(false);
+    if (said.state === 'done') {
+      setAdding(false);
+      setTyped('');
+    }
+  }, [said]);
+  if (!takesKey(h)) return null;
+  const p = KEY_PROVIDERS[h.id];
+  const here = canAddKeyHere();
+  const fail = (err: unknown) => {
+    setBusy(false);
+    setError(message(err));
+  };
+  const save = () => {
+    if (!typed.trim() || busy) return;
+    setError('');
+    setBusy(true);
+    void addKey(h.id, typed.trim()).catch(fail);
+  };
+  const uses_ = (auth: 'plan' | 'key') => {
+    setError('');
+    void setUses(h.id, auth).catch(fail);
+  };
+  const spent = keySpendText(h, spend);
+  return (
+    <>
+      <div className="harness-under harness-uses">
+        <span className="muted">Uses</span>
+        <div className="seg">
+          <button
+            type="button"
+            className={`btn${uses.auth === 'plan' ? ' on' : ''}`}
+            aria-pressed={uses.auth === 'plan'}
+            disabled={!uses.plan}
+            title={uses.plan ? undefined : 'Signed out: sign in to use its plan'}
+            onClick={() => uses_('plan')}
+          >
+            Its plan
+          </button>
+          <button
+            type="button"
+            className={`btn${uses.auth === 'key' ? ' on' : ''}`}
+            aria-pressed={uses.auth === 'key'}
+            disabled={!uses.key}
+            title={uses.key ? undefined : 'Add a key first'}
+            onClick={() => uses_('key')}
+          >
+            API key
+          </button>
+        </div>
+      </div>
+      {h.key ? (
+        <div className="harness-under harness-key">
+          <div className="harness-key-line">
+            <span className="usage-group-name">API key</span>
+            <span className="mono muted">…{h.key.ends}</span>
+            <span className="harness-key-acts">
+              <button type="button" className="btn ghost" disabled={adding || removing} onClick={() => setAdding(true)}>
+                Replace
+              </button>
+              <button
+                type="button"
+                className="btn ghost"
+                disabled={adding || removing}
+                onClick={() => setRemoving(true)}
+              >
+                Remove
+              </button>
+            </span>
+          </div>
+          <span>
+            <span className="usage-left">{spent.line.split(' through ')[0]}</span>
+            {spent.line.includes(' through ') && (
+              <span className="muted"> through {spent.line.split(' through ')[1]}</span>
+            )}
+          </span>
+          <span className="usage-plain muted">
+            {p.provider} doesn’t say what’s left on a key: see{' '}
+            <a href={p.usage} target="_blank" rel="noopener noreferrer">
+              {p.usageName}
+            </a>
+          </span>
+        </div>
+      ) : (
+        !adding && (
+          <div className="harness-under harness-key-line">
+            <span className="muted">API key</span>
+            <button type="button" className="btn" onClick={() => setAdding(true)}>
+              Add {aKey(p.keyName)}
+            </button>
+          </div>
+        )
+      )}
+      {removing && (
+        <div className="harness-under harness-ask hstack agent-confirm" role="alertdialog" aria-label="Remove the key?">
+          <span className="grow">
+            Forget {h.name}’s API key on the host? Its requests then run on its plan, where it has one.
+          </span>
+          <button
+            type="button"
+            className="btn primary"
+            onClick={() => {
+              setRemoving(false);
+              setError('');
+              void removeKey(h.id).catch(fail);
+            }}
+          >
+            Remove
+          </button>
+          <button type="button" className="btn ghost" onClick={() => setRemoving(false)}>
+            Not now
+          </button>
+        </div>
+      )}
+      {adding &&
+        (here ? (
+          <form
+            className="harness-under harness-ask vstack harness-key-add"
+            onSubmit={(e) => {
+              e.preventDefault();
+              save();
+            }}
+          >
+            <label className="muted" htmlFor={`key-${h.id}`}>
+              Your {p.keyName} API key
+            </label>
+            <div className="hstack harness-key-field">
+              <input
+                id={`key-${h.id}`}
+                className="input mono grow"
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                value={typed}
+                disabled={busy}
+                onChange={(e) => setTyped(e.target.value)}
+              />
+              <button type="button" className="btn ghost" onClick={() => setAdding(false)} disabled={busy}>
+                Cancel
+              </button>
+              <button type="submit" className="btn primary" disabled={!typed.trim() || busy}>
+                {busy ? 'Saving…' : 'Save'}
+              </button>
+            </div>
+            <span className="muted harness-key-note">
+              Make one in{' '}
+              <a href={p.keys} target="_blank" rel="noopener noreferrer">
+                {p.keysName}
+              </a>
+              , and set a monthly spending limit there. It’s kept on the computer HO[LO] runs on and goes nowhere but{' '}
+              {p.provider}: HO[LO] never shows it again.
+            </span>
+          </form>
+        ) : (
+          <div className="harness-under harness-ask hstack agent-confirm">
+            <span className="grow">
+              Add a key from the computer HO[LO] runs on, or over Tailscale: from here it could be read on the way.
+            </span>
+            <button type="button" className="btn ghost" onClick={() => setAdding(false)}>
+              OK
+            </button>
+          </div>
+        ))}
+      {said?.state === 'failed' && (
+        <span className="harness-under agent-error">{said.error ?? 'The key wasn’t kept'}</span>
+      )}
+      {error && <span className="harness-under agent-error">{error}</span>}
+    </>
   );
 }
 
@@ -664,7 +896,18 @@ function HarnessRow({
  * harness that lists no defaults (Claude Code) has none to pick: both are chosen, or it doesn't run.
  * Only what needs saying is said: no line under a picker unless what's saved is no longer offered.
  */
-function HarnessRows({ harness: h, model, effort }: { harness: HarnessInfo; model: string; effort: string }) {
+function HarnessRows({
+  harness: h,
+  model,
+  effort,
+  onKey = false,
+}: {
+  harness: HarnessInfo;
+  model: string;
+  effort: string;
+  /** Its requests run on its API key: Requests use says so. */
+  onKey?: boolean;
+}) {
   const [typed, setTyped] = useState(model);
   useEffect(() => setTyped(model), [model]);
   const models = choices(h.models ?? [], model, h.aliases);
@@ -767,6 +1010,7 @@ function HarnessRows({ harness: h, model, effort }: { harness: HarnessInfo; mode
       <span className="agent-key">Requests use</span>
       <span aria-live="polite" className={toChoose(h, model, effort) ? 'agent-attention' : undefined}>
         {runsWithText(h, model, effort)}
+        {onKey ? `, on ${h.name}’s API key` : ''}
       </span>
     </>
   );

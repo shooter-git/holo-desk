@@ -562,6 +562,35 @@ function noticesFit() {
  * harness's bars the same width, and the requests' numbers in their columns. The four of `harnesses()`
  * are there: two with limits, one whose limits go by groups of models, one that reports none.
  */
+/**
+ * Settings › Agent's API keys: each open harness that takes one has Uses (its plan and its key, the one used
+ * picked); Claude Code's key is said by its end, with Replace and Remove; and, adding Antigravity's, the
+ * field, Cancel and Save are whole, side by side or wrapped, inside the dialog.
+ */
+function keyFits() {
+  const out = [];
+  const dialog = document.querySelector('.dialog');
+  const box = dialog?.getBoundingClientRect();
+  if (!dialog || !box) return ['Settings isn’t open'];
+  const field = dialog.querySelector('.harness-key-add input[type="password"]');
+  if (!field) return ['adding a key shows no field'];
+  for (const el of dialog.querySelectorAll(
+    '.harness-key-add input, .harness-key-add button, .harness-uses .btn, .harness-key-acts .btn',
+  )) {
+    const r = el.getBoundingClientRect();
+    const what = `“${(el.getAttribute('aria-label') ?? el.textContent ?? el.id).trim().slice(0, 30)}”`;
+    if (r.width < 8 || r.height < 8) out.push(`${what} has no room`);
+    if (r.left < box.left - 0.5 || r.right > box.right + 0.5) out.push(`${what} runs past the dialog`);
+    if (el.scrollWidth > el.clientWidth + 1 && el.tagName === 'BUTTON') out.push(`${what}’s words don’t fit`);
+  }
+  const uses = [...dialog.querySelectorAll('.harness-uses')];
+  if (!uses.length) out.push('no harness says what it uses');
+  if (!uses.some((u) => u.querySelector('.btn.on')?.textContent?.trim() === 'API key'))
+    out.push('Claude Code’s Uses doesn’t have its key picked');
+  if (!dialog.textContent?.includes('…Qx4F')) out.push('Claude Code’s key isn’t said by its end');
+  return out;
+}
+
 function usageFits() {
   const out = [];
   const rows = [...document.querySelectorAll('.agent-harness')];
@@ -992,6 +1021,7 @@ const CHECKS = {
   wide,
   noticesFit,
   usageFits,
+  keyFits,
   tray,
   noTray,
   viewFits,
@@ -1379,6 +1409,8 @@ function harnesses(now) {
   return [
     one('claude', 'Claude Code', '2.1.322', {
       plan: 'max',
+      // an API key beside its plan, which its requests use (only its last four characters reach the studio)
+      key: { ends: 'Qx4F' },
       models: ['opus', 'sonnet'],
       efforts,
       mustChoose: true,
@@ -1500,7 +1532,16 @@ async function withAgent(ctx, doc, id, running, newest) {
         model: 'gemini-4-neon',
         effort: 'high',
         harnesses: harnesses(Date.now()),
-        usage: { days: 30, rows: USED },
+        usage: {
+          days: 30,
+          rows: USED,
+          // what Claude Code's API key spent this month (it runs on it: `auths`)
+          keys: {
+            since: Date.now() - 2 * 86_400_000,
+            rows: [{ harness: 'claude', requests: 12, input: 40_000, cached: 610_000, output: 9_800, cost: 41.2 }],
+          },
+        },
+        auths: { claude: 'key' },
       });
     if (path === '/api/agent/devices')
       return json({
@@ -1688,6 +1729,28 @@ function agentViews(page, layout, finger, running) {
     () => page.keyboard.press('Escape'),
     ['usageFits'],
   ];
+  // the same, adding Antigravity's API key (Claude Code runs on its own): Uses, the key's line, the field
+  const keys = [
+    'Settings › Agent, adding a key',
+    async () => {
+      await press(control(page, 'Settings'));
+      await press(page.getByRole('tab', { name: 'Agent' }));
+      await page.locator('.harness-usage').first().waitFor();
+      for (let i = 0; i < 4; i++) {
+        const more = page.locator('.harness-more[aria-expanded="false"]').first();
+        if (!(await more.count())) break;
+        await more.scrollIntoViewIfNeeded();
+        await press(more);
+      }
+      const add = page.getByRole('button', { name: 'Add a Gemini API key' });
+      await add.scrollIntoViewIfNeeded();
+      await press(add);
+      await page.locator('.harness-key-add input[type="password"]').waitFor();
+      await page.locator('.harness-key-add').scrollIntoViewIfNeeded();
+    },
+    () => page.keyboard.press('Escape'),
+    ['keyFits'],
+  ];
   // the reply read on the page (or the bar), then closed
   const read = async () => {
     await open();
@@ -1705,6 +1768,7 @@ function agentViews(page, layout, finger, running) {
     : [
         settings,
         usage,
+        keys,
         [`${where} with a thread`, open, shut, [...checks, 'viewFits', 'fitsOnce', 'threadRoom', 'runsFit']],
         // the chooser, from the page's line
         [

@@ -175,6 +175,7 @@ describe('a harness’s row, through its whole life', () => {
         signIn: null,
         update: null,
         use: null,
+        keyed: false,
         note: null,
         signin: null,
         progress: null,
@@ -231,6 +232,7 @@ describe('a harness’s row, through its whole life', () => {
         update: 'up-to-date',
         // not picked while it's signed out
         use: null,
+        keyed: false,
         progress: { line: `${x.name} ${x.version} is installed` },
       });
       // one whose seal waits on its sign-in says so, without calling it unsealed
@@ -263,6 +265,7 @@ describe('a harness’s row, through its whole life', () => {
       expect(harnessRow(signedIn, done, false)).toMatchObject({
         signIn: 'signed-in',
         use: 'use',
+        keyed: false,
         note: null,
         signin: null,
         update: 'up-to-date',
@@ -286,6 +289,7 @@ describe('a harness’s row, through its whole life', () => {
         signIn: 'signed-in',
         update: 'up-to-date',
         use: 'in-use',
+        keyed: false,
         progress: null,
       });
     });
@@ -304,6 +308,7 @@ describe('a harness’s row, through its whole life', () => {
     expect(harnessRow(h, undefined, false)).toMatchObject({
       signIn: { busy: false },
       use: null,
+      keyed: false,
       note: 'Can’t be limited to HO[LO]’s tools: This Codex gives the model tools HO[LO] can’t turn off (shell)',
     });
   });

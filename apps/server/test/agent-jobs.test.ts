@@ -331,9 +331,9 @@ describe('the job’s changes', () => {
       ok: true,
     });
     expect(desk.got('transport').at(-1)).toMatchObject({ action: 'cycleFrom', from: 'top' });
-    expect(
-      (await tool(job, jobToken, 'POST', '/transport', { action: 'cycleFrom', from: 'start' })).statusCode,
-    ).toBe(400);
+    expect((await tool(job, jobToken, 'POST', '/transport', { action: 'cycleFrom', from: 'start' })).statusCode).toBe(
+      400,
+    );
     expect(
       (
         await tool(job, jobToken, 'POST', '/audition', {

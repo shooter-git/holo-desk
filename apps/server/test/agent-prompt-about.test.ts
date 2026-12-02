@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
 import { newProject } from '@holo/session';
+import { describe, expect, it } from 'vitest';
 import { contextLines, songLines } from '../src/agent/prompt.ts';
 
 describe('the open song, in a line or two', () => {

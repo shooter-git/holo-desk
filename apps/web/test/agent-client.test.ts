@@ -420,7 +420,11 @@ describe('what a request carries', () => {
       cycle: { on: false, start: s.project?.cycle.start, end: s.project?.cycle.end, from: 'playhead' },
     });
     // where Play starts in the cycle, on this device, goes with it
-    const top = A.requestContext({ ...S.store.get(), ...s, scanView: null, printView: null, cycleFrom: 'top' }, 0, false);
+    const top = A.requestContext(
+      { ...S.store.get(), ...s, scanView: null, printView: null, cycleFrom: 'top' },
+      0,
+      false,
+    );
     expect(top.cycle.from).toBe('top');
     const phone = { ...S.store.get(), mobileTab: 'mixer' as const, scanView: null, printView: null };
     expect(A.viewName(phone, true)).toBe('mixer');

@@ -22,7 +22,7 @@ import {
   type HarnessId,
   type HarnessInfo,
 } from '../app/agent.ts';
-import { caution, effortsFor, inUse, modelSaid, runsWith, runsWithText, toChoose } from './harness-row.ts';
+import { effortsFor, inUse, modelSaid, runsWith, runsWithText, toChoose } from './harness-row.ts';
 import { type Clock, meter, startsAgain } from './harness-usage.ts';
 
 type Told = Pick<AgentState, 'settings' | 'thread' | 'harness'>;
@@ -203,8 +203,6 @@ export interface Offer {
   h: HarnessInfo;
   model: string;
   effort: string;
-  /** Its vendor doesn't support it on a consumer plan (Antigravity): it's never picked ahead, and asks first. */
-  asks: boolean;
 }
 
 export interface Offers {
@@ -213,7 +211,7 @@ export interface Offers {
    * Following Settings › Agent again, and what that is ("Claude Code, Opus at high effort"). Under a
    * failed request, only when what it says can carry it on.
    */
-  settings: { id: HarnessId; text: string; asks: boolean } | null;
+  settings: { id: HarnessId; text: string } | null;
   /** Why the others aren't offered, each a clause: "Cursor is signed out". */
   notes: string[];
   /** What's picked as it opens; null when nothing can be picked ahead. */
@@ -317,14 +315,14 @@ export function offers(a: Told, project: string, failed: Failed | null, c: Clock
       // out of usage as it said: offered only where its limits go by model and show another model's
       // still running, with that model filled in
       const other = out ? null : otherModel(h, groups, stopped?.model ?? '', c.now);
-      if (other) ready.push({ h, model: other, effort: '', asks: !!caution(h) });
+      if (other) ready.push({ h, model: other, effort: '' });
       continue;
     }
     if (out) {
       notes.push(`${h.name} is used up${out.resets === undefined ? '' : `, resets ${startsAgain(out.resets, c)}`}`);
       continue;
     }
-    ready.push({ h, ...prefill(a, project, h), asks: !!caution(h) });
+    ready.push({ h, ...prefill(a, project, h) });
   }
   // following Settings again: always there to go back to; to carry a failed request on, only when
   // what it says can run it (not the harness that just ran out, or one that isn't ready)
@@ -338,19 +336,17 @@ export function offers(a: Told, project: string, failed: Failed | null, c: Clock
           text: follows.info
             ? `${follows.info.name}, ${runsWithText(follows.info, a.settings.model, a.settings.effort)}`
             : `${HARNESS_NAME[follows.id]}, which isn’t on the host now`,
-          asks: !!caution(follows),
         }
       : null;
   const own = thread?.choice ?? null;
   let selected: Offers['selected'] = null;
   if (stopped) {
     // another harness that's ready; else what Settings says; else the one that ran out, with another
-    // model. Never one that asks first.
-    const other = ready.find((o) => o.h.id !== stopped.harness && !o.asks);
+    // model
     selected =
-      other?.h.id ??
-      (settings && !settings.asks ? 'settings' : null) ??
-      ready.find((o) => o.h.id === stopped.harness && !o.asks)?.h.id ??
+      ready.find((o) => o.h.id !== stopped.harness)?.h.id ??
+      (settings ? 'settings' : null) ??
+      ready.find((o) => o.h.id === stopped.harness)?.h.id ??
       null;
   } else if (own) selected = ready.some((o) => o.h.id === own.harness) ? own.harness : null;
   else selected = settings ? 'settings' : null;
@@ -368,16 +364,6 @@ export function chooserFor(a: Told, project: string, failed: Failed | null, c: C
   return under && (under.ready.length || under.settings)
     ? { o: under, carries: true }
     : { o: offers(a, project, null, c), carries: false };
-}
-
-/**
- * The harness a pick asks about first (its vendor doesn't support it on a consumer plan), whether it's
- * picked by name or as what Settings says: null for one that doesn't ask, and for one the conversation
- * already runs with.
- */
-export function asksFirst(pick: Offer | 'settings' | null, o: Offers, runs: RunsNow | null): HarnessId | null {
-  const id = pick === 'settings' ? (o.settings?.asks ? o.settings.id : null) : pick?.asks ? pick.h.id : null;
-  return id && runs?.id !== id ? id : null;
 }
 
 /**

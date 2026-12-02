@@ -11,7 +11,6 @@ import { useEffect, useState } from 'react';
 import {
   conversation,
   type Exchange,
-  HARNESS_NAME,
   type HarnessId,
   loadSettings,
   lookAtHarnesses,
@@ -22,7 +21,6 @@ import {
   useAgent,
 } from '../app/agent.ts';
 import {
-  asksFirst,
   canMove,
   choiceOf,
   chooserFor,
@@ -33,7 +31,7 @@ import {
   runsNow,
   toPick,
 } from './agent-chooser.ts';
-import { caution, choices, effortsFor, runsWith, shown } from './harness-row.ts';
+import { choices, effortsFor, runsWith, shown } from './harness-row.ts';
 
 /** A model's name as a harness takes it (as Settings › Agent checks what's typed). */
 const MODEL = /^[A-Za-z0-9][\w.:\-[\]=]{0,79}$/;
@@ -178,7 +176,6 @@ function Choosing({ project, ex }: { project: string; ex: Exchange | null }) {
   const carried = carries ? ex : null;
   const [picked, setPicked] = useState<HarnessId | 'settings' | null>(o.selected);
   const [edits, setEdits] = useState<Partial<Record<HarnessId, { model: string; effort: string; bad?: boolean }>>>({});
-  const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const offer = o.ready.find((r) => r.h.id === picked);
@@ -193,10 +190,6 @@ function Choosing({ project, ex }: { project: string; ex: Exchange | null }) {
         : null;
   const missing = edit?.bad ? 'That isn’t a model’s name' : toPick(pick);
   const note = chooserNote(pick && pick !== 'settings' ? pick : null, o.notes, { now });
-  // a harness whose vendor doesn't support it here asks first (picked by name, or as what Settings
-  // says), unless the conversation already runs with it
-  const asks = asksFirst(pick, o, runsNow(a, project));
-  const warning = asks ? caution({ id: asks }) : null;
 
   const go = async () => {
     if (!pick) return;
@@ -230,10 +223,7 @@ function Choosing({ project, ex }: { project: string; ex: Exchange | null }) {
               type="button"
               className={`btn${picked === r.h.id ? ' on' : ''}`}
               aria-pressed={picked === r.h.id}
-              onClick={() => {
-                setPicked(r.h.id);
-                setAsking(false);
-              }}
+              onClick={() => setPicked(r.h.id)}
             >
               {r.h.name}
             </button>
@@ -243,10 +233,7 @@ function Choosing({ project, ex }: { project: string; ex: Exchange | null }) {
               type="button"
               className={`btn${picked === 'settings' ? ' on' : ''}`}
               aria-pressed={picked === 'settings'}
-              onClick={() => {
-                setPicked('settings');
-                setAsking(false);
-              }}
+              onClick={() => setPicked('settings')}
             >
               As in Settings
             </button>
@@ -273,39 +260,15 @@ function Choosing({ project, ex }: { project: string; ex: Exchange | null }) {
           {error}
         </div>
       )}
-      {asking && warning ? (
-        <div className="talk-choose-ask" role="alertdialog" aria-label={`Use ${HARNESS_NAME[asks as HarnessId]}?`}>
-          <span>
-            {warning.text}{' '}
-            <a href={warning.link} target="_blank" rel="noopener noreferrer">
-              {warning.source}
-            </a>
-          </span>
-          <div className="btns">
-            <button type="button" className="btn ghost" onClick={() => setAsking(false)}>
-              Not now
-            </button>
-            <button type="button" className="btn primary" disabled={busy} onClick={() => void go()}>
-              Use it anyway
-            </button>
-          </div>
-        </div>
-      ) : (
-        <div className="btns">
-          {missing && pick && <span className="grow bar-line">{missing}</span>}
-          <button type="button" className="btn ghost" onClick={() => showChooser(null)}>
-            Not now
-          </button>
-          <button
-            type="button"
-            className="btn primary"
-            disabled={busy || missing !== null}
-            onClick={() => (warning ? setAsking(true) : void go())}
-          >
-            {carried ? 'Continue' : 'Use for this song'}
-          </button>
-        </div>
-      )}
+      <div className="btns">
+        {missing && pick && <span className="grow bar-line">{missing}</span>}
+        <button type="button" className="btn ghost" onClick={() => showChooser(null)}>
+          Not now
+        </button>
+        <button type="button" className="btn primary" disabled={busy || missing !== null} onClick={() => void go()}>
+          {carried ? 'Continue' : 'Use for this song'}
+        </button>
+      </div>
     </div>
   );
 }

@@ -51,7 +51,6 @@ import { takePairCode } from '../app/pair-link.ts';
 import { useInstall } from '../app/version.ts';
 import { HarnessUsage, UsageBrief, useMinute } from './HarnessUsage.tsx';
 import {
-  caution,
   choices,
   defaultLabel,
   effortsFor,
@@ -442,9 +441,8 @@ function Harnesses({
  * `brief`: the limit that counts, its plan, or that it's signed out or not installed) and what can be
  * done about it (Install, Sign in, Update), and what opens it. Opened (the one in use starts so): its
  * version, sign-in and update in a line, and its usage in full (HarnessUsage). Install and Update ask
- * first, and so do Sign in and picking it for a harness its vendor doesn't support HO[LO] running
- * (`caution`). A question, a sign-in, an update or an install under way, and why one can't be used
- * yet, show under the line whether it's opened or not.
+ * first. A question, a sign-in, an update or an install under way, and why one can't be used yet, show
+ * under the line whether it's opened or not.
  */
 function HarnessRow({
   harness: h,
@@ -461,7 +459,7 @@ function HarnessRow({
 }) {
   const event = useAgent((a) => a.harness[h.id]);
   const now = useMinute();
-  const [confirm, setConfirm] = useState<null | 'update' | 'install' | 'login' | 'use'>(null);
+  const [confirm, setConfirm] = useState<null | 'update' | 'install'>(null);
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
   // opened or folded, once that's asked: until then the one in use is open, the others folded
@@ -475,7 +473,6 @@ function HarnessRow({
     void harnessAction(h.id, action).catch((err: unknown) => setError(message(err)));
   };
   const question = installQuestion(h);
-  const warning = caution(h);
   // another harness takes its own models: theirs start from its default
   const use = () =>
     void setSettings({ harness: h.id, model: '', effort: '' }).catch((err: unknown) => setError(message(err)));
@@ -488,7 +485,7 @@ function HarnessRow({
           aria-label={`Use ${h.name}`}
           checked={current}
           disabled={!current && (v.use !== 'use' || confirm !== null)}
-          onChange={() => (warning ? setConfirm('use') : use())}
+          onChange={use}
         />
       </label>
       <div className="harness-line">
@@ -511,7 +508,7 @@ function HarnessRow({
               type="button"
               className="btn"
               disabled={v.signIn.busy || confirm !== null}
-              onClick={() => (warning ? setConfirm('login') : act('login'))}
+              onClick={() => act('login')}
             >
               Sign in
             </button>
@@ -574,35 +571,6 @@ function HarnessRow({
             }}
           >
             Install
-          </button>
-          <button type="button" className="btn ghost" onClick={() => setConfirm(null)}>
-            Not now
-          </button>
-        </div>
-      )}
-      {warning && (confirm === 'login' || confirm === 'use') && (
-        <div
-          className="harness-under harness-ask hstack agent-confirm"
-          role="alertdialog"
-          aria-label={confirm === 'login' ? `Sign in to ${h.name}?` : `Use ${h.name}?`}
-        >
-          <span className="grow">
-            {warning.text}{' '}
-            <a href={warning.link} target="_blank" rel="noopener noreferrer">
-              {warning.source}
-            </a>
-          </span>
-          <button
-            type="button"
-            className="btn primary"
-            onClick={() => {
-              const what = confirm;
-              setConfirm(null);
-              if (what === 'login') act('login');
-              else use();
-            }}
-          >
-            {confirm === 'login' ? 'Sign in anyway' : 'Use it anyway'}
           </button>
           <button type="button" className="btn ghost" onClick={() => setConfirm(null)}>
             Not now

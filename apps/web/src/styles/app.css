@@ -5035,8 +5035,7 @@ html[data-layout="phone-portrait"] .talk-head:has(.talk-done:focus-visible) {
 }
 
 .talk-choose-title,
-.talk-choose-note,
-.talk-choose-ask {
+.talk-choose-note {
   color: var(--text-3);
   font-size: 12.5px;
   line-height: 1.5;
@@ -5075,13 +5074,6 @@ html[data-layout="phone-portrait"] .talk-head:has(.talk-done:focus-visible) {
 .talk-choose-run .input {
   width: 100%;
   min-width: 0;
-}
-
-.talk-choose-ask {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  color: var(--text-2);
 }
 
 .talk-choose .btns {

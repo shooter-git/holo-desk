@@ -104,30 +104,12 @@ export function rowStates(v: HarnessRowView): { key: 'version' | 'signin' | 'upd
 }
 
 /**
- * What Sign in and Use ask first for a harness whose vendor doesn't support HO[LO] running it on a
- * consumer plan (Antigravity: Google's FAQ), with where the vendor says so; null for the others. The
- * server never picks such a harness by itself either: it runs only once it's chosen.
- */
-export function caution(h: Pick<HarnessInfo, 'id'>): { text: string; link: string; source: string } | null {
-  if (h.id !== 'antigravity') return null;
-  return {
-    text:
-      'Google’s Antigravity FAQ says running agy inside another app “is not supported under consumer plans”, ' +
-      'and that using third-party software with an Antigravity sign-in can get the account suspended, ' +
-      'Gemini CLI included. HO[LO] would run it as you, on your Google AI plan.',
-    link: 'https://antigravity.google/docs/faq/',
-    source: 'Google’s FAQ',
-  };
-}
-
-/**
  * The harness the agent runs with, as the server picks it: the one chosen, when the host has it; else
- * the first that can be limited to HO[LO]'s tools, never one that asks first (`caution`: the server
- * runs it only once it's chosen); null when there's none.
+ * the first that can be limited to HO[LO]'s tools, in the host's order; null when there's none.
  */
 export function inUse(listed: readonly HarnessInfo[], chosen: HarnessInfo['id'] | null): HarnessInfo | null {
   const found = listed.filter((h) => h.found);
-  return found.find((h) => h.id === chosen) ?? found.find((h) => h.sealed && !caution(h)) ?? null;
+  return found.find((h) => h.id === chosen) ?? found.find((h) => h.sealed) ?? null;
 }
 
 /** What Install asks before it runs: what runs, where, as the vendor's docs give it. */

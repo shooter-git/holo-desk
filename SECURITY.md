@@ -81,12 +81,13 @@ keeps it to the open song:
   `AGENTS.md`; Cursor connects the account's plugins but refuses calls to them; Antigravity's sign-in is
   linked into its private home, unread by HO[LO], and its tools are limited by a custom agent that a probe
   checks per version) is in [docs/agent-harnesses.md](docs/agent-harnesses.md).
-- **Antigravity and Google's terms.** Google's Antigravity FAQ says running `agy` inside another app isn't
-  supported on consumer plans, and that it can get the account suspended. HO[LO] runs it only once it's
-  chosen in Settings › Agent, after the studio has said so (on Sign in and on Use), never as the harness
-  picked when none is chosen, and with the subscription sign-in only (no API key is passed). Its sign-in
-  has the `cloud-platform` scope; on a host without a keyring it's a file in `~/.gemini`, as Antigravity
-  keeps it in a terminal.
+- **Antigravity and Google's terms.** Google's Antigravity terms (clause 6, and the FAQ) allow another
+  app to run the unmodified `agy` in headless mode. They forbid using its credentials in other software,
+  modifying it or using it as a raw model proxy, and sharing one person's plan among several people.
+  HO[LO] runs the official program unmodified, never reads its sign-in, and uses the subscription sign-in
+  only (no API key is passed). Every device allowed to use a host's agent runs on that host's sign-in.
+  The sign-in has the `cloud-platform` scope; on a host without a keyring it's a file in `~/.gemini`, as
+  Antigravity keeps it in a terminal.
 - **Scope.** The agent works on the open song only. It can't change HO[LO]'s code, holo-packs,
   `packs.lock.json`, a creation's code or engine, or any file; asked to, it writes a brief for the user
   to paste into their own coding agent in that repository. A brief is only for such a change: asked to

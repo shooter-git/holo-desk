@@ -795,12 +795,26 @@ Google's Antigravity CLI (`agy`), 1.5.13, on 2026-11-21, signed in with a free a
 Recorded by hand (the binary in a scratch folder with a HOME of its own, the stub MCP server of
 `tools/agent-spike.mjs`), not with the spike tool. The cheapest model, `gemini-3.8-flash-low`.
 
-**Google's terms.** Antigravity's FAQ says that "wrapping `agy` inside third-party coding agents or
-applications" "is not supported under consumer plans", and that using third-party software with an
-Antigravity sign-in can get the account suspended (Antigravity and Gemini CLI). HO[LO] runs the official
-program, unmodified, and never reads its sign-in, but that's what the FAQ describes. So the studio asks
-before Sign in and Use (Google's words, with a link to the FAQ), and the server never picks Antigravity by
-itself: it runs only once it's chosen in Settings › Agent (`CHOSEN_ONLY` in `apps/server/src/agent/store.ts`).
+**Google's terms.** Since about 2026-12-01, clause 6 of the
+[Antigravity terms](https://antigravity.google/terms) and its [FAQ](https://antigravity.google/docs/faq/)
+permit "running the unmodified Antigravity harness through its supported interfaces", on any plan. Their
+examples include "calling it as a tool or subagent from another harness" and "using the Antigravity CLI in
+headless mode", which is how HO[LO] runs it. Before that, the FAQ said wrapping `agy` in another app "is not
+supported under consumer plans". So up to v0.13.8 the studio asked before Sign in and Use, and the server
+never picked Antigravity by itself; neither does so now. What the terms still forbid, and how HO[LO] stays
+clear of it:
+- **Its credentials in other software** (such as its OAuth tokens): HO[LO] never reads the sign-in. It
+  links the sign-in file into the private home, where only `agy` reads it (on Windows the sign-in stays in
+  Credential Manager).
+- **Modifying or bypassing the runtime, or using it as a raw model proxy** for another agent loop: HO[LO]
+  runs the official binary unmodified, and `agy` runs its own agent loop. HO[LO] shapes it only through
+  what Antigravity supports: a custom agent, an MCP server and session settings. Usage is read with
+  `agy -p /usage`.
+- **Sharing, pooling or reselling** one person's entitlements across several people: every device allowed
+  to use a host's agent runs on that host's sign-in, so those devices should be one person's.
+
+A violation can suspend Antigravity access, with an appeal, and doesn't affect the rest of the Google
+account. Checked against the live terms and FAQ on 2026-12-02.
 Since June 2026 Gemini CLI no longer serves Google AI Pro, Ultra or free accounts, so Antigravity is the
 only way a Google subscription reaches a coding agent.
 
@@ -959,7 +973,6 @@ with HO[LO]'s own MCP server had all its tools and called `song_status`.
 **Stop.** Its process group is `agy` and the MCP server; SIGTERM ends both. Nothing outlived it.
 
 **Caveats.**
-- The consumer-plan terms, above.
 - A HO[LO] MCP server that can't start isn't in the stream or the log: the model just answers that it has
   no such tool. So HO[LO]'s server marks the workspace at its first `initialize` (`HOLO_MCP_READY_FILE`,
   set in Antigravity's MCP config only; `.holo-mcp-ready`, removed before each run), and a run that used

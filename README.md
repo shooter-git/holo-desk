@@ -505,9 +505,8 @@ looked at again when you open Settings › Agent an hour or more after the last 
 them, says which model and effort a request uses. Codex and Cursor run with their own defaults when you
 choose none, and it names them; Antigravity does too, without naming them; Claude Code has none it can
 say, so choose its model and effort there before its first request. Antigravity runs on your Google AI
-plan, but Google's FAQ says running it inside another app isn't supported on consumer plans and can get
-the account suspended: Settings › Agent says so before you sign in or use it, and HO[LO] never picks it
-unless you do. The choice is kept on the host, so every device you use runs the agent the same way
+plan, as [Google's terms](https://antigravity.google/terms) allow, as long as your sign-in isn't shared
+with other people. The choice is kept on the host, so every device you use runs the agent the same way
 (a song's conversation can have a choice of its own: Continue with…, below).
 
 Each harness's line in Settings › Agent also says what its account has left, as its vendor reports it.

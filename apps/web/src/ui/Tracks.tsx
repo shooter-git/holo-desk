@@ -2289,7 +2289,7 @@ export function TracksArea() {
     });
   };
 
-  /** The right edge: longer or shorter; on an audio region with Alt, time-stretched (Logic's Option-drag). */
+  /** The right edge: longer or shorter; on an audio region with Alt (Option on a Mac), time-stretched. */
   const resizeDrag = (e: ReactPointerEvent, region: Region, track: Track, stretch: boolean) => {
     const startX = e.clientX;
     const snap = snapTicks();

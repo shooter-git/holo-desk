@@ -1875,7 +1875,7 @@ export class AudioEngine {
     if (ctx?.setSinkId) await ctx.setSinkId(deviceId);
   }
 
-  /** Logic's Low Latency Mode: plugins that would delay what you play (the limiter's look-ahead) don't. */
+  /** Low Latency Mode: plugins that would delay what you play (the limiter's look-ahead) don't. */
   setLowLatency(on: boolean): void {
     this.lowLatency = on;
     this.post({ type: 'lowLatency', on });

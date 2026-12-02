@@ -1,5 +1,5 @@
 /**
- * MusicXML in: a score from MuseScore, Sibelius, Finale, Dorico or a scanner, read into a song. Each
+ * MusicXML in: a score from a notation program or a scanner, read into a song. Each
  * part is a track (its staves, clefs and transposition in its score settings), its notes what they
  * sound (ties joined, a transposing part brought to concert pitch), with how they're written kept as
  * hints; dynamics, hairpins, slurs and words are marks, and the markings set velocities and lengths.

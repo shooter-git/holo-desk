@@ -1,5 +1,5 @@
 /**
- * Key commands, laid out as Logic's (Ctrl stands in for ⌘ off a Mac), and Musical Typing: the
+ * Key commands (Ctrl stands in for ⌘ off a Mac), and Musical Typing: the
  * computer keyboard as a piano when there's no MIDI keyboard to hand.
  */
 import { midi } from '../audio/midi.ts';
@@ -93,7 +93,7 @@ export const KEY_COMMANDS: KeyCommand[] = [
   { keys: 'C / V', what: 'Musical Typing: softer / harder', group: 'Musical Typing' },
 ];
 
-/** Musical Typing: Logic's layout. A is C; W, E, T, Y, U, O, P the black keys. */
+/** Musical Typing's layout: A is C; W, E, T, Y, U, O, P the black keys. */
 const TYPING: Record<string, number> = {
   KeyA: 0,
   KeyW: 1,

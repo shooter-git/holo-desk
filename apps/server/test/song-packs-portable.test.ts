@@ -128,7 +128,7 @@ interface ExsSpec {
   samples: { file: string; folder: string }[];
 }
 
-/** A small EXS instrument, laid out as Logic writes one (as pack-import.test.ts writes them). */
+/** A small EXS instrument, laid out as the format has it (as pack-import.test.ts writes them). */
 function exs(path: string, spec: ExsSpec): void {
   const out: Buffer[] = [];
   const s8 = (v: number) => (v < 0 ? v + 256 : v);

@@ -55,7 +55,7 @@ export function bounce(project: Project, opts: BounceOptions): Promise<{ wav: Bl
   });
 }
 
-/** The range a bounce covers: the cycle when it's on (as in Logic), else the whole song. */
+/** The range a bounce covers: the cycle when it's on, else the whole song. */
 export function bounceRange(project: Project, end: number): { from: number; to: number; seconds: number } {
   const from = project.cycle.on ? project.cycle.start : 0;
   const to = project.cycle.on ? project.cycle.end : end;

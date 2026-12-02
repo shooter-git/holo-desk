@@ -111,8 +111,8 @@ export class Viewport {
     this.emit();
   }
   /**
-   * Keep the playhead in view while it plays, paging like Logic does when it reaches the right
-   * edge. The user's own scrolling wins for a moment, and scrolling ahead of the playhead is never
+   * Keep the playhead in view while it plays, paging when it reaches the right edge. The user's
+   * own scrolling wins for a moment, and scrolling ahead of the playhead is never
    * undone (a jump backward, such as a cycle wrap, goes through `reveal`).
    */
   follow(tick: number, widthPx: number): void {

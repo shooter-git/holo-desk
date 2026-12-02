@@ -264,8 +264,8 @@ describe('writing notes', () => {
     await call(api, 'notes_write', { track: 'Keys', at: '1', notes: 'C3:1' }, 'C3');
     const [op] = lastOps(api);
     expect(op?.op === 'addRegion' && op.region.notes[0]?.p).toBe(60);
-    const logic = await call(api, 'notes_show', { track: 'Keys' }, 'C3');
-    expect(logic.text).toContain('C3 (60)');
+    const c3 = await call(api, 'notes_show', { track: 'Keys' }, 'C3');
+    expect(c3.text).toContain('C3 (60)');
     const scientific = await call(api, 'notes_show', { track: 'Keys' }, 'C4');
     expect(scientific.text).toContain('C4 (60)');
   });

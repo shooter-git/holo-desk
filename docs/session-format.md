@@ -164,7 +164,7 @@ inside the session file:
 
 - `offset` is seconds into the recording where the region starts; `gain` is dB; fades are seconds.
 - `stretch` plays the recording longer (2 = twice as long) or shorter (0.5) at the same pitch (0.25–4).
-- Where regions overlap on one track, the later one in the list (drawn on top) is heard, as in Logic.
+- Where regions overlap on one track, the later one in the list (drawn on top) is heard.
 - Which input *device* a track records from is each computer's own setting (Audio & MIDI), not the song's.
 
 #### An audio region's notes

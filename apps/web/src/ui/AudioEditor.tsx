@@ -1,5 +1,5 @@
 /**
- * The Audio Editor (Logic's Audio Track editor): one audio region large, with the rest of its
+ * The Audio Editor: one audio region large, with the rest of its
  * recording faded around it. Drag its edges to trim, Alt-drag the end to time-stretch, drag the
  * corner squares for fades; gain, fades and stretch can be typed in the bar.
  */

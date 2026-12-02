@@ -1,5 +1,5 @@
 /**
- * Automation lanes in the tracks area (Logic's A view): each track shows one setting's line over its
+ * Automation lanes in the tracks area (the A key): each track shows one setting's line over its
  * regions. Values sit on the lane the way their controls move: volume and sends on the fader's law,
  * plugin frequencies and times on a log scale, everything else straight.
  */

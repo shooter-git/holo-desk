@@ -230,15 +230,15 @@ describe('measure', () => {
     expect(r.text).toContain('2.2.1 C#4 0c');
     expect(r.text).toContain('5.1.1 A#4 0c');
     expect(r.text).not.toContain('2.1.1 A#4');
-    // Logic's names (middle C is C3), and against a track: what it plays, spelled the same way
+    // middle C named C3, and against a track: what it plays, spelled the same way
     const ref = {
       ...take,
       against: { kind: 'track', track: 'trk_strings' } as const,
       notes: [at(BAR, 70, { ref: 74 })],
     };
-    const logic = setup({ measured: { take: done(ref) } });
-    logic.project.key = 'D minor';
-    const c3 = await call(logic, 'measure', { what: 'take', track: 'Vocals' }, 'C3');
+    const named = setup({ measured: { take: done(ref) } });
+    named.project.key = 'D minor';
+    const c3 = await call(named, 'measure', { what: 'take', track: 'Vocals' }, 'C3');
     expect(c3.text).toContain('2.1.1 Bb3 0c');
     expect(c3.text).toContain('(it plays D4)');
     // with no key, sharps

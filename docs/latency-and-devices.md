@@ -27,7 +27,7 @@ and back, with the microphone's own share taken off where the browser reports it
 
 - **HO[LO] Engine** ([below](#holo-engine)) takes the browser out of the path: on Windows, the biggest
   step there is.
-- **Low Latency Mode** (on by default, as Logic's): plugins that hold the sound back while you play
+- **Low Latency Mode** (on by default): plugins that hold the sound back while you play
   don't: the limiter's look-ahead (3 ms) and Shimmer's (a grain per generation). Bounces and headless
   renders always use them in full. Out of it, the mixer compensates: every path waits as long as the
   slowest one into the same bus, so a send through a look-ahead plugin still lines up with its dry

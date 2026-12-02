@@ -76,7 +76,7 @@ interface ExsSpec {
   samples: { file: string; folder: string }[];
 }
 
-/** A tiny EXS instrument, its chunks laid out as Logic writes them (little-endian, else big). */
+/** A tiny EXS instrument, its chunks laid out as the format has them (little-endian, else big). */
 function exs(path: string, spec: ExsSpec, big = false): void {
   const out: Buffer[] = [];
   const put32 = (b: Buffer, v: number, at: number) =>
@@ -280,7 +280,7 @@ describe('pack import', () => {
     ]);
   });
 
-  /** A piano laid out as a Logic library is: its instruments in one folder, its samples in another. */
+  /** A piano laid out as sampler libraries often are: its instruments in one folder, its samples in another. */
   const exsPiano = () => {
     const root = join(work, 'exs-lib', 'Piano');
     for (const f of ['up/c4_p', 'up/c4_f', 'down/c4_down', 'up/c7', 'release/rel'])
@@ -295,10 +295,10 @@ describe('pack import', () => {
       samples: [
         {
           file: 'c4_p.wav',
-          folder: 'Macintosh HD:Library:Application Support:Logic:Sampler Instruments:Piano:samples:up',
+          folder: 'Macintosh HD:Library:Application Support:Sounds:Sampler Instruments:Piano:samples:up',
         },
-        { file: 'c4_f.wav', folder: '/Library/Application Support/Logic/Sampler Instruments/Piano/samples/up' },
-        { file: 'c4_down.wav', folder: '/Library/Application Support/Logic/Sampler Instruments/Piano/samples/down' },
+        { file: 'c4_f.wav', folder: '/Library/Application Support/Sounds/Sampler Instruments/Piano/samples/up' },
+        { file: 'c4_down.wav', folder: '/Library/Application Support/Sounds/Sampler Instruments/Piano/samples/down' },
         { file: 'c7.wav', folder: 'C:\\Samples\\Piano\\samples\\up' },
         { file: 'rel.wav', folder: '/Volumes/Library/Piano/samples/release' },
         { file: 'gone.wav', folder: '/Volumes/Library/Piano/samples/up' },

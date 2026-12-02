@@ -274,7 +274,7 @@ export function mix(hex: string, toward: string, t: number): string {
   return `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
 }
 
-/** Logic-style velocity colors: soft notes cool, hard notes hot. */
+/** Velocity colors: soft notes cool, hard notes hot. */
 export function velocityColor(v: number): string {
   const stops: [number, string][] = [
     [0, '#6d5bd0'],

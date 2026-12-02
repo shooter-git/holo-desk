@@ -140,7 +140,7 @@ function ProjectsDialog() {
           <button
             type="button"
             className="btn"
-            title="A song from another computer's Export song (.holo), a MIDI file, or a score from MuseScore, Sibelius, Finale or Dorico (MusicXML, .mxl)"
+            title="A song from another computer's Export song (.holo), a MIDI file, or a score from MuseScore or another notation program (MusicXML, .mxl)"
             onClick={() => file.current?.click()}
           >
             <Upload /> Import a song, MIDI or MusicXML
@@ -164,7 +164,7 @@ function ProjectsDialog() {
             <button
               type="button"
               className="btn"
-              title="The score, for MuseScore, Sibelius, Finale or Dorico"
+              title="The score (MusicXML), for MuseScore or another notation program"
               onClick={exportScore}
             >
               <Download /> Export MusicXML
@@ -770,7 +770,8 @@ function GeneralSettings() {
                 void api.saveSettings({ middleC: c }).catch(() => toast('Couldn’t save the setting', 'error'));
               }}
             >
-              Middle C is {c} {c === 'C3' ? '(Logic)' : '(scientific)'}
+              Middle C is {c}
+              {c === 'C4' ? ' (scientific)' : ''}
             </button>
           ))}
         </div>
@@ -1216,8 +1217,7 @@ function AboutDialog() {
         <p className="about-tag">Headphones On [Lights Out]</p>
         <p className="muted">{version ? `Version ${version}` : ''}</p>
         <p className="muted about-small">
-          Free software under the MIT license. Sample libraries are their authors’ work, credited in CREDITS.md. Not
-          affiliated with Apple or Avid.
+          Free software under the MIT license. Sample libraries are their authors’ work, credited in CREDITS.md.
         </p>
         <div className="hstack" style={{ gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
           <a className="btn" href="https://github.com/shooter-git/holo-desk" target="_blank" rel="noreferrer">

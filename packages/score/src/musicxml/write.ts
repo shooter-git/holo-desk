@@ -1,7 +1,7 @@
 /**
  * MusicXML out: the score as it's laid out (written pitches, values, ties, tuplets, voices, clefs,
- * keys and times, the marks, lyrics, chord symbols, repeats and jumps), for MuseScore, Sibelius,
- * Finale, Dorico, or another HO[LO]. Durations are in ticks (960 to a quarter), as the song keeps them.
+ * keys and times, the marks, lyrics, chord symbols, repeats and jumps), for notation programs
+ * or another HO[LO]. Durations are in ticks (960 to a quarter), as the song keeps them.
  */
 import { PPQ } from '@holo/session';
 import type { Bar, ChordEvent, Control, Head, Part, ScoreDoc, ScoreEvent } from '../model.ts';

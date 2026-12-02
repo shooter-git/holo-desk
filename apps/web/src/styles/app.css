@@ -23,7 +23,7 @@
   --rec-rgb: 255 79 94;
   --cycle: #f6c453;
   --cycle-rgb: 246 196 83;
-  /* the cycle where Play starts at its top every time (Logic's way); the canvases' own in cycle-colors.ts */
+  /* the cycle where Play starts at its top every time; the canvases' own in cycle-colors.ts */
   --cycle-top: #3ed6c6;
   --cycle-top-rgb: 62 214 198;
   --solo: #f6c453;

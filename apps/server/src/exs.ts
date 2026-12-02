@@ -1,9 +1,9 @@
 /**
- * Logic's sampler instruments (.exs: EXS24's, which Logic's Sampler still reads and writes). The format
- * isn't published; this reads the layout its files have, as other samplers and converters do: a run of
- * chunks, each an 84-byte header (its kind, the size of its data, its id, a magic word saying which byte
- * comes first, its name) followed by its data. Zones map samples to keys and velocities, groups gather
- * zones (a release trigger, a controller choosing between them, a level), and samples name their files.
+ * EXS sampler instruments (.exs files). The format isn't published; this reads the layout its files
+ * have, as other samplers and converters do: a run of chunks, each an 84-byte header (its kind, the
+ * size of its data, its id, a magic word saying which byte comes first, its name) followed by its data.
+ * Zones map samples to keys and velocities, groups gather zones (a release trigger, a controller
+ * choosing between them, a level), and samples name their files.
  * Envelopes, filters and modulation (the parameters chunk) aren't read.
  */
 import { readFileSync } from 'node:fs';

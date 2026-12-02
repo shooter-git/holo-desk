@@ -113,6 +113,10 @@ describe('a request', () => {
     expect((await ask({ project: '../etc', text: 'hi' })).statusCode).toBe(400);
     expect((await ask({ project: s.id, text: 'hi', context: { view: '<script>' } })).statusCode).toBe(400);
     expect(
+      (await ask({ project: s.id, text: 'hi', context: { cycle: { on: true, start: 0, end: 1, from: 'end' } } }))
+        .statusCode,
+    ).toBe(400);
+    expect(
       (await ask({ project: s.id, text: 'hi', preset: { kind: 'scan', task: 'read', scan: 'scn_..' } })).statusCode,
     ).toBe(400);
     expect((await ask({ project: s.id, text: 'hi', attachments: ['att_nothere'] })).statusCode).toBe(400);
@@ -322,6 +326,14 @@ describe('the job’s changes', () => {
     });
     expect(desk.got('transport').at(-1)).toMatchObject({ action: 'locate', at: 2 * 3840 });
     expect((await tool(job, jobToken, 'POST', '/transport', { action: 'locate' })).statusCode).toBe(400);
+    // where Play starts in the cycle: that studio's own setting
+    expect((await tool(job, jobToken, 'POST', '/transport', { action: 'cycleFrom', from: 'top' })).json()).toEqual({
+      ok: true,
+    });
+    expect(desk.got('transport').at(-1)).toMatchObject({ action: 'cycleFrom', from: 'top' });
+    expect((await tool(job, jobToken, 'POST', '/transport', { action: 'cycleFrom', from: 'start' })).statusCode).toBe(
+      400,
+    );
     expect(
       (
         await tool(job, jobToken, 'POST', '/audition', {

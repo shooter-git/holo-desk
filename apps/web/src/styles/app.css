@@ -23,6 +23,9 @@
   --rec-rgb: 255 79 94;
   --cycle: #f6c453;
   --cycle-rgb: 246 196 83;
+  /* the cycle where Play starts at its top every time (Logic's way); the canvases' own in cycle-colors.ts */
+  --cycle-top: #3ed6c6;
+  --cycle-top-rgb: 62 214 198;
   --solo: #f6c453;
   --mute: #5cb8ff;
   /* MIDI effects' knobs: a colour of their own, apart from the audio effects' blue */
@@ -647,6 +650,12 @@ a.btn {
   color: #1c1505;
   background: linear-gradient(180deg, #ffe08a, var(--cycle));
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--cycle) 40%, transparent);
+}
+
+.transport .btn.cycle.on.top {
+  color: #03211d;
+  background: linear-gradient(180deg, #a6f2e9, var(--cycle-top));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--cycle-top) 40%, transparent);
 }
 
 /* the display repaints every frame while playing: its glow stays inside its own box */
@@ -8675,6 +8684,79 @@ html[data-layout^="phone"] .view-item kbd {
   padding-bottom: calc(12px + var(--safe-bottom));
   border-radius: 16px 16px 0 0;
   animation: sheet 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* the Cycle button's panel: where Play starts, each choice with the colour the cycle takes for it */
+.cycle-from {
+  gap: 6px;
+}
+
+.cycle-from-choice {
+  --c: var(--cycle);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid var(--line-3);
+  border-radius: var(--radius);
+  background: var(--bg-2);
+  color: var(--text-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cycle-from-choice.from-top {
+  --c: var(--cycle-top);
+}
+
+.cycle-from-choice:hover {
+  border-color: color-mix(in srgb, var(--c) 45%, var(--line-3));
+}
+
+.cycle-from-choice:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.cycle-from-choice.on {
+  border-color: var(--c);
+  background: color-mix(in srgb, var(--c) 9%, var(--bg-2));
+}
+
+.cycle-from-choice .dot {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid var(--text-3);
+  border-radius: 50%;
+}
+
+.cycle-from-choice.on .dot {
+  border-color: var(--c);
+  background: radial-gradient(circle, var(--c) 0 3.5px, transparent 4px);
+}
+
+.cycle-from-choice .words {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+  line-height: 1.3;
+}
+
+.cycle-from-choice .words b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.cycle-from-choice .swatch {
+  flex: none;
+  width: 26px;
+  height: 8px;
+  border-radius: 3px;
+  background: var(--c);
 }
 
 .metro-settings,

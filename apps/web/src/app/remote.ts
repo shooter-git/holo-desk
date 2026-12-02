@@ -76,7 +76,8 @@ export interface StudioState {
   position: string;
   bpm: number;
   selection: { track: string | null };
-  cycle: { on: boolean; start: number; end: number };
+  /** `from`: where Play starts while it's on, in that studio ("top": its start every time, drawn teal). */
+  cycle: { on: boolean; start: number; end: number; from?: 'playhead' | 'top' };
   middleC: MiddleC;
   device: string;
   audio: boolean;

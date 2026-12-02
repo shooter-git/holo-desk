@@ -2433,7 +2433,13 @@ export class Jobs implements AgentHooks {
         ...(last ? shown(last) : {}),
         playing: false,
         recording: false,
-        ...(song ? { bpm: song.tempo[0]?.bpm ?? 120, cycle: song.cycle } : {}),
+        // (the cycle as saved, and where Play started in it in that studio)
+        ...(song
+          ? {
+              bpm: song.tempo[0]?.bpm ?? 120,
+              cycle: { ...song.cycle, ...(last?.cycle?.from ? { from: last.cycle.from } : {}) },
+            }
+          : {}),
         middleC: this.middleC(),
         about,
       };
@@ -2603,9 +2609,23 @@ export class Jobs implements AgentHooks {
     };
   }
 
-  /** Play, stop, or move the playhead to a bar, in the requester's studio. */
-  async transport(job: AgentJob, action: 'play' | 'stop' | 'locate', bar?: number): Promise<{ ok: boolean }> {
+  /**
+   * Play, stop, or move the playhead to a bar, in the requester's studio; or say where Play starts
+   * there while the cycle is on (`from`: that device's own setting, not the song's).
+   */
+  async transport(
+    job: AgentJob,
+    action: 'play' | 'stop' | 'locate' | 'cycleFrom',
+    bar?: number,
+    from?: 'playhead' | 'top',
+  ): Promise<{ ok: boolean }> {
     const studio = await this.studioBack(job);
+    if (action === 'cycleFrom') {
+      const answer = await this.o.live.request(studio, { type: 'transport', action, from }, undefined, true);
+      awayIfGone(answer);
+      if (!answer.ok) throw new Refusal(409, answer.error ?? 'The studio couldn’t do that');
+      return { ok: true };
+    }
     let at: number | undefined;
     if (bar !== undefined) {
       const song = this.o.store.get(job.view.project);

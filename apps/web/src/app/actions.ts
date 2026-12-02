@@ -102,8 +102,9 @@ import { keepPlace, keptPlace, type Place, placeIn, type Scrolled, samePlace } f
 import { isTouch } from './layout.ts';
 import { reconnectSoon, reportHistory } from './live.ts';
 import { mergeSongs } from './merge-songs.ts';
+import { playStart, stopAgain } from './play-start.ts';
 import { nearestShown, type Show, type Sight, selectionInSight, songIndex, stepShown } from './shown-tracks.ts';
-import { type AppState, openBar, type Step, store, toast } from './store.ts';
+import { type AppState, type CycleFrom, openBar, type Step, store, toast } from './store.ts';
 import { TakeSender } from './take-sender.ts';
 import { foldsKept, foldsOf, isStackRowId, keepFolds, planDrop } from './track-rows.ts';
 
@@ -1722,10 +1723,10 @@ let waitingOff: (() => void) | null = null;
 /** How far past where Play starts its note edits are waited for (s): those after render as it plays. */
 const NOTES_AHEAD_S = 8;
 
-/** Where Play starts: the playhead, or the cycle's start when the cycle is on and the playhead is outside it. */
-function playStart(p: Project, record: boolean): number {
-  const from = Math.max(0, engine.positionTick());
-  return p.cycle.on && !record && (from < p.cycle.start || from >= p.cycle.end) ? p.cycle.start : from;
+/** Where Play starts in this song, from the playhead or `at` (a place asked for): see `playStart`. */
+function startOf(p: Project, record: boolean, at?: number): number {
+  const from = at ?? Math.max(0, engine.positionTick());
+  return playStart(p.cycle, from, record, store.get().cycleFrom, at !== undefined);
 }
 
 /**
@@ -1782,7 +1783,7 @@ function playWhenLoaded(record: boolean): void {
   const notesComing = () => {
     const p = store.get().project;
     if (!p) return 0;
-    const from = playStart(p, record);
+    const from = startOf(p, record);
     const until = secondsToTick(p.tempo, tickToSeconds(p.tempo, from) + NOTES_AHEAD_S);
     return engine.patchesComing(engine.patchesWithin(p, from, until));
   };
@@ -1798,11 +1799,12 @@ function cancelWaiting(): void {
   waitingOff?.();
 }
 
-export function play(record: boolean): void {
+/** Play (or record) now; `at`: from there, a place asked for (the agent's, the terminal's), kept inside the cycle. */
+export function play(record: boolean, at?: number): void {
   const s = store.get();
   const p = s.project;
   if (!p) return;
-  const from = playStart(p, record);
+  const from = startOf(p, record, at);
   engine.play(from, record, record ? s.countIn : 0);
   store.set({ playing: true, recording: record });
   if (record) startRecording();
@@ -1815,10 +1817,11 @@ export function stop(): void {
     return;
   }
   if (!s.playing) {
-    // stopped already: back to the beginning, and every note still sounding stops (a latched
-    // arpeggio, a key held on a keyboard that came loose, a Drum Replacer's hit)
+    // stopped already: back to the beginning (the cycle's start, where Play starts there), and every
+    // note still sounding stops (a latched arpeggio, a key held on a keyboard that came loose, a Drum
+    // Replacer's hit)
     engine.panic();
-    locate(0);
+    locate(s.project ? stopAgain(s.project.cycle, s.cycleFrom) : 0);
     return;
   }
   const end = engine.positionTick();
@@ -1892,6 +1895,12 @@ export function toggleCycle(): void {
   const p = store.get().project;
   if (!p) return;
   apply([{ op: 'setProject', patch: { cycle: { ...p.cycle, on: !p.cycle.on } } }], 'Cycle');
+}
+
+/** Where Play starts while the cycle is on, on this device: from the playhead, or always the cycle's start. */
+export function setCycleFrom(from: CycleFrom): void {
+  if (store.get().cycleFrom === from) return;
+  store.set({ cycleFrom: from });
 }
 
 export function setCycle(start: number, end: number): void {

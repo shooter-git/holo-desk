@@ -18,7 +18,8 @@ export interface EditorState {
   position: string;
   bpm: number;
   selection: { track: string | null; regions: string[]; notes: number };
-  cycle: { on: boolean; start: number; end: number };
+  /** `from`: where Play starts while it's on, on that device (a studio before this leaves it out). */
+  cycle: { on: boolean; start: number; end: number; from?: 'playhead' | 'top' };
   middleC: 'C4' | 'C3';
   midiPorts: string[];
   latencyMs: number | null;

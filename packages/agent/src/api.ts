@@ -17,6 +17,9 @@ import {
 } from '@holo/session';
 import type { Block, Go } from './view.ts';
 
+/** Where Play starts while the cycle is on: from the playhead (inside it), or always the cycle's start (its top). */
+export type CycleFrom = 'playhead' | 'top';
+
 /** What the requester's studio shows: the playhead, the selection, the cycle and the view. */
 export interface StudioState {
   /** The playhead, in ticks. */
@@ -35,7 +38,8 @@ export interface StudioState {
     /** The notes selected in the Audio Editor's Notes: the region, and each note's place in its notes (from 0). */
     audioNotes?: { region: string; notes: number[] };
   };
-  cycle?: { on: boolean; start: number; end: number };
+  /** `from`: where Play starts while it's on, in that studio ("top": the cycle's start every time; a device's setting). */
+  cycle?: { on: boolean; start: number; end: number; from?: CycleFrom };
   /** The scan open in the Scan window, if one is. */
   scan?: string | null;
   /** Who the song is by, its album and its creation, in words (the library keeps them beside the song). */
@@ -541,8 +545,13 @@ export interface JobApi {
    * on the host while that studio is away, for it to pick up as that step).
    */
   ops(ops: Op[], label: string, batch: string): Promise<{ ok: boolean; revision?: number }>;
-  /** POST …/transport; `bar` is a bar number. */
-  transport(body: { action: 'play' | 'stop' | 'locate'; bar?: number }): Promise<{ ok: boolean }>;
+  /**
+   * POST …/transport; `bar` is a bar number. "cycleFrom" says where Play starts while the cycle is on,
+   * in the requester's studio (`from`): that device's setting, not the song's.
+   */
+  transport(
+    body: { action: 'play' | 'stop' | 'locate'; bar?: number } | { action: 'cycleFrom'; from: CycleFrom },
+  ): Promise<{ ok: boolean }>;
   /** POST …/audition: MIDI events [delay ms, status, data1, data2] played now, not recorded. */
   audition(body: { track?: string; events: [number, number, number, number][] }): Promise<{ ok: boolean }>;
   /**

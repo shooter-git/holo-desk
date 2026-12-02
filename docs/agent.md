@@ -150,8 +150,10 @@ Turning the agent off cancels every job, so the job-scoped routes answer 403.
 | `GET /api/agent/attachments/:id/data` | | The file's bytes, as its type, `no-store`: for the studio to decode a recording the agent imports (below). Only the device that sent it, or the device whose running job may read it (an earlier request on the job's thread, from another device); 403 otherwise, 404 once it's gone. |
 
 **`context`** in a request is what the studio sees:
-`{view, selection:{track, regions, notes, from?, to?}, playhead, cycle:{on, start, end}, scan?}`.
-Positions are ticks. Each part is checked; a `scan` that isn't the song's is left out.
+`{view, selection:{track, regions, notes, from?, to?}, playhead, cycle:{on, start, end, from?}, scan?}`.
+Positions are ticks. Each part is checked; a `scan` that isn't the song's is left out. `cycle.from` is
+where Play starts while the cycle is on in that studio: `"top"` (the cycle's start every time, the
+default) or `"playhead"`. It's that device's setting, not the song's; the `cycle` tool's `play_from` sets it there.
 
 **`preset`** is `{kind:'scan', task:'read'|'check'|'fix', scan}`. The bar shows it as "Read this scan",
 "Check this scan" or "Fix what was flagged". Its prompt is fixed words with only the checked scan id in
@@ -400,7 +402,7 @@ they answer any job. The command line's own requests to a studio are as they wer
 | `GET …/describe` | | `{text}` (`describeProject`) |
 | `GET …/state` | | `{playhead, position, playing, recording, bpm, selection:{track, regions, notes, audioNotes?}, cycle, middleC, view?, scan?, about}`. `audioNotes` is `{region, notes}` when notes are selected in the Audio Editor's Notes: their places in the region's notes, from 0 (`audio_notes` reads it for "selected"). While the studio is away: `away: true`, and what it showed as it went (above). |
 | `POST …/ops` | `{ops, label, batch}` (1 to 5000 ops; label ≤ 80) | `{ok, revision?}`. Sent to the requester's studio as `agent-ops`, answered once applied: 400 if it refused, 504 after 60 s (less the time it waited for the studio). While it's away, or back but not yet caught up: applied and saved here as a revision by "Agent" (above), `revision` that revision; 400 if it doesn't apply. Each batch id is applied once, here or there. |
-| `POST …/transport` **studio** | `{action:'play'|'stop'|'locate', bar?}` | `{ok}`. `locate` needs `bar`. Sent as `transport {action, at?}`, `at` in ticks; 409 if the studio can't (its audio isn't started). |
+| `POST …/transport` **studio** | `{action:'play'|'stop'|'locate', bar?}` or `{action:'cycleFrom', from:'playhead'|'top'}` | `{ok}`. `locate` needs `bar`. Sent as `transport {action, at?}`, `at` in ticks; 409 if the studio can't (its audio isn't started). A `play` from a bar inside the cycle plays from there; outside it, from the cycle's start. `cycleFrom` sets where Play starts while the cycle is on, in that studio (its device's setting). |
 | `POST …/audition` **studio** | `{track?, events:[[delayMs, status, d1, d2]]}` (1 to 1024; status 0x80 to 0xEF) | `{ok}`. Sent as `play-notes`: heard, not recorded. |
 | `POST …/listen` **studio** | `{maxMs, quietMs, last?}` (maxMs ≤ 45000, quietMs ≤ 10000) | `{notes:[PlayedNote], done, part, pending}`: one part of a listen (below). 409 while a part is under way. |
 | `GET …/played` **studio** | `?seconds=` (1 to 60) | `{notes:[PlayedNote]}` from the studio's memory of what was just played (`agent-played`). 504 if it doesn't answer within 3 s; 409 with its reason if it can't say. |

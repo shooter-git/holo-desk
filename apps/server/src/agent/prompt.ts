@@ -34,7 +34,8 @@ export interface RequestContext {
   view?: string;
   selection?: { track?: string | null; regions?: string[]; notes?: number; from?: number; to?: number };
   playhead?: number;
-  cycle?: { on: boolean; start: number; end: number };
+  /** `from`: where Play starts while it's on, in that studio ("top": always the cycle's start). */
+  cycle?: { on: boolean; start: number; end: number; from?: 'playhead' | 'top' };
   scan?: string;
 }
 
@@ -178,7 +179,9 @@ export function contextLines(ctx: RequestContext | undefined, song: Project, abo
   }
   if (ctx.playhead !== undefined) lines.push(`The playhead is at ${at(ctx.playhead)}.`);
   if (ctx.cycle?.on && ctx.cycle.end > ctx.cycle.start)
-    lines.push(`The cycle is on, from ${at(ctx.cycle.start)} to ${at(ctx.cycle.end)}.`);
+    lines.push(
+      `The cycle is on, from ${at(ctx.cycle.start)} to ${at(ctx.cycle.end)}${ctx.cycle.from === 'top' ? '; Play and Record start at its start every time' : ctx.cycle.from === 'playhead' ? '; Play starts at the playhead when it’s inside it' : ''}.`,
+    );
   if (ctx.scan) lines.push(`The Scan window shows scan ${ctx.scan}.`);
   return lines;
 }

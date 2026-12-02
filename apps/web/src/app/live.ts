@@ -36,6 +36,7 @@ import {
   saveSoon,
   selectTrack,
   setCycle,
+  setCycleFrom,
   setJobRunning,
   setMonitor,
   setReference,
@@ -64,7 +65,7 @@ import { goTo } from './agent-view.ts';
 import { captured, heardBy } from './capture.ts';
 import { deviceLabel } from './device-name.ts';
 import { PlayedMemory } from './played.ts';
-import { store, toast } from './store.ts';
+import { CYCLE_FROM, type CycleFrom, store, toast } from './store.ts';
 
 // the modules that answer more of the agent's requests (each registers its own in agent-studio.ts),
 // each area's in its block
@@ -175,7 +176,8 @@ function report(): boolean {
       // `holo notes`' "selected" (indices into the region's notes as it keeps them)
       ...(s.audioMode === 'notes' && s.selectedAudioNotes?.notes.length ? { audioNotes: s.selectedAudioNotes } : {}),
     },
-    cycle: p?.cycle ?? { on: false, start: 0, end: 0 },
+    // (and where Play starts while it's on, on this device: from the playhead, or its top)
+    cycle: { ...(p?.cycle ?? { on: false, start: 0, end: 0 }), from: s.cycleFrom },
     middleC: s.middleC,
     midiPorts: s.midiPorts.map((x) => x.name),
     latencyMs: engine.ctx ? Math.round((lat.base + lat.output) * 10) / 10 : null,
@@ -346,7 +348,7 @@ async function onMessage(msg: Record<string, unknown>): Promise<void> {
       switch (msg.action) {
         case 'play':
           if (typeof msg.at === 'number') locate(msg.at);
-          if (!s.playing) play(false);
+          if (!s.playing) play(false, typeof msg.at === 'number' ? msg.at : undefined);
           break;
         case 'stop':
           if (s.playing) stop();
@@ -359,6 +361,14 @@ async function onMessage(msg: Record<string, unknown>): Promise<void> {
           break;
         case 'cycle':
           if (p && typeof msg.start === 'number' && typeof msg.end === 'number') setCycle(msg.start, msg.end);
+          break;
+        case 'cycleFrom':
+          // where Play starts while the cycle is on, on this device (the terminal's and the agent's)
+          if (!(CYCLE_FROM as readonly unknown[]).includes(msg.from)) {
+            ack(false, { error: `Where Play starts in the cycle is one of ${CYCLE_FROM.join(', ')}` });
+            return;
+          }
+          setCycleFrom(msg.from as CycleFrom);
           break;
       }
       ack(true);
@@ -588,6 +598,9 @@ async function command(msg: Record<string, unknown>): Promise<void> {
       return;
     case 'cycleRange':
       setCycle(Number(msg.start), Number(msg.end));
+      return;
+    case 'cycleFrom':
+      if ((CYCLE_FROM as readonly unknown[]).includes(msg.from)) setCycleFrom(msg.from as CycleFrom);
       return;
     case 'metronome':
       toggleMetronome();

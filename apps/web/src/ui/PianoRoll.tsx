@@ -45,6 +45,7 @@ import { isPhone, useLayout } from '../app/layout.ts';
 import { store, useApp } from '../app/store.ts';
 import { engine } from '../audio/engine.ts';
 import { midi } from '../audio/midi.ts';
+import { cycleRgb } from './cycle-colors.ts';
 import { alpha, movePlayhead, prepare, roundRect, useFrame, useMedia, useSize, velocityColor } from './frame.ts';
 import {
   capture,
@@ -153,6 +154,7 @@ export function PianoRoll() {
   const grid = useApp((s) => s.grid);
   const lane = useApp((s) => s.lane);
   const middleC = useApp((s) => s.middleC);
+  const cycleFrom = useApp((s) => s.cycleFrom);
   const keyOn = useApp((s) => s.rollKey);
   /** The tonic marked on the keyboard: the key's at the view's left edge (it changes where the key does). */
   const tonicShown = useRef<number | null>(null);
@@ -230,6 +232,8 @@ export function PianoRoll() {
     keyOn,
     project?.key,
     project?.keys,
+    project?.cycle,
+    cycleFrom,
     lane,
     middleC,
     size,
@@ -365,7 +369,7 @@ export function PianoRoll() {
         ctx.fillRect(x, 0, 1, h);
       }
       if (p.cycle.on) {
-        ctx.fillStyle = 'rgba(246,196,83,0.045)';
+        ctx.fillStyle = `rgba(${cycleRgb(store.get().cycleFrom)}, 0.045)`;
         ctx.fillRect(v.tickToX(p.cycle.start), 0, (p.cycle.end - p.cycle.start) * v.pxPerTick, h);
       }
 

@@ -50,7 +50,7 @@
 // system's: the harnesses installed on this computer aren't looked for in your home, signed in or run.
 // Linux and macOS (the stand-in's launchers are sh).
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -576,6 +576,72 @@ const SCENARIOS = {
     } finally {
       await api('/api/agent/harnesses/claude/key', { method: 'DELETE', token }).catch(() => undefined);
       await api('/api/agent/settings', { method: 'PUT', token, body: { auths: { claude: 'plan' } } });
+    }
+    await page.close();
+  },
+
+  /**
+   * A first install's case: Settings names no harness (whichever is ready: Claude Code here), and Claude
+   * Code is on its plan, signed out, with a personal API key added. A request isn't run on the key nobody
+   * chose; Continue with… under it offers Claude Code on its key, picked ahead, which carries it on.
+   */
+  async planOut({ ctx, id, token }) {
+    // made up, built from parts: as a personal Anthropic key (the Console's kind now) looks
+    const made = ['sk-ant-usr', 'd'.repeat(66), 'e'.repeat(24), 'Zz9q'].join('-');
+    const out = join(scratch, 'home', '.standin-signed-out');
+    const claudeIs = (signedIn) => async () =>
+      (await api('/api/agent/settings', { token })).harnesses.find((h) => h.id === 'claude')?.signedIn === signedIn;
+    const page = await open(ctx, id);
+    try {
+      // Settings › Agent: no harness chosen, the personal key added on Claude Code's line, Uses its plan
+      await api('/api/agent/settings', { method: 'PUT', token, body: { harness: null, auths: { claude: 'plan' } } });
+      await page.locator('button[title^="Settings"], button[aria-label^="Settings"]').first().click();
+      await page.getByRole('tab', { name: 'Agent' }).click();
+      const line = page.locator('.agent-harness', { has: page.locator('.harness-name', { hasText: 'Claude Code' }) });
+      if (!(await line.locator('.harness-uses').count()))
+        await line.getByRole('button', { name: 'More of Claude Code' }).click();
+      await line.getByRole('button', { name: 'Add an Anthropic API key' }).click();
+      await line.locator('.harness-key-add input[type="password"]').fill(made);
+      await line.locator('.harness-key-add button[type="submit"]').click();
+      await line.locator('.harness-key', { hasText: '…Zz9q' }).waitFor();
+      await page.keyboard.press('Escape');
+      // signed out (Look again, as Settings' button asks)
+      writeFileSync(out, '');
+      await api('/api/agent/harnesses/refresh', { method: 'POST', token });
+      await until('Claude Code never read as signed out', claudeIs(false));
+      // turned down, not run on the key
+      await ask(page, 'standin: track_add {"name": "Signed out"}; finish Added it on the key');
+      await page
+        .locator('.talk-page .talk.newest .reply', {
+          hasText: 'Claude Code is signed out: sign in, or use its API key, in Settings › Agent',
+        })
+        .waitFor();
+      // Continue with…: Claude Code on its key picked ahead, its plan greyed
+      await page.locator('.talk-page button', { hasText: 'Continue with…' }).click();
+      const chooser = page.locator('.talk-page .talk-choose');
+      const on = await chooser.locator('.talk-choose-seg .btn.on, .talk-choose-auth .btn.on').allTextContents();
+      if (on.join(', ') !== 'Claude Code, API key')
+        throw new Error(`the chooser picked ${on.join(', ') || 'nothing'} ahead, not Claude Code on its key`);
+      if (!(await chooser.locator('.talk-choose-auth .btn', { hasText: 'Its plan' }).isDisabled()))
+        throw new Error('the chooser offers the plan that’s signed out');
+      await chooser.locator('.btn.primary', { hasText: 'Continue' }).click();
+      await page.locator('.talk-page .talk.newest .reply', { hasText: 'Added it on the key' }).waitFor();
+      await page.locator('.talk-page .talk-runs', { hasText: /^This song: Claude Code · API key/ }).waitFor();
+      const choice = (await api(`/api/agent/threads/${id}`, { token })).choice;
+      if (choice?.harness !== 'claude' || choice?.auth !== 'key')
+        throw new Error(`the song’s own choice is ${JSON.stringify(choice)}`);
+      if (!(await songTracks(id)).includes('Signed out'))
+        throw new Error('the request carried on didn’t add its track');
+    } finally {
+      rmSync(out, { force: true });
+      await api('/api/agent/harnesses/claude/key', { method: 'DELETE', token }).catch(() => undefined);
+      await api('/api/agent/settings', {
+        method: 'PUT',
+        token,
+        body: { harness: 'claude', model: 'opus', effort: 'low', auths: { claude: 'plan' } },
+      });
+      await api('/api/agent/harnesses/refresh', { method: 'POST', token }).catch(() => undefined);
+      await until('Claude Code never read as signed in again', claudeIs(true));
     }
     await page.close();
   },

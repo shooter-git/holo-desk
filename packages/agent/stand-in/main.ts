@@ -14,7 +14,9 @@
  */
 import { type ChildProcess, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { claudeServer, codexServer, type Server } from './config.ts';
 import { parseScript, recallOf, requestOf, type Step } from './script.ts';
@@ -311,6 +313,9 @@ function claudeHandshake(): Promise<number> {
   });
 }
 
+/** In its home: the stand-in for Claude Code says it's signed out (its plan can't run; a key still can). */
+export const SIGNED_OUT = '.standin-signed-out';
+
 async function claude(argv: readonly string[]): Promise<number> {
   if (argv.includes('--version')) {
     console.log(`${CLAUDE_VERSION} (Claude Code)`);
@@ -321,6 +326,11 @@ async function claude(argv: readonly string[]): Promise<number> {
     return 0;
   }
   if (argv[0] === 'auth' && argv[1] === 'status') {
+    // signed out while its home has the marker (a check that wants a plan signed out leaves it there)
+    if (existsSync(join(homedir(), SIGNED_OUT))) {
+      console.log(JSON.stringify({ loggedIn: false, authMethod: 'none' }));
+      return 1;
+    }
     console.log(
       JSON.stringify({
         loggedIn: true,

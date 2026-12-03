@@ -138,7 +138,11 @@ function harnessId(v: unknown): HarnessId {
 
 /** A refusal as the studio (or the agent) reads it: `{error, reason?}` with its status. */
 function refuse(reply: FastifyReply, err: Refusal) {
-  return reply.code(err.status).send({ error: err.message, ...(err.reason ? { reason: err.reason } : {}) });
+  return reply.code(err.status).send({
+    error: err.message,
+    ...(err.reason ? { reason: err.reason } : {}),
+    ...(err.harness ? { harness: err.harness } : {}),
+  });
 }
 
 export function agentRoutes(

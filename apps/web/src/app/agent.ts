@@ -1300,10 +1300,13 @@ function heardClock(now: unknown): void {
 export class AgentError extends Error {
   readonly status: number;
   readonly reason: string | undefined;
-  constructor(message: string, status: number, reason?: string) {
+  /** The harness it's about, where the host says (a signed-out plan's). */
+  readonly harness: HarnessId | undefined;
+  constructor(message: string, status: number, reason?: string, harness?: HarnessId) {
     super(message);
     this.status = status;
     this.reason = reason;
+    this.harness = harness;
   }
 }
 
@@ -1350,6 +1353,7 @@ export async function call<T>(
       typeof data.error === 'string' ? data.error : `The host answered ${res.status}`,
       res.status,
       reason,
+      typeof data.harness === 'string' && data.harness in HARNESS_NAME ? (data.harness as HarnessId) : undefined,
     );
   }
   return data as T;
@@ -1792,7 +1796,9 @@ export async function ask(
   } catch (err) {
     answered();
     if (waits) return (err as Error).message;
-    const harness = err instanceof AgentError && err.reason === 'signed-out' ? songHarness(state, project) : null;
+    // (the host names the harness: Settings may say none, "whichever is ready", as a first install's does)
+    const harness =
+      err instanceof AgentError && err.reason === 'signed-out' ? (err.harness ?? songHarness(state, project)) : null;
     agent.dispatch({
       type: 'refused',
       project,

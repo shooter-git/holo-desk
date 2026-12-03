@@ -375,10 +375,13 @@ export interface ListenPart {
 export class Refusal extends Error {
   readonly status: number;
   readonly reason: string | undefined;
-  constructor(status: number, message: string, reason?: string) {
+  /** The harness it's about, where the studio acts on it (a signed-out plan: Continue with… offers its key). */
+  readonly harness: HarnessId | undefined;
+  constructor(status: number, message: string, reason?: string, harness?: HarnessId) {
     super(message);
     this.status = status;
     this.reason = reason;
+    this.harness = harness;
   }
 }
 
@@ -863,7 +866,7 @@ export class Jobs implements AgentHooks {
     }
     // signed out, with its seal not yet checked (it asks for its sign-in first): the sign-in is what's missing
     if (billed === 'plan' && !found.info.sealed && found.info.sealUnknown && found.info.signedIn === false)
-      throw new Refusal(409, `${name} is signed out: sign in in Settings › Agent`, 'signed-out');
+      throw new Refusal(409, `${name} is signed out: sign in in Settings › Agent`, 'signed-out', harness);
     if (!found.info.sealed)
       throw new Refusal(
         409,
@@ -877,6 +880,7 @@ export class Jobs implements AgentHooks {
           ? `${name} is signed out: sign in, or use its API key, in Settings › Agent`
           : `${name} is signed out: sign in, or add an API key, in Settings › Agent`,
         'signed-out',
+        harness,
       );
     return { harness, runner: found.runner, info: found.info, auth: billed };
   }

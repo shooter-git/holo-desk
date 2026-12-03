@@ -1404,6 +1404,31 @@ describe('a request sent while another works on the song', () => {
     expect(exchange(A.agent.get(), 'prj_a')).toMatchObject({ working: true });
   });
 
+  it('turned down for a signed-out plan the host names, offers what it’s about though Settings names none', async () => {
+    // (a first install: Settings says no harness, whichever is ready; the host names the one it turned down for)
+    A.agent.dispatch({ type: 'me', id: 'dev_me' });
+    A.agent.dispatch({ type: 'info', info: ON });
+    host((r) => {
+      if (r.path === '/api/agent/requests')
+        return [
+          409,
+          {
+            error: 'Codex is signed out: sign in, or use its API key, in Settings › Agent',
+            reason: 'signed-out',
+            harness: 'codex',
+          },
+        ];
+    });
+    expect(await A.ask('Quieter', 'prj_a', context)).toBeNull();
+    expect(A.agent.get().refused).toMatchObject({ request: 'Quieter', signedOut: { harness: 'codex', context } });
+    expect(exchange(A.agent.get(), 'prj_a')).toMatchObject({
+      failed: true,
+      stop: { why: 'signed-out' },
+      harness: 'codex',
+      auth: 'plan',
+    });
+  });
+
   it('starts at once when nothing works on the song, and joins after all when the host knows better', async () => {
     A.agent.dispatch({ type: 'me', id: 'dev_me' });
     A.agent.dispatch({ type: 'info', info: ON });

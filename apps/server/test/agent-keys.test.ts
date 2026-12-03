@@ -199,8 +199,10 @@ describe('a request on a plan or a key', () => {
     });
     const refused = await ask(w);
     expect(refused.statusCode).toBe(409);
+    // (naming the harness: Settings may say none, "whichever is ready", as a first install's does)
     expect(refused.json()).toMatchObject({
       reason: 'signed-out',
+      harness: 'claude',
       error: 'Claude Code is signed out: sign in, or use its API key, in Settings › Agent',
     });
     expect(w.run.got('agent-run')).toEqual([]);

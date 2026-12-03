@@ -118,10 +118,26 @@ describe('the tool list', () => {
     expect([toolWords('measure'), toolWords('import'), toolWords('regions'), toolWords('timeline')]).toEqual([
       'Measuring',
       'Bringing it in',
-      'Editing regions',
+      'Working on regions',
       'Arranging bars',
     ]);
     expect(toolWords('something_new')).toBe('Working');
+  });
+
+  it('says a tool that only reads in some of its calls neutrally, never as editing', () => {
+    // (said as a call starts, whatever it asks: one that only shows or lists isn't "Editing" anything;
+    // one that changes something says what once it has)
+    const editing = /^(Editing|Writing|Setting up|Shaping|Stacking|Adding|Clearing|Changing|Making)\b/;
+    const reads = TOOLS.filter(
+      (t) =>
+        t.kind === 'change' &&
+        (t.args.find((a) => a.name === 'action')?.values ?? []).some((v) => ['show', 'list'].includes(v)),
+    ).map((t) => t.name);
+    // settings listed with their values when none are given
+    reads.push('synth_set', 'kit_set');
+    expect(reads).toEqual(expect.arrayContaining(['regions', 'audio_notes', 'stack', 'fx', 'automate', 'steps']));
+    for (const name of reads) expect(toolWords(name), name).not.toMatch(editing);
+    expect(toolWords('audio_notes')).toBe('Working on a recording’s notes');
   });
 
   it('has the tools docs/agent.md names', () => {

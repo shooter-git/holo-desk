@@ -35,6 +35,8 @@
 //   - a reply's view is measured and laid out again while one of its sliders moves (it's laid out when
 //     what it shows changes, or its width: not each time the page renders again);
 //   - Settings › Agent's Tell me outside HO[LO] isn't whole: its three choices side by side, in the dialog;
+//   - Settings › Agent, for a song with its own choice, doesn't say so over the harnesses (what it runs
+//     with, and Follow these settings), whole and inside the dialog;
 //   - Settings › Agent's harnesses aren't a line each, whole: not exactly one picked, what picks or opens
 //     one not level with its name, a folded line with nothing at its end, something past its row; or,
 //     opened, don't say their usage whole: a limit without its name, its bar and its words, bars of
@@ -556,6 +558,36 @@ function noticesFit() {
 }
 
 /**
+ * Settings › Agent, the open song with its own choice: a note over the harnesses saying what the song runs
+ * with instead, and Follow these settings, its words and button whole and inside the dialog.
+ */
+function songChoiceFits() {
+  const note = document.querySelector('.agent-song-choice');
+  if (!note) return ['Settings › Agent doesn’t say the song has its own choice'];
+  const out = [];
+  const words = note.textContent.replace(/\s+/g, ' ').trim();
+  if (
+    !/runs with its own choice: Antigravity on its plan, .+\. What’s picked here is for the songs without one\./.test(
+      words,
+    )
+  )
+    out.push(`its note says “${words.slice(0, 120)}”`);
+  const box = (note.closest('.content') ?? document.documentElement).getBoundingClientRect();
+  const button = [...note.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Follow these settings');
+  if (!button) out.push('its note has no Follow these settings');
+  for (const el of [note, ...(button ? [button] : [])]) {
+    const r = el.getBoundingClientRect();
+    const what = el.textContent.trim().slice(0, 30);
+    if (el.scrollWidth > el.clientWidth + 1) out.push(`“${what}” is cut off`);
+    if (r.left < box.left - 1 || r.right > box.right + 1) out.push(`“${what}” runs past the dialog`);
+  }
+  const list = document.querySelector('.agent-harnesses');
+  if (list && note.getBoundingClientRect().top > list.getBoundingClientRect().top)
+    out.push('its note isn’t over the harnesses');
+  return out;
+}
+
+/**
  * Settings › Agent's harnesses, a line each: every line whole (what picks it level with its name, its
  * end's words and buttons none cut off or past its row), the one in use picked and no other, a folded
  * line saying something at its end; opened, every limit whole (its name, its bar, its words), one
@@ -1023,6 +1055,7 @@ const CHECKS = {
   windowClear,
   wide,
   noticesFit,
+  songChoiceFits,
   usageFits,
   keyFits,
   tray,
@@ -1284,7 +1317,7 @@ const NEWEST = {
  * A conversation of three turns (a list, a brief, a choice with sliders; the third ran with another
  * harness than the two before it); `running`, a fourth that has worked 65 s; `newest`, a fourth from NEWEST.
  */
-function conversation(doc, id, running, newest) {
+function conversation(doc, id, running, newest, own = false) {
   const now = Date.now();
   const ran = (harness, model, effort) => ({ harness, model, effort });
   const [keys, , , bass, drums] = doc.tracks.map((t) => t.id);
@@ -1393,7 +1426,8 @@ function conversation(doc, id, running, newest) {
   return {
     thread: { id: 'agt_uicheck', harness: 'claude', turns },
     job,
-    choice: null,
+    // (the song's own choice, in the scenario that has one: Antigravity on its plan, as Settings has it)
+    choice: own ? { harness: 'antigravity', model: 'gemini-4-neon', effort: 'high' } : null,
     queue,
     held: queue.length > 0 && !running,
     now,
@@ -1513,7 +1547,7 @@ const USED = [
  * and the agent's routes are answered here (the live channel's hello with a token the host doesn't
  * know is only that: no device).
  */
-async function withAgent(ctx, doc, id, running, newest) {
+async function withAgent(ctx, doc, id, running, newest, own = false) {
   await ctx.addInitScript(() => {
     localStorage.setItem('holo:agent-token', 'ui-check-token');
     localStorage.setItem('holo:agent-device', 'dev_uicheck0000');
@@ -1552,7 +1586,7 @@ async function withAgent(ctx, doc, id, running, newest) {
         requests: [],
       });
     if (path === '/api/agent/harnesses/look') return json({ ok: true });
-    if (path.startsWith('/api/agent/threads/')) return json(conversation(doc, id, running, newest));
+    if (path.startsWith('/api/agent/threads/')) return json(conversation(doc, id, running, newest, own));
     // this device's notices outside HO[LO]: on, for long runs (Settings › Agent says when they come)
     if (path === '/api/agent/push')
       return json({
@@ -1802,6 +1836,24 @@ function agentViews(page, layout, finger, running) {
 }
 
 /** The page (a desktop's dock) with a reply of NEWEST's as its newest turn: its view laid out whole. */
+/** Settings › Agent for a song with its own choice: the note over the harnesses. */
+function songChoiceViews(page, finger) {
+  const press = (loc) => (finger ? loc.tap() : loc.click());
+  return [
+    [
+      'Settings › Agent, the song’s own choice',
+      async () => {
+        await press(control(page, 'Settings'));
+        await press(page.getByRole('tab', { name: 'Agent' }));
+        await page.locator('.agent-song-choice').waitFor();
+        await page.locator('.agent-song-choice').scrollIntoViewIfNeeded();
+      },
+      () => page.keyboard.press('Escape'),
+      ['songChoiceFits'],
+    ],
+  ];
+}
+
 function replyViews(page, layout, finger, newest) {
   const press = (loc) => (finger ? loc.tap() : loc.click());
   const [, open, shut, checks] = commands(page, layout, press, true)[0];
@@ -2049,7 +2101,7 @@ try {
   // a screen's studio, opened and started, in a browser of its own; what's wrong on each view is said
   const look = async (name, screen, list, agent) => {
     const ctx = await browser.newContext(screen);
-    if (agent) await withAgent(ctx, doc, id, agent.running, agent.newest);
+    if (agent) await withAgent(ctx, doc, id, agent.running, agent.newest, agent.own);
     const page = await ctx.newPage();
     // (a view that can't be opened is a finding, not something to wait half a minute for)
     page.setDefaultTimeout(8000);
@@ -2091,6 +2143,11 @@ try {
     });
     looked += await look(name, screen, (page, layout, finger) => agentViews(page, layout, finger, true), {
       running: true,
+    });
+    // Settings › Agent for a song with its own choice
+    looked += await look(name, screen, (page, _layout, finger) => songChoiceViews(page, finger), {
+      running: false,
+      own: true,
     });
     // and a reply of each kind of NEWEST, on its own
     for (const newest of Object.keys(NEWEST))

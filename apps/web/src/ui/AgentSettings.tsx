@@ -26,6 +26,7 @@ import {
   type KeySpend,
   loadDevices,
   loadSettings,
+  loadThread,
   lookAtHarnesses,
   lookForHarnesses,
   pair,
@@ -36,6 +37,7 @@ import {
   runnerProblem,
   type AgentSettings as Settings,
   sendLoginCode,
+  setChoice,
   setSettings,
   setUses,
   startPairing,
@@ -54,7 +56,9 @@ import {
   unsubscribe,
 } from '../app/notify.ts';
 import { takePairCode } from '../app/pair-link.ts';
+import { useApp } from '../app/store.ts';
 import { useInstall } from '../app/version.ts';
+import { ownChoiceText, runsNow } from './agent-chooser.ts';
 import { HarnessUsage, UsageBrief, useMinute } from './HarnessUsage.tsx';
 import { aKey, canAddKeyHere, KEY_PROVIDERS, keySpendText, takesKey, type Uses, usesOf } from './harness-keys.ts';
 import {
@@ -356,6 +360,7 @@ function Allowed() {
         <span className="label">Harness</span>
         {(listed.length > 0 || runner?.keyed) && <LookAgain />}
       </div>
+      <SongChoice />
       {settings.envKeys?.length ? (
         <span className="muted agent-envkeys">
           {settings.envKeys.join(', ')} {settings.envKeys.length === 1 ? 'is' : 'are'} set where HO[LO] runs, and not
@@ -401,6 +406,49 @@ function Allowed() {
         Everything the agent changes in a song can be undone.
       </p>
     </>
+  );
+}
+
+/**
+ * The open song's own choice, when it has one (made in its conversation's chooser): what its requests run
+ * with instead of what's picked here, which is for the songs without one, and a press to follow these
+ * settings again (the chooser's "As in Settings"). Its conversation is read if the bar hasn't yet.
+ */
+function SongChoice() {
+  const song = useApp((s) => s.project);
+  const a = useAgent((s) => s);
+  const id = song?.id ?? null;
+  const read = a.thread?.project === id;
+  useEffect(() => {
+    if (id && !read) void loadThread(id, false);
+  }, [id, read]);
+  const [error, setError] = useState('');
+  const what = ownChoiceText(runsNow(a, id));
+  if (!song || !id || !what) return null;
+  return (
+    <div className="agent-song-choice" role="note">
+      <span className="grow">
+        <b>{song.title || 'This song'}</b> runs with its own choice: <span className="strong">{what}</span>. What’s
+        picked here is for the songs without one.
+      </span>
+      <button
+        type="button"
+        className="btn small"
+        onClick={() =>
+          void setChoice(id, null).then(
+            () => setError(''),
+            (err: unknown) => setError(err instanceof AgentError ? err.message : String(err)),
+          )
+        }
+      >
+        Follow these settings
+      </button>
+      {error && (
+        <span className="agent-error" role="alert">
+          {error}
+        </span>
+      )}
+    </div>
   );
 }
 

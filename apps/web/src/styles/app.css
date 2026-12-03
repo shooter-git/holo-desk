@@ -10504,3 +10504,29 @@ html:not([data-layout="desktop"]) .scan-tools {
   display: block;
   margin: 0 0 8px;
 }
+
+/* the open song's own choice, over the harness list: what it runs with instead, and a press to follow
+   these settings again. Boxed, so it reads apart from the list it overrides */
+.agent-song-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-3);
+  border-radius: 6px;
+  background: var(--bg-3);
+  color: var(--text-2);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.agent-song-choice b,
+.agent-song-choice .strong {
+  color: var(--text);
+}
+
+.agent-song-choice .agent-error {
+  flex-basis: 100%;
+}

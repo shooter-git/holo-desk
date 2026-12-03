@@ -69,6 +69,17 @@ export function runsNow(a: Told, project: string | null): RunsNow | null {
   return { ...host, model: a.settings.model, effort: a.settings.effort, auth, own: false };
 }
 
+/**
+ * What Settings › Agent says of the open song's own choice, which its conversation runs with instead of
+ * what's picked there ("Antigravity on its API key, Gemini 4 Neon at high effort"); null when it has
+ * none (it follows Settings).
+ */
+export function ownChoiceText(r: RunsNow | null): string | null {
+  if (!r?.own) return null;
+  if (!r.info) return `${HARNESS_NAME[r.id]}, which isn’t on the host now`;
+  return `${r.info.name} on its ${r.auth === 'key' ? 'API key' : 'plan'}, ${runsWithText(r.info, r.model, r.effort)}`;
+}
+
 /** What's left of an account's usage for a model, as the header's line and the chooser say it. */
 export interface Left {
   /** Plenty, a fifth or less, or none. */

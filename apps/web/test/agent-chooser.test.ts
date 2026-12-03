@@ -14,6 +14,7 @@ import {
   leftOf,
   movedLine,
   offers,
+  ownChoiceText,
   runsLine,
   runsNow,
   toPick,
@@ -123,6 +124,32 @@ describe('what a song’s conversation runs with', () => {
       text: 'Claude Code · Opus · high',
       usage: { text: 'not on the host now', warn: true },
     });
+  });
+
+  it('is said in Settings › Agent when it’s the song’s own: the harness, on its plan or key, its model and effort', () => {
+    const a = told(settings([claude(), codex(), antigravity()]));
+    const own = (choice: NonNullable<NonNullable<AgentState['thread']>['choice']>) =>
+      ownChoiceText(runsNow(told(a.settings, { project: P, turns: [], choice }), P));
+    // following Settings: nothing to say
+    expect(ownChoiceText(runsNow(a, P))).toBeNull();
+    expect(ownChoiceText(null)).toBeNull();
+    expect(own({ harness: 'antigravity', model: 'gemini-4-neon', effort: 'high', auth: 'key' })).toBe(
+      'Antigravity on its API key, Gemini-4-neon at high effort',
+    );
+    expect(own({ harness: 'antigravity', model: 'gemini-4-neon', effort: 'high', auth: 'plan' })).toBe(
+      'Antigravity on its plan, Gemini-4-neon at high effort',
+    );
+    // its plan or key not chosen with it: as Settings' Uses says (the plan here); the harness's defaults by name
+    expect(own({ harness: 'codex', model: '', effort: '' })).toBe('Codex on its plan, Gpt-6.1-sol at medium effort');
+    // a harness the host doesn't have now
+    expect(
+      ownChoiceText(
+        runsNow(
+          told(settings([claude()]), { project: P, turns: [], choice: { harness: 'cursor', model: '', effort: '' } }),
+          P,
+        ),
+      ),
+    ).toBe('Cursor, which isn’t on the host now');
   });
 
   it('is said in one line: the harness, its model and effort, and what’s left', () => {

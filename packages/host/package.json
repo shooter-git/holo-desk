@@ -1,7 +1,7 @@
 {
   "name": "@holo/host",
   "private": true,
-  "version": "0.14.6",
+  "version": "0.14.7",
   "license": "MIT",
   "type": "module",
   "description": "HO[LO] installed on a computer of its own, from a release bundle: how it finds its packages without links.",

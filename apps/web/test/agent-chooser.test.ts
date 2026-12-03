@@ -646,4 +646,23 @@ describe('the chooser on a plan or a key', () => {
       again: false,
     });
   });
+
+  it('says a key’s spending limit reached as such, offers no waiting for it, and carries on with the plan', () => {
+    // as Anthropic said it: back on the 1st of next month
+    const limit = { ...onKey('claude', 'usage'), stop: { why: 'usage' as const, resets: NOW + 20 * 24 * H } };
+    expect(A.afterFailure(limit, () => 'Fri 1 Jan, 00:00', NOW)).toEqual({
+      say: 'Claude Code’s API key has reached its spending limit (it’s back Fri 1 Jan, 00:00): raise it at Anthropic, or carry on with something else.',
+      again: false,
+    });
+    expect(A.resetOffer({ ...limit, wait: null }, NOW)).toBeNull();
+    // (a plan's limit still offers carrying on when it starts again)
+    expect(A.resetOffer({ ...limit, auth: 'plan', wait: null }, NOW)).toEqual({ at: NOW + 20 * 24 * H });
+    const a = told(settings([claude({ key: KEY }), codex()], { auths: { claude: 'key' } }));
+    const runs = runsNow(a, P) as NonNullable<ReturnType<typeof runsNow>>;
+    expect(runsLine(runs, clock, limit, spend).usage).toEqual({ text: 'Spending limit reached', warn: true });
+    const o = offers(a, P, limit, clock);
+    expect(o.ready.find((r) => r.h.id === 'claude')).toMatchObject({ auth: 'plan', can: { plan: true, key: false } });
+    expect(o.selected).toBe('claude');
+    expect(o.notes).toContain('Claude Code’s API key has reached its spending limit');
+  });
 });

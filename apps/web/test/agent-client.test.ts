@@ -1404,6 +1404,21 @@ describe('a request sent while another works on the song', () => {
     expect(exchange(A.agent.get(), 'prj_a')).toMatchObject({ working: true });
   });
 
+  it('reads what a key spent again when a request on it ends (the page’s line says it), not for a plan’s', async () => {
+    A.agent.dispatch({ type: 'me', id: 'dev_me' });
+    A.agent.dispatch({ type: 'info', info: ON });
+    const asked = host((r) => {
+      if (r.path === '/api/agent/settings')
+        return [200, { enabled: true, harness: null, model: '', effort: '', harnesses: [] }];
+    });
+    A.agentMessage({ type: 'agent-status', job: job({ id: 'agj_00000000abcd', state: 'running', auth: 'key' }) });
+    A.agentMessage({ type: 'agent-status', job: job({ id: 'agj_00000000abcd', state: 'done', auth: 'key' }) });
+    A.agentMessage({ type: 'agent-status', job: job({ id: 'agj_00000000abce', state: 'running' }) });
+    A.agentMessage({ type: 'agent-status', job: job({ id: 'agj_00000000abce', state: 'done' }) });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(asked.filter((r) => r.path === '/api/agent/settings')).toHaveLength(1);
+  });
+
   it('turned down for a signed-out plan the host names, offers what it’s about though Settings names none', async () => {
     // (a first install: Settings says no harness, whichever is ready; the host names the one it turned down for)
     A.agent.dispatch({ type: 'me', id: 'dev_me' });

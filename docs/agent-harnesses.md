@@ -1149,7 +1149,12 @@ real API.
   own is what was added since the conversation's last run, noted in the workspace (`.holo-cost`,
   `costIsTotal`), as Codex's tokens are; one carried on with nothing noted has its tokens and no cost.
   A key refused: `Invalid API key · Fix external API key` (`claude-unauthorized.jsonl`); its credit used up:
-  `Credit balance is too low` (`claude-credit.jsonl`).
+  `Credit balance is too low` (`claude-credit.jsonl`); the spending limit its owner set on its Console
+  workspace reached (seen on a first install, 2026-12-03, Claude Code 2.1.334): `API Error: 400 You have
+  reached your specified API usage limits. You will regain access on 2027-01-01 at 00:00 UTC.`, read as its
+  credit used up, `resets` that time. The studio says the key has reached its spending limit and when it's
+  back, with no Try again and no carrying on at that time. Anthropic let that key's month go about 17%
+  past its $1 limit before it said so.
 - **Codex (0.167.1):** `CODEX_API_KEY`, which `codex exec` takes over a ChatGPT sign-in in the same
   `CODEX_HOME` (seen: signed in with ChatGPT, a wrong key was refused by the API, `unexpected status 401
   Unauthorized: Incorrect API key provided: sk-proj-****…` (masked by the API), over the WebSocket and then
@@ -1429,7 +1434,7 @@ request failed, and Try again"): the studio then says what would help instead of
 
 | Harness | Out of usage | Signed out | Says nothing (it may pass) |
 |---|---|---|---|
-| Claude Code | a `rate_limit_event` with `status: "rejected"` (and `isUsingOverage` not true) before a result that failed, `resets` its `resetsAt`; or its limits as the run said them, with a window used up; `Credit balance is too low` (an API key's credit, no reset) | `Not logged in`, `Invalid API key`, `Failed to authenticate`, at the start of its result | `API Error: Request rejected (429)` with usage to spare (a limit by the minute: `claude-rate-limited.jsonl`), `API Error: 529 Overloaded` |
+| Claude Code | a `rate_limit_event` with `status: "rejected"` (and `isUsingOverage` not true) before a result that failed, `resets` its `resetsAt`; or its limits as the run said them, with a window used up; `Credit balance is too low` (an API key's credit, no reset); `You have reached your specified API usage limits` (an API key's spending limit, `resets` when it says access comes back) | `Not logged in`, `Invalid API key`, `Failed to authenticate`, at the start of its result | `API Error: Request rejected (429)` with usage to spare (a limit by the minute: `claude-rate-limited.jsonl`), `API Error: 529 Overloaded` |
 | Codex | `Quota exceeded.` at the start (an API key's quota, no reset: `codex-quota.jsonl`); or, for an error that reads like a limit, its app server's `account/rateLimits/read` asked then, with a window used up (`resets` its `resetsAt`) | `unexpected status 401 Unauthorized`, or `, auth error: ` in it | `exceeded retry limit, last status: 429 Too Many Requests` with usage to spare |
 | Antigravity | `RESOURCE_EXHAUSTED (code 429)` at the start **and** one of the service's own fields: `reason:QUOTA_EXHAUSTED`, `quotaResetTimeStamp:<time>`, `quotaResetDelay:<Go duration>`, or "Resets in 4m42s" (`resets` from those); or `/usage` asked then, with a window of the model's group used up | (none seen) | a bare `RESOURCE_EXHAUSTED (code 429)`, and one whose model's group can't be told (a run with the account's default model) |
 | Cursor | (its stream says nothing of why a run failed) | | everything |

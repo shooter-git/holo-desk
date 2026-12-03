@@ -182,7 +182,7 @@ export function runsLine(
     const usage = !r.info
       ? { text: 'not on the host now', warn: true }
       : stop?.why === 'usage'
-        ? { text: 'Out of credit', warn: true }
+        ? { text: stop.resets && stop.resets > c.now ? 'Spending limit reached' : 'Out of credit', warn: true }
         : stop?.why === 'bad-key'
           ? { text: 'Key refused', warn: true }
           : (() => {
@@ -325,7 +325,10 @@ export function offers(a: Told, project: string, failed: Failed | null, c: Clock
         : stop?.why === 'not-installed'
           ? !was
           : stop?.why === 'bad-key';
-  const forGood = stopped && stop && holds ? { id: stopped.harness, why: stop.why, auth: failedOn } : null;
+  const forGood =
+    stopped && stop && holds
+      ? { id: stopped.harness, why: stop.why, auth: failedOn, ...(stop.resets ? { resets: stop.resets } : {}) }
+      : null;
   const ready: Offer[] = [];
   const notes: string[] = [];
   for (const h of listed) {
@@ -358,7 +361,15 @@ export function offers(a: Told, project: string, failed: Failed | null, c: Clock
     const keyFailed = failedHere?.auth === 'key' && (failedHere.why === 'usage' || failedHere.why === 'bad-key');
     const key = takesKey(h) && !!h.key && !keyFailed;
     if (keyFailed && plan)
-      notes.push(`${h.name}’s API key ${failedHere?.why === 'bad-key' ? 'was refused' : 'is out of credit'}`);
+      notes.push(
+        `${h.name}’s API key ${
+          failedHere?.why === 'bad-key'
+            ? 'was refused'
+            : failedHere?.resets && failedHere.resets > c.now
+              ? 'has reached its spending limit'
+              : 'is out of credit'
+        }`,
+      );
     if (!plan && !key) {
       // (the reply already says so of the one that failed)
       if (failedHere?.why === 'signed-out' || (failedHere && failedHere.why !== 'usage')) continue;

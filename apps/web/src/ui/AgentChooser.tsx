@@ -72,7 +72,7 @@ export function RunsLine({ project, busy }: { project: string; busy: boolean }) 
       {line.usage && (
         <>
           {' · '}
-          <span className={line.usage.warn ? 'warn' : undefined}>{line.usage.text}</span>
+          <span className={line.usage.warn ? 'usage warn' : 'usage'}>{line.usage.text}</span>
         </>
       )}
     </button>

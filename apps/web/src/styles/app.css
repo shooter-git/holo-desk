@@ -4978,10 +4978,10 @@ html[data-layout="phone-portrait"] .talk-head:has(.talk-done:focus-visible) {
   display: none;
 }
 
-/* under the header, one quiet line: what the song's conversation runs with and what's left of its
-   account's usage (in the warning colour at a fifth or less). A press opens the chooser. Its text is
-   the second colour, not the third: small as it is, the third read at 3.4:1 on the page (the second is
-   7.2:1), and it's what the user checks before asking */
+/* under the header, one line on a band of its own: what the song's conversation runs with and what's
+   left of its account's usage (in the warning colour at a fifth or less). A press opens the chooser. It's
+   what the user checks before asking, so it stands out: the first text colour (the third, as it was, read
+   at 3.4:1 on the page), on a lighter band, its usage in semibold; pressable, the band lightens again */
 .talk-runs {
   flex: none;
   display: block;
@@ -4990,8 +4990,8 @@ html[data-layout="phone-portrait"] .talk-head:has(.talk-done:focus-visible) {
   padding: 6px 16px;
   border: 0;
   border-bottom: 1px solid var(--line);
-  background: none;
-  color: var(--text-2);
+  background: var(--bg-4);
+  color: var(--text);
   font: inherit;
   font-size: 12px;
   line-height: 1.5;
@@ -5006,7 +5006,11 @@ html[data-layout="phone-portrait"] .talk-head:has(.talk-done:focus-visible) {
 
 .talk-runs:not(:disabled):hover,
 .talk-runs[aria-expanded="true"] {
-  color: var(--text);
+  background: var(--bg-5);
+}
+
+.talk-runs .usage {
+  font-weight: 600;
 }
 
 .talk-runs:focus-visible {

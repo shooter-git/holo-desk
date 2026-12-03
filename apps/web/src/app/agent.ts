@@ -793,10 +793,16 @@ export function afterFailure(
   const provider = ex.harness ? KEY_PROVIDER_NAME[ex.harness] : null;
   // on its API key: the key's credit, or the key refused (never the plan's limits: a key has none here)
   if (ex.auth === 'key' && ex.stop?.why === 'usage')
-    return {
-      say: `${name}’s API key is out of credit: add credit${provider ? ` at ${provider}` : ''}, or carry on with something else.`,
-      again: false,
-    };
+    return ex.stop.resets && ex.stop.resets > now
+      ? {
+          // the spending limit its owner set on it, reached (the provider says when it's back)
+          say: `${name}’s API key has reached its spending limit (it’s back ${startsAgain(ex.stop.resets)}): raise it${provider ? ` at ${provider}` : ''}, or carry on with something else.`,
+          again: false,
+        }
+      : {
+          say: `${name}’s API key is out of credit: add credit${provider ? ` at ${provider}` : ''}, or carry on with something else.`,
+          again: false,
+        };
   switch (ex.stop?.why) {
     case 'bad-key':
       return {
@@ -827,10 +833,12 @@ export function afterFailure(
  * otherwise.
  */
 export function resetOffer(
-  ex: Pick<Exchange, 'failed' | 'stop' | 'wait'>,
+  ex: Pick<Exchange, 'failed' | 'stop' | 'wait'> & Partial<Pick<Exchange, 'auth'>>,
   now: number,
 ): { waiting: number } | { at: number } | null {
   if (!ex.failed) return null;
+  // (a key's spending limit is back when its month is: not worth waiting on here)
+  if (ex.auth === 'key') return null;
   if (ex.wait) return { waiting: ex.wait };
   const resets = ex.stop?.why === 'usage' ? ex.stop.resets : undefined;
   return resets !== undefined && resets > now ? { at: resets } : null;
@@ -1992,6 +2000,9 @@ export function agentMessage(msg: Record<string, unknown>): { handled: boolean; 
       heardClock(msg.now);
       const was = state.jobs[job.id];
       agent.dispatch({ type: 'status', job, barOpen: barShows(job.project) });
+      // a request on a key just ended: what the key spent this month, as the page's line says it, again
+      if (job.auth === 'key' && !isLive(job.state) && (!was || isLive(was.state)))
+        void loadSettings().catch(() => undefined);
       const fx = statusEffects(state, job, was);
       // (where a reply goes is a place in its own song: not the one open now, if that's another)
       if (fx?.go && job.project !== studio.get().project?.id) delete fx.go;

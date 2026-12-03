@@ -273,11 +273,19 @@ export function claudeRefused(info: unknown): { resets?: number } | null {
 
 /**
  * What its own error means, where its words are fixed (docs/agent-harnesses.md, "A refused
- * conversation", has them as recorded): signed out, or an API key's credit used up.
+ * conversation", has them as recorded): signed out, or an API key's credit used up, or the spending
+ * limit its owner set on it reached (with when it's back, as Anthropic says it).
  */
 export function claudeClassify(error: string): FailureKind | null {
   if (/^(?:Not logged in\b|Invalid API key\b|Failed to authenticate\b)/.test(error)) return { why: 'signed-out' };
   if (/^Credit balance is too low\b/.test(error)) return { why: 'usage' };
+  // "API Error: 400 You have reached your specified API usage limits. You will regain access on
+  // 2027-01-01 at 00:00 UTC." (a Console workspace's monthly limit, recorded 2026-12-03)
+  if (/\bYou have reached your specified (?:workspace )?API usage limits?\b/i.test(error)) {
+    const at = /regain access on (\d{4}-\d\d-\d\d) at (\d\d:\d\d) UTC/i.exec(error);
+    const resets = at ? Date.parse(`${at[1]}T${at[2]}:00Z`) : Number.NaN;
+    return Number.isFinite(resets) ? { why: 'usage', resets } : { why: 'usage' };
+  }
   return null;
 }
 

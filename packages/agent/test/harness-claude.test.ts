@@ -7,6 +7,7 @@ import {
   CLAUDE_HANDSHAKE_ARGS,
   claudeArgs,
   claudeBillingWrong,
+  claudeClassify,
   claudeEfforts,
   claudeHarness,
   claudeLimits,
@@ -1010,6 +1011,21 @@ sleep 300`,
         .event(init)
         .some((x) => x.kind === 'trip'),
     ).toBe(false);
+  });
+
+  it('reads an API key’s spending limit reached as its credit gone, with when Anthropic says it’s back', () => {
+    // as Anthropic said it of a Console workspace's monthly limit (2026-12-03)
+    expect(
+      claudeClassify(
+        'API Error: 400 You have reached your specified API usage limits. You will regain access on 2027-01-01 at 00:00 UTC.',
+      ),
+    ).toEqual({ why: 'usage', resets: Date.UTC(2027, 0, 1) });
+    // a workspace's, and one that doesn't say when
+    expect(claudeClassify('API Error: 400 You have reached your specified workspace API usage limits.')).toEqual({
+      why: 'usage',
+    });
+    expect(claudeClassify('Credit balance is too low')).toEqual({ why: 'usage' });
+    expect(claudeClassify('API Error: 400 due to tool use concurrency issues.')).toBeNull();
   });
 
   it('says no key in an error, given or only shaped like one', () => {

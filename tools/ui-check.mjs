@@ -566,7 +566,11 @@ function songChoiceFits() {
   if (!note) return ['Settings › Agent doesn’t say the song has its own choice'];
   const out = [];
   const words = note.textContent.replace(/\s+/g, ' ').trim();
-  if (!/runs with its own choice: Antigravity on its plan, .+\. What’s picked here is for the songs without one\./.test(words))
+  if (
+    !/runs with its own choice: Antigravity on its plan, .+\. What’s picked here is for the songs without one\./.test(
+      words,
+    )
+  )
     out.push(`its note says “${words.slice(0, 120)}”`);
   const box = (note.closest('.content') ?? document.documentElement).getBoundingClientRect();
   const button = [...note.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Follow these settings');
@@ -1833,7 +1837,7 @@ function agentViews(page, layout, finger, running) {
 
 /** The page (a desktop's dock) with a reply of NEWEST's as its newest turn: its view laid out whole. */
 /** Settings › Agent for a song with its own choice: the note over the harnesses. */
-function songChoiceViews(page, layout, finger) {
+function songChoiceViews(page, finger) {
   const press = (loc) => (finger ? loc.tap() : loc.click());
   return [
     [
@@ -2141,7 +2145,7 @@ try {
       running: true,
     });
     // Settings › Agent for a song with its own choice
-    looked += await look(name, screen, (page, layout, finger) => songChoiceViews(page, layout, finger), {
+    looked += await look(name, screen, (page, _layout, finger) => songChoiceViews(page, finger), {
       running: false,
       own: true,
     });

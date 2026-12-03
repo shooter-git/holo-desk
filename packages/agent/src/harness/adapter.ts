@@ -358,7 +358,12 @@ export function firstUrl(text: string): string | undefined {
   return /https?:\/\/[^\s"'<>`]+/.exec(plain(text))?.[0]?.replace(/[).,;]+$/, '');
 }
 
-/** What the bar shows while a tool runs: the tool in words, never its name. */
+/**
+ * What the bar shows while a tool runs: the tool in words, never its name. A tool that only reads in some
+ * of its actions (a `show`, a `list`, settings listed without values) is said neutrally ("Working on …"):
+ * this is said as a call starts, whatever it asks, and a call that changes something says what it
+ * changed itself once it has (its result's `progress`).
+ */
 const TOOL_WORDS: Record<string, string> = {
   song_status: 'Reading the song',
   song_show: 'Reading the song',
@@ -372,10 +377,10 @@ const TOOL_WORDS: Record<string, string> = {
   notes_clear: 'Clearing notes',
   track_add: 'Adding a track',
   track_set: 'Setting up a track',
-  synth_set: 'Shaping the sound',
-  kit_set: 'Shaping the kit',
-  fx: 'Setting up effects',
-  automate: 'Writing automation',
+  synth_set: 'Working on the sound',
+  kit_set: 'Working on the kit',
+  fx: 'Working on effects',
+  automate: 'Working on automation',
   song_set: 'Changing the song’s settings',
   marker: 'Placing a marker',
   cycle: 'Setting the cycle',
@@ -393,15 +398,15 @@ const TOOL_WORDS: Record<string, string> = {
   capture: 'Keeping what you played',
   chords: 'Writing the chords',
   steps: 'Working on the drum pattern',
-  stack: 'Stacking tracks',
+  stack: 'Working on track stacks',
   compare: 'Setting up a comparison',
   scan_show: 'Reading the scan',
   scan_status: 'Marking the scan',
   attachment_get: 'Reading the attachment',
   measure: 'Measuring',
   import: 'Bringing it in',
-  regions: 'Editing regions',
-  audio_notes: 'Editing a recording’s notes',
+  regions: 'Working on regions',
+  audio_notes: 'Working on a recording’s notes',
   timeline: 'Arranging bars',
   look: 'Asking you',
   ask_permission: 'Asking you',

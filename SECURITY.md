@@ -106,7 +106,9 @@ keeps it to the open song:
     that's as far as the browser's own connection goes, so a proxy that ends https on another computer
     should be one the host trusts. A runner takes keys only when its own way to the server is https or
     the same computer (`caps.keys`). `holo agent key set` writes the file directly on that computer,
-    asked for at the terminal without echo (or piped in), never as an argument.
+    asked for at the terminal without echo (or piped in), never as an argument. Settings' field for it
+    isn't a password field (it shows dots all the same), so the browser doesn't offer to save the key in
+    its password manager, where it would be kept, and maybe synced to the browser's account, outside HO[LO].
   - **Where it goes.** Only into the environment of a run on that key, of that harness. A plan's run never
     gets one: provider keys and provider addresses set where the runner starts (a `.env`) aren't passed to
     any harness, and Claude Code's run is stopped if its init says it would bill a key on the plan, or not

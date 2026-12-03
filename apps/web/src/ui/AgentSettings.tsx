@@ -845,12 +845,21 @@ function HarnessKey({
               Your {p.keyName} API key
             </label>
             <div className="hstack harness-key-field">
+              {/* Not a password field, so no browser offers to save the key in its password manager (and its
+                  account's sync): shown as dots all the same (.harness-key-input), and password managers'
+                  own extensions are asked to leave it alone. */}
               <input
                 id={`key-${h.id}`}
-                className="input mono grow"
-                type="password"
+                className="input mono grow harness-key-input"
+                type="text"
                 autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="off"
                 spellCheck={false}
+                data-1p-ignore=""
+                data-lpignore="true"
+                data-bwignore=""
+                data-form-type="other"
                 value={typed}
                 disabled={busy}
                 onChange={(e) => setTyped(e.target.value)}

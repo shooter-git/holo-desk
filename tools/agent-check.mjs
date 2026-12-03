@@ -534,7 +534,7 @@ const SCENARIOS = {
       await page.locator('button[title^="Settings"], button[aria-label^="Settings"]').first().click();
       await page.getByRole('tab', { name: 'Agent' }).click();
       await page.getByRole('button', { name: 'Add an Anthropic API key' }).click();
-      await page.locator('.harness-key-add input[type="password"]').fill(made);
+      await page.locator('.harness-key-add input.harness-key-input').fill(made);
       await page.locator('.harness-key-add button[type="submit"]').click();
       await page.locator('.harness-key', { hasText: '…Qx4F' }).waitFor();
       await page.locator('.harness-uses .btn', { hasText: 'API key' }).click();
@@ -601,7 +601,7 @@ const SCENARIOS = {
       if (!(await line.locator('.harness-uses').count()))
         await line.getByRole('button', { name: 'More of Claude Code' }).click();
       await line.getByRole('button', { name: 'Add an Anthropic API key' }).click();
-      await line.locator('.harness-key-add input[type="password"]').fill(made);
+      await line.locator('.harness-key-add input.harness-key-input').fill(made);
       await line.locator('.harness-key-add button[type="submit"]').click();
       await line.locator('.harness-key', { hasText: '…Zz9q' }).waitFor();
       await page.keyboard.press('Escape');

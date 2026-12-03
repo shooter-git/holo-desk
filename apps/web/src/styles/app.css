@@ -10484,6 +10484,11 @@ html:not([data-layout="desktop"]) .scan-tools {
   min-width: 0;
 }
 
+/* the key as dots, in a field that isn't a password field (browsers offer to save those) */
+.harness-key-input {
+  -webkit-text-security: disc;
+}
+
 .harness-key-note {
   font-size: calc(var(--fs) - 1px);
 }

@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readFileSync, readlinkSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { refusedRequest, remember } from '../src/harness/adapter.ts';
@@ -621,6 +621,32 @@ describe('Antigravity on a Gemini API key', () => {
     s = sandbox();
     await runToEnd(fake({ signedIn: true }), job(s));
     expect(recorded(s).env.DBUS_SESSION_BUS_ADDRESS).toBe('unix:path=/run/user/1000/bus');
+  });
+
+  it('takes out the sign-in a run on the plan left when the same conversation moves to its key, and puts it back after', async () => {
+    s = sandbox();
+    const cli = (j: { workspace: string }) => join(j.workspace, 'home', '.gemini', 'antigravity-cli');
+    const plan = job(s);
+    await runToEnd(fake({ signedIn: true, key: GKEY }), plan);
+    expect(lstatSync(join(cli(plan), 'antigravity-oauth-token')).isSymbolicLink()).toBe(true);
+    // the same conversation's home, now on the key: no sign-in in it, and its update check still marked
+    const stamp = join(cli(plan), 'last_check.timestamp');
+    rmSync(stamp);
+    const key = job(s, { auth: 'key', key: GKEY });
+    expect(key.workspace).toBe(plan.workspace);
+    await runToEnd(fake({ signedIn: true, key: GKEY }), key);
+    expect(existsSync(join(cli(key), 'antigravity-oauth-token'))).toBe(false);
+    expect(lstatSync(join(cli(key), 'antigravity-oauth-token'), { throwIfNoEntry: false })).toBeUndefined();
+    expect(existsSync(stamp)).toBe(true);
+    // a sign-in renewed in there (a file, not the link) goes too
+    writeFileSync(join(cli(key), 'antigravity-oauth-token'), 'renewed', { mode: 0o600 });
+    await runToEnd(fake({ signedIn: true, key: GKEY }), job(s, { auth: 'key', key: GKEY }));
+    expect(existsSync(join(cli(key), 'antigravity-oauth-token'))).toBe(false);
+    // back on the plan: linked again
+    await runToEnd(fake({ signedIn: true, key: GKEY }), job(s));
+    expect(readlinkSync(join(cli(plan), 'antigravity-oauth-token'))).toBe(
+      join(s.home, '.gemini', 'antigravity-cli', 'antigravity-oauth-token'),
+    );
   });
 });
 

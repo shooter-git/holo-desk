@@ -11,6 +11,7 @@ import {
   parseHarnessEvent,
   parseHarnesses,
   QUEUED,
+  quietText,
   USAGE_DAYS,
 } from '../src/agent/jobs.ts';
 import { AgentStore } from '../src/agent/store.ts';
@@ -644,7 +645,23 @@ describe('the clock', () => {
     run.say({ type: 'agent-session', job: quiet.job, session: 'sess-9' });
     expect(status(desk, quiet.job)).toMatchObject({ state: 'running' });
     vi.advanceTimersByTime(15 * MINUTE);
-    expect(status(desk, quiet.job)).toMatchObject({ state: 'failed', error: 'It went quiet for 15 minutes' });
+    // (started, and its model never did anything: it didn't answer)
+    expect(status(desk, quiet.job)).toMatchObject({
+      state: 'failed',
+      error: 'Claude Code’s model didn’t answer in 15 minutes: its service may be busy',
+    });
+  });
+
+  it('says a model that never did anything before its quiet didn’t answer, naming it', () => {
+    const quiet = (over: Partial<Pick<AgentJob, 'answered' | 'harness' | 'model'>>) =>
+      quietText({ answered: false, harness: 'antigravity', model: '', ...over }, '15 minutes');
+    // a model's service overloaded: its harness waits on it (and retries), saying nothing
+    expect(quiet({ model: 'gemini-4-neon' })).toBe(
+      '“gemini-4-neon” didn’t answer in 15 minutes: its service may be busy',
+    );
+    expect(quiet({})).toBe('Antigravity’s model didn’t answer in 15 minutes: its service may be busy');
+    // one that called a tool or said a line, then went quiet, went quiet
+    expect(quiet({ model: 'gemini-4-neon', answered: true })).toBe('It went quiet for 15 minutes');
   });
 
   it('isn’t quiet while a tool call is under way: the quiet starts again when it answers', async () => {

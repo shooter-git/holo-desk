@@ -494,6 +494,7 @@ export function antigravitySpec(o: { startupMs?: number } = {}): Spec {
    */
   const keyProbe = (ctx: Context, key: string, cwd = probeDir(ctx)) => {
     const h = privateDir(join(ctx.root, '.antigravity-key-home'));
+    antigravityHome(h, null);
     const cli = privateDir(join(privateDir(join(h, '.gemini')), 'antigravity-cli'));
     writePrivate(join(cli, 'settings.json'), `${JSON.stringify(ANTIGRAVITY_KEY_SETTINGS)}\n`);
     return {
@@ -717,9 +718,10 @@ export function antigravitySpec(o: { startupMs?: number } = {}): Spec {
         job.instructions,
         TOOLS.map((t) => t.name),
       );
-      // on a key, no sign-in is put in its home (nor the keyring's bus in its environment, `keyDrop`):
-      // the key is all it has to run on, whatever settings precedence a version has
-      if (job.auth !== 'key') antigravityHome(files.home, realHome(ctx));
+      // on a key, no sign-in is in its home (one a run on the plan left is taken out), nor the keyring's
+      // bus in its environment (`keyDrop`): the key is all it has to run on, whatever settings precedence
+      // a version has. Its update check is marked either way
+      antigravityHome(files.home, job.auth === 'key' ? null : realHome(ctx));
       return { args: antigravityArgs(job, variants), env: antigravityEnv(files.home, ctx.platform) };
     },
     reader: antigravityReader,

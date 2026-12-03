@@ -225,6 +225,7 @@ export function antigravityFiles(
             ...server.env,
             HOLO_MCP_READY_FILE: ready,
             HOLO_PICTURE_BYTES: String(ANTIGRAVITY_PICTURE_BYTES),
+            HOLO_TOOL_BYTES: String(ANTIGRAVITY_TOOL_BYTES),
           },
           // a call (and the server's start) may take as long as Claude's and Codex's
           timeoutSeconds: TOOL_TIMEOUT_MS / 1000,
@@ -245,6 +246,15 @@ export function antigravityFiles(
  * to that folder (docs/agent-harnesses.md).
  */
 export const ANTIGRAVITY_PICTURE_BYTES = 9000;
+
+/**
+ * The most HO[LO]'s tool list may come to for an Antigravity run (bytes of its tools' JSON, compact:
+ * `listTools`). Antigravity's tool definitions share a budget, and past it the largest are set aside to be
+ * found on demand, which the sealed agent can't do: they're gone (1.5.23, whatever the model: Gemini 4 Neon
+ * and Claude Sonnet the same). 61,605 bytes fitted and 66,415 didn't; this leaves about a sixth to spare.
+ * What's cut to fit is said in full after the agent's instructions, which don't count against it.
+ */
+export const ANTIGRAVITY_TOOL_BYTES = 52_000;
 
 /** Where Antigravity keeps its sign-in when the desktop has no keyring, under a home. */
 export const ANTIGRAVITY_TOKEN = ['.gemini', 'antigravity-cli', 'antigravity-oauth-token'] as const;

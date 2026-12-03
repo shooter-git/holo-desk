@@ -7,7 +7,8 @@
  * with HOLO_URL (the server), HOLO_JOB (the job), HOLO_JOB_TOKEN_FILE (where the job token is; the
  * token itself is never in the environment or argv) and HOLO_MIDDLE_C ("C3" or "C4", the studio's
  * note naming). With HOLO_MCP_READY_FILE, it writes that (empty) file when a harness first says
- * `initialize`: how the runner knows a harness that doesn't say so started it (Antigravity).
+ * `initialize`: how the runner knows a harness that doesn't say so started it (Antigravity). With
+ * HOLO_TOOL_BYTES, its tool list is made to fit that many bytes (`listTools`: Antigravity's).
  *
  * stdout carries JSON-RPC only: anything else printed goes to stderr. Changes run one at a time, in
  * the order they were called; reading runs alongside. It exits when stdin closes.
@@ -19,10 +20,11 @@ import { fileURLToPath } from 'node:url';
 import { format } from 'node:util';
 import type { MiddleC } from '@holo/session';
 import { ApiError, httpJobApi } from './api.ts';
-import { check, toJsonSchema } from './args.ts';
+import { check } from './args.ts';
 import { dropProviderKeys } from './harness/env.ts';
 import { FINISHED_FILE } from './harness/workspace.ts';
-import { describeTool, newMemory, type Tool, type ToolContext, ToolError, type ToolResult } from './tools/common.ts';
+import { listTools } from './tool-list.ts';
+import { newMemory, type Tool, type ToolContext, ToolError, type ToolResult } from './tools/common.ts';
 import { TOOLS } from './tools/index.ts';
 
 /**
@@ -61,6 +63,11 @@ export interface ServerOptions {
   version?: string;
   /** Where the server's own notes go (stderr), never the protocol. */
   log?: (line: string) => void;
+  /**
+   * The most its tool list may come to, in bytes, for a harness that keeps only so much of one
+   * (`listTools`); none: the tools' own descriptions, in full.
+   */
+  toolBytes?: number;
   /** Called on each `initialize`: a harness has started the server and is talking to it. */
   onInitialize?: () => void;
   /** Called when a call of finish goes through (not when it's refused): the turn has its reply. */
@@ -170,13 +177,7 @@ export function createServer(opts: ServerOptions): Server {
       case 'ping':
         return reply(id, {});
       case 'tools/list':
-        return reply(id, {
-          tools: tools.map((t) => ({
-            name: t.name,
-            description: describeTool(t, ctx.middleC),
-            inputSchema: toJsonSchema(t.args),
-          })),
-        });
+        return reply(id, { tools: listTools(tools, ctx.middleC, opts.toolBytes).listed });
       case 'tools/call':
         return call(id, params);
       // anything else (Claude's server/discover probe, resources/*, prompts/*) isn't offered
@@ -285,10 +286,13 @@ async function main(): Promise<void> {
       err(`can't mark the turn finished: ${e instanceof Error ? e.message : String(e)}`);
     }
   };
+  // the most its tool list may come to, when the harness keeps only so much of one (the runner knows it)
+  const toolBytes = Number(process.env.HOLO_TOOL_BYTES);
   await serveStdio({
     tools: TOOLS,
     ctx,
     version: VERSION,
+    ...(Number.isInteger(toolBytes) && toolBytes > 0 ? { toolBytes } : {}),
     log: err,
     write: (t) => void protocol(t),
     onFinish,

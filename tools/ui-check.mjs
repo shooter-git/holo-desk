@@ -572,8 +572,11 @@ function keyFits() {
   const dialog = document.querySelector('.dialog');
   const box = dialog?.getBoundingClientRect();
   if (!dialog || !box) return ['Settings isn’t open'];
-  const field = dialog.querySelector('.harness-key-add input[type="password"]');
+  const field = dialog.querySelector('.harness-key-add input.harness-key-input');
   if (!field) return ['adding a key shows no field'];
+  // never a password field (browsers offer to save those, and sync them), and the key shown as dots
+  if (field.type === 'password') out.push('the key’s field is a password field: browsers offer to save the key');
+  if (getComputedStyle(field).webkitTextSecurity !== 'disc') out.push('the key’s field shows the key, not dots');
   for (const el of dialog.querySelectorAll(
     '.harness-key-add input, .harness-key-add button, .harness-uses .btn, .harness-key-acts .btn',
   )) {
@@ -1745,7 +1748,7 @@ function agentViews(page, layout, finger, running) {
       const add = page.getByRole('button', { name: 'Add a Gemini API key' });
       await add.scrollIntoViewIfNeeded();
       await press(add);
-      await page.locator('.harness-key-add input[type="password"]').waitFor();
+      await page.locator('.harness-key-add input.harness-key-input').waitFor();
       await page.locator('.harness-key-add').scrollIntoViewIfNeeded();
     },
     () => page.keyboard.press('Escape'),

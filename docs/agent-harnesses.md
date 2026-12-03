@@ -1168,8 +1168,9 @@ real API.
   sign-in in it, that file saying the key's service, the key in its environment), and lists Gemini's models
   only (seen, even for a wrong key: the list isn't the key's to refuse). So a key's run takes Gemini models
   only (`keyModel`; a model its listing doesn't have is left out, as for any run, and the key's default
-  runs). On a key its run's home gets no sign-in (the plan's token isn't linked in) and its environment no
-  keyring (`DBUS_SESSION_BUS_ADDRESS`, `keyDrop`), so the key is all it has to run on, whatever a version's
+  runs). On a key its run's home gets no sign-in (the plan's token isn't linked in, and a link a run on
+  the plan left in the same conversation's home is taken out; the plan's next run links it again) and its
+  environment no keyring (`DBUS_SESSION_BUS_ADDRESS`, `keyDrop`), so the key is all it has to run on, whatever a version's
   settings precedence (on Windows the keyring is Credential Manager, reached without a variable: there
   `modelProvider` is what makes it the key). `-p /usage` on a key answers `not available with a Gemini API key; see
   https://aistudio.google.com/usage for the key's usage` (exit 2): there are no limits to show. One that

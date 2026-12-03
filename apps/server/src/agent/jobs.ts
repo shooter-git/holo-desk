@@ -208,6 +208,11 @@ export interface AgentJob {
    */
   quiet: NodeJS.Timeout | null;
   calls: number;
+  /**
+   * Its model has done something this go (a tool call, a line under the bar): one that never did by the
+   * time it goes quiet never answered, which is said so (its model's service may be busy).
+   */
+  answered: boolean;
   /** Its runner holds it until another has finished: it isn't quiet, and its ceiling hasn't begun. */
   queued: boolean;
   /** What the line under the bar said while it was held (it goes as the job starts). */
@@ -576,6 +581,17 @@ export function chooseText(name: string, info: HarnessInfo, model: string, effor
   // (where it's chosen: the song's own choice is the line at the top of the agent's page, not Settings')
   const choose = `${what} for ${name} ${own ? OWN_CHOICE : 'in Settings › Agent'}`;
   return gone.length ? `${name} no longer offers ${gone.join(' or ')}: choose ${choose}` : `Choose ${choose}`;
+}
+
+/**
+ * Why a job that had started was stopped for its quiet: it went quiet, or, when its model never did
+ * anything all that time (no tool call, no line under the bar), that its model didn't answer. A model
+ * whose service is overloaded is such a one: its harness waits on it (and retries) saying nothing.
+ */
+export function quietText(job: Pick<AgentJob, 'answered' | 'harness' | 'model'>, idle: string): string {
+  if (job.answered) return `It went quiet for ${idle}`;
+  const model = job.model ? `“${job.model}”` : `${HARNESS_NAMES[job.harness]}’s model`;
+  return `${model} didn’t answer in ${idle}: its service may be busy`;
 }
 
 /** Where a song's own choice is changed, as a refusal says it. */
@@ -1420,6 +1436,7 @@ export class Jobs implements AgentHooks {
         dropped: null,
         quiet: null,
         calls: 0,
+        answered: false,
         queued: false,
         ceiling,
         ending: false,
@@ -2064,7 +2081,7 @@ export class Jobs implements AgentHooks {
       // (one never heard from at all hasn't started: a runner that doesn't say it holds a job, busy
       // with other songs' jobs)
       const started = job.view.state !== 'waiting';
-      this.end(job, 'failed', started ? `It went quiet for ${idle}` : `It didn’t start in ${idle}`, true);
+      this.end(job, 'failed', started ? quietText(job, idle) : `It didn’t start in ${idle}`, true);
     }, this.limits.idleMs);
     job.quiet.unref?.();
   }
@@ -2163,6 +2180,7 @@ export class Jobs implements AgentHooks {
     this.heard(job);
     switch (msg.type) {
       case 'agent-progress':
+        job.answered = true;
         job.view.state = 'running';
         job.view.line = oneLine(String(msg.line ?? ''), 200);
         this.reachedSession(job);
@@ -2513,6 +2531,7 @@ export class Jobs implements AgentHooks {
    */
   toolCall(job: AgentJob): () => void {
     job.calls++;
+    job.answered = true;
     this.heard(job);
     let open = true;
     return () => {
@@ -2835,6 +2854,7 @@ export class Jobs implements AgentHooks {
   /** A line under the bar while the agent works (nothing once the job is over). */
   progress(job: AgentJob, line: string): void {
     if (!isLive(job) || job.ending) return;
+    job.answered = true;
     this.heard(job);
     job.view.state = 'running';
     job.view.line = oneLine(line, 200);
@@ -3275,6 +3295,7 @@ function jobFromTurn(
     dropped: null,
     quiet: null,
     calls: 0,
+    answered: false,
     queued: false,
     ceiling: 0,
     ending: false,

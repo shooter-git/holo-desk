@@ -253,8 +253,10 @@ export const ANTIGRAVITY_TOKEN = ['.gemini', 'antigravity-cli', 'antigravity-oau
  * Ready a private home for Antigravity: its folder, a link to the sign-in file in the user's own home
  * (read by Antigravity, never by HO[LO]: with a keyring it isn't used at all), and its last update check
  * marked now, so it doesn't update itself in the background (it looks at most every 15 minutes).
+ * `realHome` null, for a run on an API key: no sign-in in it, and none left from a run on the plan before
+ * (the same conversation's home serves both), so the key is all it has to run on.
  */
-export function antigravityHome(home: string, realHome: string): void {
+export function antigravityHome(home: string, realHome: string | null): void {
   const dir = privateDir(join(home, '.gemini', 'antigravity-cli'));
   privateDir(join(home, '.gemini'));
   privateDir(home);
@@ -262,7 +264,7 @@ export function antigravityHome(home: string, realHome: string): void {
   try {
     // made again each time: a sign-in renewed in here may have replaced the link with a file
     rmSync(link, { force: true });
-    symlinkSync(join(realHome, ...ANTIGRAVITY_TOKEN), link);
+    if (realHome !== null) symlinkSync(join(realHome, ...ANTIGRAVITY_TOKEN), link);
   } catch {
     // no links here (Windows without the right): a keyring's sign-in still works
   }

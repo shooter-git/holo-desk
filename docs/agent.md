@@ -797,8 +797,11 @@ of the stretch `played` asked for); `length` is ms (null while still held).
    - the requester's device is removed, or the agent is turned off;
    - it goes quiet for 15 minutes (`idleMs`): no tool call, no line under the bar, no message from its
      runner about it. A tool call under way (a render, a measurement) counts until it answers, so a
-     long one never makes a job quiet. "It went quiet for 15 minutes"; "It didn’t start in 15 minutes"
-     for one never heard from. A job its runner says it holds (`agent-queued`) isn't quiet: it waits
+     long one never makes a job quiet. "It went quiet for 15 minutes"; "“gemini-4-neon” didn’t answer in
+     15 minutes: its service may be busy" for one whose model never called a tool or said a line all that
+     time (a model's service overloaded: its harness waits on it, and retries, saying nothing; Try again
+     and Continue with… are under it as for any failure); "It didn’t start in 15 minutes" for one never
+     heard from. A job its runner says it holds (`agent-queued`) isn't quiet: it waits
      its turn however long, and its quiet starts as it does;
    - it reaches its ceiling, however busy it is, against a run that never ends: 2 hours (`clockMs`), 3
      for a scan preset (`scanClockMs`), counted from when it starts (not while its runner holds it).

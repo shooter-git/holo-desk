@@ -24,6 +24,8 @@ import {
 } from '../src/harness/antigravity.ts';
 import { GIT_ENV } from '../src/harness/env.ts';
 import type { HarnessId, RunEvent } from '../src/harness/types.ts';
+import { ANTIGRAVITY_TOOL_BYTES } from '../src/harness/workspace.ts';
+import { listTools } from '../src/tool-list.ts';
 import { TOOLS } from '../src/tools/index.ts';
 import {
   alive,
@@ -696,6 +698,8 @@ describe('Antigravity: a sealed run', () => {
     expect(holo.env.HOLO_MCP_READY_FILE).toBe(join(j.workspace, '.holo-mcp-ready'));
     // HO[LO]'s tools are told how big a picture may be: a bigger one never reaches Antigravity's model
     expect(holo.env.HOLO_PICTURE_BYTES).toBe('9000');
+    // and how much their list may come to: past what Antigravity keeps of one, its model loses the largest
+    expect(holo.env.HOLO_TOOL_BYTES).toBe(String(ANTIGRAVITY_TOOL_BYTES));
     expect(Object.keys(holo.tools)).toEqual(TOOLS.map((t) => t.name));
     expect(Object.values(holo.tools).every((t) => (t as { eager: boolean }).eager === true)).toBe(true);
     expect(statSync(join(j.workspace, '.agents', 'mcp_config.json')).mode & 0o777).toBe(0o600);
@@ -704,7 +708,10 @@ describe('Antigravity: a sealed run', () => {
     expect(agent).toContain('\nexcludeDefaultComponents: true\n');
     expect(agent).toContain('\ntools: []\n');
     expect(agent).toContain('\nsubagent: false\n');
-    expect(agent.endsWith('---\n# Rules\nWork on the open song only.\n')).toBe(true);
+    // the instructions, then what the tool list cut short, in full (the server lists them to that limit)
+    const { details } = listTools(TOOLS, 'C4', ANTIGRAVITY_TOOL_BYTES);
+    expect(details).toContain('\n### finish\n');
+    expect(agent.endsWith(`---\n# Rules\nWork on the open song only.\n\n${details}\n`)).toBe(true);
     // the private home: the sign-in by a link, the update check marked done
     expect(readlinkSync(join(home, '.gemini', 'antigravity-cli', 'antigravity-oauth-token'))).toBe(
       join(s.home, '.gemini', 'antigravity-cli', 'antigravity-oauth-token'),

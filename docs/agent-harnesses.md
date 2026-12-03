@@ -947,6 +947,29 @@ got the `[Resource offloaded …]` line and said it had no way to look.
   model reports it instead of guessing. Should Antigravity lower the limit, the model is back to
   `[Resource offloaded …]` lines: it says it can't see the pictures.
 
+**It keeps only so much of a tool list.** Its MCP tools' definitions share a budget (its
+`customization_token_budget`, the server's; no setting changes it), and past it Antigravity sets the largest
+aside, to be found on demand. The sealed agent has none of the built-in tools that find them, so they're
+gone for the model. Seen on 1.5.23 (2026-12-03), when HO[LO]'s 48 tools had grown to 80 KB: the model was
+given 45, without `audio_notes`, `finish` and `measure`, the three largest. With no `finish` it ended every
+turn in its own chat, and asked again for `finish`, answered there again: the user saw its last words,
+cut short. Measured with a stand-in server listing HO[LO]'s exact tools (compact JSON bytes, summed):
+
+- 61,605 bytes fitted, 66,415 didn't; four tools, the three largest among them, all fitted (a budget for
+  the whole list, the largest set aside first, not a limit per tool);
+- the same three went with the agent's instructions cut to a line (they don't count against it), on a new
+  conversation, and with Claude Sonnet as with Gemini 4 Neon (whatever the model);
+- marking tools `_meta: {"antigravity/alwaysLoad": true}` in `tools/list` changed nothing.
+
+So HO[LO]'s server lists Antigravity's tools to fit 52,000 bytes (`HOLO_TOOL_BYTES`:
+`ANTIGRAVITY_TOOL_BYTES`, a sixth under what fitted; `listTools` in packages/agent/src/tool-list.ts): the
+descriptions that save the most are cut to their lead (first sentence, and the next while it's short), then,
+only if that isn't enough, the argument notes that save the most. What was cut is said in full in "Tools in
+detail", which the runner puts after the instructions in the agent's own file (`withToolDetails`); both
+sides compute it from the same tools, middle C and limit. On 1.5.23 that gave all 48 tools, and the model
+called `finish`. A test fails should HO[LO]'s tools outgrow the limit with every cut made. Every other
+harness gets the tools' own descriptions, whole.
+
 **Signed out.** `agy models` says "Please sign in to view available models" at once (exit 1). A print-mode
 run doesn't: it starts its browser sign-in and waits, silently, with nothing on stdout or stderr (its log
 says "triggering interactive OAuth"). So the probe runs only once `models` lists, the server refuses a

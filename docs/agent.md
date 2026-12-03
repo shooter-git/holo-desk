@@ -584,7 +584,8 @@ agent's other traffic uses the existing `state`, `played`, `ack`, `transport`, `
   effort. `reply`, the harness's last chat message, stands as the reply only when
   the agent never called `finish`, even once asked for it (below, "End of the turn"). It's often markdown, so it's made plain first (`plainReply` in
   `apps/server/src/agent/plain.ts`): its markup goes, paragraphs, headings, list items and table rows
-  keep a line each, and past 600 characters it's cut at the end of a sentence, with "…".
+  keep a line each, and past 4,000 characters (`LAST_WORDS_CHARS`: the whole answer, short of a runaway
+  one; the conversation scrolls) it's cut at the end of a sentence, with "…".
 - `agent-failed {job, error, fresh?, usage?, why?, resets?}` (`usage` as for `agent-done`: a failed turn used what it
   used). `fresh: true`: the harness's model service refused the
   conversation itself, and the thread's next request starts a new conversation (below, "Ending early").

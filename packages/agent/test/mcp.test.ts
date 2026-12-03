@@ -7,7 +7,9 @@ import { join, resolve } from 'node:path';
 import { applyOps, describeProject, newProject, type Op, type Project } from '@holo/session';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { fakeJobApi } from '../src/api.ts';
+import { ANTIGRAVITY_TOOL_BYTES } from '../src/harness/workspace.ts';
 import { createServer as createMcp } from '../src/mcp.ts';
+import { listTools } from '../src/tool-list.ts';
 import { newMemory, type Tool } from '../src/tools/common.ts';
 import { TOOLS } from '../src/tools/index.ts';
 
@@ -483,6 +485,25 @@ describe('the MCP server in process', () => {
     expect(limited[1]?.data).toBe(little);
     expect(limited[0]?.text).toContain('A picture was left out');
     expect(limited[0]?.text).toContain('up to 9 KB');
+  });
+
+  it('lists its tools whole, or made to fit a harness’s limit on the list (Antigravity’s)', async () => {
+    const list = async (toolBytes?: number) => {
+      const server = createMcp({
+        tools: TOOLS,
+        ctx: { api: fakeJobApi(newProject('P')), middleC: 'C4', memory: newMemory() },
+        ...(toolBytes ? { toolBytes } : {}),
+      });
+      const answer = (await server.handle(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }))) as {
+        result: { tools: unknown[] };
+      };
+      return answer.result.tools;
+    };
+    expect(await list()).toEqual(listTools(TOOLS, 'C4').listed);
+    const fitted = await list(ANTIGRAVITY_TOOL_BYTES);
+    expect(fitted).toEqual(listTools(TOOLS, 'C4', ANTIGRAVITY_TOOL_BYTES).listed);
+    expect(fitted).not.toEqual(await list());
+    expect(fitted).toHaveLength(TOOLS.length);
   });
 
   it('answers a batch of requests together', async () => {

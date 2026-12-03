@@ -34,6 +34,7 @@ import {
   type RunUsage,
   tokens,
 } from '../limits.ts';
+import { listTools, withToolDetails } from '../tool-list.ts';
 import { TOOLS } from '../tools/index.ts';
 import {
   type AdapterOptions,
@@ -51,6 +52,7 @@ import { type Captured, candidates, capture, findBinary, home, plain, windowsDir
 import type { AuthStatus, Harness, Job } from './types.ts';
 import {
   ANTIGRAVITY_AGENT,
+  ANTIGRAVITY_TOOL_BYTES,
   antigravityAgent,
   antigravityFiles,
   antigravityHome,
@@ -712,10 +714,13 @@ export function antigravitySpec(o: { startupMs?: number } = {}): Spec {
     installerWget: 'wget -qO- https://antigravity.google/cli/install.sh | bash',
     installerWindows: 'irm https://antigravity.google/cli/install.ps1 | iex',
     prepare(ctx, job) {
+      // its tools listed to fit what it keeps of a list (HO[LO]'s server is told the same limit), and what
+      // that cut short said in full after the instructions
+      const { details } = listTools(TOOLS, job.middleC, ANTIGRAVITY_TOOL_BYTES);
       const files = antigravityFiles(
         job.workspace,
         serverFor(ctx, job),
-        job.instructions,
+        withToolDetails(job.instructions, details),
         TOOLS.map((t) => t.name),
       );
       // on a key, no sign-in is in its home (one a run on the plan left is taken out), nor the keyring's

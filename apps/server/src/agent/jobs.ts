@@ -556,6 +556,12 @@ const LIVE: ReadonlySet<JobState> = new Set(['waiting', 'running']);
 /** What a runner says of a job it's working on (not of one that just ended). */
 const STILL_AT_IT: ReadonlySet<string> = new Set(['agent-queued', 'agent-started', 'agent-progress', 'agent-session']);
 const isLive = (job: AgentJob) => LIVE.has(job.view.state);
+/**
+ * The most of a harness's last words that stand as the reply when its agent never called finish (cut at
+ * a sentence): its whole answer, short of a runaway one.
+ */
+export const LAST_WORDS_CHARS = 4000;
+
 const HARNESS_NAMES: Record<HarnessId, string> = {
   claude: 'Claude Code',
   codex: 'Codex',
@@ -2198,9 +2204,10 @@ export class Jobs implements AgentHooks {
       case 'agent-done':
         this.used(job, msg.usage);
         // the harness's last words stand as the reply when the agent never called finish: what it
-        // said in its own chat, often markdown, made plain for the bar
+        // said in its own chat, often markdown, made plain for the bar, and whole (the conversation
+        // scrolls; a reply cut at a finish's 600 characters hid most of what it said)
         if (job.view.reply === undefined && typeof msg.reply === 'string') {
-          const said = plainReply(msg.reply, 600);
+          const said = plainReply(msg.reply, LAST_WORDS_CHARS);
           if (said) job.view.reply = said;
         }
         void this.turnDone(job);

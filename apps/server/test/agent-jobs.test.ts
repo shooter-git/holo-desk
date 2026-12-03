@@ -6,6 +6,7 @@ import {
   briefWarnings,
   chooseText,
   type Jobs,
+  LAST_WORDS_CHARS,
   LIMITS_EVERY_MS,
   LOOK_EVERY_MS,
   parseHarnessEvent,
@@ -1823,12 +1824,20 @@ describe('what the harness step needs', () => {
       view: { blocks: view, versions: {} },
     });
 
-    // at most 600 characters
+    // whole, past a finish's 600 characters (the conversation scrolls), up to a runaway one's 4,000
     const other = await song('Other');
     studio(token, other.id, 'other tab');
+    const said = Array.from({ length: 12 }, (_, i) => `The cellos follow the guitar's low line in bar ${i + 9}.`).join(
+      ' ',
+    );
     const third = await start({ project: other.id, text: 'Strings' });
-    run.say({ type: 'agent-done', job: third.job, reply: 'y'.repeat(900) });
+    run.say({ type: 'agent-done', job: third.job, reply: said });
     await waitFor(() => status(desk, third.job)?.state === 'done');
-    expect(String(status(desk, third.job)?.reply)).toHaveLength(600);
+    expect(said.length).toBeGreaterThan(600);
+    expect(status(desk, third.job)?.reply).toBe(said);
+    const fourth = await start({ project: other.id, text: 'Strings again' });
+    run.say({ type: 'agent-done', job: fourth.job, reply: 'y'.repeat(5000) });
+    await waitFor(() => status(desk, fourth.job)?.state === 'done');
+    expect(String(status(desk, fourth.job)?.reply)).toHaveLength(LAST_WORDS_CHARS);
   });
 });

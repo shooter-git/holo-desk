@@ -102,7 +102,7 @@ import {
   unstack,
 } from '../app/stack-actions.ts';
 import { type AppState, type CycleFrom, store, useApp } from '../app/store.ts';
-import { rowId, rowsSong, stackRow, trackRows } from '../app/track-rows.ts';
+import { rowId, rowNumbers, rowsSong, stackRow, trackRows } from '../app/track-rows.ts';
 import { engine } from '../audio/engine.ts';
 import { audioFiles } from '../audio/files.ts';
 import { library } from '../audio/samples.ts';
@@ -1136,8 +1136,8 @@ interface Draw {
   automation: { params: Record<string, string>; preview: LanePreview | null } | null;
   /** A phone's rail has no room for the names: each lane carries its own (drawLaneNames). */
   names: boolean;
-  /** With them, each track's place in the song where View › Track numbers is on. */
-  numbers: number[] | null;
+  /** With them, each track's place in the song where View › Track numbers is on (none for a stack's header). */
+  numbers: (number | null)[] | null;
 }
 
 interface RegionPreview {
@@ -1346,7 +1346,7 @@ function drawLaneNames(
   trackHeight: number,
   w: number,
   h: number,
-  numbers: number[] | null,
+  numbers: (number | null)[] | null,
 ) {
   const v = tracksView;
   const room = Math.min(220, w * 0.6);
@@ -1361,7 +1361,8 @@ function drawLaneNames(
       ctx.fillStyle = 'rgba(18, 20, 24, 0.62)';
       ctx.fillRect(0, y, w, trackHeight - 1);
     }
-    let name = numbers ? `${numbers[i]}  ${t.name}` : t.name;
+    const number = numbers?.[i];
+    let name = number ? `${number}  ${t.name}` : t.name;
     while (name.length > 1 && ctx.measureText(name).width > room) name = `${name.slice(0, -2)}…`;
     const top = y + band;
     ctx.fillStyle = 'rgba(11, 13, 16, 0.78)';
@@ -1826,7 +1827,7 @@ export function TracksArea() {
           automation: s.automationView ? { params: s.autoParam, preview: lanePreview.current } : null,
           names: phone,
           // (each track's place in the whole song, whatever View leaves out of the list)
-          numbers: phone && s.show.trackNumbers ? p.tracks.map((t) => (s.project?.tracks.indexOf(t) ?? -1) + 1) : null,
+          numbers: phone && s.show.trackNumbers ? rowNumbers(s.project, p) : null,
         });
       const rctx = prepare(rulerCanvas.current, rulerSize.w, rulerSize.h, true);
       // (the Arrangement lane names the markers: the ruler doesn't say them twice)
@@ -2757,7 +2758,8 @@ export function TracksArea() {
         )}
         <div ref={playhead} className="playhead" />
         <div ref={laneTip} className="lane-tip" />
-        {project.tracks.every((t) => t.regions.length === 0) && (
+        {/* (the song's own tracks: a closed stack's row stands in for its tracks and has no regions of its own) */}
+        {song?.tracks.every((t) => t.regions.length === 0) && (
           <div className="empty-hint">
             <div>
               {isTouch()

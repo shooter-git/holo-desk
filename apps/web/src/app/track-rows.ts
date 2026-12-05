@@ -109,6 +109,15 @@ export function rowsSong(project: Project, show: Show): Project {
   return song;
 }
 
+/**
+ * Each of the pane's rows' place among the song's tracks, from 1, for View › Track numbers: null for
+ * a stack's header, which is no track of the song's and has no number.
+ */
+export function rowNumbers(song: Pick<Project, 'tracks'>, pane: Pick<Project, 'tracks'>): (number | null)[] {
+  const place = new Map(song.tracks.map((t, i) => [t, i + 1]));
+  return pane.tracks.map((t) => place.get(t) ?? null);
+}
+
 // ---- dragging a row to a new place ----
 
 /**

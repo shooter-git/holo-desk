@@ -114,7 +114,7 @@ function over(x: number, w: number): number {
   return (x + w / 2) ** 2 / (2 * w);
 }
 
-function transfer(type: string, params: Record<string, number>): Transfer {
+function transfer(type: string, params: Record<string, number>, settings?: Record<string, string>): Transfer {
   const lo = type === 'limiter' || type === 'clipper' ? -30 : -60;
   const hi = 6;
   const n = 133;
@@ -124,8 +124,9 @@ function transfer(type: string, params: Record<string, number>): Transfer {
   const v = (id: string) => paramValue(type, params, id);
   let mark = 0;
   if (type === 'charcomp') {
-    outputs.set(compressorCurve(params, inputs));
-    const s = compShape(params);
+    // (a Table circuit may draw a song's own curve: settings.curve)
+    outputs.set(compressorCurve(params, inputs, settings));
+    const s = compShape(params, settings);
     inputs.forEach((x, i) => {
       reductions[i] = reduction(s, x);
     });
@@ -177,7 +178,10 @@ export function DynamicsView({ target, plugin, width }: { target: string; plugin
   const bar = useRef<HTMLDivElement>(null);
   const text = useRef<HTMLSpanElement>(null);
   const size = Math.min(DYN_H, width - 70);
-  const tf = useMemo(() => transfer(plugin.type, plugin.params), [plugin.type, plugin.params]);
+  const tf = useMemo(
+    () => transfer(plugin.type, plugin.params, plugin.settings),
+    [plugin.type, plugin.params, plugin.settings],
+  );
   const tfRef = useRef(tf);
   tfRef.current = tf;
   useLayoutEffect(() => {

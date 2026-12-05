@@ -90,6 +90,8 @@ const TEXT_SETTINGS: Record<string, string> = {
   replacer: '"kit": the kit it plays, "pack/Instrument name" or "synth:Analog Machine" (none: the Drum Synth)',
   wow: '"curve": one of the song\'s audio files (aud_…) to follow as its drift instead of making its own',
   tape: '"center": "left,right", a fixed center taken off its saturated sound',
+  charcomp:
+    '"curve" (Table circuit): its own gain curve, a gain in dB at each decibel of level, comma separated, the last at Curve Top over the threshold (2 to 101 points; none: Ratio and Knee)',
 };
 
 /** The name of the track or bus a plugin listens to, if it has a side chain set. */
@@ -145,6 +147,7 @@ const TEXT_KEYS: Record<string, RegExp> = {
   replacer: /^kit$/,
   wow: /^curve$/,
   tape: /^center$/,
+  charcomp: /^curve$/,
 };
 
 /** The text settings given for a plugin, checked: only the ones its type has. */

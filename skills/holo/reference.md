@@ -67,9 +67,14 @@ shelf, 3 bell, 4 notch, 5 band pass, 6 high shelf, 7 high cut, with `f`, `g`, `q
 EQ: `lc`/`hc` cuts with `…On`, `…Freq`, `…Slope` 0–5 for 6–48 dB an octave and `…Q`; `ls`/`hs`
 shelves and bells `p1`–`p4` with `…On`, `…Freq`, `…Gain`, `…Q`; `propQ` 0 off, 1–3 light to strong,
 4–6 the same narrowing cuts three times as much; `output`), `compressor` (`detector` 0 log, 1
-linear), `charcomp` (Character Compressor: `circuit` 0 clean, 1 FET, 2 VCA, 3 opto; `threshold`,
-`ratio`, `attack`, `release`, `knee` %, `detector` 0 peak, 1 RMS, `makeup`, `autoGain`, `saturation`
-0 off, 1 soft, 2 hard, 3 clip, `limiter` with `limit` dB, `mix`), `gate`, `softener` (Transient
+linear), `charcomp` (Character Compressor: `circuit` 0 clean, 1 FET, 2 VCA, 3 opto, 4 table, 5 feedback;
+`threshold`, `ratio`, `attack`, `release`, `knee` %, `detector` 0 peak, 1 RMS, `makeup`, `autoGain`,
+`saturation` 0 off, 1 soft, 2 hard, 3 clip, `limiter` with `limit` dB, `mix`; table and feedback:
+`release2` ms (table: once the reduction is light, feedback: while still over; 0 is Release's own),
+table: `detTime` ms (the detector's fall or average, 0 the level as it comes), a song's own curve in
+`settings.curve` (gains in dB at each decibel of level, comma separated, the last at `curveTop` dB over
+the threshold), feedback: `cell` 0 exponential, 1 power with `cellPower`, `cellFloor` dB (−60 none);
+Ratio sets its slope just over the threshold), `gate`, `softener` (Transient
 Softener), `clipper` (Clipper: `drive`, `ceiling` dB, `softness` %, `oversample` 0 off, 1 2×, 2 4×,
 `output`; before a limiter), `limiter` (`knee` dB: 0 hard), `space` (Convolution Reverb), `shimmer`, `reverb`, `roomreverb`
 (Room Reverb: `size` m, `walls` 3–8, `decay` s with `lowDecay`/`highDecay` % of it and `crossover`,

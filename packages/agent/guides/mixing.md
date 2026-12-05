@@ -111,7 +111,11 @@ Settings:
 - Parallel compression keeps the hit and lifts the detail: `compressor.mix` or `charcomp.mix` 30–60 %.
 
 The Character Compressor's circuits: Opto is smooth (voices, bass), FET fast and bold (drums, voices
-with attitude), VCA clean and punchy (buses), Clean the most transparent.
+with attitude), VCA clean and punchy (buses), Clean the most transparent. Table and Feedback are set
+by the numbers, to match a compressor whose curve and times are known: Table reads its gain from a
+table (Ratio and Knee, or a song's own curve in `settings.curve`) and eases it in linear terms
+(`charcomp.detTime` 0 follows the waveform, which thickens low notes); Feedback hears its own output
+through a gain cell (`charcomp.cell`, `charcomp.cellPower`, `charcomp.cellFloor`).
 
 Other dynamics:
 - The Transient Shaper changes attack and sustain whatever the level: `transient.attack` +20 to +40 %

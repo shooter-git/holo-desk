@@ -193,9 +193,20 @@ doesn't answer, the take stays there and is sent again by itself (while the song
 next time it's opened), then placed where it was played; the notice that says so has a button to
 save a copy as a WAV file.
 
-Input monitoring (the headphones button on an audio track) plays the input through the track and its
-plugins, which adds that same round trip to what you hear. For singing or playing with no delay at
-all, use your audio interface's own direct monitoring and leave HO[LO]'s off.
+Input monitoring (the headphones button on an audio track's header, or on its Input slot in the
+Mixer) plays the input through the track, its effects and its pan, which adds that same round trip to
+what you hear. Takes are recorded without the effects, so they can still be changed afterwards. For
+singing or playing with no delay at all, use your audio interface's own direct monitoring and leave
+HO[LO]'s off. Bluetooth headphones add far more delay than wired ones: too much to sing or play along to.
+
+With **Automatic input monitoring** (Settings › Audio, on by default), an armed track with monitoring on
+lets you hear the input while the song is stopped or recording, and the take instead of the input while
+you play it back. Turn it off to hear the input whenever monitoring is on, to play along with the song
+without recording. A track that's monitored but not armed is always heard.
+
+An armed track's input level shows whether or not you hear it: as a line along the foot of its Input
+slot in the Mixer (what the take records, with a red mark where it clips), and on the track's meter
+while monitoring is off.
 
 ## One interface, two instruments
 

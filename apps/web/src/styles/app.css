@@ -2645,6 +2645,35 @@ a.btn {
   background: rgb(255 255 255 / 0.18);
 }
 
+/* an audio track's input monitoring, from its Input slot: lit as the track header's is */
+.slot-edit.mon.on {
+  background: var(--solo);
+  color: #1c1505;
+}
+
+.slot-edit:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+/* an audio track's input as it comes in (what a take records): a line along the Input slot's foot */
+.slot.input {
+  position: relative;
+}
+
+.input-level {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 3px;
+  pointer-events: none;
+}
+
+.input-level canvas {
+  display: block;
+}
+
 @media (pointer: coarse) {
   /* The knobs' button is narrow to look at and finger-sized to press (its ::before reaches over the
      slot's edge and a little of the name), so the name beside it has room for its longest words. */

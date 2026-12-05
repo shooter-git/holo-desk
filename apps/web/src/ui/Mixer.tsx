@@ -71,7 +71,7 @@ import { store, useApp } from '../app/store.ts';
 import { trackRows } from '../app/track-rows.ts';
 import { engine } from '../audio/engine.ts';
 import { library, type PackSummary, samplerKnobDefs } from '../audio/samples.ts';
-import { Fader, formatDb, Knob, Meter, PanKnob, startDrag, TAP } from './controls.tsx';
+import { Fader, formatDb, InputLevel, Knob, Meter, PanKnob, startDrag, TAP } from './controls.tsx';
 import { Fm6Window } from './Fm6Window.tsx';
 import { DelayView, DynamicsView, PresetButton, ReverbView, STUDIO_BANDS, StudioEqView } from './FxViews.tsx';
 import { prepare, useFrame, useSize } from './frame.ts';
@@ -101,7 +101,7 @@ import { SampleWindow } from './SampleWindow.tsx';
 import { useScrollCue } from './scroll-cue.ts';
 import { pastSlop, upDownOnly } from './slop.ts';
 import { pluginPlace, slotName, stripRows } from './strips.ts';
-import { inputLabel, instrumentLabel, instrumentMenu, PowerChip } from './Tracks.tsx';
+import { inputLabel, instrumentLabel, instrumentMenu, MONITOR_TITLE, PowerChip, toggleMonitor } from './Tracks.tsx';
 import { Floating, Setting, useViewport } from './window.tsx';
 
 function pluginsOf(kind: 'audio' | 'midi'): PluginDef[] {
@@ -290,12 +290,23 @@ export const Strip = memo(function Strip({
         {track?.kind === 'audio' && show.stripInstrument && (
           <div className="section">
             <span className="label">Input</span>
-            <div
-              className={`slot instrument${track.audioInput?.monitor ? ' monitoring' : ''}`}
-              title="The input it records (the Inspector chooses it)"
-            >
+            <div className="slot instrument input" title="The input it records (the Inspector chooses it)">
               <span className="grow">{inputLabel(track)}</span>
-              {track.audioInput?.monitor && <Headphones size={12} />}
+              <button
+                type="button"
+                className={`slot-edit mon${track.audioInput?.monitor ? ' on' : ''}`}
+                title={MONITOR_TITLE}
+                aria-label={`${track.name}: input monitoring`}
+                aria-pressed={!!track.audioInput?.monitor}
+                disabled={!!track.inactive}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleMonitor(track);
+                }}
+              >
+                <Headphones size={12} />
+              </button>
+              {!track.inactive && (track.armed || track.audioInput?.monitor) && <InputLevel id={track.id} />}
             </div>
           </div>
         )}

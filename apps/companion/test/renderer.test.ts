@@ -463,6 +463,29 @@ describe('the companion’s renderer', () => {
     expect(fake.inputs).toBe(0);
   });
 
+  it('sends the inputs’ levels back with the meters while a track listens, heard or not', () => {
+    const fake = new FakeNative();
+    const posts: FromCompanion[] = [];
+    const r = new Renderer(fake, (m) => posts.push(m));
+    r.receive({ type: 'open', exclusive: true });
+    const num = studio(r, 48000);
+    const lastState = () => posts.findLast((m) => m.type === 'state');
+    // armed, not monitored: the input (0.5 from the fake device) is in its channel's place, for the channels there are
+    r.receive({ type: 'inputs', tracks: [{ num, input: 0, channels: 1, monitor: false, record: true }] });
+    fake.want = 128 * 16;
+    r.tick(0);
+    const listening = lastState();
+    expect(listening?.type === 'state' && listening.inputs?.length).toBe(6);
+    expect(listening?.type === 'state' && listening.inputs?.[num * 2]).toBeCloseTo(0.5, 6);
+    expect(loud(fake.written)).toBe(0);
+    // no track listens: none
+    r.receive({ type: 'inputs', tracks: [] });
+    fake.want = 128 * 16;
+    r.tick(0);
+    const quiet = lastState();
+    expect(quiet?.type === 'state' && 'inputs' in quiet).toBe(false);
+  });
+
   it('opens the device again when the system’s default output changes (or the device goes)', () => {
     const fake = new FakeNative();
     const posts: FromCompanion[] = [];

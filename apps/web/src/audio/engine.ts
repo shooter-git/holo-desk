@@ -24,12 +24,14 @@ import {
   type GraphSpec,
   graphKits,
   type ImpulseSource,
+  INPUT_AT,
+  INPUT_FLOATS,
   type InputSpec,
   impulseBuffers,
   instrumentSpec,
   isPlanned,
-  METER_CHANNELS,
   METER_FLOATS,
+  METERS_LENGTH,
   type MonitorMode,
   meterTicks,
   mixChanges,
@@ -201,7 +203,7 @@ export class AudioEngine {
   /** HO[LO] Engine plays (this context then only decodes, at the companion's rate). */
   remote = false;
   private ring: Int32Array | null = null;
-  private meters: Float32Array<ArrayBufferLike> = new Float32Array(METER_CHANNELS * METER_FLOATS);
+  private meters: Float32Array<ArrayBufferLike> = new Float32Array(METERS_LENGTH);
   private transport: Float64Array<ArrayBufferLike> = new Float64Array(TRANSPORT_FLOATS);
   private nums = new Map<string, number>();
   private nextNum = 1;
@@ -336,6 +338,10 @@ export class AudioEngine {
   private sentInputs = '';
   /** The track list the inputs were last worked out from. */
   private inputTracks: Project['tracks'] | null = null;
+  /** Automatic monitoring (on this device): an armed track's monitored input isn't heard while the song plays back. */
+  private autoMonitor = true;
+  /** Armed tracks not monitored, by id: their meters show their input (nothing else would show it). */
+  private unheardInputs = new Map<string, number>();
   private inputDevice = '';
   private inputStream: MediaStream | null = null;
   private inputSource: MediaStreamAudioSourceNode | null = null;
@@ -383,7 +389,7 @@ export class AudioEngine {
       this.port = companion;
       companion.onmessage = (msg) => this.onMessage(msg);
       this.ring = null;
-      this.meters = new Float32Array(METER_CHANNELS * METER_FLOATS);
+      this.meters = new Float32Array(METERS_LENGTH);
       this.transport = new Float64Array(TRANSPORT_FLOATS);
       // (HO[LO] Engine renders ahead on its own threads, laid out by itself, from what it's sent)
       this.stallsSeen = 0;
@@ -414,7 +420,7 @@ export class AudioEngine {
     let transport: SharedArrayBuffer | null = null;
     if (shared) {
       ring = new SharedArrayBuffer(RING_INTS * 4);
-      meters = new SharedArrayBuffer(METER_CHANNELS * METER_FLOATS * 4);
+      meters = new SharedArrayBuffer(METERS_LENGTH * 4);
       transport = new SharedArrayBuffer(TRANSPORT_FLOATS * 8);
       this.ring = new Int32Array(ring);
       this.meters = new Float32Array(meters);
@@ -522,6 +528,12 @@ export class AudioEngine {
       // (HO[LO] Engine sends the open window's readings apart from the meters; none: the window has none)
       if (msg.scope) this.meters.set(msg.scope.subarray(0, SCOPE_FLOATS), SCOPE_AT);
       else if (msg.meters.length <= SCOPE_AT) this.meters[SCOPE_AT] = 0;
+      // the inputs' levels: with the meters, apart from them (HO[LO] Engine's), or none (no track listens)
+      if (msg.inputs) {
+        const inputs = msg.inputs.subarray(0, this.meters.length - INPUT_AT);
+        this.meters.set(inputs, INPUT_AT);
+        this.meters.fill(0, INPUT_AT + inputs.length);
+      } else if (msg.meters.length <= INPUT_AT) this.meters.fill(0, INPUT_AT);
     } else if (msg.type === 'error') {
       for (const fn of this.errorListeners) fn(msg.message);
     } else if (msg.type === 'recorded') {
@@ -1473,9 +1485,14 @@ export class AudioEngine {
           channels: t.audioInput?.channels ?? 1,
           monitor: t.audioInput?.monitor ?? false,
           record: t.armed,
+          auto: this.autoMonitor,
         }));
+      this.unheardInputs.clear();
+      for (const t of project.tracks)
+        if (t.kind === 'audio' && !t.inactive && t.armed && !t.audioInput?.monitor)
+          this.unheardInputs.set(t.id, this.numOf(t.id));
       const key = specs
-        .map((s) => `${s.num}:${s.input}:${s.channels}:${s.monitor ? 1 : 0}:${s.record ? 1 : 0}`)
+        .map((s) => `${s.num}:${s.input}:${s.channels}:${s.monitor ? 1 : 0}:${s.record ? 1 : 0}:${s.auto ? 1 : 0}`)
         .join(' ');
       if (key !== this.sentInputs) {
         this.post({ type: 'inputs', tracks: specs });
@@ -1523,6 +1540,19 @@ export class AudioEngine {
     this.inputSource = null;
     for (const t of this.inputStream?.getTracks() ?? []) t.stop();
     this.inputStream = null;
+  }
+
+  /**
+   * Automatic monitoring, on this device: an armed track's monitored input is heard while the song is
+   * stopped or recording, and its takes (not the input) while it plays back. Off: the input is heard
+   * whenever it's monitored.
+   */
+  setAutoMonitor(on: boolean): void {
+    if (on === this.autoMonitor) return;
+    this.autoMonitor = on;
+    // (worked out again, and sent if the audio thread has them)
+    this.inputTracks = null;
+    if (this.project && this.port) this.syncInputs(this.project);
   }
 
   /** The input audio tracks record from ('' = the system's default). */
@@ -2085,6 +2115,29 @@ export class AudioEngine {
     out[0] = at < 0 ? 0 : (this.meters[at] ?? 0);
     out[1] = at < 0 ? 0 : (this.meters[at + 1] ?? 0);
     out[2] = at < 0 ? 0 : (this.meters[at + 2] ?? 0);
+    return out;
+  }
+
+  /**
+   * What a channel's meter shows: its sound as meterInto reads it, and an armed track's input on top
+   * while it isn't monitored (unheard, nothing else would show it).
+   */
+  shownMeterInto(id: string, out: [number, number, number]): [number, number, number] {
+    this.meterInto(id, out);
+    const num = this.unheardInputs.get(id);
+    if (num === undefined) return out;
+    const at = INPUT_AT + num * INPUT_FLOATS;
+    out[0] = Math.max(out[0], this.meters[at] ?? 0);
+    out[1] = Math.max(out[1], this.meters[at + 1] ?? 0);
+    return out;
+  }
+
+  /** A track's input as it comes in, heard or not (what a take records): peak left and right, read into the caller's array. */
+  inputLevelInto(id: string, out: [number, number]): [number, number] {
+    const num = this.nums.get(id);
+    const at = num === undefined ? -1 : INPUT_AT + num * INPUT_FLOATS;
+    out[0] = at < 0 ? 0 : (this.meters[at] ?? 0);
+    out[1] = at < 0 ? 0 : (this.meters[at + 1] ?? 0);
     return out;
   }
 

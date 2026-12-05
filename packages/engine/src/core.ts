@@ -44,10 +44,14 @@ import {
   EVENT_SIZE,
   type FromWorklet,
   type GraphSpec,
+  INPUT_AT,
+  INPUT_FLOATS,
   type InputSpec,
   type InstrumentSpec,
   METER_CHANNELS,
   METER_FLOATS,
+  METER_STRIPS,
+  METERS_LENGTH,
   type MeterSpan,
   type MixChange,
   type PluginSpec,
@@ -109,6 +113,8 @@ const SWAP_AGREE = 0.9;
  * recording's sound clicks.
  */
 const TRANSPORT_FADE_S = 0.015;
+/** A monitored input comes in or goes out (monitoring switched, automatic monitoring at a play or a stop) over this, seconds. */
+const MONITOR_FADE_S = 0.01;
 /** No voices (what a track's transport tail holds when it has none). */
 const NO_VOICES: Sounding[] = [];
 const METER_FALL = 0.9939; // about 20 dB a second at 48 kHz, 128-frame blocks
@@ -891,6 +897,8 @@ class TrackNode extends Strip {
   auditionNextFollows = false;
   part: PartRuntime | null = null;
   input: InputSpec | null = null;
+  /** How much of the input is heard through the track, 0 to 1: it moves to where monitoring is over MONITOR_FADE_S. */
+  monitorGain = 0;
   capture: Capture | null = null;
   instKey = '';
   /** What each instrument was made from (a synth whose knobs move is told, not made again). */
@@ -1000,11 +1008,13 @@ export class EngineCore implements Host {
   private ring: Int32Array | null = null;
   private meters: Float32Array | null = null;
   private transport: Float64Array | null = null;
-  private fallbackMeters = new Float32Array(METER_CHANNELS * METER_FLOATS);
+  private fallbackMeters = new Float32Array(METERS_LENGTH);
   private fallbackTransport = new Float64Array(TRANSPORT_FLOATS);
   private liveQueue: number[] = [];
   private playing = false;
   private recording = false;
+  /** Some track listens to the input (armed or monitoring). */
+  private listening = false;
   private pos = 0;
   private cycle = { on: false, start: 0, end: 0, wrap: false };
   private tempo: TempoSegment[];
@@ -1308,9 +1318,15 @@ export class EngineCore implements Host {
         break;
       }
       case 'inputs':
+        this.listening = msg.tracks.length > 0;
         for (const t of this.trackOrder) {
           const spec = msg.tracks.find((x) => x.num === t.num) ?? null;
           if (t.capture && !spec?.record) this.finishCapture(t);
+          // (no longer listening: its input's level goes, and it's heard again from silence)
+          if (t.input && !spec) {
+            this.clearInputLevel(t);
+            t.monitorGain = 0;
+          }
           t.input = spec;
           if (spec?.record && this.recording && !t.capture) this.beginCapture(t);
         }
@@ -2436,14 +2452,69 @@ export class EngineCore implements Host {
     if (t.input && this.inputOf(t, input)) {
       const { inA, inB } = this;
       if (t.capture) this.record(t, inA, inB, n);
-      if (t.input.monitor) {
-        for (let i = 0; i < n; i++) {
-          t.l[i] = (t.l[i] as number) + (inA[i] as number);
-          t.r[i] = (t.r[i] as number) + (inB[i] as number);
-        }
-      }
-    }
+      this.inputLevel(t, inA, inB, n);
+      this.monitorInput(t, inA, inB, n);
+    } else if (t.input) this.inputLevel(t, null, null, n);
     t.run(n);
+  }
+
+  /**
+   * Whether a track's input is heard through it now: monitored, and (automatic monitoring, an armed
+   * track) not while the song plays back without recording, when its takes are heard instead.
+   */
+  private hearsInput(spec: InputSpec): boolean {
+    if (!spec.monitor) return false;
+    return !(spec.auto && spec.record && this.playing && !this.recording);
+  }
+
+  /** The input into the track where it's heard, coming in and going out over MONITOR_FADE_S. */
+  private monitorInput(t: TrackNode, inA: Float32Array, inB: Float32Array, n: number): void {
+    const to = t.input && this.hearsInput(t.input) ? 1 : 0;
+    let g = t.monitorGain;
+    if (g === 0 && to === 0) return;
+    if (g === 1 && to === 1) {
+      for (let i = 0; i < n; i++) {
+        t.l[i] = (t.l[i] as number) + (inA[i] as number);
+        t.r[i] = (t.r[i] as number) + (inB[i] as number);
+      }
+      return;
+    }
+    const step = 1 / Math.max(1, MONITOR_FADE_S * this.sr);
+    for (let i = 0; i < n; i++) {
+      g = to === 1 ? Math.min(1, g + step) : Math.max(0, g - step);
+      t.l[i] = (t.l[i] as number) + (inA[i] as number) * g;
+      t.r[i] = (t.r[i] as number) + (inB[i] as number) * g;
+    }
+    t.monitorGain = g;
+  }
+
+  /**
+   * A track's input as it comes in, heard or not (what a take records), into the meters after the
+   * channels': its peaks this block, falling as the meters do. No input this block: falling.
+   */
+  private inputLevel(t: TrackNode, inA: Float32Array | null, inB: Float32Array | null, n: number): void {
+    const m = this.meters ?? this.fallbackMeters;
+    const at = INPUT_AT + t.num * INPUT_FLOATS;
+    if (t.num >= METER_STRIPS || at + 1 >= m.length) return;
+    let pl = 0;
+    let pr = 0;
+    if (inA && inB)
+      for (let i = 0; i < n; i++) {
+        const a = Math.abs(inA[i] as number);
+        const b = Math.abs(inB[i] as number);
+        if (a > pl) pl = a;
+        if (b > pr) pr = b;
+      }
+    m[at] = Math.max(pl, (m[at] as number) * METER_FALL);
+    m[at + 1] = Math.max(pr, (m[at + 1] as number) * METER_FALL);
+  }
+
+  private clearInputLevel(t: TrackNode): void {
+    const m = this.meters ?? this.fallbackMeters;
+    const at = INPUT_AT + t.num * INPUT_FLOATS;
+    if (t.num >= METER_STRIPS || at + 1 >= m.length) return;
+    m[at] = 0;
+    m[at + 1] = 0;
   }
 
   private destOf(s: Strip): Strip {
@@ -3470,7 +3541,9 @@ export class EngineCore implements Host {
     tr[5] = this.lastCmd;
     tr[6] = this.latency;
     if (!this.transport && (!this.split || this.split.self < 0) && ++this.sendCounter % 8 === 0) {
-      this.post({ type: 'state', transport: this.fallbackTransport.slice(), meters: this.fallbackMeters.slice() });
+      // (the inputs' levels only while a track listens to the input: short of them, the studio has none)
+      const meters = this.listening ? this.fallbackMeters.slice() : this.fallbackMeters.slice(0, INPUT_AT);
+      this.post({ type: 'state', transport: this.fallbackTransport.slice(), meters });
     }
   }
 }

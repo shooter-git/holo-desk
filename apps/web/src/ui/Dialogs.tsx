@@ -605,6 +605,31 @@ function InputPicker() {
   );
 }
 
+/** How a monitored input is heard while the song plays back, on this device. */
+function MonitoringSetting() {
+  const auto = useApp((s) => s.autoMonitor);
+  return (
+    <div className="vstack" style={{ gap: 4 }}>
+      <label className="hstack">
+        <input
+          type="checkbox"
+          checked={auto}
+          onChange={(e) => {
+            store.set({ autoMonitor: e.target.checked });
+            engine.setAutoMonitor(e.target.checked);
+          }}
+        />
+        Automatic input monitoring
+      </label>
+      <span className="muted" style={{ fontSize: 11 }}>
+        On an armed track with input monitoring on, you hear the input while the song is stopped or recording, and the
+        take when you play it back. Off, you hear the input whenever monitoring is on, to play along without recording.
+        Wear wired headphones: through Bluetooth, you hear yourself too late to sing or play along.
+      </span>
+    </div>
+  );
+}
+
 function RoundTrip() {
   const saved = useApp((s) => s.roundTrip);
   const [state, setState] = useState<string | null>(null);
@@ -816,6 +841,7 @@ function AudioSettings() {
       <EngineLink />
       <OutputPicker />
       <InputPicker />
+      <MonitoringSetting />
       <LatencyReadout />
       <DspReadout />
       <RoundTrip />

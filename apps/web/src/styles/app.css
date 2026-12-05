@@ -3161,7 +3161,11 @@ button.list-item {
   white-space: nowrap;
 }
 
-/* a song's name (and its piece) beside its full date and time; a long name gives way, not the date */
+/* a song's row: its name (a quiet line under it), when it was saved, short, and its ⋯; a long name
+   gives way, not the date */
+.song-row {
+  gap: 10px;
+}
 .song-row > svg {
   flex-shrink: 0;
 }
@@ -3187,8 +3191,9 @@ button.list-item {
 }
 .song-name {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 1px;
   min-width: 0;
 }
 .song-name > * {
@@ -3197,34 +3202,30 @@ button.list-item {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.song-name > .chip {
-  flex-shrink: 0;
+.song-name > .strong {
+  font-weight: 550;
+}
+.song-name > .muted {
+  font-size: 0.88em;
+}
+.song-row > .meta {
+  flex: none;
+  margin-left: 0;
+}
+.song-row .song-more {
+  flex: none;
+  margin-right: -6px;
+  color: var(--text-3);
+}
+/* Move to the bin? asked on the row: its buttons beside the words, the name giving way */
+.song-row .song-asking {
+  flex: none;
+  gap: 6px;
 }
 
-/* on a phone the date goes under the name, so the name keeps the row's width */
-@media (max-width: 600px) {
-  .song-row {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    grid-auto-flow: column;
-    grid-auto-columns: auto;
-    column-gap: 8px;
-    row-gap: 1px;
-    text-align: left;
-  }
-  .song-row > * {
-    grid-row: 1 / span 2;
-  }
-  .song-row > .song-name {
-    grid-row: 1;
-    grid-column: 2;
-  }
+@media (pointer: coarse) {
   .song-row > .meta {
-    grid-row: 2;
-    grid-column: 2;
-    margin-left: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    font-size: 12px;
   }
 }
 
@@ -3593,32 +3594,15 @@ button.list-item {
   max-width: 200px;
 }
 
-.dialog footer .new-song {
-  flex: 0 1 auto;
-  min-width: 0;
-}
-
-/* On an upright phone the Songs dialog's actions wrap: each line is filled edge to edge (they left
-   ragged ends, pushed to the right), and a new song has a line of its own. */
-[data-layout="phone-portrait"] .dialog.songs footer > .btn {
-  flex: 1 1 auto;
-}
-
-[data-layout="phone-portrait"] .dialog.songs footer > .grow {
-  display: none;
-}
-
-[data-layout="phone-portrait"] .dialog.songs footer .new-song {
-  flex: 1 1 100%;
-}
-
-[data-layout="phone-portrait"] .dialog.songs footer .new-song .input {
-  max-width: none;
-}
-
 /* Settings keeps one size from tab to tab, so the tabs stay where they are as the pages change */
 .dialog.settings {
   height: min(82dvh, 660px);
+}
+
+/* Songs keeps its height as a search narrows the list or a group folds: the search field stays under
+   the finger typing in it */
+.dialog.songs {
+  height: min(82dvh, 760px);
 }
 
 /* its tabs: one strip under the title, in the title's band; where it's too narrow it scrolls sideways */
@@ -3853,7 +3837,8 @@ button.list-item {
     padding-bottom: var(--safe-bottom);
     animation: sheet 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
   }
-  .dialog.settings {
+  .dialog.settings,
+  .dialog.songs {
     height: 92dvh;
   }
   /* the tabs share the width, and keep their own where they need more: it scrolls then (a phone held
@@ -4005,6 +3990,24 @@ button.list-item {
   margin: 4px 6px;
   border: 0;
   background: var(--line-2);
+}
+
+.menu .item.danger {
+  color: #ffb3ba;
+}
+
+.menu .item.danger:hover,
+.menu .item.danger:focus-visible {
+  background: #5a1f27;
+  color: white;
+}
+
+/* a quiet line at a menu's foot (a song's dates), not pressed */
+.menu .note {
+  padding: 5px 9px 3px;
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 1.4;
 }
 
 .menu .heading {
@@ -9025,23 +9028,188 @@ html[data-layout^="phone"] .view-item kbd {
   background: color-mix(in srgb, var(--danger) 16%, transparent);
 }
 
-/* ---- the Songs dialog's groups: your own songs, then each experience's ---- */
+/* ---- the Songs dialog: the open song on top, then the groups (your own songs, each artist with
+   their albums inside, each experience's), each folded or open with a line of its own ---- */
 
-.song-group {
-  margin-bottom: 14px;
+/* the search over every group, its glass inside the field */
+.song-search {
+  position: relative;
+  margin: 0 0 12px;
 }
 
+.song-search svg {
+  position: absolute;
+  top: 50%;
+  left: 10px;
+  width: 15px;
+  height: 15px;
+  transform: translateY(-50%);
+  color: var(--text-3);
+  pointer-events: none;
+}
+
+.song-search .input {
+  width: 100%;
+  padding-left: 32px;
+}
+
+/* the open song: its name, where it's filed, and Export; lit as the open song's row is */
+.song-open {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 9px 10px 9px 12px;
+  border: 1px solid rgb(var(--accent-rgb) / 0.28);
+  border-radius: 9px;
+  background: linear-gradient(90deg, rgb(var(--accent-rgb) / 0.2), rgb(var(--accent-rgb) / 0.05));
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.song-open > svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--accent);
+}
+
+.song-open-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.song-open-text > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.song-open-text > .strong {
+  font-size: 1.1em;
+  font-weight: 650;
+}
+
+.song-open-text > .meta {
+  color: var(--text-2);
+}
+
+.song-open > .btn {
+  flex: none;
+}
+
+.song-group {
+  margin-bottom: 8px;
+}
+
+/* a group's line: pressed, it folds or opens the group; its count at the end */
 .song-group-head {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  min-height: 26px;
-  margin-bottom: 6px;
+  gap: 6px;
+  width: 100%;
+  min-height: 30px;
+  padding: 0 2px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.song-group-head:hover {
+  background: var(--hi);
+}
+
+.song-group-head > svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--text-3);
+}
+
+.song-group-head > .muted {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.song-group-head .count {
+  flex: none;
+  margin-left: auto;
+  padding: 0 8px;
+  color: var(--text-3);
+}
+
+@media (pointer: coarse) {
+  .song-group-head {
+    min-height: 38px;
+  }
 }
 
 .song-group-title {
+  flex: none;
+  max-width: 70%;
+  overflow: hidden;
   font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.song-group > .engine-badge {
+  margin: 0 0 6px 2px;
+}
+
+/* an album inside its artist: a thin line over its songs */
+.song-album {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 24px;
+  padding: 0 10px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.25);
+  background: var(--bg-1);
+  color: var(--text-2);
+  font-size: 0.9em;
+  font-weight: 600;
+}
+
+.song-album > svg {
+  flex: none;
+  color: var(--text-3);
+}
+
+.song-album > span:not(.count) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.song-album .count {
+  margin-left: auto;
+  color: var(--text-3);
+  font-weight: 450;
+}
+
+@media (pointer: coarse) {
+  .song-album {
+    min-height: 30px;
+  }
+}
+
+/* a heading of the list's own: Experiences, or how many songs a search found */
+.song-section {
+  display: block;
+  margin: 14px 2px 4px;
+}
+
+.song-search + datalist + datalist + .song-section {
+  margin-top: 0;
 }
 
 /* ---------- Export stems: what the host would make, before it's asked ---------- */
@@ -9138,92 +9306,235 @@ html[data-layout^="phone"] .view-item kbd {
   color: var(--warn);
 }
 
-/* the open song's bounces, nested under its row: one folded line, and opened, a row for each, set
-   in from the songs and quieter than them (the open song's mark runs down beside them) */
-.song-bounces {
-  border-bottom: 1px solid rgba(0, 0, 0, 0.25);
-  background: rgb(var(--accent-rgb) / 0.05);
-  box-shadow: inset 2px 0 0 var(--accent);
+/* a sheet over Songs (the open song's Export, New): up from the bottom on a phone, in the middle on a
+   bigger screen, the songs dimmed behind it */
+.songs-sheet-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  background: rgba(3, 4, 6, 0.5);
+  animation: fade 0.15s ease-out;
 }
 
-.song-bounces .list-item {
-  padding-left: 34px;
-  border-bottom: 0;
-  font-size: 12px;
+.songs-sheet {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  z-index: 2;
+  width: min(460px, calc(100vw - 32px));
+  max-height: min(82dvh, 720px);
+  overflow-y: auto;
+  padding: 12px 14px 16px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-l);
+  background: var(--bg-2);
+  box-shadow: var(--shadow);
+  transform: translate(-50%, -50%);
+  animation: fade 0.15s ease-out;
+  overscroll-behavior: contain;
 }
 
-.song-bounces .bounces-head {
-  min-height: 26px;
-  color: var(--text-2);
+.songs-sheet:focus {
+  outline: none;
 }
 
-.song-bounces .bounces-head > svg {
-  flex-shrink: 0;
-  margin-left: -20px;
-}
-
-.song-bounces .bounces-all {
-  min-height: 26px;
-}
-
-@media (pointer: coarse) {
-  .song-bounces .bounces-head,
-  .song-bounces .bounces-all {
-    min-height: 40px;
+@media (max-width: 700px) {
+  .songs-sheet {
+    top: auto;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    max-height: calc(100dvh - var(--safe-top) - 24px);
+    padding-bottom: calc(18px + var(--safe-bottom));
+    border-bottom: 0;
+    border-radius: 16px 16px 0 0;
+    transform: none;
+    animation: sheet 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
   }
 }
 
-/* a bounce's row isn't pressed itself: its buttons are */
-.song-bounces .bounce-row:hover {
+.songs-sheet-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.songs-sheet-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.songs-sheet-title h3 {
+  margin: 0;
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.songs-sheet-title .label {
+  display: block;
+}
+
+.songs-sheet > .label {
+  display: block;
+  margin: 12px 2px 6px;
+}
+
+.songs-sheet .label-more {
+  margin-left: 8px;
+  font-weight: 450;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+/* an action in a sheet: its icon, what it is, a line on what it makes */
+.list-item.song-action {
+  gap: 12px;
+  min-height: 46px;
+  padding: 7px 10px;
+}
+
+.song-action > svg {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  color: var(--text-2);
+}
+
+.song-action > .song-action-more {
+  width: 15px;
+  height: 15px;
+  color: var(--text-3);
+}
+
+.song-action-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.song-action-text > .muted {
+  font-size: 0.9em;
+  line-height: 1.3;
+}
+
+@media (pointer: coarse) {
+  .list-item.song-action {
+    min-height: 56px;
+  }
+}
+
+/* a bounce kept on the host: what it's of, when, how long and how big, and its two buttons */
+.song-kept {
+  gap: 10px;
+}
+
+.song-kept > svg,
+.song-kept > .btn {
+  flex: none;
+}
+
+.song-kept .song-action-text > * {
+  overflow-wrap: anywhere;
+}
+
+.list-item.song-kept:hover {
   background: none;
 }
 
-.song-bounces .bounce-row .btn {
-  flex-shrink: 0;
-}
-
 /* the question a delete asks takes the row; on a narrow one its buttons go under the words */
-.song-bounces .bounce-row.asking {
+.song-kept.asking {
   flex-wrap: wrap;
 }
 
-.song-bounces .bounce-row.asking .grow {
+.song-kept.asking .grow {
   flex: 1 1 180px;
   min-width: 0;
 }
 
-/* on a phone a bounce's details (when, how long, how big) take a second line rather than be cut */
-@media (max-width: 600px) {
-  .song-bounces .song-row > .meta {
-    white-space: normal;
+.song-kept.asking .hstack {
+  flex: none;
+  gap: 6px;
+  margin-left: auto;
+}
+
+/* New: the name, where it goes, Create; Import apart, under a line */
+.songs-sheet .input.song-new-name {
+  width: 100%;
+  margin-top: 6px;
+}
+
+.song-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.song-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 3px 11px;
+  overflow: hidden;
+  border: 1px solid var(--line-3);
+  border-radius: var(--radius-pill);
+  background: var(--bg-3);
+  color: var(--text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.song-chip svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+}
+
+.song-chip.on {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: rgb(var(--accent-rgb) / 0.2);
+  color: var(--text);
+}
+
+@media (pointer: coarse) {
+  .song-chip {
+    min-height: 36px;
   }
 }
 
-/* the search over every group, above them */
-.song-search {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 12px;
+.btn.song-create {
+  width: 100%;
+  margin-top: 14px;
 }
 
-.song-search .input {
-  flex: 1 1 auto;
-  min-width: 0;
+.song-or {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 16px 0 10px;
+  color: var(--text-3);
+  font-size: 0.9em;
+}
+
+.song-or::before,
+.song-or::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line-2);
 }
 
 .song-group-note {
   margin: -2px 0 6px;
   font-size: 11px;
-}
-
-/* a song group's own new-song field, under its head */
-.song-group .new-song {
-  margin: 0 0 8px;
-}
-
-.song-group .new-song .input {
-  flex: 1 1 160px;
 }
 
 /* whose song this is, and its buttons: on a narrow screen the buttons go under the words */
@@ -9276,7 +9587,9 @@ html[data-layout^="phone"] .view-item kbd {
   .talk-row .chev,
   .toast,
   .plugin-window.sheet,
-  .sheet-scrim {
+  .sheet-scrim,
+  .songs-sheet,
+  .songs-sheet-scrim {
     animation: none;
   }
   .btn,

@@ -1,37 +1,66 @@
 /**
- * The songs, grouped: your own, then each album (or artist) you gave some, then each experience's,
- * with the engine each experience builds with; and a search across them all.
+ * Songs: the open song on top, with Export (its bounce, its stems, its file, MIDI and score, and the
+ * bounces kept on the host); then the songs, grouped: your own, each artist (their albums inside), each
+ * album by no one said, then each experience's, with the engine each experience builds with. A group
+ * folds, as this device last left it. A search finds songs across them all, in one list. A new song
+ * and an import are behind the dialog's New.
  */
 import {
   AudioLines,
+  Check,
   ChevronDown,
   ChevronRight,
   Disc3,
   Download,
+  Ellipsis,
   FileMusic,
+  FileText,
   FolderOpen,
   History,
+  Music2,
   Package,
   Pencil,
   Plus,
   Search,
+  Share,
   Trash2,
+  Upload,
+  X,
 } from 'lucide-react';
-import { type KeyboardEvent, useEffect, useState } from 'react';
+import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import {
   bounceClock,
+  bounceSong,
+  createProject,
   deleteListedBounce,
+  exportMidi,
+  exportScore,
+  exportSong,
+  IMPORT_ACCEPT,
+  importMidiFile,
   openPiece,
   openProject,
   renameSong,
   saveListedBounce,
 } from '../app/actions.ts';
 import { agent, songSigns, useAgent } from '../app/agent.ts';
-import { api, type Creation, type ProjectRow } from '../app/api.ts';
+import { api, type Creation, type CreationPiece, type ProjectRow } from '../app/api.ts';
 import { diskSize } from '../app/disk-size.ts';
 import { type ListedBounce, songBounces } from '../app/host-bounce.ts';
-import { engineBadge, groupSongs, type SongGroup, searchSongs, songDetailNames } from '../app/songs.ts';
-import { toast, useApp } from '../app/store.ts';
+import {
+  engineBadge,
+  groupCount,
+  groupSongs,
+  isFolded,
+  type SongGroup,
+  searchSongs,
+  shortWhen,
+  songDetailNames,
+  songPlace,
+} from '../app/songs.ts';
+import { store, toast, useApp } from '../app/store.ts';
+import { useFocusInside } from './focus-inside.ts';
+import { type MenuEntry, openMenuAt } from './menu.tsx';
 
 /** Enter or Space on a row that isn't a button (it holds one of its own) acts as a click. */
 function pressable(open: () => void) {
@@ -63,25 +92,59 @@ function SongIcon({ sign }: { sign: 'busy' | 'done' | undefined }) {
   );
 }
 
+type Change = (change: (rows: ListedBounce[]) => ListedBounce[]) => void;
+
+/**
+ * The bounces a song keeps on the host, asked for again when a bounce has just been made; and a way
+ * to change the list here (one deleted goes from it at once).
+ */
+export function useSongBounces(id: string | null): [ListedBounce[], Change] {
+  const [rows, setRows] = useState<ListedBounce[]>([]);
+  const making = useApp((s) => s.bouncing !== null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `making` is why it's asked again
+  useEffect(() => {
+    if (!id) {
+      setRows([]);
+      return;
+    }
+    let stale = false;
+    void songBounces(id).then(
+      (list) => {
+        if (!stale) setRows(list);
+      },
+      () => {
+        if (!stale) setRows([]);
+      },
+    );
+    return () => {
+      stale = true;
+    };
+  }, [id, making]);
+  return [rows, setRows];
+}
+
 export function SongGroups({
   rows,
   creations,
   current,
+  bounces,
   when,
   reload,
+  onExport,
 }: {
   rows: ProjectRow[] | null;
   creations: Creation[];
   current: string | null;
+  /** The open song's bounces kept on the host (its card says how many). */
+  bounces: readonly ListedBounce[];
   when: (iso: string) => string;
   reload: () => void;
+  /** The open song's Export was pressed. */
+  onExport: () => void;
 }) {
   // what the search has so far
   const [query, setQuery] = useState('');
-  // the group (a creation or an album) a new song is being named for, and the name so far
-  const [naming, setNaming] = useState<string | null>(null);
-  const [title, setTitle] = useState('');
-  // the song whose bin button was pressed once: the second press moves it
+  // the song whose Move to the bin was picked: it asks on its row before it goes
   const [binning, setBinning] = useState<string | null>(null);
   // the song being renamed, and its name so far
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -90,31 +153,19 @@ export function SongGroups({
   const [describing, setDescribing] = useState<string | null>(null);
   const [artist, setArtist] = useState('');
   const [album, setAlbum] = useState('');
+  const folds = useApp((s) => s.songFolds);
   // this device's requests to the agent, by song: at work, or replied to and not read
   const signs = songSigns(useAgent((a) => a));
   if (rows === null) return <div className="list-item muted">Loading…</div>;
-  const groups = searchSongs(groupSongs(rows, creations), query);
+  const groups = groupSongs(rows, creations);
+  const hits = searchSongs(groups, query);
   const names = songDetailNames(rows);
-  // a new song for a creation is written into its folder; one for an album is by its artist, on it
-  const newSong = async (g: SongGroup) => {
-    const name = title.trim();
-    if (!name) return;
-    setNaming(null);
-    setTitle('');
-    try {
-      if (g.creation) {
-        const r = await api.newSongFor(g.creation.name, name);
-        toast(`"${r.project.title}" is ${g.creation.title}'s now (${r.path})`);
-        await openProject(r.project.id);
-      } else if (g.kind === 'album') {
-        const p = await api.create(name);
-        await api.setDetails(p.id, { artist: g.artist, album: g.album });
-        await openProject(p.id);
-      }
-    } catch (err) {
-      toast(err instanceof Error ? err.message : String(err), 'error', 8000);
-    }
-  };
+  const open = rows.find((r) => r.id === current);
+  const openGroup = groups.find(
+    (g) => g.songs.some((r) => r.id === current) || g.albums.some((a) => a.songs.some((r) => r.id === current)),
+  );
+  const fold = (g: SongGroup) =>
+    store.set((s) => ({ songFolds: { ...s.songFolds, [g.key]: !isFolded(g, s.songFolds) } }));
   const describe = async (r: ProjectRow) => {
     const tidy = (s: string) => s.trim().replace(/\s+/g, ' ') || null;
     const next = { artist: tidy(artist), album: tidy(album) };
@@ -133,10 +184,248 @@ export function SongGroups({
     if (!name || name === r.title) return;
     if (await renameSong(r.id, name)) reload();
   };
+  // a song's ⋯: rename, its artist and album, the bin; its dates at the foot
+  const entries = (r: ProjectRow): MenuEntry[] => [
+    { heading: r.title },
+    {
+      label: 'Rename',
+      icon: <Pencil size={14} />,
+      onSelect: () => {
+        setBinning(null);
+        setDescribing(null);
+        setNewName(r.title);
+        setRenaming(r.id);
+      },
+    },
+    ...(r.creation
+      ? []
+      : [
+          {
+            label: 'Artist and album',
+            icon: <Disc3 size={14} />,
+            hint: [r.artist, r.album].filter(Boolean).join(' · ') || undefined,
+            onSelect: () => {
+              setBinning(null);
+              setRenaming(null);
+              setArtist(r.artist ?? '');
+              setAlbum(r.album ?? '');
+              setDescribing(r.id);
+            },
+          },
+        ]),
+    'sep',
+    { label: 'Move to the bin', icon: <Trash2 size={14} />, danger: true, onSelect: () => setBinning(r.id) },
+    { note: `Saved ${when(r.modified)} · made ${when(r.created)}` },
+  ];
+  const fieldKeys = (save: () => void, cancel: () => void) => (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') save();
+    else if (e.key === 'Escape') {
+      e.stopPropagation();
+      cancel();
+    }
+  };
+  /** A song's row: its name (and a quiet line under it), when it was saved, and its ⋯. */
+  const songRow = (r: ProjectRow, under: string | null = r.piece) => {
+    const active = current === r.id ? ' active' : '';
+    if (describing === r.id)
+      return (
+        <div key={r.id} className={`list-item renaming details${active}`}>
+          <Disc3 size={16} className="muted" />
+          <input
+            className="input"
+            // biome-ignore lint/a11y/noAutofocus: the fields appear because Artist and album was picked
+            autoFocus
+            list="song-artists"
+            placeholder="Artist"
+            aria-label={`Who ${r.title} is by`}
+            value={artist}
+            onChange={(e) => setArtist(e.target.value)}
+            onKeyDown={fieldKeys(
+              () => void describe(r),
+              () => setDescribing(null),
+            )}
+          />
+          <input
+            className="input"
+            list="song-albums"
+            placeholder="Album"
+            aria-label={`The album ${r.title} is on`}
+            value={album}
+            onChange={(e) => setAlbum(e.target.value)}
+            onKeyDown={fieldKeys(
+              () => void describe(r),
+              () => setDescribing(null),
+            )}
+          />
+          <button type="button" className="btn primary" onClick={() => void describe(r)}>
+            Save
+          </button>
+          <button type="button" className="btn ghost" onClick={() => setDescribing(null)}>
+            Cancel
+          </button>
+        </div>
+      );
+    if (renaming === r.id)
+      return (
+        <div key={r.id} className={`list-item renaming${active}`}>
+          <FileMusic size={16} className="muted" />
+          <input
+            className="input"
+            // biome-ignore lint/a11y/noAutofocus: the field appears because Rename was picked
+            autoFocus
+            aria-label={`A new name for ${r.title}`}
+            value={newName}
+            onFocus={(e) => e.currentTarget.select()}
+            onChange={(e) => setNewName(e.target.value)}
+            onKeyDown={fieldKeys(
+              () => void rename(r),
+              () => setRenaming(null),
+            )}
+          />
+          <button type="button" className="btn primary" disabled={!newName.trim()} onClick={() => void rename(r)}>
+            Rename
+          </button>
+          <button type="button" className="btn ghost" onClick={() => setRenaming(null)}>
+            Cancel
+          </button>
+        </div>
+      );
+    return (
+      // biome-ignore lint/a11y/useSemanticElements: a row with a button of its own (its ⋯) can't be a button itself
+      <div
+        key={r.id}
+        className={`list-item song-row${active}`}
+        role="button"
+        tabIndex={0}
+        aria-current={current === r.id ? 'true' : undefined}
+        onClick={() => void openProject(r.id)}
+        onKeyDown={pressable(() => void openProject(r.id))}
+      >
+        <SongIcon sign={signs.get(r.id)} />
+        <span className="song-name">
+          <span className="strong">{r.title}</span>
+          {under && <span className="muted">{under}</span>}
+        </span>
+        {binning === r.id ? (
+          <span className="hstack song-asking" onClick={(e) => e.stopPropagation()}>
+            <span className="muted">Move to the bin?</span>
+            <button
+              type="button"
+              className="btn danger"
+              onClick={() => {
+                setBinning(null);
+                // (a reply waiting on it has nowhere to be read: its dot goes with the song)
+                void api.remove(r.id).then(() => {
+                  agent.dispatch({ type: 'seen', project: r.id });
+                  reload();
+                });
+              }}
+            >
+              Move
+            </button>
+            <button type="button" className="btn ghost" onClick={() => setBinning(null)}>
+              Keep
+            </button>
+          </span>
+        ) : (
+          <>
+            <span className="meta" title={`Saved ${when(r.modified)} · made ${when(r.created)}`}>
+              {shortWhen(r.modified)}
+            </span>
+            <button
+              type="button"
+              className="btn ghost icon song-more"
+              title="Rename, artist and album, move to the bin"
+              aria-label={`More for ${r.title}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                openMenuAt(e.currentTarget, entries(r));
+              }}
+            >
+              <Ellipsis />
+            </button>
+          </>
+        )}
+      </div>
+    );
+  };
+  /** A piece in an experience's folder, not yet open in the studio: pressed, it opens. */
+  const pieceRow = (g: SongGroup, p: CreationPiece, place?: string) => (
+    <button
+      key={`${g.key}:${p.piece}`}
+      type="button"
+      className="list-item song-row"
+      title="In its folder: pressed, it opens in the studio"
+      onClick={() => void openPiece(g.key, p.piece)}
+    >
+      <FolderOpen size={16} className="muted" />
+      <span className="song-name">
+        <span className="strong">{p.title}</span>
+        <span className="muted">
+          {[place, p.piece, 'in its folder', p.edited > 0 ? `${p.edited} edited` : ''].filter(Boolean).join(' · ')}
+        </span>
+      </span>
+      <span className="meta">{p.modified ? shortWhen(p.modified) : ''}</span>
+    </button>
+  );
+  const groupView = (g: SongGroup) => {
+    const folded = isFolded(g, folds);
+    const badge = engineBadge(g.title, g.creation?.engine ?? null);
+    const count = groupCount(g);
+    // beside its name: how many albums an artist has; an experience's folder, when its title isn't that
+    const about =
+      g.kind === 'artist' && g.albums.length
+        ? g.albums.length === 1
+          ? '1 album'
+          : `${g.albums.length} albums`
+        : g.kind === 'creation' && g.key !== g.title
+          ? g.key
+          : '';
+    return (
+      <section className="song-group" aria-label={g.title}>
+        <button type="button" className="song-group-head" aria-expanded={!folded} onClick={() => fold(g)}>
+          {folded ? <ChevronRight aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
+          <span className="song-group-title">{g.title}</span>
+          {about && <span className="muted">{about}</span>}
+          <span className="count">{count}</span>
+        </button>
+        {!folded && (
+          <>
+            {badge && (
+              <span className="engine-badge" title={badge.detail}>
+                <History size={12} /> {badge.text}
+              </span>
+            )}
+            {g.kind === 'creation' && !g.creation && (
+              <div className="muted song-group-note">Not in the studio's creations folder (HOLO_CREATIONS_DIR).</div>
+            )}
+            <div className="list boxed">
+              {count === 0 && (
+                <div className="list-item muted still">
+                  {g.kind === 'creation' ? (g.creation?.exportHelp ?? 'No songs yet.') : 'No songs yet.'}
+                </div>
+              )}
+              {g.songs.map((r) => songRow(r))}
+              {g.albums.flatMap((a) => [
+                <div key={`${g.key}/${a.album}`} className="song-album">
+                  <Disc3 size={13} aria-hidden="true" />
+                  <span>{a.album}</span>
+                  <span className="count">{a.songs.length}</span>
+                </div>,
+                ...a.songs.map((r) => songRow(r)),
+              ])}
+              {g.pieces.map((p) => pieceRow(g, p))}
+            </div>
+          </>
+        )}
+      </section>
+    );
+  };
+  const experiences = groups.findIndex((g) => g.kind === 'creation');
   return (
     <>
       <div className="song-search">
-        <Search size={14} className="muted" />
+        <Search aria-hidden="true" />
         <input
           className="input"
           type="search"
@@ -153,9 +442,6 @@ export function SongGroups({
           }}
         />
       </div>
-      {query.trim() && groups.length === 0 && (
-        <div className="list-item muted still">No songs match "{query.trim()}".</div>
-      )}
       <datalist id="song-artists">
         {names.artists.map((n) => (
           <option key={n} value={n} />
@@ -166,263 +452,34 @@ export function SongGroups({
           <option key={n} value={n} />
         ))}
       </datalist>
-      {groups.map((g) => {
-        const badge = engineBadge(g.title, g.creation?.engine ?? null);
-        const empty = g.songs.length === 0 && g.pieces.length === 0;
-        // a creation that builds its own music takes new songs into its folder; an album takes them too
-        const takesNew = !!g.creation?.engine || g.kind === 'album';
-        return (
-          <section key={g.key || '-own'} className="song-group" aria-label={g.title}>
-            <div className="song-group-head">
-              <span className={g.kind === 'own' ? 'label' : 'song-group-title'}>{g.title}</span>
-              {g.kind === 'creation' && <span className="muted">{g.key}</span>}
-              {g.kind === 'album' && g.album && g.artist && <span className="muted">{g.artist}</span>}
-              {g.kind === 'album' && !g.album && <span className="muted">no album</span>}
-              {badge && (
-                <span className="engine-badge" title={badge.detail}>
-                  <History size={12} /> {badge.text}
-                </span>
-              )}
-              <span className="grow" />
-              {takesNew && naming !== g.key && (
-                <button
-                  type="button"
-                  className="btn ghost"
-                  title={
-                    g.creation ? `A new song for ${g.title}, written into its songs folder` : `A new song in ${g.title}`
-                  }
-                  onClick={() => {
-                    setNaming(g.key);
-                    setTitle('');
-                  }}
-                >
-                  <Plus size={14} /> New song
-                </button>
-              )}
-            </div>
-            {takesNew && naming === g.key && (
-              <div className="hstack new-song">
-                <input
-                  className="input"
-                  // biome-ignore lint/a11y/noAutofocus: the field appears because New song was pressed
-                  autoFocus
-                  placeholder={g.creation ? `A new song for ${g.title}` : `A new song in ${g.title}`}
-                  aria-label={`The new song's name for ${g.title}`}
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') void newSong(g);
-                    else if (e.key === 'Escape') {
-                      e.stopPropagation();
-                      setNaming(null);
-                    }
-                  }}
-                />
-                <button type="button" className="btn primary" disabled={!title.trim()} onClick={() => void newSong(g)}>
-                  Create
-                </button>
-                <button type="button" className="btn ghost" onClick={() => setNaming(null)}>
-                  Cancel
-                </button>
-              </div>
-            )}
-            {g.kind === 'creation' && !g.creation && (
-              <div className="muted song-group-note">Not in the studio's creations folder (HOLO_CREATIONS_DIR).</div>
-            )}
+      {hits ? (
+        hits.length === 0 ? (
+          <div className="list-item muted still">No songs match "{query.trim()}".</div>
+        ) : (
+          <>
+            <div className="label song-section">{hits.length === 1 ? '1 song' : `${hits.length} songs`}</div>
             <div className="list boxed">
-              {empty && (
-                <div className="list-item muted still">
-                  {g.kind === 'creation' ? (g.creation?.exportHelp ?? 'No songs yet.') : 'No songs yet.'}
-                </div>
+              {hits.map((h) =>
+                h.song
+                  ? songRow(h.song, songPlace(h.song, h.group))
+                  : h.piece && pieceRow(h.group, h.piece, h.group.title),
               )}
-              {g.songs.flatMap((r) => [
-                describing === r.id ? (
-                  <div key={r.id} className={`list-item renaming details${current === r.id ? ' active' : ''}`}>
-                    <Disc3 size={16} className="muted" />
-                    <input
-                      className="input"
-                      // biome-ignore lint/a11y/noAutofocus: the fields appear because Artist and album was pressed
-                      autoFocus
-                      list="song-artists"
-                      placeholder="Artist"
-                      aria-label={`Who ${r.title} is by`}
-                      value={artist}
-                      onChange={(e) => setArtist(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') void describe(r);
-                        else if (e.key === 'Escape') {
-                          e.stopPropagation();
-                          setDescribing(null);
-                        }
-                      }}
-                    />
-                    <input
-                      className="input"
-                      list="song-albums"
-                      placeholder="Album"
-                      aria-label={`The album ${r.title} is on`}
-                      value={album}
-                      onChange={(e) => setAlbum(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') void describe(r);
-                        else if (e.key === 'Escape') {
-                          e.stopPropagation();
-                          setDescribing(null);
-                        }
-                      }}
-                    />
-                    <button type="button" className="btn primary" onClick={() => void describe(r)}>
-                      Save
-                    </button>
-                    <button type="button" className="btn ghost" onClick={() => setDescribing(null)}>
-                      Cancel
-                    </button>
-                  </div>
-                ) : renaming === r.id ? (
-                  <div key={r.id} className={`list-item renaming${current === r.id ? ' active' : ''}`}>
-                    <FileMusic size={16} className="muted" />
-                    <input
-                      className="input"
-                      // biome-ignore lint/a11y/noAutofocus: the field appears because Rename was pressed
-                      autoFocus
-                      aria-label={`A new name for ${r.title}`}
-                      value={newName}
-                      onFocus={(e) => e.currentTarget.select()}
-                      onChange={(e) => setNewName(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') void rename(r);
-                        else if (e.key === 'Escape') {
-                          e.stopPropagation();
-                          setRenaming(null);
-                        }
-                      }}
-                    />
-                    <button
-                      type="button"
-                      className="btn primary"
-                      disabled={!newName.trim()}
-                      onClick={() => void rename(r)}
-                    >
-                      Rename
-                    </button>
-                    <button type="button" className="btn ghost" onClick={() => setRenaming(null)}>
-                      Cancel
-                    </button>
-                  </div>
-                ) : (
-                  // biome-ignore lint/a11y/useSemanticElements: a row with a button of its own (the bin) can't be a button itself
-                  <div
-                    key={r.id}
-                    className={`list-item song-row${current === r.id ? ' active' : ''}`}
-                    role="button"
-                    tabIndex={0}
-                    aria-current={current === r.id ? 'true' : undefined}
-                    onClick={() => void openProject(r.id)}
-                    onKeyDown={pressable(() => void openProject(r.id))}
-                  >
-                    <SongIcon sign={signs.get(r.id)} />
-                    <span className="song-name">
-                      <span className="strong">{r.title}</span>
-                      {r.piece && <span className="muted">{r.piece}</span>}
-                    </span>
-                    <span className="meta" title={`Saved ${when(r.modified)} · created ${when(r.created)}`}>
-                      {when(r.modified)}
-                    </span>
-                    {binning === r.id ? (
-                      <span className="hstack" onClick={(e) => e.stopPropagation()}>
-                        <span className="muted">Move to the bin?</span>
-                        <button
-                          type="button"
-                          className="btn danger"
-                          onClick={() => {
-                            setBinning(null);
-                            // (a reply waiting on it has nowhere to be read: its dot goes with the song)
-                            void api.remove(r.id).then(() => {
-                              agent.dispatch({ type: 'seen', project: r.id });
-                              reload();
-                            });
-                          }}
-                        >
-                          Move
-                        </button>
-                        <button type="button" className="btn ghost" onClick={() => setBinning(null)}>
-                          Keep
-                        </button>
-                      </span>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          className="btn ghost icon"
-                          title="Rename"
-                          aria-label={`Rename ${r.title}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setBinning(null);
-                            setDescribing(null);
-                            setNewName(r.title);
-                            setRenaming(r.id);
-                          }}
-                        >
-                          <Pencil />
-                        </button>
-                        {!r.creation && (
-                          <button
-                            type="button"
-                            className="btn ghost icon"
-                            title="Artist and album"
-                            aria-label={`${r.title}'s artist and album`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setBinning(null);
-                              setRenaming(null);
-                              setArtist(r.artist ?? '');
-                              setAlbum(r.album ?? '');
-                              setDescribing(r.id);
-                            }}
-                          >
-                            <Disc3 />
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="btn ghost icon"
-                          title="Move to the bin"
-                          aria-label={`Move ${r.title} to the bin`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setBinning(r.id);
-                          }}
-                        >
-                          <Trash2 />
-                        </button>
-                      </>
-                    )}
-                  </div>
-                ),
-                // the open song's bounces, under its row: one folded line until it's opened
-                current === r.id && <SongBounces key={`${r.id}:bounces`} id={r.id} title={r.title} when={when} />,
-              ])}
-              {g.pieces.map((p) => (
-                <button
-                  key={p.piece}
-                  type="button"
-                  className="list-item song-row"
-                  onClick={() => void openPiece(g.key, p.piece)}
-                >
-                  <FolderOpen size={16} className="muted" />
-                  <span className="song-name">
-                    <span className="strong">{p.title}</span>
-                    <span className="muted">{p.piece}</span>
-                    {p.edited > 0 && <span className="chip still">{p.edited} edited</span>}
-                  </span>
-                  <span className="meta">in its folder · open · {when(p.modified)}</span>
-                </button>
-              ))}
             </div>
-          </section>
-        );
-      })}
+          </>
+        )
+      ) : (
+        <>
+          {open && openGroup && (
+            <OpenSong row={open} place={songPlace(open, openGroup)} bounces={bounces} onExport={onExport} />
+          )}
+          {groups.map((g, i) => (
+            <Fragment key={g.key || '-own'}>
+              {i === experiences && <div className="label song-section">Experiences</div>}
+              {groupView(g)}
+            </Fragment>
+          ))}
+        </>
+      )}
     </>
   );
 }
@@ -439,39 +496,207 @@ export function bouncesCount(rows: readonly Pick<ListedBounce, 'stems'>[]): stri
     .join(' and ');
 }
 
-/** How many of a song's bounces show, once they're opened, before the rest are asked for. */
+/** The open song, over the groups: its name, where it's filed, and Export. */
+function OpenSong({
+  row,
+  place,
+  bounces,
+  onExport,
+}: {
+  row: ProjectRow;
+  place: string;
+  bounces: readonly ListedBounce[];
+  onExport: () => void;
+}) {
+  const kept = bounces.length ? `${bouncesCount(bounces)} kept` : `saved ${shortWhen(row.modified)}`;
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: a card of words and one button, not a form's set of fields
+    <div className="song-open" role="group" aria-label="The open song">
+      <FileMusic aria-hidden="true" />
+      <span className="song-open-text">
+        <span className="label">Open now</span>
+        <span className="strong">{row.title}</span>
+        <span className="meta">
+          {place} · {kept}
+        </span>
+      </span>
+      <button
+        type="button"
+        className="btn"
+        title="Bounce it to a WAV, make its stems, or save it as a song file, MIDI or a score; and the bounces it keeps on the host"
+        onClick={onExport}
+      >
+        <Share /> Export
+      </button>
+    </div>
+  );
+}
+
+/**
+ * A sheet over Songs (Export, New): up from the bottom on a phone, in the middle on a bigger screen.
+ * The keyboard moves into it while it's up, and back to what opened it after; Escape, its X or a
+ * press beside it puts it away, leaving Songs open.
+ */
+function SongsSheet({
+  label,
+  title,
+  onClose,
+  children,
+}: {
+  label?: string;
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  useFocusInside(box);
+  return (
+    <>
+      {/* (put away on the click, not the press: the songs under it would take the rest of a tap) */}
+      <div className="songs-sheet-scrim" onClick={onClose} />
+      <div
+        ref={box}
+        className="songs-sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-label={label ? `${label} ${title}` : title}
+        tabIndex={-1}
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape') return;
+          e.stopPropagation();
+          onClose();
+        }}
+      >
+        <div className="songs-sheet-head">
+          <div className="songs-sheet-title">
+            {label && <span className="label">{label}</span>}
+            <h3>{title}</h3>
+          </div>
+          <button type="button" className="btn ghost icon" aria-label="Close" onClick={onClose}>
+            <X />
+          </button>
+        </div>
+        {children}
+      </div>
+    </>
+  );
+}
+
+/** One of a sheet's actions: its icon, what it is, a line on what it makes, and › where it opens more. */
+function SheetAction({
+  icon,
+  name,
+  line,
+  more,
+  title,
+  onClick,
+}: {
+  icon: ReactNode;
+  name: string;
+  line: string;
+  more?: boolean;
+  title?: string;
+  onClick: () => void;
+}) {
+  return (
+    <button type="button" className="list-item song-action" title={title} onClick={onClick}>
+      {icon}
+      <span className="song-action-text">
+        <span className="strong">{name}</span>
+        <span className="muted">{line}</span>
+      </span>
+      {more && <ChevronRight className="song-action-more" aria-hidden="true" />}
+    </button>
+  );
+}
+
+/**
+ * Export, for the open song: a bounce or its stems (audio), its song file, MIDI or score (files), and
+ * the bounces it keeps on the host, to save on this device again or delete for good.
+ */
+export function ExportSheet({
+  title,
+  bounces,
+  setBounces,
+  when,
+  onClose,
+}: {
+  title: string;
+  bounces: readonly ListedBounce[];
+  setBounces: Change;
+  when: (iso: string) => string;
+  onClose: () => void;
+}) {
+  return (
+    <SongsSheet label="Export" title={title} onClose={onClose}>
+      <div className="label">Audio</div>
+      <div className="list boxed">
+        <SheetAction
+          icon={<AudioLines aria-hidden="true" />}
+          name="Bounce to WAV"
+          line="24-bit: the whole song, or the cycle when it’s on"
+          title="Render the song (or the cycle) to a 24-bit WAV (Ctrl B)"
+          onClick={() => {
+            store.set({ dialog: null });
+            void bounceSong(true);
+          }}
+        />
+        <SheetAction
+          icon={<Package aria-hidden="true" />}
+          name="Stems"
+          line="A WAV for each track, in one ZIP, made on the host"
+          more
+          onClick={() => store.set({ dialog: 'stems' })}
+        />
+      </div>
+      <div className="label">Files</div>
+      <div className="list boxed">
+        <SheetAction
+          icon={<FileMusic aria-hidden="true" />}
+          name="Song file (.holo)"
+          line="With its recordings and what it plays of your own packs, to open on another computer"
+          title="A big pack of yours from before song files takes a while the first time: its files are read through once"
+          onClick={() => void exportSong()}
+        />
+        <SheetAction
+          icon={<Music2 aria-hidden="true" />}
+          name="MIDI (.mid)"
+          line="The notes, for any music program"
+          onClick={exportMidi}
+        />
+        <SheetAction
+          icon={<FileText aria-hidden="true" />}
+          name="MusicXML"
+          line="The score, for MuseScore or another notation program"
+          onClick={exportScore}
+        />
+      </div>
+      <KeptBounces rows={bounces} setRows={setBounces} when={when} />
+    </SongsSheet>
+  );
+}
+
+/** How many of a song's bounces show before the rest are asked for. */
 const BOUNCES_SHOWN = 3;
 
 /**
- * The open song's bounces, kept with it on the host, nested under its row in Songs: one line saying
- * how many there are, folded until it's pressed; opened, each bounce to save on this device again
- * or to delete for good. Nothing is shown of a song with none.
+ * The open song's bounces, kept with it on the host: each to save on this device again or to delete
+ * for good. Nothing is shown of a song with none.
  */
-function SongBounces({ id, title, when }: { id: string; title: string; when: (iso: string) => string }) {
-  const [rows, setRows] = useState<ListedBounce[]>([]);
-  const [open, setOpen] = useState(false);
+function KeptBounces({
+  rows,
+  setRows,
+  when,
+}: {
+  rows: readonly ListedBounce[];
+  setRows: Change;
+  when: (iso: string) => string;
+}) {
   const [all, setAll] = useState(false);
   // the bounce whose delete is being asked about
   const [deleting, setDeleting] = useState<string | null>(null);
-  // one being made, and the one whose line is showing (where saving goes through the share sheet, a row follows it)
-  const making = useApp((s) => s.bouncing !== null);
+  // the one whose line is showing (where saving goes through the share sheet, a row follows it)
   const shown = useApp((s) => s.bounced);
-  // (asked again when a bounce has just been made)
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `making` is why it's asked again
-  useEffect(() => {
-    let stale = false;
-    void songBounces(id).then(
-      (list) => {
-        if (!stale) setRows(list);
-      },
-      () => {
-        if (!stale) setRows([]);
-      },
-    );
-    return () => {
-      stale = true;
-    };
-  }, [id, making]);
   if (!rows.length) return null;
   const remove = async (b: ListedBounce) => {
     setDeleting(null);
@@ -479,48 +704,43 @@ function SongBounces({ id, title, when }: { id: string; title: string; when: (is
   };
   const visible = all ? rows : rows.slice(0, BOUNCES_SHOWN);
   return (
-    // biome-ignore lint/a11y/useSemanticElements: a part of the list of songs, not a form's set of fields
-    <div className="song-bounces" role="group" aria-label={`Bounces of ${title}`}>
-      <button
-        type="button"
-        className="list-item bounces-head"
-        aria-expanded={open}
-        title={open ? 'Fold this song’s bounces away' : 'This song’s bounces, to save again or delete'}
-        onClick={() => setOpen(!open)}
-      >
-        {open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
-        <span>{bouncesCount(rows)}</span>
-        <span className="meta">{diskSize(rows.reduce((sum, b) => sum + b.bytes, 0))} on the host</span>
-      </button>
-      {open &&
-        visible.map((b) => {
+    <>
+      <div className="label">
+        Kept on the host
+        <span className="label-more">
+          {rows.length} · {diskSize(rows.reduce((sum, b) => sum + b.bytes, 0))}
+        </span>
+      </div>
+      {/* biome-ignore lint/a11y/useSemanticElements: a list of files, not a form's set of fields */}
+      <div className="list boxed" role="group" aria-label="Bounces kept on the host">
+        {visible.map((b) => {
           const made = b.made ? when(new Date(b.made).toISOString()) : '';
-          // (its length and size stay together: on a narrow row they go under when it was made, whole)
           const size = [b.seconds === null ? '' : bounceClock(b.seconds), diskSize(b.bytes)]
             .filter(Boolean)
-            .join(' · ')
-            .replaceAll(' ', '\u00a0');
+            .join(' · ');
           const details = [made, size].filter(Boolean).join(' · ');
           const mine = shown?.url === b.url ? shown : null;
           return deleting === b.file ? (
-            <div key={b.file} className="list-item still bounce-row asking">
+            <div key={b.file} className="list-item still song-kept asking">
               <span className="muted grow">
                 Delete “{b.title}”{made ? ` of ${made}` : ''} for good?
               </span>
-              <button type="button" className="btn danger" onClick={() => void remove(b)}>
-                Delete
-              </button>
-              <button type="button" className="btn ghost" onClick={() => setDeleting(null)}>
-                Keep
-              </button>
+              <span className="hstack">
+                <button type="button" className="btn danger" onClick={() => void remove(b)}>
+                  Delete
+                </button>
+                <button type="button" className="btn ghost" onClick={() => setDeleting(null)}>
+                  Keep
+                </button>
+              </span>
             </div>
           ) : (
-            <div key={b.file} className="list-item still song-row bounce-row">
-              {b.stems ? <Package size={14} className="muted" /> : <AudioLines size={14} className="muted" />}
-              <span className="song-name">
+            <div key={b.file} className="list-item still song-kept">
+              {b.stems ? <Package size={16} className="muted" /> : <AudioLines size={16} className="muted" />}
+              <span className="song-action-text">
                 <span>{b.title}</span>
+                <span className="muted">{details}</span>
               </span>
-              <span className="meta">{details}</span>
               <button
                 type="button"
                 className={`btn${mine?.ready ? ' primary' : ' ghost'}${mine && !mine.ready ? '' : ' icon'}`}
@@ -543,11 +763,145 @@ function SongBounces({ id, title, when }: { id: string; title: string; when: (is
             </div>
           );
         })}
-      {open && !all && rows.length > BOUNCES_SHOWN && (
-        <button type="button" className="list-item muted bounces-all" onClick={() => setAll(true)}>
-          All {rows.length}
-        </button>
+        {!all && rows.length > BOUNCES_SHOWN && (
+          <button type="button" className="list-item muted song-kept-all" onClick={() => setAll(true)}>
+            All {rows.length}
+          </button>
+        )}
+      </div>
+    </>
+  );
+}
+
+/** Where a new song can go: your songs, an artist (on an album of theirs, or none), an album, an experience. */
+export interface SongPlace {
+  key: string;
+  name: string;
+  /** The album, beside its artist's name. */
+  sub?: string;
+  artist: string | null;
+  album: string | null;
+  creation: Creation | null;
+}
+
+/** The places a new song can go, in the groups' order; your songs first, always. */
+export function newSongPlaces(groups: readonly SongGroup[]): SongPlace[] {
+  const places: SongPlace[] = [{ key: '', name: 'Your songs', artist: null, album: null, creation: null }];
+  for (const g of groups) {
+    if (g.kind === 'artist' && g.artist) {
+      places.push({ key: g.key, name: g.artist, artist: g.artist, album: null, creation: null });
+      for (const a of g.albums)
+        places.push({
+          key: `${g.key}/${a.album}`,
+          name: g.artist,
+          sub: a.album,
+          artist: g.artist,
+          album: a.album,
+          creation: null,
+        });
+    } else if (g.kind === 'album' && g.album)
+      places.push({ key: g.key, name: g.album, artist: null, album: g.album, creation: null });
+    // (an experience takes new songs into its folder only when it builds its own music)
+    else if (g.kind === 'creation' && g.creation?.engine)
+      places.push({ key: g.key, name: g.title, artist: null, album: null, creation: g.creation });
+  }
+  return places;
+}
+
+/**
+ * New: a name, where the song goes (your songs, an artist and album, an experience that builds its own
+ * music), Create; and, apart, a song, MIDI or score brought in from a file.
+ */
+export function NewSongSheet({
+  rows,
+  creations,
+  onClose,
+}: {
+  rows: ProjectRow[];
+  creations: Creation[];
+  onClose: () => void;
+}) {
+  const [name, setName] = useState('');
+  const [into, setInto] = useState('');
+  const file = useRef<HTMLInputElement>(null);
+  const places = newSongPlaces(groupSongs(rows, creations));
+  const place = places.find((p) => p.key === into) ?? places[0];
+  // an experience's song is a file in its folder, named after it: it needs a name
+  const ready = !place?.creation || !!name.trim();
+  const create = async () => {
+    if (!place || !ready) return;
+    const title = name.trim() || 'Untitled';
+    try {
+      if (place.creation) {
+        const r = await api.newSongFor(place.creation.name, title);
+        toast(`"${r.project.title}" is ${place.creation.title}'s now (${r.path})`);
+        await openProject(r.project.id);
+      } else if (place.artist || place.album) {
+        const p = await api.create(title);
+        await api.setDetails(p.id, { artist: place.artist, album: place.album });
+        await openProject(p.id);
+      } else await createProject(title);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : String(err), 'error', 8000);
+    }
+  };
+  return (
+    <SongsSheet title="New song" onClose={onClose}>
+      <input
+        className="input song-new-name"
+        // biome-ignore lint/a11y/noAutofocus: the sheet opens because New was pressed, for this name
+        autoFocus
+        placeholder="The new song’s name"
+        aria-label="The new song’s name"
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        onKeyDown={(e) => e.key === 'Enter' && void create()}
+      />
+      {places.length > 1 && (
+        <>
+          <div className="label">In</div>
+          <div className="song-chips" role="radiogroup" aria-label="Where the new song goes">
+            {places.map((p) => {
+              const on = p === place;
+              return (
+                // biome-ignore lint/a11y/useSemanticElements: a chip that's one of a set, as a radio
+                <button
+                  key={p.key || '-own'}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  className={`song-chip${on ? ' on' : ''}`}
+                  onClick={() => setInto(p.key)}
+                >
+                  {on && <Check aria-hidden="true" />}
+                  {p.name}
+                  {p.sub && <span className="muted"> · {p.sub}</span>}
+                </button>
+              );
+            })}
+          </div>
+        </>
       )}
-    </div>
+      <button type="button" className="btn primary song-create" disabled={!ready} onClick={() => void create()}>
+        <Plus /> Create
+      </button>
+      <div className="song-or">or bring one in</div>
+      <input
+        ref={file}
+        type="file"
+        accept={IMPORT_ACCEPT}
+        hidden
+        onChange={(e) => e.target.files?.[0] && void importMidiFile(e.target.files[0])}
+      />
+      <div className="list boxed">
+        <SheetAction
+          icon={<Upload aria-hidden="true" />}
+          name="Import a file"
+          line="A song from another computer (.holo), a MIDI file, or a score (MusicXML, .mxl)"
+          title="A song from another computer's Export (.holo), a MIDI file, or a score from MuseScore or another notation program (MusicXML, .mxl)"
+          onClick={() => file.current?.click()}
+        />
+      </div>
+    </SongsSheet>
   );
 }

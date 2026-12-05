@@ -409,8 +409,8 @@ step. Positions off a bar line, and edits at the start of a song with a pickup, 
 
 ## A song as a file (`.holo`)
 
-**Songs › Export song** (`GET /api/projects/:id/song`, `holo export-song`) writes a song, its own
-audio files and what it plays of your own packs as one ZIP, to open on another computer with **Import**
+**Songs › Export › Song file** (`GET /api/projects/:id/song`, `holo export-song`) writes a song, its own
+audio files and what it plays of your own packs as one ZIP, to open on another computer with **New › Import a file**
 (`POST /api/import/song` with the file as `application/zip`, `holo import-song`):
 
 ```text

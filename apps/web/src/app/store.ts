@@ -129,6 +129,8 @@ export interface AppState {
   trackHeight: number;
   /** A phone's track headers pulled out over the lanes, from the rail they fold to. */
   trackDrawer: boolean;
+  /** The Songs dialog's groups, folded (true) or open, as this device last left them: by group key. */
+  songFolds: Record<string, boolean>;
   /** The track whose buttons a finger pulled out of the phone's rail, beside its lane. */
   trackPeek: string | null;
   keyHeight: number;
@@ -321,6 +323,7 @@ const initial: AppState = {
   pianoZoom: 90,
   trackHeight: 56,
   trackDrawer: false,
+  songFolds: {},
   trackPeek: null,
   keyHeight: 14,
   follow: true,
@@ -396,6 +399,7 @@ const REMEMBER: (keyof AppState)[] = [
   'pianoZoom',
   'trackHeight',
   'trackDrawer',
+  'songFolds',
   'keyHeight',
   'follow',
   'metronome',

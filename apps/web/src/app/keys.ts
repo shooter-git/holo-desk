@@ -256,6 +256,9 @@ function onKeyDown(e: KeyboardEvent): void {
     if (e.key === 'Escape') closeBar();
     return;
   }
+  // an Escape a menu took (it closed itself) goes no further: the dialog it was opened in stays open,
+  // and what's selected stays selected
+  if (e.key === 'Escape' && e.defaultPrevented) return;
   if (spaceIsTransport(e, !!store.get().dialog || covered())) {
     // the browser's own Space (pressing the focused button, ticking a box, opening a list) is held back,
     // and a held Space plays or stops once

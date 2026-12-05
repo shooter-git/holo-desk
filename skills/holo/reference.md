@@ -75,11 +75,16 @@ Softener), `clipper` (Clipper: `drive`, `ceiling` dB, `softness` %, `oversample`
 (Room Reverb: `size` m, `walls` 3–8, `decay` s with `lowDecay`/`highDecay` % of it and `crossover`,
 `highcut`, `lowLevel`, `density`, `diffusion`, `spread`, `balance` 0 early … 100 late, `dry`/`wet`
 dB), `smoothhall` (Smooth Hall: `predelay`, `size`, `decay`, `density`, `highcut`, `lowcut`, `modRate`,
-`modDepth`, `spread`, `dry`/`wet`), `delay`, `dualdelay` (Dual Delay: `sync`, `noteL`/`noteR` 0–5 for
+`modDepth`, `spread`, `dry`/`wet`), `envreverb` (Envelope Reverb: `predelay`, `attack`, `decay` ms,
+`sustain` %, `hold`, `release` ms, `density`, `spread` 0–200 %, `highcut`, `crossover`, `lowLevel` dB, `dryDelay`
+ms, `dry`/`wet`; a song may give its own comb lengths in `settings.combs`, frames at 48 kHz, and allpass lengths
+in `settings.allpass`, four left then four right in ms), `delay`, `dualdelay` (Dual Delay: `sync`, `noteL`/`noteR` 0–5 for
 1/1 … 1/32 with `grooveL`/`grooveR` % (50 straight, 75 dotted, 33.3 triplet), `timeL`/`timeR` ms when
 free, `fbL`/`fbR`, `crossLR`/`crossRL`, `invL`/`invR`/`invX`, `lowcut`, `highcut`, `mix`), `chorus`, `wow` (Wow & Flutter), `width` (Stereo Width:
 `width` %, `position` −100 left … 100 right, `mono` and `monoFreq` for the lows), `imager` (Imager: width
 by frequency, `xLow`/`xMid`/`xHigh` crossovers and `w1`–`w4` 0–200 % for low, low mid, high mid, high),
+`bandspread` (Band Spread: `low`/`high` Hz, `bands` 2–12, `lowAmount`/`highAmount` −100…100 %, negative
+leaning the other way),
 `peq` bands' `w1`–`w8` 0 Stereo, 1 Mid, 2 Side, `tape` (Tape Warmth),
 `saturator`, `rotary` (Rotary Speaker: `speed` 0 brake, 1 slow, 2 fast; horn and drum speeds and
 ramps, `drive`, `distance` of the microphones), `phaser` (`stages` 0–5 for 2–12), `tremolo` (`mode` 0

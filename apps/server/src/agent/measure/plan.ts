@@ -128,7 +128,8 @@ function referenceSeconds(song: Project, trackId: string): number {
  */
 const inserts = (list: readonly { type: string }[]) =>
   list.reduce(
-    (w, p) => w + (['space', 'reverb', 'roomreverb', 'smoothhall', 'shimmer'].includes(p.type) ? 0.1 : 0.02),
+    (w, p) =>
+      w + (['space', 'reverb', 'roomreverb', 'smoothhall', 'envreverb', 'shimmer'].includes(p.type) ? 0.1 : 0.02),
     0,
   );
 const weight = (t: Track): number => (t.kind === 'audio' ? 0.01 : 0.05) + inserts(t.channel.inserts);
@@ -505,11 +506,13 @@ export function planMeasure(ctx: PlanContext, song: Project, what: Exclude<Measu
         'reverb',
         'roomreverb',
         'smoothhall',
+        'envreverb',
         'space',
         'delay',
         'dualdelay',
         'width',
         'imager',
+        'bandspread',
       ].includes(p.type);
       const seconds = renderSeconds(song, from, to);
       const heavy = owner.track ? 0.1 + weight(owner.track) : mixWeight(song);

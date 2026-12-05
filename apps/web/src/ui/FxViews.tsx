@@ -1,6 +1,6 @@
 /**
- * The displays of the dynamics, Studio EQ, Dual Delay and the two room reverbs' windows, and the
- * Presets button. Each draws on a canvas when its settings change and not otherwise; the only thing
+ * The displays of the dynamics, Studio EQ, Dual Delay, the reverbs' (Room Reverb, Smooth Hall and
+ * Envelope Reverb) and Band Spread's windows, and the Presets button. Each draws on a canvas when its settings change and not otherwise; the only thing
  * that moves is a dynamics window's meter, written to two elements' transforms once a frame while the
  * window is open, and only when its reading changes.
  */
@@ -9,11 +9,13 @@ import {
   compressorCurve,
   compShape,
   delayTaps,
+  envGroups,
   hallDecay,
   reduction,
   roomDecay,
   roomPlan,
   roomReflections,
+  spreadBands,
   studioEqResponse,
 } from '@holo/engine';
 import { type Op, type Plugin, paramValue, pluginDef, presetNamed, presetParams, STUDIO_EQ_BELLS } from '@holo/session';
@@ -738,4 +740,177 @@ export function ReverbView({ type, params, width }: { type: string; params: Reco
     if (split) drawPlan(ctx, params, width - 30, top + 40, 19);
   }, [params, width, type]);
   return <canvas ref={ref} style={{ display: 'block', width, height: REV_H }} />;
+}
+
+// ---- Envelope Reverb ----
+
+const ENV_H = 150;
+
+/**
+ * Envelope Reverb's loudness over time, as its first comb group draws it turn by turn: the pre-delay,
+ * the swell to full, the fall to the sustain level, the hold and the release to nothing. A tick under
+ * the line marks where the dry sound comes in, when it's held back.
+ */
+export function EnvelopeView({
+  params,
+  settings,
+  width,
+  sr,
+}: {
+  params: Record<string, number>;
+  settings?: Record<string, string>;
+  width: number;
+  sr: number;
+}) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(() => {
+    const ctx = prepare(ref.current, width, ENV_H, true);
+    if (!ctx) return;
+    const v = (id: string) => paramValue('envreverb', params, id);
+    ctx.fillStyle = LCD;
+    ctx.fillRect(0, 0, width, ENV_H);
+    ctx.font = FONT;
+    ctx.lineWidth = 1;
+    const top = 16;
+    const bottom = ENV_H - 18;
+    const group = envGroups(params, sr, settings)[0];
+    // the level at each turn of the group's comb: the five taps' ramps, summed
+    const points: [number, number][] = [[0, 0]];
+    if (group) {
+      const { comb, taps, gains } = group;
+      const pre = taps[0] as number;
+      const turnsAt = taps.map((t) => (t - pre) / comb);
+      const last = (turnsAt[4] as number) + 2;
+      points.push([pre / sr, 0]);
+      for (let m = 1; m <= last; m++) {
+        let level = 0;
+        turnsAt.forEach((t, j) => {
+          if (m > t) level += (gains[j] as number) * (m - t) * (63 / 64) ** (m - t - 1);
+        });
+        points.push([(pre + m * comb) / sr, Math.max(0, level)]);
+      }
+    }
+    const end = points[points.length - 1]?.[0] ?? 0.2;
+    const dryAt = v('dry') > -60 ? v('dryDelay') / 1000 : 0;
+    const span = Math.max(0.2, Math.max(end, dryAt) * 1.08);
+    const x = (t: number) => 10 + (t / span) * (width - 20);
+    const y = (level: number) => bottom - Math.min(1.05, level) * (bottom - top);
+    const step = span > 3 ? 1 : span > 1.2 ? 0.5 : span > 0.5 ? 0.1 : 0.05;
+    for (let t = step; t < span; t += step) {
+      ctx.strokeStyle = GRID;
+      ctx.beginPath();
+      ctx.moveTo(Math.round(x(t)) + 0.5, 0);
+      ctx.lineTo(Math.round(x(t)) + 0.5, ENV_H);
+      ctx.stroke();
+      ctx.fillStyle = LABEL;
+      ctx.fillText(t < 1 ? `${Math.round(t * 1000)}ms` : `${Math.round(t * 10) / 10}s`, x(t) + 3, ENV_H - 5);
+    }
+    for (const level of [0.5, 1]) {
+      ctx.strokeStyle = GRID;
+      ctx.beginPath();
+      ctx.moveTo(0, Math.round(y(level)) + 0.5);
+      ctx.lineTo(width, Math.round(y(level)) + 0.5);
+      ctx.stroke();
+    }
+    const rgb = '120,214,255';
+    ctx.beginPath();
+    points.forEach(([t, level], i) => {
+      if (i === 0) ctx.moveTo(x(t), y(level));
+      else ctx.lineTo(x(t), y(level));
+    });
+    ctx.lineTo(x(end), y(0));
+    ctx.closePath();
+    const g = ctx.createLinearGradient(0, top, 0, bottom);
+    g.addColorStop(0, `rgba(${rgb},0.32)`);
+    g.addColorStop(1, `rgba(${rgb},0.03)`);
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.beginPath();
+    points.forEach(([t, level], i) => {
+      if (i === 0) ctx.moveTo(x(t), y(level));
+      else ctx.lineTo(x(t), y(level));
+    });
+    glowStroke(ctx, rgb, 1.5);
+    if (dryAt > 0) {
+      ctx.fillStyle = 'rgba(255,176,92,0.9)';
+      ctx.fillRect(Math.round(x(dryAt)) - 1, bottom - 8, 2, 8);
+      ctx.fillText('Dry', x(dryAt) + 4, bottom - 2);
+    }
+    ctx.fillStyle = LABEL;
+    ctx.textAlign = 'right';
+    ctx.fillText(`Sustain ${Math.round(v('sustain'))}%`, width - 8, top - 3);
+    ctx.textAlign = 'start';
+  }, [params, settings, width, sr]);
+  return <canvas ref={ref} style={{ display: 'block', width, height: ENV_H }} />;
+}
+
+// ---- Band Spread ----
+
+const SPREAD_H = 150;
+const SP_LOW = 20;
+const SP_HIGH = 20000;
+const spX = (f: number, width: number) => (Math.log(f / SP_LOW) / Math.log(SP_HIGH / SP_LOW)) * width;
+
+/**
+ * Band Spread's bands across the frequencies: each one's response as a hill, above the line where it
+ * leans left and below where it leans right, as tall as its share (100% at the edge).
+ */
+export function SpreadView({ params, width, sr }: { params: Record<string, number>; width: number; sr: number }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(() => {
+    const ctx = prepare(ref.current, width, SPREAD_H, true);
+    if (!ctx) return;
+    ctx.fillStyle = LCD;
+    ctx.fillRect(0, 0, width, SPREAD_H);
+    ctx.font = FONT;
+    ctx.lineWidth = 1;
+    for (const f of [50, 100, 200, 500, 1000, 2000, 5000, 10000]) {
+      ctx.strokeStyle = GRID;
+      ctx.beginPath();
+      ctx.moveTo(Math.round(spX(f, width)) + 0.5, 0);
+      ctx.lineTo(Math.round(spX(f, width)) + 0.5, SPREAD_H);
+      ctx.stroke();
+      ctx.fillStyle = LABEL;
+      ctx.fillText(f >= 1000 ? `${f / 1000}k` : `${f}`, spX(f, width) + 3, SPREAD_H - 5);
+    }
+    const mid = SPREAD_H / 2;
+    const reach = mid - 16;
+    ctx.strokeStyle = 'rgba(92,184,255,0.25)';
+    ctx.beginPath();
+    ctx.moveTo(0, mid + 0.5);
+    ctx.lineTo(width, mid + 0.5);
+    ctx.stroke();
+    const steps = Math.max(120, Math.round(width));
+    for (const band of spreadBands(params, sr)) {
+      const left = band.gain >= 0;
+      const rgb = left ? EAR_COLORS[0] : EAR_COLORS[1];
+      ctx.beginPath();
+      ctx.moveTo(0, mid);
+      for (let i = 0; i <= steps; i++) {
+        const f = SP_LOW * (SP_HIGH / SP_LOW) ** (i / steps);
+        const w = (2 * Math.PI * Math.min(f, sr * 0.499)) / sr;
+        // |g (1 - z⁻²) / (1 + a1 z⁻¹ + a2 z⁻²)| at z = e^{jw}
+        const nr = 1 - Math.cos(2 * w);
+        const ni = Math.sin(2 * w);
+        const dr = 1 + band.a1 * Math.cos(w) + band.a2 * Math.cos(2 * w);
+        const di = -band.a1 * Math.sin(w) - band.a2 * Math.sin(2 * w);
+        const mag = Math.abs(band.gain) * Math.sqrt((nr * nr + ni * ni) / (dr * dr + di * di + 1e-30));
+        const h = Math.min(1.1, mag) * reach;
+        ctx.lineTo((i / steps) * width, left ? mid - h : mid + h);
+      }
+      ctx.lineTo(width, mid);
+      ctx.closePath();
+      ctx.fillStyle = `rgba(${rgb},0.2)`;
+      ctx.fill();
+      ctx.strokeStyle = `rgba(${rgb},0.85)`;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.lineWidth = 1;
+    }
+    ctx.fillStyle = `rgba(${EAR_COLORS[0]},0.9)`;
+    ctx.fillText('Left', 8, 13);
+    ctx.fillStyle = `rgba(${EAR_COLORS[1]},0.9)`;
+    ctx.fillText('Right', 8, SPREAD_H - 18);
+  }, [params, width, sr]);
+  return <canvas ref={ref} style={{ display: 'block', width, height: SPREAD_H }} />;
 }

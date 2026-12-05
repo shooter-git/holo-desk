@@ -12,7 +12,7 @@ import {
   useState,
 } from 'react';
 import { engine } from '../audio/engine.ts';
-import { prepare, useFrame } from './frame.ts';
+import { prepare, useFrame, useSize } from './frame.ts';
 import { entryText, parseParam } from './param-entry.ts';
 import { pastSlop, upDownOnly } from './slop.ts';
 import { sideways, WheelSteps } from './wheel-steps.ts';
@@ -399,6 +399,9 @@ const meterPos = (g: number) => {
 /** How often a meter is drawn, at most (ms): thirty times a second reads as a meter on any screen. */
 const METER_EVERY = 32;
 
+/** What every meter reads a channel into (read and used at once, one at a time). */
+const shown: [number, number, number] = [0, 0, 0];
+
 /**
  * A stereo peak meter, drawn from the audio thread's shared numbers: thirty times a second at most
  * (a 144 Hz screen would have every strip's drawn five times as often), and not at all while it's
@@ -424,7 +427,7 @@ export function Meter({ id, width = 14, height }: { id: string; width?: number; 
   useFrame((now) => {
     if (!seen.current || now - last.current < METER_EVERY) return;
     last.current = now;
-    const [l, r] = engine.meter(id);
+    const [l, r] = engine.shownMeterInto(id, shown);
     const h = hold.current;
     if (l > h.l || r > h.r || now - h.t > 1500) {
       h.l = Math.max(l, now - h.t > 1500 ? 0 : h.l);
@@ -541,7 +544,7 @@ function GrooveLevel({ id, width }: { id: string; width: number }) {
   useFrame((now) => {
     if (!seen.current || now - last.current < METER_EVERY) return;
     last.current = now;
-    const [l, r] = engine.meter(id);
+    const [l, r] = engine.shownMeterInto(id, shown);
     const p = Math.round(meterPos(Math.max(l, r)) * width * 2) / 2;
     const lit = p > 0;
     const d = drawn.current;
@@ -564,6 +567,85 @@ function GrooveLevel({ id, width }: { id: string; width: number }) {
     return lit;
   });
   return <canvas ref={canvas} className="groove-level" style={{ width, height: GROOVE }} />;
+}
+
+/** An input's level, from -60 dB to full scale (0 dBFS), along its line. */
+const INPUT_MIN = -60;
+const inputPos = (g: number) => {
+  const db = g > 1e-6 ? 20 * Math.log10(g) : -120;
+  return Math.max(0, Math.min(1, (db - INPUT_MIN) / -INPUT_MIN));
+};
+/** Where a take clips: a peak this close to full scale (-0.1 dB) holds its tick red. */
+const INPUT_CLIP = 0.989;
+const INPUT_HOLD_MS = 1500;
+const INPUT_LINE = 3;
+const inputReading: [number, number] = [0, 0];
+
+/**
+ * An audio track's input as it comes in, heard or not (what a take records): a line along the foot of
+ * what holds it, the louder side, growing to the right up to full scale, with the highest of the last
+ * moment held as a tick (red where the take clips). Drawn as Meter is: thirty times a second at most,
+ * not at all out of sight, and only when the line would change.
+ */
+export function InputLevel({ id }: { id: string }) {
+  const box = useRef<HTMLSpanElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const width = useSize(box).w;
+  const hold = useRef({ g: 0, t: 0 });
+  const drawn = useRef({ w: 0, dpr: 0, p: -1, h: -1, clip: false });
+  const seen = useRef(true);
+  const last = useRef(0);
+  useEffect(() => {
+    const el = box.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const watch = new IntersectionObserver((entries) => {
+      for (const e of entries) seen.current = e.isIntersecting;
+    });
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, []);
+  useFrame((now) => {
+    if (!seen.current || width < 2 || now - last.current < METER_EVERY) return;
+    last.current = now;
+    const [l, r] = engine.inputLevelInto(id, inputReading);
+    const g = Math.max(l, r);
+    const h = hold.current;
+    if (g >= h.g || now - h.t > INPUT_HOLD_MS) {
+      h.g = g;
+      h.t = now;
+    }
+    const p = Math.round(inputPos(g) * width * 2) / 2;
+    const hp = Math.round(inputPos(h.g) * width * 2) / 2;
+    const clip = h.g >= INPUT_CLIP;
+    const lit = p > 0 || hp > 0;
+    const d = drawn.current;
+    const dpr = window.devicePixelRatio || 1;
+    if (d.w === width && d.dpr === dpr && d.p === p && d.h === hp && d.clip === clip) return lit;
+    const ctx = prepare(canvas.current, width, INPUT_LINE);
+    if (!ctx) return lit;
+    drawn.current = { w: width, dpr, p, h: hp, clip };
+    ctx.clearRect(0, 0, width, INPUT_LINE);
+    if (p > 0) {
+      const fill = ctx.createLinearGradient(0, 0, width, 0);
+      fill.addColorStop(0, '#1f9d5b');
+      fill.addColorStop(0.7, '#3ddc84');
+      fill.addColorStop(0.85, '#e2d54a');
+      fill.addColorStop(0.95, '#f59a3d');
+      fill.addColorStop(1, '#ff4f5e');
+      ctx.fillStyle = fill;
+      ctx.fillRect(0, 0, p, INPUT_LINE);
+    }
+    if (hp > 1) {
+      ctx.fillStyle = clip ? '#ff4f5e' : '#e8edf3';
+      ctx.fillRect(Math.min(width - 2, hp - 1), 0, 2, INPUT_LINE);
+    }
+    return lit;
+  });
+  return (
+    <span ref={box} className="input-level" aria-hidden="true">
+      <canvas ref={canvas} style={{ width, height: INPUT_LINE }} />
+    </span>
+  );
 }
 
 export function Fader({

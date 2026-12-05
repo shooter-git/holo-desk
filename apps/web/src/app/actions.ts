@@ -1512,6 +1512,7 @@ export function ensureAudio(): Promise<void> {
       try {
         await startEngine();
         store.set({ audioReady: true });
+        engine.setAutoMonitor(store.get().autoMonitor);
         await engine.setInput(store.get().inputDevice);
         const p = store.get().project;
         if (p) {

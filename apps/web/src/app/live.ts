@@ -669,8 +669,9 @@ function metersWhileRemotes(): void {
       const p = store.get().project;
       if (!p || !engine.started) return;
       const r3 = (v: number) => Math.round(v * 1000) / 1000;
+      const reading: [number, number, number] = [0, 0, 0];
       const levels = [...p.tracks.map((t) => t.id), 'master'].map((id) => {
-        const [l, r] = engine.meter(id);
+        const [l, r] = engine.shownMeterInto(id, reading);
         return [id, r3(l), r3(r)];
       });
       send({ type: 'meters', levels });

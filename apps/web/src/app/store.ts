@@ -182,6 +182,12 @@ export interface AppState {
   outputDevice: string;
   /** This device's input for audio tracks ('' = the system's default). */
   inputDevice: string;
+  /**
+   * Automatic monitoring (Settings › Audio, this device): an armed track's monitored input is heard
+   * while the song is stopped or recording, and its takes instead while it plays back. Off: the input
+   * is heard whenever it's monitored.
+   */
+  autoMonitor: boolean;
   /** The round trip measured on this device (ms): recordings are moved back by it. */
   roundTrip: number | null;
   /** HO[LO] Engine shares the sound device with other apps (otherwise it has it to itself: WASAPI exclusive). */
@@ -348,6 +354,7 @@ const initial: AppState = {
   lowLatency: true,
   outputDevice: '',
   inputDevice: '',
+  autoMonitor: true,
   roundTrip: null,
   shareDevice: false,
   middleC: 'C3',
@@ -413,6 +420,7 @@ const REMEMBER: (keyof AppState)[] = [
   'lowLatency',
   'outputDevice',
   'inputDevice',
+  'autoMonitor',
   'roundTrip',
   'shareDevice',
   'middleC',

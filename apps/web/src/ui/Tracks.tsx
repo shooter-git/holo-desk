@@ -237,6 +237,15 @@ export function inputLabel(track: Track): string {
   return i.channels === 2 ? `Input ${i.input + 1}-${i.input + 2}` : `Input ${i.input + 1}`;
 }
 
+/** An audio track's input monitoring on or off: whether its input is heard through it. */
+export function toggleMonitor(track: Track): void {
+  const input = track.audioInput ?? { input: 0, channels: 1 as const, monitor: false };
+  updateTrack(track.id, { audioInput: { ...input, monitor: !input.monitor } }, 'Input Monitoring');
+}
+
+export const MONITOR_TITLE =
+  'Input monitoring: hear the input through the track, its effects and its pan (wear headphones)';
+
 // ---- track headers ----
 
 /** Which setting a track's automation lane shows (● marks the ones that have automation). */
@@ -1003,21 +1012,10 @@ function TrackButtons({ track, power = true }: { track: Track; power?: boolean }
         <button
           type="button"
           className={`chip mon${track.audioInput?.monitor ? ' on' : ''}`}
-          title="Input monitoring: hear the input through the track (wear headphones)"
+          title={MONITOR_TITLE}
           aria-pressed={!!track.audioInput?.monitor}
           disabled={off}
-          onClick={() =>
-            updateTrack(
-              track.id,
-              {
-                audioInput: {
-                  ...(track.audioInput ?? { input: 0, channels: 1, monitor: false }),
-                  monitor: !track.audioInput?.monitor,
-                },
-              },
-              'Input Monitoring',
-            )
-          }
+          onClick={() => toggleMonitor(track)}
         >
           <Headphones />
         </button>

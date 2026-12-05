@@ -43,6 +43,16 @@ export const METER_STRIPS = METER_CHANNELS - SCOPE_FLOATS / METER_FLOATS;
 export const SCOPE_AT = METER_STRIPS * METER_FLOATS;
 
 /**
+ * After the meters (and the open window's readings): each audio track's input as it comes in, heard
+ * or not (what a take records), INPUT_FLOATS per channel number: peak left, peak right. 0 for a track
+ * that doesn't listen to the input. A meters array that stops short of them has none.
+ */
+export const INPUT_FLOATS = 2;
+export const INPUT_AT = METER_CHANNELS * METER_FLOATS;
+/** The meters' whole length: the channels' meters, the open window's readings, the inputs. */
+export const METERS_LENGTH = INPUT_AT + METER_STRIPS * INPUT_FLOATS;
+
+/**
  * Transport: song frame, playing (0/1), the context frame it was written at, recording (0/1), the
  * sample rate, the number of the last transport command the audio thread has taken in, and how many
  * frames the mix's sound is behind the song (plugin delays, compensated). Then the DSP load: the
@@ -273,6 +283,11 @@ export interface InputSpec {
   channels: 1 | 2;
   monitor: boolean;
   record: boolean;
+  /**
+   * Automatic monitoring: an armed track's input, monitored, is heard while the song is stopped or
+   * recording, and not while it plays back (the takes are heard then instead).
+   */
+  auto?: boolean;
 }
 
 /** A meter from a tick on: its beat and bar in ticks. */
@@ -402,8 +417,11 @@ export type ToWorklet =
 export type FromWorklet =
   | { type: 'ready' }
   /** Without shared memory: the transport and meters, a few times a second. */
-  /** `scope`: the open plugin window's readings, where the meters sent stop short of them (HO[LO] Engine's). */
-  | { type: 'state'; transport: Float64Array; meters: Float32Array; scope?: Float32Array }
+  /**
+   * `scope`: the open plugin window's readings, and `inputs`: the inputs' levels (from INPUT_AT, a
+   * channel's INPUT_FLOATS each), where the meters sent stop short of them (HO[LO] Engine's).
+   */
+  | { type: 'state'; transport: Float64Array; meters: Float32Array; scope?: Float32Array; inputs?: Float32Array }
   | { type: 'error'; message: string }
   | { type: 'pong'; id: number }
   /**

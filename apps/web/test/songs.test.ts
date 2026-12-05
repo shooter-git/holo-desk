@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type { Creation, CreationEngine, ProjectRow } from '../src/app/api.ts';
-import { engineBadge, groupSongs, searchSongs, songDetailNames } from '../src/app/songs.ts';
+import {
+  engineBadge,
+  groupCount,
+  groupSongs,
+  isFolded,
+  searchSongs,
+  shortWhen,
+  songDetailNames,
+  songPlace,
+} from '../src/app/songs.ts';
+import { newSongPlaces } from '../src/ui/Songs.tsx';
 
 const row = (
   id: string,
@@ -71,39 +81,93 @@ describe('the Songs dialog', () => {
     expect(groups.find((g) => g.key === 'gone')?.creation).toBeNull();
   });
 
-  it('groups your songs by album and artist, artists A to Z, after those with neither', () => {
+  it('groups your songs by artist, their albums inside, artists A to Z, after those with neither', () => {
     const rows = [
       row('a1', 'Lantern Theme', '2026-11-09T10:00:00Z', null, { artist: 'Mara Vale', album: 'Hallowed Lanterns' }),
       row('a2', 'Ember', '2026-11-08T10:00:00Z', null, { artist: 'Mara Vale', album: 'Hallowed Lanterns' }),
       row('a3', 'Demo 4', '2026-11-09T12:00:00Z', null, { artist: 'Mara Vale' }),
+      row('a7', 'Night Swim', '2026-11-10T10:00:00Z', null, { artist: 'Mara Vale', album: 'Low Tide' }),
       row('a4', 'Opener', '2026-11-01T10:00:00Z', null, { artist: 'Cold Harbor', album: 'Tidewater' }),
       row('a5', 'Loose Idea', '2026-11-02T10:00:00Z', null, { album: 'Sketches' }),
       row('a6', 'Untitled', '2026-11-03T10:00:00Z'),
     ];
     const groups = groupSongs(rows, []);
-    expect(groups.map((g) => [g.kind, g.title, g.artist])).toEqual([
-      ['own', 'Your songs', null],
-      ['album', 'Tidewater', 'Cold Harbor'],
-      // the artist's songs on no album were worked on last, so they come before the album
-      ['album', 'Mara Vale', 'Mara Vale'],
-      ['album', 'Hallowed Lanterns', 'Mara Vale'],
-      ['album', 'Sketches', null],
+    // one group for each artist, however many albums; an album by no one said after the artists
+    expect(groups.map((g) => [g.kind, g.title, g.key])).toEqual([
+      ['own', 'Your songs', ''],
+      ['artist', 'Cold Harbor', 'artist:Cold Harbor'],
+      ['artist', 'Mara Vale', 'artist:Mara Vale'],
+      ['album', 'Sketches', 'album:Sketches'],
     ]);
-    expect(groups.find((g) => g.title === 'Hallowed Lanterns')?.songs.map((s) => s.id)).toEqual(['a1', 'a2']);
-    expect(groups.find((g) => g.title === 'Mara Vale')?.album).toBeNull();
+    const mara = groups.find((g) => g.title === 'Mara Vale');
+    // the artist's songs on no album first, then the albums, the latest worked on first
+    expect(mara?.songs.map((s) => s.id)).toEqual(['a3']);
+    expect(mara?.albums.map((a) => [a.album, a.songs.map((s) => s.id)])).toEqual([
+      ['Low Tide', ['a7']],
+      ['Hallowed Lanterns', ['a1', 'a2']],
+    ]);
+    expect(mara && groupCount(mara)).toBe(4);
+    expect(groups.find((g) => g.title === 'Cold Harbor')?.songs).toEqual([]);
+
+    // where each is filed, in words
+    const at = (id: string) => {
+      const r = rows.find((x) => x.id === id);
+      const g = groups.find((x) => [...x.songs, ...x.albums.flatMap((a) => a.songs)].some((s) => s.id === id));
+      return r && g ? songPlace(r, g) : '';
+    };
+    expect([at('a1'), at('a3'), at('a5'), at('a6')]).toEqual([
+      'Mara Vale · Hallowed Lanterns',
+      'Mara Vale',
+      'Sketches',
+      'Your songs',
+    ]);
 
     // when every song has an artist or album, there's no empty "Your songs"
-    expect(groupSongs(rows.slice(0, 5), [])[0]?.title).toBe('Tidewater');
+    expect(groupSongs(rows.slice(0, 6), [])[0]?.title).toBe('Cold Harbor');
     // but with no songs at all, it's there to say so
     expect(groupSongs([], []).map((g) => g.title)).toEqual(['Your songs']);
 
     expect(songDetailNames(rows)).toEqual({
       artists: ['Cold Harbor', 'Mara Vale'],
-      albums: ['Hallowed Lanterns', 'Sketches', 'Tidewater'],
+      albums: ['Hallowed Lanterns', 'Low Tide', 'Sketches', 'Tidewater'],
     });
   });
 
-  it('searches by title, artist, album and experience, and keeps each group in its order', () => {
+  it('offers a new song your songs, each artist, each of their albums, and an experience that builds its own', () => {
+    const rows = [
+      row('a1', 'Lantern Theme', '2026-11-09T10:00:00Z', null, { artist: 'Mara Vale', album: 'Hallowed Lanterns' }),
+      row('a5', 'Loose Idea', '2026-11-02T10:00:00Z', null, { album: 'Sketches' }),
+      row('p2', 'Theme', '2026-10-17T09:00:00Z', 'moon'),
+      row('p3', 'Boss', '2026-10-17T11:00:00Z', 'tide'),
+    ];
+    const creations = [creation('moon', 'Paper Moon', [], engine('older')), creation('tide', 'Tide Pool', [], null)];
+    const places = newSongPlaces(groupSongs(rows, creations));
+    expect(places.map((p) => [p.name, p.sub ?? '', p.artist, p.album, p.creation?.name ?? null])).toEqual([
+      ['Your songs', '', null, null, null],
+      ['Mara Vale', '', 'Mara Vale', null, null],
+      ['Mara Vale', 'Hallowed Lanterns', 'Mara Vale', 'Hallowed Lanterns', null],
+      ['Sketches', '', null, 'Sketches', null],
+      // (Tide Pool pins no engine of its own: its songs aren't made from here)
+      ['Paper Moon', '', null, null, 'moon'],
+    ]);
+  });
+
+  it('folds a group as this device left it, an experience folded until opened', () => {
+    const groups = groupSongs(
+      [
+        row('a1', 'Lantern Theme', '2026-11-09T10:00:00Z', null, { artist: 'Mara Vale' }),
+        row('p2', 'Theme', '2026-10-17T09:00:00Z', 'moon'),
+      ],
+      [],
+    );
+    const [mara, moon] = groups;
+    expect(mara && isFolded(mara, {})).toBe(false);
+    expect(moon && isFolded(moon, {})).toBe(true);
+    expect(mara && isFolded(mara, { 'artist:Mara Vale': true })).toBe(true);
+    expect(moon && isFolded(moon, { moon: false })).toBe(false);
+  });
+
+  it('searches by title, artist, album and experience, in one list, best first', () => {
     const rows = [
       row('a1', 'Lantern Theme', '2026-11-09T10:00:00Z', null, { artist: 'Mara Vale', album: 'Hallowed Lanterns' }),
       row('a2', 'Ember', '2026-11-08T10:00:00Z', null, { artist: 'Mara Vale', album: 'Hallowed Lanterns' }),
@@ -111,20 +175,41 @@ describe('the Songs dialog', () => {
       row('a4', 'Ember Reprise', '2026-11-02T10:00:00Z'),
       row('p2', 'Theme', '2026-10-17T09:00:00Z', 'moon'),
     ];
-    const groups = groupSongs(rows, [creation('moon', 'Paper Moon', [], null)]);
-    const titles = (q: string) => searchSongs(groups, q).map((g) => [g.title, g.songs.map((s) => s.id)]);
-
-    expect(searchSongs(groups, '  ')).toBe(groups);
-    expect(titles('mara')).toEqual([['Hallowed Lanterns', ['a1', 'a2']]]);
-    expect(titles('ember')).toEqual([
-      ['Your songs', ['a4']],
-      ['Hallowed Lanterns', ['a2']],
+    const groups = groupSongs(rows, [
+      creation(
+        'moon',
+        'Paper Moon',
+        [{ piece: 'ending', title: 'Ending', modified: '', tracks: 1, edited: 0, project: null }],
+        null,
+      ),
     ]);
-    expect(titles('tidewater')).toEqual([['Tidewater', ['a3']]]);
-    expect(titles('paper moon')).toEqual([['Paper Moon', ['p2']]]);
+    const found = (q: string) => searchSongs(groups, q)?.map((h) => h.song?.id ?? h.piece?.piece);
+
+    expect(searchSongs(groups, '  ')).toBeNull();
+    // (as alike as each other: the shorter name first, as in the studio's other searches)
+    expect(found('mara')).toEqual(['a2', 'a1']);
+    // the name that is the word, before the longer one
+    expect(found('ember')).toEqual(['a2', 'a4']);
+    expect(found('tidewater')).toEqual(['a3']);
+    // a song and a piece in the experience's folder alike
+    expect(found('paper moon')).toEqual(['p2', 'ending']);
     // a slip of the keys, when nothing matches as typed
-    expect(titles('hallowd')).toEqual([['Hallowed Lanterns', ['a1', 'a2']]]);
-    expect(titles('zzzz')).toEqual([]);
+    expect(found('hallowd')).toEqual(['a2', 'a1']);
+    expect(found('zzzz')).toEqual([]);
+  });
+
+  it('says when a song was saved, short: the time today, the day this week, the date before', () => {
+    const now = new Date(2026, 11, 4, 20, 13);
+    const at = (...when: [number, number, number, number, number]) => new Date(...when).toISOString();
+    expect(shortWhen(at(2026, 11, 4, 20, 9), now, 'en-US')).toBe('8:09 PM');
+    expect(shortWhen(at(2026, 11, 4, 0, 5), now, 'en-US')).toBe('12:05 AM');
+    expect(shortWhen(at(2026, 11, 3, 23, 50), now, 'en-US')).toBe('Thu');
+    expect(shortWhen(at(2026, 10, 28, 20, 59), now, 'en-US')).toBe('Sat');
+    expect(shortWhen(at(2026, 10, 27, 14, 55), now, 'en-US')).toBe('Nov 27');
+    expect(shortWhen(at(2025, 10, 27, 14, 55), now, 'en-US')).toBe('Nov 27, 2025');
+    // a stamp from a clock ahead of this one, on a later day: its date
+    expect(shortWhen(at(2026, 11, 6, 9, 0), now, 'en-US')).toBe('Dec 6');
+    expect(shortWhen('not a date', now, 'en-US')).toBe('');
   });
 
   it("badges an experience whose engine isn't the studio's, and points to holo update-engine", () => {

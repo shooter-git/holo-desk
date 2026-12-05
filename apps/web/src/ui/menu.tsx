@@ -14,8 +14,12 @@ export type MenuEntry =
       disabled?: boolean;
       /** The keyboard starts here, scrolled into view, not on the first item (a long menu's middle). */
       focus?: boolean;
+      /** It throws something away (a song to the bin): in red. */
+      danger?: boolean;
     }
   | { heading: string }
+  /** A quiet line that isn't pressed (a song's dates, at the menu's foot). */
+  | { note: string }
   | 'sep';
 
 interface Open {
@@ -97,7 +101,9 @@ export function MenuHost() {
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || !state) return;
-    // keep it on screen
+    // keep it on screen, measured where it has the whole width (by the screen's right edge it would
+    // narrow to what's left there, its words wrapping)
+    el.style.left = '0px';
     const r = el.getBoundingClientRect();
     const x = Math.max(6, Math.min(state.x, window.innerWidth - r.width - 6));
     const y = state.y + r.height > window.innerHeight - 6 ? Math.max(6, window.innerHeight - r.height - 6) : state.y;
@@ -172,13 +178,20 @@ export function MenuHost() {
               </div>
             );
           }
+          if ('note' in item) {
+            return (
+              <div key={`n${i}`} className="note" role="presentation">
+                {item.note}
+              </div>
+            );
+          }
           const radio = item.checked !== undefined;
           return (
             // biome-ignore lint/a11y/useAriaPropsSupportedByRole: aria-checked goes with menuitemradio, the role set when checked is given
             <button
               key={`${item.label}${i}`}
               type="button"
-              className="item"
+              className={item.danger ? 'item danger' : 'item'}
               role={radio ? 'menuitemradio' : 'menuitem'}
               aria-checked={radio ? item.checked : undefined}
               disabled={item.disabled}

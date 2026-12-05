@@ -4,18 +4,11 @@
  */
 
 import { netMidiLocal } from '@holo/host/words';
-import { AudioLines, Download, Package, Plus, Send, Upload, X } from 'lucide-react';
+import { AudioLines, Plus, Send, X } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import {
-  bounceSong,
-  createProject,
   enableMidi,
   ensureAudio,
-  exportMidi,
-  exportScore,
-  exportSong,
-  IMPORT_ACCEPT,
-  importMidiFile,
   renderInCreation,
   sendToCreation,
   setLatencyMode,
@@ -40,7 +33,7 @@ import { useFrame } from './frame.ts';
 import { MetronomeSettings } from './Metronome.tsx';
 import { OtherDevices } from './OtherDevices.tsx';
 import { QrCode } from './QrCode.tsx';
-import { SongGroups } from './Songs.tsx';
+import { ExportSheet, NewSongSheet, SongGroups, useSongBounces } from './Songs.tsx';
 import { StemsDialog } from './Stems.tsx';
 import { SETTINGS_TABS, tabForKey } from './settings-tabs.ts';
 import { ViewOptions } from './ViewMenu.tsx';
@@ -50,6 +43,8 @@ export function Dialog({
   title,
   children,
   footer,
+  actions,
+  overlay,
   wide,
   tabs,
   page,
@@ -59,6 +54,10 @@ export function Dialog({
   title: string;
   children: ReactNode;
   footer?: ReactNode;
+  /** Buttons in the header, before its X. */
+  actions?: ReactNode;
+  /** Something over the dialog's own (a sheet of Songs'): what's under it can't be pressed meanwhile. */
+  overlay?: ReactNode;
   wide?: boolean;
   /** A strip of tabs under the title (it stays put while the page under it scrolls). */
   tabs?: ReactNode;
@@ -86,18 +85,20 @@ export function Dialog({
           onClose();
         }}
       >
-        <header>
+        <header inert={!!overlay}>
           <h2>{title}</h2>
           <span className="grow" />
+          {actions}
           <button type="button" className="btn ghost icon" aria-label="Close" onClick={onClose}>
             <X />
           </button>
         </header>
         {tabs}
-        <div className="content" key={page}>
+        <div className="content" key={page} inert={!!overlay}>
           {children}
         </div>
-        {footer && <footer>{footer}</footer>}
+        {footer && <footer inert={!!overlay}>{footer}</footer>}
+        {overlay}
       </div>
     </div>
   );
@@ -110,8 +111,9 @@ function ProjectsDialog() {
   const current = useApp((s) => s.project);
   const [rows, setRows] = useState<ProjectRow[] | null>(null);
   const [creations, setCreations] = useState<Creation[]>([]);
-  const [title, setTitle] = useState('');
-  const file = useRef<HTMLInputElement>(null);
+  // the sheet over the songs: the open song's Export, or New (a new song, an import)
+  const [sheet, setSheet] = useState<'export' | 'new' | null>(null);
+  const [bounces, setBounces] = useSongBounces(current?.id ?? null);
   const load = () => {
     void api
       .projects()
@@ -123,95 +125,28 @@ function ProjectsDialog() {
       .catch(() => setCreations([]));
   };
   useEffect(load, []);
+  const close = () => setSheet(null);
   return (
     <Dialog
       title="Songs"
       wide
       className="songs"
-      footer={
-        <>
-          <input
-            ref={file}
-            type="file"
-            accept={IMPORT_ACCEPT}
-            hidden
-            onChange={(e) => e.target.files?.[0] && void importMidiFile(e.target.files[0])}
-          />
-          <button
-            type="button"
-            className="btn"
-            title="A song from another computer's Export song (.holo), a MIDI file, or a score from MuseScore or another notation program (MusicXML, .mxl)"
-            onClick={() => file.current?.click()}
-          >
-            <Upload /> Import a song, MIDI or MusicXML
-          </button>
-          {current && (
-            <button
-              type="button"
-              className="btn"
-              title="The song as one file (.holo), with its recordings and what it plays of your own packs, to open on another computer (a big pack of yours from before song files takes a while the first time: its files are read through once)"
-              onClick={() => void exportSong()}
-            >
-              <Download /> Export song
-            </button>
-          )}
-          {current && (
-            <button type="button" className="btn" onClick={exportMidi}>
-              <Download /> Export MIDI
-            </button>
-          )}
-          {current && (
-            <button
-              type="button"
-              className="btn"
-              title="The score (MusicXML), for MuseScore or another notation program"
-              onClick={exportScore}
-            >
-              <Download /> Export MusicXML
-            </button>
-          )}
-          {current && (
-            <button
-              type="button"
-              className="btn"
-              title="Render the song (or the cycle) to a 24-bit WAV (Ctrl B)"
-              onClick={() => {
-                store.set({ dialog: null });
-                void bounceSong(true);
-              }}
-            >
-              <AudioLines /> Bounce to WAV
-            </button>
-          )}
-          {current && (
-            <button
-              type="button"
-              className="btn"
-              title="A WAV for each track, in one ZIP, made on the host"
-              onClick={() => store.set({ dialog: 'stems' })}
-            >
-              <Package /> Export stems…
-            </button>
-          )}
-          <span className="grow" />
-          <div className="hstack new-song">
-            <input
-              className="input"
-              placeholder="New song's name"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && void createProject(title.trim() || 'Untitled')}
-              aria-label="New song name"
-            />
-            <button
-              type="button"
-              className="btn primary"
-              onClick={() => void createProject(title.trim() || 'Untitled')}
-            >
-              <Plus /> New song
-            </button>
-          </div>
-        </>
+      actions={
+        <button
+          type="button"
+          className="btn"
+          title="A new song, or one brought in from a file (a song, MIDI or a score)"
+          onClick={() => setSheet('new')}
+        >
+          <Plus /> New
+        </button>
+      }
+      overlay={
+        sheet === 'export' && current ? (
+          <ExportSheet title={current.title} bounces={bounces} setBounces={setBounces} when={when} onClose={close} />
+        ) : sheet === 'new' ? (
+          <NewSongSheet rows={rows ?? []} creations={creations} onClose={close} />
+        ) : null
       }
     >
       {current?.origin && (
@@ -243,7 +178,15 @@ function ProjectsDialog() {
           </button>
         </div>
       )}
-      <SongGroups rows={rows} creations={creations} current={current?.id ?? null} when={when} reload={load} />
+      <SongGroups
+        rows={rows}
+        creations={creations}
+        current={current?.id ?? null}
+        bounces={bounces}
+        when={when}
+        reload={load}
+        onExport={() => setSheet('export')}
+      />
     </Dialog>
   );
 }

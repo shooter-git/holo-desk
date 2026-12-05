@@ -215,7 +215,7 @@ export const api = {
       headers: { 'content-type': 'application/vnd.recordare.musicxml+xml' },
     }),
   /**
-   * A song file (.holo, from Export song on another computer): a new song here, with its recordings. One
+   * A song file (.holo, from Songs › Export › Song file on another computer): a new song here, with its recordings. One
    * too big is refused here, with the host's words, rather than cut off part-way through sending.
    */
   importSong: async (file: File): Promise<{ project: Project; ownPacks: number }> => {

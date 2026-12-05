@@ -1151,7 +1151,7 @@ export const IMPORT_ACCEPT = '.holo,.mid,.midi,audio/midi,.musicxml,.xml,.mxl';
 
 export async function importMidiFile(file: File): Promise<void> {
   try {
-    // a song file (another computer's Export song), a score (MusicXML, .mxl) or a MIDI file, by its name
+    // a song file (another computer's Export › Song file), a score (MusicXML, .mxl) or a MIDI file, by its name
     const song = /\.holo$/i.test(file.name);
     const score = /\.(musicxml|xml|mxl)$/i.test(file.name);
     const carried = song ? await api.importSong(file) : null;

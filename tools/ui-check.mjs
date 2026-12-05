@@ -43,8 +43,8 @@
 //     different widths in one harness, or the requests' numbers not in their columns;
 //   - with a reply that has a dock read and the page closed, a phone shows no tray, or one that isn't a
 //     row of its own (or × leaves it there); a tablet or a desktop shows one;
-//   - Songs' open song's bounces, folded under its row or opened with a delete asked, aren't whole, or Keep
-//     doesn't bring the bounce back;
+//   - Songs' menu of a song, its New, or its open song's Export (with the bounces kept on the host, one's
+//     delete asked) isn't whole, or Keep doesn't bring the bounce back;
 //   - the Arrangement and Chords lanes, switched on in Settings › View, cut a control off or don't go when
 //     switched off again;
 //   - Scan's list of a song's earlier scans, a delete asked, isn't whole, or Keep doesn't bring the scan back;
@@ -374,6 +374,8 @@ function problems() {
       // a plugin's or an instrument's window is over the agent's page on purpose too)
       if (top.closest('label')?.contains(el) || (top.closest(over) && !el.closest(over))) continue;
       if (top.closest('.plugin-window, .sheet-scrim') && el.closest('.talk-page')) continue;
+      // (an open menu is over everything on purpose, a dialog included: Songs' menu of a song)
+      if (top.closest('.menu, .menu-backdrop') && !el.closest('.menu')) continue;
       // (the splitter under the tracks answers a little past its edge, so the foot of the row that
       // meets it is under that: the tracks scroll it clear, with room to spare past the last of them)
       if (top.closest('.splitter') && el.closest('.track-list')) continue;
@@ -2005,21 +2007,48 @@ function views(page, layout, finger) {
   };
   const dialogs = [
     ['Songs', () => press(control(page, 'Songs')), () => page.keyboard.press('Escape')],
-    // the open song's bounces (under its row, folded until pressed), all of them, one's delete asked: the
-    // question whole, and Keep bringing it back
+    // a song's ⋯ menu: Rename, Artist and album, Move to the bin, its dates
     [
-      'Songs, a bounce’s delete asked',
+      'Songs, a song’s menu',
       async () => {
         await press(control(page, 'Songs'));
-        await press(page.locator('.song-bounces .bounces-head'));
-        await press(page.locator('.song-bounces .bounces-all'));
-        await press(page.locator('.song-bounces button[title="Delete this bounce"]').first());
-        await page.locator('.song-bounces .bounce-row.asking').waitFor();
+        await press(page.locator('.dialog.songs .song-more').first());
+        await page.locator('.menu .item.danger').waitFor();
       },
       async () => {
-        await press(page.locator('.song-bounces .bounce-row.asking').getByRole('button', { name: 'Keep' }));
-        if ((await page.locator('.song-bounces button[title="Delete this bounce"]').count()) !== 4)
+        await page.keyboard.press('Escape');
+        await page.keyboard.press('Escape');
+      },
+    ],
+    // New: a name, where the song goes, Create, and Import apart
+    [
+      'Songs › New',
+      async () => {
+        await press(control(page, 'Songs'));
+        await press(page.locator('.dialog.songs header').getByRole('button', { name: 'New' }));
+        await page.locator('.songs-sheet .song-new-name').waitFor();
+      },
+      async () => {
+        await press(page.locator('.songs-sheet').getByRole('button', { name: 'Close' }));
+        await page.keyboard.press('Escape');
+      },
+    ],
+    // the open song's Export: its audio and files, and its bounces kept on the host, all of them, one's
+    // delete asked: the question whole, and Keep bringing it back
+    [
+      'Songs › Export, a bounce’s delete asked',
+      async () => {
+        await press(control(page, 'Songs'));
+        await press(page.locator('.song-open').getByRole('button', { name: 'Export' }));
+        await press(page.locator('.songs-sheet .song-kept-all'));
+        await press(page.locator('.songs-sheet button[title="Delete this bounce"]').first());
+        await page.locator('.songs-sheet .song-kept.asking').waitFor();
+      },
+      async () => {
+        await press(page.locator('.songs-sheet .song-kept.asking').getByRole('button', { name: 'Keep' }));
+        if ((await page.locator('.songs-sheet button[title="Delete this bounce"]').count()) !== 4)
           throw new Error('Keep didn’t bring the bounce back');
+        await press(page.locator('.songs-sheet').getByRole('button', { name: 'Close' }));
         await page.keyboard.press('Escape');
       },
     ],

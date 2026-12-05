@@ -11,6 +11,7 @@ import {
   keepFolds,
   planDrop,
   rowId,
+  rowNumbers,
   rowsSong,
   stackRow,
   trackRows,
@@ -103,6 +104,13 @@ describe('the song as the pane lays it out', () => {
     expect(b.tracks[1]).toBe(a.tracks[1]);
     // opened: another stand-in (its row says it's open)
     expect(rowsSong(p, open).tracks[1]).not.toBe(a.tracks[1]);
+  });
+
+  it('numbers each track by its place in the song, and a header not at all', () => {
+    const p = song();
+    expect(rowNumbers(p, rowsSong(p, open))).toEqual([1, null, 2, 3, 4, null, 5, 6, 7]);
+    // closed, a stack's tracks are out of the rows: those left keep their places in the song
+    expect(rowNumbers(p, rowsSong(p, { inactiveTracks: true, folded: ['stk_x'] }))).toEqual([1, null, null, 5, 6, 7]);
   });
 });
 

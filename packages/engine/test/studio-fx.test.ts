@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { compressorCurve } from '../src/charcomp.ts';
 import { Biquad } from '../src/dsp.ts';
 import { delayTaps } from '../src/dualdelay.ts';
-import { createEffect, type Host } from '../src/fx.ts';
+import { createEffect, followerGain, type Host } from '../src/fx.ts';
 import { roomDecay, roomReflections } from '../src/roomreverb.ts';
 import { hallDecay } from '../src/smoothhall.ts';
 import { studioEqResponse } from '../src/studioeq.ts';
@@ -239,6 +239,49 @@ describe('Studio EQ', () => {
     run('studioeq', defaultParams('studioeq'), l, r);
     expect(l.every((v, i) => v === dry[i])).toBe(true);
   });
+
+  it("takes a cut's sections one by one, each at its own frequency and Q", () => {
+    const freqs = [20, 50, 100, 200, 400, 800, 1600, 5000, 16000];
+    const same = (a: Record<string, number>, b: Record<string, number>, places = 9) => {
+      const x = studioEqResponse(a, freqs, SR);
+      const y = studioEqResponse(b, freqs, SR);
+      x.forEach((v, i) => {
+        expect(v).toBeCloseTo(y[i] as number, places);
+      });
+    };
+    // the slope's own sections, given: the slope as it is (24 dB: Butterworth pairs at Q 0.54 and 1.31)
+    const lc = { lcOn: 1, lcFreq: 200, lcSlope: 3 };
+    same(lc, {
+      ...lc,
+      lcS1F: 1,
+      lcS1Q: 1 / (2 * Math.cos(Math.PI / 8)),
+      lcS2F: 1,
+      lcS2Q: 1 / (2 * Math.cos((3 * Math.PI) / 8)),
+    });
+    // a first-order section at half the frequency is a 6 dB cut there, to the bit
+    same({ hcOn: 1, hcFreq: 2000, hcSlope: 0, hcS1F: 0.5, hcS1Q: 0 }, { hcOn: 1, hcFreq: 1000, hcSlope: 0 }, 12);
+    // sections the slope doesn't have are left alone; a section not given is the slope's
+    same({ ...lc, lcSlope: 1, lcS2F: 3, lcS2Q: 5 }, { ...lc, lcSlope: 1 }, 12);
+    const own = studioEqResponse({ lcOn: 1, lcFreq: 800, lcSlope: 2, lcS1F: 0.64, lcS1Q: 0, lcS2Q: 2.6 }, [800], SR);
+    const slope = studioEqResponse({ lcOn: 1, lcFreq: 800, lcSlope: 2 }, [800], SR);
+    expect(own[0]).not.toBeCloseTo(slope[0] as number, 3);
+    // a resonant pair rings above the cut's frequency: an 18 dB cut tuned so
+    const ring = studioEqResponse(
+      { lcOn: 1, lcFreq: 800, lcSlope: 2, lcS1F: 0.64, lcS1Q: 0, lcS2F: 1, lcS2Q: 2.6 },
+      [800, 1000],
+      SR,
+    );
+    expect(Math.max(...ring)).toBeGreaterThan(3);
+  });
+
+  it('takes a shelf Q down to 0.1: the gentlest slope, half its gain at its frequency', () => {
+    const at = (q: number) => studioEqResponse({ lsFreq: 200, lsGain: 6, lsQ: q }, [200, 800], SR);
+    const [half, above] = at(0.1);
+    const [half3, above3] = at(0.3);
+    expect(half).toBeCloseTo(3, 1);
+    expect(half3).toBeCloseTo(3, 1);
+    expect(above as number).toBeGreaterThan((above3 as number) + 0.5);
+  });
 });
 
 describe('Limiter, soft knee', () => {
@@ -253,6 +296,59 @@ describe('Limiter, soft knee', () => {
       run('limiter', { ceiling: -1, knee, release: 50, lookahead: 3 }, a, b);
       expect(peakDb(a)).toBeLessThanOrEqual(-1 + 1e-4);
     }
+  });
+});
+
+describe('Limiter, Follower mode', () => {
+  const follower = { mode: 1, ceiling: -1, lookahead: 2, attack: 1, release: 40, fall: 160 };
+
+  it('brings a steady tone where its curve says, and never past the ceiling', () => {
+    for (const knee of [0, 8]) {
+      for (const db of [-9, -3, -1, 2, 8]) {
+        const [l, r] = tone(db, 1);
+        run('limiter', { ...follower, knee }, l, r);
+        const want = db + 20 * Math.log10(followerGain(10 ** (db / 20), 10 ** (-1 / 20), knee));
+        expect(peakDb(l, SR / 2)).toBeCloseTo(want, 1);
+        expect(peakDb(l)).toBeLessThanOrEqual(-1 + 1e-4);
+      }
+    }
+    // with a soft knee it starts to hold back half the knee below the ceiling
+    expect(followerGain(10 ** (-5.1 / 20), 10 ** (-1 / 20), 8)).toBe(1);
+    expect(followerGain(10 ** (-4.9 / 20), 10 ** (-1 / 20), 8)).toBeLessThan(1);
+  });
+
+  it('lets the sound out the whole look-ahead late, and says so', () => {
+    const fx = createEffect('limiter', host);
+    if (!fx) throw new Error('limiter');
+    fx.setParams({ ...follower, lookahead: 2 });
+    expect(fx.latency).toBe(96);
+    fx.setParams({ lookahead: 2 });
+    expect(fx.latency).toBe(95);
+    const [l, r] = impulse('limiter', { ...follower, gain: 0, ceiling: 0 }, 0.01);
+    // (a click below the ceiling passes untouched, 96 frames on)
+    expect(l[96]).toBe(1);
+    expect(r[96]).toBe(1);
+    expect(l.reduce((s, v) => s + Math.abs(v), 0)).toBe(1);
+  });
+
+  it('eases its gain down over Attack and back over Release, nine tenths of the way in each', () => {
+    // the left side is loud for 0.2 s and then silent; the right is a quiet, steady probe of the gain
+    const n = SR;
+    const l = new Float32Array(n);
+    const r = new Float32Array(n).fill(0.1);
+    const burst = SR / 5;
+    for (let i = 0; i < burst; i++) l[i] = 1;
+    const p = { mode: 1, ceiling: -6, knee: 0, lookahead: 2, attack: 2, release: 50, fall: 1 };
+    run('limiter', p, l, r);
+    const floor = 10 ** (-6 / 20);
+    // the gain at frame i is the probe there over its level (once the look-ahead has passed)
+    const gain = (i: number) => (r[i] as number) / 0.1;
+    const down = (1 - gain(Math.round(0.002 * SR))) / (1 - floor);
+    const up = (gain(burst + Math.round(0.05 * SR)) - floor) / (1 - floor);
+    expect(down).toBeGreaterThan(0.88);
+    expect(down).toBeLessThan(0.92);
+    expect(up).toBeGreaterThan(0.87);
+    expect(up).toBeLessThan(0.91);
   });
 });
 
@@ -287,6 +383,23 @@ describe('Dual Delay', () => {
     const dry = l.slice();
     run('dualdelay', { mix: 0, fbL: 80 }, l, r);
     expect(l.every((v, i) => v === dry[i])).toBe(true);
+  });
+
+  it('keeps a repeat whole above the low cut with Unity Low Cut, where it always lost a little', () => {
+    const p = { ...open, lowcut: 800, sync: 0, timeL: 10, timeR: 10, fbL: 0, fbR: 0 };
+    const [a] = impulse('dualdelay', p, 0.1);
+    const [b] = impulse('dualdelay', { ...p, lcUnity: 1 }, 0.1);
+    // the classic low cut is the unity one times 1 − its coefficient, frame by frame
+    const k = Math.tan((Math.PI * 800) / SR);
+    const keep = 1 - k / (1 + k);
+    let worst = 0;
+    let peak = 0;
+    a.forEach((v, i) => {
+      worst = Math.max(worst, Math.abs(v - (b[i] as number) * keep));
+      peak = Math.max(peak, Math.abs(v));
+    });
+    expect(worst / peak).toBeLessThan(1e-6);
+    expect(20 * Math.log10(keep)).toBeCloseTo(-0.44, 2);
   });
 });
 

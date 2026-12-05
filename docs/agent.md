@@ -1507,9 +1507,9 @@ change may also post a line under the bar (`…/progress`).
 | `synth_set` | change | List or set a built-in synth's knobs; for the six-operator FM synth's sounds and Prism's, any key of the whole patch too (`guide` gives the patch format, read from the top of `packages/session/src/fm6.ts` and `prism.ts`). |
 | `kit_set` | change | List or set a sampled kit's microphones, tune and decay, and each pad's own sound. On a Sampler track: its settings (mode, root, tune, the stretch it plays, loop, filter…), and `slice` cuts its recording (at its hits, found on the host; evenly; where told). |
 | `instruments` | see | What can play a track: the synths and the installed packs' instruments. |
-| `plugins` | see | The stock plugins (which can take a side chain, which have presets, which only show readings), and one's parameters, presets and text settings. |
+| `plugins` | see | The stock plugins (which can take a side chain, which have presets, which only show readings), and one's parameters, presets and text settings. Parameters kept off a plugin's face and its lanes (`hidden`: an exact sound's values, such as a Studio EQ cut's own sections) are listed as such; `fx` shows one only where a song gives it something other than its default. |
 | `fx` | change | Show, add, set, move (reorder) or remove plugins on a track, a bus or the master; a plugin with a key and scale is added in the song's key (an audio effect's automation follows its key changes). `preset` applies one of a plugin's presets by name, `sidechain` names the track or bus it listens to (or `none`), `settings` its text settings (an impulse response file, a Drum Replacer's kit). |
-| `automate` | change | List what can move on a channel, show a lane, write, clear, turn off or read (back on) a lane; a plugin's parameter by type (`eq.hsGain`), position (`eq#2.hsGain`) or id (`fx_….hsGain`). |
+| `automate` | change | List what can move on a channel, show a lane, write, clear, turn off or read (back on) a lane; a plugin's parameter by type (`eq.hsGain`), position (`eq#2.hsGain`) or id (`fx_….hsGain`) (not a hidden one: those have no lane). |
 | `finish_master` | change | How bounces and renders are mastered. |
 | `score_show` | see | The song as score text; with `check`, what a player would stumble on. |
 | `score_parts` | see | The parts' staves, clefs and transpositions. |

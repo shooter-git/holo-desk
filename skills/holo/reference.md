@@ -65,19 +65,27 @@ per quarter note.
 `eq` (Channel EQ), `peq` (Parametric EQ: eight bands, each `t1`–`t8` type 0 off, 1 low cut, 2 low
 shelf, 3 bell, 4 notch, 5 band pass, 6 high shelf, 7 high cut, with `f`, `g`, `q`), `studioeq` (Studio
 EQ: `lc`/`hc` cuts with `…On`, `…Freq`, `…Slope` 0–5 for 6–48 dB an octave and `…Q`; `ls`/`hs`
-shelves and bells `p1`–`p4` with `…On`, `…Freq`, `…Gain`, `…Q`; `propQ` 0 off, 1–3 light to strong,
-4–6 the same narrowing cuts three times as much; `output`), `compressor` (`detector` 0 log, 1
+shelves (`…Q` 0.1–6) and bells `p1`–`p4` with `…On`, `…Freq`, `…Gain`, `…Q`; `propQ` 0 off, 1–3 light
+to strong, 4–6 the same narrowing cuts three times as much; `output`; for an exact sound a cut's
+sections one by one, in the slope's order (a first-order one first when it's odd), `lcS1F`–`lcS4F` and
+`hcS1F`–`hcS4F` a section's frequency as a share of the cut's (0, the default: the slope's own section)
+with `lcS1Q`–`lcS4Q`/`hcS1Q`–`hcS4Q` its Q (0: first order), kept off its face), `compressor` (`detector` 0 log, 1
 linear), `charcomp` (Character Compressor: `circuit` 0 clean, 1 FET, 2 VCA, 3 opto; `threshold`,
 `ratio`, `attack`, `release`, `knee` %, `detector` 0 peak, 1 RMS, `makeup`, `autoGain`, `saturation`
 0 off, 1 soft, 2 hard, 3 clip, `limiter` with `limit` dB, `mix`), `gate`, `softener` (Transient
 Softener), `clipper` (Clipper: `drive`, `ceiling` dB, `softness` %, `oversample` 0 off, 1 2×, 2 4×,
-`output`; before a limiter), `limiter` (`knee` dB: 0 hard), `space` (Convolution Reverb), `shimmer`, `reverb`, `roomreverb`
+`output`; before a limiter), `limiter` (`gain`, `ceiling`, `release`, `lookahead`, `knee` dB: 0 hard;
+`mode` 0 Window, 1 Follower: a level that rises at once and falls over `fall` ms, a gain that eases toward
+what it asks for over `attack` and back over `release`, each the time to go nine tenths of the way, the
+sound the whole look-ahead late), `space` (Convolution Reverb), `shimmer`, `reverb`, `roomreverb`
 (Room Reverb: `size` m, `walls` 3–8, `decay` s with `lowDecay`/`highDecay` % of it and `crossover`,
 `highcut`, `lowLevel`, `density`, `diffusion`, `spread`, `balance` 0 early … 100 late, `dry`/`wet`
 dB), `smoothhall` (Smooth Hall: `predelay`, `size`, `decay`, `density`, `highcut`, `lowcut`, `modRate`,
 `modDepth`, `spread`, `dry`/`wet`), `delay`, `dualdelay` (Dual Delay: `sync`, `noteL`/`noteR` 0–5 for
 1/1 … 1/32 with `grooveL`/`grooveR` % (50 straight, 75 dotted, 33.3 triplet), `timeL`/`timeR` ms when
-free, `fbL`/`fbR`, `crossLR`/`crossRL`, `invL`/`invR`/`invX`, `lowcut`, `highcut`, `mix`), `chorus`, `wow` (Wow & Flutter), `width` (Stereo Width:
+free, `fbL`/`fbR`, `crossLR`/`crossRL`, `invL`/`invR`/`invX`, `lowcut`, `highcut`, `mix`; `lcUnity` 1: the low
+cut passes what's above it whole, where by default each pass through it also costs a little level, kept
+off its face), `chorus`, `wow` (Wow & Flutter), `width` (Stereo Width:
 `width` %, `position` −100 left … 100 right, `mono` and `monoFreq` for the lows), `imager` (Imager: width
 by frequency, `xLow`/`xMid`/`xHigh` crossovers and `w1`–`w4` 0–200 % for low, low mid, high mid, high),
 `peq` bands' `w1`–`w8` 0 Stereo, 1 Mid, 2 Side, `tape` (Tape Warmth),

@@ -18,6 +18,11 @@ export interface ParamDef {
   options?: string[];
   /** At its lowest it's off, and says so (a microphone's level all the way down). */
   offAtMin?: boolean;
+  /**
+   * Not on the plugin's face or among the automation lanes: an exact value a song, the command line
+   * or the AI may give (a recreated sound's). At its default it changes nothing.
+   */
+  hidden?: boolean;
 }
 
 /** A plugin's starting point by name: its settings (the ones left out keep their defaults). */
@@ -240,9 +245,17 @@ export const DRUM_PIECES: { name: string; key: number }[] = [
 export const COMP_CIRCUITS = ['Clean', 'FET', 'VCA', 'Opto'];
 /** What Character Compressor's output stage does to peaks: nothing, round them, round them late, or clip them. */
 export const COMP_SATURATION = ['Off', 'Soft', 'Hard', 'Clip'];
+/**
+ * How the Limiter's gain moves. Window: the least gain the next few milliseconds ask for, reached
+ * smoothly in time, so nothing gets past the ceiling. Follower: a level that rises at once and
+ * falls over Fall, and a gain that eases toward what it asks for over Attack and back over Release.
+ */
+export const LIMITER_MODES = ['Window', 'Follower'];
 
 /** Studio EQ's cut slopes (dB an octave): each six is one order of a Butterworth cascade. */
 export const EQ_SLOPES = [6, 12, 18, 24, 36, 48];
+/** The most sections a Studio EQ cut has (48 dB: four), each of which a song may give on its own. */
+export const CUT_SECTIONS = 4;
 /**
  * Studio EQ's Proportional Q: how much a bell narrows as its gain grows (Off keeps the Q as set). The
  * asymmetric ones narrow cuts three times as much as boosts: broad lifts, surgical dips.
@@ -292,11 +305,33 @@ function studioEqParams(): ParamDef[] {
   const shelfQ = (id: string, name: string): ParamDef => ({
     id,
     name,
-    min: 0.3,
+    min: 0.1,
     max: 6,
     default: Math.SQRT1_2,
     scale: 'log',
   });
+  // a cut's sections one by one, for an exact sound: each a frequency as a share of the cut's (0: the
+  // slope's own section) and a Q (0: first order)
+  const sections = (key: string, name: string): ParamDef[] =>
+    Array.from({ length: CUT_SECTIONS }, (_, i): ParamDef[] => [
+      {
+        id: `${key}S${i + 1}F`,
+        name: `${name} Section ${i + 1} Freq`,
+        min: 0,
+        max: 10,
+        default: 0,
+        unit: '×',
+        hidden: true,
+      },
+      {
+        id: `${key}S${i + 1}Q`,
+        name: `${name} Section ${i + 1} Q`,
+        min: 0,
+        max: 100,
+        default: Math.SQRT1_2,
+        hidden: true,
+      },
+    ]).flat();
   const bellFreqs = [200, 600, 2000, 6000];
   const bells: ParamDef[] = [];
   for (let b = 1; b <= STUDIO_EQ_BELLS; b++) {
@@ -327,6 +362,8 @@ function studioEqParams(): ParamDef[] {
     cutQ('hcQ', 'High Cut Q'),
     db('output', 'Output', -24, 24, 0),
     choice('propQ', 'Proportional Q', PROPORTIONAL_Q),
+    ...sections('lc', 'Low Cut'),
+    ...sections('hc', 'High Cut'),
   ];
 }
 
@@ -823,13 +860,16 @@ export const PLUGINS: PluginDef[] = [
     kind: 'audio',
     category: 'Dynamics',
     description:
-      'A look-ahead brick-wall limiter for the master. With a soft knee it starts to hold peaks back a little below the ceiling, so it eases into the limit.',
+      'A look-ahead brick-wall limiter for the master. With a soft knee it starts to hold peaks back a little below the ceiling, so it eases into the limit. In Follower mode its gain follows the level: Attack, Release and the level’s Fall are each the time to go nine tenths of the way.',
     params: [
       db('gain', 'Gain', 0, 24, 0),
       db('ceiling', 'Ceiling', -12, 0, -1),
       ms('release', 'Release', 1, 1000, 50),
       ms('lookahead', 'Lookahead', 0, 10, 3, false),
       db('knee', 'Soft Knee', 0, 12, 0),
+      choice('mode', 'Mode', LIMITER_MODES),
+      ms('attack', 'Attack', 0.1, 20, 1.5),
+      ms('fall', 'Fall', 1, 2000, 160),
     ],
     presets: [
       { name: 'Master', params: { gain: 2, ceiling: -1, release: 80, lookahead: 3, knee: 3 } },
@@ -1330,6 +1370,9 @@ export const PLUGINS: PluginDef[] = [
       hz('lowcut', 'Low Cut', 20, 2000, 80),
       hz('highcut', 'High Cut', 1000, 20000, 8000),
       pct('mix', 'Mix', 30),
+      // (on: the low cut passes what's above it at full level, so a repeat loses no more than its
+      // lows; off, each pass through it also costs a little level, more the higher it's set)
+      { ...onOff('lcUnity', 'Unity Low Cut'), hidden: true },
     ],
     presets: [
       {

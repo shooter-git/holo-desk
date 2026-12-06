@@ -90,6 +90,7 @@ import {
 } from '../app/actions.ts';
 import {
   FROZEN_INPUT,
+  type FreezeLook,
   freezeTracks,
   freezeWords,
   stopFreezing,
@@ -1070,21 +1071,30 @@ function TrackButtons({ track, power = true }: { track: Track; power?: boolean }
   );
 }
 
+/** What a freeze's button says of it: freezing (how far), frozen and current, or out of date. */
+function freezeTitle(track: Track, look: FreezeLook): string {
+  if (look.kind === 'freezing')
+    return `Freezing ${track.name}${look.line && look.line !== 'freezing' ? ` (${look.line})` : ''}: tap to stop`;
+  if (look.kind === 'fresh') return `Frozen: ${track.name} plays its render, light on the CPU. Tap to unfreeze`;
+  return `Frozen, out of date: ${track.name} was edited and plays live. Tap to freeze it again`;
+}
+
+/** A freeze's button pressed: stop it (freezing), unfreeze (frozen), or freeze it again (out of date). */
+function freezeTap(track: Track, look: FreezeLook): void {
+  if (look.kind === 'freezing') void stopFreezing(track.id);
+  else if (look.kind === 'fresh') unfreezeTracks([track.id]);
+  else void freezeTracks({ tracks: [track.id] });
+}
+
 /**
- * A track's freeze (@holo/session freeze.ts), shown only while it's frozen or being frozen: lit while
- * it plays its render (a tap unfreezes it), dim once it's been edited since and plays live (a tap
- * freezes it again), turning while the host renders it (a tap stops that). Shared by the headers and
- * the mixer.
+ * A track's freeze (@holo/session freeze.ts) on its header, shown only while it's frozen or being
+ * frozen: lit while it plays its render (a tap unfreezes it), dim once it's been edited since and
+ * plays live (a tap freezes it again), turning while the host renders it (a tap stops that).
  */
 export function FreezeChip({ track }: { track: Track }) {
   const look = useFreezeLook(track);
   if (look.kind === 'live') return null;
-  const title =
-    look.kind === 'freezing'
-      ? `Freezing ${track.name}${look.line && look.line !== 'freezing' ? ` (${look.line})` : ''}: tap to stop`
-      : look.kind === 'fresh'
-        ? `Frozen: ${track.name} plays its render, light on the CPU. Tap to unfreeze`
-        : `Frozen, out of date: ${track.name} was edited and plays live. Tap to freeze it again`;
+  const title = freezeTitle(track, look);
   return (
     <button
       type="button"
@@ -1092,13 +1102,35 @@ export function FreezeChip({ track }: { track: Track }) {
       title={title}
       aria-label={title}
       aria-pressed={look.kind === 'fresh'}
-      onClick={() => {
-        if (look.kind === 'freezing') void stopFreezing(track.id);
-        else if (look.kind === 'fresh') unfreezeTracks([track.id]);
-        else void freezeTracks({ tracks: [track.id] });
-      }}
+      onClick={() => freezeTap(track, look)}
     >
       <Snowflake />
+    </button>
+  );
+}
+
+/**
+ * The same, inside a Mixer strip's top slot (its instrument's, or its input's beside the headphones),
+ * the slot's own button as its headphones and knobs are, as the strip's slots baked into the render
+ * are frosted: ice-blue frozen, grey out of date, pulsing while the host renders it.
+ */
+export function FreezeSlotButton({ track }: { track: Track }) {
+  const look = useFreezeLook(track);
+  if (look.kind === 'live') return null;
+  const title = freezeTitle(track, look);
+  return (
+    <button
+      type="button"
+      className={`slot-edit freeze ${look.kind}`}
+      title={title}
+      aria-label={title}
+      aria-pressed={look.kind === 'fresh'}
+      onClick={(e) => {
+        e.stopPropagation();
+        freezeTap(track, look);
+      }}
+    >
+      <Snowflake size={12} />
     </button>
   );
 }
@@ -1107,7 +1139,7 @@ export function FreezeChip({ track }: { track: Track }) {
  * A track's freeze in its menu: Freeze (said why not, where it can't be), Unfreeze, Freeze again
  * (out of date), or Stop freezing.
  */
-function freezeEntries(track: Track, look: ReturnType<typeof useFreezeLook>): MenuEntry[] {
+function freezeEntries(track: Track, look: FreezeLook): MenuEntry[] {
   if (look.kind === 'freezing') return [{ label: 'Stop freezing', onSelect: () => void stopFreezing(track.id) }];
   if (look.kind === 'fresh')
     return [{ label: 'Unfreeze', hint: 'plays live', onSelect: () => unfreezeTracks([track.id]) }];

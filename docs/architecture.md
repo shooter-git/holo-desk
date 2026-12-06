@@ -365,8 +365,12 @@ how the host renders it under "A bounce on the host" below.
   the song's end for a track that plays on its own, and the same of every track its plugins listen to.
   It's kept against the very objects it was made from, so a fader drag doesn't hash anything.
 - **The studio** (`apps/web/src/app/freeze-actions.ts`): Freeze, Unfreeze and Freeze again in a
-  track's menu and the bar, and a stack's tracks from its menu; a snowflake on the header and the Mixer
-  strip of a frozen track (lit, dashed when out of date, turning while it renders). While a track plays
+  track's menu and the bar, and a stack's tracks from its menu; a snowflake on a frozen track's header
+  (lit, dashed when out of date, turning while it renders). On its Mixer strip the slots baked into its
+  render are frosted (its instrument, its MIDI effects, its plugins; dashed when out of date, striped
+  while it renders) and the snowflake sits inside its top slot as the slot's own button, the
+  instrument's or the input's (whose headphones step aside while it plays its render), pulsing while
+  the host renders it, and a small one on its name bar; the strip's button row stays as it is. While a track plays
   its render nothing comes in on it (`playsLive`, `capture.ts`): live MIDI, the Piano Roll's keys,
   Capture, recording and its audio input pass it over, and its Record and monitoring are off. When it
   plays live again its engines are sent empty clips for it (`engine.ts`), or the render would go on

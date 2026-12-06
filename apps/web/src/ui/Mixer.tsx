@@ -40,7 +40,7 @@ import {
   samplerKnobValue,
   type Track,
 } from '@holo/session';
-import { ChevronDown, ChevronRight, Headphones, Power, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Headphones, Power, RotateCcw, SlidersHorizontal, Snowflake, X } from 'lucide-react';
 import {
   type CSSProperties,
   memo,
@@ -72,7 +72,7 @@ import {
   updateChannel,
   updateTrack,
 } from '../app/actions.ts';
-import { FROZEN_INPUT, usePlaysRender } from '../app/freeze-actions.ts';
+import { FROZEN_INPUT, useFreezeKind, usePlaysRender } from '../app/freeze-actions.ts';
 import { isPhone, useLayout } from '../app/layout.ts';
 import { measureMatch, setMatch } from '../app/match-eq.ts';
 import { muteStack, soloStack, stackState } from '../app/stack-actions.ts';
@@ -120,7 +120,7 @@ import { useScrollCue } from './scroll-cue.ts';
 import { pastSlop, upDownOnly } from './slop.ts';
 import { pluginPlace, slotName, stripRows } from './strips.ts';
 import {
-  FreezeChip,
+  FreezeSlotButton,
   inputLabel,
   instrumentLabel,
   instrumentMenu,
@@ -253,6 +253,8 @@ export const Strip = memo(function Strip({
   const monitor = useApp((s) => s.monitor);
   // (a frozen track plays its render: nothing comes in on it until it's unfrozen)
   const frozen = usePlaysRender(track?.id);
+  // (frozen, out of date or freezing: the slots baked into its render frosted, its snowflake in its top slot)
+  const freeze = useFreezeKind(track?.id);
   const listen = useApp((s) =>
     kind === 'master'
       ? `${s.referenceOn ? 1 : 0}|${s.reference ?? ''}|${s.streamingLevel ? 1 : 0}|${s.listenNote}`
@@ -302,7 +304,7 @@ export const Strip = memo(function Strip({
   };
   return (
     <section
-      className={`strip ${kind}${selected ? ' selected' : ''}${track?.inactive ? ' inactive' : ''}${pinned ? ' pinned' : ''}${stackColor ? ' in-stack' : ''}`}
+      className={`strip ${kind}${selected ? ' selected' : ''}${track?.inactive ? ' inactive' : ''}${pinned ? ' pinned' : ''}${stackColor ? ' in-stack' : ''}${freeze !== 'live' ? ` frost-${freeze}` : ''}`}
       style={stackColor ? ({ '--stack': stackColor } as CSSProperties) : undefined}
       onPointerDown={(e) => {
         press.current = e.button === 0 ? { x: e.clientX, y: e.clientY } : null;
@@ -320,20 +322,24 @@ export const Strip = memo(function Strip({
             <span className="label">Input</span>
             <div className="slot instrument input" title="The input it records (the Inspector chooses it)">
               <span className="grow">{inputLabel(track)}</span>
-              <button
-                type="button"
-                className={`slot-edit mon${track.audioInput?.monitor ? ' on' : ''}`}
-                title={frozen ? FROZEN_INPUT : MONITOR_TITLE}
-                aria-label={`${track.name}: input monitoring`}
-                aria-pressed={!!track.audioInput?.monitor}
-                disabled={!!track.inactive || (frozen && !track.audioInput?.monitor)}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  toggleMonitor(track);
-                }}
-              >
-                <Headphones size={12} />
-              </button>
+              <FreezeSlotButton track={track} />
+              {/* (playing its render it can't monitor: the headphones give the snowflake their room) */}
+              {!(frozen && !track.audioInput?.monitor) && (
+                <button
+                  type="button"
+                  className={`slot-edit mon${track.audioInput?.monitor ? ' on' : ''}`}
+                  title={frozen ? FROZEN_INPUT : MONITOR_TITLE}
+                  aria-label={`${track.name}: input monitoring`}
+                  aria-pressed={!!track.audioInput?.monitor}
+                  disabled={!!track.inactive || (frozen && !track.audioInput?.monitor)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleMonitor(track);
+                  }}
+                >
+                  <Headphones size={12} />
+                </button>
+              )}
               {!track.inactive && (track.armed || track.audioInput?.monitor) && <InputLevel id={track.id} />}
             </div>
           </div>
@@ -352,6 +358,7 @@ export const Strip = memo(function Strip({
               }
             >
               <span className="grow">{instrumentLabel(track.instrument)}</span>
+              <FreezeSlotButton track={track} />
               {hasKnobs(track.instrument, packs) && (
                 <button
                   type="button"
@@ -642,7 +649,6 @@ export const Strip = memo(function Strip({
       </div>
       <div className={`strip-chips${show.stripButtons ? '' : ' off'}`}>
         {track && <PowerChip id={id} name={name} inactive={!!track.inactive} />}
-        {track && <FreezeChip track={track} />}
         {kind === 'master' && (
           <>
             <button
@@ -784,6 +790,7 @@ export const Strip = memo(function Strip({
           <>
             {number !== undefined && <span className="num">{number}</span>}
             {name}
+            {freeze !== 'live' && <Snowflake className={`strip-name-snow ${freeze}`} aria-hidden />}
           </>
         )}
       </div>

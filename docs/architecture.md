@@ -255,8 +255,8 @@ Engine's, as Node threads):
   played this way is the same numbers as one held, wherever a clip is read: the tests
   (`packages/engine/test/stream.test.ts`, and `stream-threads.test.ts` with the workers and the store
   on threads, the store late at random and hanging a moment) compare every block to the byte.
-  In the studio, **Settings › Audio, Play recordings from** chooses it on each device (Automatic is
-  memory for now). The store is a worker of its own (`apps/web/src/audio/store.worker.ts`), the only
+  In the studio, **Settings › Audio, Play recordings from** chooses it on each device: Automatic is
+  the device's storage on a phone or a tablet, where memory is short, and memory on a computer. The store is a worker of its own (`apps/web/src/audio/store.worker.ts`), the only
   code that touches the browser's private storage (its origin private file system, in a folder
   `holo-recordings`): the first time a song is opened on a device, each recording is decoded as ever
   (one at a time) and written there a few MB at a time from the decoder's own frames, then let go of;
@@ -271,7 +271,9 @@ Engine's, as Node threads):
   plays), and for each clip a plain recording (not a plugin's data, nor one whose notes are edited:
   that one is held while it has edits, and played from the store again after) on tracks a worker
   plays. Anything else, or a store that refuses a file, holds it as ever; on a phone a streamed
-  recording is its floats, not the 16-bit copy a held one is.
+  recording is its floats, not the 16-bit copy a held one is. A file another tab (or a page reloaded
+  a moment ago) still has open is tried again, for a minute on a phone (a few seconds elsewhere),
+  before the recording is held instead.
 - **HO[LO] Engine** runs the same pool on `worker_threads`, started and warmed up with the app and
   given each studio's song as it starts its engine; its render thread plays the master and live
   notes as the studio's audio thread does, and renders each block when the device asks for it, as
@@ -321,8 +323,7 @@ What comes next, in this order:
 2. **WebAssembly SIMD** for the hottest DSP: sampler voices (the interpolator) and convolution, where
    the workers spend their time.
 3. **Smarter sample memory**: stream long samples and recordings. Recordings can be played from the
-   device's storage (above), on a device that chooses it; on by default on phones and tablets, then
-   samples, are next. (A render already loads only the samples its song can sound, below; a phone's
+   device's storage (above), by default on phones and tablets; samples are next. (A render already loads only the samples its song can sound, below; a phone's
    studio loads those of the keys its song plays.)
 
 ## Track stacks in the tracks pane

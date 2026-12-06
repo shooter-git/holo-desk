@@ -120,11 +120,15 @@ describe('a recording in the device’s storage', () => {
 describe('which recordings are played from the device’s storage', () => {
   const device = { choice: 'storage' as const, touch: true, shared: true, workers: 1, probed: true, remote: false };
 
-  it('takes the choice, shared memory, a worker, the browser’s storage and the browser’s own audio', () => {
+  it('takes the choice (Automatic: on a phone or a tablet), shared memory, a worker, the browser’s storage and the browser’s own audio', () => {
     expect(streamsOnDevice(device)).toBe(true);
     expect(streamsOnDevice({ ...device, choice: 'memory' })).toBe(false);
-    // (Automatic is memory for now)
-    expect(streamsOnDevice({ ...device, choice: 'auto' })).toBe(false);
+    // Automatic: a phone's or a tablet's storage, a computer's memory
+    expect(streamsOnDevice({ ...device, choice: 'auto' })).toBe(true);
+    expect(streamsOnDevice({ ...device, choice: 'auto', touch: false })).toBe(false);
+    expect(streamsOnDevice({ ...device, choice: 'storage', touch: false })).toBe(true);
+    // (and on Automatic, a phone without what it takes holds them)
+    expect(streamsOnDevice({ ...device, choice: 'auto', probed: false })).toBe(false);
     expect(streamsOnDevice({ ...device, shared: false })).toBe(false);
     expect(streamsOnDevice({ ...device, workers: 0 })).toBe(false);
     expect(streamsOnDevice({ ...device, probed: false })).toBe(false);

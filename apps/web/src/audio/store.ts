@@ -144,6 +144,14 @@ class StreamStore {
     this.post({ type: 'attach', spec });
   }
 
+  /**
+   * How long a file another tab (or a page reloaded a moment ago) has open is tried again for before
+   * the recording is held instead, ms.
+   */
+  patience(ms: number): void {
+    this.post({ type: 'patience', ms });
+  }
+
   /** A recording whose pages couldn't be read (its file gone wrong): whoever plays it holds it instead. */
   onFailed(fn: (key: string) => void): () => void {
     this.failedListeners.add(fn);

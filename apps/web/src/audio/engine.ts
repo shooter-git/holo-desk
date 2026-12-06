@@ -1052,6 +1052,10 @@ export class AudioEngine {
   private setStreaming(spec: StreamSpec | null): void {
     this.streaming = spec !== null;
     streamStore.attach(spec);
+    // (a file another tab or a page reloaded a moment ago still has open: on a phone, where holding the
+    // recording is what this is for, waited for a minute; elsewhere a few seconds, then held)
+    if (spec)
+      streamStore.patience(typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? 60_000 : 8000);
     audioFiles.oneAtATime(this.streaming);
     if (spec && !this.streamFailures) this.streamFailures = streamStore.onFailed((stored) => this.streamFailed(stored));
   }

@@ -83,6 +83,7 @@ export * from './shimmer.ts';
 export * from './smoothhall.ts';
 export * from './space.ts';
 export * from './spaces.ts';
+export * from './stream.ts';
 export * from './stretch.ts';
 export * from './struck.ts';
 export * from './studioeq.ts';

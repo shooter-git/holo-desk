@@ -317,6 +317,23 @@ export interface AheadSpec {
   edges: number;
   workers: number;
   self: number;
+  /** Recordings played from the device's storage (stream.ts): the pages the engines read them through. */
+  stream?: StreamSpec;
+}
+
+/**
+ * The memory recordings played from the device's storage are read through (stream.ts): pages of
+ * their frames in slots, each engine its own share of the slots, filled by whoever reads the store.
+ */
+export interface StreamSpec {
+  /** The slots' frames, one slot after another (STREAM_SLOT_FLOATS floats each). */
+  data: SharedArrayBuffer;
+  /** Counters, then each slot's state, file and page. */
+  slots: SharedArrayBuffer;
+  /** Slots each engine has: the audio thread's, then each worker's. */
+  shares: number[];
+  /** Frames a worker reads ahead of where the song plays (and where it goes around a cycle). */
+  ahead: number;
 }
 
 export type ToWorklet =
@@ -358,6 +375,12 @@ export type ToWorklet =
    * scale of 32768, as samples'). Floats are played as they are, and `scale` isn't read.
    */
   | { type: 'audio'; key: string; channels: SampleFrames[]; scale?: number }
+  /**
+   * A clip's audio played from the device's storage (stream.ts), in place of holding it: the store's
+   * number for its file, its length and its channels (rendering ahead only; it replaces an `audio`
+   * under the key, and an `audio` replaces it).
+   */
+  | { type: 'stream'; key: string; file: number; frames: number; channels: number }
   | { type: 'forgetAudio'; key: string }
   /**
    * A track's clips. `fade`: frames to crossfade from the clips it played to these, both playing

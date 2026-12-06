@@ -238,6 +238,23 @@ Engine's, as Node threads):
   sample): one held as 16-bit is decoded again as floats the first time its notes are edited, or
   pressed in the Notes view. A plugin's data in the song's files (a drift curve) is never held as
   16-bit, nor anything while HO[LO] Engine plays.
+- **Recordings can be played from the device's storage** (`packages/engine/src/stream.ts`), read a
+  page (64 KB) at a time as they play instead of every frame held: a `stream` message stands for an
+  `audio` one, naming the store's number for the recording's file. The pages go through slots in
+  shared memory, each engine its own share, which it alone hands out: it asks for a page by writing
+  the file and page into a free slot, and whoever reads the store fills it and marks it ready (one
+  writer and one reader a slot, so nothing is read while it's written). A worker asks for the pages
+  a second or two ahead of where it plays its tracks (and where the song goes around a cycle, and
+  what the transport's tail plays out), nearest first, until its share is full; a page still not
+  there when it's needed is waited for, and the worker is only slow: the audio thread, short of its
+  block, plays silence and the song waits, as for any late worker. Those stalls are counted apart
+  (`AheadLink.ioStalls`): a worker waiting for the storage is no reason to move strips between
+  workers. The audio thread never waits: an audition starts once its pages are there, and a block of
+  a track it plays itself (one numbered past the workers' room) is played once its pages are
+  (`streamReady`; the song waits meanwhile). The frames read are the frames written, so a recording
+  played this way is the same numbers as one held, wherever a clip is read: the tests
+  (`packages/engine/test/stream.test.ts`, and `stream-threads.test.ts` with the workers and the store
+  on threads, the store late at random and hanging a moment) compare every block to the byte.
 - **HO[LO] Engine** runs the same pool on `worker_threads`, started and warmed up with the app and
   given each studio's song as it starts its engine; its render thread plays the master and live
   notes as the studio's audio thread does, and renders each block when the device asks for it, as
@@ -286,8 +303,10 @@ What comes next, in this order:
    strip's floor.
 2. **WebAssembly SIMD** for the hottest DSP: sampler voices (the interpolator) and convolution, where
    the workers spend their time.
-3. **Smarter sample memory**: stream long samples and recordings. (A render already loads only the
-   samples its song can sound, below; a phone's studio loads those of the keys its song plays.)
+3. **Smarter sample memory**: stream long samples and recordings. The engine can play recordings
+   from the device's storage (above); the studio's side, and samples after them, are next. (A render
+   already loads only the samples its song can sound, below; a phone's studio loads those of the
+   keys its song plays.)
 
 ## Track stacks in the tracks pane
 

@@ -10922,3 +10922,32 @@ html:not([data-layout="desktop"]) .scan-tools {
 .agent-song-choice .agent-error {
   flex-basis: 100%;
 }
+
+/* A song too big for this device (HeavySong.tsx): its heaviest instruments, and the tracks they're on */
+.heavy-song .heavy-list {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0 14px;
+  padding: 0;
+  list-style: none;
+}
+.heavy-song .heavy-list li {
+  padding: 8px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: var(--bg-2);
+}
+.heavy-song .heavy-list .size {
+  margin-left: 6px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.heavy-song .heavy-list .tracks {
+  margin-top: 2px;
+  color: var(--text-3);
+  font-size: 12px;
+}
+.heavy-song .hint {
+  color: var(--text-2);
+  font-size: 13px;
+}

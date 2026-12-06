@@ -677,15 +677,75 @@ export class AudioEngine {
    * drawn, the studio's tab hidden while a remote moves its faders, it follows at once.
    */
   syncSoon(project: Project): void {
-    this.project = project;
+    this.given = project;
+    this.project = this.playedHere(project);
     this.following.ask(project);
+  }
+
+  // ---- tracks this device leaves out ----
+
+  /** The song as the studio last gave it (before what this device leaves out). */
+  private given: Project | null = null;
+  /** Tracks this device leaves out (app/heavy-songs.ts), or 'all' while a song is weighed first. */
+  private heldBack: ReadonlySet<string> | 'all' = NO_IDS;
+  private heardOf: { from: Project; held: ReadonlySet<string> | 'all'; out: Project } | null = null;
+  private readonly heldTracks = new WeakMap<Track, Track>();
+
+  /**
+   * Leave tracks out on this device (a phone too small for the song): each played here as an inactive
+   * track (nothing of it loaded, nothing played), the song itself as it is. 'all' leaves every track
+   * out, while the studio works out what the song would hold here.
+   */
+  setHeldBack(held: ReadonlySet<string> | 'all'): void {
+    if (held === this.heldBack) return;
+    this.heldBack = held;
+    this.heardOf = null;
+    if (this.given) this.sync(this.given);
+  }
+
+  /** Whether recordings play from this device's storage now. */
+  get streamsRecordings(): boolean {
+    return this.streaming;
+  }
+
+  /** Whether this device leaves a track out (or every track, while a song is weighed). */
+  heldBackHere(id: string): boolean {
+    return this.heldBack === 'all' || this.heldBack.has(id);
+  }
+
+  /**
+   * The song as this device plays it: the tracks it leaves out inactive (a track frozen to a current
+   * render isn't one: its render costs next to nothing). The same object while nothing changes.
+   */
+  playedHere(written: Project): Project {
+    const held = this.heldBack;
+    if (held !== 'all' && !held.size) return written;
+    if (this.heardOf?.from === written && this.heardOf.held === held) return this.heardOf.out;
+    let changed = false;
+    const tracks = written.tracks.map((t) => {
+      if (t.inactive || (held !== 'all' && !held.has(t.id))) return t;
+      if (held !== 'all' && t.frozen && frozenState(written, t.id) === 'fresh') return t;
+      changed = true;
+      let off = this.heldTracks.get(t);
+      if (!off) {
+        off = { ...t, inactive: true };
+        this.heldTracks.set(t, off);
+      }
+      return off;
+    });
+    const out = changed ? { ...written, tracks } : written;
+    this.heardOf = { from: written, held, out };
+    return out;
   }
 
   /**
    * What changed is found by what the session shares: an edit keeps every list it leaves alone, so
    * the same tempo list, track list or regions are the same music, without reading through them.
    */
-  private syncNow(written: Project, live: boolean): void {
+  private syncNow(given: Project, live: boolean): void {
+    this.given = given;
+    // (as this device plays it: the tracks it leaves out, inactive)
+    const written = this.playedHere(given);
     this.project = written;
     if (written.tracks !== this.inactiveFrom) {
       this.inactiveFrom = written.tracks;
@@ -2192,7 +2252,7 @@ export class AudioEngine {
     this.listening = l;
     this.graphFrom = null;
     this.synced = null;
-    if (this.project) this.syncNow(this.project, false);
+    if (this.given) this.syncNow(this.given, false);
   }
 
   /** The mix as it plays, off the master: its loudness in the last 3 s and since play started (LUFS), its peak (dBFS); null where there's none yet. */

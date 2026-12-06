@@ -326,6 +326,26 @@ What comes next, in this order:
    samples, are next. (A render already loads only the samples its song can sound, below; a phone's
    studio loads those of the keys its song plays.)
 
+## A song too big for a phone
+
+A phone's or a tablet's browser allows a page far less than a computer's (Safari ends one at about
+1.3 GB), and a song past that ended the page as it loaded, again each time it opened (a grand piano's
+samples on three tracks came to about 1.7 GB). So on a touch device a song is weighed before anything
+of it loads (`apps/web/src/app/heavy-songs.ts`, `audio/phone-budget.ts`):
+- **What it would hold.** The samples of the keys it plays on each sampled instrument (as a phone loads
+  them), at the engine's rate, and its recordings when they're held in memory (16-bit), or the
+  stream's slots when they play from the device's storage. What each sample holds comes with its
+  instrument's map (`held`, a size a zone, read from the files' headers on the host: 2 bytes a frame a
+  channel for a 16-bit WAV, 4 for anything else). Nothing plays or loads meanwhile
+  (`engine.setHeldBack('all')`).
+- **Past `PHONE_BUDGET`** (950 MB), the studio asks: **Freeze them** (the heaviest instruments' tracks,
+  on the host; silent here until their renders land), **Open without them**, or **Load anyway**.
+- **A track left out** plays on this device as an inactive track would (`engine.playedHere`: nothing of
+  it loaded, heard or routed), the song itself as it is. It's remembered for the song on the device, so
+  a page that ends anyway opens it without them next time (said, in a toast); its menu's **Load on this
+  device** brings it back, and its header says "not loaded here". One frozen to a current render is
+  let go of: its render costs next to nothing.
+
 ## Frozen tracks
 
 A frozen track plays a render of itself, made on the host, instead of its instrument, MIDI effects and

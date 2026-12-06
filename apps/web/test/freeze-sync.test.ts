@@ -122,3 +122,31 @@ describe('a frozen track in the studio’s engine', () => {
     expect(await played()).toBe(1);
   });
 });
+
+describe('tracks a device leaves out (too big to load there)', () => {
+  it('plays them as inactive tracks, every track while a song is weighed, never one playing its render', () => {
+    const engine = new E.AudioEngine();
+    const p = song();
+    const kick = { ...newTrack('Kick', { type: 'synth', preset: 'Drum Synth' }), id: 'trk_kick' };
+    kick.regions = [{ ...newRegion(0, BAR), notes: [{ t: 0, d: PPQ, p: 36, v: 100 }] }];
+    p.tracks.push(kick);
+    expect(engine.playedHere(p)).toBe(p);
+    engine.setHeldBack(new Set(['trk_pad']));
+    const here = engine.playedHere(p);
+    expect(here.tracks.map((t) => [t.id, !!t.inactive])).toEqual([
+      ['trk_pad', true],
+      ['trk_kick', false],
+    ]);
+    // (the same while nothing changes)
+    expect(engine.playedHere(p)).toBe(here);
+    expect(engine.heldBackHere('trk_pad')).toBe(true);
+    engine.setHeldBack('all');
+    expect(engine.playedHere(p).tracks.every((t) => t.inactive)).toBe(true);
+    // frozen to a current render: played, its render costing next to nothing
+    engine.setHeldBack(new Set(['trk_pad']));
+    const f = frozen(p);
+    expect(engine.playedHere(f).tracks[0]?.inactive).toBeUndefined();
+    // the song itself never changes
+    expect(p.tracks[0]?.inactive).toBeUndefined();
+  });
+});

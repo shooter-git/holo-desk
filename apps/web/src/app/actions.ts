@@ -84,6 +84,7 @@ import { bounceShelf, holdFile, letFileGo, type SaveWay, saveFile, thisSaveWay }
 // (live.ts imports this module too: neither uses the other while loading, so the cycle is harmless)
 import { type CapturePlan, captured, planCapture, playsLive, takeRegions } from './capture.ts';
 import { comparePlan, type Pass } from './compare.ts';
+import { openingSong, songChanged, weighingSong } from './heavy-songs.ts';
 import * as history from './history.ts';
 import {
   askHostBounce,
@@ -158,6 +159,8 @@ function agentAtWork(s: AppState): boolean {
 
 function changed(project: Project): void {
   document.title = `${project.title} · HO[LO] Desk`;
+  // (a track frozen to a current render since isn't left out on a phone any more)
+  songChanged(project);
   engine.sync(project);
   loadInstruments(project);
   refreshRouting();
@@ -1100,6 +1103,8 @@ export function load(project: Project, { discard = false }: { discard?: boolean 
   addressNames(project.id);
   comingBack = null;
   engine.stop();
+  // (on a phone or a tablet, weighed before anything of it loads: heavy-songs.ts)
+  openingSong(project, loadOpenSong);
   engine.sync(project);
   engine.locate(0);
   loadInstruments(project);
@@ -1521,6 +1526,7 @@ export function ensureAudio(): Promise<void> {
         await engine.setInput(store.get().inputDevice);
         const p = store.get().project;
         if (p) {
+          openingSong(p, loadOpenSong);
           engine.sync(p);
           loadInstruments(p);
         }
@@ -1677,8 +1683,11 @@ export function setShareDevice(on: boolean): void {
  * The song's instruments into the audio thread, the selected and armed tracks' first (they're the
  * ones about to be played). An inactive track's aren't: it isn't heard.
  */
-export function loadInstruments(written: Project): void {
+export function loadInstruments(given: Project): void {
   if (!engine.ctx) return;
+  // (a song still being weighed on a phone loads nothing yet; the tracks this device leaves out, nothing)
+  if (weighingSong(given.id)) return;
+  const written = engine.playedHere(given);
   const project = performed(written);
   const selected = store.get().selectedTrack;
   // on a phone or tablet, each instrument's samples for the keys the song plays (more come as more
@@ -1702,6 +1711,15 @@ export function loadInstruments(written: Project): void {
   loadSampleInstruments(project);
 }
 
+/** The open song played and loaded again as it is (once it's weighed, or a track left out comes back). */
+function loadOpenSong(): void {
+  const p = store.get().project;
+  if (!p) return;
+  engine.sync(p);
+  loadInstruments(p);
+  refreshRouting();
+}
+
 // a pack installed again under its id (or gone): the open song's instruments on it loaded again, as
 // the pack that's there now (the library has let go of what it kept of the other)
 library.onPacksChanged(() => {
@@ -1718,7 +1736,8 @@ library.onPacksChanged(() => {
 export function refreshRouting(): void {
   const s = store.get();
   const p = s.project;
-  const tracks = p ? p.tracks.filter((t) => playsLive(p, t)) : [];
+  // (nor to one this device leaves out: too big to load here)
+  const tracks = p ? p.tracks.filter((t) => playsLive(p, t) && !engine.heldBackHere(t.id)) : [];
   const route = (t: Track): LiveRoute => ({ num: engine.numOf(t.id), port: t.input.port, channel: t.input.channel });
   const selected = tracks.find((t) => t.id === s.selectedTrack);
   midi.setRoutes({ armed: tracks.filter((t) => t.armed).map(route), selected: selected ? route(selected) : null });

@@ -116,7 +116,9 @@ describe('MIDI files and validation', () => {
     const track = project.tracks[0];
     if (!track) throw new Error('no track');
     const curve = Array.from({ length: 52 }, (_, i) => (-i * 0.0812345678901).toString()).join(',');
-    track.channel.inserts = [{ id: 'fx_c', type: 'charcomp', bypass: false, params: { circuit: 4 }, settings: { curve } }];
+    track.channel.inserts = [
+      { id: 'fx_c', type: 'charcomp', bypass: false, params: { circuit: 4 }, settings: { curve } },
+    ];
     const back = parseProject(JSON.parse(JSON.stringify(project)));
     expect(curve.length).toBeGreaterThan(200);
     expect(back.tracks[0]?.channel.inserts[0]?.settings?.curve).toBe(curve);

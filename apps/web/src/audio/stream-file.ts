@@ -1,0 +1,132 @@
+/**
+ * A recording kept in the device's storage, to be played from it (store.worker.ts): its frames at
+ * the engine's rate, exactly as they'd be held, in pages of 64 KB, each a page of the engine's slots
+ * (a stereo page's left channel, then its right; the last page filled out with silence). A header
+ * says what the file holds and whose it is, and whether it was written to the end.
+ */
+import { STREAM_SLOT_BYTES, streamPageFrames } from '@holo/engine';
+
+/** The header's room: the pages start after it. */
+export const HEADER_BYTES = 4096;
+export const PAGE_BYTES = STREAM_SLOT_BYTES;
+const MAGIC = 'HOLOSTRM';
+/** The file's own version: one of another can't be read, and is written again. */
+export const STREAM_FORMAT = 1;
+/** The frames' kind: 32-bit floats (16-bit, for samples, to come). */
+export const SAMPLE_FLOAT32 = 1;
+
+export interface StreamHeader {
+  /** What it's the frames of (streamKey): one whose key isn't the one asked for is another's. */
+  key: string;
+  frames: number;
+  channels: number;
+  rate: number;
+  sampleType: number;
+  /** Written to the end: a file whose writing stopped part way is never read. */
+  complete: boolean;
+}
+
+/**
+ * What a recording's frames depend on, as a name: the song and its file, the stretch, the rate it's
+ * decoded at, the browser that decodes it (another version may decode it otherwise), the file's
+ * format, and for a stretched one the engine (it stretches). Not the engine for a plain recording: an
+ * update would have every phone decode every recording again.
+ */
+export function streamKey(o: {
+  project: string;
+  file: string;
+  stretch: number;
+  rate: number;
+  browser: string;
+  engine: string;
+}): string {
+  const plain = Math.abs(o.stretch - 1) < 1e-4;
+  return [
+    `v${STREAM_FORMAT}`,
+    `p${PAGE_BYTES}`,
+    o.project,
+    o.file,
+    plain ? 's1' : `s${o.stretch}@${o.engine}`,
+    `r${o.rate}`,
+    o.browser,
+  ].join('|');
+}
+
+/** The name the file is kept under: the key's SHA-256 (a key holds characters no file name may). */
+export async function streamFileName(key: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
+  const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+  return `rec-${hex}.holostream`;
+}
+
+/** Pages a recording takes. */
+export function pagesOf(frames: number, channels: number): number {
+  return Math.ceil(frames / streamPageFrames(channels));
+}
+
+/** The file's length: the header and every page. */
+export function fileBytes(frames: number, channels: number): number {
+  return HEADER_BYTES + pagesOf(frames, channels) * PAGE_BYTES;
+}
+
+/** Where a page starts in the file. */
+export function pageAt(page: number): number {
+  return HEADER_BYTES + page * PAGE_BYTES;
+}
+
+export function encodeHeader(h: StreamHeader): Uint8Array {
+  const out = new Uint8Array(HEADER_BYTES);
+  const key = new TextEncoder().encode(h.key);
+  if (key.length > HEADER_BYTES - 40) throw new Error('A recording’s name is too long to keep');
+  out.set(new TextEncoder().encode(MAGIC), 0);
+  const v = new DataView(out.buffer);
+  v.setUint32(8, STREAM_FORMAT, true);
+  v.setUint32(12, h.complete ? 1 : 0, true);
+  v.setFloat64(16, h.frames, true);
+  v.setUint32(24, h.channels, true);
+  v.setUint32(28, h.rate, true);
+  v.setUint32(32, h.sampleType, true);
+  v.setUint32(36, key.length, true);
+  out.set(key, 40);
+  return out;
+}
+
+/** The header those bytes hold (null: not one, or another format's). */
+export function decodeHeader(bytes: Uint8Array): StreamHeader | null {
+  if (bytes.length < 40) return null;
+  if (new TextDecoder().decode(bytes.subarray(0, 8)) !== MAGIC) return null;
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (v.getUint32(8, true) !== STREAM_FORMAT) return null;
+  const length = v.getUint32(36, true);
+  if (40 + length > bytes.length) return null;
+  const frames = v.getFloat64(16, true);
+  const channels = v.getUint32(24, true);
+  if (!Number.isInteger(frames) || frames < 0 || (channels !== 1 && channels !== 2)) return null;
+  return {
+    key: new TextDecoder().decode(bytes.subarray(40, 40 + length)),
+    frames,
+    channels,
+    rate: v.getUint32(28, true),
+    sampleType: v.getUint32(32, true),
+    complete: v.getUint32(12, true) === 1,
+  };
+}
+
+/**
+ * Pages `first` on, laid out as the file holds them, into `out` (whole pages; the frames past the
+ * recording's end silence): what's written, a stretch at a time.
+ */
+export function layPages(channels: readonly Float32Array[], first: number, out: Float32Array): number {
+  const count = channels.length > 1 ? 2 : 1;
+  const pf = streamPageFrames(count);
+  const frames = channels[0]?.length ?? 0;
+  const pageFloats = PAGE_BYTES / 4;
+  const pages = Math.min(Math.floor(out.length / pageFloats), pagesOf(frames, count) - first);
+  out.fill(0, 0, pages * pageFloats);
+  for (let p = 0; p < pages; p++) {
+    const from = (first + p) * pf;
+    const to = Math.min(frames, from + pf);
+    for (let c = 0; c < count; c++) out.set((channels[c] as Float32Array).subarray(from, to), p * pageFloats + c * pf);
+  }
+  return Math.max(0, pages);
+}

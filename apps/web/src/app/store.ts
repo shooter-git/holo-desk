@@ -9,6 +9,7 @@ import type { BounceOn } from '../audio/bounce-on.ts';
 import type { LatencyMode } from '../audio/engine.ts';
 import type { RateChoice } from '../audio/engine-rate.ts';
 import type { MidiStatus, PortInfo } from '../audio/midi.ts';
+import type { StreamChoice } from '../audio/stream-policy.ts';
 import type { NoteTool } from '../ui/note-tools.ts';
 
 export interface Step {
@@ -176,6 +177,8 @@ export interface AppState {
   rateChoice: RateChoice;
   /** Where this device's bounces are made (Settings › Audio): Automatic is the host on a phone or a tablet. */
   bounceOn: BounceOn;
+  /** Where this device plays recordings from (Settings › Audio): memory, or the device's storage (stream-policy.ts). */
+  streamFrom: StreamChoice;
   /** Low Latency Mode: nothing that delays the sound while you play. */
   lowLatency: boolean;
   /** This device's chosen sound output ('' = the system's default). */
@@ -351,6 +354,7 @@ const initial: AppState = {
   latencyMode: 'lowest',
   rateChoice: 'auto',
   bounceOn: 'auto',
+  streamFrom: 'auto',
   lowLatency: true,
   outputDevice: '',
   inputDevice: '',
@@ -417,6 +421,7 @@ const REMEMBER: (keyof AppState)[] = [
   'latencyMode',
   'rateChoice',
   'bounceOn',
+  'streamFrom',
   'lowLatency',
   'outputDevice',
   'inputDevice',

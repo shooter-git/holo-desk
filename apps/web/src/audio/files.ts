@@ -90,9 +90,14 @@ export class Turns {
   private running = 0;
   private weight = 0;
   private readonly waiting: { weight: number; start: () => void }[] = [];
-  private readonly room: number;
+  private room: number;
   constructor(room: number) {
     this.room = room;
+  }
+  /** As many at a time as this weighs from now on. */
+  setRoom(room: number): void {
+    this.room = room;
+    this.next();
   }
   run<T>(job: () => Promise<T>, weight = 1): Promise<T> {
     return new Promise<T>((resolve, reject) => {
@@ -282,6 +287,14 @@ export class AudioFiles {
   /** Each file's length in seconds of one channel, as the song says (know). */
   private readonly sizes = new Map<string, number>();
 
+  /**
+   * Recordings played from the device's storage (store.ts) are decoded one at a time: each is
+   * written there and let go of before the next, so a phone holds one decoded at most.
+   */
+  oneAtATime(on: boolean): void {
+    this.turns.setRoom(on ? 1 : DECODING_AT_ONCE);
+  }
+
   /** The song's files and how long each is: what decides how many are decoded at once. */
   know(files: readonly AudioFile[]): void {
     for (const f of files) this.sizes.set(f.id, Math.max(1, f.seconds * f.channels));
@@ -316,6 +329,26 @@ export class AudioFiles {
     );
     if (plain) return channels;
     return stretchInWorker(channels, clip.stretch, decoded.sampleRate);
+  }
+
+  /**
+   * A clip's audio as `load` gives it, but the decoder's own frames (no copy of them: whoever asks
+   * reads them through and lets them go), at most two channels: what's written to the device's
+   * storage (store.ts). A stretched clip is stretched first.
+   */
+  async frames(
+    project: string,
+    clip: Pick<AudioClip, 'file' | 'stretch'>,
+    ctx: BaseAudioContext,
+  ): Promise<Float32Array[]> {
+    const decoded = await this.decode(project, clip.file, ctx);
+    const channels = Array.from({ length: Math.min(2, decoded.numberOfChannels) }, (_, c) => decoded.getChannelData(c));
+    if (Math.abs(clip.stretch - 1) < 1e-4) return channels;
+    return stretchInWorker(
+      channels.map((c) => c.slice()),
+      clip.stretch,
+      decoded.sampleRate,
+    );
   }
 
   /**

@@ -16,8 +16,16 @@ export function warmAhead(): void {
   if (aheadThreads() > 0) void fetch(aheadWorkerUrl).catch(() => undefined);
 }
 
-/** The pool, its workers Web Workers. */
-export function startAhead(count: number, sr: number, onError: (message: string) => void): AheadPool {
+/**
+ * The pool, its workers Web Workers. `stream`: slots for recordings played from the device's storage
+ * (stream-policy.ts streamShares).
+ */
+export function startAhead(
+  count: number,
+  sr: number,
+  onError: (message: string) => void,
+  stream?: { audio: number; worker: number; ahead: number },
+): AheadPool {
   return new AheadPool(
     count,
     (ahead) => {
@@ -36,6 +44,7 @@ export function startAhead(count: number, sr: number, onError: (message: string)
       };
     },
     sr,
+    stream,
   );
 }
 

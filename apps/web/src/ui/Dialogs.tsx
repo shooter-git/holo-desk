@@ -14,6 +14,7 @@ import {
   setLatencyMode,
   setRateChoice,
   setShareDevice,
+  setStreamFrom,
 } from '../app/actions.ts';
 import { api, type Creation, type ProjectRow } from '../app/api.ts';
 import { useHostDevices } from '../app/host-devices.ts';
@@ -26,6 +27,7 @@ import { companion, STUDIO_ENGINE } from '../audio/companion.ts';
 import { engine } from '../audio/engine.ts';
 import type { RateChoice } from '../audio/engine-rate.ts';
 import { midi } from '../audio/midi.ts';
+import { isStreamChoice, type StreamChoice } from '../audio/stream-policy.ts';
 import { AgentSettings } from './AgentSettings.tsx';
 import { Wordmark } from './controls.tsx';
 import { useFocusInside } from './focus-inside.ts';
@@ -201,6 +203,8 @@ const setText = (el: HTMLElement | null, text: string) => {
 function DspReadout() {
   const line = useRef<HTMLSpanElement>(null);
   const ahead = useRef<HTMLSpanElement>(null);
+  const stored = useRef<HTMLSpanElement>(null);
+  const [streaming, setStreaming] = useState(false);
   const last = useRef(0);
   useFrame((now) => {
     // words, not a meter: a few times a second is plenty, and the text is only touched when it changes
@@ -222,6 +226,14 @@ function DspReadout() {
           ? 'off (HO[LO] Engine was started with --threads 0, or its computer has too few cores)'
           : 'off (this page has no shared memory, or this device too few cores)',
     );
+    // recordings from this device's storage: how many, and what waiting for it has cost
+    const s = d.stream;
+    setStreaming(s !== null);
+    if (s)
+      setText(
+        stored.current,
+        `${s.clips} recording${s.clips === 1 ? '' : 's'}; the workers waited for it ${s.waits} time${s.waits === 1 ? '' : 's'}, the song ${s.stalls} time${s.stalls === 1 ? '' : 's'}${s.failed ? `; ${s.failed} part${s.failed === 1 ? '' : 's'} couldn’t be read` : ''}`,
+      );
   });
   return (
     <div className="vstack" style={{ gap: 4 }}>
@@ -236,6 +248,12 @@ function DspReadout() {
         <span className="label">Ahead</span>
         <span ref={ahead} className="mono" />
       </div>
+      {streaming && (
+        <div className="hstack">
+          <span className="label">Storage</span>
+          <span ref={stored} className="mono" />
+        </div>
+      )}
       <span className="muted">
         How much of each block's time the engine takes on this device's audio thread. The song itself plays a little
         ahead of the playhead on the other cores (Ahead: each thread's share), so only the master and what you play live
@@ -761,10 +779,17 @@ const BOUNCE_CHOICES: readonly [BounceOn, string][] = [
   ['host', 'The host'],
 ];
 
+const STREAM_FROM: readonly [StreamChoice, string][] = [
+  ['auto', 'Automatic'],
+  ['memory', 'Memory'],
+  ['storage', 'This device’s storage'],
+];
+
 function AudioSettings() {
   const mode = useApp((s) => s.latencyMode);
   const rate = useApp((s) => s.rateChoice);
   const bounceOn = useApp((s) => s.bounceOn);
+  const streamFrom = useApp((s) => s.streamFrom);
   const lowLatency = useApp((s) => s.lowLatency);
   return (
     <section className="vstack">
@@ -837,6 +862,25 @@ function AudioSettings() {
         A bounce made on the host is the same file, and this device loads nothing to make it. Automatic is the host on a
         phone or tablet, where a big song's sounds are more than the browser holds, and this device elsewhere. When the
         host can't take one, this device makes it.
+      </span>
+      <div className="label">Play recordings from</div>
+      <div className="seg" style={{ alignSelf: 'flex-start' }}>
+        {STREAM_FROM.map(([c, label]) => (
+          <button
+            key={c}
+            type="button"
+            className={`btn${(isStreamChoice(streamFrom) ? streamFrom : 'auto') === c ? ' on' : ''}`}
+            onClick={() => void setStreamFrom(c)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <span className="muted">
+        From this device's storage, a recording is read a little at a time as it plays instead of held whole, so a song
+        with many long takes needs far less memory. It sounds exactly the same; the first time a song is opened here its
+        recordings are written to the storage. It needs a browser that can, and HO[LO] Engine plays from memory.
+        Automatic is memory for now. Changing it starts the audio again.
       </span>
       <EngineLink />
       <OutputPicker />

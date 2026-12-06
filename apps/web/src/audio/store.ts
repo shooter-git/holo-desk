@@ -1,0 +1,196 @@
+/**
+ * Recordings kept in the device's storage, to be played from it (the page's side of
+ * store.worker.ts): whether this browser can, each recording's file found or written (from the
+ * frames the decoder gives, a stretch at a time, never a second copy of them held), and the engines'
+ * slots handed to the store to fill. Each file gets a number for as long as the page is open (never
+ * another's: the engines know pages by it).
+ */
+import type { StreamSpec } from '@holo/engine';
+import type { StoreReply, StoreRequest } from './store.worker.ts';
+import StoreWorker from './store.worker.ts?worker';
+import { layPages, PAGE_BYTES, pagesOf, SAMPLE_FLOAT32, streamFileName } from './stream-file.ts';
+
+/** Pages written at a time: 4 MB. */
+const CHUNK_PAGES = 64;
+
+export interface StoredRecording {
+  /** The store's number for its file (what the engines ask for pages by). */
+  index: number;
+  frames: number;
+  channels: number;
+}
+
+type Request = StoreRequest extends infer R ? (R extends { id: number } ? Omit<R, 'id'> : never) : never;
+
+class StreamStore {
+  private worker: Worker | null = null;
+  private seq = 0;
+  private readonly calls = new Map<number, (r: StoreReply) => void>();
+  private probing: Promise<boolean> | null = null;
+  private probed: boolean | null = null;
+  /** Recordings found or written, by key (one on its way: the promise everyone asking waits on). */
+  private readonly kept = new Map<string, Promise<StoredRecording>>();
+  private readonly byIndex = new Map<number, string>();
+  private nextIndex = 1;
+  private readonly failedListeners = new Set<(key: string) => void>();
+
+  /** Whether this browser can play recordings from its storage (known once probe has answered). */
+  get usable(): boolean {
+    return this.probed === true;
+  }
+
+  /**
+   * Whether this browser can: its storage read from a worker into shared memory. Asked once, at the
+   * studio's start (never between a tap and the audio starting: a phone starts audio only from the tap).
+   */
+  probe(): Promise<boolean> {
+    if (this.probing) return this.probing;
+    const can =
+      globalThis.crossOriginIsolated === true &&
+      typeof SharedArrayBuffer !== 'undefined' &&
+      typeof navigator !== 'undefined' &&
+      typeof navigator.storage?.getDirectory === 'function' &&
+      typeof Worker !== 'undefined';
+    this.probing = can
+      ? this.call({ type: 'probe' }).then(
+          (r) => 'ok' in r && r.ok,
+          () => false,
+        )
+      : Promise.resolve(false);
+    void this.probing.then((ok) => {
+      this.probed = ok;
+    });
+    return this.probing;
+  }
+
+  /**
+   * A recording's file: found in the store as it was written, or written now from `frames` (the
+   * decoder's: read a stretch at a time, a page at a time). Rejected when the store won't have it
+   * (full, refused): whoever asked holds it, as ever.
+   */
+  ensure(key: string, frames: () => Promise<readonly Float32Array[]>, rate: number): Promise<StoredRecording> {
+    let job = this.kept.get(key);
+    if (!job) {
+      job = this.keep(key, frames, rate);
+      this.kept.set(key, job);
+      job.catch(() => {
+        if (this.kept.get(key) === job) this.kept.delete(key);
+      });
+    }
+    return job;
+  }
+
+  private async keep(
+    key: string,
+    frames: () => Promise<readonly Float32Array[]>,
+    rate: number,
+  ): Promise<StoredRecording> {
+    const index = this.nextIndex++;
+    const name = await streamFileName(key);
+    const found = await this.call({ type: 'open', index, name, key });
+    if ('ok' in found && found.ok && found.frames !== undefined && found.channels !== undefined) {
+      this.byIndex.set(index, key);
+      return { index, frames: found.frames, channels: found.channels };
+    }
+    const channels = await frames();
+    const count = Math.min(2, channels.length);
+    const length = channels[0]?.length ?? 0;
+    const header = { key, frames: length, channels: count, rate, sampleType: SAMPLE_FLOAT32, complete: false };
+    try {
+      await this.must({ type: 'begin', index, name, header });
+      const pages = pagesOf(length, count);
+      const lay = channels.slice(0, count);
+      for (let first = 0; first < pages; first += CHUNK_PAGES) {
+        const chunk = new Float32Array((Math.min(CHUNK_PAGES, pages - first) * PAGE_BYTES) / 4);
+        layPages(lay, first, chunk);
+        await this.must({ type: 'pages', index, first, data: chunk.buffer }, [chunk.buffer]);
+      }
+      await this.must({ type: 'finish', index });
+    } catch (err) {
+      this.post({ type: 'close', index });
+      throw err;
+    }
+    this.byIndex.set(index, key);
+    return { index, frames: length, channels: count };
+  }
+
+  /** A recording no longer played: its file let go of (kept in the store for the next time). */
+  release(key: string): void {
+    const job = this.kept.get(key);
+    if (!job) return;
+    this.kept.delete(key);
+    void job.then(
+      (r) => {
+        this.byIndex.delete(r.index);
+        this.post({ type: 'close', index: r.index });
+      },
+      () => undefined,
+    );
+  }
+
+  /** Whether a recording's file is open, found or written (to be played from again at once). */
+  has(key: string): boolean {
+    return this.kept.has(key);
+  }
+
+  /** The recording's file, as `ensure` gave it (one still on its way: undefined). */
+  stored(key: string): Promise<StoredRecording> | undefined {
+    return this.kept.get(key);
+  }
+
+  /** The engines' slots for the store to fill (null: none, the audio stopped or held). */
+  attach(spec: StreamSpec | null): void {
+    if (!spec && !this.worker) return;
+    this.post({ type: 'attach', spec });
+  }
+
+  /** A recording whose pages couldn't be read (its file gone wrong): whoever plays it holds it instead. */
+  onFailed(fn: (key: string) => void): () => void {
+    this.failedListeners.add(fn);
+    return () => this.failedListeners.delete(fn);
+  }
+
+  private start(): Worker {
+    if (this.worker) return this.worker;
+    const w = new StoreWorker();
+    w.onmessage = (e: MessageEvent<StoreReply>) => {
+      const msg = e.data;
+      if ('type' in msg) {
+        const key = this.byIndex.get(msg.index);
+        if (key) {
+          this.release(key);
+          for (const fn of this.failedListeners) fn(key);
+        }
+        return;
+      }
+      this.calls.get(msg.id)?.(msg);
+      this.calls.delete(msg.id);
+    };
+    // put away with the page (the back/forward cache), its files are let go of for another tab to have
+    if (typeof addEventListener === 'function')
+      addEventListener('pagehide', () => {
+        this.post({ type: 'closeAll' });
+      });
+    this.worker = w;
+    return w;
+  }
+
+  private post(msg: StoreRequest, transfer: Transferable[] = []): void {
+    this.start().postMessage(msg, transfer);
+  }
+
+  private call(msg: Request, transfer: Transferable[] = []): Promise<StoreReply> {
+    const id = ++this.seq;
+    return new Promise((resolve) => {
+      this.calls.set(id, resolve);
+      this.post({ ...msg, id } as StoreRequest, transfer);
+    });
+  }
+
+  private async must(msg: Request, transfer: Transferable[] = []): Promise<void> {
+    const r = await this.call(msg, transfer);
+    if (!('ok' in r) || !r.ok) throw new Error(`The device’s storage: ${'error' in r ? r.error : 'refused'}`);
+  }
+}
+
+export const streamStore = new StreamStore();

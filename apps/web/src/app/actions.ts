@@ -73,6 +73,8 @@ import { instrumentManifest } from '../audio/pack-files.ts';
 import { loadSampleInstruments } from '../audio/sample-instruments.ts';
 import { library } from '../audio/samples.ts';
 import { songKeys } from '../audio/song-samples.ts';
+import { streamStore } from '../audio/store.ts';
+import { isStreamChoice, type StreamChoice } from '../audio/stream-policy.ts';
 import { takes as keptTakes, type TakePlan, uploadTake } from '../audio/takes.ts';
 import { holdDuringDrags } from '../ui/gesture.ts';
 import { NOTE_EFFECTS, playsHits } from '../ui/pads.ts';
@@ -1263,6 +1265,9 @@ export async function startup(): Promise<void> {
   void resumeHostBounce();
   void library.refresh();
   warmEngine();
+  // (whether this browser can play recordings from its storage: asked now, never between a tap and
+  // the audio starting)
+  void streamStore.probe();
   void api
     .settings()
     .then((s) => store.set({ middleC: s.middleC }))
@@ -1553,7 +1558,21 @@ const wantedRate = () => chosenRate(store.get().rateChoice, isTouch());
  */
 function startEngine(): Promise<void> {
   engine.compactRecordings = isTouch();
+  engine.streamChoice = isStreamChoice(store.get().streamFrom) ? store.get().streamFrom : 'auto';
   return engine.start(store.get().latencyMode, wantedRate());
+}
+
+/**
+ * Play recordings from memory or from this device's storage (Settings › Audio): the audio starts
+ * again so (the engines' memory for it is made as they start), and the song's recordings load so.
+ */
+export async function setStreamFrom(choice: StreamChoice): Promise<void> {
+  store.set({ streamFrom: choice });
+  // (before the audio starts, or while HO[LO] Engine plays, it waits for the next start)
+  if (engine.ctx && !engine.remote) {
+    await startEngine();
+    syncMetronome();
+  }
 }
 
 /** Play at another rate (Settings › Audio): the audio starts again at it, and the song's sounds load at it. */
@@ -2492,26 +2511,28 @@ export async function hitsToMidi(trackId: string, pluginId: string): Promise<voi
   const sr = ctx.sampleRate;
   const segments = compileTempo(p, sr);
   const audioOf = new Map(t.regions.flatMap((r) => (r.audio ? [[clipKey(r.audio), r.audio] as const] : [])));
-  const loaded = new Map<string, Float32Array[]>();
   const frames: { frame: number; velocity: number }[] = [];
   try {
     // (the recordings as they were: hits are found in what was played, edits or not)
-    for (const clip of compileClips(t, segments, sr, () => false)) {
-      const audio = audioOf.get(clip.key);
+    const pieces = compileClips(t, segments, sr, () => false);
+    // one recording decoded at a time, each let go of before the next (a phone holds one at most)
+    for (const key of new Set(pieces.map((c) => c.key))) {
+      const audio = audioOf.get(key);
       if (!audio) continue;
-      let channels = loaded.get(clip.key);
-      if (!channels) {
-        channels = await audioFiles.load(p.id, audio, ctx);
-        loaded.set(clip.key, channels);
+      const channels = await audioFiles.load(p.id, audio, ctx);
+      for (const clip of pieces) {
+        if (clip.key !== key) continue;
+        // the stretch of it this piece plays, at its gain
+        const from = Math.max(0, clip.source);
+        const to = Math.min(channels[0]?.length ?? 0, clip.source + (clip.end - clip.start));
+        if (to <= from) continue;
+        const played = channels.map((c) => c.slice(from, to).map((v) => v * clip.gain));
+        for (const h of detectHits(played, sr, plugin.params))
+          frames.push({ frame: clip.start + (from - clip.source) + h.frame, velocity: h.velocity });
       }
-      // the stretch of it this piece plays, at its gain
-      const from = Math.max(0, clip.source);
-      const to = Math.min(channels[0]?.length ?? 0, clip.source + (clip.end - clip.start));
-      if (to <= from) continue;
-      const played = channels.map((c) => c.slice(from, to).map((v) => v * clip.gain));
-      for (const h of detectHits(played, sr, plugin.params))
-        frames.push({ frame: clip.start + (from - clip.source) + h.frame, velocity: h.velocity });
     }
+    // (in the song's order, as the pieces play)
+    frames.sort((a, b) => a.frame - b.frame);
   } catch (err) {
     toast(`The recording couldn’t be read: ${err instanceof Error ? err.message : String(err)}`, 'error');
     return;

@@ -59,7 +59,10 @@ export const TOOL_PARITY: Readonly<Record<string, Parity>> = {
   kit_set: { commands: ['kit', 'sampler'] },
   instruments: { commands: ['instruments'], rest: 'narrowing the list (--search)' },
   plugins: { commands: ['plugins'], rest: "one plugin's parameters alone (--type)" },
-  fx: { commands: ['fx'], rest: "a plugin's settings that are text (an impulse response file, a Drum Replacer's kit)" },
+  fx: {
+    commands: ['fx'],
+    rest: "a plugin's settings that are text (an impulse response file, a Drum Replacer's kit, a Character Compressor's curve)",
+  },
   automate: { commands: ['automate'], rest: 'listing what can move on a channel, and showing a lane' },
   finish_master: { commands: ['finish'] },
 

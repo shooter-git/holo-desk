@@ -242,7 +242,7 @@ export const DRUM_PIECES: { name: string; key: number }[] = [
 ];
 
 /** Character Compressor's circuits: how it hears the level and how its gain moves. */
-export const COMP_CIRCUITS = ['Clean', 'FET', 'VCA', 'Opto'];
+export const COMP_CIRCUITS = ['Clean', 'FET', 'VCA', 'Opto', 'Table', 'Feedback'];
 /** What Character Compressor's output stage does to peaks: nothing, round them, round them late, or clip them. */
 export const COMP_SATURATION = ['Off', 'Soft', 'Hard', 'Clip'];
 /**
@@ -251,6 +251,8 @@ export const COMP_SATURATION = ['Off', 'Soft', 'Hard', 'Clip'];
  * falls over Fall, and a gain that eases toward what it asks for over Attack and back over Release.
  */
 export const LIMITER_MODES = ['Window', 'Follower'];
+/** The Feedback circuit's gain cell: even in decibels, or a power law. */
+export const COMP_CELLS = ['Exponential', 'Power'];
 
 /** Studio EQ's cut slopes (dB an octave): each six is one order of a Butterworth cascade. */
 export const EQ_SLOPES = [6, 12, 18, 24, 36, 48];
@@ -717,7 +719,7 @@ export const PLUGINS: PluginDef[] = [
     category: 'Dynamics',
     sidechain: true,
     description:
-      'One compressor, four circuits: Clean (even and transparent), FET (fast and forward: it hears its own output), VCA (punchy, even in decibels) and Opto (slow to let go after long, deep compression). Then auto gain, a soft or hard output stage, a limiter and a parallel mix.',
+      "One compressor, six circuits: Clean (even and transparent), FET (fast and forward: it hears its own output), VCA (punchy, even in decibels), Opto (slow to let go after long, deep compression), Table (feed-forward through a gain table from Ratio and Knee or from a song's own curve, the gain eased in linear terms; with Detector Time off it follows the waveform) and Feedback (a gain cell in a loop that hears its own output, exponential or a power law with a floor). Then auto gain, a soft or hard output stage, a limiter and a parallel mix.",
     params: [
       choice('circuit', 'Circuit', COMP_CIRCUITS),
       db('threshold', 'Threshold', -60, 0, -20),
@@ -732,6 +734,16 @@ export const PLUGINS: PluginDef[] = [
       onOff('limiter', 'Limiter'),
       db('limit', 'Limit At', -24, 6, 0),
       pct('mix', 'Mix', 100),
+      // Table and Feedback: Table's release once the reduction is light, Feedback's while still over (Off: Release's own)
+      { ...ms('release2', 'Release 2', 0, 3000, 0, false), offAtMin: true },
+      // Table: the detector's fall (Peak) or average (RMS); Off reads the level as it comes
+      { ...ms('detTime', 'Detector Time', 0, 1000, 150, false), offAtMin: true },
+      // Table with a song's own curve (settings.curve): where its last point sits, over the threshold
+      db('curveTop', 'Curve Top', 0, 60, 30),
+      // Feedback: its gain cell, the power law's power, and the deepest the cell goes (Off: no floor)
+      choice('cell', 'Gain Cell', COMP_CELLS, 1),
+      { id: 'cellPower', name: 'Cell Power', min: 1, max: 8, default: 4 },
+      { ...db('cellFloor', 'Cell Floor', -60, -6, -20), offAtMin: true },
     ],
     presets: [
       {

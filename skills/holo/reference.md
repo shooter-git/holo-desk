@@ -70,9 +70,14 @@ to strong, 4–6 the same narrowing cuts three times as much; `output`; for an e
 sections one by one, in the slope's order (a first-order one first when it's odd), `lcS1F`–`lcS4F` and
 `hcS1F`–`hcS4F` a section's frequency as a share of the cut's (0, the default: the slope's own section)
 with `lcS1Q`–`lcS4Q`/`hcS1Q`–`hcS4Q` its Q (0: first order), kept off its face), `compressor` (`detector` 0 log, 1
-linear), `charcomp` (Character Compressor: `circuit` 0 clean, 1 FET, 2 VCA, 3 opto; `threshold`,
-`ratio`, `attack`, `release`, `knee` %, `detector` 0 peak, 1 RMS, `makeup`, `autoGain`, `saturation`
-0 off, 1 soft, 2 hard, 3 clip, `limiter` with `limit` dB, `mix`), `gate`, `softener` (Transient
+linear), `charcomp` (Character Compressor: `circuit` 0 clean, 1 FET, 2 VCA, 3 opto, 4 table, 5 feedback;
+`threshold`, `ratio`, `attack`, `release`, `knee` %, `detector` 0 peak, 1 RMS, `makeup`, `autoGain`,
+`saturation` 0 off, 1 soft, 2 hard, 3 clip, `limiter` with `limit` dB, `mix`; table and feedback:
+`release2` ms (table: once the reduction is light, feedback: while still over; 0 is Release's own),
+table: `detTime` ms (the detector's fall or average, 0 the level as it comes), a song's own curve in
+`settings.curve` (gains in dB at each decibel of level, comma separated, the last at `curveTop` dB over
+the threshold), feedback: `cell` 0 exponential, 1 power with `cellPower`, `cellFloor` dB (−60 none);
+Ratio sets its slope just over the threshold), `gate`, `softener` (Transient
 Softener), `clipper` (Clipper: `drive`, `ceiling` dB, `softness` %, `oversample` 0 off, 1 2×, 2 4×,
 `output`; before a limiter), `limiter` (`gain`, `ceiling`, `release`, `lookahead`, `knee` dB: 0 hard;
 `mode` 0 Window, 1 Follower: a level that rises at once and falls over `fall` ms, a gain that eases toward

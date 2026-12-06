@@ -54,6 +54,12 @@ const arr = (v: unknown, where: string): unknown[] => {
   throw new SessionError(`${where} must be a list`);
 };
 
+/**
+ * The longest a plugin's setting may be (characters): room for a song's own curve (Character
+ * Compressor's Table circuit, fifty-odd gains in dB at full precision) and a file's name.
+ */
+const SETTING_CHARS = 4096;
+
 function plugin(v: unknown, where: string): Plugin {
   if (!isObj(v)) throw new SessionError(`${where} must be an object`);
   const params: Record<string, number> = {};
@@ -66,7 +72,7 @@ function plugin(v: unknown, where: string): Plugin {
   };
   if (isObj(v.settings)) {
     const settings: Record<string, string> = {};
-    for (const [k, x] of Object.entries(v.settings)) if (typeof x === 'string') settings[k] = x.slice(0, 200);
+    for (const [k, x] of Object.entries(v.settings)) if (typeof x === 'string') settings[k] = x.slice(0, SETTING_CHARS);
     if (Object.keys(settings).length) out.settings = settings;
   }
   return out;

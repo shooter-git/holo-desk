@@ -10,6 +10,7 @@ import {
   compShape,
   delayTaps,
   envGroups,
+  followerGain,
   hallDecay,
   reduction,
   roomDecay,
@@ -158,9 +159,13 @@ function transfer(type: string, params: Record<string, number>): Transfer {
     mark = c;
   } else {
     const c = v('ceiling');
+    // (Follower mode's knee is its own curve, the engine's)
+    const follower = Math.round(v('mode')) === 1;
     inputs.forEach((x, i) => {
       const a = x + v('gain');
-      const gr = v('knee') > 0 ? over(a - c, v('knee')) : Math.max(0, a - c);
+      let gr: number;
+      if (follower) gr = -20 * Math.log10(followerGain(10 ** (a / 20), 10 ** (c / 20), v('knee')));
+      else gr = v('knee') > 0 ? over(a - c, v('knee')) : Math.max(0, a - c);
       reductions[i] = gr;
       outputs[i] = a - gr;
     });

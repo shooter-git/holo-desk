@@ -1368,6 +1368,10 @@ const FACE_GROUPS: Record<string, { title: string; ids: string[]; half?: boolean
     { title: 'Circuit', ids: ['circuit', 'threshold', 'ratio', 'attack', 'release', 'knee', 'detector'] },
     { title: 'Output', ids: ['makeup', 'autoGain', 'saturation', 'limiter', 'limit', 'mix'] },
   ],
+  limiter: [
+    { title: 'Limit', ids: ['gain', 'ceiling', 'knee', 'lookahead'] },
+    { title: 'Response', ids: ['mode', 'attack', 'release', 'fall'] },
+  ],
   dualdelay: [
     { title: 'Left', ids: ['noteL', 'grooveL', 'timeL', 'fbL', 'crossLR', 'invL'], half: true },
     { title: 'Right', ids: ['noteR', 'grooveR', 'timeR', 'fbR', 'crossRL', 'invR'], half: true },
@@ -1524,6 +1528,8 @@ function dimmed(type: string, id: string, params: Record<string, number>): boole
   if (type === 'pitchshift' && id === 'delay') return v('feedback') === 0;
   // (the dry sound held back: nothing to hold with the dry off)
   if (type === 'envreverb' && id === 'dryDelay') return v('dry') <= -60;
+  // (only Follower mode's gain has an attack, and its level a fall)
+  if (type === 'limiter' && (id === 'attack' || id === 'fall')) return Math.round(v('mode')) !== 1;
   if (type === 'amp' && id === 'mic') return Math.round(v('cabinet')) === 0;
   return false;
 }
@@ -1965,6 +1971,8 @@ export function PluginWindow() {
       ) : (
         <div className="face">
           {def.params
+            // (an exact sound's values have no knob)
+            .filter((p) => !p.hidden)
             .filter((p) => plugin.type !== 'peq' || p.id === 'output')
             // (Channel EQ's and Studio EQ's bands have their settings, above)
             .filter((p) => plugin.type !== 'eq' || !EQ_BANDED.has(p.id))

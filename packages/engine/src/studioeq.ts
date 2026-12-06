@@ -10,11 +10,13 @@
  * - Shelves: the cookbook shelf, its Q the shelf's slope (0.71 is the steepest without a bump; higher
  *   lifts a little bump either side), kept below the value where the curve would fold.
  * - Cuts: each order's Butterworth poles; Q scales the sharpest section, so 0.71 is Butterworth
- *   (−3 dB at the frequency) and more rings at the corner.
+ *   (−3 dB at the frequency) and more rings at the corner. A song may give a cut's sections one by
+ *   one instead (a recreated sound's exact ones): each its own frequency, as a share of the cut's,
+ *   prewarped there, and its own Q (0: first order); a section it doesn't give is the slope's.
  * - Proportional Q narrows a bell as its gain grows (the asymmetric ones narrow cuts three times as
  *   much): broad when gentle, focused when strong.
  */
-import { EQ_SLOPES, paramValue, STUDIO_EQ_BELLS } from '@holo/session';
+import { CUT_SECTIONS, EQ_SLOPES, paramValue, STUDIO_EQ_BELLS } from '@holo/session';
 import { Biquad } from './dsp.ts';
 import type { Effect, Host } from './fx.ts';
 
@@ -99,16 +101,39 @@ function cutSection(high: boolean, f: number, q: number, sr: number): Coefs {
   return { b0: kk, b1: 2 * kk, b2: kk, a1, a2 };
 }
 
-/** A cut's sections: the order's Butterworth poles (a first-order one when it's odd), the sharpest scaled by Q / 0.71. */
-export function cut(high: boolean, f: number, order: number, q: number, sr: number): Coefs[] {
+/**
+ * A cut's sections as a song gives them, in the slope's order: each [frequency as a share of the
+ * cut's, Q (0: first order)]; a share of 0 (or none given) leaves the slope's own section there.
+ */
+export type CutSections = readonly (readonly [number, number])[];
+
+/**
+ * A cut's sections: the order's Butterworth poles (a first-order one first when it's odd), the
+ * sharpest scaled by Q / 0.71, each one replaced by the song's own where `own` gives one.
+ */
+export function cut(high: boolean, f: number, order: number, q: number, sr: number, own: CutSections = []): Coefs[] {
   const out: Coefs[] = [];
-  if (order % 2) out.push(cutSection(high, f, 0, sr));
+  const section = (i: number, slopeQ: number): Coefs => {
+    const s = own[i];
+    return s && s[0] > 0 ? cutSection(high, f * s[0], s[1], sr) : cutSection(high, f, slopeQ, sr);
+  };
+  let i = 0;
+  if (order % 2) out.push(section(i++, 0));
   const pairs = Math.floor(order / 2);
   for (let k = 1; k <= pairs; k++) {
     // the k-th pole pair's angle from the negative real axis: Q = 1 / (2 cos)
     const angle = ((2 * k - 1) * Math.PI) / (2 * order);
     const qb = order % 2 ? 1 / (2 * Math.cos((k * Math.PI) / order)) : 1 / (2 * Math.cos(angle));
-    out.push(cutSection(high, f, k === pairs ? (qb * q) / Math.SQRT1_2 : qb, sr));
+    out.push(section(i++, k === pairs ? (qb * q) / Math.SQRT1_2 : qb));
+  }
+  return out;
+}
+
+/** A cut's own sections from a Studio EQ's settings (`lcS1F`, `lcS1Q`… for the low cut, `hcS…` for the high). */
+function ownSections(params: Record<string, number>, cutKey: 'lc' | 'hc'): CutSections {
+  const out: [number, number][] = [];
+  for (let s = 1; s <= CUT_SECTIONS; s++) {
+    out.push([paramValue('studioeq', params, `${cutKey}S${s}F`), paramValue('studioeq', params, `${cutKey}S${s}Q`)]);
   }
   return out;
 }
@@ -119,7 +144,7 @@ export function studioEqSections(params: Record<string, number>, sr: number): { 
   const on = (id: string) => v(id) >= 0.5;
   const sections: Coefs[] = [];
   const order = (id: string) => (EQ_SLOPES[Math.round(v(id))] ?? 12) / 6;
-  if (on('lcOn')) sections.push(...cut(true, v('lcFreq'), order('lcSlope'), v('lcQ'), sr));
+  if (on('lcOn')) sections.push(...cut(true, v('lcFreq'), order('lcSlope'), v('lcQ'), sr, ownSections(params, 'lc')));
   if (on('lsOn') && Math.abs(v('lsGain')) > 0.01) sections.push(shelf(true, v('lsFreq'), v('lsGain'), v('lsQ'), sr));
   const mode = Math.round(v('propQ'));
   for (let b = 1; b <= STUDIO_EQ_BELLS; b++) {
@@ -128,7 +153,7 @@ export function studioEqSections(params: Record<string, number>, sr: number): { 
     sections.push(bell(v(`p${b}Freq`), g, bellQ(v(`p${b}Q`), g, mode), sr));
   }
   if (on('hsOn') && Math.abs(v('hsGain')) > 0.01) sections.push(shelf(false, v('hsFreq'), v('hsGain'), v('hsQ'), sr));
-  if (on('hcOn')) sections.push(...cut(false, v('hcFreq'), order('hcSlope'), v('hcQ'), sr));
+  if (on('hcOn')) sections.push(...cut(false, v('hcFreq'), order('hcSlope'), v('hcQ'), sr, ownSections(params, 'hc')));
   return { sections, out: 10 ** (v('output') / 20) };
 }
 

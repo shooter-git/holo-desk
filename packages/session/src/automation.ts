@@ -51,6 +51,8 @@ export function automationTargets(project: Project, channel: Channel): Automatio
     const def = pluginDef(p.type);
     if (!def) continue;
     for (const d of def.params) {
+      // (an exact sound's values have no lane)
+      if (d.hidden) continue;
       out.push({
         param: `fx:${p.id}:${d.id}`,
         name: `${def.name}: ${d.name}`,

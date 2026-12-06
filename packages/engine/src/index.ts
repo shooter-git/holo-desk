@@ -17,6 +17,7 @@ export { ENV_ALLPASSES, ENV_COMBS, type EnvGroup, envCombs, envGroups } from './
 export * from './ethereal.ts';
 export * from './fm.ts';
 export * from './fm6.ts';
+export { followerGain } from './fx.ts';
 export * from './glass.ts';
 export { IMAGER_BANDS } from './imager.ts';
 export * from './keys.ts';

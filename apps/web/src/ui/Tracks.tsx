@@ -1110,8 +1110,9 @@ export function FreezeChip({ track }: { track: Track }) {
 }
 
 /**
- * The same, inside a Mixer strip's top slot (its instrument's, or its input's beside the headphones),
- * as the strip's slots baked into the render are frosted: a ring round it fills as the host renders it.
+ * The same, as a badge on a Mixer strip's top slot's corner (its instrument's, or its input's), taking
+ * none of the slot's room, as the strip's slots baked into the render are frosted: a ring round it
+ * fills as the host renders it.
  */
 export function FreezeSlotButton({ track }: { track: Track }) {
   const look = useFreezeLook(track);
@@ -1121,7 +1122,7 @@ export function FreezeSlotButton({ track }: { track: Track }) {
   return (
     <button
       type="button"
-      className={`slot-edit freeze ${look.kind}`}
+      className={`slot-freeze ${look.kind}`}
       title={title}
       aria-label={title}
       aria-pressed={look.kind === 'fresh'}
@@ -1131,7 +1132,7 @@ export function FreezeSlotButton({ track }: { track: Track }) {
         freezeTap(track, look);
       }}
     >
-      <Snowflake size={12} />
+      <Snowflake size={11} />
     </button>
   );
 }

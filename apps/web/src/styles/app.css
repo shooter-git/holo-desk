@@ -2727,40 +2727,62 @@ a.btn {
     repeating-linear-gradient(135deg, rgb(150 215 255 / 0.14) 0 6px, rgb(150 215 255 / 0.04) 6px 12px), var(--bg-3);
   box-shadow: inset 0 0 0 1px rgb(160 220 255 / 0.35);
 }
-.slot-edit.freeze {
+.strip .section:has(> .slot-freeze) {
   position: relative;
-  width: 20px;
-  height: 18px;
-  margin-left: 3px;
-  background: rgb(120 200 255 / 0.16);
-  box-shadow: inset 0 0 0 1px rgb(150 215 255 / 0.55);
+}
+/* (a badge on the top slot's corner, half over the gap under it: it takes none of the slot's room) */
+.slot-freeze {
+  position: absolute;
+  right: 3px;
+  bottom: -8px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  padding: 0;
+  border: 1px solid rgb(160 220 255 / 0.6);
+  border-radius: 50%;
+  background: #1c2b37;
   color: #9fd8ff;
+  cursor: pointer;
 }
-.slot-edit.freeze + .slot-edit {
-  margin-left: 3px;
+.slot-freeze:hover,
+.slot-freeze:focus-visible {
+  background: #24394a;
 }
-.slot-edit.freeze.stale {
-  outline: 1px dashed rgb(150 215 255 / 0.55);
-  outline-offset: -1px;
-  background: transparent;
-  box-shadow: none;
+.slot-freeze.stale {
+  border-style: dashed;
+  background: var(--bg-2);
   color: var(--text-2);
 }
-.slot-edit.freeze.freezing {
-  background: transparent;
-  box-shadow: none;
+.slot-freeze.freezing {
+  border-color: transparent;
 }
-.slot-edit.freeze.freezing::before {
+.slot-freeze.freezing::before {
   position: absolute;
-  inset: 0;
+  inset: -1px;
   padding: 1.5px;
-  border-radius: 3px;
+  border-radius: 50%;
   background: conic-gradient(var(--accent) 0 var(--p, 0%), rgb(150 215 255 / 0.18) var(--p, 0%) 100%);
   content: "";
   mask:
     linear-gradient(#000 0 0) content-box,
     linear-gradient(#000 0 0);
   mask-composite: exclude;
+}
+@media (pointer: coarse) {
+  .slot-freeze {
+    bottom: -10px;
+    width: 22px;
+    height: 22px;
+  }
+  /* (a finger's reach round it) */
+  .slot-freeze::after {
+    position: absolute;
+    inset: -6px;
+    content: "";
+  }
 }
 .strip-name .strip-name-snow {
   width: 11px;

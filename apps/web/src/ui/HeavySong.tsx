@@ -49,15 +49,14 @@ function HeavySong({ ask }: { ask: HeavyAsk }) {
       }
     >
       <p>
-        This song would hold about {memorySize(ask.cost.bytes)} of sounds here, and a phone’s or tablet’s browser closes
-        a page at not much over {memorySize(ask.budget)}: loaded whole, it would close the studio, again each time the
-        song opened. Most of it is:
+        This song’s sounds would take about {memorySize(ask.cost.bytes)} here, and a phone’s or tablet’s browser closes
+        a page at about 1.3 GB: loaded whole, it would close the studio, again each time the song opened. Most of it is:
       </p>
       <ul className="heavy-list">
         {heavy.map((i) => (
           <li key={i.key}>
             <b>{i.name}</b> <span className="size">{memorySize(i.bytes)}</span>
-            <div className="tracks">{i.tracks.map((t) => t.name).join(', ')}</div>
+            <div className="heavy-tracks">{i.tracks.map((t) => t.name).join(', ')}</div>
           </li>
         ))}
       </ul>

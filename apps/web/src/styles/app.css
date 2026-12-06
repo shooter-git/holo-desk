@@ -10942,7 +10942,7 @@ html:not([data-layout="desktop"]) .scan-tools {
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
 }
-.heavy-song .heavy-list .tracks {
+.heavy-song .heavy-list .heavy-tracks {
   margin-top: 2px;
   color: var(--text-3);
   font-size: 12px;

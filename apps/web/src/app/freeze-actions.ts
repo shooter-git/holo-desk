@@ -232,6 +232,14 @@ export function useFreezeLook(track: Track): FreezeLook {
   return kind === 'freezing' ? { kind: 'freezing', line: text } : { kind: 'live', refusal: text || null };
 }
 
+/** A track's freeze in a word, by its id ('live' for none, or for a bus): what a Mixer strip frosts by. */
+export function useFreezeKind(id: string | null | undefined): FreezeLook['kind'] {
+  return useApp((s) => {
+    const t = id && s.project ? s.project.tracks.find((x) => x.id === id) : undefined;
+    return t && s.project ? freezeLook(s.project, t, s.freezing).kind : 'live';
+  });
+}
+
 /** Whether a track plays its frozen render now (its Record and input monitoring are off meanwhile). */
 export function usePlaysRender(id: string | null | undefined): boolean {
   return useApp((s) => {

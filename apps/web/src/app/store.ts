@@ -2,6 +2,7 @@
  * The studio's state: the open song, its undo history, what's selected and how the screen is laid
  * out. One small store; components read slices of it with useApp(selector).
  */
+
 import type { ClickSound, MonitorMode } from '@holo/engine';
 import type { DIVISIONS, MiddleC, Note, PitchSnap, Project } from '@holo/session';
 import { useSyncExternalStore } from 'react';
@@ -11,6 +12,7 @@ import type { RateChoice } from '../audio/engine-rate.ts';
 import type { MidiStatus, PortInfo } from '../audio/midi.ts';
 import type { StreamChoice } from '../audio/stream-policy.ts';
 import type { NoteTool } from '../ui/note-tools.ts';
+import type { HeavyAsk } from './heavy-songs.ts';
 
 export interface Step {
   project: Project;
@@ -213,6 +215,10 @@ export interface AppState {
    * ('' starting, 'waiting its turn', or the render's own line).
    */
   freezing: Record<string, { job: string; line: string }>;
+  /** The open song's tracks this device leaves out, too big to load here (heavy-songs.ts), by id. */
+  leftOut: string[];
+  /** A song too big for this device, asked about before it loads (heavy-songs.ts). */
+  heavy: HeavyAsk | null;
   /** A bounce in progress: what it's doing now. */
   bouncing: string | null;
   /**
@@ -378,6 +384,8 @@ const initial: AppState = {
   toasts: [],
   bouncing: null,
   freezing: {},
+  leftOut: [],
+  heavy: null,
   bounced: null,
   bar: false,
   barPeek: false,

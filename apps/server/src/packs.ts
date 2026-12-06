@@ -8,6 +8,7 @@ import { type Dirent, existsSync, readdirSync, readFileSync, type Stats, statSyn
 import { dirname, join, normalize, resolve, sep } from 'node:path';
 import type { KitPad, PackSound, SampleMic } from '@holo/session';
 import { Hasher, type HashJob, holds, PackHashes } from './pack-hashes.ts';
+import { sampleHeldBytes } from './pack-import.ts';
 import { MovedFiles } from './pack-renames.ts';
 
 export interface Zone {
@@ -539,8 +540,15 @@ export class Packs {
       else if (!loaded.hashes) unknown.push({ id: loaded.folder, rel: f, path: join(loaded.root, f) });
     }
     if (unknown.length) this.hasher.want(unknown, 'soon');
+    const held = this.heldOf(loaded, name, instrument.zones ?? []);
     const body = Buffer.from(
-      JSON.stringify({ ...instrument, ...this.genOf(packId), stamp: loaded.stamps.get(name) ?? '', hashes }),
+      JSON.stringify({
+        ...instrument,
+        ...this.genOf(packId),
+        stamp: loaded.stamps.get(name) ?? '',
+        hashes,
+        ...(held ? { held } : {}),
+      }),
     );
     const etag = `W/"${createHash('sha256').update(body).digest('base64url').slice(0, 16)}"`;
     const made = { version: loaded.knownVersion, body, etag, unknown };
@@ -579,6 +587,35 @@ export class Packs {
     // (its instruments' maps say it: made again)
     found.knownVersion++;
   }
+
+  /**
+   * What each of an instrument's zones holds in a page's memory once loaded (bytes at its file's own
+   * rate, `sampleHeldBytes`; null where its header doesn't say): what a phone adds up before it loads
+   * a song, so as not to take on more than its browser allows. Read once for an install of the pack.
+   */
+  private heldOf(loaded: Loaded, name: string, zones: readonly { file: string; start: number; end: number }[]) {
+    let byName = this.helds.get(loaded);
+    if (!byName) {
+      byName = new Map();
+      this.helds.set(loaded, byName);
+    }
+    let held = byName.get(name);
+    if (held === undefined) {
+      held = zones.length
+        ? zones.map((z) => {
+            const path = this.within(loaded, z.file);
+            try {
+              return path && existsSync(path) ? sampleHeldBytes(path, z.start, z.end) : null;
+            } catch {
+              return null;
+            }
+          })
+        : null;
+      byName.set(name, held);
+    }
+    return held;
+  }
+  private readonly helds = new WeakMap<Loaded, Map<string, (number | null)[] | null>>();
 
   instrument(packId: string, name: string) {
     const loaded = this.packs.get(packId);

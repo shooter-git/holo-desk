@@ -32,6 +32,7 @@ import { AgentSettings } from './AgentSettings.tsx';
 import { Wordmark } from './controls.tsx';
 import { useFocusInside } from './focus-inside.ts';
 import { useFrame } from './frame.ts';
+import { HeavySongDialog } from './HeavySong.tsx';
 import { MetronomeSettings } from './Metronome.tsx';
 import { OtherDevices } from './OtherDevices.tsx';
 import { QrCode } from './QrCode.tsx';
@@ -1248,6 +1249,9 @@ function AboutDialog() {
 
 export function Dialogs() {
   const dialog = useApp((s) => s.dialog);
+  // (a song too big for this device is asked about before anything else: nothing of it loads meanwhile)
+  const heavy = useApp((s) => s.heavy !== null);
+  if (heavy) return <HeavySongDialog />;
   if (dialog === 'about') return <AboutDialog />;
   if (dialog === 'remote') return <RemoteDialog />;
   if (dialog === 'projects') return <ProjectsDialog />;

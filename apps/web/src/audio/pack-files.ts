@@ -23,6 +23,11 @@ export type InstrumentMap = InstrumentManifest &
     hashes?: Record<string, string>;
     /** What a page holds of it: another once its map or its files are. */
     stamp?: string;
+    /**
+     * What each zone holds in a page's memory once loaded, bytes at its file's own rate (null where
+     * its host can't say; left out by a host before this): phone-budget.ts adds them up.
+     */
+    held?: (number | null)[];
   };
 
 /** An instrument's manifest (with its Performance data), fetched once. */

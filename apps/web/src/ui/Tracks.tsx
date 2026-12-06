@@ -97,6 +97,7 @@ import {
   useFreezeLook,
   usePlaysRender,
 } from '../app/freeze-actions.ts';
+import { loadHere } from '../app/heavy-songs.ts';
 import { isPhone, isTouch, layoutNow, useLayout } from '../app/layout.ts';
 import { hiddenTracks, type Show } from '../app/shown-tracks.ts';
 import {
@@ -416,6 +417,8 @@ const TrackRow = memo(function TrackRow({
   const automationView = useApp((s) => s.automationView);
   const show = useApp((s) => s.show);
   const freeze = useFreezeLook(track);
+  // (left out on this device: too big to load here, heavy-songs.ts)
+  const leftOut = useApp((s) => s.leftOut.includes(track.id));
   // (two lines need 44 px and a little air: shorter, the row is one line, without what the track plays)
   const compact = height < FLAT_ROW;
   const menu = (x: number, y: number) =>
@@ -459,6 +462,9 @@ const TrackRow = memo(function TrackRow({
         onSelect: () => setTrackActive(track.id, !!track.inactive),
       },
       ...freezeEntries(track, freeze),
+      ...(leftOut
+        ? [{ label: 'Load on this device', hint: 'left out: too big', onSelect: () => loadHere(track.id) }]
+        : []),
       'sep',
       ...stackEntries(track),
       'sep',
@@ -563,7 +569,7 @@ const TrackRow = memo(function TrackRow({
     );
   }
   const icons = show.trackIcons;
-  const frozenWords = freezeWords(freeze);
+  const frozenWords = leftOut ? 'not loaded here' : freezeWords(freeze);
   const sub = `${track.kind === 'audio' ? inputLabel(track) : instrumentLabel(track.instrument)}${track.origin?.edited ? ' · edited' : ''}`;
   const rowClass = `track-row${selected ? ' selected' : ''}${icons ? '' : ' no-icon'}${track.inactive ? ' inactive' : ''}${track.stack ? ' in-stack' : ''}`;
   const nameField = (

@@ -22,6 +22,11 @@ export interface StudioTrack {
   pan: number;
   /** Switched off in the studio (Make Inactive): not heard, its buttons do nothing. */
   inactive?: boolean;
+  /**
+   * Frozen in the studio: 'fresh' while it plays its render (it can't be armed), 'stale' once it's been
+   * edited since and plays live. A studio before freezing didn't say.
+   */
+  frozen?: 'fresh' | 'stale';
   /** The track stack it's in (a studio before stacks didn't say). */
   stack?: string;
 }

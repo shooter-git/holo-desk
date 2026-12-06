@@ -15,6 +15,7 @@
  *   is right less than half the time, and a wrong one moves every note.
  */
 import {
+  frozenState,
   meterAt,
   type Note,
   type Op,
@@ -137,16 +138,19 @@ export class CaptureMemory {
   }
 }
 
+/**
+ * Whether a track plays what's played into it (live MIDI, an input, a take): on, and not playing its
+ * frozen render (@holo/session freeze.ts), which it plays instead until it's unfrozen.
+ */
+export function playsLive(project: Project, t: Track): boolean {
+  return !t.inactive && (!t.frozen || frozenState(project, t.id) !== 'fresh');
+}
+
 /** The tracks live MIDI from a port and channel (1 to 16) plays: the armed ones its input reaches, else the selected one (as the engine routes it). */
-export function heardBy(
-  project: Pick<Project, 'tracks'> | null,
-  selected: string | null,
-  port: string,
-  channel: number,
-): string[] {
+export function heardBy(project: Project | null, selected: string | null, port: string, channel: number): string[] {
   const reaches = (t: Track) =>
     (t.input.port === '*' || t.input.port === port) && (t.input.channel === 0 || t.input.channel === channel);
-  const tracks = (project?.tracks ?? []).filter((t) => !t.inactive);
+  const tracks = project ? project.tracks.filter((t) => playsLive(project, t)) : [];
   const armed = tracks.filter((t) => t.armed && reaches(t));
   if (armed.length) return armed.map((t) => t.id);
   const s = tracks.find((t) => t.id === selected);
@@ -259,11 +263,11 @@ export interface CapturePlan {
 
 /**
  * Where a phrase goes in the song. A message goes to the tracks that sounded it when it was played
- * (those still there, and still instrument tracks that are on); one that no track sounded, to the
- * selected track. Null when it has nowhere to go.
+ * (those still there, and still instrument tracks that are on and not playing a frozen render); one
+ * that no track sounded, to the selected track. Null when it has nowhere to go.
  */
 export function planCapture(project: Project, phrase: Phrase, at: CaptureAt): CapturePlan | null {
-  const can = (t: Track | undefined): t is Track => !!t && t.kind === 'instrument' && !t.inactive;
+  const can = (t: Track | undefined): t is Track => !!t && t.kind === 'instrument' && playsLive(project, t);
   const fallback = project.tracks.find((t) => t.id === at.selectedTrack);
   const targets = (e: Played): Track[] => {
     const heard = e.tracks.map((id) => project.tracks.find((t) => t.id === id)).filter(can);

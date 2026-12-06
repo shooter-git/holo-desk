@@ -39,6 +39,7 @@ import {
   Piano,
   Plus,
   Power,
+  Snowflake,
   Waves,
   ZoomIn,
   ZoomOut,
@@ -87,6 +88,15 @@ import {
   updateChannel,
   updateTrack,
 } from '../app/actions.ts';
+import {
+  FROZEN_INPUT,
+  freezeTracks,
+  freezeWords,
+  stopFreezing,
+  unfreezeTracks,
+  useFreezeLook,
+  usePlaysRender,
+} from '../app/freeze-actions.ts';
 import { isPhone, isTouch, layoutNow, useLayout } from '../app/layout.ts';
 import { hiddenTracks, type Show } from '../app/shown-tracks.ts';
 import {
@@ -405,6 +415,7 @@ const TrackRow = memo(function TrackRow({
   const [renaming, setRenaming] = useState(false);
   const automationView = useApp((s) => s.automationView);
   const show = useApp((s) => s.show);
+  const freeze = useFreezeLook(track);
   // (two lines need 44 px and a little air: shorter, the row is one line, without what the track plays)
   const compact = height < FLAT_ROW;
   const menu = (x: number, y: number) =>
@@ -439,14 +450,15 @@ const TrackRow = memo(function TrackRow({
           },
       {
         label: track.armed ? 'Disarm' : 'Arm for recording',
-        // (an inactive track records nothing)
-        disabled: !!track.inactive,
+        // (an inactive track records nothing, nor does a frozen one: it plays its render)
+        disabled: !!track.inactive || freeze.kind === 'fresh',
         onSelect: () => updateTrack(track.id, { armed: !track.armed }, 'Arm'),
       },
       {
         label: track.inactive ? 'Make active' : 'Make inactive',
         onSelect: () => setTrackActive(track.id, !!track.inactive),
       },
+      ...freezeEntries(track, freeze),
       'sep',
       ...stackEntries(track),
       'sep',
@@ -551,7 +563,8 @@ const TrackRow = memo(function TrackRow({
     );
   }
   const icons = show.trackIcons;
-  const sub = `${track.kind === 'audio' ? inputLabel(track) : instrumentLabel(track.instrument)}${track.origin?.edited ? ' · edited' : ''}`;
+  const frozenWords = freezeWords(freeze);
+  const sub = `${track.kind === 'audio' ? inputLabel(track) : instrumentLabel(track.instrument)}${track.origin?.edited ? ' · edited' : ''}${frozenWords ? ` · ${frozenWords}` : ''}`;
   const rowClass = `track-row${selected ? ' selected' : ''}${icons ? '' : ' no-icon'}${track.inactive ? ' inactive' : ''}${track.stack ? ' in-stack' : ''}`;
   const nameField = (
     <input
@@ -659,6 +672,7 @@ const StackRow = memo(function StackRow({ id, stack, open, color, top, height, f
   const compact = height < FLAT_ROW;
   const what = `${count === 1 ? '1 track' : `${count} tracks`}${bus ? ` · through ${bus.name}` : ''}`;
   const toggle = () => foldStack(stack.id, open);
+  const frozenIn = (store.get().project?.tracks ?? []).filter((t) => t.stack === stack.id && t.frozen).map((t) => t.id);
   const menu = (x: number, y: number) =>
     openMenu(x, y, [
       { heading: stack.name },
@@ -686,6 +700,15 @@ const StackRow = memo(function StackRow({ id, stack, open, color, top, height, f
         label: inactive ? 'Make its tracks active' : 'Make its tracks inactive',
         onSelect: () => setStackActive(stack.id, !!inactive),
       },
+      {
+        label: 'Freeze its tracks',
+        hint: 'rendered on the host',
+        disabled: !!inactive,
+        onSelect: () => void freezeTracks({ stack: stack.id }),
+      },
+      ...(frozenIn.length
+        ? [{ label: 'Unfreeze its tracks', onSelect: () => unfreezeTracks(frozenIn, 'Unfreeze stack') }]
+        : []),
       'sep',
       ...moveEntries(id),
       'sep',
@@ -973,9 +996,12 @@ function TrackMix({ track }: { track: Track }) {
  */
 function TrackButtons({ track, power = true }: { track: Track; power?: boolean }) {
   const off = !!track.inactive;
+  // (a frozen track plays its render: nothing comes in on it until it's unfrozen)
+  const frozen = usePlaysRender(track.id);
   return (
     <div className="chips" onPointerDown={(e) => e.stopPropagation()}>
       {power && <PowerChip id={track.id} name={track.name} inactive={off} />}
+      <FreezeChip track={track} />
       <button
         type="button"
         className={`chip mute${track.channel.mute ? ' on' : ''}`}
@@ -1000,10 +1026,14 @@ function TrackButtons({ track, power = true }: { track: Track; power?: boolean }
         type="button"
         className={`chip rec${track.armed ? ' on' : ''}`}
         title={
-          track.kind === 'audio' ? 'Record-arm: the input is recorded here' : 'Record-arm: live MIDI is recorded here'
+          frozen
+            ? FROZEN_INPUT
+            : track.kind === 'audio'
+              ? 'Record-arm: the input is recorded here'
+              : 'Record-arm: live MIDI is recorded here'
         }
         aria-pressed={track.armed}
-        disabled={off}
+        disabled={off || (frozen && !track.armed)}
         onClick={() => updateTrack(track.id, { armed: !track.armed }, 'Arm')}
       >
         R
@@ -1012,9 +1042,9 @@ function TrackButtons({ track, power = true }: { track: Track; power?: boolean }
         <button
           type="button"
           className={`chip mon${track.audioInput?.monitor ? ' on' : ''}`}
-          title={MONITOR_TITLE}
+          title={frozen ? FROZEN_INPUT : MONITOR_TITLE}
           aria-pressed={!!track.audioInput?.monitor}
-          disabled={off}
+          disabled={off || (frozen && !track.audioInput?.monitor)}
           onClick={() => toggleMonitor(track)}
         >
           <Headphones />
@@ -1022,6 +1052,62 @@ function TrackButtons({ track, power = true }: { track: Track; power?: boolean }
       )}
     </div>
   );
+}
+
+/**
+ * A track's freeze (@holo/session freeze.ts), shown only while it's frozen or being frozen: lit while
+ * it plays its render (a tap unfreezes it), dim once it's been edited since and plays live (a tap
+ * freezes it again), turning while the host renders it (a tap stops that). Shared by the headers and
+ * the mixer.
+ */
+export function FreezeChip({ track }: { track: Track }) {
+  const look = useFreezeLook(track);
+  if (look.kind === 'live') return null;
+  const title =
+    look.kind === 'freezing'
+      ? `Freezing ${track.name}${look.line && look.line !== 'freezing' ? ` (${look.line})` : ''}: tap to stop`
+      : look.kind === 'fresh'
+        ? `Frozen: ${track.name} plays its render, light on the CPU. Tap to unfreeze`
+        : `Frozen, out of date: ${track.name} was edited and plays live. Tap to freeze it again`;
+  return (
+    <button
+      type="button"
+      className={`chip freeze ${look.kind}`}
+      title={title}
+      aria-label={title}
+      aria-pressed={look.kind === 'fresh'}
+      onClick={() => {
+        if (look.kind === 'freezing') void stopFreezing(track.id);
+        else if (look.kind === 'fresh') unfreezeTracks([track.id]);
+        else void freezeTracks({ tracks: [track.id] });
+      }}
+    >
+      <Snowflake />
+    </button>
+  );
+}
+
+/**
+ * A track's freeze in its menu: Freeze (said why not, where it can't be), Unfreeze, Freeze again
+ * (out of date), or Stop freezing.
+ */
+function freezeEntries(track: Track, look: ReturnType<typeof useFreezeLook>): MenuEntry[] {
+  if (look.kind === 'freezing') return [{ label: 'Stop freezing', onSelect: () => void stopFreezing(track.id) }];
+  if (look.kind === 'fresh')
+    return [{ label: 'Unfreeze', hint: 'plays live', onSelect: () => unfreezeTracks([track.id]) }];
+  if (look.kind === 'stale')
+    return [
+      { label: 'Freeze again', hint: 'edited since', onSelect: () => void freezeTracks({ tracks: [track.id] }) },
+      { label: 'Unfreeze', onSelect: () => unfreezeTracks([track.id]) },
+    ];
+  return [
+    {
+      label: 'Freeze',
+      hint: look.refusal ? 'not now' : 'light on the CPU',
+      disabled: look.refusal !== null,
+      onSelect: () => void freezeTracks({ tracks: [track.id] }),
+    },
+  ];
 }
 
 /**

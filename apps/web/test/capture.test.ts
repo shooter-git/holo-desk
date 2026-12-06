@@ -1,6 +1,8 @@
 /** Capture: which stretch of playing is "what I just played", and where it goes in the song. */
 import { routeLive } from '@holo/engine/companion';
 import {
+  applyOps,
+  freezeKey,
   newAudioTrack,
   newProject,
   newTrack,
@@ -166,6 +168,36 @@ describe('who heard it', () => {
     (p.tracks[0] as Track).inactive = true;
     expect(heardBy(p, 'trk_keys', 'Keys', 1)).toEqual([]);
     expect(heardBy(null, null, 'Keys', 1)).toEqual([]);
+  });
+
+  it('is never a track playing its frozen render, and is one again once it plays live', () => {
+    const p = song();
+    (p.tracks[0] as Track).regions = [
+      {
+        id: 'reg_k',
+        name: 'Keys',
+        start: 0,
+        length: PPQ * 4,
+        muted: false,
+        notes: [{ t: 0, d: PPQ, p: 60, v: 90 }],
+        cc: {},
+      },
+    ];
+    const frozen = applyOps(p, [
+      {
+        op: 'setFrozen',
+        track: 'trk_keys',
+        frozen: { file: 'aud_keys', key: freezeKey(p, 'trk_keys') as string, rate: 48000 },
+        file: { id: 'aud_keys', name: 'Keys (frozen).wav', seconds: 3, rate: 48000, channels: 2 },
+      },
+    ]);
+    expect(heardBy(frozen, 'trk_keys', 'Keys', 1)).toEqual([]);
+    // (armed, the same)
+    const armed = applyOps(frozen, [{ op: 'updateTrack', track: 'trk_keys', patch: { armed: true } }]);
+    expect(heardBy(armed, 'trk_bass', 'Keys', 1)).toEqual(['trk_bass']);
+    // edited since: it plays live, and hears what's played
+    const edited = applyOps(frozen, [{ op: 'setNotes', track: 'trk_keys', region: 'reg_k', notes: [] }]);
+    expect(heardBy(edited, 'trk_keys', 'Keys', 1)).toEqual(['trk_keys']);
   });
 
   it('agrees with the engine’s own routing on made-up setups', () => {

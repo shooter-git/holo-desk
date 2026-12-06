@@ -7,6 +7,8 @@
 import { MONITOR_MODES, type MonitorMode } from '@holo/engine';
 import {
   firstBar,
+  freezeRefusal,
+  frozenState,
   meterAt,
   type Note,
   PPQ,
@@ -29,6 +31,14 @@ const MONITOR_WORDS: Record<MonitorMode, string> = {
   earbuds: 'earbuds',
   car: 'a car',
 };
+
+/** The Freeze command's title for a track: Freeze, Unfreeze (it plays its render), or Freeze again (edited since). */
+function freezeTitle(s: BarState, id: string, name: string): string {
+  const state = s.project ? frozenState(s.project, id) : 'live';
+  if (state === 'fresh') return `Unfreeze ${name}`;
+  if (state === 'stale' || state === 'missing') return `Freeze ${name} again`;
+  return `Freeze ${name}`;
+}
 
 /** What the bar reads of the studio: its state, where the playhead is, and whether it's laid out for a phone. */
 export type BarState = Pick<
@@ -61,6 +71,8 @@ export type BarState = Pick<
   phone: boolean;
   /** Whether the selected track is a kit (its notes can be shown as steps). */
   kit?: boolean;
+  /** Tracks being frozen on the host now, by id (a studio's bar passes it; nothing is, where it's left out). */
+  freezing?: AppState['freezing'];
 };
 
 /** What the commands do: the studio's own actions (actions.ts, and the store's toggles as keys.ts sets them). */
@@ -97,6 +109,8 @@ export interface Actions {
   setChannel(track: string, patch: { mute?: boolean; solo?: boolean }, label: string): void;
   /** Switch a track on or off (Make Inactive): one undo step. */
   setActive(track: string, active: boolean): void;
+  /** Freeze a track (rendered on the host, then frozen to its render as one undo step), or unfreeze it. */
+  freeze(track: string, on: boolean): void;
   newTrack(): void;
   /** The selected track in a new stack of its own, or taken out of the stack it's in. */
   stackTrack(): void;
@@ -553,6 +567,19 @@ export function commandTable(s: BarState, act: Actions): Command[] {
       also: 'power on off switch deactivate disable enable activate free cpu memory',
       available: (x) => selected(x) !== null,
       run: () => track && act.setActive(track.id, !!track.inactive),
+    },
+    {
+      id: 'freeze',
+      title: track ? freezeTitle(s, track.id, track.name) : 'Freeze the track',
+      group: 'Tracks',
+      also: 'freeze unfreeze refreeze render bake cpu light',
+      // (not while it's being frozen, nor where it can't be: armed, inactive, nothing to play…)
+      available: (x) => {
+        const t = selected(x);
+        if (!t || !x.project || x.freezing?.[t.id]) return false;
+        return !!t.frozen || freezeRefusal(x.project, t.id) === null;
+      },
+      run: () => track && s.project && act.freeze(track.id, frozenState(s.project, track.id) !== 'fresh'),
     },
     {
       id: 'new-track',

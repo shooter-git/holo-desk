@@ -74,6 +74,7 @@ import type { CompanionDevice } from '@holo/engine/companion';
 import {
   type AudioClip,
   type AudioNotes,
+  frozenState,
   type PlayMap,
   type Project,
   performed,
@@ -201,6 +202,8 @@ interface EnginePort {
   postMessage(msg: ToWorklet, transfer?: Transferable[]): void;
 }
 
+const NO_IDS: ReadonlySet<string> = new Set();
+
 export class AudioEngine {
   ctx: AudioContext | null = null;
   private node: AudioWorkletNode | null = null;
@@ -301,6 +304,8 @@ export class AudioEngine {
   private idleTick = 0;
   /** Clip audio the audio thread has (or is being given), by key. */
   private audioSent = new Set<string>();
+  /** The tracks the engines have clips for, by id (a frozen track's render among them, while it plays it). */
+  private clipsSent = new Set<string>();
   /** Clip audio the engines have (loaded and handed over), by key. */
   private audioLoaded = new Set<string>();
   /** Rendering ahead, the recordings the engines read in shared memory, by key: the patch workers read them too. */
@@ -495,6 +500,7 @@ export class AudioEngine {
     this.sentMix = null;
     this.audioSent.clear();
     this.audioLoaded.clear();
+    this.clipsSent.clear();
     this.recordings.clear();
     this.compactSent.clear();
     // (the store keeps the files open: they're handed over again at once)
@@ -685,6 +691,9 @@ export class AudioEngine {
       this.inactiveFrom = written.tracks;
       this.inactive = new Set(written.tracks.filter((t) => t.inactive).map((t) => t.id));
     }
+    this.rendered = written.tracks.some((t) => t.frozen)
+      ? new Set(written.tracks.filter((t) => t.frozen && frozenState(written, t.id) === 'fresh').map((t) => t.id))
+      : NO_IDS;
     if (!this.port) return;
     const sr = this.sampleRate;
     // what plays: the song with its repeats played out (the very same song when it has none)
@@ -780,7 +789,15 @@ export class AudioEngine {
         if (this.ahead) this.post({ type: 'sequence', num: this.numOf(t.id), events: sharedEvents(events) });
         else this.post({ type: 'sequence', num: this.numOf(t.id), events }, [events.buffer]);
         // (note edits play as recorded until their patches are rendered)
-        if (t.kind === 'audio') this.postClips(t);
+        if (t.kind === 'audio') {
+          this.postClips(t);
+          this.clipsSent.add(t.id);
+        } else if (this.clipsSent.delete(t.id)) {
+          // an audio track no more (a frozen track playing live again: unfrozen, or edited since): its
+          // clips go, or the engine, which keeps the track as it was, would play them under it
+          this.post({ type: 'clips', num: this.numOf(t.id), clips: [] });
+          this.clipsReady.delete(t.id);
+        }
         this.sentTracks.set(t.id, t.regions);
         this.sentArts.set(t.id, t.articulations);
       }
@@ -804,6 +821,8 @@ export class AudioEngine {
   /** The song's inactive tracks (by id), and the track list they're from: nothing is sent to one. */
   private inactive = new Set<string>();
   private inactiveFrom: readonly Track[] | null = null;
+  /** The frozen tracks playing their renders (by id): what's played into one isn't heard. */
+  private rendered: ReadonlySet<string> = NO_IDS;
   /** Planned parts: what they were planned from (the pieces, and their text), the newest planning, and the sample files sent. */
   private sentParts = new Map<string, { from: readonly unknown[]; key: string }>();
   private partVersion = new Map<string, number>();
@@ -1506,7 +1525,8 @@ export class AudioEngine {
   private sendAudition(trackId: string, clip: AudioClip, index: number, again: boolean): void {
     const track = this.project?.tracks.find((t) => t.id === trackId);
     const range = clip.notes ? auditionRange(clip.notes, index) : null;
-    if (!this.port || !track || !range) return;
+    // (a frozen track playing its render has none of its effects to play it through)
+    if (!this.port || !track || !range || this.rendered.has(trackId)) return;
     const sr = this.sampleRate;
     const clips = auditionClips(track, clip, range, sr, (key) => this.patchSent.has(key));
     const text = JSON.stringify(clips);
@@ -1669,12 +1689,17 @@ export class AudioEngine {
     for (const fn of this.pendingListeners) fn();
   }
 
-  /** Audio tracks that are armed or monitoring listen to this device's input (not an inactive one). */
+  /**
+   * Audio tracks that are armed or monitoring listen to this device's input (not an inactive one, nor
+   * one playing its frozen render).
+   */
   private syncInputs(project: Project): void {
     if (project.tracks !== this.inputTracks) {
       this.inputTracks = project.tracks;
+      const hears = (t: Track) =>
+        t.kind === 'audio' && !t.inactive && (!t.frozen || frozenState(project, t.id) !== 'fresh');
       const specs: InputSpec[] = project.tracks
-        .filter((t) => t.kind === 'audio' && !t.inactive && (t.armed || t.audioInput?.monitor))
+        .filter((t) => hears(t) && (t.armed || t.audioInput?.monitor))
         .map((t) => ({
           num: this.numOf(t.id),
           input: t.audioInput?.input ?? 0,
@@ -1685,8 +1710,7 @@ export class AudioEngine {
         }));
       this.unheardInputs.clear();
       for (const t of project.tracks)
-        if (t.kind === 'audio' && !t.inactive && t.armed && !t.audioInput?.monitor)
-          this.unheardInputs.set(t.id, this.numOf(t.id));
+        if (hears(t) && t.armed && !t.audioInput?.monitor) this.unheardInputs.set(t.id, this.numOf(t.id));
       const key = specs
         .map((s) => `${s.num}:${s.input}:${s.channels}:${s.monitor ? 1 : 0}:${s.record ? 1 : 0}:${s.auto ? 1 : 0}`)
         .join(' ');
@@ -2278,9 +2302,12 @@ export class AudioEngine {
     return frameToTick(this.segments, song);
   }
 
-  /** Live MIDI to a track, straight into the audio thread (shared memory when there is). An inactive track has nothing to play it. */
+  /**
+   * Live MIDI to a track, straight into the audio thread (shared memory when there is). An inactive
+   * track has nothing to play it, nor has a frozen one playing its render.
+   */
   live(status: number, d1: number, d2: number, trackId: string): void {
-    if (this.inactive.has(trackId)) return;
+    if (this.inactive.has(trackId) || this.rendered.has(trackId)) return;
     this.liveNum(status, d1, d2, this.numOf(trackId));
   }
 

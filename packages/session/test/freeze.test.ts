@@ -171,3 +171,58 @@ describe('frozen tracks in the song', () => {
     expect('frozen' in (back.tracks[0] as Track)).toBe(false);
   });
 });
+
+describe('a render the song lets go of', () => {
+  const freezeTo = (p: Project, t: Track, file: string): Project =>
+    applyOps(p, [
+      {
+        op: 'setFrozen',
+        track: t.id,
+        frozen: { file, key: freezeKey(p, t.id) as string, rate: 48000 },
+        file: { id: file, name: `${t.name} (frozen).wav`, seconds: 10, rate: 48000, channels: 2 },
+      },
+    ]);
+  const files = (p: Project) => (p.files ?? []).map((f) => f.id);
+
+  it('leaves the song’s files when the track is frozen again, unfrozen or deleted', () => {
+    const p = song();
+    const pad = p.tracks[0] as Track;
+    const once = freezeTo(p, pad, 'aud_one');
+    expect(files(once)).toEqual(['aud_one']);
+    // edited and frozen again: the first render goes, the second is listed
+    const region = pad.regions[0] as Track['regions'][number];
+    const edited = applyOps(once, [
+      { op: 'setNotes', track: pad.id, region: region.id, notes: [{ t: 0, d: BAR, p: 64, v: 90 }] },
+    ]);
+    expect(frozenState(edited, pad.id)).toBe('stale');
+    const twice = freezeTo(edited, pad, 'aud_two');
+    expect(files(twice)).toEqual(['aud_two']);
+    expect(frozenState(twice, pad.id)).toBe('fresh');
+    // unfrozen: its render goes
+    expect(files(applyOps(twice, [{ op: 'setFrozen', track: pad.id, frozen: null }]))).toEqual([]);
+    // its track deleted: the same
+    expect(files(applyOps(twice, [{ op: 'removeTrack', track: pad.id }]))).toEqual([]);
+  });
+
+  it('stays while anything else in the song names it, and leaves a song’s other files alone', () => {
+    const p = song();
+    const pad = p.tracks[0] as Track;
+    p.files = [{ id: 'aud_take', name: 'take.wav', seconds: 4, rate: 48000, channels: 1 }];
+    const frozen = freezeTo(p, pad, 'aud_one');
+    // a region plays the render too (dragged onto an audio track)
+    const lane = { ...newTrack('Copy', { type: 'none' }), kind: 'audio' as const, id: 'trk_copy' };
+    lane.regions = [
+      {
+        ...newRegion(0, BAR),
+        audio: { file: 'aud_one', offset: 0, gain: 0, fadeIn: 0, fadeOut: 0, stretch: 1 },
+      },
+    ];
+    const played = applyOps(frozen, [{ op: 'addTrack', track: lane }]);
+    expect(files(applyOps(played, [{ op: 'setFrozen', track: pad.id, frozen: null }]))).toEqual([
+      'aud_take',
+      'aud_one',
+    ]);
+    // nothing else names it: it goes, the recording stays
+    expect(files(applyOps(frozen, [{ op: 'setFrozen', track: pad.id, frozen: null }]))).toEqual(['aud_take']);
+  });
+});

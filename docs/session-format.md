@@ -375,7 +375,10 @@ game it came from does.
 `addFile` lists a recording the host already has (`POST /api/projects/:id/files?name=Take.wav` with
 the bytes stores one and answers its id). `setFrozen` freezes a track to a render
 (`{ track, frozen: { file, key, rate }, file }`, the file listed if it isn't yet), refused when the
-track has changed since the render was made; `frozen: null` unfreezes it (the file stays listed).
+track has changed since the render was made; `frozen: null` unfreezes it. The render a track lets go
+of (frozen again to another, unfrozen, or the track removed) leaves `files` in the same operation,
+unless something else in the song still names it; the host deletes the file itself a week after the
+song stops naming it (`apps/server/src/host-renders.ts`).
 
 Edits travel as operations (`ops.ts`): `setProject`, `addTrack`, `removeTrack`, `moveTrack`,
 `updateTrack`, `updateChannel`, `addPlugin`, `updatePlugin`, `removePlugin`, `movePlugin`, `addBus`,

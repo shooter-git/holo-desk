@@ -75,6 +75,7 @@ import {
   type HostBouncesOptions,
 } from './host-bounce.ts';
 import { hostDevicesRoutes } from './host-devices.ts';
+import { sweepRenders } from './host-renders.ts';
 import { Live, NO_ANSWER, type RenderJob } from './live.ts';
 import { NetworkMidi } from './network-midi.ts';
 import { omrRoutes } from './omr.ts';
@@ -1424,8 +1425,15 @@ export async function buildApp(
     }
     if (!jobs.length)
       return reply.code(stack ? 400 : 409).send({ error: refused[0]?.error ?? 'Nothing to freeze', refused });
+    // (the studios with the song open follow them, whoever asked: the agent, the command line, another device)
+    live.tell({ type: 'freezing', project: song.id, jobs }, song.id);
     return reply.code(202).send({ jobs, refused });
   });
+
+  /** A song's freezes waiting or under way: a studio opening it (or back) follows them. */
+  app.get<{ Params: { id: string } }>('/api/projects/:id/freezes', async (req) => ({
+    jobs: bounces.freezesOf(req.params.id).map((j) => ({ track: j.freeze?.track ?? '', id: j.id })),
+  }));
 
   // ---- the live channel, from the command line ----
 
@@ -1569,7 +1577,21 @@ export async function buildApp(
     })),
   }));
 
+  // frozen tracks' renders their songs let go of a week ago and more: deleted, as it starts and each hour
+  const sweepingRenders = () => {
+    try {
+      const n = sweepRenders(config.dataDir, (id) => store.get(id));
+      if (n) console.log(`${n} frozen track render${n === 1 ? '' : 's'} no song names any more, deleted`);
+    } catch (err) {
+      console.warn(`The renders weren't swept (${err instanceof Error ? err.message : String(err)})`);
+    }
+  };
+  void audioSwept.then(sweepingRenders);
+  const rendersSwept = setInterval(sweepingRenders, 60 * 60 * 1000);
+  rendersSwept.unref();
+
   app.addHook('onClose', async () => {
+    clearInterval(rendersSwept);
     packs.close();
     if (dropping) clearTimeout(dropping);
     bounces.close();

@@ -72,7 +72,7 @@ import { answerAgentRequest } from './agent-studio.ts';
 import { goTo } from './agent-view.ts';
 import { captured, heardBy, playsLive } from './capture.ts';
 import { deviceLabel } from './device-name.ts';
-import { hintFrozen } from './freeze-actions.ts';
+import { followFreeze, hintFrozen } from './freeze-actions.ts';
 import { PlayedMemory } from './played.ts';
 import { CYCLE_FROM, type CycleFrom, store, toast } from './store.ts';
 
@@ -429,6 +429,13 @@ async function onMessage(msg: Record<string, unknown>): Promise<void> {
       // library's list again, and what this page holds of a pack that's another install now let go
       library.refreshSoon();
       return;
+    case 'freezing': {
+      // tracks of the open song being frozen on the host, whoever asked: followed here, as this studio's own
+      const jobs = Array.isArray(msg.jobs) ? (msg.jobs as { track?: unknown; id?: unknown }[]) : [];
+      if (msg.project === store.get().project?.id)
+        for (const j of jobs) if (typeof j.track === 'string' && typeof j.id === 'string') followFreeze(j.track, j.id);
+      return;
+    }
     case 'saved':
       // saved somewhere else: the agent's changes saved there while this studio was away come in as
       // its job's step; anyone else's open as the song now is (or this studio's own unsaved changes

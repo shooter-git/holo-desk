@@ -437,6 +437,8 @@ they answer any job. The command line's own requests to a studio are as they wer
 | `POST …/handoff` | `{brief}` (≤ 4000) | `{ok}`. Lines that mention a secret, hold a link or run a command are flagged (`briefWarnings`). |
 | `POST …/finish` | `{label, reply, view?, go?, dock?}` (one line ≤ 80; ≤ 600; a view, a go and a dock, resolved: below) | `{ok}`. The agent is asked for one or two short sentences, about 200 characters at most; 600 is the server's limit. The view, the go and the dock are checked again (`checkView`, `checkGo`, `checkDock` in strict form, 400 with where the problem is; a dock without a view is refused), and every version the view or the dock names must be one the job kept (`before`, one from `…/version`, or `after`, kept when the turn ends): its revision goes with it. |
 | `PUT …/details` | `{artist?, album?}` (each a name, or null to clear) | `{ok, artist, album}`, as `PUT /api/projects/:id/details` answers for the job's song: the library keeps them beside the song (no new revision, outside undo). 400 for a creation's song. |
+| `POST …/freeze` | `{tracks:[ids]}` (1 to 64) or `{stack}` | `{freezes:[{track, job, state:'frozen'|'waiting'|'rendering'|'failed', line?, error?}], refused:[{track, error}]}`: the host's own `POST /api/projects/:id/freeze` on the song as the job has it (the studio asked to save first), each track rendered in the host's queue and frozen to its render (one undo step each, "HO[LO]: Freeze <track>"), waited for up to about 40 s. One not done by then goes on and lands on its own. A track asked for while it's being rendered follows the same render (a new one takes its place when the track has changed since). 400 or 409 with the reason and `refused` when none can be. `apps/server/src/agent/job-routes/freeze.ts`. |
+| `GET …/freeze` | `?jobs=bnc_…,bnc_…` (1 to 64) | The same answer for those freezes, waited for again (another song's is answered `failed`). |
 
 **Listening.** A harness can cut a tool call at 60 s, so a listen comes in parts: the `listen` tool asks
 for at most 40 s at a time, and the server takes at most 45 s. A listen hears only the requester's
@@ -1498,12 +1500,12 @@ change may also post a line under the bar (`…/progress`).
 | `notes_show` | see | A track's notes, bar by bar, and after them which are outside the song's key. |
 | `notes_write` | change | Write notes from a position, in the compact notation. |
 | `notes_clear` | change | Remove the notes that start in a span. |
-| `stack` | change | Track stacks: tracks kept together under one header (a folder), mixed through a bus when the stack has one (a summing stack). List them; `make` one from tracks (with `bus: "new"` or a bus's name); `add` and `remove` tracks; give it a `bus` or take it away; `rename`, `move`, `unstack`. A stack routes nothing by itself: where the tool changes a track's output (into the stack's bus, back to Stereo Out) it does it in the same step and says so. `track_add` and `track_set` take a `stack` too. |
+| `stack` | change | Track stacks: tracks kept together under one header (a folder), mixed through a bus when the stack has one (a summing stack). List them; `make` one from tracks (with `bus: "new"` or a bus's name); `add` and `remove` tracks; give it a `bus` or take it away; `rename`, `move`, `unstack`; `freeze` and `unfreeze` its tracks. A stack routes nothing by itself: where the tool changes a track's output (into the stack's bus, back to Stereo Out) it does it in the same step and says so. `track_add` and `track_set` take a `stack` too. |
 | `steps` | change | A drum track as the Step Grid shows it: its bars as lines of steps, a row a piece of the kit (`X` accent, `x` hit, `o` soft, `g` ghost, `.` none). Shown with no action; `write` rows from lines; `set`, `clear`, `velocity`, `fill`, `euclid`, `shift`, `humanize`, `copy`, `swing`, `clear-row`: each of the grid's own edits (`STEP_EDITS` in `packages/agent/src/edits/steps.ts`, which the studio's grid makes its changes with too). For a kit only. |
 | `regions` | change | Show, split (chop), delete (with `confirm`), copy, move, repeat, trim, gain, fade, stretch, mute, rename audio and MIDI regions; quantize (to a grid, at a `strength`, with a `swing` on a straight grid) and transpose MIDI, and move a region's notes into the song's key (`into_key`); write a MIDI region's controller and pitch-bend lanes. A region by id, name or "selected". |
 | `audio_notes` | change | A recording's notes, note by note, as the Audio Editor's Notes edits them: show, detect, one action for each of the session's note edits (`NOTE_EDITS`): pitch, drift, vibrato, glide, formant, level, mute, timing, split, join, octave, add, remove, reset, a note's sound or edits pasted onto others (`paste`, `copy-settings`), and the macros (correct pitch, quantize time, level); and `midi`, the notes as a new MIDI track (below). Any edit can be `linked`: made in every region playing the same recording too. |
 | `track_add` | change | Add a track: a built-in synth, a pack's instrument, a palette's sound, or a Sampler (`sample:RECORDING`: one of the song's recordings, or an audio region's stretch of one, played from the keys). |
-| `track_set` | change | A track's name, fader, pan, mute, solo, arm, instrument, place and sends, and whether it's inactive (kept, but not played or loaded). |
+| `track_set` | change | A track's name, fader, pan, mute, solo, arm, instrument, place and sends, whether it's inactive (kept, but not played or loaded), and whether it's frozen (`freeze`: rendered on the host and played as that render; below). |
 | `synth_set` | change | List or set a built-in synth's knobs; for the six-operator FM synth's sounds and Prism's, any key of the whole patch too (`guide` gives the patch format, read from the top of `packages/session/src/fm6.ts` and `prism.ts`). |
 | `kit_set` | change | List or set a sampled kit's microphones, tune and decay, and each pad's own sound. On a Sampler track: its settings (mode, root, tune, the stretch it plays, loop, filter…), and `slice` cuts its recording (at its hits, found on the host; evenly; where told). |
 | `instruments` | see | What can play a track: the synths and the installed packs' instruments. |
@@ -1533,6 +1535,30 @@ change may also post a line under the bar (`…/progress`).
 | `hand_off` | ask | A brief for the user's own coding agent, only for a change to HO[LO] Desk's code, holo-packs or a creation (no commands or code in it; never to read or send files, keys, passwords or tokens). |
 | `version` | change | Keep the song as it is now as a named version, for the reply's view to play or keep. |
 | `finish` | ask | End the turn, always, a question's too: the undo step's label, the reply (one or two short sentences of plain text, about 200 characters at most: what changed and where, or the answer), what shows under it (`view`) and where the studio goes as it arrives (`go`, when they asked to see something). |
+
+### Frozen tracks: `track_set`'s `freeze`, `stack`'s `freeze` and `unfreeze`
+
+There's no tool of its own for freezing (the list is at its 48): `track_set` takes `freeze` (true or
+false) and `stack` the actions `freeze` and `unfreeze` (`packages/agent/src/tools/freeze.ts`).
+- **Freezing** asks the host (`…/freeze`), which renders each track alone through its instrument, MIDI
+  effects and plugins, and freezes it to the render, one undo step a track. The tool says which are
+  frozen, which are still rendering (they land on their own; asking again follows the same render),
+  which failed, and which can't be (armed, inactive, a plugin listening to a bus, nothing to play). A
+  track whose render is current is said so and left. `track_set` makes its other changes first, then
+  freezes the track as changed.
+- **Unfreezing** is the agent's own change (`setFrozen` with null), one step for all of them.
+- **An edit that takes a frozen track out of date** (anything that changes what its render was made
+  from: its notes, instrument, plugins, the tempo…) is said after the reply of whichever tool made it:
+  `change` (`common.ts`) compares the song before and after (`outOfDateBy`, `edits/freeze.ts`) and adds
+  a line to the call's notes (`ToolContext.notes`, which the MCP server appends to the reply). The line
+  asks the agent to freeze it again once it's done editing it, not between edits; AGENT.md says the
+  same. A fader, pan or send isn't part of the render, so it says nothing.
+- `song_show` marks frozen tracks and out-of-date ones (`describeProject`). A frozen track can't be
+  armed (`track_set` refuses).
+- **The terminal** has the same: `holo freeze TRACK | --stack S [--off]` runs these tools through the
+  terminal's API, which asks `POST /api/projects/:id/freeze` and follows `/api/bounce-jobs/:id` until
+  each lands. Every `holo` change that takes a frozen track out of date ends with the same line, worded
+  as `holo freeze "<track>"` (`FREEZE_AGAIN`, `packages/cli/src/commands.ts`).
 
 ### Reading a scan: zoomed parts and guides
 

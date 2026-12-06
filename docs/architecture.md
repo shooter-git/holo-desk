@@ -317,14 +317,43 @@ for 19 blocks, in a passage where that worker was over its block's time.
 
 What comes next, in this order:
 
-1. **Freeze tracks**: render a track, with its plugins, to an audio clip it plays instead (and
-   unfreeze to edit it). The cheapest way past what all the cores can do, and past the heaviest
-   strip's floor.
+1. **Freeze tracks** (built: "Frozen tracks", below): render a track, with its plugins, to an audio
+   clip it plays instead. The cheapest way past what all the cores can do, and past the heaviest
+   strip's floor. On a 54-track song's heaviest passage, freezing its 14 heaviest tracks took one
+   render worker from 116% to 65%.
 2. **WebAssembly SIMD** for the hottest DSP: sampler voices (the interpolator) and convolution, where
    the workers spend their time.
 3. **Smarter sample memory**: stream long samples and recordings. Recordings can be played from the
    device's storage (above), by default on phones and tablets; samples are next. (A render already loads only the samples its song can sound, below; a phone's
    studio loads those of the keys its song plays.)
+
+## Frozen tracks
+
+A frozen track plays a render of itself, made on the host, instead of its instrument, MIDI effects and
+plugins: what the song file says of it is in docs/session-format.md (`frozen: {file, key, rate}`), and
+how the host renders it under "A bounce on the host" below.
+- **How it plays.** `performed()` (`packages/session/src/form.ts`), which every player reads (the
+  studio's engines, a render, what's loaded), swaps each frozen track whose key is current for an audio
+  track of the same id and channel number, playing its render from the song's start, with no
+  instrument, MIDI effects or plugins, and only the automation the render didn't take in (its plugins'
+  lanes went into it). So nothing of its instrument loads, and a plugin keyed to it still finds it.
+  One whose key isn't current (edited since), or whose render isn't among the song's files, plays live.
+  `playedEnd` measures the song with its frozen tracks thawed: a render's tail never lengthens a bounce.
+- **The key** (`freezeKey`, `packages/session/src/freeze.ts`) hashes what the render was made from, put
+  in order and through validate's normalisers, so a reload or the host never reads a current one as out
+  of date: the track as it plays (not its name, colour or ids), the tempo, meter, keys, form and rate,
+  the song's end for a track that plays on its own, and the same of every track its plugins listen to.
+  It's kept against the very objects it was made from, so a fader drag doesn't hash anything.
+- **The studio** (`apps/web/src/app/freeze-actions.ts`): Freeze, Unfreeze and Freeze again in a
+  track's menu and the bar, and a stack's tracks from its menu; a snowflake on the header and the Mixer
+  strip of a frozen track (lit, dashed when out of date, turning while it renders). While a track plays
+  its render nothing comes in on it (`playsLive`, `capture.ts`): live MIDI, the Piano Roll's keys,
+  Capture, recording and its audio input pass it over, and its Record and monitoring are off. When it
+  plays live again its engines are sent empty clips for it (`engine.ts`), or the render would go on
+  under the live instrument.
+- **The agents** (docs/agent.md, "Frozen tracks"): `track_set`'s `freeze`, `stack`'s `freeze` and
+  `unfreeze`, `holo freeze`. Every change that takes a frozen track out of date says so, and the agents
+  are asked to freeze it again once they're done editing it.
 
 ## Track stacks in the tracks pane
 
@@ -456,8 +485,10 @@ its tail falls silent (30 s past the music at most), at the song's rate, as a 32
 as one of the song's audio files (`data/audio/<song>/aud_<id>.wav`, whole or not at all). Once it's
 done, the host freezes the track to it (`setFrozen`, through the studio that has the song open, as a
 step you can undo; else on the host). A track changed while it rendered isn't frozen (the op refuses
-its key) and its render goes. `DELETE /api/bounce-jobs/:id` stops a freeze or a bounce, waiting or
-under way. A song written into a creation plays its frozen tracks live there and leaves their renders
+its key) and its render goes. Freezes have their own room in the queue (64 may wait, a stack's
+tracks together; a bounce keeps its four), and a track asked for while it renders follows the same
+render, or has a new one in its place when it has changed since. `DELETE /api/bounce-jobs/:id` stops
+a freeze or a bounce, waiting or under way. A song written into a creation plays its frozen tracks live there and leaves their renders
 behind: a creation's build has its own pinned engine and packs.
 
 **A phone or a tablet saves a bounce from a tap** (`apps/web/src/app/bounce-save.ts`). Its line

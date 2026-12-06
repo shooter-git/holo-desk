@@ -11,7 +11,7 @@ import { newProject, type Project } from '@holo/session';
 import { expect } from 'vitest';
 import type { WebSocket } from 'ws';
 import { runnerKey } from '../src/agent/keys.ts';
-import { buildApp } from '../src/app.ts';
+import { type AppOptions, buildApp } from '../src/app.ts';
 
 export type Msg = Record<string, unknown>;
 
@@ -56,18 +56,24 @@ export const CLAUDE = {
 };
 
 /** HO[LO]'s server in a scratch folder of its own, or (given `work`) in one a server before it left: a restart. */
-export async function agentApp(work: string = mkdtempSync(join(tmpdir(), 'holo-agent-test-'))) {
+export async function agentApp(
+  work: string = mkdtempSync(join(tmpdir(), 'holo-agent-test-')),
+  options: AppOptions = {},
+) {
   const dataDir = join(work, 'data');
-  const { app, services } = await buildApp({
-    port: 47899,
-    host: '127.0.0.1',
-    dataDir,
-    creationsDir: null,
-    webDir: join(work, 'no-web'),
-    install: 'checkout' as const,
-    repoDir: resolve(import.meta.dirname, '../../..'),
-    networkMidi: null,
-  });
+  const { app, services } = await buildApp(
+    {
+      port: 47899,
+      host: '127.0.0.1',
+      dataDir,
+      creationsDir: null,
+      webDir: join(work, 'no-web'),
+      install: 'checkout' as const,
+      repoDir: resolve(import.meta.dirname, '../../..'),
+      networkMidi: null,
+    },
+    options,
+  );
   const key = runnerKey(dataDir);
   const { live } = services;
 
@@ -176,8 +182,8 @@ export async function waitFor(check: () => boolean, ms = 2000): Promise<void> {
 }
 
 /** HO[LO] with a keyed runner that has Claude Code, a paired device, and a song open in its studio. */
-export async function agentWorld() {
-  const t = await agentApp();
+export async function agentWorld(options: AppOptions = {}) {
+  const t = await agentApp(undefined, options);
   const run = t.runner();
   const { token, device } = await t.pair(run);
   const s = await t.song();

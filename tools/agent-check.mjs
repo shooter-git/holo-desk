@@ -9,6 +9,8 @@
 //
 //   - a request: typed in the bar, it adds a track; the reply shows, the track is in the studio, and
 //     one Undo takes it out again;
+//   - freezing: the agent freezes a track (the host renders it), edits it, and freezes it again; the
+//     studio shows it frozen, and the song on the host has it frozen to its second render;
 //   - a request while away: the studio's page is closed while the request works; its change is saved
 //     on the host, the reply waits, and the studio that comes back has both;
 //   - a reload of the page (a phone's browser does it by itself when the page takes too much memory):
@@ -56,7 +58,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { writeLaunchers } from '../packages/agent/stand-in/launcher.ts';
-import { newProject } from '../packages/session/src/index.ts';
+import { frozenState, newProject } from '../packages/session/src/index.ts';
 
 const root = resolve(import.meta.dirname, '..');
 const built = resolve(root, process.env.HOLO_WEB_DIR ?? 'apps/web/dist');
@@ -184,6 +186,34 @@ const SCENARIOS = {
     await track(page, 'Bass').waitFor();
     await page.locator('button[aria-label="Undo"]').first().click();
     await track(page, 'Bass').waitFor({ state: 'detached' });
+    await page.close();
+  },
+
+  /**
+   * The agent freezes a track (rendered on the host, frozen to its render through the studio), edits it
+   * (it plays live, out of date), and freezes it again: the studio shows it frozen, and the song on the
+   * host has it frozen to its second render, current.
+   */
+  async freeze({ ctx, id }) {
+    const page = await open(ctx, id);
+    await ask(
+      page,
+      'standin: track_add {"name": "Glass", "instrument": "synth:Soft Keys"}; notes_write {"track": "Glass", "at": "1", "notes": "C4:2 E4:2"}; track_set {"track": "Glass", "freeze": true}; notes_write {"track": "Glass", "at": "2", "notes": "G4:1"}; track_set {"track": "Glass", "freeze": true}; finish Froze Glass',
+    );
+    await page.locator('.talk-page .reply', { hasText: 'Froze Glass' }).waitFor({ timeout: 120_000 });
+    await page.locator('.track-row .chip.freeze.fresh').waitFor();
+    await until(
+      'the song on the host never had Glass frozen to its second render, current',
+      async () => {
+        const song = await api(`/api/projects/${id}`);
+        const glass = song.tracks.find((t) => t.name === 'Glass');
+        const renders = (song.files ?? []).filter((f) => f.name === 'Glass (frozen).wav');
+        return (
+          renders.length === 2 && glass?.frozen?.file === renders[1]?.id && frozenState(song, glass.id) === 'fresh'
+        );
+      },
+      30_000,
+    );
     await page.close();
   },
 

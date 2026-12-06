@@ -158,6 +158,13 @@ You think in seconds; music happens in milliseconds. So:
   too; `--by stacks` makes a file for each track stack and each track in none; no studio need be open). It says first which files there will be, and what would stop them adding
   up to the mix (the song's finish, a limiter or compressor several tracks share): pass that on.
   `holo render-audio --stems --out DIR|FILE.zip` renders the same files here, headless.
+- **Freeze**: `holo freeze "Strings"` has the host render a track through its instrument and effects, and it
+  plays that render: light on the processor, what keeps a big song playing on a phone or tablet (fader,
+  pan, sends and mute stay live; one undo step). `holo freeze --stack Strings` does a stack's tracks;
+  `--off` plays them live again. **Editing a frozen track plays it live, out of date**, and the command
+  that changed it says so: once you've finished editing it, `holo freeze` it again, so the song stays as
+  light as the user left it, but never between edits (each freeze is a render). `holo show` marks frozen
+  and out-of-date tracks. Each call waits up to 40 s; a longer render lands on its own.
 - **Audio**: `holo audio FILE.wav --at 9 [--track "Vocal"]` puts a recording or a stem on an audio track
   (a new one unless `--track` names one). Audio regions show in `holo show` with their file, gain,
   fades and stretch; change those with `holo regions` (below) or raw `updateRegion` ops (see reference.md).

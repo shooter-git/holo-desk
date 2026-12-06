@@ -12,6 +12,7 @@
 import {
   type Channel,
   freezeRefusal,
+  frozenState,
   keySources,
   type Project,
   performed,
@@ -103,4 +104,30 @@ export function trimSilence(channels: readonly Float32Array[]): Float32Array[] {
         break;
       }
   return channels.map((c) => c.slice(0, Math.max(1, end)));
+}
+
+// ---- what a change takes out of date ----
+
+const list = (names: string[]): string =>
+  names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? '');
+
+/**
+ * The tracks a change takes out of date: frozen and playing their renders before it, still frozen after
+ * it but playing live, edited (an unfreeze is asked for, so it isn't one).
+ */
+export function outOfDateBy(before: Project, after: Project): Track[] {
+  if (!before.tracks.some((t) => t.frozen)) return [];
+  return after.tracks.filter(
+    (t) => t.frozen && frozenState(before, t.id) === 'fresh' && frozenState(after, t.id) !== 'fresh',
+  );
+}
+
+/**
+ * What a change that took frozen tracks out of date says: they play live now, and how to freeze them
+ * again once the edits are done (`how`: the call that does it, a tool's or a command's).
+ */
+export function outOfDateLine(tracks: readonly Track[], how: (names: string, many: boolean) => string): string {
+  const names = list(tracks.map((t) => t.name));
+  const many = tracks.length > 1;
+  return `${names} ${many ? 'were' : 'was'} frozen and now ${many ? 'play' : 'plays'} live, out of date: once you're done editing ${many ? 'them' : 'it'}, freeze ${many ? 'them' : 'it'} again (${how(names, many)}), so the song stays light to play. Not between edits: each freeze is a render.`;
 }

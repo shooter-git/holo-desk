@@ -74,9 +74,10 @@ export interface BounceJob {
   stems?: boolean;
   /**
    * A track's freeze rather than a bounce: the track, the key of what was rendered (freezeKey), and,
-   * done, the song's audio file it is (to be listed with the song as the track's render).
+   * done, the song's audio file it is (to be listed with the song as the track's render); `landed` once
+   * the track is frozen to it (app.ts).
    */
-  freeze?: { track: string; key: string; file: AudioFile | null };
+  freeze?: { track: string; key: string; file: AudioFile | null; landed?: boolean };
   /** Done: the file, where it's fetched, where it is in the data folder, and its length in seconds. */
   file: string | null;
   url: string | null;
@@ -194,6 +195,18 @@ export class HostBounces {
 
   get(id: string): BounceJob | null {
     return this.jobs.get(id) ?? null;
+  }
+
+  /** A freeze of a song's track that's waiting or under way, if there is one. */
+  freezeOf(project: string, track: string): BounceJob | null {
+    for (const job of this.jobs.values())
+      if (
+        job.project === project &&
+        job.freeze?.track === track &&
+        (job.state === 'waiting' || job.state === 'running')
+      )
+        return job;
+    return null;
   }
 
   /**

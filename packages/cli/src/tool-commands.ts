@@ -22,6 +22,7 @@ import {
   toolNamed,
 } from '@holo/agent';
 import { MIDI_NOTE_VELOCITY, type MiddleC, NOTE_EDITS, type NoteArg, noteEdit } from '@holo/session';
+import { FREEZE_AGAIN } from './commands.ts';
 import { TOOL_PARITY } from './parity.ts';
 import { aboutLines, type TerminalApi, terminalApi } from './terminal-api.ts';
 
@@ -187,8 +188,14 @@ export async function runTool(env: ToolEnv, name: string, given: Args, how: Word
   const checked = check(tool.args, given);
   if (!checked.ok) throw new Error(checked.errors.map((e) => terminalWords(e, tool, how)).join('\n'));
   try {
-    const result = await tool.run({ api: env.api, middleC: env.middleC, memory: env.memory }, checked.args);
-    return { ...result, text: terminalWords(result.text, tool, how, false) };
+    // (what a change took out of date, said after, as the command that freezes it again)
+    const notes: string[] = [];
+    const result = await tool.run(
+      { api: env.api, middleC: env.middleC, memory: env.memory, notes, freezeHow: FREEZE_AGAIN },
+      checked.args,
+    );
+    const text = [terminalWords(result.text, tool, how, false), ...new Set(notes)].join('\n');
+    return { ...result, text };
   } catch (err) {
     if (err instanceof ToolError) throw new Error(terminalWords(err.message, tool, how));
     throw err;
@@ -557,6 +564,27 @@ export async function toolCommand(ctx: ToolCommandContext): Promise<void> {
     case 'chords': {
       const how: Wording = { command: 'holo chords' };
       say(await runTool(env, 'chords', toolArgs(toolNamed('chords') as Tool, flags, how), how));
+      return;
+    }
+
+    case 'freeze': {
+      // a track frozen (rendered on the host) or unfrozen, or a stack's tracks: the agent's own tools
+      const how: Wording = { command: 'holo freeze' };
+      for (const k of flags.keys())
+        if (!GENERAL.has(k) && k !== 'stack' && k !== 'off')
+          throw new Error(`holo freeze has no --${k}. It takes TRACK or --stack S, and --off`);
+      const off = flags.has('off');
+      const stack = flag('stack');
+      const track = words.join(' ').trim();
+      if (stack === '' || (stack === undefined) === !track)
+        throw new Error(
+          'Say a track (holo freeze "Strings") or a stack (holo freeze --stack Strings), with --off to unfreeze',
+        );
+      say(
+        stack
+          ? await runTool(env, 'stack', { action: off ? 'unfreeze' : 'freeze', stack }, how)
+          : await runTool(env, 'track_set', { track, freeze: !off }, how),
+      );
       return;
     }
 

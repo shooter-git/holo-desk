@@ -43,7 +43,7 @@ export const TOOL_PARITY: Readonly<Record<string, Parity>> = {
   notes_clear: { commands: ['clear'] },
   regions: { commands: ['regions'] },
   steps: { commands: ['steps'] },
-  stack: { commands: ['stack'] },
+  stack: { commands: ['stack', 'freeze'] },
   audio_notes: { commands: ['notes'] },
 
   // ---- tracks, sounds and the mix ----
@@ -52,7 +52,7 @@ export const TOOL_PARITY: Readonly<Record<string, Parity>> = {
     rest: "a palette's sound (--sound), a new track's fader and pan, and the stack it starts in (holo stack add puts a track in one)",
   },
   track_set: {
-    commands: ['track'],
+    commands: ['track', 'freeze'],
     rest: "a track's place in the list (--index), its sends, and its stack (holo stack add and remove do that)",
   },
   synth_set: { commands: ['synth'] },

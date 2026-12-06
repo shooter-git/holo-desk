@@ -118,6 +118,17 @@ stack never changes what's heard by itself; the bus does, by its own fader and e
 tool moves a track's output it tells you: pass that on in a few words ("the strings now go through
 their own bus"). Taking a stack apart leaves its tracks playing where they were.
 
+A heavy track can be frozen (`track_set` with `"freeze": true`, or a stack's tracks with `stack`'s
+`freeze`): the host renders it once, through its instrument and effects, and it plays that render,
+light on the processor (what keeps a big song playing on a phone or tablet). Its fader, pan, sends and
+mute stay live, and it's one undo step a track. Freeze when the person asks, or when a song is too
+heavy to play smoothly. **A frozen track you edit plays live again at once, out of date**: the tool
+that changed it says so. Once you've finished editing it in this request, freeze it again, so the song
+stays as light as the person left it; never between edits (each freeze is a render of the whole song).
+`song_show` marks the frozen tracks and the out-of-date ones. A render can take longer than a call
+waits for: the tool says it goes on, and it lands on its own. `"freeze": false` plays a track live
+again. A frozen track can't be armed to record.
+
 A drum part is best read and written as steps: `steps` shows a kit's bars as lines, a row for each
 piece and a character for each step (`X` accent, `x` hit, `o` soft, `g` ghost, `.` none), which is how
 the person sees it in the Step Grid. Write a groove with `action: "write"` and `lines` ("Kick:

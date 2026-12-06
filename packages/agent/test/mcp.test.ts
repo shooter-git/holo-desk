@@ -4,7 +4,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { applyOps, describeProject, newProject, type Op, type Project } from '@holo/session';
+import { applyOps, describeProject, newProject, newRegion, newTrack, type Op, type Project } from '@holo/session';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { fakeJobApi } from '../src/api.ts';
 import { ANTIGRAVITY_TOOL_BYTES } from '../src/harness/workspace.ts';
@@ -485,6 +485,31 @@ describe('the MCP server in process', () => {
     expect(limited[1]?.data).toBe(little);
     expect(limited[0]?.text).toContain('A picture was left out');
     expect(limited[0]?.text).toContain('up to 9 KB');
+  });
+
+  it('ends a change’s reply with what it took out of date (a frozen track edited), once, and none for a read', async () => {
+    const p = newProject('Frozen');
+    const keys = { ...newTrack('Keys', { type: 'synth', preset: 'Soft Keys' }), id: 'trk_keys' };
+    keys.regions = [{ ...newRegion(0, 3840, 'A'), id: 'rgn_a', notes: [{ t: 0, d: 960, p: 60, v: 90 }] }];
+    p.tracks = [keys];
+    const server = createMcp({ tools: TOOLS, ctx: { api: fakeJobApi(p), middleC: 'C4', memory: newMemory() } });
+    const say = async (name: string, args: unknown) =>
+      (
+        (await server.handle(
+          JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+        )) as { result: { content: { text: string }[] } }
+      ).result.content[0]?.text ?? '';
+    expect(await say('track_set', { track: 'Keys', freeze: true })).toMatch(/^Keys is frozen/);
+    const edited = await say('notes_write', { track: 'Keys', at: '2', notes: 'E4:1' });
+    expect(edited.split('\n')).toEqual([
+      'Wrote 1 note on Keys, bar 2.',
+      expect.stringMatching(
+        /^Keys was frozen and now plays live, out of date: .*track_set \{"track": "Keys", "freeze": true\}/,
+      ),
+    ]);
+    // out of date already: the next edit says nothing more, nor does a read
+    expect(await say('notes_write', { track: 'Keys', at: '3', notes: 'G4:1' })).toBe('Wrote 1 note on Keys, bar 3.');
+    expect(await say('song_show', {})).toContain('frozen, out of date');
   });
 
   it('lists its tools whole, or made to fit a harness’s limit on the list (Antigravity’s)', async () => {

@@ -19,6 +19,7 @@ import {
 } from '@holo/session';
 import { ApiError, type Attachment, type Image, type JobApi, type PlayedNote } from '../api.ts';
 import type { ArgDef, Args } from '../args.ts';
+import { outOfDateBy, outOfDateLine } from '../edits/freeze.ts';
 
 export type ToolKind = 'see' | 'change' | 'play' | 'ask';
 
@@ -59,6 +60,16 @@ export interface ToolContext {
    * bigger one never reaches the model, so a tool makes its pictures fit or says it can't.
    */
   pictureBytes?: number;
+  /**
+   * Lines the call's reply ends with, from what it did on the way (a change that took a frozen track
+   * out of date says so: `change`). Given each call afresh (mcp.ts); left out, none are kept.
+   */
+  notes?: string[];
+  /**
+   * How freezing a track again is said, where a change took frozen tracks out of date (`names`: theirs;
+   * `many`: more than one): the agent's call by default, a command from a terminal.
+   */
+  freezeHow?: (names: string, many: boolean) => string;
 }
 
 export interface ToolResult {
@@ -274,14 +285,27 @@ export async function change(
   label: string,
 ): Promise<number | undefined> {
   if (!ops.length) throw new ToolError('Nothing to change');
+  let after: Project;
   try {
     // the studio checks the result the same way before it takes the change
-    parseProject(applyOps(project, ops));
+    after = applyOps(project, ops);
+    parseProject(after);
   } catch (err) {
     throw new ToolError(`That change can't be made: ${err instanceof Error ? err.message : String(err)}`);
   }
   const r = await ctx.api.ops(ops, stepLabel(label), crypto.randomUUID());
   if (!r.ok) throw new ToolError('The studio refused the change');
+  // a frozen track edited plays live until it's frozen again: said, so it's frozen again once done
+  const thawed = outOfDateBy(project, after);
+  if (thawed.length)
+    ctx.notes?.push(
+      outOfDateLine(
+        thawed,
+        ctx.freezeHow ??
+          ((names, many) =>
+            many ? 'track_set with "freeze": true for each' : `track_set {"track": "${names}", "freeze": true}`),
+      ),
+    );
   return r.revision;
 }
 

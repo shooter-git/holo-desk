@@ -9,11 +9,13 @@ import { dirname, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
+import { outOfDateBy, outOfDateLine } from '@holo/agent/edits';
 import { MONITOR_MODES, MONITOR_NAMES, type MonitorMode } from '@holo/engine';
 import { installKind } from '@holo/host/install-kind';
 import { ownPacksText, songFileSizeProblem } from '@holo/host/song-file';
 import { newerStudio, renderNeeds, startHolo } from '@holo/host/words';
 import {
+  applyOps,
   DIVISIONS,
   FM6_SOUNDS,
   findTrack,
@@ -48,10 +50,11 @@ import {
   secondsToTick,
   synthParam,
   TRACK_COLORS,
+  type Track,
   ticksPerBar,
   tickToSeconds,
 } from '@holo/session';
-import { TOOL_HELP } from './commands.ts';
+import { FREEZE_AGAIN, TOOL_HELP } from './commands.ts';
 import { scanCommand } from './scan.ts';
 import { scoreCommand } from './score.ts';
 
@@ -173,6 +176,14 @@ async function ops(project: Project, list: Op[], label: string): Promise<void> {
   console.log(
     `${label} (${r.via === 'studio' ? 'in the open studio' : 'saved'}${r.revision ? `, revision ${r.revision}` : ''})`,
   );
+  // a frozen track edited plays live until it's frozen again: said, as the agent is told
+  let thawed: Track[] = [];
+  try {
+    thawed = outOfDateBy(project, applyOps(project, list));
+  } catch {
+    // (HO[LO] took it: what this side makes of it doesn't matter)
+  }
+  if (thawed.length) console.log(outOfDateLine(thawed, FREEZE_AGAIN));
 }
 
 // ---- helpers ----
@@ -1497,6 +1508,7 @@ async function main(): Promise<void> {
     case 'chords':
     case 'steps':
     case 'stack':
+    case 'freeze':
     case 'details':
     case 'import':
     case 'packs':

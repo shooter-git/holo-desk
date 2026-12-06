@@ -11,6 +11,8 @@ import {
   type AudioNotesMode,
   applyOps,
   describeProject,
+  freezeKey,
+  freezeRefusal,
   type Op,
   type Project,
   type SampleMic,
@@ -528,6 +530,24 @@ export type ImportAnswer =
 // ---- details ----
 
 /** Who a song is by and its album, as the library keeps them beside the song (null: none). */
+// ---- freeze ----
+
+/** A track's freeze as the host has it: frozen to its render, waiting its turn, rendering (how far), or failed (why). */
+export interface FreezeState {
+  track: string;
+  /** The host's job: what `freezeJobs` follows. */
+  job: string;
+  state: 'frozen' | 'waiting' | 'rendering' | 'failed';
+  line?: string;
+  error?: string;
+}
+
+/** What freezing answers: each track's freeze, waited for up to about 40 s, and the tracks that can't be, with why. */
+export interface FreezeAnswer {
+  freezes: FreezeState[];
+  refused: { track: string; error: string }[];
+}
+
 export interface SongDetails {
   artist: string | null;
   album: string | null;
@@ -628,6 +648,15 @@ export interface JobApi {
    * undo; refused (400) for a creation's song.
    */
   details(body: { artist?: string | null; album?: string | null }): Promise<{ ok: boolean } & SongDetails>;
+
+  // ---- freeze ----
+  /**
+   * POST …/freeze: tracks (by id) or a stack's, each rendered on the host and frozen to its render (one
+   * undo step each), waited for up to about 40 s. Refused (with why, and `refused`) when none can be.
+   */
+  freeze(body: { tracks: string[] } | { stack: string }): Promise<FreezeAnswer>;
+  /** GET …/freeze?jobs=…: those freezes waited for again, up to about 40 s. */
+  freezeJobs(jobs: string[]): Promise<FreezeAnswer>;
 }
 
 /** A hits call's options as a query (none: nothing). */
@@ -745,6 +774,10 @@ export function httpJobApi(base: string, job: string, tokenFile: string): JobApi
 
     // ---- details ----
     details: (body) => json('PUT', '/details', body),
+
+    // ---- freeze ----
+    freeze: (body) => json('POST', '/freeze', body, MEASURE_TIMEOUT_MS),
+    freezeJobs: (jobs) => json('GET', `/freeze?jobs=${jobs.map(seg).join(',')}`, undefined, MEASURE_TIMEOUT_MS),
   };
 }
 
@@ -781,6 +814,13 @@ export interface FakeJobApiOptions {
   // ---- the reply's view ----
   /** The commands the studio offers (a few of the bar's when left out). */
   commands?: StudioCommand[];
+
+  // ---- freeze ----
+  /**
+   * How freezing goes: 'frozen' (the default: each track frozen at once, to a made-up render), or
+   * 'rendering' (still under way when the call answers; a `freezeJobs` call then finds it frozen).
+   */
+  freezing?: 'frozen' | 'rendering';
 }
 
 /** A few of the bar's commands, what the fake studio offers unless a test says otherwise. */
@@ -969,6 +1009,64 @@ export function fakeJobApi(project: Project, options: FakeJobApiOptions = {}): F
         if (body[field] !== undefined) about[field] = body[field] ?? null;
       return { ok: true, artist: about.artist ?? null, album: about.album ?? null };
     },
+
+    // ---- freeze ----
+    async freeze(body) {
+      log('freeze', body);
+      const ids =
+        'stack' in body ? fake.project.tracks.filter((t) => t.stack === body.stack).map((t) => t.id) : body.tracks;
+      const refused: FreezeAnswer['refused'] = [];
+      const freezes: FreezeState[] = [];
+      for (const id of ids) {
+        const why = freezeRefusal(fake.project, id);
+        if (why) {
+          refused.push({ track: id, error: why });
+          continue;
+        }
+        const job = `bnc_fake${freezeJobs.size + 1}`;
+        freezeJobs.set(job, id);
+        freezes.push(
+          options.freezing === 'rendering'
+            ? { track: id, job, state: 'rendering', line: 'Rendering… 40%' }
+            : frozeTo(id, job),
+        );
+      }
+      if (!freezes.length) throw new ApiError(400, refused[0]?.error ?? 'Nothing to freeze');
+      return { freezes, refused };
+    },
+    async freezeJobs(jobs) {
+      log('freezeJobs', jobs);
+      return {
+        freezes: jobs.map((job) => {
+          const id = freezeJobs.get(job);
+          if (!id) return { track: '', job, state: 'failed', error: 'The host has no such freeze' };
+          const t = fake.project.tracks.find((x) => x.id === id);
+          return t?.frozen?.file === `aud_${job}` ? { track: id, job, state: 'frozen' } : frozeTo(id, job);
+        }),
+        refused: [],
+      };
+    },
+  };
+  /** The fake's freezes started, by job: the track each is of. */
+  const freezeJobs = new Map<string, string>();
+  /** A track frozen to a made-up render, as the host does once it's rendered: one step. */
+  const frozeTo = (id: string, job: string): FreezeState => {
+    const file = {
+      id: `aud_${job}`,
+      name: 'Frozen.wav',
+      seconds: 10,
+      rate: fake.project.sampleRate ?? 48000,
+      channels: 2 as const,
+    };
+    const op: Op = {
+      op: 'setFrozen',
+      track: id,
+      frozen: { file: file.id, key: freezeKey(fake.project, id) ?? '', rate: file.rate },
+      file,
+    };
+    batches.push({ ops: [op], label: 'Freeze', batch: job });
+    fake.project = { ...applyOps(fake.project, [op]), revision: fake.project.revision + 1 };
+    return { track: id, job, state: 'frozen' };
   };
   return fake;
 }

@@ -23,6 +23,8 @@ import { basename, extname } from 'node:path';
 import {
   ApiError,
   type Attachment,
+  type FreezeAnswer,
+  type FreezeState,
   hitsQuery,
   type ImportAnswer,
   type JobApi,
@@ -159,6 +161,37 @@ export function terminalApi(o: TerminalApiOptions): TerminalApi {
     return path;
   };
 
+  /** Freezes followed until each has landed or failed, up to about 40 s (as the agent's job route waits). */
+  const followFreezes = async (list: { track: string; id: string }[]): Promise<FreezeState[]> => {
+    const until = Date.now() + 40_000;
+    for (;;) {
+      const out = await Promise.all(
+        list.map(async ({ track, id }): Promise<FreezeState> => {
+          const s = await json<{ state?: string; line?: string; error?: string | null; freeze?: { landed?: boolean } }>(
+            'GET',
+            `/api/bounce-jobs/${encodeURIComponent(id)}`,
+          ).catch(() => null);
+          if (!s)
+            return {
+              track,
+              job: id,
+              state: 'failed',
+              error: 'The host has no such freeze (it may have been started again)',
+            };
+          if (s.state === 'failed') return { track, job: id, state: 'failed', error: s.error ?? 'The render failed' };
+          if (s.state === 'done')
+            return s.freeze?.landed
+              ? { track, job: id, state: 'frozen' }
+              : { track, job: id, state: 'rendering', line: 'freezing it to its render' };
+          if (s.state === 'waiting') return { track, job: id, state: 'waiting' };
+          return { track, job: id, state: 'rendering', ...(s.line ? { line: s.line } : {}) };
+        }),
+      );
+      if (out.every((f) => f.state === 'frozen' || f.state === 'failed') || Date.now() >= until) return out;
+      await new Promise((done) => setTimeout(done, 500));
+    }
+  };
+
   const unsupported = (what: string, instead: string) => () =>
     Promise.reject(
       new ApiError(501, `${what} belongs to a request in the studio's bar; from the terminal, ${instead}`),
@@ -252,6 +285,29 @@ export function terminalApi(o: TerminalApiOptions): TerminalApi {
     },
     progress: async () => ({ ok: true }),
     details: (body) => json('PUT', `/api/projects/${song}/details`, { json: body }),
+
+    // ---- freeze ----
+    // (asked of the host as the studio asks, on the song as saved; followed here until each lands)
+    async freeze(body) {
+      const started = await json<{ jobs?: { track: string; id: string }[]; refused?: FreezeAnswer['refused'] }>(
+        'POST',
+        `/api/projects/${song}/freeze`,
+        { json: body },
+      );
+      return { freezes: await followFreezes(started.jobs ?? []), refused: started.refused ?? [] };
+    },
+    async freezeJobs(jobs) {
+      const list = await Promise.all(
+        jobs.map(async (id) => {
+          const job = await json<{ freeze?: { track?: string } }>(
+            'GET',
+            `/api/bounce-jobs/${encodeURIComponent(id)}`,
+          ).catch(() => null);
+          return { track: job?.freeze?.track ?? '', id };
+        }),
+      );
+      return { freezes: await followFreezes(list), refused: [] };
+    },
 
     async measure(body: MeasureBody) {
       const { attachment, ...rest } = body;

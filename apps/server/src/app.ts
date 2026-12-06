@@ -399,7 +399,10 @@ export async function buildApp(
       'HO[LO]',
       `Freeze ${job.name.replace(/ \(frozen\)$/, '')}`,
     ).catch((err: unknown) => ({ error: err instanceof Error ? err.message : String(err), code: 500 }));
-    if (!('error' in done)) return;
+    if (!('error' in done)) {
+      freeze.landed = true;
+      return;
+    }
     // (changed while it rendered, or the song gone: the render is nobody's)
     rmSync(join(config.dataDir, 'audio', job.project.replace(/[^\w-]/g, ''), `${file.id}.wav`), { force: true });
     job.state = 'failed';
@@ -1394,6 +1397,14 @@ export async function buildApp(
         continue;
       }
       const t = song.tracks.find((x) => x.id === id) as Track;
+      const key = freezeKey(song, id) ?? '';
+      // (asked again while it renders: the same render, followed; the track changed since, a new one)
+      const already = bounces.freezeOf(song.id, id);
+      if (already?.freeze?.key === key) {
+        jobs.push({ track: id, id: already.id });
+        continue;
+      }
+      if (already) bounces.cancel(already.id);
       const job = bounces.start(
         {
           song,
@@ -1401,7 +1412,7 @@ export async function buildApp(
           to: 0,
           tail: 0,
           name: `${t.name} (frozen)`,
-          freeze: { track: id, key: freezeKey(song, id) ?? '' },
+          freeze: { track: id, key },
         },
         device,
       );

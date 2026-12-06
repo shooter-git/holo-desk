@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import {
   type ChannelPatch,
   FM6_SOUNDS,
+  frozenState,
   type Instrument,
   type KitPad,
   kitPadKnobs,
@@ -30,6 +31,7 @@ import {
 } from '@holo/session';
 import type { JobApi, PackSummary } from '../api.ts';
 import { bool, change, knobValues, need, num, obj, plural, str, type Tool, ToolError, trackRef } from './common.ts';
+import { freezeTracks, unfreezeTracks } from './freeze.ts';
 import { SAMPLER_INSTRUMENT, SAMPLER_SETTINGS, sampleInstrumentRef, samplerSet } from './sampler.ts';
 import { joinOps, leaveOps, stackRef } from './stacks.ts';
 
@@ -159,7 +161,7 @@ export const trackSet: Tool = {
   name: 'track_set',
   kind: 'change',
   summary:
-    'Change a track: its name, fader (volume in dB, 0 is unity), pan (-1 left … 1 right), mute, solo, record arm, instrument ("synth:PRESET", "pack/name" or "sample:RECORDING"), its place in the track list (1 is the top), its sends to buses ([{"bus": "Reverb", "level": -12}], in dB; -144 or less is off), the track stack it\'s in ("stack": a stack\'s name, or "none" to take it out; into a stack with a bus it plays through that bus, and out of one back to Stereo Out, which the reply says), or whether it\'s inactive (switched off: kept and still editable, but not played, loaded or recorded, which frees its CPU and memory; it\'s disarmed too). Example: {"track": "Strings", "volume": -4, "pan": -0.3}.',
+    'Change a track: its name, fader (volume in dB, 0 is unity), pan (-1 left … 1 right), mute, solo, record arm, instrument ("synth:PRESET", "pack/name" or "sample:RECORDING"), its place in the track list (1 is the top), its sends to buses ([{"bus": "Reverb", "level": -12}], in dB; -144 or less is off), the track stack it\'s in ("stack": a stack\'s name, or "none" to take it out; into a stack with a bus it plays through that bus, and out of one back to Stereo Out, which the reply says), or whether it\'s inactive (switched off: kept and still editable, but not played, loaded or recorded, which frees its CPU and memory; it\'s disarmed too). "freeze": true renders it on the host, through its instrument and effects, and it plays that render (light to play, as on a phone; its fader, pan, sends and mute stay live): editing a frozen track plays it live again, out of date, until it\'s frozen again, so freeze again once you\'re done editing, not between edits; "freeze": false plays it live. Example: {"track": "Strings", "volume": -4, "pan": -0.3}.',
   args: [
     { name: 'track', type: 'string', describe: 'The track: its name (or the start of it) or id', required: true },
     { name: 'name', type: 'string', describe: 'A new name', maxLength: 60 },
@@ -192,10 +194,16 @@ export const trackSet: Tool = {
       describe: 'A track stack to put it in, by name or id; "none" takes it out',
       maxLength: 80,
     },
+    {
+      name: 'freeze',
+      type: 'boolean',
+      describe: 'true freezes it (rendered on the host; frozen again when out of date), false unfreezes it',
+    },
   ],
   async run(ctx, args) {
     const project = await ctx.api.song();
     const track = trackRef(project, str(args, 'track'));
+    const freeze = bool(args, 'freeze');
     const ops: Op[] = [];
     const done: string[] = [];
     const ch: ChannelPatch = {};
@@ -250,6 +258,10 @@ export const trackSet: Tool = {
     const inactive = bool(args, 'inactive');
     if (armed && (inactive ?? track.inactive))
       throw new ToolError(`${track.name} is inactive: it records nothing (turn it on with "inactive": false)`);
+    if (armed && freeze !== false && frozenState(project, track.id) === 'fresh')
+      throw new ToolError(
+        `${track.name} is frozen: it plays its render and records nothing (unfreeze it with "freeze": false)`,
+      );
     if (armed !== undefined) {
       tp.armed = armed;
       done.push(armed ? 'armed' : 'disarmed');
@@ -291,15 +303,28 @@ export const trackSet: Tool = {
       ops.push({ op: 'moveTrack', track: track.id, index: Math.min(project.tracks.length, index) - 1 });
       done.push(`moved to place ${index}`);
     }
-    if (!ops.length)
+    if (!ops.length && freeze === undefined)
       throw new ToolError(
         inactive !== undefined
           ? `${track.name} is ${track.inactive ? 'inactive' : 'active'} already`
-          : 'Say what to change: name, volume, pan, mute, solo, armed, instrument, index, sends, stack or inactive',
+          : 'Say what to change: name, volume, pan, mute, solo, armed, instrument, index, sends, stack, inactive or freeze',
       );
     const label = `${track.name}: ${done.join(', ')}`;
-    await change(ctx, project, ops, label);
-    return { text: `${label}.`, progress: label };
+    const lines: string[] = [];
+    if (ops.length) {
+      await change(ctx, project, ops, label);
+      lines.push(`${label}.`);
+    }
+    // (frozen after the rest: what it renders is the track as changed)
+    if (freeze !== undefined) {
+      const now = ops.length ? await ctx.api.song() : project;
+      const t = trackRef(now, track.id);
+      lines.push(freeze ? await freezeTracks(ctx, now, [t]) : await unfreezeTracks(ctx, now, [t]));
+    }
+    return {
+      text: lines.join('\n'),
+      progress: ops.length ? label : `${track.name}: ${freeze ? 'frozen' : 'unfrozen'}`,
+    };
   },
 };
 

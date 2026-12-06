@@ -20,6 +20,8 @@ import type { AgentJob, Jobs } from '../jobs.ts';
 import measureRoutes from '../measure/routes.ts';
 // ---- details ----
 import details from './details.ts';
+// ---- freeze ----
+import freeze from './freeze.ts';
 // ---- the reply's view ----
 import reply from './reply.ts';
 
@@ -27,7 +29,7 @@ import reply from './reply.ts';
 export type JobHandler = (req: FastifyRequest, reply: FastifyReply, job: AgentJob) => Promise<unknown>;
 
 /** The methods `own` asks the server's own routes with. */
-export type OwnMethod = 'GET' | 'PATCH' | 'PUT';
+export type OwnMethod = 'GET' | 'PATCH' | 'POST' | 'PUT';
 
 /** What the job routes reach. */
 export interface JobRouteKit {
@@ -66,6 +68,8 @@ export const MODULES: readonly JobRoutes[] = [
   details,
   // ---- import ----
   importRoutes,
+  // ---- freeze ----
+  freeze,
   // ---- the reply's view ----
   reply,
 ];

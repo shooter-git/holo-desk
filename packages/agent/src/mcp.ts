@@ -113,7 +113,9 @@ export function createServer(opts: ServerOptions): Server {
         isError: true,
       });
     }
-    const run = () => tool.run(ctx, checked.args);
+    // (each call its own notes, said after its reply)
+    const call: ToolContext = { ...ctx, notes: [] };
+    const run = () => tool.run(call, checked.args);
     let result: ToolResult;
     try {
       // changes, and the turn's end, wait their turn; reading doesn't
@@ -140,9 +142,10 @@ export function createServer(opts: ServerOptions): Server {
       left && limit !== undefined
         ? `\n(${left === 1 ? 'A picture was' : `${left} pictures were`} left out: here you are shown only pictures up to ${Math.round(limit / 1000)} KB, and ${left === 1 ? 'it is' : 'they are'} bigger. Say that you can't see ${left === 1 ? 'it' : 'them'}; don't guess what ${left === 1 ? 'it shows' : 'they show'}.)`
         : '';
+    const notes = call.notes?.length ? `\n${[...new Set(call.notes)].join('\n')}` : '';
     return reply(id, {
       content: [
-        { type: 'text', text: `${result.text}${note}` },
+        { type: 'text', text: `${result.text}${notes}${note}` },
         ...fits.map((i) => ({ type: 'image', data: i.data, mimeType: i.mime })),
       ],
     });

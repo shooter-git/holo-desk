@@ -71,6 +71,7 @@ export const COMMANDS = [
   'chords',
   'steps',
   'stack',
+  'freeze',
   'details',
   'import',
   'packs',
@@ -132,6 +133,11 @@ ${noteActions('        ')}
         one. Listed with no action; make NAME --tracks … [--bus new]; add and remove (--tracks); bus; rename
         (--name); move (--index); unstack. A track's output changes only where the command says it did
         e.g. holo stack make Strings --tracks "Violins I,Violins II,Violas" --bus new · holo stack unstack Strings
+  holo freeze TRACK | --stack S [--off]
+        a track rendered on the host through its instrument and effects, then played as that render (light to
+        play, as on a phone; its fader, pan, sends and mute stay live), or a stack's tracks; --off plays them live.
+        Editing a frozen track plays it live, out of date, until it's frozen again: freeze it again once you're
+        done editing it, not between edits. Each waits up to 40 s; a longer render lands on its own.
   holo steps [ACTION] TRACK [--bars 9-12] [--grid 1/16] [--row "Snare"] [--lines "Kick: x...x...; Snare: ....X..."] …
         a drum track as the Step Grid shows it, a row a piece (X accent, x hit, o soft, g ghost, . none): shown
         with no action; write (--lines, or --row with --pattern), set, clear (--step N or --steps 1,5,9),
@@ -147,3 +153,7 @@ ${noteActions('        ')}
         [--parts "Violin I,Cello"|1,3]        into the open song: a MIDI or score file as tracks, a recording
   holo packs [--available] [--search WORDS]   the installed packs (and palettes' sounds), or the catalog
   holo tool [NAME [--FIELD VALUE…]]           any of the agent's tools by name (holo tool lists them)`;
+
+/** How a terminal freezes a track again (the line a change ends with when it took frozen tracks out of date). */
+export const FREEZE_AGAIN = (names: string, many: boolean): string =>
+  many ? 'holo freeze, for each' : `holo freeze "${names}"`;

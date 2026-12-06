@@ -4,6 +4,7 @@
 
 import { isNoteEdited } from './audio-notes.ts';
 import { automationTargets } from './automation.ts';
+import { frozenState } from './freeze.ts';
 import { keyText } from './keysig.ts';
 import { type MiddleC, noteName } from './notation.ts';
 import { pluginDef } from './plugins.ts';
@@ -101,8 +102,12 @@ export function describeProject(project: Project): string {
           tickToBarBeat(project.meter, Math.max(...t.regions.map((r) => r.start + r.length)) - 1).bar
         }`
       : 'empty';
+    const frozen = frozenState(project, t.id);
     const flags = [
       t.inactive && 'inactive (not heard)',
+      frozen === 'fresh' && 'frozen (plays its render)',
+      frozen === 'stale' && 'frozen, out of date (edited since: plays live until frozen again)',
+      frozen === 'missing' && 'frozen, its render missing (plays live)',
       t.stack && `in the stack "${project.stacks?.find((s) => s.id === t.stack)?.name ?? t.stack}"`,
       t.channel.mute && 'muted',
       t.channel.solo && 'solo',

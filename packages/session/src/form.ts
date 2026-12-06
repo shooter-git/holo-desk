@@ -13,10 +13,11 @@
 import { pruneNotes } from './audio-notes-edit.ts';
 import { automationAt } from './automation.ts';
 import { newId } from './defaults.ts';
+import { frozenState, thawed } from './freeze.ts';
 import { keyAt, keysOf } from './keysig.ts';
 import type { Op } from './ops.ts';
 import { realize } from './realize.ts';
-import { bpmAt, meterAt, ticksPerBar, tickToSeconds } from './time.ts';
+import { bpmAt, meterAt, secondsToTick, ticksPerBar, tickToSeconds } from './time.ts';
 import type {
   AutomationLane,
   Bus,
@@ -33,6 +34,8 @@ import type {
   TempoPoint,
   Track,
 } from './types.ts';
+import { PPQ } from './types.ts';
+import { projectEnd } from './validate.ts';
 
 /** A stretch of the song as written, [from, to), played from `at` on the played timeline. */
 export interface Pass {
@@ -400,6 +403,7 @@ const busesCache: Cache<readonly Bus[], Bus[]> = new WeakMap();
 const tempoCache: Cache<readonly TempoPoint[], TempoPoint[]> = new WeakMap();
 const meterCache: Cache<readonly MeterPoint[], MeterPoint[]> = new WeakMap();
 const projectCache: Cache<Project, Project> = new WeakMap();
+const frozenCache: Cache<Track, Track> = new WeakMap();
 
 /** The tracks that are heard: all but the inactive ones (the same list when none is). */
 const heardTracks = (tracks: readonly Track[]): readonly Track[] =>
@@ -450,16 +454,83 @@ function keyList(project: Pick<Project, 'key' | 'keys'>): readonly KeyPoint[] {
 }
 
 /**
+ * A frozen track as it plays its render (freeze.ts): an audio track of one region, from the song's
+ * start, of its file, at least as long as the file (a region that stops short of its recording ramps
+ * its last frames down), with no instrument, MIDI effects or insert plugins (they're in the file),
+ * and its mixer as it is (fader, pan, mute, sends, stage seat and their automation; its plugins'
+ * automation is in the file too). The same id: what listens to it (a side chain) still hears it.
+ */
+function asFrozen(t: Track, file: string, seconds: number, tempo: readonly TempoPoint[]): Track {
+  const { frozen: _frozen, ...rest } = t;
+  const out: Track = {
+    ...rest,
+    kind: 'audio',
+    instrument: { type: 'none' },
+    articulations: [],
+    midiFx: [],
+    armed: false,
+    regions: [
+      {
+        id: `${t.id}~frozen`,
+        name: `${t.name} (frozen)`,
+        start: 0,
+        length: Math.ceil(secondsToTick(tempo, seconds)) + PPQ,
+        muted: false,
+        notes: [],
+        cc: {},
+        audio: { file, offset: 0, gain: 0, fadeIn: 0, fadeOut: 0, stretch: 1 },
+      },
+    ],
+    channel: {
+      ...t.channel,
+      inserts: [],
+      automation: (t.channel.automation ?? []).filter((lane) => !lane.param.startsWith('fx:')),
+    },
+  };
+  if (t.audioInput) out.audioInput = { ...t.audioInput, monitor: false };
+  return out;
+}
+
+/**
+ * The heard tracks with each frozen one whose render is still current playing it (asFrozen), on the
+ * played timeline (`tempo`: the song's as it's heard). A frozen track edited since, or whose render
+ * isn't among the song's files, plays live. The same list when none plays a render.
+ */
+function frozenTracks(project: Project, tracks: readonly Track[], tempo: readonly TempoPoint[]): readonly Track[] {
+  if (!project.tracks.some((t) => t.frozen)) return tracks;
+  return sameOr(
+    tracks,
+    tracks.map((t) => {
+      const written = project.tracks.find((x) => x.id === t.id);
+      const frozen = written?.frozen;
+      if (!frozen || frozenState(project, t.id) !== 'fresh') return t;
+      const file = project.files?.find((f) => f.id === frozen.file);
+      if (!file) return t;
+      return memo(frozenCache, t, [frozen, file, tempo], () => asFrozen(t, frozen.file, file.seconds, tempo));
+    }),
+  );
+}
+
+/**
+ * Where the song ends as it's heard, its frozen tracks played live: a frozen track's render runs on
+ * past its last note (its tail), and a song's length (a bounce's, the transport's) is the music's.
+ */
+export function playedEnd(project: Project): number {
+  return projectEnd(performed(thawed(project)));
+}
+
+/**
  * The song as it's heard: its repeats and jumps played out, its ornaments played as notes. What the
  * engines play; the song itself (what's shown and edited) keeps the music as it's written. A song
  * with neither is itself, and what doesn't change from one call to the next stays the same objects,
  * so an engine that goes by them only works again on what changed. An inactive track isn't heard:
- * it's left out, so nothing is played or loaded for it.
+ * it's left out, so nothing is played or loaded for it. A frozen track whose render is current plays
+ * it (asFrozen): its instrument and plugins aren't played or loaded.
  */
 export function performed(project: Project): Project {
   const map = playMap(project);
   const keys = keyList(project);
-  const tracks = memo(tracksCache, project.tracks, [map, project.tempo, project.keys, project.key], () =>
+  const heard = memo(tracksCache, project.tracks, [map, project.tempo, project.keys, project.key], () =>
     sameOr(
       project.tracks,
       heardTracks(project.tracks).map((t) =>
@@ -471,6 +542,8 @@ export function performed(project: Project): Project {
       ),
     ),
   );
+  const tempo = map ? memo(tempoCache, project.tempo, [map], () => cutTempo(project.tempo, map)) : project.tempo;
+  const tracks = frozenTracks(project, heard, tempo) as Track[];
   if (!map && tracks === project.tracks) return project;
   return memo(projectCache, project, [map, tracks], () => {
     if (!map) return { ...project, tracks };

@@ -525,6 +525,17 @@ function track(v: unknown, i: number): Track {
   };
   if (v.inactive === true) t.inactive = true;
   if (typeof v.stack === 'string' && v.stack) t.stack = v.stack;
+  // (a render that isn't there plays the track live: the file is never required)
+  if (
+    isObj(v.frozen) &&
+    typeof v.frozen.file === 'string' &&
+    v.frozen.file &&
+    typeof v.frozen.key === 'string' &&
+    v.frozen.key &&
+    typeof v.frozen.rate === 'number' &&
+    v.frozen.rate > 0
+  )
+    t.frozen = { file: v.frozen.file, key: v.frozen.key, rate: v.frozen.rate };
   if (isObj(v.audioInput)) {
     t.audioInput = {
       input: Math.max(0, Math.round(num(v.audioInput.input, `${where}.audioInput.input`, 0))),
@@ -691,6 +702,15 @@ export function parseProject(value: unknown): Project {
   };
   // (each stack one block of the tracks it has, and nothing pointing at what the song doesn't have)
   return healStacks(song);
+}
+
+/**
+ * A track as a song read from its file would have it (every value as reading makes it: notes at least
+ * a tick long, velocities in range): what a frozen track's key is taken from, so the song in the
+ * studio (edited since it was read) and the host's copy of it agree.
+ */
+export function normalizedTrack(t: Track): Track {
+  return track(t, 0);
 }
 
 /** Where a session ends: the last region's end, at least one bar. */

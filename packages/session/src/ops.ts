@@ -5,6 +5,7 @@
  */
 import { arrange } from './arrange.ts';
 import { splitRegionAt } from './audio-region.ts';
+import { freezeKey as frozenKeyOf } from './freeze.ts';
 import { keysForText, textForKeys } from './keysig.ts';
 import { settle, stackBlocks } from './stacks.ts';
 import type {
@@ -26,6 +27,7 @@ import type {
   Stack,
   Stage,
   Track,
+  TrackFrozen,
 } from './types.ts';
 
 /**
@@ -42,7 +44,7 @@ export type ProjectPatch = Partial<
   score?: ScoreSettings | null;
 };
 /** A track's settings to change. Which stack it's in isn't one: `moveTrack` puts it in a stack or takes it out. */
-export type TrackPatch = Partial<Omit<Track, 'id' | 'kind' | 'regions' | 'channel' | 'stack'>>;
+export type TrackPatch = Partial<Omit<Track, 'id' | 'kind' | 'regions' | 'channel' | 'stack' | 'frozen'>>;
 export type RegionPatch = Partial<Omit<Region, 'id' | 'notes' | 'cc'>>;
 /** A channel's settings to change; `stage: null` takes it off its stage. */
 export type ChannelPatch = Partial<Omit<Channel, 'inserts' | 'stage'>> & { stage?: Stage | null };
@@ -117,7 +119,13 @@ export type Op =
       mode?: 'read' | 'off';
       curve?: 'linear' | 'smooth';
     }
-  | { op: 'addFile'; file: AudioFile };
+  | { op: 'addFile'; file: AudioFile }
+  /**
+   * A track frozen to a render (freeze.ts), the file listed with the song if it isn't yet; refused
+   * when the track has changed since the render was made (its key isn't `frozen.key`). `null`:
+   * unfrozen (the file stays with the song).
+   */
+  | { op: 'setFrozen'; track: string; frozen: TrackFrozen | null; file?: AudioFile };
 
 export class OpError extends Error {}
 
@@ -254,8 +262,13 @@ export function applyOp(project: Project, op: Op): Project {
     }
     case 'updateTrack':
       return mapTrack(project, op.track, (t) => {
-        // (which stack it's in is `moveTrack`'s to change: a patch that says otherwise is not heard)
-        const { stack: _stack, ...patch } = op.patch as TrackPatch & { stack?: unknown };
+        // (which stack it's in is `moveTrack`'s to change, and whether it's frozen `setFrozen`'s: a patch
+        // that says otherwise is not heard)
+        const {
+          stack: _stack,
+          frozen: _frozen,
+          ...patch
+        } = op.patch as TrackPatch & { stack?: unknown; frozen?: unknown };
         const next: Track = { ...t, ...patch };
         // active again: the song reads as if it never was switched off
         if (!next.inactive) delete next.inactive;
@@ -470,6 +483,29 @@ export function applyOp(project: Project, op: Op): Project {
     case 'addFile':
       if (project.files?.some((f) => f.id === op.file.id)) return project;
       return { ...project, files: [...(project.files ?? []), op.file] };
+    case 'setFrozen': {
+      const t = project.tracks.find((x) => x.id === op.track);
+      if (!t) throw new OpError(`No track "${op.track}"`);
+      if (!op.frozen) {
+        if (!t.frozen) return project;
+        return mapTrack(project, op.track, (x) => {
+          const { frozen: _frozen, ...rest } = x;
+          return rest;
+        });
+      }
+      const frozen = op.frozen;
+      if (frozenKeyOf(project, op.track) !== frozen.key)
+        throw new OpError(`${t.name} has changed since it was rendered: freeze it again`);
+      const withFile =
+        op.file && !project.files?.some((f) => f.id === op.file?.id)
+          ? { ...project, files: [...(project.files ?? []), op.file] }
+          : project;
+      if (!withFile.files?.some((f) => f.id === frozen.file)) throw new OpError(`No file "${frozen.file}"`);
+      return mapTrack(withFile, op.track, (x) => ({
+        ...x,
+        frozen: { file: frozen.file, key: frozen.key, rate: frozen.rate },
+      }));
+    }
     case 'setAutomation':
       return mapChannel(project, op.target, (c) => {
         const others = (c.automation ?? []).filter((a) => a.param !== op.param);

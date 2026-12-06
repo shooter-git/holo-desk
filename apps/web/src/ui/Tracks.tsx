@@ -1111,13 +1111,13 @@ export function FreezeChip({ track }: { track: Track }) {
 
 /**
  * The same, inside a Mixer strip's top slot (its instrument's, or its input's beside the headphones),
- * as the strip's slots baked into the render are frosted: a ring round it fills as the host renders it.
+ * the slot's own button as its headphones and knobs are, as the strip's slots baked into the render
+ * are frosted: ice-blue frozen, grey out of date, pulsing while the host renders it.
  */
 export function FreezeSlotButton({ track }: { track: Track }) {
   const look = useFreezeLook(track);
   if (look.kind === 'live') return null;
   const title = freezeTitle(track, look);
-  const pct = look.kind === 'freezing' ? Number(/(\d+)\s*%/.exec(look.line)?.[1] ?? 0) : 0;
   return (
     <button
       type="button"
@@ -1125,7 +1125,6 @@ export function FreezeSlotButton({ track }: { track: Track }) {
       title={title}
       aria-label={title}
       aria-pressed={look.kind === 'fresh'}
-      style={look.kind === 'freezing' ? ({ '--p': `${pct}%` } as CSSProperties) : undefined}
       onClick={(e) => {
         e.stopPropagation();
         freezeTap(track, look);

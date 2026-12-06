@@ -41,6 +41,7 @@ import {
   replaceNotes,
   transposeSelection,
 } from '../app/actions.ts';
+import { hintFrozen } from '../app/freeze-actions.ts';
 import { isPhone, useLayout } from '../app/layout.ts';
 import { store, useApp } from '../app/store.ts';
 import { engine } from '../audio/engine.ts';
@@ -969,6 +970,7 @@ export function PianoRoll() {
     let pitch = pitchAt(e.clientY - rect.top);
     const vel = Math.round(40 + 87 * Math.min(1, (e.clientX - rect.left) / (keysWidth - 6)));
     void ensureAudio().then(() => engine.live(0x90, pitch, vel, track.id));
+    hintFrozen(track.id);
     held.current.add(pitch);
     keysDirty.current = true;
     const release = () => {

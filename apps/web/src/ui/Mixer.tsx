@@ -72,6 +72,7 @@ import {
   updateChannel,
   updateTrack,
 } from '../app/actions.ts';
+import { FROZEN_INPUT, usePlaysRender } from '../app/freeze-actions.ts';
 import { isPhone, useLayout } from '../app/layout.ts';
 import { measureMatch, setMatch } from '../app/match-eq.ts';
 import { muteStack, soloStack, stackState } from '../app/stack-actions.ts';
@@ -118,7 +119,15 @@ import { SampleWindow } from './SampleWindow.tsx';
 import { useScrollCue } from './scroll-cue.ts';
 import { pastSlop, upDownOnly } from './slop.ts';
 import { pluginPlace, slotName, stripRows } from './strips.ts';
-import { inputLabel, instrumentLabel, instrumentMenu, MONITOR_TITLE, PowerChip, toggleMonitor } from './Tracks.tsx';
+import {
+  FreezeChip,
+  inputLabel,
+  instrumentLabel,
+  instrumentMenu,
+  MONITOR_TITLE,
+  PowerChip,
+  toggleMonitor,
+} from './Tracks.tsx';
 import { Floating, Setting, useViewport } from './window.tsx';
 
 function pluginsOf(kind: 'audio' | 'midi'): PluginDef[] {
@@ -242,6 +251,8 @@ export const Strip = memo(function Strip({
 }: StripProps) {
   const buses = useApp((s) => s.project?.buses ?? NO_BUSES);
   const monitor = useApp((s) => s.monitor);
+  // (a frozen track plays its render: nothing comes in on it until it's unfrozen)
+  const frozen = usePlaysRender(track?.id);
   const listen = useApp((s) =>
     kind === 'master'
       ? `${s.referenceOn ? 1 : 0}|${s.reference ?? ''}|${s.streamingLevel ? 1 : 0}|${s.listenNote}`
@@ -312,10 +323,10 @@ export const Strip = memo(function Strip({
               <button
                 type="button"
                 className={`slot-edit mon${track.audioInput?.monitor ? ' on' : ''}`}
-                title={MONITOR_TITLE}
+                title={frozen ? FROZEN_INPUT : MONITOR_TITLE}
                 aria-label={`${track.name}: input monitoring`}
                 aria-pressed={!!track.audioInput?.monitor}
-                disabled={!!track.inactive}
+                disabled={!!track.inactive || (frozen && !track.audioInput?.monitor)}
                 onClick={(e) => {
                   e.stopPropagation();
                   toggleMonitor(track);
@@ -631,6 +642,7 @@ export const Strip = memo(function Strip({
       </div>
       <div className={`strip-chips${show.stripButtons ? '' : ' off'}`}>
         {track && <PowerChip id={id} name={name} inactive={!!track.inactive} />}
+        {track && <FreezeChip track={track} />}
         {kind === 'master' && (
           <>
             <button
@@ -698,10 +710,10 @@ export const Strip = memo(function Strip({
           <button
             type="button"
             className={`chip rec${track.armed ? ' on' : ''}`}
-            title="Record-arm"
+            title={frozen ? FROZEN_INPUT : 'Record-arm'}
             aria-label={`Record-arm ${name}`}
             aria-pressed={track.armed}
-            disabled={!!track.inactive}
+            disabled={!!track.inactive || (frozen && !track.armed)}
             onClick={() => updateTrack(id, { armed: !track.armed }, 'Arm')}
           >
             R

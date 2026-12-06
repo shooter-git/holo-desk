@@ -514,6 +514,35 @@ a.btn {
   height: 11px;
 }
 
+/* a frozen track (freeze-actions.ts): lit while it plays its render, dashed and dim once it's been
+   edited since (it plays live), breathing while the host renders it */
+.chip.freeze svg {
+  width: 11px;
+  height: 11px;
+}
+.chip.freeze.fresh {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.chip.freeze.stale {
+  border-style: dashed;
+  color: var(--text-2);
+}
+.chip.freeze.freezing svg {
+  animation: freezing 1.2s ease-in-out infinite;
+}
+@keyframes freezing {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chip.freeze.freezing svg {
+    animation: none;
+    opacity: 0.6;
+  }
+}
+
 /* an inactive track, dimmed wherever it shows (its on/off stays at full strength, to turn it back on;
    its other buttons are disabled, and dim themselves) */
 .track-row.inactive > :not(.chips, .ctl, button.ico),

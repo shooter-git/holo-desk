@@ -35,6 +35,7 @@ import {
   PPQ,
   type Project,
   parseProject,
+  performed,
   projectEnd,
   SYNTH_PRESETS,
 } from '@holo/session';
@@ -653,7 +654,8 @@ if (process.argv.includes('--effects')) {
   process.exit(0);
 }
 if (sessionFile) {
-  const project = parseProject(JSON.parse(readFileSync(resolve(sessionFile), 'utf8')));
+  // (played as the studio plays it: its repeats played out, its frozen tracks playing their renders)
+  const project = performed(parseProject(JSON.parse(readFileSync(resolve(sessionFile), 'utf8'))));
   sr = Number(arg('rate') ?? project.sampleRate ?? 48000);
   const fromBar = Number(arg('from') ?? 1);
   console.log(`"${project.title}" from bar ${fromBar}, ${seconds} s at ${sr} Hz, blocks of 128 frames, ${how}\n`);

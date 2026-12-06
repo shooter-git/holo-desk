@@ -208,6 +208,11 @@ export interface AppState {
   /** The live channel to HO[LO]'s host. */
   connection: 'connecting' | 'online' | 'offline';
   toasts: Toast[];
+  /**
+   * Tracks being frozen on the host (freeze-actions.ts), by id: the host's job, and how far it has got
+   * ('' starting, 'waiting its turn', or the render's own line).
+   */
+  freezing: Record<string, { job: string; line: string }>;
   /** A bounce in progress: what it's doing now. */
   bouncing: string | null;
   /**
@@ -372,6 +377,7 @@ const initial: AppState = {
   connection: 'connecting',
   toasts: [],
   bouncing: null,
+  freezing: {},
   bounced: null,
   bar: false,
   barPeek: false,

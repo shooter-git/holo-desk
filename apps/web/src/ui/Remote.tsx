@@ -479,7 +479,9 @@ function TrackChips({ track }: { track: StudioTrack }) {
         className={`chip rec${track.armed ? ' on' : ''}`}
         aria-label={`Record-arm ${track.name}`}
         aria-pressed={track.armed}
-        disabled={off}
+        // (a frozen track plays its render in the studio: it's unfrozen there to record on it)
+        disabled={off || (track.frozen === 'fresh' && !track.armed)}
+        title={track.frozen === 'fresh' ? 'Frozen in the studio: unfreeze it there to record on it' : undefined}
         onClick={() => toggle(track, 'armed')}
       >
         R
@@ -842,13 +844,24 @@ function MiniStrip({ track, height, selected }: { track: StudioTrack; height: nu
 function PlayTab() {
   const s = useRemote((r) => activeStudio(r)?.state);
   const selected = s?.tracks.find((t) => t.id === s.selection.track);
-  const armed = s?.tracks.filter((t) => t.armed) ?? [];
+  // (as the studio routes it: never into a track playing its frozen render)
+  const armed = s?.tracks.filter((t) => t.armed && t.frozen !== 'fresh' && !t.inactive) ?? [];
+  const frozen = !armed.length && selected?.frozen === 'fresh';
   return (
     <div className="remote-play">
       <div className="remote-hint">
-        Playing into{' '}
-        <b>{armed.length ? armed.map((t) => t.name).join(', ') : (selected?.name ?? 'the selected track')}</b>
-        {armed.length ? ' (armed)' : ''} on {activeStudio()?.name ?? 'the studio'}
+        {frozen ? (
+          <>
+            <b>{selected.name}</b> is frozen on {activeStudio()?.name ?? 'the studio'}: it plays its render. Unfreeze it
+            there to play it
+          </>
+        ) : (
+          <>
+            Playing into{' '}
+            <b>{armed.length ? armed.map((t) => t.name).join(', ') : (selected?.name ?? 'the selected track')}</b>
+            {armed.length ? ' (armed)' : ''} on {activeStudio()?.name ?? 'the studio'}
+          </>
+        )}
       </div>
       <PlayPad
         onMidi={sendMidi}

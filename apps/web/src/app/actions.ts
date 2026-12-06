@@ -82,7 +82,7 @@ import { AgentError, agent, awayChanges, helloFields, isLive, jobLabels } from '
 import { ApiError, api } from './api.ts';
 import { bounceShelf, holdFile, letFileGo, type SaveWay, saveFile, thisSaveWay } from './bounce-save.ts';
 // (live.ts imports this module too: neither uses the other while loading, so the cycle is harmless)
-import { type CapturePlan, captured, planCapture, takeRegions } from './capture.ts';
+import { type CapturePlan, captured, planCapture, playsLive, takeRegions } from './capture.ts';
 import { comparePlan, type Pass } from './compare.ts';
 import * as history from './history.ts';
 import {
@@ -1713,11 +1713,12 @@ library.onPacksChanged(() => {
 
 /**
  * Live MIDI goes to the armed tracks whose input matches; with none armed, to the selected track.
- * Never to an inactive one (it has nothing to play it on).
+ * Never to an inactive one (it has nothing to play it on), nor to a frozen one (it plays its render).
  */
 export function refreshRouting(): void {
   const s = store.get();
-  const tracks = (s.project?.tracks ?? []).filter((t) => !t.inactive);
+  const p = s.project;
+  const tracks = p ? p.tracks.filter((t) => playsLive(p, t)) : [];
   const route = (t: Track): LiveRoute => ({ num: engine.numOf(t.id), port: t.input.port, channel: t.input.channel });
   const selected = tracks.find((t) => t.id === s.selectedTrack);
   midi.setRoutes({ armed: tracks.filter((t) => t.armed).map(route), selected: selected ? route(selected) : null });
@@ -1864,10 +1865,16 @@ export async function toggleRecord(): Promise<void> {
     finishRecording();
     return;
   }
-  // with nothing armed, a take goes to the selected track: not when that one is switched off
-  const selected = s.project?.tracks.find((t) => t.id === s.selectedTrack);
-  if (selected?.inactive && !s.project?.tracks.some((t) => t.armed && !t.inactive)) {
-    toast(`${selected.name} is inactive: make it active to record on it`, 'info');
+  // with nothing armed, a take goes to the selected track: not when that one is switched off, or frozen
+  const p = s.project;
+  const selected = p?.tracks.find((t) => t.id === s.selectedTrack);
+  if (p && selected && !playsLive(p, selected) && !p.tracks.some((t) => t.armed && playsLive(p, t))) {
+    toast(
+      selected.inactive
+        ? `${selected.name} is inactive: make it active to record on it`
+        : `${selected.name} is frozen: unfreeze it to record on it`,
+      'info',
+    );
     return;
   }
   if (s.playing) {
@@ -2116,11 +2123,13 @@ function startRecording(): void {
     const armed = project.tracks.filter(
       (t) =>
         t.armed &&
-        !t.inactive &&
+        playsLive(project, t) &&
         (t.input.port === '*' || t.input.port === e.port) &&
         (t.input.channel === 0 || t.input.channel === channel),
     );
-    const targets = armed.length ? armed : project.tracks.filter((t) => t.id === s.selectedTrack && !t.inactive);
+    const targets = armed.length
+      ? armed
+      : project.tracks.filter((t) => t.id === s.selectedTrack && playsLive(project, t));
     const kind = e.status & 0xf0;
     for (const t of targets) {
       let take = takes.get(t.id);
@@ -2226,7 +2235,15 @@ export function planCaptured(): { plan: CapturePlan } | { nothing: string } {
     map: engine.playMap,
     id: () => newId('rgn'),
   });
-  if (!plan) return { nothing: 'Select an instrument track to keep what you played on' };
+  if (!plan) {
+    const sel = p.tracks.find((t) => t.id === s.selectedTrack);
+    return {
+      nothing:
+        sel?.frozen && !playsLive(p, sel) && !sel.inactive
+          ? `${sel.name} is frozen: unfreeze it to keep what you played on it`
+          : 'Select an instrument track to keep what you played on',
+    };
+  }
   return { plan };
 }
 

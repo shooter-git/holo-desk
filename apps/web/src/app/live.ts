@@ -5,7 +5,15 @@
  * also remembers the last minute of what was played here, for the agent to ask about after the fact.
  */
 import { MONITOR_MODES, type MonitorMode } from '@holo/engine';
-import { type ChannelPatch, formatBarBeat, newId, type Op, type Project, tickToSeconds } from '@holo/session';
+import {
+  type ChannelPatch,
+  formatBarBeat,
+  frozenState,
+  newId,
+  type Op,
+  type Project,
+  tickToSeconds,
+} from '@holo/session';
 import { engine } from '../audio/engine.ts';
 import { midi } from '../audio/midi.ts';
 import { library, type PackSummary } from '../audio/samples.ts';
@@ -62,8 +70,9 @@ import {
 } from './agent.ts';
 import { answerAgentRequest } from './agent-studio.ts';
 import { goTo } from './agent-view.ts';
-import { captured, heardBy } from './capture.ts';
+import { captured, heardBy, playsLive } from './capture.ts';
 import { deviceLabel } from './device-name.ts';
+import { hintFrozen } from './freeze-actions.ts';
 import { PlayedMemory } from './played.ts';
 import { CYCLE_FROM, type CycleFrom, store, toast } from './store.ts';
 
@@ -138,6 +147,7 @@ function songShape(p: Project | null): { markers: unknown[]; tracks: unknown[]; 
       volume: t.channel.volume,
       pan: t.channel.pan,
       ...(t.inactive ? { inactive: true } : {}),
+      ...(t.frozen && p ? { frozen: frozenState(p, t.id) === 'fresh' ? 'fresh' : 'stale' } : {}),
       ...(t.stack ? { stack: t.stack } : {}),
     })),
     // its track stacks, for a remote's lists: each with the colour its header has in the studio
@@ -621,9 +631,9 @@ async function command(msg: Record<string, unknown>): Promise<void> {
       if (p?.tracks.some((t) => t.id === track)) selectTrack(track);
       return;
     case 'arm': {
-      // (an inactive track's buttons do nothing until it's on again)
+      // (an inactive track's buttons do nothing until it's on again; a frozen one isn't armed: it plays its render)
       const t = p?.tracks.find((x) => x.id === track);
-      if (t && !t.inactive) updateTrack(t.id, { armed: !t.armed }, 'Arm');
+      if (t && p && !t.inactive && (t.armed || playsLive(p, t))) updateTrack(t.id, { armed: !t.armed }, 'Arm');
       return;
     }
     case 'mute':
@@ -875,6 +885,16 @@ midi.onEvent((e) => {
   memory.add({ at: e.time, status: e.status, d1: e.d1, d2: e.d2, port: e.port, tick });
   // for Capture: the same message with the tracks that sounded it and where the song was as played
   // (while it records, the recorder has it)
+  // (a note played into a frozen track isn't heard: said once)
+  if ((e.status & 0xf0) === 0x90 && e.d2 > 0 && s.project) {
+    const sel = s.project.tracks.find((t) => t.id === s.selectedTrack);
+    const reaches =
+      sel &&
+      (sel.input.port === '*' || sel.input.port === e.port) &&
+      (sel.input.channel === 0 || sel.input.channel === (e.status & 0x0f) + 1);
+    if (reaches && sel.frozen && !heardBy(s.project, s.selectedTrack, e.port, (e.status & 0x0f) + 1).length)
+      hintFrozen(sel.id);
+  }
   if (!s.recording) {
     captured.add({
       at: e.time,

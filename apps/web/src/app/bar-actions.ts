@@ -35,6 +35,7 @@ import {
   updateChannel,
 } from './actions.ts';
 import { type Actions, type BarState, type Command, commandTable } from './commands.ts';
+import { freezeTracks, unfreezeTracks } from './freeze-actions.ts';
 import { toggleTyping } from './keys.ts';
 import { isPhone, layoutNow } from './layout.ts';
 import { isKitNow, shownNoteView } from './note-view.ts';
@@ -70,6 +71,7 @@ export const ACTIONS: Actions = {
   selectTrack,
   setChannel: (track, patch, label) => updateChannel(track, patch, label),
   setActive: (track, active) => setTrackActive(track, active),
+  freeze: (track, on) => (on ? void freezeTracks({ tracks: [track] }) : unfreezeTracks([track])),
   newTrack: () => void addTrack({ type: 'synth', preset: 'Soft Keys' }),
   stackTrack: stackSelected,
   unstackTrack: () => {

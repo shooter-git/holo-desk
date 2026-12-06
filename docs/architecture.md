@@ -446,6 +446,19 @@ and couldn't make (a pack that isn't installed, out of memory) is said to have f
 **Settings › Audio, Bounce on** chooses, on each device: Automatic (the host on a phone or a
 tablet, this device elsewhere), This device, or The host.
 
+**A track is frozen on the host too** (`POST /api/projects/:id/freeze`, a track's id or a stack's):
+each in the same queue (one render at a time, which the host's update waits for), in the bounce's
+process, rendered alone through its instrument, MIDI effects and plugins (`@holo/agent/edits`
+`freezeCopy`: the song as it's heard, the track at 0 dB and centred with no sends, the tracks its
+side chains listen to playing unheard, a master with nothing on it), from the song's start to where
+its tail falls silent (30 s past the music at most), at the song's rate, as a 32-bit float WAV written
+as one of the song's audio files (`data/audio/<song>/aud_<id>.wav`, whole or not at all). Once it's
+done, the host freezes the track to it (`setFrozen`, through the studio that has the song open, as a
+step you can undo; else on the host). A track changed while it rendered isn't frozen (the op refuses
+its key) and its render goes. `DELETE /api/bounce-jobs/:id` stops a freeze or a bounce, waiting or
+under way. A song written into a creation plays its frozen tracks live there and leaves their renders
+behind: a creation's build has its own pinned engine and packs.
+
 **A phone or a tablet saves a bounce from a tap** (`apps/web/src/app/bounce-save.ts`). Its line
 stays when the bounce is done ("Bounced 4:07 of …", with Save), until it's saved or put away, and
 nothing downloads by itself: an installed iPhone or iPad app has no browser around it, and a link

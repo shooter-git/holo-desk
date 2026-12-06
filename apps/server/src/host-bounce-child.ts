@@ -5,17 +5,23 @@
  * result a 24-bit WAV. So the file is the one that studio would have made. On a host with cores to
  * spare the render is split over threads of this process (`threads`): the same file to the byte.
  *
+ * A track's freeze is rendered here too: the track alone through its plugins (@holo/agent/edits
+ * freezeCopy), from the song's start to where its tail falls silent, a 32-bit float WAV (the render
+ * to the number) written as one of the song's audio files.
+ *
  * In: `{type: 'run', id, input}`. Out: `{type: 'progress', id, line}`, then `{type: 'done', id,
- * seconds}` (the file written where it was told to) or `{type: 'failed', id, error}`.
+ * seconds}` (the file written where it was told to; a freeze's with its rate and channels) or
+ * `{type: 'failed', id, error}`.
  */
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { availableParallelism, setPriority } from 'node:os';
 import { dirname, join } from 'node:path';
-import { type StemsBy, stemSongs } from '@holo/agent/edits';
+import { freezeCopy, type StemsBy, stemSongs, trimSilence } from '@holo/agent/edits';
 import { encodeWav, type RenderCosts, type RenderSplit, renderSession } from '@holo/engine';
 import { dataFolderSource, renderThreads, renderWorkersFor } from '@holo/engine/node';
 import { ZipWriter } from '@holo/music';
 import type { Project } from '@holo/session';
+import { writeWav } from './audio-files.ts';
 import { threadsAllowed } from './host-bounce.ts';
 
 interface Input {
@@ -32,6 +38,8 @@ interface Input {
   stems?: boolean;
   /** A stem for each stack and each track in no stack, instead of one a track. */
   stemsBy?: StemsBy;
+  /** A track's freeze instead: rendered alone through its plugins (freezeCopy), written to `part` as a float WAV. */
+  freeze?: { track: string };
 }
 
 try {
@@ -163,12 +171,51 @@ async function stems(input: Input, line: (text: string) => void): Promise<number
   return seconds;
 }
 
+/**
+ * A track's freeze: the song its render is made from (freezeCopy: the track alone through its
+ * plugins, what its side chains listen to playing unheard), rendered at the song's rate from its start
+ * to the music's end and the tail after it, the silence at the end taken off, and written as a 32-bit
+ * float WAV (whole, or not at all). What strips cost here isn't kept: the song's own bounce is laid
+ * out by its own.
+ */
+async function freeze(
+  input: Input,
+  line: (text: string) => void,
+): Promise<{ seconds: number; rate: number; channels: number }> {
+  const track = input.freeze?.track ?? '';
+  const job = freezeCopy(input.project, track);
+  let split: RenderSplit | null = null;
+  try {
+    const all = threads(input.dataDir, input.project.id);
+    split = all ? { ...all, learned: undefined } : null;
+  } catch {
+    split = null;
+  }
+  const out = await renderSession(job.song, dataFolderSource(input.dataDir, input.project.id), {
+    sampleRate: input.project.sampleRate ?? 48000,
+    from: 0,
+    to: job.to,
+    tail: job.tail,
+    finish: false,
+    loop: false,
+    ...(split ? { split } : {}),
+    onProgress: line,
+  });
+  if (out.errors.length) throw new Error(`The engine stopped: ${out.errors[0]}`);
+  const channels = trimSilence(out.channels);
+  mkdirSync(dirname(input.part), { recursive: true });
+  writeWav(input.part, channels, out.sampleRate);
+  return { seconds: (channels[0]?.length ?? 0) / out.sampleRate, rate: out.sampleRate, channels: channels.length };
+}
+
 process.on('message', (raw) => {
   const msg = raw as { type?: string; id?: string; input?: Input };
   if (msg.type !== 'run' || typeof msg.id !== 'string' || !msg.input) return;
   const id = msg.id;
   let last = 0;
-  (msg.input.stems ? stems : bounce)(msg.input, (text) => {
+  const run = (input: Input, line: (text: string) => void): Promise<number | { seconds: number }> =>
+    input.freeze ? freeze(input, line) : input.stems ? stems(input, line) : bounce(input, line);
+  run(msg.input, (text) => {
     // (the render doesn't stop to listen: a server that went without stopping it is noticed here)
     if (process.ppid !== parent) process.exit(1);
     const now = Date.now();
@@ -176,7 +223,7 @@ process.on('message', (raw) => {
     last = now;
     send({ type: 'progress', id, line: text.slice(0, 120) });
   }).then(
-    (seconds) => send({ type: 'done', id, seconds }),
+    (done) => send({ type: 'done', id, ...(typeof done === 'number' ? { seconds: done } : done) }),
     (err: unknown) => send({ type: 'failed', id, error: err instanceof Error ? err.message : String(err) }),
   );
 });

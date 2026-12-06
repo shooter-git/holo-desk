@@ -65,6 +65,7 @@ import {
   projectEnd,
   secondsToTick,
   type Track,
+  thawed,
   ticksPerBar,
   tickToSeconds,
 } from '@holo/session';
@@ -714,7 +715,8 @@ const plainMaster = (c: Channel): Channel => ({
  * stage left out (the sound that plugin hears).
  */
 export function soloCopy(project: Project, trackId: string, before?: string): Project {
-  const p = structuredClone(project);
+  // (a frozen track played live: its plugins are what's measured, and a render has none)
+  const p = structuredClone(thawed(project, [trackId]));
   const t = p.tracks.find((x) => x.id === trackId);
   if (!t) throw new Error(`No track ${trackId}`);
   const c = t.channel;

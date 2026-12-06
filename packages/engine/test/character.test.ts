@@ -297,6 +297,55 @@ describe('plugin delay compensation', () => {
     for (let i = 0; i < left.length; i++) if (i !== at) others = Math.max(others, Math.abs(left[i] as number));
     expect(others).toBeLessThan(0.01);
   });
+
+  it('moves a lane on the master with the sound, behind a look-ahead upstream', async () => {
+    const { renderSession } = await import('../src/render.ts');
+    const p = newProject('Late lane');
+    p.tempo = [{ tick: 0, bpm: 120 }];
+    p.master.inserts = [];
+    // the master falls silent over the tick after the first beat (frames 22050-22073 of the song)
+    p.master.automation = [
+      {
+        param: 'volume',
+        mode: 'read',
+        points: [
+          [0, 0],
+          [PPQ, 0],
+          [PPQ + 1, -144],
+        ],
+      },
+    ];
+    const level = new Float32Array(SR).fill(0.25);
+    const wav = encodeWav([level], SR, 'float32');
+    const clip = () => ({
+      ...newRegion(0, PPQ * 2),
+      audio: { file: 'aud_level', offset: 0, gain: 0, fadeIn: 0, fadeOut: 0, stretch: 1 },
+    });
+    // one track through a look-ahead (5 ms late, so the mix waits for it), one without
+    const late = newAudioTrack('Late');
+    late.channel.inserts = [newPlugin('limiter', { lookahead: 5, ceiling: 0 })];
+    late.regions = [clip()];
+    const dry = newAudioTrack('Dry');
+    dry.regions = [clip()];
+    p.tracks = [late, dry];
+    const source = {
+      instrument: () => Promise.reject(new Error('no packs here')),
+      sample: () => Promise.reject(new Error('no packs here')),
+      audio: () => Promise.resolve(wav),
+      impulse: () => Promise.reject(new Error('no packs here')),
+    };
+    const out = await renderSession(p, source, { sampleRate: SR, tail: 0 });
+    const left = out.channels[0] as Float32Array;
+    let gone = -1;
+    for (let i = SR / 4; i < left.length; i++)
+      if (Math.abs(left[i] as number) < 0.25) {
+        gone = i;
+        break;
+      }
+    expect(left[20000]).toBeCloseTo(0.5, 3);
+    expect(gone).toBeGreaterThanOrEqual(22050);
+    expect(gone).toBeLessThanOrEqual(22074);
+  });
 });
 
 describe('stage', () => {

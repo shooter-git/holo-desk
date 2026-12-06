@@ -370,6 +370,13 @@ class Strip {
   readonly outComp = new Compensation();
   /** Frames this strip's sound is behind the song when it leaves (plugin delays on the way, its own too). */
   outLatency = 0;
+  /**
+   * Frames its sound arrives behind the song (the delay compensation of what comes into it): its
+   * automation is read that much later, so a lane moves with the sound it acts on.
+   */
+  inLatency = 0;
+  /** This block's spans of the song, moved back by inLatency (automateFrames). */
+  private lateSpans = new Float64Array(0);
   gr = 0;
   /** The plugin whose window is open, and its own gain reduction. */
   watch = '';
@@ -540,8 +547,9 @@ class Strip {
   automate(frame: number): boolean {
     this.autoMute = false;
     let moved = false;
+    const late = frame - this.inLatency;
     for (const lane of this.lanes) {
-      const v = laneAt(lane.points, frame, lane.stepped, lane.smooth);
+      const v = laneAt(lane.points, late, lane.stepped, lane.smooth);
       if (lane.mute) this.autoMute = v >= 0.5;
       else if (v !== lane.last) {
         const ins = lane.insert;
@@ -600,6 +608,16 @@ class Strip {
 
   /** The lanes that move every frame (fader, balance, sends, distance), across this block's spans of the song. */
   automateFrames(spans: Float64Array, count: number, n: number, at: number): void {
+    if (this.inLatency > 0) {
+      if (this.lateSpans.length < count * 3) this.lateSpans = new Float64Array(count * 3);
+      for (let s = 0; s < count; s++) {
+        this.lateSpans[s * 3] = spans[s * 3] as number;
+        this.lateSpans[s * 3 + 1] = (spans[s * 3 + 1] as number) - this.inLatency;
+        this.lateSpans[s * 3 + 2] = spans[s * 3 + 2] as number;
+      }
+      spans = this.lateSpans;
+      at -= this.inLatency;
+    }
     if (this.volLane) fillLane(this.volLane, spans, count, n, at, this.volFrames);
     if (this.panLane) fillLane(this.panLane, spans, count, n, at, this.panFrames);
     if (this.distLane) fillLane(this.distLane, spans, count, n, at, this.distFrames);
@@ -2481,6 +2499,7 @@ export class EngineCore implements Host {
     const into = new Map<Strip, number>();
     const arrive = (dest: Strip, at: number) => into.set(dest, Math.max(into.get(dest) ?? 0, at));
     for (const s of strips) {
+      s.inLatency = this.lowLatency ? 0 : (into.get(s) ?? 0);
       s.outLatency = (into.get(s) ?? 0) + (this.lowLatency ? 0 : s.latency());
       const dest = this.destOf(s);
       if (dest !== s) arrive(dest, s.outLatency);
@@ -2497,6 +2516,7 @@ export class EngineCore implements Host {
         send.comp.set(this.lowLatency || !bus || bus === s ? 0 : (into.get(bus) ?? 0) - s.outLatency);
       }
     }
+    this.master.inLatency = this.lowLatency ? 0 : (into.get(this.master) ?? 0);
     this.latency = (into.get(this.master) ?? 0) + (this.lowLatency ? 0 : this.master.latency());
     // a side chain waits where the strip it's for is further behind the song than the one it hears
     // (plugins before it that look ahead, or on the way in); one that is itself further behind isn't

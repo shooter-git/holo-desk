@@ -19,7 +19,7 @@ import {
 } from 'node:fs';
 import { join, normalize, sep } from 'node:path';
 import { audioFolder, type PinnedEngine, slug } from '@holo/music';
-import { formatJson, type Project, parseProject } from '@holo/session';
+import { formatJson, type Project, parseProject, thawed } from '@holo/session';
 
 export interface CreationManifest {
   format: 'holo-creation';
@@ -58,6 +58,23 @@ interface Found {
 }
 
 const NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+
+/** The song with its frozen tracks played live, and the files only their renders were (no longer listed). */
+export function withoutFrozen(project: Project): Project {
+  const renders = new Set(project.tracks.flatMap((t) => (t.frozen ? [t.frozen.file] : [])));
+  if (!renders.size) return project;
+  const live = thawed(project);
+  // (a file a region or an instrument plays too stays: songAudioIds-like, the places a file is named)
+  const named = new Set<string>();
+  for (const t of live.tracks) {
+    for (const r of t.regions) if (r.audio) named.add(r.audio.file);
+    for (const i of [t.instrument, ...t.articulations.map((a) => a.instrument)])
+      if (i.type === 'sample') named.add(i.file);
+  }
+  for (const c of [live.master, ...live.buses.map((b) => b.channel), ...live.tracks.map((t) => t.channel)])
+    for (const p of c.inserts) if (p.settings?.curve) named.add(p.settings.curve);
+  return { ...live, files: (live.files ?? []).filter((f) => !renders.has(f.id) || named.has(f.id)) };
+}
 
 export class Creations {
   private readonly dir: string | null;
@@ -165,7 +182,10 @@ export class Creations {
    * Write a session back into its creation (atomically: a renderer never reads half a file), and the
    * song's own audio files beside it (<piece>.audio/), so they travel with the creation.
    */
-  write(project: Project, audioDir?: string): string {
+  write(written: Project, audioDir?: string): string {
+    // (a creation's build has its own pinned engine and packs, and plays its tracks itself: frozen
+    // tracks go in live, and their renders stay with the song here)
+    const project = withoutFrozen(written);
     const origin = project.origin;
     if (!origin) throw new Error('This song did not come from a creation');
     const c = this.find(origin.creation);

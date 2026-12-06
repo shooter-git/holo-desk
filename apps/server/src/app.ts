@@ -40,6 +40,8 @@ import {
   describeNotes,
   describeProject,
   findTrack,
+  freezeKey,
+  freezeRefusal,
   newId,
   newProject,
   type Op,
@@ -50,6 +52,7 @@ import {
   projectFromMidi,
   readMidi,
   SessionError,
+  type Track,
   writeMidi,
 } from '@holo/session';
 import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
@@ -64,7 +67,13 @@ import { Creations, sessionText } from './creations.ts';
 import { cleanDetail, DETAIL_MAX, type SongDetails, Store } from './db.ts';
 import { addDemoSong } from './demo-song.ts';
 import { guard } from './guard.ts';
-import { bounceFileName, bounceDir as bounceFolder, HostBounces, type HostBouncesOptions } from './host-bounce.ts';
+import {
+  type BounceJob,
+  bounceFileName,
+  bounceDir as bounceFolder,
+  HostBounces,
+  type HostBouncesOptions,
+} from './host-bounce.ts';
 import { hostDevicesRoutes } from './host-devices.ts';
 import { Live, NO_ANSWER, type RenderJob } from './live.ts';
 import { NetworkMidi } from './network-midi.ts';
@@ -365,9 +374,41 @@ export async function buildApp(
       return `http://127.0.0.1:${address && typeof address === 'object' ? address.port : config.port}`;
     },
   });
-  // a bounce the host made for a device the agent knows: its notice outside HO[LO], as the agent's are sent
+  // a bounce the host made for a device the agent knows: its notice outside HO[LO], as the agent's are sent;
+  // a freeze, once rendered: the track frozen to it (or, changed meanwhile, not: its render goes)
   bounces.onEnd = (job, device) => {
+    if (job.freeze) {
+      if (job.state === 'done') void frozeTo(job);
+      return;
+    }
     if (device) agent.notify.bounced(job, device);
+  };
+  const frozeTo = async (job: BounceJob): Promise<void> => {
+    const freeze = job.freeze;
+    const file = freeze?.file;
+    if (!freeze || !file) return;
+    const op: Op = {
+      op: 'setFrozen',
+      track: freeze.track,
+      frozen: { file: file.id, key: freeze.key, rate: file.rate },
+      file,
+    };
+    const done = await applyChanges(
+      job.project,
+      [op],
+      'HO[LO]',
+      `Freeze ${job.name.replace(/ \(frozen\)$/, '')}`,
+    ).catch((err: unknown) => ({ error: err instanceof Error ? err.message : String(err), code: 500 }));
+    if (!('error' in done)) return;
+    // (changed while it rendered, or the song gone: the render is nobody's)
+    rmSync(join(config.dataDir, 'audio', job.project.replace(/[^\w-]/g, ''), `${file.id}.wav`), { force: true });
+    job.state = 'failed';
+    job.error = /changed since/.test(done.error)
+      ? `${job.name.replace(/ \(frozen\)$/, '')} changed while it was being frozen: freeze it again`
+      : done.error;
+    freeze.file = null;
+    job.file = null;
+    job.path = null;
   };
 
   // Scan's old AI buttons: reading a scan with AI is the agent's now, from the bar
@@ -435,6 +476,38 @@ export async function buildApp(
   );
 
   /**
+   * Changes to a song from outside the studio (the AI, the command line, a freeze the host rendered):
+   * the studio that has it open applies them, as one step you can undo, and saves; with none open
+   * they're applied and saved here.
+   */
+  async function applyChanges(
+    projectId: string,
+    ops: Op[],
+    author: string,
+    label: string,
+  ): Promise<{ via: 'studio' | 'server'; revision: number | undefined } | { error: string; code: number }> {
+    const editor = live.editor(projectId);
+    if (editor) {
+      const answer = await live.request(editor, { type: 'ops', project: projectId, ops, author, label });
+      if (answer.ok) return { via: 'studio', revision: answer.revision };
+      return { error: answer.error ?? 'The studio refused the change', code: 400 };
+    }
+    const project = store.get(projectId);
+    if (!project) return { error: 'No such project', code: 404 };
+    let next: Project;
+    try {
+      next = applyOps(project, ops);
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : String(err), code: 400 };
+    }
+    const saved = store.save(next, project.revision, author);
+    if (!saved) return { error: 'Changed while applying; try again', code: 409 };
+    // a studio with this song open (but not answering just now) catches up
+    live.tell({ type: 'saved', project: saved.id, revision: saved.revision });
+    return { via: 'server', revision: saved.revision };
+  }
+
+  /**
    * Changes from the AI or the command line. If a studio has the song open, it applies them (as a
    * step you can undo) and saves; otherwise they're applied here.
    */
@@ -443,20 +516,9 @@ export async function buildApp(
     async (req, reply) => {
       const { ops, author = 'AI', label = 'Changes' } = req.body;
       if (!Array.isArray(ops) || ops.length === 0) return reply.code(400).send({ error: 'No operations' });
-      const editor = live.editor(req.params.id);
-      if (editor) {
-        const answer = await live.request(editor, { type: 'ops', project: req.params.id, ops, author, label });
-        if (answer.ok) return { via: 'studio', revision: answer.revision };
-        return reply.code(400).send({ error: answer.error ?? 'The studio refused the change' });
-      }
-      const project = store.get(req.params.id);
-      if (!project) return reply.code(404).send({ error: 'No such project' });
-      const next = applyOps(project, ops);
-      const saved = store.save(next, project.revision, author);
-      if (!saved) return reply.code(409).send({ error: 'Changed while applying; try again' });
-      // a studio with this song open (but not answering just now) catches up
-      live.tell({ type: 'saved', project: saved.id, revision: saved.revision });
-      return { via: 'server', revision: saved.revision };
+      const done = await applyChanges(req.params.id, ops, author, label);
+      if ('error' in done) return reply.code(done.code).send({ error: done.error });
+      return done;
     },
   );
 
@@ -1284,6 +1346,74 @@ export async function buildApp(
 
   app.get<{ Params: { id: string } }>('/api/bounce-jobs/:id', async (req, reply) => {
     return bounces.get(req.params.id) ?? reply.code(404).send({ error: 'No such bounce' });
+  });
+
+  /** A bounce or a freeze stopped: one waiting goes, one under way has its process stopped. */
+  app.delete<{ Params: { id: string } }>('/api/bounce-jobs/:id', async (req, reply) => {
+    if (!bounces.get(req.params.id)) return reply.code(404).send({ error: 'No such bounce' });
+    return { stopped: bounces.cancel(req.params.id) };
+  });
+
+  /**
+   * Tracks frozen (@holo/session freeze.ts): each rendered on the host, alone through its plugins
+   * (host-bounce.ts), and once it's done, frozen to that render (`setFrozen`, through the studio that
+   * has the song open, as a step you can undo; else here). `tracks` by id, or a `stack`'s; `doc` the
+   * song as the studio has it (else as the host has it saved). One that can't be frozen says why; one
+   * changed while it rendered isn't frozen, and its render goes.
+   */
+  app.post<{
+    Params: { id: string };
+    Body: { doc?: unknown; tracks?: unknown; stack?: unknown };
+  }>('/api/projects/:id/freeze', async (req, reply) => {
+    const stored = store.get(req.params.id);
+    if (!stored) return reply.code(404).send({ error: 'No such project' });
+    let song: Project = stored;
+    if (req.body?.doc !== undefined) {
+      try {
+        song = parseProject(req.body.doc);
+      } catch (err) {
+        return reply.code(400).send({ error: `Not a song (${err instanceof Error ? err.message : String(err)})` });
+      }
+      if (song.id !== req.params.id) return reply.code(400).send({ error: 'The id does not match' });
+    }
+    const stack = typeof req.body?.stack === 'string' ? req.body.stack : null;
+    const ids = stack
+      ? song.tracks.filter((t) => t.stack === stack).map((t) => t.id)
+      : Array.isArray(req.body?.tracks)
+        ? req.body.tracks.filter((x): x is string => typeof x === 'string')
+        : [];
+    if (!ids.length) return reply.code(400).send({ error: stack ? `No tracks in the stack "${stack}"` : 'No tracks' });
+    const device = agent.auth.device(req.headers.authorization)?.id ?? null;
+    const jobs: { track: string; id: string }[] = [];
+    const refused: { track: string; error: string }[] = [];
+    for (const id of ids) {
+      const why = freezeRefusal(song, id);
+      if (why) {
+        // (a stack's tracks that have nothing to play, or can't be, are passed over: said, not stopped)
+        refused.push({ track: id, error: why });
+        continue;
+      }
+      const t = song.tracks.find((x) => x.id === id) as Track;
+      const job = bounces.start(
+        {
+          song,
+          from: 0,
+          to: 0,
+          tail: 0,
+          name: `${t.name} (frozen)`,
+          freeze: { track: id, key: freezeKey(song, id) ?? '' },
+        },
+        device,
+      );
+      if (!job) {
+        refused.push({ track: id, error: 'The host has renders waiting already: try again in a moment' });
+        continue;
+      }
+      jobs.push({ track: id, id: job.id });
+    }
+    if (!jobs.length)
+      return reply.code(stack ? 400 : 409).send({ error: refused[0]?.error ?? 'Nothing to freeze', refused });
+    return reply.code(202).send({ jobs, refused });
   });
 
   // ---- the live channel, from the command line ----

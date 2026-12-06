@@ -12,6 +12,11 @@
  *
  * The child writes `data/bounces/<song>/.<job>.part`, a name nothing lists; the server names the
  * file as an uploaded bounce is named and moves it into place when it's whole.
+ *
+ * A track's freeze (@holo/session freeze.ts) is rendered in the same queue (one render at a time, as
+ * the host's update waits for): the track alone through its plugins (@holo/agent/edits freezeCopy),
+ * written as one of the song's audio files (`data/audio/<song>/aud_<id>.wav`, whole or not at all),
+ * which whoever asked then lists with the song as the track's render.
  */
 import { fork } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
@@ -19,7 +24,7 @@ import { setPriority } from 'node:os';
 import { join } from 'node:path';
 import { type StemsBy, stemSongs } from '@holo/agent/edits';
 import { loaderFlags } from '@holo/host/node-flags';
-import { newId, type Project } from '@holo/session';
+import { type AudioFile, newId, type Project } from '@holo/session';
 import type { ChildLike } from './agent/measure/runner.ts';
 
 /** A bounce's file, named for when it was made and what it's of (as the studio's upload is). */
@@ -45,6 +50,9 @@ export function threadsAllowed(env: NodeJS.ProcessEnv = process.env): number {
 
 export const bounceDir = (dataDir: string, project: string) => join(dataDir, 'bounces', project.replace(/[^\w-]/g, ''));
 
+/** Where a song's audio files are kept (as the server keeps them). */
+const audioDir = (dataDir: string, project: string) => join(dataDir, 'audio', project.replace(/[^\w-]/g, ''));
+
 /** A bounce the host was asked for, as a studio follows it. */
 export interface BounceJob {
   id: string;
@@ -64,6 +72,11 @@ export interface BounceJob {
   lost: boolean;
   /** Its stems (a ZIP of a WAV for each track) rather than the mix. */
   stems?: boolean;
+  /**
+   * A track's freeze rather than a bounce: the track, the key of what was rendered (freezeKey), and,
+   * done, the song's audio file it is (to be listed with the song as the track's render).
+   */
+  freeze?: { track: string; key: string; file: AudioFile | null };
   /** Done: the file, where it's fetched, where it is in the data folder, and its length in seconds. */
   file: string | null;
   url: string | null;
@@ -85,6 +98,8 @@ export interface BounceAsk {
   stems?: boolean;
   /** With `stems`: a file for each stack, its tracks together, and each track in no stack (else one a track). */
   stemsBy?: StemsBy;
+  /** A track's freeze instead (freezeCopy decides what's rendered, and how long): the track, and its key. */
+  freeze?: { track: string; key: string };
 }
 
 export interface HostBouncesOptions {
@@ -107,6 +122,11 @@ const forkChild = (): ChildLike =>
 
 /** Finished bounces a studio can still ask about. */
 const KEPT = 20;
+/**
+ * Freezes that may wait at once: a stack's tracks are asked for together, each its own render, and
+ * they share the song they're from. They don't take a bounce's room, nor a bounce theirs.
+ */
+const FREEZE_ROOM = 64;
 const PART = /^\.bnc_[a-z0-9]+\.part$/;
 
 export const BOUNCE_STOPPED = 'The bounce stopped before it finished (the host may have run out of memory)';
@@ -118,7 +138,8 @@ export class HostBounces {
   private readonly room: number;
   private readonly jobs = new Map<string, BounceJob>();
   private queue: { job: BounceJob; ask: BounceAsk }[] = [];
-  private running: { job: BounceJob; child: ChildLike; limit: NodeJS.Timeout; part: string } | null = null;
+  private running: { job: BounceJob; child: ChildLike; limit: NodeJS.Timeout; part: string; file?: string } | null =
+    null;
   private closed = false;
   /** The device that asked for each (the agent's id for it, when it has one): never part of the job a studio is shown. */
   private readonly askedBy = new WeakMap<BounceJob, string>();
@@ -138,11 +159,14 @@ export class HostBounces {
   }
 
   /**
-   * A bounce asked for: it runs when its turn comes. Null when too many wait already (or the host is
-   * closing). `device`: who asked, to be told when it's done.
+   * A bounce asked for: it runs when its turn comes. Null when too many of its kind wait already
+   * (bounces, freezes), or the host is closing. `device`: who asked, to be told when it's done.
    */
   start(ask: BounceAsk, device: string | null = null): BounceJob | null {
-    if (this.closed || this.queue.length >= this.room) return null;
+    if (this.closed) return null;
+    const freeze = !!ask.freeze;
+    const waiting = this.queue.reduce((n, q) => n + (!!q.ask.freeze === freeze ? 1 : 0), 0);
+    if (waiting >= (freeze ? FREEZE_ROOM : this.room)) return null;
     const job: BounceJob = {
       id: newId('bnc'),
       project: ask.song.id,
@@ -154,6 +178,7 @@ export class HostBounces {
       error: null,
       lost: false,
       ...(ask.stems ? { stems: true } : {}),
+      ...(ask.freeze ? { freeze: { track: ask.freeze.track, key: ask.freeze.key, file: null } } : {}),
       file: null,
       url: null,
       path: null,
@@ -169,6 +194,24 @@ export class HostBounces {
 
   get(id: string): BounceJob | null {
     return this.jobs.get(id) ?? null;
+  }
+
+  /**
+   * A bounce or a freeze stopped by whoever asked: one waiting is taken out of the queue, one under way
+   * has its process stopped (what it had written goes). False: no such job, or it had ended.
+   */
+  cancel(id: string): boolean {
+    const job = this.jobs.get(id);
+    if (!job || job.finished !== null) return false;
+    const waiting = this.queue.findIndex((q) => q.job === job);
+    if (waiting >= 0) {
+      this.queue.splice(waiting, 1);
+      this.end(job, 'Stopped', false);
+      return true;
+    }
+    if (this.running?.job !== job) return false;
+    this.stop(job, 'Stopped');
+    return true;
   }
 
   /** A bounce is waiting or under way: an update waits for it. */
@@ -195,13 +238,15 @@ export class HostBounces {
     const next = this.queue.shift();
     if (!next) return;
     const { job, ask } = next;
-    const dir = bounceDir(this.dataDir, job.project);
-    const part = join(dir, `.${job.id}.part`);
+    // a freeze's render is one of the song's audio files, written whole or not at all (writeWav)
+    const file = ask.freeze ? newId('aud') : undefined;
+    const dir = file ? audioDir(this.dataDir, job.project) : bounceDir(this.dataDir, job.project);
+    const part = file ? join(dir, `${file}.wav`) : join(dir, `.${job.id}.part`);
     let child: ChildLike;
     try {
       mkdirSync(dir, { recursive: true });
       // (what an earlier bounce left half-written, stopped with the server)
-      for (const f of readdirSync(dir)) if (PART.test(f)) rmSync(join(dir, f), { force: true });
+      if (!file) for (const f of readdirSync(dir)) if (PART.test(f)) rmSync(join(dir, f), { force: true });
       child = this.spawn();
     } catch (err) {
       this.end(job, `The host couldn't start the bounce (${err instanceof Error ? err.message : String(err)})`, true);
@@ -221,7 +266,7 @@ export class HostBounces {
       Math.min(this.limitMs * renders, 2 ** 31 - 1),
     );
     limit.unref();
-    this.running = { job, child, limit, part };
+    this.running = { job, child, limit, part, ...(file ? { file } : {}) };
     process.once('exit', this.onExit);
     child.on('message', (raw) => this.heard(job, raw));
     child.on('exit', () => {
@@ -239,13 +284,22 @@ export class HostBounces {
         tail: ask.tail,
         part,
         ...(ask.stems ? { stems: true, ...(ask.stemsBy === 'stacks' ? { stemsBy: 'stacks' } : {}) } : {}),
+        ...(ask.freeze ? { freeze: { track: ask.freeze.track } } : {}),
       },
     });
   }
 
   private heard(job: BounceJob, raw: unknown): void {
     const now = this.running;
-    const msg = raw as { type?: string; id?: string; line?: unknown; seconds?: unknown; error?: unknown };
+    const msg = raw as {
+      type?: string;
+      id?: string;
+      line?: unknown;
+      seconds?: unknown;
+      rate?: unknown;
+      channels?: unknown;
+      error?: unknown;
+    };
     if (!now || now.job !== job || msg.id !== job.id) return;
     if (msg.type === 'progress') {
       job.line = String(msg.line ?? '').slice(0, 120);
@@ -253,6 +307,26 @@ export class HostBounces {
     }
     if (msg.type !== 'done' && msg.type !== 'failed') return;
     this.finish();
+    const seconds = typeof msg.seconds === 'number' && Number.isFinite(msg.seconds) ? msg.seconds : 0;
+    if (msg.type === 'done' && now.file && job.freeze && existsSync(now.part)) {
+      // a freeze: its file is where it was written, the song's to list
+      job.freeze.file = {
+        id: now.file,
+        name: `${job.name}.wav`,
+        seconds,
+        rate: typeof msg.rate === 'number' && msg.rate > 0 ? msg.rate : 48000,
+        channels: msg.channels === 1 ? 1 : 2,
+      };
+      job.file = now.file;
+      job.path = `audio/${job.project}/${now.file}.wav`;
+      job.seconds = seconds;
+      job.state = 'done';
+      job.finished = Date.now();
+      this.ended(job);
+      now.child.kill();
+      this.pump();
+      return;
+    }
     if (msg.type === 'done' && existsSync(now.part)) {
       const file = bounceFileName(job.name, new Date(), job.stems ? 'zip' : 'wav');
       try {
@@ -260,7 +334,7 @@ export class HostBounces {
         job.file = file;
         job.url = `/api/projects/${job.project}/bounces/${encodeURIComponent(file)}`;
         job.path = `bounces/${job.project}/${file}`;
-        job.seconds = typeof msg.seconds === 'number' && Number.isFinite(msg.seconds) ? msg.seconds : 0;
+        job.seconds = seconds;
         job.state = 'done';
         job.finished = Date.now();
         this.ended(job);

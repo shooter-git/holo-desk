@@ -1,0 +1,106 @@
+/**
+ * Freezing a track (@holo/session's freeze.ts): the song its render is made from. The track alone,
+ * through its instrument, MIDI effects and insert plugins with their automation, and nothing after
+ * them: its fader at 0 dB, centred, no sends or stage seat, straight to a master with nothing on it.
+ * What it plays from is the song as it's heard (its repeats played out), so the render lines up with
+ * the song as it plays, frame for frame; and the tracks its plugins listen to (side chains) play too,
+ * unheard, so they hear what they hear in the mix.
+ *
+ * Played back through the same mixer settings (performed's frozen tracks), that render is the track
+ * as the mix plays it, to the number.
+ */
+import {
+  type Channel,
+  freezeRefusal,
+  keySources,
+  type Project,
+  performed,
+  playedEnd,
+  type Track,
+  thawed,
+} from '@holo/session';
+
+/** How long a render goes on past the song's end, at most (seconds): its plugins' tails, a long reverb's. */
+export const FREEZE_TAIL = 30;
+
+export interface FreezeRender {
+  /** The song to render: from its start (frame 0 is the song's), to `to`, and a tail. */
+  song: Project;
+  /** Where the music ends (ticks; the song has no repeats left to play out). */
+  to: number;
+  /** Seconds past it, at most. */
+  tail: number;
+}
+
+/** The master as nothing: no plugins, no fader, no automation. */
+const plainMaster = (c: Channel): Channel => ({
+  ...c,
+  volume: 0,
+  pan: 0,
+  mute: false,
+  solo: false,
+  inserts: [],
+  sends: [],
+  automation: [],
+});
+
+/** The track as its render plays it: through its plugins, and nothing after them. */
+function alone(t: Track): Track {
+  const { stage: _stage, ...c } = t.channel;
+  return {
+    ...t,
+    channel: {
+      ...c,
+      volume: 0,
+      pan: 0,
+      mute: false,
+      solo: false,
+      sends: [],
+      output: 'master',
+      automation: (c.automation ?? []).filter((lane) => lane.param.startsWith('fx:')),
+    },
+  };
+}
+
+/**
+ * A track a plugin listens to, played for that alone: everything before its fader as in the mix
+ * (what a side chain hears), muted, with no sends or stage seat.
+ */
+function unheard(t: Track): Track {
+  const { stage: _stage, ...c } = t.channel;
+  return { ...t, channel: { ...c, mute: true, solo: false, sends: [], output: 'master' } };
+}
+
+/**
+ * The song a track's render is made from (throws, saying why, when it can't be frozen:
+ * freezeRefusal). The other frozen tracks play as they do in the mix (a frozen track this one listens
+ * to plays its render, as the mix has it); every track nothing listens to is switched off.
+ */
+export function freezeCopy(written: Project, trackId: string): FreezeRender {
+  const why = freezeRefusal(written, trackId);
+  if (why) throw new Error(why);
+  const heard = performed(thawed(written, [trackId]));
+  const sources = new Set(keySources(heard, trackId));
+  const { finish: _finish, loop: _loop, ...rest } = heard;
+  const song: Project = {
+    ...rest,
+    buses: [],
+    master: plainMaster(heard.master),
+    tracks: heard.tracks.map((t) =>
+      t.id === trackId ? alone(t) : sources.has(t.id) ? unheard(t) : { ...t, inactive: true },
+    ),
+  };
+  return { song, to: playedEnd(written), tail: FREEZE_TAIL };
+}
+
+/** A render's channels with the silence at their end taken off (exact zeros only: what's left is the render to the number). */
+export function trimSilence(channels: readonly Float32Array[]): Float32Array[] {
+  let end = 0;
+  for (const c of channels)
+    for (let i = c.length - 1; i >= end; i--)
+      if (c[i] !== 0) {
+        end = i + 1;
+        break;
+      }
+  return channels.map((c) => c.slice(0, Math.max(1, end)));
+}

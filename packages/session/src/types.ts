@@ -285,6 +285,12 @@ export interface Track {
   inactive?: boolean;
   /** The stack it's in (a `Stack`'s id): its tracks sit together in the list, under the stack's header. */
   stack?: string;
+  /**
+   * Frozen: its instrument, MIDI effects and insert plugins rendered to one of the song's files, which
+   * it plays instead while that render is still what it would play (freeze.ts); its fader, pan,
+   * mute, solo, sends and mixer automation stay live. Edited since, it plays live again.
+   */
+  frozen?: TrackFrozen;
   /** MIDI effects (arpeggiator, harmonizer…), before the instrument. */
   midiFx: Plugin[];
   regions: Region[];
@@ -294,6 +300,16 @@ export interface Track {
   audioInput?: AudioInput;
   /** How the track is written on the score. */
   score?: TrackScore;
+}
+
+/**
+ * A frozen track's render: the song's file it is (at the song's rate), and the key of what was
+ * rendered (freezeKey): while the track's key is still this one, it plays the file.
+ */
+export interface TrackFrozen {
+  file: string;
+  key: string;
+  rate: number;
 }
 
 /** A track as a part on the score. Everything is optional: the score works out what isn't set. */

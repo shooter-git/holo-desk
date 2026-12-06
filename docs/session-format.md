@@ -53,6 +53,7 @@ in what's missing.
   "input": { "port": "*", "channel": 0 },        // live MIDI: a port name or "*", channel 1-16 or 0 for all
   "armed": false,
   "inactive": true,                              // switched off (Make Inactive); absent when on
+  "frozen": { "file": "aud_…", "key": "…", "rate": 48000 }, // frozen to a render (below); absent when live
   "stack": "stk_…",                              // the track stack it's in (Track stacks, below); absent when in none
   "midiFx": [ /* plugins */ ],
   "regions": [{
@@ -76,6 +77,19 @@ in what's missing.
   aren't built and its samples and recordings aren't loaded, which frees what a mute doesn't (a muted
   track still runs them). A solo on an inactive track is left out too, and a bounce leaves the track
   out. An older HO[LO], or a creation built with an older engine, drops the flag and plays the track.
+- `frozen` freezes a track (`freeze.ts`): its instrument, MIDI effects and insert plugins, with their
+  `fx:` automation, rendered once to one of the song's files (`file`, listed in `files`, at the song's
+  rate `rate`), which it plays instead while `key` is still the track's (`freezeKey`). Its fader, pan,
+  mute, solo, sends, stage seat and their automation stay live. The key names what the render plays:
+  the track's instrument, articulations, MIDI effects, regions, plugins and their automation (as the
+  song would be read from its file, in a fixed order; names, colours, ids and the score's spelling left
+  out), the song's tempo, meter, keys, form, performance settings and rate (and its end, for a track
+  with Session Drummer), a version, and the same of every track a plugin of it listens to. A track
+  edited since (its key no longer the one rendered), or whose file isn't listed, plays live; the
+  engine's version and the packs' aren't in the key, so a frozen track keeps the sound it was frozen
+  with. Only `setFrozen` sets it (a `updateTrack` patch can't). An older HO[LO] drops the field and
+  plays the track live; so does a loop (a loop's tails ring around into its start). Where a song ends
+  (a bounce's length) is its music's, not a render's tail.
 
 ### Track stacks
 
@@ -359,13 +373,15 @@ game it came from does.
 ## Operations
 
 `addFile` lists a recording the host already has (`POST /api/projects/:id/files?name=Take.wav` with
-the bytes stores one and answers its id).
+the bytes stores one and answers its id). `setFrozen` freezes a track to a render
+(`{ track, frozen: { file, key, rate }, file }`, the file listed if it isn't yet), refused when the
+track has changed since the render was made; `frozen: null` unfreezes it (the file stays listed).
 
 Edits travel as operations (`ops.ts`): `setProject`, `addTrack`, `removeTrack`, `moveTrack`,
 `updateTrack`, `updateChannel`, `addPlugin`, `updatePlugin`, `removePlugin`, `movePlugin`, `addBus`,
 `removeBus`, `updateBus`, `addRegion`, `updateRegion`, `removeRegion`, `moveRegion`, `setNotes`,
 `splitRegion`, `addNotes`, `setNotesIn` and `setMarksIn` (replace only what starts in `[from, to)` of a
-region), `setCC`, `setAutomation` (with `curve`), `addFile`, `arrange`, and the track stacks' `addStack`,
+region), `setCC`, `setAutomation` (with `curve`), `addFile`, `setFrozen`, `arrange`, and the track stacks' `addStack`,
 `updateStack`, `removeStack` and `moveStack`. `setProject` takes `finish`, `loop`, `keys`, `form` and `score` (`null`
 removes them). `POST /api/projects/:id/ops` with `{ "ops": [...], "author": "AI", "label": "…" }`
 applies them through the open studio when there is one.

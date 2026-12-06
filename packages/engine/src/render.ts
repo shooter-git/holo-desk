@@ -11,11 +11,12 @@ import {
   type Project,
   performed,
   playedAt,
+  playedEnd,
   playedTimes,
   playMap,
-  projectEnd,
   type SampleInstrument,
   type SampleMic,
+  thawed,
 } from '@holo/session';
 import {
   AheadPool,
@@ -609,19 +610,23 @@ async function playSplit(
   }
 }
 
-export async function renderSession(written: Project, source: RenderSource, opts: RenderOptions): Promise<Rendered> {
+export async function renderSession(given: Project, source: RenderSource, opts: RenderOptions): Promise<Rendered> {
   const sr = opts.sampleRate;
+  // a loop's frozen tracks played live: a loop's tails ring around into its start, a render's file's can't
+  const loops = opts.loop !== false && opts.from === undefined && opts.to === undefined && given.loop !== undefined;
+  const written = loops ? thawed(given) : given;
   // the song as it's heard: its repeats and jumps played out (`from` and `to` are where they first play)
   const map = playMap(written);
   const project = performed(written);
   const segments = compileTempo(project, sr);
-  const loop = opts.loop !== false && opts.from === undefined && opts.to === undefined ? project.loop : undefined;
+  const loop = loops ? project.loop : undefined;
   const from = loop ? loop.start : opts.from !== undefined ? playedAt(map, opts.from) : 0;
   const reached = opts.to !== undefined ? playedTimes(map, opts.to, true).filter((t) => t > from) : [];
   const to = loop
     ? loop.end
     : opts.to === undefined
-      ? projectEnd(project)
+      ? // (where the music ends: a frozen track's render runs on past it, its tail)
+        playedEnd(written)
       : reached.length
         ? Math.min(...reached)
         : from + Math.max(0, opts.to - (opts.from ?? 0));
@@ -720,7 +725,7 @@ export async function renderSession(written: Project, source: RenderSource, opts
   graph = compileGraph(project, numOf, segments);
   send({ type: 'graph', graph });
   /** The song's length in frames, for the guesses. */
-  const songFrames = Math.round(tickToFrame(segments, projectEnd(project)));
+  const songFrames = Math.round(tickToFrame(segments, playedEnd(written)));
   // planned parts: planned whole, their samples loaded, handed over as voices to start
   let pp = 0;
   /** How far past the loop's start its voices sound (a voice can outlast a turn, and come around onto itself). */

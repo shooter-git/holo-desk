@@ -441,6 +441,7 @@ const OPS: Record<Op['op'], Record<string, 'string' | 'number' | 'object' | 'arr
   setCC: { track: 'string', region: 'string', lane: 'string', points: 'array' },
   setAutomation: { target: 'string', param: 'string', points: 'array' },
   addFile: 'Files come from the user (a recording dropped on the studio); no tool adds one',
+  setFrozen: 'A track is frozen by rendering it on the host: use the freeze tool',
   addStack: { stack: 'object', tracks: 'array' },
   updateStack: { stack: 'string', patch: 'object' },
   removeStack: { stack: 'string' },

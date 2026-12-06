@@ -13,6 +13,7 @@ export {
   type PlayMap,
   performed,
   playedAt,
+  playedEnd,
   playedLength,
   playedTimes,
   playMap,
@@ -21,6 +22,7 @@ export {
   writtenSpans,
 } from './form.ts';
 export * from './format.ts';
+export * from './freeze.ts';
 export * from './instruments.ts';
 export * from './keysig.ts';
 export * from './kit-pads.ts';
@@ -37,6 +39,7 @@ export * from './plugins.ts';
 export * from './prism.ts';
 export * from './realize.ts';
 export * from './sample.ts';
+export * from './sha256.ts';
 export * from './stacks.ts';
 export * from './summary.ts';
 export * from './time.ts';

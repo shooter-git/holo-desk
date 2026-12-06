@@ -349,6 +349,8 @@ function trackChanges({ a, b, meter }: Context): string[] {
     }
     if (o.name !== t.name) out.push(`Track "${o.name}" renamed "${t.name}"`);
     if (!o.inactive !== !t.inactive) out.push(`${t.name}: made ${t.inactive ? 'inactive' : 'active'}`);
+    if (o.frozen?.file !== t.frozen?.file || o.frozen?.key !== t.frozen?.key)
+      out.push(`${t.name}: ${t.frozen ? (o.frozen ? 'frozen again' : 'frozen') : 'unfrozen'}`);
     if (!equal(o.instrument, t.instrument)) {
       const [x, y] = [instrumentText(o.instrument), instrumentText(t.instrument)];
       out.push(x === y ? `${t.name}: ${y} sound edited` : `${t.name}: instrument ${x} → ${y}`);

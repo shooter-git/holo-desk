@@ -90,6 +90,7 @@ export function broken(p: Project): Set<string> {
       for (const n of r.notes) if (n.art !== undefined && !arts.has(n.art)) out.add(`a note of ${r.id} plays ${n.art}`);
       if (r.audio && !files.has(r.audio.file)) out.add(`region ${r.id} plays ${r.audio.file}`);
     }
+    if (t.frozen && !files.has(t.frozen.file)) out.add(`track ${t.id} is frozen to ${t.frozen.file}`);
   }
   for (const b of p.buses) {
     once('bus', b.id);

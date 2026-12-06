@@ -1,6 +1,14 @@
 /** The mixer: a channel strip per track, then the buses and the master; and the plugin windows. */
 
-import { bandsResponse, kitSource, MONITOR_MODES, MONITOR_NAMES, type MonitorMode, peqBands } from '@holo/engine';
+import {
+  bandsResponse,
+  kitSource,
+  MONITOR_MODES,
+  MONITOR_NAMES,
+  type MonitorMode,
+  peqBands,
+  tableCurve,
+} from '@holo/engine';
 import {
   type Bus,
   type Channel,
@@ -1361,11 +1369,25 @@ const STUDIO_BANDED = new Set(
 
 /**
  * The plugins whose settings come in groups, each under its name (half: two side by side, where
- * there's room): what shapes the sound first, then what follows it.
+ * there's room): what shapes the sound first, then what follows it. A group with `when` shows only
+ * as the settings stand (a circuit's own settings, under that circuit).
  */
-const FACE_GROUPS: Record<string, { title: string; ids: string[]; half?: boolean }[]> = {
+const FACE_GROUPS: Record<
+  string,
+  { title: string; ids: string[]; half?: boolean; when?: (params: Record<string, number>) => boolean }[]
+> = {
   charcomp: [
     { title: 'Circuit', ids: ['circuit', 'threshold', 'ratio', 'attack', 'release', 'knee', 'detector'] },
+    {
+      title: 'Table',
+      ids: ['detTime', 'release2', 'curveTop'],
+      when: (p) => Math.round(paramValue('charcomp', p, 'circuit')) === 4,
+    },
+    {
+      title: 'Feedback',
+      ids: ['release2', 'cell', 'cellPower', 'cellFloor'],
+      when: (p) => Math.round(paramValue('charcomp', p, 'circuit')) === 5,
+    },
     { title: 'Output', ids: ['makeup', 'autoGain', 'saturation', 'limiter', 'limit', 'mix'] },
   ],
   limiter: [
@@ -1492,7 +1514,7 @@ const FACE_LABELS: Record<string, Record<string, string>> = {
 };
 
 /** A setting that does nothing as the others stand (a free delay's note, a synced one's time; the limit with the limiter off), drawn faint. */
-function dimmed(type: string, id: string, params: Record<string, number>): boolean {
+function dimmed(type: string, id: string, params: Record<string, number>, settings?: Record<string, string>): boolean {
   const v = (x: string) => paramValue(type, params, x);
   if (type === 'dualdelay') {
     const sync = v('sync') >= 0.5;
@@ -1500,9 +1522,15 @@ function dimmed(type: string, id: string, params: Record<string, number>): boole
     if (id.startsWith('note') || id.startsWith('groove')) return !sync;
   }
   if (type === 'charcomp') {
+    const circuit = Math.round(v('circuit'));
     if (id === 'limit') return v('limiter') < 0.5;
-    // (an FET hears its own peaks, an opto cell its power: neither has a choice of detector)
-    if (id === 'detector') return [1, 3].includes(Math.round(v('circuit')));
+    // (an FET and a Feedback circuit hear their own peaks, an opto cell its power: none has a choice of detector)
+    if (id === 'detector') return [1, 3, 5].includes(circuit);
+    // a Table with a song's own curve: the curve stands in for Ratio and Knee
+    const curve = circuit === 4 && tableCurve(settings?.curve) !== undefined;
+    if (id === 'ratio' || id === 'knee') return curve;
+    if (id === 'curveTop') return !curve;
+    if (id === 'cellPower') return Math.round(v('cell')) === 0;
   }
   if (type === 'multiband' || type === 'dyneq') {
     // a band that's switched off: its settings wait
@@ -1943,30 +1971,35 @@ export function PluginWindow() {
       {plugin.type === 'wow' && plugin.settings?.curve && <WowDrift target={target} plugin={plugin} />}
       {FACE_GROUPS[plugin.type] ? (
         <div className="face-groups">
-          {FACE_GROUPS[plugin.type]?.map((g) => (
-            <section key={g.title} className={`face-group${g.half ? ' half' : ''}`}>
-              <span className="label face-title">{g.title}</span>
-              <div className="face">
-                {g.ids.map((pid) => {
-                  const p = def.params.find((x) => x.id === pid);
-                  if (!p) return null;
-                  return (
-                    <div key={pid} className={`face-cell${dimmed(plugin.type, pid, plugin.params) ? ' dim' : ''}`}>
-                      <PluginSetting
-                        target={target}
-                        plugin={id}
-                        of={def.name}
-                        def={p}
-                        value={paramValue(def.type, plugin.params, pid)}
-                        color="var(--accent)"
-                        label={FACE_LABELS[plugin.type]?.[pid]}
-                      />
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          ))}
+          {FACE_GROUPS[plugin.type]
+            ?.filter((g) => !g.when || g.when(plugin.params))
+            .map((g) => (
+              <section key={g.title} className={`face-group${g.half ? ' half' : ''}`}>
+                <span className="label face-title">{g.title}</span>
+                <div className="face">
+                  {g.ids.map((pid) => {
+                    const p = def.params.find((x) => x.id === pid);
+                    if (!p) return null;
+                    return (
+                      <div
+                        key={pid}
+                        className={`face-cell${dimmed(plugin.type, pid, plugin.params, plugin.settings) ? ' dim' : ''}`}
+                      >
+                        <PluginSetting
+                          target={target}
+                          plugin={id}
+                          of={def.name}
+                          def={p}
+                          value={paramValue(def.type, plugin.params, pid)}
+                          color="var(--accent)"
+                          label={FACE_LABELS[plugin.type]?.[pid]}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            ))}
         </div>
       ) : (
         <div className="face">

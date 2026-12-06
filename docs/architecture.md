@@ -350,7 +350,16 @@ how the host renders it under "A bounce on the host" below.
   its render nothing comes in on it (`playsLive`, `capture.ts`): live MIDI, the Piano Roll's keys,
   Capture, recording and its audio input pass it over, and its Record and monitoring are off. When it
   plays live again its engines are sent empty clips for it (`engine.ts`), or the render would go on
-  under the live instrument.
+  under the live instrument. A freeze it didn't ask for (the agent's, the command line's, another
+  device's) is followed the same way: the host tells the studios with the song open (`freezing` on
+  the live channel), and a studio opening the song or back after a moment away asks what's under way
+  (`GET /api/projects/:id/freezes`). The header's line says the state first (frozen, out of date,
+  freezing and how far), never cut: what the track plays gives way.
+- **Old renders.** A render the song lets go of leaves its files in the same step (Undo brings it
+  back), and the host deletes the file a week after the song stops naming it (`host-renders.ts`: only
+  files it wrote as renders, listed in `data/audio/<song>/.renders.json`; swept as it starts and each
+  hour). An Undo or a revision brought back after that finds the render gone: the track plays live,
+  marked out of date, until it's frozen again.
 - **The agents** (docs/agent.md, "Frozen tracks"): `track_set`'s `freeze`, `stack`'s `freeze` and
   `unfreeze`, `holo freeze`. Every change that takes a frozen track out of date says so, and the agents
   are asked to freeze it again once they're done editing it.

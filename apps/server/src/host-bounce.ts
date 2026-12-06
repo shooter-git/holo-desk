@@ -26,6 +26,7 @@ import { type StemsBy, stemSongs } from '@holo/agent/edits';
 import { loaderFlags } from '@holo/host/node-flags';
 import { type AudioFile, newId, type Project } from '@holo/session';
 import type { ChildLike } from './agent/measure/runner.ts';
+import { noteRender } from './host-renders.ts';
 
 /** A bounce's file, named for when it was made and what it's of (as the studio's upload is). */
 export function bounceFileName(name: string, now = new Date(), ext: 'wav' | 'zip' = 'wav'): string {
@@ -199,14 +200,14 @@ export class HostBounces {
 
   /** A freeze of a song's track that's waiting or under way, if there is one. */
   freezeOf(project: string, track: string): BounceJob | null {
-    for (const job of this.jobs.values())
-      if (
-        job.project === project &&
-        job.freeze?.track === track &&
-        (job.state === 'waiting' || job.state === 'running')
-      )
-        return job;
-    return null;
+    return this.freezesOf(project).find((job) => job.freeze?.track === track) ?? null;
+  }
+
+  /** A song's freezes waiting or under way, oldest first. */
+  freezesOf(project: string): BounceJob[] {
+    return [...this.jobs.values()].filter(
+      (job) => job.project === project && job.freeze && (job.state === 'waiting' || job.state === 'running'),
+    );
   }
 
   /**
@@ -332,6 +333,8 @@ export class HostBounces {
       };
       job.file = now.file;
       job.path = `audio/${job.project}/${now.file}.wav`;
+      // (a render: deleted, a while after the song stops naming it, host-renders.ts)
+      noteRender(this.dataDir, job.project, now.file);
       job.seconds = seconds;
       job.state = 'done';
       job.finished = Date.now();

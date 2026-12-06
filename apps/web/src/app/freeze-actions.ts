@@ -126,6 +126,39 @@ async function landed(track: string, job: string, file: string | null): Promise<
   }
 }
 
+/**
+ * A freeze the host has under way for the open song, whoever asked (the agent, the command line,
+ * another device): followed here as this studio's own are, its track's header showing it. One this
+ * studio follows already is left as it is.
+ */
+export function followFreeze(track: string, job: string): void {
+  if (store.get().freezing[track]?.job === job) return;
+  void follow(track, job);
+}
+
+/** The open song's freezes under way on the host, followed (as the song opens, or the host is back). */
+async function catchUpFreezes(project: string): Promise<void> {
+  try {
+    const res = await fetch(`/api/projects/${encodeURIComponent(project)}/freezes`);
+    if (!res.ok) return;
+    const { jobs } = (await res.json()) as { jobs?: { track: string; id: string }[] };
+    if (store.get().project?.id !== project) return;
+    for (const j of jobs ?? []) followFreeze(j.track, j.id);
+  } catch {
+    // (out of reach a moment: the next time it's back, they're asked for again)
+  }
+}
+
+// as a song opens here, and whenever the host is back: what it has under way for it
+let caughtUp: string | null = null;
+store.subscribe(() => {
+  const s = store.get();
+  const key = s.connection === 'online' && s.project ? s.project.id : null;
+  if (key === caughtUp) return;
+  caughtUp = key;
+  if (key) void catchUpFreezes(key);
+});
+
 /** Stop a track's freeze under way (what the host had rendered goes). */
 export async function stopFreezing(track: string): Promise<void> {
   const job = store.get().freezing[track]?.job;
@@ -210,10 +243,17 @@ export function usePlaysRender(id: string | null | undefined): boolean {
 /** Why a frozen track's Record and monitoring do nothing, said on them. */
 export const FROZEN_INPUT = 'Frozen: it plays its render. Unfreeze it to record or monitor on it';
 
-/** A freeze's state in a few words (a header's sub-line, a strip's title). */
+/**
+ * A freeze's state in a word or two, for a header's line beside what the track plays (the snowflake
+ * says it's frozen): frozen, out of date, freezing (how far), or waiting to freeze.
+ */
 export function freezeWords(look: FreezeLook): string {
-  if (look.kind === 'freezing') return look.line && look.line !== 'freezing' ? `freezing (${look.line})` : 'freezing';
+  if (look.kind === 'freezing') {
+    if (look.line === 'waiting its turn') return 'waiting to freeze';
+    const pct = /(\d+)\s*%/.exec(look.line)?.[1];
+    return pct ? `freezing ${pct}%` : 'freezing';
+  }
   if (look.kind === 'fresh') return 'frozen';
-  if (look.kind === 'stale') return 'frozen, out of date';
+  if (look.kind === 'stale') return 'out of date';
   return '';
 }

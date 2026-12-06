@@ -564,7 +564,7 @@ const TrackRow = memo(function TrackRow({
   }
   const icons = show.trackIcons;
   const frozenWords = freezeWords(freeze);
-  const sub = `${track.kind === 'audio' ? inputLabel(track) : instrumentLabel(track.instrument)}${track.origin?.edited ? ' · edited' : ''}${frozenWords ? ` · ${frozenWords}` : ''}`;
+  const sub = `${track.kind === 'audio' ? inputLabel(track) : instrumentLabel(track.instrument)}${track.origin?.edited ? ' · edited' : ''}`;
   const rowClass = `track-row${selected ? ' selected' : ''}${icons ? '' : ' no-icon'}${track.inactive ? ' inactive' : ''}${track.stack ? ' in-stack' : ''}`;
   const nameField = (
     <input
@@ -628,7 +628,17 @@ const TrackRow = memo(function TrackRow({
         ) : (
           <>
             {name}
-            {!compact && !automationView && show.trackSub && <div className="sub">{sub}</div>}
+            {!compact && !automationView && show.trackSub && (
+              // (a frozen track's state first, never cut: how far a freeze has got, then what the track
+              // plays, shown only while there's room for them)
+              <div className="sub" title={frozenWords ? `${frozenWords} · ${sub}` : undefined}>
+                {frozenWords && <span className="sub-state">{frozenWords.replace(/ \d+%$/, '')}</span>}
+                {frozenWords && / \d+%$/.test(frozenWords) && (
+                  <span className="sub-more">{/ \d+%$/.exec(frozenWords)?.[0]}</span>
+                )}
+                <span className="sub-what">{frozenWords ? ` · ${sub}` : sub}</span>
+              </div>
+            )}
           </>
         )}
       </div>

@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { renderSession } from '@holo/engine';
@@ -76,6 +76,10 @@ describe('a freeze in the host’s queue', () => {
     expect(job?.freeze?.file).toEqual({ id, name: 'Pad (frozen).wav', seconds: 4.5, rate: 48000, channels: 2 });
     expect(job?.path).toBe(`audio/prj_freeze/${id}.wav`);
     expect(existsSync(input.part)).toBe(true);
+    // noted as a render, which the host deletes a while after the song stops naming it
+    expect(JSON.parse(readFileSync(join(dataDir, 'audio', 'prj_freeze', '.renders.json'), 'utf8'))).toEqual({
+      [id as string]: {},
+    });
     expect(bounces.busy()).toBe(false);
   });
 
@@ -237,7 +241,11 @@ describe('tracks frozen on the host', () => {
         payload: { tracks: [pad.id] },
       });
       const id = (next.json() as { jobs: { id: string }[] }).jobs[0]?.id;
+      // under way: listed for a studio that opens the song
+      const freezes = async () => (await app.inject({ method: 'GET', url: `/api/projects/${p.id}/freezes` })).json();
+      expect(await freezes()).toEqual({ jobs: [{ track: pad.id, id }] });
       expect((await app.inject({ method: 'DELETE', url: `/api/bounce-jobs/${id}` })).json()).toEqual({ stopped: true });
+      expect(await freezes()).toEqual({ jobs: [] });
       expect((await app.inject({ method: 'DELETE', url: '/api/bounce-jobs/bnc_nosuch' })).statusCode).toBe(404);
     } finally {
       await app.close();

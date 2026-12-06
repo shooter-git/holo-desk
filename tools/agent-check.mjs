@@ -10,7 +10,8 @@
 //   - a request: typed in the bar, it adds a track; the reply shows, the track is in the studio, and
 //     one Undo takes it out again;
 //   - freezing: the agent freezes a track (the host renders it), edits it, and freezes it again; the
-//     studio shows it frozen, and the song on the host has it frozen to its second render;
+//     studio shows it frozen, and the song on the host has it frozen to its second render (the first
+//     let go of);
 //   - a request while away: the studio's page is closed while the request works; its change is saved
 //     on the host, the reply waits, and the studio that comes back has both;
 //   - a reload of the page (a phone's browser does it by itself when the page takes too much memory):
@@ -192,7 +193,7 @@ const SCENARIOS = {
   /**
    * The agent freezes a track (rendered on the host, frozen to its render through the studio), edits it
    * (it plays live, out of date), and freezes it again: the studio shows it frozen, and the song on the
-   * host has it frozen to its second render, current.
+   * host has it frozen to its second render, current, the first let go of.
    */
   async freeze({ ctx, id }) {
     const page = await open(ctx, id);
@@ -203,13 +204,14 @@ const SCENARIOS = {
     await page.locator('.talk-page .reply', { hasText: 'Froze Glass' }).waitFor({ timeout: 120_000 });
     await page.locator('.track-row .chip.freeze.fresh').waitFor();
     await until(
-      'the song on the host never had Glass frozen to its second render, current',
+      'the song on the host never had Glass frozen to its second render, current, the first let go of',
       async () => {
         const song = await api(`/api/projects/${id}`);
         const glass = song.tracks.find((t) => t.name === 'Glass');
         const renders = (song.files ?? []).filter((f) => f.name === 'Glass (frozen).wav');
+        // (the first render let go of with the refreeze: only the second is listed)
         return (
-          renders.length === 2 && glass?.frozen?.file === renders[1]?.id && frozenState(song, glass.id) === 'fresh'
+          renders.length === 1 && glass?.frozen?.file === renders[0]?.id && frozenState(song, glass.id) === 'fresh'
         );
       },
       30_000,

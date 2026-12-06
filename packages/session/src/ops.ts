@@ -244,10 +244,15 @@ export function applyOp(project: Project, op: Op): Project {
       tracks.splice(settle(tracks, op.index ?? block?.end ?? tracks.length, track.stack), 0, track);
       return { ...project, tracks };
     }
-    case 'removeTrack':
-      if (!project.tracks.some((t) => t.id === op.track)) throw new OpError(`No track "${op.track}"`);
-      // (a stack goes with its last track)
-      return tidyStacks({ ...project, tracks: project.tracks.filter((t) => t.id !== op.track) });
+    case 'removeTrack': {
+      const gone = project.tracks.find((t) => t.id === op.track);
+      if (!gone) throw new OpError(`No track "${op.track}"`);
+      // (a stack goes with its last track; a frozen track's render, with the track)
+      return letGoRender(
+        tidyStacks({ ...project, tracks: project.tracks.filter((t) => t.id !== op.track) }),
+        gone.frozen?.file,
+      );
+    }
     case 'moveTrack': {
       const from = project.tracks.findIndex((t) => t.id === op.track);
       if (from < 0) throw new OpError(`No track "${op.track}"`);
@@ -488,10 +493,13 @@ export function applyOp(project: Project, op: Op): Project {
       if (!t) throw new OpError(`No track "${op.track}"`);
       if (!op.frozen) {
         if (!t.frozen) return project;
-        return mapTrack(project, op.track, (x) => {
-          const { frozen: _frozen, ...rest } = x;
-          return rest;
-        });
+        return letGoRender(
+          mapTrack(project, op.track, (x) => {
+            const { frozen: _frozen, ...rest } = x;
+            return rest;
+          }),
+          t.frozen.file,
+        );
       }
       const frozen = op.frozen;
       if (frozenKeyOf(project, op.track) !== frozen.key)
@@ -501,10 +509,11 @@ export function applyOp(project: Project, op: Op): Project {
           ? { ...project, files: [...(project.files ?? []), op.file] }
           : project;
       if (!withFile.files?.some((f) => f.id === frozen.file)) throw new OpError(`No file "${frozen.file}"`);
-      return mapTrack(withFile, op.track, (x) => ({
+      const next = mapTrack(withFile, op.track, (x) => ({
         ...x,
         frozen: { file: frozen.file, key: frozen.key, rate: frozen.rate },
       }));
+      return t.frozen && t.frozen.file !== frozen.file ? letGoRender(next, t.frozen.file) : next;
     }
     case 'setAutomation':
       return mapChannel(project, op.target, (c) => {
@@ -539,4 +548,17 @@ export function findTrack(project: Project, ref: string): Track | undefined {
     project.tracks.find((t) => t.name.toLowerCase() === lower) ??
     project.tracks.find((t) => t.name.toLowerCase().startsWith(lower))
   );
+}
+
+/**
+ * A frozen track's render let go (the track unfrozen, frozen again to another render, or gone): its
+ * entry leaves the song's files, unless something else in the song still names it (a region, a
+ * Sampler, another frozen track…). Undo brings it back with the rest of the song; the host deletes the
+ * file itself only once it has gone unused a good while (host-renders.ts).
+ */
+function letGoRender(project: Project, file: string | undefined): Project {
+  if (!file || !project.files?.some((f) => f.id === file)) return project;
+  const { files, ...rest } = project;
+  if (JSON.stringify(rest).includes(JSON.stringify(file))) return project;
+  return { ...project, files: (files ?? []).filter((f) => f.id !== file) };
 }

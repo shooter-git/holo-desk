@@ -1244,6 +1244,27 @@ a.btn {
   min-width: 0;
 }
 
+/* (a frozen track's state before what it plays, never cut: on one line, what doesn't fit beside it
+   (how far a freeze has got, the instrument's name with room for a few letters) wraps out of sight) */
+.track-row .sub:has(.sub-state) {
+  display: flex;
+  flex-wrap: wrap;
+  height: 1lh;
+}
+.track-row .sub:has(.sub-state) > span {
+  white-space: pre;
+}
+.track-row .sub-state,
+.track-row .sub-more {
+  flex: none;
+}
+.track-row .sub-what {
+  overflow: hidden;
+  min-width: 5em;
+  flex: 1 1 0;
+  text-overflow: ellipsis;
+}
+
 /* View › Track numbers: the track's place in the song, before its name */
 .track-row .name .num {
   display: inline-block;

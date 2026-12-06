@@ -408,7 +408,7 @@ export class AudioEngine {
       this.meters = new Float32Array(METERS_LENGTH);
       this.transport = new Float64Array(TRANSPORT_FLOATS);
       // (HO[LO] Engine renders ahead on its own threads, laid out by itself, from what it's sent)
-      this.stallsSeen = 0;
+      this.stallsSeen = this.ioStallsSeen = 0;
       // (and holds what it plays: nothing from the device's storage)
       this.setStreaming(null);
       this.post({ type: 'init', ring: null, meters: null, transport: null });
@@ -450,7 +450,7 @@ export class AudioEngine {
     // played live) on the audio thread
     const threads = shared ? aheadThreads() : 0;
     if (threads > 0) {
-      this.stallsSeen = 0;
+      this.stallsSeen = this.ioStallsSeen = 0;
       // (recordings from the device's storage, when this device plays them so: slots for every engine)
       const streams = this.streamsWanted(false);
       this.ahead = startAhead(
@@ -1994,7 +1994,7 @@ export class AudioEngine {
           ? {
               clips: this.streamSent.size,
               waits: counts.waits,
-              stalls: this.ahead.ioStalls(),
+              stalls: Math.max(0, this.ahead.ioStalls() - this.ioStallsSeen),
               failed: counts.failed,
             }
           : null,
@@ -2010,8 +2010,11 @@ export class AudioEngine {
   resetLoad(): void {
     this.post({ type: 'resetLoad' });
     this.stallsSeen = this.aheadNow()?.stalls ?? 0;
+    this.ioStallsSeen = this.ahead?.ioStalls() ?? 0;
   }
   private stallsSeen = 0;
+  /** The storage's stalls when the readings were last reset (Settings › Audio, Reset). */
+  private ioStallsSeen = 0;
 
   private songFrame(): number {
     return this.caughtUp() ? (this.transport[0] as number) - this.lookahead() : this.told.frame;

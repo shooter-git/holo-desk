@@ -581,8 +581,10 @@ function playback(now: number): Playback {
   const short = engine.mixLoudness().short;
   const state = watch.read(now, {
     load: Math.max(d.load, busiest),
-    // a block that overran, a block the song waited for (its threads weren't ready), the sound card running short
-    breaks: [d.overloads, d.ahead?.stalls ?? 0, shortfalls()],
+    // a block that overran, a block the song waited for (its threads weren't ready), the sound card
+    // running short, a block the song waited for while this device's storage was read (its recordings
+    // played from there)
+    breaks: [d.overloads, d.ahead?.stalls ?? 0, shortfalls(), d.stream?.stalls ?? 0],
     heard: engine.playing || (short !== null && short > HEARD_LUFS),
   });
   watched = { at: now, state };

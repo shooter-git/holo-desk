@@ -3,7 +3,9 @@
  * groove, in time with the song, or free in milliseconds), feedback into itself and a crossfeed into
  * the other side. The repeats pass a gentle high cut and low cut (one pole each, so each repeat is a
  * little darker and thinner than the one before), and any path's phase can be flipped. The mix is a
- * straight crossfade: 100% is the echoes alone, for a send.
+ * straight crossfade: 100% is the echoes alone, for a send. The low cut takes its high pass after
+ * its low pass has moved, which costs every pass a little level as well (1 − its coefficient: 0.05 dB
+ * at 80 Hz); Unity Low Cut takes it before, so what's above the cut passes whole.
  *
  * A time that changes (the tempo, a knob) glides to its new length rather than jumping, so it never
  * clicks; held still, it is a whole number of frames, so a repeat is read whole (reading between two
@@ -33,6 +35,8 @@ export interface DelayShape {
   lowcut: number;
   highcut: number;
   mix: number;
+  /** The low cut passes what's above it at full level (its high pass taken before its state moves). */
+  unity: boolean;
 }
 
 /** Dual Delay's settings at a tempo (seconds a quarter note), worked out once. */
@@ -54,6 +58,7 @@ export function delayShape(params: Record<string, number>, beatSeconds: number):
     lowcut: v('lowcut'),
     highcut: v('highcut'),
     mix: v('mix') / 100,
+    unity: v('lcUnity') >= 0.5,
   };
 }
 
@@ -169,7 +174,7 @@ export class DualDelay implements Effect {
       this.dR = toR;
     }
     const { bl, br, hc, lc, glide, size } = this;
-    const { fbL, fbR, xLR, xRL, mix } = s;
+    const { fbL, fbR, xLR, xRL, mix, unity } = s;
     let { dL, dR, lpL, lpR, hpL, hpR, w } = this;
     for (let i = 0; i < n; i++) {
       if (dL !== toL) dL = Math.abs(toL - dL) < 1e-3 ? toL : dL + (toL - dL) * glide;
@@ -178,10 +183,20 @@ export class DualDelay implements Effect {
       const yr = this.read(br, w, dR);
       lpL += (yl - lpL) * hc;
       lpR += (yr - lpR) * hc;
-      hpL += (lpL - hpL) * lc;
-      hpR += (lpR - hpR) * lc;
-      const el = lpL - hpL;
-      const er = lpR - hpR;
+      let el: number;
+      let er: number;
+      if (unity) {
+        // the high pass before the low cut's own low pass moves on
+        el = lpL - hpL;
+        er = lpR - hpR;
+        hpL += el * lc;
+        hpR += er * lc;
+      } else {
+        hpL += (lpL - hpL) * lc;
+        hpR += (lpR - hpR) * lc;
+        el = lpL - hpL;
+        er = lpR - hpR;
+      }
       const a = l[i] as number;
       const b = r[i] as number;
       bl[w] = a + fbL * el + xRL * er;

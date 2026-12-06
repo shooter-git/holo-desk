@@ -60,7 +60,9 @@ export const plugins: Tool = {
         text: [
           `${def.type} (${def.name}, ${def.kind === 'midi' ? 'MIDI effect' : `audio effect, ${def.category}`}${def.sidechain ? ', side chain' : ''}${def.scope ? ', readings' : ''}): ${def.description}`,
           ...(TEXT_SETTINGS[def.type] ? [`  settings: ${TEXT_SETTINGS[def.type]}`] : []),
-          ...def.params.map((p) => `  ${paramLine(p)}  ${p.name}`),
+          ...def.params.map(
+            (p) => `  ${paramLine(p)}  ${p.name}${p.hidden ? ' (not on its face: for an exact sound)' : ''}`,
+          ),
           // (a preset is its settings: what it leaves out stays at the default)
           ...(def.presets ?? []).map(
             (pr) =>
@@ -104,7 +106,11 @@ function sidechainName(project: Project, p: Plugin): string | undefined {
 const pluginText = (p: Plugin, project?: Project): string => {
   const def = pluginDef(p.type);
   const values = def
-    ? def.params.map((d) => `${d.id}=${formatParam(d, p.params[d.id] ?? d.default)}`).join(', ')
+    ? def.params
+        // (an exact sound's values only where a song gives them)
+        .filter((d) => !d.hidden || (p.params[d.id] ?? d.default) !== d.default)
+        .map((d) => `${d.id}=${formatParam(d, p.params[d.id] ?? d.default)}`)
+        .join(', ')
     : Object.entries(p.params)
         .map(([k, v]) => `${k}=${v}`)
         .join(', ');
@@ -458,6 +464,8 @@ function laneParam(project: Project, target: ChannelRef, spec: string): string {
   const param =
     def?.params.find((p) => p.id === id) ?? def?.params.find((p) => p.name.toLowerCase() === id.toLowerCase());
   if (def && !param) throw new ToolError(`${def.name} has no "${id}": ${def.params.map((p) => p.id).join(', ')}`);
+  if (param?.hidden)
+    throw new ToolError(`${def?.name}'s ${param.id} is an exact sound's value: set it with fx, it has no lane`);
   return `fx:${plugin.id}:${param?.id ?? id}`;
 }
 

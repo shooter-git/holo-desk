@@ -367,11 +367,44 @@ class Gate implements Effect {
   }
 }
 
+/** A one-pole's coefficient to go nine tenths of the way (1 − e^−2.3) in `ms`; at once for none. */
+function ninety(ms: number, sr: number): number {
+  return ms > 0 ? 1 - Math.exp(-2300 / (ms * sr)) : 1;
+}
+
+/** A soft knee of `knee` dB as Follower mode's factor: its gain starts to fall at the ceiling over it. */
+function kneeFactor(knee: number): number {
+  return knee > 0 ? 10 ** (knee / 40) : 1;
+}
+
+/** followerGain with the knee as its factor (1: hard). */
+function followGain(level: number, ceiling: number, k: number): number {
+  const hard = level > ceiling ? ceiling / level : 1;
+  if (k <= 1 || level * k <= ceiling) return hard;
+  const s = 1 - ceiling / (k * level);
+  return Math.min(hard, 1 - s * s);
+}
+
+/**
+ * The Limiter's Follower curve: the gain a held level (linear) asks for under a ceiling. With a soft
+ * knee of `knee` dB, the gain starts to fall half the knee below the ceiling, as 1 − (1 − c / (k ·
+ * level))² with k = 10^(knee / 40), and never lets more than the ceiling through; with none it's
+ * the ceiling over the level, above it.
+ */
+export function followerGain(level: number, ceiling: number, knee: number): number {
+  return followGain(level, ceiling, kneeFactor(knee));
+}
+
 /**
  * Look-ahead limiter: the gain needed over the next few milliseconds, reached smoothly in time. With
  * a soft knee (dB wide) a peak starts to be held back half the knee below the ceiling, along a
  * quadratic curve that meets the ceiling half the knee above it; with none, only what passes the
  * ceiling is (as it always was).
+ *
+ * Follower mode: the level rises with a peak at once and falls over Fall, the gain it asks for
+ * (followerGain) is eased toward over Attack and back over Release (each the time to go nine tenths
+ * of the way), and the sound comes out the whole look-ahead late; what still passes the ceiling is
+ * clipped there.
  */
 class Limiter implements Effect {
   gr = 0;
@@ -381,6 +414,14 @@ class Limiter implements Effect {
   private kneeFrom = 0.89;
   private input = 1;
   private look = 0;
+  private follower = false;
+  /** Follower mode: the held level, and its fall, the gain's attack and release as one-pole coefficients. */
+  private level = 0;
+  private fall = 0;
+  private fAtt = 1;
+  private fRel = 1;
+  /** Follower mode's soft knee, as kneeFactor. */
+  private softK = 1;
   private dl = new Ring(1);
   private dr = new Ring(1);
   /** The gain each of the last `look` + 1 frames asks for, and the frames whose gain still counts (a monotonic queue): rings with a mask each. */
@@ -421,6 +462,11 @@ class Limiter implements Effect {
     }
     this.rel = Math.exp(-1 / ((v('release') / 1000) * sr));
     this.att = Math.exp(-1 / (look / 3));
+    this.follower = Math.round(v('mode')) === 1;
+    this.fall = ninety(v('fall'), sr);
+    this.fAtt = ninety(v('attack'), sr);
+    this.fRel = ninety(v('release'), sr);
+    this.softK = kneeFactor(this.knee);
   }
   /** The gain a peak asks for on the soft knee. */
   private soft(peak: number): number {
@@ -433,9 +479,14 @@ class Limiter implements Effect {
   }
   /** The look-ahead: the sound comes out this many frames late (none in Low Latency Mode). */
   get latency(): number {
-    return this.host.lowLatency ? 0 : this.look - 1;
+    if (this.host.lowLatency) return 0;
+    return this.follower ? this.look : this.look - 1;
   }
   process(l: Float32Array, r: Float32Array, n: number): void {
+    if (this.follower) {
+      this.processFollower(l, r, n);
+      return;
+    }
     if (this.host.lowLatency) {
       this.processNow(l, r, n);
       return;
@@ -498,11 +549,47 @@ class Limiter implements Effect {
     }
     this.gr = 20 * Math.log10(Math.max(minG, 1e-6));
   }
+  /** Follower mode: the gain follows a held level, and the sound is the look-ahead late (not in Low Latency Mode). */
+  private processFollower(l: Float32Array, r: Float32Array, n: number): void {
+    const { dl, dr, input, fall, fAtt, fRel, softK } = this;
+    const c = this.ceiling;
+    // (a frame `look` back is `look` + 1 reads after its write)
+    const back = this.host.lowLatency ? 0 : this.look + 1;
+    let { gain, level } = this;
+    let minG = 1;
+    for (let i = 0; i < n; i++) {
+      const a = (l[i] as number) * input;
+      const b = (r[i] as number) * input;
+      const peak = Math.max(Math.abs(a), Math.abs(b));
+      level = peak > level ? peak : level + (peak - level) * fall;
+      const target = followGain(level, c, softK);
+      gain += (target - gain) * (target >= gain ? fRel : fAtt);
+      if (gain < minG) minG = gain;
+      let ya = a;
+      let yb = b;
+      if (back) {
+        dl.write(a);
+        dr.write(b);
+        dl.peek(back);
+        dr.peek(back);
+        ya = dl.out;
+        yb = dr.out;
+      }
+      ya *= gain;
+      yb *= gain;
+      l[i] = ya > c ? c : ya < -c ? -c : ya;
+      r[i] = yb > c ? c : yb < -c ? -c : yb;
+    }
+    this.gain = gain;
+    this.level = level < 1e-20 ? 0 : level;
+    this.gr = 20 * Math.log10(Math.max(minG, 1e-6));
+  }
 
   reset(): void {
     this.dl.clear();
     this.dr.clear();
     this.gain = 1;
+    this.level = 0;
   }
 }
 

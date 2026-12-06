@@ -231,6 +231,24 @@ describe('automation', () => {
     project = applyOp(project, { op: 'setAutomation', target: track.id, param: 'volume', points: [] });
     expect(project.tracks[0]?.channel.automation).toEqual([]);
   });
+
+  it("leaves an exact sound's values out of the lanes, but not the knobs beside them", async () => {
+    const { applyOp, automationTargets, newPlugin, pluginDef } = await import('../src/index.ts');
+    let project = newProject('Exact');
+    const track = project.tracks[0];
+    if (!track) throw new Error('no track');
+    const eq = newPlugin('studioeq');
+    project = applyOp(project, { op: 'addPlugin', target: track.id, slot: 'inserts', plugin: eq });
+    const targets = automationTargets(project, project.tracks[0]?.channel ?? track.channel).map((t) => t.param);
+    expect(targets).toContain(`fx:${eq.id}:lcFreq`);
+    expect(targets).not.toContain(`fx:${eq.id}:lcS1F`);
+    const hidden = pluginDef('studioeq')?.params.filter((p) => p.hidden) ?? [];
+    expect(hidden.map((p) => p.id)).toEqual(
+      ['lc', 'hc'].flatMap((c) => [1, 2, 3, 4].flatMap((s) => [`${c}S${s}F`, `${c}S${s}Q`])),
+    );
+    // (and each, at its default, gives the slope's own section)
+    expect(hidden.filter((p) => p.id.endsWith('F')).every((p) => p.default === 0)).toBe(true);
+  });
 });
 
 describe('audio tracks', () => {

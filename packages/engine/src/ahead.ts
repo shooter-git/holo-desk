@@ -29,8 +29,10 @@ import {
   METER_FLOATS,
   METER_STRIPS,
   type SampleFrames,
+  type StreamSpec,
   type ToWorklet,
 } from './protocol.ts';
+import { streamMemory } from './stream.ts';
 
 export const AHEAD_BLOCK = 128;
 /** Workers at most. */
@@ -53,6 +55,9 @@ const C_LEADER = 1;
 const C_STALLS = 2;
 const C_SLOTS = 3;
 const C_LEAD = 4;
+/** Workers waiting for a page from the device's storage now (stream.ts), and the stalls that waiting caused. */
+const C_IO_WAITING = 5;
+const C_IO_STALLS = 6;
 const C_DONE = 8;
 const C_PROGRESS = C_DONE + AHEAD_MAX_WORKERS;
 const C_HEADERS = C_PROGRESS + METER_CHANNELS;
@@ -243,9 +248,27 @@ export class AheadLink {
   stall(): void {
     Atomics.add(this.ctl, C_STALLS, 1);
   }
-  /** Blocks the audio thread had to play silence for, waiting. */
+  /** Blocks the audio thread had to play silence for, waiting for the workers to play them. */
   stalls(): number {
     return Atomics.load(this.ctl, C_STALLS);
+  }
+  /** A worker starts or stops waiting for a page from the device's storage. */
+  ioWaiting(on: boolean): void {
+    Atomics.add(this.ctl, C_IO_WAITING, on ? 1 : -1);
+  }
+  /** Whether a worker waits for a page from the device's storage now. */
+  ioWaits(): boolean {
+    return Atomics.load(this.ctl, C_IO_WAITING) > 0;
+  }
+  ioStall(): void {
+    Atomics.add(this.ctl, C_IO_STALLS, 1);
+  }
+  /**
+   * Blocks the audio thread had to play silence for while the device's storage was read: counted
+   * apart from the workers being late, as moving strips between workers wouldn't help.
+   */
+  ioStalls(): number {
+    return Atomics.load(this.ctl, C_IO_STALLS);
   }
   load(worker: number): number {
     return this.flt[this.loadAt + worker] as number;
@@ -748,20 +771,43 @@ export class AheadPool {
   /** When the strips last moved (ms). */
   private moved = Number.NEGATIVE_INFINITY;
 
-  /** `rate`: the engines' sample rate (how many blocks pass between two looks at the layout). */
-  constructor(count: number, start: (spec: AheadSpec) => AheadThread, rate = 48000) {
+  /** Recordings played from the device's storage: the slots the engines read them through (none: held). */
+  readonly stream: StreamSpec | null;
+
+  /**
+   * `rate`: the engines' sample rate (how many blocks pass between two looks at the layout).
+   * `stream`: slots for recordings played from the device's storage (stream.ts): the audio
+   * thread's, each worker's, and the frames a worker reads ahead.
+   */
+  constructor(
+    count: number,
+    start: (spec: AheadSpec) => AheadThread,
+    rate = 48000,
+    stream?: { audio: number; worker: number; ahead: number },
+  ) {
     this.count = count;
     this.rate = rate;
     this.control = aheadControl();
     this.edges = aheadRoom(64);
     this.data = aheadData(this.edges);
     this.link = new AheadLink(this.control, this.data, this.edges);
+    this.stream =
+      stream && count > 0
+        ? streamMemory([stream.audio, ...Array.from({ length: count }, () => stream.worker)], stream.ahead)
+        : null;
     this.threads = Array.from({ length: count }, (_, self) => start(this.spec(self)));
   }
 
   /** What an engine needs to take part: the audio thread's is -1. */
   spec(self: number): AheadSpec {
-    return { control: this.control, data: this.data, edges: this.edges, workers: this.count, self };
+    return {
+      control: this.control,
+      data: this.data,
+      edges: this.edges,
+      workers: this.count,
+      self,
+      ...(this.stream ? { stream: this.stream } : {}),
+    };
   }
 
   /** A message to every worker (the audio thread gets the same, in the same order). */
@@ -993,6 +1039,11 @@ export class AheadPool {
   stalls(): number {
     return this.link.stalls();
   }
+
+  /** Blocks it waited (and played silence) while the device's storage was read. */
+  ioStalls(): number {
+    return this.link.ioStalls();
+  }
 }
 
 // ---- running it ----
@@ -1064,13 +1115,19 @@ export class AheadPlayer {
     const k = this.block;
     const link = this.link;
     const waiting = this.preroll > k && !link.ready(this.preroll, this.workers);
-    if (waiting || !link.ready(k, this.workers) || !this.inbox.applyUpTo(this.core, link.messages(k))) {
+    const ready = !waiting && link.ready(k, this.workers) && this.inbox.applyUpTo(this.core, link.messages(k));
+    // (a track this thread plays itself, from the device's storage: its pages for the block first)
+    const io = ready && !this.core.streamReady();
+    if (!ready || io) {
       out0.fill(0);
       out1.fill(0);
       // (the wait before the first block is the workers starting, a song's start its pre-roll, and a
       // wait while stopped, the song loading, silence anyway: not stalls)
       if (k > 0 && !waiting && this.core.isPlaying) {
-        link.stall();
+        // a worker waiting on the device's storage is no reason to move strips (AheadPool.check):
+        // counted apart, and the lead goes deeper all the same
+        if (io || link.ioWaits()) link.ioStall();
+        else link.stall();
         link.setLead(link.lead() + 8);
         this.quiet = 0;
       }

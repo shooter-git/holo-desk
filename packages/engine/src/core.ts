@@ -78,6 +78,7 @@ import {
 } from './protocol.ts';
 import { REED_PRESETS, ReedSynth } from './reeds.ts';
 import { Sampler } from './sampler.ts';
+import { StreamPool, streamPageFrames } from './stream.ts';
 import { STRUCK_PRESETS, StruckSynth } from './struck.ts';
 import { Synth } from './synth.ts';
 import { WIND_PRESETS, WindSynth } from './wind.ts';
@@ -847,6 +848,17 @@ interface PartRuntime {
   until: number;
 }
 
+/** A clip's audio played from the device's storage: the store's number for its file, its frames, channels, and frames a page. */
+interface StreamedClip {
+  file: number;
+  frames: number;
+  channels: number;
+  pageFrames: number;
+}
+
+/** Frames of the song asked for ahead at a time, across every track, before the next stretch (nearest first). */
+const FETCH_STEP = 8192;
+
 class TrackNode extends Strip {
   clips: ClipSpec[] = [];
   /** The first clip not yet past (the clips are in order and don't overlap), and the song frame it was found for. */
@@ -1044,6 +1056,12 @@ export class EngineCore implements Host {
   private audio = new Map<string, SampleFrames[]>();
   /** What one step is worth in each buffer held as 16-bit (every one of them, and no buffer of floats). */
   private audioScale = new Map<string, number>();
+  /** Audio for clips played from the device's storage (stream.ts), by key: never also held. */
+  private streams = new Map<string, StreamedClip>();
+  /** This engine's share of the slots they're read through (rendering ahead with them only). */
+  private stream: StreamPool | null = null;
+  /** The pages ahead to be asked for at the next block, not a few blocks on (the song moved, or what it plays did). */
+  private fetchSoon = false;
   /** Convolution Reverb responses, prepared, by key. */
   private impulses = new Map<string, PreparedImpulse>();
   /** Performance instruments' sample files, by instrument and file index. */
@@ -1216,6 +1234,16 @@ export class EngineCore implements Host {
             }
           : null;
         if (this.split) this.planSplit();
+        this.stream = a?.stream ? new StreamPool(a.stream, a.self) : null;
+        if (this.stream && this.split) {
+          const link = this.split.link;
+          this.stream.waiting = (on) => link.ioWaiting(on);
+          this.stream.waited = (ms) => {
+            this.waited += ms;
+            this.ioWaited += ms;
+          };
+          this.stream.clock = () => (this.clock ? this.clock() : 0);
+        }
         break;
       }
       case 'ahead':
@@ -1249,10 +1277,26 @@ export class EngineCore implements Host {
         this.meterSpans = msg.meters ?? [];
         break;
       case 'audio': {
+        this.unstream(msg.key);
         this.audio.set(msg.key, msg.channels);
         const first = msg.channels[0];
         if (first instanceof Int16Array) this.audioScale.set(msg.key, msg.scale ?? sampleScale(first));
         else this.audioScale.delete(msg.key);
+        break;
+      }
+      case 'stream': {
+        // (in place of the audio held under the key: its scale too, or the floats would play at a 16-bit step's)
+        this.audio.delete(msg.key);
+        this.audioScale.delete(msg.key);
+        const was = this.streams.get(msg.key);
+        if (was && was.file !== msg.file) this.stream?.forget(was.file);
+        this.streams.set(msg.key, {
+          file: msg.file,
+          frames: msg.frames,
+          channels: msg.channels,
+          pageFrames: streamPageFrames(msg.channels),
+        });
+        this.fetchSoon = true;
         break;
       }
       case 'impulse': {
@@ -1264,6 +1308,7 @@ export class EngineCore implements Host {
       case 'forgetAudio':
         this.audio.delete(msg.key);
         this.audioScale.delete(msg.key);
+        this.unstream(msg.key);
         break;
       case 'forgetImpulse':
         // (the studio lets one go once no plugin plays it: a plugin that still did keeps its own copy)
@@ -1292,6 +1337,7 @@ export class EngineCore implements Host {
         }
         t.nextClips = null;
         this.swapClips(t, msg.clips, fade, this.frames, this.pos);
+        this.fetchSoon = true;
         break;
       }
       case 'plans': {
@@ -1378,6 +1424,7 @@ export class EngineCore implements Host {
           if (msg.record && t.input?.record) this.beginCapture(t);
         }
         this.timeAfresh();
+        this.fetchSoon = true;
         break;
       case 'stop':
         this.lastCmd = msg.cmd ?? this.lastCmd;
@@ -1391,6 +1438,7 @@ export class EngineCore implements Host {
           this.finishCapture(t);
           if (t.part) t.part.voices = [];
         }
+        this.fetchSoon = true;
         break;
       case 'locate':
         this.lastCmd = msg.cmd ?? this.lastCmd;
@@ -1405,9 +1453,11 @@ export class EngineCore implements Host {
         this.pos = msg.frame;
         this.countInTo = 0;
         this.clickFrom = this.pos - 1;
+        this.fetchSoon = true;
         break;
       case 'cycle':
         this.cycle = { on: msg.on, start: msg.start, end: msg.end, wrap: msg.wrap ?? false };
+        this.fetchSoon = true;
         break;
       case 'metronome':
         this.metronome = msg.on;
@@ -2190,13 +2240,40 @@ export class EngineCore implements Host {
       if (clip.end <= at) continue;
       if (clip.start >= end) break;
       const L = this.audio.get(clip.key)?.[0];
-      if (!L) continue;
+      if (!L) {
+        const s = this.streams.get(clip.key);
+        if (s) this.streamSound(clip, s, at, end, out);
+        continue;
+      }
       const gain = this.clipGain(clip);
       const f1 = Math.min(end, clip.end);
       for (let f = Math.max(at, clip.start); f < f1; f++) {
         const i = clip.source + (f - clip.start);
         if (i >= 0 && i < L.length) out[f - at] = (L[i] as number) * gain;
       }
+    }
+  }
+
+  /** soundOf's read of a clip played from the device's storage: the same frames at the same gain, a page at a time. */
+  private streamSound(clip: ClipSpec, s: StreamedClip, at: number, end: number, out: Float32Array): void {
+    const pool = this.stream;
+    if (!pool) return;
+    const gain = this.clipGain(clip);
+    // (the frames the recording has: i from 0 to its length)
+    const lo = Math.max(at, clip.start, clip.start - clip.source);
+    const hi = Math.min(end, clip.end, clip.start - clip.source + s.frames);
+    const data = pool.data;
+    const pf = s.pageFrames;
+    for (let fa = lo; fa < hi; ) {
+      const i0 = clip.source + (fa - clip.start);
+      const page = Math.floor(i0 / pf);
+      const fb = Math.min(hi, fa + ((page + 1) * pf - i0));
+      const where = pool.need(s.file, page);
+      if (where >= 0) {
+        const shift = where - page * pf;
+        for (let f = fa; f < fb; f++) out[f - at] = (data[clip.source + (f - clip.start) + shift] as number) * gain;
+      } else if (where === -1) pool.missed();
+      fa = fb;
     }
   }
 
@@ -2256,16 +2333,20 @@ export class EngineCore implements Host {
       if (clip.end <= song) continue;
       const data = this.audio.get(clip.key);
       const L = data?.[0];
-      if (!L) continue;
+      if (!L) {
+        const s = this.streams.get(clip.key);
+        if (s) this.streamSpan(t, clip, s, slot, out, song, songEnd, fade, tailDone, entering);
+        continue;
+      }
       const R = data[1] ?? L;
       const f0 = Math.max(song, clip.start);
       const f1 = Math.min(songEnd, clip.end);
       // a ramp where it cuts into its recording (a patch's: where the recording itself would be cut),
       // none where it meets the next piece of the same region
-      const whole = clip.base === undefined ? L : this.audio.get(clip.base)?.[0];
+      const whole = clip.base === undefined ? L.length : this.recordingLength(clip.base);
       const from = clip.base === undefined ? clip.source : (clip.at as number);
       const cutIn = !clip.seamIn && from > 0;
-      const cutOut = !clip.seamOut && (!whole || from + (clip.end - clip.start) < whole.length);
+      const cutOut = !clip.seamOut && (whole === undefined || from + (clip.end - clip.start) < whole);
       const gain = this.clipGain(clip);
       for (let f = f0; f < f1; f++) {
         const i = clip.source + (f - clip.start);
@@ -2298,6 +2379,215 @@ export class EngineCore implements Host {
         t.r[o] = (t.r[o] as number) + (R[i] as number) * g;
       }
     }
+  }
+
+  /**
+   * clipSpan's read of a clip played from the device's storage: the same frames through the same
+   * gains, in the same order, a page at a time. A worker waits for a page not there yet; the audio
+   * thread made sure of its pages before the block (streamReady), and counts one missing.
+   */
+  private streamSpan(
+    t: TrackNode,
+    clip: ClipSpec,
+    s: StreamedClip,
+    slot: number,
+    out: number,
+    song: number,
+    songEnd: number,
+    fade: number,
+    tailDone: number,
+    entering: boolean,
+  ): void {
+    const pool = this.stream;
+    if (!pool) return;
+    // (the frames the recording has: i from 0 to its length)
+    const f0 = Math.max(song, clip.start, clip.start - clip.source);
+    const f1 = Math.min(songEnd, clip.end, clip.start - clip.source + s.frames);
+    if (f1 <= f0) return;
+    const whole = clip.base === undefined ? s.frames : this.recordingLength(clip.base);
+    const from = clip.base === undefined ? clip.source : (clip.at as number);
+    const cutIn = !clip.seamIn && from > 0;
+    const cutOut = !clip.seamOut && (whole === undefined || from + (clip.end - clip.start) < whole);
+    const gain = this.clipGain(clip);
+    const data = pool.data;
+    const pf = s.pageFrames;
+    for (let fa = f0; fa < f1; ) {
+      const i0 = clip.source + (fa - clip.start);
+      const page = Math.floor(i0 / pf);
+      const fb = Math.min(f1, fa + ((page + 1) * pf - i0));
+      const where = pool.need(s.file, page);
+      if (where < 0) {
+        if (where === -1) pool.missed();
+        fa = fb;
+        continue;
+      }
+      // (a page's left channel, then its right: the frame i of the recording is at i + shift)
+      const lShift = where - page * pf;
+      const rShift = s.channels > 1 ? lShift + pf : lShift;
+      for (let f = fa; f < fb; f++) {
+        const i = clip.source + (f - clip.start);
+        let g = gain;
+        const fromStart = f - clip.regionStart;
+        const toEnd = clip.regionEnd - f;
+        if (fromStart < clip.fadeIn) g *= fromStart / clip.fadeIn;
+        if (toEnd < clip.fadeOut) g *= toEnd / clip.fadeOut;
+        const a = f - clip.start;
+        const b = clip.end - f;
+        if (cutIn && a < DECLICK) g *= a / DECLICK;
+        if (cutOut && b < DECLICK) g *= b / DECLICK;
+        const o = out + (f - song);
+        if (fade !== 0) {
+          const k = this.blockFrame + o - t.fadeStart + 1;
+          const x = k <= 0 ? 0 : k >= t.fadeLength ? 1 : k / t.fadeLength;
+          g *= fade > 0 ? x : 1 - x;
+        }
+        if (slot === 2) g *= 1 - (tailDone + (f - song) + 1) / this.transportFade;
+        else if (entering && clip.start < this.enterSong && f >= this.enterSong) {
+          const k = f - this.enterSong + 1;
+          if (k < this.transportFade && this.blockFrame + o < this.enterEnd) g *= k / this.transportFade;
+        }
+        t.l[o] = (t.l[o] as number) + (data[i + lShift] as number) * g;
+        t.r[o] = (t.r[o] as number) + (data[i + rShift] as number) * g;
+      }
+      fa = fb;
+    }
+  }
+
+  /** A recording's length in frames, held or played from the device's storage (undefined: neither). */
+  private recordingLength(key: string): number | undefined {
+    const held = this.audio.get(key)?.[0];
+    return held ? held.length : this.streams.get(key)?.frames;
+  }
+
+  /** A key's audio is no longer played from the device's storage: its pages let go of. */
+  private unstream(key: string): void {
+    const s = this.streams.get(key);
+    if (!s) return;
+    this.streams.delete(key);
+    this.stream?.forget(s.file);
+  }
+
+  /**
+   * For each page of the clips in `clips` played from the device's storage over the song's frames
+   * [from, to): `check`, whether every one is there (each one that isn't asked for), else asked for
+   * ahead, until there's no room (false). `ordered`: the clips are in time order, none overlapping
+   * the next (a track's), so the first that matters is found by halving.
+   */
+  private pagesOver(clips: ClipSpec[] | null, from: number, to: number, check: boolean, ordered = true): boolean {
+    if (!clips?.length || to <= from) return true;
+    const pool = this.stream as StreamPool;
+    let c = 0;
+    if (ordered) {
+      let lo = 0;
+      let hi = clips.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if ((clips[mid] as ClipSpec).end <= from) lo = mid + 1;
+        else hi = mid;
+      }
+      c = lo;
+    }
+    let ok = true;
+    for (; c < clips.length; c++) {
+      const clip = clips[c] as ClipSpec;
+      if (clip.start >= to) break;
+      if (clip.end <= from) continue;
+      const s = this.streams.get(clip.key);
+      if (!s) continue;
+      const i0 = Math.max(0, clip.source + (Math.max(from, clip.start) - clip.start));
+      const i1 = Math.min(s.frames, clip.source + (Math.min(to, clip.end) - clip.start));
+      if (i1 <= i0) continue;
+      const last = Math.floor((i1 - 1) / s.pageFrames);
+      for (let p = Math.floor(i0 / s.pageFrames); p <= last; p++) {
+        if (!check) {
+          if (!pool.fetch(s.file, p)) return false;
+        } else if (pool.ready(s.file, p) === -1) ok = false;
+      }
+    }
+    return ok;
+  }
+
+  /**
+   * Rendering ahead with recordings from the device's storage: the pages ahead of where this engine
+   * plays its tracks' clips, asked for nearest first, a step at a time across the tracks, until its
+   * share of the slots is full. Ahead of the song as it plays (and where it goes around a cycle,
+   * and what the transport's tail plays out); stopped, a little of where it would start.
+   */
+  private fetchAhead(): void {
+    const pool = this.stream;
+    this.fetchSoon = false;
+    if (!pool || pool.ahead <= 0) return;
+    const c = this.cycle;
+    const cyc = c.on && c.end > c.start;
+    const reach = this.playing ? pool.ahead : Math.ceil(pool.ahead / 4);
+    const a0 = this.pos;
+    let a1 = a0 + reach;
+    let b0 = 0;
+    let b1 = 0;
+    if (cyc && (!this.playing || (a0 < c.end && a1 > c.end))) {
+      b0 = c.start;
+      b1 = c.start + (this.playing ? a1 - c.end : reach);
+      // (what plays past the cycle's end fades out over the transport's fade, as the start fades in)
+      if (this.playing) a1 = c.end + this.transportFade;
+    }
+    if (this.tailLeft > 0)
+      for (const t of this.trackOrder)
+        if (this.playsSong(t) && !this.pagesOver(t.tailClips, this.tailSong, this.tailSong + this.tailLeft, false))
+          return;
+    const span = Math.max(a1 - a0, b1 - b0);
+    for (let w = 0; w < span; w += FETCH_STEP) {
+      for (const t of this.trackOrder) {
+        if (!this.playsSong(t)) continue;
+        const x0 = a0 + w;
+        const x1 = Math.min(a1, x0 + FETCH_STEP);
+        if (
+          x1 > x0 &&
+          !(
+            this.pagesOver(t.clips, x0, x1, false) &&
+            this.pagesOver(t.oldClips, x0, x1, false) &&
+            this.pagesOver(t.nextClips, x0, x1, false)
+          )
+        )
+          return;
+        const y0 = b0 + w;
+        const y1 = Math.min(b1, y0 + FETCH_STEP);
+        if (y1 > y0 && !(this.pagesOver(t.clips, y0, y1, false) && this.pagesOver(t.nextClips, y0, y1, false))) return;
+      }
+    }
+  }
+
+  /**
+   * Rendering ahead, the audio thread: whether the pages the next block plays from the device's
+   * storage are there, for tracks it plays itself (one numbered past the workers' room, or where a
+   * side chain keeps it). The audio thread never waits: short of one, the block isn't played (the
+   * song waits, a stall of the storage's), and what's missing is asked for.
+   */
+  streamReady(): boolean {
+    const pool = this.stream;
+    const sp = this.split;
+    if (!pool || !this.streams.size || !sp || sp.self >= 0) return true;
+    if (!this.playing && this.tailLeft <= 0) return true;
+    pool.tick = this.tick + 1;
+    const n = AHEAD_BLOCK;
+    const c = this.cycle;
+    const cyc = this.playing && c.on && c.end > c.start;
+    let ok = true;
+    for (const t of this.trackOrder) {
+      if (t.role !== ROLE_OWN) continue;
+      if (this.playing) {
+        ok = this.pagesOver(t.clips, this.pos, this.pos + n, true) && ok;
+        ok = this.pagesOver(t.oldClips, this.pos, this.pos + n, true) && ok;
+        ok = this.pagesOver(t.nextClips, this.pos, this.pos + n, true) && ok;
+      }
+      if (cyc) {
+        ok = this.pagesOver(t.clips, c.start, c.start + n, true) && ok;
+        ok = this.pagesOver(t.nextClips, c.start, c.start + n, true) && ok;
+        // (what plays on past the end as the cycle goes around)
+        if (this.pos + n >= c.end) ok = this.pagesOver(t.clips, c.end, c.end + this.transportFade, true) && ok;
+      }
+      if (this.tailLeft > 0) ok = this.pagesOver(t.tailClips, this.tailSong, this.tailSong + n, true) && ok;
+    }
+    return ok;
   }
 
   /**
@@ -2335,12 +2625,21 @@ export class EngineCore implements Host {
     t.auditionEnd = 0;
     if (clips)
       for (let i = 0; i < clips.length; i++) t.auditionEnd = Math.max(t.auditionEnd, (clips[i] as ClipSpec).end);
+    // pieces from the device's storage: their pages asked for now, to be there by the time it's heard
+    const pool = this.stream;
+    if (clips && pool && this.streams.size) {
+      pool.tick = this.tick;
+      this.pagesOver(clips, t.auditionPos, t.auditionPos + pool.ahead, false, false);
+    }
   }
 
   /** A track's audition over this block (and the one it took over from, fading out), whether or not the song plays. */
   private playAudition(t: TrackNode, n: number): void {
     if (t.auditionWaiting && !t.auditionOld && t.auditionRising <= 0)
       this.startAudition(t, t.auditionNext, t.auditionNextFollows);
+    // pieces from the device's storage: the block's pages there before it's heard (the audio thread
+    // never waits; the audition holds where it is meanwhile), the ones after it asked for
+    if (this.stream && this.streams.size && !this.auditionReady(t, n)) return;
     const old = t.auditionOld;
     if (old) {
       const count = Math.min(n, t.auditionFading);
@@ -2359,6 +2658,21 @@ export class EngineCore implements Host {
         t.auditionRising = 0;
       }
     }
+  }
+
+  /** Whether an audition's pages for this block are there (those that aren't, and the ones after, asked for). */
+  private auditionReady(t: TrackNode, n: number): boolean {
+    const pool = this.stream as StreamPool;
+    pool.tick = this.tick;
+    let ok = true;
+    const old = t.auditionOld;
+    if (old) ok = this.pagesOver(old, t.auditionOldPos, t.auditionOldPos + Math.min(n, t.auditionFading), true, false);
+    const now = t.audition;
+    if (now) {
+      ok = this.pagesOver(now, t.auditionPos, t.auditionPos + n, true, false) && ok;
+      this.pagesOver(now, t.auditionPos + n, t.auditionPos + n + pool.ahead, false, false);
+    }
+    return ok;
   }
 
   /**
@@ -2382,12 +2696,16 @@ export class EngineCore implements Host {
       if (clip.end <= pos) continue;
       const data = this.audio.get(clip.key);
       const L = data?.[0];
-      if (!L) continue;
+      if (!L) {
+        const s = this.streams.get(clip.key);
+        if (s) this.streamAudition(t, clip, s, pos, end, fading, rising);
+        continue;
+      }
       const R = data[1] ?? L;
-      const whole = clip.base === undefined ? L : this.audio.get(clip.base)?.[0];
+      const whole = clip.base === undefined ? L.length : this.recordingLength(clip.base);
       const from = clip.base === undefined ? clip.source : (clip.at as number);
       const cutIn = !clip.seamIn && from > 0;
-      const cutOut = !clip.seamOut && (!whole || from + (clip.end - clip.start) < whole.length);
+      const cutOut = !clip.seamOut && (whole === undefined || from + (clip.end - clip.start) < whole);
       const f1 = Math.min(end, clip.end);
       const gain = this.clipGain(clip);
       for (let f = Math.max(pos, clip.start); f < f1; f++) {
@@ -2408,6 +2726,62 @@ export class EngineCore implements Host {
         t.l[o] = (t.l[o] as number) + (L[i] as number) * g;
         t.r[o] = (t.r[o] as number) + (R[i] as number) * g;
       }
+    }
+  }
+
+  /** auditionPieces' read of a piece played from the device's storage: the same frames through the same gains, a page at a time. */
+  private streamAudition(
+    t: TrackNode,
+    clip: ClipSpec,
+    s: StreamedClip,
+    pos: number,
+    end: number,
+    fading: number,
+    rising: number,
+  ): void {
+    const pool = this.stream;
+    if (!pool) return;
+    const fade = this.auditionFade;
+    const f0 = Math.max(pos, clip.start, clip.start - clip.source);
+    const f1 = Math.min(end, clip.end, clip.start - clip.source + s.frames);
+    if (f1 <= f0) return;
+    const whole = clip.base === undefined ? s.frames : this.recordingLength(clip.base);
+    const from = clip.base === undefined ? clip.source : (clip.at as number);
+    const cutIn = !clip.seamIn && from > 0;
+    const cutOut = !clip.seamOut && (whole === undefined || from + (clip.end - clip.start) < whole);
+    const gain = this.clipGain(clip);
+    const data = pool.data;
+    const pf = s.pageFrames;
+    for (let fa = f0; fa < f1; ) {
+      const i0 = clip.source + (fa - clip.start);
+      const page = Math.floor(i0 / pf);
+      const fb = Math.min(f1, fa + ((page + 1) * pf - i0));
+      const where = pool.need(s.file, page);
+      if (where < 0) {
+        if (where === -1) pool.missed();
+        fa = fb;
+        continue;
+      }
+      const lShift = where - page * pf;
+      const rShift = s.channels > 1 ? lShift + pf : lShift;
+      for (let f = fa; f < fb; f++) {
+        const i = clip.source + (f - clip.start);
+        let g = gain;
+        const fromStart = f - clip.regionStart;
+        const toEnd = clip.regionEnd - f;
+        if (fromStart < clip.fadeIn) g *= fromStart / clip.fadeIn;
+        if (toEnd < clip.fadeOut) g *= toEnd / clip.fadeOut;
+        const a = f - clip.start;
+        const b = clip.end - f;
+        if (cutIn && a < DECLICK) g *= a / DECLICK;
+        if (cutOut && b < DECLICK) g *= b / DECLICK;
+        const o = f - pos;
+        if (fading > 0) g *= (fading - o) / fade;
+        if (rising > o) g *= 1 - (rising - o) / fade;
+        t.l[o] = (t.l[o] as number) + (data[i + lShift] as number) * g;
+        t.r[o] = (t.r[o] as number) + (data[i + rShift] as number) * g;
+      }
+      fa = fb;
     }
   }
 
@@ -2893,6 +3267,11 @@ export class EngineCore implements Host {
     return count;
   }
 
+  /** This engine's share of the slots recordings from the device's storage are read through (none: it reads none). */
+  get streamPool(): StreamPool | null {
+    return this.stream;
+  }
+
   /** Rendering ahead: the workers in the pool (0: none). */
   get aheadWorkers(): number {
     return this.split?.workers ?? 0;
@@ -2910,6 +3289,8 @@ export class EngineCore implements Host {
     return w;
   }
   private waited = 0;
+  /** Of which, waiting for pages from the device's storage (stream.ts). */
+  private ioWaited = 0;
 
   /** Each strip's role here and what this engine does with its connections, from the graph and the owners. */
   private planSplit(): void {
@@ -3045,13 +3426,15 @@ export class EngineCore implements Host {
         // (timed while it has something to play: what a track takes is what it takes playing, not
         // idling between its notes or while the song is stopped)
         const busy = clock !== null && this.trackBusy(t);
+        // (the time it waited for the device's storage isn't the time it takes)
+        const w0 = this.ioWaited;
         t.automateFrames(this.spans, this.spanCount, n, at);
         this.renderTrack(t, n, input);
         if (rest && t.loud(n)) t.heard = this.tick;
         this.meter(t, n);
         this.routeSplit(t, n, sp, true);
         t.ran = true;
-        if (clock && busy) this.timeStrip(sp, t, clock() - t0);
+        if (clock && busy) this.timeStrip(sp, t, clock() - t0 - (this.ioWaited - w0));
       } else if (t.role === ROLE_TWIN) {
         const awake = this.twinAwake(t, k, hold);
         if (awake) {
@@ -3435,6 +3818,10 @@ export class EngineCore implements Host {
       this.pos = cyc.start;
     }
     const startPos = this.pos;
+    if (this.stream) {
+      this.stream.tick = this.tick;
+      if (this.streams.size && (this.fetchSoon || (this.tick & 7) === 0)) this.fetchAhead();
+    }
     this.spanCount = 0;
     if (this.playing) {
       // the song's events for this block, through a cycle jump if there is one

@@ -122,6 +122,11 @@ const forkChild = (): ChildLike =>
 
 /** Finished bounces a studio can still ask about. */
 const KEPT = 20;
+/**
+ * Freezes that may wait at once: a stack's tracks are asked for together, each its own render, and
+ * they share the song they're from. They don't take a bounce's room, nor a bounce theirs.
+ */
+const FREEZE_ROOM = 64;
 const PART = /^\.bnc_[a-z0-9]+\.part$/;
 
 export const BOUNCE_STOPPED = 'The bounce stopped before it finished (the host may have run out of memory)';
@@ -154,11 +159,14 @@ export class HostBounces {
   }
 
   /**
-   * A bounce asked for: it runs when its turn comes. Null when too many wait already (or the host is
-   * closing). `device`: who asked, to be told when it's done.
+   * A bounce asked for: it runs when its turn comes. Null when too many of its kind wait already
+   * (bounces, freezes), or the host is closing. `device`: who asked, to be told when it's done.
    */
   start(ask: BounceAsk, device: string | null = null): BounceJob | null {
-    if (this.closed || this.queue.length >= this.room) return null;
+    if (this.closed) return null;
+    const freeze = !!ask.freeze;
+    const waiting = this.queue.reduce((n, q) => n + (!!q.ask.freeze === freeze ? 1 : 0), 0);
+    if (waiting >= (freeze ? FREEZE_ROOM : this.room)) return null;
     const job: BounceJob = {
       id: newId('bnc'),
       project: ask.song.id,

@@ -79,6 +79,17 @@ describe('a freeze in the host’s queue', () => {
     expect(bounces.busy()).toBe(false);
   });
 
+  it('waits with a stack’s worth of others, and takes no bounce’s room (nor a bounce its)', () => {
+    const { bounces, freeze } = fakes();
+    const ask = { song: song(), from: 0, to: 0, tail: 0, name: 'Song' };
+    const frozen = Array.from({ length: 12 }, (_, i) => freeze(`trk_${i}`));
+    expect(frozen.every((j) => j !== null)).toBe(true);
+    // (a bounce still has its room: four may wait)
+    const waiting = Array.from({ length: 5 }, () => bounces.start(ask));
+    expect(waiting.map((j) => j !== null)).toEqual([true, true, true, true, false]);
+    expect(freeze('trk_more')).not.toBeNull();
+  });
+
   it('can be stopped: waiting, or under way (what it wrote goes)', async () => {
     const { bounces, children, freeze } = fakes();
     const first = freeze('trk_a');

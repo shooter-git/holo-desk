@@ -405,14 +405,16 @@ const LINEAR = new Set([
   'reverb',
   'roomreverb',
   'smoothhall',
+  'envreverb',
   'space',
   'delay',
   'dualdelay',
   'width',
   'imager',
+  'bandspread',
 ]);
 /** Of those, the ones that ring on (measured over seconds, with their decay), and the echoes. */
-const REVERBS = new Set(['reverb', 'roomreverb', 'smoothhall', 'space']);
+const REVERBS = new Set(['reverb', 'roomreverb', 'smoothhall', 'envreverb', 'space']);
 const DELAYS = new Set(['delay', 'dualdelay']);
 /** The plugins whose gain reduction is measured. */
 const DYNAMICS = new Set(['compressor', 'charcomp', 'gate', 'limiter', 'softener', 'clipper']);

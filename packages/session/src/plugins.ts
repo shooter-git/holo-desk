@@ -1228,6 +1228,83 @@ export const PLUGINS: PluginDef[] = [
     ],
   },
   {
+    type: 'envreverb',
+    name: 'Envelope Reverb',
+    kind: 'audio',
+    category: 'Reverb',
+    description:
+      'A reverb drawn as an envelope: after the pre-delay it swells over Attack, falls to Sustain over Decay, holds, dies over Release and stops. Gated drums, reverse swells and short bright rooms from the shape alone.',
+    params: [
+      ms('predelay', 'Pre-delay', 0, 1000, 10, false),
+      ms('attack', 'Attack', 0, 1000, 20, false),
+      ms('decay', 'Decay', 0, 1000, 250, false),
+      pct('sustain', 'Sustain', 40),
+      ms('hold', 'Hold', 0, 1000, 150, false),
+      ms('release', 'Release', 0, 1000, 600, false),
+      pct('density', 'Density', 100),
+      pct('spread', 'Spread', 100, 200),
+      hz('highcut', 'High Cut', 1000, 16000, 8000),
+      hz('crossover', 'Crossover', 20, 10000, 400),
+      { ...db('lowLevel', 'Low Level', -60, 12, 0), offAtMin: true },
+      ms('dryDelay', 'Dry Delay', 0, 1000, 0, false),
+      { ...db('dry', 'Dry', -60, 0, 0), offAtMin: true },
+      { ...db('wet', 'Wet', -60, 12, -9), offAtMin: true },
+    ],
+    presets: [
+      {
+        name: 'Gated Snare',
+        params: {
+          predelay: 0,
+          attack: 0,
+          decay: 20,
+          sustain: 100,
+          hold: 160,
+          release: 30,
+          highcut: 9000,
+          crossover: 250,
+          lowLevel: -6,
+          spread: 120,
+        },
+      },
+      {
+        name: 'Reverse Swell',
+        params: { predelay: 0, attack: 700, decay: 0, sustain: 100, hold: 0, release: 40, highcut: 7000, spread: 150 },
+      },
+      {
+        name: 'Bright Room',
+        params: { predelay: 4, attack: 0, decay: 350, sustain: 0, hold: 0, release: 0, highcut: 12000, crossover: 300 },
+      },
+      {
+        name: 'Long Bloom',
+        params: {
+          predelay: 30,
+          attack: 250,
+          decay: 600,
+          sustain: 45,
+          hold: 300,
+          release: 1000,
+          highcut: 6000,
+          crossover: 400,
+          lowLevel: -8,
+          spread: 180,
+        },
+      },
+      {
+        name: 'Echo Bloom',
+        params: {
+          predelay: 120,
+          attack: 60,
+          decay: 200,
+          sustain: 30,
+          hold: 400,
+          release: 500,
+          density: 50,
+          highcut: 5000,
+        },
+      },
+    ],
+  },
+  {
     type: 'space',
     name: 'Convolution Reverb',
     kind: 'audio',
@@ -1648,6 +1725,31 @@ export const PLUGINS: PluginDef[] = [
     ],
   },
   {
+    type: 'bandspread',
+    name: 'Band Spread',
+    kind: 'audio',
+    category: 'Imaging',
+    description:
+      'Width made from the middle: the sound split into bands from Low Freq up toward High Freq, every other band leaning left and the rest right, each by an amount that runs from Low Amount to High Amount (negative: the other side). A mono sound comes out wide, and summed back to mono it is as it was.',
+    params: [
+      hz('low', 'Low Freq', 20, 20000, 300),
+      hz('high', 'High Freq', 20, 20000, 12000),
+      { id: 'bands', name: 'Bands', min: 2, max: 12, default: 8, step: 1 },
+      { id: 'lowAmount', name: 'Low Amount', min: -100, max: 100, default: 20, unit: '%' },
+      { id: 'highAmount', name: 'High Amount', min: -100, max: 100, default: 40, unit: '%' },
+    ],
+    presets: [
+      { name: 'Gentle', params: { low: 300, high: 12000, bands: 8, lowAmount: 15, highAmount: 30 } },
+      { name: 'Airy Top', params: { low: 2000, high: 16000, bands: 8, lowAmount: 10, highAmount: 55 } },
+      { name: 'Mono to Wide', params: { low: 120, high: 14000, bands: 12, lowAmount: 50, highAmount: 70 } },
+      { name: 'Drum Room', params: { low: 80, high: 9000, bands: 6, lowAmount: 30, highAmount: 45 } },
+      {
+        name: 'Lows One Way, Highs the Other',
+        params: { low: 60, high: 10000, bands: 8, lowAmount: 30, highAmount: -50 },
+      },
+    ],
+  },
+  {
     type: 'tape',
     name: 'Tape Warmth',
     kind: 'audio',
@@ -2046,6 +2148,7 @@ export function pluginDef(type: string): PluginDef | undefined {
 const PRESET_KEEPS: Record<string, string[]> = {
   roomreverb: ['dry', 'wet'],
   smoothhall: ['dry', 'wet'],
+  envreverb: ['dry', 'wet'],
   dualdelay: ['mix'],
 };
 

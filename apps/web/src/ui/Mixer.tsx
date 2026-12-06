@@ -73,7 +73,16 @@ import { engine } from '../audio/engine.ts';
 import { library, type PackSummary, samplerKnobDefs } from '../audio/samples.ts';
 import { Fader, formatDb, InputLevel, Knob, Meter, PanKnob, startDrag, TAP } from './controls.tsx';
 import { Fm6Window } from './Fm6Window.tsx';
-import { DelayView, DynamicsView, PresetButton, ReverbView, STUDIO_BANDS, StudioEqView } from './FxViews.tsx';
+import {
+  DelayView,
+  DynamicsView,
+  EnvelopeView,
+  PresetButton,
+  ReverbView,
+  SpreadView,
+  STUDIO_BANDS,
+  StudioEqView,
+} from './FxViews.tsx';
 import { prepare, useFrame, useSize } from './frame.ts';
 import { isMenuPress } from './gesture.ts';
 import { useHold } from './hold.ts';
@@ -1385,6 +1394,15 @@ const FACE_GROUPS: Record<string, { title: string; ids: string[]; half?: boolean
     { title: 'Tone', ids: ['highcut', 'lowcut', 'modRate', 'modDepth', 'spread'] },
     { title: 'Mix', ids: ['dry', 'wet'] },
   ],
+  envreverb: [
+    { title: 'Envelope', ids: ['predelay', 'attack', 'decay', 'sustain', 'hold', 'release'] },
+    { title: 'Tone', ids: ['density', 'spread', 'highcut', 'crossover', 'lowLevel'] },
+    { title: 'Mix', ids: ['dryDelay', 'dry', 'wet'] },
+  ],
+  bandspread: [
+    { title: 'Bands', ids: ['low', 'high', 'bands'] },
+    { title: 'Amount', ids: ['lowAmount', 'highAmount'] },
+  ],
   multiband: [
     ...MULTIBAND_NAMES.map((title, i) => ({
       title,
@@ -1515,6 +1533,8 @@ function dimmed(type: string, id: string, params: Record<string, number>): boole
     if (id === 'direction') return v('strum') === 0;
   }
   if (type === 'pitchshift' && id === 'delay') return v('feedback') === 0;
+  // (the dry sound held back: nothing to hold with the dry off)
+  if (type === 'envreverb' && id === 'dryDelay') return v('dry') <= -60;
   if (type === 'amp' && id === 'mic') return Math.round(v('cabinet')) === 0;
   return false;
 }
@@ -1530,6 +1550,8 @@ const WINDOW_WIDTHS: Record<string, number> = {
   dualdelay: 640,
   roomreverb: 600,
   smoothhall: 500,
+  envreverb: 600,
+  bandspread: 520,
   multiband: 680,
   imager: 560,
   dyneq: 680,
@@ -1844,6 +1866,16 @@ export function PluginWindow() {
       {(plugin.type === 'roomreverb' || plugin.type === 'smoothhall') && (
         <div className="display">
           <ReverbView type={plugin.type} params={plugin.params} width={width - 30} />
+        </div>
+      )}
+      {plugin.type === 'envreverb' && (
+        <div className="display">
+          <EnvelopeView params={plugin.params} settings={plugin.settings} width={width - 30} sr={engine.sampleRate} />
+        </div>
+      )}
+      {plugin.type === 'bandspread' && (
+        <div className="display">
+          <SpreadView params={plugin.params} width={width - 30} sr={engine.sampleRate} />
         </div>
       )}
       {plugin.type === 'tuner' && (

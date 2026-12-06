@@ -415,7 +415,8 @@ const HEAVY_SYNTHS =
 /**
  * Plugins dearer than most (timed with `pnpm bench --effects`): String Resonance's hundred strings,
  * a Drum Replacer's kit sounding on top of its listening, Pitch Correction's ear and grains, and
- * the algorithmic rooms (Room Reverb's reflections and tail, Smooth Hall's loops).
+ * the algorithmic rooms (Room Reverb's reflections and tail, Smooth Hall's loops, Envelope Reverb's
+ * comb groups and their taps).
  */
 const EFFECT_COSTS: Record<string, number> = {
   // (the Amp runs its valves at four to eight times the rate; a Vocoder is three banks of filters;
@@ -429,6 +430,7 @@ const EFFECT_COSTS: Record<string, number> = {
   resonance: 0.07,
   roomreverb: 0.05,
   smoothhall: 0.015,
+  envreverb: 0.075,
   replacer: 0.02,
   pitch: 0.02,
   rotary: 0.015,

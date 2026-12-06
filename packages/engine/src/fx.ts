@@ -5,12 +5,14 @@
 import { paramValue } from '@holo/session';
 import { Amp } from './amp.ts';
 import { DeEsser, DynamicEq, MultibandCompressor } from './bands.ts';
+import { BandSpread } from './bandspread.ts';
 import { Softener, StereoWidth, TapeWarmth, WowFlutter } from './character.ts';
 import { CharacterCompressor } from './charcomp.ts';
 import { Clipper } from './clipper.ts';
 import type { PreparedImpulse } from './convolver.ts';
 import { Biquad, dbToGain } from './dsp.ts';
 import { DualDelay } from './dualdelay.ts';
+import { EnvelopeReverb } from './envreverb.ts';
 import { Imager } from './imager.ts';
 import { Analyzer, Tuner } from './meters.ts';
 import { Lofi, Phaser, RotarySpeaker, Tremolo } from './modfx.ts';
@@ -844,12 +846,16 @@ export function createEffect(type: string, host: Host): Effect | null {
       return new RoomReverb(host);
     case 'smoothhall':
       return new SmoothHall(host);
+    case 'envreverb':
+      return new EnvelopeReverb(host);
     case 'softener':
       return new Softener(host);
     case 'width':
       return new StereoWidth(host);
     case 'imager':
       return new Imager(host);
+    case 'bandspread':
+      return new BandSpread(host);
     case 'clipper':
       return new Clipper(host);
     case 'tape':

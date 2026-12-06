@@ -880,7 +880,8 @@ function AudioSettings() {
         From this device's storage, a recording is read a little at a time as it plays instead of held whole, so a song
         with many long takes needs far less memory. It sounds exactly the same; the first time a song is opened here its
         recordings are written to the storage. It needs a browser that can, and HO[LO] Engine plays from memory.
-        Automatic is memory for now. Changing it starts the audio again.
+        Automatic is this device's storage on a phone or tablet, where memory is short, and memory elsewhere. Changing
+        it starts the audio again.
       </span>
       <EngineLink />
       <OutputPicker />

@@ -16,7 +16,7 @@ export function isStreamChoice(x: unknown): x is StreamChoice {
  * Whether this device plays recordings from its storage. It takes rendering ahead (shared memory and
  * a worker: the workers wait for a page, the audio thread never does), the browser's storage read
  * from a worker (the probe), and the browser's own audio (HO[LO] Engine holds what it plays). On
- * Automatic, memory for now (a phone's storage, once it's been tried on phones).
+ * Automatic, a phone's or a tablet's storage (where memory is short), and a computer's memory.
  */
 export function streamsOnDevice(o: {
   choice: StreamChoice;
@@ -26,7 +26,7 @@ export function streamsOnDevice(o: {
   probed: boolean;
   remote: boolean;
 }): boolean {
-  if (o.choice !== 'storage') return false;
+  if (o.choice === 'memory' || (o.choice === 'auto' && !o.touch)) return false;
   return o.shared && o.workers > 0 && o.probed && !o.remote;
 }
 

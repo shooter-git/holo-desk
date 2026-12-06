@@ -28,7 +28,8 @@ export type StoreRequest =
   | { type: 'finish'; id: number; index: number }
   | { type: 'close'; index: number }
   | { type: 'closeAll' }
-  | { type: 'attach'; spec: StreamSpec | null };
+  | { type: 'attach'; spec: StreamSpec | null }
+  | { type: 'patience'; ms: number };
 
 export type StoreReply =
   | { id: number; ok: true; frames?: number; channels?: number }
@@ -37,8 +38,12 @@ export type StoreReply =
 
 const FOLDER = 'holo-recordings';
 const INDEX = 'index.json';
-/** How long a file another tab has open is tried again for, ms. */
-const LOCKED_FOR = 8000;
+/**
+ * How long a file another tab (or a page reloaded a moment ago) has open is tried again for, ms: a
+ * few seconds, after which the recording is held instead; on a phone, where holding it is what this
+ * is for, a minute (the page says so: patience).
+ */
+let lockedFor = 8000;
 
 interface Open {
   name: string;
@@ -60,7 +65,7 @@ const say = (msg: StoreReply) => (self as unknown as DedicatedWorkerGlobalScope)
 /** A file's sync access handle, tried again while another tab (or a page put away) has it open. */
 async function handleOf(name: string, create: boolean): Promise<FileSystemSyncAccessHandle> {
   const file = await (await folder()).getFileHandle(name, { create });
-  const until = Date.now() + LOCKED_FOR;
+  const until = Date.now() + lockedFor;
   for (let wait = 50; ; wait = Math.min(wait * 2, 1000)) {
     try {
       return await file.createSyncAccessHandle();
@@ -379,6 +384,9 @@ async function handle(msg: StoreRequest): Promise<void> {
     case 'attach':
       attach(msg.spec);
       return;
+    case 'patience':
+      lockedFor = Math.max(0, msg.ms);
+      return;
   }
 }
 
@@ -387,7 +395,7 @@ let queue = Promise.resolve();
 self.onmessage = (e: MessageEvent<StoreRequest>) => {
   const msg = e.data;
   // (the engines' memory changes hands at once: it's what reads are waiting on)
-  if (msg.type === 'attach' || msg.type === 'closeAll') {
+  if (msg.type === 'attach' || msg.type === 'closeAll' || msg.type === 'patience') {
     void handle(msg);
     return;
   }

@@ -61,6 +61,28 @@ describe('the keys a song plays on each sampled instrument', () => {
     );
     expect(keys.get('v/strings')).toBeNull();
   });
+
+  it('keeps the notes’ own keys through a velocity effect, and a note repeat with no pitch step', () => {
+    const piano = { type: 'sampler', pack: 'p', name: 'grand' } as const;
+    const withFx = (midiFx: Project['tracks'][number]['midiFx']) => {
+      const p = song([{ instrument: piano, pitches: [60, 64] }]);
+      p.tracks[0] = { ...(p.tracks[0] as Project['tracks'][number]), midiFx };
+      return songKeys(p).get('p/grand');
+    };
+    const sorted = (keys: Set<number> | null | undefined) => (keys ? [...keys].sort((a, b) => a - b) : keys);
+    expect(sorted(withFx([{ id: 'fx1', type: 'velocity', bypass: false, params: { scale: 150 } }]))).toEqual([60, 64]);
+    expect(sorted(withFx([{ id: 'fx1', type: 'repeat', bypass: false, params: { count: 3, pitch: 0 } }]))).toEqual([
+      60, 64,
+    ]);
+    // a repeat that steps its pitch, or a velocity effect after an arpeggiator: keys of their own
+    expect(withFx([{ id: 'fx1', type: 'repeat', bypass: false, params: { count: 3, pitch: 7 } }])).toBeNull();
+    expect(
+      withFx([
+        { id: 'fx1', type: 'velocity', bypass: false, params: {} },
+        { id: 'fx2', type: 'arpeggiator', bypass: false, params: {} },
+      ]),
+    ).toBeNull();
+  });
 });
 
 describe('the zones that play some keys', () => {

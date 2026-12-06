@@ -5,7 +5,14 @@
  * first, and the rest only when they're played.
  */
 import { songKits, type ZoneManifest } from '@holo/engine';
-import { type Project, performed } from '@holo/session';
+import { type Plugin, type Project, performed } from '@holo/session';
+
+/**
+ * Whether a MIDI effect plays only the keys it's given: a velocity effect changes how hard, never
+ * which key; a note repeat with no pitch step repeats the same key. Any other plays keys of its own
+ * (an arpeggiator's, a harmonizer's, a scale's).
+ */
+const keepsKeys = (p: Plugin): boolean => p.type === 'velocity' || (p.type === 'repeat' && (p.params.pitch ?? 0) === 0);
 
 /**
  * The keys each sampled instrument plays in a song, by "pack/name" (what a Performance instrument's
@@ -19,8 +26,8 @@ export function songKeys(project: Project): Map<string, Set<number> | null> {
     for (const i of [t.instrument, ...t.articulations.map((a) => a.instrument)])
       if (i.type === 'sampler' || i.type === 'performance') names.push(`${i.pack}/${i.name}`);
     if (!names.length) continue;
-    // (an arpeggiator or a harmonizer plays keys of its own)
-    const effects = t.midiFx.some((p) => !p.bypass);
+    // (an arpeggiator or a harmonizer plays keys of its own; a velocity effect, the notes' own)
+    const effects = t.midiFx.some((p) => !p.bypass && !keepsKeys(p));
     const keys = new Set<number>();
     if (!effects)
       for (const r of t.regions)

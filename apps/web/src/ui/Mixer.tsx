@@ -322,7 +322,8 @@ export const Strip = memo(function Strip({
             <span className="label">Input</span>
             <div className="slot instrument input" title="The input it records (the Inspector chooses it)">
               <span className="grow">{inputLabel(track)}</span>
-              {/* (playing its render it can't monitor: its headphones, off meanwhile, step aside) */}
+              <FreezeSlotButton track={track} />
+              {/* (playing its render it can't monitor: the headphones give the snowflake their room) */}
               {!(frozen && !track.audioInput?.monitor) && (
                 <button
                   type="button"
@@ -341,8 +342,6 @@ export const Strip = memo(function Strip({
               )}
               {!track.inactive && (track.armed || track.audioInput?.monitor) && <InputLevel id={track.id} />}
             </div>
-            {/* (on the slot's corner, taking none of its room) */}
-            <FreezeSlotButton track={track} />
           </div>
         )}
         {track && track.kind !== 'audio' && show.stripInstrument && (
@@ -359,6 +358,7 @@ export const Strip = memo(function Strip({
               }
             >
               <span className="grow">{instrumentLabel(track.instrument)}</span>
+              <FreezeSlotButton track={track} />
               {hasKnobs(track.instrument, packs) && (
                 <button
                   type="button"
@@ -374,8 +374,6 @@ export const Strip = memo(function Strip({
                 </button>
               )}
             </div>
-            {/* (on the slot's corner, taking none of the name's room) */}
-            <FreezeSlotButton track={track} />
           </div>
         )}
         {track && track.kind !== 'audio' && show.stripMidiFx && (

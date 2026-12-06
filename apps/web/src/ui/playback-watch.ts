@@ -2,7 +2,8 @@
  * Whether playback keeps up, in one word anyone can read at a glance: fine; near this device's limit
  * (the engine has taken most of each block's time for a while, so the sound may soon crackle or the
  * song slow down); or broke up just now (the sound did break: a block overran its time, the song
- * waited for the threads that play it ahead, or HO[LO] Engine's sound card ran short). The DSP meter
+ * waited for the threads that play it ahead or for the device's storage its recordings play from, or
+ * HO[LO] Engine's sound card ran short). The DSP meter
  * takes its colour from it, and where there's no meter (a phone, a narrow window, a tablet) a sign
  * shows it, and only while it isn't fine.
  */

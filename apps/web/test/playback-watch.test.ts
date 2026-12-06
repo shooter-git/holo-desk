@@ -47,6 +47,16 @@ describe('playback watch', () => {
     expect(w.read(6000, { ...quiet, breaks: [0, 2, 1] })).toBe('broke');
   });
 
+  it('shows a wait for the device’s storage as a break up too (recordings played from there)', () => {
+    const w = new PlaybackWatch();
+    // the meter's four counters: overruns, waits for the threads, the sound card, waits for the storage
+    w.read(0, { ...quiet, breaks: [0, 0, 0, 0] });
+    expect(w.read(100, { ...quiet, breaks: [0, 0, 0, 1] })).toBe('broke');
+    expect(w.read(100 + BROKE_MS, { ...quiet, breaks: [0, 0, 0, 1] })).toBe('fine');
+    // its count started again (Reset, or the audio started again): nothing broke
+    expect(w.read(6000, { ...quiet, breaks: [0, 0, 0, 0] })).toBe('fine');
+  });
+
   it('a break up outranks near', () => {
     const w = new PlaybackWatch();
     run(w, 0, 1500, () => ({ ...quiet, load: 0.95 }));

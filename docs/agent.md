@@ -728,10 +728,31 @@ of the stretch `played` asked for); `length` is ms (null while still held).
 
 ## Speech to text
 
-For the agent's voice requests, a recording's words are written out on HO[LO]'s computer: never by a
-service, unless the user chooses a key for one. The server runs no commands, so the runner sets the engine
-up and runs it (`@holo/agent/speech`); the server relays (`apps/server/src/speech.ts`). Nothing is
-downloaded until the user asks.
+For the agent's voice requests, a recording's words are written out on HO[LO]'s computer by HO[LO]'s own
+engine (`host`), or, where the user chooses one, by a service on their own key (`openai`, `elevenlabs`). The
+server runs no commands, so the runner sets the engine up and runs it, and calls a service with the key kept
+on its computer (`@holo/agent/speech`); the server relays (`apps/server/src/speech.ts`) and keeps the
+choice (`data/speech.json`, `host` until another is chosen). Nothing is downloaded until the user asks, and
+nothing goes to a service until it's chosen.
+
+**The services** (`cloud.ts`), each called from the runner with the mono 16-bit WAV the engine takes:
+- **ElevenLabs** `scribe_v3` (`POST https://api.elevenlabs.io/v1/speech-to-text`, `xi-api-key`;
+  `timestamps_granularity=word`, `tag_audio_events=true`): a time for every word, so its words are gathered
+  into stretches at pauses of 0.8 s and at each sound it marks as not speech ("(humming)"), which comes back
+  as `sounds`. `timing: 'words'`, with `words`. About $0.20 an hour of audio.
+- **OpenAI** `gpt-transcribe` (`POST https://api.openai.com/v1/audio/transcriptions`, `Authorization:
+  Bearer`): the words only, no times (OpenAI's only model with timestamps, `whisper-1`, shuts down on
+  February 26, 2027, and its replacements return none). So that words and melodies keep their order, each
+  stretch a run asks for (`stretches`) is cut from the recording and sent on its own; with none, the whole
+  recording is one. `keywords` go as its `keywords[]`. At most 25 MB a request. `timing: 'none'`. $0.0045 a
+  minute.
+- A refusal is said plainly: the key refused (401), the account out of credit (402, or `insufficient_quota`
+  / `insufficient_credits`), busy (429), anything else with the service's own words. Each request is given
+  2 minutes.
+- **Keys** are kept in the runner's keys file beside the harnesses' (`speech-openai`, `speech-elevenlabs`,
+  `@holo/agent/keys`), checked by shape (an ElevenLabs key is `sk_…` or 32 hex digits), and never reach the
+  server's disk: a key from Settings goes to the runner once, as `speech-key`, and what comes back is its
+  last four characters.
 
 **What it is.** sherpa-onnx's `sherpa-onnx-vad-with-offline-asr` (2.0.3) on ONNX Runtime, with NVIDIA's
 Parakeet TDT 0.6B v3 as int8 ONNX (25 European languages, the language found by itself) and Silero VAD v5.
@@ -770,32 +791,43 @@ at its own rate: the program brings it to 16 kHz). It prints a line for each str
 Ask not what…`, read as `{start, end, text}`. A file it can't read is said only on its error stream (it
 still exits 0), and is taken as a failure.
 
-**Runner ↔ server** (keyed runners with `caps.speech`):
+**Runner ↔ server** (keyed runners with `caps.speech`; `caps.speechKeys` when it reaches the server where a
+key can't be read on the way: https, or this computer, as for the agent's keys):
 - `speech-look {id?}` → `speech-state {answers?, state, error?, engine:{name, version}, model:{id, name},
-  sizes:{download, disk}, memory, platform}`. `state` is `{state:'absent', bytes}` (bytes: a stopped
+  sizes:{download, disk}, memory, platform, keys:{openai?:{ends}, elevenlabs?:{ends}}, keyError?}`. `state` is `{state:'absent', bytes}` (bytes: a stopped
   install's, kept), `{state:'installing', done, total, line}`, `{state:'ready', bytes}` or
   `{state:'unsupported', why}`; `error` is the last install's failure, until another starts; `memory` is
   the computer's (the engine holds about 1 GB while it listens). Said too on connecting, and as an
   install goes (each new step, and at most every 0.4 s).
 - `speech-install` (one at a time: asked again, where it stands), `speech-cancel` (what came is kept for
   next time), `speech-remove` (refused while installing).
-- `speech-run {id, token, seconds}` → `speech-done {id, segments, ms}` or `speech-failed {id, error}`. The
-  runner fetches the recording from `GET /api/speech/audio/:token` into a scratch folder and removes it
-  after. One at a time; three more wait their turn and any past that, or any while it installs, are
-  refused.
+- `speech-key {service, key|null}` → `speech-state`: kept (or forgotten) in the keys file, or `keyError`
+  saying why its shape isn't one; taken only by a runner with `caps.speechKeys`.
+- `speech-run {id, token, seconds, via?, stretches?, keywords?}` → `speech-done {id, segments, timing,
+  words?, sounds?, ms}` or `speech-failed {id, error, reason?}` (`reason`, a service's refusal: `key`,
+  `credit`, `busy`, `too-big`). `via` is `host` (the default), `openai` or
+  `elevenlabs`; `stretches` are `[start, end]` seconds (at most 200) for a service without times. The runner
+  fetches the recording from `GET /api/speech/audio/:token` (into a scratch folder for the engine, removed
+  after). One at a time; three more wait their turn and any past that are refused, as is one for the engine
+  while it installs.
 
 **Routes** (an allowed device's token, or the runner key in `X-Holo-Runner-Key`; 401 otherwise):
 
 | Route | Body | Answer |
 | --- | --- | --- |
-| `GET /api/speech` | | `{runner, state, error?, engine?, model?, sizes?, memory?, platform?}`: `runner` is `none` (no keyed runner), `old` (one older than speech to text) or `here`; the rest is what it says when asked afresh (waited for 1.5 s), `state: null` without an answer. |
+| `GET /api/speech` | | `{engine, runner, state, error?, engineInfo?, model?, sizes?, memory?, platform?, keys, keyError?, keysWelcome}`: `engine` is what's chosen; `runner` is `none` (no keyed runner), `old` (one older than speech to text) or `here`; the rest is what it says when asked afresh (waited for 1.5 s), `state: null` without an answer; `keysWelcome`: a key may be handed to it from here. |
+| `PUT /api/speech/engine` | `{engine:'host'\|'openai'\|'elevenlabs'}` | Where it stands, with the choice kept. 400 `bad-engine`. |
 | `POST /api/speech/install`, `…/cancel`, `…/remove` | | Where it stands after relaying the ask. 409 `no-runner`, `old-runner`, or `unsupported` for an install. |
-| `POST /api/speech/transcribe` | a WAV, FLAC or AIFF as `application/x-holo-audio`, at most 64 MB | `{segments:[{start, end, text}], ms, seconds}`. 400 `not-audio`; 409 `no-runner`, `old-runner`, `not-set-up`, `installing`, `unsupported`, `runner-gone`, `failed` (the runner's own words); 504 `quiet` past the engine's limit and 30 s more. |
+| `PUT /api/speech/keys/:service` | `{key}` | `{ok}`: handed to the runner as `speech-key` (its shape is the runner's to check; what it kept comes back in `GET /api/speech`). Only an allowed device's page whose `Origin` is https or this computer (403 `not-secure`; not the runner key: `holo speech key set` writes its own); 409 `not-secure` for a runner without `caps.speechKeys`; 404 for a service that isn't one; 400 `bad-key`. |
+| `DELETE /api/speech/keys/:service` | | `{ok}`: forgotten on the runner's computer. |
+| `POST /api/speech/transcribe` `?engine=` | a WAV, FLAC or AIFF as `application/x-holo-audio`, at most 64 MB | `{segments:[{start, end, text}], timing, words?, sounds?, engine, ms, seconds}`, by the engine chosen (or the one asked). 400 `not-audio`, `bad-engine`; 409 `no-runner`, `old-runner`, `not-set-up`, `installing`, `unsupported` (the engine), `no-key` (a service with no key kept), `key-refused`, `no-credit`, `busy`, `too-big` (a service's refusal), `runner-gone`, `failed` (the runner's or the service's own words); 504 `quiet` past the engine's limit and 30 s more (a service: 150 s a stretch and the recording's length). |
 | `GET /api/speech/audio/:token` **open** | | The recording handed to the runner, as a mono 16-bit WAV: its 128-bit token good once, for a minute (404 after). |
 
-**The terminal.** `holo speech` (status), `holo speech install` (Ctrl C stops it, to carry on later),
-`holo speech remove` and `holo speech words FILE [--json]` work on this computer's folder directly, as the
-runner does, without the server: the same files, so either sees what the other set up.
+**The terminal.** `holo speech` (status: the engine, the keys kept, what's chosen), `holo speech install`
+(Ctrl C stops it, to carry on later), `holo speech remove`, `holo speech key set|remove openai|elevenlabs`
+(asked for and never shown, or piped in) and `holo speech words FILE [--via SERVICE] [--json]` work on this
+computer's folder and keys file directly, as the runner does: the same files, so either sees what the other
+set up. `holo speech use host|openai|elevenlabs` sets HO[LO]'s choice with the runner key.
 
 ## A request's life
 

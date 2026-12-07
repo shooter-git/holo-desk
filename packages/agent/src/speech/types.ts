@@ -50,9 +50,25 @@ export interface SpokenSegment {
   text: string;
 }
 
-/** A recording's words, as the engine heard them. */
+/** A word, or a sound that isn't speech ("(humming)"), and where it is (seconds). */
+export interface SpokenWord {
+  start: number;
+  end: number;
+  text: string;
+}
+
+/**
+ * A recording's words, as the engine (or a service) heard them. `timing` says how much of where they are
+ * is known: each word's (`words`: ElevenLabs), each stretch of speech's (`stretches`: HO[LO]'s own engine),
+ * or only the stretches it was asked to write out (`none`: OpenAI, a stretch at a time).
+ */
 export interface Heard {
   segments: SpokenSegment[];
+  timing: 'words' | 'stretches' | 'none';
+  /** Each word and where it is (ElevenLabs). */
+  words?: SpokenWord[];
+  /** Sounds that aren't speech, and where (ElevenLabs: "(humming)", "(laughter)"). */
+  sounds?: SpokenWord[];
   /** How long it took to write them out (ms), loading the model included. */
   ms: number;
 }

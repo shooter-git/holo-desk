@@ -134,7 +134,7 @@ export function transcribe(files: SpeechFiles, wav: string, o: TranscribeOptions
             'failed',
           ),
         );
-      resolve({ segments: segmentsOf(out), ms: Date.now() - started });
+      resolve({ segments: segmentsOf(out), timing: 'stretches', ms: Date.now() - started });
     });
   });
 }

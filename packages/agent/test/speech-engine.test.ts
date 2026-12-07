@@ -5,13 +5,14 @@
  * install and server.
  */
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  CloudSpeechError,
   engineWav,
   type Machine,
   SpeechError,
@@ -210,7 +211,9 @@ describe('the runner’s speech to text', () => {
   /** A runner over an install that's ready (ready.json and nothing else is checked by a stand-in transcribe). */
   function runner(o: Partial<Parameters<typeof speechRunner>[0]> = {}) {
     const sent: Record<string, unknown>[] = [];
-    const dir = join(scratch(), 'speech');
+    const home = scratch();
+    const dir = join(home, 'speech');
+    const keysFile = join(home, 'agent-keys.json');
     const r = speechRunner({
       base,
       send: (m) => sent.push(m),
@@ -218,9 +221,10 @@ describe('the runner’s speech to text', () => {
       dir,
       machine: LINUX,
       pins: PINS_ANY,
+      keysFile,
       ...o,
     });
-    return { r, sent, dir };
+    return { r, sent, dir, keysFile };
   }
   const tick = (ms = 30) => new Promise((ok) => setTimeout(ok, ms));
   const ready = (dir: string) => {
@@ -231,7 +235,9 @@ describe('the runner’s speech to text', () => {
 
   it('says where it stands when asked, answering the look by its id', () => {
     const { r, sent } = runner();
-    expect(r.caps).toEqual({ speech: true });
+    // (on this computer, keys may come to it)
+    expect(r.caps).toEqual({ speech: true, speechKeys: true });
+    expect(runner({ base: 'http://192.168.1.20:47800' }).r.caps).toEqual({ speech: true });
     expect(r.handle({ type: 'speech-look', id: 'look1' })).toBe(true);
     expect(r.handle({ type: 'something-else' })).toBe(false);
     expect(sent[0]).toMatchObject({
@@ -241,6 +247,7 @@ describe('the runner’s speech to text', () => {
       engine: { name: 'sherpa-onnx', version: '9.9.9' },
       model: { id: 'm', name: 'Model' },
       platform: 'linux-x64',
+      keys: {},
     });
     expect(typeof sent[0]?.memory).toBe('number');
   });
@@ -304,7 +311,11 @@ describe('the runner’s speech to text', () => {
       transcribe: async (_files, wav, seconds) => {
         order.push(`${wav.endsWith('take.wav')}:${seconds}`);
         if (order.length === 1) await new Promise<void>((ok) => (release = ok));
-        return { segments: [{ start: 0.5, end: 1.5, text: `Take ${order.length}` }], ms: 12 };
+        return {
+          segments: [{ start: 0.5, end: 1.5, text: `Take ${order.length}` }],
+          timing: 'stretches' as const,
+          ms: 12,
+        };
       },
     });
     // not set up yet
@@ -338,6 +349,7 @@ describe('the runner’s speech to text', () => {
       type: 'speech-done',
       id: 'sp_000000000002',
       segments: [{ start: 0.5, end: 1.5, text: 'Take 1' }],
+      timing: 'stretches',
       ms: 12,
     });
     expect(fetched).toContain(`/api/speech/audio/${token}`);
@@ -354,6 +366,97 @@ describe('the runner’s speech to text', () => {
       type: 'speech-failed',
       id: 'sp_000000000008',
       error: 'The runner refused it: no token',
+    });
+  });
+
+  it('keeps a service’s key when it may come here, says only its last four characters, and forgets it', () => {
+    const { r, sent, keysFile } = runner();
+    r.handle({ type: 'speech-key', service: 'elevenlabs', key: `sk_${'a1'.repeat(24)}` });
+    expect(sent.at(-1)).toMatchObject({ keys: { elevenlabs: { ends: 'a1a1' } } });
+    expect(JSON.stringify(sent)).not.toContain('a1'.repeat(24));
+    expect(JSON.parse(readFileSync(keysFile, 'utf8'))).toEqual({ 'speech-elevenlabs': `sk_${'a1'.repeat(24)}` });
+    // the wrong shape: not kept, and said why
+    r.handle({ type: 'speech-key', service: 'elevenlabs', key: `sk-proj-${'b'.repeat(40)}` });
+    expect(sent.at(-1)).toMatchObject({
+      keys: { elevenlabs: { ends: 'a1a1' } },
+      keyError: 'That looks like an OpenAI key: an ElevenLabs key starts with sk_ (an underscore)',
+    });
+    r.handle({ type: 'speech-key', service: 'openai', key: `sk-proj-${'c'.repeat(40)}` });
+    expect(sent.at(-1)).toMatchObject({ keys: { elevenlabs: { ends: 'a1a1' }, openai: { ends: 'cccc' } } });
+    expect(sent.at(-1)?.keyError).toBeUndefined();
+    r.handle({ type: 'speech-key', service: 'elevenlabs', key: null });
+    expect(sent.at(-1)).toMatchObject({ keys: { openai: { ends: 'cccc' } } });
+    // over plain http across a network, none is taken
+    const far = runner({ base: 'http://192.168.1.20:47800' });
+    far.r.handle({ type: 'speech-key', service: 'openai', key: `sk-proj-${'c'.repeat(40)}` });
+    expect(far.sent).toEqual([]);
+  });
+
+  it('writes out a recording by a service on the key kept here, with the stretches and words asked for', async () => {
+    const seen: unknown[] = [];
+    const { r, sent, keysFile } = runner({
+      cloud: async (service, wav, key, opts) => {
+        seen.push({ service, bytes: wav.length, key, stretches: opts?.stretches, keywords: opts?.keywords });
+        return { segments: [{ start: 0, end: 2, text: 'Add a vocal track' }], timing: 'none', ms: 300 };
+      },
+    });
+    const token = 'e'.repeat(32);
+    // no key kept yet
+    r.handle({ type: 'speech-run', id: 'sp_00000000000a', token, seconds: 4, via: 'openai' });
+    await tick(80);
+    expect(sent.at(-1)).toEqual({
+      type: 'speech-failed',
+      id: 'sp_00000000000a',
+      error: 'No OpenAI key is kept on HO[LO]’s computer: add one in Settings › Agent, or holo speech key set openai',
+    });
+    writeFileSync(keysFile, JSON.stringify({ 'speech-openai': `sk-proj-${'k'.repeat(40)}` }));
+    r.handle({
+      type: 'speech-run',
+      id: 'sp_00000000000b',
+      token,
+      seconds: 4,
+      via: 'openai',
+      stretches: [[0, 2], [5, 1], 'x', [3.5, 6]],
+      keywords: ['Verse 2', 7],
+    });
+    await tick(80);
+    expect(seen).toEqual([
+      {
+        service: 'openai',
+        bytes: 'RIFF-stand-in'.length,
+        key: `sk-proj-${'k'.repeat(40)}`,
+        stretches: [
+          [0, 2],
+          [3.5, 6],
+        ],
+        keywords: ['Verse 2'],
+      },
+    ]);
+    // a service's refusal says why
+    const {
+      r: r2,
+      sent: sent2,
+      keysFile: kf2,
+    } = runner({
+      cloud: async () => {
+        throw new CloudSpeechError('OpenAI refused the key kept for it: check it, or add another', 'key');
+      },
+    });
+    writeFileSync(kf2, JSON.stringify({ 'speech-openai': `sk-proj-${'k'.repeat(40)}` }));
+    r2.handle({ type: 'speech-run', id: 'sp_00000000000c', token, seconds: 4, via: 'openai' });
+    await tick(80);
+    expect(sent2.at(-1)).toEqual({
+      type: 'speech-failed',
+      id: 'sp_00000000000c',
+      error: 'OpenAI refused the key kept for it: check it, or add another',
+      reason: 'key',
+    });
+    expect(sent.at(-1)).toEqual({
+      type: 'speech-done',
+      id: 'sp_00000000000b',
+      segments: [{ start: 0, end: 2, text: 'Add a vocal track' }],
+      timing: 'none',
+      ms: 300,
     });
   });
 

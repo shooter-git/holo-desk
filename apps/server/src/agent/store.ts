@@ -210,6 +210,14 @@ export interface TurnRow {
   device?: string | null;
 }
 
+/** A reply no device has seen yet: its job, the device that asked, its song and when it ended. */
+export interface UnseenRow {
+  job: string;
+  device: string;
+  project: string;
+  at: number;
+}
+
 /** A turn that wasn't over when HO[LO] last stopped, with its thread's song and whether that thread is current. */
 export interface UnfinishedTurn extends TurnRow {
   project: string | null;
@@ -509,13 +517,15 @@ export class AgentStore {
       .run(row.device, row.endpoint, row.p256dh, row.auth, row.mode, row.added);
   }
 
-  /** Notices off for a device (Off, its subscription ended, or the device removed): its unseen replies go too. */
+  /**
+   * Notices off for a device (Off, its subscription ended, or the device removed). Its unseen replies
+   * stay: every device shows them (a dot) until one sees them.
+   */
   removePush(device: string): void {
     this.db.prepare('DELETE FROM agent_push WHERE device = ?').run(device);
-    this.db.prepare('DELETE FROM agent_unseen WHERE device = ?').run(device);
   }
 
-  /** A reply the device asked for ended unseen (its newest KEEP_UNSEEN are kept). */
+  /** A reply a device asked for ended, and no device has seen it yet (each device's newest KEEP_UNSEEN are kept). */
   addUnseen(job: string, device: string, project: string, at: number): void {
     this.db
       .prepare('INSERT OR REPLACE INTO agent_unseen (job, device, project, at) VALUES (?, ?, ?, ?)')
@@ -528,15 +538,44 @@ export class AgentStore {
       .run(device, device, KEEP_UNSEEN);
   }
 
-  /** How many replies a device asked for are unseen: its Home Screen badge. */
+  /** How many replies a device asked for are unseen. */
   unseen(device: string): number {
     const row = this.db.prepare('SELECT COUNT(*) AS n FROM agent_unseen WHERE device = ?').get(device) as { n: number };
     return Number(row.n);
   }
 
+  /** A device's Home Screen badge: its unseen replies while it has notices on, else none. */
+  badge(device: string): number {
+    return this.push(device) ? this.unseen(device) : 0;
+  }
+
   /** A song's replies were seen (on any device): none of them counts as unseen on any device now. */
   seenSong(project: string): void {
     this.db.prepare('DELETE FROM agent_unseen WHERE project = ?').run(project);
+  }
+
+  /**
+   * The unseen replies that have nowhere to be read let go: one of a conversation started over, or
+   * of a song in the bin or gone (as HO[LO] starts: those kept before a start-over let them go).
+   */
+  pruneUnseen(): void {
+    this.db
+      .prepare(
+        `DELETE FROM agent_unseen WHERE job NOT IN (
+           SELECT t.job FROM agent_turns t JOIN agent_threads th ON th.id = t.thread
+           WHERE th.current = 1 AND th.project = agent_unseen.project
+         ) OR project NOT IN (SELECT id FROM projects WHERE deleted = 0)`,
+      )
+      .run();
+  }
+
+  /** The songs with a reply no device has seen, each with its newest such reply: newest first. */
+  unseenSongs(): UnseenRow[] {
+    const rows = this.db
+      .prepare('SELECT job, device, project, at FROM agent_unseen ORDER BY at DESC, rowid DESC')
+      .all() as unknown as UnseenRow[];
+    const songs = new Set<string>();
+    return rows.filter((r) => !songs.has(r.project) && !!songs.add(r.project));
   }
 
   // ---- devices asking to join ----

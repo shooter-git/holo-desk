@@ -136,20 +136,31 @@ describe('a job, as the host tells it', () => {
     expect(a.unseen).toEqual([]);
   });
 
-  it('marks the bar’s button when one of this device’s ends while the bar is closed', () => {
+  it('marks the bar’s button when a request ends while the bar is closed, whichever device asked', () => {
     let a = on();
     a = A.reduce(a, { type: 'status', job: job({ state: 'running' }), barOpen: false });
     expect(A.barSign(a, 'prj_a')).toBe('busy');
-    // another song's job, or another device's, isn't this studio's to show
+    // another song's job isn't the open song's ring
     expect(A.barSign(a, 'prj_b')).toBeNull();
+    // another device's turns it too, and leaves its reply waiting here as well: it's one studio
     const theirs = A.reduce(on(), {
       type: 'status',
       job: job({ device: 'dev_other', state: 'running' }),
       barOpen: false,
     });
-    expect(A.barSign(theirs, 'prj_a')).toBeNull();
+    expect(A.barSign(theirs, 'prj_a')).toBe('busy');
     expect(
       A.reduce(theirs, { type: 'status', job: job({ device: 'dev_other', state: 'done' }), barOpen: false }).unseen,
+    ).toEqual(['prj_a']);
+    // one stopped leaves no reply to read
+    expect(
+      A.reduce(theirs, { type: 'status', job: job({ device: 'dev_other', state: 'cancelled' }), barOpen: false })
+        .unseen,
+    ).toEqual([]);
+    // another device's this studio never knew at work ended before it connected (or is told again):
+    // whether its reply waits is the host's to say
+    expect(
+      A.reduce(on(), { type: 'status', job: job({ device: 'dev_other', state: 'done' }), barOpen: false }).unseen,
     ).toEqual([]);
 
     a = A.reduce(a, { type: 'status', job: job({ state: 'done', reply: 'Done.' }), barOpen: false });
@@ -215,13 +226,24 @@ describe('a job, as the host tells it', () => {
     expect(a.unseen).toEqual([]);
     expect(A.barSign(a, 'prj_a')).toBeNull();
     expect(A.songRequests(a, null).map((r) => r.project)).toEqual(['prj_b']);
-    // another device's request on a song is never this device's to go to
-    const theirs = A.reduce(on(), {
+    // another device's request on a song is offered here too, and has its ring in the Songs dialog
+    let theirs = A.reduce(on(), {
       type: 'status',
       job: other({ device: 'dev_other', state: 'running' }),
       barOpen: false,
     });
-    expect(A.songRequests(theirs, 'prj_a')).toEqual([]);
+    expect(A.songRequests(theirs, 'prj_a')).toMatchObject([{ project: 'prj_b', working: true }]);
+    expect([...A.songSigns(theirs)]).toEqual([['prj_b', 'busy']]);
+    theirs = A.reduce(theirs, {
+      type: 'status',
+      job: other({ device: 'dev_other', state: 'done', reply: 'Done.' }),
+      barOpen: false,
+    });
+    expect([...A.songSigns(theirs)]).toEqual([['prj_b', 'done']]);
+    expect(A.barSign(theirs, 'prj_a')).toBe('done');
+    // seen on the device that asked (the host says so): gone here too
+    theirs = A.reduce(theirs, { type: 'seen', project: 'prj_b' });
+    expect([...A.songSigns(theirs)]).toEqual([]);
     // a new conversation on a song lets its waiting reply go
     let b = A.reduce(on(), { type: 'status', job: job({ state: 'done' }), barOpen: false });
     expect(b.unseen).toEqual(['prj_a']);
@@ -229,7 +251,7 @@ describe('a job, as the host tells it', () => {
     expect(b.unseen).toEqual([]);
   });
 
-  it('offers this device’s requests on other songs as rows of the bar', () => {
+  it('offers the requests on other songs as rows of the bar', () => {
     const opened: string[] = [];
     const run = { scan: () => undefined, reset: () => undefined, open: (r: { job: string }) => opened.push(r.job) };
     const elsewhere = [
@@ -870,10 +892,65 @@ describe('the live channel back', () => {
       working: false,
       reply: 'HO[LO]’s host restarted before it was done',
     });
-    expect(A.barSign(a, 'prj_a')).toBe('done');
+    // whether its reply waits is the host's word, as the channel opened (another device may have read it)
+    expect(A.barSign(a, 'prj_a')).toBeNull();
+    A.agentMessage({ type: 'agent-signs', jobs: [], unseen: ['prj_a'], now: Date.now() });
+    expect(A.barSign(A.agent.get(), 'prj_a')).toBe('done');
     expect(a.settings).toEqual(SETTINGS);
     expect(a.devices).toEqual(DEVICES);
     expect(asked.map((r) => r.path)).toContain('/api/agent/threads/prj_a');
+  });
+
+  it('a job that ended while away, its reply read on another device meanwhile, leaves no dot here', async () => {
+    allowedWithAJob();
+    host((r) => {
+      if (r.path === '/api/agent') return [200, ON];
+      if (r.path === '/api/agent/settings') return [200, SETTINGS];
+      if (r.path === '/api/agent/devices') return [200, DEVICES];
+      if (r.path === '/api/agent/threads/prj_a')
+        return [
+          200,
+          {
+            thread: {
+              turns: [
+                {
+                  job: 'agj_000000000001',
+                  request: 'Add a bass line',
+                  reply: 'Added.',
+                  label: null,
+                  state: 'done',
+                  at: 1000,
+                },
+              ],
+            },
+            job: null,
+          },
+        ];
+    });
+    // the host, as the channel opened: nothing waits to be read
+    A.agentMessage({ type: 'agent-signs', jobs: [], unseen: [], now: Date.now() });
+    expect(await A.catchUp()).toEqual([{ job: 'agj_000000000001', running: false }]);
+    const a = A.agent.get();
+    expect(a.jobs.agj_000000000001?.state).toBe('done');
+    expect(a.unseen).toEqual([]);
+    expect(A.barSign(a, 'prj_a')).toBeNull();
+  });
+
+  it('a job the host told of as ended while it was asked about isn’t told as working again', async () => {
+    allowedWithAJob();
+    host((r) => {
+      if (r.path === '/api/agent') return [200, ON];
+      if (r.path === '/api/agent/settings') return [200, SETTINGS];
+      if (r.path === '/api/agent/devices') return [200, DEVICES];
+      if (r.path === '/api/agent/threads/prj_a') {
+        // the job ends (the host says so on the channel) while this answer, read before, is on its way
+        A.agentMessage({ type: 'agent-status', job: job({ state: 'done', reply: 'Added.' }), now: Date.now() });
+        return [200, { thread: null, job: job({ state: 'running', line: 'Writing bars 9–12' }) }];
+      }
+    });
+    expect(await A.catchUp()).toEqual([]);
+    expect(A.agent.get().jobs.agj_000000000001?.state).toBe('done');
+    expect(A.barSign(A.agent.get(), 'prj_a')).toBe('done');
   });
 
   it('a job still running is told as the host has it; a device not allowed asks for nothing more', async () => {
@@ -994,11 +1071,14 @@ describe('this device’s requests, followed across a reload', () => {
     expect(B.agent.barSign(B.agent.agent.get(), 'prj_a')).toBe('busy');
     expect(B.agent.exchange(B.agent.agent.get(), 'prj_a')).toMatchObject({ working: true, line: 'Lifting the chorus' });
 
-    // it ended while the page was gone again: its reply waits, with its view
+    // it ended while the page was gone again: its reply waits (the host says, as the channel opens),
+    // with its view
     turn = { ...turn, reply: 'The chorus lifts now.', label: 'Brighter chorus', state: 'done', view };
     running = null;
+    const signs = { type: 'agent-signs', jobs: [], unseen: ['prj_a'], now: Date.now() };
     B = await reload();
     B.store.set({ bar: false });
+    B.agent.agentMessage(signs);
     expect(await B.agent.catchUp()).toEqual([{ job: asked.id, running: false, label: 'Brighter chorus' }]);
     let a = B.agent.agent.get();
     expect(B.agent.barSign(a, 'prj_a')).toBe('done');
@@ -1007,6 +1087,7 @@ describe('this device’s requests, followed across a reload', () => {
     // and again after another reload, until the bar is opened
     B = await reload();
     B.store.set({ bar: false });
+    B.agent.agentMessage(signs);
     await B.agent.catchUp();
     expect(B.agent.barSign(B.agent.agent.get(), 'prj_a')).toBe('done');
     B.agent.agent.dispatch({ type: 'seen', project: 'prj_a' });
@@ -1032,6 +1113,130 @@ describe('the agent’s live messages', () => {
     expect(A.agent.get().listening).toBeNull();
     // the host sends no `agent-look`: it isn't the agent's to take
     expect(A.agentMessage({ type: 'agent-look' }).handled).toBe(false);
+    A.agent.dispatch({ type: 'removed' });
+  });
+});
+
+describe('every device in step', () => {
+  const theirs = (patch: Partial<JobView> = {}) =>
+    job({ id: 'agj_000000000002', project: 'prj_b', device: 'dev_other', title: 'Second song', ...patch });
+
+  it('takes how every song stands as the host tells it on connecting', () => {
+    let a = on();
+    // known here: this device's request at work, and a reply on prj_c that came while the bar was closed
+    a = A.reduce(a, { type: 'status', job: job({ state: 'running', line: 'Bar 1' }), barOpen: false });
+    a = A.reduce(a, {
+      type: 'status',
+      job: job({ id: 'agj_000000000009', project: 'prj_c', state: 'running' }),
+      barOpen: false,
+    });
+    a = A.reduce(a, {
+      type: 'status',
+      job: job({ id: 'agj_000000000009', project: 'prj_c', state: 'done', reply: 'Done.' }),
+      barOpen: false,
+    });
+    expect(a.unseen).toEqual(['prj_c']);
+    const replied = job({
+      id: 'agj_000000000003',
+      project: 'prj_d',
+      device: 'dev_other',
+      state: 'done',
+      title: 'Third',
+    });
+    a = A.reduce(a, {
+      type: 'signs',
+      jobs: [job({ state: 'done', reply: 'Told before the channel opened' }), theirs({ state: 'running' }), replied],
+      unseen: ['prj_d', 'prj_d'],
+    });
+    // what's known is caught up on as it is (catchUp asks how it stands): the host's word doesn't take its place
+    expect(a.jobs.agj_000000000001?.state).toBe('running');
+    // another device's at work, and a reply it got that no device has seen, come in
+    expect(a.jobs.agj_000000000002).toMatchObject({ state: 'running', device: 'dev_other' });
+    expect(a.jobs.agj_000000000003).toEqual(replied);
+    // prj_c's reply was read on another device while this one was away: no dot for it here any more
+    expect(a.unseen).toEqual(['prj_d']);
+    expect([...A.songSigns(a)]).toEqual([
+      ['prj_a', 'busy'],
+      ['prj_b', 'busy'],
+      ['prj_d', 'done'],
+    ]);
+    expect(A.barSign(a, 'prj_b')).toBe('busy done');
+    expect(A.songRequests(a, 'prj_a').map((r) => [r.project, r.title, r.working])).toEqual([
+      ['prj_b', 'Second song', true],
+      ['prj_d', 'Third', false],
+    ]);
+  });
+
+  it('on the live channel: kept before the host has said the agent is on here, and a song seen anywhere seen here', () => {
+    A.agent.dispatch({ type: 'removed' });
+    A.agent.dispatch({ type: 'me', id: 'dev_me' });
+    expect(
+      A.agentMessage({
+        type: 'agent-signs',
+        jobs: [theirs({ state: 'running' }), { id: 1 }, null, 'agj_0'],
+        unseen: ['prj_d', 7],
+        now: Date.now(),
+      }).handled,
+    ).toBe(true);
+    A.agent.dispatch({ type: 'info', info: ON });
+    let a = A.agent.get();
+    expect(Object.keys(a.jobs)).toEqual(['agj_000000000002']);
+    expect(a.unseen).toEqual(['prj_d']);
+    expect([...A.songSigns(a)]).toEqual([
+      ['prj_b', 'busy'],
+      ['prj_d', 'done'],
+    ]);
+    // another device's ends while no bar here is open on it: it waits here too, until a device reads it
+    A.agentMessage({ type: 'agent-status', job: theirs({ state: 'done', reply: 'Done.' }), now: Date.now() });
+    expect(A.agent.get().unseen).toEqual(['prj_d', 'prj_b']);
+    expect(A.agentMessage({ type: 'agent-seen', project: 'prj_b' }).handled).toBe(true);
+    A.agentMessage({ type: 'agent-seen', project: 42 });
+    a = A.agent.get();
+    expect(a.unseen).toEqual(['prj_d']);
+    expect([...A.songSigns(a)]).toEqual([['prj_d', 'done']]);
+    A.agent.dispatch({ type: 'removed' });
+  });
+
+  it('takes how a request goes as soon as the channel is open: one ending there leaves its dot', () => {
+    A.agent.dispatch({ type: 'removed' });
+    A.agent.dispatch({ type: 'me', id: 'dev_me' });
+    A.agentMessage({ type: 'agent-signs', jobs: [theirs({ state: 'running' })], unseen: [], now: Date.now() });
+    // (before the host's word that the agent is on here has come back)
+    A.agentMessage({ type: 'agent-status', job: theirs({ state: 'done', reply: 'Done.' }), now: Date.now() });
+    A.agent.dispatch({ type: 'info', info: ON });
+    expect([...A.songSigns(A.agent.get())]).toEqual([['prj_b', 'done']]);
+    // with the agent off here, nothing is taken
+    A.agent.dispatch({ type: 'info', info: OFF });
+    A.agentMessage({ type: 'agent-status', job: theirs({ id: 'agj_000000000008', state: 'running' }), now: 1 });
+    expect(A.agent.get().jobs).toEqual({});
+    A.agent.dispatch({ type: 'removed' });
+  });
+
+  it('never tells a request over for good as working again: an answer from before it ended', () => {
+    let a = on();
+    a = A.reduce(a, { type: 'status', job: theirs({ state: 'running' }), barOpen: false });
+    a = A.reduce(a, { type: 'status', job: theirs({ state: 'done', reply: 'Done.' }), barOpen: false });
+    for (const state of ['running', 'waiting', 'awaiting'] as const)
+      expect(A.reduce(a, { type: 'status', job: theirs({ state }), barOpen: false, caughtUp: true })).toBe(a);
+    expect([...A.songSigns(a)]).toEqual([['prj_b', 'done']]);
+    // one waiting for an OK goes on once it's given (it isn't over)
+    let b = A.reduce(on(), { type: 'status', job: theirs({ state: 'awaiting' }), barOpen: false });
+    b = A.reduce(b, { type: 'status', job: theirs({ state: 'running' }), barOpen: false });
+    expect(b.jobs.agj_000000000002?.state).toBe('running');
+  });
+
+  it('lets a conversation started over on another device go, whichever song is open here', () => {
+    A.agent.dispatch({ type: 'removed' });
+    A.agent.dispatch({ type: 'me', id: 'dev_me' });
+    A.agent.dispatch({ type: 'info', info: ON });
+    A.agentMessage({ type: 'agent-status', job: theirs({ state: 'running' }), now: 1 });
+    A.agentMessage({ type: 'agent-status', job: theirs({ state: 'done', reply: 'Old reply.' }), now: 1 });
+    expect(A.agent.get().unseen).toEqual(['prj_b']);
+    expect(A.agentMessage({ type: 'agent-reset', project: 'prj_b' }).handled).toBe(true);
+    const a = A.agent.get();
+    expect(a.jobs).toEqual({});
+    expect(a.unseen).toEqual([]);
+    expect(exchange(a, 'prj_b')).toBeNull();
     A.agent.dispatch({ type: 'removed' });
   });
 });
@@ -1171,7 +1376,12 @@ describe('the song’s whole conversation, for the page', () => {
       barOpen: true,
     });
     expect(exchange(a, 'prj_a')).toMatchObject({ failed: true, wait: 515 });
-    a = A.reduce(a, { type: 'status', job: job({ state: 'running', wait: 515 }), barOpen: true });
+    // (carried on, it's a job of its own: one over for good never works again)
+    a = A.reduce(a, {
+      type: 'status',
+      job: job({ id: 'agj_000000000005', state: 'running', wait: 515, continues: 'agj_000000000001', started: 2000 }),
+      barOpen: true,
+    });
     expect(exchange(a, 'prj_a')?.wait).toBeNull();
   });
 

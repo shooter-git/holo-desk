@@ -318,8 +318,10 @@ export interface AgentState {
   /** The job listening to what's played, until the user says Done. */
   listening: string | null;
   /**
-   * The songs one of this device's jobs ended on while the bar wasn't open on that song: a dot on the
-   * bar's button until it is (the bar opened on the song, or the song opened under an open bar).
+   * The songs with a reply no device has seen: a job (whichever device asked) ended on it while the bar
+   * wasn't open on that song here, or the host said so as this studio connected (`signs`). A dot on the
+   * bar's button and in the Songs dialog until the song's conversation is seen, here (the bar opened on
+   * the song, or the song opened under an open bar) or on another device (the host says: `agent-seen`).
    */
   unseen: readonly string[];
   /**
@@ -347,6 +349,8 @@ export const EMPTY: AgentState = {
 
 const LIVE: ReadonlySet<string> = new Set(['waiting', 'running']);
 export const isLive = (state: string): boolean => LIVE.has(state);
+/** A job that's over for good: nothing it's told after says it works again (Try again is a job of its own). */
+const OVER: ReadonlySet<string> = new Set(['done', 'failed', 'cancelled']);
 
 /** The agent is on and this device may use it: only then does any of it show. */
 export function isOn(a: AgentState): boolean {
@@ -362,7 +366,13 @@ export type AgentEvent =
   | { type: 'enabled'; enabled: boolean }
   | { type: 'devices'; devices: DeviceList }
   | { type: 'harness'; event: HarnessEvent }
-  | { type: 'status'; job: JobView; barOpen: boolean }
+  /**
+   * How a job stands, as the host told it. `caughtUp`: found so after a while away (catchUp): whether
+   * its reply has been seen meanwhile, on this device or another, is the host's to say (`signs`), not this.
+   */
+  | { type: 'status'; job: JobView; barOpen: boolean; caughtUp?: boolean }
+  /** How every song stands, as the host tells a studio as it connects (`agent-signs`). */
+  | { type: 'signs'; jobs: JobView[]; unseen: string[] }
   | { type: 'listen'; job: string; on: boolean }
   | {
       type: 'thread';
@@ -413,11 +423,17 @@ export function reduce(a: AgentState, e: AgentEvent): AgentState {
       return { ...a, harness: { ...a.harness, [e.event.harness]: e.event } };
     case 'status': {
       const was = a.jobs[e.job.id];
+      // (one over for good, told as working or waiting for an OK: an answer from before it ended, read
+      // on the way back from a while away, came after the host's word that it had)
+      if (was && OVER.has(was.state) && !OVER.has(e.job.state)) return a;
       const mine = e.job.device === a.me;
-      // one of this device's ends while the bar isn't open on its song (`barOpen`: closed, or open on
-      // another): the button says so until it is
-      const ended = !isLive(e.job.state) && (!was || isLive(was.state));
-      const unseen = mine && ended && !e.barOpen && !a.unseen.includes(e.job.project);
+      // one ends, whichever device asked, while the bar isn't open on its song here (`barOpen`: closed,
+      // or open on another): the button and the Songs dialog say so until the song's conversation is
+      // seen. One stopped leaves no reply to read. (Another device's not known here ended before this
+      // studio connected, or is told again: the host said whether it waits, `signs`.)
+      const ended = !isLive(e.job.state) && (was ? isLive(was.state) : mine);
+      const unseen =
+        ended && !e.caughtUp && e.job.state !== 'cancelled' && !e.barOpen && !a.unseen.includes(e.job.project);
       const sending = a.sending?.project === e.job.project && a.sending.request === e.job.request ? null : a.sending;
       return {
         ...a,
@@ -506,6 +522,15 @@ export function reduce(a: AgentState, e: AgentEvent): AgentState {
       return e.project !== null && a.unseen.includes(e.project)
         ? { ...a, unseen: a.unseen.filter((p) => p !== e.project) }
         : a;
+    case 'signs': {
+      // the jobs not known here come in; one known is caught up on as it is (catchUp asks how those at
+      // work stand, and what the studio does about its own as they end is that answer's to say). Which
+      // songs have a reply waiting is the host's word, as of now: what came before it on the channel
+      // is older, what comes after is newer
+      const jobs = { ...a.jobs };
+      for (const j of e.jobs) if (!jobs[j.id]) jobs[j.id] = j;
+      return { ...a, jobs, unseen: [...new Set(e.unseen)] };
+    }
     case 'removed':
       return { ...EMPTY, info: a.info ? { ...a.info, allowed: false } : null, skew: a.skew };
     case 'clock':
@@ -845,21 +870,21 @@ export function resetOffer(
 }
 
 /**
- * What the bar's button shows: a turning ring while a job of this device's works on the open song, and
- * a dot while a reply of this device's hasn't been seen, on the open song or on another (the bar then
- * says which: `elsewhere`). Both, when a reply waits on another song while the open one's is worked on.
+ * What the bar's button shows: a turning ring while a job works on the open song, and a dot while a
+ * reply hasn't been seen, on the open song or on another (the bar then says which: `elsewhere`),
+ * whichever device asked. Both, when a reply waits on another song while the open one's is worked on.
  */
 export function barSign(a: AgentState, project: string | null): 'busy' | 'done' | 'busy done' | null {
   if (!isOn(a)) return null;
   const working =
     (a.sending !== null && a.sending.project === project) ||
-    Object.values(a.jobs).some((j) => j.project === project && j.device === a.me && isLive(j.state));
+    Object.values(a.jobs).some((j) => j.project === project && isLive(j.state));
   const waiting = a.unseen.length > 0;
   if (working) return waiting ? 'busy done' : 'busy';
   return waiting ? 'done' : null;
 }
 
-/** A request of this device's on a song: at work there, or its reply not seen yet. */
+/** A request on a song (whichever device asked): at work there, or its reply not seen yet. */
 export interface SongRequest {
   project: string;
   /** Its job (the reply the song opens at). */
@@ -873,15 +898,15 @@ export interface SongRequest {
 }
 
 /**
- * This device's requests the user may want to go to, one a song (its latest): those at work, then
- * those whose reply hasn't been seen, each oldest first. `open` (the open song) is left out: the bar
- * shows its own.
+ * The requests the user may want to go to, one a song (its latest), whichever device asked: those at
+ * work, then those whose reply hasn't been seen, each oldest first. Every device shows the same: it's
+ * one studio. `open` (the open song) is left out: the bar shows its own.
  */
 export function songRequests(a: AgentState, open: string | null = null): SongRequest[] {
   if (!isOn(a)) return [];
   const bySong = new Map<string, JobView>();
   for (const j of Object.values(a.jobs)) {
-    if (j.device !== a.me || j.project === open) continue;
+    if (j.project === open) continue;
     if (!isLive(j.state) && !a.unseen.includes(j.project)) continue;
     const had = bySong.get(j.project);
     if (!had || j.started > had.started) bySong.set(j.project, j);
@@ -898,9 +923,12 @@ export function songRequests(a: AgentState, open: string | null = null): SongReq
     .sort((x, y) => Number(y.working) - Number(x.working) || x.started - y.started);
 }
 
-/** By song, for the list of songs: `busy` while this device's request works on it, `done` while its reply waits. */
+/** By song, for the list of songs: `busy` while a request works on it, `done` while its reply waits (whichever device asked). */
 export function songSigns(a: AgentState): Map<string, 'busy' | 'done'> {
-  return new Map(songRequests(a).map((r) => [r.project, r.working ? 'busy' : 'done']));
+  const signs = new Map(songRequests(a).map((r) => [r.project, r.working ? ('busy' as const) : ('done' as const)]));
+  // (a reply the host says waits, whose request it couldn't tell: the song's dot all the same)
+  for (const project of isOn(a) ? a.unseen : []) if (!signs.has(project)) signs.set(project, 'done');
+  return signs;
 }
 
 /** What a permission's one button says. */
@@ -1008,8 +1036,8 @@ export type ScanTask = 'read' | 'check' | 'fix';
 /**
  * What the bar offers of the agent's besides asking (only while it's on for this device): with a scan
  * open, its three tasks (read it in, check what was written, fix what was flagged); starting a new
- * conversation on the song, or choosing what it runs with, when nothing runs on it; and this device's requests on other songs
- * (`elsewhere`), each a row that opens its song at it. One that has replied and hasn't been read is
+ * conversation on the song, or choosing what it runs with, when nothing runs on it; and the requests on other songs,
+ * whichever device asked (`elsewhere`), each a row that opens its song at it. One that has replied and hasn't been read is
  * offered with nothing typed (it's what the button's dot is for); one still at work is found by name,
  * so a song at work elsewhere adds nothing to the bar.
  */
@@ -1201,9 +1229,9 @@ export function readFollowed(s: TokenStorage | null = storage()): Followed[] {
 /**
  * Which of this device's requests are followed once the host has said how one goes: one that's
  * working, or that ended while the bar wasn't open on its song (its reply not seen yet), stays or
- * comes in; one seen (the bar open on its song as it ended, or since) goes. A page the browser let go
- * (a phone in another app) comes back to them: the bar's button turns while they work, and shows a
- * reply is waiting after.
+ * comes in; one seen (the bar open on its song as it ended, or since, here or on another device) goes.
+ * A page the browser let go (a phone in another app) comes back to them: the bar's button turns while
+ * they work, and catchUp finds how they ended (whether a reply waits is the host's word: `signs`).
  */
 export function followed(list: readonly Followed[], a: AgentState, e: AgentEvent): Followed[] {
   const of = (j: JobView): Followed => ({
@@ -1229,6 +1257,7 @@ export function followed(list: readonly Followed[], a: AgentState, e: AgentEvent
         : [...list, of(e.job)].slice(-FOLLOW_MOST);
     }
     case 'seen':
+    case 'signs':
       // (those of the song seen go; one working, or replied to on a song not seen yet, stays)
       return list.filter((f) => isLive(a.jobs[f.id]?.state ?? '') || a.unseen.includes(f.project));
     case 'reset':
@@ -2000,10 +2029,14 @@ export function agentMessage(msg: Record<string, unknown>): { handled: boolean; 
   switch (msg.type) {
     case 'agent-status': {
       const job = msg.job as JobView | undefined;
-      if (!job || typeof job.id !== 'string' || !isOn(state)) return { handled: true };
+      // (taken before the host's word that the agent is on for this device has come back, as `agent-signs`
+      // is: what follows that on the channel is newer than it. The host sends it to allowed devices only;
+      // with the agent known to be off, one late is let go)
+      if (!job || typeof job.id !== 'string' || state.info?.enabled === false) return { handled: true };
       heardClock(msg.now);
       const was = state.jobs[job.id];
       agent.dispatch({ type: 'status', job, barOpen: barShows(job.project) });
+      if (state.jobs[job.id] !== job) return { handled: true };
       // a request on a key just ended: what the key spent this month, as the page's line says it, again
       if (job.auth === 'key' && !isLive(job.state) && (!was || isLive(was.state)))
         void loadSettings().catch(() => undefined);
@@ -2012,6 +2045,27 @@ export function agentMessage(msg: Record<string, unknown>): { handled: boolean; 
       if (fx?.go && job.project !== studio.get().project?.id) delete fx.go;
       return { handled: true, ...(fx ? { effects: { job: job.id, ...fx } } : {}) };
     }
+    case 'agent-signs': {
+      // how every song stands, as this studio connects: taken before the host's word that the agent is
+      // on for this device has come back (it's the host that sends it only then)
+      const jobs = Array.isArray(msg.jobs)
+        ? (msg.jobs as JobView[]).filter(
+            (j) => !!j && typeof j.id === 'string' && typeof j.project === 'string' && typeof j.state === 'string',
+          )
+        : [];
+      const unseen = Array.isArray(msg.unseen) ? msg.unseen.filter((p): p is string => typeof p === 'string') : [];
+      heardClock(msg.now);
+      agent.dispatch({ type: 'signs', jobs, unseen });
+      return { handled: true };
+    }
+    case 'agent-seen':
+      // a song's conversation was seen on a device (this one, or another), started over, or binned
+      if (typeof msg.project === 'string') agent.dispatch({ type: 'seen', project: msg.project });
+      return { handled: true };
+    case 'agent-reset':
+      // a song's conversation was started over (on this device or another): what was said in it goes
+      if (typeof msg.project === 'string') agent.dispatch({ type: 'reset', project: msg.project });
+      return { handled: true };
     case 'agent-listen':
       // `on` as a listen begins, `off` once it's over (nothing comes between two of its parts: it keeps showing)
       if (typeof msg.job === 'string' && (msg.state === 'on' || msg.state === 'off'))
@@ -2073,8 +2127,10 @@ export function peersSeen(peers: readonly { role: string }[]): void {
 
 /**
  * The live channel is back (after the host restarted, say): how the agent stands, and for an allowed
- * device its settings and devices, and the jobs this studio was following. A restart ends those; one
- * may also have ended unheard while away. What the studio then does about its own jobs is returned.
+ * device its settings and devices, and the jobs this studio knew at work (its own, followed across a
+ * reload, and other devices'). A restart ends those; one may also have ended unheard while away. Whether
+ * its reply has been seen meanwhile is the host's to say (`agent-signs`, as the channel opened). What
+ * the studio then does about its own jobs is returned.
  */
 export async function catchUp(): Promise<JobEffect[]> {
   runnersKnown = null;
@@ -2096,7 +2152,9 @@ export async function catchUp(): Promise<JobEffect[]> {
       const turn = r.thread?.turns.find((t) => t.job === j.id);
       const now = r.job?.id === j.id ? r.job : asEnded(j, turn);
       if (!now) continue;
-      agent.dispatch({ type: 'status', job: now, barOpen: barShows(now.project) });
+      agent.dispatch({ type: 'status', job: now, barOpen: barShows(now.project), caughtUp: true });
+      // (one the host told of as ended while this was asked: what the studio does about it was said then)
+      if (state.jobs[now.id] !== now) continue;
       const fx = statusEffects(state, now);
       if (fx) effects.push({ job: now.id, ...fx });
     }

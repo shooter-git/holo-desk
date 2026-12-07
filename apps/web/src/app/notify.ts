@@ -17,8 +17,8 @@
  */
 
 import { httpsWhere } from '@holo/host/words';
-import { useEffect } from 'react';
-import { agent, call, isOn, readDevice } from './agent.ts';
+import { useEffect, useRef } from 'react';
+import { agent, call, isOn, readDevice, useAgent } from './agent.ts';
 import { studioInstall } from './version.ts';
 
 export type NotifyMode = 'off' | 'long' | 'every';
@@ -260,13 +260,22 @@ export async function markSeenOnHost(project: string): Promise<void> {
 
 /**
  * A conversation shown (the page, the bar): seen on the host as it opens, and again as a reply ends
- * while it's open (`ended`: the newest turn's job once it has ended, else null).
+ * while it's open (`ended`: the newest turn's job once it has ended, else null); and again whenever the
+ * host says its reply still waits (`agent-signs`, as the channel comes back: the seen it never heard,
+ * the host away a moment), so no device keeps a dot for what's been read here.
  */
 export function useSeenOnHost(project: string | null, ended: string | null): void {
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a reply ending (`ended`) is seen again
+  const waiting = useAgent((a) => project !== null && a.unseen.includes(project));
+  const said = useRef<string | null>(null);
   useEffect(() => {
-    if (project) void markSeenOnHost(project);
-  }, [project, ended]);
+    if (!project) return;
+    const now = `${project} ${ended}`;
+    // (once as it opens and as each reply ends: its dot going here is no reason to say so again)
+    if (said.current === now && !waiting) return;
+    said.current = now;
+    if (waiting) agent.dispatch({ type: 'seen', project });
+    void markSeenOnHost(project);
+  }, [project, ended, waiting]);
 }
 
 /** At most this often does coming back in front ask the host for the badge. */

@@ -418,7 +418,7 @@ describe('a device’s unseen replies', () => {
     s.seenSong('prj_1');
     expect(s.unseen('dev_a')).toBe(25);
     expect(s.unseen('dev_b')).toBe(0);
-    // notices off: its unseen replies go too
+    // notices off: its unseen replies stay (every device's dot until one sees them)
     s.setPush({
       device: 'dev_a',
       endpoint: 'https://fcm.googleapis.com/x',
@@ -428,8 +428,22 @@ describe('a device’s unseen replies', () => {
       added: 1,
     });
     s.removePush('dev_a');
-    expect(s.unseen('dev_a')).toBe(0);
+    expect(s.unseen('dev_a')).toBe(25);
     expect(s.push('dev_a')).toBeNull();
+  });
+
+  it('lists each song with a reply no device has seen once, by its newest reply, newest first', () => {
+    const s = new AgentStore(new DatabaseSync(':memory:'));
+    expect(s.unseenSongs()).toEqual([]);
+    s.addUnseen('agj_000000000001', 'dev_a', 'prj_1', 10);
+    s.addUnseen('agj_000000000002', 'dev_b', 'prj_2', 20);
+    s.addUnseen('agj_000000000003', 'dev_b', 'prj_1', 30);
+    expect(s.unseenSongs()).toEqual([
+      { job: 'agj_000000000003', device: 'dev_b', project: 'prj_1', at: 30 },
+      { job: 'agj_000000000002', device: 'dev_b', project: 'prj_2', at: 20 },
+    ]);
+    s.seenSong('prj_1');
+    expect(s.unseenSongs().map((r) => r.project)).toEqual(['prj_2']);
   });
   it('lets another device with the same subscription go (the same browser, paired again)', () => {
     const s = new AgentStore(new DatabaseSync(':memory:'));
@@ -570,11 +584,14 @@ describe('the routes, and the notices a device gets', () => {
     expect((await w.push('DELETE')).json()).toMatchObject({ mode: 'off' });
   });
 
-  it('sends nothing, and keeps nothing, for a device that hasn’t turned notices on', async () => {
+  it('sends nothing for a device that hasn’t turned notices on; its reply is still kept as unseen', async () => {
     const w = await world();
-    await w.runTo('done', 120_000);
+    const job = await w.runTo('done', 120_000);
     expect(w.service.calls).toEqual([]);
-    expect(w.unseenRows()).toEqual([]);
+    // (every device's dot for the song, until one sees it; no badge on a device without notices)
+    expect(w.unseenRows()).toEqual([{ job, device: w.device.id, project: w.s.id }]);
+    expect((await w.push('GET')).json()).toMatchObject({ unseen: 0 });
+    expect((await w.seen('prj_other')).json()).toEqual({ unseen: 0 });
   });
 
   it('tells the device that asked of a long run, a wait for its OK and a failure; a short one only with Every reply', async () => {
@@ -747,9 +764,11 @@ describe('the routes, and the notices a device gets', () => {
     w.studio(phone.token, w.s.id, 'phone');
     const d = device();
     await w.push('PUT', { mode: 'every', subscription: d.subscription }, phone.token);
-    await w.runTo('done', 120_000);
+    const job = await w.runTo('done', 120_000);
     expect(w.service.calls).toEqual([]);
-    expect(w.unseenRows()).toEqual([]);
+    // its reply waits to be read on every device, but only the asker's badge counts it
+    expect(w.unseenRows()).toEqual([{ job, device: w.device.id, project: w.s.id }]);
+    expect((await w.push('GET', undefined, phone.token)).json()).toMatchObject({ unseen: 0 });
   });
 
   it('holds the notice back while HO[LO] is in front on that device, and only then', async () => {
@@ -797,7 +816,9 @@ describe('the routes, and the notices a device gets', () => {
     w.services.notify.fetch = gone.fetch;
     await w.runTo('done');
     expect(gone.calls.length).toBe(1);
+    // (its two replies still wait to be read, every device's dot; with notices off it has no badge)
     expect((await w.push('GET')).json()).toMatchObject({ mode: 'off', unseen: 0 });
+    expect(w.unseenRows()).toHaveLength(2);
     // HO[LO] opens again on that device: it gives the host the new one, with the choice it kept
     // (app/notify.ts, syncPush), and the notices go on, to the new endpoint
     const renewed = device('https://fcm.googleapis.com/fcm/send/renewed');
@@ -862,7 +883,7 @@ describe('the routes, and the notices a device gets', () => {
     expect((await w.seen('../nope')).statusCode).toBe(400);
   });
 
-  it('forgets a device’s subscription and unseen replies when the device is removed', async () => {
+  it('forgets a device’s subscription when the device is removed; its replies still wait to be read', async () => {
     const w = await world();
     const phone = await w.admit(w.token);
     w.studio(phone.token, w.s.id, 'phone');
@@ -885,6 +906,7 @@ describe('the routes, and the notices a device gets', () => {
     });
     expect(removed.statusCode).toBe(200);
     expect(count('agent_push')).toBe(0);
-    expect(count('agent_unseen')).toBe(0);
+    // (the other devices' dot for its song stays until one of them sees it)
+    expect(count('agent_unseen')).toBe(1);
   });
 });

@@ -128,6 +128,8 @@ export interface AgentHooks {
   state(client: LiveClient, before: EditorState | null): void;
   /** A runner with the key, able to run the agent's jobs, said hello. */
   runner(client: LiveClient): void;
+  /** A studio on an allowed device said hello (on connecting, and each time it says it again). */
+  hello(client: LiveClient): void;
   /** A connection closed. */
   gone(client: LiveClient): void;
 }
@@ -259,6 +261,7 @@ export class Live {
             : null;
         this.broadcastPeers();
         if (client.role === 'runner' && client.keyed && client.caps?.agent) this.agent?.runner(client);
+        if (client.device) this.agent?.hello(client);
         // a remote arriving sees every open studio at once
         if (client.role === 'remote') {
           for (const c of this.clients) {

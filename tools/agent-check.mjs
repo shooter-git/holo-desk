@@ -55,6 +55,9 @@
 //     handed on to the new song, which opens);
 //   - a take for the terminal: `holo voice --record` asks the open studio, its bar records ("For the
 //     terminal") and stops by itself, and the terminal splits the take as it does a file;
+//   - another device in step: a phone with another song open sees the ring on the song a request of
+//     this device's works on, in Songs, then the dot once it has replied with no device showing it,
+//     still there when the phone opens HO[LO] afresh, and gone once the reply is read on this device;
 //   - the open song moved to the bin from Songs: a new, empty song opens in its place there (Songs open
 //     still), another studio with it open says so and does the same, and the song stays in the bin.
 //
@@ -600,6 +603,74 @@ const SCENARIOS = {
       if (code !== 0) throw new Error(`holo voice --record ended ${code} with no agent in the studio`);
     } finally {
       await bare.close();
+    }
+  },
+
+  /**
+   * Another device in step: a phone (a device of its own, let in from this one) with another song open
+   * has Songs open as this device asks on its song: the ring turns on that song's row there, and once
+   * the request has replied with no device showing it, the dot is on it instead. Reloaded, the phone
+   * still has the dot (the host says so as it connects); the reply read on this device, it goes there.
+   */
+  async otherDevice({ ctx, id, token }) {
+    const title = (await api(`/api/projects/${id}`)).title;
+    const asked = await api('/api/agent/devices/requests', { method: 'POST', body: { name: 'Phone' } });
+    await api(`/api/agent/devices/requests/${asked.id}/approve`, { method: 'POST', token });
+    const joined = await api(`/api/agent/devices/requests/${asked.id}?secret=${asked.secret}`);
+    if (!joined.token) throw new Error('the phone was never let in');
+    const doc = newProject('Agent check: elsewhere');
+    const { id: other } = await api('/api/projects', { method: 'POST', body: { title: doc.title, doc } });
+    const phones = await ctx.browser().newContext({
+      viewport: { width: 390, height: 844 },
+      deviceScaleFactor: 3,
+      isMobile: true,
+      hasTouch: true,
+    });
+    await phones.addInitScript(
+      ([t, d]) => {
+        try {
+          localStorage.setItem('holo:agent-token', t);
+          localStorage.setItem('holo:agent-device', d);
+        } catch {
+          // (a document with no storage of its own)
+        }
+      },
+      [joined.token, joined.device.id],
+    );
+    try {
+      const phone = await phones.newPage();
+      phone.setDefaultTimeout(15_000);
+      const songsOnThePhone = async () => {
+        await phone.goto(`${base}/?project=${other}`);
+        await phone.getByRole('button', { name: 'Start the studio' }).click();
+        await phone.locator('button[title^="Songs"]:visible, button[aria-label^="Songs"]:visible').first().click();
+        await phone.locator('.dialog.songs').waitFor();
+      };
+      const sign = (says) =>
+        phone.locator('.song-row', { hasText: title }).locator(`.song-sign[aria-label="${says}"]`).first();
+      await songsOnThePhone();
+      if (await phone.locator('.song-row', { hasText: title }).locator('.song-sign').count())
+        throw new Error('the song showed the agent at work on the phone before anything was asked');
+
+      // asked here; this page goes as the request works (no device shows its conversation)
+      const desk = await open(ctx, id);
+      await ask(desk, 'standin: wait 4000; track_add {"name": "Keys"}; finish Added keys');
+      await sign('The agent is at work on this song').waitFor();
+      await desk.close();
+      await sign('A reply is waiting on this song').waitFor({ timeout: 30_000 });
+
+      // the phone opened afresh: the host says the reply waits
+      await songsOnThePhone();
+      await sign('A reply is waiting on this song').waitFor();
+
+      // read here: no dot for it on the phone any more
+      const back = await open(ctx, id);
+      await back.locator('.cb-bar').first().click();
+      await back.locator('.talk-page .reply', { hasText: 'Added keys' }).waitFor();
+      await phone.locator('.song-row', { hasText: title }).locator('.song-sign').waitFor({ state: 'detached' });
+      await back.close();
+    } finally {
+      await phones.close();
     }
   },
 

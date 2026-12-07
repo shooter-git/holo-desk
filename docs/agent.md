@@ -142,11 +142,11 @@ Turning the agent off cancels every job, so the job-scoped routes answer 403.
 | `DELETE /api/agent/queue/:id` | | `{ok}`. A waiting request, taken out: any allowed device may. 404 for none such. |
 | `POST /api/agent/queue/:id/send` | | `{job}`: **Send**. A held queue's first request starts now. It passes over a reply that waits for an OK. 409 `not-first` for any other, `busy` while a request works on the song, and refused as a request is (`no-runner`, `no-harness`, `not-sealed`, `signed-out`, `choose`): it then stays first. |
 | `PUT /api/agent/threads/:project/choice` | `{harness, model?, effort?, auth?}`, or `{harness: null}` | The song's conversation as `GET` answers it. What the song's requests run with from here on: its own choice (below, "A song's own choice"), or with `harness: null` what Settings › Agent says again. 404 for no such song; 400 for a harness, model or effort that isn't one; 409 `busy` while a job runs on the song, and for a choice a request couldn't run with now, refused as that request would be (`no-runner`, `no-harness`, `signed-out`, `not-sealed`, `choose`, `no-key`, `old-runner`), so a song is never set to what can't run. `auth`: its plan or its API key (none: as Settings › Agent has it for the harness); `GET` says it in `choice`, and `runsWith.auth: 'key'` when a request would run on the key. The studios with the song open hear `agent-thread`. |
-| `POST /api/agent/threads/:project/reset` | | `{ok}`. The next request starts a new thread, which follows Settings › Agent: a song's own choice goes with its conversation, and the studios with the song open hear `agent-thread`. 409 `busy` while a job runs on the song. |
-| `GET /api/agent/push` | `?key=1` (subscribing) | `{key, mode:'off'|'long'|'every', endpoint?, unseen}`: this device's notices outside HO[LO] (below). `key` is the host's VAPID public key (base64url, 65 bytes uncompressed), or null while none has been made: only `?key=1` makes it, as a device subscribes. `endpoint` is the subscription's, when on; `unseen` how many replies this device asked for no device has seen (its badge). Answers with the agent off. |
+| `POST /api/agent/threads/:project/reset` | | `{ok}`. The next request starts a new thread, which follows Settings › Agent: a song's own choice goes with its conversation, and the studios with the song open hear `agent-thread`. A reply waiting on the song goes with the conversation too (every allowed device hears `agent-seen`). 409 `busy` while a job runs on the song. |
+| `GET /api/agent/push` | `?key=1` (subscribing) | `{key, mode:'off'|'long'|'every', endpoint?, unseen}`: this device's notices outside HO[LO] (below). `key` is the host's VAPID public key (base64url, 65 bytes uncompressed), or null while none has been made: only `?key=1` makes it, as a device subscribes. `endpoint` is the subscription's, when on; `unseen` how many replies this device asked for no device has seen (its badge), 0 while notices are off. Answers with the agent off. |
 | `PUT /api/agent/push` | `{mode:'long'|'every', subscription:{endpoint, keys:{p256dh, auth}}}` | As GET. Turns notices on for this device, or changes when they come. `subscription` is the browser's `PushSubscription.toJSON()`: `endpoint` must be `https` on 443, ≤ 1000 characters, no user or password, on `fcm.googleapis.com`, `*.push.apple.com`, `*.push.services.mozilla.com` or `*.notify.windows.com`; `p256dh` a P-256 point (65 bytes, uncompressed) and `auth` 16 bytes, base64url (400 otherwise). Another device with the same endpoint (the same browser, paired again) loses it. |
-| `DELETE /api/agent/push` | | As GET (`mode:'off'`). Off: the subscription and this device's unseen replies are deleted. Answers with the agent off. |
-| `POST /api/agent/seen` | `{project}` | `{unseen}`. The song's conversation was seen on this device: its replies count as unseen on no device now. `unseen` is this device's count after it (the studio sets its badge to it). |
+| `DELETE /api/agent/push` | | As GET (`mode:'off'`, `unseen: 0`). Off: the subscription is deleted. The replies this device asked for still wait to be read (every device's dot) until one sees them; its badge counts none while notices are off. Answers with the agent off. |
+| `POST /api/agent/seen` | `{project}` | `{unseen}`. The song's conversation was seen on this device: its replies count as unseen on no device now, and every allowed device hears `agent-seen`. `unseen` is this device's count after it (the studio sets its badge to it). |
 | `POST /api/agent/attachments` | `?project=&name=&type=` and the file as the body (a recording ≤ 200 MB, anything else ≤ 25 MB, text ≤ 100 KB; 413) | `{id, name, type, size}`. Allowed types: `image/png`, `image/jpeg`, `image/webp`, `audio/wav`, `audio/x-wav`, `audio/flac`, `audio/aiff`, `audio/mpeg`, `audio/ogg`, `audio/mp4`, `audio/midi`, `application/vnd.recordare.musicxml+xml`, `application/vnd.recordare.musicxml` (`.mxl`), `text/plain`. The body goes to disk as it arrives, and is cut off at the type's limit (one whose `content-length` says it's over isn't read at all). Its first bytes must be what the type says (415): a recording's first 64 KB are checked; text must be UTF-8, MusicXML UTF-8 or UTF-16, and an `.mxl` a zip with a score in it. 404 for no such song. Kept 7 days, the device's own, for that song. |
 | `PUT /api/agent/attachments/:id/meta` | JSON object (≤ 64 KB) | `{ok}`. The browser stores what it measured here. Only the device's own (403). |
 | `GET /api/agent/attachments/:id/data` | | The file's bytes, as its type, `no-store`: for the studio to decode a recording the agent imports (below). Only the device that sent it, or the device whose running job may read it (an earlier request on the job's thread, from another device); 403 otherwise, 404 once it's gone. |
@@ -545,15 +545,35 @@ more than its one song.
 - **How many at once.** The runner runs two jobs at a time. One more waits its turn there
   (`agent-queued`): "Waiting for another request to finish" under its request, for as long as that
   takes, and its limits count from when it starts.
-- **What the studio shows.** The bar's button turns for the open song's request only; its dot says a
-  reply of this device's hasn't been read, on the open song or on another (both show when a reply
-  waits elsewhere while the open song's request works). A reply is read once the bar or the page is
-  open on its song (`unseen` in agent.ts, by song). With a reply waiting on another song, the bar
-  offers a row for it under the field, "“Song”: a reply is waiting", which opens that song at the
-  reply; a song still at work is found by typing ("“Song”: the agent is at work") and adds nothing to
-  the bar otherwise. In the Songs dialog, a song this device's request works on has a ring in place of
-  its icon, and one whose reply waits has a dot on it. Where a reply asks the studio to go (`go`) is a
-  place in its own song: it isn't gone to while another song is open.
+- **What the studio shows.** Every device shows the same, whichever device asked: it's one studio.
+  The bar's button turns for the open song's request only; its dot says a reply hasn't been read, on
+  the open song or on another (both show when a reply waits elsewhere while the open song's request
+  works). A reply is read once the bar or the page is open on its song, on any device (`unseen` in
+  agent.ts, by song; `POST /api/agent/seen`, and the host tells the others: `agent-seen`). A reply
+  that waits for the asker's OK is read the same way, on whichever device shows it (its button stays
+  on the asker's page). A request that was stopped leaves no reply to read. Notices outside HO[LO]
+  still go only to the device that asked (below). With a reply waiting on another song, the bar offers a row
+  for it under the field, "“Song”: a reply is waiting", which opens that song at the reply; a song
+  still at work is found by typing ("“Song”: the agent is at work") and adds nothing to the bar
+  otherwise. In the Songs dialog, a song a request works on has a ring in place of its icon, and one
+  whose reply waits has a dot on it. Where a reply asks the studio to go (`go`) is a place in its own
+  song, and only the studio that asked goes there: it isn't gone to while another song is open.
+- **How every device knows.** Each allowed studio hears as a request starts, stops working (a
+  permission asked) and ends, whichever song it has open (`agent-status`); its every word goes only to
+  the asker's studios and those with its song open. As a studio connects (or says hello again), the
+  host tells it how every song stands (`agent-signs`), and what changes after comes in order on the
+  same channel, so a page back from the background, or opened fresh, starts from the host's word. The
+  replies no device has seen are kept on the host (`agent_unseen`, for every request but one stopped,
+  whether or not the asker has notices on), as is a request a restart of HO[LO] cut short; a song in
+  the bin (or one binned as its request worked), or started over, has none left, and as HO[LO] starts
+  it lets go of any kept with nowhere to be read. A studio takes `agent-status` from as soon as its
+  channel is open, before the host's word that the agent is on for it has come back (or that it's
+  allowed, just paired), as it takes `agent-signs`; only once it knows the agent is off does it let one
+  go. Whether a reply that ended while a studio was away has been seen meanwhile is the
+  host's to say: `catchUp` finds the requests a studio knew at work ended, and takes no reply as
+  waiting from that alone; nor does an answer it reads tell a request as working once the host has
+  said it's over (done, failed or stopped are for good). A conversation started over on one device
+  goes on every device (`agent-reset`), whichever song each has open.
 
 ## Live channel (`/api/live`)
 
@@ -691,8 +711,10 @@ taken only from the runner it was handed to, while it runs.
 
 **Server → studio**, told:
 - `play-notes {events, track, port:'Agent'}`, the existing message.
-- `agent-status {job:JobView, now}`, to allowed devices' studios: those of the requesting device
-  (whichever song they have open), and those with the job's song open. `JobView.title` is the song's
+- `agent-status {job:JobView, now}`, to allowed devices' studios: at each word, those of the
+  requesting device (whichever song they have open) and those with the job's song open; every other
+  as the job's `state` changes (it starts, works, asks for an OK, ends), for the ring and dot every
+  device shows (above, "Several songs at once"). `JobView.title` is the song's
   title as the request was made: a studio with another song open names the job's song by it. `now` is the host's time (ms): a job's times are the host's, so the studio
   keeps how far its own clock is from it (`skew`, changed only by a second or more) and counts how long
   a request has worked on the host's clock (`serverNow`, `elapsedMs`). Its own requests are stamped
@@ -706,6 +728,18 @@ taken only from the runner it was handed to, while it runs.
   code).
 - `agent-removed {}`, to a device that was just removed.
 - `agent-devices {}`, to allowed devices: the device list, or the requests waiting, changed.
+- `agent-signs {jobs:[JobView], unseen:[project], now}`, to an allowed device's studio as it says
+  hello (on connecting, and each time it says it again), and to every allowed studio as the agent is
+  turned on: how every song stands. `jobs` are the requests at work on any song, whichever device
+  asked, and for each song in `unseen` (a reply no device has seen, the song not in the bin) the
+  request that replied, as held or as its conversation kept it. The studio takes the jobs it doesn't
+  know (one it knows is caught up on as it was: `catchUp`), and `unseen` as which songs have a reply
+  waiting. None while the agent is off.
+- `agent-seen {project}`, to allowed devices: the song's conversation was seen on a device, started
+  over, or the song went to the bin (or a request ended on a song binned as it worked). Its reply
+  waits no more, on any device.
+- `agent-reset {project}`, to allowed devices: the song's conversation was started over. The requests
+  of the old one go from every studio (one still working stays), whichever song it has open.
 - `agent-thread {project}`, to the allowed devices with that song open: what its conversation runs
   with changed (its own choice set or taken back, or the conversation started over), a failed
   request waits to carry on or no longer does, or what waits on the song changed (a request queued,
@@ -1366,8 +1400,10 @@ with… under a failed reply, and from the bar's command "Continue this conversa
   job's first step still in the history, and from the song's history.
 - **The bar after a reload** follows this device's requests across it (`holo:agent-follow` in the
   browser's storage): those still working, and those that ended with the bar closed until it's opened.
-  As the live channel opens, each is asked of the song's thread (`catchUp`): the bar's button turns while
-  one works, with its line, or shows a reply is waiting, which the bar shows with its view when opened.
+  As the live channel opens, the host says how every song stands (`agent-signs`: every device's
+  requests at work, and the replies no device has seen), and each request known at work is asked of
+  the song's thread (`catchUp`): the bar's button turns while one works, with its line, or shows a
+  reply is waiting, which the bar shows with its view when opened.
 - **A/B** (`apps/web/src/app/compare.ts`) plays the bars from the song under the job's first step still
   in the undo history, then from the song now. Stop, or a change to the song, ends it.
 - **The existing `ops` message** (from the `holo` command) is unchanged: one step per command,
@@ -1567,8 +1603,9 @@ iPhone or iPad HO[LO] opened from the Home Screen, or the notices it has blocked
   whose request it was, and only if it has notices on. Every reply: the job ended `done` or `failed`.
   Long runs: the same, after more than 60 s of the turn's own work (what follows an OK is a job of its
   own, begun at the click, so the wait for the OK never counts). Both: it ended `awaiting` (it needs the user's OK). Never
-  for `cancelled`. Every ending but a cancel is kept as unseen (`agent_unseen`, the device's newest
-  50), the badge's count.
+  for `cancelled`. Every ending but a cancel is kept as unseen (`agent_unseen`, by Jobs as the job
+  ends, notices on or not: each device's newest 50), for every device's dot ("Several songs at once");
+  those the device asked for are the badge's count.
 - **A bounce the host made** (`Notify.bounced`, on `HostBounces.onEnd`: docs/architecture.md, A bounce
   on the host). A device that asks the host for a bounce sends its agent token with the request, when
   it has one; done or failed, the host tells that device by the same rule (Every reply: always; Long
@@ -1591,8 +1628,9 @@ iPhone or iPad HO[LO] opened from the Home Screen, or the notices it has blocked
 - **Storage.** `push.key` in the data folder (a P-256 JWK, mode 0600, kept as `runner.key` is), made
   only when a device turns notices on (`GET /api/agent/push?key=1`), never as the server or a studio
   starts. `agent_push(device, endpoint, p256dh, auth, mode, added)` and
-  `agent_unseen(job, device, project, at)`, both deleted with the device; Off deletes the device's rows
-  of both. On the device, the choice is kept as `holo:notices` (`{device, mode}`, in the browser's
+  `agent_unseen(job, device, project, at)`. Off, and removing the device, delete its `agent_push` row;
+  its `agent_unseen` rows stay, every device's dot until one sees the song (or it's started over, or
+  binned). On the device, the choice is kept as `holo:notices` (`{device, mode}`, in the browser's
   storage); Off clears it.
 - **The service worker** (apps/web/src/sw-template.js, built as `sw.js`). `push`: shows the notice
   (`tag` the song, so a song's newest takes the place of the last; `data.url` `/?project=…&turn=…`) and
@@ -1603,8 +1641,12 @@ iPhone or iPad HO[LO] opened from the Home Screen, or the notices it has blocked
   `?turn=` (and takes it out of the address). The page opens at that turn once the studio has started
   (`audioReady`: on a phone, past Start the studio). If the notice is another song's, that song
   opens: a request at work on the one that's left carries on there.
-- **Seen.** The page, and the bar on a desktop, post `/api/agent/seen` as they open and as a reply ends
-  while they're open, and set the badge to the answer. The bar's own dot is unchanged.
+- **Seen.** The page and the bar post `/api/agent/seen` as they open and as a reply ends while they're
+  open, and set the badge to the answer; again whenever the host says the reply they show still waits
+  (`agent-signs`, as the channel comes back: a seen it never heard). Every allowed studio hears
+  `agent-seen`, and its dot for the song goes. The badge counts only while the device has notices on
+  (`unseen` is 0 otherwise, in `GET /api/agent/push` and here), so a device that never turned them on,
+  or turned them off, shows none.
 - **Keeping them going** (`syncPush`). When HO[LO] opens, and as it comes back in front, the studio
   reads `GET /api/agent/push` and sets the badge. With a choice kept on the device, it gives the host
   the browser's subscription again (`PUT`, with the kept mode) whenever the host doesn't have it: the

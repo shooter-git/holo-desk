@@ -540,6 +540,9 @@ async function onMessage(msg: Record<string, unknown>): Promise<void> {
       ack(true, { front: document.visibilityState === 'visible' });
       return;
     case 'agent-status':
+    case 'agent-signs':
+    case 'agent-seen':
+    case 'agent-reset':
     case 'agent-listen':
     case 'agent-settings':
     case 'agent-harness':

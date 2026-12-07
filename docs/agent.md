@@ -437,6 +437,7 @@ they answer any job. The command line's own requests to a studio are as they wer
 | `POST …/handoff` | `{brief}` (≤ 4000) | `{ok}`. Lines that mention a secret, hold a link or run a command are flagged (`briefWarnings`). |
 | `POST …/finish` | `{label, reply, view?, go?, dock?}` (one line ≤ 80; ≤ 600; a view, a go and a dock, resolved: below) | `{ok}`. The agent is asked for one or two short sentences, about 200 characters at most; 600 is the server's limit. The view, the go and the dock are checked again (`checkView`, `checkGo`, `checkDock` in strict form, 400 with where the problem is; a dock without a view is refused), and every version the view or the dock names must be one the job kept (`before`, one from `…/version`, or `after`, kept when the turn ends): its revision goes with it. |
 | `PUT …/details` | `{artist?, album?}` (each a name, or null to clear) | `{ok, artist, album}`, as `PUT /api/projects/:id/details` answers for the job's song: the library keeps them beside the song (no new revision, outside undo). 400 for a creation's song. |
+| `POST …/new-song` | `{title, request, attachments?}` | `{project, title, job, opened}`: an empty song made under the title (the user's own songs), the request's attachments (or those of them named) copied to it (a melody's `take` follows its copy), the requester's most recently active studio asked to open it (`opened`: it did), and `request` started there from the same device as a request of its own, whether or not the studio could (its changes then saved here). 400 for no title or request, or an attachment that isn't the request's. `song_set` with `new`. |
 | `POST …/freeze` | `{tracks:[ids]}` (1 to 64) or `{stack}` | `{freezes:[{track, job, state:'frozen'|'waiting'|'rendering'|'failed', line?, error?}], refused:[{track, error}]}`: the host's own `POST /api/projects/:id/freeze` on the song as the job has it (the studio asked to save first), each track rendered in the host's queue and frozen to its render (one undo step each, "HO[LO]: Freeze <track>"), waited for up to about 40 s. One not done by then goes on and lands on its own. A track asked for while it's being rendered follows the same render (a new one takes its place when the track has changed since). 400 or 409 with the reason and `refused` when none can be. `apps/server/src/agent/job-routes/freeze.ts`. |
 | `GET …/freeze` | `?jobs=bnc_…,bnc_…` (1 to 64) | The same answer for those freezes, waited for again (another song's is answered `failed`). |
 
@@ -931,6 +932,10 @@ agent on and a song open (beside the paperclip on a touch screen):
   HO[LO] opened over https (Tailscale gives it that) or on its own computer". Refused: "Allow the
   microphone for this site in the browser's settings, then try again". None: "No microphone was found".
   Held by another app: "The microphone couldn't be opened: another app may be using it".
+
+**Starting a new song by voice.**
+- **From Songs › New:** with the agent on, a mic at the end of the name's field (`Songs.tsx`). Pressed, the song is made as Create makes it (under the name typed, where it was to go), opened, and its bar opens recording (`speakOnOpen` in `command-field.tsx`): "start it with piano and drums, follow the tempo of this melody (hum hum)", and the request is about that song, empty as it is (AGENT.md: the melody with `import` and `tempo: "adopt"` first, then the instruments). Thrown away (× or Escape) before anything was done in it (nothing to undo), the studio opens the song it came from again and the empty song is deleted.
+- **From the bar in any song:** "start a new song called Rain with…" is `song_set` with `new: true`, its `title` and `request` (the rest of what was asked, in the user's words): the new song is made, the request's attachments are copied to it, the requester's studio opens it, and that request runs there as its own, its conversation and its one step to undo the new song's. The request that asked changes nothing in its own song, and ends saying the new one is open.
 
 **The terminal.** `holo voice FILE [--via host|openai|elevenlabs] [--out DIR] [--json]` splits a take on
 this computer the same way (HO[LO]'s own engine where it's set up, or a service on its kept key), says the
@@ -1704,7 +1709,7 @@ change may also post a line under the bar (`…/progress`).
 |---|---|---|
 | `song_status` | see | Where the user is: the song's settings and tracks, the playhead, the selection, the cycle, the view, how notes are named. |
 | `song_show` | see | The whole song as text: tempo and meter changes, markers, mastering, every track and bus. |
-| `song_set` | change | Title, tempo, key and meter, from the start or as a change at a position; who it's by and its album (beside the song, outside undo; a creation's song keeps its creation's). |
+| `song_set` | change | Title, tempo, key and meter, from the start or as a change at a position; who it's by and its album (beside the song, outside undo; a creation's song keeps its creation's). With `new`, a new song started instead (`title`, and `request`: the rest of the request, which runs there with this one's attachments; `POST …/new-song`); the terminal says to use `holo new`. |
 | `marker` | change | Add, rename or remove a marker (a marker starts a section of the Arrangement lane). |
 | `chords` | change | The song's chord symbols (the Chords lane's and the Score's: written, not played): list them, set or remove one at a bar and beat, or write several. |
 | `cycle` | change | Set the cycle, or turn it off. |

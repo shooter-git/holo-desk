@@ -834,6 +834,31 @@ function voiceReviewFits() {
 }
 
 /**
+ * Songs › New with the agent on: the name and, at its end, the mic that starts the song by voice, level
+ * on one line inside the sheet, the mic a button to press (a mouse's 26 px, a finger's 32 at least), the
+ * name with room to type.
+ */
+function newSongFits() {
+  const out = [];
+  const sheet = document.querySelector('.songs-sheet');
+  const name = sheet?.querySelector('.song-new-name')?.getBoundingClientRect();
+  const mic = sheet?.querySelector('button[aria-label="Start it by voice"]')?.getBoundingClientRect();
+  if (!sheet || !name) return ['Songs › New isn’t open'];
+  if (!mic) return ['Songs › New has no mic, the agent on'];
+  const box = sheet.getBoundingClientRect();
+  if (Math.abs(name.top + name.height / 2 - (mic.top + mic.height / 2)) > 2)
+    out.push('the mic isn’t level with the name');
+  if (mic.left < name.right - 0.5) out.push('the mic is over the name');
+  if (mic.right > box.right + 0.5 || name.left < box.left - 0.5) out.push('the name or the mic runs past the sheet');
+  // (a mouse's icon buttons are 26 px; a finger's, 32 at least)
+  const least = matchMedia('(pointer: coarse)').matches ? 32 : 26;
+  if (mic.width < least || mic.height < least)
+    out.push(`the mic is ${Math.round(mic.width)}×${Math.round(mic.height)} px`);
+  if (name.width < 120) out.push('the name has no room to be typed');
+  return out;
+}
+
+/**
  * A reply with a dock read, the page closed: on a phone its row waits in the studio, one row of its own
  * on the screen (the view ends above it; held upright, the transport starts below it), with × and ^.
  */
@@ -1203,6 +1228,7 @@ const CHECKS = {
   voiceFits,
   voiceStripFits,
   voiceReviewFits,
+  newSongFits,
   tray,
   noTray,
   viewFits,
@@ -2007,6 +2033,20 @@ function agentViews(page, layout, finger, running) {
     await page.locator('.talk-page .field textarea').fill('');
     await shut();
   };
+  // Songs › New, the agent on: the mic that starts the song by voice
+  const sheetMic = [
+    'Songs › New, the agent on',
+    async () => {
+      await press(control(page, 'Songs'));
+      await press(page.locator('.dialog.songs header').getByRole('button', { name: 'New' }));
+      await page.locator('.songs-sheet .song-new-name').waitFor();
+    },
+    async () => {
+      await press(page.locator('.songs-sheet').getByRole('button', { name: 'Close' }));
+      await page.keyboard.press('Escape');
+    },
+    ['newSongFits'],
+  ];
   const recording = [
     `${where}: recording a request`,
     async () => {
@@ -2050,6 +2090,7 @@ function agentViews(page, layout, finger, running) {
         keys,
         recording,
         review,
+        sheetMic,
         voice,
         voiceKey,
         [`${where} with a thread`, open, shut, [...checks, 'viewFits', 'fitsOnce', 'threadRoom', 'runsFit']],

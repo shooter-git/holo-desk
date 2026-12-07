@@ -601,6 +601,26 @@ describe("the song's settings", () => {
     expect(await refused(api, 'song_set', {})).toContain('Say what to set');
   });
 
+  it('starts a new song with the rest of the request, changing nothing in this one', async () => {
+    const api = setup();
+    const r = await call(api, 'song_set', {
+      new: true,
+      title: 'Rain',
+      request: 'Piano, bass and drums, the tempo of [melody 1]',
+    });
+    expect(api.calls.find((c) => c.method === 'newSong')?.args).toEqual([
+      { title: 'Rain', request: 'Piano, bass and drums, the tempo of [melody 1]' },
+    ]);
+    expect(lastOps(api)).toEqual([]);
+    expect(r.progress).toBe('Started "Rain"');
+    expect(r.text).toContain('Started "Rain" (prj_new0000001) and opened it in their studio');
+    expect(r.text).toContain('Nothing changed in this song: finish, saying so.');
+    expect(await refused(api, 'song_set', { new: true, title: 'Rain' })).toContain('Say "request"');
+    expect(await refused(api, 'song_set', { new: true, title: 'Rain', request: 'x', tempo: 90 })).toContain(
+      'With "new", say tempo in "request"',
+    );
+  });
+
   it('sets markers, the cycle and a loop', async () => {
     const api = setup();
     await call(api, 'marker', { at: '9', name: 'Chorus' });

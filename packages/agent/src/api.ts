@@ -546,6 +546,18 @@ export type ImportAnswer =
   | { done: true; kind: 'notes'; format: 'midi' | 'musicxml'; name: string; song: Project; warnings: string[] }
   | { done: false; line: string };
 
+// ---- a new song ----
+
+/** A new song started, and the rest of the request handed on to it (`POST …/new-song`). */
+export interface NewSongAnswer {
+  project: string;
+  title: string;
+  /** The request started on it. */
+  job: string;
+  /** Whether the requester's studio opened it (it runs all the same when the studio is away). */
+  opened: boolean;
+}
+
 // ---- details ----
 
 /** Who a song is by and its album, as the library keeps them beside the song (null: none). */
@@ -667,6 +679,13 @@ export interface JobApi {
    * undo; refused (400) for a creation's song.
    */
   details(body: { artist?: string | null; album?: string | null }): Promise<{ ok: boolean } & SongDetails>;
+
+  // ---- a new song ----
+  /**
+   * POST …/new-song: an empty song titled so, the request's attachments (or those named) copied to it,
+   * opened in the requester's studio, and `request` started there as a request of its own.
+   */
+  newSong(body: { title: string; request: string; attachments?: string[] }): Promise<NewSongAnswer>;
 
   // ---- freeze ----
   /**
@@ -794,6 +813,10 @@ export function httpJobApi(base: string, job: string, tokenFile: string): JobApi
     // ---- details ----
     details: (body) => json('PUT', '/details', body),
 
+    // ---- a new song ----
+    // (the studio has up to 15 s to open it)
+    newSong: (body) => json('POST', '/new-song', body, 30_000),
+
     // ---- freeze ----
     freeze: (body) => json('POST', '/freeze', body, MEASURE_TIMEOUT_MS),
     freezeJobs: (jobs) => json('GET', `/freeze?jobs=${jobs.map(seg).join(',')}`, undefined, MEASURE_TIMEOUT_MS),
@@ -829,6 +852,10 @@ export interface FakeJobApiOptions {
   // ---- details ----
   /** Who the song is by and its album at first; `refuse`: the 400 a creation's song gets. */
   details?: Partial<SongDetails> & { refuse?: string };
+
+  // ---- a new song ----
+  /** What starting a new song answers (a made-up song, opened, when left out); `refuse`: a 400 instead. */
+  newSong?: Partial<NewSongAnswer> & { refuse?: string };
 
   // ---- the reply's view ----
   /** The commands the studio offers (a few of the bar's when left out). */
@@ -1027,6 +1054,14 @@ export function fakeJobApi(project: Project, options: FakeJobApiOptions = {}): F
       for (const field of ['artist', 'album'] as const)
         if (body[field] !== undefined) about[field] = body[field] ?? null;
       return { ok: true, artist: about.artist ?? null, album: about.album ?? null };
+    },
+
+    // ---- a new song ----
+    async newSong(body) {
+      log('newSong', body);
+      const o = options.newSong ?? {};
+      if (o.refuse) throw new ApiError(400, o.refuse);
+      return { project: 'prj_new0000001', title: body.title, job: 'agj_new000000001', opened: true, ...o };
     },
 
     // ---- freeze ----

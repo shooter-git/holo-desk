@@ -17,6 +17,7 @@ import {
   FileText,
   FolderOpen,
   History,
+  Mic,
   Music2,
   Package,
   Pencil,
@@ -31,7 +32,6 @@ import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useRef, useSta
 import {
   bounceClock,
   bounceSong,
-  createProject,
   deleteListedBounce,
   exportMidi,
   exportScore,
@@ -43,7 +43,7 @@ import {
   renameSong,
   saveListedBounce,
 } from '../app/actions.ts';
-import { agent, songSigns, useAgent } from '../app/agent.ts';
+import { agent, isOn, songSigns, useAgent } from '../app/agent.ts';
 import { api, type Creation, type CreationPiece, type ProjectRow } from '../app/api.ts';
 import { diskSize } from '../app/disk-size.ts';
 import { type ListedBounce, songBounces } from '../app/host-bounce.ts';
@@ -58,7 +58,8 @@ import {
   songDetailNames,
   songPlace,
 } from '../app/songs.ts';
-import { store, toast, useApp } from '../app/store.ts';
+import { openBar, store, toast, useApp } from '../app/store.ts';
+import { speakOnOpen } from './command-field.tsx';
 import { useFocusInside } from './focus-inside.ts';
 import { type MenuEntry, openMenuAt } from './menu.tsx';
 
@@ -828,35 +829,61 @@ export function NewSongSheet({
   const place = places.find((p) => p.key === into) ?? places[0];
   // an experience's song is a file in its folder, named after it: it needs a name
   const ready = !place?.creation || !!name.trim();
-  const create = async () => {
-    if (!place || !ready) return;
+  const on = useAgent(isOn);
+  /** The song made and opened: its id (null: it couldn't be, and that was said). */
+  const create = async (): Promise<string | null> => {
+    if (!place || !ready) return null;
     const title = name.trim() || 'Untitled';
     try {
       if (place.creation) {
         const r = await api.newSongFor(place.creation.name, title);
         toast(`"${r.project.title}" is ${place.creation.title}'s now (${r.path})`);
         await openProject(r.project.id);
-      } else if (place.artist || place.album) {
-        const p = await api.create(title);
-        await api.setDetails(p.id, { artist: place.artist, album: place.album });
-        await openProject(p.id);
-      } else await createProject(title);
+        return r.project.id;
+      }
+      const p = await api.create(title);
+      if (place.artist || place.album) await api.setDetails(p.id, { artist: place.artist, album: place.album });
+      await openProject(p.id);
+      return p.id;
     } catch (err) {
       toast(err instanceof Error ? err.message : String(err), 'error', 8000);
+      return null;
     }
+  };
+  /** Started by voice: the song made and opened, then its bar, recording (say what it is, hum its melody). */
+  const speak = async () => {
+    const from = store.get().project?.id ?? null;
+    const id = await create();
+    if (!id || store.get().project?.id !== id) return;
+    speakOnOpen(id, from);
+    openBar();
   };
   return (
     <SongsSheet title="New song" onClose={onClose}>
-      <input
-        className="input song-new-name"
-        // biome-ignore lint/a11y/noAutofocus: the sheet opens because New was pressed, for this name
-        autoFocus
-        placeholder="The new song’s name"
-        aria-label="The new song’s name"
-        value={name}
-        onChange={(e) => setName(e.target.value)}
-        onKeyDown={(e) => e.key === 'Enter' && void create()}
-      />
+      <div className="hstack song-new-line">
+        <input
+          className="input song-new-name"
+          // biome-ignore lint/a11y/noAutofocus: the sheet opens because New was pressed, for this name
+          autoFocus
+          placeholder="The new song’s name"
+          aria-label="The new song’s name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && void create()}
+        />
+        {on && (
+          <button
+            type="button"
+            className="btn icon song-new-mic"
+            disabled={!ready}
+            title="Start it by voice: say what it is, and hum its melody"
+            aria-label="Start it by voice"
+            onClick={() => void speak()}
+          >
+            <Mic aria-hidden="true" />
+          </button>
+        )}
+      </div>
       {places.length > 1 && (
         <>
           <div className="label">In</div>

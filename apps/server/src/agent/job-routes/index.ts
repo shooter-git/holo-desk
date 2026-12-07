@@ -22,6 +22,8 @@ import measureRoutes from '../measure/routes.ts';
 import details from './details.ts';
 // ---- freeze ----
 import freeze from './freeze.ts';
+// ---- a new song ----
+import newSong from './new-song.ts';
 // ---- the reply's view ----
 import reply from './reply.ts';
 
@@ -70,6 +72,8 @@ export const MODULES: readonly JobRoutes[] = [
   importRoutes,
   // ---- freeze ----
   freeze,
+  // ---- a new song ----
+  newSong,
   // ---- the reply's view ----
   reply,
 ];

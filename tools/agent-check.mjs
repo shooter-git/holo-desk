@@ -177,13 +177,13 @@ async function api(path, { token, key, method = 'GET', body } = {}) {
 
 /**
  * What the fake microphone plays: half a second of quiet, a second of noise (sound with no held pitch:
- * speech, as the note detection hears it), a tune hummed (eight notes of half a second, three partials,
+ * speech, as the note detection hears it), a tune hummed (eight quarter notes at 100 bpm, three partials,
  * 25 cents flat), a pause, a second of noise, and quiet. 48 kHz, 16-bit, mono.
  */
 function voiceTake(path) {
   const rate = 48_000;
   const tune = [60, 62, 64, 65, 67, 65, 64, 62];
-  const out = new Float32Array(Math.round(7.4 * rate));
+  const out = new Float32Array(Math.round(8.8 * rate));
   // (xorshift: a plain linear generator's low bits repeat, and the detection hears that as a pitch)
   const noise = (from, seconds, seed) => {
     let x = seed;
@@ -198,15 +198,15 @@ function voiceTake(path) {
   noise(0.5, 1, 3);
   tune.forEach((p, k) => {
     const hz = 440 * 2 ** ((p - 0.25 - 69) / 12);
-    const start = Math.round((1.65 + k * 0.5) * rate);
-    const n = Math.round(0.5 * 0.85 * rate);
+    const start = Math.round((1.65 + k * 0.6) * rate);
+    const n = Math.round(0.6 * 0.85 * rate);
     for (let i = 0; i < n; i++) {
       const env = Math.min(1, i / 240, (n - i) / 240);
       const t = (2 * Math.PI * hz * i) / rate;
       out[start + i] = 0.25 * env * (Math.sin(t) + 0.4 * Math.sin(2 * t) + 0.2 * Math.sin(3 * t));
     }
   });
-  noise(6.3, 1, 9);
+  noise(7.25, 1, 9);
   const b = Buffer.alloc(44 + out.length * 2);
   b.write('RIFF', 0);
   b.writeUInt32LE(36 + out.length * 2, 4);
@@ -329,6 +329,32 @@ async function open(ctx, id) {
   return page;
 }
 
+/** The fake microphone's take recorded whole (the strip's time past its end), and Stop. */
+async function speakTheTake(page) {
+  const strip = page.locator('.voice-strip');
+  await strip.locator('.voice-time', { hasText: /^0:0[7-9] \/ 2:00$/ }).waitFor({ timeout: 15_000 });
+  await page.waitForTimeout(2000);
+  await strip.getByRole('button', { name: 'Stop' }).click();
+}
+
+/** The words of the take, as the stand-in speech engine writes them out around its melody. */
+const SAID = 'Add a vocal track with this melody [melody 1] then make it louder.';
+
+/** The field says the take's words (the host has split it). */
+async function saysTheTake(page) {
+  await until(
+    'the words never came back in the field',
+    async () => (await field(page).inputValue()) === SAID,
+    60_000,
+  ).catch(async (e) => {
+    throw new Error(`${e.message} (it says “${await field(page).inputValue()}”)`);
+  });
+}
+
+/** A song of the library's, by its title (the newest of that name). */
+const songTitled = async (title) =>
+  (await api('/api/projects')).filter((p) => p.title === title).sort((a, b) => b.modified - a.modified)[0] ?? null;
+
 /** Type a request in the bar and send it to the agent. */
 async function ask(page, text) {
   // (the slash button in the control bar: with the agent on for this device, a desktop's bar is the dock)
@@ -375,9 +401,7 @@ const SCENARIOS = {
       const t = await strip.locator('.voice-level').evaluate((el) => getComputedStyle(el).transform);
       return t !== 'none' && t !== 'matrix(0, 0, 0, 1, 0, 0)';
     });
-    await strip.locator('.voice-time', { hasText: /^0:0[5-9] \/ 2:00$/ }).waitFor({ timeout: 12_000 });
-    await page.waitForTimeout(2600);
-    await strip.getByRole('button', { name: 'Stop' }).click();
+    await speakTheTake(page);
     await page.locator('.voice-stage').first().waitFor();
     const said = 'Add a vocal track with this melody [melody 1] then make it louder.';
     await until(
@@ -388,8 +412,8 @@ const SCENARIOS = {
       throw new Error(`${e.message} (it says “${await field(page).inputValue()}”)`);
     });
     const chips = page.locator('.talk-page .field .att');
-    await chips.filter({ hasText: /^Recording · 0:0\d$/ }).waitFor();
-    await chips.filter({ hasText: /^Melody 1 · 0:0[34]$/ }).waitFor();
+    await chips.filter({ hasText: /^Recording · 0:(0\d|1\d)$/ }).waitFor();
+    await chips.filter({ hasText: /^Melody 1 · 0:0[4-6]$/ }).waitFor();
     if ((await chips.count()) !== 2) throw new Error(`the field has ${await chips.count()} chips, not 2`);
     const hear = page.getByRole('button', { name: 'Hear Melody 1' });
     await hear.click();
@@ -412,6 +436,90 @@ const SCENARIOS = {
     if (notes !== 8) throw new Error(`the melody came in with ${notes} notes, not 8`);
     await page.locator('button[aria-label="Undo"]').first().click();
     await track(page, 'Vocal').waitFor({ state: 'detached' });
+    await page.close();
+  },
+
+  /**
+   * A new song started by voice from Songs › New: its mic makes the song (under the name typed), opens it
+   * and records in its bar. Thrown away with nothing done in it, the studio goes back to the song it came
+   * from and the empty song goes. Spoken again and sent, the request builds it there: the melody as notes
+   * with the song taking its tempo (100 bpm), and two instruments.
+   */
+  async voiceSheet({ ctx, id }) {
+    const page = await open(ctx, id);
+    const fromNew = async (name) => {
+      await page.locator('button[title^="Songs"]:visible, button[aria-label^="Songs"]:visible').first().click();
+      await page.locator('.dialog.songs header').getByRole('button', { name: 'New' }).click();
+      await page.getByRole('textbox', { name: 'The new song’s name' }).fill(name);
+      await page.getByRole('button', { name: 'Start it by voice' }).click();
+      await page.locator('.voice-strip .voice-stop').waitFor();
+    };
+    // thrown away: back where it was, the empty song gone
+    await fromNew('Given up');
+    const given = await songTitled('Given up');
+    if (!given) throw new Error('the New song sheet’s mic made no song');
+    await page.locator('.voice-strip button[aria-label="Throw the recording away"]').click();
+    const first = (await api(`/api/projects/${id}`)).title;
+    await page.locator('.control-bar .btn.title', { hasText: first }).first().waitFor();
+    await until('the song thrown away is still in the library', async () => !(await songTitled('Given up')));
+    // spoken and sent
+    await fromNew('Rain');
+    const rain = await songTitled('Rain');
+    if (!rain) throw new Error('the New song sheet’s mic made no song');
+    await speakTheTake(page);
+    await saysTheTake(page);
+    await field(page).fill(
+      `${SAID}\nstandin: import {"attachment": "@{Melody 1.wav}", "as": "notes", "tempo": "adopt", "name": "Vocal"}; track_add {"name": "Piano"}; track_add {"name": "Bass"}; finish Started Rain`,
+    );
+    await page.locator('.talk-page [role=option]', { hasText: 'Ask the agent, with 2 files' }).first().click();
+    await page.locator('.talk-page .reply', { hasText: 'Started Rain' }).waitFor({ timeout: 60_000 });
+    const song = await api(`/api/projects/${rain.id}`);
+    const names = song.tracks.map((t) => t.name);
+    for (const n of ['Vocal', 'Piano', 'Bass'])
+      if (!names.includes(n)) throw new Error(`Rain has no ${n} track (it has ${names.join(', ')})`);
+    const bpm = song.tempo[0]?.bpm;
+    if (!(Math.abs(bpm - 100) <= 2)) throw new Error(`Rain’s tempo is ${bpm}, not the melody’s 100`);
+    await page.close();
+  },
+
+  /**
+   * A new song started from the bar in another song: the request hands the rest of itself on to it
+   * (song_set new), the studio opens it, and that request builds it there with the take's melody, copied
+   * to it: its tempo the melody's, and its instruments. The song it came from is as it was.
+   */
+  async voiceNewSong({ ctx, id }) {
+    const page = await open(ctx, id);
+    const before = await songTracks(id);
+    if (!(await page.locator('.talk-page').count())) await page.locator('.cb-bar').first().click();
+    await field(page).waitFor();
+    await page.getByRole('button', { name: 'Speak a request' }).click();
+    await page.locator('.voice-strip .voice-stop').waitFor();
+    await speakTheTake(page);
+    await saysTheTake(page);
+    const handed = JSON.stringify(
+      `Piano and drums, the tempo of [melody 1]\nstandin: import {"attachment": "@@{Melody 1.wav}", "as": "notes", "tempo": "adopt", "name": "Vocal"}; track_add {"name": "Piano"}; track_add {"name": "Drums"}; finish Built Storm`,
+    );
+    await field(page).fill(
+      `${SAID}\nstandin: song_set {"new": true, "title": "Storm", "request": ${handed}}; finish Started Storm`,
+    );
+    await page.locator('.talk-page [role=option]', { hasText: 'Ask the agent, with 2 files' }).first().click();
+    await until(
+      'the new song never had its tracks',
+      async () => {
+        const storm = await songTitled('Storm');
+        if (!storm) return false;
+        const song = await api(`/api/projects/${storm.id}`);
+        const names = song.tracks.map((t) => t.name);
+        return ['Vocal', 'Piano', 'Drums'].every((n) => names.includes(n)) ? song : false;
+      },
+      60_000,
+    ).then((song) => {
+      const bpm = song.tempo[0]?.bpm;
+      if (!(Math.abs(bpm - 100) <= 2)) throw new Error(`Storm’s tempo is ${bpm}, not the melody’s 100`);
+    });
+    // the studio has it open, its reply there
+    await page.locator('.control-bar .btn.title', { hasText: 'Storm' }).first().waitFor();
+    if ((await songTracks(id)).join() !== before.join()) throw new Error('the song the request came from changed');
     await page.close();
   },
 

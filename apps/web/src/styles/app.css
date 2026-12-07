@@ -9760,6 +9760,23 @@ html[data-layout^="phone"] .view-item kbd {
   margin-top: 6px;
 }
 
+/* with the agent on, the mic at the name's end: the song made, opened, and started by voice */
+.songs-sheet .song-new-line {
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.songs-sheet .song-new-line .input.song-new-name {
+  flex: 1;
+  min-width: 0;
+  margin-top: 0;
+}
+
+.songs-sheet .song-new-mic {
+  flex: none;
+}
+
 .song-chips {
   display: flex;
   flex-wrap: wrap;

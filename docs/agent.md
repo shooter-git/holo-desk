@@ -829,6 +829,64 @@ key can't be read on the way: https, or this computer, as for the agent's keys):
 computer's folder and keys file directly, as the runner does: the same files, so either sees what the other
 set up. `holo speech use host|openai|elevenlabs` sets HO[LO]'s choice with the runner key.
 
+## Voice requests
+
+A request spoken into the bar's mic, with a melody hummed or sung in the same breath ("add a vocal track to
+the second verse with this melody (hum hum hum), then two harmonies"), is split before it's sent, for the
+user to look over: its words with `[melody 1]` where the humming was, and the humming as an attachment of its
+own ("Melody 1.wav") that `import` with `as: "notes"` puts in the song.
+
+**The split** (`packages/score/src/voice.ts`, `packages/agent/src/speech/voice.ts`):
+1. **The melodies, by pitch alone** (`findMelodies`, on the note detection's notes and pitch curve). A note
+   is held when the middle 60% of it (its scoop and release left out) moves less than 70 cents and it lasts
+   0.12 s; each note's steadiness is weighed with its two neighbours either side. A run of mostly held notes
+   (notes further apart than 1.2 s break it, unless what's between is a silent rest of up to 2.5 s) starts
+   and ends on held notes, and its first and last phrases (between pauses of 0.35 s) are each judged on their
+   own: one that isn't 60% held with notes of 0.2 s (a lone note, 0.4 s) is the speech either side and is
+   left out. A run is a melody with at least 3 notes (2 when they last a second), 1.5 s long, 1.2 s of it
+   held, 70% held, its median note 0.25 s. Keeping to one tuning isn't asked (real singers wander ±50 cents):
+   it's measured (`tuned`) and said.
+2. **The speech between** (`speechStretches`): frames within 40 dB of the take's loudest (never below −70
+   dBFS) outside the melodies, gathered at gaps under 0.4 s, 0.25 s at least, 0.15 s either side.
+3. **The words, around the melodies** (`voiceWords`), so none straddles a melody's edge: HO[LO]'s own engine
+   is given the take with a second of silence put in at each melody's start and end, where its voice
+   detector always ends a stretch, and its stretches are put back on the take's timeline (`withBreaks`);
+   OpenAI is sent the speech and each melody a stretch at a time; ElevenLabs the take as it is (each word's
+   time).
+4. **Joined** (`joinVoice`). Words at a melody's very edge (within 0.3 s, over at most a third of it), when
+   there are none inside it but vocables, are speech run on into it: they're speech again and the melody
+   is trimmed. Other words inside a melody veto it, unless they're vocables ("mm", "la la", "doo": then
+   they're left out), a service marked a sound there as humming or singing, or it was plainly sung (75%
+   held, 2 s held, 4 notes or long ones: then they're its lyrics). A melody starts where the words before it
+   end and ends where the words after start; two with nothing said between them, 3 s apart or less, are one
+   (with no words at all, there's no knowing, and they stay two). The text is the words and the melodies in
+   order, each `[melody k]`.
+
+Speech to text not set up, refused or failed: the melodies come back alone (`text` their places), and why.
+
+**How well** (a private bench, never in the repo: 24 stretches of real solo singing from a choral dataset,
+three songs, four voices, each between two public speech samples in English, German, Spanish and French,
+and about 5 minutes of speech alone): by pitch alone, 19 of 24 melodies found and no false melody (none in
+the speech alone either); with HO[LO]'s own engine's words, 22 of 24 right (one melody where the singing was,
+the words either side), its edges 0.15 s from the truth at the median. The two misses are melodies found in
+part. A hummed tune between speech is found whole.
+
+**Routes** (an allowed device's token, the agent on; 401, 409 `off`):
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `POST /api/agent/voice` | `{project, attachment}`: the take, sent as an attachment first (WAV, FLAC or AIFF: the bar records WAV) | `{id}`. 400 for what isn't an attachment's id; 404 for one that isn't this device's for this song; 415 `not-audio`. |
+| `GET /api/agent/voice/:id` | | Waits up to 25 s: `{done:false, stage}` ("Finding the melodies", "Writing out the words"), or `{done:true, text, melodies:[{index, attachment, name, start, end, notes, lyrics?}], take, engine, wordsError?}` (`engine` null when no words were written out), or the refusal that stopped it. Only the device that asked; 404 for another, or one from before HO[LO] restarted. Kept 10 minutes. |
+
+Each melody's attachment is its stretch of the take (0.15 s before it to 0.25 s after) as it was recorded,
+in 32-bit float so no sample changes, with its notes in the meta as the studio measures a recording's
+(`notes: [[start s, length s, MIDI pitch, velocity]…]`, from its own start) and `melody: {take, index, start,
+end}`. The pitch step runs in the measuring child (`voice`, beside `notes` and `melody`).
+
+**The terminal.** `holo voice FILE [--via host|openai|elevenlabs] [--out DIR] [--json]` splits a take on
+this computer the same way (HO[LO]'s own engine where it's set up, or a service on its kept key), says the
+text and each melody, and with `--out` keeps each as `DIR/Melody 1.wav`… for `holo import FILE --as notes`.
+
 ## A request's life
 
 1. **Request.** The studio makes each file ready (a picture redrawn in the browser at up to 2048 px on

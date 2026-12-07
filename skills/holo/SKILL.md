@@ -236,6 +236,8 @@ holo import hum.wav --as notes --at "Verse 2"      # a sung or hummed line as a 
 holo speech words take.wav                         # a recording's words, written out on this computer
                                                    #   (holo speech install sets it up, about 700 MB, once;
                                                    #   or --via openai|elevenlabs on a key: holo speech key set)
+holo voice take.wav --out melodies                 # a spoken request with a hummed melody: its words with
+                                                   #   [melody 1] in place, and melodies/Melody 1.wav to import
 holo details --artist "…" --album "…"              # who the song is by and its album (outside undo)
 holo packs [--available] [--search piano]          # installed packs and palettes' sounds, or the catalog
 ```

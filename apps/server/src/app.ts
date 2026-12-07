@@ -60,6 +60,7 @@ import { type Jobs, parseCaptured, parsePlayed } from './agent/jobs.ts';
 import { runnerKey } from './agent/keys.ts';
 import type { Notify } from './agent/push.ts';
 import { agentRoutes } from './agent/routes.ts';
+import { voiceRoutes } from './agent/voice.ts';
 import { convertToWav, sweepAudio, TO_WAV } from './audio-files.ts';
 import { type Backup, backupDatabase } from './backup.ts';
 import type { Config } from './config.ts';
@@ -381,6 +382,13 @@ export async function buildApp(
     live,
     dataDir: config.dataDir,
     device: (header) => agent.auth.device(header)?.id ?? null,
+  });
+  // a voice request's take split into its words and its melodies, for the bar to show before it's sent
+  const voice = voiceRoutes(app, {
+    attachments: agent.attachments,
+    device: (header) => agent.auth.device(header)?.id ?? null,
+    enabled: agent.enabled,
+    speech,
   });
   // a bounce the host made for a device the agent knows: its notice outside HO[LO], as the agent's are sent;
   // a freeze, once rendered: the track frozen to it (or, changed meanwhile, not: its render goes)
@@ -1604,6 +1612,7 @@ export async function buildApp(
     bounces.close();
     agent.close();
     speech.close();
+    voice.close();
     networkMidi?.close();
     store.close();
     // (a container the server started, removed: quick, and nothing in it is kept)

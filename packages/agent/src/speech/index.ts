@@ -38,4 +38,5 @@ export type {
   SpokenSegment,
   SpokenWord,
 } from './types.ts';
+export { type AskWords, type VoiceEngine, voiceWords, withBreaks } from './voice.ts';
 export { engineWav } from './wav.ts';

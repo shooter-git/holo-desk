@@ -107,19 +107,24 @@ export function sungNotes(
 ): { notes: SungNote[]; looks: AudioNotesMode; seconds: number } {
   const { notes, curves } = notesAndCurves(channels, rate);
   return {
-    notes: notes.n.map((n) => {
-      const db = noteLevel(n, curves);
-      return {
-        t: r3(n.t),
-        d: r3(n.d),
-        p: n.p === null ? null : Math.round(n.p * 100) / 100,
-        ...(n.u ? { u: r3(n.u) } : {}),
-        ...(db !== null && Number.isFinite(db) ? { db: r1(db) } : {}),
-      };
-    }),
+    notes: sungOf(notes, curves),
     looks: classifyRecording(channels, rate).mode,
     seconds: r3((channels[0]?.length ?? 0) / rate),
   };
+}
+
+/** Notes found (and their curves) as a line's, each with its pitch to a cent, its consonant and its level. */
+export function sungOf(notes: AudioNotes, curves: NoteCurves): SungNote[] {
+  return notes.n.map((n) => {
+    const db = noteLevel(n, curves);
+    return {
+      t: r3(n.t),
+      d: r3(n.d),
+      p: n.p === null ? null : Math.round(n.p * 100) / 100,
+      ...(n.u ? { u: r3(n.u) } : {}),
+      ...(db !== null && Number.isFinite(db) ? { db: r1(db) } : {}),
+    };
+  });
 }
 
 /** A click a region's note edits make: where it plays (ticks, and seconds of the song), what kind and how big. */

@@ -118,6 +118,8 @@ export interface Speech {
   transcribe(bytes: Uint8Array, ask?: TranscribeAsk): Promise<SpeechWords>;
   /** Where it stands now (the runner asked for a fresh look). */
   view(): Promise<SpeechView>;
+  /** What's chosen to write words out. */
+  engine(): SpeechEngine;
   close(): void;
 }
 
@@ -509,6 +511,7 @@ export function speechRoutes(app: FastifyInstance, o: SpeechOptions): Speech {
   return {
     transcribe,
     view,
+    engine: chosen,
     close() {
       for (const { timer } of audio.values()) clearTimeout(timer);
       audio.clear();

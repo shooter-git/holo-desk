@@ -1,0 +1,131 @@
+/**
+ * `holo voice FILE` as the terminal runs it: a take split into its words and its melodies on this computer
+ * (the real note detection; the words from a stand-in engine), each melody kept as a WAV with --out, as
+ * JSON with --json, and the melodies alone when no engine can write out words. Synthetic audio only.
+ */
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { decodeWav, encodeWav } from '@holo/engine';
+import { afterAll, describe, expect, it, vi } from 'vitest';
+import { voiceCommand } from '../src/voice-cli.ts';
+
+const SR = 16000;
+const made: string[] = [];
+afterAll(() => {
+  for (const d of made) rmSync(d, { recursive: true, force: true });
+});
+
+/** A take: a second of noise (sound with no held pitch), a tune hummed (three partials, 25 cents flat), a second of noise. */
+function take(): string {
+  const tune = [60, 62, 64, 65, 67, 65, 64, 62];
+  // (xorshift: a plain linear generator's low bits repeat, and the detection hears that as a pitch)
+  const noise = (n: number, seed: number) => {
+    const x = new Float32Array(n);
+    let s = seed >>> 0 || 1;
+    for (let i = 0; i < n; i++) {
+      s ^= s << 13;
+      s ^= s >>> 17;
+      s ^= s << 5;
+      s >>>= 0;
+      x[i] = ((s / 0xffffffff) * 2 - 1) * 0.05;
+    }
+    return x;
+  };
+  const note = 0.5;
+  // (a pause of 0.7 s after the tune, as before the words that follow)
+  const out = new Float32Array(Math.round((2 + tune.length * note + 0.8) * SR));
+  out.set(noise(SR, 3), 0);
+  tune.forEach((p, k) => {
+    const hz = 440 * 2 ** ((p - 0.25 - 69) / 12);
+    const start = Math.round((1.15 + k * note) * SR);
+    const n = Math.round(note * 0.85 * SR);
+    for (let i = 0; i < n; i++) {
+      const env = Math.min(1, i / 240, (n - i) / 240);
+      const x = (2 * Math.PI * hz * i) / SR;
+      out[start + i] = 0.25 * env * (Math.sin(x) + 0.4 * Math.sin(2 * x) + 0.2 * Math.sin(3 * x));
+    }
+  });
+  out.set(noise(SR, 9), out.length - SR);
+  const dir = mkdtempSync(join(tmpdir(), 'holo-voice-cli-'));
+  made.push(dir);
+  const path = join(dir, 'take.wav');
+  writeFileSync(path, encodeWav([out], SR, 'pcm24'));
+  return path;
+}
+
+async function run(argv: string[], o: Parameters<typeof voiceCommand>[1] = {}) {
+  const lines: string[] = [];
+  const errors: string[] = [];
+  const err = vi.spyOn(console, 'error').mockImplementation((s: string) => {
+    errors.push(s);
+  });
+  try {
+    const code = await voiceCommand(argv, {
+      say: (l) => lines.push(l),
+      dir: '/nowhere',
+      keysFile: '/nowhere/keys.json',
+      ...o,
+    });
+    return { code, lines, errors };
+  } finally {
+    err.mockRestore();
+  }
+}
+
+describe('holo voice', () => {
+  it('splits a take into its words and its melody, and keeps the melody as a WAV', async () => {
+    const file = take();
+    const out = join(file, '..', 'melodies');
+    const asked: unknown[] = [];
+    const r = await run([file, '--out', out], {
+      words: async (engine, wav) => {
+        asked.push([engine, (wav.length - 44) / 2 / SR]);
+        // HO[LO]'s engine on the take with a second's silence at each of the melody's edges
+        return {
+          timing: 'stretches',
+          ms: 1,
+          segments: [
+            { start: 0.1, end: 0.95, text: 'Add a harmony to this:' },
+            { start: 7.0, end: 7.7, text: 'thanks.' },
+          ],
+        };
+      },
+    });
+    expect(r.errors).toEqual([]);
+    expect(asked).toEqual([['host', expect.closeTo(8.8, 1)]]);
+    expect(r.lines[0]).toBe('Add a harmony to this: [melody 1] thanks.');
+    expect(r.lines[1]).toMatch(/^\[melody 1\] 1\.1\d–5\.0\d s, 8 notes: .*Melody 1\.wav$/);
+    const kept = join(out, 'Melody 1.wav');
+    expect(existsSync(kept)).toBe(true);
+    const audio = decodeWav(new Uint8Array(readFileSync(kept)));
+    expect(audio.rate).toBe(SR);
+    expect(audio.channels[0]?.length).toBeGreaterThan(3.5 * SR);
+  });
+
+  it('says it as JSON, and gives the melody alone when no engine can write out the words', async () => {
+    const file = take();
+    const r = await run([file, '--json']);
+    const said = JSON.parse(r.lines[0] ?? '');
+    expect(said).toMatchObject({
+      text: '[melody 1]',
+      engine: null,
+      wordsError: 'HO[LO]’s own speech engine isn’t set up here (holo speech install), and no --via was given',
+    });
+    expect(said.melodies).toHaveLength(1);
+    expect(said.melodies[0].notes).toBe(8);
+    const service = await run([file, '--via', 'elevenlabs']);
+    expect(service.lines.at(-2)).toBe(
+      '(The words weren’t written out: No ElevenLabs key is kept here: holo speech key set elevenlabs.)',
+    );
+  });
+
+  it('refuses what isn’t a recording, and an engine that isn’t one', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'holo-voice-cli-'));
+    made.push(dir);
+    writeFileSync(join(dir, 'notes.txt'), 'not audio');
+    expect((await run([join(dir, 'notes.txt')])).errors[0]).toMatch(/notes\.txt isn’t a recording HO\[LO\] reads/);
+    expect((await run([take(), '--via', 'whisper'])).errors).toEqual(['--via is host, openai or elevenlabs']);
+    expect((await run([])).code).toBe(2);
+  });
+});

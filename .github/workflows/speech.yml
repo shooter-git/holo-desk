@@ -1,0 +1,61 @@
+name: Speech to text
+
+# The speech engine and model the runner downloads (packages/agent/src/speech/pins.ts): every pinned file
+# still there at its size, and on each system HO[LO] runs on, installed as the runner installs it and the
+# model's own sample written out (tools/speech-check.mjs). On a change to them, weekly (an upstream file
+# gone would break installs), and when asked.
+
+on:
+  pull_request:
+    paths:
+      - packages/agent/src/speech/**
+      - tools/speech-pins.mjs
+      - tools/speech-check.mjs
+      - .github/workflows/speech.yml
+  push:
+    branches: [main]
+    paths:
+      - packages/agent/src/speech/**
+      - tools/speech-check.mjs
+  schedule:
+    - cron: '37 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: speech-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  pins:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Every pinned file is there, at its size
+        run: node tools/speech-check.mjs --urls
+
+  smoke:
+    needs: pins
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Installed as the runner installs it, and the model's sample written out
+        run: node tools/speech-check.mjs --smoke

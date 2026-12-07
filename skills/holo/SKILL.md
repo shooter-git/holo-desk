@@ -233,6 +233,8 @@ holo import theme.mid --at 17 [--track Strings] [--parts 1,3] [--tempo adopt]   
 holo import vocal.wav --track Vocal --at 9         #   song as tracks, or a recording onto an audio track
 holo import hum.wav --as notes --at "Verse 2"      # a sung or hummed line as a melody's notes, at the song's
                                                    #   tempo and in its key ([--quantize 0-100] [--transpose none|-12])
+holo speech words take.wav                         # a recording's words, written out on this computer
+                                                   #   (holo speech install sets it up, about 700 MB, once)
 holo details --artist "…" --album "…"              # who the song is by and its album (outside undo)
 holo packs [--available] [--search piano]          # installed packs and palettes' sounds, or the catalog
 ```

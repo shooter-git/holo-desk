@@ -160,6 +160,7 @@ describe('runners and the runner key', () => {
       agent: true,
       tailnet: false,
       tailnetLogin: false,
+      speech: false,
       keys: false,
       keyRuns: false,
     });

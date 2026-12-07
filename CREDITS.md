@@ -53,6 +53,18 @@ The studio's fonts are [Inter](https://rsms.me/inter/) and [JetBrains Mono](http
   page to read; `deploy/omr/server.py`, which calls them, is part of HO[LO] Desk (MIT). The image CI
   publishes (`ghcr.io/shooter-git/holo-desk:omr-*`) is built from that Dockerfile; their source, at
   those versions, is at the links above.
+- Speech to text for the agent's voice requests runs on HO[LO]'s computer when the user sets it up
+  (Settings › Agent, or `holo speech install`), downloaded then, never kept here, each file at the
+  address and SHA-256 pinned in `packages/agent/src/speech/pins.ts`. Each runs unmodified as a separate
+  program:
+  - [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0, © Xiaomi Corporation and
+    sherpa-onnx's contributors), its `sherpa-onnx-vad-with-offline-asr` program from its PyPI wheels;
+  - [ONNX Runtime](https://github.com/microsoft/onnxruntime) (MIT, © Microsoft Corporation), which it
+    runs on;
+  - NVIDIA's [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) (CC BY 4.0,
+    © NVIDIA Corporation), as converted to int8 ONNX by sherpa-onnx's authors;
+  - [Silero VAD](https://github.com/snakers4/silero-vad) v5 (MIT, © Silero Team), which finds the speech
+    in a recording.
 
 ## Thanks
 

@@ -140,6 +140,9 @@ importers:
       '@holo/host':
         specifier: workspace:*
         version: link:../host
+      '@holo/music':
+        specifier: workspace:*
+        version: link:../music
       '@holo/score':
         specifier: workspace:*
         version: link:../score

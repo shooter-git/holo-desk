@@ -12,13 +12,15 @@
     "./harness": "./src/harness/index.ts",
     "./view": "./src/view.ts",
     "./limits": "./src/limits.ts",
-    "./edits": "./src/edits/index.ts"
+    "./edits": "./src/edits/index.ts",
+    "./speech": "./src/speech/index.ts"
   },
   "scripts": {
     "typecheck": "tsc -p ."
   },
   "dependencies": {
     "@holo/host": "workspace:*",
+    "@holo/music": "workspace:*",
     "@holo/score": "workspace:*",
     "@holo/session": "workspace:*"
   }

@@ -387,6 +387,10 @@ Files and creations
   holo agent [key set|remove HARNESS | uses HARNESS plan|key]
                                       the agent's API keys, kept on this computer, and what each harness's
                                       requests are billed to (its plan or its key): holo agent help
+  holo speech [install|remove|words FILE]
+                                      speech to text on this computer, for the agent's voice requests:
+                                      where it stands, set up (about 700 MB) or removed, or a recording's
+                                      words written out here: holo speech help
   holo render-audio [--session FILE] [--out FILE.wav] [--rate 44100] [--format float|24] [--from 9 --to 17]
                     [--no-finish] [--no-loop] [--all-samples] [--stems [--by stacks] --out DIR|FILE.zip]
                                       the song rendered headless by HO[LO]'s engine, exactly as the studio
@@ -1307,6 +1311,24 @@ async function main(): Promise<void> {
         base: BASE,
         repo: resolve(dirname(fileURLToPath(import.meta.url)), '../../..'),
       });
+      return;
+    }
+
+    case 'speech': {
+      // speech to text on this computer (the runner's): set up, removed, or a recording's words
+      const { speechCommand } = await import('./speech-cli.ts');
+      const stop = new AbortController();
+      const done = () => stop.abort();
+      process.once('SIGINT', done);
+      try {
+        process.exitCode = await speechCommand(argv, {
+          signal: stop.signal,
+          ...(process.stdout.isTTY ? { progress: (line: string) => process.stdout.write(`\r\x1b[2K${line}`) } : {}),
+        });
+      } finally {
+        process.off('SIGINT', done);
+        if (process.stdout.isTTY) process.stdout.write('\r\x1b[2K');
+      }
       return;
     }
 

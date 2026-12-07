@@ -20,9 +20,9 @@
 //     got, is back too, the field saying so, and sent again it's done; one the host did get isn't
 //     offered again; the studio is where it was, its playhead and its selected track; and a change the
 //     host hadn't saved yet is back, with the new track it made selected again;
-//   - files picked on a touch screen: the field has a button there (a desktop's has none), which opens
-//     the device's chooser for any number of files; those picked show in the field, one HO[LO] doesn't
-//     take is turned away with why, and the request goes with the rest;
+//   - files picked: the field has a button on a computer (reached from the field by Tab) and on a touch
+//     screen, which opens the device's chooser for any number of files; those picked show in the field,
+//     one HO[LO] doesn't take is turned away with why, and the request goes with the rest;
 //   - a restart of HO[LO]: while a request works HO[LO] says it's busy (an update waits for it); stopped
 //     under it and started again, the request reads as cut short, saying why, and carries on by itself
 //     once the runner is back, as one exchange; a reply that was waiting for the user's OK still shows
@@ -818,7 +818,7 @@ const SCENARIOS = {
     await page.close();
   },
 
-  /** On a touch screen, the field's own button picks the files that go with a request. */
+  /** The field's own button picks the files that go with a request, on a computer and a touch screen. */
   async attach({ ctx, id, token, device }) {
     // a 2 × 2 picture, and a few words
     const picture = Buffer.from(
@@ -829,13 +829,31 @@ const SCENARIOS = {
       { name: 'page.png', mimeType: 'image/png', buffer: picture },
       { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('slower in the bridge') },
     ];
-    // a desktop has no such button: a file is dropped or pasted there
+    // a computer has it too (with no mouse to drop a file with), reached from the field by Tab
     const desk = await open(ctx, id);
     await desk.locator('.cb-bar').first().click();
     await field(desk).waitFor();
-    // (the paperclip: the mic beside it is on every screen)
-    if (await desk.getByRole('button', { name: 'Attach a file' }).count())
-      throw new Error('a desktop’s field has the button too');
+    const clip = desk.locator('.talk-page').getByRole('button', { name: 'Attach a file' });
+    await clip.waitFor();
+    await field(desk).focus();
+    await desk.keyboard.press('Tab');
+    if (!(await clip.evaluate((el) => el === document.activeElement)))
+      throw new Error('Tab from the field doesn’t reach the paperclip');
+    const [picked] = await Promise.all([desk.waitForEvent('filechooser'), desk.keyboard.press('Enter')]);
+    if (!picked.isMultiple()) throw new Error('a computer’s chooser takes one file only');
+    await picked.setFiles(files);
+    await until(
+      'the files picked on a computer aren’t in the field',
+      async () => (await desk.locator('.talk-page .field .att').count()) === 2,
+    );
+    // (taken off again, so nothing goes with the requests after this one)
+    await field(desk).focus();
+    await desk.keyboard.press('Backspace');
+    await desk.keyboard.press('Backspace');
+    await until(
+      'the files picked didn’t come off',
+      async () => !(await desk.locator('.talk-page .field .att').count()),
+    );
     await desk.close();
 
     // a phone, as the same device

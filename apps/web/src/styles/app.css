@@ -4817,8 +4817,8 @@ button.list-item {
   height: 12px;
 }
 
-/* on a touch screen: the button that picks files to go with the request, at the field's end (it stays
-   there, on the last line, when chips wrap the field) */
+/* the button that picks files to go with the request, at the field's end (it stays there, on the last
+   line, when chips wrap the field) */
 .convo .att-add {
   display: inline-flex;
   flex: none;
@@ -4841,6 +4841,13 @@ button.list-item {
   color: var(--text);
 }
 
+@media (hover: hover) {
+  .convo .att-add:hover {
+    background: var(--bg-5);
+    color: var(--text);
+  }
+}
+
 .convo .att-add svg {
   width: 19px;
   height: 19px;
@@ -4850,8 +4857,8 @@ button.list-item {
   margin-bottom: -4px;
 }
 
-/* the mic, at the field's very end (beside the paperclip on a touch screen, each its own room to be
-   pressed); a mouse's is smaller */
+/* the mic, at the field's very end (beside the paperclip, each its own room to be pressed); a mouse's
+   are smaller */
 .convo .att-add:has(+ .att-mic) {
   margin-right: 0;
 }
@@ -4864,13 +4871,13 @@ button.list-item {
   margin-left: auto;
 }
 
-html[data-layout="desktop"] .convo .att-mic {
+html[data-layout="desktop"] .convo .att-add {
   width: 32px;
   height: 32px;
   margin-bottom: 6px;
 }
 
-html[data-layout="desktop"] .convo .att-mic svg {
+html[data-layout="desktop"] .convo .att-add svg {
   width: 17px;
   height: 17px;
 }

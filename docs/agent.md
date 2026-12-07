@@ -905,6 +905,33 @@ in 32-bit float so no sample changes, with its notes in the meta as the studio m
 (`notes: [[start s, length s, MIDI pitch, velocity]…]`, from its own start) and `melody: {take, index, start,
 end}`. The pitch step runs in the measuring child (`voice`, beside `notes` and `melody`).
 
+**The bar's mic** (`apps/web/src/app/voice.ts`, `command-field.tsx`), at the field's very end with the
+agent on and a song open (beside the paperclip on a touch screen):
+- **Recording.** Pressed, anything playing stops (it would be heard in it; a song being recorded is said
+  to be stopped first), and the field becomes a strip: a red dot, the level as it comes, how long so far of
+  the two minutes it may run (`0:12 / 2:00`), **Stop** (it has the keys: Enter ends it) and × (as does
+  Escape: nothing kept). The take is the microphone as it comes (the input chosen in Settings › Audio; no
+  echo cancellation, noise suppression or gain), taken through the studio's own audio context with a
+  capture node (`holo-capture` in the studio's worklet: one channel, blocks of 2048 frames with their
+  peak), so nothing is compressed; where HO[LO] Engine plays the studio's sound, the browser's own recorder
+  takes it, with no meter. Two minutes up, it stops as Stop does. Gone (the bar closed, another song
+  opened under it), the microphone is let go.
+- **Split.** Stopped, it's sent as a 16-bit WAV attachment ("Voice request.wav") and split
+  (`POST /api/agent/voice`), the strip saying how far it's got ("Sending the recording…", "Finding the
+  melodies…", "Writing out the words…"); × gives up on it.
+- **To look over.** The words go in where the caret was when the mic was pressed (a space either side
+  where they'd run into what's there), the field has the keys again with the caret after them, and the
+  take and each melody are chips: **Recording · 0:21**, **Melody 1 · 0:04** (lengths to the nearest
+  second). These are on the host already, and `ask()` sends their ids as they are. A melody's chip has ▶
+  in place of its icon, playing its stretch of the take kept on the device (nothing fetched), one at a
+  time; taking it off takes its `[melody k]` out of the words too. Why the words weren't written out is
+  said under the field (the melodies are there all the same); a split that failed says why, and leaves the
+  take as a file to send as it is.
+- **What's said instead.** A page that isn't https or on HO[LO]'s own computer: "The microphone needs
+  HO[LO] opened over https (Tailscale gives it that) or on its own computer". Refused: "Allow the
+  microphone for this site in the browser's settings, then try again". None: "No microphone was found".
+  Held by another app: "The microphone couldn't be opened: another app may be using it".
+
 **The terminal.** `holo voice FILE [--via host|openai|elevenlabs] [--out DIR] [--json]` splits a take on
 this computer the same way (HO[LO]'s own engine where it's set up, or a service on its kept key), says the
 text and each melody, and with `--out` keeps each as `DIR/Melody 1.wav`… for `holo import FILE --as notes`.

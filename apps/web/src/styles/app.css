@@ -4833,6 +4833,154 @@ button.list-item {
   margin-bottom: -4px;
 }
 
+/* the mic, at the field's very end (beside the paperclip on a touch screen, each its own room to be
+   pressed); a mouse's is smaller */
+.convo .att-add:has(+ .att-mic) {
+  margin-right: 0;
+}
+
+.convo .att-mic {
+  margin-left: 0;
+}
+
+.convo .att-mic.alone {
+  margin-left: auto;
+}
+
+html[data-layout="desktop"] .convo .att-mic {
+  width: 32px;
+  height: 32px;
+  margin-bottom: 6px;
+}
+
+html[data-layout="desktop"] .convo .att-mic svg {
+  width: 17px;
+  height: 17px;
+}
+
+/* a melody's chip: a button to hear it where the others have their icon */
+.convo .att-play {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-left: -3px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.convo .att-play:hover {
+  background: var(--bg-5);
+}
+
+.convo .att-play svg {
+  width: 12px;
+  height: 12px;
+  fill: currentColor;
+}
+
+/* the mic in use, in the field's place: a red dot, the level, how long, Stop and ×; then how far the
+   host has got */
+.convo .field.voice {
+  align-items: center;
+}
+
+.talk-page .field.voice > svg {
+  margin-bottom: 0;
+}
+
+.convo .voice-strip {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.convo .voice-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--rec);
+  animation: voice-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes voice-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .convo .voice-dot {
+    animation: none;
+  }
+}
+
+.convo .voice-meter {
+  flex: 1;
+  min-width: 40px;
+  max-width: 320px;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--bg-5);
+}
+
+.convo .voice-level {
+  display: block;
+  height: 100%;
+  background: var(--ok);
+  transform-origin: left center;
+  transition: transform 60ms linear;
+}
+
+.convo .voice-listening,
+.convo .voice-stage {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.convo .voice-time {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.convo .voice-stop {
+  flex: none;
+}
+
+.convo .voice-x {
+  width: 28px;
+  height: 28px;
+  margin-right: -6px;
+}
+
+.convo .voice-x svg {
+  width: 14px;
+  height: 14px;
+}
+
 /* a file dragged over the bar: it's where it can be let go */
 .convo.dropping {
   outline: 1px dashed var(--accent);

@@ -554,6 +554,16 @@ to do next with its work, composed in the studio's own buttons, switches, slider
 original against its change, try the versions it made and keep one, set how much, or go to the bars it
 means. Nothing plays or moves until you click, unless you asked to see or hear something.
 
+**Speak it.** The mic at the field's end records a request, up to two minutes; hum or sing a melody in
+the middle of it if you like ("add a vocal track to the second verse with this melody, *mm mm mm*, then
+two harmonies under it"). Stop, and the words come back in the field where the caret was, with
+`[melody 1]` where you sang, and the recording and each melody as files going with it; press a melody's
+▶ to hear it, × to take it out (its `[melody 1]` goes with it). Look it over, fix any word, and send.
+The words are written out on the host by HO[LO]'s own speech engine, or by OpenAI or ElevenLabs on your
+own key: choose in **Settings › Agent › Voice**. Without either, the melodies still come back, and you
+type the words. The microphone needs HO[LO] opened over https (Tailscale gives it that) or on the host
+itself; anything playing stops while it records.
+
 You can send the next request while one is still working: it waits its turn under the conversation
 (up to five a song), and starts by itself when the one before it is done. After a request that failed
 or that you stopped, what waits is held until you press Send on the first. You can reword a

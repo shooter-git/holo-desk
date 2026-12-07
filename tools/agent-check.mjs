@@ -43,7 +43,13 @@
 //     order sent as each one before is done; behind a request that fails they're held, and Send on the
 //     first lets them go;
 //   - carry on when it resets: a request out of usage till a few seconds from now offers it; asked, the
-//     reply says when it carries on, and at that time the request does, by itself, as one exchange.
+//     reply says when it carries on, and at that time the request does, by itself, as one exchange;
+//   - a voice request: spoken into the field's mic (the browser's fake microphone plays a take of
+//     speech, a hummed tune and speech again), its strip records and Stop sends it; split on the host
+//     (the real note detection; the words from a stand-in for HO[LO]'s own speech engine, installed in
+//     the runner's home), the words come back in the field with [melody 1] where the tune was, the take
+//     and the melody as chips, the melody's to hear; sent, the request imports the melody as notes on a
+//     new track, and one Undo takes it out.
 //
 //   pnpm build && pnpm agent:check
 //
@@ -53,11 +59,25 @@
 // system's: the harnesses installed on this computer aren't looked for in your home, signed in or run.
 // Linux and macOS (the stand-in's launchers are sh).
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  closeSync,
+  existsSync,
+  ftruncateSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { speechPlatform, thisMachine } from '../packages/agent/src/speech/install.ts';
+import { PINS } from '../packages/agent/src/speech/pins.ts';
 import { writeLaunchers } from '../packages/agent/stand-in/launcher.ts';
 import { frozenState, newProject } from '../packages/session/src/index.ts';
 
@@ -153,6 +173,146 @@ async function api(path, { token, key, method = 'GET', body } = {}) {
   return answer;
 }
 
+// ---- a voice request: the take the fake microphone plays, and a stand-in for the speech engine ----
+
+/**
+ * What the fake microphone plays: half a second of quiet, a second of noise (sound with no held pitch:
+ * speech, as the note detection hears it), a tune hummed (eight notes of half a second, three partials,
+ * 25 cents flat), a pause, a second of noise, and quiet. 48 kHz, 16-bit, mono.
+ */
+function voiceTake(path) {
+  const rate = 48_000;
+  const tune = [60, 62, 64, 65, 67, 65, 64, 62];
+  const out = new Float32Array(Math.round(7.4 * rate));
+  // (xorshift: a plain linear generator's low bits repeat, and the detection hears that as a pitch)
+  const noise = (from, seconds, seed) => {
+    let x = seed;
+    for (let i = 0; i < seconds * rate; i++) {
+      x ^= x << 13;
+      x ^= x >>> 17;
+      x ^= x << 5;
+      x >>>= 0;
+      out[Math.round(from * rate) + i] = ((x / 0xffffffff) * 2 - 1) * 0.05;
+    }
+  };
+  noise(0.5, 1, 3);
+  tune.forEach((p, k) => {
+    const hz = 440 * 2 ** ((p - 0.25 - 69) / 12);
+    const start = Math.round((1.65 + k * 0.5) * rate);
+    const n = Math.round(0.5 * 0.85 * rate);
+    for (let i = 0; i < n; i++) {
+      const env = Math.min(1, i / 240, (n - i) / 240);
+      const t = (2 * Math.PI * hz * i) / rate;
+      out[start + i] = 0.25 * env * (Math.sin(t) + 0.4 * Math.sin(2 * t) + 0.2 * Math.sin(3 * t));
+    }
+  });
+  noise(6.3, 1, 9);
+  const b = Buffer.alloc(44 + out.length * 2);
+  b.write('RIFF', 0);
+  b.writeUInt32LE(36 + out.length * 2, 4);
+  b.write('WAVEfmt ', 8);
+  b.writeUInt32LE(16, 16);
+  b.writeUInt16LE(1, 20);
+  b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(rate, 24);
+  b.writeUInt32LE(rate * 2, 28);
+  b.writeUInt16LE(2, 32);
+  b.writeUInt16LE(16, 34);
+  b.write('data', 36);
+  b.writeUInt32LE(out.length * 2, 40);
+  out.forEach((v, i) => {
+    b.writeInt16LE(Math.round(Math.max(-1, Math.min(1, v)) * 32767), 44 + i * 2);
+  });
+  writeFileSync(path, b);
+}
+
+/**
+ * The stand-in program: it prints a line for each stretch of sound in the recording, as the real one
+ * prints each stretch of speech it hears, with words in place of what was said: the first stretch "Add a
+ * vocal track with this melody", the last "then make it louder.", any between "Mm." (the humming).
+ */
+const SPEECH_STAND_IN = `import { readFileSync } from 'node:fs';
+const wav = readFileSync(process.argv.at(-1));
+let at = 12, fmt = null, data = null;
+while (at + 8 <= wav.length) {
+  const id = wav.toString('ascii', at, at + 4);
+  const size = wav.readUInt32LE(at + 4);
+  if (id === 'fmt ') fmt = { rate: wav.readUInt32LE(at + 12), bits: wav.readUInt16LE(at + 22) };
+  if (id === 'data') data = { start: at + 8, size: Math.min(size, wav.length - at - 8) };
+  at += 8 + size + (size & 1);
+}
+if (!fmt || !data) {
+  console.error('Failed to read ' + process.argv.at(-1));
+  process.exit(0);
+}
+const width = fmt.bits / 8;
+const count = Math.floor(data.size / width);
+const sample = (i) => (width === 2 ? wav.readInt16LE(data.start + i * 2) / 32768 : wav.readFloatLE(data.start + i * 4));
+const frame = Math.round(fmt.rate * 0.02);
+const stretches = [];
+let from = -1, quiet = 0;
+for (let f = 0; f * frame < count; f++) {
+  let sum = 0, n = 0;
+  for (let i = f * frame; i < Math.min(count, (f + 1) * frame); i++, n++) sum += sample(i) ** 2;
+  const loud = Math.sqrt(sum / n) > 0.005;
+  const t = (f * frame) / fmt.rate;
+  if (loud) {
+    if (from < 0) from = t;
+    quiet = 0;
+  } else if (from >= 0 && ++quiet * 0.02 >= 0.4) {
+    stretches.push([from, t - quiet * 0.02 + 0.02]);
+    from = -1;
+  }
+}
+if (from >= 0) stretches.push([from, count / fmt.rate]);
+const kept = stretches.filter(([a, b]) => b - a >= 0.2);
+kept.forEach(([a, b], k) => {
+  const words = k === 0 ? 'Add a vocal track with this melody' : k === kept.length - 1 ? 'then make it louder.' : 'Mm.';
+  console.log(a.toFixed(3) + ' -- ' + b.toFixed(3) + ': ' + words);
+});
+`;
+
+/**
+ * HO[LO]'s own speech engine, as the runner finds it set up in its home: the files its install takes out
+ * (empty), the model's files at their pinned sizes (sparse: nothing written), what says it's ready, and
+ * the program, which runs the stand-in above. False where the engine has no build for this computer.
+ */
+function standInSpeech(home) {
+  const p = speechPlatform(thisMachine());
+  if (!('platform' in p)) return false;
+  const dir =
+    process.platform === 'darwin'
+      ? join(home, 'Library', 'Application Support', 'HOLO', 'speech')
+      : join(home, '.local', 'share', 'holo', 'speech');
+  const engine = join(dir, `engine-${PINS.engine.version}`);
+  for (const w of PINS.engine.platforms[p.platform])
+    for (const t of w.take) {
+      mkdirSync(dirname(join(engine, t.to)), { recursive: true });
+      writeFileSync(join(engine, t.to), '');
+    }
+  const script = join(scratch, 'speech-stand-in.mjs');
+  writeFileSync(script, SPEECH_STAND_IN);
+  const program = join(engine, 'bin', PINS.engine.command);
+  mkdirSync(dirname(program), { recursive: true });
+  writeFileSync(program, `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`);
+  chmodSync(program, 0o755);
+  for (const f of PINS.model.files) {
+    const path = join(dir, PINS.model.id, f.to);
+    mkdirSync(dirname(path), { recursive: true });
+    const fd = openSync(path, 'w');
+    ftruncateSync(fd, f.size);
+    closeSync(fd);
+  }
+  writeFileSync(
+    join(dir, 'ready.json'),
+    JSON.stringify({ engine: PINS.engine.version, platform: p.platform, model: PINS.model.id }),
+  );
+  return true;
+}
+
+const take = join(scratch, 'voice-take.wav');
+voiceTake(take);
+
 // ---- in the studio ----
 
 const field = (page) => page.locator('.talk-page .field textarea').first();
@@ -187,6 +347,71 @@ const SCENARIOS = {
     await track(page, 'Bass').waitFor();
     await page.locator('button[aria-label="Undo"]').first().click();
     await track(page, 'Bass').waitFor({ state: 'detached' });
+    await page.close();
+  },
+
+  /**
+   * A voice request: spoken into the field's mic (the fake microphone's take), stopped, split on the host;
+   * the words in the field with [melody 1] where the tune was, the take and the melody as chips (the
+   * melody's heard); sent with the stand-in's script on a line of its own after the words, the melody
+   * comes in as notes on a new track, and one Undo takes it out.
+   */
+  async voice({ ctx, id }) {
+    const page = await open(ctx, id);
+    // (the melody's attachment, as the host answered the split: for the stand-in's script)
+    let split = null;
+    page.on('response', async (res) => {
+      if (!/\/api\/agent\/voice\/vox_/.test(res.url())) return;
+      const body = await res.json().catch(() => null);
+      if (body?.done) split = body;
+    });
+    if (!(await page.locator('.talk-page').count())) await page.locator('.cb-bar').first().click();
+    await field(page).waitFor();
+    await page.getByRole('button', { name: 'Speak a request' }).click();
+    const strip = page.locator('.voice-strip');
+    await strip.getByRole('button', { name: 'Stop' }).waitFor();
+    // the meter moves with what's heard, and the time goes on
+    await until('the strip’s meter never moved', async () => {
+      const t = await strip.locator('.voice-level').evaluate((el) => getComputedStyle(el).transform);
+      return t !== 'none' && t !== 'matrix(0, 0, 0, 1, 0, 0)';
+    });
+    await strip.locator('.voice-time', { hasText: /^0:0[5-9] \/ 2:00$/ }).waitFor({ timeout: 12_000 });
+    await page.waitForTimeout(2600);
+    await strip.getByRole('button', { name: 'Stop' }).click();
+    await page.locator('.voice-stage').first().waitFor();
+    const said = 'Add a vocal track with this melody [melody 1] then make it louder.';
+    await until(
+      'the words never came back in the field',
+      async () => (await field(page).inputValue()) === said,
+      60_000,
+    ).catch(async (e) => {
+      throw new Error(`${e.message} (it says “${await field(page).inputValue()}”)`);
+    });
+    const chips = page.locator('.talk-page .field .att');
+    await chips.filter({ hasText: /^Recording · 0:0\d$/ }).waitFor();
+    await chips.filter({ hasText: /^Melody 1 · 0:0[34]$/ }).waitFor();
+    if ((await chips.count()) !== 2) throw new Error(`the field has ${await chips.count()} chips, not 2`);
+    const hear = page.getByRole('button', { name: 'Hear Melody 1' });
+    await hear.click();
+    await page.getByRole('button', { name: 'Stop Melody 1' }).waitFor();
+    // (it stops by itself at its end)
+    await hear.waitFor({ timeout: 10_000 });
+    const melody = split?.melodies?.[0];
+    if (split?.melodies?.length !== 1 || !melody?.attachment)
+      throw new Error(`the host found ${split?.melodies?.length ?? 'no'} melodies, not 1`);
+    if (melody.notes !== 8) throw new Error(`the melody has ${melody.notes} notes, not 8`);
+    // sent, with the stand-in's script after the words
+    await field(page).fill(
+      `${said}\nstandin: import {"attachment": "${melody.attachment}", "as": "notes", "name": "Vocal", "at": "1"}; finish Added the melody`,
+    );
+    await page.locator('.talk-page [role=option]', { hasText: 'Ask the agent, with 2 files' }).first().click();
+    await page.locator('.talk-page .reply', { hasText: 'Added the melody' }).waitFor({ timeout: 60_000 });
+    await track(page, 'Vocal').waitFor();
+    const vocal = (await api(`/api/projects/${id}`)).tracks.find((t) => t.name === 'Vocal');
+    const notes = (vocal?.regions ?? []).reduce((n, r) => n + (r.notes?.length ?? 0), 0);
+    if (notes !== 8) throw new Error(`the melody came in with ${notes} notes, not 8`);
+    await page.locator('button[aria-label="Undo"]').first().click();
+    await track(page, 'Vocal').waitFor({ state: 'detached' });
     await page.close();
   },
 
@@ -379,7 +604,9 @@ const SCENARIOS = {
     const desk = await open(ctx, id);
     await desk.locator('.cb-bar').first().click();
     await field(desk).waitFor();
-    if (await desk.locator('.att-add').count()) throw new Error('a desktop’s field has the button too');
+    // (the paperclip: the mic beside it is on every screen)
+    if (await desk.getByRole('button', { name: 'Attach a file' }).count())
+      throw new Error('a desktop’s field has the button too');
     await desk.close();
 
     // a phone, as the same device
@@ -405,7 +632,7 @@ const SCENARIOS = {
       await page.locator('.track-row').first().waitFor();
       await page.locator('button[aria-label^="Commands"]:visible').first().tap();
       await field(page).waitFor();
-      const button = page.locator('.talk-page .att-add');
+      const button = page.locator('.talk-page').getByRole('button', { name: 'Attach a file' });
       await button.waitFor();
       // the button opens the device's chooser, for any number of files
       const [chooser] = await Promise.all([page.waitForEvent('filechooser'), button.tap()]);
@@ -833,6 +1060,7 @@ try {
   const bin = writeLaunchers(join(scratch, 'bin'));
   mkdirSync(join(scratch, 'home'), { recursive: true });
   mkdirSync(join(scratch, 'creations'), { recursive: true });
+  const speaks = standInSpeech(join(scratch, 'home'));
   start('runner', ['packages/cli/src/main.ts', 'runner', '--creations', join(scratch, 'creations')], {
     PATH: [dirname(process.execPath), '/usr/bin', '/bin'].join(':'),
     HOME: join(scratch, 'home'),
@@ -853,12 +1081,22 @@ try {
   await until('The runner never reported the stand-in harnesses as ready', () => harnessesReady(token));
 
   browser = await chromium.launch({
-    args: ['--autoplay-policy=no-user-gesture-required'],
+    args: [
+      '--autoplay-policy=no-user-gesture-required',
+      // a voice request's microphone: the take above, played once each time it's opened, allowed
+      '--use-fake-device-for-media-stream',
+      '--use-fake-ui-for-media-stream',
+      `--use-file-for-fake-audio-capture=${take}%noloop`,
+    ],
     ...(process.env.PLAYWRIGHT_CHROMIUM ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM } : {}),
   });
   const only = process.argv.slice(2);
   for (const [name, scenario] of Object.entries(SCENARIOS)) {
     if (only.length && !only.includes(name)) continue;
+    if (name === 'voice' && !speaks) {
+      console.log('voice: not looked at (HO[LO]’s own speech engine has no build for this computer)');
+      continue;
+    }
     const doc = newProject(`Agent check: ${name}`);
     const { id } = await api('/api/projects', { method: 'POST', body: { title: doc.title, doc } });
     // a browser of its own for each, so nothing one keeps (its history, its followed requests) reaches the next

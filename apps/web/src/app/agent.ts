@@ -1751,8 +1751,9 @@ export async function attachmentData(id: string): Promise<Blob> {
 }
 
 /**
- * Send a request about the open song, with the files that go with it (made ready while it was typed):
- * the bar shows it, then the reply. Sent while another works on the song (or others already wait on
+ * Send a request about the open song, with the files that go with it (made ready while it was typed, or
+ * on the host already: a voice request's take and melodies, by their attachment's id): the bar shows it,
+ * then the reply. Sent while another works on the song (or others already wait on
  * it), it joins the song's queue instead and starts when its turn comes: the page lists it under the
  * conversation. Answers why it couldn't join the queue (it's full, say), for the field to say; null
  * otherwise.
@@ -1761,7 +1762,7 @@ export async function ask(
   text: string,
   project: string,
   context: RequestContext,
-  files: readonly Promise<Ready>[] = [],
+  files: readonly Promise<Ready | string>[] = [],
 ): Promise<string | null> {
   const request = text.trim();
   if (!request || !isOn(state)) return null;
@@ -1781,7 +1782,10 @@ export async function ask(
   };
   try {
     const attachments: string[] = [];
-    for (const f of files) attachments.push(await upload(await f, project));
+    for (const f of files) {
+      const file = await f;
+      attachments.push(typeof file === 'string' ? file : await upload(file, project));
+    }
     const answer = await call<{ job?: string; queued?: string }>('POST', '/api/agent/requests', {
       project,
       text: request,

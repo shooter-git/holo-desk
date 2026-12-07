@@ -769,6 +769,71 @@ function voiceFits() {
 }
 
 /**
+ * The mic in use, in the field's place: one line (the red dot, the meter, how long of two minutes, Stop
+ * and ×), all of it whole inside the field, the meter wide enough to read, and Stop with the keys.
+ */
+function voiceStripFits() {
+  const out = [];
+  const strip = document.querySelector('.voice-strip');
+  if (!strip) return ['the mic’s strip isn’t there'];
+  const box = strip.closest('.field').getBoundingClientRect();
+  const parts = [...strip.children].filter((el) => el.getBoundingClientRect().width);
+  for (const el of strip.querySelectorAll('span, button')) {
+    const r = el.getBoundingClientRect();
+    if (!r.width) continue;
+    const what = `“${(el.textContent.trim() || el.getAttribute('aria-label') || el.className).slice(0, 30)}”`;
+    if (r.left < box.left - 0.5 || r.right > box.right + 0.5) out.push(`${what} runs past the field`);
+    if (!el.children.length && el.scrollWidth > el.clientWidth + 1) out.push(`${what} is cut off`);
+  }
+  const middles = parts.map((el) => {
+    const r = el.getBoundingClientRect();
+    return r.top + r.height / 2;
+  });
+  if (Math.max(...middles) - Math.min(...middles) > 3) out.push('the strip isn’t one line');
+  const meter = strip.querySelector('.voice-meter')?.getBoundingClientRect();
+  if (!meter || meter.width < 40) out.push('the strip’s meter is too small to read');
+  if (!/^0:0\d \/ 2:00$/.test(strip.querySelector('.voice-time')?.textContent.trim() ?? ''))
+    out.push('the strip doesn’t say how long of two minutes');
+  if (document.activeElement !== strip.querySelector('.voice-stop')) out.push('Stop doesn’t have the keys');
+  return out;
+}
+
+/**
+ * A voice request to look over: its words in the field with each `[melody k]`, three chips (the take and
+ * two melodies, each melody's with a button to hear it), and every chip, the paperclip (a touch screen)
+ * and the mic whole inside the field, none over another.
+ */
+function voiceReviewFits() {
+  const out = [];
+  const field = document.querySelector('.talk-page .field');
+  if (!field) return ['the page’s field isn’t there'];
+  const box = field.getBoundingClientRect();
+  const words = field.querySelector('textarea')?.value ?? '';
+  if (!words.includes('[melody 1]') || !words.includes('[melody 2]')) out.push('the words aren’t in the field');
+  const chips = [...field.querySelectorAll('.att')];
+  if (chips.length !== 3) out.push(`the field has ${chips.length} chips, not 3`);
+  for (const k of [1, 2])
+    if (!field.querySelector(`button[aria-label="Hear Melody ${k}"]`)) out.push(`Melody ${k} can’t be heard`);
+  const parts = [...field.querySelectorAll('.att, .att-add')];
+  const named = (el) => `“${(el.textContent.trim() || el.getAttribute('aria-label') || el.className).slice(0, 30)}”`;
+  for (const el of [...parts, ...field.querySelectorAll('.att > *')]) {
+    const r = el.getBoundingClientRect();
+    if (r.width < 8 || r.height < 8) out.push(`${named(el)} has no room`);
+    if (r.left < box.left - 0.5 || r.right > box.right + 0.5 || r.bottom > box.bottom + 0.5)
+      out.push(`${named(el)} runs past the field`);
+    if (el.classList.contains('att-name') && el.scrollWidth > el.clientWidth + 1) out.push(`${named(el)} is cut off`);
+  }
+  for (const [i, a] of parts.entries())
+    for (const b of parts.slice(i + 1)) {
+      const p = a.getBoundingClientRect();
+      const q = b.getBoundingClientRect();
+      if (p.left < q.right - 1 && q.left < p.right - 1 && p.top < q.bottom - 1 && q.top < p.bottom - 1)
+        out.push(`${named(a)} is over ${named(b)}`);
+    }
+  return out;
+}
+
+/**
  * A reply with a dock read, the page closed: on a phone its row waits in the studio, one row of its own
  * on the screen (the view ends above it; held upright, the transport starts below it), with × and ^.
  */
@@ -1136,6 +1201,8 @@ const CHECKS = {
   usageFits,
   keyFits,
   voiceFits,
+  voiceStripFits,
+  voiceReviewFits,
   tray,
   noTray,
   viewFits,
@@ -1698,6 +1765,20 @@ async function withAgent(ctx, doc, id, running, newest, own = false) {
         unseen: 2,
       });
     if (path === '/api/agent/seen') return json({ unseen: 0 });
+    // a voice request: its take sent, split, and two melodies found in it
+    if (path === '/api/agent/attachments') return json({ id: 'att_uichecktake' });
+    if (path === '/api/agent/voice') return json({ id: 'vox_uicheck00001' });
+    if (path === '/api/agent/voice/vox_uicheck00001')
+      return json({
+        done: true,
+        text: 'Add a vocal track to the second verse with this melody [melody 1], then two tracks of harmonies under it, and this as the bridge [melody 2]',
+        melodies: [
+          { index: 1, attachment: 'att_uicheckmel1', name: 'Melody 1.wav', start: 0.1, end: 0.5, notes: 8 },
+          { index: 2, attachment: 'att_uicheckmel2', name: 'Melody 2.wav', start: 0.5, end: 0.8, notes: 5 },
+        ],
+        take: 'att_uichecktake',
+        engine: 'host',
+      });
     return route.fulfill({ status: 404, contentType: 'application/json', body: '{"error":"Not here"}' });
   });
 }
@@ -1912,6 +1993,43 @@ function agentViews(page, layout, finger, running) {
     () => page.keyboard.press('Escape'),
     ['voiceFits'],
   ];
+  // the mic: a request being recorded (the fake microphone's beep), then one to look over, its words in
+  // the field and its take and two melodies as chips
+  const speak = async () => {
+    await open();
+    await press(page.getByRole('button', { name: 'Speak a request' }));
+    await page.locator('.voice-strip .voice-stop').waitFor();
+  };
+  const spoken = async () => {
+    // (what was put in the field goes, so the views after this one open on an empty field)
+    for (let i = 0; i < 4 && (await page.locator('.talk-page .att-x').count()); i++)
+      await press(page.locator('.talk-page .att-x').first());
+    await page.locator('.talk-page .field textarea').fill('');
+    await shut();
+  };
+  const recording = [
+    `${where}: recording a request`,
+    async () => {
+      await speak();
+      await page.waitForTimeout(1200);
+    },
+    async () => {
+      await press(page.locator('.voice-strip button[aria-label="Throw the recording away"]'));
+      await shut();
+    },
+    [...checks, 'voiceStripFits'],
+  ];
+  const review = [
+    `${where}: a voice request to look over`,
+    async () => {
+      await speak();
+      await page.waitForTimeout(900);
+      await press(page.locator('.voice-strip .voice-stop'));
+      await page.locator('.talk-page .field .att').nth(2).waitFor();
+    },
+    spoken,
+    [...checks, 'voiceReviewFits'],
+  ];
   // the reply read on the page (or the bar), then closed
   const read = async () => {
     await open();
@@ -1930,6 +2048,8 @@ function agentViews(page, layout, finger, running) {
         settings,
         usage,
         keys,
+        recording,
+        review,
         voice,
         voiceKey,
         [`${where} with a thread`, open, shut, [...checks, 'viewFits', 'fitsOnce', 'threadRoom', 'runsFit']],
@@ -2245,7 +2365,12 @@ try {
   await makeBounces(id);
 
   browser = await chromium.launch({
-    args: ['--autoplay-policy=no-user-gesture-required'],
+    args: [
+      '--autoplay-policy=no-user-gesture-required',
+      // the mic's views: the browser's own fake microphone (a beep), allowed
+      '--use-fake-device-for-media-stream',
+      '--use-fake-ui-for-media-stream',
+    ],
     ...(process.env.PLAYWRIGHT_CHROMIUM ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM } : {}),
   });
   const shots = process.env.UI_CHECK_SHOTS ? resolve(process.env.UI_CHECK_SHOTS) : null;

@@ -182,12 +182,16 @@ async function api(path, { token, key, method = 'GET', body } = {}) {
 
 /**
  * What the fake microphone plays: half a second of quiet, a second of noise (sound with no held pitch:
- * speech, as the note detection hears it), a tune hummed (eight quarter notes at 100 bpm, three partials,
- * 25 cents flat), a pause, a second of noise, and quiet. 48 kHz, 16-bit, mono.
+ * speech, as the note detection hears it), a tune hummed at 100 bpm (two quarters, two eighths, three
+ * quarters and a half: eight notes, 4.8 s; three partials, 25 cents flat), a pause, a second of noise, and
+ * quiet. 48 kHz, 16-bit, mono. (Eight equal notes would fit quarters at 100 as well as dotted quarters at
+ * 150, and a reading may take either: the eighths and the half say which.)
  */
 function voiceTake(path) {
   const rate = 48_000;
   const tune = [60, 62, 64, 65, 67, 65, 64, 62];
+  // (in quarter notes)
+  const beats = [1, 1, 0.5, 0.5, 1, 1, 1, 2];
   const out = new Float32Array(Math.round(8.8 * rate));
   // (xorshift: a plain linear generator's low bits repeat, and the detection hears that as a pitch)
   const noise = (from, seconds, seed) => {
@@ -203,8 +207,9 @@ function voiceTake(path) {
   noise(0.5, 1, 3);
   tune.forEach((p, k) => {
     const hz = 440 * 2 ** ((p - 0.25 - 69) / 12);
-    const start = Math.round((1.65 + k * 0.6) * rate);
-    const n = Math.round(0.6 * 0.85 * rate);
+    const at = beats.slice(0, k).reduce((a, b) => a + b, 0);
+    const start = Math.round((1.65 + at * 0.6) * rate);
+    const n = Math.round((beats[k] ?? 1) * 0.6 * 0.85 * rate);
     for (let i = 0; i < n; i++) {
       const env = Math.min(1, i / 240, (n - i) / 240);
       const t = (2 * Math.PI * hz * i) / rate;

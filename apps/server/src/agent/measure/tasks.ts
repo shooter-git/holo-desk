@@ -23,6 +23,7 @@ import {
   loadClipAudio,
   loadImpulse,
   type MonitorMode,
+  notesAndCurves,
   type PreparedImpulse,
   peqBands,
   pluginImpulses,
@@ -50,6 +51,7 @@ import {
   takePieces,
   throughEffect,
 } from '@holo/engine/analysis';
+import { findMelodies, type MelodySpan, speechStretches } from '@holo/score';
 import {
   type AudioNotes,
   type AudioNotesMode,
@@ -75,7 +77,7 @@ import { fitMatch, type MatchBand, matchParams } from './analysis/match.ts';
 import { balanceDiff, rangeDiffs } from './analysis/reference.ts';
 import { findResonances, type Resonance } from './analysis/resonance.ts';
 import { measureStereo, type StereoReport } from './analysis/stereo.ts';
-import { type EditClick, findNotes, type NoteShape, playedTake, type SungNote, sungNotes } from './notes.ts';
+import { type EditClick, findNotes, type NoteShape, playedTake, type SungNote, sungNotes, sungOf } from './notes.ts';
 import { type Decoded, decodeFile, type MeasureSource, measureSource } from './source.ts';
 import { takeSpan } from './span.ts';
 
@@ -136,6 +138,8 @@ export type ChildInput =
    */
   | { kind: 'melody'; name: string; path: string }
   | { kind: 'melody'; name: string; dataDir: string; project: string; file: string }
+  /** A voice request's take (`path`): where its melodies are by pitch, and the speech between them. */
+  | { kind: 'voice'; name: string; path: string }
   /** Where each track sits front to back: dry against what its sends add, and the spaces they reach. */
   | { kind: 'depth'; dataDir: string; project: Project; tracks: string[]; from?: number; to?: number };
 
@@ -363,6 +367,19 @@ export interface MelodyResult {
   looks: AudioNotesMode;
 }
 
+/** A voice request's take, by pitch: its melodies, the stretches of speech between, and its notes. */
+export interface VoiceResult {
+  kind: 'voice';
+  name: string;
+  /** How long the take is (s). */
+  seconds: number;
+  melodies: MelodySpan[];
+  /** The stretches with sound outside the melodies, [start, end] s. */
+  speech: [number, number][];
+  /** Its notes as the detection found them (to a cent, with their levels). */
+  notes: SungNote[];
+}
+
 /** A track's place front to back: its dry sound against what its sends add, and the cues of its dry sound. */
 export interface DepthTrack {
   id: string;
@@ -414,6 +431,7 @@ export type MeasureResult =
   | PluginResult
   | NotesResult
   | MelodyResult
+  | VoiceResult
   | DepthResult;
 
 // ---- helpers ----
@@ -1556,6 +1574,27 @@ async function melody(input: Extract<ChildInput, { kind: 'melody' }>, progress: 
   return { kind: 'melody', name: input.name, ...sungNotes(d.channels, d.rate) };
 }
 
+async function voice(input: Extract<ChildInput, { kind: 'voice' }>, progress: Progress): Promise<VoiceResult> {
+  progress(0.05, `Reading ${input.name}`);
+  const d = decodeFile(input.path);
+  const n = d.channels.length;
+  const mono =
+    n === 1
+      ? (d.channels[0] as Float32Array)
+      : (d.channels[0] as Float32Array).map((_, i) => d.channels.reduce((s, c) => s + (c[i] ?? 0), 0) / n);
+  progress(0.2, `Finding the melodies in ${input.name}`);
+  const { notes, curves } = notesAndCurves([mono], d.rate);
+  const melodies = findMelodies(curves, notes.n);
+  return {
+    kind: 'voice',
+    name: input.name,
+    seconds: Math.round((mono.length / d.rate) * 1000) / 1000,
+    melodies,
+    speech: speechStretches(curves, melodies),
+    notes: sungOf(notes, curves),
+  };
+}
+
 /** Run one measurement. */
 export async function runTask(input: ChildInput, progress: Progress): Promise<MeasureResult> {
   switch (input.kind) {
@@ -1575,6 +1614,8 @@ export async function runTask(input: ChildInput, progress: Progress): Promise<Me
       return notes(input, progress);
     case 'melody':
       return melody(input, progress);
+    case 'voice':
+      return voice(input, progress);
     case 'depth':
       return depth(input, progress);
   }

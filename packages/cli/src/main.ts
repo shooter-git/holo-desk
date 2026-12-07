@@ -391,6 +391,9 @@ Files and creations
                                       speech to text for the agent's voice requests: HO[LO]'s own engine set
                                       up here (about 700 MB) or removed, a key for OpenAI or ElevenLabs, which
                                       one writes words out, or a recording's words: holo speech help
+  holo voice FILE [--via ENGINE] [--out DIR] [--json]
+                                      a voice request's take split into its words (with [melody 1]… where
+                                      each was sung) and its melodies, kept with --out for holo import --as notes
   holo render-audio [--session FILE] [--out FILE.wav] [--rate 44100] [--format float|24] [--from 9 --to 17]
                     [--no-finish] [--no-loop] [--all-samples] [--stems [--by stacks] --out DIR|FILE.zip]
                                       the song rendered headless by HO[LO]'s engine, exactly as the studio
@@ -1331,6 +1334,13 @@ async function main(): Promise<void> {
         process.off('SIGINT', done);
         if (process.stdout.isTTY) process.stdout.write('\r\x1b[2K');
       }
+      return;
+    }
+
+    case 'voice': {
+      // a voice request's take split into its words and its melodies, here
+      const { voiceCommand } = await import('./voice-cli.ts');
+      process.exitCode = await voiceCommand(argv);
       return;
     }
 

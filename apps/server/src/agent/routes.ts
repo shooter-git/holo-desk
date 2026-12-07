@@ -148,7 +148,14 @@ function refuse(reply: FastifyReply, err: Refusal) {
 export function agentRoutes(
   app: FastifyInstance,
   o: AgentOptions,
-): { jobs: Jobs; auth: Auth; notify: Notify; close: () => void } {
+): {
+  jobs: Jobs;
+  auth: Auth;
+  notify: Notify;
+  attachments: Attachments;
+  enabled: () => boolean;
+  close: () => void;
+} {
   const { store, live } = o;
   const agentStore = new AgentStore(store.database);
   const threads = new Threads(agentStore);
@@ -1182,6 +1189,8 @@ export function agentRoutes(
     jobs: theJobs,
     auth,
     notify,
+    attachments,
+    enabled: () => agentStore.settings().enabled,
     close: () => {
       theJobs.close();
       attachments.stop();

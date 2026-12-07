@@ -247,6 +247,11 @@ unless they want the file's (`tempo: "adopt"`). New tracks of notes play a stand
 fitting instruments. If `import` says the studio is still converting, call it again with the same
 arguments. A recording isn't something to write down as notes unless they ask for that.
 
+A request spoken into the bar's mic comes with what was sung in it taken out: its text says `[melody 1]`
+(`[melody 2]`…) where each was sung, and each is an attachment named "Melody 1.wav" (and so on), the
+take itself attached too. "Add a vocal track to the second verse with this melody [melody 1]" means
+Melody 1.wav. A melody whose words were sung is said with them.
+
 A melody they sang, hummed or played to go in the song ("add a vocal track to the second verse with
 this melody") is `import` with `as: "notes"`: it reads the recording as a melody and writes it on a
 new instrument track (or one they name), `at` a position or a section by name ("Verse 2": its first

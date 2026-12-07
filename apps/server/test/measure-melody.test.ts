@@ -144,6 +144,49 @@ describe('a hummed line’s notes, found on the host', () => {
     }
   }, 20_000);
 
+  it('find a hummed line as a melody, and the speech either side of it, in a voice request’s take', async () => {
+    const { dataDir, close } = served();
+    try {
+      // a second of noise either side (a stand-in for speech: sound with no held pitch), the hymn between
+      const noise = (seconds: number) => {
+        const x = new Float32Array(Math.round(seconds * SR));
+        // (xorshift: a plain linear generator's low bits repeat, and the detection hears that as a pitch)
+        let s = 5;
+        for (let i = 0; i < x.length; i++) {
+          s ^= s << 13;
+          s ^= s >>> 17;
+          s ^= s << 5;
+          s >>>= 0;
+          x[i] = ((s / 0xffffffff) * 2 - 1) * 0.05;
+        }
+        return x;
+      };
+      const hymn = hum(100, -30);
+      const take = new Float32Array(SR + hymn.length + SR);
+      take.set(noise(1), 0);
+      take.set(hymn, SR);
+      take.set(noise(1), SR + hymn.length);
+      const path = join(dataDir, '..', 'voice-take.wav');
+      writeFileSync(path, encodeWav([take], SR, 'pcm24'));
+      const r = await runTask({ kind: 'voice', path, name: 'voice-take.wav' }, () => {});
+      if (r.kind !== 'voice') throw new Error(r.kind);
+      expect(r.seconds).toBeCloseTo(take.length / SR, 2);
+      expect(r.melodies).toHaveLength(1);
+      const m = r.melodies[0];
+      // the hymn's first note at 1.5 s (its own half second of lead in), its last note's end before the noise
+      expect(Math.abs((m?.start ?? 0) - 1.5)).toBeLessThan(0.1);
+      expect(m?.notes).toBe(HYMN.length);
+      expect(m?.end).toBeLessThan(1 + hymn.length / SR);
+      // sound either side of it: the stretches a service without times is sent
+      expect(r.speech.length).toBe(2);
+      expect(r.speech[0]?.[0]).toBeLessThan(0.2);
+      expect(r.speech[1]?.[1]).toBeGreaterThan(take.length / SR - 0.2);
+      expect(r.notes.filter((n) => n.p !== null)).toHaveLength(HYMN.length);
+    } finally {
+      await close();
+    }
+  }, 30_000);
+
   it('come from an attachment or one of the song’s files, once each, and say what they need', async () => {
     const s = served();
     try {

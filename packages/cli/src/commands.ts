@@ -51,6 +51,7 @@ export const COMMANDS = [
   'pair',
   'agent',
   'speech',
+  'voice',
   'render',
   'import-midi',
   'import-score',

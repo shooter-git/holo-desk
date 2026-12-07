@@ -22,5 +22,6 @@ export * from './spell.ts';
 export * from './tab.ts';
 export * from './text.ts';
 export * from './transcribe.ts';
+export * from './voice.ts';
 export * from './voices.ts';
 export * from './write.ts';

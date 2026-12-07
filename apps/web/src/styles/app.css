@@ -5827,6 +5827,19 @@ html[data-layout="phone-landscape"] .tray {
   width: 56px;
 }
 
+/* Settings › Agent › Voice: laid out as the harnesses are (.agent-harnesses); a line of what it's for over
+   them, and what opening one shows a line each */
+.voice-intro {
+  margin-top: -4px;
+  font-size: calc(var(--fs) - 1px);
+}
+
+.voice-about {
+  gap: 4px;
+  margin-top: 0;
+  font-size: calc(var(--fs) - 1px);
+}
+
 .harness-more {
   width: var(--harness-line);
   min-width: 0;
@@ -6122,6 +6135,10 @@ html[data-layout="phone-landscape"] .tray {
   }
   .agent-harness:not(.open) .harness-end:has(.btn) .harness-brief {
     display: none;
+  }
+  /* (Voice's download still says how far, in words, beside its Stop) */
+  .agent-harness.voice-engine .harness-end:has(.btn) .harness-brief {
+    display: inline-flex;
   }
   /* a phone: a device's words on their own lines, then its two buttons side by side, full width */
   .agent-devices .agent-ask > .grow {

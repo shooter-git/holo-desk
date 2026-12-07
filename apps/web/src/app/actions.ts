@@ -29,6 +29,7 @@ import {
   DIVISIONS,
   DRUM_PIECES,
   type Instrument,
+  joinColorOps,
   meterAt,
   type Note,
   newAudioTrack,
@@ -37,6 +38,7 @@ import {
   newPlugin,
   newRegion,
   newTrack,
+  newTrackColor,
   type Op,
   type PackSound,
   PPQ,
@@ -50,9 +52,9 @@ import {
   type Region,
   scaleAt,
   secondsToTick,
+  soundInstrument,
   soundTrack,
   splitRegionAt,
-  TRACK_COLORS,
   type Track,
   type TrackPatch,
   ticksPerBar,
@@ -71,7 +73,7 @@ import { onSoundsComing, soundsComing } from '../audio/loading.ts';
 import { midi } from '../audio/midi.ts';
 import { instrumentManifest } from '../audio/pack-files.ts';
 import { loadSampleInstruments } from '../audio/sample-instruments.ts';
-import { library } from '../audio/samples.ts';
+import { library, libraryLookup } from '../audio/samples.ts';
 import { songKeys } from '../audio/song-samples.ts';
 import { streamStore } from '../audio/store.ts';
 import { isStreamChoice, type StreamChoice } from '../audio/stream-policy.ts';
@@ -2405,9 +2407,11 @@ export function addAudioTrack(name?: string): string | null {
   const s = store.get();
   const p = s.project;
   if (!p) return null;
-  const color = TRACK_COLORS[p.tracks.length % TRACK_COLORS.length];
   const count = p.tracks.filter((t) => t.kind === 'audio').length + 1;
-  const track = newAudioTrack(name ?? `Audio ${count}`, color);
+  const called = name ?? `Audio ${count}`;
+  // (a recording's colour goes by its name: "Lead Vox" a voice's, "Kick" the drums')
+  const color = newTrackColor(p.tracks, { kind: 'audio', instrument: { type: 'none' }, name: called });
+  const track = newAudioTrack(called, color);
   const index = s.selectedTrack ? p.tracks.findIndex((t) => t.id === s.selectedTrack) + 1 : p.tracks.length;
   apply([{ op: 'addTrack', track, index }], 'New Audio Track');
   selectTrack(track.id);
@@ -2490,7 +2494,8 @@ export function secondsBetween(project: Project, from: number, to: number): numb
 // ---- tracks ----
 
 export function selectTrack(id: string | null): void {
-  store.set({ selectedTrack: id, selectedNotes: [] });
+  // (that track alone: a selection of several ends, and "Select more" with it)
+  store.set({ selectedTrack: id, selectedNotes: [], moreTracks: [], picking: false });
   refreshRouting();
 }
 
@@ -2505,8 +2510,9 @@ export function addTrack(instrument: Instrument, name?: string): string | null {
   const s = store.get();
   const p = s.project;
   if (!p) return null;
-  const color = TRACK_COLORS[p.tracks.length % TRACK_COLORS.length];
-  const track = newTrack(name ?? defaultName(instrument), instrument, color);
+  const called = name ?? defaultName(instrument);
+  const color = newTrackColor(p.tracks, { kind: 'instrument', instrument, name: called }, libraryLookup());
+  const track = newTrack(called, instrument, color);
   const reverb = p.buses[0];
   if (reverb) track.channel.sends.push({ bus: reverb.id, level: -18, pre: false });
   const index = s.selectedTrack ? p.tracks.findIndex((t) => t.id === s.selectedTrack) + 1 : p.tracks.length;
@@ -2523,9 +2529,10 @@ export function addSound(sound: PackSound): string | null {
   const s = store.get();
   const p = s.project;
   if (!p) return null;
-  const color = TRACK_COLORS[p.tracks.length % TRACK_COLORS.length];
+  const instrument = soundInstrument(sound);
+  const color = newTrackColor(p.tracks, { kind: 'instrument', instrument, name: sound.name }, libraryLookup());
   const index = s.selectedTrack ? p.tracks.findIndex((t) => t.id === s.selectedTrack) + 1 : p.tracks.length;
-  const { ops, track } = soundTrack(p, sound, { ...(color ? { color } : {}), index });
+  const { ops, track } = soundTrack(p, sound, { color, index });
   apply(ops, 'New Track');
   selectTrack(track.id);
   return track.id;
@@ -2729,6 +2736,8 @@ export function dropRow(id: string, index: number): void {
   const into = op.stack === null ? undefined : p.stacks?.find((x) => x.id === op.stack);
   const ops: Op[] = [op];
   let said = '';
+  // (into a stack with a colour of its own, it takes a shade of it)
+  if (track && into) ops.push(...joinColorOps(p, into.id, track.id));
   if (track && into?.bus && track.channel.output !== into.bus) {
     ops.push({ op: 'updateChannel', target: track.id, patch: { output: into.bus } });
     said = `${track.name} now plays through ${p.buses.find((b) => b.id === into.bus)?.name ?? 'the stack’s bus'}`;

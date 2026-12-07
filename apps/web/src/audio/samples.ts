@@ -17,8 +17,10 @@ import {
 } from '@holo/engine';
 import {
   type Instrument,
+  type PackLookup,
   type PackSound,
   type ParamDef,
+  packLookup,
   type SampleMic,
   sampleKeyFile,
   samplerKnobs,
@@ -517,6 +519,9 @@ export class SampleLibrary {
 }
 
 export const library = new SampleLibrary();
+
+/** What the installed packs say of their instruments (a category, a title): a track's icon and colour go by it. */
+export const libraryLookup = (packs: readonly PackSummary[] = library.packs): PackLookup => packLookup(packs);
 
 /** A sample its pack doesn't have (pack-files.ts says so). */
 function missingSample(err: unknown): boolean {

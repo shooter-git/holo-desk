@@ -1,7 +1,16 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Scan } from '@holo/score';
-import { newBus, newRegion, PLUGINS, PPQ, parseNoteName, SYNTH_MACROS, SYNTH_PRESETS } from '@holo/session';
+import {
+  FAMILY_COLORS,
+  newBus,
+  newRegion,
+  PLUGINS,
+  PPQ,
+  parseNoteName,
+  SYNTH_MACROS,
+  SYNTH_PRESETS,
+} from '@holo/session';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, type PlayedNote } from '../src/api.ts';
 import { toolWords } from '../src/harness/adapter.ts';
@@ -378,8 +387,27 @@ describe('tracks', () => {
       pack: 'vsco2',
       name: 'violins_pizz',
     });
+    // coloured by its category: the strings' green
+    expect(op?.op === 'addTrack' && op.track.color).toBe(FAMILY_COLORS.strings);
     expect(await refused(api, 'track_add', { name: 'X', instrument: 'sonatina/cello' })).toContain('install-pack');
     expect(await refused(api, 'track_add', { name: 'X', instrument: 'synth:Nope' })).toContain('No built-in synth');
+  });
+
+  it("gives a track an icon and a colour, and its instrument's icon back", async () => {
+    const api = setup();
+    await call(api, 'track_set', { track: 'Bass', icon: 'electric-guitar', color: '5CB8FF' });
+    expect(lastOps(api)).toEqual([
+      { op: 'updateTrack', track: 'trk_bass', patch: { icon: 'electric-guitar', color: '#5cb8ff' } },
+    ]);
+    const bass = () => api.project.tracks.find((t) => t.id === 'trk_bass');
+    expect(bass()?.icon).toBe('electric-guitar');
+    const r = await call(api, 'track_set', { track: 'Bass', icon: 'auto' });
+    expect(r.text).toContain("its instrument's icon");
+    expect(bass()).toBeDefined();
+    expect(bass()?.icon).toBeUndefined();
+    // (an icon it doesn't have is refused by the arguments' check, which lists them)
+    await expect(call(api, 'track_set', { track: 'Bass', icon: 'theremin' })).rejects.toThrow(/"icon" must be one of/);
+    expect(await refused(api, 'track_set', { track: 'Bass', color: 'teal' })).toContain('A color is #rrggbb');
   });
 
   it("sets a track's mix and settings in one change", async () => {

@@ -6,9 +6,22 @@
  * changes where a track plays (into a stack's bus, back to Stereo Out), it does so in so many words,
  * in that same step, and a toast says it.
  */
-import { newBus, newId, type Op, type Project, type Stack, type Track, type TrackPatch } from '@holo/session';
+import {
+  applyOps,
+  colorStackOps,
+  joinColorOps,
+  newBus,
+  newId,
+  type Op,
+  type Project,
+  type Stack,
+  type Track,
+  type TrackPatch,
+} from '@holo/session';
+import { libraryLookup } from '../audio/samples.ts';
 import { apply, foldStack } from './actions.ts';
 import { store, toast } from './store.ts';
+import { selectedTracks, selectOne } from './track-selection.ts';
 
 const song = (): Project | null => store.get().project;
 const stackOf = (p: Project, id: string): Stack | undefined => p.stacks?.find((s) => s.id === id);
@@ -23,52 +36,133 @@ function freeName(p: Project, base = 'Stack'): string {
   for (let n = 2; ; n++) if (!taken.has(`${base} ${n}`.toLowerCase())) return `${base} ${n}`;
 }
 
-/** A new stack (a folder) of these tracks, gathered at the first one's place. Returns its id. */
+/** How many tracks play, in a few words: "plays" for one, "play" for more. */
+const plays = (names: string[]): string => `${list(names)} now ${names.length > 1 ? 'play' : 'plays'}`;
+
+/** Whether a track plays through the bus of the stack it's in (leaving the stack, it goes back to Stereo Out). */
+function throughOwnBus(p: Project, t: Track): boolean {
+  const was = t.stack ? stackOf(p, t.stack) : undefined;
+  return !!was?.bus && t.channel.output === was.bus;
+}
+
+/**
+ * A new stack (a folder) of these tracks, gathered at the first one's place: coloured by what they
+ * hold, they shades of it. One taken from a stack it played through the bus of goes back to Stereo
+ * Out. Returns its id.
+ */
 export function makeStack(tracks: string[], name?: string): string | null {
   const p = song();
   const ids = tracks.filter((id) => p?.tracks.some((t) => t.id === id));
   if (!p || !ids.length) return null;
   const stack: Stack = { id: newId('stk'), name: name?.trim() || freeName(p) };
-  return apply([{ op: 'addStack', stack, tracks: ids }], 'Stack') ? stack.id : null;
+  const made: Op = { op: 'addStack', stack, tracks: ids };
+  const back = p.tracks.filter((t) => ids.includes(t.id) && throughOwnBus(p, t));
+  const routes = back.map((t): Op => ({ op: 'updateChannel', target: t.id, patch: { output: 'master' } }));
+  // coloured by what its tracks hold (most of them drums: red), and they shades of it, in the same step
+  const colors = colorStackOps(applyOps(p, [made]), stack.id, null, libraryLookup());
+  if (!apply([made, ...routes, ...colors], 'Stack')) return null;
+  if (back.length) toast(`${plays(back.map((t) => t.name))} to Stereo Out`);
+  return stack.id;
 }
 
-/** The selected track in a new stack of its own: more are dragged in, or added from their menus. */
+/** The selected tracks in a new stack of their own (more are dragged in, or added from their menus). */
 export function stackSelected(): void {
   const s = store.get();
-  const track = s.project?.tracks.find((t) => t.id === s.selectedTrack);
+  const ids = selectedTracks(s);
+  const track = s.project?.tracks.find((t) => t.id === ids[0]);
   if (!track) return;
-  if (track.stack) {
+  if (ids.length === 1 && track.stack) {
     toast(`${track.name} is in a stack already: drag it out, or take it out from its menu`);
     return;
   }
-  makeStack([track.id]);
+  makeStack(ids);
+  selectOne();
 }
 
-/** A track into a stack, at its end; through its bus, where the stack has one. */
-export function addToStack(track: string, stack: string): void {
+/**
+ * Tracks into a stack, at its end, in their order: through its bus where it has one, each in a shade
+ * of its colour. One that played through the bus of the stack it leaves goes back to Stereo Out. One
+ * step, and the stack opens to show them.
+ */
+export function joinStack(tracks: string[], stack: string): void {
   const p = song();
-  const t = p?.tracks.find((x) => x.id === track);
   const s = p && stackOf(p, stack);
-  if (!p || !t || !s || t.stack === stack) return;
-  const ops: Op[] = [{ op: 'moveTrack', track, index: p.tracks.length, stack }];
-  const routed = !!s.bus && t.channel.output !== s.bus;
-  if (routed) ops.push({ op: 'updateChannel', target: track, patch: { output: s.bus as string } });
-  if (apply(ops, `Into the stack “${s.name}”`) && routed)
-    toast(`${t.name} now plays through ${p.buses.find((b) => b.id === s.bus)?.name ?? 'the stack’s bus'}`);
+  if (!p || !s) return;
+  const joining = p.tracks.filter((t) => tracks.includes(t.id) && t.stack !== stack);
+  if (!joining.length) return;
+  const ops: Op[] = [];
+  const routed: string[] = [];
+  const back: string[] = [];
+  let now = p;
+  for (const t of joining) {
+    const step: Op[] = [{ op: 'moveTrack', track: t.id, index: now.tracks.length, stack }];
+    step.push(...joinColorOps(now, stack, t.id));
+    if (s.bus && t.channel.output !== s.bus) {
+      step.push({ op: 'updateChannel', target: t.id, patch: { output: s.bus } });
+      routed.push(t.name);
+    } else if (!s.bus && throughOwnBus(now, t)) {
+      step.push({ op: 'updateChannel', target: t.id, patch: { output: 'master' } });
+      back.push(t.name);
+    }
+    ops.push(...step);
+    now = applyOps(now, step);
+  }
+  if (!apply(ops, `Into the stack “${s.name}”`)) return;
+  if (routed.length)
+    toast(`${plays(routed)} through ${p.buses.find((b) => b.id === s.bus)?.name ?? 'the stack’s bus'}`);
+  if (back.length) toast(`${plays(back)} to Stereo Out`);
   foldStack(stack, false);
+}
+
+/** A track into a stack (from another, or none). */
+export function addToStack(track: string, stack: string): void {
+  joinStack([track], stack);
+}
+
+/**
+ * Tracks out of their stacks, each to just after its stack, in their order; back to Stereo Out where
+ * they played through its bus. One step.
+ */
+export function leaveStacks(tracks: string[]): void {
+  const p = song();
+  if (!p) return;
+  const leaving = p.tracks.filter((t) => tracks.includes(t.id) && t.stack);
+  if (!leaving.length) return;
+  const ops: Op[] = [];
+  const back: string[] = [];
+  let now = p;
+  // (the lowest first, each to just after its stack: so they keep their order)
+  for (const t of [...leaving].reverse()) {
+    const s = stackOf(now, t.stack as string);
+    if (!s) continue;
+    const step: Op[] = [
+      { op: 'moveTrack', track: t.id, index: now.tracks.findLastIndex((x) => x.stack === s.id), stack: null },
+    ];
+    if (throughOwnBus(now, t)) {
+      step.push({ op: 'updateChannel', target: t.id, patch: { output: 'master' } });
+      back.push(t.name);
+    }
+    ops.push(...step);
+    now = applyOps(now, step);
+  }
+  const from = [...new Set(leaving.map((t) => stackOf(p, t.stack as string)?.name ?? ''))];
+  if (apply(ops, from.length === 1 ? `Out of the stack “${from[0]}”` : 'Out of their stacks') && back.length)
+    toast(`${plays(back.reverse())} to Stereo Out`);
 }
 
 /** A track out of its stack, to just after it; back to Stereo Out, where it played through the stack's bus. */
 export function takeOutOfStack(track: string): void {
+  leaveStacks([track]);
+}
+
+/**
+ * A stack's colour: `color`, or (null) the one its tracks suggest; its tracks take shades of it, top
+ * to bottom. One step.
+ */
+export function setStackColor(stack: string, color: string | null): void {
   const p = song();
-  const t = p?.tracks.find((x) => x.id === track);
-  const s = p && t?.stack ? stackOf(p, t.stack) : undefined;
-  if (!p || !t || !s) return;
-  const last = p.tracks.findLastIndex((x) => x.stack === s.id);
-  const ops: Op[] = [{ op: 'moveTrack', track, index: last, stack: null }];
-  const routed = !!s.bus && t.channel.output === s.bus;
-  if (routed) ops.push({ op: 'updateChannel', target: track, patch: { output: 'master' } });
-  if (apply(ops, `Out of the stack “${s.name}”`) && routed) toast(`${t.name} now plays to Stereo Out`);
+  if (!p || !stackOf(p, stack)) return;
+  apply(colorStackOps(p, stack, color, libraryLookup()), 'Stack Color');
 }
 
 export function renameStack(stack: string, name: string): void {

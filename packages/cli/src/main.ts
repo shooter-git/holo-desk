@@ -16,11 +16,13 @@ import { ownPacksText, songFileSizeProblem } from '@holo/host/song-file';
 import { newerStudio, renderNeeds, startHolo } from '@holo/host/words';
 import {
   applyOps,
+  asTrackColor,
   DIVISIONS,
   FM6_SOUNDS,
   findTrack,
   formatBarBeat,
   type Instrument,
+  isTrackIcon,
   type KitPad,
   kitPadKnobs,
   type MiddleC,
@@ -31,12 +33,14 @@ import {
   newPlugin,
   newRegion,
   newTrack,
+  newTrackColor,
   noteName,
   type Op,
   PLUGINS,
   PPQ,
   PRISM_SOUNDS,
   type Project,
+  packLookup,
   padLines,
   parseNotation,
   parsePosition,
@@ -49,7 +53,7 @@ import {
   samplerKnobValue,
   secondsToTick,
   synthParam,
-  TRACK_COLORS,
+  TRACK_ICONS,
   type Track,
   ticksPerBar,
   tickToSeconds,
@@ -564,7 +568,12 @@ async function main(): Promise<void> {
       if (sub === 'add') {
         const name = words.join(' ') || 'New Track';
         const instrument = parseInstrument(flag('instrument') ?? 'synth:Soft Keys', project);
-        const t = newTrack(name, instrument, TRACK_COLORS[project.tracks.length % TRACK_COLORS.length]);
+        const hints =
+          instrument.type === 'sampler' || instrument.type === 'performance'
+            ? packLookup(await call<Parameters<typeof packLookup>[0]>('/api/packs'))
+            : undefined;
+        const color = newTrackColor(project.tracks, { kind: 'instrument', instrument, name }, hints);
+        const t = newTrack(name, instrument, color);
         const reverb = project.buses[0];
         if (reverb) t.channel.sends.push({ bus: reverb.id, level: -18, pre: false });
         await ops(project, [{ op: 'addTrack', track: t }], `New track ${name}`);
@@ -583,6 +592,19 @@ async function main(): Promise<void> {
         if (flag('instrument')) tp.instrument = parseInstrument(flag('instrument') as string, project);
         if (flag('arm')) tp.armed = flag('arm') !== 'off';
         if (flag('name')) tp.name = flag('name');
+        const icon = flag('icon');
+        if (icon) {
+          if (icon !== 'auto' && !isTrackIcon(icon))
+            throw new Error(`No icon "${icon}": auto (its instrument's), ${TRACK_ICONS.join(', ')}`);
+          // ("" takes a chosen icon off: the track shows its instrument's again)
+          tp.icon = icon === 'auto' ? '' : icon;
+        }
+        if (flag('color')) {
+          // (the # may be left out: a shell takes an unquoted #… for a comment)
+          const color = asTrackColor(flag('color'));
+          if (!color) throw new Error('A color is rrggbb, e.g. --color 5cb8ff');
+          tp.color = color;
+        }
         if (flag('inactive')) {
           // switched off: kept and editable, but nothing plays, loads or records for it
           const off = flag('inactive') !== 'off';
@@ -596,7 +618,9 @@ async function main(): Promise<void> {
         }
         if (Object.keys(tp).length) list.push({ op: 'updateTrack', track: t.id, patch: tp });
         if (!list.length)
-          throw new Error('Nothing to set: --volume, --pan, --mute, --solo, --instrument, --arm, --name, --inactive');
+          throw new Error(
+            'Nothing to set: --volume, --pan, --mute, --solo, --instrument, --arm, --name, --icon, --color, --inactive',
+          );
         // (switched off, it's disarmed too: the label says what was asked)
         const said = Object.keys({ ...ch, ...tp }).flatMap((k) =>
           k === 'inactive'
@@ -1183,7 +1207,10 @@ async function main(): Promise<void> {
       if (target && target.kind !== 'audio')
         throw new Error(`"${target.name}" is an instrument track, not an audio track`);
       if (!target) {
-        target = newAudioTrack(name, TRACK_COLORS[project.tracks.length % TRACK_COLORS.length]);
+        target = newAudioTrack(
+          name,
+          newTrackColor(project.tracks, { kind: 'audio', instrument: { type: 'none' }, name }),
+        );
         list.push({ op: 'addTrack', track: target });
       }
       const at = position(project, flag('at'));

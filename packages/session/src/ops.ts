@@ -277,6 +277,8 @@ export function applyOp(project: Project, op: Op): Project {
         const next: Track = { ...t, ...patch };
         // active again: the song reads as if it never was switched off
         if (!next.inactive) delete next.inactive;
+        // (an empty icon is the automatic one again: "" rather than undefined, which JSON would drop)
+        if (!next.icon) delete next.icon;
         return next;
       });
     case 'addStack': {

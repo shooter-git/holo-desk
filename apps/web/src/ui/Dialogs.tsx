@@ -33,6 +33,7 @@ import { Wordmark } from './controls.tsx';
 import { useFocusInside } from './focus-inside.ts';
 import { useFrame } from './frame.ts';
 import { HeavySongDialog } from './HeavySong.tsx';
+import { LookPicker } from './LookPicker.tsx';
 import { MetronomeSettings } from './Metronome.tsx';
 import { OtherDevices } from './OtherDevices.tsx';
 import { QrCode } from './QrCode.tsx';
@@ -1251,7 +1252,10 @@ export function Dialogs() {
   const dialog = useApp((s) => s.dialog);
   // (a song too big for this device is asked about before anything else: nothing of it loads meanwhile)
   const heavy = useApp((s) => s.heavy !== null);
+  const look = useApp((s) => s.look !== null);
   if (heavy) return <HeavySongDialog />;
+  // (a track's or a stack's look, chosen from its menu or the Inspector)
+  if (look) return <LookPicker />;
   if (dialog === 'about') return <AboutDialog />;
   if (dialog === 'remote') return <RemoteDialog />;
   if (dialog === 'projects') return <ProjectsDialog />;

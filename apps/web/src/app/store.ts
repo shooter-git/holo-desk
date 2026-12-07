@@ -106,6 +106,15 @@ export interface AppState {
   stage: string | null;
   /** The track whose synth's knobs are open (Fat, Ethereal). */
   synth: string | null;
+  /** Whose look is being chosen: a track's icon and colour, or a stack's colour (LookPicker). */
+  look: { track: string } | { stack: string } | null;
+  /**
+   * Tracks selected along with the selected one (Ctrl- or Shift-click, or a track menu's "Select more"
+   * and taps): their menu acts on them all. Another track selected any other way clears them.
+   */
+  moreTracks: string[];
+  /** "Select more" is on: a tap on a track adds it to the selection or takes it out (a finger has no Ctrl key). */
+  picking: boolean;
   mobileTab: MobileTab;
   /** The compact display (a phone, a narrow bar), which has room for one: the time instead of the position. */
   positionTime: boolean;
@@ -326,6 +335,9 @@ const initial: AppState = {
   plugin: null,
   stage: null,
   synth: null,
+  look: null,
+  moreTracks: [],
+  picking: false,
   mobileTab: 'tracks',
   positionTime: false,
   playWaiting: null,
@@ -459,7 +471,15 @@ let rememberTimer = 0;
 export const store = {
   get: (): AppState => state,
   set(patch: Partial<AppState> | ((s: AppState) => Partial<AppState>)): void {
-    const p = typeof patch === 'function' ? patch(state) : patch;
+    let p = typeof patch === 'function' ? patch(state) : patch;
+    // another track selected, any way but into the selection, ends a selection of several
+    if (
+      p.selectedTrack !== undefined &&
+      p.selectedTrack !== state.selectedTrack &&
+      !('moreTracks' in p) &&
+      (state.moreTracks.length || state.picking)
+    )
+      p = { ...p, moreTracks: [], picking: false };
     state = { ...state, ...p };
     for (const l of listeners) l();
     if (REMEMBER.some((k) => k in p)) {

@@ -1,20 +1,6 @@
 /** The Inspector (the selected region and track, and its channel strip) and the Library (instruments). */
 import { type Instrument, SYNTH_FAMILIES, tickToBarBeat } from '@holo/session';
-import {
-  AudioWaveform,
-  Check,
-  Download,
-  Drum,
-  Globe,
-  Mic,
-  Music,
-  Piano,
-  Search,
-  Sparkles,
-  Trash2,
-  Upload,
-  Waves,
-} from 'lucide-react';
+import { Check, Download, type LucideIcon, Search, Trash2, Upload } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   addTrack,
@@ -40,6 +26,7 @@ import { Palettes } from './Palettes.tsx';
 import { type Field, rank, WEIGHT, words } from './search.ts';
 import { stripRows } from './strips.ts';
 import { instrumentLabel } from './Tracks.tsx';
+import { packIcon, synthIcon, TrackGlyph } from './track-icons.tsx';
 import { setStretch } from './wave.ts';
 
 /** An audio region's settings: its recording, gain, fades and stretch. */
@@ -407,6 +394,19 @@ export function Inspector({ overlay = false }: { overlay?: boolean }) {
                 onChange={(e) => updateTrack(track.id, { color: e.target.value }, 'Color')}
               />
             </div>
+            <div className="row">
+              <span>Icon</span>
+              <button
+                type="button"
+                className="btn ghost icon look-open"
+                style={{ color: track.color }}
+                title="Choose its icon and color"
+                aria-label={`Icon: choose ${track.name}’s icon and color`}
+                onClick={() => store.set({ look: { track: track.id } })}
+              >
+                <TrackGlyph track={track} />
+              </button>
+            </div>
             {track.origin && (
               <div className="row">
                 <span>From</span>
@@ -446,31 +446,6 @@ export function Inspector({ overlay = false }: { overlay?: boolean }) {
   );
 }
 
-/** Each family of built-in synths' icon (a preset of its own in PRESET_ICON comes first). */
-const FAMILY_ICON: Record<string, typeof Piano> = {
-  Keys: Piano,
-  'Organs and reeds': Piano,
-  Synths: AudioWaveform,
-  'Bells and glass': Sparkles,
-  Textures: Sparkles,
-  Voices: Mic,
-  World: Globe,
-  'Drums and percussion': Drum,
-};
-
-const PRESET_ICON: Record<string, typeof Piano> = {
-  'Drum Synth': Drum,
-  'Analog Bass': Waves,
-  'Sub Bass': Waves,
-  'Warm Pad': Waves,
-  'Bright Lead': Waves,
-  Pluck: Waves,
-  'Fat Mono': AudioWaveform,
-  'Fat Poly': AudioWaveform,
-  'Ethereal Pad': Sparkles,
-  'Ethereal Keys': Sparkles,
-};
-
 /** What names an instrument: the same preset, or the same pack and name, is the same instrument. */
 function instrumentKey(i: Instrument | undefined): string {
   if (!i) return '';
@@ -490,7 +465,7 @@ const LibraryItem = memo(function LibraryItem({
   onPick,
 }: {
   instrument: Instrument;
-  icon: typeof Piano;
+  icon: LucideIcon;
   title: string;
   /** where it comes from (a search's results are one list): its pack and category */
   where?: string;
@@ -674,18 +649,11 @@ function MorePacks({ query, installed }: { query: string; installed: string }) {
 interface SearchHit {
   key: string;
   instrument: Instrument;
-  icon: typeof Piano;
+  icon: LucideIcon;
   title: string;
   category: string;
   source: string;
   size?: number;
-}
-
-/** The icon for a pack instrument's category. */
-function categoryIcon(category: string): typeof Piano {
-  if (/drum|kit|percussion/i.test(category)) return Drum;
-  if (/piano|keys/i.test(category)) return Piano;
-  return Music;
 }
 
 export function LibraryPanel({ overlay = false, full = false }: { overlay?: boolean; full?: boolean }) {
@@ -765,7 +733,7 @@ export function LibraryPanel({ overlay = false, full = false }: { overlay?: bool
         family.presets.map((preset) => ({
           key: `synth:${preset}`,
           instrument: { type: 'synth', preset } as Instrument,
-          icon: PRESET_ICON[preset] ?? FAMILY_ICON[family.name] ?? Piano,
+          icon: synthIcon(preset),
           title: preset,
           category: family.name,
           source: 'Built-in',
@@ -776,7 +744,7 @@ export function LibraryPanel({ overlay = false, full = false }: { overlay?: bool
           c.items.map((i) => ({
             key: `${pack.id}/${i.name}`,
             instrument: i.instrument,
-            icon: categoryIcon(c.name),
+            icon: packIcon(pack.id, i.name, packs),
             title: i.title,
             category: c.name,
             source: pack.name,
@@ -790,7 +758,7 @@ export function LibraryPanel({ overlay = false, full = false }: { overlay?: bool
       { text: h.category, weight: WEIGHT.category },
       { text: h.source, weight: WEIGHT.source },
     ]).map((r) => r.item);
-  }, [groups, query]);
+  }, [groups, packs, query]);
 
   return (
     <aside className={`library${overlay ? ' overlay-panel' : ''}${full ? ' full' : ''}`} aria-label="Library">
@@ -868,7 +836,7 @@ export function LibraryPanel({ overlay = false, full = false }: { overlay?: bool
                         <LibraryItem
                           key={preset}
                           instrument={inst}
-                          icon={PRESET_ICON[preset] ?? FAMILY_ICON[family.name] ?? Piano}
+                          icon={synthIcon(preset)}
                           title={preset}
                           current={instrumentKey(inst) === currentKey}
                           onPick={pick}
@@ -895,7 +863,7 @@ export function LibraryPanel({ overlay = false, full = false }: { overlay?: bool
                         <LibraryItem
                           key={i.name}
                           instrument={i.instrument}
-                          icon={categoryIcon(c.name)}
+                          icon={packIcon(pack.id, i.name, packs)}
                           title={i.title}
                           meta={
                             st?.state === 'loading'

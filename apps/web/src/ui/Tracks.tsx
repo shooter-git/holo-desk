@@ -4,7 +4,6 @@ import {
   automationTargets,
   type Bus,
   DIVISIONS,
-  DRUM_PRESETS,
   type FormMark,
   findLane,
   type Instrument,
@@ -22,25 +21,18 @@ import {
 } from '@holo/session';
 import {
   Activity,
-  AudioLines,
-  AudioWaveform,
   ChevronDown,
   ChevronRight,
-  Drum,
   Eraser,
   EyeOff,
   Headphones,
-  Mic,
   MousePointer2,
-  Music,
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
-  Piano,
   Plus,
   Power,
   Snowflake,
-  Waves,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -103,6 +95,8 @@ import { isPhone, isTouch, layoutNow, useLayout } from '../app/layout.ts';
 import { hiddenTracks, type Show } from '../app/shown-tracks.ts';
 import {
   addToStack,
+  joinStack,
+  leaveStacks,
   makeStack,
   mixStackThroughBus,
   muteStack,
@@ -115,6 +109,14 @@ import {
 } from '../app/stack-actions.ts';
 import { type AppState, type CycleFrom, store, useApp } from '../app/store.ts';
 import { rowId, rowNumbers, rowsSong, stackRow, trackRows } from '../app/track-rows.ts';
+import {
+  selectedTracks,
+  selectOne,
+  selectTrackRange,
+  startPicking,
+  toggleTrack,
+  tracksFor,
+} from '../app/track-selection.ts';
 import { engine } from '../audio/engine.ts';
 import { audioFiles } from '../audio/files.ts';
 import { library } from '../audio/samples.ts';
@@ -138,6 +140,7 @@ import {
   type GestureOptions,
   isMenuPress,
   LONG_PRESS_MS,
+  MAC,
   Pinch,
   screenDpr,
   useWheel,
@@ -149,20 +152,11 @@ import { DRAWER, PEEK_SWIPE, pinchAxis as pinchAxisOf, pinchedRow, pulledOut, RA
 import { pressToReorder, type ReorderList } from './reorder.ts';
 import { drawnCycle, rulerHold } from './ruler.ts';
 import { SongLaneHeads, SongLanes } from './SongLanes.tsx';
+import { TrackGlyph } from './track-icons.tsx';
 import { DOUBLE_TAP_MS, gridStep, revealBy, TouchPan, Viewport, WHEEL_ZOOM, ZOOM } from './view.ts';
 import { drawClipWave, drawFades, fadeTo, trimEnd, trimStart } from './wave.ts';
 
 export const tracksView = new Viewport(store.get().zoom);
-
-function instrumentIcon(i: Instrument) {
-  if (i.type === 'synth' && DRUM_PRESETS.includes(i.preset)) return <Drum />;
-  if (i.type === 'synth' && /Bass|Lead|Pluck|Pad/.test(i.preset)) return <Waves />;
-  if (i.type === 'synth') return <Piano />;
-  if (i.type === 'sampler' || i.type === 'performance') return <Music />;
-  if (i.type === 'glass') return <Waves />;
-  if (i.type === 'sample') return <AudioWaveform />;
-  return <AudioLines />;
-}
 
 export function instrumentLabel(i: Instrument): string {
   if (i.type === 'sampler' || i.type === 'performance') {
@@ -377,14 +371,64 @@ function moveEntries(id: string): MenuEntry[] {
 }
 
 /** A track's part in stacks, for its menu: into one the song has, into a new one, or out of its own. */
+/**
+ * A track's menu, about stacks: for it alone, or, when it's one of several selected, for them all
+ * (each choice then leaves the selected track alone selected). "Select more" lets a finger, which has
+ * no Ctrl key, select several: the taps after it add tracks or take them out.
+ */
 function stackEntries(track: Track): MenuEntry[] {
-  const p = store.get().project;
-  const stacks = p?.stacks ?? [];
-  const own = stacks.find((s) => s.id === track.stack);
-  if (own) return [{ label: `Take out of “${own.name}”`, onSelect: () => takeOutOfStack(track.id) }];
+  const s = store.get();
+  const stacks = s.project?.stacks ?? [];
+  const ids = tracksFor(track.id, s);
+  const more: MenuEntry[] = s.picking
+    ? []
+    : [
+        {
+          label: 'Select more tracks',
+          ...(isTouch() ? {} : { hint: `${MAC ? '⌘' : 'Ctrl'} click` }),
+          onSelect: startPicking,
+        },
+      ];
+  if (ids.length > 1) {
+    const tracks = (s.project?.tracks ?? []).filter((t) => ids.includes(t.id));
+    const from = [...new Set(tracks.map((t) => t.stack).filter(Boolean))];
+    const own =
+      from.length === 1 && tracks.every((t) => t.stack === from[0]) ? stacks.find((x) => x.id === from[0]) : undefined;
+    const then = (act: () => void) => () => {
+      act();
+      selectOne();
+    };
+    return [
+      { heading: `${ids.length} tracks selected` },
+      { label: `New stack with these ${ids.length}`, hint: 'Ctrl Shift D', onSelect: then(() => void makeStack(ids)) },
+      ...stacks
+        .filter((x) => tracks.some((t) => t.stack !== x.id))
+        .map((x): MenuEntry => ({ label: `Add them to “${x.name}”`, onSelect: then(() => joinStack(ids, x.id)) })),
+      ...(from.length
+        ? [
+            {
+              label: own ? `Take them out of “${own.name}”` : 'Take them out of their stacks',
+              onSelect: then(() => leaveStacks(ids)),
+            },
+          ]
+        : []),
+      ...more,
+      { label: 'Select just this track', onSelect: () => selectTrack(track.id) },
+    ];
+  }
+  const own = stacks.find((x) => x.id === track.stack);
+  if (own)
+    return [
+      { label: `Take out of “${own.name}”`, onSelect: () => takeOutOfStack(track.id) },
+      ...stacks
+        .filter((x) => x.id !== own.id)
+        .map((x): MenuEntry => ({ label: `Move to “${x.name}”`, onSelect: () => addToStack(track.id, x.id) })),
+      ...more,
+    ];
   return [
     { label: 'New stack with this track', hint: 'Ctrl Shift D', onSelect: () => void makeStack([track.id]) },
-    ...stacks.map((s): MenuEntry => ({ label: `Add to “${s.name}”`, onSelect: () => addToStack(track.id, s.id) })),
+    ...stacks.map((x): MenuEntry => ({ label: `Add to “${x.name}”`, onSelect: () => addToStack(track.id, x.id) })),
+    ...more,
   ];
 }
 
@@ -422,8 +466,8 @@ const TrackRow = memo(function TrackRow({
   const leftOut = useApp((s) => s.leftOut.includes(track.id));
   // (two lines need 44 px and a little air: shorter, the row is one line, without what the track plays)
   const compact = height < FLAT_ROW;
-  const menu = (x: number, y: number) =>
-    openMenu(x, y, [
+  const menu = (x: number, y: number) => {
+    const own: MenuEntry[] = [
       // (first, where a finger held on a phone's rail finds them: the rail has no buttons of its own)
       {
         label: track.channel.mute ? 'Unmute' : 'Mute',
@@ -439,6 +483,7 @@ const TrackRow = memo(function TrackRow({
       },
       'sep',
       { label: 'Rename', onSelect: () => setRenaming(true) },
+      { label: 'Icon and color…', onSelect: () => store.set({ look: { track: track.id } }) },
       track.kind === 'audio'
         ? { label: 'Import audio file…', onSelect: () => chooseAudioFiles() }
         : {
@@ -466,13 +511,22 @@ const TrackRow = memo(function TrackRow({
       ...(leftOut
         ? [{ label: 'Load on this device', hint: 'left out: too big', onSelect: () => loadHere(track.id) }]
         : []),
-      'sep',
-      ...stackEntries(track),
-      'sep',
+    ];
+    const stacking = stackEntries(track);
+    const rest: MenuEntry[] = [
       ...moveEntries(track.id),
       'sep',
       { label: 'Delete track', onSelect: () => deleteTrack(track.id) },
-    ]);
+    ];
+    // one of several selected: what's done with them all comes first, then this track's own, under its name
+    openMenu(
+      x,
+      y,
+      tracksFor(track.id).length > 1
+        ? [...stacking, 'sep', { heading: track.name }, ...own, 'sep', ...rest]
+        : [...own, 'sep', ...stacking, 'sep', ...rest],
+    );
+  };
   // a mouse selects on the press and drags the track to a new place; a finger scrolls the list,
   // selects on a tap, and when held opens the menu and can then drag the track
   const fingerDown = useRef(false);
@@ -485,12 +539,28 @@ const TrackRow = memo(function TrackRow({
       box: row.closest<HTMLElement>('.track-list') ?? row,
       scroll: { get: () => tracksView.y, by: (d) => tracksView.scrollBy(0, d, maxScrollY) },
       onDrop: (index) => dropRow(track.id, index),
+      // held over a closed stack's header, it goes in (with the tracks selected with it)
+      onto: {
+        accepts: (el) => !!el.dataset.closedStack && el.dataset.closedStack !== track.stack,
+        drop: (el) => {
+          joinStack(tracksFor(track.id), el.dataset.closedStack as string);
+          selectOne();
+        },
+      },
     };
     if (e.pointerType !== 'touch') {
-      selectTrack(track.id);
       // the name being typed, or the automation lane's picker, keep their own presses
       const field = e.target instanceof Element && e.target.closest('input, select, textarea, button');
-      if (e.button === 0 && !isMenuPress(e) && !field) pressToReorder(e, list);
+      const menuPress = isMenuPress(e) || e.button !== 0;
+      if (!menuPress && !field && (e.shiftKey || (MAC ? e.metaKey : e.ctrlKey) || store.get().picking)) {
+        // into the selection or out of it (Ctrl, or ⌘ on a Mac; or "Select more" on), or a run of them (Shift)
+        if (e.shiftKey) selectTrackRange(track.id);
+        else toggleTrack(track.id);
+        return;
+      }
+      // (a right-click on one of several selected keeps them: its menu is for them all)
+      if (!(menuPress && selectedTracks().includes(track.id))) selectTrack(track.id);
+      if (!menuPress && !field) pressToReorder(e, list);
       return;
     }
     fingerDown.current = true;
@@ -513,10 +583,14 @@ const TrackRow = memo(function TrackRow({
         else if (dx <= -PEEK_SWIPE * 2) setDrawer(false);
       },
       onTap: () => {
-        if (!caught) selectTrack(track.id);
+        if (caught) return;
+        // ("Select more" on: a tap adds the track to the selection, or takes it out)
+        if (store.get().picking) toggleTrack(track.id);
+        else selectTrack(track.id);
       },
       onHold: (ev) => {
-        selectTrack(track.id);
+        // (one of several selected keeps them: its menu is for them all)
+        if (!selectedTracks().includes(track.id)) selectTrack(track.id);
         menu(ev.clientX, ev.clientY);
       },
       onEnd: (ev) => {
@@ -559,7 +633,7 @@ const TrackRow = memo(function TrackRow({
       >
         {swatch}
         <span className="rail-icon" style={{ color: track.color }}>
-          {track.kind === 'audio' ? <Mic /> : instrumentIcon(track.instrument)}
+          <TrackGlyph track={track} />
         </span>
         <span className="rail-marks" aria-hidden="true">
           {track.channel.mute && <span className="mute">M</span>}
@@ -709,6 +783,7 @@ const StackRow = memo(function StackRow({ id, stack, open, color, top, height, f
       'sep',
       { label: open ? 'Close' : 'Open', onSelect: toggle },
       { label: 'Rename', onSelect: () => setRenaming(true) },
+      { label: 'Color…', hint: 'its tracks follow', onSelect: () => store.set({ look: { stack: stack.id } }) },
       'sep',
       bus
         ? { label: 'Stop mixing through its bus', onSelect: () => mixStackThroughBus(stack.id, false) }
@@ -776,6 +851,7 @@ const StackRow = memo(function StackRow({ id, stack, open, color, top, height, f
         type="button"
         className={`track-row rail-cell stack-row${open ? ' open' : ''}${inactive ? ' inactive' : ''}`}
         style={{ top, height, '--stack': color } as CSSProperties}
+        data-closed-stack={open ? undefined : stack.id}
         title={`${stack.name}: ${what}`}
         aria-label={`${stack.name}, a stack of ${what}, ${open ? 'open' : 'closed'}${mute ? ', muted' : ''}${solo ? ', soloed' : ''}`}
         aria-expanded={open}
@@ -802,6 +878,7 @@ const StackRow = memo(function StackRow({ id, stack, open, color, top, height, f
     <div
       className={`track-row stack-row two${lines ? '' : ' one'}${compact ? ' flat' : ''}${open ? ' open' : ''}${inactive ? ' inactive' : ''}`}
       style={{ top, height, '--stack': color } as CSSProperties}
+      data-closed-stack={open ? undefined : stack.id}
       onPointerDown={onDown}
       onContextMenu={onContextMenu}
     >
@@ -965,7 +1042,7 @@ function PowerIcon({ track, onHold }: { track: Track; onHold?: (x: number, y: nu
         else setTrackActive(track.id, !!track.inactive);
       }}
     >
-      {track.inactive ? <Power /> : track.kind === 'audio' ? <Mic /> : instrumentIcon(track.instrument)}
+      {track.inactive ? <Power /> : <TrackGlyph track={track} />}
     </button>
   );
 }
@@ -1259,6 +1336,8 @@ interface Draw {
   cycleFrom: CycleFrom;
   show: AppState['show'];
   selectedTrack: string | null;
+  /** Tracks selected along with it: their lanes are lit too. */
+  moreTracks: readonly string[];
   selectedRegions: Set<string>;
   trackHeight: number;
   w: number;
@@ -1349,7 +1428,8 @@ function drawTimeline(ctx: CanvasRenderingContext2D, d: Draw): void {
     const y = i * trackHeight - v.y;
     if (y > h || y + trackHeight < 0) return;
     // (an inactive track's lane sits darker, as its header does)
-    ctx.fillStyle = t.inactive ? '#0f1114' : t.id === d.selectedTrack ? '#1a1e24' : i % 2 ? '#131519' : '#14171b';
+    const lit = t.id === d.selectedTrack || d.moreTracks.includes(t.id);
+    ctx.fillStyle = t.inactive ? '#0f1114' : lit ? '#1a1e24' : i % 2 ? '#131519' : '#14171b';
     const head = stackRow(t);
     if (head) ctx.fillStyle = '#171a1f';
     ctx.fillRect(0, y, w, trackHeight);
@@ -1769,6 +1849,7 @@ export function TracksArea() {
   const project = song && rowsSong(song, { inactiveTracks: show.inactiveTracks, folded });
   const hidden = song ? hiddenTracks(song.tracks, show) : 0;
   const selectedTrack = useApp((s) => s.selectedTrack);
+  const moreTracks = useApp((s) => s.moreTracks);
   const selectedRegionsList = useApp((s) => s.selectedRegions);
   const trackHeight = useApp((s) => rowHeight(s.trackHeight));
   const tool = useApp((s) => s.tool);
@@ -1841,7 +1922,19 @@ export function TracksArea() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: the list is what drawing reads, not what the effect touches
   useEffect(() => {
     dirty.current = true;
-  }, [selectedTrack, selectedRegions, trackHeight, show, automationView, autoParam, size, rulerSize, phone, cycleFrom]);
+  }, [
+    selectedTrack,
+    moreTracks,
+    selectedRegions,
+    trackHeight,
+    show,
+    automationView,
+    autoParam,
+    size,
+    rulerSize,
+    phone,
+    cycleFrom,
+  ]);
 
   // waveforms arrive after the regions
   useEffect(
@@ -1951,6 +2044,7 @@ export function TracksArea() {
           cycleFrom: s.cycleFrom,
           show: s.show,
           selectedTrack,
+          moreTracks,
           selectedRegions,
           trackHeight,
           w: size.w,
@@ -2774,7 +2868,7 @@ export function TracksArea() {
                 track={t}
                 top={i * trackHeight}
                 height={trackHeight}
-                selected={t.id === selectedTrack}
+                selected={t.id === selectedTrack || moreTracks.includes(t.id)}
                 fold={fold}
                 maxScrollY={listMax}
                 // (its place in the song, whatever View leaves out of the list)

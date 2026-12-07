@@ -269,6 +269,11 @@ export interface Track {
   id: string;
   name: string;
   color: string;
+  /**
+   * The icon chosen for it (one of TRACK_ICONS, looks.ts). Unset, it shows the one its instrument
+   * suggests, which follows the instrument; a chosen one stays.
+   */
+  icon?: string;
   /** An instrument track plays notes; an audio track plays recordings. */
   kind: 'instrument' | 'audio';
   instrument: Instrument;

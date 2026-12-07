@@ -12,7 +12,7 @@ export const LONG_PRESS_MS = 500;
 const EDGE_PX = 24;
 
 /** On a Mac, Control-click is the right click (a one-button mouse, or a trackpad set up that way). */
-const MAC =
+export const MAC =
   typeof navigator !== 'undefined' &&
   /mac/i.test(
     (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform ??

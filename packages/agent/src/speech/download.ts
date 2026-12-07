@@ -5,9 +5,8 @@
  * where it stopped the next time (an HTTP range); a server that won't send a range is read from the start.
  */
 import { createHash } from 'node:crypto';
-import { createReadStream, createWriteStream, existsSync, renameSync, rmSync, statSync } from 'node:fs';
+import { closeSync, createReadStream, existsSync, openSync, renameSync, rmSync, statSync, writeSync } from 'node:fs';
 import { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
 import type { PinnedFile } from './types.ts';
 
 export interface DownloadOptions {
@@ -71,24 +70,21 @@ export async function download(file: PinnedFile, to: string, o: DownloadOptions 
     const resumed = res.status === 206 && have > 0;
     if (!resumed) have = 0;
     if (!res.body) throw new DownloadError(`${hostOf(file.url)} sent nothing`);
+    // each piece written as it comes, before the next is read: a download cut off keeps all it received
+    const fd = openSync(part, resumed ? 'a' : 'w');
     try {
-      await pipeline(
-        Readable.fromWeb(res.body as import('node:stream/web').ReadableStream),
-        async function* (source) {
-          for await (const chunk of source) {
-            o.onBytes?.((chunk as Buffer).length);
-            yield chunk;
-          }
-        },
-        createWriteStream(part, { flags: resumed ? 'a' : 'w' }),
-        ...(o.signal ? [{ signal: o.signal }] : []),
-      );
+      for await (const chunk of Readable.fromWeb(res.body as import('node:stream/web').ReadableStream)) {
+        writeSync(fd, chunk as Buffer);
+        o.onBytes?.((chunk as Buffer).length);
+      }
     } catch (err) {
       if (o.signal?.aborted) throw err;
       // (what came is kept: the next try carries on from it)
       throw new DownloadError(
         `The download from ${hostOf(file.url)} was cut off (${err instanceof Error ? err.message : err}): it carries on from there next time`,
       );
+    } finally {
+      closeSync(fd);
     }
   }
   const size = statSync(part).size;

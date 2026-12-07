@@ -117,7 +117,8 @@ beforeAll(async () => {
       // half of it, then the connection drops
       mode = 'ok';
       res.writeHead(200, { 'content-length': body.length });
-      res.write(body.subarray(0, 80_000), () => res.socket?.destroy());
+      // (closed, not reset: what was sent arrives, and then the connection ends short)
+      res.write(body.subarray(0, 80_000), () => res.socket?.end());
       return;
     }
     res.writeHead(200, { 'content-length': body.length });

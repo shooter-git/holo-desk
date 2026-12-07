@@ -231,6 +231,8 @@ holo played --analyze                              # its tempo, meter, key, pick
 holo listen --seconds 8 --analyze                  # the same for what they play next
 holo import theme.mid --at 17 [--track Strings] [--parts 1,3] [--tempo adopt]   # MIDI or MusicXML into the
 holo import vocal.wav --track Vocal --at 9         #   song as tracks, or a recording onto an audio track
+holo speech words take.wav                         # a recording's words, written out on this computer
+                                                   #   (holo speech install sets it up, about 700 MB, once)
 holo details --artist "…" --album "…"              # who the song is by and its album (outside undo)
 holo packs [--available] [--search piano]          # installed packs and palettes' sounds, or the catalog
 ```

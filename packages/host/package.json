@@ -18,6 +18,7 @@
     "./tailnet-runner": "./src/tailnet-runner.ts",
     "./tailnet-state": "./src/tailnet-state.ts",
     "./tailscale": "./src/tailscale.ts",
+    "./unzip": "./src/install/unzip.ts",
     "./words": "./src/words.ts",
     "./wrappers": "./src/wrappers.ts"
   },

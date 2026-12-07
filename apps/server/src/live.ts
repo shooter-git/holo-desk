@@ -79,6 +79,8 @@ export interface RunnerCaps {
    * say this would run such a job on the plan, so it's never handed one.
    */
   keyRuns: boolean;
+  /** It sets up speech to text and writes out recordings' words (`speech-*`, @holo/agent/speech). */
+  speech: boolean;
 }
 
 export interface LiveClient {
@@ -196,6 +198,11 @@ export class Live {
   agent: AgentHooks | null = null;
   /** What a keyed runner said of Tailscale on its computer (host-devices.ts), once that's set up. */
   hostTailnet: ((client: LiveClient, msg: Record<string, unknown>) => void) | null = null;
+  /** What a runner says of speech to text (speech.ts), and that one went. */
+  speech: {
+    message(client: LiveClient, msg: Record<string, unknown>): void;
+    gone(client: LiveClient): void;
+  } | null = null;
 
   constructor(options: LiveOptions = {}) {
     this.key = options.key ?? null;
@@ -225,6 +232,7 @@ export class Live {
       }
       if (client.role === 'editor') this.toRemotes({ type: 'studio-gone', name: client.name });
       this.agent?.gone(client);
+      this.speech?.gone(client);
       this.broadcastPeers();
     });
   }
@@ -343,6 +351,12 @@ export class Live {
       case 'host-tailnet-state':
         // only a runner with the key speaks for this computer
         if (client.role === 'runner' && client.keyed && client.caps?.tailnet) this.hostTailnet?.(client, msg);
+        break;
+      case 'speech-state':
+      case 'speech-done':
+      case 'speech-failed':
+        // only a runner with the key speaks for this computer
+        if (client.role === 'runner' && client.keyed && client.caps?.speech) this.speech?.message(client, msg);
         break;
       case 'played':
         // a studio reports what was played on its own device; notes from the network are counted below
@@ -566,6 +580,11 @@ export class Live {
     return this.keyedRunners().find((c) => c.caps?.tailnet) ?? null;
   }
 
+  /** The runner that sets up speech to text and runs it on this computer (keyed, and able to), if one is connected. */
+  speechRunner(): Client | null {
+    return this.keyedRunners().find((c) => c.caps?.speech) ?? null;
+  }
+
   /** Whether a creation runner is connected (only it can run a creation's renderer). */
   runner(): boolean {
     return [...this.clients].some((c) => c.role === 'runner');
@@ -618,5 +637,6 @@ function runnerCaps(v: unknown): RunnerCaps {
     tailnetLogin: caps.tailnet === true && caps.tailnetLogin === true,
     keys: caps.agent === true && caps.keys === true,
     keyRuns: caps.agent === true && caps.keys === true && caps.keyRuns === true,
+    speech: caps.speech === true,
   };
 }

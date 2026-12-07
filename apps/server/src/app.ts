@@ -98,6 +98,7 @@ import { peaksOf } from './peaks.ts';
 import { scanRoutes } from './scans.ts';
 import { songFileRoutes } from './song-file.ts';
 import { packsTurn } from './song-file-shared.ts';
+import { speechRoutes } from './speech.ts';
 
 const ISOLATION = {
   'cross-origin-opener-policy': 'same-origin',
@@ -375,6 +376,8 @@ export async function buildApp(
       return `http://127.0.0.1:${address && typeof address === 'object' ? address.port : config.port}`;
     },
   });
+  // speech to text for voice requests: set up and run by the runner on this computer
+  const speech = speechRoutes(app, { live, device: (header) => agent.auth.device(header)?.id ?? null });
   // a bounce the host made for a device the agent knows: its notice outside HO[LO], as the agent's are sent;
   // a freeze, once rendered: the track frozen to it (or, changed meanwhile, not: its render goes)
   bounces.onEnd = (job, device) => {
@@ -1596,6 +1599,7 @@ export async function buildApp(
     if (dropping) clearTimeout(dropping);
     bounces.close();
     agent.close();
+    speech.close();
     networkMidi?.close();
     store.close();
     // (a container the server started, removed: quick, and nothing in it is kept)

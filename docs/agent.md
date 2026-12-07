@@ -566,7 +566,9 @@ agent's other traffic uses the existing `state`, `played`, `ack`, `transport`, `
   true` means it runs agent jobs. Only a keyed runner with `caps.agent` is handed jobs, sign-ins and
   `agent-on`. `caps.keys: true`: it takes API keys for its harnesses (`agent-key`); a runner before this
   doesn't say it, and one that reaches the server over plain http across a network says no (a key going
-  to it could be read on the way: only https, or this computer).
+  to it could be read on the way: only https, or this computer). `caps.speech: true`: it sets up and
+  runs speech to text (below, "Speech to text"), and says where it stands as `speech-state`, then
+  `speech-done` or `speech-failed` for each recording.
 - `harnesses {list:[HarnessInfo], from?:'run'}`. Allowed devices hear the result as `agent-settings`.
   `from:'run'`: said again with no look made, because a run said what an alias stood for (Claude
   Code's) or what its account has left, or because only the limits were read again (`agent-limits`);
@@ -644,6 +646,8 @@ taken only from the runner it was handed to, while it runs.
   again (`harnesses {from:'run'}`) if any answered. Nothing else is looked at, and nothing is asked
   while a look is under way (a look reads the limits too).
 - `pairing-code {code, expires}` (the runner prints it)
+- `speech-look`, `speech-install`, `speech-cancel`, `speech-remove` and `speech-run`, to a keyed runner with
+  `caps.speech`: below, "Speech to text".
 
 **Studio → server**
 - `hello {role:'editor', name, agentToken?}`. A token that isn't an allowed device's leaves the studio
@@ -721,6 +725,77 @@ of the stretch `played` asked for); `length` is ms (null while still held).
   or `shadow`), else `url` for a link, else `command` for a command to run (`briefWarnings` in
   `apps/server/src/agent/jobs.ts`).
 - The server keeps the last 50 ended jobs in memory; the bar reads older turns from the thread.
+
+## Speech to text
+
+For the agent's voice requests, a recording's words are written out on HO[LO]'s computer: never by a
+service, unless the user chooses a key for one. The server runs no commands, so the runner sets the engine
+up and runs it (`@holo/agent/speech`); the server relays (`apps/server/src/speech.ts`). Nothing is
+downloaded until the user asks.
+
+**What it is.** sherpa-onnx's `sherpa-onnx-vad-with-offline-asr` (2.0.3) on ONNX Runtime, with NVIDIA's
+Parakeet TDT 0.6B v3 as int8 ONNX (25 European languages, the language found by itself) and Silero VAD v5.
+Silero finds each stretch of speech and Parakeet writes out its words, so singing and humming are left
+out, and a long take is read a stretch at a time: decoding two minutes in one piece lost most of its words
+and held 2.3 GB, where stretch by stretch it holds about 0.9 GB however long the take is. On a 16-core
+Linux computer a 2-minute take takes about 10 s on 4 threads and 20 s on 1, loading the model (about 2 s)
+included.
+
+**Where it comes from.** `packages/agent/src/speech/pins.ts`, written by `tools/speech-pins.mjs`: each
+file by its address, size and SHA-256. The program and ONNX Runtime come out of sherpa-onnx's
+`sherpa-onnx-bin` and `sherpa-onnx-core` wheels on PyPI (a file there can never be replaced): Linux x64
+and arm64 (glibc 2.17 or later), macOS Intel and Apple, Windows x64 and arm64. The model and the voice
+detector come from Hugging Face at a fixed commit. About 705 MB in all (the model's encoder is 652 MB),
+kept as about 705 MB. The weekly CI check (`.github/workflows/speech.yml`, `tools/speech-check.mjs`)
+asks for every pinned file, and installs it on each system and writes out the model's own sample.
+
+**On disk.** `<HO[LO] home>/speech/` (`holoHome`: `~/.local/share/holo`, `~/Library/Application
+Support/HOLO`, `%LOCALAPPDATA%\HOLO`): `engine-<version>/` (`bin/` the program, and on Windows the
+runtime's DLL beside it; `lib/` the runtime elsewhere, which the program finds there), `<model id>/`,
+`ready.json` written last (no `ready.json`, nothing is installed), `.download/` for the wheels, and
+`.installing` (its process id) while an install runs, one at a time. Each file downloads beside where it
+goes (`.part`) and is moved into place only once its size and SHA-256 match; a download that stops
+carries on with an HTTP range the next time (a server that won't send one is read from the start), and
+one that isn't the file pinned is dropped. The disk's free space is checked first (what's left to come,
+the engine taken out of its wheels, and 200 MB over). Once it's all there the program is run once with
+`--help`: a computer that can't run it says so then. A Linux whose C library isn't glibc (Alpine's, in
+Docker) can't, and is said to be `unsupported` before anything downloads; so is any other system. Once
+the new one is ready, other versions' engines and models go.
+
+**Running it.** Once per recording, gone when it's done: at the lowest priority (`setPriority` 19, below
+normal on Windows), on one fewer thread than the computer has (at most four, at least one), and stopped
+after a minute plus the recording's length (at most ten minutes). It reads a mono WAV of 16-bit or float
+samples (24-bit and stereo it can't), so a recording is made one channel at 16 bits first (`engineWav`,
+at its own rate: the program brings it to 16 kHz). It prints a line for each stretch, `0.358 -- 4.108:
+Ask not what…`, read as `{start, end, text}`. A file it can't read is said only on its error stream (it
+still exits 0), and is taken as a failure.
+
+**Runner ↔ server** (keyed runners with `caps.speech`):
+- `speech-look {id?}` → `speech-state {answers?, state, error?, engine:{name, version}, model:{id, name},
+  sizes:{download, disk}, memory, platform}`. `state` is `{state:'absent', bytes}` (bytes: a stopped
+  install's, kept), `{state:'installing', done, total, line}`, `{state:'ready', bytes}` or
+  `{state:'unsupported', why}`; `error` is the last install's failure, until another starts; `memory` is
+  the computer's (the engine holds about 1 GB while it listens). Said too on connecting, and as an
+  install goes (each new step, and at most every 0.4 s).
+- `speech-install` (one at a time: asked again, where it stands), `speech-cancel` (what came is kept for
+  next time), `speech-remove` (refused while installing).
+- `speech-run {id, token, seconds}` → `speech-done {id, segments, ms}` or `speech-failed {id, error}`. The
+  runner fetches the recording from `GET /api/speech/audio/:token` into a scratch folder and removes it
+  after. One at a time; three more wait their turn and any past that, or any while it installs, are
+  refused.
+
+**Routes** (an allowed device's token, or the runner key in `X-Holo-Runner-Key`; 401 otherwise):
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `GET /api/speech` | | `{runner, state, error?, engine?, model?, sizes?, memory?, platform?}`: `runner` is `none` (no keyed runner), `old` (one older than speech to text) or `here`; the rest is what it says when asked afresh (waited for 1.5 s), `state: null` without an answer. |
+| `POST /api/speech/install`, `…/cancel`, `…/remove` | | Where it stands after relaying the ask. 409 `no-runner`, `old-runner`, or `unsupported` for an install. |
+| `POST /api/speech/transcribe` | a WAV, FLAC or AIFF as `application/x-holo-audio`, at most 64 MB | `{segments:[{start, end, text}], ms, seconds}`. 400 `not-audio`; 409 `no-runner`, `old-runner`, `not-set-up`, `installing`, `unsupported`, `runner-gone`, `failed` (the runner's own words); 504 `quiet` past the engine's limit and 30 s more. |
+| `GET /api/speech/audio/:token` **open** | | The recording handed to the runner, as a mono 16-bit WAV: its 128-bit token good once, for a minute (404 after). |
+
+**The terminal.** `holo speech` (status), `holo speech install` (Ctrl C stops it, to carry on later),
+`holo speech remove` and `holo speech words FILE [--json]` work on this computer's folder directly, as the
+runner does, without the server: the same files, so either sees what the other set up.
 
 ## A request's life
 

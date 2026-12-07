@@ -50,6 +50,7 @@ export const COMMANDS = [
   'runner',
   'pair',
   'agent',
+  'speech',
   'render',
   'import-midi',
   'import-score',

@@ -80,6 +80,48 @@ export function findNotes(wav: Uint8Array): FoundNotes & { seconds: number } {
   };
 }
 
+/** A note of a sung or played line, for reading as a melody (@holo/score's `SungNote`). */
+export interface SungNote {
+  /** Seconds into the recording, and how long (its consonant included). */
+  t: number;
+  d: number;
+  /** MIDI pitch with its cents, to a cent; null for a breath or a noise. */
+  p: number | null;
+  /** The consonant before the note's beat, in seconds. */
+  u?: number;
+  /** How loud, dBFS. */
+  db?: number;
+}
+
+/** To a thousandth. */
+const r3 = (v: number) => Math.round(v * 1000) / 1000 || 0;
+
+/**
+ * A recording's notes as a line to read as a melody (`melody`: the import tool's `as: "notes"`), found
+ * as the studio's Notes view finds them: each with its pitch to a cent (the singer's tuning is read
+ * from them), its consonant and its level.
+ */
+export function sungNotes(
+  channels: readonly Float32Array[],
+  rate: number,
+): { notes: SungNote[]; looks: AudioNotesMode; seconds: number } {
+  const { notes, curves } = notesAndCurves(channels, rate);
+  return {
+    notes: notes.n.map((n) => {
+      const db = noteLevel(n, curves);
+      return {
+        t: r3(n.t),
+        d: r3(n.d),
+        p: n.p === null ? null : Math.round(n.p * 100) / 100,
+        ...(n.u ? { u: r3(n.u) } : {}),
+        ...(db !== null && Number.isFinite(db) ? { db: r1(db) } : {}),
+      };
+    }),
+    looks: classifyRecording(channels, rate).mode,
+    seconds: r3((channels[0]?.length ?? 0) / rate),
+  };
+}
+
 /** A click a region's note edits make: where it plays (ticks, and seconds of the song), what kind and how big. */
 export interface EditClick {
   region: string;

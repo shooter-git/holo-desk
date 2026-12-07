@@ -854,6 +854,9 @@ function resultText(r: MeasureResult, song: Project, middleC: MiddleC): string {
     case 'notes':
       // (audio_notes says a recording's notes; this only names them)
       return `${plural(r.notes.n.length, 'note')} found in ${r.name}.`;
+    case 'melody':
+      // (import as notes reads them as a melody; this only counts them)
+      return `${plural(r.notes.filter((n) => n.p !== null).length, 'note')} found in ${r.name}.`;
     case 'depth':
       return depthText(r, song);
   }

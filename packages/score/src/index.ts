@@ -3,6 +3,7 @@ export * from './check.ts';
 export * from './edit.ts';
 export * from './instruments.ts';
 export * from './mei.ts';
+export * from './melody.ts';
 export * from './meter.ts';
 export * from './model.ts';
 export * from './musicxml/mxl.ts';

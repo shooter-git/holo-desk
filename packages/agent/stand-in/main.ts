@@ -19,7 +19,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { claudeServer, codexServer, type Server } from './config.ts';
-import { parseScript, recallOf, requestOf, type Step } from './script.ts';
+import { parseScript, recallOf, requestOf, type Step, withAttachments } from './script.ts';
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
@@ -209,7 +209,7 @@ function failedOnce(steps: readonly Step[]): void {
 
 /** A turn's steps from its prompt; a script that can't be read is a turn that fails saying why. */
 function stepsOf(prompt: string): Step[] {
-  const parsed = parseScript(requestOf(prompt));
+  const parsed = parseScript(withAttachments(requestOf(prompt), prompt));
   if (typeof parsed === 'string') return [{ do: 'fail', error: `The stand-in couldn’t read its script: ${parsed}` }];
   // (what it was told is said from the prompt itself)
   const steps = parsed.map(

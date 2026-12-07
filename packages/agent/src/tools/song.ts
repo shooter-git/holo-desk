@@ -131,7 +131,7 @@ export const songSet: Tool = {
   name: 'song_set',
   kind: 'change',
   summary:
-    'Change the song\'s settings: title, tempo (bpm), key ("D minor", "Bb major", "A lydian"; "none" clears it) and meter ("3/4", "6/8", "7/8 2+2+3" with the grouping in eighths). Without "at" they change from the start of the song; with "at" (a position, e.g. "17") a tempo, key or meter change is added there (a meter change only on a bar line). Also who it\'s by ("artist") and its "album" ("none" clears one): the library keeps those beside the song, so undo doesn\'t take them back, and a creation\'s song has its creation\'s. Example: {"tempo": 92, "key": "E minor"}; {"artist": "Example Artist"}.',
+    'Change the song\'s settings: title, tempo (bpm), key ("D minor", "Bb major", "A lydian"; "none" clears it) and meter ("3/4", "6/8", "7/8 2+2+3" with the grouping in eighths). Without "at" they change from the start of the song; with "at" (a position, e.g. "17") a tempo, key or meter change is added there (a meter change only on a bar line). Also who it\'s by ("artist") and its "album" ("none" clears one): the library keeps those beside the song, so undo doesn\'t take them back, and a creation\'s song has its creation\'s. Example: {"tempo": 92, "key": "E minor"}; {"artist": "Example Artist"}. Asked to start a new song: {"new": true, "title": "Rain", "request": "…"}, the rest of their request in their words; it starts there, with the request\'s attachments, and opens in their studio.',
   args: [
     { name: 'title', type: 'string', describe: "The song's title", maxLength: 200 },
     { name: 'tempo', type: 'number', describe: 'Quarter notes per minute, e.g. 96', min: 20, max: 400 },
@@ -154,8 +154,16 @@ export const songSet: Tool = {
       type: 'string',
       describe: 'Where a tempo, key or meter change starts, as bar.beat.sixteenth (e.g. "17"); leave out for the start',
     },
+    { name: 'new', type: 'boolean', describe: 'Start a new song (with title and request)', default: false },
+    {
+      name: 'request',
+      type: 'string',
+      describe: 'With new: what to do in the new song, in their words ([melody 1] as they said it)',
+      maxLength: 4000,
+    },
   ],
   async run(ctx, args) {
+    if (bool(args, 'new')) return startSong(ctx, args);
     const project = await ctx.api.song();
     const atText = str(args, 'at');
     const tick = atText ? position(project, atText) : 0;
@@ -240,6 +248,35 @@ export const songSet: Tool = {
     };
   },
 };
+
+/**
+ * A new song, started from a request ("start a new song called Rain…"): made empty under its title, the
+ * request's attachments copied to it, opened in the studio, and the rest of the request (`request`)
+ * started there as a request of its own. Its other settings are that request's to make.
+ */
+async function startSong(ctx: Parameters<Tool['run']>[0], args: Record<string, unknown>) {
+  const title = need(args, 'title').trim();
+  const request = str(args, 'request')?.trim();
+  if (!request)
+    throw new ToolError(
+      'Say "request": what to do in the new song, in their words (its tracks, its tempo from a melody…)',
+    );
+  const others = ['tempo', 'key', 'meter', 'artist', 'album', 'at'].filter((k) => args[k] !== undefined);
+  if (others.length)
+    throw new ToolError(`With "new", say ${others.join(', ')} in "request": the new song's request sets them`);
+  let made: Awaited<ReturnType<typeof ctx.api.newSong>>;
+  try {
+    made = await ctx.api.newSong({ title, request });
+  } catch (err) {
+    // (refused, or the terminal's: there `holo new` makes it)
+    if (err instanceof ApiError && (err.status === 400 || err.status === 501)) throw new ToolError(err.message);
+    throw err;
+  }
+  return {
+    text: `Started "${made.title}" (${made.project})${made.opened ? ' and opened it in their studio' : ': their studio is away, and it opens there when they choose it'}. The rest of the request runs there now as a request of its own, with this request's attachments. Nothing changed in this song: finish, saying so.`,
+    progress: `Started "${made.title}"`,
+  };
+}
 
 export const marker: Tool = {
   name: 'marker',

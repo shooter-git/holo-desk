@@ -32,7 +32,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { ensureAudio, openTurn, playheadTick, stop } from '../app/actions.ts';
+import { ensureAudio, openProject, openTurn, playheadTick, stop } from '../app/actions.ts';
 import {
   agent,
   agentCommands,
@@ -51,6 +51,7 @@ import {
   takeLostRequests,
   useAgent,
 } from '../app/agent.ts';
+import { api } from '../app/api.ts';
 import { type AttachmentKind, classify, MAX_FILES, MAX_RECORDING_MS, type Ready, ready } from '../app/attach.ts';
 import { ACTIONS, barStateOf } from '../app/bar-actions.ts';
 import { barRows, type Command, type Extra } from '../app/commands.ts';
@@ -92,6 +93,30 @@ const CHIP_ICON: Record<AttachmentKind, typeof ImageIcon> = {
 };
 
 let chipKey = 0;
+
+/**
+ * A song the New song sheet has just made to start by voice (`from`: the song open before it): the mic
+ * records as soon as the field opens on it. Thrown away before anything was done in it (×, nothing to
+ * undo), the studio goes back to the song it came from and the empty song goes.
+ */
+let speakNext: { song: string; from: string | null } | null = null;
+let voiceStart: { song: string; from: string | null } | null = null;
+export function speakOnOpen(song: string, from: string | null): void {
+  speakNext = { song, from };
+}
+
+/** A voice start thrown away: back to the song before it, the new one deleted, if nothing was done in it. */
+function abandonStart(): void {
+  const s = voiceStart;
+  voiceStart = null;
+  const app = store.get();
+  if (!s?.from || app.project?.id !== s.song || app.undo.length) return;
+  const from = s.from;
+  closeBar();
+  void openProject(from)
+    .then(() => (store.get().project?.id === from ? api.remove(s.song) : undefined))
+    .catch(() => undefined);
+}
 
 /**
  * What's typed and the files going with it, on the song they were typed on. They stay as the bar
@@ -322,6 +347,7 @@ export function useCommandField({ mode }: { mode: FieldMode }): CommandFieldStat
     recording.current?.cancel();
     recording.current = null;
     setVoice(null);
+    if (voiceStart?.song === project) abandonStart();
   };
 
   /** The take split on the host: its words put in, its take and melodies files going with the request. */
@@ -346,6 +372,8 @@ export function useCommandField({ mode }: { mode: FieldMode }): CommandFieldStat
       const split = await splitVoice(recorded, song, (stage) => mine() && setVoice({ phase: 'splitting', stage }));
       if (!mine()) return;
       setVoice(null);
+      // (a voice start with its words in: kept, whatever comes of it)
+      if (voiceStart?.song === song) voiceStart = null;
       const seconds = recorded.samples.length / recorded.rate;
       const made: Chip[] = [
         {
@@ -439,6 +467,16 @@ export function useCommandField({ mode }: { mode: FieldMode }): CommandFieldStat
       if (run === voiceRun.current) setNote((err as Error).message);
     }
   };
+
+  // a song the New song sheet made to start by voice: the mic records as the field opens on it
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, as the field opens on that song
+  useEffect(() => {
+    const next = speakNext;
+    if (!next || !mic || project !== next.song) return;
+    speakNext = null;
+    voiceStart = next;
+    void startVoice();
+  }, [mic, project]);
 
   // the words put in: the caret after them, the field with the keys
   useLayoutEffect(() => {

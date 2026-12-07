@@ -389,6 +389,10 @@ export function terminalApi(o: TerminalApiOptions): TerminalApi {
     scanStrip: unsupported('A scan’s strip as a picture', 'holo scan show saves the strips as files'),
     permission: unsupported('Asking the user', 'ask them yourself'),
     handoff: unsupported('A brief for the user’s harness', 'you are in a terminal already'),
+    newSong: unsupported(
+      'Handing the rest of a request on to a new song',
+      'holo new "TITLE" makes it and opens it in the studio: carry on there yourself',
+    ),
     finish: unsupported('Finishing a turn', 'there is no turn to finish'),
     version: unsupported('A version for a reply’s buttons', 'there is no reply in the studio’s bar here'),
     // (the studio's commands are for the buttons of a reply in its bar: none here)

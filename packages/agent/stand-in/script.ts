@@ -23,7 +23,8 @@
  *   of HO[LO]'s headings, and how many turns of a record), so a check can see what a harness was handed.
  *
  * The script is what follows the request's last line that starts with `standin:`, so a request carried
- * on (wrapped in a few words of HO[LO]'s) still runs its script.
+ * on (wrapped in a few words of HO[LO]'s) still runs its script. `@{NAME}` in it is the id of the
+ * request's attachment named NAME (`withAttachments`).
  *
  * Any other request reads the song and finishes, changing nothing: so does the one a turn is carried
  * on with when it ended without `finish`.
@@ -97,6 +98,22 @@ export const DEFAULT_STEPS: readonly Step[] = [
     args: { label: 'Stand-in', reply: 'The stand-in harness read the song and changed nothing.' },
   },
 ];
+
+/**
+ * `@{NAME}` in a request: the id of its attachment named so, as the prompt lists them (`- att_…: "NAME"
+ * (…)`), so a script can name a file whose id it can't know beforehand (one copied to a new song). One the
+ * prompt doesn't list stays as it's written; `@@{NAME}` becomes `@{NAME}`, for a script in a request
+ * handed on to a new song to name that song's copy.
+ */
+export function withAttachments(request: string, prompt: string): string {
+  const listed = prompt.split('\n').filter((l) => l.startsWith('- att_'));
+  return request.replace(/@(@?)\{([^}\n]+)\}/g, (all, again: string, name: string) => {
+    // (`@@{NAME}`: left for a request handed on, as `@{NAME}`, to be its own attachment's)
+    if (again) return `@{${name}}`;
+    const line = listed.find((l) => l.includes(`: "${name}" (`));
+    return /^- (att_[a-f0-9]+):/.exec(line ?? '')?.[1] ?? all;
+  });
+}
 
 /** The script in a request: from its last line that starts with `standin:` to its end, or null. */
 export function scriptOf(request: string): string | null {

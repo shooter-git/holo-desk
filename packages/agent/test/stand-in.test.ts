@@ -14,7 +14,15 @@ import type { Harness, RunEvent } from '../src/harness/types.ts';
 import { mcpServer } from '../src/harness/workspace.ts';
 import { claudeServer, codexServer } from '../stand-in/config.ts';
 import { writeLaunchers } from '../stand-in/launcher.ts';
-import { DEFAULT_STEPS, parseScript, recallOf, requestOf, scriptOf, splitSteps } from '../stand-in/script.ts';
+import {
+  DEFAULT_STEPS,
+  parseScript,
+  recallOf,
+  requestOf,
+  scriptOf,
+  splitSteps,
+  withAttachments,
+} from '../stand-in/script.ts';
 import { job as anyJob, REPO, runToEnd, type Sandbox, sandbox, TOKEN } from './fakes.ts';
 
 describe('a stand-in script', () => {
@@ -79,6 +87,20 @@ describe('a stand-in script', () => {
       ),
     ).toBe('Told: The conversation so far, The song now. Turns in the record: 2.');
     expect(parseScript('standin: recall')).toEqual([{ do: 'recall' }]);
+  });
+
+  it('names an attachment by its name, its id as the prompt lists it', () => {
+    const prompt = [
+      '## Attachments (read them with attachment_get)',
+      '- att_0123456789ab: "Voice request.wav" (audio/wav, 120 KB)',
+      '- att_ba9876543210: "Melody 1.wav" (audio/wav, 40 KB); measured: 8 notes',
+      '## The request',
+      'standin: import {"attachment": "@{Melody 1.wav}"}; finish @{Nothing.wav} @@{Melody 1.wav}',
+    ].join('\n');
+    // (`@@{…}`: a script handed on names its own song's copy)
+    expect(withAttachments(requestOf(prompt), prompt)).toBe(
+      'standin: import {"attachment": "att_ba9876543210"}; finish @{Nothing.wav} @{Melody 1.wav}',
+    );
   });
 
   it('reads the song and finishes when the request isn’t a script', () => {

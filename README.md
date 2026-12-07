@@ -564,6 +564,10 @@ own key: choose in **Settings › Agent › Voice**. Without either, the melodie
 type the words. The microphone needs HO[LO] opened over https (Tailscale gives it that) or on the host
 itself; anything playing stops while it records.
 
+A song can start this way too: in **Songs › New**, the mic beside the name makes the song and opens it
+recording ("piano, bass and drums, follow the tempo of this, *mm mm mm*"); and from any song, "start a new
+song called Rain with…" opens the new song in your studio, where the rest of the request carries on.
+
 You can send the next request while one is still working: it waits its turn under the conversation
 (up to five a song), and starts by itself when the one before it is done. After a request that failed
 or that you stopped, what waits is held until you press Send on the first. You can reword a

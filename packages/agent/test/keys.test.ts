@@ -108,6 +108,29 @@ describe('API keys kept for the harnesses', () => {
     }
   });
 
+  it('keeps speech-to-text services’ keys beside the harnesses’, each written without touching the others', () => {
+    const path = file();
+    const ELEVEN = `sk_${'e'.repeat(44)}Ab9`;
+    writeKey(path, 'codex', OPENAI);
+    writeKey(path, 'speech-elevenlabs', ELEVEN);
+    writeKey(path, 'speech-openai', OPENAI);
+    expect(readKeys(path)).toEqual({ codex: OPENAI, 'speech-elevenlabs': ELEVEN, 'speech-openai': OPENAI });
+    // a harness's key forgotten: the services' stay, and the other way round
+    writeKey(path, 'codex', null);
+    expect(readKeys(path)).toEqual({ 'speech-elevenlabs': ELEVEN, 'speech-openai': OPENAI });
+    writeKey(path, 'speech-openai', null);
+    writeKey(path, 'claude', ANTHROPIC);
+    expect(readKeys(path)).toEqual({ claude: ANTHROPIC, 'speech-elevenlabs': ELEVEN });
+    // each by its own shape
+    expect(keyShapeError('speech-elevenlabs', OPENAI)).toBe(
+      'That looks like an OpenAI key: an ElevenLabs key starts with sk_ (an underscore)',
+    );
+    expect(keyShapeError('speech-elevenlabs', 'f'.repeat(32))).toBeNull();
+    expect(keyShapeError('speech-openai', ELEVEN)).toMatch(/^That doesn’t look like an OpenAI API key/);
+    // a key for no harness is never a harness's own
+    expect(takesKey('speech-openai')).toBe(false);
+  });
+
   it('reads a file someone wrote by hand only for the keys that are keys', () => {
     const path = file();
     writeKey(path, 'antigravity', GOOGLE);

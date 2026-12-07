@@ -81,6 +81,8 @@ export interface RunnerCaps {
   keyRuns: boolean;
   /** It sets up speech to text and writes out recordings' words (`speech-*`, @holo/agent/speech). */
   speech: boolean;
+  /** It takes keys for speech-to-text services (`speech-key`): it reaches the server where one can't be read on the way. */
+  speechKeys: boolean;
 }
 
 export interface LiveClient {
@@ -638,5 +640,6 @@ function runnerCaps(v: unknown): RunnerCaps {
     keys: caps.agent === true && caps.keys === true,
     keyRuns: caps.agent === true && caps.keys === true && caps.keyRuns === true,
     speech: caps.speech === true,
+    speechKeys: caps.speech === true && caps.speechKeys === true,
   };
 }

@@ -377,7 +377,11 @@ export async function buildApp(
     },
   });
   // speech to text for voice requests: set up and run by the runner on this computer
-  const speech = speechRoutes(app, { live, device: (header) => agent.auth.device(header)?.id ?? null });
+  const speech = speechRoutes(app, {
+    live,
+    dataDir: config.dataDir,
+    device: (header) => agent.auth.device(header)?.id ?? null,
+  });
   // a bounce the host made for a device the agent knows: its notice outside HO[LO], as the agent's are sent;
   // a freeze, once rendered: the track frozen to it (or, changed meanwhile, not: its render goes)
   bounces.onEnd = (job, device) => {

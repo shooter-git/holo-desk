@@ -190,3 +190,49 @@ export function takeSlice(take: Take, start: number, end: number): Blob {
   const to = Math.min(take.samples.length, Math.round((end + 0.25) * take.rate));
   return new Blob([encodeWav(take.samples.subarray(from, to), take.rate)], { type: 'audio/wav' });
 }
+
+// ---- a take for the terminal (`holo voice --record`) ----
+
+/** A take the terminal asked for: the bar records it, labelled so, and gives it back here. */
+export interface TerminalAsk {
+  /** It stops by itself after this long (0: at Stop, or after two minutes). */
+  seconds: number;
+  /** The take, or null when it was thrown away; `error`: why it couldn't be recorded. */
+  done: (take: Take | null, error?: string) => void;
+}
+
+let terminalAsk: TerminalAsk | null = null;
+const askListeners = new Set<() => void>();
+
+/** The terminal's ask waiting for the field, if one is (the field takes it as it records it). */
+export function terminalAskNow(): TerminalAsk | null {
+  return terminalAsk;
+}
+
+/** Hear when the terminal asks (the field, while it shows): what stops hearing it. */
+export function onTerminalAsk(listener: () => void): () => void {
+  askListeners.add(listener);
+  return () => askListeners.delete(listener);
+}
+
+/**
+ * The terminal asks the studio for a take (the live channel's `voice-record`): the bar opens (`open`) and
+ * its field records it; the take comes back when Stop is pressed or `seconds` are up, null when it's
+ * thrown away. One asked before and still waiting is given up on.
+ */
+export function recordForTerminal(seconds: number, open: () => void): Promise<Take | null> {
+  terminalAsk?.done(null, 'Another take was asked for');
+  return new Promise((resolve, reject) => {
+    const ask: TerminalAsk = {
+      seconds,
+      done: (take, error) => {
+        if (terminalAsk === ask) terminalAsk = null;
+        if (error) reject(new Error(error));
+        else resolve(take);
+      },
+    };
+    terminalAsk = ask;
+    open();
+    for (const listener of askListeners) listener();
+  });
+}

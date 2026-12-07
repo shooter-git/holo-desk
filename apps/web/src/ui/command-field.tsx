@@ -59,7 +59,16 @@ import { arrowsChooseRows, shownLines } from '../app/fields.ts';
 import { keepTyped, lostNote, typedOn, wordsBack } from '../app/kept-words.ts';
 import { isPhone, isTouch, useLayout } from '../app/layout.ts';
 import { closeBar, store, useApp } from '../app/store.ts';
-import { type Recording, recordVoice, splitVoice, type Take, takeSlice } from '../app/voice.ts';
+import {
+  onTerminalAsk,
+  type Recording,
+  recordVoice,
+  splitVoice,
+  type Take,
+  type TerminalAsk,
+  takeSlice,
+  terminalAskNow,
+} from '../app/voice.ts';
 import { clock, lengthOf, melodyChipName, withoutMelody, withWords } from '../app/voice-text.ts';
 import { closeMenu } from './menu.tsx';
 import { Slash } from './slash.tsx';
@@ -78,9 +87,12 @@ interface Chip {
   hear?: Blob;
 }
 
-/** The mic, while it's in use: recording (its level known or not), or the take being split on the host. */
+/**
+ * The mic, while it's in use: recording (its level known or not; `terminal`: for the terminal, which asked
+ * for at most that many seconds, 0 for two minutes), or the take being split on the host.
+ */
 export type VoiceState =
-  | { phase: 'recording'; started: number; metered: boolean }
+  | { phase: 'recording'; started: number; metered: boolean; terminal?: number }
   | { phase: 'splitting'; stage: string }
   | null;
 
@@ -342,17 +354,44 @@ export function useCommandField({ mode }: { mode: FieldMode }): CommandFieldStat
   const placeCaret = useRef<number | null>(null);
   const mic = on && project !== null;
 
+  // the terminal's ask being recorded (`holo voice --record`), and when it stops by itself
+  const terminal = useRef<TerminalAsk | null>(null);
+  const terminalTimer = useRef(0);
+  const letTerminalGo = (error?: string) => {
+    window.clearTimeout(terminalTimer.current);
+    const ask = terminal.current;
+    terminal.current = null;
+    ask?.done(null, error);
+  };
+
   const cancelVoice = () => {
     voiceRun.current++;
     recording.current?.cancel();
     recording.current = null;
     setVoice(null);
+    letTerminalGo();
     if (voiceStart?.song === project) abandonStart();
   };
 
   /** The take split on the host: its words put in, its take and melodies files going with the request. */
   const stopVoice = async () => {
     const r = recording.current;
+    const ask = terminal.current;
+    if (r && ask) {
+      // the terminal's: handed back as it is, split there
+      recording.current = null;
+      terminal.current = null;
+      window.clearTimeout(terminalTimer.current);
+      setVoice(null);
+      try {
+        ask.done(await r.stop());
+        setNote('The take went to the terminal');
+      } catch (err) {
+        ask.done(null, (err as Error).message);
+        setNote((err as Error).message);
+      }
+      return;
+    }
     if (!r || !project) return;
     recording.current = null;
     const run = voiceRun.current;
@@ -437,15 +476,23 @@ export function useCommandField({ mode }: { mode: FieldMode }): CommandFieldStat
   const stopNow = useRef(stopVoice);
   stopNow.current = stopVoice;
 
-  const startVoice = async () => {
-    if (!mic || voice) return;
+  /** The mic: a request (the mic pressed), or the terminal's take (`ask`, with or without the agent). */
+  const startVoice = async (ask?: TerminalAsk) => {
+    if (voice || recording.current) {
+      ask?.done(null, 'The studio is recording a request already');
+      return;
+    }
+    if (!ask && !mic) return;
     const s = store.get();
     if (s.recording) {
+      ask?.done(null, 'The studio is recording the song: stop it first');
       setNote('Stop the song’s recording first');
       return;
     }
-    const el = field.current;
-    caretAt.current = el && document.activeElement === el ? (el.selectionStart ?? query.length) : query.length;
+    if (!ask) {
+      const el = field.current;
+      caretAt.current = el && document.activeElement === el ? (el.selectionStart ?? query.length) : query.length;
+    }
     setNote('');
     // (what's playing would be heard in it)
     if (s.playing) stop();
@@ -459,14 +506,37 @@ export function useCommandField({ mode }: { mode: FieldMode }): CommandFieldStat
       );
       if (run !== voiceRun.current || !shows.current) {
         r.cancel();
+        ask?.done(null, 'The studio’s bar closed');
         return;
       }
       recording.current = r;
-      setVoice({ phase: 'recording', started: Date.now(), metered: r.metered });
+      if (ask) {
+        terminal.current = ask;
+        if (ask.seconds) terminalTimer.current = window.setTimeout(() => void stopNow.current(), ask.seconds * 1000);
+      }
+      setVoice({
+        phase: 'recording',
+        started: Date.now(),
+        metered: r.metered,
+        ...(ask ? { terminal: ask.seconds } : {}),
+      });
     } catch (err) {
+      ask?.done(null, (err as Error).message);
       if (run === voiceRun.current) setNote((err as Error).message);
     }
   };
+
+  // the terminal asks for a take (holo voice --record): recorded here, as the field opens or while it shows
+  const startNow = useRef(startVoice);
+  startNow.current = startVoice;
+  useEffect(() => {
+    const take = () => {
+      const ask = terminalAskNow();
+      if (ask && terminal.current !== ask) void startNow.current(ask);
+    };
+    take();
+    return onTerminalAsk(take);
+  }, []);
 
   // a song the New song sheet made to start by voice: the mic records as the field opens on it
   // biome-ignore lint/correctness/useExhaustiveDependencies: once, as the field opens on that song
@@ -489,11 +559,13 @@ export function useCommandField({ mode }: { mode: FieldMode }): CommandFieldStat
   });
 
   // gone (closed, or changing form), or another song opened under it: the mic is let go
+  // biome-ignore lint/correctness/useExhaustiveDependencies: as the field goes, once
   useEffect(
     () => () => {
       voiceRun.current++;
       recording.current?.cancel();
       recording.current = null;
+      letTerminalGo('The studio’s bar closed');
     },
     [],
   );
@@ -920,8 +992,14 @@ function VoiceStrip({ f }: { f: CommandFieldState }) {
       ) : (
         <span className="voice-listening">Listening</span>
       )}
+      {v.terminal !== undefined && (
+        <span className="voice-for" title="Recorded for the terminal (holo voice --record)">
+          <span className="voice-for-long">For the terminal</span>
+          <span className="voice-for-short">Terminal</span>
+        </span>
+      )}
       <span className="voice-time">
-        {clock(now - v.started)} / {clock(MAX_RECORDING_MS)}
+        {clock(now - v.started)} / {clock(v.terminal ? v.terminal * 1000 : MAX_RECORDING_MS)}
       </span>
       {/* biome-ignore lint/a11y/noAutofocus: the keys go to Stop, so Enter or Space ends the recording */}
       <button type="button" className="btn primary small voice-stop" autoFocus onClick={f.stopVoice}>

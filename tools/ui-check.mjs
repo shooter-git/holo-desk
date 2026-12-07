@@ -770,7 +770,8 @@ function voiceFits() {
 
 /**
  * The mic in use, in the field's place: one line (the red dot, the meter, how long of two minutes, Stop
- * and ×), all of it whole inside the field, the meter wide enough to read, and Stop with the keys.
+ * and ×) in the middle of the field's height, level with the slash before it, all of it whole inside the
+ * field, the meter wide enough to read, and Stop with the keys.
  */
 function voiceStripFits() {
   const out = [];
@@ -790,6 +791,17 @@ function voiceStripFits() {
     return r.top + r.height / 2;
   });
   if (Math.max(...middles) - Math.min(...middles) > 3) out.push('the strip isn’t one line');
+  // the line in the middle of the field, the slash level with it
+  const across = (el) => {
+    const r = el.getBoundingClientRect();
+    return r.top + r.height / 2;
+  };
+  const line = across(strip.querySelector('.voice-stop'));
+  if (Math.abs(line - (box.top + box.height / 2)) > 1.5)
+    out.push(`the strip’s line is ${(line - (box.top + box.height / 2)).toFixed(1)} px off the field’s middle`);
+  const slash = strip.closest('.field').querySelector(':scope > svg');
+  if (slash && Math.abs(across(slash) - line) > 1.5)
+    out.push(`the slash is ${(across(slash) - line).toFixed(1)} px off the strip’s line`);
   const meter = strip.querySelector('.voice-meter')?.getBoundingClientRect();
   if (!meter || meter.width < 40) out.push('the strip’s meter is too small to read');
   if (!/^0:0\d \/ 2:00$/.test(strip.querySelector('.voice-time')?.textContent.trim() ?? ''))

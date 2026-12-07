@@ -4891,17 +4891,18 @@ html[data-layout="desktop"] .convo .att-mic svg {
   align-items: center;
 }
 
-.talk-page .field.voice > svg {
+.talk-page .field.voice > svg,
+html[data-layout="desktop"] .talk-page .field.voice > svg {
   margin-bottom: 0;
 }
 
+/* (no height of its own: the field centres it, as a fieldset's own height wouldn't reach what's in it) */
 .convo .voice-strip {
   display: flex;
   flex: 1;
   align-items: center;
   gap: 10px;
   min-width: 0;
-  min-height: 44px;
   margin: 0;
   padding: 0;
   border: 0;
@@ -4968,6 +4969,33 @@ html[data-layout="desktop"] .convo .att-mic svg {
 
 .convo .voice-stop {
   flex: none;
+}
+
+/* a take the terminal asked for (holo voice --record): said so; where there's no room, the meter steps
+   aside and it says it in a word */
+.convo .voice-for {
+  flex: none;
+  color: var(--accent);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.convo .voice-for-short {
+  display: none;
+}
+
+@media (max-width: 480px) {
+  .convo .voice-strip:has(.voice-for) .voice-meter {
+    display: none;
+  }
+
+  .convo .voice-for-long {
+    display: none;
+  }
+
+  .convo .voice-for-short {
+    display: inline;
+  }
 }
 
 .convo .voice-x {

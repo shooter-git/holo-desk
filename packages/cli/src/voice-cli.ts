@@ -4,6 +4,11 @@
  * sung, and each melody's stretch of the take, for `holo import FILE --as notes`.
  *
  *   holo voice take.wav [--via host|openai|elevenlabs] [--out DIR] [--json]
+ *   holo voice --record [--seconds N] [--via …] [--out DIR] [--json]
+ *
+ * With --record, the take is recorded in the open studio first: its bar opens recording ("For the
+ * terminal"), and Stop there (or N seconds) sends it here (`POST /api/live/voice`); with --out it's kept
+ * as DIR/Take.wav beside the melodies.
  *
  * The melodies are found by pitch (@holo/score's `findMelodies`, on HO[LO]'s own note detection), the
  * words written out here around them (`voiceWords`: HO[LO]'s own engine where it's set up, or a service on
@@ -35,7 +40,10 @@ import { findMelodies, joinVoice, speechStretches } from '@holo/score';
 export const VOICE_HELP = `holo voice FILE [--via host|openai|elevenlabs] [--out DIR] [--json]
                                     a voice request's take (WAV, FLAC or AIFF) split into its words and its
                                     melodies: the words with [melody 1]… where each was sung or hummed, and
-                                    with --out each melody as DIR/Melody 1.wav… for holo import --as notes`;
+                                    with --out each melody as DIR/Melody 1.wav… for holo import --as notes
+holo voice --record [--seconds N] [the same]
+                                    the take recorded in the open studio first: its bar records until Stop
+                                    there (or N seconds, at most 120); with --out it's kept as DIR/Take.wav`;
 
 export interface VoiceCli {
   say?: (line: string) => void;
@@ -43,6 +51,8 @@ export interface VoiceCli {
   dir?: string;
   keysFile?: string;
   words?: (engine: VoiceEngine, wav: Uint8Array, stretches?: [number, number][]) => Promise<Heard>;
+  /** --record: the take recorded in the open studio (0 seconds: until Stop there), as a WAV. */
+  record?: (seconds: number) => Promise<Uint8Array>;
 }
 
 const at = (s: number) => s.toFixed(2);
@@ -53,20 +63,35 @@ export async function voiceCommand(argv: string[], o: VoiceCli = {}): Promise<nu
     const i = argv.indexOf(`--${name}`);
     return i >= 0 ? argv[i + 1] : undefined;
   };
-  const file = argv.filter((a, i) => !a.startsWith('--') && !['--via', '--out'].includes(argv[i - 1] ?? '')).join(' ');
+  const file = argv
+    .filter((a, i) => !a.startsWith('--') && !['--via', '--out', '--seconds'].includes(argv[i - 1] ?? ''))
+    .join(' ');
+  const recorded = argv.includes('--record');
   try {
-    if (!file || file === 'help') {
+    if (!recorded && (!file || file === 'help')) {
       say(VOICE_HELP);
       return file === 'help' ? 0 : 2;
     }
     let bytes: Uint8Array;
     let decoded: ReturnType<typeof decodeInput>;
+    if (recorded) {
+      if (!o.record) throw new Error('--record needs HO[LO] running, with a studio open in a browser');
+      const asked = flag('seconds');
+      const seconds = asked === undefined ? 0 : Number(asked);
+      if (asked !== undefined && !(Number.isInteger(seconds) && seconds >= 1 && seconds <= 120))
+        throw new Error('--seconds is a whole number from 1 to 120');
+      // (said apart from what --json prints)
+      console.error(
+        `Recording in the studio${seconds ? ` for ${seconds} s` : ''}: speak, hum the melody, and press Stop there.`,
+      );
+      bytes = await o.record(seconds);
+    }
     try {
-      bytes = new Uint8Array(readFileSync(file));
+      bytes ??= new Uint8Array(readFileSync(file));
       decoded = decodeInput(bytes);
     } catch (err) {
       throw new Error(
-        `${file} isn’t a recording HO[LO] reads (WAV, FLAC or AIFF): ${err instanceof Error ? err.message : err}`,
+        `${recorded ? 'The take' : file} isn’t a recording HO[LO] reads (WAV, FLAC or AIFF): ${err instanceof Error ? err.message : err}`,
       );
     }
     const n = decoded.channels.length;
@@ -123,6 +148,8 @@ export async function voiceCommand(argv: string[], o: VoiceCli = {}): Promise<nu
     const written: string[] = [];
     if (out) {
       mkdirSync(resolve(out), { recursive: true });
+      // (a take recorded for it: kept beside its melodies)
+      if (recorded) writeFileSync(join(resolve(out), 'Take.wav'), bytes);
       for (const m of split.melodies) {
         const a = Math.floor(Math.max(0, m.start - 0.15) * decoded.rate);
         const b = Math.ceil(Math.min(seconds, m.end + 0.25) * decoded.rate);

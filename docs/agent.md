@@ -940,6 +940,14 @@ agent on and a song open (beside the paperclip on a touch screen):
 **The terminal.** `holo voice FILE [--via host|openai|elevenlabs] [--out DIR] [--json]` splits a take on
 this computer the same way (HO[LO]'s own engine where it's set up, or a service on its kept key), says the
 text and each melody, and with `--out` keeps each as `DIR/Melody 1.wav`… for `holo import FILE --as notes`.
+`holo voice --record [--seconds N]` records the take in the open studio first, the in-app agent on or not
+(`apps/server/src/live-voice.ts`): `POST /api/live/voice {seconds?}` asks the most recently active studio
+(`voice-record` on the live channel, with a one-time token); its bar opens recording, the strip saying
+**For the terminal** ("Terminal" on a small phone, where the meter steps aside) and how long of the
+seconds asked (else two minutes); Stop there, or the seconds up, sends the take as a 16-bit WAV to
+`PUT /api/live/voice/:token` (once, at most 64 MB), and the POST answers it as `audio/wav`. × there, a
+microphone refused, or a request already being recorded answers 409 with why; no studio open, 409. The
+take is then split here as a file is, and with `--out` kept as `DIR/Take.wav` beside the melodies.
 
 ## A request's life
 

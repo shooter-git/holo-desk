@@ -70,11 +70,13 @@ import {
 } from './agent.ts';
 import { answerAgentRequest } from './agent-studio.ts';
 import { goTo } from './agent-view.ts';
+import { encodeWav } from './attach.ts';
 import { captured, heardBy, playsLive } from './capture.ts';
 import { deviceLabel } from './device-name.ts';
 import { followFreeze, hintFrozen } from './freeze-actions.ts';
 import { PlayedMemory } from './played.ts';
-import { CYCLE_FROM, type CycleFrom, store, toast } from './store.ts';
+import { CYCLE_FROM, type CycleFrom, openBar, store, toast } from './store.ts';
+import { recordForTerminal } from './voice.ts';
 
 // the modules that answer more of the agent's requests (each registers its own in agent-studio.ts),
 // each area's in its block
@@ -388,6 +390,26 @@ async function onMessage(msg: Record<string, unknown>): Promise<void> {
       await openProject(String(msg.project));
       ack(true);
       return;
+    case 'voice-record': {
+      // `holo voice --record`: the bar records a take for the terminal, which splits it there
+      const token = String(msg.token ?? '');
+      try {
+        const take = await recordForTerminal(Number(msg.seconds) || 0, openBar);
+        if (!take) {
+          ack(false, { error: 'The take was thrown away in the studio' });
+          return;
+        }
+        const res = await fetch(`/api/live/voice/${encodeURIComponent(token)}`, {
+          method: 'PUT',
+          headers: { 'content-type': 'audio/wav' },
+          body: new Blob([encodeWav(take.samples, take.rate)], { type: 'audio/wav' }),
+        });
+        ack(res.ok, res.ok ? {} : { error: `The take couldn’t be sent (${res.status})` });
+      } catch (err) {
+        ack(false, { error: err instanceof Error ? err.message : String(err) });
+      }
+      return;
+    }
     case 'bounce': {
       const r = await bounceSong(false);
       ack(r !== null, r ?? { error: 'The bounce failed in the studio' });

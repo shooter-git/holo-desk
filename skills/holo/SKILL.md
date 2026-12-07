@@ -238,6 +238,8 @@ holo speech words take.wav                         # a recording's words, writte
                                                    #   or --via openai|elevenlabs on a key: holo speech key set)
 holo voice take.wav --out melodies                 # a spoken request with a hummed melody: its words with
                                                    #   [melody 1] in place, and melodies/Melody 1.wav to import
+holo voice --record --out melodies                 # the same, recorded in the open studio first: its bar
+                                                   #   records until they press Stop there (--seconds N)
 holo details --artist "…" --album "…"              # who the song is by and its album (outside undo)
 holo packs [--available] [--search piano]          # installed packs and palettes' sounds, or the catalog
 ```

@@ -74,6 +74,7 @@ import {
   toChoose,
 } from './harness-row.ts';
 import { brief, usageView } from './harness-usage.ts';
+import { VoiceSettings } from './VoiceSettings.tsx';
 
 /**
  * Where turning it on has got to, on a device not allowed yet. `code`: a code from the host is asked for
@@ -401,6 +402,7 @@ function Allowed() {
         <span className="agent-key">Devices</span>
         <Devices />
       </div>
+      <VoiceSettings />
       <p className="muted agent-foot">
         Runs on this computer as you, with your own sign-in or an API key added here. A key stays on that computer.
         Everything the agent changes in a song can be undone.

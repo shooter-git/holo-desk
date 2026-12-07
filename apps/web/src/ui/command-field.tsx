@@ -1,13 +1,25 @@
 /**
  * The field the bar and the page share: what's typed finds the studio's commands, tracks and markers
  * (the list under it in the bar, over it in the page), and with the agent on it takes requests too
- * ("Ask the agent"), with files dropped or pasted on it (each a small chip). Up and Down choose a row,
- * Enter runs it, Escape closes; Backspace in an empty field takes the last file off.
+ * ("Ask the agent"), with files dropped or pasted on it (each a small chip), or spoken into its mic: the
+ * words come back where the caret was, each melody sung in it a chip to hear (app/voice.ts). Up and Down
+ * choose a row, Enter runs it, Escape closes; Backspace in an empty field takes the last file off.
  *
  * In the bar it's one line; in the page it grows with what's typed, to six lines, and Shift Enter
  * starts a new one.
  */
-import { AudioLines, FileMusic, FileText, Image as ImageIcon, Music, Paperclip, X } from 'lucide-react';
+import {
+  AudioLines,
+  FileMusic,
+  FileText,
+  Image as ImageIcon,
+  Mic,
+  Music,
+  Paperclip,
+  Play,
+  Square,
+  X,
+} from 'lucide-react';
 import {
   type ClipboardEvent,
   type DragEvent,
@@ -20,7 +32,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { openTurn, playheadTick } from '../app/actions.ts';
+import { ensureAudio, openTurn, playheadTick, stop } from '../app/actions.ts';
 import {
   agent,
   agentCommands,
@@ -39,23 +51,37 @@ import {
   takeLostRequests,
   useAgent,
 } from '../app/agent.ts';
-import { type AttachmentKind, classify, MAX_FILES, type Ready, ready } from '../app/attach.ts';
+import { type AttachmentKind, classify, MAX_FILES, MAX_RECORDING_MS, type Ready, ready } from '../app/attach.ts';
 import { ACTIONS, barStateOf } from '../app/bar-actions.ts';
 import { barRows, type Command, type Extra } from '../app/commands.ts';
 import { arrowsChooseRows, shownLines } from '../app/fields.ts';
 import { keepTyped, lostNote, typedOn, wordsBack } from '../app/kept-words.ts';
 import { isPhone, isTouch, useLayout } from '../app/layout.ts';
 import { closeBar, store, useApp } from '../app/store.ts';
+import { type Recording, recordVoice, splitVoice, type Take, takeSlice } from '../app/voice.ts';
+import { clock, lengthOf, melodyChipName, withoutMelody, withWords } from '../app/voice-text.ts';
 import { closeMenu } from './menu.tsx';
 import { Slash } from './slash.tsx';
 
-/** A file waiting to go with the next request: being made ready (a picture drawn again, a recording measured). */
+/**
+ * A file waiting to go with the next request: being made ready (a picture drawn again, a recording
+ * measured), or on the host already (a voice request's take and melodies: its attachment's id).
+ */
 interface Chip {
   key: number;
   name: string;
   kind: AttachmentKind;
-  ready: Promise<Ready>;
+  ready: Promise<Ready | string>;
+  /** A voice request's melody: its number in the words (`[melody k]`), and its stretch of the take to hear. */
+  melody?: number;
+  hear?: Blob;
 }
+
+/** The mic, while it's in use: recording (its level known or not), or the take being split on the host. */
+export type VoiceState =
+  | { phase: 'recording'; started: number; metered: boolean }
+  | { phase: 'splitting'; stage: string }
+  | null;
 
 const CHIP_ICON: Record<AttachmentKind, typeof ImageIcon> = {
   image: ImageIcon,
@@ -122,6 +148,14 @@ export interface CommandFieldState {
   /** Files picked to go with the next request (the field's own button, on a touch screen). */
   attach: (files: File[]) => void;
   takeOff: (key: number) => void;
+  /** The mic: offered with the agent on and a song open. */
+  mic: boolean;
+  voice: VoiceState;
+  startVoice: () => void;
+  stopVoice: () => void;
+  cancelVoice: () => void;
+  /** Hears each block's level while it records (the strip's meter). */
+  meter: RefObject<((peak: number) => void) | null>;
   /** A file turned away, said under the field (no toast). */
   note: string;
   dropping: boolean;
@@ -272,6 +306,160 @@ export function useCommandField({ mode }: { mode: FieldMode }): CommandFieldStat
     e.preventDefault();
     take(files);
   };
+  // ---- the mic: a request spoken, its words put in where the caret was, each melody sung in it a chip ----
+  const [voice, setVoice] = useState<VoiceState>(null);
+  const recording = useRef<Recording | null>(null);
+  // (each use of the mic its own: one thrown away or given up on is let go when it answers)
+  const voiceRun = useRef(0);
+  const meter = useRef<((peak: number) => void) | null>(null);
+  // where the words go: the caret as the mic was pressed (the field is the strip meanwhile)
+  const caretAt = useRef<number | null>(null);
+  const placeCaret = useRef<number | null>(null);
+  const mic = on && project !== null;
+
+  const cancelVoice = () => {
+    voiceRun.current++;
+    recording.current?.cancel();
+    recording.current = null;
+    setVoice(null);
+  };
+
+  /** The take split on the host: its words put in, its take and melodies files going with the request. */
+  const stopVoice = async () => {
+    const r = recording.current;
+    if (!r || !project) return;
+    recording.current = null;
+    const run = voiceRun.current;
+    const song = project;
+    const mine = () => run === voiceRun.current && shows.current && store.get().project?.id === song;
+    setVoice({ phase: 'splitting', stage: 'Sending the recording' });
+    let take: Take | null = null;
+    try {
+      take = await r.stop();
+      if (!mine()) return;
+      if (take.samples.length < take.rate * 0.5) {
+        setVoice(null);
+        setNote('Nothing was recorded: hold on to speak a little longer');
+        return;
+      }
+      const recorded = take;
+      const split = await splitVoice(recorded, song, (stage) => mine() && setVoice({ phase: 'splitting', stage }));
+      if (!mine()) return;
+      setVoice(null);
+      const seconds = recorded.samples.length / recorded.rate;
+      const made: Chip[] = [
+        {
+          key: ++chipKey,
+          name: `Recording · ${lengthOf(seconds)}`,
+          kind: 'audio',
+          ready: Promise.resolve(split.take),
+        },
+        ...split.melodies.map(
+          (m): Chip => ({
+            key: ++chipKey,
+            name: melodyChipName(m),
+            kind: 'audio',
+            ready: Promise.resolve(m.attachment),
+            melody: m.index,
+            hear: takeSlice(recorded, m.start, m.end),
+          }),
+        ),
+      ];
+      const room = MAX_FILES - chips.length;
+      setChips((all) => [...all, ...made.slice(0, Math.max(0, room))]);
+      const at = caretAt.current ?? query.length;
+      setQueryState((now) => {
+        const put = withWords(now, Math.min(at, now.length), split.text);
+        placeCaret.current = put.caret;
+        return put.text;
+      });
+      setActive(0);
+      setNote(
+        made.length > room
+          ? `At most ${MAX_FILES} files go with one request: take some off to send the melodies`
+          : split.wordsError
+            ? `${split.wordsError}. Type the words in.`
+            : !split.text.trim()
+              ? 'Nothing was heard in the recording'
+              : '',
+      );
+    } catch (err) {
+      if (!mine()) return;
+      setVoice(null);
+      setNote((err as Error).message);
+      // (the take isn't lost: it can go with the request as it is)
+      if (take?.samples.length) {
+        const kept = take;
+        const file: Ready = {
+          blob: takeSlice(kept, 0.15, kept.samples.length / kept.rate),
+          name: 'Voice request.wav',
+          type: 'audio/wav',
+          kind: 'audio',
+          meta: null,
+        };
+        setChips((all) =>
+          all.length < MAX_FILES
+            ? [...all, { key: ++chipKey, name: 'Voice request.wav', kind: 'audio', ready: Promise.resolve(file) }]
+            : all,
+        );
+      }
+    }
+  };
+  // (two minutes up: stopped as Stop does)
+  const stopNow = useRef(stopVoice);
+  stopNow.current = stopVoice;
+
+  const startVoice = async () => {
+    if (!mic || voice) return;
+    const s = store.get();
+    if (s.recording) {
+      setNote('Stop the song’s recording first');
+      return;
+    }
+    const el = field.current;
+    caretAt.current = el && document.activeElement === el ? (el.selectionStart ?? query.length) : query.length;
+    setNote('');
+    // (what's playing would be heard in it)
+    if (s.playing) stop();
+    const run = ++voiceRun.current;
+    try {
+      await ensureAudio();
+      const r = await recordVoice(
+        (peak) => meter.current?.(peak),
+        () => void stopNow.current(),
+        s.inputDevice || null,
+      );
+      if (run !== voiceRun.current || !shows.current) {
+        r.cancel();
+        return;
+      }
+      recording.current = r;
+      setVoice({ phase: 'recording', started: Date.now(), metered: r.metered });
+    } catch (err) {
+      if (run === voiceRun.current) setNote((err as Error).message);
+    }
+  };
+
+  // the words put in: the caret after them, the field with the keys
+  useLayoutEffect(() => {
+    const to = placeCaret.current;
+    const el = field.current;
+    if (to === null || !el || voice) return;
+    placeCaret.current = null;
+    el.focus({ preventScroll: true });
+    el.setSelectionRange(to, to);
+  });
+
+  // gone (closed, or changing form), or another song opened under it: the mic is let go
+  useEffect(
+    () => () => {
+      voiceRun.current++;
+      recording.current?.cancel();
+      recording.current = null;
+    },
+    [],
+  );
+
   const at = Math.max(0, Math.min(active, rows.length - 1));
 
   const run = (c: Command) => {
@@ -336,6 +524,10 @@ export function useCommandField({ mode }: { mode: FieldMode }): CommandFieldStat
   useEffect(() => {
     if (project === shown.current) return;
     shown.current = project;
+    voiceRun.current++;
+    recording.current?.cancel();
+    recording.current = null;
+    setVoice(null);
     agent.dispatch({ type: 'seen', project });
     if (project) void loadThread(project).then(() => giveBack(project));
   }, [project, giveBack]);
@@ -413,7 +605,18 @@ export function useCommandField({ mode }: { mode: FieldMode }): CommandFieldStat
     },
     chips,
     attach: take,
-    takeOff: (key) => setChips((all) => all.filter((x) => x.key !== key)),
+    takeOff: (key) => {
+      // (a melody's words go with it: its `[melody k]` out of the text)
+      const melody = chips.find((x) => x.key === key)?.melody;
+      if (melody !== undefined) setQueryState((now) => withoutMelody(now, melody));
+      setChips((all) => all.filter((x) => x.key !== key));
+    },
+    mic,
+    voice,
+    startVoice: () => void startVoice(),
+    stopVoice: () => void stopVoice(),
+    cancelVoice,
+    meter,
     note,
     dropping,
     rows,
@@ -440,6 +643,9 @@ export function useCommandField({ mode }: { mode: FieldMode }): CommandFieldStat
  * nothing can be dropped on the field, and little can be pasted. It opens the device's own chooser (a
  * phone's offers its photos, its camera and its files); what HO[LO] doesn't take is said under the
  * field, as for a file dropped.
+ *
+ * With the agent on, the mic at its very end records a request (VoiceStrip, in the field's place while it
+ * does); a melody sung in it comes back as a chip with a button to hear it.
  */
 export function CommandField({
   f,
@@ -455,6 +661,7 @@ export function CommandField({
   const box = f.field as RefObject<HTMLTextAreaElement | null>;
   const picker = useRef<HTMLInputElement>(null);
   const picks = f.on && f.project !== null && isTouch();
+  const hear = useHearing();
   // the page's field is as tall as its words, to its most (six lines, or three on a phone on its side
   // with its keyboard up: the style's max-height)
   // biome-ignore lint/correctness/useExhaustiveDependencies: measured again as the words change, and as files come and go (they change its room and its padding)
@@ -487,16 +694,45 @@ export function CommandField({
     onFocus,
     onBlur,
   } as const;
+  if (f.voice)
+    return (
+      <div className="field voice">
+        <Slash />
+        <VoiceStrip f={f} />
+      </div>
+    );
   return (
     <div className={`field${f.chips.length ? ' has-chips' : ''}`}>
       <Slash />
       {f.chips.map((c) => {
         const Icon = CHIP_ICON[c.kind];
+        const name = c.name.split(' · ')[0] ?? c.name;
+        const playing = hear.playing === c.key;
         return (
           <span key={c.key} className="att" title={c.name}>
-            <Icon aria-hidden="true" />
+            {c.hear ? (
+              <button
+                type="button"
+                className="att-play"
+                aria-label={`${playing ? 'Stop' : 'Hear'} ${name}`}
+                aria-pressed={playing}
+                onClick={() => (c.hear ? hear.toggle(c.key, c.hear) : undefined)}
+              >
+                {playing ? <Square aria-hidden="true" /> : <Play aria-hidden="true" />}
+              </button>
+            ) : (
+              <Icon aria-hidden="true" />
+            )}
             <span className="att-name">{c.name}</span>
-            <button type="button" className="att-x" aria-label={`Take ${c.name} off`} onClick={() => f.takeOff(c.key)}>
+            <button
+              type="button"
+              className="att-x"
+              aria-label={`Take ${name} off`}
+              onClick={() => {
+                if (playing) hear.stop();
+                f.takeOff(c.key);
+              }}
+            >
               <X aria-hidden="true" />
             </button>
           </span>
@@ -539,7 +775,122 @@ export function CommandField({
           </button>
         </>
       )}
+      {f.mic && (
+        <button
+          type="button"
+          className={`att-add att-mic${picks ? '' : ' alone'}`}
+          title="Speak a request"
+          aria-label="Speak a request"
+          onClick={f.startVoice}
+        >
+          <Mic aria-hidden="true" />
+        </button>
+      )}
     </div>
+  );
+}
+
+/**
+ * A chip's melody heard: one at a time, from its stretch of the take kept here (nothing fetched), stopped
+ * when another is, when it's taken off, or when the field goes.
+ */
+function useHearing(): { playing: number | null; toggle: (key: number, wav: Blob) => void; stop: () => void } {
+  const [playing, setPlaying] = useState<number | null>(null);
+  const now = useRef<{ audio: HTMLAudioElement; url: string } | null>(null);
+  const stopIt = useCallback(() => {
+    const n = now.current;
+    now.current = null;
+    if (n) {
+      n.audio.pause();
+      URL.revokeObjectURL(n.url);
+    }
+    setPlaying(null);
+  }, []);
+  useEffect(() => stopIt, [stopIt]);
+  const toggle = (key: number, wav: Blob) => {
+    const was = playing;
+    stopIt();
+    if (was === key) return;
+    const url = URL.createObjectURL(wav);
+    const audio = new Audio(url);
+    now.current = { audio, url };
+    audio.onended = () => {
+      if (now.current?.audio === audio) stopIt();
+    };
+    setPlaying(key);
+    audio.play().catch(() => {
+      if (now.current?.audio === audio) stopIt();
+    });
+  };
+  return { playing, toggle, stop: stopIt };
+}
+
+/** Its level as the meter shows it: −60 dBFS empty, 0 dBFS full. */
+const meterLevel = (peak: number) => Math.max(0, Math.min(1, (20 * Math.log10(Math.max(peak, 1e-6)) + 60) / 60));
+
+/**
+ * The mic in use, in the field's place: recording (a red dot, the level as it comes, how long so far of
+ * the two minutes it may run, Stop and ×; Escape throws it away), then how far the host has got with it.
+ */
+function VoiceStrip({ f }: { f: CommandFieldState }) {
+  const v = f.voice;
+  const [level, setLevel] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
+  const recording = v?.phase === 'recording';
+  const meter = f.meter;
+  useEffect(() => {
+    // (falling back slowly, as a meter's needle does)
+    meter.current = (peak) => setLevel((was) => Math.max(meterLevel(peak), was * 0.8));
+    return () => {
+      meter.current = null;
+    };
+  }, [meter]);
+  useEffect(() => {
+    if (!recording) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 250);
+    return () => window.clearInterval(timer);
+  }, [recording]);
+  if (!v) return null;
+  const x = (
+    <button type="button" className="att-x voice-x" aria-label="Throw the recording away" onClick={f.cancelVoice}>
+      <X aria-hidden="true" />
+    </button>
+  );
+  if (v.phase === 'splitting')
+    return (
+      <div className="voice-strip" role="status">
+        <span className="voice-stage">{v.stage}…</span>
+        {x}
+      </div>
+    );
+  return (
+    <fieldset
+      className="voice-strip"
+      aria-label="Recording a request"
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape') return;
+        e.preventDefault();
+        e.stopPropagation();
+        f.cancelVoice();
+      }}
+    >
+      <span className="voice-dot" aria-hidden="true" />
+      {v.metered ? (
+        <span className="voice-meter" aria-hidden="true">
+          <span className="voice-level" style={{ transform: `scaleX(${level})` }} />
+        </span>
+      ) : (
+        <span className="voice-listening">Listening</span>
+      )}
+      <span className="voice-time">
+        {clock(now - v.started)} / {clock(MAX_RECORDING_MS)}
+      </span>
+      {/* biome-ignore lint/a11y/noAutofocus: the keys go to Stop, so Enter or Space ends the recording */}
+      <button type="button" className="btn primary small voice-stop" autoFocus onClick={f.stopVoice}>
+        Stop
+      </button>
+      {x}
+    </fieldset>
   );
 }
 

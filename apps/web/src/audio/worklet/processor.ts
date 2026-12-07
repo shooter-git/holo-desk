@@ -95,3 +95,47 @@ class Loopback extends AudioWorkletProcessor {
 }
 
 registerProcessor('holo-loopback', Loopback);
+
+/**
+ * A voice request's take (app/voice.ts): the microphone as it comes, mixed to one channel, sent on in
+ * blocks of 2048 frames with the block's peak, for the bar's meter; asked (any message), what's left, as
+ * the last. Plays nothing.
+ */
+class Capture extends AudioWorkletProcessor {
+  private block = new Float32Array(2048);
+  private at = 0;
+  private peak = 0;
+  constructor() {
+    super();
+    // stopped: what's come since the last block, and the word that it's all there
+    this.port.onmessage = () => {
+      this.port.postMessage({ samples: this.block.slice(0, this.at), peak: this.peak, last: true });
+      this.at = 0;
+      this.peak = 0;
+    };
+  }
+
+  process(inputs: Float32Array[][]): boolean {
+    const channels = inputs[0] ?? [];
+    const first = channels[0];
+    if (!first) return true;
+    const n = first.length;
+    for (let i = 0; i < n; i++) {
+      let s = 0;
+      for (const ch of channels) s += ch[i] as number;
+      s /= channels.length;
+      this.block[this.at++] = s;
+      const a = Math.abs(s);
+      if (a > this.peak) this.peak = a;
+      if (this.at === this.block.length) {
+        this.port.postMessage({ samples: this.block, peak: this.peak }, [this.block.buffer]);
+        this.block = new Float32Array(2048);
+        this.at = 0;
+        this.peak = 0;
+      }
+    }
+    return true;
+  }
+}
+
+registerProcessor('holo-capture', Capture);

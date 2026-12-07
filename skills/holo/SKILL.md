@@ -231,6 +231,8 @@ holo played --analyze                              # its tempo, meter, key, pick
 holo listen --seconds 8 --analyze                  # the same for what they play next
 holo import theme.mid --at 17 [--track Strings] [--parts 1,3] [--tempo adopt]   # MIDI or MusicXML into the
 holo import vocal.wav --track Vocal --at 9         #   song as tracks, or a recording onto an audio track
+holo import hum.wav --as notes --at "Verse 2"      # a sung or hummed line as a melody's notes, at the song's
+                                                   #   tempo and in its key ([--quantize 0-100] [--transpose none|-12])
 holo speech words take.wav                         # a recording's words, written out on this computer
                                                    #   (holo speech install sets it up, about 700 MB, once)
 holo details --artist "…" --album "…"              # who the song is by and its album (outside undo)
@@ -244,8 +246,18 @@ the topic you need (`holo measure guide vocals`); `holo measure mix` also says w
 would do to the song's loudness. A render is slower
 than the song plays: a measurement not done within 40 s says how far it got, and the same command again
 collects it (`--wait 300` waits here; `--json` gives the numbers). `holo import` places at the
-playhead when `--at` is left out (unlike `holo audio`, which starts at bar 1); the song keeps its meter
-and key, and new tracks play a synth until you give them instruments.
+playhead when `--at` is left out (unlike `holo audio`, which starts at bar 1); `--at` also takes a
+section's name ("Verse 2"). The song keeps its meter and key, and new tracks play a synth until you
+give them instruments.
+
+A melody the user sang or hummed into a file comes in as notes with `holo import FILE --as notes`: it
+hears the melody at the speed the song means (twice as slow sung is read as half notes, not slowed
+down), takes the singer's tuning out, moves it into the song's key (`--transpose none` keeps it as
+sung) and puts it on the grid (`--quantize 60` keeps more of the feel). On a new, empty song,
+`--tempo adopt` sets the song's tempo, meter, key and pickup from the melody. Read what it says it
+heard: a tempo or key it wasn't sure of is worth telling the user. Harmonies are yours to write
+(`holo write`), each on its own track: in the key and chords, mostly thirds and sixths, a chord tone on
+each strong beat, moving smoothly, never crossing the melody.
 
 A recording's notes (a vocal, a solo instrument) are edited one by one with `holo notes`, as the Audio
 Editor's Notes edits them: `holo notes` shows them, then each edit works on `--notes`. Until a

@@ -4,18 +4,27 @@
  * already played), a performance heard as music and written down, and an A/B of the song before and
  * after the agent's changes.
  */
-import { analyzePerformance, describePerformance, type PerformanceAnalysis, pickupWords } from '@holo/score';
+import {
+  analyzePerformance,
+  describePerformance,
+  type MelodyReading,
+  type PerformanceAnalysis,
+  pickupWords,
+  readMelody,
+} from '@holo/score';
 import { type MiddleC, noteName, PPQ, type Project, parseNotation, tickToBarBeat } from '@holo/session';
-import type { PlayedNote } from '../api.ts';
+import { ApiError, type Attachment, type PlayedNote } from '../api.ts';
 import {
   barTick,
   change,
   getAttachment,
+  HOST_DECODES,
   need,
   num,
   plural,
   str,
   type Tool,
+  type ToolContext,
   ToolError,
   trackRef,
   UNITS,
@@ -274,11 +283,43 @@ export function analysisText(a: PerformanceAnalysis, song: Project | null): stri
 /** The score text covers at most this many bars. */
 const TEXT_BARS = 64;
 
+/**
+ * A recording's notes found on the host (measure `melody`) and read as a melody, the singer's tuning
+ * taken out before rounding; how far the finding has got; or null where the host can't read it (an
+ * MP3, an older HO[LO]): the studio's notes then.
+ */
+async function hostReading(
+  ctx: ToolContext,
+  a: Attachment,
+  id: string,
+): Promise<MelodyReading | { pending: string } | null> {
+  if (!HOST_DECODES.has(a.type)) return null;
+  try {
+    const m = await ctx.api.measure({ what: 'melody', attachment: id });
+    if (!m.done)
+      return {
+        pending: `Still finding the notes in ${a.name}: ${Math.round(m.progress * 100)}% done (${m.stage}). Call analyze_played again with the same arguments: it carries on (each call waits up to 40 s).`,
+      };
+    if (m.result.kind !== 'melody') return null;
+    return readMelody(m.result.notes, { text: true });
+  } catch (err) {
+    if (err instanceof ApiError && err.status >= 400 && err.status < 500) return null;
+    throw err;
+  }
+}
+
+/** A singer's tuning, when it's worth saying: "Sung 18 cents flat (taken out before rounding)." */
+function tuningLine(r: MelodyReading): string | null {
+  if (Math.abs(r.tuning) < 10 && r.drift < 25) return null;
+  const wander = r.drift >= 25 ? `, wandering ${Math.round(r.drift)} cents over the line` : '';
+  return `Sung ${Math.abs(Math.round(r.tuning))} cents ${r.tuning < 0 ? 'flat' : 'sharp'}${wander}: taken out before each pitch was rounded.`;
+}
+
 export const analyzePlayed: Tool = {
   name: 'analyze_played',
   kind: 'see',
   summary:
-    'Hear a performance as music, to write it down: its tempo, meter, key, pickup and grid, read from its timing as played, and its notes as score text ready for score_write, with the likeliest reading in another meter as an alternative. It reads "notes" if given (time and length in ms, as listen returns them), else a recording the user attached ("attachment": the notes the studio heard in it), else the last listen, else what was just played ("seconds" back).',
+    'Hear a performance as music, to write it down: its tempo, meter, key, pickup and grid, read from its timing as played, and its notes as score text ready for score_write, with the likeliest reading in another meter as an alternative. It reads "notes" if given (time and length in ms, as listen returns them), else a recording the user attached ("attachment": its notes found on the host, the singer\'s tuning taken out), else the last listen, else what was just played ("seconds" back). To put a sung line in the song as notes, import it with "as": "notes".',
   args: [
     {
       name: 'notes',
@@ -290,7 +331,7 @@ export const analyzePlayed: Tool = {
     {
       name: 'attachment',
       type: 'string',
-      describe: 'A recording the user attached (its id, att_…): the notes the studio heard in it',
+      describe: 'A recording the user attached (its id, att_…): its notes, found on the host',
       maxLength: 80,
     },
     {
@@ -326,6 +367,14 @@ export const analyzePlayed: Tool = {
       if (a.type === 'audio/midi')
         throw new ToolError(`${a.name} is a MIDI file, in time already: attachment_get lists its notes by bar`);
       if (!a.type.startsWith('audio/')) throw new ToolError(`${a.name} isn't a recording`);
+      // read on the host where it can: each note's pitch as the singer means it
+      const read = await hostReading(ctx, a, attachment);
+      if (read && 'pending' in read) return { text: read.pending };
+      if (read?.notes) {
+        const song = read.analysis.best?.reading.pickup ? await ctx.api.song().catch(() => null) : null;
+        const tuning = tuningLine(read);
+        return { text: [analysisText(read.analysis, song), ...(tuning ? [tuning] : [])].join('\n') };
+      }
       const heard = recordedNotes(a.meta);
       if (!heard)
         throw new ToolError(

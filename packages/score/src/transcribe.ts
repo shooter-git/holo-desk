@@ -86,6 +86,12 @@ export interface QuantizedNote {
   durationTicks: number;
   pitch: number;
   velocity: number;
+  /**
+   * Where it starts and how long it lasts as played, before snapping: along the same tempo the
+   * reading followed, on the same timeline as `ticks` (a blend of the two places it part way).
+   */
+  rawTicks: number;
+  rawDurationTicks: number;
 }
 
 export interface Transcription {
@@ -125,6 +131,12 @@ export interface AnalyzeOptions {
   text?: boolean;
   /** The score text covers at most this many bars (64 by default); `notes` has them all. */
   textBars?: number;
+  /**
+   * A tempo the reading is meant to be near, in quarter notes a minute (the song's, for a melody sung
+   * to go in it). It settles which of a pulse's readings at twice, half, 3:2 or 2:3 the speed is meant
+   * (they fit the same onsets almost as well); it doesn't move a tempo the playing doesn't have.
+   */
+  bpm?: number;
 }
 
 // ---- the meters ----
@@ -760,6 +772,13 @@ const WEIGHED = 2000;
 const tempoPrior = (bpm: number) => -(Math.log2(bpm / 100) ** 2) / 2;
 
 /**
+ * How a reading sits with the tempo it's meant to be near (quarter notes a minute, both): stronger
+ * than the general preference, so twice or half the speed is the hint's to settle, but still small
+ * beside how well the onsets fit.
+ */
+const hintPrior = (quarterBpm: number, hint: number) => (-0.6 * Math.log2(quarterBpm / hint) ** 2) / 2;
+
+/**
  * Phrases a whole number of bars long: how often the phrase ends (notes held, or followed by a rest,
  * well past the usual) come a whole number of bars apart, above what chance would give.
  */
@@ -774,7 +793,15 @@ function phrasing(long: readonly number[], q: Float64Array, def: MeterDef): numb
   return hits / (long.length - 1) - 1 / def.beats.length;
 }
 
-function score(levels: Levels, snap: Snap, offset: number, accents: Float64Array, phrase: number, bpm: number): number {
+/** A reading's weight: `tempo` is its tempo's preference (the general one, or a hint's). */
+function score(
+  levels: Levels,
+  snap: Snap,
+  offset: number,
+  accents: Float64Array,
+  phrase: number,
+  tempo: number,
+): number {
   const { at, onBeat, inside, def } = levels;
   const len = def.units * SIX;
   // a long performance is weighed on its first stretch: the meter shows by then, and it keeps this quick
@@ -811,7 +838,7 @@ function score(levels: Levels, snap: Snap, offset: number, accents: Float64Array
     0.4 * corr -
     0.8 * (sync / n) +
     0.1 * phrase +
-    0.3 * tempoPrior(bpm) +
+    tempo +
     def.prior +
     pickup -
     0.15 * snap.triplets
@@ -918,13 +945,19 @@ function quantize(chosen: Chosen, notes: readonly Heard[], onsets: readonly Onse
       }
       const ticks = Math.round((q + shift) * UNIT);
       const inBar = ((ticks % barTicks) + barTicks) % barTicks;
+      const durationTicks = Math.max(1, Math.round((end - q) * UNIT));
+      // as played: along the tempo followed, unsnapped (its end where it let go, or as written)
+      const rawQ = where(track, note.time);
+      const rawEnd = note.length === null ? rawQ + (end - q) : where(track, note.time + note.length);
       out.push({
         bar: Math.floor(ticks / barTicks) + (pickup > 0 ? 0 : 1),
         beat: round3(1 + inBar / beatTicks),
         ticks,
-        durationTicks: Math.max(1, Math.round((end - q) * UNIT)),
+        durationTicks,
         pitch: Math.round(note.pitch),
         velocity: Math.max(1, Math.min(127, Math.round(note.velocity))),
+        rawTicks: Math.round((rawQ + shift) * UNIT),
+        rawDurationTicks: Math.max(1, Math.round((rawEnd - rawQ) * UNIT)),
       });
     }
   });
@@ -1054,10 +1087,19 @@ export function analyzePerformance(played: readonly PlayedNote[], options: Analy
       const bpm = 60000 / (def.beat * unit);
       if (bpm < 40 || bpm > 208) continue;
       const phrase = phrasing(phraseEnds, straight.q, def);
+      const hint = options.bpm && Number.isFinite(options.bpm) && options.bpm > 0 ? options.bpm : null;
+      const tempo = hint ? hintPrior(60000 / (2 * unit), hint) : 0.3 * tempoPrior(bpm);
       for (let offset = 0; offset < def.units; offset++) {
         const snap = def.beat === 3 || def.groups ? straight : simple[offset % 2];
         if (!snap) continue;
-        hyps.push({ track: t, meter: m, offset, bpm, unit, score: score(levels, snap, offset, accents, phrase, bpm) });
+        hyps.push({
+          track: t,
+          meter: m,
+          offset,
+          bpm,
+          unit,
+          score: score(levels, snap, offset, accents, phrase, tempo),
+        });
       }
     }
   }

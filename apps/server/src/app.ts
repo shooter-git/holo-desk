@@ -335,6 +335,9 @@ export async function buildApp(
     async (req, reply) => {
       const project = parseProject(req.body.doc);
       if (project.id !== req.params.id) return reply.code(400).send({ error: 'The id does not match' });
+      // (a song in the bin stays there: a studio still on it would bring it back without its recordings)
+      if (store.binned(project.id))
+        return reply.code(410).send({ error: 'This song was moved to the bin', reason: 'binned' });
       const saved = store.save(project, req.body.baseRevision ?? null, req.body.author ?? 'studio');
       if (!saved) return reply.code(409).send({ error: 'Changed elsewhere', current: store.get(project.id) });
       // other open studios with this song learn it changed
@@ -440,10 +443,13 @@ export async function buildApp(
   app.post('/api/ai/jobs/:id/cancel', moved);
 
   app.delete<{ Params: { id: string } }>('/api/projects/:id', async (req, reply) => {
+    const title = store.row(req.params.id)?.title ?? null;
     if (!store.remove(req.params.id)) return reply.code(404).send({ error: 'No such project' });
     // its recordings and its scans go with it
     rmSync(audioDir(req.params.id), { recursive: true, force: true });
     scans.removeFor(req.params.id);
+    // the studios with it open open another (an empty one)
+    live.tell({ type: 'binned', project: req.params.id, title }, req.params.id);
     return { ok: true };
   });
 

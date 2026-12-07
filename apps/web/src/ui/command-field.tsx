@@ -750,10 +750,10 @@ export function useCommandField({ mode }: { mode: FieldMode }): CommandFieldStat
  * over the words (lined up with them, wrapping as they need). In the bar one line; in the page
  * (`multiline`), it grows with the words to six lines and then scrolls.
  *
- * On a touch screen, with the agent on, a button at its end picks files to go with the request: there
- * nothing can be dropped on the field, and little can be pasted. It opens the device's own chooser (a
- * phone's offers its photos, its camera and its files); what HO[LO] doesn't take is said under the
- * field, as for a file dropped.
+ * With the agent on, a button at its end picks files to go with the request, on every screen: a touch
+ * screen can drop nothing on the field and paste little, and a computer may have only a keyboard or a
+ * trackpad to hand. It opens the device's own chooser (a phone's offers its photos, its camera and its
+ * files); what HO[LO] doesn't take is said under the field, as for a file dropped.
  *
  * With the agent on, the mic at its very end records a request (VoiceStrip, in the field's place while it
  * does); a melody sung in it comes back as a chip with a button to hear it.
@@ -771,7 +771,7 @@ export function CommandField({
 }) {
   const box = f.field as RefObject<HTMLTextAreaElement | null>;
   const picker = useRef<HTMLInputElement>(null);
-  const picks = f.on && f.project !== null && isTouch();
+  const picks = f.on && f.project !== null;
   const hear = useHearing();
   // the page's field is as tall as its words, to its most (six lines, or three on a phone on its side
   // with its keyboard up: the style's max-height)

@@ -3,9 +3,9 @@
 The **bar** (Ctrl /, the slash button in the control bar, or a swipe down on a phone's top bar; Escape,
 a press outside it or, on a touch screen, a swipe up on it closes it) is HO[LO]'s command palette. When
 the **agent** is turned on in Settings › Agent and this device is allowed to use it, the bar also takes
-requests in plain words, with files dropped or pasted on it (or, on a touch screen, picked with the
-field's paperclip). The agent carries them out on the open song
-through a harness installed on the host: Claude Code, Codex, Cursor or Antigravity.
+requests in plain words, with files dropped or pasted on it, or picked with the field's paperclip. The
+agent carries them out on the open song through a harness installed on the host: Claude Code, Codex,
+Cursor or Antigravity.
 
 On a desktop with the agent off the bar is a card that drops from the top: it only finds commands, so
 it's as small as what it finds. On a phone or a tablet, and on a desktop with the agent on for this
@@ -907,7 +907,7 @@ in 32-bit float so no sample changes, with its notes in the meta as the studio m
 end}`. The pitch step runs in the measuring child (`voice`, beside `notes` and `melody`).
 
 **The bar's mic** (`apps/web/src/app/voice.ts`, `command-field.tsx`), at the field's very end with the
-agent on and a song open (beside the paperclip on a touch screen):
+agent on and a song open (beside the paperclip):
 - **Recording.** Pressed, anything playing stops (it would be heard in it; a song being recorded is said
   to be stopped first), and the field becomes a strip: a red dot, the level as it comes, how long so far of
   the two minutes it may run (`0:12 / 2:00`), **Stop** (it has the keys: Enter ends it) and × (as does

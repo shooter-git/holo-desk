@@ -630,7 +630,7 @@ function keyFits() {
 
 function usageFits() {
   const out = [];
-  const rows = [...document.querySelectorAll('.agent-harness')];
+  const rows = [...document.querySelectorAll('[aria-label="Harness"] .agent-harness')];
   if (rows.length !== 4) return [`Settings › Agent lists ${rows.length} harnesses, not 4`];
   const picked = rows.filter((row) => row.querySelector('.harness-radio')?.checked);
   if (picked.length !== 1 || !picked[0].classList.contains('current'))
@@ -690,6 +690,81 @@ function usageFits() {
       });
     }
   }
+  return out;
+}
+
+/**
+ * Settings › Agent › Voice, a line each as the harnesses are: HO[LO]'s own engine downloading (its bar, how
+ * far, Stop, what it's fetching), OpenAI in use with its key, ElevenLabs offering to add one. Every line
+ * whole (what picks it and what opens it level with its name, nothing cut off or past its row), the one in use
+ * picked and no other, a folded line saying something at its end, the bar wide enough to read; opened, the
+ * one in use says what's sent and its key by its end, with Replace and Remove. Adding ElevenLabs' key: the
+ * field (not a password field, shown as dots), Cancel and Save whole inside the dialog.
+ */
+function voiceFits() {
+  const out = [];
+  const dialog = document.querySelector('.dialog');
+  const rows = [...document.querySelectorAll('[aria-label="Voice"] .agent-harness')];
+  if (rows.length !== 3) return [`Settings › Agent › Voice lists ${rows.length} engines, not 3`];
+  const picked = rows.filter((row) => row.querySelector('.harness-radio')?.checked);
+  if (picked.length !== 1 || !picked[0].classList.contains('current'))
+    out.push(`${picked.length} voice engines show as the one in use, not 1`);
+  const middle = (el) => {
+    const r = el?.getBoundingClientRect();
+    return r ? r.top + r.height / 2 : Number.NaN;
+  };
+  for (const row of rows) {
+    const name = row.querySelector('.harness-name')?.textContent.trim() ?? 'A voice engine';
+    const box = row.getBoundingClientRect();
+    for (const el of row.querySelectorAll('span, a, button, div, input, label')) {
+      const r = el.getBoundingClientRect();
+      if (!r.width) continue;
+      const what = `${name}: “${(el.textContent.trim() || el.getAttribute('aria-label') || '').slice(0, 30)}”`;
+      if (r.left < box.left - 1 || r.right > box.right + 1) out.push(`${what} runs past its row`);
+      if (!el.children.length && el.tagName !== 'INPUT' && el.scrollWidth > el.clientWidth + 1)
+        out.push(`${what} is cut off`);
+    }
+    const level = middle(row.querySelector('.harness-name'));
+    for (const [what, el] of [
+      ['what picks it', row.querySelector('.harness-radio')],
+      ['what opens it', row.querySelector('.harness-more')],
+    ])
+      if (!(Math.abs(middle(el) - level) <= 2)) out.push(`${name}: ${what} isn’t level with its name`);
+    if (!row.classList.contains('open') && !row.querySelector('.harness-end')?.textContent.trim())
+      out.push(`${name} says nothing at its line’s end`);
+    // (a phone's folded line says how far in words alone, as the harnesses' do)
+    const bar = row.querySelector('.voice-bar')?.getBoundingClientRect();
+    if (bar?.width && (bar.width < 40 || bar.height < 4)) out.push(`${name}: its download’s bar is too small to read`);
+  }
+  const [host, openai, elevenlabs] = rows;
+  const far = host.querySelector('.harness-end .usage-left');
+  if (!far?.getBoundingClientRect().width || !/^\d+%$/.test(far.textContent.trim()))
+    out.push('HO[LO]’s own engine, downloading, doesn’t say how far it’s got');
+  if (![...host.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Stop'))
+    out.push('HO[LO]’s own engine, downloading, has no Stop');
+  if (!openai.classList.contains('open')) out.push('OpenAI, in use, isn’t opened');
+  else {
+    if (!openai.querySelector('.harness-key-line')?.textContent.includes('…T7mQ'))
+      out.push('OpenAI’s key isn’t said by its end');
+    if (openai.querySelector('.harness-end')?.textContent.includes('T7mQ'))
+      out.push('OpenAI, opened, says its key twice');
+    const acts = [...openai.querySelectorAll('.harness-key-acts .btn')].map((b) => b.textContent.trim());
+    if (acts.join() !== 'Replace,Remove') out.push(`OpenAI’s key has ${acts.join(', ') || 'no buttons'}`);
+    if (!openai.querySelector('.voice-about a[href^="https://"]')) out.push('OpenAI, opened, doesn’t link its prices');
+  }
+  const field = elevenlabs.querySelector('.harness-key-add input.harness-key-input');
+  if (field) {
+    if (field.type === 'password') out.push('the key’s field is a password field: browsers offer to save the key');
+    if (getComputedStyle(field).webkitTextSecurity !== 'disc') out.push('the key’s field shows the key, not dots');
+    const box = dialog?.getBoundingClientRect();
+    for (const el of elevenlabs.querySelectorAll('.harness-key-add input, .harness-key-add button')) {
+      const r = el.getBoundingClientRect();
+      const what = `“${(el.getAttribute('aria-label') ?? el.textContent ?? el.id).trim().slice(0, 30)}”`;
+      if (r.width < 8 || r.height < 8) out.push(`${what} has no room`);
+      if (box && (r.left < box.left - 0.5 || r.right > box.right + 0.5)) out.push(`${what} runs past the dialog`);
+    }
+  } else if (![...elevenlabs.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Add a key'))
+    out.push('ElevenLabs, with no key, offers none');
   return out;
 }
 
@@ -1060,6 +1135,7 @@ const CHECKS = {
   songChoiceFits,
   usageFits,
   keyFits,
+  voiceFits,
   tray,
   noTray,
   viewFits,
@@ -1554,6 +1630,30 @@ async function withAgent(ctx, doc, id, running, newest, own = false) {
     localStorage.setItem('holo:agent-token', 'ui-check-token');
     localStorage.setItem('holo:agent-device', 'dev_uicheck0000');
   });
+  // Settings › Agent › Voice: HO[LO]'s own engine downloading, OpenAI in use on a key, ElevenLabs keyless
+  await ctx.route('**/api/speech**', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        engine: 'openai',
+        runner: 'here',
+        state: {
+          state: 'installing',
+          done: 293_000_000,
+          total: 702_000_000,
+          line: 'Downloading the speech model, Parakeet TDT 0.6B v3 (671 MB)',
+        },
+        engineInfo: { name: 'sherpa-onnx', version: '2.0.3' },
+        model: { id: 'parakeet-tdt-0.6b-v3-int8', name: 'Parakeet TDT 0.6B v3' },
+        sizes: { download: 702_000_000, disk: 900_000_000 },
+        memory: 16 * 1024 ** 3,
+        platform: 'linux-x64',
+        keys: { openai: { ends: 'T7mQ' } },
+        keysWelcome: true,
+      }),
+    }),
+  );
   await ctx.route('**/api/agent**', (route) => {
     const path = new URL(route.request().url()).pathname;
     const json = (body) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
@@ -1758,7 +1858,7 @@ function agentViews(page, layout, finger, running) {
       await press(page.getByRole('tab', { name: 'Agent' }));
       await page.locator('.harness-usage').first().waitFor();
       for (let i = 0; i < 4; i++) {
-        const more = page.locator('.harness-more[aria-expanded="false"]').first();
+        const more = page.locator('[aria-label="Harness"] .harness-more[aria-expanded="false"]').first();
         if (!(await more.count())) break;
         await more.scrollIntoViewIfNeeded();
         await press(more);
@@ -1776,7 +1876,7 @@ function agentViews(page, layout, finger, running) {
       await press(page.getByRole('tab', { name: 'Agent' }));
       await page.locator('.harness-usage').first().waitFor();
       for (let i = 0; i < 4; i++) {
-        const more = page.locator('.harness-more[aria-expanded="false"]').first();
+        const more = page.locator('[aria-label="Harness"] .harness-more[aria-expanded="false"]').first();
         if (!(await more.count())) break;
         await more.scrollIntoViewIfNeeded();
         await press(more);
@@ -1789,6 +1889,28 @@ function agentViews(page, layout, finger, running) {
     },
     () => page.keyboard.press('Escape'),
     ['keyFits'],
+  ];
+  // Settings › Agent › Voice: HO[LO]'s own engine downloading, OpenAI in use, ElevenLabs without a key
+  const openVoice = async () => {
+    await press(control(page, 'Settings'));
+    await press(page.getByRole('tab', { name: 'Agent' }));
+    await page.locator('.voice-engines .harness-radio').first().waitFor();
+    await page.locator('.voice-engines').scrollIntoViewIfNeeded();
+  };
+  const voice = ['Settings › Agent › Voice', openVoice, () => page.keyboard.press('Escape'), ['voiceFits']];
+  // the same, adding ElevenLabs' key
+  const voiceKey = [
+    'Settings › Agent › Voice, adding a key',
+    async () => {
+      await openVoice();
+      const add = page.locator('.voice-engines .harness-end .btn', { hasText: 'Add a key' });
+      await add.scrollIntoViewIfNeeded();
+      await press(add);
+      await page.locator('.voice-engines .harness-key-add input.harness-key-input').waitFor();
+      await page.locator('.voice-engines .harness-key-add').scrollIntoViewIfNeeded();
+    },
+    () => page.keyboard.press('Escape'),
+    ['voiceFits'],
   ];
   // the reply read on the page (or the bar), then closed
   const read = async () => {
@@ -1808,6 +1930,8 @@ function agentViews(page, layout, finger, running) {
         settings,
         usage,
         keys,
+        voice,
+        voiceKey,
         [`${where} with a thread`, open, shut, [...checks, 'viewFits', 'fitsOnce', 'threadRoom', 'runsFit']],
         // the chooser, from the page's line
         [

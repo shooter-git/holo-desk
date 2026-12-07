@@ -823,6 +823,28 @@ key can't be read on the way: https, or this computer, as for the agent's keys):
 | `POST /api/speech/transcribe` `?engine=` | a WAV, FLAC or AIFF as `application/x-holo-audio`, at most 64 MB | `{segments:[{start, end, text}], timing, words?, sounds?, engine, ms, seconds}`, by the engine chosen (or the one asked). 400 `not-audio`, `bad-engine`; 409 `no-runner`, `old-runner`, `not-set-up`, `installing`, `unsupported` (the engine), `no-key` (a service with no key kept), `key-refused`, `no-credit`, `busy`, `too-big` (a service's refusal), `runner-gone`, `failed` (the runner's or the service's own words); 504 `quiet` past the engine's limit and 30 s more (a service: 150 s a stretch and the recording's length). |
 | `GET /api/speech/audio/:token` **open** | | The recording handed to the runner, as a mono 16-bit WAV: its 128-bit token good once, for a minute (404 after). |
 
+**Settings › Agent › Voice** (`VoiceSettings.tsx`, what each line says in `voice-rows.ts`), under the
+agent's other settings, laid out as the harnesses are: a line each for **On this computer** (HO[LO]'s own
+engine), **OpenAI** and **ElevenLabs**, with what picks it (the one chosen is lit and says **In use**),
+its name, at its end the one thing that matters, and an arrow that opens it (the one in use starts so).
+Over them, a line saying that a melody hummed in a request is read on HO[LO]'s computer, whichever is
+picked; and when there's no runner, or one older than speech to text, that, with what to do.
+- **On this computer** ends with **Set up**, asked first ("Download the speech engine and its model to
+  HO[LO]'s computer (about 705 MB) and keep them there?"); then, while it downloads, a small bar, how far
+  (in words alone on a phone) and **Stop**, with the step under the line; **Carry on** for a download
+  stopped part way, the last one's failure under it; **Ready**, and opened, the room it takes and
+  **Remove** (asked first); or **Can't run here**, and why, where it can't (it can't be picked). Opened, it
+  says what it is (the model on the engine, 25 European languages) and that what's said goes nowhere else,
+  and, on a computer with less than 3 GB of memory, that the engine holds about 1 GB while it works.
+- **A service** ends with **Add a key** (it can't be picked without one) or its key by its last four
+  characters. Opened: what it does with a take, what's sent to it, a link to its prices, and its key with
+  **Replace** and **Remove** (asked first). The key goes in the same field as a harness's (not a password
+  field, shown as dots), with where the service makes keys, from a page that came over https or from
+  HO[LO]'s own computer; elsewhere, or to a runner that reaches the server where a key could be read on
+  the way, it says to add it on HO[LO]'s computer instead (`holo speech key set SERVICE`).
+- It's read when Settings opens, every second while the engine downloads, and for a little while after a
+  key is handed over, until the runner says it kept it.
+
 **The terminal.** `holo speech` (status: the engine, the keys kept, what's chosen), `holo speech install`
 (Ctrl C stops it, to carry on later), `holo speech remove`, `holo speech key set|remove openai|elevenlabs`
 (asked for and never shown, or piped in) and `holo speech words FILE [--via SERVICE] [--json]` work on this

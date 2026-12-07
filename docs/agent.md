@@ -1969,8 +1969,11 @@ as one batch, one undo step with the rest of the request (`addFile`, `addTrack`,
     slides) and breaths left out. Then `analyzePerformance` reads its tempo, meter, pickup, key and
     grid, with the song's meter where it goes as the only meter and, for `tempo:'keep'`, the song's
     tempo there as a hint (`bpm`: a prior of −0.6·(log₂(q/hint))²/2 on each reading, which settles twice,
-    half, 3:2 or 2:3 the speed and moves nothing the timing doesn't have). A meter the reading doesn't
-    know is read again free. Velocities come from each note's level (the loudest 110, 2 a dB below).
+    half, 3:2 or 2:3 the speed and moves nothing the timing doesn't have). Compound time is heard, not
+    assumed: each pulse is also read with three of its eighths as a quarter (the same followed timing,
+    so even notes fit 4/4 as well as 6/8), and a 6/8, 9/8 or 12/8 reading with nothing inside its beats
+    weighs up to 0.06 less, none of that once a quarter of its onsets fall inside one: eight even notes
+    are quarters in 4/4, a jig stays 6/8. A meter the reading doesn't know is read again free. Velocities come from each note's level (the loudest 110, 2 a dB below).
   - Each note goes `quantize` percent (100 when unsaid) of the way from where it was sung (along the
     reading's tempo) to its place on the reading's grid (`placed`), each ending by the next one's start.
   - `transpose`: `key` (the default) moves it into the song's key where it goes (`keyMove`,

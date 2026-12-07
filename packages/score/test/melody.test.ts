@@ -178,6 +178,19 @@ describe('reading a sung line', () => {
     }
   });
 
+  it('hears even notes as quarters in 4/4, not dotted quarters in 6/8 at half again the speed', () => {
+    // (eight even notes fit both: compound time needs notes inside its beats to show it, and the 6/8
+    // pulse's own timing is read with its beat as a quarter too, so the two are weighed on equal terms)
+    const even = part('c5:1 d5:1 e5:1 f5:1 | g5:1 f5:1 e5:1 d5:1', fourFour(0));
+    for (const bpm of [80, 100, 120])
+      for (let seed = 1; seed <= 40; seed++) {
+        const r = readMelody(sing(even, bpm, { seed, tuning: -25, breaths: false }));
+        const said = `${bpm} bpm, sung the ${seed}th way: ${r.meter?.time} at ${r.tempo?.quarterBpm}`;
+        expect(r.meter?.time, said).toBe('4/4');
+        expect(Math.abs((r.tempo?.quarterBpm ?? 0) / bpm - 1), said).toBeLessThan(0.05);
+      }
+  });
+
   it('weighs only the song’s meter when told it', () => {
     const r = readMelody(sing(waltz, 108), { meter: '4/4' });
     expect(r.meter?.time).toBe('4/4');

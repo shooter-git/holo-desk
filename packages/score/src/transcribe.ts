@@ -16,7 +16,8 @@
  *   onsets sit on its grid, how many fall on its strong beats, whether the loud, long, low and full
  *   onsets are the ones on strong beats, how few notes are held across a stronger beat than the one
  *   they start on, and whether long notes (phrase ends) come a whole number of bars apart. Beats
- *   near 100 a minute and the common meters are gently preferred.
+ *   near 100 a minute and the common meters are gently preferred; compound time needs notes inside its
+ *   beats to show them dividing in three (eight even notes are quarters in 4/4).
  * - The key. Krumhansl and Kessler's major and minor profiles against how long each pitch class
  *   sounds.
  *
@@ -661,7 +662,11 @@ const where = (track: Track, time: number) => placeOf(track.ticks, time) + track
 
 /** A pulse followed from the first onset, on the eighths or a sixteenth off them: whichever more onsets sit on. */
 function trackOf(times: Float64Array, u: number): Track {
-  const ticks = smoothMap(times, follow(times, u));
+  return trackOn(times, smoothMap(times, follow(times, u)));
+}
+
+/** The onsets placed on a map of eighths, a sixteenth off them when more sit there. */
+function trackOn(times: Float64Array, ticks: Float64Array): Track {
   const pos = times.map((t) => placeOf(ticks, t));
   let on = 0;
   let off = 0;
@@ -671,6 +676,27 @@ function trackOf(times: Float64Array, u: number): Track {
   }
   const shift = off > on + 1e-9 ? 0.5 : 0;
   return { ticks, shift, pos: shift ? pos.map((p) => p + shift) : pos };
+}
+
+/**
+ * The same timing with each eighth half again as long: a pulse heard in compound time (three eighths to
+ * the beat) read again with its beat as a quarter. Its eighths come from the same followed map, so the
+ * simple reading of a line of even notes fits exactly as well as the compound one, and the two are
+ * weighed on equal terms (following a pulse anew at that speed can drift and lose it).
+ */
+function threeHalves(times: Float64Array, track: Track): Track | null {
+  const map = track.ticks;
+  const last = map.length - 1;
+  const n = Math.floor(last / 1.5) + 1;
+  if (n < 2) return null;
+  const ticks = new Float64Array(n);
+  for (let k = 0; k < n; k++) {
+    const x = k * 1.5;
+    const i = Math.min(Math.floor(x), last - 1);
+    const a = map[i] as number;
+    ticks[k] = a + ((map[i + 1] as number) - a) * (x - i);
+  }
+  return trackOn(times, ticks);
 }
 
 // ---- the grid ----
@@ -793,6 +819,16 @@ function phrasing(long: readonly number[], q: Float64Array, def: MeterDef): numb
   return hits / (long.length - 1) - 1 / def.beats.length;
 }
 
+/**
+ * Compound time is heard, not assumed: a reading in 6/8, 9/8 or 12/8 whose onsets all fall on its beats
+ * (nothing inside one, so nothing shows the beat dividing in three) weighs this much less, and less of it
+ * as more onsets fall inside the beats, none once `DIVIDED` of them do. Eight even notes are then quarters
+ * in 4/4, as a musician writes them, not dotted quarters in 6/8 at half again the speed; a jig, whose
+ * beats are full of eighths, is 6/8 as before.
+ */
+const UNDIVIDED = 0.06;
+const DIVIDED = 0.25;
+
 /** A reading's weight: `tempo` is its tempo's preference (the general one, or a hint's). */
 function score(
   levels: Levels,
@@ -812,12 +848,14 @@ function score(
   let sumMM = 0;
   let sumMA = 0;
   let sync = 0;
+  let withinBeats = 0;
   for (let i = 0; i < n; i++) {
     let r = ((snap.six[i] as number) + shift) % len;
     if (r < 0) r += len;
     const m = at[r] as number;
     sumM += m;
     sumB += onBeat[r] as number;
+    if ((onBeat[r] as number) < 1) withinBeats++;
     sumMM += m * m;
     sumMA += m * (accents[i] as number);
     // a note held across a stronger place than its own (until the next onset)
@@ -832,6 +870,7 @@ function score(
   const corr = varM > 1e-9 ? Math.max(-2, Math.min(2, sumMA / n / Math.sqrt(varM))) : 0;
   // a pickup is common, but needs the evidence: a little against it, more the longer it is
   const pickup = offset > 0 ? -0.03 - (0.1 * offset) / def.units : 0;
+  const undivided = def.beat === 3 ? UNDIVIDED * Math.max(0, 1 - withinBeats / n / DIVIDED) : 0;
   return (
     1.0 * snap.fit +
     1.0 * (sumB / n) +
@@ -841,6 +880,7 @@ function score(
     tempo +
     def.prior +
     pickup -
+    undivided -
     0.15 * snap.triplets
   );
 }
@@ -1065,8 +1105,7 @@ export function analyzePerformance(played: readonly PlayedNote[], options: Analy
   const tracks: Track[] = [];
   const snaps: { straight: Snap; simple: [Snap, Snap] }[] = [];
   const units: number[] = [];
-  for (const u of pulses(onsets)) {
-    const track = trackOf(times, u);
+  const add = (track: Track, u: number) => {
     // the average eighth, from the first onset to the last
     const rough = snapStraight(track.pos, u);
     const span = (rough.q[rough.q.length - 1] as number) - (rough.q[0] as number);
@@ -1074,6 +1113,13 @@ export function analyzePerformance(played: readonly PlayedNote[], options: Analy
     tracks.push(track);
     snaps.push({ straight: snapStraight(track.pos, unit), simple: snapSimple(track.pos, unit) });
     units.push(unit);
+  };
+  for (const u of pulses(onsets)) {
+    const track = trackOf(times, u);
+    add(track, u);
+    // (and its compound beat read as a quarter)
+    const slower = threeHalves(times, track);
+    if (slower) add(slower, u * 1.5);
   }
   // a pulse the onsets sit far worse on than the best isn't weighed further
   const bestFit = Math.max(...snaps.map((x) => Math.max(x.straight.fit, x.simple[0].fit, x.simple[1].fit)));

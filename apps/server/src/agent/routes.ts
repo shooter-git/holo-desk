@@ -775,7 +775,7 @@ export function agentRoutes(
       key: made ? made.publicKey.toString('base64url') : null,
       mode: row?.mode ?? 'off',
       ...(row ? { endpoint: row.endpoint } : {}),
-      unseen: agentStore.unseen(device),
+      unseen: agentStore.badge(device),
     };
   };
   app.get(
@@ -803,14 +803,15 @@ export function agentRoutes(
       return pushView(device);
     }, true),
   );
-  // a song's conversation was seen on this device: its replies are unseen on no device now
+  // a song's conversation was seen on this device: its replies are unseen on no device now (every
+  // device's dot for it goes)
   app.post(
     '/api/agent/seen',
     forDevice(async (req, _reply, device) => {
       const project = body(req).project;
       if (typeof project !== 'string' || !ID.test(project)) throw bad('project is a song’s id');
-      agentStore.seenSong(project);
-      return { unseen: agentStore.unseen(device) };
+      theJobs.seen(project);
+      return { unseen: agentStore.badge(device) };
     }),
   );
 

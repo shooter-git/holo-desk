@@ -74,8 +74,8 @@ function pressable(open: () => void) {
 }
 
 /**
- * A song's icon in the list. With the agent on: a ring in its place while a request of this device's
- * works on the song, and a dot on it while that request's reply hasn't been read.
+ * A song's icon in the list. With the agent on: a ring in its place while a request works on the
+ * song, and a dot on it while that request's reply hasn't been read, whichever device asked.
  */
 function SongIcon({ sign }: { sign: 'busy' | 'done' | undefined }) {
   if (!sign) return <FileMusic size={16} className="muted" />;
@@ -156,7 +156,7 @@ export function SongGroups({
   const [artist, setArtist] = useState('');
   const [album, setAlbum] = useState('');
   const folds = useApp((s) => s.songFolds);
-  // this device's requests to the agent, by song: at work, or replied to and not read
+  // the requests to the agent, by song, whichever device asked: at work, or replied to and not read
   const signs = songSigns(useAgent((a) => a));
   if (rows === null) return <div className="list-item muted">Loading…</div>;
   const groups = groupSongs(rows, creations);

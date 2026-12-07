@@ -692,9 +692,14 @@ export class Jobs implements AgentHooks {
     for (const row of this.o.agentStore.unfinishedTurns()) {
       const extra = parseExtra(row.extra);
       if (row.state !== 'awaiting') {
-        const next: TurnExtra = { ...extra, error: RESTARTED, stop: { why: 'interrupted' }, finished: Date.now() };
+        const finished = Date.now();
+        const next: TurnExtra = { ...extra, error: RESTARTED, stop: { why: 'interrupted' }, finished };
         this.o.agentStore.updateTurn(row.job, { state: 'failed', extra: JSON.stringify(next) });
         this.o.threads.addEventTo(row.thread, { action: 'failed', label: RESTARTED, at: Date.now() });
+        // (why it stopped waits to be read, as any reply does: on every device, until one shows it; one
+        // of a conversation started over since has nowhere to be read)
+        if (row.project && row.device && row.current === 1)
+          this.o.agentStore.addUnseen(row.job, row.device, row.project, finished);
         this.orphans.add(row.job);
         // (it carries on by itself, once, when what it needs is back)
         if (row.project && row.device && row.current === 1) this.toCarryOn(row.job, row.project, row.device);
@@ -728,6 +733,8 @@ export class Jobs implements AgentHooks {
         this.pend(row.project, { job: row.job, device: row.device, since: Date.now(), until });
       else this.setWait(row.job, null);
     }
+    // the replies waiting to be read that have nowhere to be (kept before a start-over let them go)
+    this.o.agentStore.pruneUnseen();
   }
 
   /**
@@ -757,6 +764,15 @@ export class Jobs implements AgentHooks {
     // (its run saves no more: a studio back on it is at the song as it is, read as saved; an ended
     // job, kept a while, holds no songs)
     if (job.away) job.away.recent = [];
+    // its reply waits until a device shows the song's conversation: every device's dot, the asker's
+    // badge (kept before the studio showing it can say it's seen it). One stopped leaves none to read;
+    // one whose song went to the bin as it worked has nowhere to be read: the dot the studios just took
+    // for it (told how it ended, above) goes
+    if (job.view.state !== 'cancelled') {
+      if (this.o.store.row(job.view.project))
+        this.o.agentStore.addUnseen(job.view.id, job.view.device, job.view.project, job.view.finished ?? Date.now());
+      else this.o.live.toDevices({ type: 'agent-seen', project: job.view.project });
+    }
     // done: the next request that waits on its song starts (after the listeners below have heard).
     // Failed or stopped, or waiting for an OK: what waits behind it is held or waits on (`tell` has
     // the studios that list it read how it stands)
@@ -1732,9 +1748,63 @@ export class Jobs implements AgentHooks {
   /** A song's conversation was started over: what waited on it doesn't, and its studios read it again. */
   startedOver(project: string): void {
     this.callOff(project);
-    // (what waited on it was said in that conversation)
+    // (what waited on it was said in that conversation, and so was a reply waiting to be read: every
+    // studio lets that conversation's requests go, whichever song it has open)
     this.o.agentStore.clearQueue(project);
+    this.o.live.toDevices({ type: 'agent-reset', project });
+    this.seen(project);
     this.toldThread(project);
+  }
+
+  /**
+   * A song's replies were seen (its conversation shown on a device), or have nowhere to be read (started
+   * over, the song in the bin): unseen on no device now, and every device's dot for it goes.
+   */
+  seen(project: string): void {
+    this.o.agentStore.seenSong(project);
+    this.o.live.toDevices({ type: 'agent-seen', project });
+  }
+
+  /**
+   * How every song stands with the agent, as a studio on an allowed device is told on connecting
+   * (`agent-signs`): the requests at work, whichever device asked, and the songs with a reply no device
+   * has seen, each with the request that replied. What changes after comes as it happens, in order on
+   * the same channel (`agent-status`, `agent-seen`).
+   */
+  signs(): { jobs: JobView[]; unseen: string[] } {
+    const jobs = new Map<string, JobView>();
+    for (const job of this.jobs.values()) if (isLive(job)) jobs.set(job.view.id, job.view);
+    const unseen: string[] = [];
+    for (const row of this.o.agentStore.unseenSongs()) {
+      // (a song in the bin, or gone, has no reply left to read)
+      if (!this.o.store.row(row.project)) continue;
+      unseen.push(row.project);
+      if (jobs.has(row.job)) continue;
+      // the request as it's held here, else as its conversation kept it (HO[LO] restarted since)
+      const view = this.jobs.get(row.job)?.view ?? this.keptView(row.job, row.project, row.device);
+      if (view) jobs.set(view.id, view);
+    }
+    return { jobs: [...jobs.values()], unseen };
+  }
+
+  /** A request no longer held here, as its conversation's turn kept it (null: none such). */
+  private keptView(id: string, project: string, device: string): JobView | null {
+    const row = this.o.agentStore.turn(id);
+    if (!row) return null;
+    const extra = parseExtra(row.extra);
+    return turnView(
+      row,
+      extra,
+      project,
+      row.device ?? device,
+      extra.harness ?? this.o.threads.get(row.thread)?.harness,
+    );
+  }
+
+  /** A studio on an allowed device said hello: how every song stands with the agent (`signs`). */
+  hello(client: LiveClient): void {
+    if (!this.o.agentStore.settings().enabled) return;
+    this.o.live.sendTo(client, { type: 'agent-signs', ...this.signs(), now: Date.now() });
   }
 
   /** A failed turn that can still be carried on by the device that asked: its conversation's last (else a refusal). */
@@ -2093,17 +2163,20 @@ export class Jobs implements AgentHooks {
   }
 
   /**
-   * The studios that hear how a job goes: the requester's, and allowed devices with its song open. It
-   * says the host's time too, so a studio counts how long a job has worked on the host's clock.
+   * The studios that hear how a job goes: the requester's, and allowed devices with its song open, at
+   * each word; every other allowed device as it starts, stops working or ends (for the ring and dot in
+   * the Songs dialog and on the bar's button, whichever device asked). It says the host's time too, so
+   * a studio counts how long a job has worked on the host's clock.
    */
   private tell(job: AgentJob): void {
+    const changed = this.toldAs.get(job) !== job.view.state;
     this.o.live.toDevices(
       { type: 'agent-status', job: job.view, now: Date.now() },
-      (c) => c.device === job.view.device || c.state?.project === job.view.project,
+      (c) => changed || c.device === job.view.device || c.state?.project === job.view.project,
     );
     // how a job stands decides how what waits behind it does (going on, held, waiting for an OK): as
     // it changes, the studios that list what waits read it again
-    if (this.toldAs.get(job) === job.view.state) return;
+    if (!changed) return;
     this.toldAs.set(job, job.view.state);
     if (this.o.agentStore.queue(job.view.project).length) this.toldThread(job.view.project);
   }
@@ -2449,6 +2522,8 @@ export class Jobs implements AgentHooks {
   /** The agent was turned on: the runners look for the harnesses. */
   turnedOn(): void {
     for (const runner of this.o.live.agentRunners()) this.o.live.sendTo(runner, { type: 'agent-on' });
+    // and the open studios on allowed devices hear how the songs stand (replies left unread before it was off)
+    for (const studio of this.o.live.studios()) if (studio.device) this.hello(studio);
   }
 
   /**
@@ -3255,6 +3330,39 @@ function turnExtra(job: AgentJob): string {
 }
 
 /**
+ * A request as its conversation's turn kept it: the job's view, as the studios were told it (a job's
+ * news stands for its turn in a studio's conversation, so nothing of the turn is left out). Why it
+ * didn't go on is said as the turn says it (`threads.view`).
+ */
+function turnView(row: TurnRow, extra: TurnExtra, project: string, device: string, harness?: HarnessId): JobView {
+  return {
+    id: row.job,
+    project,
+    device,
+    state: row.state as JobState,
+    request: row.request,
+    ...(row.reply !== null ? { reply: row.reply } : {}),
+    ...(row.label !== null ? { label: row.label } : {}),
+    ...(extra.permission ? { permission: extra.permission as Permission } : {}),
+    ...(extra.brief ? { brief: extra.brief } : {}),
+    ...(extra.briefWarnings ? { briefWarnings: extra.briefWarnings } : {}),
+    ...(extra.view ? { view: extra.view } : {}),
+    ...(extra.go ? { go: extra.go } : {}),
+    ...(extra.error ? { error: extra.error } : {}),
+    started: extra.started ?? row.at,
+    ...(extra.finished !== undefined ? { finished: extra.finished } : {}),
+    ...(extra.title !== undefined ? { title: extra.title } : {}),
+    ...(harness ? { harness } : {}),
+    ...(extra.model ? { model: extra.model } : {}),
+    ...(extra.effort ? { effort: extra.effort } : {}),
+    ...(extra.auth === 'key' ? { auth: 'key' as const } : {}),
+    ...(extra.stop ? { stop: extra.stop } : {}),
+    ...(extra.continues ? { continues: extra.continues } : {}),
+    ...(extra.wait && row.state === 'failed' ? { wait: extra.wait } : {}),
+  };
+}
+
+/**
  * A job as it was when HO[LO] stopped, from its turn: what `permit` and the studios need of one that
  * waits for a click (it has no runner, no token and no clock: its turn was over).
  */
@@ -3266,28 +3374,7 @@ function jobFromTurn(
   harness: HarnessId,
 ): AgentJob {
   return {
-    view: {
-      id: row.job,
-      project,
-      device,
-      state: 'awaiting',
-      request: row.request,
-      ...(row.reply !== null ? { reply: row.reply } : {}),
-      ...(row.label !== null ? { label: row.label } : {}),
-      ...(extra.permission ? { permission: extra.permission as Permission } : {}),
-      ...(extra.brief ? { brief: extra.brief } : {}),
-      ...(extra.briefWarnings ? { briefWarnings: extra.briefWarnings } : {}),
-      ...(extra.view ? { view: extra.view } : {}),
-      ...(extra.go ? { go: extra.go } : {}),
-      started: extra.started ?? row.at,
-      ...(extra.finished !== undefined ? { finished: extra.finished } : {}),
-      ...(extra.title !== undefined ? { title: extra.title } : {}),
-      harness,
-      ...(extra.model ? { model: extra.model } : {}),
-      ...(extra.effort ? { effort: extra.effort } : {}),
-      ...(extra.auth === 'key' ? { auth: 'key' as const } : {}),
-      ...(extra.continues ? { continues: extra.continues } : {}),
-    },
+    view: { ...turnView(row, extra, project, device, harness), state: 'awaiting' },
     thread: row.thread,
     harness,
     model: extra.model ?? '',

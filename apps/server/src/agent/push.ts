@@ -297,10 +297,10 @@ export interface NotifyOptions {
 }
 
 /**
- * Sends the notices (jobs.onJobEnd). Each ending of a request on a device with notices on is kept as
- * unseen (its badge), unless it was cancelled; then, when the device's mode wants one, the notice goes,
- * unless HO[LO] is in front on that device (`inFront`). It runs on its own, and nothing it meets is
- * the job's trouble.
+ * Sends the notices (jobs.onJobEnd). A request that ended, unless it was cancelled, is already kept as
+ * unseen (Jobs, for every device's dot, and the asker's badge counts it); when the asking device has
+ * notices on and its mode wants one, the notice goes, unless HO[LO] is in front on that device
+ * (`inFront`). It runs on its own, and nothing it meets is the job's trouble.
  */
 export class Notify {
   private readonly o: NotifyOptions;
@@ -326,14 +326,12 @@ export class Notify {
     while (this.sending.size) await Promise.all([...this.sending]);
   }
 
-  /** A job ended: kept as unseen, and its notice sent if one is due. Never throws. */
+  /** A job ended (kept as unseen already, by Jobs): its notice sent if one is due. Never throws. */
   ended(job: JobView): void {
     try {
       if (job.state !== 'done' && job.state !== 'failed' && job.state !== 'awaiting') return;
       const sub = this.o.agentStore.push(job.device);
       if (!sub) return;
-      // (kept now, before the studio that shows it can say it's seen it)
-      this.o.agentStore.addUnseen(job.id, job.device, job.project, job.finished ?? Date.now());
       const n = notice(job, sub.mode, this.o.title(job.project) ?? '');
       if (!n) return;
       this.go(sub, () => ({ ...n, unseen: this.o.agentStore.unseen(sub.device) }), topic(n.project));

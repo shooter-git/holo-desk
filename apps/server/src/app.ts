@@ -448,6 +448,8 @@ export async function buildApp(
     // its recordings and its scans go with it
     rmSync(audioDir(req.params.id), { recursive: true, force: true });
     scans.removeFor(req.params.id);
+    // a reply waiting on it has nowhere to be read: no device's dot for it stays
+    agent.jobs.seen(req.params.id);
     // the studios with it open open another (an empty one)
     live.tell({ type: 'binned', project: req.params.id, title }, req.params.id);
     return { ok: true };

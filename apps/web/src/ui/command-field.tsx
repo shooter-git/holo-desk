@@ -252,7 +252,7 @@ export function useCommandField({ mode }: { mode: FieldMode }): CommandFieldStat
       project,
       scan: app.scanView?.id ?? null,
       busy,
-      // this device's requests on other songs: each a row that opens its song at it
+      // the requests on other songs, whichever device asked: each a row that opens its song at it
       elsewhere: songRequests(a, project),
     },
     {

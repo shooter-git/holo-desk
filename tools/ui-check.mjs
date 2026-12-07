@@ -812,8 +812,9 @@ function voiceStripFits() {
 
 /**
  * A voice request to look over: its words in the field with each `[melody k]`, three chips (the take and
- * two melodies, each melody's with a button to hear it), and every chip, the paperclip (a touch screen)
- * and the mic whole inside the field, none over another.
+ * two melodies, each melody's with a button to hear it) in a row of their own over the words, lined up
+ * with them, the words with most of the field's width; every chip, the paperclip (a touch screen) and the
+ * mic whole inside the field, none over another.
  */
 function voiceReviewFits() {
   const out = [];
@@ -826,6 +827,15 @@ function voiceReviewFits() {
   if (chips.length !== 3) out.push(`the field has ${chips.length} chips, not 3`);
   for (const k of [1, 2])
     if (!field.querySelector(`button[aria-label="Hear Melody ${k}"]`)) out.push(`Melody ${k} can’t be heard`);
+  // the chips over the words, the first lined up with them; the words not squeezed beside them
+  const text = field.querySelector('textarea')?.getBoundingClientRect();
+  if (text) {
+    if (chips.some((c) => c.getBoundingClientRect().bottom > text.top + 1)) out.push('a chip isn’t over the words');
+    const first = chips[0]?.getBoundingClientRect();
+    if (first && Math.abs(first.left - text.left) > 2) out.push('the chips aren’t lined up with the words');
+    if (text.width < box.width / 2)
+      out.push(`the words have ${Math.round(text.width)} px of the field’s ${Math.round(box.width)}`);
+  }
   const parts = [...field.querySelectorAll('.att, .att-add')];
   const named = (el) => `“${(el.textContent.trim() || el.getAttribute('aria-label') || el.className).slice(0, 30)}”`;
   for (const el of [...parts, ...field.querySelectorAll('.att > *')]) {

@@ -746,8 +746,9 @@ export function useCommandField({ mode }: { mode: FieldMode }): CommandFieldStat
 }
 
 /**
- * The field: the slash, the files going with the request, then what's typed. In the bar one line; in
- * the page (`multiline`), it grows with the words to six lines and then scrolls.
+ * The field: the slash, then what's typed, with the files going with the request in a row of their own
+ * over the words (lined up with them, wrapping as they need). In the bar one line; in the page
+ * (`multiline`), it grows with the words to six lines and then scrolls.
  *
  * On a touch screen, with the agent on, a button at its end picks files to go with the request: there
  * nothing can be dropped on the field, and little can be pasted. It opens the device's own chooser (a
@@ -821,40 +822,45 @@ export function CommandField({
   return (
     <div className={`field${f.chips.length ? ' has-chips' : ''}`}>
       <Slash />
-      {f.chips.map((c) => {
-        const Icon = CHIP_ICON[c.kind];
-        const name = c.name.split(' · ')[0] ?? c.name;
-        const playing = hear.playing === c.key;
-        return (
-          <span key={c.key} className="att" title={c.name}>
-            {c.hear ? (
-              <button
-                type="button"
-                className="att-play"
-                aria-label={`${playing ? 'Stop' : 'Hear'} ${name}`}
-                aria-pressed={playing}
-                onClick={() => (c.hear ? hear.toggle(c.key, c.hear) : undefined)}
-              >
-                {playing ? <Square aria-hidden="true" /> : <Play aria-hidden="true" />}
-              </button>
-            ) : (
-              <Icon aria-hidden="true" />
-            )}
-            <span className="att-name">{c.name}</span>
-            <button
-              type="button"
-              className="att-x"
-              aria-label={`Take ${name} off`}
-              onClick={() => {
-                if (playing) hear.stop();
-                f.takeOff(c.key);
-              }}
-            >
-              <X aria-hidden="true" />
-            </button>
-          </span>
-        );
-      })}
+      {/* the files going with it: a row of their own over the words, which keep their line */}
+      {f.chips.length > 0 && (
+        <div className="field-chips">
+          {f.chips.map((c) => {
+            const Icon = CHIP_ICON[c.kind];
+            const name = c.name.split(' · ')[0] ?? c.name;
+            const playing = hear.playing === c.key;
+            return (
+              <span key={c.key} className="att" title={c.name}>
+                {c.hear ? (
+                  <button
+                    type="button"
+                    className="att-play"
+                    aria-label={`${playing ? 'Stop' : 'Hear'} ${name}`}
+                    aria-pressed={playing}
+                    onClick={() => (c.hear ? hear.toggle(c.key, c.hear) : undefined)}
+                  >
+                    {playing ? <Square aria-hidden="true" /> : <Play aria-hidden="true" />}
+                  </button>
+                ) : (
+                  <Icon aria-hidden="true" />
+                )}
+                <span className="att-name">{c.name}</span>
+                <button
+                  type="button"
+                  className="att-x"
+                  aria-label={`Take ${name} off`}
+                  onClick={() => {
+                    if (playing) hear.stop();
+                    f.takeOff(c.key);
+                  }}
+                >
+                  <X aria-hidden="true" />
+                </button>
+              </span>
+            );
+          })}
+        </div>
+      )}
       {multiline ? (
         <textarea ref={box} rows={1} {...common} onChange={(e) => f.setQuery(e.target.value)} />
       ) : (

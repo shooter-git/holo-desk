@@ -835,11 +835,14 @@ const SCENARIOS = {
     await field(desk).waitFor();
     const clip = desk.locator('.talk-page').getByRole('button', { name: 'Attach a file' });
     await clip.waitFor();
-    await field(desk).focus();
-    await desk.keyboard.press('Tab');
-    if (!(await clip.evaluate((el) => el === document.activeElement)))
-      throw new Error('Tab from the field doesn’t reach the paperclip');
-    const [picked] = await Promise.all([desk.waitForEvent('filechooser'), desk.keyboard.press('Enter')]);
+    // (the field takes the keys back as the song's conversation comes in: tried again until that's done)
+    await until('Tab from the field doesn’t reach the paperclip', async () => {
+      await field(desk).focus();
+      await desk.keyboard.press('Tab');
+      return clip.evaluate((el) => el === document.activeElement);
+    });
+    // (Enter pressed on the paperclip itself, so nothing taking the keys in between sends it to the field)
+    const [picked] = await Promise.all([desk.waitForEvent('filechooser'), clip.press('Enter')]);
     if (!picked.isMultiple()) throw new Error('a computer’s chooser takes one file only');
     await picked.setFiles(files);
     await until(

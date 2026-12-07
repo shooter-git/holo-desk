@@ -120,6 +120,44 @@ describe('holo voice', () => {
     );
   });
 
+  it('records the take in the studio with --record, and keeps it beside the melody with --out', async () => {
+    const take_ = readFileSync(take());
+    const out = mkdtempSync(join(tmpdir(), 'holo-voice-cli-'));
+    made.push(out);
+    const asked: number[] = [];
+    const r = await run(['--record', '--seconds', '9', '--out', out, '--json'], {
+      record: async (seconds) => {
+        asked.push(seconds);
+        return new Uint8Array(take_);
+      },
+    });
+    expect(asked).toEqual([9]);
+    // (what's said of the recording goes apart from what --json prints)
+    expect(r.errors).toEqual(['Recording in the studio for 9 s: speak, hum the melody, and press Stop there.']);
+    const said = JSON.parse(r.lines[0] ?? '');
+    expect(said.melodies).toHaveLength(1);
+    expect(said.melodies[0].file).toBe(join(out, 'Melody 1.wav'));
+    expect(readFileSync(join(out, 'Take.wav'))).toEqual(take_);
+    // until Stop: no seconds asked
+    await run(['--record'], {
+      record: async (seconds) => {
+        asked.push(seconds);
+        return new Uint8Array(take_);
+      },
+    });
+    expect(asked).toEqual([9, 0]);
+    expect((await run(['--record', '--seconds', '0'], { record: async () => new Uint8Array(take_) })).errors).toEqual([
+      '--seconds is a whole number from 1 to 120',
+    ]);
+    // the studio couldn't: its words
+    const refused = await run(['--record'], {
+      record: async () => {
+        throw new Error('The take was thrown away in the studio');
+      },
+    });
+    expect(refused.errors.at(-1)).toBe('The take was thrown away in the studio');
+  });
+
   it('refuses what isn’t a recording, and an engine that isn’t one', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'holo-voice-cli-'));
     made.push(dir);

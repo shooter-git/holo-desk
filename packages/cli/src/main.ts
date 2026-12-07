@@ -394,6 +394,9 @@ Files and creations
   holo voice FILE [--via ENGINE] [--out DIR] [--json]
                                       a voice request's take split into its words (with [melody 1]… where
                                       each was sung) and its melodies, kept with --out for holo import --as notes
+  holo voice --record [--seconds N] [the same]
+                                      the take recorded in the open studio first (its bar records until Stop
+                                      there, or N seconds), then split here
   holo render-audio [--session FILE] [--out FILE.wav] [--rate 44100] [--format float|24] [--from 9 --to 17]
                     [--no-finish] [--no-loop] [--all-samples] [--stems [--by stacks] --out DIR|FILE.zip]
                                       the song rendered headless by HO[LO]'s engine, exactly as the studio
@@ -1340,7 +1343,26 @@ async function main(): Promise<void> {
     case 'voice': {
       // a voice request's take split into its words and its melodies, here
       const { voiceCommand } = await import('./voice-cli.ts');
-      process.exitCode = await voiceCommand(argv);
+      process.exitCode = await voiceCommand(argv, {
+        // --record: the open studio records the take, and it comes here as a WAV
+        record: async (seconds) => {
+          let res: Response;
+          try {
+            res = await fetch(`${BASE}/api/live/voice`, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify(seconds ? { seconds } : {}),
+            });
+          } catch {
+            throw new Error(`HO[LO] isn't answering at ${BASE}. ${startHolo(installKind())}`);
+          }
+          if (!res.ok) {
+            const said = (await res.json().catch(() => null)) as { error?: string } | null;
+            throw new Error(said?.error ?? `The studio didn’t record (${res.status})`);
+          }
+          return new Uint8Array(await res.arrayBuffer());
+        },
+      });
       return;
     }
 

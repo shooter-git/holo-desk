@@ -78,6 +78,7 @@ import {
 import { hostDevicesRoutes } from './host-devices.ts';
 import { sweepRenders } from './host-renders.ts';
 import { Live, NO_ANSWER, type RenderJob } from './live.ts';
+import { liveVoiceRoutes } from './live-voice.ts';
 import { NetworkMidi } from './network-midi.ts';
 import { omrRoutes } from './omr.ts';
 import { PackHashes } from './pack-hashes.ts';
@@ -1496,6 +1497,9 @@ export async function buildApp(
     if (!editor) return reply.code(409).send({ error: 'No studio is open' });
     return live.request(editor, { type: 'open', project: req.body.project });
   });
+
+  // `holo voice --record`: a take recorded in the open studio, for the terminal
+  liveVoiceRoutes(app, live);
 
   app.get<{ Querystring: { seconds?: string } }>('/api/live/listen', async (req, reply) => {
     if (!live.editor()) return reply.code(409).send({ error: 'No studio is open' });

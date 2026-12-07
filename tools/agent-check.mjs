@@ -49,7 +49,12 @@
 //     (the real note detection; the words from a stand-in for HO[LO]'s own speech engine, installed in
 //     the runner's home), the words come back in the field with [melody 1] where the tune was, the take
 //     and the melody as chips, the melody's to hear; sent, the request imports the melody as notes on a
-//     new track, and one Undo takes it out.
+//     new track, and one Undo takes it out;
+//   - a song started by voice: from Songs › New (thrown away, the empty song goes; spoken and sent, it's
+//     built there at the melody's tempo), and from the bar in another song (the rest of the request
+//     handed on to the new song, which opens);
+//   - a take for the terminal: `holo voice --record` asks the open studio, its bar records ("For the
+//     terminal") and stops by itself, and the terminal splits the take as it does a file.
 //
 //   pnpm build && pnpm agent:check
 //
@@ -521,6 +526,74 @@ const SCENARIOS = {
     await page.locator('.control-bar .btn.title', { hasText: 'Storm' }).first().waitFor();
     if ((await songTracks(id)).join() !== before.join()) throw new Error('the song the request came from changed');
     await page.close();
+  },
+
+  /**
+   * A take for the terminal: `holo voice --record --seconds 9` (the real command, with the runner's home,
+   * where the stand-in speech engine is) asks the open studio; its bar records, saying it's for the
+   * terminal, and stops by itself; the terminal gets the take and splits it: the words, the melody, the
+   * take and the melody kept with --out. The in-app agent has no part in it.
+   */
+  async voiceTerminal({ ctx, id }) {
+    const page = await open(ctx, id);
+    const out = join(scratch, 'voice-terminal');
+    let said = '';
+    let errors = '';
+    const cli = spawn(
+      process.execPath,
+      [...NODE, 'packages/cli/src/main.ts', 'voice', '--record', '--seconds', '9', '--out', out, '--json'],
+      {
+        cwd: root,
+        env: { PATH: process.env.PATH, HOME: join(scratch, 'home'), LANG: 'C.UTF-8', HOLO_URL: base },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    );
+    cli.stdout.on('data', (d) => (said += d));
+    cli.stderr.on('data', (d) => (errors += d));
+    const ended = new Promise((ok) => cli.once('exit', ok));
+    const strip = page.locator('.voice-strip');
+    await strip.locator('.voice-for', { hasText: 'For the terminal' }).waitFor();
+    await strip.locator('.voice-time', { hasText: /^0:0\d \/ 0:09$/ }).waitFor();
+    // (it stops by itself at 9 s)
+    await strip.waitFor({ state: 'detached', timeout: 20_000 });
+    await page.locator('.bar-note', { hasText: 'The take went to the terminal' }).waitFor();
+    const code = await Promise.race([ended, sleep(60_000).then(() => 'still running')]);
+    if (code !== 0) throw new Error(`holo voice --record ended ${code}: ${errors.trim().split('\n').at(-1)}`);
+    const split = JSON.parse(said);
+    if (split.text !== SAID) throw new Error(`the terminal heard “${split.text}”`);
+    // (the tune's eight notes, give or take one: on a busy machine the fake microphone can drop a moment
+    // and split a note in two; `voice` asks for exactly eight)
+    const notes = split.melodies?.[0]?.notes ?? 0;
+    if (split.melodies?.length !== 1 || notes < 7 || notes > 9)
+      throw new Error(`the terminal found ${split.melodies?.length} melodies (${notes} notes)`);
+    for (const f of ['Take.wav', 'Melody 1.wav']) if (!existsSync(join(out, f))) throw new Error(`--out kept no ${f}`);
+    await page.close();
+
+    // a studio with no agent at all (a browser never paired): its bar records for the terminal all the same
+    const bare = await ctx.browser().newContext({ viewport: { width: 1440, height: 900 } });
+    try {
+      const plain = await bare.newPage();
+      await plain.goto(`${base}/?project=${id}`);
+      await plain.getByRole('button', { name: 'Start the studio' }).click();
+      await plain.locator('.track-row').first().waitFor();
+      const again = spawn(
+        process.execPath,
+        [...NODE, 'packages/cli/src/main.ts', 'voice', '--record', '--seconds', '3', '--json'],
+        {
+          cwd: root,
+          env: { PATH: process.env.PATH, HOME: join(scratch, 'home'), LANG: 'C.UTF-8', HOLO_URL: base },
+          stdio: 'ignore',
+        },
+      );
+      const done = new Promise((ok) => again.once('exit', ok));
+      await plain.locator('.bar .voice-strip .voice-for').waitFor();
+      if (await plain.getByRole('button', { name: 'Speak a request' }).count())
+        throw new Error('a studio with no agent offers the mic for requests');
+      const code = await Promise.race([done, sleep(30_000).then(() => 'still running')]);
+      if (code !== 0) throw new Error(`holo voice --record ended ${code} with no agent in the studio`);
+    } finally {
+      await bare.close();
+    }
   },
 
   /**

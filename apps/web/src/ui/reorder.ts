@@ -20,6 +20,11 @@ export interface ReorderList {
   scroll: { get(): number; by(d: number): void };
   /** It was let go at a new index among the items (not called when it lands where it was). */
   onDrop: (index: number) => void;
+  /**
+   * Items it can be dropped onto rather than between (a closed stack's header): held over one's
+   * middle, that item stays where it is, lit, and let go there, `drop` gets it (the item goes back).
+   */
+  onto?: { accepts(el: HTMLElement): boolean; drop(el: HTMLElement): void };
 }
 
 export interface PressOptions {
@@ -93,6 +98,9 @@ function begin(o: ReorderList, start: Point): Drag {
 
   let last = start;
   let to = from;
+  // the item it would be dropped onto, if any (-1: none)
+  let target = -1;
+  const takes = items.map((el, i) => i !== from && !!o.onto?.accepts(el));
   let raf = 0;
   dragging = true;
   // marked with an attribute, not a class: a render (the track selected as it lifts) rewrites the class
@@ -102,6 +110,22 @@ function begin(o: ReorderList, start: Point): Drag {
   const layout = () => {
     const d = Math.max(lo, Math.min(hi, along(last) - along(start) + o.scroll.get() - scroll0));
     to = landing(starts, sizes, from, d);
+    // over the middle of an item that takes a drop: it stays put (not passed), and is lit
+    const center = (starts[from] ?? 0) + d + size / 2;
+    const was = target;
+    target = takes.findIndex((ok, i) => {
+      if (!ok) return false;
+      const at = starts[i] ?? 0;
+      const span = sizes[i] ?? 0;
+      return i > from ? center > at && center < at + span * 0.75 : center < at + span && center > at + span * 0.25;
+    });
+    if (target >= 0) to = target > from ? target - 1 : target + 1;
+    if (was !== target) {
+      const off = items[was];
+      const on = items[target];
+      if (off) off.dataset.reorder = 'shift';
+      if (on) on.dataset.reorder = 'onto';
+    }
     place(o.item, d);
     items.forEach((el, i) => {
       if (i === from) return;
@@ -130,12 +154,13 @@ function begin(o: ReorderList, start: Point): Drag {
   const end = (land: boolean) => {
     cancelAnimationFrame(raf);
     dragging = false;
-    const index = land ? to : from;
+    const onto = land && target >= 0 ? items[target] : undefined;
+    const index = land && !onto ? to : from;
     // it slides into its place (or back to its own), then the list takes its new order
     let offset = 0;
     for (let i = from + 1; i <= index; i++) offset += sizes[i] ?? 0;
     for (let i = index; i < from; i++) offset -= sizes[i] ?? 0;
-    if (!land) for (const el of items) if (el !== o.item) place(el, 0);
+    if (!land || onto) for (const el of items) if (el !== o.item) place(el, 0);
     o.item.dataset.reorder = 'settle';
     place(o.item, offset);
     const finish = () => {
@@ -146,7 +171,8 @@ function begin(o: ReorderList, start: Point): Drag {
         delete el.dataset.reorder;
         place(el, 0);
       }
-      if (index !== from) o.onDrop(index);
+      if (onto) o.onto?.drop(onto);
+      else if (index !== from) o.onDrop(index);
     };
     settling = finish;
     const timer = window.setTimeout(finish, reducedMotion() ? 0 : SETTLE_MS);

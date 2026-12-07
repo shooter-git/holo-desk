@@ -9,9 +9,12 @@ import {
   type Channel,
   DIVISIONS,
   firstBar,
+  type Instrument,
   type MiddleC,
   type Op,
+  type PackLookup,
   type Project,
+  packLookup,
   parsePosition,
   parseProject,
   type Track,
@@ -346,4 +349,16 @@ export function knobValues(
     out[def.id] = v;
   }
   return out;
+}
+
+/** What the installed packs say of a pack instrument (its category), for its colour: fetched only for one. */
+export async function packHints(api: JobApi, instrument: Instrument): Promise<PackLookup | undefined> {
+  if (instrument.type !== 'sampler' && instrument.type !== 'performance') return undefined;
+  return packLookup(await api.packs());
+}
+
+/** The packs' hints for these tracks' colours, fetched only when one of them plays a pack's instrument. */
+export async function tracksHints(api: JobApi, tracks: readonly Track[]): Promise<PackLookup | undefined> {
+  const one = tracks.find((t) => t.instrument.type === 'sampler' || t.instrument.type === 'performance');
+  return one ? packHints(api, one.instrument) : undefined;
 }

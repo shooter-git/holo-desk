@@ -71,6 +71,8 @@ export type BarState = Pick<
   phone: boolean;
   /** Whether the selected track is a kit (its notes can be shown as steps). */
   kit?: boolean;
+  /** Tracks selected along with the selected one (none, where it's left out). */
+  moreTracks?: string[];
   /** Tracks being frozen on the host now, by id (a studio's bar passes it; nothing is, where it's left out). */
   freezing?: AppState['freezing'];
 };
@@ -163,6 +165,9 @@ const song = (s: BarState) => s.project !== null;
 const someNotes = (s: BarState) => s.selectedNotes.length > 0;
 const someRegions = (s: BarState) => s.selectedRegions.length > 0;
 const selected = (s: BarState) => s.project?.tracks.find((t) => t.id === s.selectedTrack) ?? null;
+/** The tracks selected: the selected one, and any selected with it. */
+const chosen = (s: BarState) =>
+  s.project?.tracks.filter((t) => t.id === s.selectedTrack || s.moreTracks?.includes(t.id)) ?? [];
 
 /** The regions the edits act on: the selected ones, or else every region of the selected track. */
 function regionsInPlay(s: BarState) {
@@ -592,19 +597,19 @@ export function commandTable(s: BarState, act: Actions): Command[] {
     },
     {
       id: 'stack-track',
-      title: 'New stack with the selected track',
+      title: chosen(s).length > 1 ? 'New stack with the selected tracks' : 'New stack with the selected track',
       group: 'Tracks',
       keys: 'Ctrl Shift D',
       also: 'folder group tracks together summing bus',
-      available: (x) => selected(x) !== null && !selected(x)?.stack,
+      available: (x) => selected(x) !== null && (chosen(x).length > 1 || !selected(x)?.stack),
       run: act.stackTrack,
     },
     {
       id: 'unstack-track',
-      title: 'Take the track out of its stack',
+      title: chosen(s).length > 1 ? 'Take the selected tracks out of their stacks' : 'Take the track out of its stack',
       group: 'Tracks',
       also: 'folder group',
-      available: (x) => !!selected(x)?.stack,
+      available: (x) => chosen(x).some((t) => t.stack),
       run: act.unstackTrack,
     },
 

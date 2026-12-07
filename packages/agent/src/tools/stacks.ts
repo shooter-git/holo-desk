@@ -4,8 +4,20 @@
  * a track's sound goes is its own output, and this tool changes it only in so many words, in the same
  * step, and says that it did.
  */
-import { applyOps, newBus, newId, type Op, type Project, type Stack, stackBlocks, type Track } from '@holo/session';
-import { bool, change, need, num, plural, str, type Tool, ToolError, trackRef } from './common.ts';
+import {
+  applyOps,
+  asTrackColor,
+  colorStackOps,
+  joinColorOps,
+  newBus,
+  newId,
+  type Op,
+  type Project,
+  type Stack,
+  stackBlocks,
+  type Track,
+} from '@holo/session';
+import { bool, change, need, num, plural, str, type Tool, ToolError, trackRef, tracksHints } from './common.ts';
 import { freezeTracks, unfreezeTracks } from './freeze.ts';
 
 const ACTIONS = ['show', 'make', 'rename', 'add', 'remove', 'bus', 'move', 'unstack', 'freeze', 'unfreeze'] as const;
@@ -117,7 +129,12 @@ export const stack: Tool = {
       describe: 'move: the place of its first track in the track list, 1 at the top',
       min: 1,
     },
-    { name: 'color', type: 'string', describe: 'make, rename: a color, as #rrggbb', maxLength: 9 },
+    {
+      name: 'color',
+      type: 'string',
+      describe: 'make, rename: a color, as #rrggbb, or "auto" (from its tracks); its tracks take shades of it',
+      maxLength: 9,
+    },
   ],
   async run(ctx, args) {
     const project = await ctx.api.song();
@@ -135,8 +152,9 @@ export const stack: Tool = {
     const route = bool(args, 'route');
     const busText = str(args, 'bus')?.trim();
     const color = str(args, 'color')?.trim();
-    if (color && !/^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(color))
-      throw new ToolError('A color is #rrggbb, e.g. "#5cb8ff"');
+    // (a colour of its own, or null: the one its tracks suggest)
+    const chosen = color && color !== 'auto' ? asTrackColor(color) : null;
+    if (color && color !== 'auto' && !chosen) throw new ToolError('A color is #rrggbb, e.g. "#5cb8ff", or "auto"');
     const ops: Op[] = [];
     const said: string[] = [];
     let label: string;
@@ -147,7 +165,7 @@ export const stack: Tool = {
       if (!tracks.length) throw new ToolError('Say which "tracks" go in the stack');
       if (stacks.some((s) => s.name.toLowerCase() === name.toLowerCase()))
         throw new ToolError(`There's a stack called "${name}" already: "add" puts tracks into it`);
-      const made: Stack = { id: newId('stk'), name, ...(color ? { color } : {}) };
+      const made: Stack = { id: newId('stk'), name };
       id = made.id;
       if (busText && busText.toLowerCase() !== 'off') {
         const bus = busFor(project, busText, name);
@@ -162,6 +180,8 @@ export const stack: Tool = {
         if (moved.length)
           said.push(`${list(moved.map((t) => t.name))} now ${moved.length > 1 ? 'play' : 'plays'} through it`);
       }
+      // coloured (by what its tracks hold, unless a colour is given), and its tracks shades of it
+      ops.push(...colorStackOps(applyOps(project, ops), made.id, chosen, await tracksHints(ctx.api, tracks)));
       const was = [...new Set(tracks.map((t) => t.stack).filter(Boolean))];
       if (was.length)
         said.push(`taken out of ${list(was.map((s) => `"${stacks.find((x) => x.id === s)?.name ?? s}"`))}`);
@@ -182,11 +202,11 @@ export const stack: Tool = {
         case 'rename': {
           const name = str(args, 'name')?.trim();
           if (!name && !color) throw new ToolError('Say the new "name" (or a "color")');
-          ops.push({
-            op: 'updateStack',
-            stack: s.id,
-            patch: { ...(name ? { name } : {}), ...(color ? { color } : {}) },
-          });
+          if (name) ops.push({ op: 'updateStack', stack: s.id, patch: { name } });
+          if (color) {
+            ops.push(...colorStackOps(project, s.id, chosen, await tracksHints(ctx.api, members)));
+            said.push('its tracks are shades of its color now');
+          }
           label = name ? `Stack "${s.name}" renamed "${name}"` : `Stack "${s.name}" recolored`;
           break;
         }
@@ -203,8 +223,10 @@ export const stack: Tool = {
           for (const t of joining) {
             const now = song.tracks.find((x) => x.id === t.id) as Track;
             const step = joinOps(song, s, now, route !== false);
-            ops.push(...step.ops);
-            song = applyOps(song, step.ops);
+            // (a shade of the stack's colour, where it has one)
+            const shaded = [...step.ops, ...joinColorOps(song, s.id, t.id)];
+            ops.push(...shaded);
+            song = applyOps(song, shaded);
             if (step.routed) routed.push(t.name);
           }
           if (routed.length)

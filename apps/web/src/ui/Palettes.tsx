@@ -5,20 +5,7 @@
  * shows as coming.
  */
 import { checkSound, type PackSound, SOUND_FAMILIES, soundPacks, soundSampler } from '@holo/session';
-import {
-  AudioWaveform,
-  Bell,
-  Download,
-  Drum,
-  Guitar,
-  Mic,
-  Music,
-  Palette,
-  Piano,
-  Sparkles,
-  Waves,
-  Wind,
-} from 'lucide-react';
+import { Download, Palette } from 'lucide-react';
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { addSound } from '../app/actions.ts';
 import { diskSize } from '../app/disk-size.ts';
@@ -26,22 +13,7 @@ import { store } from '../app/store.ts';
 import { type AvailablePack, installs, useInstalls } from '../audio/installs.ts';
 import { library, type PackSummary } from '../audio/samples.ts';
 import { type Field, rank, WEIGHT, words } from './search.ts';
-
-const FAMILY_ICON: Record<string, typeof Piano> = {
-  Keys: Piano,
-  Organs: Piano,
-  Strings: Music,
-  Brass: Music,
-  Woodwinds: Wind,
-  Voices: Mic,
-  Plucked: Guitar,
-  'Mallets and bells': Bell,
-  'Drums and percussion': Drum,
-  Bass: Waves,
-  Synths: AudioWaveform,
-  Pads: Waves,
-  Textures: Sparkles,
-};
+import { soundFamilyIcon } from './track-icons.tsx';
 
 /** A palette as the Library shows it: from the pinned maps, or (offline) as it was installed. */
 interface PaletteView {
@@ -261,7 +233,7 @@ function SoundRow({
   where?: string | undefined;
   overlay: boolean;
 }) {
-  const Icon = FAMILY_ICON[s.family] ?? Music;
+  const Icon = soundFamilyIcon(s.family);
   const meta =
     st.kind === 'coming' ? 'coming' : waiting ? `${progress}%` : st.kind === 'install' ? diskSize(st.bytes) : '';
   const title =

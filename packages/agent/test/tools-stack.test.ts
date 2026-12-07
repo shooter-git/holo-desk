@@ -28,10 +28,13 @@ describe('stack', () => {
     expect(r.text).toContain('Stacked Violins and Cellos as "Strings".');
     expect(r.text).toContain('A folder: its tracks play where they did (Stereo Out).');
     expect(order(api)).toBe('Violins* Cellos* Violas Flute Drums');
-    expect(api.project.stacks).toEqual([{ id: expect.stringMatching(/^stk_/), name: 'Strings' }]);
+    // coloured by what its tracks play (both the Soft Keys: the keys' yellow), they shades of it
+    expect(api.project.stacks).toEqual([{ id: expect.stringMatching(/^stk_/), name: 'Strings', color: '#f2c14e' }]);
     expect(api.project.tracks.every((t) => t.channel.output === 'master')).toBe(true);
     expect(api.batches).toHaveLength(1);
-    expect(lastOps(api).map((o) => o.op)).toEqual(['addStack']);
+    expect(lastOps(api).map((o) => o.op)).toEqual(['addStack', 'updateStack', 'updateTrack', 'updateTrack']);
+    const [violins, cellos] = api.project.tracks;
+    expect(violins?.color).not.toBe(cellos?.color);
     expect((await call(api, 'stack')).text).toContain('"Strings" [');
   });
 
@@ -40,12 +43,37 @@ describe('stack', () => {
     const r = await call(api, 'stack', { action: 'make', name: 'Strings', tracks: ['Violins', 'Violas'], bus: 'new' });
     const bus = busNamed(api, 'Strings');
     expect(bus).toBeDefined();
-    expect(lastOps(api).map((o) => o.op)).toEqual(['addBus', 'addStack', 'updateChannel', 'updateChannel']);
+    expect(lastOps(api).map((o) => o.op)).toEqual([
+      'addBus',
+      'addStack',
+      'updateChannel',
+      'updateChannel',
+      // its colour, and its tracks shades of it
+      'updateStack',
+      'updateTrack',
+      'updateTrack',
+    ]);
     expect([out(api, 'Violins'), out(api, 'Violas'), out(api, 'Cellos')]).toEqual([bus, bus, 'master']);
     expect(api.project.stacks?.[0]?.bus).toBe(bus);
     expect(r.text).toContain('a new bus "Strings" for it; Violins and Violas now play through it');
     expect(r.text).toContain('all its tracks play through it');
     expect(api.batches).toHaveLength(1);
+  });
+
+  it('colours itself as told, or from its tracks, and a track that joins takes a shade of it', async () => {
+    const api = setup();
+    await call(api, 'stack', { action: 'make', name: 'Strings', tracks: ['Violins', 'Violas'], color: '4FB286' });
+    expect(api.project.stacks?.[0]?.color).toBe('#4fb286');
+    const shades = () => api.project.tracks.filter((t) => t.stack).map((t) => t.color);
+    expect(new Set(shades()).size).toBe(2);
+    await call(api, 'stack', { action: 'add', stack: 'Strings', tracks: ['Cellos'] });
+    expect(new Set(shades()).size).toBe(3);
+    const r = await call(api, 'stack', { action: 'rename', stack: 'Strings', color: 'auto' });
+    expect(api.project.stacks?.[0]?.color).toBe('#f2c14e');
+    expect(r.text).toContain('its tracks are shades of its color now');
+    expect(await refused(api, 'stack', { action: 'rename', stack: 'Strings', color: 'teal' })).toMatch(
+      /A color is #rrggbb/,
+    );
   });
 
   it('uses a bus the song has, and leaves every output alone when told', async () => {

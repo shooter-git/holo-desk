@@ -6,17 +6,21 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
+  asTrackColor,
   type ChannelPatch,
   FM6_SOUNDS,
   frozenState,
   type Instrument,
+  joinColorOps,
   type KitPad,
   kitPadKnobs,
   macroValues,
   newTrack,
+  newTrackColor,
   type Op,
   type PackSound,
   PRISM_SOUNDS,
+  packLookup,
   padLines,
   SYNTH_FAMILIES,
   SYNTH_MACROS,
@@ -24,13 +28,27 @@ import {
   SYNTH_PRESETS,
   samplerKnobs,
   samplerKnobValue,
+  soundInstrument,
   soundTrack,
   synthParam,
-  TRACK_COLORS,
+  TRACK_ICONS,
   type TrackPatch,
 } from '@holo/session';
 import type { JobApi, PackSummary } from '../api.ts';
-import { bool, change, knobValues, need, num, obj, plural, str, type Tool, ToolError, trackRef } from './common.ts';
+import {
+  bool,
+  change,
+  knobValues,
+  need,
+  num,
+  obj,
+  packHints,
+  plural,
+  str,
+  type Tool,
+  ToolError,
+  trackRef,
+} from './common.ts';
 import { freezeTracks, unfreezeTracks } from './freeze.ts';
 import { SAMPLER_INSTRUMENT, SAMPLER_SETTINGS, sampleInstrumentRef, samplerSet } from './sampler.ts';
 import { joinOps, leaveOps, stackRef } from './stacks.ts';
@@ -109,15 +127,17 @@ export const trackAdd: Tool = {
     const project = await ctx.api.song();
     const name = need(args, 'name');
     const into = str(args, 'stack')?.trim() ? stackRef(project, str(args, 'stack')) : null;
-    const color = TRACK_COLORS[project.tracks.length % TRACK_COLORS.length];
     let ops: Op[];
     let what: string;
     const soundSpec = str(args, 'sound');
     if (soundSpec) {
-      const sound = soundRef(await ctx.api.packs(), soundSpec);
+      const packs = await ctx.api.packs();
+      const sound = soundRef(packs, soundSpec);
+      const instrument = soundInstrument(sound);
+      const color = newTrackColor(project.tracks, { kind: 'instrument', instrument, name }, packLookup(packs));
       let made: ReturnType<typeof soundTrack>;
       try {
-        made = soundTrack(project, sound, color ? { color } : {});
+        made = soundTrack(project, sound, { color });
       } catch (err) {
         throw new ToolError(err instanceof Error ? err.message : String(err));
       }
@@ -126,6 +146,11 @@ export const trackAdd: Tool = {
       what = `the sound ${soundSpec}`;
     } else {
       const instrument = await instrumentRef(ctx.api, str(args, 'instrument') ?? 'synth:Soft Keys');
+      const color = newTrackColor(
+        project.tracks,
+        { kind: 'instrument', instrument, name },
+        await packHints(ctx.api, instrument),
+      );
       const track = newTrack(name, instrument, color);
       const reverb = project.buses[0];
       if (reverb) track.channel.sends.push({ bus: reverb.id, level: -18, pre: false });
@@ -142,6 +167,13 @@ export const trackAdd: Tool = {
         // in the stack, after its tracks; through its bus, when it has one (said in the reply)
         added.track.stack = into.id;
         if (into.bus) added.track.channel.output = into.bus;
+        // (a shade of the stack's colour, where it has one)
+        const shaded = joinColorOps(
+          { tracks: [...project.tracks, added.track], stacks: project.stacks ?? [] },
+          into.id,
+          added.track.id,
+        )[0];
+        if (shaded?.op === 'updateTrack' && shaded.patch.color) added.track.color = shaded.patch.color;
       }
     }
     const same = project.tracks.some((t) => t.name.toLowerCase() === name.toLowerCase());
@@ -161,10 +193,12 @@ export const trackSet: Tool = {
   name: 'track_set',
   kind: 'change',
   summary:
-    'Change a track: its name, fader (volume in dB, 0 is unity), pan (-1 left … 1 right), mute, solo, record arm, instrument ("synth:PRESET", "pack/name" or "sample:RECORDING"), its place in the track list (1 is the top), its sends to buses ([{"bus": "Reverb", "level": -12}], in dB; -144 or less is off), the track stack it\'s in ("stack": a stack\'s name, or "none" to take it out; into a stack with a bus it plays through that bus, and out of one back to Stereo Out, which the reply says), or whether it\'s inactive (switched off: kept and still editable, but not played, loaded or recorded, which frees its CPU and memory; it\'s disarmed too). "freeze": true renders it on the host, through its instrument and effects, and it plays that render (light to play, as on a phone; its fader, pan, sends and mute stay live): editing a frozen track plays it live again, out of date, until it\'s frozen again, so freeze again once you\'re done editing, not between edits; "freeze": false plays it live. Example: {"track": "Strings", "volume": -4, "pan": -0.3}.',
+    'Change a track: its name, its icon ("auto": the one its instrument suggests) and color (#rrggbb), fader (volume in dB, 0 is unity), pan (-1 left … 1 right), mute, solo, record arm, instrument ("synth:PRESET", "pack/name" or "sample:RECORDING"), its place in the track list (1 is the top), its sends to buses ([{"bus": "Reverb", "level": -12}], in dB; -144 or less is off), the track stack it\'s in ("stack": a stack\'s name, or "none" to take it out; into a stack with a bus it plays through that bus, and out of one back to Stereo Out, which the reply says), or whether it\'s inactive (switched off: kept and still editable, but not played, loaded or recorded, which frees its CPU and memory; it\'s disarmed too). "freeze": true renders it on the host, through its instrument and effects, and it plays that render (light to play, as on a phone; its fader, pan, sends and mute stay live): editing a frozen track plays it live again, out of date, until it\'s frozen again, so freeze again once you\'re done editing, not between edits; "freeze": false plays it live. Example: {"track": "Strings", "volume": -4, "pan": -0.3}.',
   args: [
     { name: 'track', type: 'string', describe: 'The track: its name (or the start of it) or id', required: true },
     { name: 'name', type: 'string', describe: 'A new name', maxLength: 60 },
+    { name: 'icon', type: 'enum', values: ['auto', ...TRACK_ICONS], describe: 'Its icon in the track list' },
+    { name: 'color', type: 'string', describe: 'Its color, as #rrggbb', maxLength: 9 },
     { name: 'volume', type: 'number', describe: 'Fader in dB', min: -144, max: 12 },
     { name: 'pan', type: 'number', describe: '-1 (left) to 1 (right)', min: -1, max: 1 },
     { name: 'mute', type: 'boolean', describe: 'Mute it' },
@@ -254,6 +288,19 @@ export const trackSet: Tool = {
       tp.name = name;
       done.push(`renamed ${name}`);
     }
+    const icon = str(args, 'icon');
+    if (icon) {
+      // ("" takes a chosen icon off: the track shows its instrument's again)
+      tp.icon = icon === 'auto' ? '' : icon;
+      done.push(icon === 'auto' ? "its instrument's icon" : `icon ${icon}`);
+    }
+    const colorText = str(args, 'color')?.trim();
+    if (colorText) {
+      const color = asTrackColor(colorText);
+      if (!color) throw new ToolError('A color is #rrggbb, e.g. "#5cb8ff"');
+      tp.color = color;
+      done.push(`color ${color}`);
+    }
     const armed = bool(args, 'armed');
     const inactive = bool(args, 'inactive');
     if (armed && (inactive ?? track.inactive))
@@ -307,7 +354,7 @@ export const trackSet: Tool = {
       throw new ToolError(
         inactive !== undefined
           ? `${track.name} is ${track.inactive ? 'inactive' : 'active'} already`
-          : 'Say what to change: name, volume, pan, mute, solo, armed, instrument, index, sends, stack, inactive or freeze',
+          : 'Say what to change: name, icon, color, volume, pan, mute, solo, armed, instrument, index, sends, stack, inactive or freeze',
       );
     const label = `${track.name}: ${done.join(', ')}`;
     const lines: string[] = [];

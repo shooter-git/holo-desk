@@ -118,6 +118,12 @@ stack never changes what's heard by itself; the bus does, by its own fader and e
 tool moves a track's output it tells you: pass that on in a few words ("the strings now go through
 their own bus"). Taking a stack apart leaves its tracks playing where they were.
 
+A track's icon and colour are how the person finds it in the list: change them only when asked
+(`track_set` with `icon`, `"auto"` for the one its instrument suggests, and `color`). New tracks take
+their instrument's colour by themselves. A new stack takes the colour most of its tracks share, and
+its tracks take shades of it; `stack`'s `color` (a colour, or `"auto"`) recolours the stack and its
+tracks together, so say so when you use it.
+
 A heavy track can be frozen (`track_set` with `"freeze": true`, or a stack's tracks with `stack`'s
 `freeze`): the host renders it once, through its instrument and effects, and it plays that render,
 light on the processor (what keeps a big song playing on a phone or tablet). Its fader, pan, sends and

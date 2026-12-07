@@ -26,6 +26,7 @@ import {
   meterAt,
   newAudioTrack,
   newRegion,
+  newTrackColor,
   noteName,
   type Op,
   type Project,
@@ -33,7 +34,6 @@ import {
   playedTimes,
   playMap,
   secondsToTick,
-  TRACK_COLORS,
   ticksPerBar,
   tickToSeconds,
 } from '@holo/session';
@@ -142,7 +142,10 @@ async function placeRecording(
   const ops: Op[] = [{ op: 'addFile', file }];
   let onto = target;
   if (!onto) {
-    onto = newAudioTrack(label, TRACK_COLORS[song.tracks.length % TRACK_COLORS.length]);
+    onto = newAudioTrack(
+      label,
+      newTrackColor(song.tracks, { kind: 'audio', instrument: { type: 'none' }, name: label }),
+    );
     ops.push({ op: 'addTrack', track: onto });
   }
   const end = Math.max(at + 1, Math.round(secondsToTick(song.tempo, tickToSeconds(song.tempo, at) + file.seconds)));

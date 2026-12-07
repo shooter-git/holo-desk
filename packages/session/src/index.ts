@@ -26,6 +26,7 @@ export * from './freeze.ts';
 export * from './instruments.ts';
 export * from './keysig.ts';
 export * from './kit-pads.ts';
+export * from './looks.ts';
 export * from './merge.ts';
 export * from './midi-file.ts';
 export * from './notation.ts';

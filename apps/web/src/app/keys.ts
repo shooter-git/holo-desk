@@ -327,7 +327,17 @@ function onKeyDown(e: KeyboardEvent): void {
   else if (key === 'Delete' || key === 'Backspace') deleteSelection();
   else if (key === 'Escape') {
     // (a window over the studio closes itself: what's selected behind it stays selected)
-    if (!over) store.set({ selectedNotes: [], selectedRegions: [], dialog: null, plugin: null, stage: null });
+    // (and several tracks selected go back to the selected one alone)
+    if (!over)
+      store.set({
+        selectedNotes: [],
+        selectedRegions: [],
+        dialog: null,
+        plugin: null,
+        stage: null,
+        moreTracks: [],
+        picking: false,
+      });
   } else if (key === 'm' || key === 's') {
     const id = selectedTrackId();
     const t = s.project?.tracks.find((x) => x.id === id);

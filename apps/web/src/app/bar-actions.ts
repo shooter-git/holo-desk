@@ -39,8 +39,9 @@ import { freezeTracks, unfreezeTracks } from './freeze-actions.ts';
 import { toggleTyping } from './keys.ts';
 import { isPhone, layoutNow } from './layout.ts';
 import { isKitNow, shownNoteView } from './note-view.ts';
-import { stackSelected, takeOutOfStack } from './stack-actions.ts';
+import { leaveStacks, stackSelected } from './stack-actions.ts';
 import { type AppState, store } from './store.ts';
+import { selectedTracks, selectOne } from './track-selection.ts';
 
 /** What the bar's commands do: the same actions the keys and buttons use. */
 export const ACTIONS: Actions = {
@@ -75,8 +76,8 @@ export const ACTIONS: Actions = {
   newTrack: () => void addTrack({ type: 'synth', preset: 'Soft Keys' }),
   stackTrack: stackSelected,
   unstackTrack: () => {
-    const id = store.get().selectedTrack;
-    if (id) takeOutOfStack(id);
+    leaveStacks(selectedTracks());
+    selectOne();
   },
   save: () => void saveNow(),
   bounce: () => void bounceSong(true),

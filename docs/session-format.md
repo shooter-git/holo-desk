@@ -32,6 +32,9 @@ in what's missing.
 ```jsonc
 {
   "id": "trk_…", "name": "Double bass (jazz)", "color": "#b07bd9", "kind": "instrument",
+  "icon": "bass",                                // the icon chosen for it in the track list (one of TRACK_ICONS
+                                                 // in packages/session/src/looks.ts); absent: the one its
+                                                 // instrument suggests. One a reader doesn't know shows as absent
   "instrument": { "type": "sampler", "pack": "meatbass", "name": "upright" },
                 // a kit keeps its knobs where they're turned: { …, "params": { "mic:room": -6,
                 // "tune": -1, "decay": 70 } } (each microphone's level in dB, -60 is off; tune in
@@ -94,7 +97,9 @@ in what's missing.
 ### Track stacks
 
 A stack is tracks kept together under one header: the song's `stacks` lists them (`id`, `name`, an
-optional `color` and `bus`), and a track's `stack` says which it's in. As it is, a stack is a
+optional `color` and `bus`), and a track's `stack` says which it's in. The studio, the agent and
+`holo` give a new stack the colour most of its tracks share and its tracks shades of it
+(`colorStackOps` in looks.ts): plain `updateStack` and `updateTrack` colours, nothing a reader must know. As it is, a stack is a
 folder: its header folds its tracks away and mutes, solos or switches them off together. With
 `bus`, it's a summing stack: its header controls that bus, which the tracks are mixed through.
 

@@ -120,6 +120,15 @@ export const plural = (n: number, word: string, many = `${word}s`) => `${n} ${n 
 const ATTACHMENT_ID = /^att_[0-9a-f]{12}$/;
 
 /** An attachment of this conversation's, or a plain reason it can't be read. */
+/** Recordings the host decodes itself (WAV, FLAC, AIFF): the rest (MP3, Ogg, M4A) only a browser does. */
+export const HOST_DECODES: ReadonlySet<string> = new Set([
+  'audio/wav',
+  'audio/x-wav',
+  'audio/flac',
+  'audio/aiff',
+  'audio/x-aiff',
+]);
+
 export async function getAttachment(ctx: ToolContext, id: string): Promise<Attachment> {
   if (!ATTACHMENT_ID.test(id))
     throw new ToolError(`"${id}" isn't an attachment's id: they look like att_0123456789ab, as the request lists them`);

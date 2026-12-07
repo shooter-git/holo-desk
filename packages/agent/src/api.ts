@@ -186,8 +186,11 @@ export interface Image {
 
 // ---- measure ----
 
-/** What `measure` measures (docs/agent.md, "Measuring"); `notes` is a recording's notes found to edit (`audio_notes`). */
-export type MeasureWhat = 'take' | 'mix' | 'tracks' | 'plugin' | 'meters' | 'file' | 'notes' | 'depth';
+/**
+ * What `measure` measures (docs/agent.md, "Measuring"); `notes` is a recording's notes found to edit
+ * (`audio_notes`), `melody` a sung or played line's notes, to read as a melody (`import` as notes).
+ */
+export type MeasureWhat = 'take' | 'mix' | 'tracks' | 'plugin' | 'meters' | 'file' | 'notes' | 'melody' | 'depth';
 
 /** POST …/measure: ids and ticks (the tool turns names and positions into these). */
 export interface MeasureBody {
@@ -206,6 +209,8 @@ export interface MeasureBody {
   through?: 'recording' | 'effects';
   source?: 'render' | 'bounce' | 'finished';
   attachment?: string;
+  /** melody: one of the song's audio files (aud_…), where it isn't an attachment (one the studio converted). */
+  audio?: string;
   /** meters: how many seconds of play they cover (8 by default, up to 30); the studio waits until it has watched that much. */
   seconds?: number;
 }
@@ -468,6 +473,19 @@ export interface NotesMeasure {
   looks: AudioNotesMode;
 }
 
+/**
+ * A sung or played line's notes as the studio's note detection finds them (`melody`): seconds into the
+ * recording and how long, the pitch with its cents (null: a breath), the consonant before its beat, and
+ * how loud (dBFS). @holo/score's `readMelody` reads them as a melody.
+ */
+export interface MelodyMeasure {
+  kind: 'melody';
+  name: string;
+  seconds: number;
+  notes: { t: number; d: number; p: number | null; u?: number; db?: number }[];
+  looks: AudioNotesMode;
+}
+
 /** Where each track sits front to back: dry against what its sends add (LU), its top end and attacks, and the spaces reached. */
 export interface DepthMeasure {
   kind: 'depth';
@@ -505,6 +523,7 @@ export type MeasureResult =
   | PluginMeasure
   | MetersMeasure
   | NotesMeasure
+  | MelodyMeasure
   | DepthMeasure;
 
 /** A measurement's answer: its result, or (not done within 40 s) how far it has got and about how many seconds are left. */

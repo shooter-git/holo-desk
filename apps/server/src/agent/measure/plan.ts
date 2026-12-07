@@ -10,7 +10,8 @@
  *
  * A recording's notes (`notes`: the agent's `audio_notes`, `holo notes`) depend on its file and the
  * engine's code alone, not on the song's revision: they're found once for both, whoever asks, until
- * the engine changes.
+ * the engine changes. So do a sung or played line's (`melody`: the import tool's `as: "notes"`), from
+ * an attachment or one of the song's audio files: the notes alone, read as a melody by whoever asked.
  */
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -31,7 +32,7 @@ import { type Lane, type MeasureAnswer, MeasureFailed, type MeasureRunner } from
 import { takeSpan } from './span.ts';
 import type { ChildInput, Reference } from './tasks.ts';
 
-export const MEASURE_WHAT = ['take', 'mix', 'tracks', 'plugin', 'meters', 'file', 'notes', 'depth'] as const;
+export const MEASURE_WHAT = ['take', 'mix', 'tracks', 'plugin', 'meters', 'file', 'notes', 'melody', 'depth'] as const;
 export type MeasureWhat = (typeof MEASURE_WHAT)[number];
 
 /** A render estimated to take longer than this (s) is refused, with what to do instead. */
@@ -41,6 +42,10 @@ export const METERS_S = 8;
 export const METERS_MAX_S = 30;
 /** How long the studio has to read out its meters, past the seconds it may wait for them (ms). */
 export const METERS_MS = 4000;
+/** A song's audio file, as the server names them. */
+const AUDIO_ID = /^aud_[a-z0-9]{1,40}$/;
+/** Seconds a byte of a recording lasts, about: 16-bit mono at 48 kHz (a mic take), for an estimate. */
+const SECONDS_A_BYTE = 1 / 96_000;
 /** A bounce file, as the server names them. */
 const BOUNCE_FILE = /^[\w .()'-]+\.wav$/;
 
@@ -360,6 +365,31 @@ export function planMeasure(ctx: PlanContext, song: Project, what: Exclude<Measu
         label: `the notes of ${known?.name ?? 'the recording'}`,
         estimate: 1 + (known?.seconds ?? 60) * 0.05,
         input: { kind: 'notes', dataDir, project: song.id, file, name: known?.name ?? file },
+      };
+    }
+    case 'melody': {
+      // a line's notes, found once whoever asks: by its file and the engine's code, not the song's revision
+      const code = engineCode(REPO);
+      if (!opt(b.attachment)) {
+        const { path, name } = recording(b.attachment);
+        const seconds = Math.min(3600, statSync(path).size * SECONDS_A_BYTE);
+        return {
+          lane: 'files',
+          key: `melody:${String(b.attachment)}:${code}`,
+          label: `the notes of ${name}`,
+          estimate: 1 + seconds * 0.05,
+          input: { kind: 'melody', path, name },
+        };
+      }
+      if (opt(b.audio)) throw bad('A melody is read from a recording: attachment (or audio, one of the song’s files)');
+      if (typeof b.audio !== 'string' || !AUDIO_ID.test(b.audio)) throw bad('audio is one of the song’s audio files');
+      const known = song.files?.find((f) => f.id === b.audio);
+      return {
+        lane: 'files',
+        key: `melody:${song.id}:${b.audio}:${code}`,
+        label: `the notes of ${known?.name ?? 'the recording'}`,
+        estimate: 1 + (known?.seconds ?? 60) * 0.05,
+        input: { kind: 'melody', dataDir, project: song.id, file: b.audio, name: known?.name ?? b.audio },
       };
     }
     case 'mix':

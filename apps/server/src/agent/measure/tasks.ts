@@ -75,8 +75,8 @@ import { fitMatch, type MatchBand, matchParams } from './analysis/match.ts';
 import { balanceDiff, rangeDiffs } from './analysis/reference.ts';
 import { findResonances, type Resonance } from './analysis/resonance.ts';
 import { measureStereo, type StereoReport } from './analysis/stereo.ts';
-import { type EditClick, findNotes, type NoteShape, playedTake } from './notes.ts';
-import { decodeFile, type MeasureSource, measureSource } from './source.ts';
+import { type EditClick, findNotes, type NoteShape, playedTake, type SungNote, sungNotes } from './notes.ts';
+import { type Decoded, decodeFile, type MeasureSource, measureSource } from './source.ts';
 import { takeSpan } from './span.ts';
 
 // ---- what the child is asked, and what it answers ----
@@ -130,6 +130,12 @@ export type ChildInput =
     }
   /** A song's recording (`file`, of the song `project`), its notes found to edit. */
   | { kind: 'notes'; dataDir: string; project: string; file: string; name: string }
+  /**
+   * A sung or played line's notes, to read as a melody: a recording's file (`path`: an attachment, a
+   * file the command line sent), or one of a song's audio files (`file` of `project`).
+   */
+  | { kind: 'melody'; name: string; path: string }
+  | { kind: 'melody'; name: string; dataDir: string; project: string; file: string }
   /** Where each track sits front to back: dry against what its sends add, and the spaces they reach. */
   | { kind: 'depth'; dataDir: string; project: Project; tracks: string[]; from?: number; to?: number };
 
@@ -346,6 +352,17 @@ export interface NotesResult {
   looks: AudioNotesMode;
 }
 
+/** A sung or played line's notes, as the studio's note detection finds them: to read as a melody. */
+export interface MelodyResult {
+  kind: 'melody';
+  name: string;
+  /** How long the recording is (s). */
+  seconds: number;
+  notes: SungNote[];
+  /** What kind of recording it looks like (notes are found as one line's: a chord's strongest). */
+  looks: AudioNotesMode;
+}
+
 /** A track's place front to back: its dry sound against what its sends add, and the cues of its dry sound. */
 export interface DepthTrack {
   id: string;
@@ -390,7 +407,14 @@ export interface DepthResult {
   unplayable?: Unplayable;
 }
 
-export type MeasureResult = TakeResult | MixResult | TracksResult | PluginResult | NotesResult | DepthResult;
+export type MeasureResult =
+  | TakeResult
+  | MixResult
+  | TracksResult
+  | PluginResult
+  | NotesResult
+  | MelodyResult
+  | DepthResult;
 
 // ---- helpers ----
 
@@ -1522,6 +1546,16 @@ async function notes(input: Extract<ChildInput, { kind: 'notes' }>, progress: Pr
   return { kind: 'notes', file: input.file, name: input.name, ...findNotes(wav) };
 }
 
+async function melody(input: Extract<ChildInput, { kind: 'melody' }>, progress: Progress): Promise<MelodyResult> {
+  progress(0.05, `Reading ${input.name}`);
+  let d: Decoded | null;
+  if ('path' in input) d = decodeFile(input.path);
+  else d = measureSource(input.dataDir, input.project).decodeAudio(input.file);
+  if (!d) throw new Error(`The recording ${input.name} is missing`);
+  progress(0.2, `Finding the notes in ${input.name}`);
+  return { kind: 'melody', name: input.name, ...sungNotes(d.channels, d.rate) };
+}
+
 /** Run one measurement. */
 export async function runTask(input: ChildInput, progress: Progress): Promise<MeasureResult> {
   switch (input.kind) {
@@ -1539,6 +1573,8 @@ export async function runTask(input: ChildInput, progress: Progress): Promise<Me
       return plugin(input, progress);
     case 'notes':
       return notes(input, progress);
+    case 'melody':
+      return melody(input, progress);
     case 'depth':
       return depth(input, progress);
   }

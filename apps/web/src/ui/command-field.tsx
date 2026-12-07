@@ -778,8 +778,15 @@ export function CommandField({
   useLayoutEffect(() => {
     const el = box.current;
     if (!multiline || !el) return;
-    el.style.height = 'auto';
-    el.style.height = `${el.scrollHeight}px`;
+    const fit = () => {
+      el.style.height = 'auto';
+      el.style.height = `${el.scrollHeight}px`;
+    };
+    fit();
+    // (and again once laid out: put back after the mic's strip, beside new chips, Firefox first measures it
+    // before it has its width there, one line short)
+    const frame = requestAnimationFrame(fit);
+    return () => cancelAnimationFrame(frame);
   }, [multiline, f.query, f.chips.length]);
   const common = {
     role: 'combobox',

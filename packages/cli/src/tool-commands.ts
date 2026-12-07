@@ -45,6 +45,8 @@ export interface ToolEnv {
 
 /** Flags every command takes, never a tool's field. */
 const GENERAL = new Set(['song', 'names']);
+/** How long `holo import --as notes` waits for a recording's notes to be found (ms). */
+const IMPORT_WAIT_MS = 10 * 60_000;
 
 /** How the agent's tools name each other, as the command line names them. */
 const COMMAND_FOR: Record<string, string> = {
@@ -642,7 +644,17 @@ export async function toolCommand(ctx: ToolCommandContext): Promise<void> {
       if (!path) throw new Error('holo import FILE.mid|.musicxml|.mxl|.wav|.flac|.aiff [--at 5] [--track T] …');
       const file = resolve(path);
       if (!existsSync(file)) throw new Error(`No file ${path}`);
-      say(await runTool(env, 'import', { ...args, attachment: api.attach(file) }, how));
+      const given = { ...args, attachment: api.attach(file) };
+      // a recording read as notes: the same call again joins the finding of its notes (each waits up to 40 s)
+      const until = Date.now() + IMPORT_WAIT_MS;
+      const finding = (r: ToolResult) => /^Still finding the notes/.test(r.text);
+      let r = await runTool(env, 'import', given, how);
+      while (finding(r) && Date.now() < until) r = await runTool(env, 'import', given, how);
+      say(
+        finding(r)
+          ? { text: `${r.text.split('\n')[0]}\nIt goes on in HO[LO]: run the same command again to get the result.` }
+          : r,
+      );
       return;
     }
 

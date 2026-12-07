@@ -149,8 +149,9 @@ ${noteActions('        ')}
   holo played [--seconds 20] [--analyze]      what was just played in the studio; --analyze: tempo, meter,
                                               key and grid, and the notes as score text (holo listen --analyze too)
   holo details [--title T] [--artist A] [--album B]   who the song is by and its album ("none" clears one)
-  holo import FILE.mid|.musicxml|.mxl|.wav|.flac|.aiff [--at 5] [--track T] [--name N] [--tempo keep|adopt]
+  holo import FILE.mid|.musicxml|.mxl|.wav|.flac|.aiff [--at 5|"Verse 2"] [--track T] [--name N] [--tempo keep|adopt]
         [--parts "Violin I,Cello"|1,3]        into the open song: a MIDI or score file as tracks, a recording
+        [--as notes [--quantize 0-100] [--transpose key|none|-24…24]]   a sung or hummed line as notes
   holo packs [--available] [--search WORDS]   the installed packs (and palettes' sounds), or the catalog
   holo tool [NAME [--FIELD VALUE…]]           any of the agent's tools by name (holo tool lists them)`;
 

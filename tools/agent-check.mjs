@@ -54,7 +54,9 @@
 //     built there at the melody's tempo), and from the bar in another song (the rest of the request
 //     handed on to the new song, which opens);
 //   - a take for the terminal: `holo voice --record` asks the open studio, its bar records ("For the
-//     terminal") and stops by itself, and the terminal splits the take as it does a file.
+//     terminal") and stops by itself, and the terminal splits the take as it does a file;
+//   - the open song moved to the bin from Songs: a new, empty song opens in its place there (Songs open
+//     still), another studio with it open says so and does the same, and the song stays in the bin.
 //
 //   pnpm build && pnpm agent:check
 //
@@ -599,6 +601,47 @@ const SCENARIOS = {
     } finally {
       await bare.close();
     }
+  },
+
+  /**
+   * The open song moved to the bin from Songs: a new, empty song opens in its place (Songs still open,
+   * the new one its open song); another studio with the song open says it went and opens one too; and
+   * the song stays in the bin (no studio's save brings it back).
+   */
+  async binOpen({ ctx, id }) {
+    const title = (await api(`/api/projects/${id}`)).title;
+    const here = await open(ctx, id);
+    const other = await ctx.browser().newContext({ viewport: { width: 1440, height: 900 } });
+    try {
+      const there = await other.newPage();
+      await there.goto(`${base}/?project=${id}`);
+      await there.getByRole('button', { name: 'Start the studio' }).click();
+      await there.locator('.track-row').first().waitFor();
+      const untitled = async () => (await api('/api/projects')).filter((p) => p.title === 'Untitled').length;
+      const before = await untitled();
+      await here.locator('button[title^="Songs"]:visible, button[aria-label^="Songs"]:visible').first().click();
+      // (from its row in the list, not the open song's card over it)
+      await here
+        .locator('.song-row')
+        .getByRole('button', { name: `More for ${title}` })
+        .first()
+        .click();
+      await here.getByRole('menuitem', { name: 'Move to the bin' }).click();
+      await here.locator('.song-asking').getByRole('button', { name: 'Move' }).click();
+      // here: an empty song in its place, Songs still open on it
+      await here.locator('.control-bar .btn.title', { hasText: 'Untitled' }).first().waitFor();
+      await here.locator('.dialog.songs').waitFor();
+      // there: said so, and an empty song too
+      await there.locator('.toast', { hasText: `“${title}” was moved to the bin on another device` }).waitFor();
+      await there.locator('.control-bar .btn.title', { hasText: 'Untitled' }).first().waitFor();
+      if ((await untitled()) !== before + 2) throw new Error('the two studios didn’t each open one new song');
+      // and it stays in the bin
+      await sleep(2000);
+      if ((await api('/api/projects')).some((p) => p.id === id)) throw new Error('the song came back out of the bin');
+    } finally {
+      await other.close();
+    }
+    await here.close();
   },
 
   /**

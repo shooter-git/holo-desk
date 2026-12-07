@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import {
+  binSong,
   bounceClock,
   bounceSong,
   deleteListedBounce,
@@ -315,11 +316,15 @@ export function SongGroups({
               className="btn danger"
               onClick={() => {
                 setBinning(null);
-                // (a reply waiting on it has nowhere to be read: its dot goes with the song)
-                void api.remove(r.id).then(() => {
-                  agent.dispatch({ type: 'seen', project: r.id });
-                  reload();
-                });
+                // (a reply waiting on it has nowhere to be read: its dot goes with the song; the open
+                // song's place is taken by an empty one)
+                void binSong(r.id).then(
+                  () => {
+                    agent.dispatch({ type: 'seen', project: r.id });
+                    reload();
+                  },
+                  (err: unknown) => toast(err instanceof Error ? err.message : String(err), 'error', 8000),
+                );
               }}
             >
               Move

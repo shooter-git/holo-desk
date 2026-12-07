@@ -640,6 +640,12 @@ to send the song at 20 KB/s (a page frozen with it on its way) is given up and m
 twice as long each time after till the host answers (a slow network gets there in the end), and one
 refused because the host already has that very song is taken as saved.
 
+A song moved to the bin (Songs › ⋯ › Move to the bin: its row kept, its recordings and scans deleted)
+isn't saved again: the host turns a save of it away (410, `binned`), since a save would bring it back
+without its recordings. The studio that moved it, if it had it open, opens a new, empty song in its
+place (Songs stays open on it); the host tells the other studios with it open (`binned` on the live
+channel, with its title), and each says it went and does the same, as one does whose save is turned away.
+
 A page that opens again on the song it was on is put back where it was, too: a browser may reload a
 page by itself (a phone's does when the page takes more memory than it allows), and the page that
 comes back shouldn't have lost the user's place. The playhead, the selected track and regions and

@@ -333,6 +333,11 @@ export class Store {
     return Number(this.db.prepare('UPDATE projects SET deleted = 1 WHERE id = ?').run(id).changes) > 0;
   }
 
+  /** Whether a song is in the bin (moved there: its row kept, its recordings gone). */
+  binned(id: string): boolean {
+    return this.db.prepare('SELECT 1 FROM projects WHERE id = ? AND deleted = 1').get(id) !== undefined;
+  }
+
   /** The database itself, for the parts of the server that keep tables of their own (the agent's: agent/store.ts). */
   get database(): DatabaseSync {
     return this.db;

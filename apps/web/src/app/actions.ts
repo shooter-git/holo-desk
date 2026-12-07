@@ -812,6 +812,12 @@ export async function saveNow(): Promise<number | null> {
       settle(null);
       return null;
     }
+    if (err instanceof ApiError && err.status === 410) {
+      // moved to the bin on another device (its word on the live channel missed): an empty song instead
+      settle(null);
+      void songBinned(project.id, project.title);
+      return null;
+    }
     if (err instanceof ApiError && err.status === 409) {
       // the host has this very song: an earlier save of it got there, its answer lost (a phone's page
       // frozen as it went)
@@ -1153,6 +1159,47 @@ export async function renameSong(id: string, title: string): Promise<boolean> {
 
 export async function createProject(title = 'Untitled'): Promise<void> {
   if (await openSong(await api.create(title))) store.set({ dialog: null });
+}
+
+/** Songs this studio is moving to the bin: the host's word that one is gone is this studio's own doing. */
+const binningHere = new Set<string>();
+/** A song being put in the place of the open one, gone to the bin (one at a time). */
+let replacing = false;
+
+/** A song moved to the bin (Songs' ⋯ › Move to the bin); the open one, an empty song takes its place. */
+export async function binSong(id: string): Promise<void> {
+  binningHere.add(id);
+  try {
+    await api.remove(id);
+    await songBinned(id);
+  } finally {
+    binningHere.delete(id);
+  }
+}
+
+/**
+ * The open song moved to the bin, here or on another device (the host says so, or turns its save away):
+ * nothing of it is saved again (it would come out of the bin without its recordings), and a new, empty
+ * song opens in its place, said so when it was another device's doing. Songs stays open if it is.
+ */
+export async function songBinned(id: string, title?: string): Promise<void> {
+  const s = store.get();
+  if (s.project?.id !== id || replacing) return;
+  replacing = true;
+  try {
+    store.set({ saveState: 'saved' });
+    if (!binningHere.has(id))
+      toast(
+        `“${title || s.project.title}” was moved to the bin on another device: a new song is open in its place`,
+        'info',
+        8000,
+      );
+    await openSong(await api.create('Untitled'));
+  } catch (err) {
+    toast(err instanceof Error ? err.message : String(err), 'error', 8000);
+  } finally {
+    replacing = false;
+  }
 }
 
 /** The kinds of file the Songs dialog imports (a song file, MIDI, a score), for its file picker. */

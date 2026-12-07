@@ -48,6 +48,7 @@ import {
   setJobRunning,
   setMonitor,
   setReference,
+  songBinned,
   stop,
   toggleCycle,
   toggleMetronome,
@@ -458,6 +459,10 @@ async function onMessage(msg: Record<string, unknown>): Promise<void> {
         for (const j of jobs) if (typeof j.track === 'string' && typeof j.id === 'string') followFreeze(j.track, j.id);
       return;
     }
+    case 'binned':
+      // the song open here moved to the bin (here, or on another device): an empty one in its place
+      await songBinned(String(msg.project), typeof msg.title === 'string' ? msg.title : undefined);
+      return;
     case 'saved':
       // saved somewhere else: the agent's changes saved there while this studio was away come in as
       // its job's step; anyone else's open as the song now is (or this studio's own unsaved changes

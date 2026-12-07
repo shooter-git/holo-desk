@@ -10,7 +10,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   CloudSpeechError,
   engineWav,
@@ -226,7 +226,6 @@ describe('the runner’s speech to text', () => {
     });
     return { r, sent, dir, keysFile };
   }
-  const tick = (ms = 30) => new Promise((ok) => setTimeout(ok, ms));
   const ready = (dir: string) => {
     // a ready install of the stand-in pins: no engine files, no model files
     mkdirSync(dir, { recursive: true });
@@ -266,7 +265,7 @@ describe('the runner’s speech to text', () => {
     r.handle({ type: 'speech-install' });
     // (asked again while it installs: one install)
     r.handle({ type: 'speech-install' });
-    await tick();
+    await vi.waitFor(() => expect(sent.at(-1)).toMatchObject({ state: { state: 'absent' } }));
     expect(calls).toBe(1);
     const states = sent.map((m) => m.state as Record<string, unknown>);
     expect(states[0]).toMatchObject({ state: 'installing', line: 'Starting' });
@@ -294,10 +293,10 @@ describe('the runner’s speech to text', () => {
         ),
     });
     r.handle({ type: 'speech-install' });
-    await tick();
+    await vi.waitFor(() => expect(sent.at(-1)).toMatchObject({ state: { state: 'installing' } }));
     r.handle({ type: 'speech-cancel' });
-    await tick();
-    expect(stopped).toBe(true);
+    await vi.waitFor(() => expect(stopped).toBe(true));
+    await vi.waitFor(() => expect(sent.at(-1)).toMatchObject({ state: { state: 'absent' } }));
     expect(sent.at(-1)).toMatchObject({
       state: { state: 'absent' },
       error: 'The install was stopped: it carries on from there next time',
@@ -320,7 +319,7 @@ describe('the runner’s speech to text', () => {
     });
     // not set up yet
     r.handle({ type: 'speech-run', id: 'sp_000000000001', token: 'a'.repeat(32), seconds: 4 });
-    await tick();
+    await vi.waitFor(() => expect(sent.at(-1)?.id).toBe('sp_000000000001'));
     expect(sent.at(-1)).toEqual({
       type: 'speech-failed',
       id: 'sp_000000000001',
@@ -334,10 +333,14 @@ describe('the runner’s speech to text', () => {
     r.handle({ type: 'speech-run', id: 'sp_000000000005', token, seconds: 1 });
     // a fifth while one runs and three wait: refused
     r.handle({ type: 'speech-run', id: 'sp_000000000006', token, seconds: 1 });
-    await tick();
-    expect(sent.at(-1)).toMatchObject({ type: 'speech-failed', id: 'sp_000000000006', error: /busy/ });
+    await vi.waitFor(() =>
+      expect(sent.at(-1)).toMatchObject({ type: 'speech-failed', id: 'sp_000000000006', error: /busy/ }),
+    );
+    // (let go only once the first is writing out: its recording fetched, which a busy machine takes a while
+    // over; let go before, it would wait for ever, and the three behind it with it)
+    await vi.waitFor(() => expect(order).toHaveLength(1), { timeout: 10_000 });
     release();
-    await tick(100);
+    await vi.waitFor(() => expect(sent.filter((m) => m.type === 'speech-done')).toHaveLength(4), { timeout: 10_000 });
     expect(order).toEqual(['true:4', 'true:6', 'true:1', 'true:1']);
     expect(sent.filter((m) => m.type === 'speech-done').map((m) => m.id)).toEqual([
       'sp_000000000002',
@@ -356,7 +359,10 @@ describe('the runner’s speech to text', () => {
     // a token that's gone, and none at all
     r.handle({ type: 'speech-run', id: 'sp_000000000007', token: 'd'.repeat(32), seconds: 1 });
     r.handle({ type: 'speech-run', id: 'sp_000000000008' });
-    await tick(100);
+    await vi.waitFor(
+      () => expect(sent.filter((m) => m.id === 'sp_000000000007' || m.id === 'sp_000000000008')).toHaveLength(2),
+      { timeout: 10_000 },
+    );
     expect(sent.find((m) => m.id === 'sp_000000000007')).toEqual({
       type: 'speech-failed',
       id: 'sp_000000000007',
@@ -403,7 +409,7 @@ describe('the runner’s speech to text', () => {
     const token = 'e'.repeat(32);
     // no key kept yet
     r.handle({ type: 'speech-run', id: 'sp_00000000000a', token, seconds: 4, via: 'openai' });
-    await tick(80);
+    await vi.waitFor(() => expect(sent.at(-1)?.id).toBe('sp_00000000000a'), { timeout: 10_000 });
     expect(sent.at(-1)).toEqual({
       type: 'speech-failed',
       id: 'sp_00000000000a',
@@ -419,7 +425,7 @@ describe('the runner’s speech to text', () => {
       stretches: [[0, 2], [5, 1], 'x', [3.5, 6]],
       keywords: ['Verse 2', 7],
     });
-    await tick(80);
+    await vi.waitFor(() => expect(sent.at(-1)?.id).toBe('sp_00000000000b'), { timeout: 10_000 });
     expect(seen).toEqual([
       {
         service: 'openai',
@@ -444,7 +450,7 @@ describe('the runner’s speech to text', () => {
     });
     writeFileSync(kf2, JSON.stringify({ 'speech-openai': `sk-proj-${'k'.repeat(40)}` }));
     r2.handle({ type: 'speech-run', id: 'sp_00000000000c', token, seconds: 4, via: 'openai' });
-    await tick(80);
+    await vi.waitFor(() => expect(sent2.at(-1)?.id).toBe('sp_00000000000c'), { timeout: 10_000 });
     expect(sent2.at(-1)).toEqual({
       type: 'speech-failed',
       id: 'sp_00000000000c',

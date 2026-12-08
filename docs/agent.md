@@ -943,7 +943,7 @@ anyway or record it again. Nothing is held up by it. From the take and the note 
 
 Its thresholds come from real takes (kept privately, never in the repo): phone recordings through Bluetooth earbuds (the voice 13–17 dB over
 the background, a rumble 15–18 dB under the voice, their background falling 23–27 dB across 8 kHz; one
-with a stalled microphone for a minute and a half) against a phone's own microphone and studio recordings
+with a stalled microphone for a minute and a half) against a clear take from the same phone and studio recordings
 of solo singers (26 dB or more over the background, a rumble 25 dB or more under, a fall of 11 dB at most):
 none of the clear ones says anything. `words` is short enough for a phone: "Hard to hear: very quiet, noisy
 and a low rumble. Sounds like a Bluetooth or headset microphone. Melody 1: only 5 notes came through."

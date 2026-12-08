@@ -38,7 +38,7 @@ import {
   tickToSeconds,
 } from '@holo/session';
 import { ApiError, type ImportAnswer, type MeasureBody } from '../api.ts';
-import { keyMove, melodySong } from '../edits/melody.ts';
+import { heardPoorlyLine, keyMove, melodySong } from '../edits/melody.ts';
 import { sections, sectionsNamed } from '../edits/sections.ts';
 import {
   barOf,
@@ -177,6 +177,8 @@ const TEMPO_APART = 0.08;
 interface Line {
   name: string;
   notes: SungNote[];
+  /** What was heard poorly in it, as the host says it (none: it was heard clearly). */
+  heard?: string;
 }
 
 const AGAIN =
@@ -212,7 +214,8 @@ async function lineOf(ctx: ToolContext, id: string): Promise<Line | { pending: s
       pending: `Still finding the notes in ${a.name}: ${Math.round(m.progress * 100)}% done (${m.stage}). ${AGAIN}`,
     };
   if (m.result.kind !== 'melody') throw new ToolError(`HO[LO] answered with something other than ${a.name}'s notes`);
-  return { name: a.name, notes: m.result.notes };
+  const heard = m.result.quality?.words;
+  return { name: a.name, notes: m.result.notes, ...(heard ? { heard } : {}) };
 }
 
 /** −6…5 semitones, the nearer way round. */
@@ -250,7 +253,7 @@ interface MelodyPlacing {
 async function placeMelody(ctx: ToolContext, song: Project, line: Line, o: MelodyPlacing): Promise<ToolResult> {
   if (!line.notes.some((n) => n.p !== null))
     throw new ToolError(
-      `No notes were found in ${line.name}: a melody is read from one voice or instrument at a time (not chords), sung, hummed or played clearly`,
+      `No notes were found in ${line.name}: a melody is read from one voice or instrument at a time (not chords), sung, hummed or played clearly${line.heard ? `. ${line.heard}` : ''}`,
     );
   // an empty song taking the line's tempo: its tempo, meter, key and pickup, for the whole song
   const whole = o.adopt && song.tracks.every((t) => !t.regions.length);
@@ -366,6 +369,7 @@ async function placeMelody(ctx: ToolContext, song: Project, line: Line, o: Melod
       ? ` The singer's tuning (${Math.abs(Math.round(r.tuning))} cents ${r.tuning < 0 ? 'flat' : 'sharp'}${r.drift >= 25 ? `, wandering ${Math.round(r.drift)} cents` : ''}) was taken out before rounding.`
       : '';
   const lines = [`Read "${line.name}" as a melody: ${heard.join(', ')}.${tuning}`];
+  if (line.heard) lines.push(heardPoorlyLine(line.heard));
   if (whole)
     lines.push(
       set.length

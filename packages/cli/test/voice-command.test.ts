@@ -158,6 +158,37 @@ describe('holo voice', () => {
     expect(refused.errors.at(-1)).toBe('The take was thrown away in the studio');
   });
 
+  it('says what was heard poorly: a take recorded faintly, over a rumble', async () => {
+    const file = take();
+    const bytes = readFileSync(file);
+    const audio = decodeWav(new Uint8Array(bytes));
+    const x = audio.channels[0] as Float32Array;
+    // the same take 40 dB down, over a room's hiss and a rumble at 35 Hz
+    let s = 5;
+    for (let i = 0; i < x.length; i++) {
+      s ^= s << 13;
+      s ^= s >>> 17;
+      s ^= s << 5;
+      x[i] =
+        (x[i] as number) * 0.01 +
+        (((s >>> 0) / 0xffffffff) * 2 - 1) * 0.0003 +
+        Math.sin((2 * Math.PI * 35 * i) / SR) * 0.003;
+    }
+    const faint = join(file, '..', 'faint.wav');
+    writeFileSync(faint, encodeWav([x], SR, 'float32'));
+    const r = await run([faint]);
+    expect(r.lines.find((l) => l.startsWith('(Hard to hear'))).toMatch(
+      /^\(Hard to hear: very quiet, .*a low rumble\..* Record it again to read it better\.\)$/,
+    );
+    const said = JSON.parse((await run([faint, '--json'])).lines[0] ?? '');
+    expect(said.quality.issues.map((i: { kind: string }) => i.kind)).toEqual(
+      expect.arrayContaining(['quiet', 'rumble']),
+    );
+    // heard clearly, nothing's said
+    expect((await run([file])).lines.some((l) => l.includes('Hard to hear'))).toBe(false);
+    expect(JSON.parse((await run([file, '--json'])).lines[0] ?? '').quality.issues).toEqual([]);
+  });
+
   it('refuses what isn’t a recording, and an engine that isn’t one', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'holo-voice-cli-'));
     made.push(dir);

@@ -61,11 +61,21 @@ function sing(written: Written[], bpm: number, { cents = 0, jitter = 15, seed = 
 
 const A = 'att_00000000000a';
 const WAV: Attachment = { name: 'hum.wav', type: 'audio/wav', size: 400_000, meta: null };
-const found = (notes: SungNote[], name = 'hum.wav'): MeasureAnswer => ({
+const found = (notes: SungNote[], name = 'hum.wav', heard = ''): MeasureAnswer => ({
   done: true,
   task: 'msr_melody1',
-  result: { kind: 'melody', name, seconds: 20, notes, looks: 'mono' },
+  result: {
+    kind: 'melody',
+    name,
+    seconds: 20,
+    notes,
+    looks: 'mono',
+    quality: { issues: heard ? [{ kind: 'quiet', text: 'very quiet' }] : [], words: heard },
+  },
 });
+
+/** What the host says of a hum recorded faintly. */
+const FAINT = 'Hard to hear: very quiet and noisy.';
 
 /** A fake over `project`, the hymn sung at `bpm` attached as A. */
 function humming(project: Project, bpm = 100, more: Parameters<typeof fakeJobApi>[1] = {}): FakeJobApi {
@@ -325,6 +335,25 @@ describe('a sung line as notes, in a song', () => {
     expect(allOps(api).map((o) => o.op)).toEqual(['addTrack', 'addRegion']);
   });
 
+  it('carries on with a recording heard poorly, and has the reply say what was wrong and offer a retake', async () => {
+    const api = fakeJobApi(withSections(), {
+      attachments: { [A]: WAV },
+      measured: { melody: found(sing(HYMN, 100), 'hum.wav', FAINT) },
+    });
+    const r = await call(api, 'import', { attachment: A, as: 'notes', at: 'Verse 2' });
+    // it went in all the same
+    expect(allOps(api).map((o) => o.op)).toEqual(['addTrack', 'addRegion']);
+    const lines = r.text.split('\n');
+    expect(lines[0]).toMatch(/^Read "hum.wav" as a melody/);
+    expect(lines[1]).toBe(
+      "Hard to hear: very quiet and noisy. So its notes may not be all that was sung: carry on with them, and say in your reply, in a sentence, what was wrong with the recording and that they can record it again (closer to the microphone, somewhere quieter, a phone's or computer's own microphone rather than a headset's) if it isn't what they meant.",
+    );
+    // heard clearly, nothing's said
+    expect((await call(humming(withSections()), 'import', { attachment: A, as: 'notes' })).text).not.toContain(
+      'Hard to hear',
+    );
+  });
+
   it('refuses a recording with no notes in it, and one the host can’t read, in plain words', async () => {
     const quiet = fakeJobApi(withSections(), {
       attachments: { [A]: WAV },
@@ -332,6 +361,14 @@ describe('a sung line as notes, in a song', () => {
     });
     expect(await refused(quiet, 'import', { attachment: A, as: 'notes' })).toMatch(
       /^No notes were found in hum.wav: a melody is read from one voice or instrument at a time/,
+    );
+    // why, when it was heard poorly
+    const faint = fakeJobApi(withSections(), {
+      attachments: { [A]: WAV },
+      measured: { melody: found([{ t: 0.5, d: 0.3, p: null }], 'hum.wav', FAINT) },
+    });
+    expect(await refused(faint, 'import', { attachment: A, as: 'notes' })).toMatch(
+      /clearly\. Hard to hear: very quiet and noisy\.$/,
     );
     const broken = fakeJobApi(withSections(), { attachments: { [A]: WAV } });
     broken.measure = async () => {
@@ -396,6 +433,17 @@ describe('reading a recording the user attached', () => {
     expect(r.text).toMatch(/Sung 3\d cents flat: taken out before each pitch was rounded\./);
     // a quarter-tone flat would round half the notes down a semitone: here every one is as written
     expect(r.text).toContain('g4');
+    expect(r.text).not.toContain('Hard to hear');
+  });
+
+  it('says what was heard poorly in it, for the reply to pass on', async () => {
+    const api = fakeJobApi(withSections(), {
+      attachments: { [A]: WAV },
+      measured: { melody: found(sing(HYMN, 100), 'hum.wav', FAINT) },
+    });
+    const r = await call(api, 'analyze_played', { attachment: A });
+    expect(r.text).toContain('Heard 24 notes');
+    expect(r.text).toContain(`${FAINT} So its notes may not be all that was sung`);
   });
 
   it('falls back on what the studio heard where the host can’t read it', async () => {

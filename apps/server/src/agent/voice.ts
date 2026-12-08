@@ -19,9 +19,12 @@
  *    plainly sung; the text with `[melody k]` in place.
  * 4. **Each melody an attachment**: its stretch of the take as it was recorded (32-bit float, so no
  *    sample changes), with its notes in the meta, as the studio measures a recording's.
+ * 5. **How clearly it was heard** (@holo/agent/speech's `takeQuality`, in the measuring child, then
+ *    `withMelodies`): what may make its melodies read wrong (quiet, noisy, a rumble, the microphone cutting
+ *    out, a melody of a few notes), for the bar to say before it's sent, with Record again.
  */
 import { randomBytes } from 'node:crypto';
-import { engineWav, voiceWords } from '@holo/agent/speech';
+import { engineWav, type TakeQuality, voiceWords, withMelodies } from '@holo/agent/speech';
 import { encodeWav } from '@holo/engine';
 import { joinVoice, type MelodySpan } from '@holo/score';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -65,6 +68,8 @@ export interface VoiceView {
   engine: SpeechEngine | null;
   /** Why the words weren't written out, when they weren't. */
   wordsError?: string;
+  /** How clearly the take was heard: `words` says what was heard poorly (empty: it was heard clearly). */
+  quality: TakeQuality;
 }
 
 type Split =
@@ -195,6 +200,7 @@ export function voiceRoutes(app: FastifyInstance, o: VoiceOptions): { close: () 
         take,
         engine: heard ? engine : null,
         ...(wordsError ? { wordsError } : {}),
+        quality: withMelodies(pitch.quality, pitch.notes, split.melodies),
       },
     });
   }

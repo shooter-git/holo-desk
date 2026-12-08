@@ -50,6 +50,12 @@ export interface VoiceSplit {
   engine: string | null;
   /** Why the words weren't written out, when they weren't. */
   wordsError?: string;
+  /**
+   * How clearly the take was heard (the host's `takeQuality`): `words` says what was heard poorly ("Hard to
+   * hear: very quiet and a low rumble. Melody 1: only 5 notes came through."), empty when it was
+   * heard clearly. Missing from an older HO[LO].
+   */
+  quality?: { words: string };
 }
 
 /**

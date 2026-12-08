@@ -139,6 +139,34 @@ describe('a hummed line’s notes, found on the host', () => {
       expect(reading.key?.key).toBe('C major');
       // in beats from bar 1: its pickup a quarter before
       expect(reading.line.slice(0, 3).map((n) => n.ticks)).toEqual([PPQ * 3, PPQ * 4, PPQ * 5]);
+      // heard clearly: nothing to say of it
+      expect(r.quality).toMatchObject({ issues: [], words: '' });
+    } finally {
+      await close();
+    }
+  }, 20_000);
+
+  it('say what was heard poorly: the same hum recorded faintly, over a room’s hiss and a rumble', async () => {
+    const { dataDir, close } = served();
+    try {
+      const faint = hum(100, -30);
+      let s = 9;
+      for (let i = 0; i < faint.length; i++) {
+        s ^= s << 13;
+        s ^= s >>> 17;
+        s ^= s << 5;
+        s >>>= 0;
+        faint[i] =
+          (faint[i] as number) * 0.01 +
+          ((s / 0xffffffff) * 2 - 1) * 0.0005 +
+          Math.sin((2 * Math.PI * 35 * i) / SR) * 0.004;
+      }
+      const path = join(dataDir, '..', 'faint.wav');
+      writeFileSync(path, encodeWav([faint], SR, 'float32'));
+      const r = await runTask({ kind: 'melody', path, name: 'faint.wav' }, () => {});
+      if (r.kind !== 'melody') throw new Error(r.kind);
+      expect(r.quality.issues.map((i) => i.kind)).toEqual(expect.arrayContaining(['quiet', 'rumble']));
+      expect(r.quality.words).toMatch(/^Hard to hear: very quiet, .*a low rumble\./);
     } finally {
       await close();
     }
@@ -182,6 +210,8 @@ describe('a hummed line’s notes, found on the host', () => {
       expect(r.speech[0]?.[0]).toBeLessThan(0.2);
       expect(r.speech[1]?.[1]).toBeGreaterThan(take.length / SR - 0.2);
       expect(r.notes.filter((n) => n.p !== null)).toHaveLength(HYMN.length);
+      // how clearly the take was heard, as a whole: clearly
+      expect(r.quality.issues).toEqual([]);
     } finally {
       await close();
     }

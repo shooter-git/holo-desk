@@ -484,6 +484,12 @@ export interface MelodyMeasure {
   seconds: number;
   notes: { t: number; d: number; p: number | null; u?: number; db?: number }[];
   looks: AudioNotesMode;
+  /**
+   * How clearly it was heard (@holo/agent/speech's `TakeQuality`): `words` says what was heard poorly
+   * (quiet, noisy, a rumble, the microphone cutting out, few notes), empty when it was heard clearly.
+   * Missing from an older HO[LO].
+   */
+  quality?: { issues: { kind: string; text: string }[]; words: string };
 }
 
 /** Where each track sits front to back: dry against what its sends add (LU), its top end and attacks, and the spaces reached. */

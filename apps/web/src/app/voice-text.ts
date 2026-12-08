@@ -1,7 +1,7 @@
 /**
  * The words around a request spoken into the bar's mic (app/voice.ts): why the microphone can't be had,
  * how long things are, the words put in where the caret was, a melody's `[melody k]` taken out with its
- * file, and what a melody's chip says.
+ * file, a take's words taken out to record it again, and what a melody's chip says.
  */
 import type { VoiceMelody } from './voice.ts';
 
@@ -45,6 +45,27 @@ export function withoutMelody(text: string, index: number): string {
     .replace(/ {2,}/g, ' ')
     .replace(/ +([,.;:!?])/g, '$1')
     .trim();
+}
+
+/**
+ * The text with a take's words taken out (Record again): where they're still as they were put in, they go
+ * with a space beside them; where they've been changed since, only the take's `[melody k]`s go, and what
+ * was typed over them stays.
+ */
+export function withoutWords(text: string, said: string, melodies: readonly number[]): string {
+  const words = said.trim();
+  const at = words ? text.indexOf(words) : -1;
+  if (at >= 0) {
+    const before = text.slice(0, at);
+    const after = text.slice(at + words.length);
+    // (the space put in beside them goes too)
+    return (
+      before.endsWith(' ') && (after === '' || after.startsWith(' '))
+        ? before.slice(0, -1) + after
+        : before + (before === '' ? after.replace(/^ /, '') : after)
+    ).trimEnd();
+  }
+  return melodies.reduce((t, k) => withoutMelody(t, k), text);
 }
 
 /** A file's length, to the nearest second: 0:04 for 3.9 s (a clock running says 0:03 then). */

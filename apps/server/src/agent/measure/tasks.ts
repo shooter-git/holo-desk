@@ -13,6 +13,7 @@
  * Designer's response) is silent in the studio, so it's silent in the measurement too, and the
  * answer says so (`unplayable`).
  */
+import { type TakeQuality, takeQuality } from '@holo/agent/speech';
 import {
   buildSampler,
   clipKey,
@@ -77,7 +78,16 @@ import { fitMatch, type MatchBand, matchParams } from './analysis/match.ts';
 import { balanceDiff, rangeDiffs } from './analysis/reference.ts';
 import { findResonances, type Resonance } from './analysis/resonance.ts';
 import { measureStereo, type StereoReport } from './analysis/stereo.ts';
-import { type EditClick, findNotes, type NoteShape, playedTake, type SungNote, sungNotes, sungOf } from './notes.ts';
+import {
+  type EditClick,
+  findNotes,
+  monoMix,
+  type NoteShape,
+  playedTake,
+  type SungNote,
+  sungNotes,
+  sungOf,
+} from './notes.ts';
 import { type Decoded, decodeFile, type MeasureSource, measureSource } from './source.ts';
 import { takeSpan } from './span.ts';
 
@@ -365,6 +375,8 @@ export interface MelodyResult {
   notes: SungNote[];
   /** What kind of recording it looks like (notes are found as one line's: a chord's strongest). */
   looks: AudioNotesMode;
+  /** How clearly it was heard (`issues` none: clearly). */
+  quality: TakeQuality;
 }
 
 /** A voice request's take, by pitch: its melodies, the stretches of speech between, and its notes. */
@@ -378,6 +390,8 @@ export interface VoiceResult {
   speech: [number, number][];
   /** Its notes as the detection found them (to a cent, with their levels). */
   notes: SungNote[];
+  /** How clearly the take was heard, as a whole (what's thin among its melodies is added once they're joined). */
+  quality: TakeQuality;
 }
 
 /** A track's place front to back: its dry sound against what its sends add, and the cues of its dry sound. */
@@ -1577,11 +1591,7 @@ async function melody(input: Extract<ChildInput, { kind: 'melody' }>, progress: 
 async function voice(input: Extract<ChildInput, { kind: 'voice' }>, progress: Progress): Promise<VoiceResult> {
   progress(0.05, `Reading ${input.name}`);
   const d = decodeFile(input.path);
-  const n = d.channels.length;
-  const mono =
-    n === 1
-      ? (d.channels[0] as Float32Array)
-      : (d.channels[0] as Float32Array).map((_, i) => d.channels.reduce((s, c) => s + (c[i] ?? 0), 0) / n);
+  const mono = monoMix(d.channels);
   progress(0.2, `Finding the melodies in ${input.name}`);
   const { notes, curves } = notesAndCurves([mono], d.rate);
   const melodies = findMelodies(curves, notes.n);
@@ -1592,6 +1602,7 @@ async function voice(input: Extract<ChildInput, { kind: 'voice' }>, progress: Pr
     melodies,
     speech: speechStretches(curves, melodies),
     notes: sungOf(notes, curves),
+    quality: takeQuality(mono, d.rate, curves),
   };
 }
 

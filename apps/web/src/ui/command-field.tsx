@@ -69,7 +69,7 @@ import {
   takeSlice,
   terminalAskNow,
 } from '../app/voice.ts';
-import { clock, lengthOf, melodyChipName, withoutMelody, withWords } from '../app/voice-text.ts';
+import { clock, lengthOf, melodyChipName, withoutMelody, withoutWords, withWords } from '../app/voice-text.ts';
 import { closeMenu } from './menu.tsx';
 import { Slash } from './slash.tsx';
 
@@ -95,6 +95,18 @@ export type VoiceState =
   | { phase: 'recording'; started: number; metered: boolean; terminal?: number }
   | { phase: 'splitting'; stage: string }
   | null;
+
+/**
+ * A take heard poorly, being looked over: what the host said of it, and what it put in the field (its
+ * chips, its words and where they went), for Record again to take back out.
+ */
+interface Retake {
+  words: string;
+  keys: number[];
+  said: string;
+  melodies: number[];
+  at: number;
+}
 
 const CHIP_ICON: Record<AttachmentKind, typeof ImageIcon> = {
   image: ImageIcon,
@@ -193,6 +205,15 @@ export interface CommandFieldState {
   cancelVoice: () => void;
   /** Hears each block's level while it records (the strip's meter). */
   meter: RefObject<((peak: number) => void) | null>;
+  /**
+   * What was heard poorly in the take just split (said over the field, with Record again and Send anyway),
+   * or null: it was heard clearly, or it's been sent, recorded again, or taken off.
+   */
+  retake: string | null;
+  /** The take's words and files taken back out, and the mic recording again where they were. */
+  recordAgain: () => void;
+  /** The request sent as it is (Enter does the same); null when there's nothing to send. */
+  sendAnyway: (() => void) | null;
   /** A file turned away, said under the field (no toast). */
   note: string;
   dropping: boolean;
@@ -345,6 +366,7 @@ export function useCommandField({ mode }: { mode: FieldMode }): CommandFieldStat
   };
   // ---- the mic: a request spoken, its words put in where the caret was, each melody sung in it a chip ----
   const [voice, setVoice] = useState<VoiceState>(null);
+  const [retake, setRetake] = useState<Retake | null>(null);
   const recording = useRef<Recording | null>(null);
   // (each use of the mic its own: one thrown away or given up on is let go when it answers)
   const voiceRun = useRef(0);
@@ -435,6 +457,19 @@ export function useCommandField({ mode }: { mode: FieldMode }): CommandFieldStat
       const room = MAX_FILES - chips.length;
       setChips((all) => [...all, ...made.slice(0, Math.max(0, room))]);
       const at = caretAt.current ?? query.length;
+      // heard poorly: said over the field, to send anyway or record again
+      const poorly = split.quality?.words;
+      setRetake(
+        poorly
+          ? {
+              words: poorly,
+              keys: made.map((c) => c.key),
+              said: split.text,
+              melodies: split.melodies.map((m) => m.index),
+              at,
+            }
+          : null,
+      );
       setQueryState((now) => {
         const put = withWords(now, Math.min(at, now.length), split.text);
         placeCaret.current = put.caret;
@@ -476,8 +511,11 @@ export function useCommandField({ mode }: { mode: FieldMode }): CommandFieldStat
   const stopNow = useRef(stopVoice);
   stopNow.current = stopVoice;
 
-  /** The mic: a request (the mic pressed), or the terminal's take (`ask`, with or without the agent). */
-  const startVoice = async (ask?: TerminalAsk) => {
+  /**
+   * The mic: a request (the mic pressed; `at`, where its words go when it isn't the caret), or the
+   * terminal's take (`ask`, with or without the agent).
+   */
+  const startVoice = async (ask?: TerminalAsk, at?: number) => {
     if (voice || recording.current) {
       ask?.done(null, 'The studio is recording a request already');
       return;
@@ -491,7 +529,10 @@ export function useCommandField({ mode }: { mode: FieldMode }): CommandFieldStat
     }
     if (!ask) {
       const el = field.current;
-      caretAt.current = el && document.activeElement === el ? (el.selectionStart ?? query.length) : query.length;
+      caretAt.current =
+        at ?? (el && document.activeElement === el ? (el.selectionStart ?? query.length) : query.length);
+      // (another take: what was said of the last one is done with)
+      setRetake(null);
     }
     setNote('');
     // (what's playing would be heard in it)
@@ -573,6 +614,8 @@ export function useCommandField({ mode }: { mode: FieldMode }): CommandFieldStat
   const at = Math.max(0, Math.min(active, rows.length - 1));
 
   const run = (c: Command) => {
+    // (a request sent, or a command run: what was said of the take is done with)
+    setRetake(null);
     if (!c.keepOpen) {
       // a command that closes the bar was what the words were for: they go with it
       draft = NOTHING;
@@ -638,6 +681,7 @@ export function useCommandField({ mode }: { mode: FieldMode }): CommandFieldStat
     recording.current?.cancel();
     recording.current = null;
     setVoice(null);
+    setRetake(null);
     agent.dispatch({ type: 'seen', project });
     if (project) void loadThread(project).then(() => giveBack(project));
   }, [project, giveBack]);
@@ -661,6 +705,11 @@ export function useCommandField({ mode }: { mode: FieldMode }): CommandFieldStat
     }
     keepTyped(song, query);
   }, [query, chips, on, project]);
+
+  // the take's files all taken off: what was said of it goes with them
+  useEffect(() => {
+    if (retake && !chips.some((c) => retake.keys.includes(c.key))) setRetake(null);
+  }, [chips, retake]);
 
   // the chosen row stays in sight where the list scrolls (a phone on its side, with its keyboard up)
   // biome-ignore lint/correctness/useExhaustiveDependencies: run when the chosen row or the rows change, read from the page
@@ -727,6 +776,20 @@ export function useCommandField({ mode }: { mode: FieldMode }): CommandFieldStat
     stopVoice: () => void stopVoice(),
     cancelVoice,
     meter,
+    retake: retake?.words ?? null,
+    recordAgain: () => {
+      const r = retake;
+      if (!r) return;
+      setRetake(null);
+      setChips((all) => all.filter((c) => !r.keys.includes(c.key)));
+      setQueryState((now) => withoutWords(now, r.said, r.melodies));
+      setNote('');
+      void startVoice(undefined, r.at);
+    },
+    sendAnyway: (() => {
+      const ask = rows.find((c) => c.id === 'ask');
+      return ask ? () => run(ask) : null;
+    })(),
     note,
     dropping,
     rows,
@@ -909,6 +972,31 @@ export function CommandField({
           <Mic aria-hidden="true" />
         </button>
       )}
+    </div>
+  );
+}
+
+/**
+ * What was heard poorly in the take just split, over the field (with the note's other words): "Hard to
+ * hear: very quiet and a low rumble. Melody 1: only 5 notes came through." Then the choice:
+ * **Record again** (its words and files taken back out, the mic recording where they were) or **Send
+ * anyway** (as Enter does). Nothing is held up: the words can be changed and sent as ever.
+ */
+export function TakeNotice({ f }: { f: CommandFieldState }) {
+  if (!f.retake) return null;
+  return (
+    <div className="bar-note take-note" role="status">
+      <span className="take-words">{f.retake}</span>
+      <span className="take-acts">
+        <button type="button" className="btn small" onClick={f.recordAgain}>
+          Record again
+        </button>
+        {f.sendAnyway && (
+          <button type="button" className="btn small" onClick={f.sendAnyway}>
+            Send anyway
+          </button>
+        )}
+      </span>
     </div>
   );
 }

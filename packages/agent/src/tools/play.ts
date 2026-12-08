@@ -14,6 +14,7 @@ import {
 } from '@holo/score';
 import { type MiddleC, noteName, PPQ, type Project, parseNotation, tickToBarBeat } from '@holo/session';
 import { ApiError, type Attachment, type PlayedNote } from '../api.ts';
+import { heardPoorlyLine } from '../edits/melody.ts';
 import {
   barTick,
   change,
@@ -292,7 +293,7 @@ async function hostReading(
   ctx: ToolContext,
   a: Attachment,
   id: string,
-): Promise<MelodyReading | { pending: string } | null> {
+): Promise<(MelodyReading & { heard?: string }) | { pending: string } | null> {
   if (!HOST_DECODES.has(a.type)) return null;
   try {
     const m = await ctx.api.measure({ what: 'melody', attachment: id });
@@ -301,7 +302,8 @@ async function hostReading(
         pending: `Still finding the notes in ${a.name}: ${Math.round(m.progress * 100)}% done (${m.stage}). Call analyze_played again with the same arguments: it carries on (each call waits up to 40 s).`,
       };
     if (m.result.kind !== 'melody') return null;
-    return readMelody(m.result.notes, { text: true });
+    const heard = m.result.quality?.words;
+    return { ...readMelody(m.result.notes, { text: true }), ...(heard ? { heard } : {}) };
   } catch (err) {
     if (err instanceof ApiError && err.status >= 400 && err.status < 500) return null;
     throw err;
@@ -373,7 +375,13 @@ export const analyzePlayed: Tool = {
       if (read?.notes) {
         const song = read.analysis.best?.reading.pickup ? await ctx.api.song().catch(() => null) : null;
         const tuning = tuningLine(read);
-        return { text: [analysisText(read.analysis, song), ...(tuning ? [tuning] : [])].join('\n') };
+        return {
+          text: [
+            analysisText(read.analysis, song),
+            ...(tuning ? [tuning] : []),
+            ...(read.heard ? [heardPoorlyLine(read.heard)] : []),
+          ].join('\n'),
+        };
       }
       const heard = recordedNotes(a.meta);
       if (!heard)

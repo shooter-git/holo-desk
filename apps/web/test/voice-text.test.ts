@@ -4,7 +4,15 @@
  * taken out with its chip.
  */
 import { describe, expect, it } from 'vitest';
-import { clock, lengthOf, melodyChipName, micError, withoutMelody, withWords } from '../src/app/voice-text.ts';
+import {
+  clock,
+  lengthOf,
+  melodyChipName,
+  micError,
+  withoutMelody,
+  withoutWords,
+  withWords,
+} from '../src/app/voice-text.ts';
 
 const refusal = (name: string, message = 'denied') => Object.assign(new Error(message), { name });
 
@@ -68,5 +76,26 @@ describe('a melody taken off', () => {
     );
     expect(withoutMelody('[melody 1] in the bridge', 1)).toBe('in the bridge');
     expect(withoutMelody('Use [melody 12] here', 1)).toBe('Use [melody 12] here');
+  });
+});
+
+describe('a take’s words taken back out, to record it again', () => {
+  it('takes them out as they were put in, with the space beside them', () => {
+    const said = 'Add a vocal track with this melody [melody 1]';
+    // put in an empty field, after what was typed, and before it
+    expect(withoutWords(said, said, [1])).toBe('');
+    expect(withoutWords(`In the chorus: ${said}`, said, [1])).toBe('In the chorus:');
+    expect(withoutWords(`${said} please`, said, [1])).toBe('please');
+    expect(withoutWords(`Then ${said} and louder`, said, [1])).toBe('Then and louder');
+  });
+
+  it('takes out only its melodies where its words have been changed since', () => {
+    expect(
+      withoutWords(
+        'Add a vocal track to the bridge with [melody 1] and [melody 2]',
+        'Add a vocal [melody 1] and [melody 2]',
+        [1, 2],
+      ),
+    ).toBe('Add a vocal track to the bridge with and');
   });
 });

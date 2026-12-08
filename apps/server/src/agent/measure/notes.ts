@@ -15,6 +15,8 @@
  *   it now sings, and finds any click its edits make (the engine's click measure, over each patch
  *   against the recording there).
  */
+
+import { type TakeQuality, takeQuality, withLine } from '@holo/agent/speech';
 import {
   assembleClip,
   classifyRecording,
@@ -99,18 +101,31 @@ const r3 = (v: number) => Math.round(v * 1000) / 1000 || 0;
 /**
  * A recording's notes as a line to read as a melody (`melody`: the import tool's `as: "notes"`), found
  * as the studio's Notes view finds them: each with its pitch to a cent (the singer's tuning is read
- * from them), its consonant and its level.
+ * from them), its consonant and its level; and how clearly it was heard (@holo/agent/speech's
+ * `takeQuality`: quiet, noisy, a rumble, the microphone cutting out, few notes).
  */
 export function sungNotes(
   channels: readonly Float32Array[],
   rate: number,
-): { notes: SungNote[]; looks: AudioNotesMode; seconds: number } {
+): { notes: SungNote[]; looks: AudioNotesMode; seconds: number; quality: TakeQuality } {
   const { notes, curves } = notesAndCurves(channels, rate);
+  const sung = sungOf(notes, curves);
   return {
-    notes: sungOf(notes, curves),
+    notes: sung,
     looks: classifyRecording(channels, rate).mode,
     seconds: r3((channels[0]?.length ?? 0) / rate),
+    quality: withLine(takeQuality(monoMix(channels), rate, curves), sung),
   };
+}
+
+/** One channel of a recording: its own, or its channels' mean. */
+export function monoMix(channels: readonly Float32Array[]): Float32Array {
+  const first = channels[0] ?? new Float32Array(0);
+  if (channels.length <= 1) return first;
+  const out = new Float32Array(first.length);
+  for (const c of channels)
+    for (let i = 0; i < out.length; i++) out[i] = (out[i] as number) + (c[i] ?? 0) / channels.length;
+  return out;
 }
 
 /** Notes found (and their curves) as a line's, each with its pitch to a cent, its consonant and its level. */

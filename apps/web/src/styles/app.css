@@ -5047,6 +5047,38 @@ html[data-layout="desktop"] .talk-page .field.voice > svg {
   font-size: 12px;
 }
 
+/* a take heard poorly: what was heard poorly, then Record again and Send anyway (beside it where there's
+   room, under it where there isn't) */
+.convo .take-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.convo .take-words {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.convo .take-acts {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.convo .take-acts .btn.small {
+  height: 26px;
+}
+
+@media (pointer: coarse) {
+  .convo .take-acts .btn.small {
+    height: 32px;
+    font-size: 13px;
+  }
+}
+
 /* a screenshot or a photo, shown before it's sent */
 .convo .shot {
   flex-basis: 100%;
@@ -5707,6 +5739,12 @@ html[data-layout="desktop"] .talk-page .field textarea {
 .talk-page .field.has-chips textarea {
   min-width: 160px;
   padding-block: 4px;
+}
+
+/* a take heard poorly, said over the field: its words two lines at most (they scroll), so the notice,
+   the chips and the words fit a small phone's page together */
+.talk-page[data-retake] .field textarea {
+  max-height: calc(2lh + 8px);
 }
 
 /* swiped: it goes with the finger; let go, it goes on and away, or comes back (moved only while it's

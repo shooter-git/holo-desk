@@ -13,7 +13,8 @@
  * The melodies are found by pitch (@holo/score's `findMelodies`, on HO[LO]'s own note detection), the
  * words written out here around them (`voiceWords`: HO[LO]'s own engine where it's set up, or a service on
  * the key kept for it), and the two joined (`joinVoice`). With no way to write out words, the melodies
- * still come, and the text is their places.
+ * still come, and the text is their places. What was heard poorly (`takeQuality`: quiet, noisy, a rumble,
+ * the microphone cutting out, a melody of few notes) is said, as the bar says it before a request is sent.
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -28,9 +29,11 @@ import {
   type SpeechService,
   speechDir,
   speechFiles,
+  takeQuality,
   transcribe,
   type VoiceEngine,
   voiceWords,
+  withMelodies,
 } from '@holo/agent/speech';
 import { encodeWav } from '@holo/engine';
 import { notesAndCurves } from '@holo/engine/notes';
@@ -40,7 +43,9 @@ import { findMelodies, joinVoice, speechStretches } from '@holo/score';
 export const VOICE_HELP = `holo voice FILE [--via host|openai|elevenlabs] [--out DIR] [--json]
                                     a voice request's take (WAV, FLAC or AIFF) split into its words and its
                                     melodies: the words with [melody 1]… where each was sung or hummed, and
-                                    with --out each melody as DIR/Melody 1.wav… for holo import --as notes
+                                    with --out each melody as DIR/Melody 1.wav… for holo import --as notes;
+                                    and what was heard poorly (quiet, noisy, a rumble, the microphone
+                                    cutting out, a melody of few notes)
 holo voice --record [--seconds N] [the same]
                                     the take recorded in the open studio first: its bar records until Stop
                                     there (or N seconds, at most 120); with --out it's kept as DIR/Take.wav`;
@@ -141,6 +146,7 @@ export async function voiceCommand(argv: string[], o: VoiceCli = {}): Promise<nu
         wordsError = err instanceof Error ? err.message : String(err);
       }
     const split = joinVoice(melodies, heard);
+    const quality = withMelodies(takeQuality(mono, decoded.rate, curves), notes.n, split.melodies);
 
     // each melody's stretch of the take, as it was recorded
     const out = flag('out');
@@ -179,6 +185,7 @@ export async function voiceCommand(argv: string[], o: VoiceCli = {}): Promise<nu
           })),
           engine: heard ? engine : null,
           ...(wordsError ? { wordsError } : {}),
+          quality,
         }),
       );
       return 0;
@@ -188,6 +195,7 @@ export async function voiceCommand(argv: string[], o: VoiceCli = {}): Promise<nu
       say(
         `[melody ${m.index}] ${at(m.start)}–${at(m.end)} s, ${m.notes} notes${m.lyrics ? `, sung: “${m.lyrics}”` : ''}${written[i] ? `: ${written[i]}` : ''}`,
       );
+    if (quality.words) say(`(${quality.words} Record it again to read it better.)`);
     if (wordsError) say(`(The words weren’t written out: ${wordsError}.)`);
     else if (engine) say(`(Words by ${engineName(engine)}.)`);
     if (split.melodies.length && !out)

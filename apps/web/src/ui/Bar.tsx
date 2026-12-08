@@ -24,7 +24,7 @@ import { useSeenOnHost } from '../app/notify.ts';
 import { pageDocks, usesPage } from '../app/page-layout.ts';
 import { closeBar, openBar, useApp } from '../app/store.ts';
 import { useShownRoom, useSwipeUpToClose } from './bar-swipe.ts';
-import { CommandField, CommandList, useCommandField } from './command-field.tsx';
+import { CommandField, CommandList, TakeNotice, useCommandField } from './command-field.tsx';
 import { reducedMotion } from './page-swipe.ts';
 import { TalkPage } from './TalkPage.tsx';
 import { Talk } from './talk.tsx';
@@ -102,6 +102,7 @@ function BarPanel() {
             {f.note}
           </div>
         )}
+        <TakeNotice f={f} />
         {talking && ex && project && <Talk ex={ex} project={project} busy={busy} />}
         <CommandList f={f} />
       </div>

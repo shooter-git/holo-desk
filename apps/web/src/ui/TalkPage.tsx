@@ -46,7 +46,7 @@ import { Chooser, RunsLine } from './AgentChooser.tsx';
 import { Queue } from './AgentQueue.tsx';
 import { movedLine } from './agent-chooser.ts';
 import { atEnd, typing, useShownRoom, watchShown } from './bar-swipe.ts';
-import { CommandField, CommandList, useCommandField } from './command-field.tsx';
+import { CommandField, CommandList, TakeNotice, useCommandField } from './command-field.tsx';
 import { useHoldToSeeThrough, useSwipeToClose } from './page-swipe.ts';
 import { TalkBody } from './talk.tsx';
 import { useTurnRoom } from './turn-room.ts';
@@ -235,6 +235,10 @@ export function TalkPage({ docks = false, leaving = false }: { docks?: boolean; 
   // typing on a phone on its side, with the keyboard up: across the column, over the keyboard
   const keyboard = useKeyboardUp(layout);
   const wide = sideways && focused && keyboard;
+  // a take heard poorly, said over the field: on a phone or a tablet its Send anyway stands for the one
+  // row that would say the same under it (the room's the field's)
+  const asking = f.rows.length === 1 && f.rows[0]?.id === 'ask';
+  const quiet = f.retake !== null && layout !== 'desktop' && asking;
   useShownRoom(room);
   usePageRoom(room, layout, scanOpen);
   useSwipeToClose(page, page, covers ? 'down' : 'right');
@@ -347,6 +351,7 @@ export function TalkPage({ docks = false, leaving = false }: { docks?: boolean; 
         aria-modal={covers ? 'true' : undefined}
         aria-label="Commands"
         data-wide={wide ? '' : undefined}
+        data-retake={f.retake !== null ? '' : undefined}
         data-leaving={leaving ? '' : undefined}
         onDragOver={f.onDragOver}
         onDragLeave={f.onDragLeave}
@@ -429,7 +434,8 @@ export function TalkPage({ docks = false, leaving = false }: { docks?: boolean; 
             {f.note}
           </div>
         )}
-        {f.rows.length > 0 && <CommandList f={f} upward />}
+        <TakeNotice f={f} />
+        {f.rows.length > 0 && !quiet && <CommandList f={f} upward />}
         <CommandField f={f} multiline onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} />
       </section>
     </div>

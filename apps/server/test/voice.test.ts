@@ -46,6 +46,37 @@ const PITCH: VoiceResult = {
     { t: 8.4, d: 0.55, p: 64.0, db: -14 },
     { t: 10, d: 0.2, p: 50.1 },
   ],
+  quality: {
+    peak: -6,
+    voice: -20,
+    room: -62,
+    rumble: -50,
+    narrow: false,
+    cutOut: [],
+    clipped: 0,
+    issues: [],
+    words: '',
+  },
+};
+
+/** The same take as the measuring child hears one recorded faintly, on a headset's microphone. */
+const FAINT: VoiceResult = {
+  ...PITCH,
+  quality: {
+    peak: -34,
+    voice: -47,
+    room: -63,
+    rumble: -17,
+    narrow: true,
+    cutOut: [],
+    clipped: 0,
+    issues: [
+      { kind: 'quiet', text: 'very quiet' },
+      { kind: 'noisy', text: 'noisy' },
+      { kind: 'headset', text: 'sounds like a Bluetooth or headset microphone' },
+    ],
+    words: 'Hard to hear: very quiet and noisy.',
+  },
 };
 
 const made: string[] = [];
@@ -67,7 +98,12 @@ interface World {
 
 /** The route over a real attachment store, a stand-in runner and a stand-in speech to text. */
 function world(
-  o: { engine?: SpeechEngine; on?: boolean; words?: (ask: TranscribeAsk, seconds: number) => unknown } = {},
+  o: {
+    engine?: SpeechEngine;
+    on?: boolean;
+    words?: (ask: TranscribeAsk, seconds: number) => unknown;
+    pitch?: VoiceResult;
+  } = {},
 ): World {
   const dir = mkdtempSync(join(tmpdir(), 'holo-voice-'));
   made.push(dir);
@@ -75,7 +111,7 @@ function world(
   const take = attachments.add('dev_1', PROJECT, 'take.wav', 'audio/wav', takeWav()).id;
   const asked: World['asked'] = [];
   const runner = {
-    request: async () => ({ done: true, task: 'msr_voice', result: PITCH }),
+    request: async () => ({ done: true, task: 'msr_voice', result: o.pitch ?? PITCH }),
     check: async () => null,
     close: () => undefined,
   } as unknown as MeasureRunner;
@@ -157,6 +193,8 @@ describe('a voice request’s take, split on the server', () => {
       take: w.take,
       engine: 'host',
     });
+    // heard clearly: nothing to say about it
+    expect(view.quality).toMatchObject({ issues: [], words: '' });
     // HO[LO]'s own engine was given the take with a second's silence at each of the melody's edges
     expect(w.asked.map((a) => a.wavSeconds)).toEqual([14]);
     expect(view.melodies).toEqual([
@@ -230,6 +268,24 @@ describe('a voice request’s take, split on the server', () => {
       wordsError: 'Speech to text isn’t set up: Settings › Agent › Voice',
     });
     expect(view.melodies).toHaveLength(1);
+  });
+
+  it('says what was heard poorly, a melody of few notes among it, for the bar to offer Record again', async () => {
+    const few: VoiceResult = {
+      ...FAINT,
+      melodies: [{ ...(FAINT.melodies[0] as VoiceResult['melodies'][0]), notes: 4 }],
+    };
+    const w = world({ pitch: few });
+    const view = (await result(w, (await start(w)).json().id)).json();
+    expect(view.quality.words).toBe(
+      'Hard to hear: very quiet and noisy. Sounds like a Bluetooth or headset microphone. Melody 1: only 4 notes came through.',
+    );
+    expect(view.quality.issues.map((i: { kind: string; melody?: number }) => [i.kind, i.melody])).toEqual([
+      ['quiet', undefined],
+      ['noisy', undefined],
+      ['headset', undefined],
+      ['thin', 1],
+    ]);
   });
 
   it('says how far it has got while it works, and that one from before a restart is gone', async () => {

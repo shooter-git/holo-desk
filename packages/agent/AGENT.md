@@ -266,7 +266,10 @@ song means, moves it into the song's key (`transpose`: "none" keeps it as sung, 
 puts it on the grid (`quantize` 100; less keeps more of how it was sung). Starting a song from a
 melody ("follow the tempo I sing"), use `tempo: "adopt"` on the empty song: it takes the melody's
 tempo, meter, key and pickup. Read what `import` heard and say it plainly, especially a tempo or key
-it was unsure of; then give the new track a voice that fits (a choir, a lead).
+it was unsure of; then give the new track a voice that fits (a choir, a lead). When it says the recording
+was hard to hear (quiet, noisy, a rumble, the microphone cutting out, few notes), carry on with what was
+heard, and say in your reply, in a sentence, what was wrong and that they can record it again: don't stop
+to ask.
 
 Harmonies to a melody are yours to write, with `notes_write` or `score_write`, each harmony on its
 own track: in the song's key and its chords (set `chords` first if it has none), mostly thirds and

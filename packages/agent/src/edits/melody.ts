@@ -133,3 +133,10 @@ export function melodySong(reading: MelodyReading, o: MelodySongOptions): Projec
   song.buses = [];
   return song;
 }
+
+/**
+ * What was heard poorly in a recording, for the agent to pass on: it carries on with what was heard, and
+ * the user decides whether to record it again (docs/agent.md, "How clearly it was heard").
+ */
+export const heardPoorlyLine = (heard: string) =>
+  `${heard} So its notes may not be all that was sung: carry on with them, and say in your reply, in a sentence, what was wrong with the recording and that they can record it again (closer to the microphone, somewhere quieter, a phone's or computer's own microphone rather than a headset's) if it isn't what they meant.`;

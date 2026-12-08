@@ -28,6 +28,17 @@ export {
   thisMachine,
 } from './install.ts';
 export { PINS } from './pins.ts';
+export {
+  heardPoorly,
+  type QualityMelody,
+  qualityWords,
+  type TakeIssue,
+  type TakeIssueKind,
+  type TakeQuality,
+  takeQuality,
+  withLine,
+  withMelodies,
+} from './quality.ts';
 export { type SpeechReport, speechRunner } from './runner.ts';
 export type {
   Heard,

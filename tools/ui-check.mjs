@@ -856,6 +856,43 @@ function voiceReviewFits() {
 }
 
 /**
+ * A take heard poorly, over the field: what was heard poorly, read whole, then Record again and Send
+ * anyway, each a button to press (a mouse's 26 px, a finger's 32), inside the page, over neither the
+ * words nor each other; the notice between the conversation and the field.
+ */
+function takeNoticeFits() {
+  const out = [];
+  const note = document.querySelector('.talk-page .take-note');
+  if (!note) return ['what was heard poorly isn’t said'];
+  const words = note.querySelector('.take-words');
+  if (!words?.textContent.startsWith('Hard to hear')) out.push('the notice doesn’t say what was heard poorly');
+  const box = note.getBoundingClientRect();
+  const field = document.querySelector('.talk-page .field')?.getBoundingClientRect();
+  if (field && box.bottom > field.top + 1) out.push('the notice is over the field');
+  const least = matchMedia('(pointer: coarse)').matches ? 32 : 26;
+  const buttons = [...note.querySelectorAll('button')];
+  const names = buttons.map((b) => b.textContent.trim());
+  if (names.join(' | ') !== 'Record again | Send anyway')
+    out.push(`the notice offers ${names.join(', ') || 'nothing'}`);
+  const w = words?.getBoundingClientRect();
+  for (const b of buttons) {
+    const r = b.getBoundingClientRect();
+    const name = `“${b.textContent.trim()}”`;
+    if (r.height < least) out.push(`${name} is ${Math.round(r.height)} px high`);
+    if (r.left < box.left - 0.5 || r.right > box.right + 0.5 || r.right > innerWidth)
+      out.push(`${name} runs past the notice`);
+    if (b.scrollWidth > b.clientWidth + 1) out.push(`${name} is cut off`);
+    if (w && r.left < w.right - 1 && w.left < r.right - 1 && r.top < w.bottom - 1 && w.top < r.bottom - 1)
+      out.push(`${name} is over the words`);
+  }
+  const [a, b] = buttons.map((x) => x.getBoundingClientRect());
+  if (a && b && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1)
+    out.push('the buttons are over each other');
+  if (words && words.scrollWidth > words.clientWidth + 1) out.push('the words are cut off');
+  return out;
+}
+
+/**
  * Songs › New with the agent on: the name and, at its end, the mic that starts the song by voice, level
  * on one line inside the sheet, the mic a button to press (a mouse's 26 px, a finger's 32 at least), the
  * name with room to type.
@@ -1250,6 +1287,7 @@ const CHECKS = {
   voiceFits,
   voiceStripFits,
   voiceReviewFits,
+  takeNoticeFits,
   newSongFits,
   tray,
   noTray,
@@ -1826,6 +1864,11 @@ async function withAgent(ctx, doc, id, running, newest, own = false) {
         ],
         take: 'att_uichecktake',
         engine: 'host',
+        // heard poorly: said over the field, with Record again and Send anyway
+        quality: {
+          words:
+            'Hard to hear: very quiet, noisy and a low rumble. Sounds like a Bluetooth or headset microphone. Melody 2: only 5 notes came through.',
+        },
       });
     return route.fulfill({ status: 404, contentType: 'application/json', body: '{"error":"Not here"}' });
   });
@@ -2090,7 +2133,7 @@ function agentViews(page, layout, finger, running) {
       await page.locator('.talk-page .field .att').nth(2).waitFor();
     },
     spoken,
-    [...checks, 'voiceReviewFits'],
+    [...checks, 'voiceReviewFits', 'takeNoticeFits'],
   ];
   // the reply read on the page (or the bar), then closed
   const read = async () => {

@@ -921,6 +921,38 @@ own ("Melody 1.wav") that `import` with `as: "notes"` puts in the song.
 
 Speech to text not set up, refused or failed: the melodies come back alone (`text` their places), and why.
 
+**How clearly it was heard** (`packages/agent/src/speech/quality.ts`, `takeQuality` in the measuring child,
+then `withMelodies`): what in the take may make its melodies read wrong, said plainly for the user to send it
+anyway or record it again. Nothing is held up by it. From the take and the note detection's 10 ms frames:
+- **Very quiet**: the voice (the frames with a pitch, at their median; with none, the loudest twentieth of
+  the take) under −45 dBFS.
+- **Noisy**: the voice less than 20 dB over the background (the quietest twentieth of
+  the frames, where the microphone didn't cut out). Notes are found where the voice is 12 dB over it. A made
+  recording's digital silence is no background.
+- **A low rumble**: under 60 Hz (wind, traffic, a fan, the microphone handled) within 20 dB of the voice
+  over 90 Hz.
+- **The microphone cut out**: exact digital silence with sound either side, a second or more of it in a
+  stretch that's 70% silence (silences under 0.5 s apart are one: a microphone that stalls gives a scrap of
+  sound now and then). A microphone's own background never falls silent.
+- **Distorted (too loud)**: 0.02 s or more at full scale.
+- **Sounds like a Bluetooth or headset microphone**: the background (frames quiet all through a 93 ms window) falls 20
+  dB or more across 8 kHz, as a headset's sound does. Said only as the likely reason for one of the first
+  three.
+- **Thin**, in a take heard poorly (faint, or cut out): a melody with fewer than 6 notes, or a pitch for
+  less than half of it; no melody at all. In a take heard clearly, what's found is what was sung.
+
+Its thresholds come from real takes (kept privately, never in the repo): phone recordings through Bluetooth earbuds (the voice 13–17 dB over
+the background, a rumble 15–18 dB under the voice, their background falling 23–27 dB across 8 kHz; one
+with a stalled microphone for a minute and a half) against a phone's own microphone and studio recordings
+of solo singers (26 dB or more over the background, a rumble 25 dB or more under, a fall of 11 dB at most):
+none of the clear ones says anything. `words` is short enough for a phone: "Hard to hear: very quiet, noisy
+and a low rumble. Sounds like a Bluetooth or headset microphone. Melody 1: only 5 notes came through."
+
+A recording brought into a song as notes (`import` with `as: "notes"`, the measure kind `melody`) and one
+read by `analyze_played` get the same (`withLine`: fewer than 6 notes is thin), and the tool says it with
+what it heard: the agent carries on, and its reply says what was wrong and that the user can record it
+again.
+
 **How well** (a private bench, never in the repo: 24 stretches of real solo singing from a choral dataset,
 three songs, four voices, each between two public speech samples in English, German, Spanish and French,
 and about 5 minutes of speech alone): by pitch alone, 19 of 24 melodies found and no false melody (none in
@@ -933,7 +965,7 @@ part. A hummed tune between speech is found whole.
 | Route | Body | Answer |
 | --- | --- | --- |
 | `POST /api/agent/voice` | `{project, attachment}`: the take, sent as an attachment first (WAV, FLAC or AIFF: the bar records WAV) | `{id}`. 400 for what isn't an attachment's id; 404 for one that isn't this device's for this song; 415 `not-audio`. |
-| `GET /api/agent/voice/:id` | | Waits up to 25 s: `{done:false, stage}` ("Finding the melodies", "Writing out the words"), or `{done:true, text, melodies:[{index, attachment, name, start, end, notes, lyrics?}], take, engine, wordsError?}` (`engine` null when no words were written out), or the refusal that stopped it. Only the device that asked; 404 for another, or one from before HO[LO] restarted. Kept 10 minutes. |
+| `GET /api/agent/voice/:id` | | Waits up to 25 s: `{done:false, stage}` ("Finding the melodies", "Writing out the words"), or `{done:true, text, melodies:[{index, attachment, name, start, end, notes, lyrics?}], take, engine, wordsError?, quality}` (`engine` null when no words were written out; `quality` how clearly it was heard: `{peak, voice, room, rumble, narrow, cutOut, clipped, issues:[{kind, text, melody?}], words}`, `words` empty when clearly), or the refusal that stopped it. Only the device that asked; 404 for another, or one from before HO[LO] restarted. Kept 10 minutes. |
 
 Each melody's attachment is its stretch of the take (0.15 s before it to 0.25 s after) as it was recorded,
 in 32-bit float so no sample changes, with its notes in the meta as the studio measures a recording's
@@ -962,6 +994,14 @@ agent on and a song open (beside the paperclip):
   time; taking it off takes its `[melody k]` out of the words too. Why the words weren't written out is
   said under the field (the melodies are there all the same); a split that failed says why, and leaves the
   take as a file to send as it is.
+- **Heard poorly.** What was heard poorly (the split's `quality.words`) is said over the field, with
+  **Record again** and **Send anyway** (`TakeNotice` in `command-field.tsx`, beside the words where there's
+  room, under them where there isn't). Record again takes the take's chips off and its words out of the field
+  (as they were put in; changed since, only its `[melody k]`s) and records again where they were; Send anyway
+  sends the request as Enter does. The words can be changed and sent as ever: it goes when the request is
+  sent, another take is recorded, its files are all taken off, or another song opens. While it shows, the
+  page's field keeps its words to two lines (they scroll), and on a phone or a tablet the one row that
+  would say "Ask the agent" under it is left out (Send anyway says it), so a small phone has room for all.
 - **What's said instead.** A page that isn't https or on HO[LO]'s own computer: "The microphone needs
   HO[LO] opened over https (Tailscale gives it that) or on its own computer". Refused: "Allow the
   microphone for this site in the browser's settings, then try again". None: "No microphone was found".
@@ -973,7 +1013,8 @@ agent on and a song open (beside the paperclip):
 
 **The terminal.** `holo voice FILE [--via host|openai|elevenlabs] [--out DIR] [--json]` splits a take on
 this computer the same way (HO[LO]'s own engine where it's set up, or a service on its kept key), says the
-text and each melody, and with `--out` keeps each as `DIR/Melody 1.wav`… for `holo import FILE --as notes`.
+text and each melody (and what was heard poorly, as the bar says it; `quality` with `--json`), and with
+`--out` keeps each as `DIR/Melody 1.wav`… for `holo import FILE --as notes`.
 `holo voice --record [--seconds N]` records the take in the open studio first, the in-app agent on or not
 (`apps/server/src/live-voice.ts`): `POST /api/live/voice {seconds?}` asks the most recently active studio
 (`voice-record` on the live channel, with a one-time token); its bar opens recording, the strip saying

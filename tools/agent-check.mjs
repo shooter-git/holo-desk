@@ -50,6 +50,9 @@
 //     the runner's home), the words come back in the field with [melody 1] where the tune was, the take
 //     and the melody as chips, the melody's to hear; sent, the request imports the melody as notes on a
 //     new track, and one Undo takes it out;
+//   - a take heard poorly (the split's answer given what the host says of a faint one): it's said over
+//     the field with Record again and Send anyway; Record again takes the take's words and files back
+//     out and records again where they were, its words coming back once; Send anyway sends the request;
 //   - a song started by voice: from Songs › New (thrown away, the empty song goes; spoken and sent, it's
 //     built there at the melody's tempo), and from the bar in another song (the rest of the request
 //     handed on to the new song, which opens);
@@ -451,6 +454,64 @@ const SCENARIOS = {
     if (notes !== 8) throw new Error(`the melody came in with ${notes} notes, not 8`);
     await page.locator('button[aria-label="Undo"]').first().click();
     await track(page, 'Vocal').waitFor({ state: 'detached' });
+    await page.close();
+  },
+
+  /**
+   * A take heard poorly: what the host says of one (the fake microphone's take is clear, and the host says
+   * so: its split's answer is given the words a faint one gets) said over the field with Record again and
+   * Send anyway. Record again takes the take's words and its two files back out, keeping what was typed
+   * before, and records again where they were: the words come back once, the files two again. Send anyway,
+   * after a line added to the words, sends the request, and what was said goes.
+   */
+  async voiceRetake({ ctx, id }) {
+    const page = await open(ctx, id);
+    const poorly = 'Hard to hear: very quiet, noisy and a low rumble. Sounds like a Bluetooth or headset microphone.';
+    const heard = [];
+    await page.route(/\/api\/agent\/voice\/vox_/, async (route) => {
+      const res = await route.fetch();
+      const body = await res.json().catch(() => null);
+      if (body?.done) {
+        heard.push(body.quality?.words);
+        body.quality = { ...(body.quality ?? {}), words: poorly };
+      }
+      await route.fulfill({ response: res, json: body });
+    });
+    if (!(await page.locator('.talk-page').count())) await page.locator('.cb-bar').first().click();
+    await field(page).waitFor();
+    await field(page).fill('In the chorus:');
+    const typed = `In the chorus: ${SAID}`;
+    const back = (what) =>
+      until(`the words never came back ${what}`, async () => (await field(page).inputValue()) === typed, 60_000).catch(
+        async (e) => {
+          throw new Error(`${e.message} (it says “${await field(page).inputValue()}”)`);
+        },
+      );
+    const chips = page.locator('.talk-page .field .att');
+    const notice = page.locator('.talk-page .take-note', { hasText: poorly });
+    await page.getByRole('button', { name: 'Speak a request' }).click();
+    await page.locator('.voice-strip .voice-stop').waitFor();
+    await speakTheTake(page);
+    await back('after the first take');
+    await notice.waitFor();
+    if ((await chips.count()) !== 2) throw new Error(`the field has ${await chips.count()} chips, not 2`);
+    // (the host itself heard the fake microphone's take clearly)
+    if (heard[0] !== '') throw new Error(`the host said “${heard[0]}” of a clear take`);
+    // Record again: out, and recording where they were
+    await notice.getByRole('button', { name: 'Record again' }).click();
+    await page.locator('.voice-strip .voice-stop').waitFor();
+    await notice.waitFor({ state: 'detached' });
+    await speakTheTake(page);
+    await back('once, after Record again');
+    await notice.waitFor();
+    if ((await chips.count()) !== 2) throw new Error(`after Record again the field has ${await chips.count()} chips`);
+    // Send anyway, the words changed first: sent as they are, and what was said goes
+    await field(page).fill(`${typed}\nstandin: finish Heard it`);
+    await notice.waitFor();
+    await notice.getByRole('button', { name: 'Send anyway' }).click();
+    await page.locator('.talk-page .reply', { hasText: 'Heard it' }).waitFor({ timeout: 60_000 });
+    if (await page.locator('.talk-page .take-note').count())
+      throw new Error('what was said of the take stayed after sending');
     await page.close();
   },
 
@@ -1414,7 +1475,7 @@ try {
   const only = process.argv.slice(2);
   for (const [name, scenario] of Object.entries(SCENARIOS)) {
     if (only.length && !only.includes(name)) continue;
-    if (name === 'voice' && !speaks) {
+    if ((name === 'voice' || name === 'voiceRetake') && !speaks) {
       console.log('voice: not looked at (HO[LO]’s own speech engine has no build for this computer)');
       continue;
     }

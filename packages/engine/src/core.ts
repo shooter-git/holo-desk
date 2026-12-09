@@ -356,6 +356,8 @@ class Strip {
   num = 0;
   id = '';
   vol: Smooth;
+  /** Its stack's level (a VCA) on top of the fader and its lane: a gain, 1 when there's none. */
+  trim: Smooth;
   panL: Smooth;
   panR: Smooth;
   mute = false;
@@ -440,6 +442,7 @@ class Strip {
   constructor(sr: number) {
     this.sr = sr;
     this.vol = new Smooth(1, sr);
+    this.trim = new Smooth(1, sr);
     this.panL = new Smooth(1, sr);
     this.panR = new Smooth(1, sr);
     this.distance = new Smooth(0, sr);
@@ -453,6 +456,7 @@ class Strip {
     this.num = spec.num;
     this.id = spec.id;
     this.vol.set(dbToGain(spec.volume), first);
+    this.trim.set(dbToGain(spec.trim ?? 0), first);
     // balance: the center is unity; turning left fades the right side out, and the reverse
     this.panL.set(Math.min(1, 1 - spec.pan), first);
     this.panR.set(Math.min(1, 1 + spec.pan), first);
@@ -502,6 +506,7 @@ class Strip {
   /** A `mix` message's settings for this strip: as `apply` would take them from the whole spec. */
   adjust(c: MixChange): void {
     if (c.volume !== undefined) this.vol.set(dbToGain(c.volume));
+    if (c.trim !== undefined) this.trim.set(dbToGain(c.trim));
     if (c.pan !== undefined) {
       this.panL.set(Math.min(1, 1 - c.pan));
       this.panR.set(Math.min(1, 1 + c.pan));
@@ -592,6 +597,7 @@ class Strip {
   wake(): void {
     this.resting = false;
     this.vol.value = this.vol.target;
+    this.trim.value = this.trim.target;
     this.panL.value = this.panL.target;
     this.panR.value = this.panR.target;
     this.distance.value = this.distance.target;
@@ -689,15 +695,16 @@ class Strip {
       preR[i] = this.r[i] as number;
     }
     const on = this.audible && !this.mute && !this.autoMute ? 1 : 0;
-    const { volLane, panLane, volFrames, panFrames, vol, panL, panR } = this;
+    const { volLane, panLane, volFrames, panFrames, vol, trim, panL, panR } = this;
     vol.land();
+    trim.land();
     panL.land();
     panR.land();
-    if (!volLane && !panLane && vol.still && panL.still && panR.still) {
+    if (!volLane && !panLane && vol.still && trim.still && panL.still && panR.still) {
       // the fader and the balance where they were set (as nearly always): the same three numbers
-      // for every frame, multiplied in the same order as when they move
+      // for every frame, multiplied in the same order as when they move (a trim of 1 changes none)
       const { l, r } = this;
-      const v = vol.value * on;
+      const v = vol.value * trim.value * on;
       const pl = panL.value;
       const pr = panR.value;
       for (let i = 0; i < n; i++) {
@@ -723,7 +730,8 @@ class Strip {
         vol.step();
         g = vol.value;
       }
-      const v = g * on;
+      trim.step();
+      const v = g * trim.value * on;
       let pl: number;
       let pr: number;
       if (panLane) {

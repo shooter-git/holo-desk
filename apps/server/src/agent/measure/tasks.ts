@@ -792,6 +792,8 @@ export function soloCopy(project: Project, trackId: string, before?: string): Pr
     c.volume = 0;
     c.pan = 0;
     delete c.stage;
+    // (its stack's level is a fader too)
+    delete t.stack;
     c.automation = c.automation.filter((a) => a.param.startsWith('fx:') && kept.has(a.param.split(':')[1] ?? ''));
   }
   p.tracks = [t];
@@ -925,6 +927,8 @@ export function effectsCopy(project: Project, trackId: string): Project {
   c.pan = 0;
   delete c.stage;
   c.automation = (c.automation ?? []).filter((a) => a.param.startsWith('fx:'));
+  // (its stack's level is a fader too)
+  delete (p.tracks[0] as Track).stack;
   return p;
 }
 
@@ -1047,6 +1051,7 @@ export function referenceCopy(project: Project, trackId: string): Project {
   t.channel.volume = 0;
   t.channel.pan = 0;
   t.channel.automation = [];
+  delete t.stack;
   delete t.channel.stage;
   return p;
 }

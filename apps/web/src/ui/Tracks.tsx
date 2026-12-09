@@ -95,12 +95,16 @@ import { isPhone, isTouch, layoutNow, useLayout } from '../app/layout.ts';
 import { hiddenTracks, type Show } from '../app/shown-tracks.ts';
 import {
   addToStack,
+  beginLevel,
+  endLevel,
   joinStack,
   leaveStacks,
+  level,
   makeStack,
   mixStackThroughBus,
   muteStack,
   renameStack,
+  resetLevel,
   setStackActive,
   soloStack,
   stackState,
@@ -131,7 +135,7 @@ import {
   targetOf,
 } from './automation.ts';
 import { CommentMark, commentLine, openTrackComments } from './Comments.tsx';
-import { Fader, PanKnob } from './controls.tsx';
+import { Fader, formatDb, PanKnob } from './controls.tsx';
 import { cycleInk, cycleRgb } from './cycle-colors.ts';
 import { alpha, movePlayhead, prepare, roundRect, useFrame, useSize } from './frame.ts';
 import {
@@ -754,7 +758,8 @@ interface StackRowProps {
 /**
  * A stack's header, a row of the list like a track's: its arrow folds its tracks away (on this
  * device), its name is renamed in place, M and S act on its tracks together (M on its bus, when it
- * has one), and a summing stack has its bus's fader. Dragged, the whole stack moves.
+ * has one), and its fader is a summing stack's bus's, or a folder's level (a VCA for its tracks: on
+ * top of their faders without moving them). Dragged, the whole stack moves.
  */
 const StackRow = memo(function StackRow({ id, stack, open, color, top, height, fold, maxScrollY }: StackRowProps) {
   const [renaming, setRenaming] = useState(false);
@@ -791,6 +796,16 @@ const StackRow = memo(function StackRow({ id, stack, open, color, top, height, f
       { label: open ? 'Close' : 'Open', onSelect: toggle },
       { label: 'Rename', onSelect: () => setRenaming(true) },
       { label: 'Color…', hint: 'its tracks follow', onSelect: () => store.set({ look: { stack: stack.id } }) },
+      // (its level, the Mixer's fader on its tab: a folder's is its header's here too)
+      ...(stack.volume
+        ? [
+            {
+              label: 'Reset level',
+              hint: `${formatDb(stack.volume)} on its tracks`,
+              onSelect: () => resetLevel(stack.id),
+            },
+          ]
+        : []),
       'sep',
       bus
         ? { label: 'Stop mixing through its bus', onSelect: () => mixStackThroughBus(stack.id, false) }
@@ -880,7 +895,7 @@ const StackRow = memo(function StackRow({ id, stack, open, color, top, height, f
       </button>
     );
   }
-  const lines = show.trackButtons || (show.trackMix && bus);
+  const lines = show.trackButtons || show.trackMix;
   return (
     <div
       className={`track-row stack-row two${lines ? '' : ' one'}${compact ? ' flat' : ''}${open ? ' open' : ''}${inactive ? ' inactive' : ''}`}
@@ -970,7 +985,7 @@ const StackRow = memo(function StackRow({ id, stack, open, color, top, height, f
               </button>
             </div>
           )}
-          {show.trackMix && bus && <StackFader bus={bus} name={stack.name} />}
+          {show.trackMix && (bus ? <StackFader bus={bus} name={stack.name} /> : <StackLevel stack={stack} />)}
         </div>
       )}
     </div>
@@ -993,6 +1008,27 @@ function StackFader({ bus, name }: { bus: Bus; name: string }) {
           onBegin={() => beginGesture('Volume')}
           onEnd={endGesture}
           onChange={(volume) => gestureChange([{ op: 'updateChannel', target: bus.id, patch: { volume } }])}
+        />
+      )}
+    </div>
+  );
+}
+
+/** A folder's fader: its level, a VCA for its tracks (on top of their faders, without moving them). */
+function StackLevel({ stack }: { stack: Stack }) {
+  const box = useRef<HTMLDivElement>(null);
+  const size = useSize(box);
+  return (
+    <div className="track-vol" ref={box}>
+      {size.w >= 24 && (
+        <Fader
+          mini
+          length={Math.floor(size.w)}
+          db={stack.volume ?? 0}
+          label={`${stack.name} level (on its tracks' faders)`}
+          onBegin={beginLevel}
+          onEnd={endLevel}
+          onChange={(volume) => level(stack.id, volume)}
         />
       )}
     </div>

@@ -57,6 +57,19 @@ export function settle(tracks: readonly Pick<Track, 'stack'>[], index: number, s
 }
 
 /** A song's tracks and stacks as they must be (see above); the same song when they are already. */
+/** The lowest and highest a stack's level goes, in dB (a fader's: −144 is silence). */
+export const STACK_VOLUME_MIN = -144;
+export const STACK_VOLUME_MAX = 12;
+
+/** A stack's level kept to its range. */
+export const stackVolume = (db: number): number => Math.max(STACK_VOLUME_MIN, Math.min(STACK_VOLUME_MAX, db));
+
+/** The level a track's stack adds to its fader, in dB: 0 out of a stack, or in one at 0. */
+export function stackLevel(project: Pick<Project, 'stacks'>, track: Pick<Track, 'stack'>): number {
+  if (!track.stack) return 0;
+  return project.stacks?.find((s) => s.id === track.stack)?.volume ?? 0;
+}
+
 export function healStacks<P extends Pick<Project, 'tracks' | 'stacks' | 'buses'>>(project: P): P {
   const listed = project.stacks ?? [];
   if (!listed.length && !project.tracks.some((t) => t.stack !== undefined)) return project;

@@ -134,12 +134,13 @@ function song() {
     }
     return t;
   });
-  // two track stacks: a folder (the bass and the drums), and one mixed through a bus of its own (the
-  // bells and the strings), so every view is looked at with stacks' headers among the tracks
+  // two track stacks: a folder (the bass and the drums, its level down), and one mixed through a bus
+  // of its own (the bells and the strings), so every view is looked at with stacks' headers among the
+  // tracks, and the Mixer with their tabs' faders
   const group = newBus('Bells and strings');
   p.buses.push(group);
   p.stacks = [
-    { id: 'stk_rhythm', name: 'Rhythm' },
+    { id: 'stk_rhythm', name: 'Rhythm', volume: -4.5 },
     { id: 'stk_bells', name: 'Bells and strings, a stack with a long name', bus: group.id },
   ];
   for (const t of p.tracks) {

@@ -8,7 +8,7 @@ import { splitRegionAt } from './audio-region.ts';
 import { freezeKey as frozenKeyOf } from './freeze.ts';
 import { keysForText, textForKeys } from './keysig.ts';
 import { busLoop } from './routing.ts';
-import { settle, stackBlocks } from './stacks.ts';
+import { settle, stackBlocks, stackVolume } from './stacks.ts';
 import type {
   AudioFile,
   Bus,
@@ -51,8 +51,8 @@ export type RegionPatch = Partial<Omit<Region, 'id' | 'notes' | 'cc'>>;
 export type ChannelPatch = Partial<Omit<Channel, 'inserts' | 'stage'>> & { stage?: Stage | null };
 /** A bus's own settings: its name and color. Its fader, pan, sends and output are its channel's (`updateChannel`). */
 export type BusPatch = Partial<Pick<Bus, 'name' | 'color'>>;
-/** A stack's settings; `null` takes the color or the bus away. */
-export type StackPatch = { name?: string; color?: string | null; bus?: string | null };
+/** A stack's settings; `null` takes the color or the bus away, and a `volume` of 0 its level. */
+export type StackPatch = { name?: string; color?: string | null; bus?: string | null; volume?: number };
 /** A plugin's settings to change: `params` and `settings` are merged into its own. */
 export type PluginPatch = { bypass?: boolean; params?: Record<string, number>; settings?: Record<string, string> };
 
@@ -182,7 +182,7 @@ const PATCH_FIELDS: { readonly [K in PatchOp['op']]: ReadonlySet<string> } = {
   updatePlugin: fields<PluginPatch>()(['bypass', 'params', 'settings']),
   updateBus: fields<BusPatch>()(['name', 'color']),
   updateRegion: fields<RegionPatch>()(['name', 'start', 'length', 'muted', 'color', 'audio', 'marks']),
-  updateStack: fields<StackPatch>()(['name', 'color', 'bus']),
+  updateStack: fields<StackPatch>()(['name', 'color', 'bus', 'volume']),
 };
 
 /** What a track's patch may say and isn't heard: which stack it's in (`moveTrack`'s) and whether it's frozen (`setFrozen`'s). */
@@ -389,12 +389,16 @@ export function applyOp(project: Project, op: Op): Project {
       const stack: Stack = { id: op.stack.id, name: op.stack.name || 'Stack' };
       if (op.stack.color) stack.color = op.stack.color;
       if (op.stack.bus) stack.bus = op.stack.bus;
+      if (typeof op.stack.volume === 'number' && Number.isFinite(op.stack.volume) && op.stack.volume !== 0)
+        stack.volume = stackVolume(op.stack.volume);
       return tidyStacks({ ...project, tracks, stacks: [...(project.stacks ?? []), stack] });
     }
     case 'updateStack': {
       if (!inStack(project, op.stack)) throw new OpError(`No stack "${op.stack}"`);
-      const { name, color, bus } = op.patch;
+      const { name, color, bus, volume } = op.patch;
       if (typeof bus === 'string' && !project.buses.some((b) => b.id === bus)) throw new OpError(`No bus "${bus}"`);
+      if (volume !== undefined && (typeof volume !== 'number' || !Number.isFinite(volume)))
+        throw new OpError(`A stack's level is a number of dB (got ${JSON.stringify(volume)})`);
       return {
         ...project,
         stacks: (project.stacks ?? []).map((s) => {
@@ -405,6 +409,8 @@ export function applyOp(project: Project, op: Op): Project {
           else if (typeof color === 'string' && color) next.color = color;
           if (bus === null) delete next.bus;
           else if (typeof bus === 'string') next.bus = bus;
+          if (volume === 0) delete next.volume;
+          else if (volume !== undefined) next.volume = stackVolume(volume);
           return next;
         }),
       };

@@ -82,6 +82,12 @@ export interface Stack {
   color?: string;
   /** The bus its header controls. */
   bus?: string;
+  /**
+   * Its level, in dB: a VCA fader for its tracks, added to each one's fader (and to what its volume
+   * automation plays) without moving them. Their post-fader sends follow it, as a fader's do; their
+   * pre-fader sends don't. Only a level other than 0 is kept.
+   */
+  volume?: number;
 }
 
 /** A key signature from a tick on: sharps (+) or flats (−), and the mode its tonic names. */

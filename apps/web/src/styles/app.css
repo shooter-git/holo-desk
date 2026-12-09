@@ -2395,18 +2395,41 @@ a.btn {
   box-shadow: inset 1px 0 0 var(--hi);
 }
 
-/* a stack's tab, before its tracks' strips: its arrow, its name up the tab, M and S for its tracks */
+/* a stack's tab, before its tracks' strips: its arrow, its name up the tab, its level's fader (a VCA
+   for its tracks) in line with theirs, M and S for its tracks */
 .stack-tab {
   display: flex;
   flex: none;
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  width: 34px;
-  padding: 6px 0;
+  width: 38px;
+  padding: 6px 2px;
   border-right: 1px solid var(--line);
   border-left: 3px solid color-mix(in srgb, var(--stack, #7c8a99) 75%, transparent);
   background: linear-gradient(180deg, #23282f, #1a1d22);
+}
+
+.stack-tab-head {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-height: 0;
+}
+
+.stack-tab .db-readout {
+  align-self: stretch;
+  font-size: 9.5px;
+}
+
+.stack-tab-fader {
+  display: flex;
+  flex: 1 1 0;
+  justify-content: center;
+  min-height: var(--fader-min);
+  overflow: hidden;
 }
 
 .stack-tab .stack-fold {
@@ -2455,7 +2478,30 @@ a.btn {
 /* (the strips share a grid of rows, each strip through all of them: a tab stands through them too) */
 @supports (grid-template-rows: subgrid) {
   .mixer > .stack-tab {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: subgrid;
     grid-row: 1 / -1;
+    align-items: stretch;
+    justify-items: center;
+  }
+
+  .stack-tab-head {
+    grid-row: 1 / 4;
+    overflow: hidden;
+  }
+
+  .stack-tab .db-readout {
+    grid-row: 4;
+  }
+
+  .stack-tab-fader {
+    grid-row: 5;
+    min-height: 0;
+  }
+
+  .stack-tab-chips {
+    grid-row: 6;
   }
 }
 

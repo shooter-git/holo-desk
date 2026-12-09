@@ -109,6 +109,11 @@ export interface ChannelSpec {
   automation: { param: string; points: number[]; stepped: boolean; smooth?: boolean }[];
   /** A stage: near and far seats and the distance between them (see the session's Stage). */
   stage?: { distance: number; near: SeatSpec; far: SeatSpec };
+  /**
+   * dB on top of its fader (and what its volume automation plays): a track's stack's level, a VCA
+   * fader. Its post-fader sends hear it; its pre-fader ones don't. Absent is 0.
+   */
+  trim?: number;
 }
 
 export interface SeatSpec {
@@ -130,6 +135,7 @@ export interface TrackSpec extends ChannelSpec {
 export interface MixChange {
   num: number;
   volume?: number;
+  trim?: number;
   pan?: number;
   mute?: boolean;
   sends?: { index: number; level: number }[];

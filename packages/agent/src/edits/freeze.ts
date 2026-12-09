@@ -48,8 +48,10 @@ const plainMaster = (c: Channel): Channel => ({
 /** The track as its render plays it: through its plugins, and nothing after them. */
 function alone(t: Track): Track {
   const { stage: _stage, ...c } = t.channel;
+  // (its stack's level is a fader too, and plays live over the render)
+  const { stack: _stack, ...rest } = t;
   return {
-    ...t,
+    ...rest,
     channel: {
       ...c,
       volume: 0,

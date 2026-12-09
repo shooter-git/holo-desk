@@ -10,7 +10,7 @@ import { type MiddleC, noteName } from './notation.ts';
 import { pluginDef } from './plugins.ts';
 import { SAMPLE_MODES, sampleValue } from './sample.ts';
 import { formatBarBeat, meterAt, ticksPerBeat, tickToBarBeat, tickToSeconds } from './time.ts';
-import type { AudioNotes, Instrument, Note, Project, Track } from './types.ts';
+import type { AudioNotes, Channel, Instrument, Note, Project, Track } from './types.ts';
 import { projectEnd } from './validate.ts';
 
 export function describeInstrument(i: Instrument): string {
@@ -31,6 +31,16 @@ function describeInput(t: Track): string {
 }
 
 const db = (v: number) => (v <= -144 ? '-∞' : `${v > 0 ? '+' : ''}${v.toFixed(1)} dB`);
+
+/** Where a channel plays other than Stereo Out, and what it sends: "sends Hall -12.0 dB, Delay -18.0 dB pre-fader; into Drums". */
+function routingText(project: Project, c: Channel): string {
+  const name = (id: string) => project.buses.find((b) => b.id === id)?.name ?? id;
+  const parts: string[] = [];
+  if (c.sends.length)
+    parts.push(`sends ${c.sends.map((s) => `${name(s.bus)} ${db(s.level)}${s.pre ? ' pre-fader' : ''}`).join(', ')}`);
+  if (c.output && c.output !== 'master') parts.push(`into ${name(c.output)}`);
+  return parts.join('; ');
+}
 
 /** An audio region's notes: "12 of 140 notes edited", "140 notes found, none edited", and whether the edits are off. */
 function notesText(notes: AudioNotes): string {
@@ -148,6 +158,8 @@ export function describeProject(project: Project): string {
     }
     const fx = [...t.midiFx, ...t.channel.inserts].map((p) => pluginDef(p.type)?.name ?? p.type);
     if (fx.length) lines.push(`     plugins: ${fx.join(' → ')}`);
+    const routing = routingText(project, t.channel);
+    if (routing) lines.push(`     ${routing}`);
     const st = t.channel.stage;
     if (st) {
       const bus = (id: string) => project.buses.find((b) => b.id === id)?.name ?? id;
@@ -179,8 +191,13 @@ export function describeProject(project: Project): string {
   if (project.buses.length) {
     lines.push('Buses:');
     for (const b of project.buses) {
-      const fx = b.channel.inserts.map((p) => pluginDef(p.type)?.name ?? p.type);
-      lines.push(`  ${b.name} [${b.id}] ${db(b.channel.volume)}${fx.length ? `; ${fx.join(' → ')}` : ''}`);
+      const c = b.channel;
+      const fx = c.inserts.map((p) => pluginDef(p.type)?.name ?? p.type);
+      const fader = [db(c.volume), c.pan && `pan ${Math.round(c.pan * 64)}`, c.mute && 'muted'].filter(Boolean);
+      const routing = routingText(project, c);
+      lines.push(
+        `  ${b.name} [${b.id}] ${fader.join(', ')}${fx.length ? `; ${fx.join(' → ')}` : ''}${routing ? `; ${routing}` : ''}`,
+      );
     }
   }
   return lines.join('\n');

@@ -312,6 +312,14 @@ and an older HO[LO] still plays it.
 }
 ```
 
+A track's and a bus's channel are alike: a bus has a fader, pan, mute, plugins, sends and an output too,
+so a group bus can send to a reverb. A send takes the channel's sound after its plugins: `"pre": false`
+(as a new one is) after its fader, pan and mute too, so it follows them; `"pre": true` before them.
+Nothing plays into a track, but a bus can't play (by its output, a send or a stage's seat) into a bus
+that plays back into it: `updateChannel` and `addBus` refuse a loop (`routing.ts`), and the studio
+doesn't offer one. A song read from a file with one keeps it, but a loop has no order to be mixed in:
+what comes round to a bus already mixed that block isn't heard.
+
 Plugin types and every parameter's range are in `packages/session/src/plugins.ts`; `holo plugins`
 lists them. A plugin may also carry text `settings`:
 
@@ -391,7 +399,10 @@ Edits travel as operations (`ops.ts`): `setProject`, `addTrack`, `removeTrack`, 
 `splitRegion`, `addNotes`, `setNotesIn` and `setMarksIn` (replace only what starts in `[from, to)` of a
 region), `setCC`, `setAutomation` (with `curve`), `addFile`, `setFrozen`, `arrange`, and the track stacks' `addStack`,
 `updateStack`, `removeStack` and `moveStack`. `setProject` takes `finish`, `loop`, `keys`, `form` and `score` (`null`
-removes them). `POST /api/projects/:id/ops` with `{ "ops": [...], "author": "AI", "label": "…" }`
+removes them). An operation's `patch` takes only that operation's fields (`updateBus` a bus's `name` and
+`color`; its fader, pan, sends and output are its channel's, `updateChannel` with the bus's id as
+`target`): one naming another is refused, not applied as nothing. `updateTrack`'s `stack` and `frozen`
+are still taken and not heard. `POST /api/projects/:id/ops` with `{ "ops": [...], "author": "AI", "label": "…" }`
 applies them through the open studio when there is one.
 
 `{ "op": "addStack", "stack": { "id", "name", "color"?, "bus"? }, "tracks": [ids] }` gathers those tracks

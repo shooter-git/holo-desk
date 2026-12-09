@@ -39,6 +39,7 @@ export * from './palettes.ts';
 export * from './plugins.ts';
 export * from './prism.ts';
 export * from './realize.ts';
+export * from './routing.ts';
 export * from './sample.ts';
 export * from './sha256.ts';
 export * from './stacks.ts';

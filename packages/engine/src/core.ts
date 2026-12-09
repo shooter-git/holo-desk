@@ -435,6 +435,8 @@ class Strip {
   private readonly cf = new Float64Array(MAX_BLOCK);
 
   readonly sr: number;
+  /** Whether it has had its settings yet (apply). */
+  private placed = false;
   constructor(sr: number) {
     this.sr = sr;
     this.vol = new Smooth(1, sr);
@@ -444,15 +446,20 @@ class Strip {
   }
 
   apply(spec: ChannelSpec, host: Host): void {
+    // (its first settings are where it starts, its plugins' with them: a fader set low isn't heard
+    // gliding down from unity at the start of a render, or of a track added as the song plays)
+    const first = !this.placed;
+    this.placed = true;
     this.num = spec.num;
     this.id = spec.id;
-    this.vol.set(dbToGain(spec.volume));
+    this.vol.set(dbToGain(spec.volume), first);
     // balance: the center is unity; turning left fades the right side out, and the reverse
-    this.panL.set(Math.min(1, 1 - spec.pan));
-    this.panR.set(Math.min(1, 1 + spec.pan));
+    this.panL.set(Math.min(1, 1 - spec.pan), first);
+    this.panR.set(Math.min(1, 1 + spec.pan), first);
     this.mute = spec.mute;
     this.output = spec.output || 'master';
     this.inserts = reconcile(this.inserts, spec.inserts, host, spec.id);
+    if (first) for (const ins of this.inserts) ins.effect.settle?.();
     const lanes: Lane[] = spec.automation.map((a) => {
       const fx = a.param.startsWith('fx:') ? a.param.split(':') : null;
       return {

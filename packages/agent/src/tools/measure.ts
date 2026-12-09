@@ -275,7 +275,11 @@ const sideText = (side: number | null) =>
 
 /** Left against right, said, or nothing when they're within 1 dB. */
 const balanceText = (b: number | null) =>
-  b === null || Math.abs(b) < 1 ? '' : `the ${b > 0 ? 'right' : 'left'} ${Math.abs(b).toFixed(1)} dB louder`;
+  b === null || Math.abs(b) < 1
+    ? ''
+    : Math.abs(b) >= 60
+      ? `all on the ${b > 0 ? 'right' : 'left'}`
+      : `the ${b > 0 ? 'right' : 'left'} ${Math.abs(b).toFixed(1)} dB louder`;
 
 /** A band's correlation and side, as "0.97/-21" (or "1.00/mono"). */
 const bandPair = (b: StereoBandMeasure) =>

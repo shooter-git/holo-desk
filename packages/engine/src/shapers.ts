@@ -159,6 +159,9 @@ export class Gain implements Effect {
     this.gain = new Smooth(1, host.sr);
     this.dcCoef = Math.exp((-2 * Math.PI * 5) / host.sr);
   }
+  settle(): void {
+    this.gain.set(this.gain.target, true);
+  }
   setParams(p: Record<string, number>): void {
     const v = (id: string) => paramValue('gain', p, id);
     this.gain.set(dbToGain(v('gain')));

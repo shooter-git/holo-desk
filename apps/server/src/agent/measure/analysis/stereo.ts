@@ -24,10 +24,13 @@ export interface StereoBand {
   mono: number | null;
 }
 
+/** How far the balance reads, dB: a side this much quieter, or silent, has the sound all on the other. */
+export const BALANCE_MAX = 60;
+
 export interface StereoReport {
   correlation: number | null;
   side: number | null;
-  /** Right against left, dB (positive: the right is louder). */
+  /** Right against left, dB (positive: the right is louder); ±BALANCE_MAX: all on that side. */
   balance: number | null;
   /** Integrated loudness summed to mono against stereo, LU (negative: mono is quieter). */
   monoLoss: number | null;
@@ -92,7 +95,11 @@ export function measureStereo(channels: readonly Float32Array[], sampleRate: num
   }
   if (ll + rr < 1e-9) return null;
   const correlation = ll > 0 && rr > 0 ? r2(lr / Math.sqrt(ll * rr)) : null;
-  const balance = ll > 0 && rr > 0 ? r1(10 * Math.log10(rr / ll)) : null;
+  // (a side silent, or as good as, reads as far over as the reading goes: all on the other side)
+  const least = (ll + rr) * 10 ** (-BALANCE_MAX / 10);
+  const balance = r1(
+    Math.max(-BALANCE_MAX, Math.min(BALANCE_MAX, 10 * Math.log10(Math.max(rr, least) / Math.max(ll, least)))),
+  );
   const midAll = (ll + rr + 2 * lr) / 4;
   const sideAll = (ll + rr - 2 * lr) / 4;
   const side = sideAll <= (ll + rr) * 1e-7 ? null : db(sideAll / Math.max(midAll, 1e-30));

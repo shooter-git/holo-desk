@@ -62,6 +62,12 @@ export interface Effect {
   refresh?(): void;
   /** Panic: whatever it plays itself (a Drum Replacer's hits) stops at once. */
   silence?(): void;
+  /**
+   * What it glides to (a gain) is where it is at once: its strip is new, so it starts there rather
+   * than gliding from where a plugin starts (a strip's first sound, a render's start, plays as set).
+   * One put on a strip already playing glides in.
+   */
+  settle?(): void;
   process(l: Float32Array, r: Float32Array, n: number): void;
   reset(): void;
   /** Gain reduction now, in dB (≤ 0), for meters. */

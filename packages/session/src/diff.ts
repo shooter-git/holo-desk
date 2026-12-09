@@ -389,6 +389,8 @@ function stackChanges(a: Project, b: Project): string[] {
           ? `Stack "${s.name}": its header controls ${bus(b, s.bus)}`
           : `Stack "${s.name}": a folder again (no bus)`,
       );
+    if ((o.volume ?? 0) !== (s.volume ?? 0))
+      out.push(`Stack "${s.name}": level ${dbText(o.volume ?? 0)} → ${dbText(s.volume ?? 0)} dB`);
     const before = new Set(a.tracks.filter((t) => t.stack === s.id).map((t) => t.id));
     const after = new Set(b.tracks.filter((t) => t.stack === s.id).map((t) => t.id));
     const into = b.tracks.filter((t) => after.has(t.id) && !before.has(t.id) && a.tracks.some((x) => x.id === t.id));

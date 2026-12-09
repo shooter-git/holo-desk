@@ -97,16 +97,24 @@ in what's missing.
 ### Track stacks
 
 A stack is tracks kept together under one header: the song's `stacks` lists them (`id`, `name`, an
-optional `color` and `bus`), and a track's `stack` says which it's in. The studio, the agent and
+optional `color`, `bus` and `volume`), and a track's `stack` says which it's in. The studio, the agent and
 `holo` give a new stack the colour most of its tracks share and its tracks shades of it
 (`colorStackOps` in looks.ts): plain `updateStack` and `updateTrack` colours, nothing a reader must know. As it is, a stack is a
 folder: its header folds its tracks away and mutes, solos or switches them off together. With
 `bus`, it's a summing stack: its header controls that bus, which the tracks are mixed through.
 
+- **A stack's level** (`volume`, dB, −144…12; absent is 0) is a VCA fader for its tracks: it's
+  added to each one's fader, and to what its volume automation plays, without moving either. It
+  comes after the fader, so a track's post-fader sends follow it (a group's reverb comes down with
+  the group) and its pre-fader sends don't. It works the same on a folder and on a summing stack
+  (where the bus's fader is a second, separate one). `updateStack` sets it (`"volume": 0` takes it
+  away). A frozen track's render leaves it out, as its fader: it plays live over the render.
+
 - **A stack routes nothing.** Where a track's sound goes is its own `channel.output`. Naming a bus
   on a stack, putting a track in one or taking it out never changes an output: whoever makes a
   summing stack routes its tracks to the bus in the same step, as an `updateChannel` of each. So a
-  song plays the same samples with its stacks as without them (a test renders both).
+  song plays the same samples with its stacks as without them (a test renders both), but for a
+  stack's level.
 - **A stack's tracks are one block** of the track list. `moveTrack` keeps a track in the stack it's
   in (or out of every stack) unless it says otherwise, and a track moved across a stack goes on past
   it; `moveStack` moves the block whole. There are no stacks inside stacks.
@@ -115,8 +123,9 @@ folder: its header folds its tracks away and mutes, solos or switches them off t
   stack's `bus` the song doesn't have are dropped. A track is never taken out of a stack the song
   has.
 - Both fields are optional in version 1. An older HO[LO] opens the song as it would any other and
-  plays it the same, since stacks change nothing that's heard; saving it there drops the stacks (its
-  tracks are then loose, in the same order, routed as they were).
+  plays it the same, since stacks change nothing that's heard, but for a stack's level, which it
+  doesn't know (the stack's tracks play as their faders alone say); saving it there drops the stacks
+  (its tracks are then loose, in the same order, routed as they were).
 
 ### The Sampler instrument
 

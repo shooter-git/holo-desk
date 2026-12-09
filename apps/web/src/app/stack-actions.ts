@@ -19,7 +19,7 @@ import {
   type TrackPatch,
 } from '@holo/session';
 import { libraryLookup } from '../audio/samples.ts';
-import { apply, foldStack } from './actions.ts';
+import { apply, beginGesture, endGesture, foldStack, gestureChange } from './actions.ts';
 import { store, toast } from './store.ts';
 import { selectedTracks, selectOne } from './track-selection.ts';
 
@@ -219,6 +219,20 @@ export function mixStackThroughBus(stack: string, on: boolean): void {
   const name = p.buses.find((b) => b.id === s.bus)?.name ?? '';
   if (apply(ops, 'Stop Mixing Stack Through Its Bus'))
     toast(`${s.name}’s tracks play to Stereo Out again. The bus “${name}” is still in the Mixer`);
+}
+
+/**
+ * A stack's level: a VCA fader for its tracks, on top of their faders (and their automation) without
+ * moving them, their post-fader sends following it. A fader drags it (`level` between `beginLevel`
+ * and `endLevel`, one undo step); `resetLevel` takes it back to 0 dB.
+ */
+export const beginLevel = (): void => beginGesture('Stack Level');
+export const endLevel = endGesture;
+export function level(stack: string, volume: number): void {
+  gestureChange([{ op: 'updateStack', stack, patch: { volume } }]);
+}
+export function resetLevel(stack: string): void {
+  apply([{ op: 'updateStack', stack, patch: { volume: 0 } }], 'Stack Level');
 }
 
 /**

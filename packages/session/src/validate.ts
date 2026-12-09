@@ -7,7 +7,7 @@ import { parseAudioNotes } from './audio-notes.ts';
 import { newChannel, TRACK_COLORS, TYPING_PORT } from './defaults.ts';
 import { KEY_MODES, textForKeys } from './keysig.ts';
 import { type SampleInstrument, sampleParam, sampleSlices } from './sample.ts';
-import { healStacks } from './stacks.ts';
+import { healStacks, stackVolume } from './stacks.ts';
 import {
   type Bus,
   type Channel,
@@ -700,6 +700,9 @@ export function parseProject(value: unknown): Project {
               name: str(s.name, `stacks[${i}].name`, `Stack ${i + 1}`),
               ...(typeof s.color === 'string' && s.color ? { color: s.color } : {}),
               ...(typeof s.bus === 'string' && s.bus ? { bus: s.bus } : {}),
+              ...(typeof s.volume === 'number' && Number.isFinite(s.volume) && s.volume !== 0
+                ? { volume: stackVolume(s.volume) }
+                : {}),
             };
           }),
         }

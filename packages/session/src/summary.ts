@@ -184,7 +184,8 @@ export function describeProject(project: Project): string {
       const members = project.tracks.filter((t) => t.stack === s.id).map((t) => t.name);
       const bus = s.bus ? project.buses.find((b) => b.id === s.bus) : undefined;
       lines.push(
-        `  ${s.name} [${s.id}]: ${members.join(', ')}; ${bus ? `its header controls the bus ${bus.name} [${bus.id}]` : 'a folder (no bus)'}`,
+        `  ${s.name} [${s.id}]: ${members.join(', ')}; ${bus ? `its header controls the bus ${bus.name} [${bus.id}]` : 'a folder (no bus)'}` +
+          (s.volume ? `; level ${db(s.volume)} (added to its tracks' faders)` : ''),
       );
     }
   }

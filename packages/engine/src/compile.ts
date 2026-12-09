@@ -7,6 +7,7 @@ import {
   PPQ,
   type Project,
   sampleKey,
+  stackLevel,
   type Track,
   ticksPerBar,
   ticksPerBeat,
@@ -277,6 +278,8 @@ export function compileGraph(
 ): GraphSpec {
   const tracks: TrackSpec[] = project.tracks.map((t) => ({
     ...channelSpec(numOf(t.id), t.id, t.channel, project, segments),
+    // (its stack's level, as a VCA: on top of its fader, without moving it)
+    ...(stackLevel(project, t) ? { trim: stackLevel(project, t) } : {}),
     instrument: instrumentSpec(t.instrument),
     articulations: t.articulations.map((a) => instrumentSpec(a.instrument)),
     midiFx: t.midiFx.map((p) => ({ id: p.id, type: p.type, bypass: p.bypass, params: p.params })),
@@ -395,8 +398,10 @@ export function songImpulses(project: Project, rate: number): { key: string; sou
 function withoutSettings(c: ChannelSpec | TrackSpec): string {
   let text = restOf.get(c);
   if (text === undefined) {
+    // (a trim is a setting wherever it falls among the spec's keys: there or not, the rest is the same)
+    const { trim: _trim, ...rest } = c;
     text = JSON.stringify({
-      ...c,
+      ...rest,
       volume: 0,
       pan: 0,
       mute: false,
@@ -438,6 +443,10 @@ export function mixChanges(
     let moved = false;
     if (a.volume !== b.volume) {
       change.volume = b.volume;
+      moved = true;
+    }
+    if ((a.trim ?? 0) !== (b.trim ?? 0)) {
+      change.trim = b.trim ?? 0;
       moved = true;
     }
     if (a.pan !== b.pan) {

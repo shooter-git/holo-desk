@@ -76,7 +76,7 @@ import {
 import { FROZEN_INPUT, useFreezeKind, usePlaysRender } from '../app/freeze-actions.ts';
 import { isPhone, useLayout } from '../app/layout.ts';
 import { measureMatch, setMatch } from '../app/match-eq.ts';
-import { muteStack, soloStack, stackState } from '../app/stack-actions.ts';
+import { beginLevel, endLevel, level, muteStack, soloStack, stackState } from '../app/stack-actions.ts';
 import { store, useApp } from '../app/store.ts';
 import { trackRows } from '../app/track-rows.ts';
 import { engine } from '../audio/engine.ts';
@@ -817,8 +817,10 @@ const MIXER_PANE = 480;
 
 /**
  * A stack's tab, before its tracks' strips: its arrow folds them away (on this device, as in the
- * tracks pane), its name runs up it, and M and S act on its tracks together (M on its bus, when it
- * has one: that bus's strip is among the buses, with its fader).
+ * tracks pane), its name runs up it, its level's fader (a VCA for its tracks: on top of their faders
+ * without moving them, their post-fader sends following) stands in line with theirs, and M and S act
+ * on its tracks together (M on its bus, when it has one: that bus's strip is among the buses, with
+ * its own fader).
  */
 function StackTab({ stack, open, color }: { stack: Stack; open: boolean; color: string }) {
   const state = useApp((s) => {
@@ -829,25 +831,43 @@ function StackTab({ stack, open, color }: { stack: Stack; open: boolean; color: 
   const [count, mute, solo, inactive] = state.split('|').map(Number) as [number, number, number, number];
   const bus = useApp((s) => (stack.bus ? (s.project?.buses.find((b) => b.id === stack.bus)?.name ?? null) : null));
   const what = `${count === 1 ? '1 track' : `${count} tracks`}${bus ? `, mixed through ${bus}` : ''}`;
+  const levelBox = useRef<HTMLDivElement>(null);
+  const levelHeight = Math.max(56, useSize(levelBox).h - 2);
+  const db = stack.volume ?? 0;
   return (
     <section
       className={`stack-tab${open ? ' open' : ''}${inactive ? ' inactive' : ''}`}
       style={{ '--stack': color } as CSSProperties}
       aria-label={`The stack ${stack.name}: ${what}`}
     >
-      <button
-        type="button"
-        className="btn ghost icon stack-fold"
-        title={open ? `Close ${stack.name}: fold its strips away` : `Open ${stack.name}`}
-        aria-label={open ? `Close the stack ${stack.name}` : `Open the stack ${stack.name}`}
-        aria-expanded={open}
-        onClick={() => foldStack(stack.id, open)}
-      >
-        {open ? <ChevronDown /> : <ChevronRight />}
-      </button>
-      <div className="stack-tab-name" title={`${stack.name}: ${what}`}>
-        <span>{stack.name}</span>
-        <span className="stack-tab-count">{count}</span>
+      <div className="stack-tab-head">
+        <button
+          type="button"
+          className="btn ghost icon stack-fold"
+          title={open ? `Close ${stack.name}: fold its strips away` : `Open ${stack.name}`}
+          aria-label={open ? `Close the stack ${stack.name}` : `Open the stack ${stack.name}`}
+          aria-expanded={open}
+          onClick={() => foldStack(stack.id, open)}
+        >
+          {open ? <ChevronDown /> : <ChevronRight />}
+        </button>
+        <div className="stack-tab-name" title={`${stack.name}: ${what}`}>
+          <span>{stack.name}</span>
+          <span className="stack-tab-count">{count}</span>
+        </div>
+      </div>
+      <div className="db-readout" title={`${stack.name}'s level: on its tracks' faders`}>
+        {formatDb(db)}
+      </div>
+      <div className="stack-tab-fader" ref={levelBox}>
+        <Fader
+          db={db}
+          length={levelHeight}
+          label={`${stack.name} level (on its tracks' faders)`}
+          onBegin={beginLevel}
+          onEnd={endLevel}
+          onChange={(v) => level(stack.id, v)}
+        />
       </div>
       <div className="stack-tab-chips">
         <button

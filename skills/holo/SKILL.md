@@ -191,6 +191,7 @@ holo stack add Strings --tracks Cellos             #   header (a folder); --bus 
 holo stack unstack Strings                         #   Also remove, bus (--bus off), rename, move (--index); it says
                                                    #   whenever it changes where a track plays (--route off: never)
 holo stack rename Strings --color 4fb286           # a stack's colour (auto: from its tracks); its tracks take shades of it
+holo stack level Strings --volume -3               # its level: a VCA on its tracks' faders (their reverb sends follow)
 holo steps Drums --bars 9-10                       # a drum track as the Step Grid shows it: a row a piece,
 holo steps write Drums --bars 9-12 --lines "Kick: x...x...x...x...; Snare: ....X.......X..."
 holo steps euclid Drums --bars 9-12 --row "Closed Hat" --hits 11   #   X accent, x hit, o soft, g ghost, . none;

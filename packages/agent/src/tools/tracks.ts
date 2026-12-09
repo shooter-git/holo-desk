@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import {
   asTrackColor,
   type ChannelPatch,
+  COMMENT_MAX,
   FM6_SOUNDS,
   frozenState,
   type Instrument,
@@ -193,7 +194,7 @@ export const trackSet: Tool = {
   name: 'track_set',
   kind: 'change',
   summary:
-    'Change a track: its name, its icon ("auto": the one its instrument suggests) and color (#rrggbb), fader (volume in dB, 0 is unity), pan (-1 left … 1 right), mute, solo, record arm, instrument ("synth:PRESET", "pack/name" or "sample:RECORDING"), its place in the track list (1 is the top), its sends to buses ([{"bus": "Reverb", "level": -12}], in dB; -144 or less is off), the track stack it\'s in ("stack": a stack\'s name, or "none" to take it out; into a stack with a bus it plays through that bus, and out of one back to Stereo Out, which the reply says), or whether it\'s inactive (switched off: kept and still editable, but not played, loaded or recorded, which frees its CPU and memory; it\'s disarmed too). "freeze": true renders it on the host, through its instrument and effects, and it plays that render (light to play, as on a phone; its fader, pan, sends and mute stay live): editing a frozen track plays it live again, out of date, until it\'s frozen again, so freeze again once you\'re done editing, not between edits; "freeze": false plays it live. Example: {"track": "Strings", "volume": -4, "pan": -0.3}.',
+    'Change a track: its name, its icon ("auto": the one its instrument suggests) and color (#rrggbb), fader (volume in dB, 0 is unity), pan (-1 left … 1 right), mute, solo, record arm, instrument ("synth:PRESET", "pack/name" or "sample:RECORDING"), its place in the track list (1 is the top), its sends to buses ([{"bus": "Reverb", "level": -12}], in dB; -144 or less is off), the track stack it\'s in ("stack": a stack\'s name, or "none" to take it out; into a stack with a bus it plays through that bus, and out of one back to Stereo Out, which the reply says), or whether it\'s inactive (switched off: kept and still editable, but not played, loaded or recorded, which frees its CPU and memory; it\'s disarmed too). "comment" replaces its comments: plain words people keep with it (the microphone, the room, the take), never heard; song_show shows them, and "" clears them. "freeze": true renders it on the host, through its instrument and effects, and it plays that render (light to play, as on a phone; its fader, pan, sends and mute stay live): editing a frozen track plays it live again, out of date, until it\'s frozen again, so freeze again once you\'re done editing, not between edits; "freeze": false plays it live. Example: {"track": "Strings", "volume": -4, "pan": -0.3}.',
   args: [
     { name: 'track', type: 'string', describe: 'The track: its name (or the start of it) or id', required: true },
     { name: 'name', type: 'string', describe: 'A new name', maxLength: 60 },
@@ -233,6 +234,7 @@ export const trackSet: Tool = {
       type: 'boolean',
       describe: 'true freezes it (rendered on the host; frozen again when out of date), false unfreezes it',
     },
+    { name: 'comment', type: 'string', describe: 'Its comments, all of them; "" clears them', maxLength: COMMENT_MAX },
   ],
   async run(ctx, args) {
     const project = await ctx.api.song();
@@ -321,6 +323,11 @@ export const trackSet: Tool = {
         if (track.audioInput?.monitor) tp.audioInput = { ...track.audioInput, monitor: false };
       }
     }
+    const comment = str(args, 'comment')?.replace(/\s+$/, '');
+    if (comment !== undefined && comment.trim() !== (track.comment ?? '').trim()) {
+      tp.comment = comment;
+      done.push(comment.trim() ? 'comments set' : 'comments cleared');
+    }
     const spec = str(args, 'instrument');
     if (spec) {
       if (track.kind === 'audio') throw new ToolError(`${track.name} is an audio track: it has no instrument`);
@@ -354,7 +361,9 @@ export const trackSet: Tool = {
       throw new ToolError(
         inactive !== undefined
           ? `${track.name} is ${track.inactive ? 'inactive' : 'active'} already`
-          : 'Say what to change: name, icon, color, volume, pan, mute, solo, armed, instrument, index, sends, stack, inactive or freeze',
+          : comment !== undefined
+            ? `${track.name} has ${comment.trim() ? 'those comments' : 'no comments'} already`
+            : 'Say what to change: name, icon, color, volume, pan, mute, solo, armed, instrument, index, sends, stack, inactive, freeze or comment',
       );
     const label = `${track.name}: ${done.join(', ')}`;
     const lines: string[] = [];

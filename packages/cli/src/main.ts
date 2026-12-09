@@ -17,6 +17,7 @@ import { newerStudio, renderNeeds, startHolo } from '@holo/host/words';
 import {
   applyOps,
   asTrackColor,
+  COMMENT_MAX,
   DIVISIONS,
   FM6_SOUNDS,
   findTrack,
@@ -316,6 +317,7 @@ Writing (positions are bar.beat.sixteenth: 14, 14.3, 14.3.2; notes as "D5:1 B5:2
   holo track add NAME --instrument synth:"Warm Pad"|pack/name|sample:RECORDING
   holo track set T [--volume -6] [--pan -0.3] [--mute on|off] [--solo on|off] [--instrument …] [--arm on|off]
                    [--inactive on|off]   (inactive: kept, but not played, loaded or recorded)
+                   [--comment "Recorded with an SM-57"]   its comments, all of them ("" clears them)
   holo synth T [knob=value…]           a synth's own knobs (most built-in synths have six): shown, or set
                                       e.g. holo synth Bass cutoff=500 glide=0.12 drive=0.7
                                       the six-operator FM synth's sounds and Prism's are whole patches too:
@@ -616,18 +618,26 @@ async function main(): Promise<void> {
             if (t.audioInput?.monitor) tp.audioInput = { ...t.audioInput, monitor: false };
           }
         }
+        if (has('comment')) {
+          // its comments, all of them: plain words kept with it, never heard ("" clears them)
+          const text = (flag('comment') ?? '').replace(/\s+$/, '');
+          if (text.length > COMMENT_MAX) throw new Error(`Comments are at most ${COMMENT_MAX} characters`);
+          tp.comment = text;
+        }
         if (Object.keys(tp).length) list.push({ op: 'updateTrack', track: t.id, patch: tp });
         if (!list.length)
           throw new Error(
-            'Nothing to set: --volume, --pan, --mute, --solo, --instrument, --arm, --name, --icon, --color, --inactive',
+            'Nothing to set: --volume, --pan, --mute, --solo, --instrument, --arm, --name, --icon, --color, --inactive, --comment',
           );
         // (switched off, it's disarmed too: the label says what was asked)
         const said = Object.keys({ ...ch, ...tp }).flatMap((k) =>
           k === 'inactive'
             ? [tp.inactive ? 'made inactive' : 'made active']
-            : (k === 'armed' && !flag('arm')) || k === 'audioInput'
-              ? []
-              : [k],
+            : k === 'comment'
+              ? [tp.comment ? 'comments' : 'comments cleared']
+              : (k === 'armed' && !flag('arm')) || k === 'audioInput'
+                ? []
+                : [k],
         );
         await ops(project, list, `${t.name}: ${said.join(', ')}`);
         return;

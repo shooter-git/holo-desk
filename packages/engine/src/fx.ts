@@ -103,6 +103,18 @@ class Ring {
     const b = this.buf[ib] as number;
     this.out = a + (b - a) * f;
   }
+  /** Exact integer delay `d` samples ago (0 ≤ d ≤ len), matching `peek(d)` bit-for-bit. */
+  peekInt(d: number): number {
+    const len = this.len;
+    let i = this.w - d;
+    if (i < 0) {
+      i += len;
+      if (i < 0) i = ((i % len) + len) % len;
+    } else if (i >= len) {
+      i %= len;
+    }
+    return this.buf[i] as number;
+  }
   clear(): void {
     this.buf.fill(0);
   }
@@ -215,6 +227,12 @@ class Compressor implements Effect {
   private threshold = -18;
   private ratio = 3;
   private knee = 6;
+  private slope = 1 / 3 - 1;
+  private halfKnee = 3;
+  private kneeLo = -21;
+  private kneeHi = -15;
+  private twoK = 12;
+  private linKneeLo = Math.max(0, 10 ** (-21 / 20) * (1 - 1e-12) - 1e-9);
   private makeup = 1;
   private mix = 1;
   private att = 0;
@@ -223,46 +241,131 @@ class Compressor implements Effect {
   constructor(host: Host) {
     this.host = host;
   }
+  private updateCurve(): void {
+    const t = this.threshold;
+    const k = this.knee;
+    const halfKnee = k / 2;
+    this.slope = 1 / this.ratio - 1;
+    this.halfKnee = halfKnee;
+    this.kneeLo = t - halfKnee;
+    this.kneeHi = t + halfKnee;
+    this.twoK = 2 * k;
+    // Slight safety margin (1e-12) guarantees 20 * log10(amp + 1e-9) <= kneeLo whenever amp <= linKneeLo.
+    this.linKneeLo = Math.max(0, 10 ** (this.kneeLo / 20) * (1 - 1e-12) - 1e-9);
+  }
   setParams(p: Record<string, number>): void {
     const v = (id: string) => paramValue('compressor', p, id);
     const sr = this.host.sr;
     this.threshold = v('threshold');
     this.ratio = v('ratio');
     this.knee = v('knee');
+    this.updateCurve();
     this.makeup = dbToGain(v('makeup'));
     this.mix = v('mix') / 100;
     this.att = Math.exp(-1 / ((v('attack') / 1000) * sr));
     this.rel = Math.exp(-1 / ((v('release') / 1000) * sr));
     this.linear = v('detector') >= 0.5;
   }
-  private curve(x: number): number {
-    const t = this.threshold;
-    const k = this.knee;
-    const slope = 1 / this.ratio - 1;
-    if (k > 0 && x > t - k / 2 && x < t + k / 2) return (slope * (x - t + k / 2) ** 2) / (2 * k);
-    return x >= t + k / 2 ? slope * (x - t) : 0;
+  /** One setting moved: only recompute what it affects, matching setParams bit-for-bit. */
+  setParam(id: string, p: Record<string, number>): void {
+    const v = (x: string) => paramValue('compressor', p, x);
+    const sr = this.host.sr;
+    switch (id) {
+      case 'threshold':
+        this.threshold = v('threshold');
+        this.updateCurve();
+        break;
+      case 'ratio':
+        this.ratio = v('ratio');
+        this.updateCurve();
+        break;
+      case 'knee':
+        this.knee = v('knee');
+        this.updateCurve();
+        break;
+      case 'makeup':
+        this.makeup = dbToGain(v('makeup'));
+        break;
+      case 'mix':
+        this.mix = v('mix') / 100;
+        break;
+      case 'attack':
+        this.att = Math.exp(-1 / ((v('attack') / 1000) * sr));
+        break;
+      case 'release':
+        this.rel = Math.exp(-1 / ((v('release') / 1000) * sr));
+        break;
+      case 'detector':
+        this.linear = v('detector') >= 0.5;
+        break;
+      default:
+        this.setParams(p);
+    }
   }
   process(l: Float32Array, r: Float32Array, n: number): void {
+    const { threshold, slope, halfKnee, kneeLo, kneeHi, twoK, makeup, mix: wet, att, rel } = this;
+    const dry = 1 - wet;
     let maxGr = 0;
-    for (let i = 0; i < n; i++) {
-      const a = l[i] as number;
-      const b = r[i] as number;
-      const peak = Math.max(Math.abs(a), Math.abs(b));
-      if (this.linear) {
-        const coef = peak > this.amp ? this.att : this.rel;
-        this.amp = coef * this.amp + (1 - coef) * peak;
-        this.env = 20 * Math.log10(this.amp + 1e-9);
-      } else {
-        const x = peak > 1e-6 ? 20 * Math.log10(peak) : -120;
-        const coef = x > this.env ? this.att : this.rel;
-        this.env = x + (this.env - x) * coef;
+    if (this.linear) {
+      const linKneeLo = this.linKneeLo;
+      let amp = this.amp;
+      for (let i = 0; i < n; i++) {
+        const a = l[i] as number;
+        const b = r[i] as number;
+        const peak = Math.max(Math.abs(a), Math.abs(b));
+        const coef = peak > amp ? att : rel;
+        amp = coef * amp + (1 - coef) * peak;
+        // 1e-9 + 1e-26 === 1e-9 in Float64: bit-exact while eliminating subnormal stalls.
+        if (amp < 1e-26) amp = 0;
+        let g = makeup;
+        if (amp > linKneeLo) {
+          const env = 20 * Math.log10(amp + 1e-9);
+          let gdb = 0;
+          if (env > kneeLo) {
+            if (env < kneeHi) {
+              const d = env - threshold + halfKnee;
+              gdb = (slope * (d * d)) / twoK;
+            } else {
+              gdb = slope * (env - threshold);
+            }
+          }
+          if (gdb !== 0) {
+            if (gdb < maxGr) maxGr = gdb;
+            g = 10 ** (gdb / 20) * makeup;
+          }
+        }
+        l[i] = a * dry + a * g * wet;
+        r[i] = b * dry + b * g * wet;
       }
-      const gdb = this.curve(this.env);
-      if (gdb < maxGr) maxGr = gdb;
-      const g = 10 ** (gdb / 20) * this.makeup;
-      const wet = this.mix;
-      l[i] = a * (1 - wet) + a * g * wet;
-      r[i] = b * (1 - wet) + b * g * wet;
+      this.amp = amp;
+      if (n > 0) this.env = 20 * Math.log10(amp + 1e-9);
+    } else {
+      let env = this.env;
+      for (let i = 0; i < n; i++) {
+        const a = l[i] as number;
+        const b = r[i] as number;
+        const peak = Math.max(Math.abs(a), Math.abs(b));
+        const x = peak > 1e-6 ? 20 * Math.log10(peak) : -120;
+        const coef = x > env ? att : rel;
+        env = x + (env - x) * coef;
+        let gdb = 0;
+        if (env > kneeLo) {
+          if (env < kneeHi) {
+            const d = env - threshold + halfKnee;
+            gdb = (slope * (d * d)) / twoK;
+          } else {
+            gdb = slope * (env - threshold);
+          }
+        }
+        let g = makeup;
+        if (gdb !== 0) {
+          if (gdb < maxGr) maxGr = gdb;
+          g = 10 ** (gdb / 20) * makeup;
+        }
+        l[i] = a * dry + a * g * wet;
+        r[i] = b * dry + b * g * wet;
+      }
+      this.env = env;
     }
     this.gr = maxGr;
   }
@@ -298,24 +401,29 @@ class Gate implements Effect {
     this.follow = Math.exp(-1 / (0.002 * sr));
   }
   process(l: Float32Array, r: Float32Array, n: number): void {
+    const { open, range, att, rel, hold, follow } = this;
+    let { env, gain, holdLeft } = this;
     for (let i = 0; i < n; i++) {
       const a = l[i] as number;
       const b = r[i] as number;
       const x = Math.max(Math.abs(a), Math.abs(b));
-      this.env = Math.max(x, this.env * this.follow);
-      let target = this.range;
-      if (this.env >= this.open) {
-        this.holdLeft = this.hold;
+      env = Math.max(x, env * follow);
+      let target = range;
+      if (env >= open) {
+        holdLeft = hold;
         target = 1;
-      } else if (this.holdLeft > 0) {
-        this.holdLeft--;
+      } else if (holdLeft > 0) {
+        holdLeft--;
         target = 1;
       }
-      this.gain += (target - this.gain) * (target > this.gain ? this.att : this.rel);
-      l[i] = a * this.gain;
-      r[i] = b * this.gain;
+      gain += (target - gain) * (target > gain ? att : rel);
+      l[i] = a * gain;
+      r[i] = b * gain;
     }
-    this.gr = this.gain > 1e-6 ? 20 * Math.log10(this.gain) : -90;
+    this.env = env;
+    this.gain = gain;
+    this.holdLeft = holdLeft;
+    this.gr = gain > 1e-6 ? 20 * Math.log10(gain) : -90;
   }
   reset(): void {
     this.env = this.gain = 0;
@@ -403,10 +511,8 @@ class Limiter implements Effect {
       if (gain < minG) minG = gain;
       dl.write(a);
       dr.write(b);
-      dl.peek(look);
-      dr.peek(look);
-      const ya = dl.out * gain;
-      const yb = dr.out * gain;
+      const ya = dl.peekInt(look) * gain;
+      const yb = dr.peekInt(look) * gain;
       l[i] = ya > c ? c : ya < -c ? -c : ya;
       r[i] = yb > c ? c : yb < -c ? -c : yb;
     }
@@ -458,7 +564,6 @@ class Reverb implements Effect {
   private width = 1;
   private scratchL = new Float32Array(256);
   private scratchR = new Float32Array(256);
-  private x = new Float64Array(8);
   private lfo = 0;
   private readonly host: Host;
   constructor(host: Host) {
@@ -494,51 +599,144 @@ class Reverb implements Effect {
     copy(il, l, n);
     copy(ir, r, n);
     this.inHp.process(il, ir, n);
-    const { x, lines, lengths, gains, lp, damp, pre, preL, preSamples, mix, width } = this;
+    const { lines, lengths, gains, lp, damp, pre, preL, preSamples, mix, width } = this;
     const sr = this.host.sr;
     let lfo = this.lfo;
+    const lfoInc = 0.7 / sr;
+    const oneMinusDamp = 1 - damp;
+    const oneMinusMix = 1 - mix;
     const s = 1 / Math.sqrt(8);
+    const line0 = lines[0] as Ring;
+    const line1 = lines[1] as Ring;
+    const line2 = lines[2] as Ring;
+    const line3 = lines[3] as Ring;
+    const line4 = lines[4] as Ring;
+    const line5 = lines[5] as Ring;
+    const line6 = lines[6] as Ring;
+    const line7 = lines[7] as Ring;
+    const len0 = lengths[0] as number;
+    const len1 = lengths[1] as number;
+    const len2 = lengths[2] as number;
+    const len3 = lengths[3] as number;
+    const len4 = lengths[4] as number;
+    const len5 = lengths[5] as number;
+    const len6 = lengths[6] as number;
+    const len7 = lengths[7] as number;
+    const g0 = gains[0] as number;
+    const g1 = gains[1] as number;
+    const g2 = gains[2] as number;
+    const g3 = gains[3] as number;
+    const g4 = gains[4] as number;
+    const g5 = gains[5] as number;
+    const g6 = gains[6] as number;
+    const g7 = gains[7] as number;
+    let lp0 = lp[0] as number;
+    let lp1 = lp[1] as number;
+    let lp2 = lp[2] as number;
+    let lp3 = lp[3] as number;
+    let lp4 = lp[4] as number;
+    let lp5 = lp[5] as number;
+    let lp6 = lp[6] as number;
+    let lp7 = lp[7] as number;
     for (let i = 0; i < n; i++) {
       pre.write(il[i] as number);
       preL.write(ir[i] as number);
-      pre.peek(preSamples);
-      preL.peek(preSamples);
-      const inL = pre.out;
-      const inR = preL.out;
-      lfo += 0.7 / sr;
+      const inL = pre.peekInt(preSamples);
+      const inR = preL.peekInt(preSamples);
+      lfo += lfoInc;
       if (lfo > 1) lfo -= 1;
       const wob = Math.sin(lfo * 2 * Math.PI) * 6;
-      for (let k = 0; k < 8; k++) {
-        const d = (lengths[k] as number) + (k < 2 ? (k === 0 ? wob : -wob) : 0);
-        const line = lines[k] as Ring;
-        line.peek(d);
-        let y = line.out;
-        // damping: a one-pole low-pass in each line's loop
-        y = y * (1 - damp) + (lp[k] as number) * damp;
-        lp[k] = y;
-        x[k] = y * (gains[k] as number);
-      }
-      // Hadamard 8×8, in place
-      for (let h = 1; h < 8; h <<= 1) {
-        for (let a = 0; a < 8; a += h << 1) {
-          for (let b = a; b < a + h; b++) {
-            const u = x[b] as number;
-            const w = x[b + h] as number;
-            x[b] = u + w;
-            x[b + h] = u - w;
-          }
-        }
-      }
-      for (let k = 0; k < 8; k++) {
-        (lines[k] as Ring).write((x[k] as number) * s + (k & 1 ? inR : inL) * 0.5);
-      }
-      const wl = ((lp[0] as number) + (lp[2] as number) + (lp[4] as number) + (lp[6] as number)) * 0.5;
-      const wr = ((lp[1] as number) + (lp[3] as number) + (lp[5] as number) + (lp[7] as number)) * 0.5;
+      // Modulated taps (0..1) and static fractional taps (2..7) with one-pole damping
+      line0.peek(len0 + wob);
+      lp0 = line0.out * oneMinusDamp + lp0 * damp;
+      let x0 = lp0 * g0;
+      line1.peek(len1 - wob);
+      lp1 = line1.out * oneMinusDamp + lp1 * damp;
+      let x1 = lp1 * g1;
+      line2.peek(len2);
+      lp2 = line2.out * oneMinusDamp + lp2 * damp;
+      let x2 = lp2 * g2;
+      line3.peek(len3);
+      lp3 = line3.out * oneMinusDamp + lp3 * damp;
+      let x3 = lp3 * g3;
+      line4.peek(len4);
+      lp4 = line4.out * oneMinusDamp + lp4 * damp;
+      let x4 = lp4 * g4;
+      line5.peek(len5);
+      lp5 = line5.out * oneMinusDamp + lp5 * damp;
+      let x5 = lp5 * g5;
+      line6.peek(len6);
+      lp6 = line6.out * oneMinusDamp + lp6 * damp;
+      let x6 = lp6 * g6;
+      line7.peek(len7);
+      lp7 = line7.out * oneMinusDamp + lp7 * damp;
+      let x7 = lp7 * g7;
+      // Hadamard 8×8, unrolled in exact butterfly order
+      let t = x0;
+      x0 = t + x1;
+      x1 = t - x1;
+      t = x2;
+      x2 = t + x3;
+      x3 = t - x3;
+      t = x4;
+      x4 = t + x5;
+      x5 = t - x5;
+      t = x6;
+      x6 = t + x7;
+      x7 = t - x7;
+
+      t = x0;
+      x0 = t + x2;
+      x2 = t - x2;
+      t = x1;
+      x1 = t + x3;
+      x3 = t - x3;
+      t = x4;
+      x4 = t + x6;
+      x6 = t - x6;
+      t = x5;
+      x5 = t + x7;
+      x7 = t - x7;
+
+      t = x0;
+      x0 = t + x4;
+      x4 = t - x4;
+      t = x1;
+      x1 = t + x5;
+      x5 = t - x5;
+      t = x2;
+      x2 = t + x6;
+      x6 = t - x6;
+      t = x3;
+      x3 = t + x7;
+      x7 = t - x7;
+
+      const inLHalf = inL * 0.5;
+      const inRHalf = inR * 0.5;
+      line0.write(x0 * s + inLHalf);
+      line1.write(x1 * s + inRHalf);
+      line2.write(x2 * s + inLHalf);
+      line3.write(x3 * s + inRHalf);
+      line4.write(x4 * s + inLHalf);
+      line5.write(x5 * s + inRHalf);
+      line6.write(x6 * s + inLHalf);
+      line7.write(x7 * s + inRHalf);
+
+      const wl = (lp0 + lp2 + lp4 + lp6) * 0.5;
+      const wr = (lp1 + lp3 + lp5 + lp7) * 0.5;
       const mid = (wl + wr) * 0.5;
       const side = (wl - wr) * 0.5 * width;
-      l[i] = (l[i] as number) * (1 - mix) + (mid + side) * mix;
-      r[i] = (r[i] as number) * (1 - mix) + (mid - side) * mix;
+      l[i] = (l[i] as number) * oneMinusMix + (mid + side) * mix;
+      r[i] = (r[i] as number) * oneMinusMix + (mid - side) * mix;
     }
+    lp[0] = lp0;
+    lp[1] = lp1;
+    lp[2] = lp2;
+    lp[3] = lp3;
+    lp[4] = lp4;
+    lp[5] = lp5;
+    lp[6] = lp6;
+    lp[7] = lp7;
     this.lfo = lfo;
   }
   reset(): void {
@@ -583,6 +781,8 @@ class Delay implements Effect {
     const seconds = this.sync ? this.division * this.host.beatSeconds() : this.time;
     const d = Math.min(sr * 4, Math.max(1, seconds * sr));
     const { dl, dr, feedback, ping, mix, z } = this;
+    const dryMix = 1 - mix * 0.5;
+    const isInt = d === Math.floor(d);
     const { b0: hb0, b1: hb1, b2: hb2, a1: ha1, a2: ha2 } = this.hpL;
     const { b0: lb0, b1: lb1, b2: lb2, a1: la1, a2: la2 } = this.lpL;
     let h1l = z[0] as number;
@@ -596,10 +796,17 @@ class Delay implements Effect {
     for (let i = 0; i < n; i++) {
       const a = l[i] as number;
       const b = r[i] as number;
-      dl.peek(d);
-      dr.peek(d);
-      const yl = dl.out;
-      const yr = dr.out;
+      let yl: number;
+      let yr: number;
+      if (isInt) {
+        yl = dl.peekInt(d);
+        yr = dr.peekInt(d);
+      } else {
+        dl.peek(d);
+        dr.peek(d);
+        yl = dl.out;
+        yr = dr.out;
+      }
       // feedback, filtered each time round so repeats darken like tape: the two biquads (transposed
       // direct form II) each on one frame, as a filter takes a block of one, through single precision
       // between them, their state flushed of denormals after each frame
@@ -636,8 +843,8 @@ class Delay implements Effect {
         dl.write(a + fl);
         dr.write(b + fr);
       }
-      l[i] = a * (1 - mix * 0.5) + yl * mix;
-      r[i] = b * (1 - mix * 0.5) + yr * mix;
+      l[i] = a * dryMix + yl * mix;
+      r[i] = b * dryMix + yr * mix;
     }
     z[0] = h1l;
     z[1] = h2l;
@@ -651,6 +858,7 @@ class Delay implements Effect {
   reset(): void {
     this.dl.clear();
     this.dr.clear();
+    this.z.fill(0);
   }
 }
 
@@ -707,6 +915,7 @@ class Chorus implements Effect {
 class Saturator implements Effect {
   gr = 0;
   private drive = 2;
+  private level = Math.min(1 / Math.tanh(2), 1 / 2 + 0.5);
   private out = 1;
   private mix = 1;
   private tone = new Biquad();
@@ -718,30 +927,48 @@ class Saturator implements Effect {
   }
   setParams(p: Record<string, number>): void {
     const v = (id: string) => paramValue('saturator', p, id);
-    this.drive = dbToGain(v('drive'));
+    const drive = dbToGain(v('drive'));
+    this.drive = drive;
+    const norm = 1 / Math.tanh(drive);
+    this.level = Math.min(norm, 1 / drive + 0.5);
     this.out = dbToGain(v('output'));
     this.mix = v('mix') / 100;
     this.tone.set('lowpass', v('tone'), Math.SQRT1_2, 0, this.host.sr);
   }
   process(l: Float32Array, r: Float32Array, n: number): void {
-    if (this.dry.length < n) {
-      this.dry = new Float32Array(n);
-      this.dryR = new Float32Array(n);
-    }
-    copy(this.dry, l, n);
-    copy(this.dryR, r, n);
-    // soft clipping, normalized so a quiet signal keeps its level
+    const mix = this.mix;
+    const out = this.out;
     const drive = this.drive;
-    const norm = 1 / Math.tanh(drive);
-    const level = Math.min(norm, 1 / drive + 0.5);
+    const level = this.level;
+    if (mix !== 1) {
+      if (this.dry.length < n) {
+        this.dry = new Float32Array(n);
+        this.dryR = new Float32Array(n);
+      }
+      copy(this.dry, l, n);
+      copy(this.dryR, r, n);
+    }
+    // soft clipping, normalized so a quiet signal keeps its level
     for (let i = 0; i < n; i++) {
       l[i] = Math.tanh((l[i] as number) * drive) * level;
       r[i] = Math.tanh((r[i] as number) * drive) * level;
     }
     this.tone.process(l, r, n);
-    for (let i = 0; i < n; i++) {
-      l[i] = ((l[i] as number) * this.mix + (this.dry[i] as number) * (1 - this.mix)) * this.out;
-      r[i] = ((r[i] as number) * this.mix + (this.dryR[i] as number) * (1 - this.mix)) * this.out;
+    if (mix === 1) {
+      if (out !== 1) {
+        for (let i = 0; i < n; i++) {
+          l[i] = (l[i] as number) * out;
+          r[i] = (r[i] as number) * out;
+        }
+      }
+    } else {
+      const dry = this.dry;
+      const dryR = this.dryR;
+      const dryMix = 1 - mix;
+      for (let i = 0; i < n; i++) {
+        l[i] = ((l[i] as number) * mix + (dry[i] as number) * dryMix) * out;
+        r[i] = ((r[i] as number) * mix + (dryR[i] as number) * dryMix) * out;
+      }
     }
   }
   reset(): void {

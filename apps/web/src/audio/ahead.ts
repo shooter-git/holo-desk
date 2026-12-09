@@ -94,18 +94,102 @@ export function loadAheadTimings(project: string, rate: number): Map<string, Ahe
   return out;
 }
 
-/** Keep what a song's strips took as it played here, and how this device runs against the guesses. */
-export function saveAhead(project: string, rate: number, strips: Map<string, AheadTiming>, scale: AheadScale): void {
-  write(SCALE_KEY, scale);
-  if (!strips.size) return;
-  write(SONG_KEY + project, { rate, strips: Object.fromEntries(strips) });
-  const songs = [project, ...(read<string[]>(SONGS_KEY) ?? []).filter((id) => id !== project)];
-  for (const old of songs.slice(SONGS_KEPT)) {
-    try {
-      localStorage.removeItem(SONG_KEY + old);
-    } catch {
-      // (as above)
-    }
+interface SavedAhead {
+  project: string;
+  rate: number;
+  strips: Map<string, AheadTiming>;
+  scale: AheadScale;
+}
+
+let lastSaved: SavedAhead | null = null;
+let pendingSave: SavedAhead | null = null;
+let pendingIdle: number | null = null;
+
+function scaleChanged(a: AheadScale, b: AheadScale): boolean {
+  return Math.abs(a.tracks - b.tracks) >= 0.02 || Math.abs(a.buses - b.buses) >= 0.02;
+}
+
+function stripsChanged(a: Map<string, AheadTiming>, b: Map<string, AheadTiming>): boolean {
+  if (a.size !== b.size) return true;
+  for (const [id, cur] of a) {
+    const prev = b.get(id);
+    if (!prev || prev.made !== cur.made) return true;
+    if (Math.abs(cur.share - prev.share) > Math.max(0.005, prev.share * 0.05)) return true;
   }
-  write(SONGS_KEY, songs.slice(0, SONGS_KEPT));
+  return false;
+}
+
+function meaningfullyChanged(next: SavedAhead): boolean {
+  if (!lastSaved) return true;
+  if (lastSaved.project !== next.project || lastSaved.rate !== next.rate) return true;
+  if (scaleChanged(next.scale, lastSaved.scale)) return true;
+  return stripsChanged(next.strips, lastSaved.strips);
+}
+
+function persistNow(payload: SavedAhead): void {
+  if (!meaningfullyChanged(payload)) return;
+  write(SCALE_KEY, payload.scale);
+  if (payload.strips.size) {
+    write(SONG_KEY + payload.project, { rate: payload.rate, strips: Object.fromEntries(payload.strips) });
+    const songs = [payload.project, ...(read<string[]>(SONGS_KEY) ?? []).filter((id) => id !== payload.project)];
+    for (const old of songs.slice(SONGS_KEPT)) {
+      try {
+        localStorage.removeItem(SONG_KEY + old);
+      } catch {
+        // (as above)
+      }
+    }
+    write(SONGS_KEY, songs.slice(0, SONGS_KEPT));
+  }
+  lastSaved = payload;
+}
+
+/** Flush any deferred ahead timing persistence immediately (e.g., on stop or tab hide). */
+export function flushSavedAhead(): void {
+  if (pendingIdle !== null && typeof cancelIdleCallback === 'function') {
+    cancelIdleCallback(pendingIdle);
+    pendingIdle = null;
+  }
+  const payload = pendingSave;
+  pendingSave = null;
+  if (payload) persistNow(payload);
+}
+
+/**
+ * Keep what a song's strips took as it played here, and how this device runs against the guesses.
+ * Skips redundant localStorage writes when timings/calibration haven't changed meaningfully; when
+ * `defer` is true, schedules the write via `requestIdleCallback` if available.
+ */
+export function saveAhead(
+  project: string,
+  rate: number,
+  strips: Map<string, AheadTiming>,
+  scale: AheadScale,
+  defer = false,
+): void {
+  const payload: SavedAhead = {
+    project,
+    rate,
+    strips: new Map(strips),
+    scale: { tracks: scale.tracks, buses: scale.buses },
+  };
+  if (!meaningfullyChanged(payload)) return;
+  if (defer && typeof requestIdleCallback === 'function') {
+    pendingSave = payload;
+    if (pendingIdle === null) {
+      pendingIdle = requestIdleCallback(() => {
+        pendingIdle = null;
+        const p = pendingSave;
+        pendingSave = null;
+        if (p) persistNow(p);
+      });
+    }
+    return;
+  }
+  if (pendingIdle !== null && typeof cancelIdleCallback === 'function') {
+    cancelIdleCallback(pendingIdle);
+    pendingIdle = null;
+  }
+  pendingSave = null;
+  persistNow(payload);
 }

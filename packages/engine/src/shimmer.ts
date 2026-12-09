@@ -23,11 +23,18 @@ const GRAIN_L = 4096;
 const GRAIN_R = 4096 + 256;
 const MAX_GENERATIONS = 4;
 
+const kernelCache = new Map<string, Float64Array>();
+const hannCache = new Map<number, Float64Array>();
+
 /**
  * The Butterworth run forward and then backward (zero phase), as one symmetric kernel: its impulse
  * response's autocorrelation, kept while it matters (to a millionth of a millionth).
+ * Cached per (freq, sr) as a read-only array.
  */
 function zeroPhaseKernel(freq: number, sr: number): Float64Array {
+  const key = `${freq}:${sr}`;
+  const cached = kernelCache.get(key);
+  if (cached) return cached;
   const sections = BUTTER4_Q.map((q) => {
     const f = new Biquad();
     f.set('lowpass', freq, q, 0, sr);
@@ -48,7 +55,19 @@ function zeroPhaseKernel(freq: number, sr: number): Float64Array {
   }
   let K = r.length - 1;
   while (K > 0 && Math.abs(r[K] as number) < 1e-12 * (r[0] as number)) K--;
-  return r.slice(0, K + 1);
+  const out = r.slice(0, K + 1);
+  kernelCache.set(key, out);
+  return out;
+}
+
+/** Hann window of length `size`, cached as a read-only array. */
+function hannWindow(size: number): Float64Array {
+  const cached = hannCache.get(size);
+  if (cached) return cached;
+  const win = new Float64Array(size);
+  for (let j = 0; j < size; j++) win[j] = 0.5 - 0.5 * Math.cos((2 * Math.PI * j) / (size - 1));
+  hannCache.set(size, win);
+  return win;
 }
 
 /** The low pass's two sections, transposed direct form II, with their state in hand. */
@@ -137,6 +156,14 @@ class OctaveUp {
   private readonly fixKind: Uint8Array;
   private readonly fixVal: Float64Array;
   private readonly delta: Float64Array;
+  /** Remaining samples before all circular `pos` slots are guaranteed to be -1 again. */
+  private posDirty = 0;
+  /** Remaining samples until all pending `fixKind` entries written by turnStart/turnEnd have been consumed. */
+  private fixCountdown = 0;
+  /** Consecutive exact-zero input samples seen; once past `silenceThreshold`, buffers are zeroed and bypassed. */
+  private readonly silenceThreshold: number;
+  private zeros: number;
+  private silent = true;
   constructor(size: number, kernel: Float64Array, extra: number, start: number, freq: number, sr: number) {
     this.start = start;
     this.t = start;
@@ -145,8 +172,7 @@ class OctaveUp {
     this.kernel = kernel;
     this.extra = extra;
     this.latency = size + (kernel.length - 1) + extra;
-    this.win = new Float64Array(size);
-    for (let j = 0; j < size; j++) this.win[j] = 0.5 - 0.5 * Math.cos((2 * Math.PI * j) / (size - 1));
+    this.win = hannWindow(size);
     let len = 1;
     while (len < 2 * size + extra + 4) len <<= 1;
     this.buf = new Float64Array(len);
@@ -157,6 +183,8 @@ class OctaveUp {
     this.raw = new Float64Array(rawLen * 2);
     this.rawLen = rawLen;
     this.rawMask = rawLen - 1;
+    this.silenceThreshold = rawLen + size + extra;
+    this.zeros = this.silenceThreshold;
     this.fwd = new Cascade(freq, sr);
     this.side = new Cascade(freq, sr);
     this.back = new Cascade(freq, sr);
@@ -195,6 +223,7 @@ class OctaveUp {
       back.run(delta[m] as number);
       this.fixVal[u] = back.y;
     }
+    this.fixCountdown = K + 1;
   }
 
   /**
@@ -218,6 +247,7 @@ class OctaveUp {
       back.run(fwdOut[u] as number);
       this.fixVal[u] = back.y;
     }
+    this.fixCountdown = K + 1;
   }
   /**
    * `rho`, when there's a loop of `turn` frames: where each input frame falls in it. The grains then
@@ -225,40 +255,128 @@ class OctaveUp {
    * go on into its next turn.
    */
   process(x: Float32Array, y: Float32Array, n: number, rho: Float64Array | null = null, turn = 0): void {
-    const { size, hop, win, buf, mask, raw, rawLen, rawMask, kernel, pos } = this;
+    const { size, hop, win, buf, mask, raw, rawLen, rawMask, kernel, pos, extra } = this;
     const K = kernel.length - 1;
-    const last = turn > 0 ? Math.floor(turn / hop) : 0;
     const edges = turn > 4 * (K + PAD);
+    // Exact-zero silence bypass: once buffers have completely drained to exact zero and no loop/fix state is active
+    if (this.silent && !edges && this.fixCountdown === 0 && turn === 0 && !rho && this.posDirty === 0) {
+      let allZero = true;
+      for (let i = 0; i < n; i++) {
+        if (x[i] !== 0) {
+          allZero = false;
+          break;
+        }
+      }
+      if (allZero) {
+        y.fill(0, 0, n);
+        this.t += n;
+        return;
+      }
+      this.silent = false;
+      this.zeros = 0;
+    }
+    // Non-looping fast path: clean pos, no pending turn-edge fixes, incremental kLo/kHi
+    if (turn === 0 && !rho && this.posDirty === 0 && this.fixCountdown === 0) {
+      let t = this.t;
+      const tau0 = t - K - extra - size;
+      let kHi = tau0 >= 0 ? Math.floor(tau0 / hop) : 0;
+      let kLo = tau0 >= size ? Math.floor((tau0 - size) / hop) + 1 : 0;
+      let nextHi = (kHi + 1) * hop;
+      let nextLo = size + kLo * hop;
+      let zeros = this.zeros;
+      const k0 = kernel[0] as number;
+      for (let i = 0; i < n; i++) {
+        const xi = x[i] as number;
+        if (xi === 0) zeros++;
+        else {
+          zeros = 0;
+          this.silent = false;
+        }
+        const rw = t & rawMask;
+        raw[rw] = xi;
+        raw[rw + rawLen] = xi;
+        // symmetric zero-phase FIR centered K frames back, preserving exact left-to-right sum order
+        const c = rw + rawLen - K;
+        let v = k0 * (raw[c] as number);
+        for (let k = 1, lo = c - 1, hi = c + 1; k <= K; k++, lo--, hi++) {
+          v += (kernel[k] as number) * ((raw[lo] as number) + (raw[hi] as number));
+        }
+        const u = t - K;
+        buf[u & mask] = v;
+        const tau = u - extra - size;
+        let acc = 0;
+        if (tau >= 0) {
+          if (tau === nextHi) {
+            kHi++;
+            nextHi += hop;
+          }
+          if (tau === nextLo) {
+            kLo++;
+            nextLo += hop;
+          }
+          for (let k = kLo, j = tau - kLo * hop; k <= kHi; k++, j -= hop) {
+            acc += (win[j] as number) * (buf[(tau + j) & mask] as number);
+          }
+        }
+        y[i] = acc * (2 / 3); // Hann at 75% overlap sums to 1.5
+        t++;
+      }
+      this.t = t;
+      this.zeros = zeros;
+      if (!this.silent && zeros >= this.silenceThreshold) {
+        raw.fill(0);
+        buf.fill(0);
+        this.silent = true;
+      }
+      return;
+    }
+    // General path (looping, draining posDirty, or consuming pending turn-edge fixes)
+    const last = turn > 0 ? Math.floor(turn / hop) : 0;
+    const writePos = turn > 0 || rho !== null || this.posDirty > 0;
+    if (turn > 0 || rho !== null) this.posDirty = pos.length;
+    let t = this.t;
+    let zeros = this.zeros;
+    const k0 = kernel[0] as number;
     for (let i = 0; i < n; i++) {
-      const t = this.t;
-      raw[t & rawMask] = x[i] as number;
-      raw[(t & rawMask) + rawLen] = x[i] as number;
+      const xi = x[i] as number;
+      if (xi === 0) zeros++;
+      else {
+        zeros = 0;
+        this.silent = false;
+      }
+      const rw = t & rawMask;
+      raw[rw] = xi;
+      raw[rw + rawLen] = xi;
       // where this input frame falls in the loop; it reaches the grains K frames later, with the filter
       const r0 = rho ? (rho[i] as number) : -1;
-      pos[(t + K) & mask] = r0;
+      if (writePos) pos[(t + K) & mask] = r0;
       if (edges) {
-        this.rhoIn[t & rawMask] = r0;
-        this.fwd.run(x[i] as number);
-        this.fwdOut[t & rawMask] = this.fwd.y;
+        this.rhoIn[rw] = r0;
+        this.fwd.run(xi);
+        this.fwdOut[rw] = this.fwd.y;
         if (r0 === K && this.inOrder(t, K, K)) this.turnStart(t, K);
         else if (r0 === turn - 1 && this.inOrder(t, K + PAD, turn - 1)) this.turnEnd(t, K);
       }
       // the low pass, centered K frames back: the filtered sound at u = t − K (the history's upper
       // copy reaches back a length from frame t, so its 2K + 1 frames around u lie in order)
-      const c = (t & rawMask) + rawLen - K;
-      let v = (kernel[0] as number) * (raw[c] as number);
-      for (let k = 1; k <= K; k++) {
-        v += (kernel[k] as number) * ((raw[c - k] as number) + (raw[c + k] as number));
+      const c = rw + rawLen - K;
+      let v = k0 * (raw[c] as number);
+      for (let k = 1, lo = c - 1, hi = c + 1; k <= K; k++, lo--, hi++) {
+        v += (kernel[k] as number) * ((raw[lo] as number) + (raw[hi] as number));
       }
       const u = t - K;
-      const fix = this.fixKind[u & rawMask];
-      if (fix) {
-        v = fix === 2 ? (this.fixVal[u & rawMask] as number) : v + (this.fixVal[u & rawMask] as number);
-        this.fixKind[u & rawMask] = 0;
+      if (this.fixCountdown > 0) {
+        this.fixCountdown--;
+        const um = u & rawMask;
+        const fix = this.fixKind[um];
+        if (fix) {
+          v = fix === 2 ? (this.fixVal[um] as number) : v + (this.fixVal[um] as number);
+          this.fixKind[um] = 0;
+        }
       }
       buf[u & mask] = v;
       // the output for frame `tau`, its grains reading ahead of it
-      const tau = u - this.extra - size;
+      const tau = u - extra - size;
       let acc = 0;
       const r = turn > 0 ? (pos[(tau + K) & mask] as number) : -1;
       if (r >= 0) {
@@ -278,22 +396,35 @@ class OctaveUp {
         // no loop: a grain every hop from the start, each one `size` long
         const kHi = Math.floor(tau / hop);
         const kLo = Math.max(0, Math.floor((tau - size) / hop) + 1);
-        for (let k = kLo; k <= kHi; k++) {
-          const j = tau - k * hop;
-          acc += (win[j] as number) * (buf[(k * hop + 2 * j) & mask] as number);
+        for (let k = kLo, j = tau - kLo * hop; k <= kHi; k++, j -= hop) {
+          acc += (win[j] as number) * (buf[(tau + j) & mask] as number);
         }
       }
       y[i] = acc * (2 / 3); // Hann at 75% overlap sums to 1.5
-      this.t = t + 1;
+      t++;
+    }
+    this.t = t;
+    this.zeros = zeros;
+    if (turn === 0 && !rho && this.posDirty > 0) {
+      this.posDirty = Math.max(0, this.posDirty - n);
+    }
+    if (!this.silent && zeros >= this.silenceThreshold && !edges && this.fixCountdown === 0) {
+      raw.fill(0);
+      buf.fill(0);
+      this.silent = true;
     }
   }
   reset(): void {
     this.buf.fill(0);
     this.raw.fill(0);
     this.pos.fill(-1);
+    this.posDirty = 0;
     this.fwd.clear();
     this.rhoIn.fill(-1);
     this.fixKind.fill(0);
+    this.fixCountdown = 0;
+    this.zeros = this.silenceThreshold;
+    this.silent = true;
     this.t = this.start;
   }
 }
@@ -317,6 +448,7 @@ export class Shimmer implements Effect {
   private lookahead = false;
   private useLow = false;
   private readonly lowcut = new Biquad();
+  private readonly kernel: Float64Array;
   private readonly octL: OctaveUp[] = [];
   private readonly octR: OctaveUp[] = [];
   private readonly genLp: Biquad[] = [];
@@ -347,22 +479,29 @@ export class Shimmer implements Effect {
   ) {
     this.host = host;
     const kernel = zeroPhaseKernel(7000, host.sr);
+    this.kernel = kernel;
     this.stage = GRAIN_R + kernel.length - 1;
-    for (let g = 0; g < MAX_GENERATIONS; g++) {
-      this.octL.push(new OctaveUp(GRAIN_L, kernel, GRAIN_R - GRAIN_L, -g * this.stage, 7000, host.sr));
-      this.octR.push(new OctaveUp(GRAIN_R, kernel, 0, -g * this.stage, 7000, host.sr));
-      const lp = new Biquad();
-      lp.set('lowpass', 6500 - 1200 * g, 0.7, 0, host.sr);
-      const hp = new Biquad();
-      hp.set('highpass', 300, 0.7, 0, host.sr);
-      this.genLp.push(lp);
-      this.genHp.push(hp);
-    }
+    this.ensureGenerations(this.generations);
     let size = 1;
     while (size < MAX_GENERATIONS * this.stage + 2 * BLOCK) size <<= 1;
     this.accL = new Float64Array(size);
     this.accR = new Float64Array(size);
     this.accMask = size - 1;
+  }
+
+  /** Lazily allocate OctaveUp pairs and filters up to `count` generations. */
+  private ensureGenerations(count: number): void {
+    const want = Math.min(MAX_GENERATIONS, Math.max(0, count));
+    for (let g = this.octL.length; g < want; g++) {
+      this.octL.push(new OctaveUp(GRAIN_L, this.kernel, GRAIN_R - GRAIN_L, -g * this.stage, 7000, this.host.sr));
+      this.octR.push(new OctaveUp(GRAIN_R, this.kernel, 0, -g * this.stage, 7000, this.host.sr));
+      const lp = new Biquad();
+      lp.set('lowpass', 6500 - 1200 * g, 0.7, 0, this.host.sr);
+      const hp = new Biquad();
+      hp.set('highpass', 300, 0.7, 0, this.host.sr);
+      this.genLp.push(lp);
+      this.genHp.push(hp);
+    }
   }
 
   /** With look-ahead, the space and every generation wait for the last generation. */
@@ -380,6 +519,7 @@ export class Shimmer implements Effect {
       this.refresh();
     }
     this.generations = Math.round(v('generations'));
+    this.ensureGenerations(this.generations);
     this.feedback = v('feedback') / 100;
     this.cross = v('cross') / 100;
     this.wet = dbToGain(v('wet'));
@@ -551,8 +691,11 @@ export class Shimmer implements Effect {
 
   reset(): void {
     this.convs = this.keys.map(() => null);
-    for (const o of [...this.octL, ...this.octR]) o.reset();
-    for (const f of [...this.genLp, ...this.genHp, this.lowcut]) f.reset();
+    for (const o of this.octL) o.reset();
+    for (const o of this.octR) o.reset();
+    for (const f of this.genLp) f.reset();
+    for (const f of this.genHp) f.reset();
+    this.lowcut.reset();
     this.accL.fill(0);
     this.accR.fill(0);
     this.dryBufL.fill(0);

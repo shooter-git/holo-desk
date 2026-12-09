@@ -29,6 +29,7 @@ import {
   isPlanned,
   METER_CHANNELS,
   METER_FLOATS,
+  type MixChange,
   meterTicks,
   mixChanges,
   type PerformanceManifest,
@@ -64,7 +65,15 @@ import {
   type Track,
   writtenAt,
 } from '@holo/session';
-import { aheadThreads, loadAheadScale, loadAheadTimings, saveAhead, startAhead, warmAhead } from './ahead.ts';
+import {
+  aheadThreads,
+  flushSavedAhead,
+  loadAheadScale,
+  loadAheadTimings,
+  saveAhead,
+  startAhead,
+  warmAhead,
+} from './ahead.ts';
 import { companion, STUDIO_ENGINE } from './companion.ts';
 import { engineRate } from './engine-rate.ts';
 import { audioFiles, type Peaks } from './files.ts';
@@ -224,6 +233,7 @@ export class AudioEngine {
   /** Rendering ahead: workers on the other cores play the song ahead of the playhead (null: the audio thread plays it all). */
   private ahead: AheadPool | null = null;
   private aheadTimer: ReturnType<typeof setInterval> | null = null;
+  private onVisibilityChange: (() => void) | null = null;
 
   get started(): boolean {
     return this.ctx !== null && (this.remote || this.ctx.state === 'running');
@@ -306,12 +316,19 @@ export class AudioEngine {
       this.ahead.setCalibration(loadAheadScale() ?? {});
       this.aheadSong = null;
       // when a worker has too much to do (the first layout is a guess), the strips laid out again;
-      // and what the strips take as they play, kept for the next time the song is opened here
-      let ticks = 0;
+      // timings are persisted on stop / close / tab hide instead of writing localStorage during playback
       this.aheadTimer = setInterval(() => {
         for (const m of this.ahead?.check(this.playing, performance.now()) ?? []) this.post(m);
-        if (this.playing && ++ticks % 8 === 0) this.keepAhead();
       }, 2000);
+      if (typeof document !== 'undefined') {
+        this.onVisibilityChange = () => {
+          if (document.visibilityState === 'hidden') {
+            this.keepAhead();
+            flushSavedAhead();
+          }
+        };
+        document.addEventListener('visibilitychange', this.onVisibilityChange);
+      }
     }
     this.port = node.port;
     // (the workers have their own init: post() would hand them this one too)
@@ -356,10 +373,19 @@ export class AudioEngine {
   async close(): Promise<void> {
     this.closeInput();
     this.capturePoolWarmed = false;
+    this.keepAhead();
+    flushSavedAhead();
+    if (this.onVisibilityChange && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    }
+    this.onVisibilityChange = null;
     if (this.aheadTimer) clearInterval(this.aheadTimer);
     this.aheadTimer = null;
     this.ahead?.close();
     this.ahead = null;
+    for (const w of this.impulseWorkers) w.terminate();
+    this.impulseWorkers = [];
+    this.impulseTurn = 0;
     for (const take of this.takes.values()) take.recorder?.dispose();
     this.takes.clear();
     this.node?.disconnect();
@@ -559,6 +585,7 @@ export class AudioEngine {
           this.locateAt(tick);
       }
       const from = this.graphFrom;
+      let mixerOnly = false;
       if (
         !from ||
         from.tracks !== project.tracks ||
@@ -572,35 +599,48 @@ export class AudioEngine {
           master: project.master,
           tempoGen: this.tempoGen,
         };
-        this.releaseNums(project);
-        const graph = compileGraph(project, (id) => this.numOf(id), this.segments);
+        const was = this.sentMix;
+        const sameStrips =
+          was !== null &&
+          project.tracks.length === was.tracks.length &&
+          project.buses.length === was.buses.length &&
+          project.tracks.every((t, i) => t.id === was.tracks[i]?.id) &&
+          project.buses.every((b, i) => b.id === was.buses[i]?.id);
+        if (!sameStrips) this.releaseNums(project);
+        const graph = compileGraph(project, (id) => this.numOf(id), this.segments, this.tempoGen);
         // the mixer's settings alone (a fader or a knob being dragged: a graph a frame): only what
         // moved goes to the engines, where the whole graph would have each of them go through the
         // whole mix again. (An older HO[LO] Engine takes the graph.)
-        const was = this.sentMix;
         const mix = was && (!this.remote || companion.snapshot().matches === true) ? mixChanges(was, graph) : null;
-        // (the whole graph when it isn't the settings alone, or to an engine that doesn't take them:
-        // its text says whether anything in it changed)
-        const graphKey = mix ? '' : JSON.stringify(graph);
         if (mix) {
-          if (mix.changes.length || mix.soloed !== undefined) this.post({ type: 'mix', ...mix });
+          if (mix.changes.length || mix.soloed !== undefined) {
+            this.post({ type: 'mix', ...mix });
+            mixerOnly = true;
+          }
           this.sentMix = graph;
           this.sentGraph = '';
-        } else if (was === null || (this.sentGraph || JSON.stringify(was)) !== graphKey) {
-          this.post({ type: 'graph', graph });
-          this.sentMix = graph;
-          this.sentGraph = graphKey;
-          if (this.ahead) {
-            // the first layout of a song: by what its strips took the last time it played here
-            const known = this.aheadSong === project.id ? undefined : this.knownAhead(project.id, graph);
-            this.aheadSong = project.id;
-            for (const m of this.ahead.layout(graph, this.playing, known)) this.post(m);
+          if (mix.changes.length && mixChangesImpulse(graph, mix.changes)) this.syncImpulses(project);
+        } else {
+          // (the whole graph when it isn't the settings alone, or to an engine that doesn't take them:
+          // its text says whether anything in it changed)
+          const graphKey = JSON.stringify(graph);
+          if (was === null || (this.sentGraph || JSON.stringify(was)) !== graphKey) {
+            this.post({ type: 'graph', graph });
+            this.sentMix = graph;
+            this.sentGraph = graphKey;
+            if (this.ahead) {
+              // the first layout of a song: by what its strips took the last time it played here
+              const known = this.aheadSong === project.id ? undefined : this.knownAhead(project.id, graph);
+              this.aheadSong = project.id;
+              for (const m of this.ahead.layout(graph, this.playing, known)) this.post(m);
+            }
+            this.pruneSamplers(graph);
           }
-          this.pruneSamplers(graph);
+          this.syncAudio(project);
+          this.syncImpulses(project);
         }
-        this.syncAudio(project);
-        this.syncImpulses(project);
       }
+      let songLength = -1;
       for (const t of project.tracks) {
         const planned = isPlanned(t);
         if (planned && this.partChanged(t, project)) {
@@ -614,10 +654,10 @@ export class AudioEngine {
         if (this.sentTracks.get(t.id) === t.regions && this.sentArts.get(t.id) === t.articulations) continue;
         let events = compileTrack(t, this.segments);
         if (this.ahead && !planned) {
-          const length = tickToFrame(this.segments, projectEnd(project));
+          if (songLength < 0) songLength = tickToFrame(this.segments, projectEnd(project));
           const inst = instrumentSpec(t.instrument);
           const mics = inst.kind === 'sampler' ? (this.samplerMics.get(inst.key) ?? 1) : 1;
-          this.ahead.setPart(this.numOf(t.id), aheadTrackGuess(events, inst, length, sr, mics));
+          this.ahead.setPart(this.numOf(t.id), aheadTrackGuess(events, inst, songLength, sr, mics));
         }
         // a planned part's notes play as its plans; its sequence keeps only its controllers
         if (planned) events = withoutNotes(events);
@@ -629,8 +669,10 @@ export class AudioEngine {
         this.sentTracks.set(t.id, t.regions);
         this.sentArts.set(t.id, t.articulations);
       }
+      if (!mixerOnly) this.syncInputs(written);
+    } else {
+      this.syncInputs(written);
     }
-    this.syncInputs(written);
     const c = project.cycle;
     this.cycle = c;
     const cycleKey = `${c.on}:${c.start}:${c.end}:${this.tempoGen}`;
@@ -771,11 +813,11 @@ export class AudioEngine {
   }
 
   /**
-   * A worker to make a hall: up to three of them, taken in turn (a song's halls are made side by
-   * side, each a few seconds of work, where one worker made them one after another).
+   * A worker to make a hall: up to three of them while stopped (or 1 while playing, so impulse
+   * generation doesn't contend with ahead workers on CPU cores).
    */
   private impulseMaker(): Worker {
-    const most = Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 2) - 2));
+    const most = this.playing ? 1 : Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 2) - 2));
     if (this.impulseWorkers.length < most) {
       const w = new ImpulseWorker();
       w.onmessage = (e: MessageEvent<{ key: string; data?: PreparedImpulse; error?: string }>) => {
@@ -792,6 +834,7 @@ export class AudioEngine {
       this.impulseWorkers.push(w);
       return w;
     }
+    if (this.playing) return this.impulseWorkers[0] as Worker;
     return this.impulseWorkers[this.impulseTurn++ % this.impulseWorkers.length] as Worker;
   }
   private impulseWorkers: Worker[] = [];
@@ -1375,11 +1418,28 @@ function isShared(a: ArrayBufferView): boolean {
   return typeof SharedArrayBuffer !== 'undefined' && a.buffer instanceof SharedArrayBuffer;
 }
 
+/** Whether any plugin whose parameters changed in a `mix` update is a convolution space (`space` or `shimmer`). */
+function mixChangesImpulse(graph: GraphSpec, changes: readonly MixChange[]): boolean {
+  for (const c of changes) {
+    if (!c.params?.length) continue;
+    const strip =
+      c.num === 0
+        ? graph.master
+        : (graph.tracks.find((t) => t.num === c.num) ?? graph.buses.find((b) => b.num === c.num));
+    if (!strip) continue;
+    for (const p of c.params) {
+      const ins = strip.inserts.find((i) => i.id === p.id);
+      if (ins && (ins.type === 'space' || ins.type === 'shimmer')) return true;
+    }
+  }
+  return false;
+}
+
 /** The buffers to transfer with a message: shared memory goes by reference and can't be. */
 function transferable(arrays: ArrayBufferView[]): Transferable[] {
-  const out: Transferable[] = [];
-  for (const a of arrays) if (!isShared(a) && !out.includes(a.buffer as ArrayBuffer)) out.push(a.buffer as ArrayBuffer);
-  return out;
+  const seen = new Set<ArrayBuffer>();
+  for (const a of arrays) if (!isShared(a)) seen.add(a.buffer as ArrayBuffer);
+  return [...seen];
 }
 
 /** A sequence in shared memory (toShared, for events): every engine reads the one copy instead of taking its own. */

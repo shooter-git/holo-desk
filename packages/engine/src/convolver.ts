@@ -130,8 +130,8 @@ class Segment {
   private readonly perPeriod: number;
   private readonly plan: FftPlan;
   /** The last 2·size input samples, as the period's transform needs them. */
-  private readonly histL: Float64Array;
-  private readonly histR: Float64Array;
+  private readonly histL: Float32Array;
+  private readonly histR: Float32Array;
   private fill = 0;
   /** The inputs' spectra for the last `parts` periods, bin by bin ([bin][slot][re, im]; newest at `newest`). */
   private readonly xL: Float64Array;
@@ -171,8 +171,8 @@ class Segment {
     this.bins = d.size + 1;
     this.perPeriod = d.size / BLOCK;
     this.plan = fftPlan(this.m);
-    this.histL = new Float64Array(this.m);
-    this.histR = new Float64Array(this.m);
+    this.histL = new Float32Array(this.m);
+    this.histR = new Float32Array(this.m);
     this.xL = new Float64Array(this.bins * d.parts * 2);
     this.xR = new Float64Array(this.bins * d.parts * 2);
     this.fre = new Float64Array(this.m);
@@ -287,10 +287,12 @@ class Segment {
     const { ll, rr } = d;
     const rl = d.rl;
     const lr = d.lr;
-    const crossed = rl !== null && lr !== null;
-    const cross = crossed ? this.cross : 0;
+    const cross = this.cross;
+    const crossed = rl !== null && lr !== null && cross !== 0;
     // the newest input's slot onward pairs with the response's parts from 0; then the older slots wrap
+    // (skip run = 1 while wrap-around slots haven't been populated yet and are guaranteed zero)
     const first = parts - this.newest;
+    const runs = this.periods <= parts ? 1 : 2;
     for (let k = this.jobBin; k < end; k++) {
       const base = k * parts * 2;
       let lRe = 0;
@@ -302,7 +304,7 @@ class Segment {
       let rcRe = 0;
       let rcIm = 0;
       // two runs: the response's parts from 0 with the slots from the newest, then with the slots from 0
-      for (let run = 0; run < 2; run++) {
+      for (let run = 0; run < runs; run++) {
         const p0 = run === 0 ? 0 : first;
         const p1 = run === 0 ? first : parts;
         const shift = run === 0 ? this.newest * 2 : -first * 2;
@@ -353,7 +355,7 @@ class Segment {
       let yli = lIm;
       let yr = rRe;
       let yri = rIm;
-      if (crossed && cross !== 0) {
+      if (crossed) {
         yl += cross * lcRe;
         yli += cross * lcIm;
         yr += cross * rcRe;
@@ -402,8 +404,8 @@ export class Convolver {
   readonly rate: number;
   private readonly head: PreparedImpulse['head'];
   private readonly segments: Segment[];
-  private readonly histL = new Float64Array(BLOCK * 2);
-  private readonly histR = new Float64Array(BLOCK * 2);
+  private readonly histL = new Float32Array(BLOCK * 2);
+  private readonly histR = new Float32Array(BLOCK * 2);
   private block = 0;
 
   constructor(p: PreparedImpulse) {
@@ -420,30 +422,45 @@ export class Convolver {
     // the first taps, directly
     if (this.head) {
       const { ll, rr, lr, rl } = this.head;
-      this.histL.copyWithin(0, BLOCK);
-      this.histR.copyWithin(0, BLOCK);
+      const histL = this.histL;
+      const histR = this.histR;
+      histL.copyWithin(0, BLOCK);
+      histR.copyWithin(0, BLOCK);
       for (let i = 0; i < BLOCK; i++) {
-        this.histL[BLOCK + i] = inL[i] as number;
-        this.histR[BLOCK + i] = inR[i] as number;
+        histL[BLOCK + i] = inL[i] as number;
+        histR[BLOCK + i] = inR[i] as number;
       }
-      for (let i = 0; i < BLOCK; i++) {
-        let l = 0;
-        let r = 0;
-        let lc = 0;
-        let rc = 0;
-        const now = BLOCK + i;
-        for (let j = 0; j < BLOCK; j++) {
-          const xl = this.histL[now - j] as number;
-          const xr = this.histR[now - j] as number;
-          l += xl * (ll[j] as number);
-          r += xr * (rr[j] as number);
-          if (rl && lr) {
+      const crossed = rl !== null && lr !== null && cross !== 0;
+      if (crossed) {
+        for (let i = 0; i < BLOCK; i++) {
+          let l = 0;
+          let r = 0;
+          let lc = 0;
+          let rc = 0;
+          const now = BLOCK + i;
+          for (let j = 0; j < BLOCK; j++) {
+            const xl = histL[now - j] as number;
+            const xr = histR[now - j] as number;
+            l += xl * (ll[j] as number);
+            r += xr * (rr[j] as number);
             lc += xr * (rl[j] as number);
             rc += xl * (lr[j] as number);
           }
+          outL[i] = l + cross * lc;
+          outR[i] = r + cross * rc;
         }
-        outL[i] = l + cross * lc;
-        outR[i] = r + cross * rc;
+      } else {
+        for (let i = 0; i < BLOCK; i++) {
+          let l = 0;
+          let r = 0;
+          const now = BLOCK + i;
+          for (let j = 0; j < BLOCK; j++) {
+            l += (histL[now - j] as number) * (ll[j] as number);
+            r += (histR[now - j] as number) * (rr[j] as number);
+          }
+          outL[i] = l;
+          outR[i] = r;
+        }
       }
     }
     for (const s of this.segments) {

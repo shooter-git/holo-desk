@@ -88,6 +88,7 @@ export class SpaceDesigner {
   private delay = 0;
   private readonly preL: Float32Array;
   private readonly preR: Float32Array;
+  private readonly preMask: number;
   private prePos = 0;
   private lowcut = new Biquad();
   private highcut = new Biquad();
@@ -100,9 +101,12 @@ export class SpaceDesigner {
 
   constructor(host: SpaceHost) {
     this.host = host;
-    const size = Math.ceil(host.sr * 0.26) + BLOCK;
+    const minSize = Math.ceil(host.sr * 0.26) + BLOCK;
+    let size = 1;
+    while (size < minSize) size <<= 1;
     this.preL = new Float32Array(size);
     this.preR = new Float32Array(size);
+    this.preMask = size - 1;
   }
 
   setParams(p: Record<string, number>, settings?: Record<string, string>): void {
@@ -165,33 +169,43 @@ export class SpaceDesigner {
   process(l: Float32Array, r: Float32Array, n: number): void {
     if (!this.conv) this.refresh();
     const conv = this.conv;
+    const dry = this.dry;
     if (!conv) {
       // no response yet: only the dry signal
       for (let i = 0; i < n; i++) {
-        l[i] = (l[i] as number) * this.dry;
-        r[i] = (r[i] as number) * this.dry;
+        l[i] = (l[i] as number) * dry;
+        r[i] = (r[i] as number) * dry;
       }
       return;
     }
     // pre-delay, into a full block (the convolver works in blocks of BLOCK)
-    const size = this.preL.length;
+    const preL = this.preL;
+    const preR = this.preR;
+    const inL = this.inL;
+    const inR = this.inR;
+    const wL = this.wL;
+    const wR = this.wR;
+    const mask = this.preMask;
+    const delay = this.delay;
+    const prePos = this.prePos;
     for (let i = 0; i < BLOCK; i++) {
       const x = i < n ? (l[i] as number) : 0;
       const y = i < n ? (r[i] as number) : 0;
-      const w = (this.prePos + i) % size;
-      this.preL[w] = x;
-      this.preR[w] = y;
-      const rd = (w - this.delay + size) % size;
-      this.inL[i] = this.preL[rd] as number;
-      this.inR[i] = this.preR[rd] as number;
+      const w = (prePos + i) & mask;
+      preL[w] = x;
+      preR[w] = y;
+      const rd = (w - delay) & mask;
+      inL[i] = preL[rd] as number;
+      inR[i] = preR[rd] as number;
     }
-    this.prePos = (this.prePos + BLOCK) % size;
-    conv.process(this.inL, this.inR, this.wL, this.wR, this.cross);
-    if (this.useLow) this.lowcut.process(this.wL, this.wR, BLOCK);
-    if (this.useHigh) this.highcut.process(this.wL, this.wR, BLOCK);
+    this.prePos = (prePos + BLOCK) & mask;
+    conv.process(inL, inR, wL, wR, this.cross);
+    if (this.useLow) this.lowcut.process(wL, wR, BLOCK);
+    if (this.useHigh) this.highcut.process(wL, wR, BLOCK);
+    const wet = this.wet;
     for (let i = 0; i < n; i++) {
-      l[i] = (l[i] as number) * this.dry + (this.wL[i] as number) * this.wet;
-      r[i] = (r[i] as number) * this.dry + (this.wR[i] as number) * this.wet;
+      l[i] = (l[i] as number) * dry + (wL[i] as number) * wet;
+      r[i] = (r[i] as number) * dry + (wR[i] as number) * wet;
     }
   }
 

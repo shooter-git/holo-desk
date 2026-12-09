@@ -56,17 +56,30 @@ export function resample(x: Float32Array, from: number, to: number): Float32Arra
   const up = Math.round(to) / g; // phases
   const down = Math.round(from) / g; // input samples per `up` outputs
   const t = polyphase(up, Math.min(1, to / from) * 0.95);
-  // the input with silence either side, so the filter never reads past its ends
-  const padded = new Float64Array(x.length + TAPS * 2);
-  padded.set(x, TAPS);
-  const out = new Float32Array(Math.round((x.length * to) / from));
+  const xLen = x.length;
+  const out = new Float32Array(Math.round((xLen * to) / from));
   let base = 0;
   let phase = 0;
   for (let i = 0; i < out.length; i++) {
     const row = phase * TAPS;
-    const first = base - ZEROS + 1 + TAPS;
+    const srcFirst = base - ZEROS + 1;
     let acc = 0;
-    for (let j = 0; j < TAPS; j++) acc += (padded[first + j] as number) * (t[row + j] as number);
+    if (srcFirst >= 0 && srcFirst + TAPS <= xLen) {
+      for (let j = 0; j < TAPS; j += 4) {
+        const sj = srcFirst + j;
+        const rj = row + j;
+        acc += (x[sj] as number) * (t[rj] as number);
+        acc += (x[sj + 1] as number) * (t[rj + 1] as number);
+        acc += (x[sj + 2] as number) * (t[rj + 2] as number);
+        acc += (x[sj + 3] as number) * (t[rj + 3] as number);
+      }
+    } else {
+      const jStart = srcFirst < 0 ? -srcFirst : 0;
+      const jEnd = srcFirst + TAPS > xLen ? xLen - srcFirst : TAPS;
+      for (let j = jStart; j < jEnd; j++) {
+        acc += (x[srcFirst + j] as number) * (t[row + j] as number);
+      }
+    }
     out[i] = acc;
     phase += down;
     while (phase >= up) {

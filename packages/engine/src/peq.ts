@@ -41,22 +41,43 @@ export function peqBands(params: Record<string, number>): EqBand[] {
 
 /** The bands' response in dB at each frequency, from the coefficients the engine runs at `sr`. */
 export function bandsResponse(bands: EqBand[], freqs: ArrayLike<number>, sr: number): Float64Array {
-  const out = new Float64Array(freqs.length);
+  const n = freqs.length;
+  const out = new Float64Array(n);
+  const nb = bands.length;
+  if (nb === 0 || n === 0) return out;
+  const coefs = new Float64Array(nb * 5);
   const f = new Biquad();
-  for (const b of bands) {
+  for (let k = 0; k < nb; k++) {
+    const b = bands[k] as EqBand;
     f.set(b.kind, b.freq, b.q, b.gain, sr);
-    for (let i = 0; i < freqs.length; i++) {
-      const w = (2 * Math.PI * (freqs[i] as number)) / sr;
-      const c1 = Math.cos(w);
-      const s1 = Math.sin(w);
-      const c2 = Math.cos(2 * w);
-      const s2 = Math.sin(2 * w);
-      const nr = f.b0 + f.b1 * c1 + f.b2 * c2;
-      const ni = -(f.b1 * s1 + f.b2 * s2);
-      const dr = 1 + f.a1 * c1 + f.a2 * c2;
-      const di = -(f.a1 * s1 + f.a2 * s2);
-      out[i] = (out[i] as number) + 10 * Math.log10((nr * nr + ni * ni) / (dr * dr + di * di) + 1e-30);
+    const o = k * 5;
+    coefs[o] = f.b0;
+    coefs[o + 1] = f.b1;
+    coefs[o + 2] = f.b2;
+    coefs[o + 3] = f.a1;
+    coefs[o + 4] = f.a2;
+  }
+  for (let i = 0; i < n; i++) {
+    const w = (2 * Math.PI * (freqs[i] as number)) / sr;
+    const c1 = Math.cos(w);
+    const s1 = Math.sin(w);
+    const c2 = Math.cos(2 * w);
+    const s2 = Math.sin(2 * w);
+    let acc = 0;
+    for (let k = 0; k < nb; k++) {
+      const o = k * 5;
+      const b0 = coefs[o] as number;
+      const b1 = coefs[o + 1] as number;
+      const b2 = coefs[o + 2] as number;
+      const a1 = coefs[o + 3] as number;
+      const a2 = coefs[o + 4] as number;
+      const nr = b0 + b1 * c1 + b2 * c2;
+      const ni = -(b1 * s1 + b2 * s2);
+      const dr = 1 + a1 * c1 + a2 * c2;
+      const di = -(a1 * s1 + a2 * s2);
+      acc += 10 * Math.log10((nr * nr + ni * ni) / (dr * dr + di * di) + 1e-30);
     }
+    out[i] = acc;
   }
   return out;
 }

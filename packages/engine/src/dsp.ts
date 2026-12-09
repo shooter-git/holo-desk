@@ -70,7 +70,6 @@ export class Biquad {
     const w = (2 * Math.PI * f) / sr;
     const cos = Math.cos(w);
     const sin = Math.sin(w);
-    const A = 10 ** (gainDb / 40);
     const alpha = sin / (2 * Math.max(q, 0.01));
     let b0 = 1;
     let b1 = 0;
@@ -111,7 +110,8 @@ export class Biquad {
         a1 = -2 * cos;
         a2 = 1 - alpha;
         break;
-      case 'peak':
+      case 'peak': {
+        const A = 10 ** (gainDb / 40);
         b0 = 1 + alpha * A;
         b1 = -2 * cos;
         b2 = 1 - alpha * A;
@@ -119,7 +119,9 @@ export class Biquad {
         a1 = -2 * cos;
         a2 = 1 - alpha / A;
         break;
+      }
       case 'lowshelf': {
+        const A = 10 ** (gainDb / 40);
         const s = 2 * Math.sqrt(A) * alpha;
         b0 = A * (A + 1 - (A - 1) * cos + s);
         b1 = 2 * A * (A - 1 - (A + 1) * cos);
@@ -130,6 +132,7 @@ export class Biquad {
         break;
       }
       case 'highshelf': {
+        const A = 10 ** (gainDb / 40);
         const s = 2 * Math.sqrt(A) * alpha;
         b0 = A * (A + 1 + (A - 1) * cos + s);
         b1 = -2 * A * (A - 1 + (A + 1) * cos);

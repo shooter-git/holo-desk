@@ -44,15 +44,28 @@ const LEADER_BATCH = 4;
 /** Blocks ready before a song starts from a stop (the workers have just begun it). */
 const PREROLL = 12;
 
-// the control memory (Int32): counters, then each block's message count, then (Float32) loads and costs
+// the control memory (Int32): hot counters padded to 64-byte cache lines (16 Int32s) so threads
+// don't false-share cache lines, with waiter counts alongside each waited slot so Atomics.notify
+// is skipped when no thread is sleeping on it.
+const CACHE_LINE_INTS = 16;
 const C_CONSUMED = 0;
-const C_LEADER = 1;
-const C_STALLS = 2;
-const C_SLOTS = 3;
-const C_LEAD = 4;
-const C_DONE = 8;
-const C_PROGRESS = C_DONE + AHEAD_MAX_WORKERS;
-const C_HEADERS = C_PROGRESS + METER_CHANNELS;
+const C_CONSUMED_WAIT = 1;
+const C_LEADER = CACHE_LINE_INTS;
+const C_LEADER_WAIT = C_LEADER + 1;
+const C_STALLS = CACHE_LINE_INTS * 2;
+const C_SLOTS = CACHE_LINE_INTS * 3;
+const C_LEAD = C_SLOTS + 1;
+/** Per-worker cache lines: [done, doneWaiters, load(f32), restingSince]. */
+const C_DONE_BASE = CACHE_LINE_INTS * 4;
+/** Per-strip cache lines: [progress, progressWaiters, cost(f32)]. */
+const C_PROGRESS_BASE = C_DONE_BASE + AHEAD_MAX_WORKERS * CACHE_LINE_INTS;
+/** Per-block message counts (slots Int32s). */
+const C_HEADERS = C_PROGRESS_BASE + METER_CHANNELS * CACHE_LINE_INTS;
+/** Sentinel meaning a worker is not currently resting. */
+const REST_NONE = 0x7fffffff;
+
+const doneAt = (worker: number) => C_DONE_BASE + worker * CACHE_LINE_INTS;
+const progressAt = (num: number) => C_PROGRESS_BASE + num * CACHE_LINE_INTS;
 
 const METERS = METER_CHANNELS * METER_FLOATS;
 const SIGNAL = AHEAD_BLOCK * 2;
@@ -68,17 +81,18 @@ export function aheadHasRoom(num: number): boolean {
 
 /** The counters and loads: allocated once, for as long as the workers run. */
 export function aheadControl(slots = AHEAD_SLOTS): SharedArrayBuffer {
-  const sab = new SharedArrayBuffer((C_HEADERS + slots + AHEAD_MAX_WORKERS + METER_CHANNELS) * 4);
+  const sab = new SharedArrayBuffer((C_HEADERS + slots) * 4);
   const ctl = new Int32Array(sab);
   ctl[C_SLOTS] = slots;
   ctl[C_LEAD] = Math.min(slots, AHEAD_LEAD);
+  for (let j = 0; j < AHEAD_MAX_WORKERS; j++) ctl[doneAt(j) + 3] = REST_NONE;
   return sab;
 }
 
 /**
  * Bytes a block takes in the ring: every strip's meters, then each connection's two channels, then
- * its gains, then a mark for each connection that is silent this block (its strip rests: nothing
- * was written for it, and whoever takes it in has nothing to add).
+ * its gains, then a mark for each connection that is silent (1), per-frame gain (0), or constant
+ * gain (2, scalar in f64[gainAt]).
  */
 const slotBytes = (edges: number) => METERS * 4 + edges * SIGNAL * 4 + edges * AHEAD_BLOCK * 8 + edges * 8;
 
@@ -89,7 +103,7 @@ export function aheadData(edges: number, slots = AHEAD_SLOTS): SharedArrayBuffer
 
 /** Room for at least this many connections, with some to spare (the data is replaced when it fills). */
 export function aheadRoom(edges: number): number {
-  let n = 64;
+  let n = 32;
   while (n < edges * 1.5) n *= 2;
   return n;
 }
@@ -104,15 +118,11 @@ export class AheadLink {
   i32: Int32Array = new Int32Array(0);
   edges = 0;
   private stride = 0;
-  private readonly loadAt: number;
-  private readonly costAt: number;
 
   constructor(control: SharedArrayBuffer, data: SharedArrayBuffer, edges: number) {
     this.ctl = new Int32Array(control);
     this.flt = new Float32Array(control);
     this.slots = this.ctl[C_SLOTS] as number;
-    this.loadAt = C_HEADERS + this.slots;
-    this.costAt = this.loadAt + AHEAD_MAX_WORKERS;
     this.setData(data, edges);
   }
 
@@ -137,7 +147,7 @@ export class AheadLink {
     return ((k % this.slots) * this.stride + METERS * 4 + this.edges * SIGNAL * 4 + e * AHEAD_BLOCK * 8) / 8;
   }
 
-  /** Where connection e's mark is in block k (in i32): 1 when it is silent this block, 0 when its sound is there. */
+  /** Where connection e's mark is in block k (in i32): 1 silent, 0 per-frame gain, 2 constant gain in f64[gainAt]. */
   silentAt(k: number, e: number): number {
     return (
       ((k % this.slots) * this.stride + METERS * 4 + this.edges * SIGNAL * 4 + this.edges * AHEAD_BLOCK * 8) / 4 + e * 2
@@ -150,7 +160,7 @@ export class AheadLink {
   }
   setConsumed(v: number): void {
     Atomics.store(this.ctl, C_CONSUMED, v);
-    Atomics.notify(this.ctl, C_CONSUMED);
+    if (Atomics.load(this.ctl, C_CONSUMED_WAIT) > 0) Atomics.notify(this.ctl, C_CONSUMED);
   }
   /** How far ahead the leader may go (blocks). */
   lead(): number {
@@ -167,18 +177,37 @@ export class AheadLink {
   open(k: number, messages: number): void {
     this.ctl[C_HEADERS + (k % this.slots)] = messages;
     Atomics.store(this.ctl, C_LEADER, k + 1);
-    Atomics.notify(this.ctl, C_LEADER);
+    if (Atomics.load(this.ctl, C_LEADER_WAIT) > 0) Atomics.notify(this.ctl, C_LEADER);
   }
   /** The messages taken in before block k (once it's open). */
   messages(k: number): number {
     return Atomics.load(this.ctl, C_HEADERS + (k % this.slots));
   }
   done(worker: number): number {
-    return Atomics.load(this.ctl, C_DONE + worker);
+    return Atomics.load(this.ctl, doneAt(worker));
   }
   finish(worker: number, blocks: number): void {
-    Atomics.store(this.ctl, C_DONE + worker, blocks);
-    Atomics.notify(this.ctl, C_DONE + worker);
+    const at = doneAt(worker);
+    Atomics.store(this.ctl, at, blocks);
+    if (Atomics.load(this.ctl, at + 1) > 0) Atomics.notify(this.ctl, at);
+  }
+  /** The earliest block since which `worker` has been continuously resting (REST_NONE when active). */
+  setResting(worker: number, sinceBlock: number): void {
+    Atomics.store(this.ctl, doneAt(worker) + 3, sinceBlock);
+  }
+  /** Every worker has been continuously resting from block k onward. */
+  allRestingAt(k: number, workers: number): boolean {
+    for (let j = 0; j < workers; j++) if (Atomics.load(this.ctl, doneAt(j) + 3) > k) return false;
+    return true;
+  }
+  /** Wake any worker sleeping on control counters (used when stopping workers). */
+  wakeWaiters(): void {
+    if (Atomics.load(this.ctl, C_CONSUMED_WAIT) > 0) Atomics.notify(this.ctl, C_CONSUMED);
+    if (Atomics.load(this.ctl, C_LEADER_WAIT) > 0) Atomics.notify(this.ctl, C_LEADER);
+    for (let j = 0; j < AHEAD_MAX_WORKERS; j++) {
+      const at = doneAt(j);
+      if (Atomics.load(this.ctl, at + 1) > 0) Atomics.notify(this.ctl, at);
+    }
   }
   /** Block k is open and every worker has finished it. */
   ready(k: number, workers: number): boolean {
@@ -188,7 +217,7 @@ export class AheadLink {
   }
   /** Blocks a strip's sound is out for. */
   progress(num: number): number {
-    return aheadHasRoom(num) ? Atomics.load(this.ctl, C_PROGRESS + num) : 0;
+    return aheadHasRoom(num) ? Atomics.load(this.ctl, progressAt(num)) : 0;
   }
   /**
    * A strip's sound is out for `blocks` blocks. The count only goes up: when a strip changes hands,
@@ -197,21 +226,30 @@ export class AheadLink {
    */
   publish(num: number, blocks: number): void {
     if (!aheadHasRoom(num)) return;
-    const at = C_PROGRESS + num;
+    const at = progressAt(num);
     for (;;) {
       const v = Atomics.load(this.ctl, at);
       if (v >= blocks) return;
       if (Atomics.compareExchange(this.ctl, at, v, blocks) === v) break;
     }
-    Atomics.notify(this.ctl, at);
+    if (Atomics.load(this.ctl, at + 1) > 0) Atomics.notify(this.ctl, at);
   }
   /** Wait (a worker only: it blocks) until a strip's sound is out for `blocks` blocks. */
   await(num: number, blocks: number): void {
     if (!aheadHasRoom(num)) return;
-    for (;;) {
-      const v = Atomics.load(this.ctl, C_PROGRESS + num);
-      if (v >= blocks) return;
-      Atomics.wait(this.ctl, C_PROGRESS + num, v, 100);
+    const at = progressAt(num);
+    let v = Atomics.load(this.ctl, at);
+    if (v >= blocks) return;
+    const wat = at + 1;
+    Atomics.add(this.ctl, wat, 1);
+    try {
+      for (;;) {
+        v = Atomics.load(this.ctl, at);
+        if (v >= blocks) return;
+        Atomics.wait(this.ctl, at, v, 100);
+      }
+    } finally {
+      Atomics.sub(this.ctl, wat, 1);
     }
   }
   stall(): void {
@@ -222,17 +260,17 @@ export class AheadLink {
     return Atomics.load(this.ctl, C_STALLS);
   }
   load(worker: number): number {
-    return this.flt[this.loadAt + worker] as number;
+    return this.flt[doneAt(worker) + 2] as number;
   }
   setLoad(worker: number, v: number): void {
-    this.flt[this.loadAt + worker] = v;
+    this.flt[doneAt(worker) + 2] = v;
   }
   /** A strip's share of a block's time where it's played (smoothed). */
   cost(num: number): number {
-    return aheadHasRoom(num) ? (this.flt[this.costAt + num] as number) : 0;
+    return aheadHasRoom(num) ? (this.flt[progressAt(num) + 2] as number) : 0;
   }
   setCost(num: number, v: number): void {
-    if (aheadHasRoom(num)) this.flt[this.costAt + num] = v;
+    if (aheadHasRoom(num)) this.flt[progressAt(num) + 2] = v;
   }
 }
 
@@ -634,7 +672,7 @@ export class AheadPool {
     this.count = count;
     this.rate = rate;
     this.control = aheadControl();
-    this.edges = aheadRoom(64);
+    this.edges = aheadRoom(16);
     this.data = aheadData(this.edges);
     this.link = new AheadLink(this.control, this.data, this.edges);
     this.threads = Array.from({ length: count }, (_, self) => start(this.spec(self)));
@@ -944,6 +982,22 @@ export class AheadPlayer {
     this.startSoon();
     const k = this.block;
     const link = this.link;
+    // When stopped in live mode with every worker strip resting and no pending messages, keep
+    // workers asleep in waitAsync instead of advancing the ring at 375 Hz. Live MIDI, input
+    // monitoring, master inserts, clicks, and meters still run on the audio thread as usual.
+    if (
+      this.core.rest &&
+      !this.core.isPlaying &&
+      k > 0 &&
+      this.preroll <= k &&
+      this.inbox.received === this.inbox.applied &&
+      link.ready(k, this.workers) &&
+      link.messages(link.leader() - 1) === this.inbox.applied &&
+      link.allRestingAt(k, this.workers)
+    ) {
+      this.core.processStoppedIdle(out0, out1, input, contextFrame);
+      return true;
+    }
     const waiting = this.preroll > k && !link.ready(this.preroll, this.workers);
     if (waiting || !link.ready(k, this.workers) || !this.inbox.applyUpTo(this.core, link.messages(k))) {
       out0.fill(0);
@@ -1008,6 +1062,7 @@ export class AheadWorker {
   private wake: (() => void) | null = null;
   private stopped = false;
   private load = 0;
+  private restingSince = REST_NONE;
   private readonly core: EngineCore;
   private readonly link: AheadLink;
   private readonly self: number;
@@ -1033,18 +1088,26 @@ export class AheadWorker {
   stop(): void {
     this.stopped = true;
     this.wake?.();
+    this.link.wakeWaiters();
   }
 
   /** Until a counter moves off `value` (the event loop goes on meanwhile, so messages arrive). */
-  private async waitWhile(index: number, value: number): Promise<void> {
-    const waitAsync = (Atomics as unknown as { waitAsync?: WaitAsync }).waitAsync;
-    if (waitAsync) {
-      const r = waitAsync(this.link.ctl, index, value, 50);
-      if (r.async) await r.value;
-      return;
+  private async waitWhile(index: number, waitIndex: number, value: number): Promise<void> {
+    const ctl = this.link.ctl;
+    Atomics.add(ctl, waitIndex, 1);
+    try {
+      if (Atomics.load(ctl, index) !== value) return;
+      const waitAsync = (Atomics as unknown as { waitAsync?: WaitAsync }).waitAsync;
+      if (waitAsync) {
+        const r = waitAsync(ctl, index, value, 250);
+        if (r.async) await r.value;
+        return;
+      }
+      Atomics.wait(ctl, index, value, 2);
+      await this.pause();
+    } finally {
+      Atomics.sub(ctl, waitIndex, 1);
     }
-    Atomics.wait(this.link.ctl, index, value, 2);
-    await this.pause();
   }
 
   async run(): Promise<void> {
@@ -1060,7 +1123,7 @@ export class AheadWorker {
           for (;;) {
             const c = link.consumed();
             if (k - c <= link.lead() - LEADER_BATCH) break;
-            await this.waitWhile(C_CONSUMED, c);
+            await this.waitWhile(C_CONSUMED, C_CONSUMED_WAIT, c);
             if (this.stopped) return;
           }
         }
@@ -1079,7 +1142,8 @@ export class AheadWorker {
             }
           }
           if (slowest < 0 || k - least < link.slots) break;
-          await this.waitWhile(C_DONE + slowest, least);
+          const dAt = doneAt(slowest);
+          await this.waitWhile(dAt, dAt + 1, least);
           if (this.stopped) return;
         }
         // a turn of the event loop now and then, for messages, when it never has to wait
@@ -1087,8 +1151,10 @@ export class AheadWorker {
         this.inbox.applyUpTo(this.core, this.inbox.received);
         link.open(k, this.inbox.applied);
       } else {
-        while (link.leader() <= k) {
-          await this.waitWhile(C_LEADER, k);
+        for (;;) {
+          const cur = link.leader();
+          if (cur > k) break;
+          await this.waitWhile(C_LEADER, C_LEADER_WAIT, cur);
           if (this.stopped) return;
         }
         const need = link.messages(k);
@@ -1107,6 +1173,12 @@ export class AheadWorker {
       // about half a second to settle, as the audio thread's meter
       this.load += (share - this.load) * (2 / (sr / AHEAD_BLOCK));
       link.setLoad(this.self, this.load);
+      if (this.core.allOwnedResting) {
+        if (this.restingSince > k) this.restingSince = k;
+      } else {
+        this.restingSince = REST_NONE;
+      }
+      link.setResting(this.self, this.restingSince);
       link.finish(this.self, k + 1);
     }
   }

@@ -39,6 +39,7 @@ export abstract class Instrument {
   private volume = 1;
   private expr = 1;
   private clock = 0;
+  private activeCount = 0;
   maxVoices = 64;
   /** New settings while it plays (an instrument whose knobs move takes them without being made again). */
   update?(params?: Record<string, number>): void;
@@ -63,28 +64,30 @@ export abstract class Instrument {
   /** A voice into a free place, or in place of the oldest let-go voice (else the oldest) when they're all taken. */
   protected addVoice(v: Voice): void {
     v.age = this.clock++;
+    const voices = this.voices;
     let free = -1;
-    for (let i = 0; i < this.voices.length; i++) {
-      if ((this.voices[i] as Voice).done) {
+    for (let i = 0; i < voices.length; i++) {
+      if ((voices[i] as Voice).done) {
         free = i;
         break;
       }
     }
-    if (free < 0 && this.voices.length >= this.maxVoices) {
+    if (!v.done) this.activeCount++;
+    if (free < 0 && voices.length >= this.maxVoices) {
       // steal: the oldest released voice, else the oldest
       let oldest = -1;
-      for (let i = 0; i < this.voices.length; i++) {
-        const x = this.voices[i] as Voice;
+      for (let i = 0; i < voices.length; i++) {
+        const x = voices[i] as Voice;
         if (oldest < 0) oldest = i;
-        const o = this.voices[oldest] as Voice;
+        const o = voices[oldest] as Voice;
         if ((x.released && !o.released) || (x.released === o.released && x.age < o.age)) oldest = i;
       }
-      (this.voices[oldest] as Voice).kill();
-      this.voices.push(v);
+      (voices[oldest] as Voice).kill();
+      voices.push(v);
       return;
     }
-    if (free < 0) this.voices.push(v);
-    else this.voices[free] = v;
+    if (free < 0) voices.push(v);
+    else voices[free] = v;
   }
 
   noteOff(key: number): void {
@@ -163,13 +166,30 @@ export abstract class Instrument {
   }
 
   render(l: Float32Array, r: Float32Array, start: number, end: number): void {
-    for (const v of this.voices) if (!v.done) v.render(l, r, start, end, this.controls);
+    const voices = this.voices;
+    // Trim trailing slots already finished before this block (subclasses like Sampler have
+    // already inspected them at the end of the previous block).
+    while (voices.length > 0 && (voices[voices.length - 1] as Voice).done) voices.pop();
+    if (this.activeCount === 0) return;
+    let active = 0;
+    for (let i = 0; i < voices.length; i++) {
+      const v = voices[i] as Voice;
+      if (!v.done) {
+        v.render(l, r, start, end, this.controls);
+        if (!v.done) active++;
+      }
+    }
+    this.activeCount = active;
+    // Released/killed trailing voices need no post-render inspection by Sampler.endedState.
+    while (voices.length > 0) {
+      const last = voices[voices.length - 1] as Voice;
+      if (!last.done || !last.released) break;
+      voices.pop();
+    }
   }
 
   get active(): number {
-    let n = 0;
-    for (const v of this.voices) if (!v.done) n++;
-    return n;
+    return this.activeCount;
   }
 }
 

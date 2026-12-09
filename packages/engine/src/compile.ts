@@ -42,19 +42,45 @@ export function compileTempo(project: Project, sr: number): TempoSegment[] {
 }
 
 export function tickToFrame(segments: readonly TempoSegment[], tick: number): number {
+  const len = segments.length;
   let seg = segments[0] as TempoSegment;
-  for (const s of segments) {
-    if (s.tick > tick) break;
-    seg = s;
+  if (len > 8) {
+    let lo = 0;
+    let hi = len - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if ((segments[mid] as TempoSegment).tick <= tick) lo = mid;
+      else hi = mid - 1;
+    }
+    seg = segments[lo] as TempoSegment;
+  } else {
+    for (let i = 1; i < len; i++) {
+      const s = segments[i] as TempoSegment;
+      if (s.tick > tick) break;
+      seg = s;
+    }
   }
   return seg.frame + (tick - seg.tick) * seg.framesPerTick;
 }
 
 export function frameToTick(segments: readonly TempoSegment[], frame: number): number {
+  const len = segments.length;
   let seg = segments[0] as TempoSegment;
-  for (const s of segments) {
-    if (s.frame > frame) break;
-    seg = s;
+  if (len > 8) {
+    let lo = 0;
+    let hi = len - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if ((segments[mid] as TempoSegment).frame <= frame) lo = mid;
+      else hi = mid - 1;
+    }
+    seg = segments[lo] as TempoSegment;
+  } else {
+    for (let i = 1; i < len; i++) {
+      const s = segments[i] as TempoSegment;
+      if (s.frame > frame) break;
+      seg = s;
+    }
   }
   return seg.tick + (frame - seg.frame) / seg.framesPerTick;
 }
@@ -74,8 +100,16 @@ export function instrumentSpec(i: Instrument): InstrumentSpec {
 
 /** A track's notes and controllers as [frame, kind, a, b, articulation] in frame order. */
 export function compileTrack(track: Track, segments: readonly TempoSegment[]): Float64Array {
-  const rows: number[][] = [];
-  const artIndex = new Map(track.articulations.map((a, i) => [a.id, i + 1]));
+  let maxEvents = 0;
+  for (const region of track.regions) {
+    if (region.muted) continue;
+    maxEvents += region.notes.length * 2;
+    for (const lane in region.cc) maxEvents += (region.cc[lane] as [number, number][]).length;
+  }
+  if (maxEvents === 0) return new Float64Array(0);
+  const raw = new Float64Array(maxEvents * EVENT_SIZE);
+  let count = 0;
+  const artIndex = track.articulations.length ? new Map(track.articulations.map((a, i) => [a.id, i + 1])) : null;
   for (const region of track.regions) {
     if (region.muted) continue;
     const end = region.start + region.length;
@@ -83,24 +117,58 @@ export function compileTrack(track: Track, segments: readonly TempoSegment[]): F
       const on = region.start + n.t;
       if (on >= end) continue;
       const off = Math.min(end, on + n.d);
-      const art = n.art ? (artIndex.get(n.art) ?? 0) : 0;
+      const art = n.art && artIndex ? (artIndex.get(n.art) ?? 0) : 0;
       // note-offs sort before note-ons at the same frame, so a repeated note re-strikes
-      rows.push([tickToFrame(segments, on), EV_ON, n.p, n.v, art]);
-      rows.push([tickToFrame(segments, off) - 0.001, EV_OFF, n.p, 0, art]);
+      const o1 = count * EVENT_SIZE;
+      raw[o1] = tickToFrame(segments, on);
+      raw[o1 + 1] = EV_ON;
+      raw[o1 + 2] = n.p;
+      raw[o1 + 3] = n.v;
+      raw[o1 + 4] = art;
+      const o2 = o1 + EVENT_SIZE;
+      raw[o2] = tickToFrame(segments, off) - 0.001;
+      raw[o2 + 1] = EV_OFF;
+      raw[o2 + 2] = n.p;
+      raw[o2 + 3] = 0;
+      raw[o2 + 4] = art;
+      count += 2;
     }
-    for (const [lane, points] of Object.entries(region.cc)) {
-      for (const [t, v] of points) {
+    for (const lane in region.cc) {
+      const points = region.cc[lane] as [number, number][];
+      const kind = lane === 'pb' ? EV_BEND : lane === 'at' ? EV_PRESSURE : EV_CC;
+      const ccNum = kind === EV_CC ? Number(lane) : 0;
+      for (const pt of points) {
+        const t = pt[0];
         if (t < 0 || t > region.length) continue;
-        const frame = tickToFrame(segments, region.start + t);
-        if (lane === 'pb') rows.push([frame, EV_BEND, v, 0, 0]);
-        else if (lane === 'at') rows.push([frame, EV_PRESSURE, v, 0, 0]);
-        else rows.push([frame, EV_CC, Number(lane), v, 0]);
+        const v = pt[1];
+        const o = count * EVENT_SIZE;
+        raw[o] = tickToFrame(segments, region.start + t);
+        raw[o + 1] = kind;
+        raw[o + 2] = kind === EV_CC ? ccNum : v;
+        raw[o + 3] = kind === EV_CC ? v : 0;
+        raw[o + 4] = 0;
+        count++;
       }
     }
   }
-  rows.sort((a, b) => (a[0] as number) - (b[0] as number) || (a[1] as number) - (b[1] as number));
-  const out = new Float64Array(rows.length * EVENT_SIZE);
-  for (let i = 0; i < rows.length; i++) out.set(rows[i] as number[], i * EVENT_SIZE);
+  if (count === 0) return new Float64Array(0);
+  const order = new Int32Array(count);
+  for (let i = 0; i < count; i++) order[i] = i;
+  order.sort((ia, ib) => {
+    const oa = ia * EVENT_SIZE;
+    const ob = ib * EVENT_SIZE;
+    return (raw[oa] as number) - (raw[ob] as number) || (raw[oa + 1] as number) - (raw[ob + 1] as number) || ia - ib;
+  });
+  const out = new Float64Array(count * EVENT_SIZE);
+  for (let i = 0; i < count; i++) {
+    const src = (order[i] as number) * EVENT_SIZE;
+    const dst = i * EVENT_SIZE;
+    out[dst] = raw[src] as number;
+    out[dst + 1] = raw[src + 1] as number;
+    out[dst + 2] = raw[src + 2] as number;
+    out[dst + 3] = raw[src + 3] as number;
+    out[dst + 4] = raw[src + 4] as number;
+  }
   return out;
 }
 
@@ -169,15 +237,91 @@ export function songClips(project: Project): AudioClip[] {
   return [...keys.values()];
 }
 
+interface ChannelCacheEntry {
+  num: number;
+  id: string;
+  segments: readonly TempoSegment[];
+  tempoGen: number | undefined;
+  volume: number;
+  pan: number;
+  mute: boolean;
+  output: string;
+  inserts: Channel['inserts'];
+  sends: Channel['sends'];
+  automation: Channel['automation'];
+  stage: Channel['stage'];
+  spec: ChannelSpec;
+}
+
+interface TrackCacheEntry {
+  channelSpec: ChannelSpec;
+  instrument: Track['instrument'];
+  articulations: Track['articulations'];
+  artInstruments: Instrument[];
+  midiFx: Track['midiFx'];
+  spec: TrackSpec;
+}
+
+const channelCache = new WeakMap<Channel, ChannelCacheEntry>();
+const trackCache = new WeakMap<Track, TrackCacheEntry>();
+
+function samePluginsShallow(a: Channel['inserts'], b: readonly PluginSpec[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const pa = a[i] as Channel['inserts'][number];
+    const pb = b[i] as PluginSpec;
+    if (
+      pa.id !== pb.id ||
+      pa.type !== pb.type ||
+      pa.bypass !== pb.bypass ||
+      pa.params !== pb.params ||
+      pa.settings !== pb.settings
+    )
+      return false;
+  }
+  return true;
+}
+
+function sameSendsShallow(a: Channel['sends'], b: readonly ChannelSpec['sends'][number][]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const sa = a[i] as Channel['sends'][number];
+    const sb = b[i] as ChannelSpec['sends'][number];
+    if (sa.bus !== sb.bus || sa.level !== sb.level || sa.pre !== sb.pre) return false;
+  }
+  return true;
+}
+
 function channelSpec(
   num: number,
   id: string,
   c: Channel,
   project: Project,
   segments: readonly TempoSegment[],
+  tempoGen?: number,
 ): ChannelSpec {
+  const cached = channelCache.get(c);
+  if (
+    cached &&
+    cached.num === num &&
+    cached.id === id &&
+    cached.segments === segments &&
+    cached.tempoGen === tempoGen &&
+    cached.volume === c.volume &&
+    cached.pan === c.pan &&
+    cached.mute === c.mute &&
+    cached.output === c.output &&
+    cached.automation === c.automation &&
+    cached.stage === c.stage &&
+    cached.inserts === c.inserts &&
+    cached.sends === c.sends &&
+    samePluginsShallow(c.inserts, cached.spec.inserts) &&
+    sameSendsShallow(c.sends, cached.spec.sends)
+  ) {
+    return cached.spec;
+  }
   const targets = c.automation?.length ? automationTargets(project, c) : [];
-  return {
+  const spec: ChannelSpec = {
     num,
     id,
     volume: c.volume,
@@ -203,24 +347,74 @@ function channelSpec(
       })),
     ...(c.stage ? { stage: c.stage } : {}),
   };
+  channelCache.set(c, {
+    num,
+    id,
+    segments,
+    tempoGen,
+    volume: c.volume,
+    pan: c.pan,
+    mute: c.mute,
+    output: c.output,
+    inserts: c.inserts,
+    sends: c.sends,
+    automation: c.automation,
+    stage: c.stage,
+    spec,
+  });
+  return spec;
+}
+
+function trackSpec(
+  t: Track,
+  num: number,
+  project: Project,
+  segments: readonly TempoSegment[],
+  tempoGen?: number,
+): TrackSpec {
+  const ch = channelSpec(num, t.id, t.channel, project, segments, tempoGen);
+  const cached = trackCache.get(t);
+  if (
+    cached &&
+    cached.channelSpec === ch &&
+    cached.instrument === t.instrument &&
+    cached.articulations === t.articulations &&
+    cached.midiFx === t.midiFx &&
+    cached.artInstruments.length === t.articulations.length &&
+    t.articulations.every((a, i) => a.instrument === cached.artInstruments[i]) &&
+    samePluginsShallow(t.midiFx, cached.spec.midiFx)
+  ) {
+    return cached.spec;
+  }
+  const spec: TrackSpec = {
+    ...ch,
+    instrument: instrumentSpec(t.instrument),
+    articulations: t.articulations.map((a) => instrumentSpec(a.instrument)),
+    midiFx: t.midiFx.map((p) => ({ id: p.id, type: p.type, bypass: p.bypass, params: p.params })),
+  };
+  trackCache.set(t, {
+    channelSpec: ch,
+    instrument: t.instrument,
+    articulations: t.articulations,
+    artInstruments: t.articulations.map((a) => a.instrument),
+    midiFx: t.midiFx,
+    spec,
+  });
+  return spec;
 }
 
 export function compileGraph(
   project: Project,
   numOf: (id: string) => number,
   segments: readonly TempoSegment[],
+  tempoGen?: number,
 ): GraphSpec {
-  const tracks: TrackSpec[] = project.tracks.map((t) => ({
-    ...channelSpec(numOf(t.id), t.id, t.channel, project, segments),
-    instrument: instrumentSpec(t.instrument),
-    articulations: t.articulations.map((a) => instrumentSpec(a.instrument)),
-    midiFx: t.midiFx.map((p) => ({ id: p.id, type: p.type, bypass: p.bypass, params: p.params })),
-  }));
+  const tracks: TrackSpec[] = project.tracks.map((t) => trackSpec(t, numOf(t.id), project, segments, tempoGen));
   const anySolo = project.tracks.some((t) => t.channel.solo);
   return {
     tracks,
-    buses: mixOrder(project).map((b) => channelSpec(numOf(b.id), b.id, b.channel, project, segments)),
-    master: channelSpec(0, 'master', project.master, project, segments),
+    buses: mixOrder(project).map((b) => channelSpec(numOf(b.id), b.id, b.channel, project, segments, tempoGen)),
+    master: channelSpec(0, 'master', project.master, project, segments, tempoGen),
     // buses stay audible when something is soloed (a soloed track still reaches its reverb)
     soloed: anySolo
       ? [...project.tracks.filter((t) => t.channel.solo).map((t) => t.id), ...project.buses.map((b) => b.id)]
@@ -352,6 +546,13 @@ const sameParams = (a: Record<string, number>, b: Record<string, number>): boole
   return true;
 };
 
+function sameStringList(a: readonly string[] | null, b: readonly string[] | null): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
 /**
  * What moved between two graphs when only the mixer's settings did (faders, balances, mutes, solos,
  * sends' levels, plugins' knobs): the `mix` message that says it, with no changes when nothing
@@ -403,6 +604,6 @@ export function mixChanges(
   for (let i = 0; i < next.buses.length; i++)
     if (!strip(prev.buses[i] as ChannelSpec, next.buses[i] as ChannelSpec)) return null;
   if (!strip(prev.master, next.master)) return null;
-  const soloed = JSON.stringify(prev.soloed) !== JSON.stringify(next.soloed);
+  const soloed = !sameStringList(prev.soloed, next.soloed);
   return soloed ? { changes, soloed: next.soloed } : { changes };
 }

@@ -29,9 +29,7 @@ function song(send?: { level: number; pre: boolean }, group = 0, hallMuted = fal
   p.buses = [groupBus, hall];
   const part = (name: string, preset: string, pitches: number[]) => {
     const t = { ...newTrack(name, { type: 'synth', preset }), id: `trk_${name.toLowerCase()}` };
-    // (from bar 2: a render's faders glide from 0 dB to where they're set over its first moments)
-    const notes = pitches.map((k, i) => ({ t: PPQ * 4 + i * PPQ, d: PPQ, p: k, v: 96 }));
-    t.regions = [{ ...newRegion(0, PPQ * 8), notes }];
+    t.regions = [{ ...newRegion(0, PPQ * 4), notes: pitches.map((k, i) => ({ t: i * PPQ, d: PPQ, p: k, v: 96 })) }];
     t.channel.sends = [];
     t.channel.output = 'bus_group';
     return t;

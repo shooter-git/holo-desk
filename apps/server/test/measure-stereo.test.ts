@@ -3,7 +3,7 @@
  * out of phase, panned, wide only in the highs, out of phase only in the lows for a while.
  */
 import { describe, expect, it } from 'vitest';
-import { measureStereo } from '../src/agent/measure/analysis/stereo.ts';
+import { BALANCE_MAX, measureStereo } from '../src/agent/measure/analysis/stereo.ts';
 import { SR, tone } from './measure-fakes.ts';
 
 /** Seeded white noise. */
@@ -70,6 +70,13 @@ describe('the stereo picture', () => {
     expect(s?.balance).toBeCloseTo(6, 0);
     expect(s?.correlation).toBe(1);
     expect(s?.side).toBeCloseTo(-9.5, 0);
+  });
+
+  it('reads a part with nothing on one side as all on the other, as far as the balance goes', () => {
+    const x = noise(4, 5);
+    expect(measureStereo([new Float32Array(x.length), x], SR)?.balance).toBe(BALANCE_MAX);
+    expect(measureStereo([x, new Float32Array(x.length)], SR)?.balance).toBe(-BALANCE_MAX);
+    expect(measureStereo([x, scale(x, 1e-4)], SR)?.balance).toBe(-BALANCE_MAX);
   });
 
   it('tells wide highs from mono lows, band by band', () => {

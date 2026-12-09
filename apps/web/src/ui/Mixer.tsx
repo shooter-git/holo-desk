@@ -15,6 +15,7 @@ import {
   DRUM_PIECES,
   DRUM_PRESETS,
   FM6_SOUNDS,
+  feedsBack,
   type Instrument,
   MULTIBAND_NAMES,
   macroValue,
@@ -477,7 +478,8 @@ export const Strip = memo(function Strip({
               onClick={(e) =>
                 openMenuAt(e.currentTarget, [
                   ...buses
-                    .filter((b) => b.id !== id && !channel.sends.some((s) => s.bus === b.id))
+                    // (never a bus that plays back into this one: a loop)
+                    .filter((b) => !channel.sends.some((s) => s.bus === b.id) && !feedsBack(buses, id, b.id))
                     .map((b) => ({
                       label: b.name,
                       onSelect: () =>
@@ -581,7 +583,7 @@ export const Strip = memo(function Strip({
         >
           <option value="master">Stereo Out</option>
           {buses
-            .filter((b) => b.id !== id)
+            .filter((b) => b.id === channel.output || !feedsBack(buses, id, b.id))
             .map((b) => (
               <option key={b.id} value={b.id}>
                 {b.name}
@@ -2306,7 +2308,9 @@ export function StageWindow() {
   const seat = (which: 'near' | 'far') => {
     const s = stage[which];
     const put = (next: Seat) => ({ ...stage, [which]: next });
-    const unsent = project.buses.filter((b) => b.id !== target && !s.sends.some((x) => x.bus === b.id));
+    const unsent = project.buses.filter(
+      (b) => !s.sends.some((x) => x.bus === b.id) && !feedsBack(project.buses, target, b.id),
+    );
     return (
       <div className="stage-seat">
         <span className="label">{which === 'near' ? 'Near seat' : 'Far seat'}</span>

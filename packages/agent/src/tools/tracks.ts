@@ -7,6 +7,9 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   asTrackColor,
+  type Bus,
+  busPath,
+  type Channel,
   type ChannelPatch,
   COMMENT_MAX,
   FM6_SOUNDS,
@@ -21,6 +24,7 @@ import {
   type Op,
   type PackSound,
   PRISM_SOUNDS,
+  type Project,
   packLookup,
   padLines,
   SYNTH_FAMILIES,
@@ -36,6 +40,7 @@ import {
   type TrackPatch,
 } from '@holo/session';
 import type { JobApi, PackSummary } from '../api.ts';
+import type { Args } from '../args.ts';
 import {
   bool,
   change,
@@ -47,7 +52,9 @@ import {
   plural,
   str,
   type Tool,
+  type ToolContext,
   ToolError,
+  type ToolResult,
   trackRef,
 } from './common.ts';
 import { freezeTracks, unfreezeTracks } from './freeze.ts';
@@ -194,9 +201,14 @@ export const trackSet: Tool = {
   name: 'track_set',
   kind: 'change',
   summary:
-    'Change a track: its name, its icon ("auto": the one its instrument suggests) and color (#rrggbb), fader (volume in dB, 0 is unity), pan (-1 left … 1 right), mute, solo, record arm, instrument ("synth:PRESET", "pack/name" or "sample:RECORDING"), its place in the track list (1 is the top), its sends to buses ([{"bus": "Reverb", "level": -12}], in dB; -144 or less is off), the track stack it\'s in ("stack": a stack\'s name, or "none" to take it out; into a stack with a bus it plays through that bus, and out of one back to Stereo Out, which the reply says), or whether it\'s inactive (switched off: kept and still editable, but not played, loaded or recorded, which frees its CPU and memory; it\'s disarmed too). "comment" replaces its comments: plain words people keep with it (the microphone, the room, the take), never heard; song_show shows them, and "" clears them. "freeze": true renders it on the host, through its instrument and effects, and it plays that render (light to play, as on a phone; its fader, pan, sends and mute stay live): editing a frozen track plays it live again, out of date, until it\'s frozen again, so freeze again once you\'re done editing, not between edits; "freeze": false plays it live. Example: {"track": "Strings", "volume": -4, "pan": -0.3}.',
+    'Change a track: its name, its icon ("auto": the one its instrument suggests) and color (#rrggbb), fader (volume in dB, 0 is unity), pan (-1 left … 1 right), mute, solo, record arm, instrument ("synth:PRESET", "pack/name" or "sample:RECORDING"), its place in the track list (1 is the top), its sends to buses ([{"bus": "Reverb", "level": -12}], in dB; -144 or less is off; "pre": true takes a send before the fader, pan and mute, false after them, as a new one is), its output ("Stereo Out" or a bus), the track stack it\'s in ("stack": a stack\'s name, or "none" to take it out; into a stack with a bus it plays through that bus, and out of one back to Stereo Out, which the reply says), or whether it\'s inactive (switched off: kept and still editable, but not played, loaded or recorded, which frees its CPU and memory; it\'s disarmed too). "comment" replaces its comments: plain words people keep with it (the microphone, the room, the take), never heard; song_show shows them, and "" clears them. "freeze": true renders it on the host, through its instrument and effects, and it plays that render (light to play, as on a phone; its fader, pan, sends and mute stay live): editing a frozen track plays it live again, out of date, until it\'s frozen again, so freeze again once you\'re done editing, not between edits; "freeze": false plays it live. A bus (a reverb\'s, a stack\'s) is set the same way, by its name: its fader, pan, mute, sends, output, name and color. A bus can\'t send or play into one that plays back into it. Example: {"track": "Strings", "volume": -4, "pan": -0.3}.',
   args: [
-    { name: 'track', type: 'string', describe: 'The track: its name (or the start of it) or id', required: true },
+    {
+      name: 'track',
+      type: 'string',
+      describe: 'The track: its name (or the start of it) or id; or a bus, by its name or id',
+      required: true,
+    },
     { name: 'name', type: 'string', describe: 'A new name', maxLength: 60 },
     { name: 'icon', type: 'enum', values: ['auto', ...TRACK_ICONS], describe: 'Its icon in the track list' },
     { name: 'color', type: 'string', describe: 'Its color, as #rrggbb', maxLength: 9 },
@@ -215,9 +227,11 @@ export const trackSet: Tool = {
       type: 'array',
       items: 'object',
       pairs: ['bus', 'level'],
-      describe: 'Send levels, each a bus (its name) and a level in dB, e.g. [{"bus": "Reverb", "level": -12}]',
+      describe:
+        'Send levels, each a bus (its name) and a level in dB, e.g. [{"bus": "Reverb", "level": -12}]; "pre": true before the fader',
       maxLength: 32,
     },
+    { name: 'output', type: 'string', describe: 'Where it plays: "Stereo Out" or a bus', maxLength: 80 },
     {
       name: 'inactive',
       type: 'boolean',
@@ -238,51 +252,13 @@ export const trackSet: Tool = {
   ],
   async run(ctx, args) {
     const project = await ctx.api.song();
+    const bus = busNamed(project, str(args, 'track'));
+    if (bus) return setBus(ctx, project, bus, args);
     const track = trackRef(project, str(args, 'track'));
     const freeze = bool(args, 'freeze');
     const ops: Op[] = [];
     const done: string[] = [];
-    const ch: ChannelPatch = {};
-    const volume = num(args, 'volume');
-    const pan = num(args, 'pan');
-    const mute = bool(args, 'mute');
-    const solo = bool(args, 'solo');
-    if (volume !== undefined) {
-      ch.volume = volume;
-      done.push(`volume ${volume} dB`);
-    }
-    if (pan !== undefined) {
-      ch.pan = pan;
-      done.push(`pan ${pan}`);
-    }
-    if (mute !== undefined) {
-      ch.mute = mute;
-      done.push(mute ? 'muted' : 'unmuted');
-    }
-    if (solo !== undefined) {
-      ch.solo = solo;
-      done.push(solo ? 'solo' : 'solo off');
-    }
-    const sends = Array.isArray(args.sends) ? (args.sends as Record<string, unknown>[]) : null;
-    if (sends?.length) {
-      const next = track.channel.sends.slice();
-      for (const send of sends) {
-        const busName = typeof send.bus === 'string' ? send.bus.trim() : '';
-        const level = send.level;
-        if (!busName || level === undefined)
-          throw new ToolError('Each send is a bus and a level: {"bus": "Reverb", "level": -12}');
-        const bus = project.buses.find((b) => b.name.toLowerCase() === busName.toLowerCase() || b.id === busName);
-        if (!bus)
-          throw new ToolError(`No bus "${busName}": ${project.buses.map((b) => `"${b.name}"`).join(', ') || 'none'}`);
-        const db = Number(level);
-        if (!Number.isFinite(db) || db > 12) throw new ToolError(`A send level is dB, at most 12 (got ${level})`);
-        const i = next.findIndex((s) => s.bus === bus.id);
-        if (i >= 0) next[i] = { ...(next[i] as (typeof next)[number]), level: db };
-        else next.push({ bus: bus.id, level: db, pre: false });
-        done.push(`send to ${bus.name} ${db} dB`);
-      }
-      ch.sends = next;
-    }
+    const ch = channelPatch(project, track.id, track.channel, args, done);
     if (Object.keys(ch).length) ops.push({ op: 'updateChannel', target: track.id, patch: ch });
     const tp: TrackPatch = {};
     const name = str(args, 'name')?.trim();
@@ -363,7 +339,7 @@ export const trackSet: Tool = {
           ? `${track.name} is ${track.inactive ? 'inactive' : 'active'} already`
           : comment !== undefined
             ? `${track.name} has ${comment.trim() ? 'those comments' : 'no comments'} already`
-            : 'Say what to change: name, icon, color, volume, pan, mute, solo, armed, instrument, index, sends, stack, inactive, freeze or comment',
+            : 'Say what to change: name, icon, color, volume, pan, mute, solo, armed, instrument, index, sends, output, stack, inactive, freeze or comment',
       );
     const label = `${track.name}: ${done.join(', ')}`;
     const lines: string[] = [];
@@ -383,6 +359,136 @@ export const trackSet: Tool = {
     };
   },
 };
+
+/** What `track_set` changes on a bus; the rest of its arguments are a track's. */
+const BUS_ARGS = new Set(['track', 'volume', 'pan', 'mute', 'sends', 'output', 'name', 'color']);
+
+/** The bus `track_set` names: by its id or whole name, when no track has that id or name. */
+function busNamed(project: Project, ref: string | undefined): Bus | undefined {
+  const text = ref?.trim();
+  if (!text) return undefined;
+  const lower = text.toLowerCase();
+  if (project.tracks.some((t) => t.id === text || t.name.toLowerCase() === lower)) return undefined;
+  return project.buses.find((b) => b.id === text || b.name.toLowerCase() === lower);
+}
+
+/** A bus by its id or name, or the reason there's none. */
+function busRef(project: Project, text: string): Bus {
+  const lower = text.toLowerCase();
+  const bus = project.buses.find((b) => b.id === text || b.name.toLowerCase() === lower);
+  if (!bus) throw new ToolError(`No bus "${text}": ${project.buses.map((b) => `"${b.name}"`).join(', ') || 'none'}`);
+  return bus;
+}
+
+/** Why `from` can't play into `to`, when it would play back into itself; null when it can. */
+function loopFrom(project: Project, from: string, name: string, to: Bus): string | null {
+  if (to.id === from) return `${name} can't play into itself`;
+  const back = busPath(project.buses, to.id, from);
+  if (!back) return null;
+  const names = [name, ...back.map((id) => project.buses.find((b) => b.id === id)?.name ?? id)];
+  return `${to.name} plays back into ${name} (${names.join(' → ')}): a bus can't play into one that plays back into it`;
+}
+
+/** A channel's fader, pan, mute, solo, sends and output from `track_set`'s arguments, what it did said in `done`. */
+function channelPatch(project: Project, id: string, channel: Channel, args: Args, done: string[]): ChannelPatch {
+  const name = project.tracks.find((t) => t.id === id)?.name ?? project.buses.find((b) => b.id === id)?.name ?? id;
+  const ch: ChannelPatch = {};
+  const volume = num(args, 'volume');
+  const pan = num(args, 'pan');
+  const mute = bool(args, 'mute');
+  const solo = bool(args, 'solo');
+  if (volume !== undefined) {
+    ch.volume = volume;
+    done.push(`volume ${volume} dB`);
+  }
+  if (pan !== undefined) {
+    ch.pan = pan;
+    done.push(`pan ${pan}`);
+  }
+  if (mute !== undefined) {
+    ch.mute = mute;
+    done.push(mute ? 'muted' : 'unmuted');
+  }
+  if (solo !== undefined) {
+    ch.solo = solo;
+    done.push(solo ? 'solo' : 'solo off');
+  }
+  const sends = Array.isArray(args.sends) ? (args.sends as Record<string, unknown>[]) : null;
+  if (sends?.length) {
+    const next = channel.sends.slice();
+    for (const send of sends) {
+      const busName = typeof send.bus === 'string' ? send.bus.trim() : '';
+      const level = send.level;
+      if (!busName || level === undefined)
+        throw new ToolError('Each send is a bus and a level: {"bus": "Reverb", "level": -12}');
+      const bus = busRef(project, busName);
+      const db = Number(level);
+      if (!Number.isFinite(db) || db > 12) throw new ToolError(`A send level is dB, at most 12 (got ${level})`);
+      const pre = send.pre === 'true' ? true : send.pre === 'false' ? false : send.pre;
+      if (pre !== undefined && typeof pre !== 'boolean')
+        throw new ToolError(`A send's "pre" is true (before the fader, pan and mute) or false (after them)`);
+      const loop = loopFrom(project, id, name, bus);
+      if (loop) throw new ToolError(loop);
+      const i = next.findIndex((s) => s.bus === bus.id);
+      const was = next[i];
+      if (was) next[i] = { ...was, level: db, ...(pre === undefined ? {} : { pre }) };
+      else next.push({ bus: bus.id, level: db, pre: pre ?? false });
+      const now = (pre ?? was?.pre) ? ' pre-fader' : '';
+      done.push(`send to ${bus.name} ${db} dB${now}`);
+    }
+    ch.sends = next;
+  }
+  const output = str(args, 'output')?.trim();
+  if (output) {
+    if (/^(stereo out|master|main)$/i.test(output)) {
+      if (channel.output !== 'master') {
+        ch.output = 'master';
+        done.push('to Stereo Out');
+      }
+    } else {
+      const bus = busRef(project, output);
+      const loop = loopFrom(project, id, name, bus);
+      if (loop) throw new ToolError(loop);
+      if (channel.output !== bus.id) {
+        ch.output = bus.id;
+        done.push(`to ${bus.name}`);
+      }
+    }
+  }
+  return ch;
+}
+
+/** `track_set` on a bus: its fader, pan, mute, sends and output, and its own name and color. */
+async function setBus(ctx: ToolContext, project: Project, bus: Bus, args: Args): Promise<ToolResult> {
+  const others = Object.keys(args).filter((k) => args[k] !== undefined && !BUS_ARGS.has(k));
+  if (others.length)
+    throw new ToolError(
+      `${bus.name} is a bus: track_set changes a bus's volume, pan, mute, sends, output, name and color, not ${others.map((k) => `"${k}"`).join(', ')}`,
+    );
+  const done: string[] = [];
+  const ops: Op[] = [];
+  const ch = channelPatch(project, bus.id, bus.channel, args, done);
+  if (Object.keys(ch).length) ops.push({ op: 'updateChannel', target: bus.id, patch: ch });
+  const patch: { name?: string; color?: string } = {};
+  const name = str(args, 'name')?.trim();
+  if (name && name !== bus.name) {
+    patch.name = name;
+    done.push(`renamed ${name}`);
+  }
+  const colorText = str(args, 'color')?.trim();
+  if (colorText) {
+    const color = asTrackColor(colorText);
+    if (!color) throw new ToolError('A color is #rrggbb, e.g. "#5cb8ff"');
+    patch.color = color;
+    done.push(`color ${color}`);
+  }
+  if (Object.keys(patch).length) ops.push({ op: 'updateBus', bus: bus.id, patch });
+  if (!ops.length)
+    throw new ToolError(`Say what to change on the bus ${bus.name}: volume, pan, mute, sends, output, name or color`);
+  const label = `${bus.name}: ${done.join(', ')}`;
+  await change(ctx, project, ops, label);
+  return { text: `${label}.`, progress: label };
+}
 
 function knobLines(
   defs: { id: string; name: string; min: number; max: number; unit?: string; options?: string[] }[],

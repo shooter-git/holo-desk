@@ -7,6 +7,7 @@ import { arrange } from './arrange.ts';
 import { splitRegionAt } from './audio-region.ts';
 import { freezeKey as frozenKeyOf } from './freeze.ts';
 import { keysForText, textForKeys } from './keysig.ts';
+import { busLoop } from './routing.ts';
 import { settle, stackBlocks } from './stacks.ts';
 import type {
   AudioFile,
@@ -48,6 +49,12 @@ export type TrackPatch = Partial<Omit<Track, 'id' | 'kind' | 'regions' | 'channe
 export type RegionPatch = Partial<Omit<Region, 'id' | 'notes' | 'cc'>>;
 /** A channel's settings to change; `stage: null` takes it off its stage. */
 export type ChannelPatch = Partial<Omit<Channel, 'inserts' | 'stage'>> & { stage?: Stage | null };
+/** A bus's own settings: its name and color. Its fader, pan, sends and output are its channel's (`updateChannel`). */
+export type BusPatch = Partial<Pick<Bus, 'name' | 'color'>>;
+/** A stack's settings; `null` takes the color or the bus away. */
+export type StackPatch = { name?: string; color?: string | null; bus?: string | null };
+/** A plugin's settings to change: `params` and `settings` are merged into its own. */
+export type PluginPatch = { bypass?: boolean; params?: Record<string, number>; settings?: Record<string, string> };
 
 export type Op =
   | { op: 'setProject'; patch: ProjectPatch }
@@ -67,24 +74,19 @@ export type Op =
    * stack's `bus` is the bus its header controls: no track is routed by it.
    */
   | { op: 'addStack'; stack: Stack; tracks: string[] }
-  | { op: 'updateStack'; stack: string; patch: { name?: string; color?: string | null; bus?: string | null } }
+  | { op: 'updateStack'; stack: string; patch: StackPatch }
   | { op: 'removeStack'; stack: string }
   | { op: 'moveStack'; stack: string; index: number }
   | { op: 'updateTrack'; track: string; patch: TrackPatch }
   /** `target` is a track id, a bus id or "master". */
   | { op: 'updateChannel'; target: string; patch: ChannelPatch }
   | { op: 'addPlugin'; target: string; slot: 'inserts' | 'midiFx'; plugin: Plugin; index?: number }
-  | {
-      op: 'updatePlugin';
-      target: string;
-      plugin: string;
-      patch: { bypass?: boolean; params?: Record<string, number>; settings?: Record<string, string> };
-    }
+  | { op: 'updatePlugin'; target: string; plugin: string; patch: PluginPatch }
   | { op: 'removePlugin'; target: string; plugin: string }
   | { op: 'movePlugin'; target: string; plugin: string; index: number }
   | { op: 'addBus'; bus: Bus }
   | { op: 'removeBus'; bus: string }
-  | { op: 'updateBus'; bus: string; patch: Partial<Pick<Bus, 'name' | 'color'>> }
+  | { op: 'updateBus'; bus: string; patch: BusPatch }
   | { op: 'addRegion'; track: string; region: Region }
   | { op: 'updateRegion'; track: string; region: string; patch: RegionPatch }
   | { op: 'removeRegion'; track: string; region: string }
@@ -128,6 +130,92 @@ export type Op =
   | { op: 'setFrozen'; track: string; frozen: TrackFrozen | null; file?: AudioFile };
 
 export class OpError extends Error {}
+
+/** A patch type's fields as a set: the list is checked against the type both ways (one left out doesn't compile). */
+function fields<T>() {
+  return <const K extends readonly (keyof T & string)[]>(
+    keys: K & ([Exclude<keyof T, K[number]>] extends [never] ? unknown : { missing: Exclude<keyof T, K[number]> }),
+  ): ReadonlySet<string> => new Set<string>(keys);
+}
+
+type PatchOp = Extract<Op, { patch: unknown }>;
+
+/**
+ * The fields each operation's patch takes. One naming any other is refused, never spread into the
+ * song: a raw operation from the agent or the command line that guessed (a bus's sends given to
+ * `updateBus`) would otherwise be "applied" as nothing at all, or replace what it names (`tracks`
+ * given to `setProject`, `regions` to `updateTrack`).
+ */
+const PATCH_FIELDS: { readonly [K in PatchOp['op']]: ReadonlySet<string> } = {
+  setProject: fields<ProjectPatch>()([
+    'title',
+    'key',
+    'notes',
+    'cycle',
+    'tempo',
+    'meter',
+    'markers',
+    'chords',
+    'sampleRate',
+    'finish',
+    'loop',
+    'keys',
+    'form',
+    'score',
+  ]),
+  updateTrack: fields<TrackPatch>()([
+    'name',
+    'color',
+    'icon',
+    'instrument',
+    'articulations',
+    'input',
+    'armed',
+    'inactive',
+    'midiFx',
+    'origin',
+    'audioInput',
+    'comment',
+    'score',
+  ]),
+  updateChannel: fields<ChannelPatch>()(['volume', 'pan', 'mute', 'solo', 'sends', 'output', 'automation', 'stage']),
+  updatePlugin: fields<PluginPatch>()(['bypass', 'params', 'settings']),
+  updateBus: fields<BusPatch>()(['name', 'color']),
+  updateRegion: fields<RegionPatch>()(['name', 'start', 'length', 'muted', 'color', 'audio', 'marks']),
+  updateStack: fields<StackPatch>()(['name', 'color', 'bus']),
+};
+
+/** What a track's patch may say and isn't heard: which stack it's in (`moveTrack`'s) and whether it's frozen (`setFrozen`'s). */
+const UNHEARD_TRACK = new Set(['stack', 'frozen']);
+
+/** A channel's fields, as given to the operation for the track or bus it belongs to. */
+const CHANNEL_FIELDS = new Set(['volume', 'pan', 'mute', 'solo', 'sends', 'output', 'automation', 'stage', 'inserts']);
+
+function checkPatch(op: PatchOp): void {
+  const patch: unknown = op.patch;
+  if (typeof patch !== 'object' || patch === null || Array.isArray(patch))
+    throw new OpError(`${op.op} needs a "patch": an object of what to change`);
+  const takes = PATCH_FIELDS[op.op];
+  const others = Object.keys(patch).filter((k) => !takes.has(k) && !(op.op === 'updateTrack' && UNHEARD_TRACK.has(k)));
+  if (!others.length) return;
+  const named = others.map((k) => `"${k}"`).join(', ');
+  const owner = op.op === 'updateBus' ? ['bus', op.bus] : op.op === 'updateTrack' ? ['track', op.track] : null;
+  const hint =
+    owner && others.some((k) => CHANNEL_FIELDS.has(k))
+      ? `: a ${owner[0]}'s fader, pan, mute, sends, output and automation are its channel's (updateChannel, "target": "${owner[1]}"), its plugins addPlugin's`
+      : '';
+  throw new OpError(`${op.op} changes ${[...takes].join(', ')}; not ${named}${hint}`);
+}
+
+/** A bus's routing changed into a loop it wasn't in: refused, the loop named. */
+function refuseLoop(before: Project, after: Project, bus: string): void {
+  const loop = busLoop(after.buses, bus);
+  if (!loop || busLoop(before.buses, bus)) return;
+  const name = (id: string) => after.buses.find((b) => b.id === id)?.name ?? id;
+  throw new OpError(
+    `That would make a loop (${loop.map(name).join(' → ')}): a bus can't play into one that plays back into it`,
+  );
+}
 
 const byStart = (a: Note, b: Note) => a.t - b.t || a.p - b.p;
 
@@ -209,6 +297,7 @@ function tidyStacks(project: Project): Project {
 }
 
 export function applyOp(project: Project, op: Op): Project {
+  if ('patch' in op && op.op in PATCH_FIELDS) checkPatch(op);
   switch (op.op) {
     case 'setProject': {
       const { finish, loop, keys, form, score, ...rest } = op.patch;
@@ -337,14 +426,18 @@ export function applyOp(project: Project, op: Op): Project {
       tracks.splice(settle(rest, op.index, undefined, was), 0, ...members);
       return { ...project, tracks };
     }
-    case 'updateChannel':
-      return mapChannel(project, op.target, (c) => {
+    case 'updateChannel': {
+      const next = mapChannel(project, op.target, (c) => {
         const { stage, ...rest } = op.patch;
         const next: Channel = { ...c, ...rest };
         if (stage === null) delete next.stage;
         else if (stage) next.stage = stage;
         return next;
       });
+      const { output, sends, stage } = op.patch;
+      if (output !== undefined || sends !== undefined || stage) refuseLoop(project, next, op.target);
+      return next;
+    }
     case 'addPlugin':
       return mapPlugins(project, op.target, op.slot, (list) => {
         const out = list.slice();
@@ -377,8 +470,12 @@ export function applyOp(project: Project, op: Op): Project {
           op.index,
         ),
       );
-    case 'addBus':
-      return { ...project, buses: [...project.buses, op.bus] };
+    case 'addBus': {
+      if (project.buses.some((b) => b.id === op.bus.id)) throw new OpError(`Bus "${op.bus.id}" exists`);
+      const next = { ...project, buses: [...project.buses, op.bus] };
+      refuseLoop(project, next, op.bus.id);
+      return next;
+    }
     case 'removeBus': {
       const unseat = (seat: Seat): Seat => ({ ...seat, sends: seat.sends.filter((s) => s.bus !== op.bus) });
       const unsend = (c: Channel): Channel => ({
@@ -402,6 +499,7 @@ export function applyOp(project: Project, op: Op): Project {
       return next;
     }
     case 'updateBus':
+      if (!project.buses.some((b) => b.id === op.bus)) throw new OpError(`No bus "${op.bus}"`);
       return {
         ...project,
         buses: project.buses.map((b) => (b.id === op.bus ? { ...b, ...op.patch } : b)),

@@ -5,6 +5,7 @@
  */
 import {
   barToTick,
+  COMMENT_MAX,
   type KeyPoint,
   keysOf,
   type MeterPoint,
@@ -131,7 +132,7 @@ export const songSet: Tool = {
   name: 'song_set',
   kind: 'change',
   summary:
-    'Change the song\'s settings: title, tempo (bpm), key ("D minor", "Bb major", "A lydian"; "none" clears it) and meter ("3/4", "6/8", "7/8 2+2+3" with the grouping in eighths). Without "at" they change from the start of the song; with "at" (a position, e.g. "17") a tempo, key or meter change is added there (a meter change only on a bar line). Also who it\'s by ("artist") and its "album" ("none" clears one): the library keeps those beside the song, so undo doesn\'t take them back, and a creation\'s song has its creation\'s. Example: {"tempo": 92, "key": "E minor"}; {"artist": "Example Artist"}. Asked to start a new song: {"new": true, "title": "Rain", "request": "…"}, the rest of their request in their words; it starts there, with the request\'s attachments, and opens in their studio.',
+    'Change the song\'s settings: title, tempo (bpm), key ("D minor", "Bb major", "A lydian"; "none" clears it) and meter ("3/4", "6/8", "7/8 2+2+3" with the grouping in eighths). Without "at" they change from the start of the song; with "at" (a position, e.g. "17") a tempo, key or meter change is added there (a meter change only on a bar line). "comment" replaces the song\'s comments: plain words people keep with it (where it was recorded, what\'s still to do), never heard; song_show shows them, and "" clears them. Also who it\'s by ("artist") and its "album" ("none" clears one): the library keeps those beside the song, so undo doesn\'t take them back, and a creation\'s song has its creation\'s. Example: {"tempo": 92, "key": "E minor"}; {"artist": "Example Artist"}. Asked to start a new song: {"new": true, "title": "Rain", "request": "…"}, the rest of their request in their words; it starts there, with the request\'s attachments, and opens in their studio.',
   args: [
     { name: 'title', type: 'string', describe: "The song's title", maxLength: 200 },
     { name: 'tempo', type: 'number', describe: 'Quarter notes per minute, e.g. 96', min: 20, max: 400 },
@@ -149,6 +150,7 @@ export const songSet: Tool = {
       maxLength: 120,
     },
     { name: 'album', type: 'string', describe: 'The album it is on; "none" for none (outside undo)', maxLength: 120 },
+    { name: 'comment', type: 'string', describe: 'Its comments, all of them; "" clears them', maxLength: COMMENT_MAX },
     {
       name: 'at',
       type: 'string',
@@ -214,6 +216,11 @@ export const songSet: Tool = {
       }
       done.push(none ? 'no key' : `key ${keyText}${where}`);
     }
+    const comment = str(args, 'comment')?.replace(/\s+$/, '');
+    if (comment !== undefined && comment.trim() !== (project.notes ?? '').trim()) {
+      patch.notes = comment;
+      done.push(comment.trim() ? 'comments' : 'comments cleared');
+    }
     // who it's by and its album: the library's, beside the song (outside undo)
     const details: { artist?: string | null; album?: string | null } = {};
     for (const field of ['artist', 'album'] as const) {
@@ -222,7 +229,12 @@ export const songSet: Tool = {
       details[field] = v === '' || /^(none|no one|nobody|null)$/i.test(v) ? null : v.replace(/\s+/g, ' ');
     }
     const outside = Object.keys(details).length > 0;
-    if (!done.length && !outside) throw new ToolError('Say what to set: title, tempo, key, meter, artist or album');
+    if (!done.length && !outside)
+      throw new ToolError(
+        comment !== undefined
+          ? `The song has ${comment.trim() ? 'those comments' : 'no comments'} already`
+          : 'Say what to set: title, tempo, key, meter, comment, artist or album',
+      );
     const label = done.join('; ');
     // (asked first: a creation's song refuses them, and then nothing else changes either)
     let saved: { artist: string | null; album: string | null } = { artist: null, album: null };
@@ -261,7 +273,7 @@ async function startSong(ctx: Parameters<Tool['run']>[0], args: Record<string, u
     throw new ToolError(
       'Say "request": what to do in the new song, in their words (its tracks, its tempo from a melody…)',
     );
-  const others = ['tempo', 'key', 'meter', 'artist', 'album', 'at'].filter((k) => args[k] !== undefined);
+  const others = ['tempo', 'key', 'meter', 'comment', 'artist', 'album', 'at'].filter((k) => args[k] !== undefined);
   if (others.length)
     throw new ToolError(`With "new", say ${others.join(', ')} in "request": the new song's request sets them`);
   let made: Awaited<ReturnType<typeof ctx.api.newSong>>;

@@ -150,7 +150,8 @@ ${noteActions('        ')}
                                               that sounded it (the studio's Capture, Shift R)
   holo played [--seconds 20] [--analyze]      what was just played in the studio; --analyze: tempo, meter,
                                               key and grid, and the notes as score text (holo listen --analyze too)
-  holo details [--title T] [--artist A] [--album B]   who the song is by and its album ("none" clears one)
+  holo details [--title T] [--artist A] [--album B] [--comment C]   who the song is by and its album ("none"
+                                              clears one); the song's comments, all of them ("" clears them)
   holo import FILE.mid|.musicxml|.mxl|.wav|.flac|.aiff [--at 5|"Verse 2"] [--track T] [--name N] [--tempo keep|adopt]
         [--parts "Violin I,Cello"|1,3]        into the open song: a MIDI or score file as tracks, a recording
         [--as notes [--quantize 0-100] [--transpose key|none|-24…24]]   a sung or hummed line as notes

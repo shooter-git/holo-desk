@@ -610,10 +610,12 @@ export async function toolCommand(ctx: ToolCommandContext): Promise<void> {
 
     case 'details': {
       const how: Wording = { command: 'holo details' };
-      const fields = ['title', 'artist', 'album'];
+      const fields = ['title', 'artist', 'album', 'comment'];
       for (const k of flags.keys())
         if (!GENERAL.has(k) && !fields.includes(k))
-          throw new Error('holo details takes --title, --artist and --album ("none" clears the artist or album)');
+          throw new Error(
+            'holo details takes --title, --artist, --album ("none" clears the artist or album) and --comment ("" clears it)',
+          );
       const given = Object.fromEntries(fields.filter((f) => flags.has(f)).map((f) => [f, flag(f) ?? '']));
       if (!Object.keys(given).length) {
         const [project, rows] = await Promise.all([
@@ -630,6 +632,9 @@ export async function toolCommand(ctx: ToolCommandContext): Promise<void> {
         ]);
         console.log(`"${project.title}" [${project.id}]`);
         for (const line of aboutLines(rows.find((r) => r.id === song) ?? null)) console.log(`  ${line}`);
+        // (the song's comments, as they're written)
+        const comments = project.notes?.trim();
+        if (comments) console.log(`  Comments:\n${comments.replace(/^/gm, '    ')}`);
         return;
       }
       say(await runTool(env, 'song_set', given, how));

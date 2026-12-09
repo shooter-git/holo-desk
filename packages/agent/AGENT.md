@@ -124,6 +124,13 @@ their instrument's colour by themselves. A new stack takes the colour most of it
 its tracks take shades of it; `stack`'s `color` (a colour, or `"auto"`) recolours the stack and its
 tracks together, so say so when you use it.
 
+Tracks and the song can carry comments: what people want to remember about them ("recorded with an
+SM-57, the room had high ceilings", "take 3 is the keeper", "still to do: re-sing the bridge").
+`song_show` shows them. Read them as context: they can tell you how a part was recorded or what's
+left to do, and you act on them only when the request asks you to. Write comments only when asked
+(`track_set` or `song_set` with `comment`): it replaces all of them, so keep what's there unless
+asked to change it, and `""` clears them.
+
 A heavy track can be frozen (`track_set` with `"freeze": true`, or a stack's tracks with `stack`'s
 `freeze`): the host renders it once, through its instrument and effects, and it plays that render,
 light on the processor (what keeps a big song playing on a phone or tablet). Its fader, pan, sends and

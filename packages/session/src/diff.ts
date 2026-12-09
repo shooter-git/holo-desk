@@ -295,7 +295,8 @@ function songChanges({ a, b, meter }: Context): string[] {
     out.push(`Render rate ${a.sampleRate ?? 48000} → ${b.sampleRate ?? 48000} Hz`);
   }
   if (!equal(a.score, b.score)) out.push('Score credits or layout changed');
-  if (a.notes !== b.notes) out.push('Song notes edited');
+  if ((a.notes ?? '').trim() !== (b.notes ?? '').trim())
+    out.push((b.notes ?? '').trim() ? 'Song comments edited' : 'Song comments cleared');
   return out;
 }
 
@@ -349,6 +350,8 @@ function trackChanges({ a, b, meter }: Context): string[] {
     }
     if (o.name !== t.name) out.push(`Track "${o.name}" renamed "${t.name}"`);
     if (!o.inactive !== !t.inactive) out.push(`${t.name}: made ${t.inactive ? 'inactive' : 'active'}`);
+    if ((o.comment ?? '').trim() !== (t.comment ?? '').trim())
+      out.push(`${t.name}: comments ${t.comment?.trim() ? 'edited' : 'cleared'}`);
     if (o.frozen?.file !== t.frozen?.file || o.frozen?.key !== t.frozen?.key)
       out.push(`${t.name}: ${t.frozen ? (o.frozen ? 'frozen again' : 'frozen') : 'unfrozen'}`);
     if (!equal(o.instrument, t.instrument)) {

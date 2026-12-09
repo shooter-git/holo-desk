@@ -279,6 +279,8 @@ export function applyOp(project: Project, op: Op): Project {
         if (!next.inactive) delete next.inactive;
         // (an empty icon is the automatic one again: "" rather than undefined, which JSON would drop)
         if (!next.icon) delete next.icon;
+        // (and empty comments are none: the song reads as if there never were any)
+        if (!next.comment?.trim()) delete next.comment;
         return next;
       });
     case 'addStack': {

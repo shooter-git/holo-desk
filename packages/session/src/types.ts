@@ -11,6 +11,9 @@ import type { SampleInstrument } from './sample.ts';
 /** Ticks per quarter note. */
 export const PPQ = 960;
 
+/** The longest a track's comments are kept (characters): a page of words is plenty. */
+export const COMMENT_MAX = 10_000;
+
 export const SESSION_FORMAT = 'holo-session';
 export const SESSION_VERSION = 1;
 
@@ -37,7 +40,10 @@ export interface Project {
   cycle: Cycle;
   /** Where the song came from, when a creation sent it here. */
   origin: ProjectOrigin | null;
-  /** Free notes for whoever opens the session next. */
+  /**
+   * The song's comments: plain words people keep with it ("tracked in the living room, March 2026"),
+   * never heard. (Kept under this name, the one every saved song already has.)
+   */
   notes: string;
   /** Audio files the song's audio regions play (kept with the song on the host). */
   files?: AudioFile[];
@@ -303,6 +309,8 @@ export interface Track {
   origin?: TrackOrigin;
   /** Audio tracks: what they record from. */
   audioInput?: AudioInput;
+  /** What people want to remember about it ("recorded with an SM-57"): plain text, never heard. */
+  comment?: string;
   /** How the track is written on the score. */
   score?: TrackScore;
 }

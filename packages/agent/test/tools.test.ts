@@ -510,6 +510,29 @@ describe('tracks', () => {
     expect('inactive' in (api.project.tracks.find((t) => t.id === 'trk_bass') ?? {})).toBe(false);
   });
 
+  it("keeps a track's comments and the song's, shows them, and clears them", async () => {
+    const api = setup();
+    const words = 'Recorded with an SM-57.\nThe room had high ceilings.';
+    const r = await call(api, 'track_set', { track: 'Bass', comment: `${words}  ` });
+    expect(r.text).toContain('comments set');
+    expect(lastOps(api)).toEqual([{ op: 'updateTrack', track: 'trk_bass', patch: { comment: words } }]);
+    expect((await call(api, 'song_show', {})).text).toContain(`comments: ${JSON.stringify(words)}`);
+    expect(await refused(api, 'track_set', { track: 'Bass', comment: words })).toContain('has those comments already');
+    expect((await call(api, 'track_set', { track: 'Bass', comment: '' })).text).toContain('comments cleared');
+    expect('comment' in (api.project.tracks.find((t) => t.id === 'trk_bass') ?? {})).toBe(false);
+    expect(await refused(api, 'track_set', { track: 'Bass', comment: '' })).toContain('has no comments already');
+
+    await call(api, 'song_set', { comment: 'Tracked live, March 2026.' });
+    expect(lastOps(api)).toEqual([{ op: 'setProject', patch: { notes: 'Tracked live, March 2026.' } }]);
+    expect((await call(api, 'song_show', {})).text).toContain('  comments: "Tracked live, March 2026."');
+    expect(await refused(api, 'song_set', { comment: 'Tracked live, March 2026.' })).toContain('has those comments');
+    await call(api, 'song_set', { comment: '' });
+    expect(api.project.notes).toBe('');
+    expect(await refused(api, 'song_set', { new: true, title: 'X', request: 'go', comment: 'hi' })).toContain(
+      'comment',
+    );
+  });
+
   it("shows and sets a synth's knobs within their ranges", async () => {
     const api = setup();
     expect((await call(api, 'synth_set', { track: 'Bass' })).text).toContain('cutoff');

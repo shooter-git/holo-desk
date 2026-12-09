@@ -79,9 +79,9 @@ describe('updating an installed copy', () => {
       await answering(port, '2.0.0');
       await until(async () => !existsSync(L.trial));
       expect(readState(L.state)).toMatchObject({ trying: null, note: 'HO[LO] 2.0.0 is running' });
-      await until(async () => !existsSync(L.version('0.9.0')));
+      // (the tidying goes on: the versions first, then Node's, then the downloads)
+      await until(async () => !existsSync(L.version('0.9.0')) && !existsSync(join(home, 'node', '22')));
       expect(existsSync(L.version('1.0.0'))).toBe(true); // the version before stays, for a rollback
-      expect(existsSync(join(home, 'node', '22'))).toBe(false);
       expect((await status(home))?.update.previous).toEqual({ version: '1.0.0', node: '24' });
 
       // rollback: back to 1.0.0, and 2.0.0 isn't gone back to by itself

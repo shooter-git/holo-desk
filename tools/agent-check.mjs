@@ -721,7 +721,7 @@ const SCENARIOS = {
    */
   async otherDevice({ ctx, id, token }) {
     const title = (await api(`/api/projects/${id}`)).title;
-    const { phone, songs: songsOnThePhone, row, sign, close } = await aPhone(ctx, token, title);
+    const { songs: songsOnThePhone, row, sign, close } = await aPhone(ctx, token, title);
     try {
       if (await row().locator('.song-sign').count())
         throw new Error('the song showed the agent at work on the phone before anything was asked');
@@ -757,6 +757,9 @@ const SCENARIOS = {
    */
   async walkedAway({ ctx, id, token }) {
     const title = (await api(`/api/projects/${id}`)).title;
+    // (the button's dot is for any song's reply: those other checks left waiting are read first)
+    for (const p of await api('/api/projects'))
+      await api('/api/agent/seen', { method: 'POST', token, body: { project: p.id } });
     const { sign, row, close } = await aPhone(ctx, token, title);
     try {
       const desk = await ctx.newPage();
@@ -775,12 +778,22 @@ const SCENARIOS = {
       await row().locator('.song-sign').waitFor({ state: 'detached' });
       if (await waiting.count()) throw new Error('a reply read as it landed left a dot on its own page');
 
-      // asked again, then left alone with the conversation open: the reply waits on both
-      await ask(desk, 'standin: wait 6000; track_add {"name": "Pad"}; finish Added a pad');
+      // asked again (at length: the conversation scrolls to its foot as the reply lands, and the page's
+      // own scrolling isn't you there), then left alone with it open: the reply waits on both
+      const long = 'A pad under the chorus that fades out with the last bar, quiet enough to sit behind the keys. ';
+      await ask(desk, `${long.repeat(30).trim()}\nstandin: wait 6000; track_add {"name": "Pad"}; finish Added a pad`);
       await sign('The agent is at work on this song').waitFor();
       await desk.clock.fastForward('02:05');
       await sign('A reply is waiting on this song').waitFor({ timeout: 30_000 });
       await desk.locator('.talk-page .reply', { hasText: 'Added a pad' }).waitFor();
+      const scrolls = await desk
+        .locator('.talk-page .reply', { hasText: 'Added a pad' })
+        .evaluate((el) => {
+          for (let p = el.parentElement; p; p = p.parentElement)
+            if (/auto|scroll/.test(getComputedStyle(p).overflowY) && p.scrollTop > 0) return true;
+          return false;
+        });
+      if (!scrolls) throw new Error('the long reply never made its conversation scroll');
       await waiting.first().waitFor();
 
       // back at the desk: the pointer moves, and the reply is read there and gone from the phone

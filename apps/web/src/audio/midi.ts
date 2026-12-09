@@ -8,6 +8,7 @@
  * their notes arrive here already played, for the recorder, the lights and the AI.
  */
 import { type CompanionPort, type LiveRoutes, routeLive } from '@holo/engine/companion';
+import { played } from '../app/presence.ts';
 import { companion } from './companion.ts';
 import { engine } from './engine.ts';
 
@@ -106,6 +107,9 @@ export class MidiHub {
       input.onmidimessage = (e: MIDIMessageEvent) => {
         if (!e.data) return;
         this.receive(name, e.data, e.timeStamp);
+        // (played here: you're at this device. Clock, sensing and sysex aren't playing)
+        const status = e.data[0] ?? 0;
+        if (status >= 0x80 && status < 0xf0) played();
         // how long the page took to hand the note on: anything here is the page being busy
         this.delays[this.delayAt++ % this.delays.length] = performance.now() - e.timeStamp;
       };
@@ -168,6 +172,14 @@ export class MidiHub {
   /** Played on HO[LO] Engine's devices (and already playing there): [slot, status, d1, d2, frame] each. */
   nativeEvents(events: number[]): void {
     const now = performance.now();
+    // (played here, through HO[LO] Engine: you're at this device. Clock, sensing and sysex aren't playing)
+    for (let i = 0; i + 4 < events.length; i += 5) {
+      const status = events[i + 1] as number;
+      if (status >= 0x80 && status < 0xf0) {
+        played();
+        break;
+      }
+    }
     for (let i = 0; i + 4 < events.length; i += 5) {
       const slot = events[i] as number;
       const port = this.nativePorts.find((p) => p.slot === slot)?.name;

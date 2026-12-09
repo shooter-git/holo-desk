@@ -866,14 +866,15 @@ describe('the routes, and the notices a device gets', () => {
     await w.runTo('done');
     expect(w.service.calls.length).toBe(2);
     front(onPhone, false, false);
-    // a studio from before `here` says only that it's in view: you're taken to be there
+    // a studio from before `here` says only that it's in view: it holds back its own device's notice,
+    // as it did, and no other's (left open for days, it doesn't keep the phone from hearing)
     front(w.desk, true);
     await w.runTo('done');
-    expect(w.service.calls.length).toBe(2);
+    expect(w.service.calls.map((c) => c.url).slice(2)).toEqual([p.subscription.endpoint]);
     // in view, but its page is frozen and can't answer
     front(w.desk, null);
     await w.runTo('done');
-    expect(w.service.calls.length).toBe(4);
+    expect(w.service.calls.length).toBe(5);
     // hidden: not asked at all
     front(w.desk, true, true);
     const asked = w.desk.got('agent-front').length;
@@ -882,7 +883,7 @@ describe('the routes, and the notices a device gets', () => {
       state: { project: w.s.id, revision: 0, tick: 0, selection: { track: null, regions: [], notes: 0 }, hidden: true },
     });
     await w.runTo('done');
-    expect(w.service.calls.length).toBe(6);
+    expect(w.service.calls.length).toBe(7);
     expect(w.desk.got('agent-front').length).toBe(asked);
   });
 

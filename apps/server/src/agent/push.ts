@@ -317,7 +317,7 @@ export interface NotifyOptions {
  * Sends the notices (jobs.onJobEnd). A request that ended, unless it was cancelled, is already kept as
  * unseen (Jobs: every device's dot, and the badge of each device with notices on counts it). Each
  * device with notices on whose mode wants one is told, whichever device asked, unless you're at one of
- * your devices (`someoneHere`) or the reply was read meanwhile. It runs on its own, and nothing it
+ * your devices (`whereYouAre`) or the reply was read meanwhile. It runs on its own, and nothing it
  * meets is the job's trouble.
  */
 export class Notify {
@@ -366,16 +366,20 @@ export class Notify {
 
   /** A reply's notices, once it's known you're at none of your devices and it's still unread. */
   private async tellAll(job: string, due: readonly { sub: PushRow; n: Notice }[]): Promise<void> {
+    const where = await this.whereYouAre();
     // at one of them: the ring and the dot are there, and no device buzzes
-    if (await this.someoneHere()) return;
+    if (where.here) return;
     // (read meanwhile, on a device you came back to: nothing to tell)
     if (!this.o.agentStore.isUnseen(job)) return;
     await Promise.all(
-      due.map(({ sub, n }) =>
-        this.deliver(sub, () => ({ ...n, unseen: this.o.agentStore.unseen() }), topic(n.project)).catch(
-          (err: unknown) => this.warn(`A notice failed: ${err instanceof Error ? err.message : String(err)}`),
+      due
+        // (a studio from before `here`, in view, holds back its own device's notice, as it did, and no other's)
+        .filter(({ sub }) => !where.old.has(sub.device))
+        .map(({ sub, n }) =>
+          this.deliver(sub, () => ({ ...n, unseen: this.o.agentStore.unseen() }), topic(n.project)).catch(
+            (err: unknown) => this.warn(`A notice failed: ${err instanceof Error ? err.message : String(err)}`),
+          ),
         ),
-      ),
     );
   }
 
@@ -443,14 +447,24 @@ export class Notify {
   }
 
   /**
-   * Whether you're at one of your devices: a studio of an allowed device has HO[LO] in view and says
-   * you used it lately (`here`, the web's presence.ts; a studio from before it said only `front`, and
-   * counts as you being there while it's in view). A page left open on a computer you walked away from
-   * says you aren't; a frozen one can't answer.
+   * Where you are, as the studios of allowed devices say: `here`, at one of them (HO[LO] in view and used
+   * lately: `here: true`, the web's presence.ts). A page left open on a computer you walked away from
+   * says you aren't; a frozen one can't answer. `old`: the devices with a studio from before `here` in
+   * view (it says only `front`, and can't say whether you're there): each holds back its own device's
+   * notice, as before, and no other's.
    */
-  async someoneHere(): Promise<boolean> {
-    const answers = await this.ask(this.o.live.studios().filter((c) => !!c.device));
-    return answers.some((a) => a.ok && a.front === true && a.here !== false);
+  async whereYouAre(): Promise<{ here: boolean; old: Set<string> }> {
+    const shown = this.o.live.studios().filter((c) => !!c.device && !isHidden(c));
+    const devices = shown.map((c) => c.device);
+    const answers = await this.ask(shown);
+    const old = new Set<string>();
+    let here = false;
+    answers.forEach((a, i) => {
+      if (!a.ok || a.front !== true) return;
+      if (a.here === true) here = true;
+      else if (a.here === undefined && devices[i]) old.add(devices[i]);
+    });
+    return { here, old };
   }
 
   /** `agent-front`, asked of those of these studios that last said they aren't hidden, at once. */

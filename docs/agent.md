@@ -551,7 +551,7 @@ more than its one song.
   works). A reply is read once the bar or the page is open on its song on a device you're at, any
   device (`unseen` in agent.ts, by song; `POST /api/agent/seen`, and the host tells the others:
   `agent-seen`). You're at a device while HO[LO] is in view there and was used (a touch, a click, a
-  key, the pointer moving, a scroll) in the last two minutes (`AWAY_MS` in
+  key, the pointer moving, the wheel) in the last two minutes (`AWAY_MS` in
   apps/web/src/app/presence.ts): a reply that ends on a page left open on a computer you walked away
   from waits, a dot there and on every other device, until that page is used again or the reply is
   read elsewhere. A reply that waits for the asker's OK is read the same way, on whichever device shows
@@ -1664,10 +1664,11 @@ iPhone or iPad HO[LO] opened from the Home Screen, or the notices it has blocked
   and doesn't replace it. It counts as nothing unseen (the badge is the agent's replies). A tap brings
   the open studio to the front, or opens HO[LO] on the song; the bounce is there, waiting to be saved.
 - **Not while you're at a device.** Every studio of an allowed device that last said it isn't hidden
-  is asked `agent-front`, all at once; if one answers `front: true` with `here` not `false` within
-  1.5 s (in view, and used in the last two minutes; a studio from before `here` is taken at its
-  `front`), no device is told: the ring and the dot are where you are. A page left in view on a
-  computer you walked away from answers `here: false`, so it holds nothing back. A frozen page (an
+  is asked `agent-front`, all at once; if one answers `front: true, here: true` within 1.5 s (in view,
+  and used in the last two minutes), no device is told: the ring and the dot are where you are. A page
+  left in view on a computer you walked away from answers `here: false`, so it holds nothing back. A
+  studio from before `here` (a tab not reloaded since HO[LO] updated) answers only `front`: in view, it
+  holds back its own device's notice, as before, and no other's. A frozen page (an
   iPhone in another app) may still read as not hidden, but can't answer, so the notices go. Nor is
   anything sent for a reply read while they asked (`isUnseen`). A bounce's notice is held back only
   while HO[LO] is in front on the device that asked for it (`front`, as before).

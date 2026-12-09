@@ -11,6 +11,7 @@ import { healStacks } from './stacks.ts';
 import {
   type Bus,
   type Channel,
+  COMMENT_MAX,
   type FormMark,
   type KeyMode,
   type KeyPoint,
@@ -526,6 +527,8 @@ function track(v: unknown, i: number): Track {
   // (any icon's name is kept, a later HO[LO]'s too: the studio shows one it doesn't know as if unset)
   if (typeof v.icon === 'string' && /^[a-z][a-z0-9-]{0,39}$/.test(v.icon)) t.icon = v.icon;
   if (v.inactive === true) t.inactive = true;
+  // (blank comments are none)
+  if (typeof v.comment === 'string' && v.comment.trim()) t.comment = v.comment.slice(0, COMMENT_MAX);
   if (typeof v.stack === 'string' && v.stack) t.stack = v.stack;
   // (a render that isn't there plays the track live: the file is never required)
   if (

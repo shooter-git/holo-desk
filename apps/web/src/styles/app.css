@@ -11277,6 +11277,112 @@ html:not([data-layout="desktop"]) .scan-tools {
   width: min(540px, 100%);
 }
 
+/* comments: what people keep with a track or the song, typed in a box */
+.dialog.comments-dialog {
+  width: min(480px, 100%);
+}
+
+.comments-text.input {
+  display: block;
+  width: 100%;
+  min-height: 160px;
+  height: 200px;
+  padding: 8px 10px;
+  resize: vertical;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.songs-sheet .comments-text.input {
+  margin-top: 4px;
+}
+
+.songs-sheet .songs-sheet-done {
+  display: block;
+  margin: 12px 0 0 auto;
+}
+
+/* the mark after the name of a track that has comments: small and quiet, the tip is their start */
+.comment-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-left: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  color: inherit;
+  opacity: 0.6;
+  cursor: pointer;
+  vertical-align: -3px;
+}
+
+.comment-mark:hover,
+.comment-mark:focus-visible {
+  opacity: 1;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+
+.comment-mark svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* (a track's name and its mark side by side: a long name is cut short, never the mark) */
+.track-row .name.named,
+.rail-peek .name.named {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.name.named .name-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+/* on a mixer strip, whose name is often cut short already, a folded corner: it takes no room */
+.strip-name.has-comment {
+  position: relative;
+}
+
+.strip-name.has-comment::after {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 0;
+  height: 0;
+  border-style: solid;
+  border-width: 0 8px 8px 0;
+  border-color: transparent rgba(0, 0, 0, 0.5) transparent transparent;
+  border-top-right-radius: inherit;
+  content: "";
+  pointer-events: none;
+}
+
+.comments-row.btn.empty {
+  color: var(--text-3);
+}
+
+.comments-row.btn {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.comments-row-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
 .look-heading {
   margin: 0 0 8px;
   color: var(--text-2);

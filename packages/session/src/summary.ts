@@ -94,6 +94,8 @@ export function describeProject(project: Project): string {
       `  markers: ${project.markers.map((x) => `${formatBarBeat(project.meter, x.tick)} "${x.name}"`).join('; ')}`,
     );
   }
+  // (people's own words about the song and its tracks, one line each: a line break shows as \n)
+  if (project.notes?.trim()) lines.push(`  comments: ${JSON.stringify(project.notes.trim())}`);
   lines.push('Tracks:');
   project.tracks.forEach((t, i) => {
     const notes = t.regions.reduce((n, r) => n + r.notes.length, 0);
@@ -123,6 +125,7 @@ export function describeProject(project: Project): string {
       `  ${i + 1}. ${t.name} [${t.id}] ${what}; ` +
         `${db(t.channel.volume)}, pan ${Math.round(t.channel.pan * 64)}${flags.length ? `; ${flags.join(', ')}` : ''}`,
     );
+    if (t.comment?.trim()) lines.push(`     comments: ${JSON.stringify(t.comment.trim())}`);
     if (t.kind === 'audio') {
       for (const r of t.regions) {
         const a = r.audio;

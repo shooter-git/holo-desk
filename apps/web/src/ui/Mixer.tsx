@@ -80,6 +80,7 @@ import { store, useApp } from '../app/store.ts';
 import { trackRows } from '../app/track-rows.ts';
 import { engine } from '../audio/engine.ts';
 import { library, type PackSummary, samplerKnobDefs } from '../audio/samples.ts';
+import { commentLine } from './Comments.tsx';
 import { Fader, formatDb, InputLevel, Knob, Meter, PanKnob, startDrag, TAP } from './controls.tsx';
 import { Fm6Window } from './Fm6Window.tsx';
 import {
@@ -728,15 +729,15 @@ export const Strip = memo(function Strip({
       </div>
       <div
         ref={nameBar}
-        className={`strip-name${movable ? ' movable' : ''}`}
+        className={`strip-name${movable ? ' movable' : ''}${track?.comment?.trim() ? ' has-comment' : ''}`}
         style={{ background: color }}
-        title={
+        title={`${
           movable
             ? `${name}: drag to move the track, double-click to rename`
             : kind === 'master'
               ? name
               : `${name}: double-click to rename`
-        }
+        }${track?.comment?.trim() ? `\nComments: ${commentLine(track.comment, 120)}` : ''}`}
         onDoubleClick={() => {
           if (kind !== 'master') setRenaming(true);
         }}

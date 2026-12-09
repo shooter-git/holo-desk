@@ -21,6 +21,7 @@ import { type AvailablePack, installs, useInstalls } from '../audio/installs.ts'
 import { forgetPackFiles } from '../audio/pack-files.ts';
 import { library, type PackSummary } from '../audio/samples.ts';
 import { NumberBox } from './AudioEditor.tsx';
+import { commentLine, openTrackComments } from './Comments.tsx';
 import { Strip } from './Mixer.tsx';
 import { Palettes } from './Palettes.tsx';
 import { type Field, rank, WEIGHT, words } from './search.ts';
@@ -405,6 +406,17 @@ export function Inspector({ overlay = false }: { overlay?: boolean }) {
                 onClick={() => store.set({ look: { track: track.id } })}
               >
                 <TrackGlyph track={track} />
+              </button>
+            </div>
+            <div className="row">
+              <span>Comments</span>
+              <button
+                type="button"
+                className={`btn left comments-row${track.comment?.trim() ? '' : ' empty'}`}
+                title={track.comment?.trim() ? track.comment : 'Add comments: the microphone, the room, the take…'}
+                onClick={() => openTrackComments(track.id)}
+              >
+                <span className="comments-row-text">{commentLine(track.comment, 40) || 'Add…'}</span>
               </button>
             </div>
             {track.origin && (

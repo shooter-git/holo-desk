@@ -130,6 +130,7 @@ import {
   pointAt,
   targetOf,
 } from './automation.ts';
+import { CommentMark, commentLine, openTrackComments } from './Comments.tsx';
 import { Fader, PanKnob } from './controls.tsx';
 import { cycleInk, cycleRgb } from './cycle-colors.ts';
 import { alpha, movePlayhead, prepare, roundRect, useFrame, useSize } from './frame.ts';
@@ -484,6 +485,11 @@ const TrackRow = memo(function TrackRow({
       'sep',
       { label: 'Rename', onSelect: () => setRenaming(true) },
       { label: 'Icon and color…', onSelect: () => store.set({ look: { track: track.id } }) },
+      {
+        label: 'Comments…',
+        hint: commentLine(track.comment, 18) || undefined,
+        onSelect: () => openTrackComments(track.id),
+      },
       track.kind === 'audio'
         ? { label: 'Import audio file…', onSelect: () => chooseAudioFiles() }
         : {
@@ -668,9 +674,10 @@ const TrackRow = memo(function TrackRow({
   );
   // (a long name is cut short here: the whole of it is its tip)
   const name = (
-    <div className="name" title={track.name}>
+    <div className="name named" title={track.name}>
       {show.trackNumbers && <span className="num">{number}</span>}
-      {track.name}
+      <span className="name-text">{track.name}</span>
+      <CommentMark track={track} />
     </div>
   );
   // The header, in two lines: the name's, then the controls' (the buttons, the volume with the
@@ -1289,7 +1296,10 @@ function RailPeek({ track, top, height }: { track: Track; top: number; height: n
           window.addEventListener('pointercancel', done);
         }}
       >
-        <span className="name">{track.name}</span>
+        <span className="name named">
+          <span className="name-text">{track.name}</span>
+          <CommentMark track={track} />
+        </span>
         <TrackButtons track={track} />
         <TrackMix track={track} />
       </div>
@@ -1312,8 +1322,9 @@ function TrackDock({ track }: { track: Track }) {
         <div className="swatch" style={{ background: track.color }} />
         {icons && <PowerIcon track={track} />}
         <div className="title">
-          <div className="name" title={track.name}>
-            {track.name}
+          <div className="name named" title={track.name}>
+            <span className="name-text">{track.name}</span>
+            <CommentMark track={track} />
           </div>
           <div className="sub">{track.kind === 'audio' ? inputLabel(track) : instrumentLabel(track.instrument)}</div>
         </div>

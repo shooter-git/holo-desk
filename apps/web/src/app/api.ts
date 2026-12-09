@@ -2,7 +2,7 @@
 
 import { songFileSizeProblem } from '@holo/host/song-file';
 import type { HostDevices } from '@holo/host/tailnet-state';
-import type { Project } from '@holo/session';
+import type { Op, Project } from '@holo/session';
 
 export interface ProjectRow {
   id: string;
@@ -196,6 +196,15 @@ export const api = {
       .finally(() => clearTimeout(timer));
   },
   remove: (id: string) => call<{ ok: boolean }>(`/api/projects/${id}`, { method: 'DELETE' }),
+  /**
+   * Changes to a song this studio doesn't have open (its comments, from Songs): a studio that has it
+   * open makes them, as a step it can undo, and saves; otherwise the host does.
+   */
+  songOps: (id: string, ops: Op[], label: string) =>
+    call<{ via: string; revision?: number }>(`/api/projects/${id}/ops`, {
+      method: 'POST',
+      body: JSON.stringify({ ops, label, author: 'studio' }),
+    }),
   /** Set a song's artist or album (null clears one; one left out stays). */
   setDetails: (id: string, details: { artist?: string | null; album?: string | null }) =>
     call<{ ok: boolean; artist: string | null; album: string | null }>(`/api/projects/${id}/details`, {

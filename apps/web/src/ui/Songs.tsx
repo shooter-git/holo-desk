@@ -5,6 +5,8 @@
  * folds, as this device last left it. A search finds songs across them all, in one list. A new song
  * and an import are behind the dialog's New.
  */
+
+import type { Op } from '@holo/session';
 import {
   AudioLines,
   Check,
@@ -17,6 +19,7 @@ import {
   FileText,
   FolderOpen,
   History,
+  MessageSquareText,
   Mic,
   Music2,
   Package,
@@ -30,6 +33,7 @@ import {
 } from 'lucide-react';
 import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import {
+  apply,
   binSong,
   bounceClock,
   bounceSong,
@@ -60,6 +64,7 @@ import {
   songPlace,
 } from '../app/songs.ts';
 import { openBar, store, toast, useApp } from '../app/store.ts';
+import { CommentsText, commentLine } from './Comments.tsx';
 import { speakOnOpen } from './command-field.tsx';
 import { useFocusInside } from './focus-inside.ts';
 import { type MenuEntry, openMenuAt } from './menu.tsx';
@@ -133,6 +138,7 @@ export function SongGroups({
   when,
   reload,
   onExport,
+  onComments,
 }: {
   rows: ProjectRow[] | null;
   creations: Creation[];
@@ -143,7 +149,10 @@ export function SongGroups({
   reload: () => void;
   /** The open song's Export was pressed. */
   onExport: () => void;
+  /** A song's Comments was picked. */
+  onComments: (song: { id: string; title: string }) => void;
 }) {
+  const songComment = useApp((s) => s.project?.notes ?? '');
   // what the search has so far
   const [query, setQuery] = useState('');
   // the song whose Move to the bin was picked: it asks on its row before it goes
@@ -215,6 +224,13 @@ export function SongGroups({
             },
           },
         ]),
+    {
+      label: 'Comments',
+      icon: <MessageSquareText size={14} />,
+      // (the open song's are at hand; another's are read when its sheet opens)
+      hint: r.id === current ? commentLine(songComment, 18) || undefined : undefined,
+      onSelect: () => onComments({ id: r.id, title: r.title }),
+    },
     'sep',
     { label: 'Move to the bin', icon: <Trash2 size={14} />, danger: true, onSelect: () => setBinning(r.id) },
     { note: `Saved ${when(r.modified)} · made ${when(r.created)}` },
@@ -934,6 +950,68 @@ export function NewSongSheet({
           onClick={() => file.current?.click()}
         />
       </div>
+    </SongsSheet>
+  );
+}
+
+/**
+ * A song's comments, in a sheet over Songs: kept when it's put away. The open song's are an undo step
+ * here; another song's are read from the host and changed there (or by a studio that has it open).
+ */
+export function SongCommentsSheet({ song, onClose }: { song: { id: string; title: string }; onClose: () => void }) {
+  const open = useApp((s) => (s.project?.id === song.id ? s.project : null));
+  // (another song's, once the host has said: null meanwhile)
+  const [theirs, setTheirs] = useState<string | null>(null);
+  const before = open ? (open.notes ?? '') : theirs;
+  const [value, setValue] = useState<string | null>(open ? (open.notes ?? '') : null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: read once, as the sheet opens for its song
+  useEffect(() => {
+    if (open) return;
+    let gone = false;
+    api
+      .project(song.id)
+      .then((p) => {
+        if (gone) return;
+        setTheirs(p.notes ?? '');
+        setValue((v) => v ?? p.notes ?? '');
+      })
+      .catch(() => {
+        if (gone) return;
+        toast(`${song.title}’s comments couldn’t be read`, 'error');
+        onClose();
+      });
+    return () => {
+      gone = true;
+    };
+  }, [song.id]);
+  const close = () => {
+    const next = (value ?? '').replace(/\s+$/, '');
+    if (before !== null && value !== null && next !== before.replace(/\s+$/, '')) {
+      const ops: Op[] = [{ op: 'setProject', patch: { notes: next } }];
+      if (open) apply(ops, 'Song Comments');
+      else
+        api.songOps(song.id, ops, 'Song Comments').catch((err: unknown) => {
+          toast(`${song.title}’s comments weren’t kept: ${err instanceof Error ? err.message : String(err)}`, 'error');
+        });
+    }
+    onClose();
+  };
+  return (
+    <SongsSheet label="Comments" title={song.title} onClose={close}>
+      <CommentsText
+        label={`${song.title}: comments`}
+        value={value ?? ''}
+        disabled={value === null}
+        placeholder={
+          value === null
+            ? 'Reading…'
+            : 'What’s worth remembering about this song: where it was recorded, who played, what’s still to do…'
+        }
+        onChange={setValue}
+      />
+      <button type="button" className="btn primary songs-sheet-done" onClick={close}>
+        Done
+      </button>
     </SongsSheet>
   );
 }

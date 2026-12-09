@@ -108,6 +108,8 @@ export interface AppState {
   synth: string | null;
   /** Whose look is being chosen: a track's icon and colour, or a stack's colour (LookPicker). */
   look: { track: string } | { stack: string } | null;
+  /** Whose comments are open (CommentsDialog): a track's. The song's open in a sheet over Songs. */
+  comments: { track: string } | null;
   /**
    * Tracks selected along with the selected one (Ctrl- or Shift-click, or a track menu's "Select more"
    * and taps): their menu acts on them all. Another track selected any other way clears them.
@@ -336,6 +338,7 @@ const initial: AppState = {
   stage: null,
   synth: null,
   look: null,
+  comments: null,
   moreTracks: [],
   picking: false,
   mobileTab: 'tracks',

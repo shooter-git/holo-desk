@@ -29,6 +29,7 @@ import type { RateChoice } from '../audio/engine-rate.ts';
 import { midi } from '../audio/midi.ts';
 import { isStreamChoice, type StreamChoice } from '../audio/stream-policy.ts';
 import { AgentSettings } from './AgentSettings.tsx';
+import { CommentsDialog } from './Comments.tsx';
 import { Wordmark } from './controls.tsx';
 import { useFocusInside } from './focus-inside.ts';
 import { useFrame } from './frame.ts';
@@ -37,7 +38,7 @@ import { LookPicker } from './LookPicker.tsx';
 import { MetronomeSettings } from './Metronome.tsx';
 import { OtherDevices } from './OtherDevices.tsx';
 import { QrCode } from './QrCode.tsx';
-import { ExportSheet, NewSongSheet, SongGroups, useSongBounces } from './Songs.tsx';
+import { ExportSheet, NewSongSheet, SongCommentsSheet, SongGroups, useSongBounces } from './Songs.tsx';
 import { StemsDialog } from './Stems.tsx';
 import { SETTINGS_TABS, tabForKey } from './settings-tabs.ts';
 import { ViewOptions } from './ViewMenu.tsx';
@@ -115,8 +116,8 @@ function ProjectsDialog() {
   const current = useApp((s) => s.project);
   const [rows, setRows] = useState<ProjectRow[] | null>(null);
   const [creations, setCreations] = useState<Creation[]>([]);
-  // the sheet over the songs: the open song's Export, or New (a new song, an import)
-  const [sheet, setSheet] = useState<'export' | 'new' | null>(null);
+  // the sheet over the songs: the open song's Export, New (a new song, an import), or a song's Comments
+  const [sheet, setSheet] = useState<'export' | 'new' | { comments: { id: string; title: string } } | null>(null);
   const [bounces, setBounces] = useSongBounces(current?.id ?? null);
   const load = () => {
     void api
@@ -148,6 +149,8 @@ function ProjectsDialog() {
       overlay={
         sheet === 'export' && current ? (
           <ExportSheet title={current.title} bounces={bounces} setBounces={setBounces} when={when} onClose={close} />
+        ) : typeof sheet === 'object' && sheet ? (
+          <SongCommentsSheet song={sheet.comments} onClose={close} />
         ) : sheet === 'new' ? (
           <NewSongSheet rows={rows ?? []} creations={creations} onClose={close} />
         ) : null
@@ -190,6 +193,7 @@ function ProjectsDialog() {
         when={when}
         reload={load}
         onExport={() => setSheet('export')}
+        onComments={(song) => setSheet({ comments: song })}
       />
     </Dialog>
   );
@@ -1253,9 +1257,13 @@ export function Dialogs() {
   // (a song too big for this device is asked about before anything else: nothing of it loads meanwhile)
   const heavy = useApp((s) => s.heavy !== null);
   const look = useApp((s) => s.look !== null);
+  // (and only while its track is there: one taken away meanwhile, by another device, leaves nothing open)
+  const comments = useApp((s) => !!s.comments && !!s.project?.tracks.some((t) => t.id === s.comments?.track));
   if (heavy) return <HeavySongDialog />;
   // (a track's or a stack's look, chosen from its menu or the Inspector)
   if (look) return <LookPicker />;
+  // (a track's comments, from its menu, its mark or the Inspector)
+  if (comments) return <CommentsDialog />;
   if (dialog === 'about') return <AboutDialog />;
   if (dialog === 'remote') return <RemoteDialog />;
   if (dialog === 'projects') return <ProjectsDialog />;

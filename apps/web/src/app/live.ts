@@ -76,6 +76,7 @@ import { captured, heardBy, playsLive } from './capture.ts';
 import { deviceLabel } from './device-name.ts';
 import { followFreeze, hintFrozen } from './freeze-actions.ts';
 import { PlayedMemory } from './played.ts';
+import { atDevice } from './presence.ts';
 import { CYCLE_FROM, type CycleFrom, openBar, store, toast } from './store.ts';
 import { recordForTerminal } from './voice.ts';
 
@@ -535,9 +536,11 @@ async function onMessage(msg: Record<string, unknown>): Promise<void> {
       return;
     }
     case 'agent-front':
-      // a notice is due for this device (agent/push.ts on the host): none goes while HO[LO] is in front
-      // here. A page its browser froze can't answer, so a notice isn't held back by one
-      ack(true, { front: document.visibilityState === 'visible' });
+      // a notice is due (agent/push.ts on the host): whether HO[LO] is in view here (a bounce's notice
+      // isn't sent to a device that has it in front), and whether you're here (presence.ts: in view and
+      // used lately; an agent's reply tells no device while you're at one). A page its browser froze
+      // can't answer, so a notice isn't held back by one
+      ack(true, { front: document.visibilityState === 'visible', here: atDevice() });
       return;
     case 'agent-status':
     case 'agent-signs':

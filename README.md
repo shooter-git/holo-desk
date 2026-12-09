@@ -636,10 +636,13 @@ Songs list shows a ring on a song the agent is working on and a dot on one with 
 
 To hear of a reply while you're away, turn on **Tell me outside HO[LO]** in Settings › Agent on that
 device: **Long runs** (replies that took more than a minute) or **Every reply**, and either way when the
-agent needs your OK. A bounce you asked the host to make is announced the same way, when it's ready or
-if it failed. The notice comes only to the device that asked, only while HO[LO] isn't in front
-there, and a tap opens the song at that reply; HO[LO]'s Home Screen icon counts the replies not seen
-yet. It needs HO[LO] opened over HTTPS (`pnpm tailnet on` or `pnpm lan on`) and the host to reach the
+agent needs your OK. A reply is announced on every device that has notices on, whichever device asked,
+but only while you're at none of them: HO[LO] counts you at a device while it's in front there and was
+used in the last two minutes, and then the ring and the dot are all there is. The same goes for reading
+a reply: one that lands on a page you walked away from waits, a dot on every device, until you're back.
+A bounce you asked the host to make is announced to the device that asked, when it's ready or if it
+failed, while HO[LO] isn't in front there. A tap opens the song at that reply; HO[LO]'s Home Screen
+icon counts the replies not seen yet. It needs HO[LO] opened over HTTPS (`pnpm tailnet on` or `pnpm lan on`) and the host to reach the
 internet. Android phones and computers can have it in a browser tab; an iPhone or iPad only from HO[LO]
 added to its Home Screen, which is a device of its own, so allow it as one first.
 

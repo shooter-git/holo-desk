@@ -61,6 +61,9 @@
 //   - another device in step: a phone with another song open sees the ring on the song a request of
 //     this device's works on, in Songs, then the dot once it has replied with no device showing it,
 //     still there when the phone opens HO[LO] afresh, and gone once the reply is read on this device;
+//   - away from this device: a reply that lands on the open conversation while you're at this page is
+//     read there and leaves the phone no dot; one that lands after two minutes with the page left
+//     alone waits, the dot on the phone and on this page's button, until the pointer moves here;
 //   - the open song moved to the bin from Songs: a new, empty song opens in its place there (Songs open
 //     still), another studio with it open says so and does the same, and the song stays in the bin.
 //
@@ -382,6 +385,49 @@ async function ask(page, text) {
   await page.locator('.talk-page [role=option]', { hasText: 'Ask the agent' }).first().click();
 }
 
+/**
+ * A phone, a device of its own let in from this one, with another song open and Songs open over it:
+ * `sign(says)` is the ring's or the dot's mark on the song `title`'s row there; `songs()` opens it
+ * afresh; `close()` puts it away.
+ */
+async function aPhone(ctx, token, title) {
+  const asked = await api('/api/agent/devices/requests', { method: 'POST', body: { name: 'Phone' } });
+  await api(`/api/agent/devices/requests/${asked.id}/approve`, { method: 'POST', token });
+  const joined = await api(`/api/agent/devices/requests/${asked.id}?secret=${asked.secret}`);
+  if (!joined.token) throw new Error('the phone was never let in');
+  const doc = newProject('Agent check: elsewhere');
+  const { id: other } = await api('/api/projects', { method: 'POST', body: { title: doc.title, doc } });
+  const phones = await ctx.browser().newContext({
+    viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 3,
+    isMobile: true,
+    hasTouch: true,
+  });
+  await phones.addInitScript(
+    ([t, d]) => {
+      try {
+        localStorage.setItem('holo:agent-token', t);
+        localStorage.setItem('holo:agent-device', d);
+      } catch {
+        // (a document with no storage of its own)
+      }
+    },
+    [joined.token, joined.device.id],
+  );
+  const phone = await phones.newPage();
+  phone.setDefaultTimeout(15_000);
+  const songs = async () => {
+    await phone.goto(`${base}/?project=${other}`);
+    await phone.getByRole('button', { name: 'Start the studio' }).click();
+    await phone.locator('button[title^="Songs"]:visible, button[aria-label^="Songs"]:visible').first().click();
+    await phone.locator('.dialog.songs').waitFor();
+  };
+  const row = () => phone.locator('.song-row', { hasText: title });
+  const sign = (says) => row().locator(`.song-sign[aria-label="${says}"]`).first();
+  await songs();
+  return { phone, songs, row, sign, close: () => phones.close() };
+}
+
 const SCENARIOS = {
   /** A request adds a track: the reply, the track, and one Undo that takes it out. */
   async request({ ctx, id }) {
@@ -675,42 +721,9 @@ const SCENARIOS = {
    */
   async otherDevice({ ctx, id, token }) {
     const title = (await api(`/api/projects/${id}`)).title;
-    const asked = await api('/api/agent/devices/requests', { method: 'POST', body: { name: 'Phone' } });
-    await api(`/api/agent/devices/requests/${asked.id}/approve`, { method: 'POST', token });
-    const joined = await api(`/api/agent/devices/requests/${asked.id}?secret=${asked.secret}`);
-    if (!joined.token) throw new Error('the phone was never let in');
-    const doc = newProject('Agent check: elsewhere');
-    const { id: other } = await api('/api/projects', { method: 'POST', body: { title: doc.title, doc } });
-    const phones = await ctx.browser().newContext({
-      viewport: { width: 390, height: 844 },
-      deviceScaleFactor: 3,
-      isMobile: true,
-      hasTouch: true,
-    });
-    await phones.addInitScript(
-      ([t, d]) => {
-        try {
-          localStorage.setItem('holo:agent-token', t);
-          localStorage.setItem('holo:agent-device', d);
-        } catch {
-          // (a document with no storage of its own)
-        }
-      },
-      [joined.token, joined.device.id],
-    );
+    const { songs: songsOnThePhone, row, sign, close } = await aPhone(ctx, token, title);
     try {
-      const phone = await phones.newPage();
-      phone.setDefaultTimeout(15_000);
-      const songsOnThePhone = async () => {
-        await phone.goto(`${base}/?project=${other}`);
-        await phone.getByRole('button', { name: 'Start the studio' }).click();
-        await phone.locator('button[title^="Songs"]:visible, button[aria-label^="Songs"]:visible').first().click();
-        await phone.locator('.dialog.songs').waitFor();
-      };
-      const sign = (says) =>
-        phone.locator('.song-row', { hasText: title }).locator(`.song-sign[aria-label="${says}"]`).first();
-      await songsOnThePhone();
-      if (await phone.locator('.song-row', { hasText: title }).locator('.song-sign').count())
+      if (await row().locator('.song-sign').count())
         throw new Error('the song showed the agent at work on the phone before anything was asked');
 
       // asked here; this page goes as the request works (no device shows its conversation)
@@ -728,10 +741,67 @@ const SCENARIOS = {
       const back = await open(ctx, id);
       await back.locator('.cb-bar').first().click();
       await back.locator('.talk-page .reply', { hasText: 'Added keys' }).waitFor();
-      await phone.locator('.song-row', { hasText: title }).locator('.song-sign').waitFor({ state: 'detached' });
+      await row().locator('.song-sign').waitFor({ state: 'detached' });
       await back.close();
     } finally {
-      await phones.close();
+      await close();
+    }
+  },
+
+  /**
+   * Away from this device: asked here, with the conversation open on this page while you're at it, the
+   * reply is read as it comes, and the phone keeps no dot for it. Asked again and then left alone (the
+   * page's clock moved on two minutes with no touch, click or key), the reply that lands on the open
+   * page isn't read for you: the phone shows the dot on the song, and so does this page's own button,
+   * until the pointer moves here; then it goes on both.
+   */
+  async walkedAway({ ctx, id, token }) {
+    const title = (await api(`/api/projects/${id}`)).title;
+    // (the button's dot is for any song's reply: those other checks left waiting are read first)
+    for (const p of await api('/api/projects'))
+      await api('/api/agent/seen', { method: 'POST', token, body: { project: p.id } });
+    const { sign, row, close } = await aPhone(ctx, token, title);
+    try {
+      const desk = await ctx.newPage();
+      desk.setDefaultTimeout(15_000);
+      // (the page's clock, to move on two minutes; it runs as it would until then)
+      await desk.clock.install();
+      await desk.goto(`${base}/?project=${id}`);
+      await desk.getByRole('button', { name: 'Start the studio' }).click();
+      await desk.locator('.track-row').first().waitFor();
+      const waiting = desk.locator('.cb-bar.done, .cb-bar.busy.done');
+
+      // at this device: read as it lands, no dot here or on the phone
+      await ask(desk, 'standin: wait 3000; track_add {"name": "Keys"}; finish Added keys');
+      await sign('The agent is at work on this song').waitFor();
+      await desk.locator('.talk-page .reply', { hasText: 'Added keys' }).waitFor({ timeout: 30_000 });
+      await row().locator('.song-sign').waitFor({ state: 'detached' });
+      if (await waiting.count()) throw new Error('a reply read as it landed left a dot on its own page');
+
+      // asked again (at length: the conversation scrolls to its foot as the reply lands, and the page's
+      // own scrolling isn't you there), then left alone with it open: the reply waits on both
+      const long = 'A pad under the chorus that fades out with the last bar, quiet enough to sit behind the keys. ';
+      await ask(desk, `${long.repeat(30).trim()}\nstandin: wait 6000; track_add {"name": "Pad"}; finish Added a pad`);
+      await sign('The agent is at work on this song').waitFor();
+      await desk.clock.fastForward('02:05');
+      await sign('A reply is waiting on this song').waitFor({ timeout: 30_000 });
+      await desk.locator('.talk-page .reply', { hasText: 'Added a pad' }).waitFor();
+      const scrolls = await desk.locator('.talk-page .reply', { hasText: 'Added a pad' }).evaluate((el) => {
+        for (let p = el.parentElement; p; p = p.parentElement)
+          if (/auto|scroll/.test(getComputedStyle(p).overflowY) && p.scrollTop > 0) return true;
+        return false;
+      });
+      if (!scrolls) throw new Error('the long reply never made its conversation scroll');
+      await waiting.first().waitFor();
+
+      // back at the desk: the pointer moves, and the reply is read there and gone from the phone
+      await desk.mouse.move(400, 300);
+      await desk.mouse.move(420, 320);
+      await row().locator('.song-sign').waitFor({ state: 'detached' });
+      await waiting.first().waitFor({ state: 'detached' });
+      await desk.close();
+    } finally {
+      await close();
     }
   },
 

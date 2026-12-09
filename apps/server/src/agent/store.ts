@@ -3,8 +3,8 @@
  * harness, the devices allowed to use it (only a hash of each one's token), devices asking to join,
  * and each song's conversation with it (its thread: what the agent last saw of the song, what the
  * user did since, and the requests and replies the bar shows). A device that turned on notices
- * outside HO[LO] has its push subscription here too, and the replies it asked for that no device has
- * seen yet (its Home Screen badge).
+ * outside HO[LO] has its push subscription here too; and the replies no device has seen yet are kept
+ * (every device's dot, and the Home Screen badge of each with notices on).
  */
 
 import type { DatabaseSync } from 'node:sqlite';
@@ -292,7 +292,7 @@ export function parseAuths(raw: unknown): Partial<Record<HarnessId, Auth>> {
 const KEEP_TURNS = 50;
 /** How long a request's usage is kept: Settings › Agent adds up the last 30 days. */
 const KEEP_USAGE_MS = 90 * 86_400_000;
-/** A device's unseen replies kept for its badge: the newest this many. */
+/** The unseen replies kept of those each device asked for: the newest this many. */
 const KEEP_UNSEEN = 50;
 
 export class AgentStore {
@@ -495,6 +495,13 @@ export class AgentStore {
 
   // ---- notices outside HO[LO] (push.ts), per device ----
 
+  /** Every device's subscription: the devices with notices on. */
+  pushes(): PushRow[] {
+    return this.db
+      .prepare('SELECT device, endpoint, p256dh, auth, mode, added FROM agent_push ORDER BY added, device')
+      .all() as unknown as PushRow[];
+  }
+
   push(device: string): PushRow | null {
     const row = this.db
       .prepare('SELECT device, endpoint, p256dh, auth, mode, added FROM agent_push WHERE device = ?')
@@ -538,15 +545,20 @@ export class AgentStore {
       .run(device, device, KEEP_UNSEEN);
   }
 
-  /** How many replies a device asked for are unseen. */
-  unseen(device: string): number {
-    const row = this.db.prepare('SELECT COUNT(*) AS n FROM agent_unseen WHERE device = ?').get(device) as { n: number };
+  /** How many replies no device has seen, whichever device asked for them. */
+  unseen(): number {
+    const row = this.db.prepare('SELECT COUNT(*) AS n FROM agent_unseen').get() as { n: number };
     return Number(row.n);
   }
 
-  /** A device's Home Screen badge: its unseen replies while it has notices on, else none. */
+  /** Whether a request's reply is still unseen (no device has shown its song's conversation since). */
+  isUnseen(job: string): boolean {
+    return !!this.db.prepare('SELECT 1 FROM agent_unseen WHERE job = ?').get(job);
+  }
+
+  /** A device's Home Screen badge: the replies no device has seen, while it has notices on, else none. */
   badge(device: string): number {
-    return this.push(device) ? this.unseen(device) : 0;
+    return this.push(device) ? this.unseen() : 0;
   }
 
   /** A song's replies were seen (on any device): none of them counts as unseen on any device now. */

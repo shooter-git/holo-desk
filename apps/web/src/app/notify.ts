@@ -1,13 +1,14 @@
 /**
  * Notices outside HO[LO], on this device (Settings › Agent, "Tell me outside HO[LO]"; docs/agent.md).
- * Off by default. On, the host sends this device a short notice when a request it asked ends, or
- * stops for its OK, while HO[LO] isn't in front here (Long runs: only replies that took over a
- * minute; Every reply: all of them), and the service worker shows it (sw-template.js).
+ * Off by default. On, the host sends this device a short notice when a request ends, or stops for its
+ * OK, whichever device asked, while you're at none of your devices (presence.ts: HO[LO] in view and
+ * used lately; Long runs: only replies that took over a minute; Every reply: all of them), and the
+ * service worker shows it (sw-template.js).
  *
  * Here: whether this browser can have them (`notifySupport`), turning them on (the browser's
  * permission, asked on the click, then its push subscription, made for the host's key and given to
  * the host) and off, giving the host the browser's subscription again when it changed or the host let
- * it go, and the Home Screen badge: the replies this device asked for that no device has seen yet. An
+ * it go, and the Home Screen badge: the replies no device has seen yet. An
  * iPhone or iPad has them only from HO[LO] added to its Home Screen, which keeps its own storage, so
  * it's allowed as a device of its own.
  *
@@ -19,6 +20,7 @@
 import { httpsWhere } from '@holo/host/words';
 import { useEffect, useRef } from 'react';
 import { agent, call, isOn, readDevice, useAgent } from './agent.ts';
+import { useAtDevice } from './presence.ts';
 import { studioInstall } from './version.ts';
 
 export type NotifyMode = 'off' | 'long' | 'every';
@@ -32,7 +34,7 @@ export interface PushView {
   key: string | null;
   mode: NotifyMode;
   endpoint?: string;
-  /** Replies this device asked for that no device has seen: its badge. */
+  /** Replies no device has seen: its badge (0 while notices are off here). */
   unseen: number;
 }
 
@@ -262,20 +264,23 @@ export async function markSeenOnHost(project: string): Promise<void> {
  * A conversation shown (the page, the bar): seen on the host as it opens, and again as a reply ends
  * while it's open (`ended`: the newest turn's job once it has ended, else null); and again whenever the
  * host says its reply still waits (`agent-signs`, as the channel comes back: the seen it never heard,
- * the host away a moment), so no device keeps a dot for what's been read here.
+ * the host away a moment), so no device keeps a dot for what's been read here. Only while you're at
+ * this device (presence.ts): a reply that ends while you're away waits, a dot on every device, until
+ * this page is used again (or it's read on another).
  */
 export function useSeenOnHost(project: string | null, ended: string | null): void {
   const waiting = useAgent((a) => project !== null && a.unseen.includes(project));
+  const here = useAtDevice();
   const said = useRef<string | null>(null);
   useEffect(() => {
-    if (!project) return;
+    if (!project || !here) return;
     const now = `${project} ${ended}`;
     // (once as it opens and as each reply ends: its dot going here is no reason to say so again)
     if (said.current === now && !waiting) return;
     said.current = now;
     if (waiting) agent.dispatch({ type: 'seen', project });
     void markSeenOnHost(project);
-  }, [project, ended, waiting]);
+  }, [project, ended, waiting, here]);
 }
 
 /** At most this often does coming back in front ask the host for the badge. */

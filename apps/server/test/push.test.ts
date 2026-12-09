@@ -344,6 +344,22 @@ describe('what a notice says', () => {
       if (n) expect(n).toMatchObject({ title: 'HO[LO] Desk', project: 'prj_1', job: 'agj_000000000001' });
     }
   });
+
+  it('tells another device whose OK a request waits for: only the device that asked can give it', () => {
+    expect(notice(job('awaiting', 5_000), 'long', 'Fog Song', 'Desk')?.body).toBe(
+      'Fog Song: it needs your OK on Desk to go on.',
+    );
+    // (a name on one line, cut short; none known)
+    expect(notice(job('awaiting', 5_000), 'every', 'Fog Song', `The\nstudio ${'x'.repeat(80)}`)?.body).toMatch(
+      /^Fog Song: it needs your OK on The studio x{20,}… to go on\.$/,
+    );
+    expect(notice(job('awaiting', 5_000), 'every', 'Fog Song', '')?.body).toBe(
+      'Fog Song: it needs your OK on the device that asked.',
+    );
+    // a reply or a stop reads the same anywhere: any device can read it
+    expect(notice(job('done', 5_000), 'every', 'Fog Song', 'Desk')?.body).toBe('Fog Song: a reply is ready.');
+    expect(notice(job('failed', 5_000), 'every', 'Fog Song', 'Desk')?.body).toBe('Fog Song: the request stopped.');
+  });
   it('names the song on one line, at most 60 characters', () => {
     expect(notice(job('done', 1), 'every', '  Two\n lines\t ')?.body).toBe('Two lines: a reply is ready.');
     expect(notice(job('done', 1), 'every', '')?.body).toBe('A song: a reply is ready.');
@@ -408,28 +424,41 @@ describe('what a bounce’s notice says', () => {
 });
 
 describe('a device’s unseen replies', () => {
-  it('keeps the newest 50 a device asked for; a song seen anywhere counts on none', () => {
+  it('keeps the newest 50 each device asked for, counted for every device; a song seen anywhere counts on none', () => {
     const s = new AgentStore(new DatabaseSync(':memory:'));
     for (let i = 0; i < 60; i++)
       s.addUnseen(`agj_${String(i).padStart(12, '0')}`, 'dev_a', i % 2 ? 'prj_1' : 'prj_2', i);
     s.addUnseen('agj_b00000000001', 'dev_b', 'prj_1', 1);
-    expect(s.unseen('dev_a')).toBe(50);
-    expect(s.unseen('dev_b')).toBe(1);
+    expect(s.unseen()).toBe(51);
+    expect(s.isUnseen('agj_000000000059')).toBe(true);
+    // (the oldest let go)
+    expect(s.isUnseen('agj_000000000000')).toBe(false);
+    // the badge: every unseen reply, whichever device asked, on a device with notices on; none without
+    const row = { endpoint: 'https://fcm.googleapis.com/x', p256dh: 'p', auth: 'a', mode: 'long' as const, added: 1 };
+    s.setPush({ ...row, device: 'dev_b' });
+    expect(s.badge('dev_b')).toBe(51);
+    expect(s.badge('dev_a')).toBe(0);
     s.seenSong('prj_1');
-    expect(s.unseen('dev_a')).toBe(25);
-    expect(s.unseen('dev_b')).toBe(0);
-    // notices off: its unseen replies stay (every device's dot until one sees them)
-    s.setPush({
-      device: 'dev_a',
-      endpoint: 'https://fcm.googleapis.com/x',
-      p256dh: 'p',
-      auth: 'a',
-      mode: 'long',
-      added: 1,
-    });
-    s.removePush('dev_a');
-    expect(s.unseen('dev_a')).toBe(25);
-    expect(s.push('dev_a')).toBeNull();
+    expect(s.unseen()).toBe(25);
+    expect(s.isUnseen('agj_b00000000001')).toBe(false);
+    expect(s.badge('dev_b')).toBe(25);
+    // notices off: the unseen replies stay (every device's dot until one sees them)
+    s.removePush('dev_b');
+    expect(s.unseen()).toBe(25);
+    expect(s.badge('dev_b')).toBe(0);
+    expect(s.push('dev_b')).toBeNull();
+  });
+
+  it('lists every device with notices on', () => {
+    const s = new AgentStore(new DatabaseSync(':memory:'));
+    expect(s.pushes()).toEqual([]);
+    const row = { p256dh: 'p', auth: 'a', mode: 'long' as const };
+    s.setPush({ ...row, device: 'dev_b', endpoint: 'https://fcm.googleapis.com/b', added: 2 });
+    s.setPush({ ...row, device: 'dev_a', endpoint: 'https://fcm.googleapis.com/a', added: 1, mode: 'every' });
+    expect(s.pushes().map((p) => [p.device, p.mode])).toEqual([
+      ['dev_a', 'every'],
+      ['dev_b', 'long'],
+    ]);
   });
 
   it('lists each song with a reply no device has seen once, by its newest reply, newest first', () => {
@@ -508,11 +537,18 @@ describe('the routes, and the notices a device gets', () => {
     return { ...w, service, said, push, seen, runTo, unseenRows };
   }
 
-  /** The studio answers agent-front: in front (true), not (false), or not at all (null). */
-  const front = (studio: FakeSocket, answer: boolean | null) => {
+  /**
+   * The studio answers agent-front: in front (true), not (false), or not at all (null); `here`, whether
+   * you used it lately (the web's presence.ts; left out, as a studio from before it answers).
+   */
+  const front = (studio: FakeSocket, answer: boolean | null, here?: boolean, first?: () => void) => {
     const plain = studio.answer;
-    studio.answer = (msg) =>
-      msg.type === 'agent-front' ? (answer === null ? null : { ok: true, front: answer }) : (plain?.(msg) ?? null);
+    studio.answer = (msg) => {
+      if (msg.type !== 'agent-front') return plain?.(msg) ?? null;
+      first?.();
+      if (answer === null) return null;
+      return here === undefined ? { ok: true, front: answer } : { ok: true, front: answer, here };
+    };
   };
 
   it('answers a device’s own notices: its key, its mode, its subscription and its unseen count', async () => {
@@ -758,47 +794,108 @@ describe('the routes, and the notices a device gets', () => {
     expect((await w.push('GET')).json()).toMatchObject({ mode: 'off' });
   });
 
-  it('only tells the device that asked', async () => {
+  it('tells every device with notices on, whichever asked, each by its own mode', async () => {
     const w = await world();
     const phone = await w.admit(w.token);
-    w.studio(phone.token, w.s.id, 'phone');
-    const d = device();
-    await w.push('PUT', { mode: 'every', subscription: d.subscription }, phone.token);
-    const job = await w.runTo('done', 120_000);
-    expect(w.service.calls).toEqual([]);
-    // its reply waits to be read on every device, but only the asker's badge counts it
-    expect(w.unseenRows()).toEqual([{ job, device: w.device.id, project: w.s.id }]);
-    expect((await w.push('GET', undefined, phone.token)).json()).toMatchObject({ unseen: 0 });
+    const pad = await w.admit(w.token, 'Tablet');
+    const onPhone = w.studio(phone.token, w.s.id, 'phone');
+    front(w.desk, true, false);
+    front(onPhone, false, false);
+    const p = device('https://fcm.googleapis.com/fcm/send/phone');
+    const t = device('https://fcm.googleapis.com/fcm/send/pad');
+    await w.push('PUT', { mode: 'every', subscription: p.subscription }, phone.token);
+    await w.push('PUT', { mode: 'long', subscription: t.subscription }, pad.token);
+    // asked on the desk (which has no notices on), a short reply: the phone is told; Long runs, not the pad
+    const job = await w.runTo('done', 5_000);
+    expect(w.service.calls.map((c) => c.url)).toEqual([p.subscription.endpoint]);
+    expect(p.read((w.service.calls[0] as Call).body)).toEqual({
+      title: 'HO[LO] Desk',
+      body: 'Song: a reply is ready.',
+      project: w.s.id,
+      job,
+      unseen: 1,
+    });
+    expect(w.said).toContain('A notice went to Phone');
+    // a long one: both, each its own copy, the badge counting every unseen reply
+    await w.runTo('done', LONG_MS + 5_000);
+    expect(
+      w.service.calls
+        .slice(1)
+        .map((c) => c.url)
+        .sort(),
+    ).toEqual([p.subscription.endpoint, t.subscription.endpoint].sort());
+    for (const c of w.service.calls.slice(1)) {
+      const reader = c.url === p.subscription.endpoint ? p : t;
+      expect(reader.read(c.body)).toMatchObject({ body: 'Song: a reply is ready.', unseen: 2 });
+    }
+    // each one's badge counts the replies whichever device asked, one without notices none
+    expect((await w.push('GET', undefined, phone.token)).json()).toMatchObject({ unseen: 2 });
+    expect((await w.push('GET', undefined, pad.token)).json()).toMatchObject({ unseen: 2 });
+    expect((await w.push('GET')).json()).toMatchObject({ unseen: 0 });
+    // a wait for the desk's OK: only the desk can give it, so the others hear where
+    await w.runTo('awaiting', 2_000);
+    const waits = w.service.calls.slice(3);
+    expect(waits.length).toBe(2);
+    for (const c of waits) {
+      const reader = c.url === p.subscription.endpoint ? p : t;
+      expect(reader.read(c.body).body).toBe('Song: it needs your OK on Desk to go on.');
+    }
   });
 
-  it('holds the notice back while HO[LO] is in front on that device, and only then', async () => {
+  it('holds every notice back while you’re at one of your devices, and only then', async () => {
     const w = await world();
+    const phone = await w.admit(w.token);
+    const onPhone = w.studio(phone.token, w.s.id, 'phone');
     const d = device();
     await w.push('PUT', { mode: 'every', subscription: d.subscription });
-    // in view, and says so: nothing sent (it's still unseen until the page shows it)
-    front(w.desk, true);
+    const p = device('https://fcm.googleapis.com/fcm/send/phone');
+    await w.push('PUT', { mode: 'every', subscription: p.subscription }, phone.token);
+    front(onPhone, false, false);
+    // at the desk (in view, used lately): no device is told (it's still unseen until the page shows it)
+    front(w.desk, true, true);
     const held = await w.runTo('done');
     expect(w.service.calls).toEqual([]);
     expect(w.unseenRows().map((r) => r.job)).toEqual([held]);
     expect(w.desk.got('agent-front').length).toBe(1);
-    // in view, says it isn't (its page went to the background as it was asked)
-    front(w.desk, false);
+    // the desk in view but left alone (you walked away from it): both are told, the desk too
+    front(w.desk, true, false);
     await w.runTo('done');
-    expect(w.service.calls.length).toBe(1);
-    // says it's in view, but its page is frozen and can't answer
-    front(w.desk, null);
+    expect(w.service.calls.map((c) => c.url).sort()).toEqual([d.subscription.endpoint, p.subscription.endpoint].sort());
+    // at the phone, though the desk asked: nobody is told, the desk neither
+    front(onPhone, true, true);
     await w.runTo('done');
     expect(w.service.calls.length).toBe(2);
-    // hidden: not asked at all
+    front(onPhone, false, false);
+    // a studio from before `here` says only that it's in view: it holds back its own device's notice,
+    // as it did, and no other's (left open for days, it doesn't keep the phone from hearing)
     front(w.desk, true);
+    await w.runTo('done');
+    expect(w.service.calls.map((c) => c.url).slice(2)).toEqual([p.subscription.endpoint]);
+    // in view, but its page is frozen and can't answer
+    front(w.desk, null);
+    await w.runTo('done');
+    expect(w.service.calls.length).toBe(5);
+    // hidden: not asked at all
+    front(w.desk, true, true);
     const asked = w.desk.got('agent-front').length;
     w.desk.say({
       type: 'state',
       state: { project: w.s.id, revision: 0, tick: 0, selection: { track: null, regions: [], notes: 0 }, hidden: true },
     });
     await w.runTo('done');
-    expect(w.service.calls.length).toBe(3);
+    expect(w.service.calls.length).toBe(7);
     expect(w.desk.got('agent-front').length).toBe(asked);
+  });
+
+  it('tells nobody of a reply read as it looked (you came back to a device)', async () => {
+    const w = await world();
+    const d = device();
+    await w.push('PUT', { mode: 'every', subscription: d.subscription });
+    // the desk, asked whether you're there, has just shown the reply to you
+    front(w.desk, true, false, () => w.services.jobs.seen(w.s.id));
+    await w.runTo('done');
+    expect(w.service.calls).toEqual([]);
+    expect(w.unseenRows()).toEqual([]);
   });
 
   it('lets a subscription the push service says is gone go; any other failure changes nothing', async () => {

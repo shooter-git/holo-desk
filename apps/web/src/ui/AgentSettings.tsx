@@ -1112,7 +1112,7 @@ function Notices() {
     supportHint(support) ??
     (mode === 'off'
       ? null
-      : 'On this device, while HO[LO] isn’t in front: when a reply is ready (Long runs: one that took over a minute) or the agent needs your OK, and when a bounce the host made for this device is done.');
+      : 'On this device, while you’re at none of your devices (none has HO[LO] in front and used in the last two minutes): when a reply is ready, whichever device asked (Long runs: one that took over a minute), or the agent needs your OK. And when a bounce the host made for this device is done, while HO[LO] isn’t in front here.');
   return (
     <div className="vstack agent-notices">
       <div className="seg">

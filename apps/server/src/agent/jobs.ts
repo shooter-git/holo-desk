@@ -764,10 +764,10 @@ export class Jobs implements AgentHooks {
     // (its run saves no more: a studio back on it is at the song as it is, read as saved; an ended
     // job, kept a while, holds no songs)
     if (job.away) job.away.recent = [];
-    // its reply waits until a device shows the song's conversation: every device's dot, the asker's
-    // badge (kept before the studio showing it can say it's seen it). One stopped leaves none to read;
-    // one whose song went to the bin as it worked has nowhere to be read: the dot the studios just took
-    // for it (told how it ended, above) goes
+    // its reply waits until a device shows the song's conversation to you: every device's dot, and the
+    // badge of each with notices on (kept before the studio showing it can say it's seen it). One
+    // stopped leaves none to read; one whose song went to the bin as it worked has nowhere to be read:
+    // the dot the studios just took for it (told how it ended, above) goes
     if (job.view.state !== 'cancelled') {
       if (this.o.store.row(job.view.project))
         this.o.agentStore.addUnseen(job.view.id, job.view.device, job.view.project, job.view.finished ?? Date.now());

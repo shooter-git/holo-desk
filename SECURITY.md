@@ -148,15 +148,17 @@ keeps it to the open song:
 ## Notices outside HO[LO]
 
 A device allowed to use the agent can turn on **Tell me outside HO[LO]** in Settings › Agent (Off by
-default, per device). Then, when a request that device asked ends, or stops to ask for its OK, while
-HO[LO] isn't in front on it, the host sends it a notice through its browser's push service (Web Push).
-See `apps/server/src/agent/push.ts`. The same goes for a bounce the host made for that device
+default, per device). Then, when a request ends, or stops to ask for its OK, whichever allowed device
+asked, while you're at none of your devices (no studio on an allowed device has HO[LO] in front and
+used in the last two minutes), the host sends it a notice through its browser's push service (Web
+Push). See `apps/server/src/agent/push.ts`. The same goes for a bounce the host made for that device
 (Settings › Audio, Bounce on), done or failed, while the agent is on: to say whom to tell, the device
 sends its agent token with its request for the bounce, as it does with every request to the agent.
 
 - **What is sent.** About 200 bytes: "HO[LO] Desk", the song's name and what happened ("a reply is
-  ready", "it needs your OK to go on", "the request stopped"), the song's and the turn's ids, and how
-  many replies are unseen. For a bounce: the name it was bounced under (the song's, cut to 60
+  ready", "it needs your OK to go on", "the request stopped"; to a device other than the one that
+  asked, a wait for an OK also names the device that asked, as you named it when you allowed it),
+  the song's and the turn's ids, and how many replies are unseen. For a bounce: the name it was bounced under (the song's, cut to 60
   characters), "the bounce is ready" with its length or "the bounce failed", and the song's id.
   Never the request, the reply, why a bounce failed, or anything from the song. It's encrypted end
   to end for that device (RFC 8291, aes128gcm, a new key pair and salt each time): only the browser

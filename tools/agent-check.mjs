@@ -786,13 +786,11 @@ const SCENARIOS = {
       await desk.clock.fastForward('02:05');
       await sign('A reply is waiting on this song').waitFor({ timeout: 30_000 });
       await desk.locator('.talk-page .reply', { hasText: 'Added a pad' }).waitFor();
-      const scrolls = await desk
-        .locator('.talk-page .reply', { hasText: 'Added a pad' })
-        .evaluate((el) => {
-          for (let p = el.parentElement; p; p = p.parentElement)
-            if (/auto|scroll/.test(getComputedStyle(p).overflowY) && p.scrollTop > 0) return true;
-          return false;
-        });
+      const scrolls = await desk.locator('.talk-page .reply', { hasText: 'Added a pad' }).evaluate((el) => {
+        for (let p = el.parentElement; p; p = p.parentElement)
+          if (/auto|scroll/.test(getComputedStyle(p).overflowY) && p.scrollTop > 0) return true;
+        return false;
+      });
       if (!scrolls) throw new Error('the long reply never made its conversation scroll');
       await waiting.first().waitFor();
 

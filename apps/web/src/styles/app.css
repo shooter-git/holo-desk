@@ -2639,10 +2639,11 @@ a.btn {
     grid-row: 7;
   }
 
-  /* Too short for a strip whole (a phone on its side, an editor pane dragged small): the row is two
-     screens. Its foot, the fader with the level, the buttons and the name, fills one, and the row
-     opens on it; the slots, the output and the pan are above, a scroll away, the pan's edge showing.
-     The slots are all laid out there (nothing scrolls inside what scrolls). */
+  /* Too short for a strip whole (an editor pane dragged small; a phone on its side has rows instead,
+     .mixer.rows below): the row is two screens. Its foot, the fader with the level, the buttons and
+     the name, fills one, and the row opens on it; the slots, the output and the pan are above, a
+     scroll away, the pan's edge showing. The slots are all laid out there (nothing scrolls inside
+     what scrolls). */
   .mixer[data-short],
   .inspector-strips[data-short] {
     --fader-min: max(96px, calc(var(--strips-h) - var(--strip-foot)));
@@ -3176,6 +3177,254 @@ a.btn {
 
 .pan-readout {
   font-size: 10px;
+}
+
+/* A phone on its side (Mixer.tsx): the mixer is a list, a row per strip, each fader lying down with
+   the row's width for its travel. The list scrolls up and down, and nothing in it scrolls sideways:
+   a finger's up and down swipe scrolls it from wherever it starts, a fader, a knob or a send included,
+   and those answer to sideways alone (slop.ts). Every row has the same columns, so the faders line up
+   and a level's place says the same on each. A row's FX button opens its slots under it. */
+.mixer.rows {
+  --row-name: 100px;
+  --row-chips: 66px;
+  --row-more: 54px;
+  display: flex;
+  flex-direction: column;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+@media (pointer: coarse) {
+  .mixer.rows {
+    --row-chips: 108px;
+    --row-more: 64px;
+  }
+}
+
+.mixer.rows > .strip,
+.mixer.rows > .stack-tab {
+  display: grid;
+  grid-template-columns: var(--row-name) var(--row-chips) 34px minmax(0, 1fr) 52px var(--row-more);
+  grid-template-rows: auto;
+  grid-template-areas:
+    "name chips pan fader level more"
+    "open open open open open open";
+  grid-row: auto;
+  align-items: center;
+  justify-items: stretch;
+  column-gap: 8px;
+  row-gap: 0;
+  flex: none;
+  width: auto;
+  min-height: 38px;
+  padding: 4px 10px 4px 8px;
+  border-right: 0;
+  border-bottom: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 var(--hi);
+}
+
+@media (pointer: coarse) {
+  .mixer.rows > .strip,
+  .mixer.rows > .stack-tab {
+    min-height: 48px;
+  }
+}
+
+/* (a stack's tracks, under its header: its colour down their left edge) */
+.mixer.rows > .strip.in-stack {
+  --row-name: 94px;
+  padding-left: 14px;
+  box-shadow:
+    inset 3px 0 0 color-mix(in srgb, var(--stack, #7c8a99) 70%, transparent),
+    inset 0 1px 0 var(--hi);
+}
+
+/* Stereo Out pinned (View): at the list's foot, the rows scrolling by over it */
+.mixer.rows > .strip.pinned {
+  position: sticky;
+  top: auto;
+  bottom: 0;
+  left: auto;
+  border-top: 1px solid var(--line-3);
+  box-shadow:
+    inset 0 1px 0 var(--hi),
+    0 -8px 16px rgba(0, 0, 0, 0.45);
+}
+
+.mixer.rows .strip-name,
+.mixer.rows .stack-tab-head {
+  grid-area: name;
+}
+
+.mixer.rows .strip-chips,
+.mixer.rows .stack-tab-chips {
+  grid-area: chips;
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: 3px;
+}
+
+.mixer.rows .strip-pan {
+  grid-area: pan;
+}
+
+.mixer.rows .strip-fader,
+.mixer.rows .stack-tab-fader {
+  grid-area: fader;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  min-height: 0;
+  overflow: visible;
+}
+
+.mixer.rows .strip-fader .meter-canvas {
+  margin: 0 13px;
+}
+
+.mixer.rows .db-readout {
+  grid-area: level;
+  align-self: center;
+  font-size: 10.5px;
+}
+
+.mixer.rows .strip-more {
+  grid-area: more;
+}
+
+.mixer.rows .strip-open {
+  grid-area: open;
+}
+
+.mixer.rows .strip-name {
+  font-size: 12px;
+}
+
+/* (the buttons keep their size, whatever the row's column for them: an inactive track has one) */
+.mixer.rows .strip-chips .chip,
+.mixer.rows .stack-tab-chips .chip {
+  flex: none;
+  min-width: 20px;
+  padding: 0 4px;
+}
+
+@media (pointer: coarse) {
+  .mixer.rows .strip-name {
+    padding: 7px 4px;
+    font-size: 12.5px;
+  }
+  .mixer.rows .strip-chips .chip,
+  .mixer.rows .stack-tab-chips .chip {
+    min-width: 34px;
+    height: 32px;
+  }
+  .mixer.rows .db-readout {
+    height: 22px;
+    font-size: 11.5px;
+    line-height: 22px;
+  }
+}
+
+.mixer.rows .strip .knob,
+.mixer.rows .strip .fader,
+.mixer.rows .stack-tab .fader,
+.mixer.rows .strip .slot.drag {
+  touch-action: pan-y;
+}
+
+/* a stack's header row: its arrow and name where the tracks' names are, its level in line with theirs */
+.mixer.rows > .stack-tab {
+  padding-left: 5px;
+  background: linear-gradient(180deg, #23282f, #1a1d22);
+}
+
+.mixer.rows .stack-tab-head {
+  flex-direction: row;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.mixer.rows .stack-tab-name {
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+  writing-mode: horizontal-tb;
+  transform: none;
+  font-size: 12.5px;
+}
+
+/* the FX button: how many plugins the row has, and its slots opened (or folded) under it */
+.mixer.rows .strip-more {
+  justify-self: stretch;
+  gap: 2px;
+  padding: 0 4px;
+  white-space: nowrap;
+}
+
+.mixer.rows .strip-more svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+}
+
+.mixer.rows .strip-more.none {
+  background: transparent;
+  color: var(--text-3);
+}
+
+.mixer.rows .strip-more.on {
+  border-color: rgb(var(--accent-rgb) / 0.35);
+  background: rgb(var(--accent-rgb) / 0.14);
+  color: var(--accent);
+}
+
+/* A row's slots, opened under it across the row's width: each kind a line of its own where the next
+   doesn't fit beside it, the slots side by side (nothing scrolls inside the list) */
+.mixer.rows .strip-open {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 8px 18px;
+  min-height: 0;
+  margin: 4px -10px -4px -8px;
+  padding: 8px 10px 10px 14px;
+  overflow: visible;
+  border-top: 1px solid var(--line);
+  background: #15181c;
+  box-shadow: inset 3px 0 0 rgb(var(--accent-rgb) / 0.6);
+}
+
+.mixer.rows > .strip.in-stack .strip-open {
+  margin-left: -14px;
+}
+
+.mixer.rows .strip-open .section {
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.mixer.rows .strip-open .slot {
+  flex: none;
+  width: 96px;
+}
+
+.mixer.rows .strip-open .slot.instrument {
+  width: 150px;
+}
+
+.mixer.rows .strip-open .slot.send {
+  width: 130px;
+}
+
+.mixer.rows .strip-open .strip-output {
+  flex: none;
+  width: 150px;
 }
 
 /* ---------- side panels ---------- */

@@ -390,8 +390,33 @@ function problems() {
   const undos = [...document.querySelectorAll('button[aria-label="Undo"]')].filter(shown);
   if (undos.length > 1) out.push(`undo and redo are on screen ${undos.length} times: ${undos.map(name).join(', ')}`);
 
-  // the mixer: every strip's rows start at the same height, and a fader has its travel
-  for (const mixer of document.querySelectorAll('.mixer')) {
+  // the mixer: every strip's rows start at the same height, and a fader has its travel. On a phone on
+  // its side it's a list of rows instead: every row's fader starts and ends at the same place, has its
+  // travel, and nothing in the list is wider than it (it scrolls up and down only)
+  for (const mixer of document.querySelectorAll('.mixer.rows')) {
+    if (!shown(mixer)) continue;
+    const faders = [...mixer.querySelectorAll(':scope > * .strip-fader, :scope > * .stack-tab-fader')].map((f) =>
+      f.getBoundingClientRect(),
+    );
+    for (const [edge, at] of [
+      ['left', (r) => r.left],
+      ['right', (r) => r.right],
+    ]) {
+      const xs = faders.map(at);
+      if (xs.length && Math.max(...xs) - Math.min(...xs) > 1)
+        out.push(
+          `the mixer’s rows don’t line up at their faders’ ${edge} (${Math.round(Math.max(...xs) - Math.min(...xs))} px apart)`,
+        );
+    }
+    const short = faders.map((r) => r.width).filter((w) => w < 95);
+    if (short.length)
+      out.push(
+        `${short.length} of the mixer’s faders have ${Math.round(Math.min(...short))} px of travel (96 at least)`,
+      );
+    if (mixer.scrollWidth > mixer.clientWidth + 1)
+      out.push(`the mixer’s rows are wider than the list (${mixer.scrollWidth} px in ${mixer.clientWidth})`);
+  }
+  for (const mixer of document.querySelectorAll('.mixer:not(.rows)')) {
     if (!shown(mixer)) continue;
     const strips = [...mixer.querySelectorAll(':scope > .strip')];
     for (const part of ['.strip-pan', '.db-readout', '.strip-fader', '.strip-chips', '.strip-name']) {
@@ -1947,6 +1972,12 @@ function commands(page, layout, press, agentOn = false) {
     async () => {
       await mixer();
       await page.waitForTimeout(300);
+      // (a phone on its side has rows, their slots folded away: the first row's FX opens its own,
+      // before the sheet comes up over the rows' ends)
+      if (layout === 'phone-landscape') {
+        await press(page.locator('.mixer.rows .strip-more:not(.none)').first());
+        await page.waitForTimeout(300);
+      }
       await open();
       await page.waitForTimeout(300);
       await page.evaluate(() => {
@@ -1955,7 +1986,6 @@ function commands(page, layout, press, agentOn = false) {
           const r = el.getBoundingClientRect();
           return r.width > 0 && r.right < sheet;
         });
-        // (a phone on its side shows the strips' foot: their slots are scrolled up out of sight)
         slot?.scrollIntoView({ block: 'center' });
         slot?.setAttribute('data-ui-check', 'slot');
       });

@@ -89,7 +89,8 @@ libraries HO[LO] downloads when you ask for them, and you can import your own. W
 
 The studio isn't a cut-down "mobile version" on a phone: it's all there, rearranged for a small screen
 and a finger. Tracks, the Piano Roll, the score, the mixer, the Library, and a keyboard and drum pads to
-play.
+play. Held sideways, the mixer is a list: a row for each track with its fader lying across the screen,
+and its plugins, sends and output a tap away under it.
 
 <p align="center"><img src="docs/images/phone.jpg" width="820" alt="HO[LO] Desk on a phone: the tracks, the Piano Roll and the touch keyboard"></p>
 

@@ -74,6 +74,12 @@ export interface Shelf {
   unsaved(project: string): Promise<Unsaved | undefined>;
   keepUnsaved(unsaved: Unsaved): Promise<void>;
   dropUnsaved(project: string): Promise<void>;
+  /** Read both unsaved changes and kept history in a single transaction when supported. */
+  readBoth?(project: string): Promise<{ unsaved: Unsaved | null; kept: Kept | null }>;
+  /** Delete multiple kept histories in a single transaction when supported. */
+  dropMany?(projects: string[]): Promise<void>;
+  /** Clear all kept histories, unsaved changes, and steps when supported. */
+  clear?(): Promise<void>;
 }
 
 /** What of the studio's state is kept. */
@@ -174,9 +180,10 @@ function sameKeep(a: Keep, b: Keep | undefined): boolean {
 }
 
 /**
- * Keeps the open song as it changes: a moment after a change, and at once when the page is hidden.
- * Nothing kept (no database, a full or refused one) is never an error: what wasn't kept just isn't
- * there after a reload, as before.
+ * Keeps the open song as it changes: debounced after a change (paused during drags/gestures), and at
+ * once when flushed (e.g. pagehide, visibilitychange, or before switching songs). Nothing kept (no
+ * database, a full or refused one) is never an error: what wasn't kept just isn't there after a
+ * reload, as before.
  */
 export class Keeper {
   private readonly shelf: Shelf | null;
@@ -188,18 +195,39 @@ export class Keeper {
   private readonly waiting = new Map<string, Keep>();
   /** The songs whose unsaved changes are kept, as far as this page knows. */
   private readonly unsavedKept = new Set<string>();
+  /** The songs known to already have a kept history record, avoiding redundant `list()` scans. */
+  private readonly knownKept = new Set<string>();
   /** The songs being opened: their state isn't kept until what was kept of them is read. */
   private readonly opening = new Map<string, number>();
+  private gesturing = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private writing: Promise<void> = Promise.resolve();
   /** When the last history was kept: each one after is later, so the oldest is always the one to go. */
   private clock = 0;
 
   /** `made`: the fingerprint of the code that makes the songs (kept with each). */
-  constructor(shelf: Shelf | null, { made = '', delay = 100 }: { made?: string; delay?: number } = {}) {
+  constructor(shelf: Shelf | null, { made = '', delay = 250 }: { made?: string; delay?: number } = {}) {
     this.shelf = shelf;
     this.made = made;
     this.delay = delay;
+  }
+
+  /**
+   * Pause debounced writes during an active gesture (fader/knob/region drag) to avoid mid-drag
+   * structured-clone hitches; resume scheduling when the gesture ends. `flush()` / `flushNow()`
+   * still writes immediately even while gesturing.
+   */
+  setGesturing(active: boolean): void {
+    if (this.gesturing === active) return;
+    this.gesturing = active;
+    if (active) {
+      if (this.timer !== null) {
+        clearTimeout(this.timer);
+        this.timer = null;
+      }
+    } else if (this.waiting.size) {
+      this.schedule();
+    }
   }
 
   /** The studio's state changed (or a song left behind was saved): what's new of it is kept soon. */
@@ -215,7 +243,16 @@ export class Keeper {
     }
     this.last.set(id, keep);
     this.waiting.set(id, keep);
-    this.timer ??= setTimeout(() => void this.flush(), this.delay);
+    this.schedule();
+  }
+
+  private schedule(): void {
+    if (this.gesturing || !this.waiting.size) return;
+    if (this.timer !== null) clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      void this.flush();
+    }, this.delay);
   }
 
   private toWrite(s: Keepable): Keep | null {
@@ -228,7 +265,7 @@ export class Keeper {
     return id && this.unsavedKept.has(id) ? { kind: 'saved', project: id } : null;
   }
 
-  /** Keep what's waiting now. Resolves once it's kept (or couldn't be). */
+  /** Keep what's waiting now, even while gesturing. Resolves once it's kept (or couldn't be). */
   flush(): Promise<void> {
     if (this.timer !== null) {
       clearTimeout(this.timer);
@@ -250,13 +287,31 @@ export class Keeper {
     return this.writing;
   }
 
+  /** Immediate crash-safe flush (pagehide / visibilitychange / song switch), even mid-gesture. */
+  flushNow(): Promise<void> {
+    return this.flush();
+  }
+
   private async write(shelf: Shelf, k: Keep): Promise<void> {
     switch (k.kind) {
-      case 'history':
-        this.unsavedKept.delete(k.kept.project);
+      case 'history': {
+        const project = k.kept.project;
+        this.unsavedKept.delete(project);
         await shelf.put(k.kept);
-        for (const id of overflow(await shelf.list())) if (id !== k.kept.project) await shelf.delete(id);
+        if (!this.knownKept.has(project)) {
+          const entries = await shelf.list();
+          const drop = overflow(entries).filter((id) => id !== project);
+          if (drop.length) {
+            if (shelf.dropMany) await shelf.dropMany(drop);
+            else for (const id of drop) await shelf.delete(id);
+          }
+          const dropped = new Set(drop);
+          this.knownKept.clear();
+          for (const e of entries) if (!dropped.has(e.project)) this.knownKept.add(e.project);
+          this.knownKept.add(project);
+        }
         return;
+      }
       case 'unsaved':
         this.unsavedKept.add(k.unsaved.project);
         await shelf.keepUnsaved(k.unsaved);
@@ -294,14 +349,28 @@ export class Keeper {
     await this.flush();
     const id = project.id;
     try {
+      let kept: Kept | undefined;
       if (discard) {
         this.unsavedKept.delete(id);
         await shelf.dropUnsaved(id);
+        kept = await shelf.get(id);
+      } else if (shelf.readBoth) {
+        const both = await shelf.readBoth(id);
+        if (both.unsaved) {
+          const back = await this.resolveUnsaved(shelf, project, both.unsaved);
+          if (back) return back;
+        }
+        kept = both.kept ?? undefined;
       } else {
-        const back = await this.unsavedBack(shelf, project);
-        if (back) return back;
+        const u = await shelf.unsaved(id);
+        if (u) {
+          const back = await this.resolveUnsaved(shelf, project, u);
+          if (back) return back;
+        }
+        kept = await shelf.get(id);
       }
-      const h = restorable(await shelf.get(id), project, this.made);
+      if (kept) this.knownKept.add(id);
+      const h = restorable(kept, project, this.made);
       if (!h) return null;
       this.last.set(id, {
         kind: 'history',
@@ -314,10 +383,9 @@ export class Keeper {
   }
 
   /** The song's kept changes, as it opens with them (null: none, or the host has them already). */
-  private async unsavedBack(shelf: Shelf, project: Project): Promise<Restored | null> {
+  private async resolveUnsaved(shelf: Shelf, project: Project, u: Unsaved): Promise<Restored | null> {
     const id = project.id;
-    const u = await shelf.unsaved(id);
-    if (!u || u.project !== id) return null;
+    if (u.project !== id) return null;
     this.unsavedKept.add(id);
     const sameCode = u.made === this.made;
     let song: Project;
@@ -348,12 +416,153 @@ export class Keeper {
 // ---- the browser's database ----
 
 const DB = 'holo-undo';
+const DB_VERSION = 3;
 const SONGS = 'songs';
 const UNSAVED = 'unsaved';
+const STEPS = 'steps';
 
-function opened(): Promise<IDBDatabase> {
+interface StoredStep {
+  project: string;
+  id: string;
+  step: Step;
+}
+
+interface StoredKeptRefs {
+  project: string;
+  revision: number;
+  undoRefs: string[];
+  redoRefs: string[];
+  kept: number;
+  made: string;
+}
+
+interface StoredUnsavedRefs {
+  project: string;
+  base: number;
+  song: Project;
+  undoRefs: string[];
+  redoRefs: string[];
+  kept: number;
+  made: string;
+}
+
+type StoredKept = StoredKeptRefs | Kept;
+type StoredUnsaved = StoredUnsavedRefs | Unsaved;
+
+const stepIds = new WeakMap<Step, string>();
+let nextStepSeq = 1;
+const stepRunPrefix = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}_`;
+
+function stepIdOf(step: Step): string {
+  let id = stepIds.get(step);
+  if (!id) {
+    id = `${stepRunPrefix}${nextStepSeq++}`;
+    stepIds.set(step, id);
+  }
+  return id;
+}
+
+function isKeptRefs(record: StoredKept): record is StoredKeptRefs {
+  return Array.isArray((record as StoredKeptRefs).undoRefs) && Array.isArray((record as StoredKeptRefs).redoRefs);
+}
+
+function isUnsavedRefs(record: StoredUnsaved): record is StoredUnsavedRefs {
+  return Array.isArray((record as StoredUnsavedRefs).undoRefs) && Array.isArray((record as StoredUnsavedRefs).redoRefs);
+}
+
+function indexStepRows(rows: StoredStep[]): { byId: Map<string, Step>; ids: Set<string> } {
+  const byId = new Map<string, Step>();
+  const ids = new Set<string>();
+  for (const row of rows) {
+    stepIds.set(row.step, row.id);
+    byId.set(row.id, row.step);
+    ids.add(row.id);
+  }
+  return { byId, ids };
+}
+
+function resolveRefs(refs: string[], byId: Map<string, Step>): Step[] | null {
+  const out: Step[] = new Array(refs.length);
+  for (let i = 0; i < refs.length; i++) {
+    const step = byId.get(refs[i] as string);
+    if (!step) return null;
+    out[i] = step;
+  }
+  return out;
+}
+
+function hydrateKept(raw: StoredKept | undefined, byId: Map<string, Step>): Kept | undefined {
+  if (!raw) return undefined;
+  if (!isKeptRefs(raw)) return raw;
+  const undo = resolveRefs(raw.undoRefs, byId);
+  const redo = resolveRefs(raw.redoRefs, byId);
+  if (!undo || !redo) return undefined;
+  return {
+    project: raw.project,
+    revision: raw.revision,
+    undo,
+    redo,
+    kept: raw.kept,
+    made: raw.made,
+  };
+}
+
+function hydrateUnsaved(raw: StoredUnsaved | undefined, byId: Map<string, Step>): Unsaved | undefined {
+  if (!raw) return undefined;
+  if (!isUnsavedRefs(raw)) return raw;
+  const undo = resolveRefs(raw.undoRefs, byId);
+  const redo = resolveRefs(raw.redoRefs, byId);
+  return {
+    project: raw.project,
+    base: raw.base,
+    song: raw.song,
+    undo: undo && redo ? undo : [],
+    redo: undo && redo ? redo : [],
+    kept: raw.kept,
+    made: raw.made,
+  };
+}
+
+function collectRefs(
+  undo: Step[],
+  redo: Step[],
+  known: ReadonlySet<string> | undefined,
+): { undoRefs: string[]; redoRefs: string[]; activeIds: Set<string>; toWrite: Map<string, Step> } {
+  const undoRefs: string[] = new Array(undo.length);
+  const redoRefs: string[] = new Array(redo.length);
+  const activeIds = new Set<string>();
+  const toWrite = new Map<string, Step>();
+  for (let i = 0; i < undo.length; i++) {
+    const step = undo[i] as Step;
+    const id = stepIdOf(step);
+    undoRefs[i] = id;
+    activeIds.add(id);
+    if (!known?.has(id) && !toWrite.has(id)) toWrite.set(id, step);
+  }
+  for (let i = 0; i < redo.length; i++) {
+    const step = redo[i] as Step;
+    const id = stepIdOf(step);
+    redoRefs[i] = id;
+    activeIds.add(id);
+    if (!known?.has(id) && !toWrite.has(id)) toWrite.set(id, step);
+  }
+  return { undoRefs, redoRefs, activeIds, toWrite };
+}
+
+function pruneStepsByCursor(stepsStore: IDBObjectStore, project: string, keepIds: ReadonlySet<string>): void {
+  const req = stepsStore.index('byProject').openKeyCursor(project);
+  req.onsuccess = () => {
+    const c = req.result;
+    if (!c) return;
+    const pk = c.primaryKey as [string, string];
+    if (!keepIds.has(pk[1])) stepsStore.delete(pk);
+    c.continue();
+  };
+}
+
+function opened(idb: IDBFactory = indexedDB): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB, 2);
+    const req = idb.open(DB, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(SONGS)) {
@@ -362,6 +571,11 @@ function opened(): Promise<IDBDatabase> {
       }
       // (a song's changes not saved yet: kept apart, so making room for histories never lets them go)
       if (!db.objectStoreNames.contains(UNSAVED)) db.createObjectStore(UNSAVED, { keyPath: 'project' });
+      // (individual undo/redo steps stored incrementally so writes only clone newly added steps)
+      if (!db.objectStoreNames.contains(STEPS)) {
+        const steps = db.createObjectStore(STEPS, { keyPath: ['project', 'id'] });
+        steps.createIndex('byProject', 'project');
+      }
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -369,21 +583,26 @@ function opened(): Promise<IDBDatabase> {
   });
 }
 
-/** Requests in one transaction: the last one's result, once the transaction is done. */
-function within<T>(
+/** Run requests inside a single transaction, resolving with `readResult()` once the transaction completes. */
+function runTx<T>(
   db: IDBDatabase,
   stores: string[],
   mode: IDBTransactionMode,
-  make: (store: (name: string) => IDBObjectStore) => IDBRequest<T>,
+  run: (store: (name: string) => IDBObjectStore) => () => T,
 ): Promise<T> {
   return new Promise((resolve, reject) => {
-    let req: IDBRequest<T>;
     try {
       const tx = db.transaction(stores, mode);
-      req = make((name) => tx.objectStore(name));
-      tx.oncomplete = () => resolve(req.result);
+      const readResult = run((name) => tx.objectStore(name));
+      tx.oncomplete = () => {
+        try {
+          resolve(readResult());
+        } catch (err) {
+          reject(err);
+        }
+      };
       tx.onabort = () => reject(tx.error ?? new Error('Aborted'));
-      tx.onerror = () => reject(tx.error ?? req.error);
+      tx.onerror = () => reject(tx.error ?? new Error('Transaction error'));
     } catch (err) {
       // (a song that can't be cloned throws as it's put)
       reject(err);
@@ -391,65 +610,237 @@ function within<T>(
   });
 }
 
-/** The browser's database as a shelf, or null where there's none (a private window may refuse it). */
-export function browserShelf(): Shelf | null {
-  if (typeof indexedDB === 'undefined') return null;
-  let db: Promise<IDBDatabase> | null = null;
-  const connect = (): Promise<IDBDatabase> => {
-    db ??= opened().then(
+/** IndexedDB-backed shelf with incremental per-step storage and single-transaction batch operations. */
+export class IdbShelf implements Shelf {
+  private readonly openDb: () => Promise<IDBDatabase>;
+  private db: Promise<IDBDatabase> | null = null;
+  /** Step IDs known to exist in `steps` for each project. */
+  private readonly persisted = new Map<string, Set<string>>();
+  /** Projects whose `persisted` set is a complete snapshot of `steps` in IDB. */
+  private readonly persistedFull = new Set<string>();
+
+  constructor(openDb: () => Promise<IDBDatabase> = () => opened()) {
+    this.openDb = openDb;
+  }
+
+  private connect(): Promise<IDBDatabase> {
+    this.db ??= this.openDb().then(
       (d) => {
         // a newer page that changes the database's shape: this one lets it go
         d.onversionchange = () => {
           d.close();
-          db = null;
+          this.db = null;
+          this.persisted.clear();
+          this.persistedFull.clear();
         };
         return d;
       },
       (err) => {
-        db = null;
+        this.db = null;
         throw err;
       },
     );
-    return db;
-  };
-  return {
-    async get(project) {
-      return (await within(await connect(), [SONGS], 'readonly', (s) => s(SONGS).get(project))) as Kept | undefined;
-    },
-    async put(kept) {
-      await within(await connect(), [SONGS, UNSAVED], 'readwrite', (s) => {
-        s(UNSAVED).delete(kept.project);
-        return s(SONGS).put(kept);
-      });
-    },
-    async delete(project) {
-      await within(await connect(), [SONGS], 'readwrite', (s) => s(SONGS).delete(project));
-    },
-    async list() {
-      const d = await connect();
-      return new Promise((resolve, reject) => {
-        const out: { project: string; kept: number }[] = [];
-        // the index's keys alone: no history is read to list them
-        const req = d.transaction(SONGS, 'readonly').objectStore(SONGS).index('kept').openKeyCursor();
-        req.onsuccess = () => {
-          const c = req.result;
-          if (!c) return resolve(out);
-          out.push({ project: String(c.primaryKey), kept: Number(c.key) });
-          c.continue();
+    return this.db;
+  }
+
+  async get(project: string): Promise<Kept | undefined> {
+    const d = await this.connect();
+    const { raw, rows } = await runTx(d, [SONGS, STEPS], 'readonly', (s) => {
+      const kReq = s(SONGS).get(project) as IDBRequest<StoredKept | undefined>;
+      const sReq = s(STEPS).index('byProject').getAll(project) as IDBRequest<StoredStep[]>;
+      return () => ({ raw: kReq.result, rows: sReq.result ?? [] });
+    });
+    const { byId, ids } = indexStepRows(rows);
+    this.persisted.set(project, ids);
+    this.persistedFull.add(project);
+    return hydrateKept(raw, byId);
+  }
+
+  async put(kept: Kept): Promise<void> {
+    const d = await this.connect();
+    const project = kept.project;
+    const known = this.persisted.get(project);
+    const full = this.persistedFull.has(project);
+    const { undoRefs, redoRefs, activeIds, toWrite } = collectRefs(kept.undo, kept.redo, known);
+    const record: StoredKeptRefs = {
+      project,
+      revision: kept.revision,
+      undoRefs,
+      redoRefs,
+      kept: kept.kept,
+      made: kept.made,
+    };
+    await runTx(d, [SONGS, UNSAVED, STEPS], 'readwrite', (s) => {
+      const stepsStore = s(STEPS);
+      s(UNSAVED).delete(project);
+      for (const [id, step] of toWrite) stepsStore.put({ project, id, step } satisfies StoredStep);
+      if (full && known) {
+        for (const id of known) if (!activeIds.has(id)) stepsStore.delete([project, id]);
+      } else {
+        pruneStepsByCursor(stepsStore, project, activeIds);
+      }
+      s(SONGS).put(record);
+      return () => undefined;
+    });
+    this.persisted.set(project, activeIds);
+    this.persistedFull.add(project);
+  }
+
+  async delete(project: string): Promise<void> {
+    return this.dropMany([project]);
+  }
+
+  async dropMany(projects: string[]): Promise<void> {
+    if (!projects.length) return;
+    const unique = [...new Set(projects)];
+    const d = await this.connect();
+    const remainingByProject = await runTx(d, [SONGS, UNSAVED, STEPS], 'readwrite', (s) => {
+      const songsStore = s(SONGS);
+      const unsavedStore = s(UNSAVED);
+      const stepsStore = s(STEPS);
+      const remaining = new Map<string, Set<string>>();
+      for (const project of unique) {
+        songsStore.delete(project);
+        const uReq = unsavedStore.get(project) as IDBRequest<StoredUnsaved | undefined>;
+        uReq.onsuccess = () => {
+          const u = uReq.result;
+          const keepIds = new Set<string>();
+          if (u && isUnsavedRefs(u)) {
+            for (const id of u.undoRefs) keepIds.add(id);
+            for (const id of u.redoRefs) keepIds.add(id);
+          }
+          remaining.set(project, keepIds);
+          pruneStepsByCursor(stepsStore, project, keepIds);
         };
-        req.onerror = () => reject(req.error);
-      });
-    },
-    async unsaved(project) {
-      return (await within(await connect(), [UNSAVED], 'readonly', (s) => s(UNSAVED).get(project))) as
-        | Unsaved
-        | undefined;
-    },
-    async keepUnsaved(unsaved) {
-      await within(await connect(), [UNSAVED], 'readwrite', (s) => s(UNSAVED).put(unsaved));
-    },
-    async dropUnsaved(project) {
-      await within(await connect(), [UNSAVED], 'readwrite', (s) => s(UNSAVED).delete(project));
-    },
-  };
+      }
+      return () => remaining;
+    });
+    for (const [project, keepIds] of remainingByProject) {
+      if (keepIds.size) {
+        this.persisted.set(project, keepIds);
+        this.persistedFull.add(project);
+      } else {
+        this.persisted.delete(project);
+        this.persistedFull.delete(project);
+      }
+    }
+  }
+
+  async list(): Promise<{ project: string; kept: number }[]> {
+    const d = await this.connect();
+    return new Promise((resolve, reject) => {
+      const out: { project: string; kept: number }[] = [];
+      // the index's keys alone: no history is read to list them
+      const req = d.transaction(SONGS, 'readonly').objectStore(SONGS).index('kept').openKeyCursor();
+      req.onsuccess = () => {
+        const c = req.result;
+        if (!c) return resolve(out);
+        out.push({ project: String(c.primaryKey), kept: Number(c.key) });
+        c.continue();
+      };
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async unsaved(project: string): Promise<Unsaved | undefined> {
+    const d = await this.connect();
+    const { raw, rows } = await runTx(d, [UNSAVED, STEPS], 'readonly', (s) => {
+      const uReq = s(UNSAVED).get(project) as IDBRequest<StoredUnsaved | undefined>;
+      const sReq = s(STEPS).index('byProject').getAll(project) as IDBRequest<StoredStep[]>;
+      return () => ({ raw: uReq.result, rows: sReq.result ?? [] });
+    });
+    const { byId, ids } = indexStepRows(rows);
+    this.persisted.set(project, ids);
+    this.persistedFull.add(project);
+    return hydrateUnsaved(raw, byId);
+  }
+
+  async readBoth(project: string): Promise<{ unsaved: Unsaved | null; kept: Kept | null }> {
+    const d = await this.connect();
+    const { rawUnsaved, rawKept, rows } = await runTx(d, [UNSAVED, SONGS, STEPS], 'readonly', (s) => {
+      const uReq = s(UNSAVED).get(project) as IDBRequest<StoredUnsaved | undefined>;
+      const kReq = s(SONGS).get(project) as IDBRequest<StoredKept | undefined>;
+      const sReq = s(STEPS).index('byProject').getAll(project) as IDBRequest<StoredStep[]>;
+      return () => ({ rawUnsaved: uReq.result, rawKept: kReq.result, rows: sReq.result ?? [] });
+    });
+    const { byId, ids } = indexStepRows(rows);
+    this.persisted.set(project, ids);
+    this.persistedFull.add(project);
+    return {
+      unsaved: hydrateUnsaved(rawUnsaved, byId) ?? null,
+      kept: hydrateKept(rawKept, byId) ?? null,
+    };
+  }
+
+  async keepUnsaved(unsaved: Unsaved): Promise<void> {
+    const d = await this.connect();
+    const project = unsaved.project;
+    const known = this.persisted.get(project);
+    const { undoRefs, redoRefs, activeIds, toWrite } = collectRefs(unsaved.undo, unsaved.redo, known);
+    const record: StoredUnsavedRefs = {
+      project,
+      base: unsaved.base,
+      song: unsaved.song,
+      undoRefs,
+      redoRefs,
+      kept: unsaved.kept,
+      made: unsaved.made,
+    };
+    await runTx(d, [UNSAVED, STEPS], 'readwrite', (s) => {
+      const stepsStore = s(STEPS);
+      for (const [id, step] of toWrite) stepsStore.put({ project, id, step } satisfies StoredStep);
+      s(UNSAVED).put(record);
+      return () => undefined;
+    });
+    const nextKnown = new Set(known);
+    for (const id of activeIds) nextKnown.add(id);
+    this.persisted.set(project, nextKnown);
+  }
+
+  async dropUnsaved(project: string): Promise<void> {
+    const d = await this.connect();
+    const keepIds = await runTx(d, [SONGS, UNSAVED, STEPS], 'readwrite', (s) => {
+      const songsStore = s(SONGS);
+      const unsavedStore = s(UNSAVED);
+      const stepsStore = s(STEPS);
+      const kept = new Set<string>();
+      unsavedStore.delete(project);
+      const kReq = songsStore.get(project) as IDBRequest<StoredKept | undefined>;
+      kReq.onsuccess = () => {
+        const k = kReq.result;
+        if (k && isKeptRefs(k)) {
+          for (const id of k.undoRefs) kept.add(id);
+          for (const id of k.redoRefs) kept.add(id);
+        }
+        pruneStepsByCursor(stepsStore, project, kept);
+      };
+      return () => kept;
+    });
+    if (keepIds.size) {
+      this.persisted.set(project, keepIds);
+      this.persistedFull.add(project);
+    } else {
+      this.persisted.delete(project);
+      this.persistedFull.delete(project);
+    }
+  }
+
+  async clear(): Promise<void> {
+    const d = await this.connect();
+    await runTx(d, [SONGS, UNSAVED, STEPS], 'readwrite', (s) => {
+      s(SONGS).clear();
+      s(UNSAVED).clear();
+      s(STEPS).clear();
+      return () => undefined;
+    });
+    this.persisted.clear();
+    this.persistedFull.clear();
+  }
+}
+
+/** The browser's database as a shelf, or null where there's none (a private window may refuse it). */
+export function browserShelf(idb?: IDBFactory): Shelf | null {
+  const factory = idb ?? (typeof indexedDB === 'undefined' ? null : indexedDB);
+  if (!factory) return null;
+  return new IdbShelf(() => opened(factory));
 }

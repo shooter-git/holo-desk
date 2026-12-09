@@ -33,13 +33,22 @@ export class TakeSender {
   /** A take just recorded. True when it's with the song; false when it waits, kept, to be sent again. */
   async record(plan: TakePlan, wav: Blob): Promise<boolean> {
     const { takes, say, save } = this.deps;
-    const kept = await takes.keep(plan, wav);
+    let recording = true;
+    const keepPromise = takes.keep(plan, wav).then(
+      (k) => {
+        if (k && recording) this.going.add(k.id);
+        return k;
+      },
+      () => null,
+    );
     const copy = { label: 'Save a copy', run: () => save(`${plan.name}.wav`, wav) };
     try {
       const file = await this.send(plan, wav, TRIES);
+      const kept = await keepPromise;
       await this.land(kept, plan, file);
       return true;
     } catch (err) {
+      const kept = await keepPromise;
       const why = err instanceof Error ? err.message : String(err);
       const refused = err instanceof UploadError && !err.passing;
       if (!kept)
@@ -54,6 +63,10 @@ export class TakeSender {
           copy,
         );
       return false;
+    } finally {
+      recording = false;
+      const kept = await keepPromise;
+      if (kept) this.going.delete(kept.id);
     }
   }
 

@@ -7,13 +7,20 @@ interface Job {
   channels: Float32Array[];
   ratio: number;
   sr: number;
+  shared?: boolean;
 }
 
 self.onmessage = (e: MessageEvent<Job>) => {
-  const { id, channels, ratio, sr } = e.data;
-  const out = stretchAudio(channels, ratio, sr);
-  (self as unknown as Worker).postMessage(
-    { id, channels: out },
-    out.map((c) => c.buffer as ArrayBuffer),
-  );
+  const { id, channels, ratio, sr, shared = false } = e.data;
+  try {
+    const useShared = shared && typeof SharedArrayBuffer !== 'undefined';
+    const out = stretchAudio(channels, ratio, sr, useShared);
+    const transfer = useShared ? [] : out.map((c) => c.buffer as ArrayBuffer);
+    (self as unknown as Worker).postMessage({ id, channels: out }, transfer);
+  } catch (err) {
+    (self as unknown as Worker).postMessage({
+      id,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
 };

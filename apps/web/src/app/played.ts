@@ -42,6 +42,8 @@ export const MOST_NOTES = 4000;
 
 export class PlayedMemory {
   private notes: Kept[] = [];
+  /** Currently held notes indexed by port -> pitch -> LIFO stack for O(1) Note Off matching. */
+  private active = new Map<string, Map<number, Kept[]>>();
   private readonly keepMs: number;
   private readonly most: number;
 
@@ -53,19 +55,44 @@ export class PlayedMemory {
   /** Take in a message: a note on starts a note, a note off (or on at velocity 0) ends the one it plays. */
   add(e: Heard): void {
     const kind = e.status & 0xf0;
+    if (kind !== 0x90 && kind !== 0x80) return;
     if (kind === 0x90 && e.d2 > 0) {
-      this.notes.push({ at: e.at, end: null, pitch: e.d1, velocity: e.d2, port: e.port, tick: e.tick });
-      if (this.notes.length > this.most) this.notes.splice(0, this.notes.length - this.most);
-    } else if (kind === 0x80 || kind === 0x90) {
-      for (let i = this.notes.length - 1; i >= 0; i--) {
-        const n = this.notes[i] as Kept;
-        if (n.end === null && n.pitch === e.d1 && n.port === e.port) {
-          n.end = e.at;
-          break;
-        }
+      const note: Kept = { at: e.at, end: null, pitch: e.d1, velocity: e.d2, port: e.port, tick: e.tick };
+      this.notes.push(note);
+      let byPitch = this.active.get(e.port);
+      if (!byPitch) {
+        byPitch = new Map();
+        this.active.set(e.port, byPitch);
+      }
+      let stack = byPitch.get(e.d1);
+      if (!stack) {
+        stack = [];
+        byPitch.set(e.d1, stack);
+      }
+      stack.push(note);
+      if (this.notes.length > this.most) {
+        const dropped = this.notes.splice(0, this.notes.length - this.most);
+        for (const d of dropped) if (d.end === null) this.removeActive(d);
+      }
+    } else {
+      const byPitch = this.active.get(e.port);
+      const stack = byPitch?.get(e.d1);
+      if (stack && stack.length > 0) {
+        const n = stack.pop() as Kept;
+        n.end = e.at;
+        if (stack.length === 0) byPitch?.delete(e.d1);
       }
     }
     this.forget(e.at);
+  }
+
+  private removeActive(note: Kept): void {
+    const byPitch = this.active.get(note.port);
+    const stack = byPitch?.get(note.pitch);
+    if (!stack) return;
+    const idx = stack.indexOf(note);
+    if (idx !== -1) stack.splice(idx, 1);
+    if (stack.length === 0) byPitch?.delete(note.pitch);
   }
 
   /** Notes older than it remembers go (those still held stay: they're still being played). */

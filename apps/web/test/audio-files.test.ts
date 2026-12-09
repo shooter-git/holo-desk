@@ -1,5 +1,7 @@
+import { decodeWav, encodeWav } from '@holo/engine';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AudioFiles, peaksFromBytes, peaksToBytes, Turns } from '../src/audio/files.ts';
+import { AudioFiles, computePeaks, PEAK_STEP, peaksFromBytes, peaksToBytes, Turns } from '../src/audio/files.ts';
+import { TakeRecorder } from '../src/audio/recorder.ts';
 
 /** A decoder that counts: how many files it has decoded, and how many at once. */
 function decoder(rate = 48000, frames = 4800) {
@@ -145,5 +147,149 @@ describe('audio files for the engine and the screen', () => {
     served();
     await files.load('prj_a', { file: 'aud_gone', stretch: 1 }, ctx);
     expect(state.calls).toBe(1);
+  });
+
+  it('peaksFromBytes uses zero-copy views over the same ArrayBuffer', () => {
+    const bytes = peaksToBytes({
+      step: 256,
+      rate: 48000,
+      min: new Float32Array([-0.25, -0.5]),
+      max: new Float32Array([0.25, 0.75]),
+    });
+    const peaks = peaksFromBytes(bytes);
+    expect(peaks).not.toBeNull();
+    expect(peaks?.min.buffer).toBe(bytes);
+    expect(peaks?.max.buffer).toBe(bytes);
+  });
+
+  it('seed() hands off decoded PCM without re-decoding, zero-copy for SAB, and is one-shot', async () => {
+    const fetchSpy = vi.fn(async () => new Response(new ArrayBuffer(64)));
+    vi.stubGlobal('fetch', fetchSpy);
+    const files = new AudioFiles();
+    const { state, ctx } = decoder(48000);
+    let notified = 0;
+    const unsub = files.subscribe(() => notified++);
+
+    const sabL = new Float32Array(new SharedArrayBuffer(512 * 4));
+    const sabR = new Float32Array(new SharedArrayBuffer(512 * 4));
+    for (let i = 0; i < 512; i++) {
+      sabL[i] = Math.sin(i / 10);
+      sabR[i] = -Math.cos(i / 10);
+    }
+    files.seed('prj_a', 'aud_seed', [sabL, sabR], 48000);
+    expect(notified).toBe(1);
+    expect(files.peaks.get('aud_seed')?.min.length).toBe(2);
+
+    // First load at matching sample rate consumes the one-shot seed zero-copy (no fetch, no decode)
+    const loaded = await files.load('prj_a', { file: 'aud_seed', stretch: 1 }, ctx, true);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(state.calls).toBe(0);
+    expect(loaded[0]).toBe(sabL);
+    expect(loaded[1]).toBe(sabR);
+
+    // Second load falls back to decode since the handoff was consumed
+    await files.load('prj_a', { file: 'aud_seed', stretch: 1 }, ctx, true);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(state.calls).toBe(1);
+    unsub();
+  });
+
+  it('seed() falls back to decode when ctx.sampleRate differs', async () => {
+    served();
+    const files = new AudioFiles();
+    const { state, ctx } = decoder(44100);
+    files.seed('prj_a', 'aud_mismatch', [new Float32Array([0.1, 0.2])], 48000);
+    await files.load('prj_a', { file: 'aud_mismatch', stretch: 1 }, ctx);
+    expect(state.calls).toBe(1);
+  });
+
+  it('upload() seeds already-decoded channels so immediate load() skips re-decoding', async () => {
+    const wavBytes = encodeWav([new Float32Array([0.25, -0.5, 0.75, 0])], 48000, 'float32');
+    const fetchSpy = vi.fn(
+      async () => new Response(JSON.stringify({ id: 'aud_up', seconds: 0.1, rate: 48000, channels: 2 })),
+    );
+    vi.stubGlobal('fetch', fetchSpy);
+    const files = new AudioFiles();
+    const { state, ctx } = decoder(48000, 1024);
+
+    const file = await files.upload('prj_a', new Blob([wavBytes], { type: 'audio/wav' }), 'take.wav', ctx);
+    expect(file.id).toBe('aud_up');
+    expect(state.calls).toBe(1);
+    expect(files.peaks.has('aud_up')).toBe(true);
+
+    // Immediate load() reuses the uploaded decode instead of decoding a second time
+    const channels = await files.load('prj_a', { file: 'aud_up', stretch: 1 }, ctx);
+    expect(state.calls).toBe(1);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(channels).toHaveLength(2);
+    expect(channels[0]?.length).toBe(1024);
+  });
+});
+
+describe('TakeRecorder (streaming WAV + incremental peaks + SAB assembly)', () => {
+  it('assembles byte-identical mono and stereo WAVs and bit-identical peaks across arbitrary chunk sizes', async () => {
+    const sr = 48000;
+    const total = 1000; // non-multiple of PEAK_STEP (256)
+    const fullL = Float32Array.from({ length: total }, (_, i) => Math.sin(i / 17) * 0.8);
+    const fullR = Float32Array.from({ length: total }, (_, i) => Math.cos(i / 23) * 0.6);
+
+    // Stereo with shared=true across uneven chunk sizes (128, 100, 256, 300, 216)
+    const recStereo = new TakeRecorder(sr, true, true);
+    const sizes = [128, 100, 256, 300, 216];
+    let at = 0;
+    for (const sz of sizes) {
+      recStereo.push(fullL.slice(at, at + sz), fullR.slice(at, at + sz));
+      at += sz;
+    }
+    const stereoOut = await recStereo.finish();
+    expect(stereoOut.frames).toBe(total);
+    expect(stereoOut.sr).toBe(sr);
+    expect(stereoOut.channels).toHaveLength(2);
+    expect(stereoOut.channels[0]?.buffer).toBeInstanceOf(SharedArrayBuffer);
+    expect(stereoOut.channels[1]?.buffer).toBeInstanceOf(SharedArrayBuffer);
+    expect(Array.from(stereoOut.channels[0] as Float32Array)).toEqual(Array.from(fullL));
+    expect(Array.from(stereoOut.channels[1] as Float32Array)).toEqual(Array.from(fullR));
+
+    // WAV Blob bytes match encodeWav() byte-for-byte
+    const wavBytes = new Uint8Array(await stereoOut.wav.arrayBuffer());
+    const expectedWav = encodeWav([fullL, fullR], sr, 'float32');
+    expect(Buffer.from(wavBytes).equals(Buffer.from(expectedWav))).toBe(true);
+    const decoded = decodeWav(wavBytes);
+    expect(decoded.rate).toBe(sr);
+    expect(Array.from(decoded.channels[0] as Float32Array)).toEqual(Array.from(fullL));
+
+    // Incremental peaks match computePeaks() identically
+    const expectedPeaks = computePeaks([fullL, fullR], sr, PEAK_STEP);
+    expect(stereoOut.peaks.step).toBe(PEAK_STEP);
+    expect(stereoOut.peaks.rate).toBe(sr);
+    expect(Array.from(stereoOut.peaks.min)).toEqual(Array.from(expectedPeaks.min));
+    expect(Array.from(stereoOut.peaks.max)).toEqual(Array.from(expectedPeaks.max));
+
+    // Mono with shared=false and exact multiple of PEAK_STEP (512 frames)
+    const recMono = new TakeRecorder(sr, false, false);
+    recMono.push(fullL.slice(0, 128), null);
+    recMono.push(fullL.slice(128, 512), null);
+    const monoOut = await recMono.finish();
+    expect(monoOut.frames).toBe(512);
+    expect(monoOut.channels).toHaveLength(1);
+    expect(monoOut.channels[0]?.buffer).toBeInstanceOf(ArrayBuffer);
+    const monoWav = new Uint8Array(await monoOut.wav.arrayBuffer());
+    expect(Buffer.from(monoWav).equals(Buffer.from(encodeWav([fullL.slice(0, 512)], sr, 'float32')))).toBe(true);
+    const expectedMonoPeaks = computePeaks([fullL.slice(0, 512)], sr, PEAK_STEP);
+    expect(Array.from(monoOut.peaks.min)).toEqual(Array.from(expectedMonoPeaks.min));
+    expect(Array.from(monoOut.peaks.max)).toEqual(Array.from(expectedMonoPeaks.max));
+  });
+
+  it('handles 0-frame recording and rejects finish() after dispose()', async () => {
+    const empty = new TakeRecorder(48000, false, false);
+    const out = await empty.finish();
+    expect(out.frames).toBe(0);
+    expect(out.peaks.min.length).toBe(0);
+    expect((await out.wav.arrayBuffer()).byteLength).toBe(44);
+
+    const cancelled = new TakeRecorder(48000, true, false);
+    cancelled.push(new Float32Array(128), new Float32Array(128));
+    cancelled.dispose();
+    await expect(cancelled.finish()).rejects.toThrow('Recorder was disposed');
   });
 });

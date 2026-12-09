@@ -1,7 +1,7 @@
 import type { AudioFile } from '@holo/session';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TakeSender } from '../src/app/take-sender.ts';
-import { type Shelf, type TakePlan, Takes, UploadError } from '../src/audio/takes.ts';
+import { type Shelf, type TakePlan, Takes, UploadError, uploadTake } from '../src/audio/takes.ts';
 
 /** The browser's Cache, as far as takes use it. */
 function shelf(): Shelf & { size: () => number } {
@@ -160,5 +160,120 @@ describe('a recorded take on its way to the song', () => {
     answer = null;
     expect(await sender.record(plan('Vocal #02'), wav())).toBe(false);
     expect(said[0]).toContain('nowhere to keep it');
+  });
+
+  it('Takes.sent() drops the WAV body (0 bytes) while keeping take metadata for resume()', async () => {
+    const store = shelf();
+    const takes = new Takes(async () => store);
+    const kept = await takes.keep(plan('Vocal #03'), wav(), 1000);
+    expect(kept).not.toBeNull();
+    expect((await takes.wav(kept?.id as string))?.size).toBe(8);
+    await takes.sent(kept as NonNullable<typeof kept>, fileOf(plan('Vocal #03'), 'aud_sent'));
+    const [updated] = await takes.list('prj_a');
+    expect(updated?.file?.id).toBe('aud_sent');
+    expect((await takes.wav(kept?.id as string))?.size).toBe(0);
+  });
+
+  it('starts keep() and upload() in parallel and awaits keep() before forgetting or reporting failure', async () => {
+    const store = shelf();
+    let keepFinished = false;
+    let uploadRanWhileKeepPending = false;
+    let releaseKeep!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseKeep = resolve;
+    });
+    const slowShelf: Shelf = {
+      put: async (key, value) => {
+        await gate;
+        await store.put(key, value);
+        keepFinished = true;
+      },
+      match: (key) => store.match(key),
+      keys: () => store.keys(),
+      delete: (key) => store.delete(key),
+    };
+    const takes = new Takes(async () => slowShelf);
+    const placed: string[] = [];
+    const sender = new TakeSender({
+      takes,
+      upload: async (take) => {
+        uploadRanWhileKeepPending = !keepFinished;
+        // Upload finishes BEFORE keep() finishes; release keep() asynchronously
+        setTimeout(() => releaseKeep(), 10);
+        return fileOf(take, 'aud_fast');
+      },
+      place: (take, file) => {
+        placed.push(`${take.name}:${file.id}`);
+        return true;
+      },
+      say: () => undefined,
+      save: () => undefined,
+      wait: async () => undefined,
+    });
+    expect(await sender.record(plan('Fast #01'), wav())).toBe(true);
+    expect(uploadRanWhileKeepPending).toBe(true);
+    expect(keepFinished).toBe(true);
+    expect(placed).toEqual(['Fast #01:aud_fast']);
+    // Even though upload beat keep(), forget() still ran after keep() resolved
+    expect(store.size()).toBe(0);
+  });
+
+  it('waits for slow keep() before reporting failure so crash-safety status is accurate', async () => {
+    const store = shelf();
+    let releaseKeep!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseKeep = resolve;
+    });
+    const slowShelf: Shelf = {
+      put: async (key, value) => {
+        await gate;
+        await store.put(key, value);
+      },
+      match: (key) => store.match(key),
+      keys: () => store.keys(),
+      delete: (key) => store.delete(key),
+    };
+    const takes = new Takes(async () => slowShelf);
+    const said: string[] = [];
+    const sender = new TakeSender({
+      takes,
+      upload: async () => {
+        setTimeout(() => releaseKeep(), 10);
+        throw new UploadError('too big', 413);
+      },
+      place: () => true,
+      say: (text) => void said.push(text),
+      save: () => undefined,
+      wait: async () => undefined,
+    });
+    expect(await sender.record(plan('Big #01'), wav())).toBe(false);
+    expect(said[0]).toContain('kept on this device');
+    expect(store.size()).toBe(1);
+  });
+});
+
+describe('uploadTake caching', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('returns AudioFile without blocking on CacheStorage.put', async () => {
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ id: 'aud_async' })));
+    let putCalled = false;
+    let resolvePut!: () => void;
+    vi.stubGlobal('caches', {
+      open: async () => ({
+        put: () => {
+          putCalled = true;
+          return new Promise<void>((resolve) => {
+            resolvePut = resolve;
+          });
+        },
+      }),
+    });
+    const file = await uploadTake(plan('Vocal #04'), wav());
+    expect(file.id).toBe('aud_async');
+    // Flush microtask so caches.open resolves and cache.put starts
+    await Promise.resolve();
+    expect(putCalled).toBe(true);
+    resolvePut();
   });
 });

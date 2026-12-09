@@ -297,7 +297,9 @@ export type ToWorklet =
   /** Count overloads from zero again. */
   | { type: 'resetLoad' }
   /** A plugin window is open: report that plugin's own gain reduction in its channel's meter. */
-  | { type: 'watch'; num: number; plugin: string };
+  | { type: 'watch'; num: number; plugin: string }
+  /** Pre-allocated capture buffers returned by the host so the audio thread allocates none while recording. */
+  | { type: 'captureRecycle'; buffers: Float32Array[] };
 
 export type FromWorklet =
   | { type: 'ready' }
@@ -307,6 +309,15 @@ export type FromWorklet =
   | { type: 'pong'; id: number }
   /**
    * Audio recorded on a track, a second at a time: `frame` is the song frame its first sample was
-   * captured at (the round trip not yet taken off); `last` ends the take.
+   * captured at (the round trip not yet taken off); `frames` is the number of valid samples in
+   * each channel (defaults to `channels[0].length` when omitted); `last` ends the take.
    */
-  | { type: 'recorded'; num: number; take: number; frame: number; channels: Float32Array[]; last: boolean };
+  | {
+      type: 'recorded';
+      num: number;
+      take: number;
+      frame: number;
+      channels: Float32Array[];
+      frames?: number;
+      last: boolean;
+    };

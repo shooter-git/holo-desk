@@ -19,6 +19,12 @@ export function midiOf(hz: number): number {
   return 69 + 12 * Math.log2(hz / 440);
 }
 
+/** Scratch buffers reused across frames to avoid allocating per hop in YIN. */
+export interface YinScratch {
+  d: Float32Array;
+  cmnd: Float32Array;
+}
+
 /**
  * The pitch of one frame by YIN: its frequency and how clear it is (1 a pure tone, near 0 noise), or
  * null when there's none. The frame must hold at least two periods of the lowest pitch looked for.
@@ -27,13 +33,15 @@ export function yin(
   frame: Float32Array,
   sampleRate: number,
   threshold = THRESHOLD,
+  scratch?: YinScratch,
 ): { hz: number; clarity: number } | null {
   const half = Math.floor(frame.length / 2);
   const minTau = Math.max(2, Math.floor(sampleRate / MAX_HZ));
   const maxTau = Math.min(half - 1, Math.ceil(sampleRate / MIN_HZ));
   if (maxTau <= minTau) return null;
   // the difference function, then its cumulative mean normalized form
-  const d = new Float32Array(maxTau + 1);
+  const need = maxTau + 1;
+  const d = scratch && scratch.d.length >= need ? scratch.d : new Float32Array(need);
   for (let tau = 1; tau <= maxTau; tau++) {
     let sum = 0;
     for (let j = 0; j < half; j++) {
@@ -42,7 +50,7 @@ export function yin(
     }
     d[tau] = sum;
   }
-  const cmnd = new Float32Array(maxTau + 1);
+  const cmnd = scratch && scratch.cmnd.length >= need ? scratch.cmnd : new Float32Array(need);
   cmnd[0] = 1;
   let running = 0;
   for (let tau = 1; tau <= maxTau; tau++) {
@@ -106,14 +114,21 @@ export function pitchTrack(
   const low = downsample(samples, sampleRate);
   const x = low.samples;
   const frames: { p: number | null; clarity: number; rms: number }[] = [];
+  const half = Math.floor(FRAME / 2);
+  const maxTau = Math.min(half - 1, Math.ceil(low.sampleRate / MIN_HZ));
+  const scratch: YinScratch | undefined =
+    maxTau >= 1 ? { d: new Float32Array(maxTau + 1), cmnd: new Float32Array(maxTau + 1) } : undefined;
   let loudest = 0;
   for (let at = 0; at + FRAME <= x.length; at += HOP) {
     const frame = x.subarray(at, at + FRAME);
     let sum = 0;
-    for (const v of frame) sum += v * v;
+    for (let i = 0; i < FRAME; i++) {
+      const v = frame[i] as number;
+      sum += v * v;
+    }
     const rms = Math.sqrt(sum / FRAME);
     loudest = Math.max(loudest, rms);
-    const found = yin(frame, low.sampleRate);
+    const found = yin(frame, low.sampleRate, THRESHOLD, scratch);
     frames.push({ p: found ? midiOf(found.hz) : null, clarity: found?.clarity ?? 0, rms });
   }
   // what's far quieter than the loudest is the room, not the line

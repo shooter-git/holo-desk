@@ -36,6 +36,7 @@ import {
   newTrack,
   type Op,
   type PackSound,
+  type PlayMap,
   PPQ,
   type Project,
   paramValue,
@@ -58,7 +59,7 @@ import {
 import { bounce, bounceRange } from '../audio/bounce.ts';
 import { companion, STUDIO_ENGINE } from '../audio/companion.ts';
 import { engine, type RecordedTake, warmEngine } from '../audio/engine.ts';
-import { audioFiles } from '../audio/files.ts';
+import { audioFiles, type Peaks } from '../audio/files.ts';
 import { midi } from '../audio/midi.ts';
 import { instrumentManifest } from '../audio/pack-files.ts';
 import { library } from '../audio/samples.ts';
@@ -339,10 +340,25 @@ export function replaceSong(version: Project, label: string): Project | null {
 let saveTimer = 0;
 let saving = false;
 let saveAgain = false;
+/** A server autosave was deferred while recording so network/JSON work never stalls an active take. */
+let saveDeferred = false;
 
 export function scheduleSave(delay = 700): void {
   window.clearTimeout(saveTimer);
-  saveTimer = window.setTimeout(() => void saveNow(), delay);
+  saveTimer = 0;
+  if (store.get().recording) {
+    saveDeferred = true;
+    return;
+  }
+  saveDeferred = false;
+  saveTimer = window.setTimeout(() => {
+    saveTimer = 0;
+    if (store.get().recording) {
+      saveDeferred = true;
+      return;
+    }
+    void saveNow();
+  }, delay);
 }
 
 /**
@@ -904,7 +920,12 @@ export async function toggleRecord(): Promise<void> {
     finishRecording();
     return;
   }
-  if (s.playing) {
+  if (s.project?.tracks.some((t) => t.kind === 'audio' && t.armed)) {
+    await engine.inputReady();
+  }
+  const now = store.get();
+  if (now.recording) return;
+  if (now.playing) {
     // punch in
     store.set({ recording: true });
     engine.setRecording(true);
@@ -997,6 +1018,13 @@ interface Take {
   cc: Map<string, [number, number][]>;
 }
 
+export interface RecordedTakeData {
+  notes: readonly Note[];
+  cc: ReadonlyMap<string, readonly [number, number][]>;
+}
+
+const CC_LANES: readonly string[] = Array.from({ length: 128 }, (_, i) => String(i));
+
 let takes = new Map<string, Take>();
 let offRecord: (() => void) | null = null;
 
@@ -1005,47 +1033,174 @@ export function liveTakes(): ReadonlyMap<string, Take> {
   return takes;
 }
 
+/**
+ * Turn one recorded MIDI take's notes and CC points into written-timeline regions.
+ * Uses single-pass loops (no `Math.min/max(...arr)` spreads) so takes with 100k+ CC events never
+ * overflow the JS call stack.
+ */
+export function buildRecordedRegions(
+  take: RecordedTakeData,
+  meter: Project['meter'],
+  map: PlayMap | null,
+): { regions: Region[]; noteCount: number } {
+  let minTick = Number.POSITIVE_INFINITY;
+  let maxTick = Number.NEGATIVE_INFINITY;
+  for (let i = 0; i < take.notes.length; i++) {
+    const n = take.notes[i] as Note;
+    if (n.t < minTick) minTick = n.t;
+    if (n.t > maxTick) maxTick = n.t;
+    const endTick = n.t + n.d;
+    if (endTick > maxTick) maxTick = endTick;
+  }
+  for (const pts of take.cc.values()) {
+    for (let i = 0; i < pts.length; i++) {
+      const t = (pts[i] as [number, number])[0];
+      if (t < minTick) minTick = t;
+      if (t > maxTick) maxTick = t;
+    }
+  }
+  if (!Number.isFinite(minTick)) return { regions: [], noteCount: 0 };
+  const last = maxTick + 1;
+  // each time through the music it was played over, a region where that music is written; where a
+  // later pass goes over the same bars, it plays and the earlier ones are kept, muted (as takes are)
+  const regions: Region[] = [];
+  let noteCount = 0;
+  for (const span of writtenSpans(map, minTick, last)) {
+    const len = span.to - span.from;
+    const spanEnd = span.at + len;
+    const shift = span.from - span.at;
+    const notes: Note[] = [];
+    let minAt = Number.POSITIVE_INFINITY;
+    let maxEnd = Number.NEGATIVE_INFINITY;
+    for (let i = 0; i < take.notes.length; i++) {
+      const n = take.notes[i] as Note;
+      if (n.t < span.at || n.t >= spanEnd) continue;
+      const t = n.t + shift;
+      const d = Math.min(n.d, spanEnd - n.t);
+      notes.push({ ...n, t, d });
+      if (t < minAt) minAt = t;
+      if (t > maxEnd) maxEnd = t;
+      const e = t + d;
+      if (e > maxEnd) maxEnd = e;
+    }
+    const ccEntries: [string, [number, number][]][] = [];
+    for (const [k, pts] of take.cc) {
+      const out: [number, number][] = [];
+      for (let i = 0; i < pts.length; i++) {
+        const pt = pts[i] as [number, number];
+        const origT = pt[0];
+        if (origT < span.at || origT >= spanEnd) continue;
+        const t = origT + shift;
+        out.push([t, pt[1]]);
+        if (t < minAt) minAt = t;
+        if (t > maxEnd) maxEnd = t;
+      }
+      if (out.length) ccEntries.push([k, out]);
+    }
+    if (!notes.length && !ccEntries.length) continue;
+    const m = meterAt(meter, minAt);
+    const bar = ticksPerBar(m);
+    const start = Math.floor(minAt / bar) * bar;
+    const stop = Math.max(start + bar, Math.ceil(maxEnd / bar) * bar);
+    const region = newRegion(start, stop - start, span.n > 1 ? `Recording (time ${span.n})` : 'Recording');
+    for (let i = 0; i < notes.length; i++) (notes[i] as Note).t -= start;
+    region.notes = notes;
+    const ccObj: Record<string, [number, number][]> = {};
+    for (let i = 0; i < ccEntries.length; i++) {
+      const [k, pts] = ccEntries[i] as [string, [number, number][]];
+      for (let j = 0; j < pts.length; j++) (pts[j] as [number, number])[0] -= start;
+      ccObj[k] = pts;
+    }
+    region.cc = ccObj;
+    for (const r of regions) if (r.start < stop && start < r.start + r.length) r.muted = true;
+    regions.push(region);
+    noteCount += notes.length;
+  }
+  return { regions, noteCount };
+}
+
 function startRecording(): void {
+  // Pause any pending server autosave timer until recording finishes (Keeper still backs up locally).
+  if (saveTimer) {
+    window.clearTimeout(saveTimer);
+    saveTimer = 0;
+    saveDeferred = true;
+  }
   takes = new Map();
   offRecord?.();
+  let cachedTracks: Project['tracks'] | null = null;
+  let cachedSelected: string | null = null;
+  const targetCache = new Map<string, (readonly string[] | undefined)[]>();
   offRecord = midi.onEvent((e) => {
     const s = store.get();
     if (!s.recording || !s.project) return;
-    // (in ticks of the song as played: where it repeats, each pass's notes go back where they were played)
-    const tick = engine.heardPlayedTick(e.time, e.frame);
-    if (tick === null || tick < 0) return;
-    const channel = (e.status & 0x0f) + 1;
-    const project = s.project;
-    const armed = project.tracks.filter(
-      (t) =>
-        t.armed &&
-        (t.input.port === '*' || t.input.port === e.port) &&
-        (t.input.channel === 0 || t.input.channel === channel),
-    );
-    const targets = armed.length ? armed : project.tracks.filter((t) => t.id === s.selectedTrack);
     const kind = e.status & 0xf0;
-    for (const t of targets) {
-      let take = takes.get(t.id);
+    if (kind !== 0x90 && kind !== 0x80 && kind !== 0xb0 && kind !== 0xe0 && kind !== 0xd0) return;
+    // (in ticks of the song as played: where it repeats, each pass's notes go back where they were played)
+    if (e.playedTick === undefined) e.playedTick = engine.heardPlayedTick(e.time, e.frame);
+    const tick = e.playedTick;
+    if (tick === null || tick < 0) return;
+    const tracks = s.project.tracks;
+    if (tracks !== cachedTracks || s.selectedTrack !== cachedSelected) {
+      cachedTracks = tracks;
+      cachedSelected = s.selectedTrack;
+      targetCache.clear();
+    }
+    const channel0 = e.status & 0x0f;
+    let byChannel = targetCache.get(e.port);
+    if (!byChannel) {
+      byChannel = new Array<readonly string[] | undefined>(16);
+      targetCache.set(e.port, byChannel);
+    }
+    let targets = byChannel[channel0];
+    if (!targets) {
+      const channel = channel0 + 1;
+      const armed: string[] = [];
+      for (let i = 0; i < tracks.length; i++) {
+        const t = tracks[i] as Track;
+        if (
+          t.armed &&
+          (t.input.port === '*' || t.input.port === e.port) &&
+          (t.input.channel === 0 || t.input.channel === channel)
+        ) {
+          armed.push(t.id);
+        }
+      }
+      if (armed.length) {
+        targets = armed;
+      } else {
+        const sel = s.selectedTrack;
+        targets = sel && tracks.some((t) => t.id === sel) ? [sel] : [];
+      }
+      byChannel[channel0] = targets;
+    }
+    const rounded = Math.round(tick);
+    for (let i = 0; i < targets.length; i++) {
+      const trackId = targets[i] as string;
+      let take = takes.get(trackId);
       if (!take) {
-        take = { track: t.id, notes: [], held: new Map(), cc: new Map() };
-        takes.set(t.id, take);
+        take = { track: trackId, notes: [], held: new Map(), cc: new Map() };
+        takes.set(trackId, take);
       }
       if (kind === 0x90 && e.d2 > 0) {
-        const n: Note = { t: Math.round(tick), d: 1, p: e.d1, v: e.d2 };
+        const n: Note = { t: rounded, d: 1, p: e.d1, v: e.d2 };
         take.notes.push(n);
         take.held.set(e.d1, n);
       } else if (kind === 0x80 || kind === 0x90) {
         const n = take.held.get(e.d1);
         if (n) {
-          n.d = Math.max(1, Math.round(tick) - n.t);
+          n.d = Math.max(1, rounded - n.t);
           take.held.delete(e.d1);
         }
-      } else if (kind === 0xb0 || kind === 0xe0 || kind === 0xd0) {
-        const lane = kind === 0xb0 ? String(e.d1) : kind === 0xe0 ? 'pb' : 'at';
+      } else {
+        const lane = kind === 0xb0 ? (CC_LANES[e.d1] ?? String(e.d1)) : kind === 0xe0 ? 'pb' : 'at';
         const value = kind === 0xb0 ? e.d2 : kind === 0xe0 ? ((e.d2 << 7) | e.d1) - 8192 : e.d1;
-        const list = take.cc.get(lane) ?? [];
-        list.push([Math.round(tick), value]);
-        take.cc.set(lane, list);
+        let list = take.cc.get(lane);
+        if (!list) {
+          list = [];
+          take.cc.set(lane, list);
+        }
+        list.push([rounded, value]);
       }
     }
   });
@@ -1056,7 +1211,13 @@ function finishRecording(): void {
   offRecord = null;
   const s = store.get();
   const p = s.project;
-  if (!p) return;
+  if (!p) {
+    if (saveDeferred) {
+      saveDeferred = false;
+      scheduleSave(200);
+    }
+    return;
+  }
   const end = engine.positionTick() < 0 ? 0 : engine.playedPosition();
   const map = engine.playMap;
   const ops: Op[] = [];
@@ -1064,43 +1225,17 @@ function finishRecording(): void {
   for (const take of takes.values()) {
     for (const n of take.held.values()) n.d = Math.max(1, Math.round(end) - n.t);
     if (!take.notes.length && !take.cc.size) continue;
-    const ticks = [...take.notes.map((n) => n.t), ...[...take.cc.values()].flatMap((l) => l.map((x) => x[0]))];
-    const last = Math.max(...take.notes.map((n) => n.t + n.d), ...ticks) + 1;
-    // each time through the music it was played over, a region where that music is written; where a
-    // later pass goes over the same bars, it plays and the earlier ones are kept, muted (as takes are)
-    const regions: Region[] = [];
-    for (const span of writtenSpans(map, Math.min(...ticks), last)) {
-      const len = span.to - span.from;
-      const inside = (t: number) => t >= span.at && t < span.at + len;
-      const notes = take.notes
-        .filter((n) => inside(n.t))
-        .map((n) => ({ ...n, t: n.t - span.at + span.from, d: Math.min(n.d, span.at + len - n.t) }));
-      const cc = [...take.cc]
-        .map(([k, pts]): [string, [number, number][]] => [
-          k,
-          pts.filter(([t]) => inside(t)).map(([t, v]): [number, number] => [t - span.at + span.from, v]),
-        ])
-        .filter(([, pts]) => pts.length);
-      if (!notes.length && !cc.length) continue;
-      const at = [...notes.map((n) => n.t), ...cc.flatMap(([, pts]) => pts.map((x) => x[0]))];
-      const ends = [...notes.map((n) => n.t + n.d), ...at];
-      const m = meterAt(p.meter, Math.min(...at));
-      const bar = ticksPerBar(m);
-      const start = Math.floor(Math.min(...at) / bar) * bar;
-      const stop = Math.max(start + bar, Math.ceil(Math.max(...ends) / bar) * bar);
-      const region = newRegion(start, stop - start, span.n > 1 ? `Recording (time ${span.n})` : 'Recording');
-      region.notes = notes.map((n) => ({ ...n, t: n.t - start }));
-      region.cc = Object.fromEntries(cc.map(([k, pts]) => [k, pts.map(([t, v]): [number, number] => [t - start, v])]));
-      for (const r of regions) if (r.start < stop && start < r.start + r.length) r.muted = true;
-      regions.push(region);
-      count += notes.length;
-    }
+    const { regions, noteCount } = buildRecordedRegions(take, p.meter, map);
+    count += noteCount;
     for (const region of regions) ops.push({ op: 'addRegion', track: take.track, region });
   }
   takes = new Map();
   if (ops.length) {
     apply(ops, 'Record');
     toast(`Recorded ${count} note${count === 1 ? '' : 's'}`);
+  } else if (saveDeferred) {
+    saveDeferred = false;
+    scheduleSave(200);
   }
 }
 
@@ -1119,10 +1254,19 @@ export function roundTripFrames(sr: number): number {
   return Math.round(((l.base + l.output + input) / 1000) * sr) + 128;
 }
 
+/** Already-decoded PCM & peaks for a take currently uploading, handed straight to the engine on land. */
+const recordedPcm = new WeakMap<TakePlan, { channels: Float32Array[]; sampleRate: number; peaks?: Peaks }>();
+
 /** A take's regions into the open song, where it was played (false: its song isn't the one open). */
 function placeTake(take: TakePlan, file: AudioFile): boolean {
   const p = store.get().project;
   if (!p || p.id !== take.project) return false;
+  const pcm = recordedPcm.get(take);
+  if (pcm) {
+    recordedPcm.delete(take);
+    audioFiles.seed(take.project, file.id, pcm.channels, pcm.sampleRate, pcm.peaks);
+    if (pcm.sampleRate === engine.sampleRate) engine.seedAudio(clipKey({ file: file.id, stretch: 1 }), pcm.channels);
+  }
   const ops: Op[] = [{ op: 'addFile', file }];
   const track = p.tracks.find((t) => t.id === take.track);
   if (track) {
@@ -1201,9 +1345,13 @@ async function keepTake(take: RecordedTake): Promise<void> {
       offset: skip / sr + (tickToFrame(engine.segments, span.at) - take.frame) / sr,
     })),
   };
-  // as it was captured (32-bit float, nothing lost); kept on this device before anything is sent
-  const wav = new Blob([encodeWav(take.channels, sr, 'float32') as BlobPart], { type: 'audio/wav' });
-  if (!(await takeSender.record(plan, wav))) sendKeptTakes();
+  // as it was captured (32-bit float, nothing lost); kept on this device in parallel with upload
+  const wav = take.wav ?? new Blob([encodeWav(take.channels, sr, 'float32') as BlobPart], { type: 'audio/wav' });
+  recordedPcm.set(plan, { channels: take.channels, sampleRate: sr, peaks: take.peaks });
+  if (!(await takeSender.record(plan, wav))) {
+    recordedPcm.delete(plan);
+    sendKeptTakes();
+  }
 }
 
 engine.onTake((take) => void keepTake(take));
@@ -1374,7 +1522,13 @@ export async function hitsToMidi(trackId: string, pluginId: string): Promise<voi
       const from = Math.max(0, clip.source);
       const to = Math.min(channels[0]?.length ?? 0, clip.source + (clip.end - clip.start));
       if (to <= from) continue;
-      const played = channels.map((c) => c.slice(from, to).map((v) => v * clip.gain));
+      const len = to - from;
+      const gain = clip.gain;
+      const played = channels.map((c) => {
+        const out = new Float32Array(len);
+        for (let i = 0; i < len; i++) out[i] = (c[from + i] as number) * gain;
+        return out;
+      });
       for (const h of detectHits(played, sr, plugin.params))
         frames.push({ frame: clip.start + (from - clip.source) + h.frame, velocity: h.velocity });
     }
@@ -1504,6 +1658,7 @@ export function beginGesture(label: string): void {
   // (one that never ended, as a remote's whose connection went, holds them no longer)
   const old = gesture;
   gesture = { label, before: p, release: jobs.hold() };
+  keeper.setGesturing(true);
   old?.release();
 }
 export function gestureChange(ops: Op[]): void {
@@ -1523,6 +1678,7 @@ export function endGesture(): void {
   const s = store.get();
   const g = gesture;
   gesture = null;
+  keeper.setGesturing(false);
   if (g && s.project && g.before !== s.project) {
     store.set(history.push(s, { project: g.before, label: g.label, at: Date.now() }));
     changed(s.project);
@@ -1543,6 +1699,7 @@ export function cancelGesture(): void {
   }
   const { before, release } = gesture;
   gesture = null;
+  keeper.setGesturing(false);
   store.set({ project: before });
   changed(before);
   release();
@@ -1735,25 +1892,59 @@ export function replaceNotes(changes: Map<Note, Note>, label: string, keepSelect
   if (apply(ops, label) && keepSelected) store.set({ selectedNotes: [...changes.values()] });
 }
 
+/** Collect quantized note replacements in a single O(N) pass over the project's regions. */
+export function collectQuantizeChanges(
+  p: Project,
+  selectedNotes: readonly Note[],
+  selectedRegions: readonly string[],
+  selectedTrack: string | null,
+  grid: number,
+): Map<Note, Note> {
+  const changes = new Map<Note, Note>();
+  if (selectedNotes.length) {
+    const wanted = new Set(selectedNotes);
+    for (const track of p.tracks) {
+      for (const region of track.regions) {
+        for (const n of region.notes) {
+          if (!wanted.has(n)) continue;
+          const abs = region.start + n.t;
+          changes.set(n, { ...n, t: quantize(abs, grid) - region.start });
+        }
+      }
+    }
+    return changes;
+  }
+  if (selectedRegions.length) {
+    const wantedRegions = new Set(selectedRegions);
+    for (const track of p.tracks) {
+      for (const region of track.regions) {
+        if (!wantedRegions.has(region.id)) continue;
+        for (const n of region.notes) {
+          const abs = region.start + n.t;
+          changes.set(n, { ...n, t: quantize(abs, grid) - region.start });
+        }
+      }
+    }
+    return changes;
+  }
+  const track = p.tracks.find((t) => t.id === selectedTrack);
+  if (track) {
+    for (const region of track.regions) {
+      for (const n of region.notes) {
+        const abs = region.start + n.t;
+        changes.set(n, { ...n, t: quantize(abs, grid) - region.start });
+      }
+    }
+  }
+  return changes;
+}
+
 export function quantizeSelection(): void {
   const s = store.get();
   const p = s.project;
   if (!p) return;
   const grid = DIVISIONS[s.grid] ?? PPQ / 4;
-  let notes = s.selectedNotes;
-  if (!notes.length) {
-    const regions = s.selectedRegions.length
-      ? s.selectedRegions.map((id) => findRegion(p, id)?.region).filter((r): r is Region => !!r)
-      : (p.tracks.find((t) => t.id === s.selectedTrack)?.regions ?? []);
-    notes = regions.flatMap((r) => r.notes);
-  }
-  const changes = new Map<Note, Note>();
-  for (const n of notes) {
-    const where = locateNote(p, n);
-    if (!where) continue;
-    const abs = where.region.start + n.t;
-    changes.set(n, { ...n, t: quantize(abs, grid) - where.region.start });
-  }
+  const changes = collectQuantizeChanges(p, s.selectedNotes, s.selectedRegions, s.selectedTrack, grid);
   replaceNotes(changes, 'Quantize', s.selectedNotes.length > 0);
 }
 

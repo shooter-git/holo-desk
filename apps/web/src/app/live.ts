@@ -726,10 +726,18 @@ const memory = new PlayedMemory();
 
 // what's played goes to the host while the command line listens, or the agent's job does (only then)
 midi.onEvent((e) => {
-  const tick = store.get().playing ? Math.round(engine.heardTick(e.time, e.frame) ?? 0) : null;
-  memory.add({ at: e.time, status: e.status, d1: e.d1, d2: e.d2, port: e.port, tick });
+  const kind = e.status & 0xf0;
+  const isNote = kind === 0x90 || kind === 0x80;
   const agentListens = agent.get().listening !== null;
-  if (Date.now() > listening && !agentListens) return;
+  const hostListens = Date.now() <= listening || agentListens;
+  if (!isNote && !hostListens) return;
+  let tick: number | null = null;
+  if (store.get().playing) {
+    if (e.playedTick === undefined) e.playedTick = engine.heardPlayedTick(e.time, e.frame);
+    tick = Math.round(e.playedTick === null ? 0 : engine.writtenTickOf(e.playedTick));
+  }
+  if (isNote) memory.add({ at: e.time, status: e.status, d1: e.d1, d2: e.d2, port: e.port, tick });
+  if (!hostListens) return;
   // notes from other devices: for the command line, the host counts those it relayed itself; the agent
   // hears only what this studio reports, so they come from here
   if (!agentListens && midi.ports.some((p) => p.name === e.port && p.source === 'remote')) return;

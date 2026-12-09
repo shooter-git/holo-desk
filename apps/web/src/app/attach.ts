@@ -232,21 +232,36 @@ export async function redraw(source: ImageBitmapSource, name: string, as: 'image
 
 let worker: Worker | null = null;
 let asked = 0;
-const answers = new Map<number, (m: Record<string, unknown>) => void>();
+const answers = new Map<number, { ok: (m: Record<string, unknown>) => void; fail: (err: Error) => void }>();
 
 /** A recording measured in a worker (its length, peak, tempo, and notes when it's one line). */
 async function measureAudio(samples: Float32Array, sampleRate: number): Promise<Record<string, unknown>> {
   if (!worker) {
     worker = new Worker(new URL('../audio/pitch.worker.ts', import.meta.url), { type: 'module' });
     worker.onmessage = (e: MessageEvent<{ id: number; measure: Record<string, unknown> }>) => {
-      answers.get(e.data.id)?.(e.data.measure);
+      const entry = answers.get(e.data.id);
+      if (!entry) return;
       answers.delete(e.data.id);
+      entry.ok(e.data.measure);
+    };
+    worker.onerror = (e: ErrorEvent) => {
+      const err = new Error(e.message || 'Pitch worker failed');
+      for (const entry of answers.values()) entry.fail(err);
+      answers.clear();
+      worker?.terminate();
+      worker = null;
     };
   }
   const id = ++asked;
-  return new Promise((ok) => {
-    answers.set(id, ok);
-    worker?.postMessage({ id, samples, sampleRate }, [samples.buffer]);
+  return new Promise((ok, fail) => {
+    answers.set(id, { ok, fail });
+    const transfer: Transferable[] =
+      !(typeof SharedArrayBuffer !== 'undefined' && samples.buffer instanceof SharedArrayBuffer) &&
+      samples.byteOffset === 0 &&
+      samples.byteLength === samples.buffer.byteLength
+        ? [samples.buffer]
+        : [];
+    worker?.postMessage({ id, samples, sampleRate }, transfer);
   });
 }
 
@@ -291,7 +306,7 @@ export async function ready(file: File): Promise<Ready> {
 /** A recording from the microphone, as a WAV file with what was measured of it. */
 export async function recordingReady(samples: Float32Array, sampleRate: number, name: string): Promise<Ready> {
   const wav = encodeWav(samples, sampleRate);
-  const meta = fitMeta(await measureAudio(samples.slice(), sampleRate));
+  const meta = fitMeta(await measureAudio(samples, sampleRate));
   return { blob: new Blob([wav], { type: 'audio/wav' }), name, type: 'audio/wav', kind: 'audio', meta };
 }
 

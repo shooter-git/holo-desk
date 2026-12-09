@@ -67,10 +67,11 @@ import {
 import { aheadThreads, loadAheadScale, loadAheadTimings, saveAhead, startAhead, warmAhead } from './ahead.ts';
 import { companion, STUDIO_ENGINE } from './companion.ts';
 import { engineRate } from './engine-rate.ts';
-import { audioFiles } from './files.ts';
+import { audioFiles, type Peaks } from './files.ts';
 import ImpulseWorker from './impulse.worker.ts?worker';
 import { OnceAFrame } from './once-a-frame.ts';
 import { instrumentManifest, sampleFile } from './pack-files.ts';
+import { TakeRecorder } from './recorder.ts';
 import processorUrl from './worklet/processor.ts?worker&url';
 
 export type LatencyMode = 'lowest' | 'balanced' | 'safe';
@@ -127,6 +128,10 @@ export interface RecordedTake {
   frame: number;
   channels: Float32Array[];
   sampleRate: number;
+  /** Pre-encoded 32-bit float WAV assembled off the main thread by TakeRecorder. */
+  wav?: Blob;
+  /** Precomputed waveform peaks accumulated incrementally during recording. */
+  peaks?: Peaks;
 }
 
 /** Where the audio thread's messages go: the worklet's port, or HO[LO] Engine. */
@@ -212,7 +217,8 @@ export class AudioEngine {
   private inputSource: MediaStreamAudioSourceNode | null = null;
   private inputWanted = false;
   private inputOpening: Promise<void> | null = null;
-  private takes = new Map<string, { num: number; frame: number; chunks: Float32Array[][] }>();
+  private capturePoolWarmed = false;
+  private takes = new Map<string, { num: number; frame: number; recorder: TakeRecorder | null; total: number }>();
   private takeListeners = new Set<(take: RecordedTake) => void>();
   private inputListeners = new Set<(message: string) => void>();
   /** Rendering ahead: workers on the other cores play the song ahead of the playhead (null: the audio thread plays it all). */
@@ -314,6 +320,7 @@ export class AudioEngine {
     if (this.output) await this.setOutput(this.output).catch(() => undefined);
     this.locate(Math.max(0, keep));
     if (ctx.state !== 'running') await ctx.resume();
+    if (this.project) this.syncInputs(this.project);
   }
 
   /** A new audio thread (or HO[LO] Engine) knows nothing yet: the whole song again. */
@@ -329,6 +336,7 @@ export class AudioEngine {
     this.sentMix = null;
     this.audioSent.clear();
     this.impulsesSent.clear();
+    this.capturePoolWarmed = false;
     this.closeInput();
     // a new audio thread needs its samples again: those in shared memory are handed over as they
     // are (the memory outlives the threads); whoever loaded the rest loads them anew
@@ -347,10 +355,13 @@ export class AudioEngine {
 
   async close(): Promise<void> {
     this.closeInput();
+    this.capturePoolWarmed = false;
     if (this.aheadTimer) clearInterval(this.aheadTimer);
     this.aheadTimer = null;
     this.ahead?.close();
     this.ahead = null;
+    for (const take of this.takes.values()) take.recorder?.dispose();
+    this.takes.clear();
     this.node?.disconnect();
     if (this.remote) companion.onmessage = null;
     await this.ctx?.close();
@@ -381,25 +392,63 @@ export class AudioEngine {
     const id = `${msg.num}:${msg.take}`;
     let take = this.takes.get(id);
     if (!take) {
-      take = { num: msg.num, frame: msg.frame, chunks: [] };
+      take = { num: msg.num, frame: msg.frame, recorder: null, total: 0 };
       this.takes.set(id, take);
     }
     if (take.frame < 0) take.frame = msg.frame;
-    if (msg.channels[0]?.length) take.chunks.push(msg.channels);
+    const frames = msg.frames ?? msg.channels[0]?.length ?? 0;
+    if (frames > 0 && msg.channels.length > 0) {
+      const left = msg.channels[0] as Float32Array;
+      const right = msg.channels.length > 1 ? (msg.channels[1] as Float32Array) : null;
+      if (!take.recorder) take.recorder = new TakeRecorder(this.sampleRate, right !== null, this.ahead !== null);
+      take.recorder.push(
+        left.length > frames ? left.subarray(0, frames) : left,
+        right ? (right.length > frames ? right.subarray(0, frames) : right) : null,
+      );
+      take.total += frames;
+    }
+    // Replenish the worklet's capture pool from the main thread so the audio thread stays allocation-free.
+    if (!this.remote && msg.channels.length > 0) {
+      this.recycleCapture(msg.channels.map(() => new Float32Array(this.sampleRate)));
+    }
     if (!msg.last) return;
     this.takes.delete(id);
-    const total = take.chunks.reduce((n, c) => n + (c[0]?.length ?? 0), 0);
     const trackId = [...this.nums].find(([, n]) => n === take.num)?.[0];
-    if (!total || !trackId || take.frame < 0) return;
-    const count = take.chunks[0]?.length ?? 1;
-    const channels = Array.from({ length: count }, () => new Float32Array(total));
-    let at = 0;
-    for (const chunk of take.chunks) {
-      for (let c = 0; c < count; c++) (channels[c] as Float32Array).set(chunk[c] as Float32Array, at);
-      at += chunk[0]?.length ?? 0;
+    if (!take.recorder || !take.total || !trackId || take.frame < 0) {
+      take.recorder?.dispose();
+      return;
     }
-    const done: RecordedTake = { trackId, frame: take.frame, channels, sampleRate: this.sampleRate };
-    for (const fn of this.takeListeners) fn(done);
+    const frame = take.frame;
+    const recorder = take.recorder;
+    void recorder.finish().then(
+      (fin) => {
+        if (!fin.frames) return;
+        const done: RecordedTake = {
+          trackId,
+          frame,
+          channels: fin.channels,
+          sampleRate: fin.sr,
+          wav: fin.wav,
+          peaks: fin.peaks,
+        };
+        for (const fn of this.takeListeners) fn(done);
+      },
+      (err) => {
+        for (const fn of this.errorListeners) fn(err instanceof Error ? err.message : String(err));
+      },
+    );
+  }
+
+  /** Transfer fresh capture buffers to the AudioWorklet while keeping ahead-worker message counts in lockstep. */
+  private recycleCapture(buffers: Float32Array[]): void {
+    if (this.remote || !this.node || !buffers.length) return;
+    const transfer = buffers.map((b) => b.buffer as ArrayBuffer);
+    if (this.ahead) {
+      this.ahead.post({ type: 'captureRecycle', buffers: [] });
+      this.node.port.postMessage({ type: 'captureRecycle', buffers }, transfer);
+      return;
+    }
+    this.node.port.postMessage({ type: 'captureRecycle', buffers }, transfer);
   }
 
   /** Audio takes, as each finishes. */
@@ -663,6 +712,18 @@ export class AudioEngine {
     }
   }
 
+  /**
+   * Hand already-decoded clip audio straight to the audio thread so `syncAudio` skips fetching and
+   * decoding it again. Shared buffers are passed as-is; otherwise they are copied to shared memory
+   * when rendering ahead, or transferred as a copy so the caller's buffers stay usable.
+   */
+  seedAudio(key: string, channels: Float32Array[]): void {
+    if (!this.port) return;
+    const sent = channels.map((c) => this.share(c));
+    this.audioSent.add(key);
+    this.post({ type: 'audio', key, channels: sent }, transferable(sent));
+  }
+
   /** Clip audio: load what the song's regions play, let go of what they no longer do. */
   private syncAudio(project: Project): void {
     const ctx = this.ctx;
@@ -758,12 +819,31 @@ export class AudioEngine {
       }
       // (HO[LO] Engine records from the system's default input itself)
       this.inputWanted = specs.length > 0 && !this.remote;
+      if (!this.remote && this.node && !this.capturePoolWarmed && specs.some((s) => s.record)) {
+        this.capturePoolWarmed = true;
+        this.recycleCapture(Array.from({ length: 4 }, () => new Float32Array(this.sampleRate)));
+      }
     }
     if (this.inputWanted && !this.inputSource && !this.inputOpening && this.started) {
       this.inputOpening = this.openInput().finally(() => {
         this.inputOpening = null;
       });
     } else if (!this.inputWanted && this.inputSource) this.closeInput();
+  }
+
+  /** Resolves once any pending microphone open has settled (or immediately when none is opening). */
+  inputReady(): Promise<void> {
+    if (this.inputWanted && !this.inputSource && !this.inputOpening && this.started) {
+      this.inputOpening = this.openInput().finally(() => {
+        this.inputOpening = null;
+      });
+    }
+    return this.inputOpening
+      ? this.inputOpening.then(
+          () => undefined,
+          () => undefined,
+        )
+      : Promise.resolve();
   }
 
   private async openInput(): Promise<void> {
@@ -1149,6 +1229,11 @@ export class AudioEngine {
     return writtenAt(this.map, played);
   }
 
+  /** Written tick for a played tick (allocation-free when the song plays straight through). */
+  writtenTickOf(played: number): number {
+    return !this.map || played < 0 ? played : writtenAt(this.map, played).tick;
+  }
+
   /** How the song plays (its repeats and jumps), as of the last sync; null when straight through. */
   get playMap(): PlayMap | null {
     return this.map;
@@ -1160,7 +1245,7 @@ export class AudioEngine {
    */
   heardTick(performanceTime: number, frame?: number): number | null {
     const played = this.heardPlayedTick(performanceTime, frame);
-    return played === null ? null : writtenAt(this.map, played).tick;
+    return played === null ? null : this.writtenTickOf(played);
   }
 
   /** The same, in ticks of the song as played (a recording keeps these, to place each pass's notes). */

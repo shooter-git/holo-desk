@@ -108,7 +108,7 @@ export class Takes {
     const shelf = await this.open();
     const next = { ...take, file };
     const res = await shelf?.match(keyOf(take.id));
-    if (shelf && res) await shelf.put(keyOf(take.id), new Response(await res.blob(), { headers: about(next) }));
+    if (shelf && res) await shelf.put(keyOf(take.id), new Response(null, { headers: about(next) }));
     return next;
   }
 
@@ -151,11 +151,14 @@ export async function uploadTake(take: TakePlan, wav: Blob): Promise<AudioFile> 
   }
   const body = (await res.json().catch(() => ({}))) as { id?: string; error?: string };
   if (!res.ok || !body.id) throw new UploadError(body.error ?? 'the server refused it', res.status);
-  try {
-    const cache = await caches.open(CACHE);
-    await cache.put(`/api/projects/${take.project}/files/${body.id}`, new Response(wav));
-  } catch {
-    // fetched again when needed
+  if ('caches' in globalThis) {
+    const url = `/api/projects/${take.project}/files/${body.id}`;
+    void caches
+      .open(CACHE)
+      .then((cache) => cache.put(url, new Response(wav)))
+      .catch(() => {
+        // fetched again when needed
+      });
   }
   return { id: body.id, name, seconds: take.seconds, rate: take.rate, channels: take.channels };
 }

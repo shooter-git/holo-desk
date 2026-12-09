@@ -58,4 +58,54 @@ describe('what was just played', () => {
     expect(m.size).toBeLessThanOrEqual(100);
     expect(m.played(60, 74_000)).toHaveLength(100);
   });
+
+  it('matches overlapping same-pitch notes in LIFO order via O(1) active lookup', () => {
+    const m = new PlayedMemory();
+    m.add(on(100, 60, 'Keys'));
+    m.add(on(200, 60, 'Keys'));
+    // first Note Off ends the more recently struck note (at 200)
+    m.add(off(350, 60, 'Keys'));
+    expect(m.played(1, 400).map((n) => [n.time, n.length])).toEqual([
+      [700, null],
+      [800, 150],
+    ]);
+    // second Note Off ends the earlier note (at 100)
+    m.add(off(500, 60, 'Keys'));
+    expect(m.played(1, 600).map((n) => [n.time, n.length])).toEqual([
+      [500, 400],
+      [600, 150],
+    ]);
+    // extra Note Off with no held note is a safe no-op
+    m.add(off(600, 60, 'Keys'));
+    expect(m.size).toBe(2);
+  });
+
+  it('ignores non-note MIDI messages (CC, pitch bend, aftertouch) without forgetting notes', () => {
+    const m = new PlayedMemory(1000, 100);
+    m.add(on(0, 60, 'Keys'));
+    m.add(off(100, 60, 'Keys'));
+    // CC, pitch bend, and channel pressure far in the future do not add notes or trigger forget()
+    m.add({ at: 5000, status: 0xb0, d1: 1, d2: 64, port: 'Keys', tick: null });
+    m.add({ at: 5010, status: 0xe0, d1: 0, d2: 64, port: 'Keys', tick: null });
+    m.add({ at: 5020, status: 0xd0, d1: 50, d2: 0, port: 'Keys', tick: null });
+    expect(m.size).toBe(1);
+    expect(m.played(1, 500)).toHaveLength(1);
+  });
+
+  it('cleans up active-held references when stuck notes are evicted at capacity', () => {
+    const m = new PlayedMemory(60_000, 2);
+    // stuck note (no Note Off)
+    m.add(on(0, 60, 'Keys'));
+    m.add(on(10, 62, 'Keys'));
+    // adding a third note evicts pitch 60 from notes and active map
+    m.add(on(20, 64, 'Keys'));
+    expect(m.size).toBe(2);
+    // a late Note Off for evicted pitch 60 does not touch remaining notes
+    m.add(off(30, 60, 'Keys'));
+    m.add(off(40, 64, 'Keys'));
+    expect(m.played(1, 100).map((n) => [n.pitch, n.length])).toEqual([
+      [62, null],
+      [64, 20],
+    ]);
+  });
 });

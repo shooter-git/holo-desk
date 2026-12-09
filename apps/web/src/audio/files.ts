@@ -11,6 +11,9 @@ import StretchWorker from './stretch.worker.ts?worker';
 export { clipKey } from '@holo/engine';
 
 export const CACHE = 'holo-audio-v1';
+export const PEAK_STEP = 256;
+/** How long a seeded recording/import stays ready for one-shot handoff before being released. */
+const SEED_TTL_MS = 30_000;
 
 export interface Peaks {
   /** Frames (at the decoded rate) per peak pair. */
@@ -26,27 +29,43 @@ const peaksUrl = (project: string, file: string) => `${fileUrl(project, file)}?p
 
 let worker: Worker | null = null;
 let jobs = 0;
-const waiting = new Map<number, (c: Float32Array[]) => void>();
+const waiting = new Map<number, { resolve: (c: Float32Array[]) => void; reject: (err: Error) => void }>();
 
-function stretchInWorker(channels: Float32Array[], ratio: number, sr: number): Promise<Float32Array[]> {
+function stretchInWorker(channels: Float32Array[], ratio: number, sr: number, shared = false): Promise<Float32Array[]> {
   if (!worker) {
     worker = new StretchWorker();
-    worker.onmessage = (e: MessageEvent<{ id: number; channels: Float32Array[] }>) => {
-      waiting.get(e.data.id)?.(e.data.channels);
+    worker.onmessage = (e: MessageEvent<{ id: number; channels?: Float32Array[]; error?: string }>) => {
+      const job = waiting.get(e.data.id);
+      if (!job) return;
       waiting.delete(e.data.id);
+      if (e.data.error !== undefined) job.reject(new Error(e.data.error));
+      else job.resolve(e.data.channels ?? []);
+    };
+    worker.onerror = (e: ErrorEvent) => {
+      const err = new Error(e.message || 'Stretch worker failed');
+      for (const job of waiting.values()) job.reject(err);
+      waiting.clear();
+      worker?.terminate();
+      worker = null;
     };
   }
   const id = ++jobs;
-  return new Promise((resolve) => {
-    waiting.set(id, resolve);
-    worker?.postMessage(
-      { id, channels, ratio, sr },
-      channels.map((c) => c.buffer as ArrayBuffer),
-    );
+  return new Promise((resolve, reject) => {
+    waiting.set(id, { resolve, reject });
+    const seen = new Set<ArrayBuffer>();
+    const transfer: Transferable[] = [];
+    for (const c of channels) {
+      const buf = c.buffer;
+      if (buf instanceof ArrayBuffer && c.byteOffset === 0 && c.byteLength === buf.byteLength && !seen.has(buf)) {
+        seen.add(buf);
+        transfer.push(buf);
+      }
+    }
+    worker?.postMessage({ id, channels, ratio, sr, shared }, transfer);
   });
 }
 
-function computePeaks(chans: Float32Array[], rate: number, step = 256): Peaks {
+export function computePeaks(chans: Float32Array[], rate: number, step = PEAK_STEP): Peaks {
   const length = chans[0]?.length ?? 0;
   const n = Math.ceil(length / step);
   const min = new Float32Array(n);
@@ -132,7 +151,7 @@ export function peaksFromBytes(bytes: ArrayBuffer): Peaks | null {
   const rate = all[1] as number;
   const n = all[2] as number;
   if (!(step >= 1) || !(rate > 0) || !Number.isInteger(n) || all.length !== 3 + n * 2) return null;
-  return { step, rate, min: all.slice(3, 3 + n), max: all.slice(3 + n) };
+  return { step, rate, min: all.subarray(3, 3 + n), max: all.subarray(3 + n) };
 }
 
 /** A channel copied once, into shared memory when every engine is to read the one copy. */
@@ -143,9 +162,27 @@ function copyOf(c: Float32Array, shared: boolean): Float32Array {
   return out;
 }
 
+/** A seeded channel shaped for the caller: zero-copy when it already has the right backing memory. */
+function readyChannel(c: Float32Array, shared: boolean): Float32Array {
+  const isShared = typeof SharedArrayBuffer !== 'undefined' && c.buffer instanceof SharedArrayBuffer;
+  if (shared) return isShared ? c : copyOf(c, true);
+  if (isShared || c.byteOffset !== 0 || c.byteLength !== c.buffer.byteLength) return c.slice();
+  return c;
+}
+
+let fallbackCtx: OfflineAudioContext | null = null;
+function defaultContext(): OfflineAudioContext {
+  fallbackCtx ??= new OfflineAudioContext(1, 1, 48000);
+  return fallbackCtx;
+}
+
 export class AudioFiles {
   readonly peaks = new Map<string, Peaks>();
   private listeners = new Set<() => void>();
+  private readonly seeded = new Map<
+    string,
+    { channels: Float32Array[]; sampleRate: number; timer: ReturnType<typeof setTimeout> }
+  >();
   version = 0;
 
   subscribe(fn: () => void): () => void {
@@ -156,6 +193,26 @@ export class AudioFiles {
   private emit(): void {
     this.version++;
     for (const fn of this.listeners) fn();
+  }
+
+  /**
+   * Hand already-decoded PCM (and optionally precomputed peaks) directly to the store so the screen
+   * draws immediately and the next `load()` at a matching sample rate skips CacheStorage and
+   * `decodeAudioData()`.
+   */
+  seed(project: string, fileId: string, channels: Float32Array[], sampleRate: number, peaks?: Peaks): void {
+    const p = peaks ?? computePeaks(channels, sampleRate);
+    this.peaks.set(fileId, p);
+    this.emit();
+    void this.keepPeaks(project, fileId, p);
+    const key = `${project}/${fileId}`;
+    const prev = this.seeded.get(key);
+    if (prev) clearTimeout(prev.timer);
+    const timer = setTimeout(() => this.seeded.delete(key), SEED_TTL_MS);
+    if (typeof timer === 'object' && timer !== null && 'unref' in timer && typeof timer.unref === 'function') {
+      timer.unref();
+    }
+    this.seeded.set(key, { channels, sampleRate, timer });
   }
 
   private async bytes(project: string, file: string): Promise<ArrayBuffer> {
@@ -175,22 +232,25 @@ export class AudioFiles {
    * straight into this device's cache, so it never needs fetching back.
    */
   async upload(project: string, blob: Blob, name: string, ctx: BaseAudioContext): Promise<AudioFile> {
-    let data = await blob.arrayBuffer();
-    const decoded = await ctx.decodeAudioData(data.slice(0)).catch(() => {
-      throw new Error(`This browser can’t read ${name}: try WAV, FLAC, MP3 or Ogg`);
-    });
+    const raw = await blob.arrayBuffer();
     // a song keeps its audio as WAV, so every renderer (here, a bounce, a headless render) reads the
     // same numbers; anything else is kept as this browser decoded it, in 32-bit float
-    const isWav = new TextDecoder().decode(new Uint8Array(data, 0, Math.min(12, data.byteLength))).startsWith('RIFF');
+    const head = new Uint8Array(raw, 0, Math.min(4, raw.byteLength));
+    const isWav = head.length >= 4 && head[0] === 0x52 && head[1] === 0x49 && head[2] === 0x46 && head[3] === 0x46;
+    const decoded = await ctx.decodeAudioData(raw).catch(() => {
+      throw new Error(`This browser can’t read ${name}: try WAV, FLAC, MP3 or Ogg`);
+    });
+    const channels = channelsOf(decoded);
+    let payload: Blob | ArrayBuffer = blob;
     let stored = name;
     if (!isWav) {
-      data = encodeWav(channelsOf(decoded), decoded.sampleRate, 'float32').buffer as ArrayBuffer;
+      payload = encodeWav(channels, decoded.sampleRate, 'float32').buffer as ArrayBuffer;
       stored = `${name.replace(/\.[^.]+$/, '')}.wav`;
     }
     const res = await fetch(`/api/projects/${project}/files?name=${encodeURIComponent(stored)}`, {
       method: 'POST',
       headers: { 'content-type': 'application/x-holo-audio' },
-      body: data,
+      body: payload,
     });
     // WAV and FLAC come back with their own length, rate and channels (decoding gives the device's rate)
     const body = (await res.json()) as {
@@ -201,16 +261,16 @@ export class AudioFiles {
       channels?: number;
     };
     if (!res.ok || !body.id) throw new Error(body.error ?? 'The upload failed');
-    try {
-      const cache = await caches.open(CACHE);
-      await cache.put(fileUrl(project, body.id), new Response(data));
-    } catch {
-      // fetched again when needed
+    if ('caches' in globalThis) {
+      const url = fileUrl(project, body.id);
+      void caches
+        .open(CACHE)
+        .then((cache) => cache.put(url, new Response(payload)))
+        .catch(() => {
+          // fetched again when needed
+        });
     }
-    const peaks = computePeaks(channelsOf(decoded), decoded.sampleRate);
-    this.peaks.set(body.id, peaks);
-    this.emit();
-    void this.keepPeaks(project, body.id, peaks);
+    this.seed(project, body.id, channels, decoded.sampleRate);
     return {
       id: body.id,
       name,
@@ -222,7 +282,7 @@ export class AudioFiles {
 
   /** A recording, uploaded as it was captured (32-bit float, nothing lost). */
   async uploadRecording(project: string, channels: Float32Array[], rate: number, name: string): Promise<AudioFile> {
-    const wav = new Blob([encodeWav(channels, rate, 'float32') as BlobPart], { type: 'audio/wav' });
+    const wav = new Blob([encodeWav(channels, rate, 'float32')], { type: 'audio/wav' });
     const res = await fetch(`/api/projects/${project}/files?name=${encodeURIComponent(name)}`, {
       method: 'POST',
       headers: { 'content-type': 'application/x-holo-audio' },
@@ -230,16 +290,16 @@ export class AudioFiles {
     });
     const body = (await res.json()) as { id?: string; error?: string };
     if (!res.ok || !body.id) throw new Error(body.error ?? 'The recording couldn’t be saved');
-    try {
-      const cache = await caches.open(CACHE);
-      await cache.put(fileUrl(project, body.id), new Response(wav));
-    } catch {
-      // fetched again when needed
+    if ('caches' in globalThis) {
+      const url = fileUrl(project, body.id);
+      void caches
+        .open(CACHE)
+        .then((cache) => cache.put(url, new Response(wav)))
+        .catch(() => {
+          // fetched again when needed
+        });
     }
-    const peaks = computePeaks(channels, rate);
-    this.peaks.set(body.id, peaks);
-    this.emit();
-    void this.keepPeaks(project, body.id, peaks);
+    this.seed(project, body.id, channels, rate);
     return { id: body.id, name, seconds: (channels[0]?.length ?? 0) / rate, rate, channels: channels.length };
   }
 
@@ -301,13 +361,25 @@ export class AudioFiles {
     ctx: BaseAudioContext,
     shared = false,
   ): Promise<Float32Array[]> {
-    const decoded = await this.decode(project, clip.file, ctx);
     const plain = Math.abs(clip.stretch - 1) < 1e-4;
+    const key = `${project}/${clip.file}`;
+    const seeded = this.seeded.get(key);
+    if (seeded && seeded.sampleRate === ctx.sampleRate) {
+      clearTimeout(seeded.timer);
+      this.seeded.delete(key);
+      const count = Math.min(2, seeded.channels.length);
+      if (plain) {
+        return Array.from({ length: count }, (_, c) => readyChannel(seeded.channels[c] as Float32Array, shared));
+      }
+      const channels = Array.from({ length: count }, (_, c) => readyChannel(seeded.channels[c] as Float32Array, false));
+      return stretchInWorker(channels, clip.stretch, seeded.sampleRate, shared);
+    }
+    const decoded = await this.decode(project, clip.file, ctx);
     const channels = Array.from({ length: Math.min(2, decoded.numberOfChannels) }, (_, c) =>
       copyOf(decoded.getChannelData(c), shared && plain),
     );
     if (plain) return channels;
-    return stretchInWorker(channels, clip.stretch, decoded.sampleRate);
+    return stretchInWorker(channels, clip.stretch, decoded.sampleRate, shared);
   }
 
   /**
@@ -327,7 +399,7 @@ export class AudioFiles {
           return;
         }
         // (decode takes the peaks on its way)
-        await this.decode(project, file, ctx ?? new OfflineAudioContext(1, 1, 48000));
+        await this.decode(project, file, ctx ?? defaultContext());
       })
       .catch(() => undefined)
       .finally(() => this.pending.delete(file));

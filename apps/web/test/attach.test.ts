@@ -1,5 +1,5 @@
 import { newProject, newRegion, newTrack, PPQ, readMidi, writeMidi } from '@holo/session';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   classify,
   encodeWav,
@@ -11,6 +11,7 @@ import {
   MAX_META,
   MAX_TEXT,
   midiMeta,
+  recordingReady,
 } from '../src/app/attach.ts';
 
 const file = (name: string, type = '', size = 1000) => ({ name, type, size });
@@ -124,5 +125,55 @@ describe('a recording as a WAV file', () => {
     expect(view.getUint16(34, true)).toBe(16);
     expect(view.getUint32(40, true)).toBe(8);
     expect([view.getInt16(44, true), view.getInt16(46, true), view.getInt16(48, true)]).toEqual([0, 32767, -32768]);
+  });
+});
+
+describe('recordingReady pitch worker transfer and error handling', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('transfers samples directly without cloning and rejects cleanly on worker.onerror', async () => {
+    const posted: { data: { id: number; samples: Float32Array }; transfer?: Transferable[] }[] = [];
+    let currentWorker: {
+      onmessage: ((e: MessageEvent) => void) | null;
+      onerror: ((e: ErrorEvent) => void) | null;
+      postMessage: (data: { id: number; samples: Float32Array }, transfer?: Transferable[]) => void;
+      terminate: () => void;
+    } | null = null;
+    let terminated = false;
+
+    class MockWorker {
+      onmessage: ((e: MessageEvent) => void) | null = null;
+      onerror: ((e: ErrorEvent) => void) | null = null;
+      constructor() {
+        currentWorker = this;
+      }
+      postMessage(data: { id: number; samples: Float32Array }, transfer?: Transferable[]): void {
+        posted.push({ data, transfer });
+      }
+      terminate(): void {
+        terminated = true;
+      }
+    }
+    vi.stubGlobal('Worker', MockWorker);
+
+    const samples = new Float32Array([0, 0.5, -0.5, 0.25]);
+    const pending = recordingReady(samples, 44100, 'mic.wav');
+    expect(posted).toHaveLength(1);
+    // Zero-copy: the original samples buffer is transferred without .slice()
+    expect(posted[0]?.data.samples).toBe(samples);
+    expect(posted[0]?.transfer).toEqual([samples.buffer]);
+
+    currentWorker?.onmessage?.({
+      data: { id: posted[0]?.data.id, measure: { seconds: 0.01, peak: 0.5, bpm: null, monophonic: false } },
+    } as MessageEvent);
+    const ready = await pending;
+    expect(ready.name).toBe('mic.wav');
+    expect(ready.meta).toEqual({ seconds: 0.01, peak: 0.5, bpm: null, monophonic: false });
+
+    // Trigger worker.onerror on a second call and verify rejection + cleanup
+    const failing = recordingReady(new Float32Array([0.1, 0.2]), 44100, 'fail.wav');
+    currentWorker?.onerror?.({ message: 'worker crashed' } as ErrorEvent);
+    await expect(failing).rejects.toThrow('worker crashed');
+    expect(terminated).toBe(true);
   });
 });

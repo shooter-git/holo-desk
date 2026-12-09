@@ -66,6 +66,8 @@ import { Synth } from './synth.ts';
 import { WIND_PRESETS, WindSynth } from './wind.ts';
 
 const MAX_BLOCK = 1024;
+/** Maximum pooled 1-second capture buffers kept on the audio thread (8 stereo tracks double-buffered). */
+const MAX_CAPTURE_POOL = 16;
 /**
  * Frames faded where a clip cuts into its audio (not where the audio itself starts or ends), even
  * without a fade, so a cut mid-wave never clicks; a whole recording plays untouched, so a loop's
@@ -878,6 +880,8 @@ export class EngineCore implements Host {
   /** Performance instruments' sample files, by instrument and file index. */
   private perfData = new Map<string, Map<number, SampleData>>();
   private takes = 0;
+  /** Pre-allocated 1-second capture buffers recycled from the host so recording stays allocation-free. */
+  private capturePool: Float32Array[] = [];
   /** This block on the song's timeline: up to two spans (two across a cycle jump) of [block offset, song frame, frames]. */
   private spans = new Float64Array(6);
   private spanCount = 0;
@@ -1208,6 +1212,11 @@ export class EngineCore implements Host {
         if (strip) strip.watch = msg.plugin;
         break;
       }
+      case 'captureRecycle':
+        if (!this.split || this.split.self < 0) {
+          for (const buf of msg.buffers) this.returnCaptureBuffer(buf);
+        }
+        break;
       case 'panic':
         for (const t of this.trackOrder) {
           for (const inst of t.instruments) inst?.allNotesOff(true);
@@ -1569,6 +1578,23 @@ export class EngineCore implements Host {
 
   // ---- audio tracks ----
 
+  private takeCaptureBuffer(): Float32Array {
+    return this.capturePool.pop() ?? new Float32Array(this.sr);
+  }
+
+  private returnCaptureBuffer(buf: Float32Array | null): void {
+    if (
+      buf &&
+      buf.length === this.sr &&
+      buf.byteOffset === 0 &&
+      buf.byteLength === buf.buffer.byteLength &&
+      !(typeof SharedArrayBuffer !== 'undefined' && buf.buffer instanceof SharedArrayBuffer) &&
+      this.capturePool.length < MAX_CAPTURE_POOL
+    ) {
+      this.capturePool.push(buf);
+    }
+  }
+
   private beginCapture(t: TrackNode): void {
     this.finishCapture(t);
     // a worker hears no input: the audio thread records
@@ -1577,8 +1603,8 @@ export class EngineCore implements Host {
     t.capture = {
       take: ++this.takes,
       frame: -1,
-      left: new Float32Array(this.sr),
-      right: stereo ? new Float32Array(this.sr) : null,
+      left: this.takeCaptureBuffer(),
+      right: stereo ? this.takeCaptureBuffer() : null,
       fill: 0,
       done: false,
     };
@@ -1587,12 +1613,26 @@ export class EngineCore implements Host {
   private flushCapture(t: TrackNode, last: boolean): void {
     const c = t.capture;
     if (!c) return;
-    const channels = [c.left.slice(0, c.fill), ...(c.right ? [c.right.slice(0, c.fill)] : [])];
-    this.post(
-      { type: 'recorded', num: t.num, take: c.take, frame: c.frame, channels, last },
-      channels.map((x) => x.buffer as ArrayBuffer),
-    );
-    c.frame = c.frame < 0 ? -1 : c.frame + c.fill;
+    const frames = c.fill;
+    if (frames === 0) {
+      if (last) {
+        this.returnCaptureBuffer(c.left);
+        this.returnCaptureBuffer(c.right);
+      }
+      this.post({ type: 'recorded', num: t.num, take: c.take, frame: c.frame, channels: [], frames: 0, last });
+      return;
+    }
+    const outL = c.left;
+    const outR = c.right;
+    if (!last) {
+      c.left = this.takeCaptureBuffer();
+      if (c.right) c.right = this.takeCaptureBuffer();
+    }
+    const leftView = frames === outL.length ? outL : outL.subarray(0, frames);
+    const channels = outR ? [leftView, frames === outR.length ? outR : outR.subarray(0, frames)] : [leftView];
+    const transfer = outR ? [outL.buffer as ArrayBuffer, outR.buffer as ArrayBuffer] : [outL.buffer as ArrayBuffer];
+    this.post({ type: 'recorded', num: t.num, take: c.take, frame: c.frame, channels, frames, last }, transfer);
+    c.frame = c.frame < 0 ? -1 : c.frame + frames;
     c.fill = 0;
   }
 
@@ -2228,7 +2268,10 @@ export class EngineCore implements Host {
           this.renderTrack(t, n, input, false);
           this.twinMeter(t, n, k);
           t.ran = true;
-        } else this.twinRest(t);
+        } else {
+          if (t.input && t.capture && this.inputOf(t, input)) this.record(t, this.inA, this.inB, n);
+          this.twinRest(t);
+        }
         this.routeSplit(t, n, sp, awake);
       } else {
         t.events.clear();
@@ -2299,7 +2342,7 @@ export class EngineCore implements Host {
 
   /** A twin plays while something live comes in or still sounds (its voices, its plugins' tails). */
   private twinAwake(t: TrackNode, k: number, hold: number): boolean {
-    if (t.events.count > 0 || t.input || k - t.twinSeen < hold) return true;
+    if (t.events.count > 0 || t.input?.monitor || k - t.twinSeen < hold) return true;
     for (const inst of t.instruments) if (inst && inst.active > 0) return true;
     for (const m of t.midiFx) if (!m.bypass && m.fx.busy?.()) return true;
     return false;

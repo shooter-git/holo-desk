@@ -28,6 +28,8 @@ export interface MidiEvent {
   port: string;
   /** From HO[LO] Engine: its frame that was being heard when this was played. */
   frame?: number;
+  /** Lazily cached played tick so multiple listeners share one `getOutputTimestamp()` read. */
+  playedTick?: number | null;
 }
 
 export type MidiStatus = 'off' | 'unsupported' | 'denied' | 'on';
@@ -37,10 +39,11 @@ export class MidiHub {
   ports: PortInfo[] = [];
   private access: MIDIAccess | null = null;
   private routes: LiveRoutes = { armed: [], selected: null };
-  private routeCache = new Map<string, readonly number[]>();
+  private routeCache = new Map<string, (readonly number[] | undefined)[]>();
   /** HO[LO] Engine has the USB devices (and the browser lets go of them). */
   private native = false;
   private nativePorts: CompanionPort[] = [];
+  private readonly nativePortBySlot = new Map<number, string>();
   private portListeners = new Set<() => void>();
   private eventListeners = new Set<(e: MidiEvent) => void>();
   /** performance.now() of each port's last event, for the activity lights. */
@@ -162,6 +165,8 @@ export class MidiHub {
   /** HO[LO] Engine's devices, as it found them. */
   setNativePorts(ports: CompanionPort[]): void {
     this.nativePorts = ports;
+    this.nativePortBySlot.clear();
+    for (const p of ports) this.nativePortBySlot.set(p.slot, p.name);
     if (this.native) this.scan();
   }
 
@@ -170,7 +175,7 @@ export class MidiHub {
     const now = performance.now();
     for (let i = 0; i + 4 < events.length; i += 5) {
       const slot = events[i] as number;
-      const port = this.nativePorts.find((p) => p.slot === slot)?.name;
+      const port = this.nativePortBySlot.get(slot);
       if (port === undefined) continue;
       this.lastActivity.set(port, now);
       if (!this.eventListeners.size) continue;
@@ -191,12 +196,16 @@ export class MidiHub {
     if (status >= 0xf0 || status < 0x80) return; // clock, sensing, sysex: not for us
     const d1 = data[1] ?? 0;
     const d2 = data[2] ?? 0;
-    const channel = (status & 0x0f) + 1;
-    const key = `${port}\u0000${channel}`;
-    let targets = this.routeCache.get(key);
+    const channel0 = status & 0x0f;
+    let byChannel = this.routeCache.get(port);
+    if (!byChannel) {
+      byChannel = new Array<readonly number[] | undefined>(16);
+      this.routeCache.set(port, byChannel);
+    }
+    let targets = byChannel[channel0];
     if (!targets) {
-      targets = routeLive(this.routes, port, channel);
-      this.routeCache.set(key, targets);
+      targets = routeLive(this.routes, port, channel0 + 1);
+      byChannel[channel0] = targets;
     }
     for (let i = 0; i < targets.length; i++) engine.liveNum(status, d1, d2, targets[i] as number);
     this.lastActivity.set(port, time);

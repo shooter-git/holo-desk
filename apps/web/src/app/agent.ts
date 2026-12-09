@@ -18,6 +18,8 @@ import { type Command, selectionSpan } from './commands.ts';
 import { diskSize } from './disk-size.ts';
 import { forgetWords, type Held, heard, keepSending, neverArrived, type Sending, unanswered } from './kept-words.ts';
 import { shownNoteView } from './note-view.ts';
+import { atDevice } from './presence.ts';
+import { closeReadNotices } from './read-notices.ts';
 import { type AppState, type CycleFrom, store as studio } from './store.ts';
 import { studioInstall } from './version.ts';
 
@@ -428,8 +430,8 @@ export function reduce(a: AgentState, e: AgentEvent): AgentState {
       if (was && OVER.has(was.state) && !OVER.has(e.job.state)) return a;
       const mine = e.job.device === a.me;
       // one ends, whichever device asked, while the bar isn't open on its song here (`barOpen`: closed,
-      // or open on another): the button and the Songs dialog say so until the song's conversation is
-      // seen. One stopped leaves no reply to read. (Another device's not known here ended before this
+      // open on another, or left open by you, away from this device): the button and the Songs dialog
+      // say so until the song's conversation is seen. One stopped leaves no reply to read. (Another device's not known here ended before this
       // studio connected, or is told again: the host said whether it waits, `signs`.)
       const ended = !isLive(e.job.state) && (was ? isLive(was.state) : mine);
       const unseen =
@@ -1605,7 +1607,8 @@ export async function loadThread(project: string, barOpen = true): Promise<void>
     // the song's job that's working, or waiting for a click (after a reload, its button comes back);
     // seen only if the song is still the open one (another may have opened before the answer came)
     const open = studio.get().project?.id;
-    if (r.job && barOpen) agent.dispatch({ type: 'status', job: r.job, barOpen: !open || open === project });
+    if (r.job && barOpen)
+      agent.dispatch({ type: 'status', job: r.job, barOpen: (!open || open === project) && atDevice() });
   } catch {
     // the bar shows what it has
   }
@@ -2056,12 +2059,18 @@ export function agentMessage(msg: Record<string, unknown>): { handled: boolean; 
       const unseen = Array.isArray(msg.unseen) ? msg.unseen.filter((p): p is string => typeof p === 'string') : [];
       heardClock(msg.now);
       agent.dispatch({ type: 'signs', jobs, unseen });
+      // (a notice this device still lists for a reply read since, on any device, goes)
+      closeReadNotices((p) => unseen.includes(p));
       return { handled: true };
     }
-    case 'agent-seen':
+    case 'agent-seen': {
       // a song's conversation was seen on a device (this one, or another), started over, or binned
-      if (typeof msg.project === 'string') agent.dispatch({ type: 'seen', project: msg.project });
+      const project = msg.project;
+      if (typeof project !== 'string') return { handled: true };
+      agent.dispatch({ type: 'seen', project });
+      closeReadNotices((p) => p !== project);
       return { handled: true };
+    }
     case 'agent-reset':
       // a song's conversation was started over (on this device or another): what was said in it goes
       if (typeof msg.project === 'string') agent.dispatch({ type: 'reset', project: msg.project });
@@ -2102,10 +2111,14 @@ export function agentMessage(msg: Record<string, unknown>): { handled: boolean; 
   return { handled: false };
 }
 
-/** The bar (or the page) is open on a song: a reply that ends there is seen as it comes. */
+/**
+ * The bar (or the page) is open on a song, and you're at this device (presence.ts): a reply that ends
+ * there is seen as it comes. Open on a page you've walked away from, it waits, a dot on every device,
+ * until you're back.
+ */
 function barShows(project: string): boolean {
   const s = studio.get();
-  return s.bar && s.project?.id === project;
+  return s.bar && s.project?.id === project && atDevice();
 }
 
 /** What the studio does about one of its jobs: whether it runs, its step's final name, where it goes. */

@@ -10,6 +10,7 @@ import { installKeys } from './app/keys.ts';
 import { connectLive, device } from './app/live.ts';
 import { installNotices } from './app/notify.ts';
 import { readHereTicket, readPairLink } from './app/pair-link.ts';
+import { installPresence } from './app/presence.ts';
 import { connectRemote } from './app/remote.ts';
 import { installRightClick } from './app/right-click.ts';
 import { openSettings } from './app/store.ts';
@@ -36,6 +37,8 @@ if (isRemote) {
   connectRemote(`Remote (${device().replace(/ on (an? )?/, ', ')})`);
 } else {
   installKeys();
+  // whether you're at this device: a reply is read here, and notices held back, only while you are
+  installPresence();
   // an iPhone's swipe from the side of the screen doesn't take the studio away
   installEdgeGuard();
   // a pairing link from `holo pair`: Settings › Agent, with its code filled in. The window `holo host

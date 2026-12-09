@@ -20,6 +20,16 @@ class Storage {
 }
 
 const storage = new Storage();
+/** Whether you're at this device (app/presence.ts), as a test says. */
+const presence = vi.hoisted(() => ({ here: true }));
+vi.mock('../src/app/presence.ts', () => ({
+  AWAY_MS: 120_000,
+  isHere: (shown: boolean, idle: number) => shown && idle < 120_000,
+  atDevice: () => presence.here,
+  useAtDevice: () => presence.here,
+  watchAtDevice: () => () => undefined,
+  installPresence: () => undefined,
+}));
 let A: typeof AgentModule;
 let S: typeof StoreModule;
 let C: typeof import('../src/app/commands.ts');
@@ -1195,6 +1205,31 @@ describe('every device in step', () => {
     expect(a.unseen).toEqual(['prj_d']);
     expect([...A.songSigns(a)]).toEqual([['prj_d', 'done']]);
     A.agent.dispatch({ type: 'removed' });
+  });
+
+  it('reads a reply that ends with the bar open on its song only while you’re at this device', () => {
+    A.agent.dispatch({ type: 'removed' });
+    A.agent.dispatch({ type: 'me', id: 'dev_me' });
+    A.agent.dispatch({ type: 'info', info: ON });
+    S.store.set({ project: { id: 'prj_b' } as Project, bar: true });
+    try {
+      // you're here: read as it comes, no dot
+      A.agentMessage({ type: 'agent-status', job: theirs({ state: 'running' }), now: Date.now() });
+      A.agentMessage({ type: 'agent-status', job: theirs({ state: 'done', reply: 'Done.' }), now: Date.now() });
+      expect(A.agent.get().unseen).toEqual([]);
+      // walked away with the bar left open: the next reply waits, here too, until you're back
+      presence.here = false;
+      const next = (state: JobView['state']) =>
+        theirs({ id: 'agj_000000000004', state, ...(state === 'done' ? { reply: 'Done.' } : {}) });
+      A.agentMessage({ type: 'agent-status', job: next('running'), now: Date.now() });
+      A.agentMessage({ type: 'agent-status', job: next('done'), now: Date.now() });
+      expect(A.agent.get().unseen).toEqual(['prj_b']);
+      expect([...A.songSigns(A.agent.get())]).toEqual([['prj_b', 'done']]);
+    } finally {
+      presence.here = true;
+      S.store.set({ project: null, bar: false });
+      A.agent.dispatch({ type: 'removed' });
+    }
   });
 
   it('takes how a request goes as soon as the channel is open: one ending there leaves its dot', () => {

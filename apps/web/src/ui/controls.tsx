@@ -14,7 +14,7 @@ import {
 import { engine } from '../audio/engine.ts';
 import { prepare, useFrame, useSize } from './frame.ts';
 import { entryText, parseParam } from './param-entry.ts';
-import { pastSlop, upDownOnly } from './slop.ts';
+import { pastSlop, sidewaysOnly, upDownOnly } from './slop.ts';
 import { sideways, WheelSteps } from './wheel-steps.ts';
 
 // ---- the fader law: about 0 dB at 84% of the travel, +6 dB at the top ----
@@ -234,13 +234,15 @@ export function Knob({
         burst.flush();
         unit.current = toUnit(def, value);
         // under a finger in the mixer's strips a knob answers to up and down alone: a sideways swipe
-        // is the browser's, and scrolls the strips (slop.ts)
+        // is the browser's, and scrolls the strips; in its rows (a phone on its side) to sideways
+        // alone, and up and down scrolls the rows (slop.ts)
         const upDown = upDownOnly(e);
+        const side = sidewaysOnly(e);
         const rise = pastSlop();
         startDrag(e, {
           onStart: onBegin,
           onMove: (dx, dy, ev) => {
-            const by = upDown ? -rise(dy) : dx - dy;
+            const by = upDown ? -rise(dy) : side ? rise(dx) : dx - dy;
             if (by === 0) return;
             const speed = ev.shiftKey ? 0.0015 : 0.006;
             unit.current = clamp01(unit.current + by * speed);
@@ -405,14 +407,26 @@ const shown: [number, number, number] = [0, 0, 0];
 /**
  * A stereo peak meter, drawn from the audio thread's shared numbers: thirty times a second at most
  * (a 144 Hz screen would have every strip's drawn five times as often), and not at all while it's
- * scrolled out of sight.
+ * scrolled out of sight. Standing (a strip's), it fills upwards, the left channel at the left;
+ * lying down (`horizontal`: a row's, on a phone on its side), it fills to the right, the left channel
+ * above. `width` and `height` are its box either way.
  */
-export function Meter({ id, width = 14, height }: { id: string; width?: number; height: number }) {
+export function Meter({
+  id,
+  width = 14,
+  height,
+  horizontal = false,
+}: {
+  id: string;
+  width?: number;
+  height: number;
+  horizontal?: boolean;
+}) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const hold = useRef({ l: 0, r: 0, t: 0 });
   // what the last frame drew, to the half pixel: a quiet meter is not repainted
   const drawn = useRef({ w: 0, h: 0, dpr: 0, l: -1, r: -1, hl: -1, hr: -1, over: -1 });
-  const grad = useRef<{ h: number; fill: CanvasGradient } | null>(null);
+  const grad = useRef<{ key: string; fill: CanvasGradient } | null>(null);
   const seen = useRef(true);
   const last = useRef(0);
   useEffect(() => {
@@ -424,6 +438,9 @@ export function Meter({ id, width = 14, height }: { id: string; width?: number; 
     watch.observe(el);
     return () => watch.disconnect();
   }, []);
+  // (the length it reads along, and the width its two bars share)
+  const along = horizontal ? width : height;
+  const across = horizontal ? height : width;
   useFrame((now) => {
     if (!seen.current || now - last.current < METER_EVERY) return;
     last.current = now;
@@ -434,7 +451,7 @@ export function Meter({ id, width = 14, height }: { id: string; width?: number; 
       h.r = Math.max(r, now - h.t > 1500 ? 0 : h.r);
       h.t = now;
     }
-    const px = (g: number) => Math.round(meterPos(g) * height * 2) / 2;
+    const px = (g: number) => Math.round(meterPos(g) * along * 2) / 2;
     const pl = px(l);
     const pr = px(r);
     // a level on a meter keeps the screen's pace, song or no song (a part played live, a tail still
@@ -463,34 +480,39 @@ export function Meter({ id, width = 14, height }: { id: string; width?: number; 
     ctx.clearRect(0, 0, width, height);
     ctx.fillStyle = '#07090b';
     ctx.fillRect(0, 0, width, height);
-    const bw = (width - 3) / 2;
-    if (grad.current?.h !== height) {
-      const fill = ctx.createLinearGradient(0, height, 0, 0);
+    const bw = (across - 3) / 2;
+    const key = `${horizontal ? 'x' : 'y'}${along}`;
+    if (grad.current?.key !== key) {
+      const fill = horizontal ? ctx.createLinearGradient(0, 0, width, 0) : ctx.createLinearGradient(0, height, 0, 0);
       fill.addColorStop(0, '#1f9d5b');
       fill.addColorStop(0.62, '#3ddc84');
       fill.addColorStop(0.8, '#e2d54a');
       fill.addColorStop(0.9, '#f59a3d');
       fill.addColorStop(0.95, '#ff4f5e');
-      grad.current = { h: height, fill };
+      grad.current = { key, fill };
     }
     const fill = grad.current.fill;
+    // (a bar from the meter's foot: `from` across, `to` along it, `thick` along it)
+    const bar = (from: number, to: number, thick: number) =>
+      horizontal ? ctx.fillRect(to - thick, from, thick, bw) : ctx.fillRect(from, height - to, bw, thick);
     [pl, pr].forEach((ph, i) => {
-      const x = 1 + i * (bw + 1);
+      const at = 1 + i * (bw + 1);
       ctx.fillStyle = '#13171b';
-      ctx.fillRect(x, 0, bw, height);
+      bar(at, along, along);
       ctx.fillStyle = fill;
-      ctx.fillRect(x, height - ph, bw, ph);
+      bar(at, ph, ph);
       const hp = i ? phr : phl;
       if (hp > 1) {
         ctx.fillStyle = (i ? h.r : h.l) > 1 ? '#ff4f5e' : '#e8edf3';
-        ctx.fillRect(x, height - hp, bw, 1.5);
+        bar(at, hp, 1.5);
       }
     });
     // segment lines every 6 dB
     ctx.fillStyle = 'rgba(0,0,0,0.45)';
     for (let db = 0; db >= METER_MIN; db -= 6) {
-      const y = height - ((db - METER_MIN) / (6 - METER_MIN)) * height;
-      ctx.fillRect(0, y, width, 1);
+      const p = ((db - METER_MIN) / (6 - METER_MIN)) * along;
+      if (horizontal) ctx.fillRect(p, 0, 1, height);
+      else ctx.fillRect(0, height - p, width, 1);
     }
     return lit;
   });
@@ -515,6 +537,8 @@ interface FaderProps {
    */
   mini?: boolean;
   meter?: string;
+  /** The wheel left to what it's in (a list that scrolls up and down past it). */
+  noWheel?: boolean;
 }
 
 const SCALE = [6, 0, -6, -12, -24, -48];
@@ -658,6 +682,7 @@ export function Fader({
   horizontal: side = false,
   mini = false,
   meter,
+  noWheel = false,
 }: FaderProps) {
   const root = useRef<HTMLDivElement>(null);
   const horizontal = side || mini;
@@ -668,7 +693,7 @@ export function Fader({
   const p = useRef(pos);
   const burst = useBurst(onBegin, onEnd);
   const step = (by: number) => onChange(Math.max(-144, Math.min(6, Math.round((db + by) * 10) / 10)));
-  useWheel(root, (steps, e) => burst.tick(() => step(-steps * (e.shiftKey ? 0.1 : 1))), mini);
+  useWheel(root, (steps, e) => burst.tick(() => step(-steps * (e.shiftKey ? 0.1 : 1))), mini || noWheel);
   return (
     <div
       ref={root}
@@ -687,14 +712,16 @@ export function Fader({
         if (e.button !== 0) return;
         burst.flush();
         p.current = dbToFader(db);
-        // (in a row of strips a finger's sideways swipe scrolls them, from a fader too: slop.ts)
+        // (in a row of strips a finger's sideways swipe scrolls them, from a fader too; in the mixer's
+        // rows, its up and down swipe scrolls those: slop.ts)
         const upDown = upDownOnly(e);
+        const side = sidewaysOnly(e);
         const rise = pastSlop();
         startDrag(e, {
           onStart: onBegin,
           onMove: (dx, dy, ev) => {
             // (on its side, a move to the right is a move up)
-            const by = horizontal ? -dx : upDown ? rise(dy) : dy;
+            const by = horizontal ? (side ? -rise(dx) : -dx) : upDown ? rise(dy) : dy;
             if (by === 0) return;
             p.current = Math.max(0, Math.min(1, p.current - by / travel / (ev.shiftKey ? 6 : 1)));
             const v = faderToDb(p.current);

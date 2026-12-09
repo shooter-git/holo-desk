@@ -45,6 +45,7 @@ import { ChevronDown, ChevronRight, Headphones, Power, RotateCcw, SlidersHorizon
 import {
   type CSSProperties,
   memo,
+  type PointerEvent as ReactPointerEvent,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -119,7 +120,7 @@ import { PrismPackWindow, PrismWindow } from './PrismWindow.tsx';
 import { pressToReorder, useNoScrollWhileDragging } from './reorder.ts';
 import { SampleWindow } from './SampleWindow.tsx';
 import { useScrollCue } from './scroll-cue.ts';
-import { pastSlop, upDownOnly } from './slop.ts';
+import { pastSlop, sidewaysOnly, upDownOnly } from './slop.ts';
 import { pluginPlace, slotName, stripRows } from './strips.ts';
 import {
   FreezeSlotButton,
@@ -228,6 +229,14 @@ interface StripProps {
   pinned?: boolean;
   /** The colour of the stack a track is in: its strip is marked with it, after the stack's tab. */
   stackColor?: string;
+  /**
+   * A phone on its side: the strip is a row of the mixer's list, its fader lying down across the
+   * row's width, and its slots, sends, stage and output opened under it (`open`) by its FX button,
+   * which asks `onOpen` for itself (its id) or for none (null).
+   */
+  row?: boolean;
+  open?: boolean;
+  onOpen?: (id: string | null) => void;
 }
 
 const NO_BUSES: Bus[] = [];
@@ -250,6 +259,9 @@ export const Strip = memo(function Strip({
   number,
   pinned,
   stackColor,
+  row = false,
+  open = false,
+  onOpen,
 }: StripProps) {
   const buses = useApp((s) => s.project?.buses ?? NO_BUSES);
   const monitor = useApp((s) => s.monitor);
@@ -274,9 +286,11 @@ export const Strip = memo(function Strip({
   );
   const set = (patch: Partial<Channel>) => gestureChange([{ op: 'updateChannel', target: id, patch }]);
   // the fader has the height its row gives it (the same on every strip: see strips.ts); the slots
-  // above scroll where there are more than fit, and fade at the edge that has more
+  // above scroll where there are more than fit, and fade at the edge that has more. In a row it lies
+  // down, as long as the row's column for it is wide (the same on every row)
   const faderBox = useRef<HTMLDivElement>(null);
-  const faderHeight = Math.max(56, useSize(faderBox).h - 2);
+  const faderSize = useSize(faderBox);
+  const faderLength = row ? Math.max(80, faderSize.w) : Math.max(56, faderSize.h - 2);
   const slots = useRef<HTMLDivElement>(null);
   useScrollCue(slots);
   // a finger held on a send or the stage is its right-click (hold.ts), and then drags nothing
@@ -290,6 +304,18 @@ export const Strip = memo(function Strip({
     ]);
   // a tap on the strip selects its track; a scroll, a fader drag or a right-click doesn't
   const press = useRef<{ x: number; y: number } | null>(null);
+  // a row opened near the foot of the list is scrolled up into sight (above Stereo Out, pinned there)
+  const self = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const el = self.current;
+    const list = el?.parentElement;
+    if (!row || !open || !el || !list) return;
+    const box = list.getBoundingClientRect();
+    const pin = list.querySelector<HTMLElement>(':scope > .strip.pinned');
+    const foot = box.bottom - (pin && pin !== el ? pin.offsetHeight : 0);
+    const r = el.getBoundingClientRect();
+    if (r.bottom > foot) list.scrollTop += Math.min(r.bottom - foot, r.top - box.top);
+  }, [row, open]);
   // in the mixer, a track strip's name is its handle: drag it (a finger holds it first) to move the track
   const nameBar = useRef<HTMLDivElement>(null);
   useNoScrollWhileDragging(nameBar);
@@ -304,275 +330,271 @@ export const Strip = memo(function Strip({
     if (kind === 'track') updateTrack(id, { name: to }, 'Rename');
     else if (kind === 'bus') apply([{ op: 'updateBus', bus: id, patch: { name: to } }], 'Rename Bus');
   };
-  return (
-    <section
-      className={`strip ${kind}${selected ? ' selected' : ''}${track?.inactive ? ' inactive' : ''}${pinned ? ' pinned' : ''}${stackColor ? ' in-stack' : ''}${freeze !== 'live' ? ` frost-${freeze}` : ''}`}
-      style={stackColor ? ({ '--stack': stackColor } as CSSProperties) : undefined}
-      onPointerDown={(e) => {
-        press.current = e.button === 0 ? { x: e.clientX, y: e.clientY } : null;
-      }}
-      onPointerUp={(e) => {
-        const p = press.current;
-        press.current = null;
-        if (p && kind === 'track' && Math.hypot(e.clientX - p.x, e.clientY - p.y) < TAP) selectTrack(id);
-      }}
-      aria-label={`${name} channel strip`}
-    >
-      <div className="strip-top" ref={slots}>
-        {track?.kind === 'audio' && show.stripInstrument && (
-          <div className="section">
-            <span className="label">Input</span>
-            <div className="slot instrument input" title="The input it records (the Inspector chooses it)">
-              <span className="grow">{inputLabel(track)}</span>
-              <FreezeSlotButton track={track} />
-              {/* (playing its render it can't monitor: the headphones give the snowflake their room) */}
-              {!(frozen && !track.audioInput?.monitor) && (
-                <button
-                  type="button"
-                  className={`slot-edit mon${track.audioInput?.monitor ? ' on' : ''}`}
-                  title={frozen ? FROZEN_INPUT : MONITOR_TITLE}
-                  aria-label={`${track.name}: input monitoring`}
-                  aria-pressed={!!track.audioInput?.monitor}
-                  disabled={!!track.inactive || (frozen && !track.audioInput?.monitor)}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    toggleMonitor(track);
-                  }}
-                >
-                  <Headphones size={12} />
-                </button>
-              )}
-              {!track.inactive && (track.armed || track.audioInput?.monitor) && <InputLevel id={track.id} />}
-            </div>
+  // the strip's parts: a strip stands them in a column, a row lays them side by side
+  const sections = (
+    <>
+      {track?.kind === 'audio' && show.stripInstrument && (
+        <div className="section">
+          <span className="label">Input</span>
+          <div className="slot instrument input" title="The input it records (the Inspector chooses it)">
+            <span className="grow">{inputLabel(track)}</span>
+            <FreezeSlotButton track={track} />
+            {/* (playing its render it can't monitor: the headphones give the snowflake their room) */}
+            {!(frozen && !track.audioInput?.monitor) && (
+              <button
+                type="button"
+                className={`slot-edit mon${track.audioInput?.monitor ? ' on' : ''}`}
+                title={frozen ? FROZEN_INPUT : MONITOR_TITLE}
+                aria-label={`${track.name}: input monitoring`}
+                aria-pressed={!!track.audioInput?.monitor}
+                disabled={!!track.inactive || (frozen && !track.audioInput?.monitor)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleMonitor(track);
+                }}
+              >
+                <Headphones size={12} />
+              </button>
+            )}
+            {!track.inactive && (track.armed || track.audioInput?.monitor) && <InputLevel id={track.id} />}
           </div>
-        )}
-        {track && track.kind !== 'audio' && show.stripInstrument && (
-          <div className="section">
-            <span className="label">Instrument</span>
-            <div
-              className="slot instrument"
-              title="Instrument: click to change"
-              onClick={(e) =>
-                openMenuAt(
-                  e.currentTarget,
-                  instrumentMenu((i) => setInstrument(id, i)),
-                )
-              }
-            >
-              <span className="grow">{instrumentLabel(track.instrument)}</span>
-              <FreezeSlotButton track={track} />
-              {hasKnobs(track.instrument, packs) && (
-                <button
-                  type="button"
-                  className="slot-edit"
-                  title="Its knobs"
-                  aria-label={`${instrumentLabel(track.instrument)}: its knobs`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    store.set({ synth: id });
-                  }}
-                >
-                  <SlidersHorizontal size={12} />
-                </button>
-              )}
-            </div>
+        </div>
+      )}
+      {track && track.kind !== 'audio' && show.stripInstrument && (
+        <div className="section">
+          <span className="label">Instrument</span>
+          <div
+            className="slot instrument"
+            title="Instrument: click to change"
+            onClick={(e) =>
+              openMenuAt(
+                e.currentTarget,
+                instrumentMenu((i) => setInstrument(id, i)),
+              )
+            }
+          >
+            <span className="grow">{instrumentLabel(track.instrument)}</span>
+            <FreezeSlotButton track={track} />
+            {hasKnobs(track.instrument, packs) && (
+              <button
+                type="button"
+                className="slot-edit"
+                title="Its knobs"
+                aria-label={`${instrumentLabel(track.instrument)}: its knobs`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  store.set({ synth: id });
+                }}
+              >
+                <SlidersHorizontal size={12} />
+              </button>
+            )}
           </div>
-        )}
-        {track && track.kind !== 'audio' && show.stripMidiFx && (
-          <div className="section">
-            <span className="label">MIDI FX</span>
-            {track.midiFx.map((p) => (
-              <PluginSlot key={p.id} target={id} plugin={p} />
-            ))}
-            <div
-              className="slot empty"
-              title="Add a MIDI effect"
-              onClick={(e) => addPluginMenu(e.currentTarget, id, 'midiFx')}
-            >
-              +
-            </div>
+        </div>
+      )}
+      {track && track.kind !== 'audio' && show.stripMidiFx && (
+        <div className="section">
+          <span className="label">MIDI FX</span>
+          {track.midiFx.map((p) => (
+            <PluginSlot key={p.id} target={id} plugin={p} />
+          ))}
+          <div
+            className="slot empty"
+            title="Add a MIDI effect"
+            onClick={(e) => addPluginMenu(e.currentTarget, id, 'midiFx')}
+          >
+            +
           </div>
-        )}
-        {show.stripAudioFx && (
-          <div className="section">
-            <span className="label">Audio FX</span>
-            {channel.inserts.map((p) => (
-              <PluginSlot key={p.id} target={id} plugin={p} />
-            ))}
-            <div
-              className="slot empty"
-              title="Add an effect"
-              onClick={(e) => addPluginMenu(e.currentTarget, id, 'inserts')}
-            >
-              +
-            </div>
+        </div>
+      )}
+      {show.stripAudioFx && (
+        <div className="section">
+          <span className="label">Audio FX</span>
+          {channel.inserts.map((p) => (
+            <PluginSlot key={p.id} target={id} plugin={p} />
+          ))}
+          <div
+            className="slot empty"
+            title="Add an effect"
+            onClick={(e) => addPluginMenu(e.currentTarget, id, 'inserts')}
+          >
+            +
           </div>
-        )}
-        {kind !== 'master' && show.stripSends && (
-          <div className="section">
-            <span className="label">Sends</span>
-            {channel.sends.map((s) => {
-              const bus = buses.find((b) => b.id === s.bus);
-              const menu = (x: number, y: number) =>
-                openMenu(x, y, [
-                  {
-                    label: s.pre ? 'Post-fader' : 'Pre-fader',
-                    onSelect: () =>
-                      updateChannel(
-                        id,
-                        { sends: channel.sends.map((x) => (x.bus === s.bus ? { ...x, pre: !x.pre } : x)) },
-                        'Send',
-                      ),
-                  },
-                  {
-                    label: 'Remove send',
-                    onSelect: () =>
-                      updateChannel(id, { sends: channel.sends.filter((x) => x.bus !== s.bus) }, 'Remove Send'),
-                  },
-                ]);
-              return (
-                <div
-                  key={s.bus}
-                  className="slot send drag"
-                  title={`Send to ${bus?.name ?? 'bus'}: drag to set the level, right-click or hold for more`}
-                  onPointerDown={(e) => {
-                    hold.down(e, menu);
-                    if (e.button !== 0) return;
-                    e.stopPropagation();
-                    let level = s.level;
-                    // (a finger's sideways swipe scrolls the strips: the level follows it up and down, slop.ts)
-                    const upDown = upDownOnly(e);
-                    const rise = pastSlop();
-                    beginGesture('Send Level');
-                    startDrag(e, {
-                      onMove: (dx, dy) => {
-                        if (hold.opened) return;
-                        const by = upDown ? -rise(dy) : dx - dy;
-                        if (by === 0) return;
-                        level = Math.max(-60, Math.min(6, level + by * 0.25));
-                        gestureChange([
-                          {
-                            op: 'updateChannel',
-                            target: id,
-                            patch: {
-                              sends: channel.sends.map((x) =>
-                                x.bus === s.bus ? { ...x, level: Math.round(level * 10) / 10 } : x,
-                              ),
-                            },
-                          },
-                        ]);
-                      },
-                      onEnd: endGesture,
-                    });
-                  }}
-                  onContextMenu={(e) => hold.context(e, menu)}
-                >
-                  <span className="grow">{bus?.name ?? 'No bus'}</span>
-                  <span className="mono">{formatDb(s.level)}</span>
-                </div>
-              );
-            })}
-            <div
-              className="slot empty"
-              title="Send to a bus"
-              onClick={(e) =>
-                openMenuAt(e.currentTarget, [
-                  ...buses
-                    // (never a bus that plays back into this one: a loop)
-                    .filter((b) => !channel.sends.some((s) => s.bus === b.id) && !feedsBack(buses, id, b.id))
-                    .map((b) => ({
-                      label: b.name,
-                      onSelect: () =>
-                        updateChannel(
-                          id,
-                          { sends: [...channel.sends, { bus: b.id, level: -12, pre: false }] },
-                          'Add Send',
-                        ),
-                    })),
-                  'sep' as const,
-                  {
-                    label: 'New bus…',
-                    // the bus and its send are one step, so undo takes both back together
-                    onSelect: () => addBusWithSend(id, `Bus ${buses.length + 1}`, -12),
-                  },
-                ])
-              }
-            >
-              +
-            </div>
-          </div>
-        )}
-        {/* (the stage is a slot like the others: it scrolls with them where the strip is short) */}
-        {kind !== 'master' && show.stripStage && (
-          <div className="section">
-            <span className="label">Stage</span>
-            {channel.stage ? (
+        </div>
+      )}
+      {kind !== 'master' && show.stripSends && (
+        <div className="section">
+          <span className="label">Sends</span>
+          {channel.sends.map((s) => {
+            const bus = buses.find((b) => b.id === s.bus);
+            const menu = (x: number, y: number) =>
+              openMenu(x, y, [
+                {
+                  label: s.pre ? 'Post-fader' : 'Pre-fader',
+                  onSelect: () =>
+                    updateChannel(
+                      id,
+                      { sends: channel.sends.map((x) => (x.bus === s.bus ? { ...x, pre: !x.pre } : x)) },
+                      'Send',
+                    ),
+                },
+                {
+                  label: 'Remove send',
+                  onSelect: () =>
+                    updateChannel(id, { sends: channel.sends.filter((x) => x.bus !== s.bus) }, 'Remove Send'),
+                },
+              ]);
+            return (
               <div
+                key={s.bus}
                 className="slot send drag"
-                title="Stage: drag to move it nearer or further back, click for its seats, right-click or hold for more"
+                title={`Send to ${bus?.name ?? 'bus'}: drag to set the level, right-click or hold for more`}
                 onPointerDown={(e) => {
-                  hold.down(e, stageMenu);
+                  hold.down(e, menu);
                   if (e.button !== 0) return;
                   e.stopPropagation();
-                  const stage = channel.stage as Stage;
-                  let d = stage.distance;
-                  // a tap opens the seats (its click, below); the distance only moves once the finger has clearly dragged
-                  let tx = 0;
-                  let ty = 0;
-                  let moved = false;
-                  stageDragged.current = false;
-                  // (a finger's sideways swipe scrolls the strips: the distance follows it up and down, slop.ts)
+                  let level = s.level;
+                  // (a finger's sideways swipe scrolls the strips: the level follows it up and down;
+                  // in a row, up and down scrolls the rows, and it follows the finger sideways: slop.ts)
                   const upDown = upDownOnly(e);
+                  const side = sidewaysOnly(e);
                   const rise = pastSlop();
-                  beginGesture('Distance');
+                  beginGesture('Send Level');
                   startDrag(e, {
                     onMove: (dx, dy) => {
                       if (hold.opened) return;
-                      tx += dx;
-                      ty += dy;
-                      const by = upDown ? -rise(dy) : dx - dy;
-                      if (upDown ? by === 0 : !moved && Math.hypot(tx, ty) < TAP) return;
-                      moved = true;
-                      stageDragged.current = true;
-                      d = Math.max(0, Math.min(1, d + by * 0.004));
+                      const by = upDown ? -rise(dy) : side ? rise(dx) : dx - dy;
+                      if (by === 0) return;
+                      level = Math.max(-60, Math.min(6, level + by * 0.25));
                       gestureChange([
                         {
                           op: 'updateChannel',
                           target: id,
-                          patch: { stage: { ...stage, distance: Math.round(d * 1000) / 1000 } },
+                          patch: {
+                            sends: channel.sends.map((x) =>
+                              x.bus === s.bus ? { ...x, level: Math.round(level * 10) / 10 } : x,
+                            ),
+                          },
                         },
                       ]);
                     },
                     onEnd: endGesture,
                   });
                 }}
-                // The seats open on the click, not as the finger lifts: on a phone they're a sheet over
-                // the page, and the click of a press that had already opened it landed on the sheet's
-                // backdrop and closed it again. (A scroll that began on the slot is canceled by the
-                // browser, and has no click.)
-                onClick={() => {
-                  if (!stageDragged.current && !hold.opened) store.set({ stage: id });
-                }}
-                onContextMenu={(e) => hold.context(e, stageMenu)}
+                onContextMenu={(e) => hold.context(e, menu)}
               >
-                <span className="grow">Distance</span>
-                <span className="mono">{Math.round(channel.stage.distance * 100)}%</span>
+                <span className="grow">{bus?.name ?? 'No bus'}</span>
+                <span className="mono">{formatDb(s.level)}</span>
               </div>
-            ) : (
-              <div
-                className="slot empty"
-                title="Put it on a stage: a near and a far seat, each with its own rooms, and a distance between them"
-                onClick={() => {
-                  updateChannel(id, { stage: newStage() }, 'Stage');
-                  store.set({ stage: id });
-                }}
-              >
-                +
-              </div>
-            )}
+            );
+          })}
+          <div
+            className="slot empty"
+            title="Send to a bus"
+            onClick={(e) =>
+              openMenuAt(e.currentTarget, [
+                ...buses
+                  // (never a bus that plays back into this one: a loop)
+                  .filter((b) => !channel.sends.some((s) => s.bus === b.id) && !feedsBack(buses, id, b.id))
+                  .map((b) => ({
+                    label: b.name,
+                    onSelect: () =>
+                      updateChannel(
+                        id,
+                        { sends: [...channel.sends, { bus: b.id, level: -12, pre: false }] },
+                        'Add Send',
+                      ),
+                  })),
+                'sep' as const,
+                {
+                  label: 'New bus…',
+                  // the bus and its send are one step, so undo takes both back together
+                  onSelect: () => addBusWithSend(id, `Bus ${buses.length + 1}`, -12),
+                },
+              ])
+            }
+          >
+            +
           </div>
-        )}
-      </div>
+        </div>
+      )}
+      {/* (the stage is a slot like the others: it scrolls with them where the strip is short) */}
+      {kind !== 'master' && show.stripStage && (
+        <div className="section">
+          <span className="label">Stage</span>
+          {channel.stage ? (
+            <div
+              className="slot send drag"
+              title="Stage: drag to move it nearer or further back, click for its seats, right-click or hold for more"
+              onPointerDown={(e) => {
+                hold.down(e, stageMenu);
+                if (e.button !== 0) return;
+                e.stopPropagation();
+                const stage = channel.stage as Stage;
+                let d = stage.distance;
+                // a tap opens the seats (its click, below); the distance only moves once the finger has clearly dragged
+                let tx = 0;
+                let ty = 0;
+                let moved = false;
+                stageDragged.current = false;
+                // (a finger's sideways swipe scrolls the strips: the distance follows it up and down;
+                // in a row it follows the finger sideways, slop.ts)
+                const upDown = upDownOnly(e);
+                const side = sidewaysOnly(e);
+                const rise = pastSlop();
+                beginGesture('Distance');
+                startDrag(e, {
+                  onMove: (dx, dy) => {
+                    if (hold.opened) return;
+                    tx += dx;
+                    ty += dy;
+                    const by = upDown ? -rise(dy) : side ? rise(dx) : dx - dy;
+                    if (upDown || side ? by === 0 : !moved && Math.hypot(tx, ty) < TAP) return;
+                    moved = true;
+                    stageDragged.current = true;
+                    d = Math.max(0, Math.min(1, d + by * 0.004));
+                    gestureChange([
+                      {
+                        op: 'updateChannel',
+                        target: id,
+                        patch: { stage: { ...stage, distance: Math.round(d * 1000) / 1000 } },
+                      },
+                    ]);
+                  },
+                  onEnd: endGesture,
+                });
+              }}
+              // The seats open on the click, not as the finger lifts: on a phone they're a sheet over
+              // the page, and the click of a press that had already opened it landed on the sheet's
+              // backdrop and closed it again. (A scroll that began on the slot is canceled by the
+              // browser, and has no click.)
+              onClick={() => {
+                if (!stageDragged.current && !hold.opened) store.set({ stage: id });
+              }}
+              onContextMenu={(e) => hold.context(e, stageMenu)}
+            >
+              <span className="grow">Distance</span>
+              <span className="mono">{Math.round(channel.stage.distance * 100)}%</span>
+            </div>
+          ) : (
+            <div
+              className="slot empty"
+              title="Put it on a stage: a near and a far seat, each with its own rooms, and a distance between them"
+              onClick={() => {
+                updateChannel(id, { stage: newStage() }, 'Stage');
+                store.set({ stage: id });
+              }}
+            >
+              +
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  );
+  const hasOutput = kind !== 'master' ? show.stripOutput : show.stripOutput || monitor !== 'off' || refOn === '1';
+  const outputs = (
+    <>
       {kind !== 'master' && show.stripOutput && (
         <select
           className="select strip-output"
@@ -630,173 +652,268 @@ export const Strip = memo(function Strip({
           )}
         </select>
       )}
-      <div className={`strip-pan${show.stripPan ? '' : ' off'}`}>
-        <PanKnob
-          value={channel.pan}
-          onBegin={() => beginGesture('Pan')}
-          onEnd={endGesture}
-          onChange={(v) => set({ pan: v })}
-        />
-      </div>
-      <div className="db-readout">{formatDb(channel.volume)}</div>
-      <div className="strip-fader" ref={faderBox}>
-        <Fader
-          db={channel.volume}
-          length={faderHeight}
-          label={`${name} volume`}
-          onBegin={() => beginGesture('Volume')}
-          onEnd={endGesture}
-          onChange={(v) => set({ volume: v })}
-        />
-        <Meter id={id} height={Math.max(40, faderHeight - 8)} width={12} />
-      </div>
-      <div className={`strip-chips${show.stripButtons ? '' : ' off'}`}>
-        {track && <PowerChip id={id} name={name} inactive={!!track.inactive} />}
-        {kind === 'master' && (
-          <>
-            <button
-              type="button"
-              className={`chip listen-ab${refOn === '1' ? ' on' : ''}`}
-              title={
-                refOn === '1'
-                  ? `B: ${listenNote || 'the reference'}. Press for the mix (A)`
-                  : candidates.length
-                    ? 'A/B: hear the reference in place of the mix, at its loudness (choose it under Listen)'
-                    : 'A/B: put a released song on an audio track (muted, so it stays out of the mix) to compare with'
-              }
-              aria-label="A/B: the reference in place of the mix"
-              aria-pressed={refOn === '1'}
-              disabled={!candidates.length}
-              onClick={() => toggleReference()}
-            >
-              A/B
-            </button>
-            <button
-              type="button"
-              className={`chip listen-streaming${streaming === '1' ? ' on' : ''}`}
-              title={
-                streaming === '1'
-                  ? `At streaming level: ${listenNote || 'as Spotify plays it'}. Press for as it is`
-                  : 'Hear it at streaming level: as Spotify plays it (−14 LUFS)'
-              }
-              aria-label="At streaming level"
-              aria-pressed={streaming === '1'}
-              onClick={() => toggleStreamingLevel()}
-            >
-              −14
-            </button>
-          </>
-        )}
-        {kind !== 'master' && (
-          <>
-            <button
-              type="button"
-              className={`chip mute${channel.mute ? ' on' : ''}`}
-              title="Mute"
-              aria-label={`Mute ${name}`}
-              aria-pressed={channel.mute}
-              disabled={!!track?.inactive}
-              onClick={() => updateChannel(id, { mute: !channel.mute }, 'Mute')}
-            >
-              M
-            </button>
-            {kind === 'track' && (
-              <button
-                type="button"
-                className={`chip solo${channel.solo ? ' on' : ''}`}
-                title="Solo"
-                aria-label={`Solo ${name}`}
-                aria-pressed={channel.solo}
-                disabled={!!track?.inactive}
-                onClick={() => updateChannel(id, { solo: !channel.solo }, 'Solo')}
-              >
-                S
-              </button>
-            )}
-          </>
-        )}
-        {track && (
+    </>
+  );
+  const pan = (
+    <div className={`strip-pan${show.stripPan ? '' : ' off'}`}>
+      <PanKnob
+        value={channel.pan}
+        onBegin={() => beginGesture('Pan')}
+        onEnd={endGesture}
+        onChange={(v) => set({ pan: v })}
+        bare={row}
+      />
+    </div>
+  );
+  const fader = (
+    <div className="strip-fader" ref={faderBox}>
+      <Fader
+        db={channel.volume}
+        length={faderLength}
+        label={`${name} volume`}
+        horizontal={row}
+        noWheel={row}
+        onBegin={() => beginGesture('Volume')}
+        onEnd={endGesture}
+        onChange={(v) => set({ volume: v })}
+      />
+      {row ? (
+        <Meter id={id} horizontal width={Math.max(20, faderLength - 26)} height={6} />
+      ) : (
+        <Meter id={id} height={Math.max(40, faderLength - 8)} width={12} />
+      )}
+    </div>
+  );
+  const chips = (power: boolean) => (
+    <div className={`strip-chips${show.stripButtons ? '' : ' off'}`}>
+      {power && track && <PowerChip id={id} name={name} inactive={!!track.inactive} />}
+      {kind === 'master' && (
+        <>
           <button
             type="button"
-            className={`chip rec${track.armed ? ' on' : ''}`}
-            title={frozen ? FROZEN_INPUT : 'Record-arm'}
-            aria-label={`Record-arm ${name}`}
-            aria-pressed={track.armed}
-            disabled={!!track.inactive || (frozen && !track.armed)}
-            onClick={() => updateTrack(id, { armed: !track.armed }, 'Arm')}
+            className={`chip listen-ab${refOn === '1' ? ' on' : ''}`}
+            title={
+              refOn === '1'
+                ? `B: ${listenNote || 'the reference'}. Press for the mix (A)`
+                : candidates.length
+                  ? 'A/B: hear the reference in place of the mix, at its loudness (choose it under Listen)'
+                  : 'A/B: put a released song on an audio track (muted, so it stays out of the mix) to compare with'
+            }
+            aria-label="A/B: the reference in place of the mix"
+            aria-pressed={refOn === '1'}
+            disabled={!candidates.length}
+            onClick={() => toggleReference()}
           >
-            R
+            A/B
           </button>
-        )}
-      </div>
-      <div
-        ref={nameBar}
-        className={`strip-name${movable ? ' movable' : ''}${track?.comment?.trim() ? ' has-comment' : ''}`}
-        style={{ background: color }}
-        title={`${
-          movable
-            ? `${name}: drag to move the track, double-click to rename`
-            : kind === 'master'
-              ? name
-              : `${name}: double-click to rename`
-        }${track?.comment?.trim() ? `\nComments: ${commentLine(track.comment, 120)}` : ''}`}
-        onDoubleClick={() => {
-          if (kind !== 'master') setRenaming(true);
-        }}
-        onPointerDown={(e) => {
-          // (the name being typed keeps its presses: they place the caret, and move nothing)
-          if (renaming) return;
-          if (!movable || (e.pointerType !== 'touch' && (e.button !== 0 || isMenuPress(e)))) return;
-          const strip = e.currentTarget.closest<HTMLElement>('.strip');
-          const mixer = strip?.parentElement;
-          if (!strip || !mixer) return;
-          pressToReorder(e, {
-            item: strip,
-            items: () => [...mixer.querySelectorAll<HTMLElement>(':scope > .strip.track')],
-            axis: 'x',
-            box: mixer,
-            scroll: {
-              get: () => mixer.scrollLeft,
-              by: (d) => {
-                mixer.scrollLeft += d;
+          <button
+            type="button"
+            className={`chip listen-streaming${streaming === '1' ? ' on' : ''}`}
+            title={
+              streaming === '1'
+                ? `At streaming level: ${listenNote || 'as Spotify plays it'}. Press for as it is`
+                : 'Hear it at streaming level: as Spotify plays it (−14 LUFS)'
+            }
+            aria-label="At streaming level"
+            aria-pressed={streaming === '1'}
+            onClick={() => toggleStreamingLevel()}
+          >
+            −14
+          </button>
+        </>
+      )}
+      {kind !== 'master' && (
+        <>
+          <button
+            type="button"
+            className={`chip mute${channel.mute ? ' on' : ''}`}
+            title="Mute"
+            aria-label={`Mute ${name}`}
+            aria-pressed={channel.mute}
+            disabled={!!track?.inactive}
+            onClick={() => updateChannel(id, { mute: !channel.mute }, 'Mute')}
+          >
+            M
+          </button>
+          {kind === 'track' && (
+            <button
+              type="button"
+              className={`chip solo${channel.solo ? ' on' : ''}`}
+              title="Solo"
+              aria-label={`Solo ${name}`}
+              aria-pressed={channel.solo}
+              disabled={!!track?.inactive}
+              onClick={() => updateChannel(id, { solo: !channel.solo }, 'Solo')}
+            >
+              S
+            </button>
+          )}
+        </>
+      )}
+      {track && (
+        <button
+          type="button"
+          className={`chip rec${track.armed ? ' on' : ''}`}
+          title={frozen ? FROZEN_INPUT : 'Record-arm'}
+          aria-label={`Record-arm ${name}`}
+          aria-pressed={track.armed}
+          disabled={!!track.inactive || (frozen && !track.armed)}
+          onClick={() => updateTrack(id, { armed: !track.armed }, 'Arm')}
+        >
+          R
+        </button>
+      )}
+    </div>
+  );
+  const nameBox = (
+    <div
+      ref={nameBar}
+      className={`strip-name${movable ? ' movable' : ''}${track?.comment?.trim() ? ' has-comment' : ''}`}
+      style={{ background: color }}
+      title={`${
+        movable
+          ? `${name}: drag to move the track, double-click to rename`
+          : kind === 'master'
+            ? name
+            : `${name}: double-click to rename`
+      }${track?.comment?.trim() ? `\nComments: ${commentLine(track.comment, 120)}` : ''}`}
+      onDoubleClick={() => {
+        if (kind !== 'master') setRenaming(true);
+      }}
+      onPointerDown={(e) => {
+        // (the name being typed keeps its presses: they place the caret, and move nothing)
+        if (renaming) return;
+        if (!movable || (e.pointerType !== 'touch' && (e.button !== 0 || isMenuPress(e)))) return;
+        const strip = e.currentTarget.closest<HTMLElement>('.strip');
+        const mixer = strip?.parentElement;
+        if (!strip || !mixer) return;
+        pressToReorder(e, {
+          item: strip,
+          items: () => [...mixer.querySelectorAll<HTMLElement>(':scope > .strip.track')],
+          axis: row ? 'y' : 'x',
+          box: mixer,
+          scroll: row
+            ? {
+                get: () => mixer.scrollTop,
+                by: (d) => {
+                  mixer.scrollTop += d;
+                },
+              }
+            : {
+                get: () => mixer.scrollLeft,
+                by: (d) => {
+                  mixer.scrollLeft += d;
+                },
               },
-            },
-            onLift: () => selectTrack(id),
-            onDrop: (index) => moveShownTrack(id, index),
-          });
-        }}
-        // a finger's long press is the drag here, not the browser's menu
-        onContextMenu={(e) => {
-          if (movable) e.preventDefault();
-        }}
-      >
-        {renaming ? (
-          <input
-            className="input strip-rename"
-            // biome-ignore lint/a11y/noAutofocus: shown because the name was double-clicked
-            autoFocus
-            defaultValue={name}
-            aria-label={`Rename ${name}`}
-            onFocus={(e) => e.currentTarget.select()}
-            onPointerDown={(e) => e.stopPropagation()}
-            onPointerUp={(e) => e.stopPropagation()}
-            onDoubleClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => {
-              e.stopPropagation();
-              // (Escape leaves the name as it was: leaving the field is what sets it)
-              if (e.key === 'Escape') canceled.current = true;
-              if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
-            }}
-            onBlur={(e) => rename(e.currentTarget.value)}
-          />
+          onLift: () => selectTrack(id),
+          onDrop: (index) => moveShownTrack(id, index),
+        });
+      }}
+      // a finger's long press is the drag here, not the browser's menu
+      onContextMenu={(e) => {
+        if (movable) e.preventDefault();
+      }}
+    >
+      {renaming ? (
+        <input
+          className="input strip-rename"
+          // biome-ignore lint/a11y/noAutofocus: shown because the name was double-clicked
+          autoFocus
+          defaultValue={name}
+          aria-label={`Rename ${name}`}
+          onFocus={(e) => e.currentTarget.select()}
+          onPointerDown={(e) => e.stopPropagation()}
+          onPointerUp={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            // (Escape leaves the name as it was: leaving the field is what sets it)
+            if (e.key === 'Escape') canceled.current = true;
+            if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
+          }}
+          onBlur={(e) => rename(e.currentTarget.value)}
+        />
+      ) : (
+        <>
+          {number !== undefined && <span className="num">{number}</span>}
+          {name}
+          {freeze !== 'live' && <Snowflake className={`strip-name-snow ${freeze}`} aria-hidden />}
+        </>
+      )}
+    </div>
+  );
+  const fx = channel.inserts.length + (track && track.kind !== 'audio' ? track.midiFx.length : 0);
+  const classes = `strip${row ? ' row' : ''} ${kind}${selected ? ' selected' : ''}${track?.inactive ? ' inactive' : ''}${pinned ? ' pinned' : ''}${stackColor ? ' in-stack' : ''}${freeze !== 'live' ? ` frost-${freeze}` : ''}${row && open ? ' open' : ''}`;
+  // (a tap on the strip, or the row, selects its track: see press above)
+  const tapSelects = {
+    onPointerDown: (e: ReactPointerEvent) => {
+      press.current = e.button === 0 ? { x: e.clientX, y: e.clientY } : null;
+    },
+    onPointerUp: (e: ReactPointerEvent) => {
+      const p = press.current;
+      press.current = null;
+      if (p && kind === 'track' && Math.hypot(e.clientX - p.x, e.clientY - p.y) < TAP) selectTrack(id);
+    },
+  };
+  const style = stackColor ? ({ '--stack': stackColor } as CSSProperties) : undefined;
+  if (row)
+    return (
+      <section ref={self} className={classes} style={style} {...tapSelects} aria-label={`${name} channel strip`}>
+        {nameBox}
+        {/* (an inactive track's M, S and R do nothing: its on/off is the row's one button, to turn it back on) */}
+        {track?.inactive ? (
+          <div className={`strip-chips${show.stripButtons ? '' : ' off'}`}>
+            <PowerChip id={id} name={name} inactive />
+          </div>
         ) : (
-          <>
-            {number !== undefined && <span className="num">{number}</span>}
-            {name}
-            {freeze !== 'live' && <Snowflake className={`strip-name-snow ${freeze}`} aria-hidden />}
-          </>
+          chips(false)
         )}
+        {pan}
+        {fader}
+        <div className="db-readout">{formatDb(channel.volume)}</div>
+        <button
+          type="button"
+          className={`chip strip-more${open ? ' on' : ''}${fx ? '' : ' none'}`}
+          title={
+            open
+              ? 'Fold its slots away'
+              : kind === 'master'
+                ? 'Its plugins, and Listen'
+                : 'Its instrument, plugins, sends, stage and output'
+          }
+          aria-label={`${name}: ${open ? 'fold its slots away' : 'its slots'}`}
+          aria-expanded={open}
+          onClick={() => onOpen?.(open ? null : id)}
+        >
+          {fx ? `${fx} FX` : 'FX'}
+          {open ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}
+        </button>
+        {open && (
+          <div className="strip-top strip-open" ref={slots}>
+            {sections}
+            {/* (the output, or Stereo Out's Listen, whose menu says so; a track's on/off beside it) */}
+            {(hasOutput || (track && !track.inactive)) && (
+              <div className="section">
+                {hasOutput && kind !== 'master' && <span className="label">Output</span>}
+                {hasOutput && outputs}
+                {track && !track.inactive && <PowerChip id={id} name={name} inactive={false} />}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+    );
+  return (
+    <section className={classes} style={style} {...tapSelects} aria-label={`${name} channel strip`}>
+      <div className="strip-top" ref={slots}>
+        {sections}
       </div>
+      {outputs}
+      {pan}
+      <div className="db-readout">{formatDb(channel.volume)}</div>
+      {fader}
+      {chips(true)}
+      {nameBox}
     </section>
   );
 });
@@ -820,9 +937,10 @@ const MIXER_PANE = 480;
  * tracks pane), its name runs up it, its level's fader (a VCA for its tracks: on top of their faders
  * without moving them, their post-fader sends following) stands in line with theirs, and M and S act
  * on its tracks together (M on its bus, when it has one: that bus's strip is among the buses, with
- * its own fader).
+ * its own fader). Among the rows of a phone on its side it's a header row over its tracks' rows, the
+ * same arrow, name, M and S and level, the fader lying down in line with theirs.
  */
-function StackTab({ stack, open, color }: { stack: Stack; open: boolean; color: string }) {
+function StackTab({ stack, open, color, row = false }: { stack: Stack; open: boolean; color: string; row?: boolean }) {
   const state = useApp((s) => {
     if (!s.project) return '';
     const st = stackState(s.project, stack);
@@ -832,11 +950,12 @@ function StackTab({ stack, open, color }: { stack: Stack; open: boolean; color: 
   const bus = useApp((s) => (stack.bus ? (s.project?.buses.find((b) => b.id === stack.bus)?.name ?? null) : null));
   const what = `${count === 1 ? '1 track' : `${count} tracks`}${bus ? `, mixed through ${bus}` : ''}`;
   const levelBox = useRef<HTMLDivElement>(null);
-  const levelHeight = Math.max(56, useSize(levelBox).h - 2);
+  const levelSize = useSize(levelBox);
+  const levelLength = row ? Math.max(80, levelSize.w) : Math.max(56, levelSize.h - 2);
   const db = stack.volume ?? 0;
   return (
     <section
-      className={`stack-tab${open ? ' open' : ''}${inactive ? ' inactive' : ''}`}
+      className={`stack-tab${row ? ' row' : ''}${open ? ' open' : ''}${inactive ? ' inactive' : ''}`}
       style={{ '--stack': color } as CSSProperties}
       aria-label={`The stack ${stack.name}: ${what}`}
     >
@@ -862,8 +981,10 @@ function StackTab({ stack, open, color }: { stack: Stack; open: boolean; color: 
       <div className="stack-tab-fader" ref={levelBox}>
         <Fader
           db={db}
-          length={levelHeight}
+          length={levelLength}
           label={`${stack.name} level (on its tracks' faders)`}
+          horizontal={row}
+          noWheel={row}
           onBegin={beginLevel}
           onEnd={endLevel}
           onChange={(v) => level(stack.id, v)}
@@ -912,6 +1033,11 @@ export function Mixer() {
   // phone has no room for that, and keeps it here, at the left edge, while the other strips scroll by
   const pinned = show.masterRail && !phone;
   const pinnedHere = show.masterRail && phone;
+  // A phone on its side is wide and short: the strips are rows there, a list that scrolls up and down
+  // with each fader lying down across the row (a strip would be too short to show whole). One row's
+  // slots are opened under it at a time, here only (rows and strips alike start folded again).
+  const asRows = layout === 'phone-landscape';
+  const [openRow, setOpenRow] = useState<string | null>(null);
   // in the editor pane (not a phone's own tab) the mixer opens tall enough to use
   useEffect(() => {
     if (phone) return;
@@ -931,8 +1057,70 @@ export function Mixer() {
         </button>
       </div>
     );
+  if (asRows)
+    return (
+      // (a list of its own, not the strips' row turned: nothing of the strips' is kept for it)
+      <div key="rows" className="mixer rows">
+        {rows.map((row) => {
+          if (row.kind === 'stack') {
+            const color = row.stack.color ?? row.tracks[0]?.color ?? '#7c8a99';
+            return <StackTab key={`stack:${row.stack.id}`} stack={row.stack} open={row.open} color={color} row />;
+          }
+          const t = row.track;
+          const inStack = row.stack
+            ? (row.stack.color ?? tracks.find((x) => x.stack === row.stack?.id)?.color)
+            : undefined;
+          return (
+            <Strip
+              key={t.id}
+              id={t.id}
+              kind="track"
+              name={t.name}
+              color={t.color}
+              channel={t.channel}
+              track={t}
+              selected={t.id === selected}
+              movable
+              number={show.trackNumbers ? tracks.indexOf(t) + 1 : undefined}
+              {...(inStack ? { stackColor: inStack } : {})}
+              row
+              open={openRow === t.id}
+              onOpen={setOpenRow}
+            />
+          );
+        })}
+        {show.mixerBuses &&
+          buses.map((b) => (
+            <Strip
+              key={b.id}
+              id={b.id}
+              kind="bus"
+              name={b.name}
+              color={b.color}
+              channel={b.channel}
+              row
+              open={openRow === b.id}
+              onOpen={setOpenRow}
+            />
+          ))}
+        {/* (Stereo Out pinned stays at the list's foot while the rows scroll by over it) */}
+        {(pinnedHere || show.mixerMaster) && (
+          <Strip
+            id="master"
+            kind="master"
+            name="Stereo Out"
+            color="#e9d8b4"
+            channel={master}
+            pinned={pinnedHere}
+            row
+            open={openRow === 'master'}
+            onOpen={setOpenRow}
+          />
+        )}
+      </div>
+    );
   return (
-    <div className="mixer" ref={stripRows}>
+    <div key="strips" className="mixer" ref={stripRows}>
       {pinnedHere && <Strip id="master" kind="master" name="Stereo Out" color="#e9d8b4" channel={master} pinned />}
       {rows.map((row) => {
         if (row.kind === 'stack') {

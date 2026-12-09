@@ -410,7 +410,12 @@ same step where the stack has a bus, and says so in a toast.
 
 The Mixer lists the same rows (`trackRows`): a stack is a narrow tab before its strips, standing
 through the strips' shared grid of rows, and a closed stack's strips are left out. A strip dragged
-in the Mixer moves among the strips shown and stays in the stack it's in. HO[LO] Remote is told the
+in the Mixer moves among the strips shown and stays in the stack it's in. On a phone on its side
+(`phone-landscape`) the Mixer is a list instead: `Strip` and `StackTab` with `row` lay the same
+parts side by side, every row in the same columns so the faders, lying down, line up; the list
+scrolls up and down only, and a finger's drag on a fader, a knob or a send goes sideways
+(`touch-action: pan-y`, `sidewaysOnly` in slop.ts). A row's FX button opens its slots, sends,
+stage and output under it, one row at a time. HO[LO] Remote is told the
 stacks in the studio's report (`stacks`, and each track's `stack`) and lays its own lists out with
 `remoteRows`; which stacks are closed there is that device's own.
 

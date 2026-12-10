@@ -58,6 +58,12 @@ import {
   type Track,
   ticksPerBar,
   tickToSeconds,
+  WARMTH_DRIVE_MAX,
+  WARMTH_START,
+  WARMTH_TONE_MAX,
+  type Warmth,
+  warmthPlace,
+  warmthText,
 } from '@holo/session';
 import { FREEZE_AGAIN, TOOL_HELP } from './commands.ts';
 import { scanCommand } from './scan.ts';
@@ -307,7 +313,7 @@ Seeing
                                       the song, or a track's notes bar by bar
   holo score show [--part P1] [--bars 5-8]   the song as a score, bar by bar (holo score help for more)
   holo instruments                    built-in presets and every sample-pack instrument
-  holo plugins                        the stock plugins and their parameters
+  holo plugins [TYPE|--type TYPE]     the stock plugins: each one's parameters, ranges and presets (or one's)
 
 Writing (positions are bar.beat.sixteenth: 14, 14.3, 14.3.2; notes as "D5:1 B5:2 (D4 F#4 A4):2 r:1")
   holo write --track T --at 14 [--unit 1/8] [--velocity 90] [--replace] "NOTES"
@@ -318,6 +324,7 @@ Writing (positions are bar.beat.sixteenth: 14, 14.3, 14.3.2; notes as "D5:1 B5:2
   holo track set T [--volume -6] [--pan -0.3] [--mute on|off] [--solo on|off] [--instrument …] [--arm on|off]
                    [--inactive on|off]   (inactive: kept, but not played, loaded or recorded)
                    [--comment "Recorded with an SM-57"]   its comments, all of them ("" clears them)
+                   [--warmth after|before|off]   where it takes Console Warmth (after its plugins unless set)
   holo synth T [knob=value…]           a synth's own knobs (most built-in synths have six): shown, or set
                                       e.g. holo synth Bass cutoff=500 glide=0.12 drive=0.7
                                       the six-operator FM synth's sounds and Prism's are whole patches too:
@@ -326,8 +333,8 @@ Writing (positions are bar.beat.sixteenth: 14, 14.3, 14.3.2; notes as "D5:1 B5:2
   holo sampler make NAME --file REC | --region R     a new Sampler track (--track T: an existing track becomes one)
   holo sampler set T knob=value…       e.g. holo sampler set Loop mode=Slices tune=-2 filter=Low-pass cutoff=1200
   holo sampler slice T hits [--sensitivity 60] | even 8 | at 0.5 1.02 1.5 | clear
-  holo kit T [knob=value…]             a kit's own knobs: each microphone's level (dB), tune, decay
-                                      e.g. holo kit Drums mic:room=-6 mic:overheads=2 tune=-1 decay=70
+  holo kit T [knob=value…]             any sampled instrument's knobs: each microphone's level (dB), tune, decay
+                                      e.g. holo kit Drums mic:room=-6 mic:overheads=2 tune=-1 decay=70 · holo kit Cello decay=40
   holo fx add T|bus-name|master TYPE [param=value…]     e.g. holo fx add Keys harmonizer key=9 scale=6 voice1=2
          [--preset "NAME"] [--sidechain TRACK|BUS]     e.g. holo fx add Bass compressor --sidechain Kick ratio=6
   holo fx set T TYPE|ID param=value…
@@ -347,6 +354,9 @@ Writing (positions are bar.beat.sixteenth: 14, 14.3, 14.3.2; notes as "D5:1 B5:2
   holo marker 9 --rename "Verse 2" | holo marker 9 --remove | holo marker "Chorus" --remove
   holo finish --lufs -16 --ceiling -1 [--glue on|off] [--lowcut 28] [--tilt 0] | holo finish off
                                       master every bounce and render: loudness, a true-peak ceiling, glue
+  holo warmth [-5…5] [--tone -3…3] | holo warmth off | holo warmth on
+                                      Console Warmth, analog color on every track: -1…-5 tape, 1…5 valves,
+                                      0 none; tone darker or brighter harmonics (shown with nothing)
   holo looping 1 57 [--tail 4] | holo looping off
                                       the song is a loop (a game's music): renders play it as it loops
                                       forever, its end ringing into its start, then its first --tail seconds again
@@ -508,15 +518,8 @@ async function main(): Promise<void> {
     }
 
     case 'plugins': {
-      for (const p of PLUGINS) {
-        console.log(`${p.type} (${p.name}, ${p.kind === 'midi' ? 'MIDI effect' : 'audio effect'}): ${p.description}`);
-        for (const d of p.params) {
-          const range = d.options
-            ? d.options.map((o, i) => `${i}=${o}`).join(' ')
-            : `${d.min}…${d.max}${d.unit ? ` ${d.unit}` : ''}`;
-          console.log(`    ${d.id}: ${range} (default ${d.default})`);
-        }
-      }
+      const { toolCommand } = await import('./tool-commands.ts');
+      await toolCommand({ command, words, flags, base: BASE, author: AUTHOR, middleC: names(), songId });
       return;
     }
 
@@ -618,6 +621,13 @@ async function main(): Promise<void> {
             if (t.audioInput?.monitor) tp.audioInput = { ...t.audioInput, monitor: false };
           }
         }
+        const warmth = flag('warmth');
+        if (warmth !== undefined) {
+          if (warmth !== 'after' && warmth !== 'before' && warmth !== 'off')
+            throw new Error('--warmth after (its plugins), before (them) or off');
+          ch.warmth = warmth;
+          if (!list.some((o) => o.op === 'updateChannel')) list.push({ op: 'updateChannel', target: t.id, patch: ch });
+        }
         if (has('comment')) {
           // its comments, all of them: plain words kept with it, never heard ("" clears them)
           const text = (flag('comment') ?? '').replace(/\s+$/, '');
@@ -627,7 +637,7 @@ async function main(): Promise<void> {
         if (Object.keys(tp).length) list.push({ op: 'updateTrack', track: t.id, patch: tp });
         if (!list.length)
           throw new Error(
-            'Nothing to set: --volume, --pan, --mute, --solo, --instrument, --arm, --name, --icon, --color, --inactive, --comment',
+            'Nothing to set: --volume, --pan, --mute, --solo, --instrument, --arm, --name, --icon, --color, --inactive, --comment, --warmth',
           );
         // (switched off, it's disarmed too: the label says what was asked)
         const said = Object.keys({ ...ch, ...tp }).flatMap((k) =>
@@ -646,7 +656,7 @@ async function main(): Promise<void> {
     }
 
     case 'kit': {
-      // a sampler kit's own knobs: each microphone's level, tune, decay
+      // a sampled instrument's own knobs (a kit's, a piano's…): each microphone's level, tune, decay
       const project = await song();
       const track = trackOf(project, words.shift() ?? '');
       const inst = track.instrument;
@@ -661,9 +671,12 @@ async function main(): Promise<void> {
         mics?: SampleMic[];
         velocityRange?: number;
         oneShot?: boolean;
+        synth?: string;
       }>(`/api/packs/${encodeURIComponent(inst.pack)}/instruments/${encodeURIComponent(inst.name)}`);
-      if (!m.pads?.length && m.pitched !== false && !m.mics?.length)
-        throw new Error(`${inst.pack}/${inst.name} isn't a kit and has no microphones of its own`);
+      if (m.synth)
+        throw new Error(
+          `${inst.pack}/${inst.name} plays through a synth: its patch is in its window, and it takes no tune or decay`,
+        );
       const defs = samplerKnobs(m.mics);
       const kit = { velocityRange: m.velocityRange ?? 0, oneShot: m.oneShot !== false };
       const pads = m.pads ?? [];
@@ -700,7 +713,7 @@ async function main(): Promise<void> {
             patch: { instrument: { ...inst, params: { ...inst.params, ...params } } },
           },
         ],
-        `${track.name}'s kit: ${words.join(' ')}`,
+        `${track.name}'s ${pads.length || m.pitched === false ? 'kit' : inst.name}: ${words.join(' ')}`,
       );
       return;
     }
@@ -947,6 +960,37 @@ async function main(): Promise<void> {
         [{ op: 'setProject', patch: { tempo: [{ tick: 0, bpm }, ...project.tempo.slice(1)] } }],
         `Tempo ${bpm}`,
       );
+      return;
+    }
+
+    case 'warmth': {
+      // Console Warmth: shown with nothing; a drive (and --tone); off and on keep the settings
+      const project = await song();
+      const w = project.warmth;
+      const first = words[0];
+      if (first === undefined && !has('tone')) {
+        console.log(`Console Warmth: ${warmthText(w)}${w?.off ? ` (set to ${warmthText({ ...w, off: false })})` : ''}`);
+        const places = [
+          ...project.tracks.map((t) => [t.name, warmthPlace(t.channel, 'track')] as const),
+          ...project.buses.map((b) => [`${b.name} (bus)`, warmthPlace(b.channel, 'bus')] as const),
+        ].filter(([, p], i) => (i < project.tracks.length ? p !== 'after' : p !== 'off'));
+        for (const [name, p] of places) console.log(`  ${name}: ${p === 'off' ? 'off' : `${p} its plugins`}`);
+        return;
+      }
+      if (first === 'off' || first === 'on') {
+        if (!w) throw new Error('Console Warmth has never been on in this song: holo warmth -2 switches it on');
+        const next: Warmth = { drive: w.drive, tone: w.tone, ...(first === 'off' ? { off: true } : {}) };
+        await ops(project, [{ op: 'setProject', patch: { warmth: next } }], `Console Warmth ${first}`);
+        return;
+      }
+      const drive = first === undefined ? (w?.drive ?? WARMTH_START.drive) : Number(first);
+      const tone = has('tone') ? Number(flag('tone')) : (w?.tone ?? 0);
+      if (!Number.isInteger(drive) || Math.abs(drive) > WARMTH_DRIVE_MAX)
+        throw new Error('holo warmth -2: a drive from -5 (tape) through 0 (none) to 5 (valves)');
+      if (!Number.isInteger(tone) || Math.abs(tone) > WARMTH_TONE_MAX)
+        throw new Error('--tone from -3 (darker) to 3 (brighter)');
+      const next: Warmth = { drive, tone };
+      await ops(project, [{ op: 'setProject', patch: { warmth: next } }], `Console Warmth ${warmthText(next)}`);
       return;
     }
 

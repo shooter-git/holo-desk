@@ -27,6 +27,7 @@ export const COMMANDS = [
   'finish',
   'looping',
   'tempo',
+  'warmth',
   'key',
   'marker',
   'ops',
@@ -125,8 +126,8 @@ ${noteActions('        ')}
         where each track sits front to back (depth);
         holo measure mix --file REF.wav (or --against TRACK) compares the mix with a reference;
         holo measure plugin --track master --plugin peq --file REF.wav: match EQ, a Parametric EQ's settings toward it
-  holo measure guide [TOPIC]   the mixing and mastering guide: targets and steps (levels, eq, dynamics, space,
-        width, low-end, vocals, master, delivery, reference, translation)
+  holo measure guide [TOPIC]   the mixing and mastering guide: targets and steps (levels, eq, dynamics, color,
+        space, width, low-end, vocals, master, delivery, reference, translation)
   holo chords [--at 9.3 --symbol Dm7 | --at 9.3 --remove | --set "9=Dm7 9.3=G7 10=Cmaj7"]
                                               the song's chord symbols (the Chords lane's, and the Score's):
                                               listed with nothing, set, removed, or several written at once

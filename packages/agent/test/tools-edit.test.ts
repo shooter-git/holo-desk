@@ -501,6 +501,34 @@ describe('a Sampler, through track_add, track_set and kit_set', () => {
   });
 });
 
+describe('kit_set on a sampled instrument that is no kit', () => {
+  const song = () => ({
+    ...editSong(),
+    tracks: [
+      { ...newTrack('Cello', { type: 'sampler', pack: 'pk', name: 'Cello' }), id: 'trk_cello' },
+      { ...newTrack('Glass', { type: 'sampler', pack: 'pk', name: 'Glass' }), id: 'trk_glass' },
+    ],
+  });
+  const api = () => fakeJobApi(song(), { instruments: { 'pk/Cello': {}, 'pk/Glass': { synth: 'Prism' } } });
+
+  it('lists and sets its tune and decay, as a kit’s', async () => {
+    const a = api();
+    const shown = (await call(a, 'kit_set', { track: 'Cello' })).text;
+    expect(shown).toContain('Cello: pk/Cello');
+    expect(shown).toMatch(/tune/);
+    expect(shown).toMatch(/decay/);
+    const set = await call(a, 'kit_set', { track: 'Cello', knobs: { tune: -12, decay: 40 } });
+    expect(set.text).toBe("Cello's Cello: tune=-12 decay=40.");
+    const inst = trackOf(a, 'trk_cello').instrument;
+    expect(inst.type === 'sampler' && inst.params).toEqual({ tune: -12, decay: 40 });
+    expect(await refused(a, 'kit_set', { track: 'Cello', knobs: { decay: 2 } })).toMatch(/decay goes from 5 to 100/);
+  });
+
+  it('refuses one that plays through a synth', async () => {
+    expect(await refused(api(), 'kit_set', { track: 'Glass' })).toMatch(/plays through a synth/);
+  });
+});
+
 describe('synth_set', () => {
   it('sets any key of a whole patch on the FM synth and on Prism, beside their knobs', async () => {
     const fm = FM6_SOUNDS[0] as string;
@@ -586,7 +614,7 @@ describe('fx', () => {
       /no preset "Nope": Female Vocal, Male Vocal/,
     );
     expect(await refused(api, 'fx', { action: 'set', target: 'Vocal', plugin: 'eq', preset: 'Any' })).toMatch(
-      /has no presets/,
+      /no preset "Any": Vocal Presence, Kick Punch/,
     );
     // every preset of every plugin can be applied by its name
     for (const def of PLUGINS.filter((d) => d.kind === 'audio' && d.presets?.length)) {

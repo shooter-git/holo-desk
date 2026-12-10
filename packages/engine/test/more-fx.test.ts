@@ -47,6 +47,16 @@ const NEW = [
   'analyzer',
   'imager',
   'clipper',
+  'tapecolor',
+  'vinylcolor',
+  'shaper',
+  'tamer',
+  'precisioneq',
+  'buscomp',
+  'passiveeq',
+  'expander',
+  'punchcomp',
+  'colorbox',
 ];
 
 type Keyed = Effect & { listen?: (l: Float32Array | null, r: Float32Array | null) => void };

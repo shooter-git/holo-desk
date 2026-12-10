@@ -458,6 +458,8 @@ const BLOCK = 128;
 const LINEAR = new Set([
   'eq',
   'peq',
+  'passiveeq',
+  'precisioneq',
   'studioeq',
   'reverb',
   'roomreverb',
@@ -474,7 +476,21 @@ const LINEAR = new Set([
 const REVERBS = new Set(['reverb', 'roomreverb', 'smoothhall', 'envreverb', 'space']);
 const DELAYS = new Set(['delay', 'dualdelay']);
 /** The plugins whose gain reduction is measured. */
-const DYNAMICS = new Set(['compressor', 'charcomp', 'gate', 'limiter', 'softener', 'clipper']);
+const DYNAMICS = new Set([
+  'compressor',
+  'charcomp',
+  'gate',
+  'limiter',
+  'softener',
+  'clipper',
+  'tapecolor',
+  'buscomp',
+  'expander',
+  'punchcomp',
+  'colorbox',
+  'shaper',
+  'tamer',
+]);
 
 /** A rendered stretch of a song: its channels from where the pre-roll begins, and how many frames that is. */
 interface Rendered {

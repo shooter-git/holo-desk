@@ -12,6 +12,7 @@ export const GUIDE_TOPICS = [
   'levels',
   'eq',
   'dynamics',
+  'color',
   'space',
   'width',
   'low-end',

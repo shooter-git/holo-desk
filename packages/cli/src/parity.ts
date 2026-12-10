@@ -27,7 +27,7 @@ export const TOOL_PARITY: Readonly<Record<string, Parity>> = {
   song_status: { commands: ['status'] },
   song_show: { commands: ['show'] },
   song_set: {
-    commands: ['details', 'tempo', 'key'],
+    commands: ['details', 'tempo', 'key', 'warmth'],
     rest: 'a meter, and a tempo, key or meter change later in the song (--at)',
   },
   marker: { commands: ['marker'] },
@@ -58,7 +58,7 @@ export const TOOL_PARITY: Readonly<Record<string, Parity>> = {
   synth_set: { commands: ['synth'] },
   kit_set: { commands: ['kit', 'sampler'] },
   instruments: { commands: ['instruments'], rest: 'narrowing the list (--search)' },
-  plugins: { commands: ['plugins'], rest: "one plugin's parameters alone (--type)" },
+  plugins: { commands: ['plugins'] },
   fx: {
     commands: ['fx'],
     rest: "a plugin's settings that are text (an impulse response file, a Drum Replacer's kit, a Character Compressor's curve)",

@@ -12,6 +12,7 @@ import { SAMPLE_MODES, sampleValue } from './sample.ts';
 import { formatBarBeat, meterAt, ticksPerBeat, tickToBarBeat, tickToSeconds } from './time.ts';
 import type { AudioNotes, Channel, Instrument, Note, Project, Track } from './types.ts';
 import { projectEnd } from './validate.ts';
+import { warmthPlace, warmthText } from './warmth.ts';
 
 export function describeInstrument(i: Instrument): string {
   if (i.type === 'sampler') {
@@ -95,6 +96,7 @@ export function describeProject(project: Project): string {
       `  finished to ${f.lufs} LUFS under ${f.ceiling} dBTP${f.glue ? ', glued' : ''} (low cut ${f.lowcut} Hz, tilt ${f.tilt > 0 ? '+' : ''}${f.tilt} dB)`,
     );
   }
+  if (project.warmth) lines.push(`  ${warmthLine(project)}`);
   if (project.sampleRate) lines.push(`  renders at ${project.sampleRate} Hz`);
   if (project.origin) {
     lines.push(`  from ${project.origin.creation} / ${project.origin.piece}, sent ${project.origin.exportedAt}`);
@@ -202,6 +204,24 @@ export function describeProject(project: Project): string {
     }
   }
   return lines.join('\n');
+}
+
+/** Console Warmth's line: its settings, and the tracks and buses that take it otherwise than usual. */
+function warmthLine(project: Project): string {
+  const w = project.warmth;
+  if (!w || w.off) return `Console Warmth off${w ? ` (set to ${warmthText({ ...w, off: false })})` : ''}`;
+  const place = (p: string) => (p === 'off' ? 'off' : `${p} its plugins`);
+  const tracks = project.tracks
+    .filter((t) => warmthPlace(t.channel, 'track') !== 'after')
+    .map((t) => `${t.name} (${place(warmthPlace(t.channel, 'track'))})`);
+  const buses = project.buses
+    .filter((b) => warmthPlace(b.channel, 'bus') !== 'off')
+    .map((b) => `${b.name} (${place(warmthPlace(b.channel, 'bus'))})`);
+  return (
+    `Console Warmth ${warmthText(w)}: on every track after its plugins` +
+    (tracks.length ? `, but ${tracks.join(', ')}` : '') +
+    (buses.length ? `; on the bus${buses.length > 1 ? 'es' : ''} ${buses.join(', ')}` : '; on no bus')
+  );
 }
 
 export interface NoteListOptions {

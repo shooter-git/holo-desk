@@ -201,7 +201,7 @@ export const trackSet: Tool = {
   name: 'track_set',
   kind: 'change',
   summary:
-    'Change a track: its name, its icon ("auto": the one its instrument suggests) and color (#rrggbb), fader (volume in dB, 0 is unity), pan (-1 left … 1 right), mute, solo, record arm, instrument ("synth:PRESET", "pack/name" or "sample:RECORDING"), its place in the track list (1 is the top), its sends to buses ([{"bus": "Reverb", "level": -12}], in dB; -144 or less is off; "pre": true takes a send before the fader, pan and mute, false after them, as a new one is), its output ("Stereo Out" or a bus), the track stack it\'s in ("stack": a stack\'s name, or "none" to take it out; into a stack with a bus it plays through that bus, and out of one back to Stereo Out, which the reply says), or whether it\'s inactive (switched off: kept and still editable, but not played, loaded or recorded, which frees its CPU and memory; it\'s disarmed too). "comment" replaces its comments: plain words people keep with it (the microphone, the room, the take), never heard; song_show shows them, and "" clears them. "freeze": true renders it on the host, through its instrument and effects, and it plays that render (light to play, as on a phone; its fader, pan, sends and mute stay live): editing a frozen track plays it live again, out of date, until it\'s frozen again, so freeze again once you\'re done editing, not between edits; "freeze": false plays it live. A bus (a reverb\'s, a stack\'s) is set the same way, by its name: its fader, pan, mute, sends, output, name and color. A bus can\'t send or play into one that plays back into it. Example: {"track": "Strings", "volume": -4, "pan": -0.3}.',
+    'Change a track: its name, its icon ("auto": the one its instrument suggests) and color (#rrggbb), fader (volume in dB, 0 is unity), pan (-1 left … 1 right), mute, solo, record arm, instrument ("synth:PRESET", "pack/name" or "sample:RECORDING"), its place in the track list (1 is the top), its sends to buses ([{"bus": "Reverb", "level": -12}], in dB; -144 or less is off; "pre": true takes a send before the fader, pan and mute, false after them, as a new one is), its output ("Stereo Out" or a bus), the track stack it\'s in ("stack": a stack\'s name, or "none" to take it out; into a stack with a bus it plays through that bus, and out of one back to Stereo Out, which the reply says), or whether it\'s inactive (switched off: kept and still editable, but not played, loaded or recorded, which frees its CPU and memory; it\'s disarmed too). "comment" replaces its comments: plain words people keep with it (the microphone, the room, the take), never heard; song_show shows them, and "" clears them. "freeze": true renders it on the host, through its instrument and effects, and it plays that render (light to play, as on a phone; its fader, pan, sends and mute stay live): editing a frozen track plays it live again, out of date, until it\'s frozen again, so freeze again once you\'re done editing, not between edits; "freeze": false plays it live. Where it takes Console Warmth (song_set "warmth"): "warmth" "after" its plugins (every track does unless it says otherwise), "before" them, or "off". A bus (a reverb\'s, a stack\'s) is set the same way, by its name: its fader, pan, mute, sends, output, warmth (a bus takes none unless it says so), name and color. A bus can\'t send or play into one that plays back into it. Example: {"track": "Strings", "volume": -4, "pan": -0.3}.',
   args: [
     {
       name: 'track',
@@ -232,6 +232,12 @@ export const trackSet: Tool = {
       maxLength: 32,
     },
     { name: 'output', type: 'string', describe: 'Where it plays: "Stereo Out" or a bus', maxLength: 80 },
+    {
+      name: 'warmth',
+      type: 'enum',
+      values: ['after', 'before', 'off'],
+      describe: 'Where it takes Console Warmth: after its plugins, before them, or not at all',
+    },
     {
       name: 'inactive',
       type: 'boolean',
@@ -361,7 +367,7 @@ export const trackSet: Tool = {
 };
 
 /** What `track_set` changes on a bus; the rest of its arguments are a track's. */
-const BUS_ARGS = new Set(['track', 'volume', 'pan', 'mute', 'sends', 'output', 'name', 'color']);
+const BUS_ARGS = new Set(['track', 'volume', 'pan', 'mute', 'sends', 'output', 'warmth', 'name', 'color']);
 
 /** The bus `track_set` names: by its id or whole name, when no track has that id or name. */
 function busNamed(project: Project, ref: string | undefined): Bus | undefined {
@@ -413,6 +419,13 @@ function channelPatch(project: Project, id: string, channel: Channel, args: Args
     ch.solo = solo;
     done.push(solo ? 'solo' : 'solo off');
   }
+  const warmth = str(args, 'warmth');
+  if (warmth !== undefined) {
+    if (warmth !== 'after' && warmth !== 'before' && warmth !== 'off')
+      throw new ToolError('"warmth" is "after" (its plugins), "before" (them) or "off"');
+    ch.warmth = warmth;
+    done.push(warmth === 'off' ? 'no Console Warmth' : `Console Warmth ${warmth} its plugins`);
+  }
   const sends = Array.isArray(args.sends) ? (args.sends as Record<string, unknown>[]) : null;
   if (sends?.length) {
     const next = channel.sends.slice();
@@ -463,7 +476,7 @@ async function setBus(ctx: ToolContext, project: Project, bus: Bus, args: Args):
   const others = Object.keys(args).filter((k) => args[k] !== undefined && !BUS_ARGS.has(k));
   if (others.length)
     throw new ToolError(
-      `${bus.name} is a bus: track_set changes a bus's volume, pan, mute, sends, output, name and color, not ${others.map((k) => `"${k}"`).join(', ')}`,
+      `${bus.name} is a bus: track_set changes a bus's volume, pan, mute, sends, output, warmth, name and color, not ${others.map((k) => `"${k}"`).join(', ')}`,
     );
   const done: string[] = [];
   const ops: Op[] = [];
@@ -484,7 +497,9 @@ async function setBus(ctx: ToolContext, project: Project, bus: Bus, args: Args):
   }
   if (Object.keys(patch).length) ops.push({ op: 'updateBus', bus: bus.id, patch });
   if (!ops.length)
-    throw new ToolError(`Say what to change on the bus ${bus.name}: volume, pan, mute, sends, output, name or color`);
+    throw new ToolError(
+      `Say what to change on the bus ${bus.name}: volume, pan, mute, sends, output, warmth, name or color`,
+    );
   const label = `${bus.name}: ${done.join(', ')}`;
   await change(ctx, project, ops, label);
   return { text: `${label}.`, progress: label };
@@ -615,7 +630,7 @@ export const kitSet: Tool = {
   name: 'kit_set',
   kind: 'change',
   summary:
-    'A sampled kit\'s (or multi-microphone instrument\'s) own knobs on a track: each microphone\'s level ("mic:room", "mic:overheads", in dB; -60 is off), "tune" (semitones) and "decay" (% of each hit\'s ring kept); and each pad\'s own, "pad:KEY:ID": level (dB), tune (semitones), pan (-1 to 1), drive (saturator, 0-100 %), character (0 soft, 1 hard), output (dB), curve (velocity: 0 dB, 1 cubic, 2 linear), range (dB, for dB), intensity (%, for cubic and linear), pitchEnv (semitones), pitchDecay (s), filter (0 off, 1 low-pass, 2 high-pass), cutoff (Hz), resonance (%), filterVelocity (%), play (0 one-shot, 1 gated). Without "knobs" it lists them (and the pads that sound their own way); with "knobs" ({"mic:room": -6, "decay": 70, "pad:38:drive": 40}) it sets them. ' +
+    'A sampled instrument\'s own knobs on a track (a kit, a piano, a cello, any pack instrument but one that plays through a synth): each microphone it was recorded with at its level ("mic:room", "mic:overheads", in dB; -60 is off), "tune" (semitones) and "decay" (% of each note\'s or hit\'s ring kept); and a kit\'s pads\' own, "pad:KEY:ID": level (dB), tune (semitones), pan (-1 to 1), drive (saturator, 0-100 %), character (0 soft, 1 hard), output (dB), curve (velocity: 0 dB, 1 cubic, 2 linear), range (dB, for dB), intensity (%, for cubic and linear), pitchEnv (semitones), pitchDecay (s), filter (0 off, 1 low-pass, 2 high-pass), cutoff (Hz), resonance (%), filterVelocity (%), play (0 one-shot, 1 gated). Without "knobs" it lists them (and the pads that sound their own way); with "knobs" ({"mic:room": -6, "decay": 70, "pad:38:drive": 40}) it sets them. ' +
     SAMPLER_SETTINGS,
   args: [
     { name: 'track', type: 'string', describe: 'The track: its name (or the start of it) or id', required: true },
@@ -634,8 +649,10 @@ export const kitSet: Tool = {
     if (inst.type !== 'sampler')
       throw new ToolError(`${track.name} plays no sample-pack instrument and isn't a Sampler`);
     const m = await ctx.api.instrument(inst.pack, inst.name);
-    if (!m.pads?.length && m.pitched !== false && !m.mics?.length)
-      throw new ToolError(`${inst.pack}/${inst.name} isn't a kit and has no microphones of its own`);
+    if (m.synth)
+      throw new ToolError(
+        `${inst.pack}/${inst.name} plays through a synth: its patch is in its window, and it takes no tune or decay`,
+      );
     const defs = samplerKnobs(m.mics);
     const kit = { velocityRange: Number(m.velocityRange ?? 0), oneShot: m.oneShot !== false };
     const pads = (m.pads ?? []) as KitPad[];
@@ -657,7 +674,7 @@ export const kitSet: Tool = {
       };
     }
     const params = knobValues(knobs, [...defs, ...kitPadKnobs(kit, pads)], `${inst.pack}/${inst.name}`);
-    const label = `${track.name}'s kit: ${Object.entries(params)
+    const label = `${track.name}'s ${pads.length || m.pitched === false ? 'kit' : inst.name}: ${Object.entries(params)
       .map(([k, v]) => `${k}=${v}`)
       .join(' ')}`;
     await change(

@@ -47,3 +47,4 @@ export * from './summary.ts';
 export * from './time.ts';
 export * from './types.ts';
 export * from './validate.ts';
+export * from './warmth.ts';

@@ -68,7 +68,8 @@ describe('audio effects', () => {
         const { peak, finite, gr } = run([type], lowLatency);
         expect(finite).toBe(true);
         expect(peak).toBeLessThan(4);
-        expect(gr[type]).toBeGreaterThan(-40);
+        // (the Expander Gate closes in the gaps by its range, 60 dB at first: that's what it's for)
+        expect(gr[type]).toBeGreaterThan(type === 'expander' ? -60.5 : -40);
       });
     }
   }

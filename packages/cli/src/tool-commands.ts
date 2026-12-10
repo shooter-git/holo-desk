@@ -21,7 +21,7 @@ import {
   type ToolResult,
   toolNamed,
 } from '@holo/agent';
-import { MIDI_NOTE_VELOCITY, type MiddleC, NOTE_EDITS, type NoteArg, noteEdit } from '@holo/session';
+import { MIDI_NOTE_VELOCITY, type MiddleC, NOTE_EDITS, type NoteArg, noteEdit, PLUGINS } from '@holo/session';
 import { FREEZE_AGAIN } from './commands.ts';
 import { TOOL_PARITY } from './parity.ts';
 import { aboutLines, type TerminalApi, terminalApi } from './terminal-api.ts';
@@ -370,6 +370,22 @@ export async function toolCommand(ctx: ToolCommandContext): Promise<void> {
       how,
     );
     console.log(flags.has('json') ? JSON.stringify({ text: r.text }, null, 2) : r.text);
+    return;
+  }
+  if (command === 'plugins') {
+    // the stock plugins as the agent's plugins tool tells them (each one's parameters, ranges, presets,
+    // side chain and readings): one (--type, or its name), or every one in turn. It reads no song.
+    const offline = new Proxy({} as ToolEnv['api'], {
+      get: () => {
+        throw new Error('The plugins list reads nothing from HO[LO]');
+      },
+    });
+    const env: ToolEnv = { api: offline, middleC: ctx.middleC, memory: newMemory() };
+    const type = (flag('type') || words.join(' ')).trim();
+    const texts: string[] = [];
+    for (const t of type ? [type] : PLUGINS.map((p) => p.type))
+      texts.push((await runTool(env, 'plugins', { type: t }, { command: 'holo plugins' })).text);
+    console.log(texts.join('\n'));
     return;
   }
   const song = await ctx.songId();

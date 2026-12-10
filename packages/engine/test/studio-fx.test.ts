@@ -458,33 +458,11 @@ describe('the room reverbs', () => {
 describe('presets', () => {
   const withPresets = PLUGINS.filter((d) => d.presets?.length);
 
-  it('name only their own settings, in range', () => {
-    expect(withPresets.map((d) => d.type).sort()).toEqual(
-      [
-        'amp',
-        'autofilter',
-        'bandspread',
-        'charcomp',
-        'chord',
-        'clipper',
-        'deesser',
-        'dualdelay',
-        'dyneq',
-        'envreverb',
-        'flanger',
-        'imager',
-        'limiter',
-        'multiband',
-        'pitchshift',
-        'repeat',
-        'roomreverb',
-        'smoothhall',
-        'studioeq',
-        'transient',
-        'vocoder',
-      ].sort(),
-    );
+  it('every plugin has some, naming only their own settings, in range, each by a name of its own', () => {
+    expect(PLUGINS.filter((d) => !d.presets?.length).map((d) => d.type)).toEqual([]);
     for (const def of withPresets) {
+      const names = (def.presets ?? []).map((p) => p.name);
+      expect(new Set(names).size, def.type).toBe(names.length);
       for (const preset of def.presets ?? []) {
         for (const [id, v] of Object.entries(preset.params)) {
           expect(
@@ -497,10 +475,15 @@ describe('presets', () => {
     }
   });
 
-  it('keep a reverb’s and a delay’s levels where they were, and are known again by their settings', () => {
+  it('keep a reverb’s and a delay’s levels and a key where they were, and are known again by their settings', () => {
     const onBus = { dry: -60, wet: 0 };
     expect(presetParams('roomreverb', 'Church', onBus)).toMatchObject(onBus);
     expect(presetParams('dualdelay', 'Slapback', { mix: 100 })?.mix).toBe(100);
+    expect(presetParams('reverb', 'Big Hall', { mix: 100 })?.mix).toBe(100);
+    expect(presetParams('space', 'Cathedral', onBus)).toMatchObject(onBus);
+    expect(presetParams('delay', 'Dub Wash', { mix: 100 })?.mix).toBe(100);
+    expect(presetParams('harmonizer', 'Power Fifth', { key: 9, scale: 1 })).toMatchObject({ key: 9, scale: 1 });
+    expect(presetParams('chord', 'In Key Triads', { key: 2, scale: 4 })).toMatchObject({ key: 2, scale: 4 });
     for (const def of withPresets) {
       for (const preset of def.presets ?? []) {
         expect(presetNamed(def.type, presetParams(def.type, preset.name) ?? {})).toBe(preset.name);

@@ -84,7 +84,8 @@ export function freezeCopy(written: Project, trackId: string): FreezeRender {
   if (why) throw new Error(why);
   const heard = performed(thawed(written, [trackId]));
   const sources = new Set(keySources(heard, trackId));
-  const { finish: _finish, loop: _loop, ...rest } = heard;
+  // (nor Console Warmth: the console's, not the track's; a frozen track takes it as it plays its render)
+  const { finish: _finish, loop: _loop, warmth: _warmth, ...rest } = heard;
   const song: Project = {
     ...rest,
     buses: [],

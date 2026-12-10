@@ -98,7 +98,38 @@ off its face), `chorus`, `wow` (Wow & Flutter), `width` (Stereo Width:
 by frequency, `xLow`/`xMid`/`xHigh` crossovers and `w1`–`w4` 0–200 % for low, low mid, high mid, high),
 `bandspread` (Band Spread: `low`/`high` Hz, `bands` 2–12, `lowAmount`/`highAmount` −100…100 %, negative
 leaning the other way),
-`peq` bands' `w1`–`w8` 0 Stereo, 1 Mid, 2 Side, `tape` (Tape Warmth),
+`peq` bands' `w1`–`w8` 0 Stereo, 1 Mid, 2 Side, `tape` (Tape Warmth), `tapecolor` (Tape Color: tape's
+character, more of it the harder the sound hits; `character` 0 Clear, 1 Full, 2 Firm, 3 Dark, 4 Bloom;
+`tone` 0 Warm, 1 Flat, 2 Bright; `drive` dB, the level taken back after; `amount` %, 0 passes the sound
+unchanged; `output`; 0 VU = −18 dBFS; presets "Mix Bus Glue", "Vocal Body", "Drum Bus", "Room Squash",
+"Bass Weight", "Tame the Top", "Piano Sheen", "Hot Tape"), `vinylcolor` (Vinyl Color: a record's color;
+`color` 0 Light, 1 Pressed, 2 Warm, 3 Thick, 4 Heavy; `harmonics` %, `motion` % (the stylus); both 0 pass
+the sound unchanged), `shaper` (Curve Shaper: `drive`, `detail`, `peaks`, `hardness` (soft gives at
+−3 dBFS, hard at −10), `top`, `bottom`, `output`), `tamer` (Resonance Tamer: cuts only the peaks that
+stick out, while they sound; `mode` 0 relative, 1 absolute (only loud ones); `amount` %, `focus` %
+(higher: narrower peaks only), `maxCut` dB (−1 … −36), `attack`/`release` ms at 1 kHz, `from`/`to` Hz where it
+listens, `e1Freq`/`e1Gain`/`e1Width` and `e2…` (bands) listen more or less there, `stereo` 0 L/R, 1 M/S, `link`,
+`balance`, `delta` (only what it takes), `mix`, `output`; side chain; about 45 ms late),
+`passiveeq` (Passive EQ: for side `l` and `r` (or mid and side with `stereo` 1) bands 1–4: `l1mode` 0
+cut, 1 out, 2 boost; `l1shape` 0 shelf, 1 bell; `l1gain` 0–11 dB; `l1width` 0 wide … 10 narrow;
+`l1freq` 0–10 of the band's steps; `lhp`, `llp`, `ltrim` ±2.5; `link` (right follows left)),
+`colorbox` (Color Box, three stages each off at 0: `saturation` 0–10, `headroom` 0–24 dB, `satMix` %;
+`compression` 0–10, `style` 0 Bite, 1 Round, 2 Glue, 3 Pump, 4 Smash, `compHp` Hz, `link` 0 linked, 1 dual
+mono, `compMix` %; `density` 0–10, `focus` 0 full, 1 mids, 2 top; `autoGain` 0/1, `output` dB, `mix` %),
+`punchcomp` (Punch Compressor: `input` 0–36 dB drives it, `output`; `attack` 0.05–40 ms, `release`
+50–3000 ms; `ratio` 0–9 = 1, 1.5, 2, 3, 4, 6, 8, 10, 20:1, brick; `opto` 0 off, 1–2 cells; `snap` 0–10
+(a hit's front through); `saturation` 0–10; detector `detHp` Hz, `detGain` dB, `detFreq`, `detWidth`
+oct, `listen`; `link` 0 linked, 1 summed, 2 dual mono; `blend` %), `expander` (Expander Gate: `style` 0 classic, 1 clean, 2 vocal, 3 guitar, 4 upward, 5 ducking;
+`threshold` dB, `ratio` 1–100 (100 a gate), `range` dB, `attack`/`release`/`hold`/`lookahead` ms
+(lookahead holds the sound 10 ms back), `knee`, `scLow`/`scHigh` Hz, `audition`, `channels` 0 stereo,
+1 L/R, 2 M/S, `wet`/`dry` dB, `delta`; side chain), `buscomp` (Bus Compressor: `threshold` −15…15 dB around −16 dBFS, `makeup`, `attack` 0–5 = 0.1, 0.3, 1,
+3, 10, 30 ms, `release` 0–4 = 0.1, 0.3, 0.6, 1.2 s, Auto, `ratio` 0–2 = 2, 4, 10:1, `scFilter` Hz (20
+off), `mix` %, `fade` Auto Fade on/off over `rate` s; side chain), `precisioneq` (Precision EQ: up to 24 bands; band n's `tn` shape 0 off, 1 bell, 2 low shelf, 3 low cut,
+4 high shelf, 5 high cut, 6 notch, 7 band pass, 8 tilt shelf, 9 flat tilt; `fn` Hz, `gn` dB, `qn`, `sn`
+slope 0 = 6 … 8 = 96 dB/oct, 9 brickwall (cuts); `wn` 0 stereo, 1 left, 2 right, 3 mid, 4 side; `dn`
+dynamic range dB (bell, shelf, tilt), `hn` threshold dB (−80 Auto), `en` 1 listens to the side chain,
+`xn` bypass; `mode` 0 zero latency, 1 natural phase, 2 linear phase with `resolution` 0–4; `attack`,
+`release`, `gainScale` %, `autoGain`, `output`, `pan`, `invert`),
 `saturator`, `rotary` (Rotary Speaker: `speed` 0 brake, 1 slow, 2 fast; horn and drum speeds and
 ramps, `drive`, `distance` of the microphones), `phaser` (`stages` 0–5 for 2–12), `tremolo` (`mode` 0
 tremolo, 1 auto-pan; `sync` with `division` like the delay's, else `rate` Hz; `shape` 0 sine, 1
@@ -123,6 +154,14 @@ before its fader, so it works muted). `holo fx sidechain T TYPE SOURCE|none` set
 A Sampler is an instrument, `{ "type": "sample", "file": "aud_…", "params": {…}, "slices": [seconds…] }`:
 one of the song's recordings played from the keys (`mode` 0 across the keys, 1 once through, 2 a
 slice on each key from `firstKey`). `holo sampler` makes, sets and slices one.
+
+Console Warmth is the whole mixer's analog color, not a plugin: the song's `warmth`
+(`{ "drive": -5…5, "tone": -3…3, "off": true }`: below 0 tape, odd harmonics, the highs rounder and the
+lows fuller; above 0 valves, even harmonics too; 0 none; Tone colors the harmonics, never a quiet sound's
+level). Every track takes it after its plugins unless its channel's `warmth` says `"before"` or `"off"`;
+a bus only with `"before"` or `"after"`; never Stereo Out. `holo warmth -2 [--tone 1]`, `holo warmth off|on`,
+`holo warmth` alone to show it; `holo track set T --warmth before|after|off`. A frozen track's render
+leaves it out: it takes it live as it plays.
 
 ## Audio regions
 
@@ -196,8 +235,8 @@ the settings that match the sound it gets to the reference, all of it and half, 
 `meters` (`--seconds 1–30`, while the studio plays), `file` (a recording's path, or the newest
 bounce), `depth` (where each track sits front to back: what its sends add against its dry sound, its top end
 and attacks, and each reverb's decay and pre-delay and each delay's echoes as note values; `--track` for one),
-`guide` (the mixing and mastering guide; a topic as a word: `levels`, `eq`, `dynamics`, `space`,
-`width`, `low-end`, `vocals`, `master`, `delivery`, `reference`, `translation`). `--from`/`--to` limit it to some bars. A take whose notes are edited is measured as it plays. Pitch is in cents, loudness in LUFS (EBU R128), peaks
+`guide` (the mixing and mastering guide; a topic as a word: `levels`, `eq`, `dynamics`, `color`,
+`space`, `width`, `low-end`, `vocals`, `master`, `delivery`, `reference`, `translation`). `--from`/`--to` limit it to some bars. A take whose notes are edited is measured as it plays. Pitch is in cents, loudness in LUFS (EBU R128), peaks
 in dBTP and dBFS, bands in dB. A render estimated past ten minutes is refused with what to do instead.
 
 ## Raw operations

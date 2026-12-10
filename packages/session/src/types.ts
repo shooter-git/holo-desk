@@ -69,7 +69,35 @@ export interface Project {
   score?: ScoreSettings;
   /** Track stacks: tracks kept together under one header (stacks.ts). None when the song has none. */
   stacks?: Stack[];
+  /**
+   * Console Warmth: the mixer's own analog color, on every track (and each bus set to take it, by its
+   * channel's `warmth`). Absent: never switched on.
+   */
+  warmth?: Warmth;
 }
+
+/** Drive's and Tone's steps either side of the middle. */
+export const WARMTH_DRIVE_MAX = 5;
+export const WARMTH_TONE_MAX = 3;
+
+/** Console Warmth's settings (the engine's warmth.ts says what each does to the sound). */
+export interface Warmth {
+  /**
+   * Steps either side of none, −5…5: below 0 tape (odd harmonics, the highs bending first, the lows a
+   * little fuller), above 0 valves (even harmonics on top of the odd); 0 adds nothing.
+   */
+  drive: number;
+  /** Steps, −3…3: darker or brighter harmonics. Not an EQ: a quiet sound isn't changed. */
+  tone: number;
+  /** Switched off, its settings kept. */
+  off?: boolean;
+}
+
+/**
+ * Where a strip takes Console Warmth: before its plugins, after them, or not at all. A track takes it
+ * after its plugins unless it says otherwise, a bus not at all; Stereo Out never does.
+ */
+export type WarmthPlace = 'before' | 'after' | 'off';
 
 /**
  * A track stack: the tracks whose `stack` is its id, together in the track list. A folder as it is;
@@ -562,6 +590,8 @@ export interface Channel {
   automation?: AutomationLane[];
   /** Where it sits on a stage: a near seat, a far seat, and how far back between them. */
   stage?: Stage;
+  /** Where it takes Console Warmth (see WarmthPlace): absent is a track's after its plugins, a bus's off. */
+  warmth?: WarmthPlace;
 }
 
 /**

@@ -6,20 +6,27 @@ import { paramValue } from '@holo/session';
 import { Amp } from './amp.ts';
 import { DeEsser, DynamicEq, MultibandCompressor } from './bands.ts';
 import { BandSpread } from './bandspread.ts';
+import { BusCompressor } from './buscomp.ts';
 import { Softener, StereoWidth, TapeWarmth, WowFlutter } from './character.ts';
 import { CharacterCompressor } from './charcomp.ts';
 import { Clipper } from './clipper.ts';
+import { ColorBox } from './colorbox.ts';
 import type { PreparedImpulse } from './convolver.ts';
+import { CurveShaper } from './curveshaper.ts';
 import { Biquad, dbToGain } from './dsp.ts';
 import { DualDelay } from './dualdelay.ts';
 import { EnvelopeReverb } from './envreverb.ts';
+import { ExpanderGate } from './expander.ts';
 import { Imager } from './imager.ts';
 import { Analyzer, Tuner } from './meters.ts';
 import { Lofi, Phaser, RotarySpeaker, Tremolo } from './modfx.ts';
+import { PassiveEq } from './passiveeq.ts';
 import { ParametricEq } from './peq.ts';
 import { PitchCorrection } from './pitchcorrect.ts';
 import { PitchShifter } from './pitchshift.ts';
+import { PrecisionEq } from './precisioneq.ts';
 import type { SamplerSpec } from './protocol.ts';
+import { PunchCompressor } from './punchcomp.ts';
 import { DrumReplacer } from './replacer.ts';
 import { StringResonance } from './resonance.ts';
 import { RoomReverb } from './roomreverb.ts';
@@ -29,7 +36,11 @@ import { SmoothHall } from './smoothhall.ts';
 import { SpaceDesigner } from './space.ts';
 import { StudioEq } from './studioeq.ts';
 import { AutoFilter, Flanger } from './sweeps.ts';
+import { ResonanceTamer } from './tamer.ts';
+import { TapeColor } from './tapecolor.ts';
+import { VinylColor } from './vinylcolor.ts';
 import { Vocoder } from './vocoder.ts';
+import { ConsoleWarmth } from './warmth.ts';
 
 export interface Host {
   sr: number;
@@ -85,6 +96,11 @@ export interface Effect {
    * at most SCOPE_FLOATS - 1 floats, the plugin's own layout.
    */
   scope?: Float32Array;
+  /**
+   * Its readings were just taken (its window is open): readings that cost something to make (an
+   * analyzer's spectrum) are made only while this keeps being called.
+   */
+  onRead?(): void;
 }
 
 /** Each of DELAY_DIVISIONS in quarter notes. */
@@ -951,8 +967,31 @@ export function createEffect(type: string, host: Host): Effect | null {
       return new BandSpread(host);
     case 'clipper':
       return new Clipper(host);
+    case 'punchcomp':
+      return new PunchCompressor(host);
+    case 'colorbox':
+      return new ColorBox(host);
+    // (Console Warmth: never inserted by anyone, put on each strip that takes it by the graph)
+    case 'warmth':
+      return new ConsoleWarmth(host);
+    case 'expander':
+      return new ExpanderGate(host);
+    case 'passiveeq':
+      return new PassiveEq(host);
+    case 'buscomp':
+      return new BusCompressor(host);
+    case 'precisioneq':
+      return new PrecisionEq(host);
+    case 'tamer':
+      return new ResonanceTamer(host);
     case 'tape':
       return new TapeWarmth(host);
+    case 'tapecolor':
+      return new TapeColor(host);
+    case 'vinylcolor':
+      return new VinylColor(host);
+    case 'shaper':
+      return new CurveShaper(host);
     case 'wow':
       return new WowFlutter(host);
     case 'shimmer':

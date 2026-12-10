@@ -374,9 +374,12 @@ export async function toolCommand(ctx: ToolCommandContext): Promise<void> {
   }
   if (command === 'plugins') {
     // the stock plugins as the agent's plugins tool tells them (each one's parameters, ranges, presets,
-    // side chain and readings): one (--type, or its name), or every one in turn. It reads no song.
+    // side chain and readings): one (--type, or its name), or every one in turn. It reads no song; the
+    // installed packs' impulse responses (a Convolution Reverb's or Shimmer's files) are asked of HO[LO].
+    const host = terminalApi({ base: ctx.base, song: '', author: ctx.author });
     const offline = new Proxy({} as ToolEnv['api'], {
-      get: () => {
+      get: (_t, key) => {
+        if (key === 'packs') return () => host.packs();
         throw new Error('The plugins list reads nothing from HO[LO]');
       },
     });

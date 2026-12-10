@@ -669,7 +669,10 @@ describe('fx', () => {
   });
 
   it('sets the settings that are text, where a plugin has them', async () => {
-    const api = setup();
+    // (an impulse response is one an installed pack has)
+    const api = setup({
+      packs: [{ id: 'my-halls', name: 'My Halls', instruments: [], impulses: [{ name: 'concert', title: 'Concert' }] }],
+    });
     await call(api, 'fx', { action: 'add', target: 'Pad', plugin: 'space', settings: { ir: 'my-halls/concert' } });
     expect(trackOf(api, 'trk_pad').channel.inserts[0]?.settings).toEqual({ ir: 'my-halls/concert' });
     await call(api, 'fx', { action: 'add', target: 'Vocal', plugin: 'replacer' });

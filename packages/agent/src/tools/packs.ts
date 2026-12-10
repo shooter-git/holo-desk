@@ -49,13 +49,17 @@ export const packs: Tool = {
       const instruments = p.instruments.filter((i) => fits(i.name, i.title, i.category, p.name, p.id));
       if (query && !sounds.length && !instruments.length && !fits(p.name, p.id, p.description)) continue;
       lines.push(
-        `${p.id}: ${p.name} (${plural(p.instruments.length, 'instrument')}${p.sounds?.length ? `, ${plural(p.sounds.length, 'sound')}` : ''})${p.description ? `: ${p.description}` : ''}`,
+        `${p.id}: ${p.name} (${plural(p.instruments.length, 'instrument')}${p.sounds?.length ? `, ${plural(p.sounds.length, 'sound')}` : ''}${p.impulses?.length ? `, ${plural(p.impulses.length, 'impulse response')}` : ''})${p.description ? `: ${p.description}` : ''}`,
       );
       for (const s of sounds.slice(0, 60))
         lines.push(
           `  sound ${p.id}/${s.name} [${s.family}]${s.coming ? ' (coming: not playable yet)' : ''}${s.note ? `: ${s.note}` : ''}`,
         );
       if (sounds.length > 60) lines.push(`  … ${plural(sounds.length - 60, 'more sound')}: narrow with "search"`);
+      for (const i of p.impulses ?? [])
+        lines.push(
+          `  impulse response ${p.id}/${i.name}: ${i.title ?? i.name}${i.seconds ? ` (${i.seconds.toFixed(1)} s)` : ''}`,
+        );
     }
     if (!lines.length) lines.push(query ? `No installed pack matches "${query}".` : 'No packs are installed.');
     lines.push("The instruments tool lists each pack's instruments as pack/name.");

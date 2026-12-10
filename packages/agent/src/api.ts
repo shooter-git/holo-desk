@@ -104,6 +104,8 @@ export interface PackSummary {
   description?: string;
   requires?: string[];
   sounds?: PackSoundInfo[];
+  /** Its impulse responses (a Convolution Reverb's or Shimmer's "ir": "pack/name"). */
+  impulses?: { name: string; title?: string; seconds?: number | null }[];
 }
 
 /** A pack HO[LO] can install, as `GET /api/packs/available` lists it. */

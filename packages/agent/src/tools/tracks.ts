@@ -29,6 +29,7 @@ import {
   packLookup,
   padLines,
   prismKey,
+  type Stage,
   SYNTH_FAMILIES,
   SYNTH_MACROS,
   SYNTH_NOTES,
@@ -203,7 +204,7 @@ export const trackSet: Tool = {
   name: 'track_set',
   kind: 'change',
   summary:
-    'Change a track: its name, its icon ("auto": the one its instrument suggests) and color (#rrggbb), fader (volume in dB, 0 is unity), pan (-1 left … 1 right), mute, solo, record arm, instrument ("synth:PRESET", "pack/name" or "sample:RECORDING"), its place in the track list (1 is the top), its sends to buses ([{"bus": "Reverb", "level": -12}], in dB; -144 or less is off; "pre": true takes a send before the fader, pan and mute, false after them, as a new one is), its output ("Stereo Out" or a bus), the track stack it\'s in ("stack": a stack\'s name, or "none" to take it out; into a stack with a bus it plays through that bus, and out of one back to Stereo Out, which the reply says), or whether it\'s inactive (switched off: kept and still editable, but not played, loaded or recorded, which frees its CPU and memory; it\'s disarmed too). "comment" replaces its comments: plain words people keep with it (the microphone, the room, the take), never heard; song_show shows them, and "" clears them. "freeze": true renders it on the host, through its instrument and effects, and it plays that render (light to play, as on a phone; its fader, pan, sends and mute stay live): editing a frozen track plays it live again, out of date, until it\'s frozen again, so freeze again once you\'re done editing, not between edits; "freeze": false plays it live. Where it takes Console Warmth (song_set "warmth"): "warmth" "after" its plugins (every track does unless it says otherwise), "before" them, or "off". A bus (a reverb\'s, a stack\'s) is set the same way, by its name: its fader, pan, mute, sends, output, warmth (a bus takes none unless it says so), name and color. A bus can\'t send or play into one that plays back into it. Example: {"track": "Strings", "volume": -4, "pan": -0.3}.',
+    'Change a track: its name, its icon ("auto": the one its instrument suggests) and color (#rrggbb), fader (volume in dB, 0 is unity), pan (-1 left … 1 right), mute, solo, record arm, instrument ("synth:PRESET", "pack/name" or "sample:RECORDING"), its place in the track list (1 is the top), its sends to buses ([{"bus": "Reverb", "level": -12}], in dB; -144 or less is off; "pre": true takes a send before the fader, pan and mute, false after them, as a new one is), its output ("Stereo Out" or a bus), the track stack it\'s in ("stack": a stack\'s name, or "none" to take it out; into a stack with a bus it plays through that bus, and out of one back to Stereo Out, which the reply says), or whether it\'s inactive (switched off: kept and still editable, but not played, loaded or recorded, which frees its CPU and memory; it\'s disarmed too). "comment" replaces its comments: plain words people keep with it (the microphone, the room, the take), never heard; song_show shows them, and "" clears them. "freeze": true renders it on the host, through its instrument and effects, and it plays that render (light to play, as on a phone; its fader, pan, sends and mute stay live): editing a frozen track plays it live again, out of date, until it\'s frozen again, so freeze again once you\'re done editing, not between edits; "freeze": false plays it live. Where it takes Console Warmth (song_set "warmth"): "warmth" "after" its plugins (every track does unless it says otherwise), "before" them, or "off". Its "stage" (the mixer\'s Stage slot: a near and a far seat, each sending to its own rooms, and a distance between them that automate\'s "distance" can move): {"distance": 0–1, "near"/"far": {"depth": 0–1, "sends": [{"bus", "level" -60…6 dB, or "off"}]}}, put on one if it wasn\'t; {"off": true} takes it off; song_show lists the stages. A bus (a reverb\'s, a stack\'s) is set the same way, by its name: its fader, pan, mute, sends, output, warmth (a bus takes none unless it says so), stage, name and color. A bus can\'t send or play into one that plays back into it. Example: {"track": "Strings", "volume": -4, "pan": -0.3}.',
   args: [
     {
       name: 'track',
@@ -239,6 +240,12 @@ export const trackSet: Tool = {
       type: 'enum',
       values: ['after', 'before', 'off'],
       describe: 'Where it takes Console Warmth: after its plugins, before them, or not at all',
+    },
+    {
+      name: 'stage',
+      type: 'object',
+      describe:
+        'Its stage: {"distance": 0.4, "near": {"depth": 0.1, "sends": [{"bus": "Room", "level": -10}]}, "far": {"depth": 0.8}}; {"off": true} takes it off',
     },
     {
       name: 'inactive',
@@ -347,7 +354,7 @@ export const trackSet: Tool = {
           ? `${track.name} is ${track.inactive ? 'inactive' : 'active'} already`
           : comment !== undefined
             ? `${track.name} has ${comment.trim() ? 'those comments' : 'no comments'} already`
-            : 'Say what to change: name, icon, color, volume, pan, mute, solo, armed, instrument, index, sends, output, stack, inactive, freeze or comment',
+            : 'Say what to change: name, icon, color, volume, pan, mute, solo, armed, instrument, index, sends, output, warmth, stage, stack, inactive, freeze or comment',
       );
     const label = `${track.name}: ${done.join(', ')}`;
     const lines: string[] = [];
@@ -369,7 +376,7 @@ export const trackSet: Tool = {
 };
 
 /** What `track_set` changes on a bus; the rest of its arguments are a track's. */
-const BUS_ARGS = new Set(['track', 'volume', 'pan', 'mute', 'sends', 'output', 'warmth', 'name', 'color']);
+const BUS_ARGS = new Set(['track', 'volume', 'pan', 'mute', 'sends', 'output', 'warmth', 'stage', 'name', 'color']);
 
 /** The bus `track_set` names: by its id or whole name, when no track has that id or name. */
 function busNamed(project: Project, ref: string | undefined): Bus | undefined {
@@ -470,7 +477,91 @@ function channelPatch(project: Project, id: string, channel: Channel, args: Args
       }
     }
   }
+  const stage = obj(args, 'stage');
+  if (stage) ch.stage = stagePatch(project, id, name, channel.stage, stage, done);
   return ch;
+}
+
+/** A new stage, as the mixer's Stage slot makes one: at the near seat, close (a little room) and far back (the hall). */
+const NEW_STAGE: Stage = { distance: 0, near: { depth: 0.12, sends: [] }, far: { depth: 0.85, sends: [] } };
+
+/** A number from the model in [min, max], or the reason it isn't. */
+function inRange(raw: unknown, min: number, max: number, what: string): number {
+  const v = typeof raw === 'string' && /^\s*-?[\d.]+\s*$/.test(raw) ? Number(raw) : raw;
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < min || v > max)
+    throw new ToolError(`${what} goes from ${min} to ${max} (got ${String(raw)})`);
+  return v;
+}
+
+/**
+ * A channel's stage from `track_set`'s "stage", as the mixer's Stage slot and its window set it:
+ * {"off": true} takes it off; otherwise it's put on one (if it wasn't) and its distance, each seat's
+ * depth and each seat's rooms (sends to buses, upserted; "off" takes one away) change as given.
+ */
+function stagePatch(
+  project: Project,
+  id: string,
+  name: string,
+  now: Stage | undefined,
+  given: Record<string, unknown>,
+  done: string[],
+): Stage | null {
+  const unknown = Object.keys(given).filter((k) => !['off', 'distance', 'near', 'far'].includes(k));
+  if (unknown.length)
+    throw new ToolError(
+      `A stage has "distance", "near" and "far" ({"off": true} takes it off), not ${unknown.map((k) => `"${k}"`).join(', ')}`,
+    );
+  if (given.off === true || given.off === 'true') {
+    if (!now) throw new ToolError(`${name} isn't on a stage`);
+    done.push('off its stage');
+    return null;
+  }
+  if (!now) done.push('on a stage');
+  const next: Stage = structuredClone(now ?? NEW_STAGE);
+  if (given.distance !== undefined) {
+    next.distance =
+      Math.round(inRange(given.distance, 0, 1, '"distance" (0 the near seat, 1 the far one)') * 1000) / 1000;
+    done.push(`distance ${Math.round(next.distance * 100)}%`);
+  }
+  for (const which of ['near', 'far'] as const) {
+    const raw = given[which];
+    if (raw === undefined) continue;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+      throw new ToolError(`"${which}" is a seat: {"depth": 0.3, "sends": [{"bus": "Room", "level": -10}]}`);
+    const seat = raw as Record<string, unknown>;
+    const extra = Object.keys(seat).filter((k) => k !== 'depth' && k !== 'sends');
+    if (extra.length)
+      throw new ToolError(`A seat has "depth" and "sends", not ${extra.map((k) => `"${k}"`).join(', ')}`);
+    const put = next[which];
+    if (seat.depth !== undefined) {
+      put.depth =
+        Math.round(inRange(seat.depth, 0, 1, `The ${which} seat's "depth" (0 close, 1 far back)`) * 1000) / 1000;
+      done.push(`${which} seat ${Math.round(put.depth * 100)}% back`);
+    }
+    if (seat.sends !== undefined) {
+      if (!Array.isArray(seat.sends))
+        throw new ToolError(`A seat's "sends" are a list: [{"bus": "Room", "level": -10}]`);
+      for (const send of seat.sends as Record<string, unknown>[]) {
+        const busName = typeof send?.bus === 'string' ? send.bus.trim() : '';
+        if (!busName || send.level === undefined)
+          throw new ToolError('Each of a seat\'s sends is a bus and a level: {"bus": "Room", "level": -10}');
+        const bus = busRef(project, busName);
+        const loop = loopFrom(project, id, name, bus);
+        if (loop) throw new ToolError(loop);
+        if (send.level === 'off' || (typeof send.level === 'number' && send.level <= -144)) {
+          put.sends = put.sends.filter((x) => x.bus !== bus.id);
+          done.push(`no ${which}-seat send to ${bus.name}`);
+          continue;
+        }
+        const level = Math.round(inRange(send.level, -60, 6, `A seat's send level ("off" takes it away)`) * 10) / 10;
+        const i = put.sends.findIndex((x) => x.bus === bus.id);
+        if (i >= 0) put.sends[i] = { bus: bus.id, level };
+        else put.sends.push({ bus: bus.id, level });
+        done.push(`${which}-seat send to ${bus.name} ${level} dB`);
+      }
+    }
+  }
+  return next;
 }
 
 /** `track_set` on a bus: its fader, pan, mute, sends and output, and its own name and color. */
@@ -478,7 +569,7 @@ async function setBus(ctx: ToolContext, project: Project, bus: Bus, args: Args):
   const others = Object.keys(args).filter((k) => args[k] !== undefined && !BUS_ARGS.has(k));
   if (others.length)
     throw new ToolError(
-      `${bus.name} is a bus: track_set changes a bus's volume, pan, mute, sends, output, warmth, name and color, not ${others.map((k) => `"${k}"`).join(', ')}`,
+      `${bus.name} is a bus: track_set changes a bus's volume, pan, mute, sends, output, warmth, stage, name and color, not ${others.map((k) => `"${k}"`).join(', ')}`,
     );
   const done: string[] = [];
   const ops: Op[] = [];
@@ -500,7 +591,7 @@ async function setBus(ctx: ToolContext, project: Project, bus: Bus, args: Args):
   if (Object.keys(patch).length) ops.push({ op: 'updateBus', bus: bus.id, patch });
   if (!ops.length)
     throw new ToolError(
-      `Say what to change on the bus ${bus.name}: volume, pan, mute, sends, output, warmth, name or color`,
+      `Say what to change on the bus ${bus.name}: volume, pan, mute, sends, output, warmth, stage, name or color`,
     );
   const label = `${bus.name}: ${done.join(', ')}`;
   await change(ctx, project, ops, label);

@@ -70,6 +70,8 @@ holo automate --track Strings volume 9=-24 13=-6 17=-6 21=-30  # a swell and a f
 holo automate --track Keys reverb.mix 1=10 17=45                # a plugin moving (on its first reverb)
 holo automate --bus Hall volume 33=0 41=-60                     # a bus; --track master for the master
 holo tool track_set --track Drums --sends '[{"bus": "Hall", "level": -12}]' --output "Stereo Out"   # a bus's mix as a track's ("pre": true before its fader)
+holo tool track_set --track Piano --stage '{"distance": 0.3, "near": {"depth": 0.1, "sends": [{"bus": "Room", "level": -10}]}, "far": {"sends": [{"bus": "Hall", "level": -6}]}}'
+                                                                # on a stage: two seats, each sending to its rooms ({"off": true}: off it)
 holo automate --track Piano distance 9=0.3 25=0.6 --smooth      # back on its stage, eased (on a stage)
 holo finish --lufs -16 --ceiling -1                             # master every bounce and render
 holo looping 1 57 --tail 4                                      # a game's loop: renders loop it forever

@@ -48,12 +48,18 @@ export class PrismFilter {
   private drive = 1;
   private comp = 1;
   private started = false;
+  private lastF = Number.NaN;
+  private lastRes = Number.NaN;
+  private lastDrive = Number.NaN;
+  private settled = false;
 
   reset(): void {
     this.l1 = this.l2 = this.r1 = this.r2 = 0;
     this.ls.fill(0);
     this.rs.fill(0);
     this.started = false;
+    this.lastF = this.lastRes = this.lastDrive = Number.NaN;
+    this.settled = false;
   }
 
   /** Headed for: cutoff (Hz), resonance (0…1) and drive (0…1) by the end of the block. */
@@ -63,6 +69,16 @@ export class PrismFilter {
       this.reset();
     }
     const f = Math.min(Math.max(hz, 10), sr * 0.45);
+    if (this.started && f === this.lastF && res === this.lastRes && drive === this.lastDrive) {
+      if (this.settled) return;
+      this.da1 = this.da2 = this.da3 = this.dk = this.dg = this.dfb = 0;
+      this.settled = true;
+      return;
+    }
+    this.lastF = f;
+    this.lastRes = res;
+    this.lastDrive = drive;
+    this.settled = !this.started;
     this.drive = 1 + 3 * drive;
     if (type <= 4) {
       const g = Math.tan((Math.PI * f) / sr);

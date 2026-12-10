@@ -24,6 +24,8 @@ import { paramValue } from '@holo/session';
 import { dbToGain } from './dsp.ts';
 import type { Effect, Host } from './fx.ts';
 
+const flushDenormal = (s: number) => (s > -1e-20 && s < 1e-20 ? 0 : s);
+
 /** The combs' lengths (frames at 48 kHz), the groups taken in this order as Density rises. */
 export const ENV_COMBS = [937, 1171, 1049, 1453, 1559, 1259, 1019];
 /** The allpasses' lengths (ms at a Spread of 100%): the left side's four, then the right's. */
@@ -279,13 +281,12 @@ export class EnvelopeReverb implements Effect {
         io[i] = y * wet + dry * (main[(w - dryFrames) & mainMask] as number);
         w++;
       }
-      const flush = (s: number) => (Math.abs(s) < 1e-20 ? 0 : s);
-      st[o] = flush(hc1);
-      st[o + 1] = flush(hc2);
-      st[o + 2] = flush(lo1);
-      st[o + 3] = flush(lo2);
-      st[o + 4] = flush(hi1);
-      st[o + 5] = flush(hi2);
+      st[o] = flushDenormal(hc1);
+      st[o + 1] = flushDenormal(hc2);
+      st[o + 2] = flushDenormal(lo1);
+      st[o + 3] = flushDenormal(lo2);
+      st[o + 4] = flushDenormal(hi1);
+      st[o + 5] = flushDenormal(hi2);
     }
     // (the write position runs on as an integer; masked on every use)
     this.w = (w0 + n) % 0x40000000;

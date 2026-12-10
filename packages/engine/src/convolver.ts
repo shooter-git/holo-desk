@@ -302,11 +302,12 @@ class Segment {
       let rcRe = 0;
       let rcIm = 0;
       // two runs: the response's parts from 0 with the slots from the newest, then with the slots from 0
+      const useCross = crossed && cross !== 0;
       for (let run = 0; run < 2; run++) {
         const p0 = run === 0 ? 0 : first;
         const p1 = run === 0 ? first : parts;
         const shift = run === 0 ? this.newest * 2 : -first * 2;
-        if (crossed) {
+        if (useCross) {
           const rlh = rl as Float32Array;
           const lrh = lr as Float32Array;
           for (let hi = base + p0 * 2, xi = hi + shift, stop = base + p1 * 2; hi < stop; hi += 2, xi += 2) {
@@ -353,7 +354,7 @@ class Segment {
       let yli = lIm;
       let yr = rRe;
       let yri = rIm;
-      if (crossed && cross !== 0) {
+      if (useCross) {
         yl += cross * lcRe;
         yli += cross * lcIm;
         yr += cross * rcRe;
@@ -426,24 +427,37 @@ export class Convolver {
         this.histL[BLOCK + i] = inL[i] as number;
         this.histR[BLOCK + i] = inR[i] as number;
       }
-      for (let i = 0; i < BLOCK; i++) {
-        let l = 0;
-        let r = 0;
-        let lc = 0;
-        let rc = 0;
-        const now = BLOCK + i;
-        for (let j = 0; j < BLOCK; j++) {
-          const xl = this.histL[now - j] as number;
-          const xr = this.histR[now - j] as number;
-          l += xl * (ll[j] as number);
-          r += xr * (rr[j] as number);
-          if (rl && lr) {
+      const useCross = rl !== null && lr !== null && cross !== 0;
+      if (useCross) {
+        for (let i = 0; i < BLOCK; i++) {
+          let l = 0;
+          let r = 0;
+          let lc = 0;
+          let rc = 0;
+          const now = BLOCK + i;
+          for (let j = 0; j < BLOCK; j++) {
+            const xl = this.histL[now - j] as number;
+            const xr = this.histR[now - j] as number;
+            l += xl * (ll[j] as number);
+            r += xr * (rr[j] as number);
             lc += xr * (rl[j] as number);
             rc += xl * (lr[j] as number);
           }
+          outL[i] = l + cross * lc;
+          outR[i] = r + cross * rc;
         }
-        outL[i] = l + cross * lc;
-        outR[i] = r + cross * rc;
+      } else {
+        for (let i = 0; i < BLOCK; i++) {
+          let l = 0;
+          let r = 0;
+          const now = BLOCK + i;
+          for (let j = 0; j < BLOCK; j++) {
+            l += (this.histL[now - j] as number) * (ll[j] as number);
+            r += (this.histR[now - j] as number) * (rr[j] as number);
+          }
+          outL[i] = l;
+          outR[i] = r;
+        }
       }
     }
     for (const s of this.segments) {

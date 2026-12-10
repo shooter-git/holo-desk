@@ -18,7 +18,7 @@ import { Biquad, dbToGain, Smooth } from './dsp.ts';
 import { ETHEREAL_PRESETS, EtherealSynth } from './ethereal.ts';
 import { FM_PRESETS, FmSynth } from './fm.ts';
 import { FM6_PRESETS, Fm6Synth } from './fm6.ts';
-import { createEffect, type Effect, type Host } from './fx.ts';
+import { createEffect, type Effect, type Host, pluginLatency } from './fx.ts';
 import { GlassLineVoice, GlassVoice } from './glass.ts';
 import type { Instrument } from './instrument.ts';
 import { ElectricKeys, KEYS_PRESETS } from './keys.ts';
@@ -287,18 +287,33 @@ function fillLane(lane: Lane, spans: Float64Array, count: number, n: number, at:
  * One connection's share of plugin delay compensation: a stereo delay that holds a path back by as
  * much as the slowest path into the same place is behind it, so everything arrives together.
  */
+const EMPTY_F32 = new Float32Array(0);
+
 class Compensation {
   delay = 0;
-  private bl = new Float32Array(0);
-  private br = new Float32Array(0);
+  private bl = EMPTY_F32;
+  private br = EMPTY_F32;
   private w = 0;
-  readonly l = new Float32Array(MAX_BLOCK);
-  readonly r = new Float32Array(MAX_BLOCK);
+  readonly l: Float32Array;
+  readonly r: Float32Array;
+  private readonly maxBlock: number;
+  constructor(maxBlock = MAX_BLOCK) {
+    this.maxBlock = maxBlock;
+    this.l = new Float32Array(maxBlock);
+    this.r = new Float32Array(maxBlock);
+  }
   set(delay: number): void {
     if (delay === this.delay) return;
     this.delay = delay;
+    if (delay <= 0) {
+      this.delay = 0;
+      this.bl = EMPTY_F32;
+      this.br = EMPTY_F32;
+      this.w = 0;
+      return;
+    }
     let size = 1;
-    while (size < delay + MAX_BLOCK) size <<= 1;
+    while (size < delay + this.maxBlock) size <<= 1;
     if (this.bl.length < size) {
       this.bl = new Float32Array(size);
       this.br = new Float32Array(size);
@@ -346,13 +361,13 @@ const seatDepth = (s: SeatSpec, sr: number): SeatNode => {
 };
 
 class Strip {
-  readonly l = new Float32Array(MAX_BLOCK);
-  readonly r = new Float32Array(MAX_BLOCK);
-  readonly preL = new Float32Array(MAX_BLOCK);
-  readonly preR = new Float32Array(MAX_BLOCK);
+  readonly l: Float32Array;
+  readonly r: Float32Array;
+  readonly preL: Float32Array;
+  readonly preR: Float32Array;
   /** With a stage: the sound after the fader, before the seats set it back (what sends hear). */
-  readonly postL = new Float32Array(MAX_BLOCK);
-  readonly postR = new Float32Array(MAX_BLOCK);
+  readonly postL: Float32Array;
+  readonly postR: Float32Array;
   num = 0;
   id = '';
   vol: Smooth;
@@ -363,6 +378,9 @@ class Strip {
   mute = false;
   audible = true;
   inserts: Insert[] = [];
+  /** Specs kept so dormant strips can report exact PDC latency and materialize lazily when played here. */
+  insertSpecs: PluginSpec[] = [];
+  materialized = true;
   sends: {
     bus: string;
     gain: Smooth;
@@ -376,7 +394,7 @@ class Strip {
   }[] = [];
   output = 'master';
   /** The delay compensation on the way to the output. */
-  readonly outComp = new Compensation();
+  readonly outComp: Compensation;
   /** Frames this strip's sound is behind the song when it leaves (plugin delays on the way, its own too). */
   outLatency = 0;
   /**
@@ -398,9 +416,9 @@ class Strip {
   private volLane: Lane | null = null;
   private panLane: Lane | null = null;
   private distLane: Lane | null = null;
-  private readonly volFrames = new Float64Array(MAX_BLOCK);
-  private readonly panFrames = new Float64Array(MAX_BLOCK);
-  private readonly distFrames = new Float64Array(MAX_BLOCK);
+  private readonly volFrames: Float64Array;
+  private readonly panFrames: Float64Array;
+  private readonly distFrames: Float64Array;
   /** A stage: its two seats, the distance between them, and what they send. */
   private near: SeatNode | null = null;
   private far: SeatNode | null = null;
@@ -429,18 +447,36 @@ class Strip {
   twinSeen = -1e9;
   twinIn = false;
   private stageKey = '';
-  private readonly nearL = new Float32Array(MAX_BLOCK);
-  private readonly nearR = new Float32Array(MAX_BLOCK);
-  private readonly farL = new Float32Array(MAX_BLOCK);
-  private readonly farR = new Float32Array(MAX_BLOCK);
-  private readonly cn = new Float64Array(MAX_BLOCK);
-  private readonly cf = new Float64Array(MAX_BLOCK);
+  private readonly nearL: Float32Array;
+  private readonly nearR: Float32Array;
+  private readonly farL: Float32Array;
+  private readonly farR: Float32Array;
+  private readonly cn: Float64Array;
+  private readonly cf: Float64Array;
 
   readonly sr: number;
+  readonly maxBlock: number;
   /** Whether it has had its settings yet (apply). */
   private placed = false;
-  constructor(sr: number) {
+  constructor(sr: number, maxBlock = MAX_BLOCK) {
     this.sr = sr;
+    this.maxBlock = maxBlock;
+    this.l = new Float32Array(maxBlock);
+    this.r = new Float32Array(maxBlock);
+    this.preL = new Float32Array(maxBlock);
+    this.preR = new Float32Array(maxBlock);
+    this.postL = new Float32Array(maxBlock);
+    this.postR = new Float32Array(maxBlock);
+    this.outComp = new Compensation(maxBlock);
+    this.volFrames = new Float64Array(maxBlock);
+    this.panFrames = new Float64Array(maxBlock);
+    this.distFrames = new Float64Array(maxBlock);
+    this.nearL = new Float32Array(maxBlock);
+    this.nearR = new Float32Array(maxBlock);
+    this.farL = new Float32Array(maxBlock);
+    this.farR = new Float32Array(maxBlock);
+    this.cn = new Float64Array(maxBlock);
+    this.cf = new Float64Array(maxBlock);
     this.vol = new Smooth(1, sr);
     this.trim = new Smooth(1, sr);
     this.panL = new Smooth(1, sr);
@@ -448,7 +484,7 @@ class Strip {
     this.distance = new Smooth(0, sr);
   }
 
-  apply(spec: ChannelSpec, host: Host): void {
+  apply(spec: ChannelSpec, host: Host, materialize = true): void {
     // (its first settings are where it starts, its plugins' with them: a fader set low isn't heard
     // gliding down from unity at the start of a render, or of a track added as the song plays)
     const first = !this.placed;
@@ -462,8 +498,16 @@ class Strip {
     this.panR.set(Math.min(1, 1 + spec.pan), first);
     this.mute = spec.mute;
     this.output = spec.output || 'master';
-    this.inserts = reconcile(this.inserts, spec.inserts, host, spec.id);
-    if (first) for (const ins of this.inserts) ins.effect.settle?.();
+    this.insertSpecs = spec.inserts;
+    if (materialize) {
+      const wasEmpty = !this.materialized;
+      this.inserts = reconcile(this.inserts, spec.inserts, host, spec.id, this.maxBlock);
+      this.materialized = true;
+      if (first || wasEmpty) for (const ins of this.inserts) ins.effect.settle?.();
+    } else {
+      this.inserts = [];
+      this.materialized = false;
+    }
     const lanes: Lane[] = spec.automation.map((a) => {
       const fx = a.param.startsWith('fx:') ? a.param.split(':') : null;
       return {
@@ -489,9 +533,9 @@ class Strip {
         bus: s.bus,
         gain,
         pre: s.pre,
-        comp: old?.comp ?? new Compensation(),
+        comp: old?.comp ?? new Compensation(this.maxBlock),
         lane: take(`send:${s.bus}`),
-        frames: old?.frames ?? new Float64Array(MAX_BLOCK),
+        frames: old?.frames ?? new Float64Array(this.maxBlock),
         lastDb: Number.NaN,
         lastGain: 0,
       };
@@ -501,6 +545,32 @@ class Strip {
     );
     this.autoMute = false;
     this.applyStage(spec);
+  }
+
+  /** Lazily construct inserts when a dormant strip becomes active on this engine. */
+  materializeInserts(host: Host): void {
+    if (this.materialized) return;
+    this.inserts = reconcile([], this.insertSpecs, host, this.id, this.maxBlock);
+    this.materialized = true;
+    for (const ins of this.inserts) ins.effect.settle?.();
+    for (const lane of this.lanes) {
+      if (lane.param.startsWith('fx:')) {
+        const fx = lane.param.split(':');
+        lane.insert = this.inserts.find((x) => x.id === fx[1]) ?? null;
+        lane.last = Number.NaN;
+      }
+    }
+  }
+
+  /** Drop inserts and PDC ring buffers when a strip becomes ROLE_NONE on this engine. */
+  dematerializeInserts(): void {
+    if (!this.materialized && !this.inserts.length) return;
+    this.inserts = [];
+    this.materialized = false;
+    for (const lane of this.lanes) lane.insert = null;
+    this.outComp.set(0);
+    for (const s of this.sends) s.comp.set(0);
+    for (const s of this.seatSends) s.comp.set(0);
   }
 
   /** A `mix` message's settings for this strip: as `apply` would take them from the whole spec. */
@@ -520,6 +590,8 @@ class Strip {
       send.lastGain = 0;
     }
     for (const x of c.params ?? []) {
+      const spec = this.insertSpecs.find((s) => s.id === x.id);
+      if (spec) spec.params = x.params;
       const ins = this.inserts.find((i) => i.id === x.id);
       if (!ins) continue;
       const json = JSON.stringify([x.params, ins.settings ?? null]);
@@ -554,8 +626,8 @@ class Strip {
       bus,
       near: this.near?.sends.get(bus) ?? 0,
       far: this.far?.sends.get(bus) ?? 0,
-      gain: new Float64Array(MAX_BLOCK),
-      comp: this.seatSends.find((x) => x.bus === bus)?.comp ?? new Compensation(),
+      gain: new Float64Array(this.maxBlock),
+      comp: this.seatSends.find((x) => x.bus === bus)?.comp ?? new Compensation(this.maxBlock),
     }));
   }
 
@@ -671,9 +743,13 @@ class Strip {
   }
 
   /** Frames the strip's plugins delay its sound by. */
-  latency(): number {
+  latency(lowLatency = false): number {
     let total = 0;
-    for (const ins of this.inserts) if (!ins.bypass) total += ins.effect.latency ?? 0;
+    if (this.materialized) {
+      for (const ins of this.inserts) if (!ins.bypass) total += ins.effect.latency ?? 0;
+    } else {
+      for (const s of this.insertSpecs) total += pluginLatency(s, this.sr, lowLatency);
+    }
     return total;
   }
 
@@ -761,21 +837,35 @@ class Strip {
       postL[i] = l[i] as number;
       postR[i] = r[i] as number;
     }
-    for (let i = 0; i < n; i++) {
-      let d: number;
-      if (distLane) d = Math.max(0, Math.min(1, distFrames[i] as number));
-      else {
-        distance.step();
-        d = distance.value;
-      }
+    if (!distLane && distance.still) {
+      const d = distance.value;
       const a = Math.cos((d * Math.PI) / 2);
       const b = Math.sin((d * Math.PI) / 2);
-      cn[i] = a;
-      cf[i] = b;
-      nearL[i] = (l[i] as number) * a;
-      nearR[i] = (r[i] as number) * a;
-      farL[i] = (l[i] as number) * b;
-      farR[i] = (r[i] as number) * b;
+      cn.fill(a, 0, n);
+      cf.fill(b, 0, n);
+      for (let i = 0; i < n; i++) {
+        nearL[i] = (l[i] as number) * a;
+        nearR[i] = (r[i] as number) * a;
+        farL[i] = (l[i] as number) * b;
+        farR[i] = (r[i] as number) * b;
+      }
+    } else {
+      for (let i = 0; i < n; i++) {
+        let d: number;
+        if (distLane) d = Math.max(0, Math.min(1, distFrames[i] as number));
+        else {
+          distance.step();
+          d = distance.value;
+        }
+        const a = Math.cos((d * Math.PI) / 2);
+        const b = Math.sin((d * Math.PI) / 2);
+        cn[i] = a;
+        cf[i] = b;
+        nearL[i] = (l[i] as number) * a;
+        nearR[i] = (r[i] as number) * a;
+        farL[i] = (l[i] as number) * b;
+        farR[i] = (r[i] as number) * b;
+      }
     }
     near.lp.process(nearL, nearR, n);
     far.lp.process(farL, farR, n);
@@ -802,7 +892,7 @@ class Strip {
   }
 }
 
-function reconcile(old: Insert[], specs: PluginSpec[], host: Host, self: string): Insert[] {
+function reconcile(old: Insert[], specs: PluginSpec[], host: Host, self: string, maxBlock = MAX_BLOCK): Insert[] {
   const out: Insert[] = [];
   for (const s of specs) {
     const json = JSON.stringify([s.params, s.settings ?? null]);
@@ -835,7 +925,12 @@ function reconcile(old: Insert[], specs: PluginSpec[], host: Host, self: string)
     const from = source && source !== self ? source : null;
     if (from !== (ins.key?.source ?? null)) {
       ins.key = from
-        ? { source: from, l: new Float32Array(MAX_BLOCK), r: new Float32Array(MAX_BLOCK), comp: new Compensation() }
+        ? {
+            source: from,
+            l: new Float32Array(maxBlock),
+            r: new Float32Array(maxBlock),
+            comp: new Compensation(maxBlock),
+          }
         : null;
       ins.effect.listen?.(ins.key?.l ?? null, ins.key?.r ?? null);
     }
@@ -1112,21 +1207,26 @@ export class EngineCore implements Host {
   /** While a strip this engine doesn't play is set up: its plugins don't build what only playing needs. */
   private dormant = false;
   /** A connection's gains for a block, and twins' meters (rendering ahead). */
-  private readonly gains = new Float64Array(MAX_BLOCK);
+  private readonly maxBlock: number;
+  private readonly gains: Float64Array;
   private readonly twinMeters = new Float32Array(METER_CHANNELS * METER_FLOATS);
 
   private readonly send: EnginePost;
   private readonly midiHost: MidiHost;
 
-  constructor(sr: number, post: EnginePost) {
+  constructor(sr: number, post: EnginePost, maxBlock = MAX_BLOCK) {
     this.sr = sr;
+    this.maxBlock = maxBlock;
+    this.gains = new Float64Array(maxBlock);
+    this.keyL = new Float32Array(maxBlock);
+    this.keyR = new Float32Array(maxBlock);
     this.send = post;
     this.auditionFade = Math.max(DECLICK, Math.round(AUDITION_FADE_S * sr));
     this.transportFade = Math.max(DECLICK, Math.round(TRANSPORT_FADE_S * sr));
     const ahead = Math.ceil((SWAP_LOOK_S + SWAP_READ_S) * sr);
     this.swapFrom = new Float32Array(ahead);
     this.swapTo = new Float32Array(ahead);
-    this.master = new Strip(sr);
+    this.master = new Strip(sr, maxBlock);
     this.click = new Click(sr);
     this.monitor = new Monitor(sr);
     this.mixMeter = new MixMeter(sr);
@@ -1187,10 +1287,14 @@ export class EngineCore implements Host {
   songFrame(): number {
     return this.pos;
   }
+  private readonly loopRangeObj = { start: 0, end: 0 };
   /** The cycle, while it's on: plugins that keep time with a loop (Shimmer's grains) count from its start. */
   loopRange(): { start: number; end: number } | null {
     const c = this.cycle;
-    return c.on && c.end > c.start ? { start: c.start, end: c.end } : null;
+    if (!c.on || c.end <= c.start) return null;
+    this.loopRangeObj.start = c.start;
+    this.loopRangeObj.end = c.end;
+    return this.loopRangeObj;
   }
   clip(key: string): Float32Array[] | undefined {
     // (a plugin reads its data as the numbers they are: nothing for a recording held as 16-bit)
@@ -1422,7 +1526,7 @@ export class EngineCore implements Host {
       case 'sampler':
         this.samplers.set(msg.spec.key, msg.spec);
         for (const t of this.trackOrder)
-          if (t.spec && usesSampler(t.spec, msg.spec.key)) this.buildInstruments(t, t.spec, true);
+          if (t.materialized && t.spec && usesSampler(t.spec, msg.spec.key)) this.buildInstruments(t, t.spec, true);
         // plugins that play it (a Drum Replacer's kit) pick it up (those this engine plays)
         this.refreshed();
         break;
@@ -1430,7 +1534,7 @@ export class EngineCore implements Host {
         // (a track still on it, if any, keeps a silent instrument until the samples come again)
         this.samplers.delete(msg.key);
         for (const t of this.trackOrder)
-          if (t.spec && usesSampler(t.spec, msg.key)) this.buildInstruments(t, t.spec, true);
+          if (t.materialized && t.spec && usesSampler(t.spec, msg.key)) this.buildInstruments(t, t.spec, true);
         this.refreshed();
         break;
       case 'play':
@@ -1562,6 +1666,40 @@ export class EngineCore implements Host {
     }
   }
 
+  private shouldMaterialize(num: number, existing?: Strip): boolean {
+    const sp = this.split;
+    if (!sp) return true;
+    // AudioWorklet (self < 0) owns master and plays twins lazily only when a twin wakes on live input/MIDI
+    if (sp.self < 0) return existing ? existing.materialized : false;
+    return (sp.owners[num] ?? -1) === sp.self;
+  }
+
+  private materializeStrip(s: Strip): void {
+    const wasDormant = this.dormant;
+    this.dormant = false;
+    try {
+      if (!s.materialized) {
+        s.materializeInserts(this);
+        if (s instanceof TrackNode && s.spec) this.buildInstruments(s, s.spec, false);
+        if (s.inserts.some((i) => i.key)) this.planKeys(this.lastPlan);
+      } else {
+        for (const ins of s.inserts) ins.effect.refresh?.();
+      }
+    } finally {
+      this.dormant = wasDormant;
+    }
+  }
+
+  private dematerializeStrip(s: Strip): void {
+    s.dematerializeInserts();
+    if (s instanceof TrackNode) {
+      for (const inst of s.instruments) inst?.allNotesOff(true);
+      s.instruments = [];
+      s.instSpecs = [];
+      s.instKey = '';
+    }
+  }
+
   private applyGraph(g: GraphSpec): void {
     const soloed = g.soloed ? new Set(g.soloed) : null;
     const next = new Map<number, TrackNode>();
@@ -1571,12 +1709,21 @@ export class EngineCore implements Host {
       const had = this.tracks.get(spec.num);
       const other = had?.id ? had.id !== spec.id : false;
       if (had && other) for (const i of had.instruments) i?.allNotesOff(true);
-      const node = had && !other ? had : new TrackNode(this.sr);
-      this.dormant = !this.mayPlay(spec.num);
-      node.apply(spec, this);
+      const isNew = !(had && !other);
+      const node = isNew ? new TrackNode(this.sr, this.maxBlock) : had;
+      if (isNew && this.split) node.role = this.split.self < 0 ? ROLE_TWIN : ROLE_NONE;
+      const mat = this.shouldMaterialize(spec.num, isNew ? undefined : node);
+      this.dormant = !mat;
+      node.apply(spec, this, mat);
       this.dormant = false;
       node.audible = !soloed || soloed.has(spec.id);
-      this.buildInstruments(node, spec, false);
+      if (mat) this.buildInstruments(node, spec, false);
+      else if (node.instruments.length) {
+        for (const i of node.instruments) i?.allNotesOff(true);
+        node.instruments = [];
+        node.instSpecs = [];
+        node.instKey = '';
+      }
       const chain = chainKey(node.midiFx);
       node.midiFx = spec.midiFx.flatMap((s): MidiFxSlot[] => {
         const json = JSON.stringify(s.params);
@@ -1607,15 +1754,21 @@ export class EngineCore implements Host {
     this.tracks = next;
     this.trackOrder = order;
     this.buses = g.buses.map((spec) => {
-      const strip = this.busById.get(spec.id) ?? new Strip(this.sr);
-      this.dormant = !this.mayPlay(spec.num);
-      strip.apply(spec, this);
+      const existing = this.busById.get(spec.id);
+      const strip = existing ?? new Strip(this.sr, this.maxBlock);
+      if (!existing && this.split) strip.role = this.split.self < 0 ? ROLE_TWIN : ROLE_NONE;
+      const mat = this.shouldMaterialize(spec.num, existing);
+      this.dormant = !mat;
+      strip.apply(spec, this, mat);
       this.dormant = false;
       strip.audible = true;
       return strip;
     });
     this.busById = new Map(this.buses.map((b) => [b.id, b]));
-    this.master.apply(g.master, this);
+    const masterMat = !this.split || this.split.self < 0;
+    this.dormant = !masterMat;
+    this.master.apply(g.master, this, masterMat);
+    this.dormant = false;
     this.mixStrips = [...this.trackOrder, ...this.buses];
     this.allStrips = [...this.mixStrips, this.master];
     this.latencyGraph++;
@@ -1627,6 +1780,7 @@ export class EngineCore implements Host {
     else this.planKeys(null);
   }
   private graph: GraphSpec | null = null;
+  private lastPlan: { edges: AheadEdge[][]; owners: number[] } | null = null;
 
   /** The strip whose open plugin window takes readings (`Effect.scope`), if any. */
   private scoped: Strip | null = null;
@@ -1635,8 +1789,8 @@ export class EngineCore implements Host {
 
   /** Side chains, as this engine fills them. */
   private keys: KeyEdge[] = [];
-  private readonly keyL = new Float32Array(MAX_BLOCK);
-  private readonly keyR = new Float32Array(MAX_BLOCK);
+  private readonly keyL: Float32Array;
+  private readonly keyR: Float32Array;
 
   /**
    * The side chains there are, and where each one's sound comes from on this engine: a strip it
@@ -2939,11 +3093,14 @@ export class EngineCore implements Host {
     const key = this.latencyKey;
     let same = this.latencyKeyGraph === this.latencyGraph && key.length === strips.length + 2;
     if (same) {
-      if (key[strips.length] !== this.master.latency() || key[strips.length + 1] !== (this.lowLatency ? 1 : 0))
+      if (
+        key[strips.length] !== this.master.latency(this.lowLatency) ||
+        key[strips.length + 1] !== (this.lowLatency ? 1 : 0)
+      )
         same = false;
       else
         for (let i = 0; i < strips.length; i++)
-          if ((strips[i] as Strip).latency() !== key[i]) {
+          if ((strips[i] as Strip).latency(this.lowLatency) !== key[i]) {
             same = false;
             break;
           }
@@ -2951,16 +3108,16 @@ export class EngineCore implements Host {
     if (same) return this.latency;
     if (key.length !== strips.length + 2) this.latencyKey = new Float64Array(strips.length + 2);
     strips.forEach((s, i) => {
-      this.latencyKey[i] = s.latency();
+      this.latencyKey[i] = s.latency(this.lowLatency);
     });
-    this.latencyKey[strips.length] = this.master.latency();
+    this.latencyKey[strips.length] = this.master.latency(this.lowLatency);
     this.latencyKey[strips.length + 1] = this.lowLatency ? 1 : 0;
     this.latencyKeyGraph = this.latencyGraph;
     const into = new Map<Strip, number>();
     const arrive = (dest: Strip, at: number) => into.set(dest, Math.max(into.get(dest) ?? 0, at));
     for (const s of strips) {
       s.inLatency = this.lowLatency ? 0 : (into.get(s) ?? 0);
-      s.outLatency = (into.get(s) ?? 0) + (this.lowLatency ? 0 : s.latency());
+      s.outLatency = (into.get(s) ?? 0) + (this.lowLatency ? 0 : s.latency(this.lowLatency));
       const dest = this.destOf(s);
       if (dest !== s) arrive(dest, s.outLatency);
       for (const send of [...s.sends, ...s.seatSends]) {
@@ -2969,15 +3126,16 @@ export class EngineCore implements Host {
       }
     }
     for (const s of strips) {
+      const dormant = this.split !== null && s.role === ROLE_NONE;
       const dest = this.destOf(s);
-      s.outComp.set(this.lowLatency || dest === s ? 0 : (into.get(dest) ?? 0) - s.outLatency);
+      s.outComp.set(dormant || this.lowLatency || dest === s ? 0 : (into.get(dest) ?? 0) - s.outLatency);
       for (const send of [...s.sends, ...s.seatSends]) {
         const bus = this.busById.get(send.bus);
-        send.comp.set(this.lowLatency || !bus || bus === s ? 0 : (into.get(bus) ?? 0) - s.outLatency);
+        send.comp.set(dormant || this.lowLatency || !bus || bus === s ? 0 : (into.get(bus) ?? 0) - s.outLatency);
       }
     }
     this.master.inLatency = this.lowLatency ? 0 : (into.get(this.master) ?? 0);
-    this.latency = (into.get(this.master) ?? 0) + (this.lowLatency ? 0 : this.master.latency());
+    this.latency = (into.get(this.master) ?? 0) + (this.lowLatency ? 0 : this.master.latency(this.lowLatency));
     // a side chain waits where the strip it's for is further behind the song than the one it hears
     // (plugins before it that look ahead, or on the way in); one that is itself further behind isn't
     // brought forward
@@ -3133,19 +3291,26 @@ export class EngineCore implements Host {
     m[at + 3] = s.watchGr;
   }
 
-  /** The first beat at or after a tick, and whether it starts a bar: by the meter there (a count-in by the first). */
-  private nextBeat(tick: number): [number, boolean] {
+  private nextBeatTick = 0;
+  private nextBeatBar = false;
+
+  /** The first beat at or after a tick, and whether it starts a bar: stored in scalar fields (zero GC). */
+  private computeNextBeat(tick: number): void {
     let at = 0;
     while (at + 1 < this.meterSpans.length && (this.meterSpans[at + 1] as MeterSpan).tick <= tick) at++;
-    const m = this.meterSpans[at] ?? { tick: 0, beatTicks: this.beatTicks, barTicks: this.barTicks };
-    const from = tick < m.tick ? 0 : m.tick;
-    let beat = from + Math.ceil((tick - from) / m.beatTicks - 1e-9) * m.beatTicks;
+    const m = this.meterSpans[at];
+    const mTick = m ? m.tick : 0;
+    const mBeatTicks = m ? m.beatTicks : this.beatTicks;
+    const mBarTicks = m ? m.barTicks : this.barTicks;
+    const from = tick < mTick ? 0 : mTick;
+    let beat = from + Math.ceil((tick - from) / mBeatTicks - 1e-9) * mBeatTicks;
     const next = this.meterSpans[at + 1];
     // a meter that starts before the next beat would have come: its first beat is where it starts
     if (next && beat > next.tick) beat = next.tick;
     const start = next && beat === next.tick ? next.tick : from;
-    const bar = next && beat === next.tick ? next.barTicks : m.barTicks;
-    return [beat, Math.round(beat - start) % bar === 0];
+    const bar = next && beat === next.tick ? next.barTicks : mBarTicks;
+    this.nextBeatTick = beat;
+    this.nextBeatBar = Math.round(beat - start) % bar === 0;
   }
 
   /**
@@ -3159,11 +3324,11 @@ export class EngineCore implements Host {
       // each beat clicks in the block its frame (rounded) lands in, or at once where playing has just
       // started a frame past it
       const from = Math.min(this.clickFrom, this.pos);
-      const [beat, bar] = this.nextBeat(this.tickAtSigned(from - 0.5));
-      const frame = Math.round(this.frameAtSigned(beat));
+      this.computeNextBeat(this.tickAtSigned(from - 0.5));
+      const frame = Math.round(this.frameAtSigned(this.nextBeatTick));
       if (frame < this.pos + n && (this.metronome || frame < this.countInTo)) {
         startAt = Math.max(0, frame - this.pos);
-        accent = bar;
+        accent = this.nextBeatBar;
       }
     }
     this.clickFrom = this.pos + n;
@@ -3251,13 +3416,6 @@ export class EngineCore implements Host {
     return !this.split || t.role === ROLE_OWN;
   }
 
-  /** Whether this engine may play a strip, by channel number (the audio thread plays every twin). */
-  private mayPlay(num: number): boolean {
-    const sp = this.split;
-    if (!sp || sp.self < 0) return true;
-    return (sp.owners[num] ?? -1) === sp.self;
-  }
-
   get isPlaying(): boolean {
     return this.playing;
   }
@@ -3274,7 +3432,7 @@ export class EngineCore implements Host {
    */
   private refreshed(): void {
     for (const s of this.allStrips) {
-      if (s.role !== ROLE_NONE) for (const ins of s.inserts) ins.effect.refresh?.();
+      if (s.materialized && s.role !== ROLE_NONE) for (const ins of s.inserts) ins.effect.refresh?.();
     }
     this.timeAfresh();
   }
@@ -3334,6 +3492,7 @@ export class EngineCore implements Host {
     const strips: Strip[] = [...this.trackOrder, ...this.buses, this.master];
     const g = this.graph;
     const plan = g ? aheadPlan(g, sp.owners) : null;
+    this.lastPlan = plan;
     if (plan && plan.handed > sp.link.edges && !sp.warned) {
       sp.warned = true;
       this.post({
@@ -3407,13 +3566,23 @@ export class EngineCore implements Host {
     }
     s.timed = 0;
     s.heard = this.tick;
-    if (s.role === ROLE_OWN) {
-      if (s.ran) for (const ins of s.inserts) ins.effect.reset();
+    if (s.role === ROLE_NONE) {
+      // Free effects, convolvers, instruments, and PDC rings when a strip leaves this worker.
+      this.dematerializeStrip(s);
+    } else if (s.role === ROLE_OWN) {
+      const wasMaterialized = s.materialized;
+      this.materializeStrip(s);
+      if (wasMaterialized && s.ran) for (const ins of s.inserts) ins.effect.reset();
       if (t) {
         t.events.clear();
         if (t.part) this.prepareLengthened(t.part.plans);
         this.seek(t, Math.max(0, this.pos));
       }
+      // Force measureLatency to allocate PDC rings for this newly owned strip.
+      this.latencyGraph++;
+    } else if (s.role === ROLE_TWIN && was === ROLE_OWN) {
+      // Release convolvers when handing back to a twin (re-acquired lazily if twin wakes).
+      for (const ins of s.inserts) ins.effect.dormant?.();
     }
     s.twinSeen = -1e9;
   }
@@ -3473,6 +3642,7 @@ export class EngineCore implements Host {
       } else if (t.role === ROLE_TWIN) {
         const awake = this.twinAwake(t, k, hold);
         if (awake) {
+          this.materializeStrip(t);
           if (t.lanes.length) t.automate(at);
           t.automateFrames(this.spans, this.spanCount, n, at);
           this.renderTrack(t, n, input, false);
@@ -3510,6 +3680,7 @@ export class EngineCore implements Host {
       } else if (b.role === ROLE_TWIN) {
         const awake = b.twinIn || k - b.twinSeen < hold;
         if (awake) {
+          this.materializeStrip(b);
           if (b.lanes.length) b.automate(at);
           b.automateFrames(this.spans, this.spanCount, n, at);
           b.run(n);
@@ -3534,7 +3705,7 @@ export class EngineCore implements Host {
       this.monitor.process(out0, out1, n);
       this.clicks(out0, out1, n);
     }
-    this.keyPass(n);
+    if (this.keys.length) this.keyPass(n);
     if (live) this.takeMeters(sp);
     else this.handMeters(sp);
   }
@@ -3593,7 +3764,7 @@ export class EngineCore implements Host {
           if (active) this.addInto(e.dest, this.produce(s, e, n), n);
           break;
         case EDGE_TWIN:
-          if (active) {
+          if (active && s.twinSeen === k) {
             this.addInto(e.dest, this.produce(s, e, n), n);
             e.dest.twinIn = true;
           }
@@ -3778,6 +3949,10 @@ export class EngineCore implements Host {
   }
 
   private twinRest(s: Strip): void {
+    if (s.materialized && s.role === ROLE_TWIN && s.ran) {
+      s.ran = false;
+      for (const ins of s.inserts) ins.effect.dormant?.();
+    }
     const m = this.twinMeters;
     const at = s.num * METER_FLOATS;
     if (at + 3 >= m.length) return;
@@ -3965,7 +4140,8 @@ export class EngineCore implements Host {
     if (!this.transport && (!this.split || this.split.self < 0) && ++this.sendCounter % 8 === 0) {
       // (the inputs' levels only while a track listens to the input: short of them, the studio has none)
       const meters = this.listening ? this.fallbackMeters.slice() : this.fallbackMeters.slice(0, INPUT_AT);
-      this.post({ type: 'state', transport: this.fallbackTransport.slice(), meters });
+      const transport = this.fallbackTransport.slice();
+      this.post({ type: 'state', transport, meters }, [transport.buffer, meters.buffer]);
     }
   }
 }

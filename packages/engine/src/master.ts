@@ -392,6 +392,7 @@ export function finish(
   }
   let g = opts.lufs - loudness(x, sr);
   let y: Float64Array[] = x;
+  let finalLufs = opts.lufs;
   for (let k = 0; k < 4; k++) {
     const gain = undb(g);
     y = circWrap(
@@ -405,9 +406,10 @@ export function finish(
       circular,
       sr,
     );
-    const err = opts.lufs - loudness(y, sr);
+    finalLufs = loudness(y, sr);
+    const err = opts.lufs - finalLufs;
     if (Math.abs(err) < 0.1) break;
     g += err;
   }
-  return { channels: y, lufs: loudness(y, sr) };
+  return { channels: y, lufs: finalLufs };
 }

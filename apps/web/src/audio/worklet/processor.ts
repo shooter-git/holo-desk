@@ -2,7 +2,7 @@
  * The studio's audio thread: HO[LO]'s engine (@holo/engine, the same code that bounces and renders
  * headless) in an AudioWorkletProcessor. Live MIDI reaches it through shared memory within a block.
  */
-import { AheadLink, AheadPlayer, EngineCore, type ToWorklet } from '@holo/engine';
+import { AHEAD_BLOCK, AheadLink, AheadPlayer, EngineCore, type ToWorklet } from '@holo/engine';
 
 declare const sampleRate: number;
 declare const currentFrame: number;
@@ -17,7 +17,7 @@ class EngineProcessor extends AudioWorkletProcessor {
   private player: AheadPlayer | null = null;
   constructor() {
     super();
-    this.core = new EngineCore(sampleRate, (msg, transfer) => this.port.postMessage(msg, transfer ?? []));
+    this.core = new EngineCore(sampleRate, (msg, transfer) => this.port.postMessage(msg, transfer ?? []), AHEAD_BLOCK);
     // (playing live: a strip with nothing to play rests, and the song fades where it stops or jumps)
     this.core.rest = true;
     this.core.transportFades = true;

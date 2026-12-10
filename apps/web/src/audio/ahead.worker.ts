@@ -4,7 +4,7 @@
  * whole engine, the same messages as the audio thread, and its own strips to play, handed over
  * through shared memory.
  */
-import { AheadLink, type AheadSpec, AheadWorker, EngineCore, type ToWorklet } from '@holo/engine';
+import { AHEAD_BLOCK, AheadLink, type AheadSpec, AheadWorker, EngineCore, type ToWorklet } from '@holo/engine';
 
 type Message = ToWorklet | { type: 'aheadStart'; sr: number; ahead: AheadSpec } | { type: 'aheadQuit' };
 
@@ -27,9 +27,13 @@ let runner: AheadWorker | null = null;
 self.onmessage = (e: MessageEvent<Message>) => {
   const msg = e.data;
   if (msg.type === 'aheadStart') {
-    const core = new EngineCore(msg.sr, (m) => {
-      if (m.type === 'error') postMessage(m);
-    });
+    const core = new EngineCore(
+      msg.sr,
+      (m) => {
+        if (m.type === 'error') postMessage(m);
+      },
+      AHEAD_BLOCK,
+    );
     core.receive({ type: 'init', ring: null, meters: null, transport: null, ahead: msg.ahead });
     core.clock = () => performance.now();
     // (playing live: a strip with nothing to play rests, and the song fades where it stops or jumps)

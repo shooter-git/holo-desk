@@ -1052,11 +1052,11 @@ export class AheadPool {
 
 /** Messages, taken in block by block. */
 class Inbox {
-  private items: (ToWorklet | undefined)[] = [];
+  private items: (ToWorklet | null | undefined)[] = [];
   private head = 0;
   received = 0;
   applied = 0;
-  push(msg: ToWorklet): void {
+  push(msg: ToWorklet | null): void {
     this.items.push(msg);
     this.received++;
   }
@@ -1070,10 +1070,10 @@ class Inbox {
   applyUpTo(core: EngineCore, count: number): boolean {
     while (this.applied < count) {
       if (this.head >= this.items.length) return false;
-      const msg = this.items[this.head] as ToWorklet;
+      const msg = this.items[this.head];
       this.items[this.head++] = undefined;
       this.applied++;
-      core.receive(msg);
+      if (msg) core.receive(msg);
     }
     if (this.head > 256 && this.head * 2 > this.items.length) {
       this.items = this.items.slice(this.head);
@@ -1105,6 +1105,13 @@ export class AheadPlayer {
     this.settle = Math.round((30 * core.sr) / AHEAD_BLOCK);
   }
   receive(msg: ToWorklet): void {
+    // Audio-thread-only live control messages bypass the 32-48 block ahead queue for instant
+    // punch-in/out and monitoring while keeping the message counter synchronized with Worker 0.
+    if (msg.type === 'inputs' || msg.type === 'record' || msg.type === 'monitor') {
+      this.core.receive(msg);
+      this.inbox.push(null);
+      return;
+    }
     this.inbox.push(msg);
   }
   /** Messages taken in so far (a block that took some in may have been slow for it: a song arriving). */
@@ -1214,12 +1221,24 @@ export class AheadWorker {
     this.wake?.();
   }
 
-  /** Until a counter moves off `value` (the event loop goes on meanwhile, so messages arrive). */
-  private async waitWhile(index: number, value: number): Promise<void> {
+  /** Until a counter moves off `value` or a control message wakes the leader. */
+  private async waitWhile(index: number, value: number, wakeOnMessage = false): Promise<void> {
     const waitAsync = (Atomics as unknown as { waitAsync?: WaitAsync }).waitAsync;
     if (waitAsync) {
       const r = waitAsync(this.link.ctl, index, value, 50);
-      if (r.async) await r.value;
+      if (r.async) {
+        if (wakeOnMessage) {
+          await Promise.race([
+            r.value,
+            new Promise<void>((res) => {
+              this.wake = res;
+            }),
+          ]);
+          this.wake = null;
+        } else {
+          await r.value;
+        }
+      }
       return;
     }
     Atomics.wait(this.link.ctl, index, value, 2);
@@ -1239,7 +1258,9 @@ export class AheadWorker {
           for (;;) {
             const c = link.consumed();
             if (k - c <= link.lead() - LEADER_BATCH) break;
-            await this.waitWhile(C_CONSUMED, c);
+            // Wake immediately when a play/locate command arrives while stopped so startSoon doesn't wait up to 11 ms.
+            if (!this.core.isPlaying && (this.inbox.pending('play') >= 0 || this.inbox.pending('locate') >= 0)) break;
+            await this.waitWhile(C_CONSUMED, c, !this.core.isPlaying);
             if (this.stopped) return;
           }
         }

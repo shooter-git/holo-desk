@@ -162,6 +162,11 @@ export class SpaceDesigner {
     if (prepared) this.conv = new Convolver(prepared);
   }
 
+  /** Release convolver delay lines when a strip goes dormant on this thread. */
+  dormant(): void {
+    this.conv = null;
+  }
+
   process(l: Float32Array, r: Float32Array, n: number): void {
     if (!this.conv) this.refresh();
     const conv = this.conv;

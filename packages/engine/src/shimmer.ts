@@ -23,11 +23,17 @@ const GRAIN_L = 4096;
 const GRAIN_R = 4096 + 256;
 const MAX_GENERATIONS = 4;
 
+const zeroPhaseCache = new Map<string, Float64Array>();
+
 /**
  * The Butterworth run forward and then backward (zero phase), as one symmetric kernel: its impulse
- * response's autocorrelation, kept while it matters (to a millionth of a millionth).
+ * response's autocorrelation, kept while it matters (to a millionth of a millionth). Cached per
+ * (freq, sr) so constructing Shimmer instances doesn't repeat the 2.1M-iteration autocorrelation.
  */
 function zeroPhaseKernel(freq: number, sr: number): Float64Array {
+  const key = `${freq}@${sr}`;
+  const cached = zeroPhaseCache.get(key);
+  if (cached) return cached;
   const sections = BUTTER4_Q.map((q) => {
     const f = new Biquad();
     f.set('lowpass', freq, q, 0, sr);
@@ -48,7 +54,19 @@ function zeroPhaseKernel(freq: number, sr: number): Float64Array {
   }
   let K = r.length - 1;
   while (K > 0 && Math.abs(r[K] as number) < 1e-12 * (r[0] as number)) K--;
-  return r.slice(0, K + 1);
+  const out = r.slice(0, K + 1);
+  zeroPhaseCache.set(key, out);
+  return out;
+}
+
+/** Exact latency of a Shimmer plugin from its params, without instantiating its convolvers/buffers. */
+export function shimmerLatency(p: Record<string, number>, sr: number, lowLatency: boolean): number {
+  if (lowLatency) return 0;
+  const lookahead = paramValue('shimmer', p, 'lookahead') >= 0.5;
+  if (!lookahead) return 0;
+  const generations = Math.round(paramValue('shimmer', p, 'generations'));
+  const stage = GRAIN_R + zeroPhaseKernel(7000, sr).length - 1;
+  return generations * stage;
 }
 
 /** The low pass's two sections, transposed direct form II, with their state in hand. */
@@ -424,6 +442,11 @@ export class Shimmer implements Effect {
       const prepared: PreparedImpulse | undefined = this.host.impulse(key);
       if (prepared) this.convs[i] = new Convolver(prepared);
     });
+  }
+
+  /** Release convolver delay lines when a strip goes dormant on this thread. */
+  dormant(): void {
+    this.convs = this.keys.map(() => null);
   }
 
   /** Adds a block `ahead` frames into the future of the look-ahead buffer. */

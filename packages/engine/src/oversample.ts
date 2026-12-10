@@ -11,27 +11,47 @@
 const HALF_A = [0.0771150798324, 0.4820706250610472, 0.7968204713315797, 0.9412514277740471];
 const HALF_B = [0.2659685265210946, 0.6651041532634957, 0.8841015085506159, 0.9820054141886075];
 
-/** One all-pass chain: four first-order sections, y = a (x − y′) + x′. */
+/** One all-pass chain: four unrolled first-order sections, y = a (x − y′) + x′. */
 class Chain {
-  private readonly a: readonly number[];
-  private readonly x = new Float64Array(4);
-  private readonly y = new Float64Array(4);
+  private readonly a0: number;
+  private readonly a1: number;
+  private readonly a2: number;
+  private readonly a3: number;
+  private x0 = 0;
+  private x1 = 0;
+  private x2 = 0;
+  private x3 = 0;
+  private y0 = 0;
+  private y1 = 0;
+  private y2 = 0;
+  private y3 = 0;
   constructor(a: readonly number[]) {
-    this.a = a;
+    this.a0 = a[0] as number;
+    this.a1 = a[1] as number;
+    this.a2 = a[2] as number;
+    this.a3 = a[3] as number;
   }
   run(v: number): number {
-    const { a, x, y } = this;
-    for (let s = 0; s < 4; s++) {
-      const out = (a[s] as number) * (v - (y[s] as number)) + (x[s] as number);
-      x[s] = v;
-      y[s] = Math.abs(out) < 1e-25 ? 0 : out;
-      v = out;
-    }
-    return v;
+    let o = this.a0 * (v - this.y0) + this.x0;
+    this.x0 = v;
+    this.y0 = o > -1e-25 && o < 1e-25 ? 0 : o;
+    v = o;
+    o = this.a1 * (v - this.y1) + this.x1;
+    this.x1 = v;
+    this.y1 = o > -1e-25 && o < 1e-25 ? 0 : o;
+    v = o;
+    o = this.a2 * (v - this.y2) + this.x2;
+    this.x2 = v;
+    this.y2 = o > -1e-25 && o < 1e-25 ? 0 : o;
+    v = o;
+    o = this.a3 * (v - this.y3) + this.x3;
+    this.x3 = v;
+    this.y3 = o > -1e-25 && o < 1e-25 ? 0 : o;
+    return o;
   }
   reset(): void {
-    this.x.fill(0);
-    this.y.fill(0);
+    this.x0 = this.x1 = this.x2 = this.x3 = 0;
+    this.y0 = this.y1 = this.y2 = this.y3 = 0;
   }
 }
 

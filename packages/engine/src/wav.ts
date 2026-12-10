@@ -81,20 +81,45 @@ export function encodeWav(channels: Float32Array[], rate: number, format: 'pcm24
   view.setUint16(34, width * 8, true);
   text(36, 'data');
   view.setUint32(40, frames * count * width, true);
+  if (format === 'float32') {
+    const littleEndian = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+    if (littleEndian) {
+      const dst = new Float32Array(out.buffer, 44, frames * count);
+      if (count === 1) {
+        dst.set(channels[0] as Float32Array);
+      } else if (count === 2) {
+        const l = channels[0] as Float32Array;
+        const r = channels[1] as Float32Array;
+        for (let i = 0; i < frames; i++) {
+          dst[i * 2] = l[i] as number;
+          dst[i * 2 + 1] = r[i] as number;
+        }
+      } else {
+        for (let i = 0; i < frames; i++) {
+          const base = i * count;
+          for (let c = 0; c < count; c++) dst[base + c] = (channels[c] as Float32Array)[i] as number;
+        }
+      }
+      return out;
+    }
+    let p = 44;
+    for (let i = 0; i < frames; i++) {
+      for (let c = 0; c < count; c++) {
+        view.setFloat32(p, (channels[c] as Float32Array)[i] as number, true);
+        p += 4;
+      }
+    }
+    return out;
+  }
   let p = 44;
   for (let i = 0; i < frames; i++) {
     for (let c = 0; c < count; c++) {
       const s = (channels[c] as Float32Array)[i] as number;
-      if (format === 'float32') {
-        view.setFloat32(p, s, true);
-        p += 4;
-      } else {
-        const x = Math.max(-1, Math.min(1, s));
-        const v = Math.round(x < 0 ? x * 0x800000 : x * 0x7fffff);
-        out[p++] = v & 0xff;
-        out[p++] = (v >> 8) & 0xff;
-        out[p++] = (v >> 16) & 0xff;
-      }
+      const x = Math.max(-1, Math.min(1, s));
+      const v = Math.round(x < 0 ? x * 0x800000 : x * 0x7fffff);
+      out[p++] = v & 0xff;
+      out[p++] = (v >> 8) & 0xff;
+      out[p++] = (v >> 16) & 0xff;
     }
   }
   return out;

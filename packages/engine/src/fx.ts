@@ -8,7 +8,7 @@ import { DeEsser, DynamicEq, MultibandCompressor } from './bands.ts';
 import { BandSpread } from './bandspread.ts';
 import { Softener, StereoWidth, TapeWarmth, WowFlutter } from './character.ts';
 import { CharacterCompressor } from './charcomp.ts';
-import { Clipper } from './clipper.ts';
+import { CLIPPER_LATENCY, Clipper } from './clipper.ts';
 import type { PreparedImpulse } from './convolver.ts';
 import { Biquad, dbToGain } from './dsp.ts';
 import { DualDelay } from './dualdelay.ts';
@@ -24,7 +24,7 @@ import { DrumReplacer } from './replacer.ts';
 import { StringResonance } from './resonance.ts';
 import { RoomReverb } from './roomreverb.ts';
 import { Gain, TransientShaper } from './shapers.ts';
-import { Shimmer } from './shimmer.ts';
+import { Shimmer, shimmerLatency } from './shimmer.ts';
 import { SmoothHall } from './smoothhall.ts';
 import { SpaceDesigner } from './space.ts';
 import { StudioEq } from './studioeq.ts';
@@ -60,6 +60,8 @@ export interface Effect {
   setParam?(id: string, params: Record<string, number>, settings?: Record<string, string>): void;
   /** Something it was waiting for (an impulse response, a kit's samples) may have arrived. */
   refresh?(): void;
+  /** Release heavy per-instance buffers (e.g. convolver delay lines) while dormant on this thread. */
+  dormant?(): void;
   /** Panic: whatever it plays itself (a Drum Replacer's hits) stops at once. */
   silence?(): void;
   /**
@@ -301,7 +303,7 @@ class Compressor implements Effect {
       }
       const gdb = this.curve(this.env);
       if (gdb < maxGr) maxGr = gdb;
-      const g = 10 ** (gdb / 20) * this.makeup;
+      const g = (gdb === 0 ? 1 : Math.exp(gdb * (Math.LN10 / 20))) * this.makeup;
       const wet = this.mix;
       l[i] = a * (1 - wet) + a * g * wet;
       r[i] = b * (1 - wet) + b * g * wet;
@@ -997,5 +999,35 @@ export function createEffect(type: string, host: Host): Effect | null {
       return new Analyzer(host);
     default:
       return null;
+  }
+}
+
+/**
+ * Exact latency in frames of a plugin spec without instantiating the Effect (used for PDC on
+ * dormant/ROLE_NONE strips so workers don't allocate heavy FX just to report latency).
+ */
+export function pluginLatency(
+  spec: { type: string; bypass: boolean; params: Record<string, number> },
+  sr: number,
+  lowLatency: boolean,
+): number {
+  if (spec.bypass) return 0;
+  switch (spec.type) {
+    case 'shimmer':
+      return shimmerLatency(spec.params, sr, lowLatency);
+    case 'limiter': {
+      if (lowLatency) return 0;
+      const look = Math.max(1, Math.round((paramValue('limiter', spec.params, 'lookahead') / 1000) * sr));
+      const follower = Math.round(paramValue('limiter', spec.params, 'mode')) === 1;
+      return follower ? look : look - 1;
+    }
+    case 'clipper':
+      return CLIPPER_LATENCY[Math.round(paramValue('clipper', spec.params, 'oversample'))] ?? 0;
+    case 'replacer':
+      return lowLatency ? 0 : Math.round((paramValue('replacer', spec.params, 'lookahead') / 1000) * sr);
+    case 'pitch':
+      return lowLatency ? 0 : Math.round((1024 * sr) / 48000);
+    default:
+      return 0;
   }
 }

@@ -164,6 +164,28 @@ export interface Take {
 }
 
 /**
+ * Where some notes and controller points begin (the earliest of their ticks) and end (the latest
+ * note end or point). Gone through one at a time: a long take holds tens of thousands of points (a
+ * bend or pressure sends a hundred a second), more than Safari lets a call take as arguments, so
+ * spreading them into Math.min threw and the take was lost.
+ */
+function extent(notes: readonly Note[], lanes: Iterable<readonly (readonly [number, number])[]>): [number, number] {
+  let from = Number.POSITIVE_INFINITY;
+  let to = Number.NEGATIVE_INFINITY;
+  for (const n of notes) {
+    if (n.t < from) from = n.t;
+    if (n.t + n.d > to) to = n.t + n.d;
+    if (n.t > to) to = n.t;
+  }
+  for (const points of lanes)
+    for (const [t] of points) {
+      if (t < from) from = t;
+      if (t > to) to = t;
+    }
+  return [from, to];
+}
+
+/**
  * A take's regions, where its music is written: each time through the bars it was played over is a
  * region on whole bars; where a later time goes over the same bars, it plays and the earlier ones
  * are kept, muted (as takes are). Recording and Capture both place their takes with this.
@@ -176,10 +198,9 @@ export function takeRegions(
   id: () => string,
 ): Region[] {
   if (!take.notes.length && !take.cc.size) return [];
-  const ticks = [...take.notes.map((n) => n.t), ...[...take.cc.values()].flatMap((l) => l.map((x) => x[0]))];
-  const last = Math.max(...take.notes.map((n) => n.t + n.d), ...ticks) + 1;
+  const [first, end] = extent(take.notes, take.cc.values());
   const regions: Region[] = [];
-  for (const span of writtenSpans(map, Math.min(...ticks), last)) {
+  for (const span of writtenSpans(map, first, end + 1)) {
     const len = span.to - span.from;
     const inside = (t: number) => t >= span.at && t < span.at + len;
     const notes = take.notes
@@ -192,11 +213,13 @@ export function takeRegions(
       ])
       .filter(([, pts]) => pts.length);
     if (!notes.length && !cc.length) continue;
-    const at = [...notes.map((n) => n.t), ...cc.flatMap(([, pts]) => pts.map((x) => x[0]))];
-    const ends = [...notes.map((n) => n.t + n.d), ...at];
-    const bar = ticksPerBar(meterAt(project.meter, Math.min(...at)));
-    const start = Math.floor(Math.min(...at) / bar) * bar;
-    const stop = Math.max(start + bar, Math.ceil(Math.max(...ends) / bar) * bar);
+    const [from, to] = extent(
+      notes,
+      cc.map(([, pts]) => pts),
+    );
+    const bar = ticksPerBar(meterAt(project.meter, from));
+    const start = Math.floor(from / bar) * bar;
+    const stop = Math.max(start + bar, Math.ceil(to / bar) * bar);
     const region: Region = {
       id: id(),
       name: span.n > 1 ? `${name} (time ${span.n})` : name,

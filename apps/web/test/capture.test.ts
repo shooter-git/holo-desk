@@ -409,4 +409,32 @@ describe('a take’s regions (the recorder’s too)', () => {
   it('is nothing for an empty take', () => {
     expect(takeRegions(song(), null, { notes: [], cc: new Map() }, 'Recording', () => 'x')).toEqual([]);
   });
+
+  it('places a long take of bends and pressure (more points than a call takes as arguments)', () => {
+    // a bend and pressure a hundred times a second for half an hour: Safari's limit is about 65,000
+    // arguments, V8's about 125,000, and spreading these into Math.min threw (the take was lost)
+    const points = 200_000;
+    const step = 4;
+    const bend: [number, number][] = Array.from({ length: points }, (_, i) => [BAR + 50 + i * step, (i % 200) - 100]);
+    const press: [number, number][] = Array.from({ length: points }, (_, i) => [BAR + 60 + i * step, i % 128]);
+    const take = {
+      notes: [
+        { t: BAR + 40, d: 100, p: 60, v: 90 },
+        { t: BAR + 50 + points * step, d: 3 * BAR, p: 64, v: 80 },
+      ],
+      cc: new Map([
+        ['pb', bend],
+        ['at', press],
+      ]),
+    };
+    const made = takeRegions(song(), null, take, 'Recording', () => 'rgn_long');
+    expect(made).toHaveLength(1);
+    const r = made[0] as (typeof made)[number];
+    const lastEnd = BAR + 50 + points * step + 3 * BAR;
+    expect(r.start).toBe(BAR);
+    expect(r.length).toBe(Math.ceil(lastEnd / BAR) * BAR - BAR);
+    expect(r.notes.map((n) => n.t)).toEqual([40, 50 + points * step]);
+    expect(r.cc.pb).toHaveLength(points);
+    expect(r.cc.at?.[points - 1]).toEqual([60 + (points - 1) * step, (points - 1) % 128]);
+  });
 });

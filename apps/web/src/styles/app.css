@@ -7679,7 +7679,7 @@ html[data-layout="phone-landscape"] .tray {
   box-shadow: 0 0 8px rgb(var(--cycle-rgb) / 0.5);
 }
 
-/* a plugin's presets, in its window's header, beside the name (which gives way first) */
+/* a plugin's name in its window's header gives way first */
 .plugin-window header .name {
   min-width: 0;
   overflow: hidden;
@@ -7687,28 +7687,21 @@ html[data-layout="phone-landscape"] .tray {
   white-space: nowrap;
 }
 
-.plugin-window header .preset-btn {
-  flex: none;
-  max-width: 160px;
-  height: 24px;
-  font-size: 11.5px;
-}
-
 /* what a plugin listens to in place of its own sound: lit while it is another track or bus */
-.plugin-window header .sidechain-btn {
+.plugin-window .sidechain-btn {
   flex: none;
   max-width: 190px;
   height: 24px;
   font-size: 11.5px;
 }
 
-.plugin-window header .sidechain-btn .sidechain-label {
+.plugin-window .sidechain-btn .sidechain-label {
   flex: none;
   font-size: 10.5px;
 }
 
 /* (lit as any switched-on button is; its small label keeps to the button's own ink) */
-.plugin-window header .sidechain-btn.on .sidechain-label {
+.plugin-window .sidechain-btn.on .sidechain-label {
   color: inherit;
   opacity: 0.7;
 }
@@ -11815,4 +11808,3415 @@ html:not([data-layout="desktop"]) .scan-tools {
     height: 34px;
     aspect-ratio: auto;
   }
+}
+
+/* Precision EQ: its tools over the display, and the chosen band's row under it */
+.precision-eq {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.precision-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.precision-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.precision-hint {
+  font-size: 11px;
+  flex: 1 1 200px;
+  text-align: right;
+}
+.precision-band {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.precision-band-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.precision-band-knobs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+}
+.precision-knob.dim {
+  opacity: 0.4;
+}
+
+/* Passive EQ: a side's four bands as columns, its filters under them */
+.passive-eq {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 12px 14px 0;
+}
+.plugin-window .display.passive-display {
+  margin: 0;
+}
+.passive-middle {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+}
+.passive-sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+.passive-sides.stacked {
+  grid-template-columns: 1fr;
+}
+/* (on a phone, two bands a row: a band's Cut/Out/Boost needs its room) */
+.passive-sides.stacked .passive-bands {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  row-gap: 14px;
+}
+.passive-side {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.passive-side.follows {
+  opacity: 0.55;
+  pointer-events: none;
+}
+.passive-side-head {
+  display: flex;
+  gap: 8px;
+  font-weight: 600;
+}
+.passive-bands {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.passive-band {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+.passive-band.out .passive-knobs {
+  opacity: 0.4;
+}
+.passive-band .select {
+  width: 100%;
+}
+.passive-band .seg .btn {
+  padding-inline: 4px;
+  font-size: 11px;
+}
+.passive-band-name {
+  font-size: 11px;
+}
+.passive-knobs {
+  display: flex;
+  gap: 4px;
+}
+.passive-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.passive-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Console Warmth: its window, and each strip's row */
+.warmth-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+}
+.warmth-body.off {
+  opacity: 0.55;
+}
+.warmth-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.warmth-step-row {
+  display: inline-flex;
+  flex-direction: column;
+  align-self: flex-start;
+  gap: 3px;
+  max-width: 100%;
+}
+.warmth-ends {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+}
+.warmth-step-row .seg .btn {
+  min-width: 30px;
+}
+.warmth-step-row .seg .btn.middle {
+  min-width: 34px;
+  font-weight: 700;
+}
+.warmth-strips {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+.warmth-strips .seg {
+  align-self: flex-start;
+  flex-wrap: wrap;
+}
+.warmth-slot .warmth-glow {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: 0 5px 0 4px;
+  border-radius: 50%;
+  background: rgb(255, 150, 60);
+  box-shadow: 0 0 6px rgba(255, 150, 60, 0.9);
+  opacity: 0;
+}
+.warmth-slot .warmth-flame {
+  flex: none;
+  margin: 0 4px 0 4px;
+  color: rgb(255, 170, 90);
+}
+.warmth-slot.bypass .warmth-flame {
+  color: inherit;
+}
+
+/* ---------- plugins' windows: a design of each one's own ----------
+   plugin-look.ts gives each window a skin (`skin-…`), its own class (`pl-type`) and its colors as
+   variables: --plate, --lamp (what's lit), --lamp-2, --panel, --ink-rgb (its lettering), and the glass of
+   its displays. Below: what every panel shares, then each skin's material, then a few windows' own. */
+.plugin-window.panel {
+  --ink: rgb(var(--ink-rgb));
+  --ink-2: rgba(var(--ink-rgb), 0.68);
+  --ink-3: rgba(var(--ink-rgb), 0.42);
+  color: var(--ink);
+  border-color: #000;
+}
+
+.plugin-window.panel header {
+  height: 54px;
+  padding: 0 14px 0 20px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.4);
+  background: none;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.plugin-window.panel header .name {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 750;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+}
+
+.plugin-window.panel header .name small {
+  color: var(--ink-3);
+  font-size: 9px;
+  font-weight: 650;
+  letter-spacing: 0.24em;
+}
+
+.plugin-window.panel header .btn.power {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 50%;
+  color: rgba(255, 255, 255, 0.45);
+  background: radial-gradient(circle at 40% 32%, #3b3936, #121110 70%);
+  box-shadow:
+    0 0 0 2px rgba(0, 0, 0, 0.6),
+    0 0 0 3px rgba(255, 255, 255, 0.08);
+}
+
+.plugin-window.panel header .btn.power.on {
+  color: #fff;
+  background: radial-gradient(
+    circle at 40% 32%,
+    #fff 0 6%,
+    var(--lamp) 34%,
+    color-mix(in srgb, var(--lamp) 40%, black)
+  );
+  box-shadow:
+    0 0 14px rgba(var(--lamp-rgb), 0.7),
+    0 0 0 2px rgba(0, 0, 0, 0.6);
+}
+
+.plugin-window.panel header .btn.power svg {
+  width: 14px;
+  height: 14px;
+}
+
+.plugin-window.panel header .btn:not(.power):not(.ghost) {
+  border: 0;
+  color: var(--ink);
+  background: rgba(0, 0, 0, 0.22);
+  box-shadow:
+    inset 0 1px 3px rgba(0, 0, 0, 0.5),
+    0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.plugin-window.panel header .owner-name {
+  color: var(--ink-3);
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.plugin-window.panel header .btn.ghost {
+  color: var(--ink-2);
+}
+
+.plugin-window.panel header .about-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+.plugin-window.panel header .about-btn.on {
+  color: var(--lamp);
+}
+
+/* its About: what it does, over the panel's top until closed */
+.plugin-about {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 12px 16px 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  color: #e9edf2;
+  font-size: 12.5px;
+  line-height: 1.5;
+  background: rgba(14, 16, 20, 0.94);
+  box-shadow:
+    0 10px 30px rgba(0, 0, 0, 0.5),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(8px);
+}
+
+.plugin-about p {
+  margin: 0;
+}
+
+.plugin-about .muted {
+  color: #9aa4af;
+}
+
+.plugin-window.panel .plugin-note,
+.plugin-window.panel .precision-hint {
+  display: none;
+}
+
+/* displays behind glass, tinted by the lamp */
+.plugin-window.panel .display {
+  position: relative;
+  margin: 14px 18px 0;
+  border: 1px solid rgba(0, 0, 0, 0.85);
+  border-radius: 8px;
+  background: var(--glass);
+  box-shadow:
+    inset 0 2px 14px rgba(0, 0, 0, 0.9),
+    0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.plugin-window.panel .display::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background:
+    radial-gradient(120% 70% at 50% -10%, rgba(var(--lamp-rgb), 0.09), transparent 60%),
+    linear-gradient(118deg, rgba(255, 255, 255, 0.06), transparent 34%);
+}
+
+.plugin-window.panel .art {
+  display: flex;
+  justify-content: center;
+  margin: 12px 18px 0;
+}
+
+/* the settings: rows, centered as on a panel */
+.plugin-window.panel .face {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 14px 20px;
+  padding: 18px 20px 10px;
+}
+
+.plugin-window.panel .label {
+  color: var(--ink-2);
+  font-size: 9.5px;
+  font-weight: 750;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+}
+
+.plugin-window.panel .knob {
+  gap: 2px;
+}
+
+.plugin-window.panel .knob .knob-label {
+  color: var(--ink-2);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+}
+
+.plugin-window.panel .knob .knob-value {
+  color: var(--ink);
+  font: 600 11.5px / 16px var(--font);
+  font-variant-numeric: tabular-nums;
+}
+
+.plugin-window.panel .knob .knob-entry {
+  color: #fff;
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.plugin-window.panel .muted {
+  color: var(--ink-3);
+}
+
+.plugin-window.panel .plugin-body .btn:not(.icon) {
+  border: 0;
+  color: rgba(239, 228, 204, 0.72);
+  background: linear-gradient(#2d2d2f, #1a1a1b);
+  box-shadow:
+    0 1px 0 #000,
+    0 0 0 1px #000,
+    inset 0 1px 0 rgba(255, 255, 255, 0.09);
+}
+
+.plugin-window.panel .plugin-body .btn.on,
+.plugin-window.panel .plugin-body .btn[aria-checked="true"] {
+  color: #fff;
+  text-shadow: 0 0 8px rgba(var(--lamp-rgb), 0.8);
+  background:
+    linear-gradient(rgba(var(--lamp-rgb), 0.42), rgba(var(--lamp-rgb), 0.16)), linear-gradient(#323233, #1d1d1e);
+  box-shadow:
+    inset 0 -2px 0 var(--lamp),
+    0 1px 0 #000,
+    0 0 0 1px #000,
+    0 0 12px rgba(var(--lamp-rgb), 0.35);
+}
+
+.plugin-window.panel .plugin-body .seg {
+  gap: 3px;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.plugin-window.panel .plugin-body .select,
+.plugin-window.panel .plugin-body .input {
+  border: 1px solid rgba(0, 0, 0, 0.85);
+  color: #e9e2d2;
+  background-color: var(--glass);
+  box-shadow: inset 0 1px 5px rgba(0, 0, 0, 0.8);
+}
+
+.plate-foot {
+  display: flex;
+  justify-content: space-between;
+  padding: 10px 26px 14px;
+  color: var(--ink-3);
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.32em;
+  text-transform: uppercase;
+}
+
+/* ---- knobs' faces ---- */
+.knob-face .face-tick {
+  stroke: var(--ink-3);
+  stroke-width: 1.2;
+  stroke-linecap: round;
+  fill: var(--ink-3);
+}
+
+.knob-face .face-tick.lit {
+  stroke: var(--lamp);
+  fill: var(--lamp);
+  stroke-width: 1.8;
+}
+
+.knob-face .face-none {
+  display: none;
+}
+
+.knob-face .face-name {
+  fill: var(--ink-3);
+  font: 700 8.5px var(--font);
+}
+
+.knob-face .face-name.on {
+  fill: var(--ink);
+}
+
+.knob-face .face-pointer {
+  stroke: var(--ink);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+}
+
+.knob-face .face-pointer.white {
+  stroke: #fff;
+}
+
+.knob-face .face-pointer.dark {
+  stroke: #15171a;
+}
+
+.knob-face .face-pointer.ink {
+  stroke: #4a3f26;
+}
+
+.knob-face .face-pointer.soft {
+  stroke: rgba(255, 255, 255, 0.85);
+}
+
+/* ---- settings of names ---- */
+.knob.plate-switch,
+.knob.plate-keys,
+.knob.plate-menu,
+.knob.panel-pills,
+.knob.panel-switch,
+.knob.bat-wrap {
+  cursor: default;
+  gap: 8px;
+}
+
+.plate-lamp {
+  margin: 8px 0 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.plate-keyrow {
+  display: flex;
+  gap: 4px;
+}
+
+.plate-key {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  min-width: 40px;
+  padding: 6px 8px 7px;
+  border: 0;
+  border-radius: 3px;
+  color: rgba(239, 228, 204, 0.66);
+  font: 700 10px var(--font);
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  background: linear-gradient(#2d2d2f, #19191a);
+  box-shadow:
+    0 2px 0 #000,
+    0 0 0 1px #000,
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  cursor: pointer;
+}
+
+.plate-key i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #1d1714;
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.8);
+}
+
+.plate-key.on {
+  color: #f5ecd8;
+}
+
+.plate-key.on i {
+  background: var(--lamp);
+  box-shadow: 0 0 6px var(--lamp);
+}
+
+.plate-key:active {
+  transform: translateY(1px);
+}
+
+.plate-readout {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 96px;
+  max-width: 180px;
+  height: 28px;
+  margin-top: 8px;
+  padding: 0 8px 0 10px;
+  border: 1px solid rgba(0, 0, 0, 0.85);
+  border-radius: 5px;
+  color: var(--lamp);
+  font: 600 11.5px var(--font);
+  text-shadow: 0 0 8px rgba(var(--lamp-rgb), 0.55);
+  background: var(--glass);
+  box-shadow:
+    inset 0 1px 6px rgba(0, 0, 0, 0.9),
+    0 1px 0 rgba(255, 255, 255, 0.07);
+  cursor: pointer;
+}
+
+.plate-readout .grow {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.pills {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.3);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+}
+
+.pill {
+  padding: 4px 11px;
+  border: 0;
+  border-radius: 999px;
+  color: var(--ink-2);
+  font: 600 11.5px var(--font);
+  background: none;
+  cursor: pointer;
+}
+
+.pill.on {
+  color: #0b0c0e;
+  background: linear-gradient(135deg, var(--lamp), var(--lamp-2));
+  box-shadow: 0 0 12px rgba(var(--lamp-rgb), 0.45);
+}
+
+.switch {
+  position: relative;
+  width: 36px;
+  height: 20px;
+  margin: 8px 0 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  cursor: pointer;
+}
+
+.switch i {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.6);
+  transition: left 0.15s;
+}
+
+.switch.on {
+  background: linear-gradient(135deg, var(--lamp), var(--lamp-2));
+  box-shadow: 0 0 12px rgba(var(--lamp-rgb), 0.45);
+}
+
+.switch.on i {
+  left: 19px;
+  background: #fff;
+}
+
+.plate-lamp:focus-visible,
+.plate-key:focus-visible,
+.plate-readout:focus-visible,
+.pill:focus-visible,
+.switch:focus-visible,
+.bat-names button:focus-visible {
+  outline: 2px solid var(--lamp);
+  outline-offset: 2px;
+}
+
+/* a bat-handle toggle: a chrome lever on its nut, the names beside it */
+.bat {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bat-switch {
+  position: relative;
+  width: 26px;
+  height: 52px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.bat-names {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 52px;
+}
+
+.bat-names.n2 {
+  justify-content: space-between;
+}
+
+.bat-names button {
+  padding: 0;
+  border: 0;
+  color: var(--ink-3);
+  font: 700 9.5px var(--font);
+  letter-spacing: 0.08em;
+  text-align: left;
+  text-transform: uppercase;
+  background: none;
+  cursor: pointer;
+}
+
+.bat-names button.on {
+  color: var(--ink);
+}
+
+/* ---- the pictures ---- */
+
+.reel.spin,
+.record.spin {
+  animation: spin-reel 2.4s linear infinite;
+}
+
+.reel.spin.slow {
+  animation-duration: 3.4s;
+}
+
+.record.spin {
+  animation-duration: 1.8s;
+}
+
+@keyframes spin-reel {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reel.spin,
+  .record.spin {
+    animation: none;
+  }
+}
+
+.warmth-show {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 18px 0;
+}
+
+.warmth-show .display {
+  flex: 1;
+  margin: 0;
+}
+
+/* ======== the skins ======== */
+
+/* a machined panel: brushed paint, engraved cream lettering, four screws */
+.plugin-window.skin-plate,
+.plugin-window.skin-cream,
+.plugin-window.skin-industrial {
+  --screw: #46433e 1.7px, #1b1a18 3.6px, rgba(0, 0, 0, 0.55) 4.4px, transparent 5px;
+  border-radius: 11px;
+  background:
+    radial-gradient(circle at 11px 11px, #a29e96 0 1.1px, var(--screw)),
+    radial-gradient(circle at calc(100% - 11px) 11px, #a29e96 0 1.1px, var(--screw)),
+    radial-gradient(circle at 11px calc(100% - 11px), #a29e96 0 1.1px, var(--screw)),
+    radial-gradient(circle at calc(100% - 11px) calc(100% - 11px), #a29e96 0 1.1px, var(--screw)),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.014) 0 1px, transparent 1px 3px),
+    linear-gradient(180deg, var(--plate-hi) 0, var(--plate) 52px, var(--plate) 60%, var(--plate-lo) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.13),
+    var(--shadow);
+}
+
+/* a cream vintage panel: dark lettering, red lamps */
+.plugin-window.skin-cream {
+  background:
+    radial-gradient(circle at 11px 11px, #8f8a80 0 1.1px, var(--screw)),
+    radial-gradient(circle at calc(100% - 11px) 11px, #8f8a80 0 1.1px, var(--screw)),
+    radial-gradient(circle at 11px calc(100% - 11px), #8f8a80 0 1.1px, var(--screw)),
+    radial-gradient(circle at calc(100% - 11px) calc(100% - 11px), #8f8a80 0 1.1px, var(--screw)),
+    radial-gradient(140% 90% at 30% 0%, rgba(255, 255, 255, 0.35), transparent 60%),
+    linear-gradient(180deg, var(--plate-hi), var(--plate) 40%, color-mix(in srgb, var(--plate) 88%, #6b5a3a));
+}
+
+.plugin-window.skin-cream header,
+.plugin-window.skin-industrial header {
+  border-bottom-color: rgba(0, 0, 0, 0.18);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+/* industrial enamel: a light steel-blue, speckled, its knobs chrome and its switches bat-handles */
+.plugin-window.skin-industrial {
+  border-radius: 7px;
+  background:
+    radial-gradient(circle at 11px 11px, #d8dde0 0 1.1px, var(--screw)),
+    radial-gradient(circle at calc(100% - 11px) 11px, #d8dde0 0 1.1px, var(--screw)),
+    radial-gradient(circle at 11px calc(100% - 11px), #d8dde0 0 1.1px, var(--screw)),
+    radial-gradient(circle at calc(100% - 11px) calc(100% - 11px), #d8dde0 0 1.1px, var(--screw)),
+    repeating-radial-gradient(circle at 37% 61%, rgba(0, 0, 0, 0.035) 0 0.6px, transparent 0.6px 3px),
+    linear-gradient(180deg, var(--plate-hi), var(--plate) 30%, var(--plate-lo) 140%);
+}
+
+.plugin-window.skin-industrial header .name {
+  font-weight: 850;
+  letter-spacing: 0.22em;
+}
+
+/* a rack unit: black anodized, its ears and their holes at the sides, an LCD lit in its color */
+.plugin-window.skin-rack {
+  border-radius: 4px;
+  padding: 0 22px;
+  background:
+    radial-gradient(ellipse 5px 9px at 11px 34px, #000 0 4px, transparent 5px),
+    radial-gradient(ellipse 5px 9px at 11px calc(100% - 34px), #000 0 4px, transparent 5px),
+    radial-gradient(ellipse 5px 9px at calc(100% - 11px) 34px, #000 0 4px, transparent 5px),
+    radial-gradient(ellipse 5px 9px at calc(100% - 11px) calc(100% - 34px), #000 0 4px, transparent 5px),
+    linear-gradient(90deg, #3a3c3f 0 22px, transparent 22px calc(100% - 22px), #3a3c3f calc(100% - 22px)),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.02) 0 1px, transparent 1px 2px),
+    linear-gradient(180deg, #232427, var(--plate) 30%, #050505);
+  box-shadow:
+    inset 22px 0 0 -21px rgba(255, 255, 255, 0.2),
+    inset -22px 0 0 -21px rgba(255, 255, 255, 0.2),
+    var(--shadow);
+}
+
+.plugin-window.skin-rack header {
+  padding: 0 6px 0 4px;
+}
+
+.plugin-window.skin-rack header .name {
+  font-size: 12.5px;
+  font-weight: 900;
+  letter-spacing: 0.16em;
+}
+
+.plugin-window.skin-rack .display {
+  border: 2px solid #000;
+  background: color-mix(in srgb, var(--lamp) 10%, #050505);
+  box-shadow:
+    inset 0 0 22px rgba(var(--lamp-rgb), 0.18),
+    inset 0 2px 10px rgba(0, 0, 0, 0.9);
+}
+
+.plugin-window.skin-rack .knob .knob-value {
+  color: var(--lamp);
+  text-shadow: 0 0 6px rgba(var(--lamp-rgb), 0.6);
+}
+
+.plugin-window.skin-rack .plate-foot {
+  color: var(--lamp);
+  opacity: 0.6;
+}
+
+/* an amp: tolex (or a wooden cabinet), a gold control panel, chicken-head knobs */
+.plugin-window.skin-amp {
+  border-radius: 12px;
+  color: #f2ead6;
+  background:
+    repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.025) 0 2px, transparent 2px 5px),
+    repeating-linear-gradient(-45deg, rgba(0, 0, 0, 0.25) 0 2px, transparent 2px 5px), var(--plate);
+  box-shadow:
+    inset 0 0 0 3px #2b2b2b,
+    inset 0 0 0 5px #c9b27a,
+    var(--shadow);
+}
+
+.plugin-window.skin-amp.cab-wood {
+  background:
+    repeating-linear-gradient(
+      92deg,
+      rgba(0, 0, 0, 0.12) 0 2px,
+      transparent 2px 9px,
+      rgba(255, 255, 255, 0.05) 9px 11px,
+      transparent 11px 19px
+    ),
+    linear-gradient(180deg, color-mix(in srgb, var(--plate) 80%, #c58a52), var(--plate));
+}
+
+.plugin-window.skin-amp header .name {
+  color: #f6efdb;
+  font: italic 900 17px var(--font);
+  letter-spacing: 0.02em;
+  text-transform: none;
+}
+
+.plugin-window.skin-amp header .name small {
+  color: rgba(246, 239, 219, 0.5);
+  font-style: normal;
+}
+
+.plugin-window.skin-amp header .owner-name,
+.plugin-window.skin-amp header .btn.ghost {
+  color: rgba(246, 239, 219, 0.6);
+}
+
+.plugin-window.skin-amp header .btn:not(.power):not(.ghost) {
+  color: #f6efdb;
+}
+
+.plugin-window.skin-amp .face {
+  margin: 14px 16px 4px;
+  padding: 18px 14px 12px;
+  border-radius: 8px;
+  background:
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.07) 0 1px, transparent 1px 3px),
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--panel) 80%, white),
+      var(--panel) 50%,
+      color-mix(in srgb, var(--panel) 80%, black)
+    );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.5),
+    0 0 0 2px #1a1a1a,
+    0 4px 10px rgba(0, 0, 0, 0.5);
+}
+
+.plugin-window.skin-amp .plate-foot {
+  color: rgba(246, 239, 219, 0.45);
+}
+
+/* a deck: walnut cheeks, a brushed aluminum plate between them */
+.plugin-window.skin-wood {
+  --ink-rgb: 30, 27, 23;
+  border-radius: 10px;
+  padding: 0 24px;
+  background:
+    linear-gradient(
+      90deg,
+      transparent 24px,
+      rgba(0, 0, 0, 0.35) 24px 25px,
+      transparent 25px calc(100% - 25px),
+      rgba(0, 0, 0, 0.35) calc(100% - 25px) calc(100% - 24px),
+      transparent calc(100% - 24px)
+    ),
+    linear-gradient(90deg, transparent 24px, #c9cdd0 24px calc(100% - 24px), transparent calc(100% - 24px)),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.05) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(
+      180deg,
+      rgba(0, 0, 0, 0.18) 0 3px,
+      transparent 3px 7px,
+      rgba(255, 255, 255, 0.05) 7px 9px,
+      transparent 9px 15px
+    ),
+    linear-gradient(90deg, var(--plate-lo), var(--plate) 30%, var(--plate-hi) 60%, var(--plate));
+  box-shadow: var(--shadow);
+}
+
+.plugin-window.skin-wood .plugin-body {
+  background:
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.18) 0 1px, transparent 1px 2px),
+    linear-gradient(180deg, #dfe2e4, #b9bec1);
+}
+
+.plugin-window.skin-wood header {
+  padding: 0 8px 0 10px;
+  background: linear-gradient(180deg, #e7eaec, #cdd1d4);
+}
+
+.plugin-window.skin-wood .plugin-body .btn:not(.icon) {
+  color: rgba(239, 228, 204, 0.8);
+}
+
+/* ======== a few windows' own ======== */
+
+/* Tape Color: its five characters, each a gem */
+.pl-tapecolor .plate-key i,
+.pl-tapecolor .plate-key.on i {
+  background: var(--gem);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
+  opacity: 0.35;
+}
+
+.pl-tapecolor .plate-key.on i {
+  opacity: 1;
+  box-shadow: 0 0 8px var(--gem);
+}
+
+.pl-tapecolor .plate-keyrow .plate-key:nth-child(1) {
+  --gem: #e9f6ff;
+}
+
+.pl-tapecolor .plate-keyrow .plate-key:nth-child(2) {
+  --gem: #ffbe55;
+}
+
+.pl-tapecolor .plate-keyrow .plate-key:nth-child(3) {
+  --gem: #ff4d5e;
+}
+
+.pl-tapecolor .plate-keyrow .plate-key:nth-child(4) {
+  --gem: #4f78ff;
+}
+
+.pl-tapecolor .plate-keyrow .plate-key:nth-child(5) {
+  --gem: #ff7ad9;
+}
+
+/* Color Box: black and yellow */
+
+.pl-colorbox .knob .knob-label {
+  color: var(--lamp);
+}
+
+/* the console's Warmth: amber, its valve beside what it adds */
+.pl-warmth .warmth-body {
+  padding: 14px 20px;
+}
+
+/* Passive EQ on its enamel: a band's two toggles side by side, its frequency a stepped knob */
+.passive-switches {
+  display: flex;
+  gap: 4px;
+  justify-content: center;
+}
+
+.passive-band .knob.bat-wrap .knob-label {
+  display: none;
+}
+
+.passive-band .bat-switch {
+  width: 20px;
+}
+
+.passive-band .bat {
+  gap: 4px;
+}
+
+.passive-band .bat-names button {
+  font-size: 7.5px;
+  letter-spacing: 0.02em;
+}
+
+.passive-band .passive-switches {
+  gap: 8px;
+}
+
+/* ======== materials: grain, brushed metal, wood, tolex, and real screws ======== */
+:root {
+  --tex-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 .075'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  --tex-brushed: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='200'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.003 .95' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 .16'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  --tex-wood: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='300'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.012 .16' numOctaves='4' seed='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='.9 0 0 0 0 .55 0 0 0 0 .25 0 0 0 0 0 0 0 0 .34'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  --tex-tolex: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='turbulence' baseFrequency='.55' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 .2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  --screw-img: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14'%3E%3Cdefs%3E%3CradialGradient id='g' cx='.35' cy='.3' r='.85'%3E%3Cstop offset='0' stop-color='%23f4f3ef'/%3E%3Cstop offset='.5' stop-color='%23a7a59f'/%3E%3Cstop offset='1' stop-color='%23413f3b'/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle cx='7' cy='7.7' r='5.7' fill='rgba(0,0,0,.5)'/%3E%3Ccircle cx='7' cy='7' r='5.4' fill='url(%23g)'/%3E%3Cpath d='M4.5 4.9 L9.5 9.1 M9.5 4.9 L4.5 9.1' stroke='%232a2826' stroke-width='1.35' stroke-linecap='round' opacity='.8'/%3E%3C/svg%3E");
+  --screws:
+    var(--screw-img) left 6px top 6px / 14px no-repeat, var(--screw-img) right 6px top 6px / 14px no-repeat,
+    var(--screw-img) left 6px bottom 6px / 14px no-repeat, var(--screw-img) right 6px bottom 6px / 14px no-repeat;
+}
+
+.plugin-window.skin-plate,
+.plugin-window.skin-industrial {
+  background:
+    var(--screws), var(--tex-grain),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.014) 0 1px, transparent 1px 3px),
+    linear-gradient(180deg, var(--plate-hi) 0, var(--plate) 52px, var(--plate) 60%, var(--plate-lo) 100%);
+}
+
+.plugin-window.skin-cream {
+  background:
+    var(--screws), var(--tex-grain), radial-gradient(140% 90% at 30% 0%, rgba(255, 255, 255, 0.35), transparent 60%),
+    linear-gradient(180deg, var(--plate-hi), var(--plate) 40%, color-mix(in srgb, var(--plate) 88%, #6b5a3a));
+}
+
+.plugin-window.skin-rack {
+  background:
+    radial-gradient(ellipse 5px 9px at 11px 34px, #000 0 4px, transparent 5px),
+    radial-gradient(ellipse 5px 9px at 11px calc(100% - 34px), #000 0 4px, transparent 5px),
+    radial-gradient(ellipse 5px 9px at calc(100% - 11px) 34px, #000 0 4px, transparent 5px),
+    radial-gradient(ellipse 5px 9px at calc(100% - 11px) calc(100% - 34px), #000 0 4px, transparent 5px),
+    var(--tex-brushed),
+    linear-gradient(90deg, #3a3c3f 0 22px, transparent 22px calc(100% - 22px), #3a3c3f calc(100% - 22px)),
+    linear-gradient(180deg, #232427, var(--plate) 30%, #050505);
+}
+
+.plugin-window.skin-amp {
+  background:
+    var(--tex-tolex), repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.02) 0 2px, transparent 2px 5px),
+    var(--plate);
+}
+
+.plugin-window.skin-amp.cab-wood,
+.plugin-window.skin-wood {
+  background:
+    var(--tex-wood), linear-gradient(90deg, var(--plate-lo), var(--plate) 30%, var(--plate-hi) 60%, var(--plate));
+}
+
+.plugin-window.skin-wood .plugin-body {
+  background: var(--tex-brushed), linear-gradient(180deg, #e3e6e8, #b9bec1);
+}
+
+.plugin-window.skin-amp .face {
+  background:
+    var(--tex-brushed),
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--panel) 80%, white),
+      var(--panel) 50%,
+      color-mix(in srgb, var(--panel) 80%, black)
+    );
+}
+
+/* ======== instruments' fronts ======== */
+.plugin-window.instrument .front {
+  display: flex;
+  justify-content: center;
+  margin: 14px 20px 0;
+}
+
+/* a model's nameplate: its name set as a maker would */
+.plugin-window.instrument .badge {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 18px;
+  border-radius: 6px;
+}
+
+.plugin-window.instrument .badge span {
+  color: var(--ink);
+  font: italic 900 30px / 1 var(--font);
+  letter-spacing: -0.02em;
+}
+
+/* an analog synth: walnut cheeks, a black panel, an orange stripe under its name */
+.plugin-window.skin-analog {
+  --ink: #f1ece2;
+  --ink-2: rgba(241, 236, 226, 0.7);
+  --ink-3: rgba(241, 236, 226, 0.42);
+  border-radius: 10px;
+  padding: 0 26px;
+  background:
+    linear-gradient(90deg, transparent 26px, var(--plate) 26px calc(100% - 26px), transparent calc(100% - 26px)),
+    var(--tex-wood), linear-gradient(90deg, #3a2414, #6b4426 50%, #3a2414);
+  box-shadow:
+    inset 26px 0 0 -25px rgba(255, 255, 255, 0.25),
+    inset -26px 0 0 -25px rgba(255, 255, 255, 0.25),
+    var(--shadow);
+}
+
+.plugin-window.skin-analog .plugin-body,
+.plugin-window.skin-analog header {
+  background: var(--tex-grain), linear-gradient(180deg, #1d1d1d, var(--plate));
+}
+
+.plugin-window.skin-analog .badge {
+  border-bottom: 3px solid var(--lamp);
+  border-radius: 0;
+}
+
+/* a tonewheel organ: a walnut cabinet, drawbars, reverse-colored preset keys */
+.plugin-window.skin-organ {
+  --ink: #f3e7cf;
+  --ink-2: rgba(243, 231, 207, 0.72);
+  --ink-3: rgba(243, 231, 207, 0.44);
+  border-radius: 10px;
+  background: var(--tex-wood), linear-gradient(180deg, #5a3620, var(--plate) 40%, #24150b);
+}
+
+.drawbars {
+  display: flex;
+  align-items: flex-start;
+  gap: 18px;
+  padding: 12px 18px 14px;
+  border-radius: 8px;
+  background: var(--tex-grain), linear-gradient(180deg, #1b120b, #0f0a06);
+  box-shadow:
+    inset 0 2px 12px rgba(0, 0, 0, 0.9),
+    0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.drawbars .drawbar-presets {
+  display: flex;
+  align-self: center;
+}
+
+.preset-key {
+  flex: none;
+  width: 15px;
+  min-width: 0;
+  height: 64px;
+  margin: 0 -1px;
+  padding: 0;
+  border: 1px solid #000;
+  border-radius: 0 0 3px 3px;
+  background: linear-gradient(180deg, #2a2a2a, #0b0b0b);
+  box-shadow: inset 0 -3px 0 rgba(255, 255, 255, 0.08);
+  cursor: pointer;
+}
+
+.preset-key.sharp {
+  position: relative;
+  z-index: 1;
+  width: 11px;
+  height: 40px;
+  margin: 0 -6px;
+  background: linear-gradient(180deg, #f6f1e4, #cfc8b6);
+}
+
+.preset-key.on {
+  box-shadow:
+    inset 0 -3px 0 var(--lamp),
+    0 0 10px rgba(var(--lamp-rgb), 0.6);
+  transform: translateY(2px);
+}
+
+.drawbars .drawbar-row {
+  display: flex;
+  gap: 8px;
+}
+
+.drawbar-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 22px;
+  gap: 4px;
+}
+
+.drawbar-slot .footage {
+  color: var(--ink-2);
+  font: 700 9px var(--font);
+}
+
+.drawbar-slot .drawbar {
+  position: relative;
+  display: block;
+  width: 12px;
+  border-radius: 0 0 2px 2px;
+  background: repeating-linear-gradient(180deg, transparent 0 8px, rgba(0, 0, 0, 0.35) 8px 9px);
+  transition: height 0.2s;
+}
+
+.drawbar.brown {
+  background-color: #6b3b1c;
+}
+
+.drawbar.white {
+  background-color: #ece6d6;
+}
+
+.drawbar.black {
+  background-color: #1a1a1a;
+  box-shadow: inset 0 0 0 1px #3a3a3a;
+}
+
+.drawbar-slot .drawbar img {
+  position: absolute;
+  bottom: -15px;
+  left: -8px;
+  width: 28px;
+  height: 23px;
+  pointer-events: none;
+}
+
+.drawbar-slot .drawbar-value {
+  margin-top: 12px;
+  color: var(--lamp);
+  font: 700 11px var(--mono);
+}
+
+.plugin-window.skin-organ .plate-key {
+  min-width: 46px;
+  padding: 10px 6px 7px;
+  border-radius: 2px 2px 6px 6px;
+  color: #2b1d10;
+  background: linear-gradient(180deg, #fbf6e8, #dcd2bb);
+}
+
+.plugin-window.skin-organ .plate-key.on {
+  color: #2b1d10;
+  background: linear-gradient(180deg, #e7ddc5, #c7bc9f);
+  box-shadow:
+    inset 0 2px 4px rgba(0, 0, 0, 0.35),
+    0 0 0 1px #000;
+}
+
+/* an electric piano: tolex above, a chrome fascia for its controls */
+.plugin-window.skin-ep {
+  border-radius: 10px;
+  background: var(--tex-tolex), linear-gradient(180deg, var(--plate-hi), var(--plate));
+}
+
+.plugin-window.skin-ep .badge span {
+  font-style: italic;
+  font-weight: 800;
+}
+
+.plugin-window.skin-ep .badge::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at 40% 35%,
+    #fff 0 10%,
+    var(--lamp) 45%,
+    color-mix(in srgb, var(--lamp) 50%, black)
+  );
+  box-shadow: 0 0 12px var(--lamp);
+}
+
+/* an FM synth: brown-grey plastic, a band of two stripes, a lit display */
+.plugin-window.skin-digital {
+  border-radius: 8px;
+  background: var(--tex-grain), linear-gradient(180deg, var(--plate-hi), var(--plate) 40%, var(--plate-lo));
+}
+
+.plugin-window.skin-digital header {
+  border-bottom: 0;
+  box-shadow:
+    0 3px 0 #a8442c,
+    0 6px 0 #c98a3a,
+    0 7px 0 rgba(0, 0, 0, 0.4);
+}
+
+.plugin-window.skin-digital .front {
+  margin-top: 22px;
+}
+
+.fm-lcd .lcd-glass {
+  fill: color-mix(in srgb, var(--lamp) 12%, #050805);
+  stroke: #000;
+  stroke-width: 3;
+}
+
+.fm-lcd text {
+  fill: var(--lamp);
+  font-family: var(--mono);
+  filter: drop-shadow(0 0 3px rgba(var(--lamp-rgb), 0.6));
+}
+
+.fm-lcd .lcd-big {
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.fm-lcd .lcd-small {
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+}
+
+.fm-lcd .dim {
+  opacity: 0.55;
+}
+
+.fm-lcd .lcd-env {
+  fill: rgba(var(--lamp-rgb), 0.08);
+  stroke: var(--lamp);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 0 4px var(--lamp));
+}
+
+.fm-lcd .lcd-dot {
+  fill: var(--lamp);
+}
+
+/* a drum machine: brushed metal over a dark lower half, a row of colored steps */
+.plugin-window.skin-machine {
+  border-radius: 8px;
+  background:
+    var(--tex-brushed), linear-gradient(180deg, #cfd2d4 0, #a9adb0 150px, var(--plate) 150px, var(--plate-lo));
+}
+
+.plugin-window.skin-machine header .name {
+  color: #1b1b1b;
+}
+
+.plugin-window.skin-machine header .name small,
+.plugin-window.skin-machine header .owner-name,
+.plugin-window.skin-machine header .btn.ghost {
+  color: rgba(27, 27, 27, 0.6);
+}
+
+@keyframes step-chase {
+  0%,
+  6% {
+    background: #ff2a1a;
+    box-shadow: 0 0 8px #ff2a1a;
+  }
+  6.25%,
+  100% {
+    background: #3a0d0a;
+    box-shadow: none;
+  }
+}
+
+/* a choir: a dark nave, an arched window lit warm */
+.plugin-window.skin-choir {
+  border-radius: 14px;
+  background:
+    radial-gradient(70% 50% at 50% 18%, rgba(var(--lamp-rgb), 0.22), transparent 70%), var(--tex-grain),
+    linear-gradient(180deg, #3a1520, var(--plate) 50%, #12060a);
+}
+
+@keyframes flicker {
+  0% {
+    transform: scale(1, 1);
+    opacity: 0.9;
+  }
+  50% {
+    transform: scale(0.85, 1.1);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1.05, 0.92);
+    opacity: 0.85;
+  }
+}
+
+/* struck percussion: dark, a bronze sheen, a gong */
+.plugin-window.skin-bronze {
+  border-radius: 12px;
+  background:
+    radial-gradient(80% 50% at 50% 10%, rgba(var(--lamp-rgb), 0.18), transparent 70%), var(--tex-grain),
+    linear-gradient(180deg, #2a2016, var(--plate) 60%, #080604);
+}
+
+.gong .shimmer {
+  animation: gong-shimmer 3s ease-in-out infinite;
+}
+
+@keyframes gong-shimmer {
+  0%,
+  100% {
+    transform: rotate(0deg) scale(1);
+  }
+  50% {
+    transform: rotate(1.5deg) scale(1.01);
+  }
+}
+
+/* world instruments: maple, a carved rosette */
+.plugin-window.instrument.skin-wood .plugin-body {
+  background: var(--tex-wood), linear-gradient(180deg, #e8c99a, #cfa36a);
+}
+
+/* the pads' and drones' glow: a morphing wave, a drifting field */
+
+@keyframes drift {
+  to {
+    transform: translateX(var(--period));
+  }
+}
+
+@keyframes float {
+  to {
+    transform: translate(40px, 18px) scale(1.2);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gong .shimmer {
+    animation: none;
+  }
+}
+
+/* ======== hardware grade: skirted knobs, printed ranges, LED ladders, the bar along the foot ======== */
+
+.knob-face .skirt-tick {
+  stroke: #3a3a38;
+  stroke-width: 1;
+}
+
+.knob-face .skirt-num {
+  fill: #2a2a28;
+  font-family: var(--font);
+  font-weight: 700;
+}
+
+.knob-face .skirt-num.on {
+  fill: #b8261b;
+}
+
+.knob-face .skirt-pointer {
+  stroke: #f2f2f2;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+}
+
+.knob-dial {
+  position: relative;
+  display: inline-flex;
+}
+
+.knob-range {
+  position: absolute;
+  right: -2px;
+  bottom: 0;
+  left: -2px;
+  display: none;
+  justify-content: space-between;
+  color: var(--ink-3);
+  font: 650 8px var(--font);
+  pointer-events: none;
+}
+
+.skin-plate .knob-range,
+.skin-rack .knob-range,
+.skin-industrial .knob-range,
+.skin-cream .knob-range,
+.skin-analog .knob-range,
+.skin-ep .knob-range,
+.skin-digital .knob-range,
+.skin-machine .knob-range {
+  display: flex;
+}
+
+.pro-row {
+  display: flex;
+  align-items: stretch;
+}
+
+.pro-main {
+  flex: 1;
+  min-width: 0;
+}
+
+/* an LED ladder down the side: the strip's level, held at its peak */
+.led-ladder {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 46px;
+  margin: 14px 14px 8px 0;
+  padding: 8px 4px;
+  border-radius: 6px;
+  background: #121315;
+  box-shadow:
+    inset 0 2px 8px rgba(0, 0, 0, 0.8),
+    0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.ladder-label {
+  color: #c9ced4;
+  font: 800 8.5px var(--font);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.ladder-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  gap: 3px;
+  min-height: 150px;
+  padding-left: 14px;
+}
+
+.ladder-marks {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 12px;
+}
+
+.ladder-marks span {
+  position: absolute;
+  left: 0;
+  color: #8a9096;
+  font: 600 7px var(--font);
+  transform: translateY(-50%);
+}
+
+.ladder-col {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 8px;
+}
+
+.ladder-col i {
+  flex: 1;
+  border-radius: 1px;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.ladder-col i.on {
+  background: #33d1b0;
+  box-shadow: 0 0 4px rgba(51, 209, 176, 0.7);
+}
+
+.ladder-col i.warm.on {
+  background: #ffae2e;
+  box-shadow: 0 0 4px rgba(255, 174, 46, 0.7);
+}
+
+.ladder-col i.hot.on {
+  background: #ff3b30;
+  box-shadow: 0 0 5px rgba(255, 59, 48, 0.8);
+}
+
+/* the bar along the foot: the presets, the strip, the mark */
+.pro-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 36px;
+  margin-top: 10px;
+  padding: 0 14px;
+  border-top: 1px solid rgba(0, 0, 0, 0.6);
+  color: #c9ced4;
+  font-size: 11px;
+  background: linear-gradient(180deg, #1d1f22, #141517);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.pro-step {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  color: #9aa1a8;
+  background: none;
+  cursor: pointer;
+}
+
+.pro-step:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.plugin-window.panel .pro-bar .btn:not(.icon) {
+  height: 24px;
+  color: #8fe3ff;
+  font-size: 11.5px;
+  background: rgba(0, 0, 0, 0.4);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+}
+
+.pro-owner {
+  color: #7d848c;
+}
+
+.pro-mark {
+  margin-left: auto;
+  color: #7d848c;
+  font: 800 9px var(--font);
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+}
+
+.pro-mark b {
+  color: #4d5258;
+}
+
+/* gain reduction in lights: lit from the right */
+.gr-leds {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.gr-nums,
+.gr-row {
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  gap: 4px;
+}
+
+.gr-nums span {
+  color: #e9e9e9;
+  font: 800 10px var(--font);
+  text-align: center;
+}
+
+.gr-row i {
+  justify-self: center;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 40% 35%, #4a4a4a, #151515);
+  box-shadow: 0 0 0 1px #000;
+}
+
+.gr-row i.on {
+  background: radial-gradient(circle at 40% 35%, #fff 0 10%, #7dff5a 45%, #2a8a1a);
+  box-shadow:
+    0 0 8px #7dff5a,
+    0 0 0 1px #000;
+}
+
+.gr-row i:nth-child(-n + 5).on {
+  background: radial-gradient(circle at 40% 35%, #fff 0 10%, #ffe14a 45%, #a88a00);
+  box-shadow:
+    0 0 8px #ffe14a,
+    0 0 0 1px #000;
+}
+
+.gr-label {
+  margin-top: 2px;
+  color: #f2f2f2;
+  font: 800 11px var(--font);
+  letter-spacing: 0.08em;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+/* the Bus Compressor: level left, the needle in the middle, filter, mix and fade right */
+.bus-face {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 16px;
+  align-items: start;
+  padding: 16px 12px 6px;
+}
+
+.bus-side {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+
+.bus-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.bus-meter {
+  overflow: hidden;
+  border: 3px solid #0d0d0e;
+  border-radius: 6px;
+  background: var(--glass);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.1),
+    0 6px 14px rgba(0, 0, 0, 0.5);
+}
+
+.label-bar {
+  padding: 3px 34px;
+  border-radius: 2px;
+  color: #f0f0f0;
+  font: 800 10.5px var(--font);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  background: linear-gradient(180deg, #5d6065, #3e4146);
+  box-shadow:
+    0 1px 0 #000,
+    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+.bus-steps {
+  display: flex;
+  align-items: flex-end;
+  gap: 18px;
+}
+
+.bus-fade {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+/* ======== instruments on a stage: a quiet page, the instrument drawn on its backdrop, fine knobs ======== */
+.plugin-window.panel.stage-layout {
+  --ink: #2a2622;
+  --ink-2: rgba(42, 38, 34, 0.7);
+  --ink-3: rgba(42, 38, 34, 0.45);
+  border-radius: 10px;
+  color: var(--ink);
+  background: var(--tex-grain), #f4f1ea;
+}
+
+.plugin-window.panel.stage-layout header {
+  border-bottom: 0;
+  box-shadow: none;
+}
+
+.plugin-window.panel.stage-layout header {
+  height: 76px;
+  padding-left: 120px;
+}
+
+.plugin-window.panel.stage-layout header .name {
+  align-items: center;
+  gap: 4px;
+  color: var(--ink);
+  font: 300 28px / 1.05 var(--font);
+  letter-spacing: 0.06em;
+  text-align: center;
+}
+
+.plugin-window.panel.stage-layout header .name small {
+  color: var(--ink-2);
+  font: 500 10px var(--font);
+  letter-spacing: 0.32em;
+}
+
+.plugin-window.panel.stage-layout header .owner-name,
+.plugin-window.panel.stage-layout header .btn.ghost {
+  color: var(--ink-2);
+}
+
+.stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 250px;
+  padding: 18px 20px;
+  background:
+    radial-gradient(60% 70% at 50% 38%, color-mix(in srgb, var(--backdrop) 82%, white), transparent 70%),
+    linear-gradient(180deg, var(--backdrop), color-mix(in srgb, var(--backdrop) 80%, black));
+  box-shadow:
+    inset 0 1px 0 rgba(0, 0, 0, 0.12),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.12);
+}
+
+.stage .scene {
+  overflow: visible;
+}
+
+.stage-lcd {
+  margin-top: 6px;
+}
+
+.stage-drawbars {
+  display: flex;
+  justify-content: center;
+  padding: 14px 0 0;
+}
+
+.inst-controls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px 22px;
+  padding: 18px 20px 20px;
+}
+
+.plugin-window.panel.stage-layout .knob .knob-label {
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  text-transform: none;
+}
+
+.plugin-window.panel.stage-layout .knob .knob-value {
+  color: var(--ink-2);
+  font-weight: 500;
+}
+
+.knob-face .line-arc {
+  fill: none;
+  stroke: var(--ink-3);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.knob-face .line-pointer {
+  stroke: var(--ink);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+
+.plugin-window.panel.stage-layout .pills {
+  background: rgba(0, 0, 0, 0.06);
+}
+
+.plugin-window.panel.stage-layout .pill.on {
+  color: #fff;
+  background: var(--ink);
+  box-shadow: none;
+}
+
+.plugin-window.panel.stage-layout .switch {
+  background: rgba(0, 0, 0, 0.12);
+}
+
+.plugin-window.panel.stage-layout .switch.on {
+  background: var(--ink);
+  box-shadow: none;
+}
+
+.plugin-window.panel.stage-layout .plate-readout {
+  color: var(--ink);
+  text-shadow: none;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.06);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+}
+
+/* ======== professional grade: every plugin's own layout, in sections, as strips and faceplates are ======== */
+
+/* the header: its name as a maker prints it, a small power key, quiet buttons */
+.plugin-window.panel:not(.instrument) header {
+  height: 46px;
+  padding: 0 12px 0 14px;
+  gap: 10px;
+}
+
+.plugin-window.panel:not(.instrument) header .btn.power {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  color: rgba(255, 255, 255, 0.42);
+  background: radial-gradient(circle at 50% 30%, #45464a, #17181a 72%);
+  box-shadow:
+    0 0 0 1px #000,
+    0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.plugin-window.panel:not(.instrument) header .btn.power.on {
+  color: var(--lamp);
+  background: radial-gradient(circle at 50% 30%, #45464a, #17181a 72%);
+  box-shadow:
+    0 0 0 1px #000,
+    0 0 0 3px rgba(var(--lamp-rgb), 0.16);
+}
+
+.plugin-window.panel:not(.instrument) header .btn.power svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* displays: near-black glass in a thin bezel; only what they draw is lit */
+.plugin-window.panel:not(.instrument) .display {
+  margin: 12px 14px 0;
+  border: 1px solid #000;
+  border-radius: 4px;
+  background: var(--glass);
+  box-shadow:
+    inset 0 1px 8px rgba(0, 0, 0, 0.85),
+    0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.plugin-window.panel:not(.instrument) .display::after {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.035), transparent 35%);
+}
+
+/* the sections: each its name over its rows, the rows centered, a control to a cell */
+.pl-layout {
+  padding: 12px 14px 4px;
+}
+
+.pl-secs {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.pl-secs.pl-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr));
+}
+
+.pl-foot {
+  margin-top: 8px;
+}
+
+.pl-sec {
+  display: flex;
+  flex-direction: column;
+  flex-basis: auto;
+  min-width: 0;
+}
+
+.pl-title {
+  margin: 0;
+}
+
+.pl-rows {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  padding: 10px 8px 12px;
+}
+
+.pl-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 8px;
+}
+
+.pl-cell {
+  display: flex;
+  justify-content: center;
+  min-width: 70px;
+}
+
+.pl-cell.dim {
+  opacity: 0.36;
+}
+
+/* a control's name over it, its value under it */
+.pl-layout .knob {
+  gap: 4px;
+}
+
+.pl-layout .knob .knob-label {
+  order: -1;
+  max-width: 84px;
+  line-height: 1.25;
+  text-align: center;
+  white-space: normal;
+}
+
+/* an EQ's bands and its output side by side */
+.eq-strip {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  margin: 12px 14px 0;
+}
+
+.plugin-window.panel .eq-strip .eq-bands,
+.plugin-window.panel .eq-strip .studio-bands,
+.plugin-window.panel .eq-strip .peq-bands {
+  flex: 1;
+  margin: 0;
+}
+
+.eq-strip .pl-layout {
+  display: flex;
+  padding: 0;
+}
+
+.eq-strip .pl-secs,
+.eq-strip .pl-sec {
+  flex: 1;
+}
+
+/* ---- a channel strip: charcoal, its sections inset with a name bar, colored caps, values in a window ---- */
+.plugin-window.skin-console {
+  --cap: #8d9196;
+  border-color: #0b0b0c;
+  border-radius: 6px;
+  background: var(--tex-grain), linear-gradient(180deg, var(--plate-hi), var(--plate) 70px, var(--plate-lo));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    var(--shadow);
+}
+
+.plugin-window.skin-console header {
+  border-bottom: 1px solid #0f1011;
+  background: linear-gradient(180deg, #2c2d30, #232427);
+  box-shadow: none;
+}
+
+.plugin-window.skin-console header .name {
+  color: #f2f2f2;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+}
+
+.plugin-window.skin-console .pl-sec,
+.plugin-window.skin-console .eq-band,
+.plugin-window.skin-console .peq-band {
+  border: 1px solid #141516;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.13);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.plugin-window.skin-console .pl-title {
+  padding: 4px 8px;
+  border-bottom: 1px solid #0d0e0f;
+  border-radius: 2px 2px 0 0;
+  color: #dcdcdc;
+  font: 750 9.5px / 12px var(--font);
+  letter-spacing: 0.16em;
+  text-align: center;
+  text-transform: uppercase;
+  background: linear-gradient(180deg, #232426, #1a1b1d);
+}
+
+.plugin-window.skin-console .knob .knob-label {
+  color: #e6e6e6;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
+
+.plugin-window.skin-console .knob .knob-value,
+.plugin-window.skin-rack .knob .knob-value {
+  min-width: 52px;
+  padding: 0 6px;
+  border-radius: 2px;
+  color: #f2f2f2;
+  font: 600 10.5px / 16px var(--font);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  text-shadow: none;
+  background: #141516;
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.85),
+    0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.knob-face .console-tick {
+  stroke: rgba(var(--ink-rgb), 0.55);
+  stroke-width: 1.1;
+}
+
+.knob-face .console-cap {
+  fill: var(--cap, #8d9196);
+  mix-blend-mode: multiply;
+}
+
+.knob-face .console-pointer {
+  stroke: #fff;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+}
+
+.knob-face .console-pointer.dark {
+  stroke: #141414;
+}
+
+/* the console's EQ bands: a column each, its name in a bar */
+.plugin-window.skin-console .eq-bands,
+.plugin-window.skin-console .studio-bands,
+.plugin-window.skin-console .peq-bands {
+  gap: 6px;
+  margin: 12px 14px 0;
+  padding: 0;
+}
+
+.plugin-window.skin-console .eq-band > .label,
+.plugin-window.skin-console .studio-band-name {
+  align-self: stretch;
+  margin: 0 0 4px;
+  padding: 3px 4px;
+  border-bottom: 1px solid #0d0e0f;
+  color: #dcdcdc;
+  font-size: 8.5px;
+  letter-spacing: 0.12em;
+  text-align: center;
+  background: linear-gradient(180deg, #232426, #1a1b1d);
+}
+
+/* ---- a modern channel: graphite, sections parted by fine rules, matte knobs with a lit track ---- */
+.plugin-window.skin-studio {
+  border-color: #0a0a0b;
+  border-radius: 8px;
+  background: var(--tex-grain), linear-gradient(180deg, var(--plate-hi), var(--plate) 80px, var(--plate-lo));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    var(--shadow);
+}
+
+.plugin-window.skin-studio header {
+  border-bottom: 1px solid rgba(0, 0, 0, 0.45);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.plugin-window.skin-studio header .name {
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  text-transform: none;
+}
+
+.plugin-window.skin-studio header .name small {
+  font-size: 9px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+.plugin-window.skin-studio .pl-secs:not(.pl-grid) {
+  gap: 0;
+}
+
+.plugin-window.skin-studio .pl-secs:not(.pl-grid) > .pl-sec + .pl-sec {
+  border-left: 1px solid rgba(0, 0, 0, 0.42);
+  box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.05);
+}
+
+.plugin-window.skin-studio .pl-grid .pl-sec {
+  border: 1px solid rgba(0, 0, 0, 0.36);
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.07);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.plugin-window.skin-studio .pl-foot {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(0, 0, 0, 0.42);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.plugin-window.skin-studio .pl-title {
+  padding-top: 4px;
+  color: var(--ink-3);
+  font: 750 9px / 14px var(--font);
+  letter-spacing: 0.2em;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.plugin-window.skin-studio .knob .knob-label {
+  color: var(--ink-2);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.plugin-window.skin-studio .knob .knob-value {
+  color: var(--ink);
+  font: 600 11px / 15px var(--font);
+  font-variant-numeric: tabular-nums;
+}
+
+.knob-face .xs-track {
+  fill: none;
+  stroke: rgba(0, 0, 0, 0.55);
+  stroke-width: 2.5;
+}
+
+.ink-dark .knob-face .xs-track {
+  stroke: rgba(0, 0, 0, 0.16);
+}
+
+.knob-face .xs-arc {
+  fill: none;
+  stroke: var(--lamp);
+  stroke-width: 2.5;
+}
+
+.knob-face .xs-end {
+  fill: var(--lamp);
+}
+
+.knob-face .xs-pointer {
+  stroke: #ededed;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+}
+
+.plugin-window.skin-studio .plate-readout {
+  border: 1px solid rgba(0, 0, 0, 0.6);
+  border-radius: 3px;
+  color: var(--ink);
+  text-shadow: none;
+  background: rgba(0, 0, 0, 0.22);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+.plugin-window.skin-studio.ink-dark .plate-readout {
+  border-color: rgba(0, 0, 0, 0.25);
+  background: rgba(255, 255, 255, 0.55);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+
+/* a light modern panel (a limiter's, an image's, a MIDI tool's): the displays stay dark */
+.plugin-window.skin-studio.ink-dark header {
+  border-bottom-color: rgba(0, 0, 0, 0.18);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.6);
+}
+
+.plugin-window.skin-studio.ink-dark .pl-secs:not(.pl-grid) > .pl-sec + .pl-sec {
+  border-left-color: rgba(0, 0, 0, 0.14);
+  box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.55);
+}
+
+.plugin-window.skin-studio.ink-dark .pl-foot {
+  border-top-color: rgba(0, 0, 0, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+
+.plugin-window.skin-studio.ink-dark .knob-face .xs-pointer {
+  stroke: #f4f4f4;
+}
+
+.plugin-window.ink-dark .knob-face .xs-arc {
+  stroke: var(--lamp-deep);
+}
+
+.plugin-window.ink-dark .knob-face .xs-end {
+  fill: var(--lamp-deep);
+}
+
+/* ---- square keys, their names on them, lit when in ---- */
+.sq-one,
+.sq-group {
+  justify-content: center;
+}
+
+.sq-one {
+  align-self: center;
+}
+
+.sq-row {
+  display: flex;
+  gap: 3px;
+}
+
+.sq-key {
+  min-width: 36px;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 3px;
+  color: #d9d9d9;
+  font: 750 9px / 24px var(--font);
+  letter-spacing: 0.1em;
+  white-space: nowrap;
+  text-transform: uppercase;
+  background: linear-gradient(180deg, #5a5b5f, #3d3e41);
+  box-shadow:
+    0 0 0 1px #0a0a0b,
+    inset 0 1px 0 rgba(255, 255, 255, 0.17),
+    0 2px 3px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+}
+
+.sq-key:hover {
+  color: #fff;
+}
+
+.sq-key.on {
+  color: #1f1206;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--lamp) 78%, white), var(--lamp));
+  box-shadow:
+    0 0 0 1px #0a0a0b,
+    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+    0 0 9px rgba(var(--lamp-rgb), 0.3);
+}
+
+.ink-dark .sq-key {
+  color: #333;
+  background: linear-gradient(180deg, #fafafa, #d9dadc);
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.3),
+    inset 0 1px 0 #fff,
+    0 1px 2px rgba(0, 0, 0, 0.18);
+}
+
+.ink-dark .sq-key.on {
+  color: #fff;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--lamp-deep) 85%, white), var(--lamp-deep));
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+/* ---- hardware: section names engraved between rules, no boxes ---- */
+.plugin-window:is(.skin-plate, .skin-cream, .skin-rack, .skin-industrial, .skin-wood, .skin-amp) .pl-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-2);
+  font: 800 9.5px / 14px var(--font);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+.plugin-window:is(.skin-plate, .skin-cream, .skin-rack, .skin-industrial, .skin-wood, .skin-amp) .pl-title::before,
+.plugin-window:is(.skin-plate, .skin-cream, .skin-rack, .skin-industrial, .skin-wood, .skin-amp) .pl-title::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: currentColor;
+  opacity: 0.35;
+}
+
+.plugin-window:is(.skin-plate, .skin-cream, .skin-rack, .skin-industrial, .skin-wood) .knob .knob-label {
+  color: var(--ink);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+}
+
+.plugin-window:is(.skin-plate, .skin-cream, .skin-industrial, .skin-wood) .knob .knob-value {
+  color: var(--ink-2);
+  font: 650 10.5px / 15px var(--font);
+}
+
+/* a black rack: values in a red (or amber) window */
+.plugin-window.skin-rack .knob .knob-value {
+  color: var(--lamp);
+  font-family: var(--mono);
+  background: #0a0606;
+}
+
+.plugin-window.skin-rack .display {
+  background: color-mix(in srgb, var(--lamp) 5%, #050505);
+  box-shadow: inset 0 2px 10px rgba(0, 0, 0, 0.9);
+}
+
+/* an amp: its gold (or silver) panel the whole face */
+.plugin-window.skin-amp .pl-layout {
+  margin: 12px 14px 4px;
+  padding: 10px 10px 4px;
+  border-radius: 6px;
+  background:
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.07) 0 1px, transparent 1px 3px),
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--panel) 82%, white),
+      var(--panel) 50%,
+      color-mix(in srgb, var(--panel) 82%, black)
+    );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.5),
+    0 0 0 2px #151515,
+    0 4px 10px rgba(0, 0, 0, 0.5);
+}
+
+.plugin-window.skin-amp .pl-layout .knob .knob-label,
+.plugin-window.skin-amp .pl-layout .pl-title {
+  color: #241d12;
+}
+
+.plugin-window.skin-amp .pl-layout .knob .knob-value {
+  color: rgba(36, 29, 18, 0.7);
+}
+
+/* ---- level ladders: green, then amber, red at the top; no glow ---- */
+.ladder-col i {
+  background: rgba(255, 255, 255, 0.05);
+  box-shadow: none;
+}
+
+.ladder-col i.on {
+  background: linear-gradient(180deg, #74e06a, #3fae3a);
+  box-shadow: none;
+}
+
+.ladder-col i.warm.on {
+  background: linear-gradient(180deg, #ffd25a, #e0a020);
+  box-shadow: none;
+}
+
+.ladder-col i.hot.on {
+  background: linear-gradient(180deg, #ff6a5a, #d8281c);
+  box-shadow: none;
+}
+
+.led-ladder {
+  margin: 12px 14px 8px 0;
+  border: 1px solid #000;
+  border-radius: 4px;
+  background: #101112;
+}
+
+/* the bar along the foot */
+.plugin-window.panel .pro-bar .btn:not(.icon) {
+  color: #e8e8e8;
+}
+
+/* ---- the Punch Compressor: a grid, its keys on one line, each knob under its name ---- */
+.punch-face {
+  padding: 14px 18px 6px;
+}
+
+.punch-top {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr) 74px repeat(3, 82px);
+  grid-template-rows: auto auto;
+  align-items: end;
+  gap: 12px 12px;
+  padding: 14px 16px;
+  border: 1.5px solid rgba(255, 255, 255, 0.28);
+  border-radius: 10px;
+}
+
+.punch-logo {
+  display: flex;
+  flex-direction: column;
+  grid-row: 1 / span 2;
+  grid-column: 1;
+  align-self: center;
+  gap: 4px;
+}
+
+.punch-logo span {
+  color: #fff;
+  font: italic 900 38px / 1 var(--font);
+  letter-spacing: -0.02em;
+}
+
+.punch-logo small {
+  color: #a8a8a8;
+  font: 750 8.5px var(--font);
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+}
+
+.punch-gr {
+  grid-row: 1;
+  grid-column: 2;
+}
+
+.punch-ratio {
+  grid-row: 2;
+  grid-column: 2;
+}
+
+.punch-key-ratio {
+  grid-row: 2;
+  grid-column: 3;
+}
+
+.punch-states {
+  display: flex;
+  grid-row: 1;
+  align-self: start;
+  justify-content: center;
+}
+
+.punch-key {
+  grid-row: 2;
+}
+
+.punch-top .k0 {
+  grid-column: 4;
+}
+
+.punch-top .k1 {
+  grid-column: 5;
+}
+
+.punch-top .k2 {
+  grid-column: 6;
+}
+
+.gr-nums span,
+.gr-label {
+  color: #e6e6e6;
+}
+
+.gr-label {
+  font-size: 9.5px;
+  letter-spacing: 0.18em;
+}
+
+.gr-row i.on {
+  background: radial-gradient(circle at 40% 35%, #fff 0 8%, #74e06a 45%, #2a7a22);
+  box-shadow:
+    0 0 5px rgba(116, 224, 106, 0.8),
+    0 0 0 1px #000;
+}
+
+.gr-row i:nth-child(-n + 5).on {
+  background: radial-gradient(circle at 40% 35%, #fff 0 8%, #ffd25a 45%, #9a7400);
+  box-shadow:
+    0 0 5px rgba(255, 210, 90, 0.8),
+    0 0 0 1px #000;
+}
+
+.ratio-row {
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  gap: 4px;
+}
+
+.ratio-led {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  color: #d4d4d4;
+  font: 750 10px var(--font);
+  background: none;
+  cursor: pointer;
+}
+
+.ratio-led.brick span {
+  font-style: italic;
+}
+
+.ratio-led i,
+.hw-state i,
+.punch-light::before {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 40% 35%, #4a2420, #170a08);
+  box-shadow: 0 0 0 1px #000;
+}
+
+.ratio-led.on i,
+.hw-state.on i {
+  background: radial-gradient(circle at 40% 35%, #fff 0 8%, #ff3b2f 45%, #8a120a);
+  box-shadow:
+    0 0 6px rgba(255, 59, 47, 0.85),
+    0 0 0 1px #000;
+}
+
+.hw-btn {
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid #000;
+  border-radius: 4px;
+  color: #f0f0f0;
+  font: 800 10px var(--font);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  background: linear-gradient(180deg, #5d6065, #36383c);
+  box-shadow:
+    0 2px 0 #0a0a0a,
+    0 4px 6px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  cursor: pointer;
+}
+
+.hw-btn:active {
+  transform: translateY(1px);
+  box-shadow:
+    0 1px 0 #0a0a0a,
+    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+.hw-states {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.hw-state {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0;
+  border: 0;
+  color: #bdbdbd;
+  font: 700 10px var(--font);
+  background: none;
+  cursor: pointer;
+}
+
+.hw-state.on {
+  color: #fff;
+}
+
+.punch-knobs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr) 0.7fr;
+  align-items: start;
+  margin-top: 16px;
+}
+
+.punch-knob {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.punch-name {
+  min-width: 96px;
+  padding: 3px 10px;
+  border-radius: 2px;
+  color: #fff;
+  font: 850 12px / 16px var(--font);
+  letter-spacing: 0.18em;
+  text-align: center;
+  text-transform: uppercase;
+  background: #050505;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.22);
+}
+
+.punch-knob.small .punch-name {
+  min-width: 70px;
+  font-size: 10px;
+}
+
+.punch-sub {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  align-items: center;
+  gap: 0 14px;
+  margin-top: 16px;
+  padding: 10px 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.punch-sub-title {
+  color: #a8a8a8;
+  font: 800 9px var(--font);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+}
+
+.punch-sub-knobs {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-around;
+  gap: 10px;
+}
+
+.punch-sub-knobs.sat {
+  align-items: center;
+}
+
+.punch-lights {
+  display: flex;
+  gap: 10px;
+}
+
+.punch-lights .muted {
+  display: none;
+}
+
+.punch-light {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  color: #bdbdbd;
+  font: 700 9px var(--font);
+}
+
+.punch-light::before {
+  content: "";
+}
+
+.punch-light.on.l0::before {
+  background: radial-gradient(circle at 40% 35%, #fff 0 8%, #74e06a 45%, #2a7a22);
+  box-shadow: 0 0 5px rgba(116, 224, 106, 0.8);
+}
+
+.punch-light.on.l1::before {
+  background: radial-gradient(circle at 40% 35%, #fff 0 8%, #ffd25a 45%, #9a7400);
+  box-shadow: 0 0 5px rgba(255, 210, 90, 0.8);
+}
+
+.punch-light.on.l2::before {
+  background: radial-gradient(circle at 40% 35%, #fff 0 8%, #ff9a3a 45%, #a04a00);
+  box-shadow: 0 0 5px rgba(255, 154, 58, 0.8);
+}
+
+.punch-light.on.l3::before {
+  background: radial-gradient(circle at 40% 35%, #fff 0 8%, #ff3b2f 45%, #8a120a);
+  box-shadow: 0 0 6px rgba(255, 59, 47, 0.85);
+}
+
+/* a phone: the Punch Compressor's grid folds */
+@media (max-width: 700px) {
+  .punch-top {
+    grid-template-columns: repeat(3, 1fr);
+    grid-template-rows: none;
+  }
+
+  .punch-logo {
+    grid-row: 1;
+    grid-column: 1 / -1;
+  }
+
+  .punch-gr {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+
+  .punch-ratio {
+    grid-row: 3;
+    grid-column: 1 / -1;
+  }
+
+  .punch-key-ratio {
+    grid-row: 4;
+    grid-column: 1 / -1;
+  }
+
+  .punch-states {
+    grid-row: 5;
+  }
+
+  .punch-key {
+    grid-row: 6;
+  }
+
+  .punch-top .k0 {
+    grid-column: 1;
+  }
+
+  .punch-top .k1 {
+    grid-column: 2;
+  }
+
+  .punch-top .k2 {
+    grid-column: 3;
+  }
+
+  .punch-knobs {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+  }
+
+  .punch-sub {
+    grid-template-columns: 1fr;
+  }
+
+  .punch-sub-title {
+    writing-mode: horizontal-tb;
+    transform: none;
+  }
+}
+
+/* the displays drawn in SVG (pro-displays.tsx) */
+.pro-display {
+  display: block;
+}
+
+.pro-display .pd-grid {
+  stroke: var(--glass-grid);
+}
+
+.pro-display .pd-box {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.1);
+}
+
+.pro-display .pd-rule {
+  stroke: rgba(255, 255, 255, 0.12);
+}
+
+.pro-display .pd-ref {
+  fill: none;
+  stroke: rgba(var(--lamp-alt-rgb), 0.35);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.pro-display .pd-line {
+  fill: none;
+  stroke: rgb(var(--lamp-light-rgb));
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+}
+
+.pro-display .pd-fill {
+  fill: rgba(var(--lamp-rgb), 0.14);
+}
+
+.pro-display .pd-mark {
+  stroke: rgba(var(--lamp-rgb), 0.5);
+  stroke-dasharray: 2 3;
+}
+
+.pro-display .pd-text {
+  fill: var(--glass-label);
+  font: 600 9.5px var(--font);
+}
+
+/* Passive EQ: each side a framed channel, its name engraved over it; its keys chrome with a lamp */
+.pl-passiveeq .passive-middle {
+  display: flex;
+  justify-content: center;
+  gap: 14px;
+  margin: 10px 0 2px;
+}
+
+.passive-keys {
+  display: flex;
+  gap: 4px;
+}
+
+.passive-key {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 26px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 4px;
+  color: #2a2f33;
+  font: 800 9.5px var(--font);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  background: linear-gradient(180deg, #fbfcfd, #c4cbd0);
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.35),
+    0 2px 0 rgba(0, 0, 0, 0.25),
+    inset 0 1px 0 #fff;
+  cursor: pointer;
+}
+
+.passive-key i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 40% 35%, #6d4a3a, #2a1710);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
+}
+
+.passive-key.on i {
+  background: radial-gradient(
+    circle at 40% 35%,
+    #fff 0 10%,
+    var(--lamp) 45%,
+    color-mix(in srgb, var(--lamp) 50%, black)
+  );
+  box-shadow:
+    0 0 6px rgba(var(--lamp-rgb), 0.8),
+    0 0 0 1px rgba(0, 0, 0, 0.5);
+}
+
+.pl-passiveeq .passive-sides {
+  gap: 10px;
+  margin: 8px 14px 0;
+}
+
+.pl-passiveeq .passive-side {
+  padding: 6px 8px 8px;
+  border: 1px solid rgba(0, 0, 0, 0.22);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.12);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.4),
+    0 1px 0 rgba(0, 0, 0, 0.08);
+}
+
+.pl-passiveeq .passive-side.follows {
+  opacity: 0.75;
+}
+
+.pl-passiveeq .passive-side-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+  font: 850 10px / 16px var(--font);
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+}
+
+.pl-passiveeq .passive-side-head::before,
+.pl-passiveeq .passive-side-head::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: currentColor;
+  opacity: 0.3;
+}
+
+.pl-passiveeq .passive-side-head small {
+  color: var(--ink-3);
+  font-size: 8.5px;
+  letter-spacing: 0.1em;
+}
+
+.pl-passiveeq .passive-band-name {
+  color: var(--ink-2);
+  font: 800 9px var(--font);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+/* ---- instruments: their knobs in named groups under the stage, parted by a fine rule ---- */
+.inst-controls {
+  gap: 0;
+  padding: 14px 16px 18px;
+}
+
+.inst-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 0 18px;
+}
+
+.inst-group + .inst-group {
+  border-left: 1px solid rgba(0, 0, 0, 0.12);
+}
+
+.inst-group-title {
+  color: var(--ink-3);
+  font: 650 9px var(--font);
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+}
+
+.inst-group-knobs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px 18px;
+}
+
+/* the fine-line knob a little more than a line: a pale cap, a soft shadow, its arc in ink */
+
+.knob-face.kf-line {
+  filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.14));
+}
+
+.knob-face .line-arc {
+  stroke: var(--ink-2);
+}
+
+/* a window's pages (a kit's own knobs, its pads): words, the one open underlined */
+.stage-pages {
+  display: flex;
+  gap: 14px;
+}
+
+.stage-pages button {
+  padding: 4px 0;
+  border: 0;
+  border-bottom: 1.5px solid transparent;
+  color: var(--ink-3);
+  font: 650 10px var(--font);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  background: none;
+  cursor: pointer;
+}
+
+.stage-pages button.on {
+  border-bottom-color: var(--ink);
+  color: var(--ink);
+}
+
+/* the Sampler: its modes and its recording's keys over the screen, its slicing under it */
+.sample-modes {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px 0;
+}
+
+.plugin-window.panel .sample-tools {
+  gap: 8px;
+  padding: 10px 14px 0;
+}
+
+.sample-tools-title {
+  color: var(--ink-3);
+  font: 750 9px var(--font);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+.plugin-window.panel .sample-tools .sample-sense {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  color: var(--ink-2);
+  font: 700 9px var(--font);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.plugin-window.panel .sample-tools .sample-sense input {
+  accent-color: var(--lamp);
+}
+
+.sample-wrong {
+  margin: 8px 14px 0;
+  color: #ff8a7a;
+  font-size: 12px;
+}
+
+.sq-key:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* a long name on the stage's header, smaller rather than cut */
+.plugin-window.panel.stage-layout header .name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.plugin-window.panel.stage-layout header .name.long {
+  display: block;
+  font-size: 20px;
+  text-overflow: ellipsis;
+}
+
+.plugin-window.panel.stage-layout header .name.long small {
+  display: block;
+  margin-bottom: 4px;
+}
+
+.plugin-window.panel.stage-layout header .name.longer {
+  font-size: 15px;
+}
+
+/* a group of many knobs (a kit's microphones) wraps inside itself; the groups stay side by side */
+.inst-controls {
+  flex-wrap: nowrap;
+  align-items: stretch;
+}
+
+.inst-group {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+@media (max-width: 600px) {
+  .inst-controls {
+    flex-wrap: wrap;
+  }
+}
+
+/* a kit's pads on its stage page: dark rubber, the one picked lit at its edge, levels in amber */
+.stage-layout .kit-pads {
+  padding: 14px 16px 16px;
+}
+
+.stage-layout .kit-pad {
+  border-color: #0c0c0d;
+  border-radius: 5px;
+  color: #d9d6cf;
+  background: linear-gradient(180deg, #3a3b3e, #26272a);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 2px 3px rgba(0, 0, 0, 0.3);
+}
+
+.stage-layout .kit-pad.on {
+  border-color: #e0802a;
+  background: linear-gradient(180deg, #45403a, #2c2a27);
+  box-shadow:
+    0 0 0 1px rgba(224, 128, 42, 0.6),
+    0 0 10px rgba(224, 128, 42, 0.25);
+}
+
+.stage-layout .kit-pad-level > span {
+  background: linear-gradient(90deg, #b8742a, #f0a44a);
+}
+
+.stage-layout .kit-pad-tag {
+  color: #e8dcc4;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+/* a phone: a plugin's sections one under another, an EQ's output under its bands */
+@media (max-width: 700px) {
+  .pl-secs {
+    flex-wrap: wrap;
+  }
+
+  .pl-secs > .pl-sec {
+    flex: 1 1 100%;
+  }
+
+  .pl-secs.pl-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .plugin-window.skin-studio .pl-secs:not(.pl-grid) > .pl-sec + .pl-sec {
+    border-top: 1px solid rgba(0, 0, 0, 0.42);
+    border-left: 0;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  }
+
+  .eq-strip {
+    flex-wrap: wrap;
+  }
+
+  .pl-row {
+    flex-wrap: wrap;
+  }
+}
+
+/* Console Warmth: its steps and its strips' keys as hardware keys, Drive and Tone each in a framed section */
+.pl-warmth .warmth-steps {
+  padding: 8px 12px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.16);
+}
+
+.pl-warmth .warmth-body .seg {
+  gap: 3px;
+}
+
+.plugin-window.pl-warmth .warmth-body .btn:not(.icon) {
+  height: 28px;
+  border-radius: 3px;
+  color: #d9d6cf;
+  font: 750 10px var(--font);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  text-shadow: none;
+  background: linear-gradient(180deg, #4a4b4f, #313235);
+  box-shadow:
+    0 0 0 1px #0a0a0b,
+    inset 0 1px 0 rgba(255, 255, 255, 0.15),
+    0 2px 3px rgba(0, 0, 0, 0.4);
+}
+
+.plugin-window.pl-warmth .warmth-body .btn.on {
+  color: #1f1206;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--lamp) 78%, white), var(--lamp));
+  box-shadow:
+    0 0 0 1px #0a0a0b,
+    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+    0 0 9px rgba(var(--lamp-rgb), 0.3);
+}
+
+/* a plugin's presets in its header: the one it's on in a dark window, the one before and after */
+.pro-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 0 12px 0 14px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.45);
+  background: rgba(0, 0, 0, 0.14);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.ink-dark .pro-toolbar {
+  border-bottom-color: rgba(0, 0, 0, 0.15);
+  background: rgba(0, 0, 0, 0.05);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+
+.pro-toolbar .sidechain-btn {
+  flex: none;
+  max-width: 190px;
+  height: 26px;
+  margin-left: auto;
+  font-size: 11.5px;
+}
+
+.preset-box {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.preset-box-label {
+  margin-right: 6px;
+  color: var(--ink-3);
+  font: 750 8.5px var(--font);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+.preset-box-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 190px;
+  min-width: 0;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid rgba(0, 0, 0, 0.7);
+  border-radius: 3px;
+  color: rgb(var(--lamp-light-rgb, 232, 220, 196));
+  font: 600 12px var(--font);
+  text-align: left;
+  background: rgba(0, 0, 0, 0.42);
+  box-shadow:
+    inset 0 1px 3px rgba(0, 0, 0, 0.6),
+    0 1px 0 rgba(255, 255, 255, 0.06);
+  cursor: pointer;
+}
+
+.preset-box-name .grow {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preset-box-name.custom {
+  color: var(--ink-2);
+  font-style: italic;
+}
+
+.ink-dark .preset-box-name {
+  border-color: rgba(0, 0, 0, 0.25);
+  color: #1f1f1f;
+  background: rgba(255, 255, 255, 0.6);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.15);
+}
+
+.plugin-window.panel .preset-box .pro-step {
+  color: var(--ink-2);
+}
+
+@media (max-width: 600px) {
+  .preset-box-label {
+    display: none;
+  }
+
+  .preset-box-name {
+    width: 120px;
+  }
+}
+
+/* an instrument rendered in Blender, on its stage like the drawn ones: its floor's shadow fades out
+   before the picture's edge, so no edge shows */
+.stage .scene.render {
+  display: block;
+  height: auto;
+  user-select: none;
+  mask-image: radial-gradient(ellipse 52% 50% at 50% 52%, #000 72%, transparent 100%);
+}
+
+/* buttons on an instrument's light page (a kit's pads): ink on pale, the one chosen dark */
+.plugin-window.panel.stage-layout .plugin-body .btn:not(.icon) {
+  color: var(--ink);
+  text-shadow: none;
+  background: rgba(0, 0, 0, 0.06);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14);
+}
+
+.plugin-window.panel.stage-layout .plugin-body .btn.on,
+.plugin-window.panel.stage-layout .plugin-body .btn[aria-checked="true"] {
+  color: #fff;
+  background: var(--ink);
+  box-shadow: none;
+}
+
+/* (a pad's graphs keep to their column: no display margin from the plugin windows) */
+.plugin-window.panel .display.kit-pad-display {
+  margin: 0;
+}
+
+/* an amp's toolbar sits on its tolex: light lettering there, whatever its panel's ink */
+.plugin-window.skin-amp .pro-toolbar {
+  border-bottom-color: rgba(0, 0, 0, 0.6);
+  background: rgba(0, 0, 0, 0.25);
+}
+
+.plugin-window.skin-amp .pro-toolbar .preset-box-label,
+.plugin-window.skin-amp .pro-toolbar .pro-step {
+  color: rgba(246, 239, 219, 0.7);
+}
+
+/* ---- the rendered parts (plugin-art.tsx, skin-choices.tsx): each picture placed, the moving ones turned ---- */
+.tape-reels,
+.turntable,
+.valve {
+  position: relative;
+  flex: none;
+}
+
+.tape-reels img,
+.turntable img,
+.valve img {
+  position: absolute;
+  display: block;
+  user-select: none;
+  pointer-events: none;
+}
+
+.turntable .plinth {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.turntable .tonearm {
+  transition: transform 0.4s ease;
+}
+
+.valve {
+  width: 90px;
+  height: 150px;
+}
+
+.valve img {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.valve .lit {
+  transition: opacity 0.3s;
+}
+
+/* a bat-handle toggle: its rendered throw, the names beside it */
+.bat-switch img {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 50px;
+  height: 50px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+/* a lamp button: its rendered bezel and lens; lit, the lens takes the lamp's color and glows */
+.plate-lamp {
+  position: relative;
+  width: 30px;
+  height: 30px;
+  background: none;
+}
+
+.plate-lamp img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.plate-lamp .lamp-tint {
+  position: absolute;
+  inset: 24%;
+  border-radius: 50%;
+  background: var(--lamp);
+  mix-blend-mode: multiply;
+  box-shadow: 0 0 10px 2px rgba(var(--lamp-rgb), 0.55);
+  pointer-events: none;
 }

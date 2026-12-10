@@ -81,6 +81,8 @@ import { store } from '../app/store.ts';
 import { instrumentManifest } from '../audio/pack-files.ts';
 import { startDrag, TAP } from './controls.tsx';
 import { alpha, prepare, roundRect } from './frame.ts';
+import { instrumentLook } from './instrument-front.tsx';
+import { PanelContext } from './knob-faces.tsx';
 import { openMenuAt } from './menu.tsx';
 import {
   envPoints,
@@ -771,7 +773,8 @@ export function PrismWindow({
       key={track.id}
       width={width}
       phone={phone}
-      className="prism-window"
+      className={`prism-window panel instrument ${instrumentLook(title, 'prism').className}`}
+      style={instrumentLook(title, 'prism').style}
       label={title}
       onClose={close}
       header={
@@ -794,65 +797,67 @@ export function PrismWindow({
         </>
       }
     >
-      <div className="prism-macros">
-        {defs.map((d) => (
-          <Setting
-            key={d.id}
-            def={d}
-            value={pack ? (params?.[d.id] ?? 0.5) : macroValue(preset, params, d.id)}
-            size={phone ? 50 : 56}
-            onBegin={() => w.begin(d.name)}
-            onEnd={w.end}
-            onChange={(v) => w.live({ [d.id]: v })}
-          />
-        ))}
-      </div>
-      <div className="display prism-display">
-        <Overview
-          p={patch}
-          width={inner - 2}
-          sel={page === 'source' ? sel : -1}
-          media={media}
-          w={w}
-          onSource={(s) => {
-            setSel(s);
-            open('source');
-          }}
-        />
-      </div>
-      <div className="prism-tabs">
-        <div className="seg" role="tablist" aria-label="The patch">
-          {(
-            [
-              ['source', `Source ${sel + 1}`],
-              ['mods', 'Modulators'],
-              ['matrix', 'Matrix'],
-              ['more', 'Filters · Effects'],
-            ] as const
-          ).map(([id, name]) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={page === id}
-              className={`btn${page === id ? ' on' : ''}`}
-              title={page === id ? 'Close the page' : undefined}
-              onClick={() => open(page === id ? null : id)}
-            >
-              {name}
-            </button>
+      <PanelContext.Provider value={instrumentLook(title, 'prism').panel}>
+        <div className="prism-macros">
+          {defs.map((d) => (
+            <Setting
+              key={d.id}
+              def={d}
+              value={pack ? (params?.[d.id] ?? 0.5) : macroValue(preset, params, d.id)}
+              size={phone ? 50 : 56}
+              onBegin={() => w.begin(d.name)}
+              onEnd={w.end}
+              onChange={(v) => w.live({ [d.id]: v })}
+            />
           ))}
         </div>
-      </div>
-      {page === 'source' && <SourcePage p={patch} base={base} s={sel} onSource={setSel} w={w} media={media} />}
-      {page === 'mods' && <ModsPage p={patch} base={base} w={w} width={inner} />}
-      {page === 'matrix' && <MatrixPage p={patch} w={w} width={inner} />}
-      {page === 'more' && <MorePage p={patch} base={base} w={w} />}
-      {!page && (
-        <div className="muted plugin-note">
-          {pack ? 'A whole patch from a pack, with its own partials and samples.' : SYNTH_NOTES[preset]}
+        <div className="display prism-display">
+          <Overview
+            p={patch}
+            width={inner - 2}
+            sel={page === 'source' ? sel : -1}
+            media={media}
+            w={w}
+            onSource={(s) => {
+              setSel(s);
+              open('source');
+            }}
+          />
         </div>
-      )}
+        <div className="prism-tabs">
+          <div className="seg" role="tablist" aria-label="The patch">
+            {(
+              [
+                ['source', `Source ${sel + 1}`],
+                ['mods', 'Modulators'],
+                ['matrix', 'Matrix'],
+                ['more', 'Filters · Effects'],
+              ] as const
+            ).map(([id, name]) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={page === id}
+                className={`btn${page === id ? ' on' : ''}`}
+                title={page === id ? 'Close the page' : undefined}
+                onClick={() => open(page === id ? null : id)}
+              >
+                {name}
+              </button>
+            ))}
+          </div>
+        </div>
+        {page === 'source' && <SourcePage p={patch} base={base} s={sel} onSource={setSel} w={w} media={media} />}
+        {page === 'mods' && <ModsPage p={patch} base={base} w={w} width={inner} />}
+        {page === 'matrix' && <MatrixPage p={patch} w={w} width={inner} />}
+        {page === 'more' && <MorePage p={patch} base={base} w={w} />}
+        {!page && (
+          <div className="muted plugin-note">
+            {pack ? 'A whole patch from a pack, with its own partials and samples.' : SYNTH_NOTES[preset]}
+          </div>
+        )}
+      </PanelContext.Provider>
     </Floating>
   );
 }

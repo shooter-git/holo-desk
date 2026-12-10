@@ -20,13 +20,28 @@ import {
   ANALYZER_POINTS,
   ampCurve,
   autoFilterResponse,
+  BUS_REFERENCE,
+  busReduction,
   cabinetResponse,
   chordNotes,
   chordShape,
   dynEqBand,
   FILTER_ENV_OCTAVES,
   FILTER_LFO_OCTAVES,
+  shaperCurve,
+  shapeSample,
+  TAMER_CUT,
+  TAMER_DROP,
+  TAMER_FREQS,
+  TAMER_LEVEL,
+  TAMER_POINTS,
+  TAPE_ZERO_VU,
+  tamerListen,
+  tapeColorResponse,
+  tapeHarmonics,
   VOCODER_MAX,
+  vinylCharacter,
+  vinylHeadroom,
 } from '@holo/engine';
 import {
   ANALYZER_TILTS,
@@ -40,19 +55,15 @@ import {
   sidechainOf,
 } from '@holo/session';
 import { ChevronDown } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { apply, beginGesture, endGesture, gestureChange } from '../app/actions.ts';
 import { engine } from '../audio/engine.ts';
 import { startDrag } from './controls.tsx';
 import { prepare, useFrame } from './frame.ts';
 import { openMenuAt } from './menu.tsx';
+import { glass } from './plugin-look.ts';
 
-const LCD = '#07090b';
-const GRID = 'rgba(255,255,255,0.06)';
-const LABEL = '#4f7d8c';
 const FONT = '600 9.5px Inter Variable, system-ui, sans-serif';
-const CYAN = '120,214,255';
-const AMBER = '255,176,92';
 const GREEN = '126,224,138';
 const RED = '255,122,122';
 /** A band's color, low to high. */
@@ -68,24 +79,26 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
 
 /** The display's dark face, with its frequency lines and their names. */
 function freqFace(ctx: CanvasRenderingContext2D, width: number, h: number): void {
-  ctx.fillStyle = LCD;
+  ctx.fillStyle = glass(ctx).lcd;
   ctx.fillRect(0, 0, width, h);
   ctx.lineWidth = 1;
-  ctx.strokeStyle = GRID;
+  ctx.strokeStyle = glass(ctx).grid;
   for (const f of [50, 100, 200, 500, 1000, 2000, 5000, 10000]) {
     ctx.beginPath();
     ctx.moveTo(Math.round(fx(f, width)) + 0.5, 0);
     ctx.lineTo(Math.round(fx(f, width)) + 0.5, h);
     ctx.stroke();
   }
-  ctx.fillStyle = LABEL;
+  ctx.fillStyle = glass(ctx).label;
   ctx.font = FONT;
   for (const [f, label] of [
     [100, '100'],
     [1000, '1k'],
     [10000, '10k'],
-  ] as const)
-    ctx.fillText(label, fx(f, width) + 3, h - 4);
+  ] as const) {
+    // (on a narrow display, a label that would run off its edge is left out)
+    if (fx(f, width) + 3 + ctx.measureText(label).width <= width - 2) ctx.fillText(label, fx(f, width) + 3, h - 4);
+  }
 }
 
 /** A curve of decibels over FREQS, drawn between `top` dB at the display's top and `bottom` at its foot. */
@@ -205,7 +218,7 @@ export function TunerView({ target, plugin, width }: { target: string; plugin: P
     s.drawn = key;
     const ctx = prepare(ref.current, width, TUNER_H, true);
     if (!ctx) return false;
-    ctx.fillStyle = LCD;
+    ctx.fillStyle = glass(ctx).lcd;
     ctx.fillRect(0, 0, width, TUNER_H);
     const cx = width / 2;
     const cy = TUNER_H + 70;
@@ -224,7 +237,7 @@ export function TunerView({ target, plugin, width }: { target: string; plugin: P
       ctx.stroke();
     }
     ctx.font = FONT;
-    ctx.fillStyle = LABEL;
+    ctx.fillStyle = glass(ctx).label;
     ctx.textAlign = 'center';
     for (const c of [-50, -25, 25, 50]) {
       const a = angle(c);
@@ -241,7 +254,7 @@ export function TunerView({ target, plugin, width }: { target: string; plugin: P
     ctx.arc(cx, cy, radius + 6, angle(-3), angle(3));
     ctx.stroke();
     if (s.note >= 0) {
-      const rgb = tuned ? GREEN : Math.abs(s.cents) < 15 ? AMBER : RED;
+      const rgb = tuned ? GREEN : Math.abs(s.cents) < 15 ? glass(ctx).altRgb : RED;
       const a = angle(s.cents);
       ctx.beginPath();
       ctx.moveTo(cx + Math.cos(a) * (radius + 2), cy + Math.sin(a) * (radius + 2));
@@ -261,14 +274,14 @@ export function TunerView({ target, plugin, width }: { target: string; plugin: P
       ctx.fillStyle = 'rgba(255,255,255,0.75)';
       const off = Math.round(s.cents * 10) / 10;
       ctx.fillText(`${off > 0 ? '+' : off < 0 ? '−' : ''}${Math.abs(off).toFixed(1)} cents`, cx, TUNER_H - 28);
-      ctx.fillStyle = LABEL;
+      ctx.fillStyle = glass(ctx).label;
       ctx.fillText(`${s.hz.toFixed(2)} Hz`, cx, TUNER_H - 10);
     } else {
       ctx.fillStyle = 'rgba(255,255,255,0.22)';
       ctx.font = '700 54px Inter Variable, system-ui, sans-serif';
       ctx.fillText('–', cx, TUNER_H - 52);
       ctx.font = FONT;
-      ctx.fillStyle = LABEL;
+      ctx.fillStyle = glass(ctx).label;
       ctx.fillText('Play one note', cx, TUNER_H - 24);
     }
     ctx.textAlign = 'left';
@@ -319,12 +332,12 @@ export function AnalyzerView({ target, plugin, width }: { target: string; plugin
     const y = (db: number) => ((AN_TOP - clamp(db, AN_FLOOR, AN_TOP)) / (AN_TOP - AN_FLOOR)) * (AN_H - 14);
     ctx.font = FONT;
     for (const d of [0, -20, -40, -60, -80]) {
-      ctx.strokeStyle = d === 0 ? 'rgba(92,184,255,0.25)' : GRID;
+      ctx.strokeStyle = d === 0 ? glass(ctx).zero : glass(ctx).grid;
       ctx.beginPath();
       ctx.moveTo(0, Math.round(y(d)) + 0.5);
       ctx.lineTo(sw, Math.round(y(d)) + 0.5);
       ctx.stroke();
-      ctx.fillStyle = LABEL;
+      ctx.fillStyle = glass(ctx).label;
       ctx.fillText(String(d), 4, y(d) - 3);
     }
     let moving = false;
@@ -345,8 +358,8 @@ export function AnalyzerView({ target, plugin, width }: { target: string; plugin
         ys.push(y(v));
       }
       const fill = ctx.createLinearGradient(0, 0, 0, AN_H);
-      fill.addColorStop(0, `rgba(${CYAN},0.42)`);
-      fill.addColorStop(1, `rgba(${CYAN},0.03)`);
+      fill.addColorStop(0, `rgba(${glass(ctx).lightRgb},0.42)`);
+      fill.addColorStop(1, `rgba(${glass(ctx).lightRgb},0.03)`);
       ctx.beginPath();
       ctx.moveTo(0, AN_H);
       for (let b = 0; b < xs.length; b++) ctx.lineTo(xs[b] as number, ys[b] as number);
@@ -359,7 +372,7 @@ export function AnalyzerView({ target, plugin, width }: { target: string; plugin
         if (b === 0) ctx.moveTo(xs[b] as number, ys[b] as number);
         else ctx.lineTo(xs[b] as number, ys[b] as number);
       }
-      glow(ctx, CYAN, 1.5);
+      glow(ctx, glass(ctx).lightRgb, 1.5);
       if (hold) {
         ctx.beginPath();
         for (let b = 0; b < ANALYZER_BANDS; b++) {
@@ -367,7 +380,7 @@ export function AnalyzerView({ target, plugin, width }: { target: string; plugin
           if (b === 0) ctx.moveTo(xs[b] as number, py);
           else ctx.lineTo(xs[b] as number, py);
         }
-        ctx.strokeStyle = `rgba(${AMBER},0.6)`;
+        ctx.strokeStyle = `rgba(${glass(ctx).altRgb},0.6)`;
         ctx.lineWidth = 1;
         ctx.stroke();
       }
@@ -402,7 +415,7 @@ function drawMeters(
   goal: number,
   h = AN_H,
 ): void {
-  ctx.fillStyle = LCD;
+  ctx.fillStyle = glass(ctx).lcd;
   ctx.fillRect(x0, 0, w, h);
   ctx.font = FONT;
   const read = (i: number) => (scope ? (scope[i] as number) : -120);
@@ -414,14 +427,14 @@ function drawMeters(
     [1, AN_PEAK_R, AN_RMS_R, 'R'],
   ] as const) {
     const y = 10 + k * 13;
-    ctx.fillStyle = LABEL;
+    ctx.fillStyle = glass(ctx).label;
     ctx.fillText(name, x0 + 6, y + 8);
     ctx.fillStyle = 'rgba(255,255,255,0.05)';
     ctx.fillRect(x0 + 18, y, barW, 9);
     const g = ctx.createLinearGradient(x0 + 18, 0, x0 + 18 + barW, 0);
     g.addColorStop(0, `rgba(${GREEN},0.85)`);
     g.addColorStop(0.8, `rgba(${GREEN},0.85)`);
-    g.addColorStop(0.92, `rgba(${AMBER},0.9)`);
+    g.addColorStop(0.92, `rgba(${glass(ctx).altRgb},0.9)`);
     g.addColorStop(1, `rgba(${RED},0.95)`);
     ctx.fillStyle = g;
     ctx.fillRect(x0 + 18, y, barW * lv(read(rms)), 9);
@@ -436,7 +449,7 @@ function drawMeters(
   const ly = 46;
   const lh = 74;
   const ll = (v: number) => ly + lh - clamp((v + 36) / 36, 0, 1) * lh;
-  ctx.fillStyle = LABEL;
+  ctx.fillStyle = glass(ctx).label;
   ctx.fillText('LUFS', x0 + 6, ly - 2);
   const cols = [
     ['Now', AN_MOMENTARY],
@@ -450,9 +463,9 @@ function drawMeters(
     ctx.fillStyle = 'rgba(255,255,255,0.05)';
     ctx.fillRect(cx, ly + 4, colW, lh);
     const over = v > goal + 1;
-    ctx.fillStyle = `rgba(${over ? AMBER : CYAN},${k === 2 ? 0.95 : 0.6})`;
+    ctx.fillStyle = `rgba(${over ? glass(ctx).altRgb : glass(ctx).lightRgb},${k === 2 ? 0.95 : 0.6})`;
     ctx.fillRect(cx, ll(v) + 4, colW, ly + lh - ll(v));
-    ctx.fillStyle = LABEL;
+    ctx.fillStyle = glass(ctx).label;
     ctx.fillText(name, cx, ly + lh + 16);
     ctx.fillStyle = 'rgba(255,255,255,0.85)';
     ctx.font = '600 10.5px JetBrains Mono Variable, ui-monospace, monospace';
@@ -473,7 +486,7 @@ function drawMeters(
   const gcx = gx + gw / 2;
   const gcy = ly + 4 + lh / 2;
   const reach = Math.min(gw, lh) / 2;
-  ctx.strokeStyle = GRID;
+  ctx.strokeStyle = glass(ctx).grid;
   ctx.beginPath();
   ctx.moveTo(gcx - reach, gcy);
   ctx.lineTo(gcx + reach, gcy);
@@ -485,7 +498,7 @@ function drawMeters(
   ctx.lineTo(gcx - reach * 0.7, gcy + reach * 0.7);
   ctx.stroke();
   if (scope) {
-    ctx.fillStyle = `rgba(${CYAN},0.75)`;
+    ctx.fillStyle = `rgba(${glass(ctx).lightRgb},0.75)`;
     for (let p = 0; p < ANALYZER_POINTS; p++) {
       const l = scope[AN_POINTS + p * 2] as number;
       const r = scope[AN_POINTS + p * 2 + 1] as number;
@@ -501,7 +514,7 @@ function drawMeters(
   // true peak, and how alike the two sides are
   const ty = ly + lh + 44;
   const tp = read(AN_TRUE_PEAK);
-  ctx.fillStyle = LABEL;
+  ctx.fillStyle = glass(ctx).label;
   ctx.fillText('True peak', x0 + 6, ty);
   ctx.fillStyle = tp > -1 ? `rgb(${RED})` : 'rgba(255,255,255,0.85)';
   ctx.font = '600 10.5px JetBrains Mono Variable, ui-monospace, monospace';
@@ -510,7 +523,7 @@ function drawMeters(
   ctx.textAlign = 'left';
   ctx.font = FONT;
   const cy2 = ty + 16;
-  ctx.fillStyle = LABEL;
+  ctx.fillStyle = glass(ctx).label;
   ctx.fillText('−1', x0 + 6, cy2 + 8);
   ctx.textAlign = 'right';
   ctx.fillText('+1', x0 + w - 4, cy2 + 8);
@@ -523,7 +536,7 @@ function drawMeters(
   const corr = scope ? (scope[AN_CORRELATION] as number) : 0;
   ctx.fillStyle = `rgb(${corr < -0.05 ? RED : GREEN})`;
   ctx.fillRect(x0 + 24 + (cw / 2) * (1 + corr) - 2, cy2 - 1, 4, 11);
-  ctx.fillStyle = LABEL;
+  ctx.fillStyle = glass(ctx).label;
   ctx.fillText('Stereo: opposite … mono', x0 + 6, cy2 + 24);
 }
 
@@ -824,10 +837,10 @@ export function DeEsserView({ target, plugin, width }: { target: string; plugin:
     ctx.lineTo(width, DS_H);
     ctx.lineTo(0, DS_H);
     ctx.closePath();
-    ctx.fillStyle = `rgba(${AMBER},0.12)`;
+    ctx.fillStyle = `rgba(${glass(ctx).altRgb},0.12)`;
     ctx.fill();
     trace(ctx, heard, width, DS_H, 6, -42);
-    ctx.strokeStyle = `rgba(${AMBER},0.8)`;
+    ctx.strokeStyle = `rgba(${glass(ctx).altRgb},0.8)`;
     ctx.lineWidth = 1.5;
     ctx.stroke();
     // what comes down: the top from a little under it (Split), or everything (Wide)
@@ -841,7 +854,7 @@ export function DeEsserView({ target, plugin, width }: { target: string; plugin:
     ctx.fillStyle = 'rgba(255,255,255,0.05)';
     ctx.fillRect(mx, y(0), 12, y(-60) - y(0));
     const level = scope ? (scope[0] as number) : -120;
-    ctx.fillStyle = `rgba(${level > threshold ? RED : CYAN},0.85)`;
+    ctx.fillStyle = `rgba(${level > threshold ? RED : glass(ctx).lightRgb},0.85)`;
     ctx.fillRect(mx, y(level), 12, y(-60) - y(level));
     ctx.strokeStyle = 'rgba(255,255,255,0.9)';
     ctx.lineWidth = 1.5;
@@ -883,17 +896,17 @@ export function TransientView({ target, plugin, width }: { target: string; plugi
     const g = scope ? (scope[0] as number) : 0;
     history.current[at.current] = g;
     at.current = (at.current + 1) % TS_POINTS;
-    ctx.fillStyle = LCD;
+    ctx.fillStyle = glass(ctx).lcd;
     ctx.fillRect(0, 0, width, TS_H);
     const y = (db: number) => TS_H / 2 - (clamp(db, -18, 18) / 18) * (TS_H / 2 - 8);
     ctx.font = FONT;
     for (const d of [-12, 0, 12]) {
-      ctx.strokeStyle = d === 0 ? 'rgba(92,184,255,0.25)' : GRID;
+      ctx.strokeStyle = d === 0 ? glass(ctx).zero : glass(ctx).grid;
       ctx.beginPath();
       ctx.moveTo(0, Math.round(y(d)) + 0.5);
       ctx.lineTo(width, Math.round(y(d)) + 0.5);
       ctx.stroke();
-      ctx.fillStyle = LABEL;
+      ctx.fillStyle = glass(ctx).label;
       ctx.fillText(d > 0 ? `+${d}` : d < 0 ? `−${-d}` : '0 dB', 4, y(d) - 3);
     }
     let moving = false;
@@ -906,7 +919,7 @@ export function TransientView({ target, plugin, width }: { target: string; plugi
     }
     ctx.lineTo(width, y(0));
     ctx.closePath();
-    ctx.fillStyle = `rgba(${CYAN},0.22)`;
+    ctx.fillStyle = `rgba(${glass(ctx).lightRgb},0.22)`;
     ctx.fill();
     ctx.beginPath();
     for (let i = 0; i < TS_POINTS; i++) {
@@ -915,16 +928,16 @@ export function TransientView({ target, plugin, width }: { target: string; plugi
       if (i === 0) ctx.moveTo(px, py);
       else ctx.lineTo(px, py);
     }
-    glow(ctx, CYAN, 1.5);
+    glow(ctx, glass(ctx).lightRgb, 1.5);
     // what it sees now: a hit's front, and its ring
     const bars: [string, number, string][] = [
-      ['Attack', scope ? (scope[1] as number) : 0, AMBER],
+      ['Attack', scope ? (scope[1] as number) : 0, glass(ctx).altRgb],
       ['Sustain', scope ? (scope[2] as number) : 0, GREEN],
     ];
     bars.forEach(([name, value, rgb], k) => {
       const bx = width - 78;
       const by = 8 + k * 14;
-      ctx.fillStyle = LABEL;
+      ctx.fillStyle = glass(ctx).label;
       ctx.fillText(name, bx - 44, by + 8);
       ctx.fillStyle = 'rgba(255,255,255,0.06)';
       ctx.fillRect(bx, by, 70, 8);
@@ -976,13 +989,13 @@ export function DynEqView({
     freqFace(ctx, width, DQ_H);
     ctx.font = FONT;
     for (const d of [-12, 0, 12]) {
-      ctx.strokeStyle = d === 0 ? 'rgba(92,184,255,0.25)' : GRID;
+      ctx.strokeStyle = d === 0 ? glass(ctx).zero : glass(ctx).grid;
       ctx.beginPath();
       ctx.moveTo(0, Math.round(dqY(d)) + 0.5);
       ctx.lineTo(width, Math.round(dqY(d)) + 0.5);
       ctx.stroke();
     }
-    ctx.fillStyle = LABEL;
+    ctx.fillStyle = glass(ctx).label;
     ctx.fillText('+12', 4, dqY(12) - 3);
     ctx.fillText('−12', 4, dqY(-12) - 3);
     const fixed = new Float64Array(FREQS.length);
@@ -1016,10 +1029,10 @@ export function DynEqView({
     ctx.lineTo(width, dqY(0));
     ctx.lineTo(0, dqY(0));
     ctx.closePath();
-    ctx.fillStyle = `rgba(${CYAN},0.14)`;
+    ctx.fillStyle = `rgba(${glass(ctx).lightRgb},0.14)`;
     ctx.fill();
     curve(live);
-    glow(ctx, CYAN, 1.8);
+    glow(ctx, glass(ctx).lightRgb, 1.8);
     for (let b = 1; b <= 4; b++) {
       const on = v(`on${b}`) >= 0.5;
       const rgb = BAND_RGB[b - 1] as string;
@@ -1122,7 +1135,7 @@ export function AutoFilterView({ target, plugin, width }: { target: string; plug
     const lo = clamp(cutoff * 2 ** (-lfo + Math.min(0, env)), LOW, HIGH);
     const hi = clamp(cutoff * 2 ** (lfo + Math.max(0, env)), LOW, HIGH);
     if (hi > lo * 1.02) {
-      ctx.fillStyle = `rgba(${AMBER},0.09)`;
+      ctx.fillStyle = `rgba(${glass(ctx).altRgb},0.09)`;
       ctx.fillRect(fx(lo, width), 0, fx(hi, width) - fx(lo, width), AF_H);
     }
     ctx.strokeStyle = 'rgba(255,255,255,0.35)';
@@ -1145,18 +1158,18 @@ export function AutoFilterView({ target, plugin, width }: { target: string; plug
     ctx.lineTo(width, AF_H);
     ctx.lineTo(0, AF_H);
     ctx.closePath();
-    ctx.fillStyle = `rgba(${CYAN},0.12)`;
+    ctx.fillStyle = `rgba(${glass(ctx).lightRgb},0.12)`;
     ctx.fill();
     trace(ctx, curve, width, AF_H, 30, -48);
-    glow(ctx, CYAN, 1.8);
+    glow(ctx, glass(ctx).lightRgb, 1.8);
     // the envelope it follows
     const e = scope ? (scope[2] as number) : 0;
     ctx.font = FONT;
-    ctx.fillStyle = LABEL;
+    ctx.fillStyle = glass(ctx).label;
     ctx.fillText('Envelope', width - 118, 14);
     ctx.fillStyle = 'rgba(255,255,255,0.06)';
     ctx.fillRect(width - 70, 6, 62, 8);
-    ctx.fillStyle = `rgb(${AMBER})`;
+    ctx.fillStyle = `rgb(${glass(ctx).altRgb})`;
     ctx.fillRect(width - 70, 6, 62 * clamp(e, 0, 1), 8);
     return Math.abs(Math.log2(left / cutoff)) > 0.01 || e > 0.01;
   });
@@ -1211,14 +1224,14 @@ export function FlangerView({ params, width }: { params: Record<string, number>;
     const long = zero ? center * (1 + depth) : center * 2 ** (2 * depth);
     for (const d of [short, long]) {
       trace(ctx, comb(d), width, FL_H, 14, -36);
-      ctx.strokeStyle = `rgba(${AMBER},0.35)`;
+      ctx.strokeStyle = `rgba(${glass(ctx).altRgb},0.35)`;
       ctx.lineWidth = 1;
       ctx.stroke();
     }
     trace(ctx, comb(center), width, FL_H, 14, -36);
-    glow(ctx, CYAN, 1.6);
+    glow(ctx, glass(ctx).lightRgb, 1.6);
     ctx.font = FONT;
-    ctx.fillStyle = LABEL;
+    ctx.fillStyle = glass(ctx).label;
     ctx.fillText(`${(short * 1000).toFixed(2)} – ${(long * 1000).toFixed(1)} ms`, 6, 13);
   }, [params, width]);
   return <canvas ref={ref} role="img" aria-label="Flanger" style={{ display: 'block', width, height: FL_H }} />;
@@ -1251,8 +1264,8 @@ export function VocoderView({ target, plugin, width }: { target: string; plugin:
       ctx.fillStyle = 'rgba(255,255,255,0.05)';
       ctx.fillRect(x - half, 6, half * 2, VC_H - 26);
       const g = ctx.createLinearGradient(0, VC_H - 20 - h, 0, VC_H - 20);
-      g.addColorStop(0, `rgba(${CYAN},0.95)`);
-      g.addColorStop(1, `rgba(${CYAN},0.25)`);
+      g.addColorStop(0, `rgba(${glass(ctx).lightRgb},0.95)`);
+      g.addColorStop(1, `rgba(${glass(ctx).lightRgb},0.25)`);
       ctx.fillStyle = g;
       ctx.fillRect(x - half, VC_H - 20 - h, half * 2, h);
     }
@@ -1289,22 +1302,22 @@ export function AmpView({ params, width, sr }: { params: Record<string, number>;
     ctx.lineTo(cw, AMP_H);
     ctx.lineTo(0, AMP_H);
     ctx.closePath();
-    ctx.fillStyle = `rgba(${AMBER},0.1)`;
+    ctx.fillStyle = `rgba(${glass(ctx).altRgb},0.1)`;
     ctx.fill();
     trace(ctx, curve, cw, AMP_H, 15, -45);
-    glow(ctx, AMBER, 1.6);
+    glow(ctx, glass(ctx).altRgb, 1.6);
     ctx.font = FONT;
-    ctx.fillStyle = LABEL;
+    ctx.fillStyle = glass(ctx).label;
     ctx.fillText(cab ? 'Cabinet' : 'No cabinet', 6, 13);
     // the stages: level out for level in
     const x0 = cw + 8;
-    ctx.fillStyle = LCD;
+    ctx.fillStyle = glass(ctx).lcd;
     ctx.fillRect(x0, 0, square, AMP_H);
     const inputs = Float64Array.from({ length: 61 }, (_, i) => -60 + i);
     const out = ampCurve(Math.round(v('model')), v('gain'), inputs);
     const px = (db: number) => x0 + 6 + ((db + 60) / 60) * (square - 12);
     const py = (db: number) => AMP_H - 8 - ((clamp(db, -60, 6) + 60) / 66) * (AMP_H - 16);
-    ctx.strokeStyle = GRID;
+    ctx.strokeStyle = glass(ctx).grid;
     ctx.beginPath();
     ctx.moveTo(px(-60), py(-60));
     ctx.lineTo(px(0), py(0));
@@ -1314,11 +1327,827 @@ export function AmpView({ params, width, sr }: { params: Record<string, number>;
       if (i === 0) ctx.moveTo(px(inputs[i] as number), py(out[i] as number));
       else ctx.lineTo(px(inputs[i] as number), py(out[i] as number));
     }
-    glow(ctx, CYAN, 1.6);
-    ctx.fillStyle = LABEL;
+    glow(ctx, glass(ctx).lightRgb, 1.6);
+    ctx.fillStyle = glass(ctx).label;
     ctx.fillText('Drive', x0 + 6, 13);
   }, [params, width, sr]);
   return <canvas ref={ref} role="img" aria-label="Amp" style={{ display: 'block', width, height: AMP_H }} />;
+}
+
+// ---- Tape Color ----
+
+const TAPE_H = 150;
+/** The VU scale's ends (dB against 0 VU): the tape's operating level up to where it's pushed hard. */
+const VU_LO = -20;
+const VU_HI = 12;
+/** Where a level sits along the VU's arc (0–1): even in the square root of the voltage, so the top has room. */
+function vuAt(db: number): number {
+  const lo = 10 ** (VU_LO / 40);
+  const hi = 10 ** (VU_HI / 40);
+  return clamp((10 ** (db / 40) - lo) / (hi - lo), 0, 1.03);
+}
+
+/** A needle meter's scale: its range, its marks, which are numbered, and where a value sits on the arc (0–1). */
+export interface NeedleScale {
+  lo: number;
+  hi: number;
+  marks: number[];
+  /** The numbered marks (and on a narrow face, the fewer of them). */
+  named: number[];
+  namedNarrow: number[];
+  /** From here up the arc is colored (amber deepening to red). */
+  hot: number;
+  /** The word on the face (VU, dB). */
+  word: string;
+  at: (v: number) => number;
+  /** A number as the face writes it. */
+  say: (v: number) => string;
+}
+
+/** The VU scale: −20 … +12 against 0 VU, even in the square root of the voltage, so the top has room. */
+const VU_SCALE: NeedleScale = {
+  lo: VU_LO,
+  hi: VU_HI,
+  marks: [-20, -15, -10, -7, -5, -3, -2, -1, 0, 1, 2, 3, 6, 9, 12],
+  named: [-20, -10, -5, 0, 3, 6, 12],
+  namedNarrow: [-20, -10, 0, 6, 12],
+  hot: 0,
+  word: 'VU',
+  at: vuAt,
+  say: (d) => (d > 0 ? `+${d}` : d < 0 ? `−${-d}` : '0'),
+};
+
+/**
+ * A needle meter's face on a canvas `w` × `h`: its arc and marks, the hot part colored, its word,
+ * and the needle at `value` from a pivot under the face, glowing `rgb`.
+ */
+export function needleFace(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  scale: NeedleScale,
+  value: number,
+  rgb: string,
+): void {
+  const angle = (v: number) => -Math.PI / 2 + (scale.at(v) - 0.5) * 1.7;
+  ctx.fillStyle = glass(ctx).lcd;
+  ctx.fillRect(0, 0, w, h);
+  const cx = w / 2;
+  const radius = Math.min(w * 0.62, h * 0.95);
+  const cy = 22 + radius;
+  const span = scale.hi - scale.hot;
+  for (let d = scale.hot; d < scale.hi; d += span / 24) {
+    const t = (d - scale.hot) / span;
+    ctx.strokeStyle = `rgba(${t < 0.5 ? glass(ctx).altRgb : RED},${0.25 + 0.35 * t})`;
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius + 4, angle(d), angle(d + span / 24) + 0.003);
+    ctx.stroke();
+  }
+  ctx.font = FONT;
+  ctx.textAlign = 'center';
+  const named = w > 190 ? scale.named : scale.namedNarrow;
+  for (const d of scale.marks) {
+    const a = angle(d);
+    const long = scale.named.includes(d);
+    ctx.strokeStyle =
+      d === scale.hot ? 'rgba(255,255,255,0.55)' : long ? 'rgba(255,255,255,0.3)' : 'rgba(255,255,255,0.14)';
+    ctx.lineWidth = d === scale.hot ? 1.5 : 1;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * radius, cy + Math.sin(a) * radius);
+    const inner = radius - (long ? 9 : 5);
+    ctx.lineTo(cx + Math.cos(a) * inner, cy + Math.sin(a) * inner);
+    ctx.stroke();
+    if (named.includes(d)) {
+      ctx.fillStyle = d >= scale.hot ? `rgba(${glass(ctx).altRgb},0.85)` : glass(ctx).label;
+      ctx.fillText(scale.say(d), cx + Math.cos(a) * (radius - 19), cy + Math.sin(a) * (radius - 19) + 3);
+    }
+  }
+  ctx.fillStyle = 'rgba(255,255,255,0.32)';
+  ctx.font = '700 11px Inter Variable, system-ui, sans-serif';
+  ctx.fillText(scale.word, cx + radius * 0.3, cy - radius * 0.42);
+  const a = angle(value);
+  ctx.beginPath();
+  ctx.moveTo(cx + Math.cos(a) * (radius + 6), cy + Math.sin(a) * (radius + 6));
+  ctx.lineTo(cx + Math.cos(a) * (radius * 0.3), cy + Math.sin(a) * (radius * 0.3));
+  glow(ctx, rgb, 1.8);
+  ctx.textAlign = 'left';
+}
+
+/**
+ * Tape Color's face. A VU meter: how hard the sound hits the tape (0 VU is −18 dBFS, after Drive),
+ * the needle in the amber past 0 where the tape starts to color it, and how far it holds the peaks
+ * down. The harmonics it adds to a tone at the needle's level (the 2nd to the 9th: even ones blue, odd
+ * ones amber), and what it does to a quiet sound's tone.
+ */
+export function TapeColorView({
+  target,
+  plugin,
+  width,
+  sr,
+}: {
+  target: string;
+  plugin: Plugin;
+  width: number;
+  sr: number;
+}) {
+  useScope(target, plugin.id);
+  const wide = width >= 540;
+  const gap = 8;
+  const vuW = wide ? Math.round(width * 0.36) : Math.floor((width - gap) / 2);
+  const harmW = wide ? Math.round(width * 0.27) : width - vuW - gap;
+  const respW = wide ? width - vuW - harmW - 2 * gap : width;
+  const respH = wide ? TAPE_H : 110;
+  const vuRef = useRef<HTMLCanvasElement>(null);
+  const harmRef = useRef<HTMLCanvasElement>(null);
+  const respRef = useRef<HTMLCanvasElement>(null);
+  // the level the harmonics are worked out at: where the needle is, in 2 dB steps, a few times a second
+  const [level, setLevel] = useState(0);
+  const harmonics = useMemo(() => tapeHarmonics(plugin.params, level, sr), [plugin.params, level, sr]);
+  const state = useRef({ needle: VU_LO, held: 0, heard: 0, picked: 0, drawn: '' });
+  useFrame((now) => {
+    const s = state.current;
+    const scope = engine.pluginScope(plugin.id);
+    const vu = scope ? (scope[0] as number) : VU_LO - 6;
+    if (scope && vu > VU_LO - 6) s.heard = now;
+    // the needle eases (the engine's reading already has a VU's pace), and falls to rest when stopped
+    s.needle += (Math.max(VU_LO - 1, vu) - s.needle) * 0.35;
+    s.held = scope ? (scope[2] as number) : 0;
+    if (now - s.picked > 250) {
+      const want = now - s.heard < 1500 ? clamp(Math.round(s.needle / 2) * 2, -12, 18) : 0;
+      if (want !== level) {
+        s.picked = now;
+        setLevel(want);
+      }
+    }
+    const key = `${s.needle.toFixed(2)}|${s.held.toFixed(1)}|${vuW}`;
+    if (key === s.drawn) return now - s.heard < 1500;
+    s.drawn = key;
+    const ctx = prepare(vuRef.current, vuW, TAPE_H, true);
+    if (!ctx) return false;
+    needleFace(
+      ctx,
+      vuW,
+      TAPE_H,
+      VU_SCALE,
+      s.needle,
+      s.needle > 0 ? (s.needle > 6 ? RED : glass(ctx).altRgb) : glass(ctx).lightRgb,
+    );
+    ctx.textAlign = 'left';
+    ctx.font = FONT;
+    ctx.fillStyle = glass(ctx).label;
+    ctx.fillText(`0 VU = −${-TAPE_ZERO_VU} dBFS`, 6, TAPE_H - 6);
+    if (s.held < -0.05) {
+      ctx.textAlign = 'right';
+      ctx.fillStyle = `rgba(${glass(ctx).altRgb},0.9)`;
+      ctx.fillText(`Peaks ${s.held.toFixed(1)} dB`, vuW - 6, TAPE_H - 6);
+      ctx.textAlign = 'left';
+    }
+    return now - s.heard < 1500;
+  });
+  useLayoutEffect(() => {
+    const ctx = prepare(harmRef.current, harmW, TAPE_H, true);
+    if (!ctx) return;
+    ctx.fillStyle = glass(ctx).lcd;
+    ctx.fillRect(0, 0, harmW, TAPE_H);
+    const top = 22;
+    const foot = TAPE_H - 18;
+    const lo = -100;
+    const hi = -10;
+    const py = (db: number) => top + ((hi - clamp(db, lo, hi)) / (hi - lo)) * (foot - top);
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = glass(ctx).grid;
+    for (let d = -20; d >= lo; d -= 20) {
+      ctx.beginPath();
+      ctx.moveTo(0, Math.round(py(d)) + 0.5);
+      ctx.lineTo(harmW, Math.round(py(d)) + 0.5);
+      ctx.stroke();
+    }
+    const slot = (harmW - 12) / harmonics.length;
+    ctx.font = FONT;
+    ctx.textAlign = 'center';
+    harmonics.forEach((db, i) => {
+      const order = i + 2;
+      const x = 6 + i * slot;
+      const rgb = order % 2 ? glass(ctx).altRgb : glass(ctx).lightRgb;
+      const y = py(db);
+      if (db > lo) {
+        const g = ctx.createLinearGradient(0, y, 0, foot);
+        g.addColorStop(0, `rgba(${rgb},0.95)`);
+        g.addColorStop(1, `rgba(${rgb},0.18)`);
+        ctx.fillStyle = g;
+        ctx.fillRect(x + slot * 0.18, y, slot * 0.64, foot - y);
+      }
+      ctx.fillStyle = glass(ctx).label;
+      ctx.fillText(String(order), x + slot / 2, TAPE_H - 5);
+    });
+    ctx.textAlign = 'left';
+    ctx.fillStyle = glass(ctx).label;
+    ctx.fillText(`Harmonics at ${level > 0 ? '+' : level < 0 ? '−' : ''}${Math.abs(level)} VU`, 6, 13);
+    const total = harmonics.reduce((sum, db) => sum + 10 ** (db / 10), 0);
+    const pct = 100 * Math.sqrt(total);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = 'rgba(255,255,255,0.7)';
+    ctx.fillText(pct >= 0.1 ? `${pct.toFixed(pct >= 10 ? 0 : 1)} %` : `${pct.toFixed(2)} %`, harmW - 6, 13);
+    ctx.textAlign = 'left';
+  }, [harmonics, harmW, level]);
+  useLayoutEffect(() => {
+    const ctx = prepare(respRef.current, respW, respH, true);
+    if (!ctx) return;
+    freqFace(ctx, respW, respH);
+    const curve = tapeColorResponse(plugin.params, FREQS, sr);
+    const zero = respH / 2;
+    ctx.setLineDash([3, 4]);
+    ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+    ctx.beginPath();
+    ctx.moveTo(0, Math.round(zero) + 0.5);
+    ctx.lineTo(respW, Math.round(zero) + 0.5);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    trace(ctx, curve, respW, respH, 6, -6);
+    ctx.lineTo(respW, zero);
+    ctx.lineTo(0, zero);
+    ctx.closePath();
+    ctx.fillStyle = `rgba(${glass(ctx).altRgb},0.1)`;
+    ctx.fill();
+    trace(ctx, curve, respW, respH, 6, -6);
+    glow(ctx, glass(ctx).altRgb, 1.6);
+    ctx.font = FONT;
+    ctx.fillStyle = glass(ctx).label;
+    ctx.fillText('Tone', 6, 13);
+    ctx.textAlign = 'right';
+    ctx.fillText('±6 dB', respW - 6, 13);
+    ctx.textAlign = 'left';
+  }, [plugin.params, respW, respH, sr]);
+  return (
+    <div className="tape-face" style={{ display: 'flex', flexWrap: 'wrap', gap, width }}>
+      <canvas
+        ref={vuRef}
+        className="scope-canvas"
+        role="img"
+        aria-label="Tape level"
+        style={{ display: 'block', width: vuW, height: TAPE_H }}
+      />
+      <canvas
+        ref={harmRef}
+        role="img"
+        aria-label="Harmonics added"
+        style={{ display: 'block', width: harmW, height: TAPE_H }}
+      />
+      <canvas
+        ref={respRef}
+        role="img"
+        aria-label="Tone of a quiet sound"
+        style={{ display: 'block', width: respW, height: respH }}
+      />
+    </div>
+  );
+}
+
+// ---- Color Box ----
+
+const CB_ROW = 22;
+const CB_STAGES = [
+  // (how hard the saturation's driven, against where its curve bends hard; the reduction; Density's lift)
+  { name: 'Saturation', lo: -24, hi: 12, unit: 'dB', hot: 0 },
+  { name: 'Compression', lo: 0, hi: 20, unit: 'dB', hot: 10 },
+  { name: 'Density', lo: 0, hi: 12, unit: 'dB', hot: 99 },
+] as const;
+
+/** The Color Box's three stages, each a bar of how hard it works now. */
+export function ColorBoxMeters({ target, plugin, width }: { target: string; plugin: Plugin; width: number }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useScope(target, plugin.id);
+  const state = useRef({ bars: [0, 0, 0], drawn: '' });
+  useLayoutEffect(() => {
+    state.current.drawn = '';
+  });
+  const h = CB_STAGES.length * CB_ROW + 8;
+  const on = [
+    paramValue('colorbox', plugin.params, 'saturation') > 0,
+    paramValue('colorbox', plugin.params, 'compression') > 0,
+    paramValue('colorbox', plugin.params, 'density') > 0,
+  ];
+  useFrame(() => {
+    const s = state.current;
+    const scope = engine.pluginScope(plugin.id);
+    const raw = [
+      scope ? (scope[0] as number) : -60,
+      scope ? -(scope[1] as number) : 0,
+      scope ? (scope[2] as number) : 0,
+    ];
+    let moving = false;
+    CB_STAGES.forEach((st, i) => {
+      const want = Math.max(st.lo, Math.min(st.hi, raw[i] as number));
+      const was = s.bars[i] as number;
+      // (quick to rise, slower to fall)
+      const next = was + (want - was) * (want > was ? 0.5 : 0.15);
+      s.bars[i] = next;
+      if (Math.abs(next - want) > 0.01) moving = true;
+    });
+    const key = `${s.bars.map((b) => b.toFixed(2)).join('|')}|${width}|${on.join('')}`;
+    if (key === s.drawn) return moving || scope !== null;
+    s.drawn = key;
+    const ctx = prepare(ref.current, width, h, true);
+    if (!ctx) return false;
+    ctx.fillStyle = glass(ctx).lcd;
+    ctx.fillRect(0, 0, width, h);
+    ctx.font = FONT;
+    const left = 84;
+    const right = 52;
+    const bw = width - left - right;
+    CB_STAGES.forEach((st, i) => {
+      const y = 6 + i * CB_ROW;
+      ctx.fillStyle = on[i] ? glass(ctx).label : 'rgba(79,125,140,0.45)';
+      ctx.fillText(st.name, 8, y + 12);
+      ctx.fillStyle = glass(ctx).grid;
+      ctx.fillRect(left, y + 3, bw, 11);
+      if (!on[i]) {
+        ctx.fillStyle = 'rgba(79,125,140,0.45)';
+        ctx.fillText('Off', left + bw + 8, y + 12);
+        return;
+      }
+      const value = s.bars[i] as number;
+      const frac = (value - st.lo) / (st.hi - st.lo);
+      const rgb =
+        value >= st.hot + 6 ? RED : value >= st.hot ? glass(ctx).altRgb : i === 2 ? GREEN : glass(ctx).lightRgb;
+      ctx.fillStyle = `rgba(${rgb},0.85)`;
+      ctx.fillRect(left, y + 3, Math.max(0, frac * bw), 11);
+      if (i === 0) {
+        // where the curve bends hard
+        const x0 = left + ((0 - st.lo) / (st.hi - st.lo)) * bw;
+        ctx.fillStyle = 'rgba(255,255,255,0.35)';
+        ctx.fillRect(Math.round(x0), y + 1, 1, 15);
+      }
+      ctx.fillStyle = glass(ctx).label;
+      const shown = i === 0 ? (value <= st.lo ? '—' : `${value > 0 ? '+' : ''}${value.toFixed(0)}`) : value.toFixed(1);
+      ctx.fillText(`${shown} ${st.unit}`, left + bw + 8, y + 12);
+    });
+    return moving || scope !== null;
+  });
+  return (
+    <canvas
+      ref={ref}
+      role="img"
+      aria-label="How hard the Color Box's saturation, compression and density work"
+      style={{ display: 'block', width, height: h }}
+    />
+  );
+}
+
+// ---- Punch Compressor ----
+
+/** How hard Punch Compressor's saturation works: four lights, by THD. */
+const PUNCH_LIGHTS = ['0.5 %', '3 %', '8 %', '14 %'];
+
+export function PunchLights({ target, plugin }: { target: string; plugin: Plugin }) {
+  useScope(target, plugin.id);
+  const [lit, setLit] = useState(0);
+  const held = useRef({ value: 0, at: 0 });
+  useFrame((now) => {
+    const scope = engine.pluginScope(plugin.id);
+    const raw = scope ? (scope[0] as number) : 0;
+    const h = held.current;
+    // (a light stays lit a moment, so a peak can be seen)
+    if (raw >= h.value) {
+      h.value = raw;
+      h.at = now;
+    } else if (now - h.at > 400) h.value = raw;
+    if (h.value !== lit) setLit(h.value);
+    return scope !== null;
+  });
+  return (
+    <div
+      className="punch-lights"
+      role="img"
+      aria-label={`Saturation: ${lit ? `over ${PUNCH_LIGHTS[lit - 1]}` : 'under 0.5 %'} THD`}
+    >
+      <span className="muted">Saturation</span>
+      {PUNCH_LIGHTS.map((t, i) => (
+        <span key={t} className={`punch-light${lit > i ? ` on l${i}` : ''}`}>
+          {t}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+// ---- Bus Compressor ----
+
+const BUS_H = 150;
+/** The reduction meter's scale: 0 to 20 dB, left to right. */
+const GR_SCALE: NeedleScale = {
+  lo: 0,
+  hi: 20,
+  marks: [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20],
+  named: [0, 4, 8, 12, 16, 20],
+  namedNarrow: [0, 4, 8, 12, 16, 20],
+  hot: 20,
+  word: 'dB',
+  at: (v) => clamp(v / 20, 0, 1.03),
+  say: (d) => String(d),
+};
+
+/**
+ * Bus Compressor's face: its needle (how far it holds the mix down, 0 to 20 dB, as a console's
+ * meter reads it), and beside it its curve (level in, level out, around its threshold), with Auto
+ * Fade's state when it's fading.
+ */
+export function BusCompView({ target, plugin, width }: { target: string; plugin: Plugin; width: number }) {
+  const meter = useRef<HTMLCanvasElement>(null);
+  const curve = useRef<HTMLCanvasElement>(null);
+  const meterW = Math.min(300, Math.floor(width * 0.5));
+  const curveW = width - meterW - 8;
+  useEffect(() => engine.watchPlugin(target, plugin.id), [target, plugin.id]);
+  const state = useRef({ needle: 0, drawn: '' });
+  useLayoutEffect(() => {
+    state.current.drawn = '';
+  });
+  useFrame(() => {
+    const s = state.current;
+    const gr = Math.max(0, -engine.pluginGr(target));
+    // (a console meter's swing: quick to rise, slower to fall)
+    s.needle += (gr - s.needle) * (gr > s.needle ? 0.5 : 0.12);
+    const key = `${s.needle.toFixed(2)}|${meterW}`;
+    if (key === s.drawn) return s.needle > 0.01;
+    s.drawn = key;
+    const ctx = prepare(meter.current, meterW, BUS_H, true);
+    if (!ctx) return false;
+    needleFace(ctx, meterW, BUS_H, GR_SCALE, s.needle, s.needle > 8 ? glass(ctx).altRgb : glass(ctx).lightRgb);
+    ctx.font = FONT;
+    ctx.fillStyle = glass(ctx).label;
+    ctx.fillText('Compression', 6, BUS_H - 6);
+    return s.needle > 0.01;
+  });
+  useLayoutEffect(() => {
+    const ctx = prepare(curve.current, curveW, BUS_H, true);
+    if (!ctx) return;
+    const v = (id: string) => paramValue('buscomp', plugin.params, id);
+    ctx.fillStyle = glass(ctx).lcd;
+    ctx.fillRect(0, 0, curveW, BUS_H);
+    const lo = -48;
+    const hi = 0;
+    const px = (db: number) => 6 + ((db - lo) / (hi - lo)) * (curveW - 12);
+    const py = (db: number) => BUS_H - 8 - ((clamp(db, lo, hi + 6) - lo) / (hi + 6 - lo)) * (BUS_H - 16);
+    ctx.strokeStyle = glass(ctx).grid;
+    for (let d = -36; d <= 0; d += 12) {
+      ctx.beginPath();
+      ctx.moveTo(Math.round(px(d)) + 0.5, 0);
+      ctx.lineTo(Math.round(px(d)) + 0.5, BUS_H);
+      ctx.moveTo(0, Math.round(py(d)) + 0.5);
+      ctx.lineTo(curveW, Math.round(py(d)) + 0.5);
+      ctx.stroke();
+    }
+    ctx.setLineDash([3, 4]);
+    ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+    ctx.beginPath();
+    ctx.moveTo(px(lo), py(lo));
+    ctx.lineTo(px(hi), py(hi));
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const threshold = BUS_REFERENCE + v('threshold');
+    const ratio = [2, 4, 10][Math.round(v('ratio'))] ?? 4;
+    const makeup = v('makeup');
+    ctx.strokeStyle = 'rgba(255,190,92,0.35)';
+    ctx.beginPath();
+    ctx.moveTo(Math.round(px(threshold)) + 0.5, 0);
+    ctx.lineTo(Math.round(px(threshold)) + 0.5, BUS_H);
+    ctx.stroke();
+    ctx.beginPath();
+    for (let i = 0; i <= 96; i++) {
+      const x = lo + ((hi - lo) * i) / 96;
+      const y = x - busReduction(x - threshold, ratio) + makeup;
+      if (i === 0) ctx.moveTo(px(x), py(y));
+      else ctx.lineTo(px(x), py(y));
+    }
+    glow(ctx, glass(ctx).lightRgb, 1.8);
+    ctx.font = FONT;
+    ctx.fillStyle = glass(ctx).label;
+    ctx.fillText(`Threshold ${threshold.toFixed(1)} dBFS · ${ratio}:1`, 6, 13);
+    if (v('fade') >= 0.5) {
+      ctx.fillStyle = `rgba(${glass(ctx).altRgb},0.9)`;
+      ctx.textAlign = 'right';
+      ctx.fillText(`Fading over ${v('rate').toFixed(0)} s`, curveW - 6, BUS_H - 6);
+      ctx.textAlign = 'left';
+    }
+  }, [plugin.params, curveW]);
+  return (
+    <div style={{ display: 'flex', gap: 8, width }}>
+      <canvas
+        ref={meter}
+        className="scope-canvas"
+        role="img"
+        aria-label="Compression"
+        style={{ display: 'block', width: meterW, height: BUS_H }}
+      />
+      <canvas
+        ref={curve}
+        role="img"
+        aria-label="Bus Compressor curve"
+        style={{ display: 'block', width: curveW, height: BUS_H }}
+      />
+    </div>
+  );
+}
+
+// ---- Vinyl Color ----
+
+const VINYL_H = 130;
+
+/**
+ * Vinyl Color's face: where the groove starts to give, across the band (a tone at that level or over
+ * it is held back, and then distorts: far sooner in the highs, the recording curve's doing), the part
+ * over it shaded; and the low-middle band the body is made from.
+ */
+export function VinylColorView({ params, width, sr }: { params: Record<string, number>; width: number; sr: number }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(() => {
+    const ctx = prepare(ref.current, width, VINYL_H, true);
+    if (!ctx) return;
+    freqFace(ctx, width, VINYL_H);
+    const top = 6;
+    const bottom = -42;
+    const py = (db: number) => ((top - clamp(db, bottom, top)) / (top - bottom)) * VINYL_H;
+    // the low-middle body's band
+    const c = vinylCharacter(paramValue('vinylcolor', params, 'color'));
+    const amount = paramValue('vinylcolor', params, 'harmonics') + 0.5 * paramValue('vinylcolor', params, 'motion');
+    ctx.fillStyle = `rgba(${glass(ctx).altRgb},${0.04 + 0.1 * Math.min(1, (amount / 100) * (c.body / 2))})`;
+    ctx.fillRect(fx(c.bodyLow, width), 0, fx(c.bodyHigh, width) - fx(c.bodyLow, width), VINYL_H);
+    // full scale, and where the groove gives
+    ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+    ctx.setLineDash([3, 4]);
+    ctx.beginPath();
+    ctx.moveTo(0, Math.round(py(0)) + 0.5);
+    ctx.lineTo(width, Math.round(py(0)) + 0.5);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const edge = vinylHeadroom(params, FREQS, sr);
+    trace(ctx, edge, width, VINYL_H, top, bottom);
+    ctx.lineTo(width, 0);
+    ctx.lineTo(0, 0);
+    ctx.closePath();
+    const g = ctx.createLinearGradient(0, 0, 0, VINYL_H);
+    g.addColorStop(0, `rgba(${RED},0.28)`);
+    g.addColorStop(1, `rgba(${RED},0.06)`);
+    ctx.fillStyle = g;
+    ctx.fill();
+    trace(ctx, edge, width, VINYL_H, top, bottom);
+    glow(ctx, glass(ctx).altRgb, 1.6);
+    ctx.font = FONT;
+    ctx.fillStyle = glass(ctx).label;
+    ctx.fillText('Where the groove gives (dBFS)', 6, VINYL_H - 18);
+    ctx.textAlign = 'right';
+    ctx.fillText('0 dBFS', width - 6, py(0) - 4);
+    ctx.fillText('Body', fx(c.bodyHigh, width) - 4, 13);
+    ctx.textAlign = 'left';
+  }, [params, width, sr]);
+  return (
+    <canvas
+      ref={ref}
+      role="img"
+      aria-label="Where the groove gives"
+      style={{ display: 'block', width, height: VINYL_H }}
+    />
+  );
+}
+
+// ---- Curve Shaper ----
+
+const SHAPER_H = 160;
+
+/**
+ * Curve Shaper's face: its curve (a wave in, the wave out, either side of the middle, the straight
+ * line dashed under it: Top and Bottom bend the two halves apart), and beside it the same as levels
+ * (dB in, dB out: Detail lifts the bottom, Peaks bends the top over). The deepest the loudest peak
+ * is taken down shows as it plays.
+ */
+export function ShaperView({ target, plugin, width }: { target: string; plugin: Plugin; width: number }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const levels = useRef<HTMLCanvasElement>(null);
+  const size = Math.min(SHAPER_H, Math.floor((width - 8) / 2));
+  const levelsW = width - size - 8;
+  useEffect(() => engine.watchPlugin(target, plugin.id), [target, plugin.id]);
+  useLayoutEffect(() => {
+    const curve = shaperCurve(plugin.params);
+    const ctx = prepare(ref.current, size, SHAPER_H, true);
+    if (ctx) {
+      ctx.fillStyle = glass(ctx).lcd;
+      ctx.fillRect(0, 0, size, SHAPER_H);
+      const m = 10;
+      const span = Math.min(size, SHAPER_H) - 2 * m;
+      const ox = (size - span) / 2;
+      const oy = (SHAPER_H - span) / 2;
+      const px = (x: number) => ox + ((x + 1) / 2) * span;
+      const py = (y: number) => oy + ((1 - clamp(y, -1.1, 1.1)) / 2) * span;
+      ctx.strokeStyle = glass(ctx).grid;
+      ctx.lineWidth = 1;
+      for (const v of [-0.5, 0, 0.5]) {
+        ctx.beginPath();
+        ctx.moveTo(px(v), py(-1));
+        ctx.lineTo(px(v), py(1));
+        ctx.moveTo(px(-1), py(v));
+        ctx.lineTo(px(1), py(v));
+        ctx.stroke();
+      }
+      ctx.setLineDash([3, 4]);
+      ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+      ctx.beginPath();
+      ctx.moveTo(px(-1), py(-1));
+      ctx.lineTo(px(1), py(1));
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      for (let i = 0; i <= 200; i++) {
+        const x = -1 + i / 100;
+        const y = shapeSample(x * curve.drive, curve);
+        if (i === 0) ctx.moveTo(px(x), py(y));
+        else ctx.lineTo(px(x), py(y));
+      }
+      glowStrokeLocal(ctx, glass(ctx).lightRgb);
+      ctx.font = FONT;
+      ctx.fillStyle = glass(ctx).label;
+      ctx.fillText('Curve', 6, 13);
+    }
+    const lc = prepare(levels.current, levelsW, SHAPER_H, true);
+    if (lc) {
+      lc.fillStyle = glass(lc).lcd;
+      lc.fillRect(0, 0, levelsW, SHAPER_H);
+      const lo = -60;
+      const hi = 6;
+      const px = (db: number) => 6 + ((db - lo) / (hi - lo)) * (levelsW - 12);
+      const py = (db: number) => SHAPER_H - 8 - ((clamp(db, lo, hi) - lo) / (hi - lo)) * (SHAPER_H - 16);
+      lc.strokeStyle = glass(lc).grid;
+      for (let d = -48; d <= 0; d += 12) {
+        lc.beginPath();
+        lc.moveTo(Math.round(px(d)) + 0.5, 0);
+        lc.lineTo(Math.round(px(d)) + 0.5, SHAPER_H);
+        lc.moveTo(0, Math.round(py(d)) + 0.5);
+        lc.lineTo(levelsW, Math.round(py(d)) + 0.5);
+        lc.stroke();
+      }
+      lc.setLineDash([3, 4]);
+      lc.strokeStyle = 'rgba(255,255,255,0.16)';
+      lc.beginPath();
+      lc.moveTo(px(lo), py(lo));
+      lc.lineTo(px(hi), py(hi));
+      lc.stroke();
+      lc.setLineDash([]);
+      lc.beginPath();
+      for (let i = 0; i <= 132; i++) {
+        const db = lo + ((hi - lo) * i) / 132;
+        const x = 10 ** (db / 20);
+        // (a peak in, its peak out: the louder of the two halves)
+        const y = Math.max(
+          Math.abs(shapeSample(x * curve.drive, curve)),
+          Math.abs(shapeSample(-x * curve.drive, curve)),
+        );
+        const out = 20 * Math.log10(Math.max(1e-9, y)) + paramValue('shaper', plugin.params, 'output');
+        if (i === 0) lc.moveTo(px(db), py(out));
+        else lc.lineTo(px(db), py(out));
+      }
+      glowStrokeLocal(lc, glass(lc).altRgb);
+      lc.font = FONT;
+      lc.fillStyle = glass(lc).label;
+      lc.fillText('Level in → out (dB)', 6, 13);
+    }
+  }, [plugin.params, size, levelsW]);
+  return (
+    <div style={{ display: 'flex', gap: 8, width }}>
+      <canvas ref={ref} role="img" aria-label="Curve" style={{ display: 'block', width: size, height: SHAPER_H }} />
+      <canvas
+        ref={levels}
+        role="img"
+        aria-label="Level in and out"
+        style={{ display: 'block', width: levelsW, height: SHAPER_H }}
+      />
+    </div>
+  );
+}
+
+function glowStrokeLocal(ctx: CanvasRenderingContext2D, rgb: string): void {
+  glow(ctx, rgb, 1.8);
+}
+
+// ---- Resonance Tamer ----
+
+const TAMER_H = 176;
+/** How deep the display's cuts go (dB). */
+const TAMER_FLOOR = 24;
+
+/**
+ * Resonance Tamer's face, across the band: the sound's spectrum faintly behind; where it listens
+ * (amber: up is more, down less, the dashed middle as is); and, as it plays, what it cuts, hanging
+ * from the top (blue), deeper the more it takes. How much quieter it makes the sound in all, and its
+ * deepest cut now, in the corner.
+ */
+export function TamerView({ target, plugin, width }: { target: string; plugin: Plugin; width: number }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useScope(target, plugin.id);
+  const listen = useMemo(() => tamerListen(plugin.params, FREQS), [plugin.params]);
+  const state = useRef({
+    drawn: '',
+    seen: 0,
+    cut: new Float32Array(TAMER_POINTS),
+    level: new Float32Array(TAMER_POINTS),
+  });
+  useLayoutEffect(() => {
+    state.current.drawn = '';
+  });
+  useFrame((now) => {
+    const s = state.current;
+    const scope = engine.pluginScope(plugin.id);
+    let moving = false;
+    for (let p = 0; p < TAMER_POINTS; p++) {
+      const cut = scope ? (scope[TAMER_CUT + p] as number) : 0;
+      const level = scope ? (scope[TAMER_LEVEL + p] as number) : -160;
+      // (the cuts ease back up when it's stopped; the spectrum fades)
+      const c = (s.cut[p] as number) + (cut - (s.cut[p] as number)) * (scope ? 0.6 : 0.2);
+      const lv = (s.level[p] as number) + (level - (s.level[p] as number)) * 0.35;
+      if (Math.abs(c - (s.cut[p] as number)) > 0.01 || Math.abs(lv - (s.level[p] as number)) > 0.05) moving = true;
+      s.cut[p] = c;
+      s.level[p] = lv;
+    }
+    if (scope) s.seen = now;
+    const drop = scope ? (scope[TAMER_DROP] as number) : 0;
+    const key = `${moving}|${drop.toFixed(1)}|${width}`;
+    if (!moving && key === s.drawn) return now - s.seen < 1500;
+    s.drawn = key;
+    const ctx = prepare(ref.current, width, TAMER_H, true);
+    if (!ctx) return false;
+    freqFace(ctx, width, TAMER_H);
+    const xAt = (i: number) => fx(TAMER_FREQS[i] as number, width);
+    // the sound's spectrum, faint, from the foot
+    ctx.beginPath();
+    ctx.moveTo(0, TAMER_H);
+    for (let p = 0; p < TAMER_POINTS; p++) {
+      const y = TAMER_H - ((clamp(s.level[p] as number, -100, 0) + 100) / 100) * (TAMER_H - 20);
+      ctx.lineTo(xAt(p), y);
+    }
+    ctx.lineTo(width, TAMER_H);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(255,255,255,0.05)';
+    ctx.fill();
+    // where it listens: the middle as is, ±18 dB over the height
+    const mid = TAMER_H / 2;
+    ctx.setLineDash([3, 4]);
+    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+    ctx.beginPath();
+    ctx.moveTo(0, Math.round(mid) + 0.5);
+    ctx.lineTo(width, Math.round(mid) + 0.5);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    trace(
+      ctx,
+      listen.map((d) => clamp(d, -18, 18)),
+      width,
+      TAMER_H,
+      18,
+      -18,
+    );
+    glow(ctx, glass(ctx).altRgb, 1.4);
+    // what it cuts, from the top
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    for (let p = 0; p < TAMER_POINTS; p++) {
+      const y = (clamp(-(s.cut[p] as number), 0, TAMER_FLOOR) / TAMER_FLOOR) * (TAMER_H - 18);
+      ctx.lineTo(xAt(p), y);
+    }
+    ctx.lineTo(width, 0);
+    ctx.closePath();
+    const g = ctx.createLinearGradient(0, 0, 0, TAMER_H);
+    g.addColorStop(0, 'rgba(92,184,255,0.55)');
+    g.addColorStop(1, 'rgba(92,184,255,0.12)');
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.beginPath();
+    for (let p = 0; p < TAMER_POINTS; p++) {
+      const y = (clamp(-(s.cut[p] as number), 0, TAMER_FLOOR) / TAMER_FLOOR) * (TAMER_H - 18);
+      if (p === 0) ctx.moveTo(xAt(p), y);
+      else ctx.lineTo(xAt(p), y);
+    }
+    glow(ctx, glass(ctx).lightRgb, 1.4);
+    let deepest = 0;
+    for (let p = 0; p < TAMER_POINTS; p++) deepest = Math.min(deepest, s.cut[p] as number);
+    ctx.font = FONT;
+    ctx.fillStyle = glass(ctx).label;
+    ctx.fillText(
+      deepest < -0.1 ? `Deepest cut ${deepest.toFixed(1)} dB · all ${drop.toFixed(1)} dB` : 'Listening',
+      6,
+      TAMER_H - 18,
+    );
+    ctx.fillStyle = `rgba(${glass(ctx).altRgb},0.8)`;
+    ctx.fillText('Where it listens', 6, mid - 6);
+    return moving || now - s.seen < 1500;
+  });
+  return (
+    <canvas
+      ref={ref}
+      className="scope-canvas"
+      role="img"
+      aria-label="What it cuts"
+      style={{ display: 'block', width, height: TAMER_H }}
+    />
+  );
 }
 
 // ---- the MIDI effects ----
@@ -1332,7 +2161,7 @@ export function ChordView({ params, width }: { params: Record<string, number>; w
   useLayoutEffect(() => {
     const ctx = prepare(ref.current, width, KB_H, true);
     if (!ctx) return;
-    ctx.fillStyle = LCD;
+    ctx.fillStyle = glass(ctx).lcd;
     ctx.fillRect(0, 0, width, KB_H);
     const notes = new Set(chordNotes(60, chordShape(params)));
     const first = 36;
@@ -1340,7 +2169,8 @@ export function ChordView({ params, width }: { params: Record<string, number>; w
     const whites: number[] = [];
     for (let k = first; k <= last; k++) if (!BLACK.has(k % 12)) whites.push(k);
     const kw = (width - 12) / whites.length;
-    const color = (k: number) => (k === 60 ? `rgb(${CYAN})` : notes.has(k) ? `rgb(${AMBER})` : null);
+    const color = (k: number) =>
+      k === 60 ? `rgb(${glass(ctx).lightRgb})` : notes.has(k) ? `rgb(${glass(ctx).altRgb})` : null;
     whites.forEach((k, i) => {
       ctx.fillStyle = color(k) ?? '#dfe5ea';
       ctx.fillRect(6 + i * kw + 0.5, 8, kw - 1, KB_H - 16);
@@ -1370,7 +2200,7 @@ export function RepeatView({ params, width }: { params: Record<string, number>; 
     const ctx = prepare(ref.current, width, RP_H, true);
     if (!ctx) return;
     const v = (id: string) => paramValue('repeat', params, id);
-    ctx.fillStyle = LCD;
+    ctx.fillStyle = glass(ctx).lcd;
     ctx.fillRect(0, 0, width, RP_H);
     const rate = REPEAT_BEATS[Math.round(v('rate'))] ?? 0.25;
     const count = Math.round(v('count'));
@@ -1382,7 +2212,7 @@ export function RepeatView({ params, width }: { params: Record<string, number>; 
     const x = (beat: number) => 8 + (beat / beats) * (width - 16);
     ctx.font = FONT;
     for (let b = 0; b <= beats * 4; b++) {
-      ctx.strokeStyle = b % 4 === 0 ? 'rgba(255,255,255,0.12)' : GRID;
+      ctx.strokeStyle = b % 4 === 0 ? 'rgba(255,255,255,0.12)' : glass(ctx).grid;
       ctx.beginPath();
       ctx.moveTo(Math.round(x(b / 4)) + 0.5, 0);
       ctx.lineTo(Math.round(x(b / 4)) + 0.5, RP_H);
@@ -1397,10 +2227,10 @@ export function RepeatView({ params, width }: { params: Record<string, number>; 
       const lift = clamp(k * pitch, -24, 24);
       const h = 8 + vel * (RP_H - 44);
       const py = RP_H - 12 - h - (lift / 24) * 14 - 14;
-      ctx.fillStyle = k === 0 ? `rgb(${CYAN})` : `rgba(${AMBER},${0.35 + 0.65 * vel})`;
+      ctx.fillStyle = k === 0 ? `rgb(${glass(ctx).lightRgb})` : `rgba(${glass(ctx).altRgb},${0.35 + 0.65 * vel})`;
       ctx.fillRect(x(at), py + 14, Math.max(2, (x(rate * gate) - x(0)) * 0.96), h);
     }
-    ctx.fillStyle = LABEL;
+    ctx.fillStyle = glass(ctx).label;
     ctx.fillText(count === 0 ? 'While the key is held' : `${count} after each note`, 8, RP_H - 3);
   }, [params, width]);
   return <canvas ref={ref} role="img" aria-label="Note Repeat" style={{ display: 'block', width, height: RP_H }} />;

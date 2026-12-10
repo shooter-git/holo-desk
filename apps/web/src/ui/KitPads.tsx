@@ -342,9 +342,9 @@ function Choice({
 /** The display's colors (the studio's LCD): its glass, its grid, its words, and its two traces. */
 const LCD = '#07090b';
 const GRID = 'rgba(255,255,255,0.06)';
-const WORDS = '#4f7d8c';
-const TRACE = '#a6ecff';
-const HEAT = '#ffb74d';
+const WORDS = '#7d8288';
+const TRACE = '#e8dcc4';
+const GLOW_AMBER = '#ffb74d';
 
 /** The lowest dB the velocity graph shows. */
 const FLOOR = -48;
@@ -398,13 +398,13 @@ function VelocityGraph({ values, width, height }: { values: PadValues; width: nu
     for (let c = 0; c < 3; c++) {
       if (c === curve) continue;
       trace(c);
-      ctx.strokeStyle = 'rgba(166,236,255,0.14)';
+      ctx.strokeStyle = 'rgba(232,220,196,0.14)';
       ctx.lineWidth = 1.25;
       ctx.stroke();
     }
     trace(curve);
     // a wider, fainter stroke under the curve is its glow (a blur would be worked out at every move)
-    ctx.strokeStyle = 'rgba(166,236,255,0.16)';
+    ctx.strokeStyle = 'rgba(232,220,196,0.16)';
     ctx.lineWidth = 7;
     ctx.stroke();
     ctx.strokeStyle = TRACE;
@@ -456,7 +456,7 @@ function SaturatorGraph({ drive, hard, size }: { drive: number; hard: boolean; s
     ctx.strokeStyle = 'rgba(255,183,77,0.2)';
     ctx.lineWidth = 6;
     ctx.stroke();
-    ctx.strokeStyle = HEAT;
+    ctx.strokeStyle = GLOW_AMBER;
     ctx.lineWidth = 2;
     ctx.stroke();
   }, [drive, hard, size]);

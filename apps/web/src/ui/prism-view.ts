@@ -27,15 +27,15 @@ import {
 } from '@holo/session';
 
 /** Each source's color (the four corners), and each kind of modulator's. */
-export const SOURCE_COLORS = ['#5ec8ff', '#ff9d5c', '#b48cff', '#6fe0a2'];
+export const SOURCE_COLORS = ['#7fa6c9', '#d98a4a', '#a593c9', '#7fb89a'];
 export const MOD_COLORS = {
   note: '#d7dde8',
-  macro: '#ffd166',
+  macro: '#d9b44a',
   control: '#9aa4b5',
-  lfo: '#5ec8ff',
-  env: '#ff7a8a',
-  shape: '#b48cff',
-  seq: '#6fe0a2',
+  lfo: '#7fa6c9',
+  env: '#c9788a',
+  shape: '#a593c9',
+  seq: '#7fb89a',
 };
 
 /** A matrix source's family, for its color. */

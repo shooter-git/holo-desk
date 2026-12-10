@@ -5,6 +5,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type RefObject,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useMemo,
@@ -13,9 +14,27 @@ import {
 } from 'react';
 import { engine } from '../audio/engine.ts';
 import { prepare, useFrame, useSize } from './frame.ts';
+import { KnobFace, PanelContext } from './knob-faces.tsx';
 import { entryText, parseParam } from './param-entry.ts';
 import { pastSlop, sidewaysOnly, upDownOnly } from './slop.ts';
 import { sideways, WheelSteps } from './wheel-steps.ts';
+
+/** A knob's end, short, as a panel prints it beside its scale: "-20", "20k", "100". */
+function shortValue(def: ParamDef, v: number): string {
+  if (def.offAtMin && v <= def.min) return 'Off';
+  if (def.unit === 'Hz' && v >= 1000) return `${Math.round(v / 100) / 10}k`;
+  const r = Math.abs(v) >= 10 || Number.isInteger(v) ? Math.round(v) : Math.round(v * 10) / 10;
+  return `${v > 0 && def.min < 0 ? '+' : ''}${r}`;
+}
+
+/** How many marks a knob's printed scale has: its steps where it has a few, otherwise eleven. */
+function scaleMarks(def: ParamDef): number {
+  if (def.step && def.scale !== 'log') {
+    const steps = Math.round((def.max - def.min) / def.step) + 1;
+    if (steps >= 2 && steps <= 13) return steps;
+  }
+  return 11;
+}
 
 // ---- the fader law: about 0 dB at 84% of the travel, +6 dB at the top ----
 
@@ -163,6 +182,7 @@ export function Knob({
   noWheel,
 }: KnobProps) {
   const root = useRef<HTMLDivElement>(null);
+  const panel = useContext(PanelContext);
   const unit = useRef(toUnit(def, value));
   // every knob draws its own cap, so each gradient needs an id of its own
   const reactId = useId();
@@ -276,34 +296,61 @@ export function Knob({
         });
       }}
     >
-      <svg width={size} height={size} aria-hidden="true">
-        <defs>
-          <radialGradient id={capId} cx="40%" cy="30%" r="80%">
-            <stop offset="0%" stopColor="#4a515c" />
-            <stop offset="100%" stopColor="#1c1f24" />
-          </radialGradient>
-        </defs>
-        <path d={arc(a0, a0 + 270)} stroke="#0b0d10" strokeWidth={arcWidth} fill="none" strokeLinecap="round" />
-        {lit && (
-          <>
-            {/* a wider, fainter stroke under the arc is its glow: a filter would be repainted on every move */}
-            {!small && (
-              <path d={lit} strokeWidth="7" fill="none" strokeLinecap="round" style={{ stroke: color, opacity: 0.3 }} />
-            )}
-            <path d={lit} strokeWidth={arcWidth} fill="none" strokeLinecap="round" style={{ stroke: color }} />
-          </>
-        )}
-        <circle cx={c} cy={c} r={cap} fill={`url(#${capId})`} stroke="#000" strokeWidth="1" />
-        <line
-          x1={c + from * Math.cos(rad(a))}
-          y1={c + from * Math.sin(rad(a))}
-          x2={c + to * Math.cos(rad(a))}
-          y2={c + to * Math.sin(rad(a))}
-          stroke="#e8edf3"
-          strokeWidth={small ? 1.6 : 2}
-          strokeLinecap="round"
-        />
-      </svg>
+      {panel ? (
+        <div className="knob-dial">
+          <KnobFace
+            style={panel.knob}
+            size={size}
+            u={u}
+            zero={bipolar ? toUnit(def, 0) : 0}
+            marks={scaleMarks(def)}
+            {...(def.options?.every((o) => o.length <= 5) ? { labels: def.options } : {})}
+            id={capId}
+            {...(color ? { color } : {})}
+          />
+          {!def.options && (
+            <span className="knob-range" aria-hidden="true">
+              <i>{shortValue(def, def.min)}</i>
+              <i>{shortValue(def, def.max)}</i>
+            </span>
+          )}
+        </div>
+      ) : (
+        <svg width={size} height={size} aria-hidden="true">
+          <defs>
+            <radialGradient id={capId} cx="40%" cy="30%" r="80%">
+              <stop offset="0%" stopColor="#4a515c" />
+              <stop offset="100%" stopColor="#1c1f24" />
+            </radialGradient>
+          </defs>
+          <path d={arc(a0, a0 + 270)} stroke="#0b0d10" strokeWidth={arcWidth} fill="none" strokeLinecap="round" />
+          {lit && (
+            <>
+              {/* a wider, fainter stroke under the arc is its glow: a filter would be repainted on every move */}
+              {!small && (
+                <path
+                  d={lit}
+                  strokeWidth="7"
+                  fill="none"
+                  strokeLinecap="round"
+                  style={{ stroke: color, opacity: 0.3 }}
+                />
+              )}
+              <path d={lit} strokeWidth={arcWidth} fill="none" strokeLinecap="round" style={{ stroke: color }} />
+            </>
+          )}
+          <circle cx={c} cy={c} r={cap} fill={`url(#${capId})`} stroke="#000" strokeWidth="1" />
+          <line
+            x1={c + from * Math.cos(rad(a))}
+            y1={c + from * Math.sin(rad(a))}
+            x2={c + to * Math.cos(rad(a))}
+            y2={c + to * Math.sin(rad(a))}
+            stroke="#e8edf3"
+            strokeWidth={small ? 1.6 : 2}
+            strokeLinecap="round"
+          />
+        </svg>
+      )}
       {!compact &&
         (typing ? (
           <input

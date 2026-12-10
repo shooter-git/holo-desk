@@ -4,10 +4,12 @@
  */
 import type { ParamDef } from '@holo/session';
 import { ChevronDown } from 'lucide-react';
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type CSSProperties, type ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { windowLeft } from '../app/page-layout.ts';
 import { Knob, startDrag } from './controls.tsx';
+import { PanelContext } from './knob-faces.tsx';
 import { openMenuAt } from './menu.tsx';
+import { PanelChoice } from './skin-choices.tsx';
 
 /** The window's size, so a floating window stays on screen when it changes (a window resized, a phone turned). */
 export function useViewport(): { w: number; h: number } {
@@ -37,6 +39,7 @@ export function Floating({
   width,
   phone,
   className,
+  style,
   label,
   header,
   onClose,
@@ -45,6 +48,8 @@ export function Floating({
   width: number;
   phone: boolean;
   className?: string;
+  /** Its own CSS variables (a plugin's panel and lamp colors). */
+  style?: CSSProperties;
   label: string;
   header: ReactNode;
   onClose: () => void;
@@ -91,7 +96,7 @@ export function Floating({
       <div
         ref={win}
         className={`plugin-window${phone ? ' sheet' : ''}${className ? ` ${className}` : ''}`}
-        style={phone ? undefined : { left, top, width }}
+        style={phone ? style : { ...style, left, top, width }}
         role="dialog"
         aria-label={label}
         tabIndex={-1}
@@ -148,6 +153,19 @@ export interface SettingProps {
  */
 export function Setting({ def, value, onBegin, onEnd, onChange, color, size, label }: SettingProps) {
   const options = def.options;
+  const panel = useContext(PanelContext);
+  if (options && panel)
+    return (
+      <PanelChoice
+        skin={panel.skin}
+        def={def}
+        value={value}
+        onBegin={onBegin}
+        onEnd={onEnd}
+        onChange={onChange}
+        {...(label !== undefined ? { label } : {})}
+      />
+    );
   if (!options)
     return (
       <Knob

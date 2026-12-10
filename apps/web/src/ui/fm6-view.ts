@@ -6,9 +6,9 @@
 import { FM6_ENV_POINTS, FM6_OPS } from '@holo/session';
 
 /** Each operator's color, the same in the matrix and on its envelope. */
-export const OP_COLORS = ['#5cb8ff', '#4fd6c0', '#7ee08a', '#ffd75e', '#ffaa5c', '#ff8cc6'];
+export const OP_COLORS = ['#7fa6c9', '#6fb0a0', '#9cbf6e', '#d9b44a', '#d98a4a', '#c9788a'];
 /** The filter's color, and pitch's. */
-export const FILTER_COLOR = '#a58bff';
+export const FILTER_COLOR = '#a593c9';
 export const PITCH_COLOR = '#e4e8ef';
 
 // ---- the matrix ----------------------------------------------------------------------------------

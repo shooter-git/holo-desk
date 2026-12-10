@@ -10,8 +10,12 @@ import {
   compShape,
   delayTaps,
   envGroups,
+  expanderGain,
   followerGain,
   hallDecay,
+  PUNCH_RATIO_VALUES,
+  PUNCH_THRESHOLD,
+  punchReduction,
   reduction,
   roomDecay,
   roomPlan,
@@ -19,18 +23,14 @@ import {
   spreadBands,
   studioEqResponse,
 } from '@holo/engine';
-import { type Op, type Plugin, paramValue, pluginDef, presetNamed, presetParams, STUDIO_EQ_BELLS } from '@holo/session';
-import { ChevronDown } from 'lucide-react';
+import { type Op, type Plugin, paramValue, STUDIO_EQ_BELLS } from '@holo/session';
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
-import { apply, beginGesture, endGesture, gestureChange } from '../app/actions.ts';
+import { beginGesture, endGesture, gestureChange } from '../app/actions.ts';
 import { engine } from '../audio/engine.ts';
 import { startDrag } from './controls.tsx';
 import { prepare, useFrame } from './frame.ts';
-import { openMenuAt } from './menu.tsx';
+import { glass } from './plugin-look.ts';
 
-const LCD = '#07090b';
-const GRID = 'rgba(255,255,255,0.06)';
-const LABEL = '#4f7d8c';
 const FONT = '600 9.5px Inter Variable, system-ui, sans-serif';
 
 /** A curve stroked with its glow: wider, fainter strokes under it (a blur would be worked out again on every move). */
@@ -45,42 +45,6 @@ function glowStroke(ctx: CanvasRenderingContext2D, rgb: string, width = 2): void
   ctx.strokeStyle = `rgb(${rgb})`;
   ctx.lineWidth = width;
   ctx.stroke();
-}
-
-// ---- presets ----
-
-/** The window's Presets button: the preset the settings are (or "Presets"), and a menu of them. */
-export function PresetButton({ target, plugin }: { target: string; plugin: Plugin }) {
-  const def = pluginDef(plugin.type);
-  const presets = def?.presets;
-  if (!def || !presets?.length) return null;
-  const now = presetNamed(plugin.type, plugin.params);
-  return (
-    <button
-      type="button"
-      className="btn choice-menu preset-btn"
-      aria-haspopup="menu"
-      title="Presets"
-      onClick={(e) =>
-        openMenuAt(
-          e.currentTarget,
-          presets.map((p) => ({
-            label: p.name,
-            checked: p.name === now,
-            focus: p.name === now,
-            onSelect: () => {
-              const params = presetParams(plugin.type, p.name, plugin.params);
-              if (params)
-                apply([{ op: 'updatePlugin', target, plugin: plugin.id, patch: { params } }], `${def.name}: ${p.name}`);
-            },
-          })),
-        )
-      }
-    >
-      <span className="grow">{now ?? 'Presets'}</span>
-      <ChevronDown size={12} aria-hidden="true" />
-    </button>
-  );
 }
 
 // ---- dynamics: the transfer curve and the meter ----
@@ -104,9 +68,9 @@ const grY = (size: number, d: number) => 19 + ((size - 38) * Math.min(24, d)) / 
 
 /** The reduction history's background over a strip of it: the display's black and the scale's lines. */
 function grBack(ctx: CanvasRenderingContext2D, size: number, x: number, w: number): void {
-  ctx.fillStyle = LCD;
+  ctx.fillStyle = glass(ctx).lcd;
   ctx.fillRect(x, 0, w, size);
-  ctx.fillStyle = GRID;
+  ctx.fillStyle = glass(ctx).grid;
   for (const d of [0, 6, 12, 18, 24]) ctx.fillRect(x, Math.round(grY(size, d)), w, 1);
 }
 
@@ -144,6 +108,26 @@ function transfer(type: string, params: Record<string, number>, settings?: Recor
       reductions[i] = gr;
       const wet = 10 ** ((x - gr + v('makeup')) / 20);
       outputs[i] = 20 * Math.log10((1 - mix) * 10 ** (x / 20) + mix * wet);
+    });
+    mark = t;
+  } else if (type === 'punchcomp') {
+    // Input drives the level against its fixed threshold; Output brings it back
+    const drive = v('input');
+    const ratio = PUNCH_RATIO_VALUES[Math.round(v('ratio'))] ?? 4;
+    inputs.forEach((x, i) => {
+      const gr = punchReduction(x + drive - PUNCH_THRESHOLD, ratio);
+      reductions[i] = gr;
+      outputs[i] = x + drive - gr + v('output');
+    });
+    mark = PUNCH_THRESHOLD - drive;
+  } else if (type === 'expander') {
+    // a gate's or expander's curve (Upward's lift over the threshold; Ducking's is the key's, drawn as a gate)
+    const t = v('threshold');
+    const style = Math.round(v('style'));
+    inputs.forEach((x, i) => {
+      const g = expanderGain(x, t, v('ratio'), v('knee'), v('range'), style === 5 ? 0 : style);
+      reductions[i] = -g;
+      outputs[i] = x + g + v('wet');
     });
     mark = t;
   } else if (type === 'clipper') {
@@ -197,10 +181,10 @@ export function DynamicsView({ target, plugin, width }: { target: string; plugin
     const { lo, hi, inputs, outputs, mark } = tf;
     const px = (db: number) => ((db - lo) / (hi - lo)) * size;
     const py = (db: number) => size - ((db - lo) / (hi - lo)) * size;
-    ctx.fillStyle = LCD;
+    ctx.fillStyle = glass(ctx).lcd;
     ctx.fillRect(0, 0, size, size);
     ctx.lineWidth = 1;
-    ctx.strokeStyle = GRID;
+    ctx.strokeStyle = glass(ctx).grid;
     for (let d = Math.ceil(lo / 12) * 12; d <= hi; d += 12) {
       ctx.beginPath();
       ctx.moveTo(Math.round(px(d)) + 0.5, 0);
@@ -223,7 +207,7 @@ export function DynamicsView({ target, plugin, width }: { target: string; plugin
     ctx.moveTo(Math.round(px(mark)) + 0.5, 0);
     ctx.lineTo(Math.round(px(mark)) + 0.5, size);
     ctx.stroke();
-    ctx.fillStyle = LABEL;
+    ctx.fillStyle = glass(ctx).label;
     ctx.font = FONT;
     ctx.fillText(`${Math.round(mark * 10) / 10} dB`, Math.min(size - 46, px(mark) + 4), 12);
     ctx.fillText('in', size - 14, size - 4);
@@ -234,12 +218,12 @@ export function DynamicsView({ target, plugin, width }: { target: string; plugin
       if (i === 0) ctx.moveTo(px(xi), yy);
       else ctx.lineTo(px(xi), yy);
     });
-    glowStroke(ctx, '166,236,255');
+    glowStroke(ctx, glass(ctx).lightRgb);
     ctx.lineTo(size, size);
     ctx.lineTo(0, size);
     const g = ctx.createLinearGradient(0, 0, 0, size);
-    g.addColorStop(0, 'rgba(92,184,255,0.22)');
-    g.addColorStop(1, 'rgba(92,184,255,0.02)');
+    g.addColorStop(0, `rgba(${glass(ctx).lampRgb},0.22)`);
+    g.addColorStop(1, `rgba(${glass(ctx).lampRgb},0.02)`);
     ctx.fillStyle = g;
     ctx.fill();
   }, [tf, size]);
@@ -348,16 +332,16 @@ const EQ_FREQS = new Float64Array(240).map((_, i) => 20 * 1000 ** (i / 239));
 
 /** Studio EQ's bands as its window shows them, low to high, each in its own color. */
 export const STUDIO_BANDS: { key: string; name: string; short: string; color: string; cut?: boolean }[] = [
-  { key: 'lc', name: 'Low Cut', short: 'LC', color: '#ff7a7a', cut: true },
-  { key: 'ls', name: 'Low Shelf', short: 'LS', color: '#ffaa5c' },
+  { key: 'lc', name: 'Low Cut', short: 'LC', color: '#d9d6cf', cut: true },
+  { key: 'ls', name: 'Low Shelf', short: 'LS', color: '#a8714e' },
   ...Array.from({ length: STUDIO_EQ_BELLS }, (_, i) => ({
     key: `p${i + 1}`,
     name: `Bell ${i + 1}`,
     short: String(i + 1),
-    color: ['#ffd75e', '#7ee08a', '#4fd6c0', '#5cb8ff'][i] as string,
+    color: ['#4f7fc4', '#4f9f62', '#c9a43a', '#cf7a34'][i] as string,
   })),
-  { key: 'hs', name: 'High Shelf', short: 'HS', color: '#a58bff' },
-  { key: 'hc', name: 'High Cut', short: 'HC', color: '#ff8cc6', cut: true },
+  { key: 'hs', name: 'High Shelf', short: 'HS', color: '#c8473c' },
+  { key: 'hc', name: 'High Cut', short: 'HC', color: '#d9d6cf', cut: true },
 ];
 
 /** Every band off but one (each band's own curve, drawn faintly under the whole). */
@@ -395,10 +379,10 @@ export function StudioEqView({
     const ctx = prepare(ref.current, width, h, true);
     if (!ctx) return;
     const x = (f: number) => eqX(f, width);
-    ctx.fillStyle = LCD;
+    ctx.fillStyle = glass(ctx).lcd;
     ctx.fillRect(0, 0, width, h);
     ctx.lineWidth = 1;
-    ctx.strokeStyle = GRID;
+    ctx.strokeStyle = glass(ctx).grid;
     for (const f of [50, 100, 200, 500, 1000, 2000, 5000, 10000]) {
       ctx.beginPath();
       ctx.moveTo(Math.round(x(f)) + 0.5, 0);
@@ -406,13 +390,13 @@ export function StudioEqView({
       ctx.stroke();
     }
     for (const d of [-12, 0, 12]) {
-      ctx.strokeStyle = d === 0 ? 'rgba(92,184,255,0.25)' : GRID;
+      ctx.strokeStyle = d === 0 ? glass(ctx).zero : glass(ctx).grid;
       ctx.beginPath();
       ctx.moveTo(0, Math.round(eqY(d)) + 0.5);
       ctx.lineTo(width, Math.round(eqY(d)) + 0.5);
       ctx.stroke();
     }
-    ctx.fillStyle = LABEL;
+    ctx.fillStyle = glass(ctx).label;
     ctx.font = FONT;
     for (const [f, label] of [
       [100, '100'],
@@ -444,13 +428,13 @@ export function StudioEqView({
     }
     const resp = studioEqResponse(params, EQ_FREQS, sr);
     line(resp);
-    glowStroke(ctx, '166,236,255');
+    glowStroke(ctx, glass(ctx).lightRgb);
     ctx.lineTo(width, h / 2);
     ctx.lineTo(0, h / 2);
     const g = ctx.createLinearGradient(0, 0, 0, h);
-    g.addColorStop(0, 'rgba(92,184,255,0.3)');
-    g.addColorStop(0.5, 'rgba(92,184,255,0.05)');
-    g.addColorStop(1, 'rgba(92,184,255,0.3)');
+    g.addColorStop(0, `rgba(${glass(ctx).lampRgb},0.3)`);
+    g.addColorStop(0.5, `rgba(${glass(ctx).lampRgb},0.05)`);
+    g.addColorStop(1, `rgba(${glass(ctx).lampRgb},0.3)`);
     ctx.fillStyle = g;
     ctx.fill();
     for (const hd of eqHandles(params, width)) {
@@ -461,10 +445,10 @@ export function StudioEqView({
       ctx.arc(hd.x, hd.y, 8, 0, Math.PI * 2);
       ctx.fillStyle = b.color;
       ctx.fill();
-      ctx.strokeStyle = LCD;
+      ctx.strokeStyle = glass(ctx).lcd;
       ctx.lineWidth = 1.5;
       ctx.stroke();
-      ctx.fillStyle = LCD;
+      ctx.fillStyle = glass(ctx).lcd;
       ctx.font = `700 ${b.short.length > 1 ? 7.5 : 9.5}px Inter Variable, system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.fillText(b.short, hd.x, hd.y + 3.2);
@@ -534,27 +518,27 @@ export function DelayView({ params, width, bpm }: { params: Record<string, numbe
     const span = Math.min(4, Math.max(1, last * 1.08));
     const mid = TAP_H / 2;
     const x = (t: number) => 18 + (t / span) * (width - 26);
-    ctx.fillStyle = LCD;
+    ctx.fillStyle = glass(ctx).lcd;
     ctx.fillRect(0, 0, width, TAP_H);
     ctx.lineWidth = 1;
     ctx.font = FONT;
     for (let k = 0, t = 0; t <= span; k++, t = k * beat) {
-      ctx.strokeStyle = k % 4 === 0 ? 'rgba(255,255,255,0.1)' : GRID;
+      ctx.strokeStyle = k % 4 === 0 ? 'rgba(255,255,255,0.1)' : glass(ctx).grid;
       ctx.beginPath();
       ctx.moveTo(Math.round(x(t)) + 0.5, 0);
       ctx.lineTo(Math.round(x(t)) + 0.5, TAP_H);
       ctx.stroke();
       if (k % 4 === 0 && k > 0) {
-        ctx.fillStyle = LABEL;
+        ctx.fillStyle = glass(ctx).label;
         ctx.fillText(String(k / 4 + 1), x(t) + 3, TAP_H - 4);
       }
     }
-    ctx.strokeStyle = 'rgba(92,184,255,0.25)';
+    ctx.strokeStyle = glass(ctx).zero;
     ctx.beginPath();
     ctx.moveTo(0, mid + 0.5);
     ctx.lineTo(width, mid + 0.5);
     ctx.stroke();
-    ctx.fillStyle = LABEL;
+    ctx.fillStyle = glass(ctx).label;
     ctx.fillText('L', 4, 13);
     ctx.fillText('R', 4, TAP_H - 6);
     // the click itself, at the start
@@ -566,7 +550,7 @@ export function DelayView({ params, width, bpm }: { params: Record<string, numbe
       const len = Math.max(2, ((db + 48) / 48) * room);
       const up = t.side === 0;
       const px = x(t.time);
-      const rgb = t.gain < 0 ? '255,170,92' : '120,214,255';
+      const rgb = t.gain < 0 ? glass(ctx).altRgb : glass(ctx).lightRgb;
       const alpha = 1 - 0.55 * t.dark;
       const g = ctx.createLinearGradient(0, mid, 0, up ? mid - len : mid + len);
       g.addColorStop(0, `rgba(${rgb},${0.15 * alpha})`);
@@ -601,9 +585,9 @@ function drawPlan(ctx: CanvasRenderingContext2D, params: Record<string, number>,
     else ctx.lineTo(cx + c.x * k, cy - c.y * k);
   });
   ctx.closePath();
-  ctx.fillStyle = 'rgba(120,214,255,0.06)';
+  ctx.fillStyle = `rgba(${glass(ctx).lampRgb},0.06)`;
   ctx.fill();
-  ctx.strokeStyle = 'rgba(166,236,255,0.55)';
+  ctx.strokeStyle = `rgba(${glass(ctx).lightRgb},0.55)`;
   ctx.lineWidth = 1.2;
   ctx.stroke();
   const dot = (x: number, y: number, rgb: string, size: number) => {
@@ -633,7 +617,7 @@ export function ReverbView({ type, params, width }: { type: string; params: Reco
     const pre = v('predelay') / 1000;
     const room = type === 'roomreverb';
     const split = room && width >= 300 ? Math.round(width * 0.36) : 0;
-    ctx.fillStyle = LCD;
+    ctx.fillStyle = glass(ctx).lcd;
     ctx.fillRect(0, 0, width, REV_H);
     ctx.font = FONT;
     ctx.lineWidth = 1;
@@ -649,15 +633,15 @@ export function ReverbView({ type, params, width }: { type: string; params: Reco
       const mid = (top + bottom) / 2;
       const step = span > 0.25 ? 0.1 : span > 0.1 ? 0.05 : span > 0.04 ? 0.02 : 0.01;
       for (let t = step; t < span; t += step) {
-        ctx.strokeStyle = GRID;
+        ctx.strokeStyle = glass(ctx).grid;
         ctx.beginPath();
         ctx.moveTo(Math.round(ex(t)) + 0.5, 0);
         ctx.lineTo(Math.round(ex(t)) + 0.5, REV_H);
         ctx.stroke();
-        ctx.fillStyle = LABEL;
+        ctx.fillStyle = glass(ctx).label;
         ctx.fillText(`${Math.round(t * 1000)}ms`, ex(t) + 3, REV_H - 4);
       }
-      ctx.strokeStyle = 'rgba(92,184,255,0.25)';
+      ctx.strokeStyle = glass(ctx).zero;
       ctx.beginPath();
       ctx.moveTo(0, mid + 0.5);
       ctx.lineTo(w, mid + 0.5);
@@ -676,7 +660,7 @@ export function ReverbView({ type, params, width }: { type: string; params: Reco
           ctx.fillRect(px - 1, side ? mid : mid - len, 2, len);
         }
       });
-      ctx.fillStyle = LABEL;
+      ctx.fillStyle = glass(ctx).label;
       ctx.fillText('Early', 8, top);
       // (the floor plan: in the tail panel's empty corner above its slopes, or here when there is no room for both)
       if (!split) drawPlan(ctx, params, w - 26, top + 14, 18);
@@ -692,7 +676,7 @@ export function ReverbView({ type, params, width }: { type: string; params: Reco
     const span = Math.min(20, Math.max(0.6, pre + longest * 1.05));
     const x = (t: number) => x0 + 8 + (t / span) * (width - x0 - 16);
     const y = (db: number) => top + 6 + (-db / 60) * (bottom - top - 6);
-    ctx.strokeStyle = GRID;
+    ctx.strokeStyle = glass(ctx).grid;
     for (const d of [-20, -40, -60]) {
       ctx.beginPath();
       ctx.moveTo(x0, Math.round(y(d)) + 0.5);
@@ -701,12 +685,12 @@ export function ReverbView({ type, params, width }: { type: string; params: Reco
     }
     const step = span > 8 ? 2 : span > 3 ? 1 : span > 1.2 ? 0.5 : 0.1;
     for (let t = step; t < span; t += step) {
-      ctx.strokeStyle = GRID;
+      ctx.strokeStyle = glass(ctx).grid;
       ctx.beginPath();
       ctx.moveTo(Math.round(x(t)) + 0.5, 0);
       ctx.lineTo(Math.round(x(t)) + 0.5, REV_H);
       ctx.stroke();
-      ctx.fillStyle = LABEL;
+      ctx.fillStyle = glass(ctx).label;
       ctx.fillText(`${Math.round(t * 10) / 10}s`, x(t) + 3, REV_H - 4);
     }
     // longest drawn first, so the shorter ones sit on top
@@ -776,7 +760,7 @@ export function EnvelopeView({
     const ctx = prepare(ref.current, width, ENV_H, true);
     if (!ctx) return;
     const v = (id: string) => paramValue('envreverb', params, id);
-    ctx.fillStyle = LCD;
+    ctx.fillStyle = glass(ctx).lcd;
     ctx.fillRect(0, 0, width, ENV_H);
     ctx.font = FONT;
     ctx.lineWidth = 1;
@@ -806,22 +790,22 @@ export function EnvelopeView({
     const y = (level: number) => bottom - Math.min(1.05, level) * (bottom - top);
     const step = span > 3 ? 1 : span > 1.2 ? 0.5 : span > 0.5 ? 0.1 : 0.05;
     for (let t = step; t < span; t += step) {
-      ctx.strokeStyle = GRID;
+      ctx.strokeStyle = glass(ctx).grid;
       ctx.beginPath();
       ctx.moveTo(Math.round(x(t)) + 0.5, 0);
       ctx.lineTo(Math.round(x(t)) + 0.5, ENV_H);
       ctx.stroke();
-      ctx.fillStyle = LABEL;
+      ctx.fillStyle = glass(ctx).label;
       ctx.fillText(t < 1 ? `${Math.round(t * 1000)}ms` : `${Math.round(t * 10) / 10}s`, x(t) + 3, ENV_H - 5);
     }
     for (const level of [0.5, 1]) {
-      ctx.strokeStyle = GRID;
+      ctx.strokeStyle = glass(ctx).grid;
       ctx.beginPath();
       ctx.moveTo(0, Math.round(y(level)) + 0.5);
       ctx.lineTo(width, Math.round(y(level)) + 0.5);
       ctx.stroke();
     }
-    const rgb = '120,214,255';
+    const rgb = glass(ctx).lightRgb;
     ctx.beginPath();
     points.forEach(([t, level], i) => {
       if (i === 0) ctx.moveTo(x(t), y(level));
@@ -845,7 +829,7 @@ export function EnvelopeView({
       ctx.fillRect(Math.round(x(dryAt)) - 1, bottom - 8, 2, 8);
       ctx.fillText('Dry', x(dryAt) + 4, bottom - 2);
     }
-    ctx.fillStyle = LABEL;
+    ctx.fillStyle = glass(ctx).label;
     ctx.textAlign = 'right';
     ctx.fillText(`Sustain ${Math.round(v('sustain'))}%`, width - 8, top - 3);
     ctx.textAlign = 'start';
@@ -869,22 +853,22 @@ export function SpreadView({ params, width, sr }: { params: Record<string, numbe
   useLayoutEffect(() => {
     const ctx = prepare(ref.current, width, SPREAD_H, true);
     if (!ctx) return;
-    ctx.fillStyle = LCD;
+    ctx.fillStyle = glass(ctx).lcd;
     ctx.fillRect(0, 0, width, SPREAD_H);
     ctx.font = FONT;
     ctx.lineWidth = 1;
     for (const f of [50, 100, 200, 500, 1000, 2000, 5000, 10000]) {
-      ctx.strokeStyle = GRID;
+      ctx.strokeStyle = glass(ctx).grid;
       ctx.beginPath();
       ctx.moveTo(Math.round(spX(f, width)) + 0.5, 0);
       ctx.lineTo(Math.round(spX(f, width)) + 0.5, SPREAD_H);
       ctx.stroke();
-      ctx.fillStyle = LABEL;
+      ctx.fillStyle = glass(ctx).label;
       ctx.fillText(f >= 1000 ? `${f / 1000}k` : `${f}`, spX(f, width) + 3, SPREAD_H - 5);
     }
     const mid = SPREAD_H / 2;
     const reach = mid - 16;
-    ctx.strokeStyle = 'rgba(92,184,255,0.25)';
+    ctx.strokeStyle = glass(ctx).zero;
     ctx.beginPath();
     ctx.moveTo(0, mid + 0.5);
     ctx.lineTo(width, mid + 0.5);

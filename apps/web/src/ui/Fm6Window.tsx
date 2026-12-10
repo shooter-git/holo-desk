@@ -69,6 +69,8 @@ import {
   unitToAmount,
 } from './fm6-view.ts';
 import { alpha, prepare, roundRect } from './frame.ts';
+import { instrumentLook } from './instrument-front.tsx';
+import { PanelContext } from './knob-faces.tsx';
 import { openMenuAt } from './menu.tsx';
 import { Floating, Setting, useViewport } from './window.tsx';
 
@@ -76,8 +78,8 @@ type SynthInstrument = Extract<Instrument, { type: 'synth' }>;
 type Page = 'op' | 'filter' | 'voice';
 
 const LCD = '#07090b';
-const LCD_TEXT = '#a6ecff';
-const DIM = '#4f7d8c';
+const LCD_TEXT = '#e8dcc4';
+const DIM = '#7d8288';
 const TEXT_2 = '#a9b1be';
 const TEXT_3 = '#6d7584';
 const LABEL_FONT = '600 9.5px Inter Variable, system-ui, sans-serif';
@@ -302,7 +304,8 @@ export function Fm6Window({ track, inst }: { track: Track; inst: SynthInstrument
       key={track.id}
       width={width}
       phone={phone}
-      className="fm6-window"
+      className={`fm6-window panel instrument ${instrumentLook(inst.preset, 'fm6').className}`}
+      style={instrumentLook(inst.preset, 'fm6').style}
       label={inst.preset}
       onClose={close}
       header={
@@ -325,60 +328,62 @@ export function Fm6Window({ track, inst }: { track: Track; inst: SynthInstrument
         </>
       }
     >
-      <div className="fm6-macros">
-        {defs.map((d) => (
-          <Setting
-            key={d.id}
-            def={d}
-            value={macroValue(inst.preset, params, d.id)}
-            size={phone ? 50 : 56}
-            onBegin={() => beginGesture(`${inst.preset}: ${d.name}`)}
-            onEnd={endGesture}
-            onChange={(v) => w.live({ [d.id]: v })}
-          />
-        ))}
-      </div>
-      <div className="display fm6-display">
-        <MatrixView
-          p={patch}
-          width={inner - 2}
-          sel={page === 'op' ? sel : -1}
-          w={w}
-          compact={phone}
-          onSelect={(op) => {
-            setSel(op);
-            open('op');
-          }}
-          onFilter={() => open('filter')}
-        />
-      </div>
-      <div className="fm6-tabs">
-        <div className="seg" role="tablist" aria-label="The patch">
-          {(
-            [
-              ['op', `Operator ${sel + 1}`],
-              ['filter', 'Filter · LFO'],
-              ['voice', 'Voice · Chorus'],
-            ] as const
-          ).map(([id, name]) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={page === id}
-              className={`btn${page === id ? ' on' : ''}`}
-              title={page === id ? 'Close the page' : undefined}
-              onClick={() => open(page === id ? null : id)}
-            >
-              {name}
-            </button>
+      <PanelContext.Provider value={instrumentLook(inst.preset, 'fm6').panel}>
+        <div className="fm6-macros">
+          {defs.map((d) => (
+            <Setting
+              key={d.id}
+              def={d}
+              value={macroValue(inst.preset, params, d.id)}
+              size={phone ? 50 : 56}
+              onBegin={() => beginGesture(`${inst.preset}: ${d.name}`)}
+              onEnd={endGesture}
+              onChange={(v) => w.live({ [d.id]: v })}
+            />
           ))}
         </div>
-      </div>
-      {page === 'op' && <OperatorPage p={patch} base={base} op={sel} onOp={setSel} w={w} width={inner} />}
-      {page === 'filter' && <FilterPage p={patch} base={base} w={w} width={inner} />}
-      {page === 'voice' && <VoicePage p={patch} base={base} w={w} width={inner} />}
-      {!page && <div className="muted plugin-note">{SYNTH_NOTES[inst.preset]}</div>}
+        <div className="display fm6-display">
+          <MatrixView
+            p={patch}
+            width={inner - 2}
+            sel={page === 'op' ? sel : -1}
+            w={w}
+            compact={phone}
+            onSelect={(op) => {
+              setSel(op);
+              open('op');
+            }}
+            onFilter={() => open('filter')}
+          />
+        </div>
+        <div className="fm6-tabs">
+          <div className="seg" role="tablist" aria-label="The patch">
+            {(
+              [
+                ['op', `Operator ${sel + 1}`],
+                ['filter', 'Filter · LFO'],
+                ['voice', 'Voice · Chorus'],
+              ] as const
+            ).map(([id, name]) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={page === id}
+                className={`btn${page === id ? ' on' : ''}`}
+                title={page === id ? 'Close the page' : undefined}
+                onClick={() => open(page === id ? null : id)}
+              >
+                {name}
+              </button>
+            ))}
+          </div>
+        </div>
+        {page === 'op' && <OperatorPage p={patch} base={base} op={sel} onOp={setSel} w={w} width={inner} />}
+        {page === 'filter' && <FilterPage p={patch} base={base} w={w} width={inner} />}
+        {page === 'voice' && <VoicePage p={patch} base={base} w={w} width={inner} />}
+        {!page && <div className="muted plugin-note">{SYNTH_NOTES[inst.preset]}</div>}
+      </PanelContext.Provider>
     </Floating>
   );
 }
@@ -510,14 +515,14 @@ function drawMatrix(
   }
   if (firstOut >= 0) {
     const [x, y] = at(firstOut, COL_OUT);
-    ctx.strokeStyle = 'rgba(166,236,255,0.35)';
+    ctx.strokeStyle = 'rgba(232,220,196,0.35)';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(x, y);
     ctx.lineTo(x, bottom + 6);
     ctx.stroke();
     // an arrowhead: the sound leaves here
-    ctx.fillStyle = 'rgba(166,236,255,0.5)';
+    ctx.fillStyle = 'rgba(232,220,196,0.5)';
     ctx.beginPath();
     ctx.moveTo(x - 4, bottom + 4);
     ctx.lineTo(x + 4, bottom + 4);
@@ -640,7 +645,7 @@ function drawMatrix(
     ctx.stroke();
     ctx.setLineDash([]);
   };
-  if (focus) mark(focus, 'rgba(92,184,255,0.9)', false);
+  if (focus) mark(focus, 'rgba(224,160,74,0.9)', false);
   if (hover && (!focus || hover[0] !== focus[0] || hover[1] !== focus[1])) mark(hover, 'rgba(255,255,255,0.28)', true);
   // the readout
   ctx.textBaseline = 'alphabetic';
@@ -841,7 +846,7 @@ function drawEnvelope(
   // levels: the top, the middle and nothing (and the bottom when it goes below)
   ctx.lineWidth = 1;
   for (const v of L.bottom < 0 ? [1, 0, -1] : [1, 0.5, 0]) {
-    ctx.strokeStyle = v === 0 ? 'rgba(92,184,255,0.18)' : 'rgba(255,255,255,0.05)';
+    ctx.strokeStyle = v === 0 ? 'rgba(224,160,74,0.18)' : 'rgba(255,255,255,0.05)';
     const y = Math.round(envY(L, v)) + 0.5;
     ctx.beginPath();
     ctx.moveTo(0, y);
@@ -1347,7 +1352,7 @@ function drawFilter(ctx: CanvasRenderingContext2D, width: number, height: number
     ctx.stroke();
   }
   for (const d of [12, 0, -12, -24, -36]) {
-    ctx.strokeStyle = d === 0 ? 'rgba(165,139,255,0.25)' : 'rgba(255,255,255,0.05)';
+    ctx.strokeStyle = d === 0 ? 'rgba(165,147,201,0.25)' : 'rgba(255,255,255,0.05)';
     ctx.beginPath();
     ctx.moveTo(0, Math.round(y(d)) + 0.5);
     ctx.lineTo(width, Math.round(y(d)) + 0.5);

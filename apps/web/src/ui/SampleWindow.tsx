@@ -17,7 +17,7 @@ import {
   sampleValue,
   type Track,
 } from '@holo/session';
-import { RotateCcw, X } from 'lucide-react';
+import { Info, RotateCcw, X } from 'lucide-react';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   apply,
@@ -35,7 +35,10 @@ import { audioFiles } from '../audio/files.ts';
 import { sampleErrors } from '../audio/sample-instruments.ts';
 import { startDrag, TAP } from './controls.tsx';
 import { prepare } from './frame.ts';
+import { PanelContext } from './knob-faces.tsx';
 import { openMenu } from './menu.tsx';
+import { buildLook } from './plugin-look.ts';
+import { type Layout, ProLayout } from './pro-layout.tsx';
 import { Floating, Setting, useViewport } from './window.tsx';
 
 type Sample = Extract<Instrument, { type: 'sample' }>;
@@ -43,20 +46,24 @@ type Sample = Extract<Instrument, { type: 'sample' }>;
 const WAVE_H = 170;
 const LCD = '#07090b';
 const FONT = '600 9.5px Inter Variable, system-ui, sans-serif';
-const CYAN = '120,214,255';
-const AMBER = '255,176,92';
-const GREEN = '126,224,138';
+// (the recording in a warm white, its loop amber, its slices a quiet green: a hardware sampler's screen)
+const CYAN = '228,216,192';
+const AMBER = '255,160,70';
+const GREEN = '127,211,160';
 
 const def = (id: string) => SAMPLE_PARAMS.find((p) => p.id === id) as ParamDef;
-/** The settings shown in each mode, in groups. */
-const GROUPS: { title: string; ids: string[]; modes?: number[]; half?: boolean }[] = [
-  { title: 'Pitch', ids: ['root', 'tune', 'fine'], modes: [0, 1], half: true },
-  { title: 'Pitch', ids: ['firstKey', 'tune', 'fine', 'slicePlay'], modes: [2], half: true },
-  { title: 'Level', ids: ['gain', 'velocity', 'attack', 'release', 'voices'], half: true },
-  { title: 'Playback', ids: ['loop', 'reverse'], modes: [0], half: true },
-  { title: 'Playback', ids: ['reverse'], modes: [1, 2], half: true },
-  { title: 'Filter', ids: ['filter', 'cutoff', 'resonance', 'drive'], half: true },
+/** The settings shown in each mode, in sections (pro-layout.tsx's rows). */
+const GROUPS: { title: string; rows: string; modes?: number[] }[] = [
+  { title: 'Pitch', rows: 'root:M tune:S fine:S', modes: [0, 1] },
+  { title: 'Pitch', rows: 'firstKey:M slicePlay:S | tune:S fine:S', modes: [2] },
+  { title: 'Level', rows: 'gain:M velocity:S | attack:S release:S voices:S' },
+  { title: 'Playback', rows: 'loop:S reverse:S', modes: [0] },
+  { title: 'Playback', rows: 'reverse:S', modes: [1, 2] },
+  { title: 'Filter', rows: 'filter:S | cutoff:M resonance:S drive:S' },
 ];
+
+/** The Sampler's look: a modern sampler's graphite, its screen warm white. */
+const LOOK = buildLook('pl-sampler', { skin: 'studio', plate: '#2a2b2f', lamp: '#e2d6bd' }, 'Sampler');
 
 /** What a drag in the waveform has hold of. */
 type Grab = { kind: 'start' | 'end' | 'loopStart' | 'loopEnd' } | { kind: 'slice'; index: number };
@@ -67,6 +74,8 @@ export function SampleWindow({ track, inst, project }: { track: Track; inst: Sam
   const vp = useViewport();
   const canvas = useRef<HTMLCanvasElement>(null);
   const [sensitivity, setSensitivity] = useState(50);
+  // (its About: how its modes play and how its recording is worked, over its face until closed)
+  const [about, setAbout] = useState(false);
   const file = project.files?.find((f) => f.id === inst.file);
   const seconds = file?.seconds ?? 0;
   const width = phone ? vp.w : 720;
@@ -269,39 +278,35 @@ export function SampleWindow({ track, inst, project }: { track: Track; inst: Sam
   const title = sampleName(inst) ?? 'Sampler';
   const close = () => store.set({ synth: null });
   const wrong = sampleErrors.get(inst.file);
+  const sections: Layout = {
+    cols: phone ? 1 : 2,
+    s: GROUPS.filter((g) => !g.modes || g.modes.includes(mode)).map((g) => ({ t: g.title, r: g.rows })),
+  };
   return (
     <Floating
       key={track.id}
       width={width}
       phone={phone}
+      className={`panel ${LOOK.className}`}
+      style={LOOK.style}
       label="Sampler"
       onClose={close}
       header={
         <>
-          <span className="name">Sampler</span>
-          <span className="muted owner-name">{title}</span>
-          <div className="seg" role="radiogroup" aria-label="Mode">
-            {SAMPLE_MODES.map((name, i) => (
-              // biome-ignore lint/a11y/useSemanticElements: the studio's segmented buttons, as a radio group
-              <button
-                key={name}
-                type="button"
-                role="radio"
-                aria-checked={mode === i}
-                className={`btn tight${mode === i ? ' on' : ''}`}
-                title={
-                  i === 0
-                    ? 'Across the keys, while a key is held'
-                    : i === 1
-                      ? 'Across the keys, to its end whatever the key does'
-                      : 'Cut into pieces, a key for each'
-                }
-                onClick={() => set({ params: { ...inst.params, mode: i } }, `Sampler: ${name}`)}
-              >
-                {name}
-              </button>
-            ))}
-          </div>
+          <span className="name">
+            {title}
+            <small>Sampler</small>
+          </span>
+          <button
+            type="button"
+            className={`btn ghost icon about-btn${about ? ' on' : ''}`}
+            title="About"
+            aria-label="About the Sampler"
+            aria-expanded={about}
+            onClick={() => setAbout(!about)}
+          >
+            <Info />
+          </button>
           {!phone && <span className="muted owner-name">{track.name}</span>}
           <button
             type="button"
@@ -319,105 +324,131 @@ export function SampleWindow({ track, inst, project }: { track: Track; inst: Sam
         </>
       }
     >
-      <div className="display">
-        <canvas
-          ref={canvas}
-          className="scope-canvas sample-wave"
-          role="img"
-          aria-label="The recording: drag either end of what it plays; in Slices, click to add a slice point, drag one to move it, double-click one to remove it"
-          style={{ display: 'block', width: inner, height: WAVE_H, touchAction: 'none' }}
-          onPointerDown={down}
-          onDoubleClick={(e) => removeAt(e.clientX - e.currentTarget.getBoundingClientRect().left)}
-          onContextMenu={(e) => {
-            const px = e.clientX - e.currentTarget.getBoundingClientRect().left;
-            const grab = grabAt(px);
-            if (grab?.kind !== 'slice') return;
-            e.preventDefault();
-            openMenu(e.clientX, e.clientY, [{ label: 'Remove slice', onSelect: () => removeAt(px) }]);
-          }}
-        />
-      </div>
-      {wrong && <div className="plugin-note">Couldn’t load its recording: {wrong}</div>}
-      <div className="sample-tools">
-        <button
-          type="button"
-          className="btn"
-          onClick={() =>
-            chooseSampleFile((i) => updateTrack(track.id, { instrument: i }, 'Sampler: Another Recording'))
-          }
-        >
-          Another recording…
-        </button>
-        <span className="grow" />
-        <label className="hstack sample-sense" title="How soft a hit still counts">
-          <span className="muted">Sensitivity</span>
-          <input
-            type="range"
-            min={0}
-            max={100}
-            value={sensitivity}
-            onChange={(e) => setSensitivity(Number(e.target.value))}
-          />
-        </label>
-        <button
-          type="button"
-          className="btn"
-          title="A slice point at every hit in the recording"
-          onClick={() => void hits()}
-        >
-          Slice at hits
-        </button>
-        {[4, 8, 16, 32].map((n) => (
+      <PanelContext.Provider value={LOOK.panel}>
+        {about && (
+          <div className="plugin-about" role="note">
+            <p>
+              {mode === 2
+                ? `Each piece is on a key of its own, from ${Math.round(v('firstKey'))} up (${slices.length + 1} now). Click the recording to add a slice point, drag one to move it, double-click one to remove it; Shift-click a piece to hear it.`
+                : `The recording plays across the keys, at its own pitch on key ${Math.round(v('root'))}. Drag either end of what it plays${mode === 0 ? '; with Loop on, the green stretch goes round while a key is held' : ''}. Click the recording to hear it.`}
+            </p>
+            <button type="button" className="btn tight" onClick={() => setAbout(false)}>
+              Close
+            </button>
+          </div>
+        )}
+        <div className="sample-modes">
+          <div className="sq-row" role="radiogroup" aria-label="Mode">
+            {SAMPLE_MODES.map((name, i) => (
+              // biome-ignore lint/a11y/useSemanticElements: a sampler's keys, as a radio group
+              <button
+                key={name}
+                type="button"
+                role="radio"
+                aria-checked={mode === i}
+                className={`sq-key${mode === i ? ' on' : ''}`}
+                title={
+                  i === 0
+                    ? 'Across the keys, while a key is held'
+                    : i === 1
+                      ? 'Across the keys, to its end whatever the key does'
+                      : 'Cut into pieces, a key for each'
+                }
+                onClick={() => set({ params: { ...inst.params, mode: i } }, `Sampler: ${name}`)}
+              >
+                {name}
+              </button>
+            ))}
+          </div>
           <button
-            key={n}
             type="button"
-            className="btn tight"
-            title={`${n} pieces of equal length`}
-            onClick={() => even(n)}
+            className="sq-key"
+            onClick={() =>
+              chooseSampleFile((i) => updateTrack(track.id, { instrument: i }, 'Sampler: Another Recording'))
+            }
           >
-            {n}
+            Another recording…
           </button>
-        ))}
-        <button
-          type="button"
-          className="btn"
-          disabled={!inst.slices?.length}
-          onClick={() => set({ slices: [] }, 'Sampler: No Slices')}
-        >
-          Clear
-        </button>
-      </div>
-      <div className="face-groups">
-        {GROUPS.filter((g) => !g.modes || g.modes.includes(mode)).map((g) => (
-          <section key={`${g.title}${g.ids.join()}`} className={`face-group${g.half ? ' half' : ''}`}>
-            <span className="label face-title">{g.title}</span>
-            <div className="face">
-              {g.ids.map((id) => {
-                const d = def(id);
-                const idle =
-                  ((id === 'cutoff' || id === 'resonance') && v('filter') === 0) || (id === 'release' && mode === 1);
-                return (
-                  <div key={id} className={`face-cell${idle ? ' dim' : ''}`}>
-                    <Setting
-                      def={d}
-                      value={v(id)}
-                      onBegin={() => beginGesture(`Sampler: ${d.name}`)}
-                      onEnd={endGesture}
-                      onChange={(value) => setParam(id, value)}
-                      color="var(--accent)"
-                    />
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-        ))}
-      </div>
-      <div className="muted plugin-note">
-        {mode === 2
-          ? `Each piece is on a key of its own, from ${Math.round(v('firstKey'))} up (${slices.length + 1} now). Click the recording to add a slice point, drag one to move it, double-click one to remove it; Shift-click a piece to hear it.`
-          : `The recording plays across the keys, at its own pitch on key ${Math.round(v('root'))}. Drag either end of what it plays${mode === 0 ? '; with Loop on, the green stretch goes round while a key is held' : ''}. Click the recording to hear it.`}
-      </div>
+        </div>
+        <div className="display">
+          <canvas
+            ref={canvas}
+            className="scope-canvas sample-wave"
+            role="img"
+            aria-label="The recording: drag either end of what it plays; in Slices, click to add a slice point, drag one to move it, double-click one to remove it"
+            style={{ display: 'block', width: inner, height: WAVE_H, touchAction: 'none' }}
+            onPointerDown={down}
+            onDoubleClick={(e) => removeAt(e.clientX - e.currentTarget.getBoundingClientRect().left)}
+            onContextMenu={(e) => {
+              const px = e.clientX - e.currentTarget.getBoundingClientRect().left;
+              const grab = grabAt(px);
+              if (grab?.kind !== 'slice') return;
+              e.preventDefault();
+              openMenu(e.clientX, e.clientY, [{ label: 'Remove slice', onSelect: () => removeAt(px) }]);
+            }}
+          />
+        </div>
+        {wrong && <div className="sample-wrong">Couldn’t load its recording: {wrong}</div>}
+        <div className="sample-tools">
+          <span className="sample-tools-title">Slices</span>
+          <label className="sample-sense" title="How soft a hit still counts">
+            <span>Sensitivity</span>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={sensitivity}
+              onChange={(e) => setSensitivity(Number(e.target.value))}
+            />
+          </label>
+          <button
+            type="button"
+            className="sq-key"
+            title="A slice point at every hit in the recording"
+            onClick={() => void hits()}
+          >
+            At hits
+          </button>
+          <div className="sq-row">
+            {[4, 8, 16, 32].map((n) => (
+              <button
+                key={n}
+                type="button"
+                className="sq-key"
+                title={`${n} pieces of equal length`}
+                onClick={() => even(n)}
+              >
+                {n}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            className="sq-key"
+            disabled={!inst.slices?.length}
+            onClick={() => set({ slices: [] }, 'Sampler: No Slices')}
+          >
+            Clear
+          </button>
+        </div>
+        <ProLayout
+          layout={sections}
+          setting={(id, size) => (
+            <Setting
+              def={def(id)}
+              value={v(id)}
+              onBegin={() => beginGesture(`Sampler: ${def(id).name}`)}
+              onEnd={endGesture}
+              onChange={(value) => setParam(id, value)}
+              size={size}
+            />
+          )}
+          value={v}
+          dim={(id) =>
+            ((id === 'cutoff' || id === 'resonance') && v('filter') === 0) || (id === 'release' && mode === 1)
+          }
+        />
+      </PanelContext.Provider>
     </Floating>
   );
 }

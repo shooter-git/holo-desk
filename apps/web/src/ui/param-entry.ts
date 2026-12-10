@@ -9,6 +9,7 @@ import type { ParamDef } from '@holo/session';
 export function entryText(p: ParamDef, value: number): string {
   if (p.options) return p.options[Math.round(value)] ?? String(value);
   if (p.offAtMin && value <= p.min) return 'Off';
+  if (p.autoAtMin && value <= p.min) return 'Auto';
   return String(Number(value.toPrecision(4)));
 }
 
@@ -16,7 +17,8 @@ export function entryText(p: ParamDef, value: number): string {
  * The value a typed text asks for, within the setting's range and on its steps, or null when the
  * text isn't one. A number alone is in the setting's unit; a frequency takes "2.5k", a time in
  * seconds takes "250 ms" and one in milliseconds "1.5 s", a pan takes "L20", "R 15" and "C", a
- * choice its name (or the start of it), and what goes off at its lowest takes "off".
+ * choice its name (or the start of it), and what goes off at its lowest takes "off" (what works by
+ * itself there, "auto").
  */
 export function parseParam(p: ParamDef, text: string): number | null {
   const t = text.trim().toLowerCase().replace(',', '.');
@@ -34,6 +36,7 @@ export function parseParam(p: ParamDef, text: string): number | null {
     return starts >= 0 ? starts : null;
   }
   if (p.offAtMin && t === 'off') return p.min;
+  if (p.autoAtMin && t === 'auto') return p.min;
   if (p.unit === 'LR') {
     if (t === 'c' || t === 'center' || t === 'centre') return fit(0);
     const side = /^([lr])\s*(\d*\.?\d+)$/.exec(t);

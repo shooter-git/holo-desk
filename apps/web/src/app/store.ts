@@ -102,6 +102,8 @@ export interface AppState {
   /** The tab Settings opens on: the last one shown (for this session only), or the one a caller names. */
   settingsTab: SettingsTab;
   plugin: { target: string; id: string } | null;
+  /** Console Warmth's window is open. */
+  warmth: boolean;
   /** The channel whose Stage window is open. */
   stage: string | null;
   /** The track whose synth's knobs are open (Fat, Ethereal). */
@@ -335,6 +337,7 @@ const initial: AppState = {
   dialog: null,
   settingsTab: 'general',
   plugin: null,
+  warmth: false,
   stage: null,
   synth: null,
   look: null,

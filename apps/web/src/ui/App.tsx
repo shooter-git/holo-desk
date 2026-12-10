@@ -11,6 +11,7 @@ import { closeBar, type MobileTab, openSettings, store, useApp, useShow } from '
 import { useVersion } from '../app/version.ts';
 import { AudioEditor, AudioEditorBar } from './AudioEditor.tsx';
 import { Bar } from './Bar.tsx';
+import { WarmthWindow } from './ConsoleWarmth.tsx';
 import { BarButton, ControlBar, Lcd, PlaybackSign, SaveDot, TransportButtons } from './ControlBar.tsx';
 import { Wordmark } from './controls.tsx';
 import { Dialogs } from './Dialogs.tsx';
@@ -748,6 +749,7 @@ export function App() {
         </div>
       )}
       <PluginWindow />
+      <WarmthWindow />
       <SynthWindow />
       <StageWindow />
       <Dialogs />

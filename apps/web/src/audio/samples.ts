@@ -529,12 +529,13 @@ function missingSample(err: unknown): boolean {
 }
 
 /**
- * A sampler instrument's knobs (a level for each microphone it was recorded with, a kit's tune and
- * decay), from what the library knows of it: none for one without them, or not installed.
+ * A sampled instrument's knobs (a level for each microphone it was recorded with, then its tune and
+ * decay), from what the library knows of it: none for one not installed, or one that plays through
+ * a synth (that synth's window is its own).
  */
 export function samplerKnobDefs(i: Instrument, packs: PackSummary[] = library.packs): ParamDef[] | null {
   if (i.type !== 'sampler') return null;
   const summary = packs.find((p) => p.id === i.pack)?.instruments.find((x) => x.name === i.name);
-  if (!summary || (!summary.kit && !summary.mics?.length)) return null;
+  if (!summary || summary.synth) return null;
   return samplerKnobs(summary.mics);
 }

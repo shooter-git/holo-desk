@@ -21,7 +21,8 @@ const isolation = {
 };
 
 /** Files cached when first used rather than when a version installs. */
-const LAZY = /score\.worker|pdf/;
+// (the rendered instruments too: a window's picture is fetched when that window first opens)
+const LAZY = /score\.worker|pdf|\.webp$/;
 
 /** Writes sw.js with this build's files, so the installed app opens offline. */
 function serviceWorker(): Plugin {

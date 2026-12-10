@@ -17,7 +17,6 @@ import {
   FM6_SOUNDS,
   feedsBack,
   type Instrument,
-  MULTIBAND_NAMES,
   macroValue,
   type Op,
   type ParamDef,
@@ -40,8 +39,20 @@ import {
   SYNTH_NOTES,
   samplerKnobValue,
   type Track,
+  trackFamily,
+  warmthPlace,
 } from '@holo/session';
-import { ChevronDown, ChevronRight, Headphones, Power, RotateCcw, SlidersHorizontal, Snowflake, X } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronRight,
+  Headphones,
+  Info,
+  Power,
+  RotateCcw,
+  SlidersHorizontal,
+  Snowflake,
+  X,
+} from 'lucide-react';
 import {
   type CSSProperties,
   memo,
@@ -81,15 +92,15 @@ import { beginLevel, endLevel, level, muteStack, soloStack, stackState } from '.
 import { store, useApp } from '../app/store.ts';
 import { trackRows } from '../app/track-rows.ts';
 import { engine } from '../audio/engine.ts';
-import { library, type PackSummary, samplerKnobDefs } from '../audio/samples.ts';
+import { library, libraryLookup, type PackSummary, samplerKnobDefs } from '../audio/samples.ts';
 import { commentLine } from './Comments.tsx';
+import { WarmthButton, WarmthSlot } from './ConsoleWarmth.tsx';
 import { Fader, formatDb, InputLevel, Knob, Meter, PanKnob, startDrag, TAP } from './controls.tsx';
 import { Fm6Window } from './Fm6Window.tsx';
 import {
   DelayView,
   DynamicsView,
   EnvelopeView,
-  PresetButton,
   ReverbView,
   SpreadView,
   STUDIO_BANDS,
@@ -98,25 +109,49 @@ import {
 import { prepare, useFrame, useSize } from './frame.ts';
 import { isMenuPress } from './gesture.ts';
 import { useHold } from './hold.ts';
+import {
+  Drawbars,
+  FmLcd,
+  instrumentGroups,
+  instrumentLook,
+  instrumentScene,
+  STAGE_PANEL,
+  synthKind,
+} from './instrument-front.tsx';
+import { FAMILY_STAGES, FamilyScene, SynthScene, stageCategory } from './instrument-renders.tsx';
 import { KitPads, kitPadGrid, useInstrumentMap } from './KitPads.tsx';
+import { PanelContext } from './knob-faces.tsx';
 import {
   AmpView,
   AnalyzerView,
   AutoFilterView,
   ChordView,
+  ColorBoxMeters,
   DeEsserView,
   DynEqView,
   FlangerView,
   ImagerView,
   MultibandView,
   RepeatView,
+  ShaperView,
   SidechainButton,
+  TamerView,
+  TapeColorView,
   TransientView,
   TunerView,
+  VinylColorView,
   VocoderView,
 } from './MoreFxViews.tsx';
 import { openMenu, openMenuAt } from './menu.tsx';
+import { PassiveEqView } from './PassiveEq.tsx';
+import { PrecisionEqView } from './PrecisionEq.tsx';
 import { PrismPackWindow, PrismWindow } from './PrismWindow.tsx';
+import { TapeReels, Turntable } from './plugin-art.tsx';
+import { pluginLook, type Skin } from './plugin-look.ts';
+import { CrushView, ReverbTailView, SaturationView } from './pro-displays.tsx';
+import { PRO_FACES } from './pro-faces.tsx';
+import { LAYOUTS, layoutWidth, ProLayout } from './pro-layout.tsx';
+import { LedLadder, PresetBox, ProBar } from './pro-parts.tsx';
 import { pressToReorder, useNoScrollWhileDragging } from './reorder.ts';
 import { SampleWindow } from './SampleWindow.tsx';
 import { useScrollCue } from './scroll-cue.ts';
@@ -410,9 +445,17 @@ export const Strip = memo(function Strip({
       {show.stripAudioFx && (
         <div className="section">
           <span className="label">Audio FX</span>
+          {/* (Console Warmth's row where it sits in the chain: before the plugins or after them) */}
+          {kind !== 'master' && warmthPlace(channel, kind) === 'before' && (
+            <WarmthSlot id={id} kind={kind} channel={channel} />
+          )}
           {channel.inserts.map((p) => (
             <PluginSlot key={p.id} target={id} plugin={p} />
           ))}
+          {kind !== 'master' && warmthPlace(channel, kind) !== 'before' && (
+            <WarmthSlot id={id} kind={kind} channel={channel} />
+          )}
+          {kind === 'master' && <WarmthButton />}
           <div
             className="slot empty"
             title="Add an effect"
@@ -1237,7 +1280,7 @@ function eqResponse(params: Record<string, number>, freqs: Float64Array, sr = 48
 }
 
 /** Parametric EQ's bands, each in its own color (the curve's handles and the strip below it). */
-const PEQ_COLORS = ['#ff7a7a', '#ffaa5c', '#ffd75e', '#7ee08a', '#4fd6c0', '#5cb8ff', '#a58bff', '#ff8cc6'];
+const PEQ_COLORS = ['#c8473c', '#cf7a34', '#c9a43a', '#4f9f62', '#3f9490', '#4f7fc4', '#7a62b4', '#b0506e'];
 /** The band types a gain means something for: Low Shelf, Bell, High Shelf. */
 const PEQ_GAINED = new Set([2, 3, 6]);
 
@@ -1493,8 +1536,6 @@ const EQ_BANDS: { name: string; on?: string; f: string; g?: string; q?: string }
   { name: 'High Shelf', f: 'hsFreq', g: 'hsGain' },
   { name: 'High Cut', on: 'lpOn', f: 'lpFreq' },
 ];
-/** The settings the bands show (the rest of Channel EQ's, its output, is a knob under them). */
-const EQ_BANDED = new Set(EQ_BANDS.flatMap((b) => [b.on, b.f, b.g, b.q]).filter((x): x is string => !!x));
 
 /**
  * Channel EQ, a band to a column as its curve reads, low to high: frequency, then gain, then Q on
@@ -1505,11 +1546,14 @@ function EqBands({
   params,
   target,
   plugin,
+  cap,
 }: {
   def: PluginDef;
   params: Record<string, number>;
   target: string;
   plugin: string;
+  /** A setting's cap, as its window colors them (a band's own). */
+  cap?: (id: string) => string | undefined;
 }) {
   const param = (id?: string) => (id ? def.params.find((p) => p.id === id) : undefined);
   const setting = (p: ParamDef, label: string, dim = false) => (
@@ -1522,6 +1566,7 @@ function EqBands({
         value={paramValue(def.type, params, p.id)}
         size={30}
         label={label}
+        color={cap?.(p.id)}
       />
     </div>
   );
@@ -1603,111 +1648,17 @@ function StudioEqBands({
   );
 }
 
-/** The settings Studio EQ's bands show (the rest, its output and Proportional Q, are knobs under them). */
-const STUDIO_BANDED = new Set(
-  STUDIO_BANDS.flatMap((b) => ['On', 'Freq', 'Gain', 'Slope', 'Q'].map((k) => `${b.key}${k}`)),
-);
-
-/**
- * The plugins whose settings come in groups, each under its name (half: two side by side, where
- * there's room): what shapes the sound first, then what follows it. A group with `when` shows only
- * as the settings stand (a circuit's own settings, under that circuit).
- */
-const FACE_GROUPS: Record<
-  string,
-  { title: string; ids: string[]; half?: boolean; when?: (params: Record<string, number>) => boolean }[]
-> = {
-  charcomp: [
-    { title: 'Circuit', ids: ['circuit', 'threshold', 'ratio', 'attack', 'release', 'knee', 'detector'] },
-    {
-      title: 'Table',
-      ids: ['detTime', 'release2', 'curveTop'],
-      when: (p) => Math.round(paramValue('charcomp', p, 'circuit')) === 4,
-    },
-    {
-      title: 'Feedback',
-      ids: ['release2', 'cell', 'cellPower', 'cellFloor'],
-      when: (p) => Math.round(paramValue('charcomp', p, 'circuit')) === 5,
-    },
-    { title: 'Output', ids: ['makeup', 'autoGain', 'saturation', 'limiter', 'limit', 'mix'] },
-  ],
-  limiter: [
-    { title: 'Limit', ids: ['gain', 'ceiling', 'knee', 'lookahead'] },
-    { title: 'Response', ids: ['mode', 'attack', 'release', 'fall'] },
-  ],
-  dualdelay: [
-    { title: 'Left', ids: ['noteL', 'grooveL', 'timeL', 'fbL', 'crossLR', 'invL'], half: true },
-    { title: 'Right', ids: ['noteR', 'grooveR', 'timeR', 'fbR', 'crossRL', 'invR'], half: true },
-    { title: 'Both', ids: ['sync', 'lowcut', 'highcut', 'invX', 'mix'] },
-  ],
-  roomreverb: [
-    { title: 'Room', ids: ['predelay', 'size', 'walls', 'density', 'diffusion', 'spread'] },
-    { title: 'Tail', ids: ['decay', 'lowDecay', 'crossover', 'highDecay', 'highcut', 'lowLevel'] },
-    { title: 'Mix', ids: ['balance', 'dry', 'wet'] },
-  ],
-  smoothhall: [
-    { title: 'Space', ids: ['predelay', 'size', 'decay', 'density'] },
-    { title: 'Tone', ids: ['highcut', 'lowcut', 'modRate', 'modDepth', 'spread'] },
-    { title: 'Mix', ids: ['dry', 'wet'] },
-  ],
-  envreverb: [
-    { title: 'Envelope', ids: ['predelay', 'attack', 'decay', 'sustain', 'hold', 'release'] },
-    { title: 'Tone', ids: ['density', 'spread', 'highcut', 'crossover', 'lowLevel'] },
-    { title: 'Mix', ids: ['dryDelay', 'dry', 'wet'] },
-  ],
-  bandspread: [
-    { title: 'Bands', ids: ['low', 'high', 'bands'] },
-    { title: 'Amount', ids: ['lowAmount', 'highAmount'] },
-  ],
-  multiband: [
-    ...MULTIBAND_NAMES.map((title, i) => ({
-      title,
-      ids: ['on', 't', 'r', 'a', 'l', 'g'].map((k) => `${k}${i + 1}`),
-      half: true,
-    })),
-    { title: 'All Bands', ids: ['xLow', 'xMid', 'xHigh', 'knee', 'output', 'mix'] },
-  ],
-  imager: [
-    { title: 'Width', ids: ['w1', 'w2', 'w3', 'w4'] },
-    { title: 'Crossovers', ids: ['xLow', 'xMid', 'xHigh'] },
-  ],
-  dyneq: [
-    ...[1, 2, 3, 4].map((b) => ({
-      title: `Band ${b}`,
-      ids: ['on', 't', 'f', 'q', 'g', 'th', 'rg'].map((k) => `${k}${b}`),
-      half: true,
-    })),
-    { title: 'All Bands', ids: ['attack', 'release', 'output'] },
-  ],
-  autofilter: [
-    { title: 'Filter', ids: ['type', 'slope', 'cutoff', 'resonance', 'drive', 'mix'] },
-    { title: 'LFO', ids: ['lfoDepth', 'shape', 'sync', 'division', 'rate', 'stereo'], half: true },
-    { title: 'Envelope', ids: ['envDepth', 'attack', 'release'], half: true },
-  ],
-  vocoder: [
-    { title: 'Voice and Carrier', ids: ['voice', 'carrier', 'note'] },
-    { title: 'Bands', ids: ['bands', 'low', 'high', 'resonance', 'formant'] },
-    { title: 'Response', ids: ['attack', 'release', 'sibilance', 'dry', 'output'] },
-  ],
-  amp: [
-    { title: 'Amp', ids: ['model', 'gain', 'bass', 'mid', 'treble', 'presence'] },
-    { title: 'Cabinet', ids: ['cabinet', 'mic'], half: true },
-    { title: 'Output', ids: ['gate', 'output'], half: true },
-  ],
-  pitchshift: [
-    { title: 'Pitch', ids: ['semitones', 'cents', 'spread', 'grain'] },
-    { title: 'Echo', ids: ['delay', 'feedback'], half: true },
-    { title: 'Mix', ids: ['mix'], half: true },
-  ],
-  chord: [
-    { title: 'Chord', ids: ['mode', 'chord', 'size', 'key', 'scale'] },
-    { title: 'Voicing', ids: ['inversion', 'voicing', 'bass', 'velocity'], half: true },
-    { title: 'Strum', ids: ['strum', 'direction'], half: true },
-  ],
-};
-
 /** Shorter names under a group's knobs, where the group's own name says the rest (Dual Delay's sides). */
 const FACE_LABELS: Record<string, Record<string, string>> = {
+  colorbox: {
+    saturation: 'Amount',
+    satMix: 'Mix',
+    compression: 'Amount',
+    compHp: 'Low Cut',
+    compMix: 'Mix',
+    density: 'Amount',
+    focus: 'Range',
+  },
   dualdelay: {
     noteL: 'Note',
     grooveL: 'Groove',
@@ -1721,6 +1672,16 @@ const FACE_LABELS: Record<string, Record<string, string>> = {
     fbR: 'Feedback',
     crossRL: 'To Left',
     invR: 'Invert',
+  },
+  tamer: {
+    from: 'From',
+    to: 'To',
+    e1Freq: 'Freq',
+    e1Gain: 'Gain',
+    e1Width: 'Width',
+    e2Freq: 'Freq',
+    e2Gain: 'Gain',
+    e2Width: 'Width',
   },
   imager: {
     w1: 'Low',
@@ -1762,6 +1723,11 @@ function dimmed(type: string, id: string, params: Record<string, number>, settin
     if (id.startsWith('time')) return sync;
     if (id.startsWith('note') || id.startsWith('groove')) return !sync;
   }
+  if (type === 'delay') {
+    const sync = v('sync') >= 0.5;
+    if (id === 'time') return sync;
+    if (id === 'division') return !sync;
+  }
   if (type === 'charcomp') {
     const circuit = Math.round(v('circuit'));
     if (id === 'limit') return v('limiter') < 0.5;
@@ -1772,6 +1738,12 @@ function dimmed(type: string, id: string, params: Record<string, number>, settin
     if (id === 'ratio' || id === 'knee') return curve;
     if (id === 'curveTop') return !curve;
     if (id === 'cellPower') return Math.round(v('cell')) === 0;
+  }
+  if (type === 'colorbox') {
+    // a stage at 0 is off: its other settings wait
+    if (id === 'headroom' || id === 'satMix') return v('saturation') <= 0;
+    if (['style', 'compHp', 'link', 'compMix'].includes(id)) return v('compression') <= 0;
+    if (id === 'focus') return v('density') <= 0;
   }
   if (type === 'multiband' || type === 'dyneq') {
     // a band that's switched off: its settings wait
@@ -1805,9 +1777,12 @@ function dimmed(type: string, id: string, params: Record<string, number>, settin
 
 /** Window widths by plugin (the ones with a wide display or many bands want more room than a row of knobs). */
 const WINDOW_WIDTHS: Record<string, number> = {
-  peq: 600,
-  eq: 540,
-  studioeq: 660,
+  punchcomp: 900,
+  expander: 540,
+  colorbox: 640,
+  peq: 780,
+  eq: 700,
+  studioeq: 800,
   charcomp: 640,
   limiter: 520,
   compressor: 460,
@@ -1823,8 +1798,15 @@ const WINDOW_WIDTHS: Record<string, number> = {
   autofilter: 600,
   vocoder: 560,
   amp: 600,
+  tapecolor: 600,
+  passiveeq: 1000,
+  buscomp: 860,
+  precisioneq: 820,
+  vinylcolor: 560,
+  shaper: 600,
+  tamer: 700,
   tuner: 420,
-  chord: 520,
+  chord: 760,
   pitchshift: 520,
 };
 
@@ -2011,12 +1993,43 @@ function GainReduction({ target, plugin }: { target: string; plugin: string }) {
   );
 }
 
+/** How big a panel's knobs are, by its skin: the leading ones, and the rest. */
+export const KNOB_SIZES: Record<Skin, [number, number]> = {
+  plate: [56, 44],
+  cream: [56, 44],
+  industrial: [58, 46],
+  console: [46, 40],
+  rack: [42, 36],
+  studio: [58, 46],
+  amp: [50, 44],
+  wood: [54, 44],
+  analog: [58, 50],
+  organ: [50, 44],
+  ep: [54, 48],
+  digital: [50, 44],
+  machine: [50, 44],
+  choir: [58, 50],
+  bronze: [56, 48],
+};
+
+/** The skins with an LED ladder of the strip's level down their side (a layout may want one too). */
+const LADDERS = new Set<Skin>(['rack', 'plate', 'cream']);
+
+/** Ways to work a display, said in its window's About. */
+const PLUGIN_HINTS: Record<string, string> = {
+  precisioneq:
+    'On the graph: double-click (double-tap) to add a band, drag a band, the wheel for its Q (with Alt, its range), Alt-click to bypass it, double-click it to remove it.',
+};
+
 export function PluginWindow() {
   const open = useApp((s) => s.plugin);
   const project = useApp((s) => s.project);
+  const playing = useApp((s) => s.playing);
   const layout = useLayout();
   const phone = isPhone(layout);
   const vp = useViewport();
+  // (its About: what it does and how to work it, over the panel until closed)
+  const [about, setAbout] = useState<string | null>(null);
   if (!open || !project) return null;
   const { target, id } = open;
   const owner =
@@ -2031,14 +2044,75 @@ export function PluginWindow() {
   const plugin = owner?.list.find((p) => p.id === id);
   const def = plugin ? pluginDef(plugin.type) : undefined;
   if (!owner || !plugin || !def) return null;
-  const width = phone ? vp.w : (WINDOW_WIDTHS[plugin.type] ?? 460);
+  // (its settings laid out by hand, in sections; the window as wide as they want, or its display)
+  const face = LAYOUTS[plugin.type];
+  const width = phone
+    ? vp.w
+    : Math.min(1060, Math.max(WINDOW_WIDTHS[plugin.type] ?? 460, face ? layoutWidth(face) : 0));
   const bpm = project.tempo[0]?.bpm ?? 120;
   const close = () => store.set({ plugin: null });
+  const look = pluginLook(plugin.type);
+  const normal = KNOB_SIZES[look.skin][1];
+  const capOf = (pid: string) => look.cap(pid) ?? (def.kind === 'midi' ? 'var(--midi)' : 'var(--accent)');
+  // (a face laid out as its hardware would be, where it has one)
+  const Face = PRO_FACES[plugin.type];
+  const setting = (pid: string, size: number, label?: string) => {
+    const p = def.params.find((x) => x.id === pid);
+    if (!p || p.hidden) return null;
+    // (a space made from a file has no room to vary, nor a length to scale; a drift curve stands in for
+    // every generated setting)
+    if ((plugin.type === 'space' || plugin.type === 'shimmer') && !spaceKnob(plugin.type, pid, plugin.params))
+      return null;
+    if (plugin.type === 'wow' && plugin.settings?.curve) return null;
+    const named = label ?? FACE_LABELS[plugin.type]?.[pid];
+    return (
+      <PluginSetting
+        key={pid}
+        target={target}
+        plugin={id}
+        of={def.name}
+        def={p}
+        value={paramValue(def.type, plugin.params, pid)}
+        size={size || normal}
+        color={capOf(pid)}
+        {...(named !== undefined ? { label: named } : {})}
+      />
+    );
+  };
+  const setParams = (params: Record<string, number>, label: string) =>
+    apply([{ op: 'updatePlugin', target, plugin: id, patch: { params } }], label);
+  const sections = face && (
+    <ProLayout
+      layout={face}
+      setting={setting}
+      value={(pid) => paramValue(def.type, plugin.params, pid)}
+      dim={(pid) => dimmed(plugin.type, pid, plugin.params, plugin.settings)}
+    />
+  );
+  // (an EQ's bands, a column each, with its output beside them as a strip has them)
+  const bands =
+    plugin.type === 'eq' ? (
+      <EqBands def={def} params={plugin.params} target={target} plugin={id} cap={look.cap} />
+    ) : plugin.type === 'peq' ? (
+      <PeqBands
+        def={def}
+        params={plugin.params}
+        target={target}
+        plugin={id}
+        set={(param, value, label) =>
+          apply([{ op: 'updatePlugin', target, plugin: id, patch: { params: { [param]: value } } }], label)
+        }
+      />
+    ) : plugin.type === 'studioeq' ? (
+      <StudioEqBands def={def} params={plugin.params} target={target} plugin={id} />
+    ) : null;
   return (
     <Floating
       key={id}
       width={width}
       phone={phone}
+      className={`panel ${look.className}`}
+      style={look.style}
       label={def.name}
       onClose={close}
       header={
@@ -2054,230 +2128,306 @@ export function PluginWindow() {
           >
             <Power />
           </button>
-          <span className="name">{def.name}</span>
-          <PresetButton target={target} plugin={plugin} />
-          <SidechainButton target={target} plugin={plugin} project={project} />
-          <span className="muted owner-name">{owner.name}</span>
+          <span className="name">
+            {def.name}
+            <small>{look.family}</small>
+          </span>
+          <button
+            type="button"
+            className={`btn ghost icon about-btn${about === id ? ' on' : ''}`}
+            title="About"
+            aria-label={`About ${def.name}`}
+            aria-expanded={about === id}
+            onClick={() => setAbout(about === id ? null : id)}
+          >
+            <Info />
+          </button>
+
           <button type="button" className="btn ghost icon" title="Close" aria-label="Close" onClick={close}>
             <X />
           </button>
         </>
       }
     >
-      {plugin.type === 'eq' && (
-        <div className="display">
-          <EqDisplay params={plugin.params} width={width - 30} />
+      <PanelContext.Provider value={look.panel}>
+        {/* its presets and what it listens to, in a strip under its name */}
+        <div className="pro-toolbar">
+          <PresetBox target={target} plugin={plugin} def={def} />
+          <SidechainButton target={target} plugin={plugin} project={project} />
         </div>
-      )}
-      {plugin.type === 'peq' && (
-        <div className="display">
-          <EqDisplay
-            type="peq"
-            params={plugin.params}
-            width={width - 30}
-            onBand={{
-              begin: (b) => beginGesture(`Parametric EQ: Band ${b}`),
-              move: (b, freq, gain) => {
-                const kind = Math.round(paramValue('peq', plugin.params, `t${b}`));
-                const params: Record<string, number> = { [`f${b}`]: Math.min(22000, Math.max(10, freq)) };
-                if (PEQ_GAINED.has(kind)) params[`g${b}`] = Math.min(30, Math.max(-30, gain));
-                gestureChange([{ op: 'updatePlugin', target, plugin: id, patch: { params } } satisfies Op]);
-              },
-              end: endGesture,
-            }}
-          />
-        </div>
-      )}
-      {plugin.type === 'eq' && <EqBands def={def} params={plugin.params} target={target} plugin={id} />}
-      {plugin.type === 'peq' && (
-        <PeqBands
-          def={def}
-          params={plugin.params}
-          target={target}
-          plugin={id}
-          set={(param, value, label) =>
-            apply([{ op: 'updatePlugin', target, plugin: id, patch: { params: { [param]: value } } }], label)
-          }
-        />
-      )}
-      {plugin.type === 'peq' && <PeqMatch target={target} plugin={id} />}
-      {plugin.type === 'studioeq' && (
-        <>
-          <div className="display">
-            <StudioEqView target={target} plugin={plugin} width={width - 30} sr={engine.sampleRate} />
-          </div>
-          <StudioEqBands def={def} params={plugin.params} target={target} plugin={id} />
-        </>
-      )}
-      {(plugin.type === 'charcomp' ||
-        plugin.type === 'compressor' ||
-        plugin.type === 'limiter' ||
-        plugin.type === 'clipper') && (
-        <div className="display">
-          <DynamicsView target={target} plugin={plugin} width={width - 30} />
-        </div>
-      )}
-      {plugin.type === 'gate' && (
-        <div className="display">
-          <GainReduction target={target} plugin={plugin.id} />
-        </div>
-      )}
-      {plugin.type === 'dualdelay' && (
-        <div className="display">
-          <DelayView params={plugin.params} width={width - 30} bpm={bpm} />
-        </div>
-      )}
-      {(plugin.type === 'roomreverb' || plugin.type === 'smoothhall') && (
-        <div className="display">
-          <ReverbView type={plugin.type} params={plugin.params} width={width - 30} />
-        </div>
-      )}
-      {plugin.type === 'envreverb' && (
-        <div className="display">
-          <EnvelopeView params={plugin.params} settings={plugin.settings} width={width - 30} sr={engine.sampleRate} />
-        </div>
-      )}
-      {plugin.type === 'bandspread' && (
-        <div className="display">
-          <SpreadView params={plugin.params} width={width - 30} sr={engine.sampleRate} />
-        </div>
-      )}
-      {plugin.type === 'tuner' && (
-        <div className="display">
-          <TunerView target={target} plugin={plugin} width={width - 30} />
-        </div>
-      )}
-      {plugin.type === 'analyzer' && (
-        <div className="display">
-          <AnalyzerView target={target} plugin={plugin} width={width - 30} />
-        </div>
-      )}
-      {plugin.type === 'multiband' && (
-        <div className="display">
-          <MultibandView target={target} plugin={plugin} width={width - 30} />
-        </div>
-      )}
-      {plugin.type === 'imager' && (
-        <div className="display">
-          <ImagerView target={target} plugin={plugin} width={width - 30} />
-        </div>
-      )}
-      {plugin.type === 'dyneq' && (
-        <div className="display">
-          <DynEqView target={target} plugin={plugin} width={width - 30} sr={engine.sampleRate} />
-        </div>
-      )}
-      {plugin.type === 'deesser' && (
-        <div className="display">
-          <DeEsserView target={target} plugin={plugin} width={width - 30} />
-        </div>
-      )}
-      {plugin.type === 'transient' && (
-        <div className="display">
-          <TransientView target={target} plugin={plugin} width={width - 30} />
-        </div>
-      )}
-      {plugin.type === 'autofilter' && (
-        <div className="display">
-          <AutoFilterView target={target} plugin={plugin} width={width - 30} />
-        </div>
-      )}
-      {plugin.type === 'flanger' && (
-        <div className="display">
-          <FlangerView params={plugin.params} width={width - 30} />
-        </div>
-      )}
-      {plugin.type === 'vocoder' && (
-        <div className="display">
-          <VocoderView target={target} plugin={plugin} width={width - 30} />
-        </div>
-      )}
-      {plugin.type === 'amp' && (
-        <div className="display">
-          <AmpView params={plugin.params} width={width - 30} sr={engine.sampleRate} />
-        </div>
-      )}
-      {plugin.type === 'chord' && (
-        <div className="display">
-          <ChordView params={plugin.params} width={width - 30} />
-        </div>
-      )}
-      {plugin.type === 'repeat' && (
-        <div className="display">
-          <RepeatView params={plugin.params} width={width - 30} />
-        </div>
-      )}
-      {(plugin.type === 'space' || plugin.type === 'shimmer') && <SpacePicker target={target} plugin={plugin} />}
-      {plugin.type === 'replacer' && <KitPicker target={target} plugin={plugin} />}
-      {plugin.type === 'wow' && plugin.settings?.curve && <WowDrift target={target} plugin={plugin} />}
-      {FACE_GROUPS[plugin.type] ? (
-        <div className="face-groups">
-          {FACE_GROUPS[plugin.type]
-            ?.filter((g) => !g.when || g.when(plugin.params))
-            .map((g) => (
-              <section key={g.title} className={`face-group${g.half ? ' half' : ''}`}>
-                <span className="label face-title">{g.title}</span>
-                <div className="face">
-                  {g.ids.map((pid) => {
-                    const p = def.params.find((x) => x.id === pid);
-                    if (!p) return null;
-                    return (
-                      <div
-                        key={pid}
-                        className={`face-cell${dimmed(plugin.type, pid, plugin.params, plugin.settings) ? ' dim' : ''}`}
-                      >
+        <div className="pro-row">
+          <div className="pro-main">
+            {about === id && (
+              <div className="plugin-about" role="note">
+                <p>{def.description}</p>
+                {PLUGIN_HINTS[plugin.type] && <p className="muted">{PLUGIN_HINTS[plugin.type]}</p>}
+                <button type="button" className="btn tight" onClick={() => setAbout(null)}>
+                  Close
+                </button>
+              </div>
+            )}
+            {look.art === 'reels' && (
+              <div className="art">
+                <TapeReels width={width - 36} playing={playing && !plugin.bypass} />
+              </div>
+            )}
+            {look.art === 'turntable' && (
+              <div className="art">
+                <Turntable
+                  width={width - 36}
+                  playing={playing && !plugin.bypass}
+                  depth={paramValue(def.type, plugin.params, 'harmonics') / 100}
+                />
+              </div>
+            )}
+            {Face ? (
+              <Face target={target} plugin={plugin} setting={setting} set={setParams} />
+            ) : (
+              <>
+                {plugin.type === 'eq' && (
+                  <div className="display">
+                    <EqDisplay params={plugin.params} width={width - 30} />
+                  </div>
+                )}
+                {plugin.type === 'peq' && (
+                  <div className="display">
+                    <EqDisplay
+                      type="peq"
+                      params={plugin.params}
+                      width={width - 30}
+                      onBand={{
+                        begin: (b) => beginGesture(`Parametric EQ: Band ${b}`),
+                        move: (b, freq, gain) => {
+                          const kind = Math.round(paramValue('peq', plugin.params, `t${b}`));
+                          const params: Record<string, number> = { [`f${b}`]: Math.min(22000, Math.max(10, freq)) };
+                          if (PEQ_GAINED.has(kind)) params[`g${b}`] = Math.min(30, Math.max(-30, gain));
+                          gestureChange([{ op: 'updatePlugin', target, plugin: id, patch: { params } } satisfies Op]);
+                        },
+                        end: endGesture,
+                      }}
+                    />
+                  </div>
+                )}
+
+                {plugin.type === 'studioeq' && (
+                  <div className="display">
+                    <StudioEqView target={target} plugin={plugin} width={width - 30} sr={engine.sampleRate} />
+                  </div>
+                )}
+                {(plugin.type === 'charcomp' ||
+                  plugin.type === 'compressor' ||
+                  plugin.type === 'limiter' ||
+                  plugin.type === 'expander' ||
+                  plugin.type === 'clipper') && (
+                  <div className="display">
+                    <DynamicsView target={target} plugin={plugin} width={width - 30} />
+                  </div>
+                )}
+                {plugin.type === 'saturator' && (
+                  <div className="display">
+                    <SaturationView params={plugin.params} width={width - 30} />
+                  </div>
+                )}
+                {plugin.type === 'reverb' && (
+                  <div className="display">
+                    <ReverbTailView params={plugin.params} width={width - 30} />
+                  </div>
+                )}
+                {plugin.type === 'lofi' && (
+                  <div className="display">
+                    <CrushView params={plugin.params} width={width - 30} />
+                  </div>
+                )}
+                {plugin.type === 'gate' && (
+                  <div className="display">
+                    <GainReduction target={target} plugin={plugin.id} />
+                  </div>
+                )}
+                {plugin.type === 'dualdelay' && (
+                  <div className="display">
+                    <DelayView params={plugin.params} width={width - 30} bpm={bpm} />
+                  </div>
+                )}
+                {(plugin.type === 'roomreverb' || plugin.type === 'smoothhall') && (
+                  <div className="display">
+                    <ReverbView type={plugin.type} params={plugin.params} width={width - 30} />
+                  </div>
+                )}
+                {plugin.type === 'envreverb' && (
+                  <div className="display">
+                    <EnvelopeView
+                      params={plugin.params}
+                      settings={plugin.settings}
+                      width={width - 30}
+                      sr={engine.sampleRate}
+                    />
+                  </div>
+                )}
+                {plugin.type === 'bandspread' && (
+                  <div className="display">
+                    <SpreadView params={plugin.params} width={width - 30} sr={engine.sampleRate} />
+                  </div>
+                )}
+                {plugin.type === 'tuner' && (
+                  <div className="display">
+                    <TunerView target={target} plugin={plugin} width={width - 30} />
+                  </div>
+                )}
+                {plugin.type === 'analyzer' && (
+                  <div className="display">
+                    <AnalyzerView target={target} plugin={plugin} width={width - 30} />
+                  </div>
+                )}
+                {plugin.type === 'multiband' && (
+                  <div className="display">
+                    <MultibandView target={target} plugin={plugin} width={width - 30} />
+                  </div>
+                )}
+                {plugin.type === 'imager' && (
+                  <div className="display">
+                    <ImagerView target={target} plugin={plugin} width={width - 30} />
+                  </div>
+                )}
+                {plugin.type === 'dyneq' && (
+                  <div className="display">
+                    <DynEqView target={target} plugin={plugin} width={width - 30} sr={engine.sampleRate} />
+                  </div>
+                )}
+                {plugin.type === 'deesser' && (
+                  <div className="display">
+                    <DeEsserView target={target} plugin={plugin} width={width - 30} />
+                  </div>
+                )}
+                {plugin.type === 'transient' && (
+                  <div className="display">
+                    <TransientView target={target} plugin={plugin} width={width - 30} />
+                  </div>
+                )}
+                {plugin.type === 'autofilter' && (
+                  <div className="display">
+                    <AutoFilterView target={target} plugin={plugin} width={width - 30} />
+                  </div>
+                )}
+                {plugin.type === 'flanger' && (
+                  <div className="display">
+                    <FlangerView params={plugin.params} width={width - 30} />
+                  </div>
+                )}
+                {plugin.type === 'vocoder' && (
+                  <div className="display">
+                    <VocoderView target={target} plugin={plugin} width={width - 30} />
+                  </div>
+                )}
+                {plugin.type === 'amp' && (
+                  <div className="display">
+                    <AmpView params={plugin.params} width={width - 30} sr={engine.sampleRate} />
+                  </div>
+                )}
+                {plugin.type === 'tapecolor' && (
+                  <div className="display">
+                    <TapeColorView target={target} plugin={plugin} width={width - 30} sr={engine.sampleRate} />
+                  </div>
+                )}
+                {plugin.type === 'precisioneq' && (
+                  <div className="display">
+                    <PrecisionEqView
+                      target={target}
+                      plugin={plugin}
+                      width={width - 30}
+                      phone={phone}
+                      knob={(d, value, label, color) => (
                         <PluginSetting
                           target={target}
                           plugin={id}
                           of={def.name}
-                          def={p}
-                          value={paramValue(def.type, plugin.params, pid)}
-                          color="var(--accent)"
-                          label={FACE_LABELS[plugin.type]?.[pid]}
+                          def={d}
+                          value={value}
+                          size={34}
+                          label={label}
+                          color={color}
                         />
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
-            ))}
+                      )}
+                    />
+                  </div>
+                )}
+                {plugin.type === 'passiveeq' && (
+                  <PassiveEqView
+                    target={target}
+                    plugin={plugin}
+                    width={width - 30}
+                    phone={phone}
+                    knob={(d, value, label, color, size) => (
+                      <PluginSetting
+                        target={target}
+                        plugin={id}
+                        of={def.name}
+                        def={d}
+                        value={value}
+                        size={size ?? 34}
+                        label={label}
+                        color={color}
+                      />
+                    )}
+                  />
+                )}
+                {plugin.type === 'colorbox' && (
+                  <div className="display">
+                    <ColorBoxMeters target={target} plugin={plugin} width={width - 30} />
+                  </div>
+                )}
+                {plugin.type === 'vinylcolor' && (
+                  <div className="display">
+                    <VinylColorView params={plugin.params} width={width - 30} sr={engine.sampleRate} />
+                  </div>
+                )}
+                {plugin.type === 'shaper' && (
+                  <div className="display">
+                    <ShaperView target={target} plugin={plugin} width={width - 30} />
+                  </div>
+                )}
+                {plugin.type === 'tamer' && (
+                  <div className="display">
+                    <TamerView target={target} plugin={plugin} width={width - 30} />
+                  </div>
+                )}
+                {plugin.type === 'chord' && (
+                  <div className="display">
+                    <ChordView params={plugin.params} width={width - 30} />
+                  </div>
+                )}
+                {plugin.type === 'repeat' && (
+                  <div className="display">
+                    <RepeatView params={plugin.params} width={width - 30} />
+                  </div>
+                )}
+                {(plugin.type === 'space' || plugin.type === 'shimmer') && (
+                  <SpacePicker target={target} plugin={plugin} />
+                )}
+                {plugin.type === 'replacer' && <KitPicker target={target} plugin={plugin} />}
+                {plugin.type === 'wow' && plugin.settings?.curve && <WowDrift target={target} plugin={plugin} />}
+                {bands ? (
+                  <>
+                    <div className="eq-strip">
+                      {bands}
+                      {sections}
+                    </div>
+                    {plugin.type === 'peq' && <PeqMatch target={target} plugin={id} />}
+                  </>
+                ) : (
+                  sections
+                )}
+              </>
+            )}
+          </div>
+          {(LADDERS.has(look.skin) || face?.ladder) && <LedLadder target={target} label="Track" />}
         </div>
-      ) : (
-        <div className="face">
-          {def.params
-            // (an exact sound's values have no knob)
-            .filter((p) => !p.hidden)
-            .filter((p) => plugin.type !== 'peq' || p.id === 'output')
-            // (Channel EQ's and Studio EQ's bands have their settings, above)
-            .filter((p) => plugin.type !== 'eq' || !EQ_BANDED.has(p.id))
-            .filter((p) => plugin.type !== 'studioeq' || !STUDIO_BANDED.has(p.id))
-            .filter(
-              (p) =>
-                (plugin.type !== 'space' && plugin.type !== 'shimmer') || spaceKnob(plugin.type, p.id, plugin.params),
-            )
-            // a drift curve stands in for every generated setting
-            .filter(() => plugin.type !== 'wow' || !plugin.settings?.curve)
-            // (a Drum Replacer's piece has its own menu, by its kit)
-            .filter((p) => plugin.type !== 'replacer' || p.id !== 'piece')
-            .map((p) => (
-              <PluginSetting
-                key={p.id}
-                target={target}
-                plugin={id}
-                of={def.name}
-                def={p}
-                value={paramValue(def.type, plugin.params, p.id)}
-                color={def.kind === 'midi' ? 'var(--midi)' : 'var(--accent)'}
-              />
-            ))}
-        </div>
-      )}
-      <div className="muted plugin-note">{def.description}</div>
+        <ProBar owner={owner.name} family={look.family} />
+      </PanelContext.Provider>
     </Floating>
   );
 }
 
-/** Whether an instrument has knobs of its own: a synth with them, or a kit (its microphones, tune and decay). */
+/** Whether an instrument has knobs of its own: a synth with them, or any sampled instrument (its microphones, tune and decay). */
 function hasKnobs(i: Instrument, packs: PackSummary[]): boolean {
   if (i.type === 'synth') return Boolean(SYNTH_MACROS[i.preset]);
   if (i.type === 'sample') return true;
@@ -2293,10 +2443,13 @@ function playsThroughSynth(i: Instrument, packs: PackSummary[]): boolean {
 /** What a kit's knobs do, for its window. */
 const KIT_NOTE =
   "Tune moves the hits that come after it, up or down; Decay keeps that much of each hit's ring, shortening what rings now too.";
-const MICS_NOTE =
-  'Each microphone the kit was recorded with, at its own level, mixed as it plays: all the way down, a microphone is off. ';
+/** What a sampled instrument's knobs do (a piano's, a cello's), for its window. */
+const SAMPLED_NOTE =
+  "Tune moves the notes that come after it, a semitone a step: an octave either way. Decay keeps that much of each note's ring, held or let go, shortening what rings now too.";
+const MICS_NOTE = (what: string) =>
+  `Each microphone the ${what} was recorded with, at its own level, mixed as it plays: all the way down, a microphone is off. `;
 
-/** A synth's own knobs (Fat, Ethereal…), or a kit's (its microphones, tune, decay): turned, they change what's sounding. */
+/** A synth's own knobs (Fat, Ethereal…), or a sampled instrument's (its microphones, tune, decay): turned, they change what's sounding. */
 export function SynthWindow() {
   const id = useApp((s) => s.synth);
   const project = useApp((s) => s.project);
@@ -2307,6 +2460,8 @@ export function SynthWindow() {
     (fn) => library.subscribe(fn),
     () => library.packs,
   );
+  // (its About: what the sound is, over its front until closed)
+  const [about, setAbout] = useState(false);
   if (!id || !project) return null;
   const track = project.tracks.find((t) => t.id === id);
   const inst = track?.instrument;
@@ -2331,17 +2486,56 @@ export function SynthWindow() {
         patch: { instrument: { ...inst, params: { ...inst.params, [param]: value } } },
       } satisfies Op,
     ]);
+  const kind = synthKind(defs);
+  const look = instrumentLook(inst.preset, kind);
+  const width = phone ? vp.w : 580;
+  const inner = width - 40;
+  const v = (pid: string) => macroValue(inst.preset, inst.params, pid);
+  const setting = (p: ParamDef, size: number) => (
+    <Setting
+      key={p.id}
+      def={p}
+      value={v(p.id)}
+      onBegin={() => beginGesture(`${inst.preset}: ${p.name}`)}
+      onEnd={endGesture}
+      onChange={(x) => change(p.id, x)}
+      size={size}
+      {...(look.cap(p.id) ? { color: look.cap(p.id) } : {})}
+    />
+  );
+  const groups = instrumentGroups(kind);
+  const scene = instrumentScene(inst.preset, kind);
+  const pick = (i: number) => {
+    beginGesture(`${inst.preset}: Drawbars`);
+    change('drawbars', i);
+    endGesture();
+  };
   return (
     <Floating
       key={id}
-      width={phone ? vp.w : 460}
+      width={width}
       phone={phone}
+      className={`panel instrument stage-layout inst-${kind}`}
+      style={look.style}
       label={inst.preset}
       onClose={close}
       header={
         <>
-          <span className="name">{inst.preset}</span>
-          <span className="muted">{track.name}</span>
+          <span className={`name${inst.preset.length > 15 ? ' long' : ''}`}>
+            <small>{scene.category}</small>
+            {inst.preset}
+          </span>
+          <button
+            type="button"
+            className={`btn ghost icon about-btn${about ? ' on' : ''}`}
+            title="About"
+            aria-label={`About ${inst.preset}`}
+            aria-expanded={about}
+            onClick={() => setAbout(!about)}
+          >
+            <Info />
+          </button>
+          <span className="muted owner-name">{track.name}</span>
           <button
             type="button"
             className="btn ghost icon"
@@ -2358,19 +2552,50 @@ export function SynthWindow() {
         </>
       }
     >
-      <div className="face">
-        {defs.map((p) => (
-          <Setting
-            key={p.id}
-            def={p}
-            value={macroValue(inst.preset, inst.params, p.id)}
-            onBegin={() => beginGesture(`${inst.preset}: ${p.name}`)}
-            onEnd={endGesture}
-            onChange={(v) => change(p.id, v)}
-          />
-        ))}
-      </div>
-      <div className="muted plugin-note">{SYNTH_NOTES[inst.preset]}</div>
+      <PanelContext.Provider value={STAGE_PANEL}>
+        {about && (
+          <div className="plugin-about" role="note">
+            <p>{SYNTH_NOTES[inst.preset]}</p>
+            <button type="button" className="btn tight" onClick={() => setAbout(false)}>
+              Close
+            </button>
+          </div>
+        )}
+        <div className="stage" style={{ ['--backdrop' as string]: scene.backdrop }}>
+          <SynthScene preset={inst.preset} kind={kind} width={inner} />
+          {kind === 'fm' && (
+            <div className="stage-lcd">
+              <FmLcd
+                width={Math.min(360, inner)}
+                name={inst.preset}
+                attack={v('attack')}
+                decay={v('decay')}
+                release={v('release')}
+                ratio={v('ratio')}
+                feedback={v('feedback')}
+              />
+            </div>
+          )}
+        </div>
+        {kind === 'organ' && (
+          <div className="stage-drawbars">
+            <Drawbars at={Math.round(v('drawbars'))} pick={pick} />
+          </div>
+        )}
+        <div className="inst-controls">
+          {(groups ?? [{ title: '', ids: defs.map((d) => d.id) }]).map((g) => (
+            <section key={g.title} className="inst-group">
+              {g.title && <span className="inst-group-title">{g.title}</span>}
+              <div className="inst-group-knobs">
+                {g.ids.map((pid) => {
+                  const p = defs.find((d) => d.id === pid);
+                  return p ? setting(p, 40) : null;
+                })}
+              </div>
+            </section>
+          ))}
+        </div>
+      </PanelContext.Provider>
     </Floating>
   );
 }
@@ -2378,7 +2603,10 @@ export function SynthWindow() {
 /** Which page a kit's window opened on last: its own knobs, or its pads. */
 let kitView: 'kit' | 'pads' = 'kit';
 
-/** A sampler kit's knobs (each microphone's level, then tune and decay), and on a page of their own its pads'. */
+/**
+ * A sampled instrument's window: its picture, its knobs (each microphone's level, then tune and decay),
+ * and a kit's pads on a page of their own.
+ */
 function KitWindow({
   track,
   inst,
@@ -2393,17 +2621,26 @@ function KitWindow({
   const vp = useViewport();
   const map = useInstrumentMap(inst);
   const [view, setView] = useState(kitView);
+  // (its About: what its knobs do, over its front until closed)
+  const [about, setAbout] = useState(false);
   const defs = samplerKnobDefs(inst, packs);
   if (!defs) return null;
   const title = instrumentLabel(inst);
   const mics = defs.length > 2;
+  const summary = packs.find((p) => p.id === inst.pack)?.instruments.find((x) => x.name === inst.name);
+  const isKit = Boolean(summary?.kit);
+  // (its own picture where its words name one: a flute, a tabla; else its family's)
+  const words = `${summary?.title ?? ''} ${inst.name}`;
   const grid = kitPadGrid(inst, map);
   const pads = view === 'pads' && map !== null && grid !== null;
   const show = (v: 'kit' | 'pads') => {
     kitView = v;
     setView(v);
   };
-  const width = phone ? vp.w : pads ? 700 : mics ? 560 : 300;
+  const width = phone ? vp.w : pads ? 780 : 580;
+  // (the instrument drawn by its family: a kit on its rug, a piano with its lid up…)
+  const family = trackFamily(track, libraryLookup(packs));
+  const stage = FAMILY_STAGES[family ?? 'other'];
   const close = () => store.set({ synth: null });
   const change = (param: string, value: number) =>
     gestureChange([
@@ -2413,36 +2650,66 @@ function KitWindow({
         patch: { instrument: { ...inst, params: { ...inst.params, [param]: value } } },
       } satisfies Op,
     ]);
+  const knob = (p: ParamDef) => (
+    <Setting
+      key={p.id}
+      def={p}
+      value={samplerKnobValue(defs, inst.params, p.id)}
+      onBegin={() => beginGesture(`${title}: ${p.name}`)}
+      onEnd={endGesture}
+      onChange={(v) => change(p.id, v)}
+      size={40}
+    />
+  );
+  const sound = defs.filter((p) => p.id === 'tune' || p.id === 'decay');
+  const micDefs = defs.filter((p) => !sound.includes(p));
   return (
     <Floating
       key={track.id}
       width={width}
       phone={phone}
+      className={`panel instrument stage-layout inst-sampled${pads ? ' on-pads' : ''}`}
       label={title}
       onClose={close}
       header={
         <>
-          <span className="name">{title}</span>
-          {!phone && <span className="muted">{track.name}</span>}
+          <span
+            className={`name${title.length > 15 ? ' long' : ''}${title.length > 26 ? ' longer' : ''}`}
+            title={title}
+          >
+            <small>{stageCategory(family, words)}</small>
+            {title}
+          </span>
+          <button
+            type="button"
+            className={`btn ghost icon about-btn${about ? ' on' : ''}`}
+            title="About"
+            aria-label={`About ${title}`}
+            aria-expanded={about}
+            onClick={() => setAbout(!about)}
+          >
+            <Info />
+          </button>
+          {!phone && <span className="muted owner-name">{track.name}</span>}
           {grid && (
-            <div className="seg" role="radiogroup" aria-label="Page">
-              {/* biome-ignore lint/a11y/useSemanticElements: the studio's segmented buttons, as a radio group */}
+            <div className="stage-pages" role="radiogroup" aria-label="Page">
+              {/* biome-ignore lint/a11y/useSemanticElements: a window's pages, as a radio group */}
               <button
                 type="button"
                 role="radio"
                 aria-checked={!pads}
-                className={`btn tight${pads ? '' : ' on'}`}
+                className={pads ? '' : 'on'}
                 title="The kit's own knobs: tune, decay and its microphones"
                 onClick={() => show('kit')}
               >
                 Kit
               </button>
-              {/* biome-ignore lint/a11y/useSemanticElements: the studio's segmented buttons, as a radio group */}
+              {/* biome-ignore lint/a11y/useSemanticElements: a window's pages, as a radio group */}
               <button
                 type="button"
                 role="radio"
                 aria-checked={pads}
-                className={`btn tight${pads ? ' on' : ''}`}
+                className={pads ? 'on' : ''}
                 title="Each pad's own level, tune, velocity curve and saturator"
                 onClick={() => show('pads')}
               >
@@ -2453,8 +2720,8 @@ function KitWindow({
           <button
             type="button"
             className="btn ghost icon"
-            title={mics ? 'Back to the kit as it was mixed' : 'Back to the kit as it was recorded'}
-            aria-label="Back to the kit's own settings"
+            title={`Back to the ${isKit ? 'kit' : 'instrument'} as it was ${mics ? 'mixed' : 'recorded'}`}
+            aria-label={`Back to the ${isKit ? 'kit' : 'instrument'}'s own settings`}
             disabled={!inst.params}
             onClick={() =>
               updateTrack(track.id, { instrument: { type: 'sampler', pack: inst.pack, name: inst.name } }, 'Reset')
@@ -2468,25 +2735,37 @@ function KitWindow({
         </>
       }
     >
-      {pads ? (
-        <KitPads track={track} inst={inst} map={map} grid={grid} width={width} phone={phone} />
-      ) : (
-        <>
-          <div className="face">
-            {defs.map((p) => (
-              <Setting
-                key={p.id}
-                def={p}
-                value={samplerKnobValue(defs, inst.params, p.id)}
-                onBegin={() => beginGesture(`${title}: ${p.name}`)}
-                onEnd={endGesture}
-                onChange={(v) => change(p.id, v)}
-              />
-            ))}
+      <PanelContext.Provider value={STAGE_PANEL}>
+        {about && (
+          <div className="plugin-about" role="note">
+            <p>{(mics ? MICS_NOTE(isKit ? 'kit' : 'instrument') : '') + (isKit ? KIT_NOTE : SAMPLED_NOTE)}</p>
+            <button type="button" className="btn tight" onClick={() => setAbout(false)}>
+              Close
+            </button>
           </div>
-          <div className="muted plugin-note">{mics ? MICS_NOTE + KIT_NOTE : KIT_NOTE}</div>
-        </>
-      )}
+        )}
+        {pads ? (
+          <KitPads track={track} inst={inst} map={map} grid={grid} width={width} phone={phone} />
+        ) : (
+          <>
+            <div className="stage" style={{ ['--backdrop' as string]: stage.backdrop }}>
+              <FamilyScene family={family} words={words} width={width - 40} />
+            </div>
+            <div className="inst-controls">
+              {micDefs.length > 0 && (
+                <section className="inst-group">
+                  <span className="inst-group-title">Microphones</span>
+                  <div className="inst-group-knobs">{micDefs.map(knob)}</div>
+                </section>
+              )}
+              <section className="inst-group">
+                <span className="inst-group-title">Sound</span>
+                <div className="inst-group-knobs">{sound.map(knob)}</div>
+              </section>
+            </div>
+          </>
+        )}
+      </PanelContext.Provider>
     </Floating>
   );
 }

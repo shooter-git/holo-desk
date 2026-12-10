@@ -992,9 +992,30 @@ async function main(): Promise<void> {
         return;
       }
       if (first === 'off' || first === 'on') {
-        if (!w) throw new Error('Console Warmth has never been on in this song: holo warmth -2 switches it on');
-        const next: Warmth = { drive: w.drive, tone: w.tone, ...(first === 'off' ? { off: true } : {}) };
+        // (its power button: off keeps the drive and tone; on the first time starts where the button does)
+        if (!w && first === 'off')
+          throw new Error('Console Warmth has never been on in this song: nothing to switch off');
+        const next: Warmth = w
+          ? { drive: w.drive, tone: w.tone, ...(first === 'off' ? { off: true } : {}) }
+          : WARMTH_START;
         await ops(project, [{ op: 'setProject', patch: { warmth: next } }], `Console Warmth ${first}`);
+        return;
+      }
+      if (first === 'tracks') {
+        // where every track takes it at once (its window's every-track switch; buses keep theirs)
+        const place = words[1];
+        if (place !== 'after' && place !== 'before' && place !== 'off')
+          throw new Error('holo warmth tracks after|before|off: where every track takes Console Warmth');
+        const changes: Op[] = project.tracks
+          .filter((t) => warmthPlace(t.channel, 'track') !== place)
+          .map((t) => ({ op: 'updateChannel', target: t.id, patch: { warmth: place } }));
+        if (!changes.length) {
+          console.log(
+            `Every track takes Console Warmth ${place === 'off' ? 'nowhere' : `${place} its plugins`} already`,
+          );
+          return;
+        }
+        await ops(project, changes, `Console Warmth: every track ${place === 'off' ? 'off' : `${place} its plugins`}`);
         return;
       }
       const drive = first === undefined ? (w?.drive ?? WARMTH_START.drive) : Number(first);

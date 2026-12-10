@@ -24,6 +24,39 @@ describe('Console Warmth', () => {
     await expect(call(api, 'song_set', { warmth: 6 })).rejects.toThrow();
   });
 
+  it('is switched off and on again by its power, its drive and tone kept', async () => {
+    const api = setup();
+    expect(await refused(api, 'song_set', { warmth_power: 'off' })).toContain('never been on');
+    // the first time on, it starts where the window's power button starts it
+    expect((await call(api, 'song_set', { warmth_power: 'on' })).text).toContain('Console Warmth on, tape 2');
+    expect(api.project.warmth).toEqual({ drive: -2, tone: 0 });
+    await call(api, 'song_set', { warmth: 3, warmth_tone: -1 });
+    expect((await call(api, 'song_set', { warmth_power: 'off' })).text).toContain('Console Warmth off (kept at');
+    expect(lastOps(api)).toEqual([{ op: 'setProject', patch: { warmth: { drive: 3, tone: -1, off: true } } }]);
+    await call(api, 'song_set', { warmth_power: 'on' });
+    expect(api.project.warmth).toEqual({ drive: 3, tone: -1 });
+    expect(await refused(api, 'song_set', { warmth: 2, warmth_power: 'off' })).toContain('switches it on');
+  });
+
+  it('is placed on every track at once, each bus left as it was', async () => {
+    const api = setup();
+    api.project.buses.push({ ...newBus('Drums'), id: 'bus_drums' });
+    const bass = api.project.tracks.find((t) => t.name === 'Bass');
+    if (bass) bass.channel.warmth = 'before';
+    const said = await call(api, 'song_set', { warmth_tracks: 'before' });
+    expect(said.text).toContain('every track takes Console Warmth before its plugins');
+    // (the Bass takes it before them already: no change for it)
+    expect(lastOps(api)).toEqual(
+      api.project.tracks
+        .filter((t) => t.name !== 'Bass')
+        .map((t) => ({ op: 'updateChannel', target: t.id, patch: { warmth: 'before' } })),
+    );
+    await call(api, 'song_set', { warmth_tracks: 'off', warmth: 1 });
+    expect(api.project.tracks.every((t) => t.channel.warmth === 'off')).toBe(true);
+    expect(api.project.warmth).toEqual({ drive: 1, tone: 0 });
+    expect(api.project.buses.find((b) => b.id === 'bus_drums')?.channel.warmth).toBeUndefined();
+  });
+
   it('is placed on a track or a bus by track_set', async () => {
     const api = setup();
     api.project.buses.push({ ...newBus('Drums'), id: 'bus_drums' });

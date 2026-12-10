@@ -436,6 +436,16 @@ const EFFECT_COSTS: Record<string, number> = {
   rotary: 0.015,
   phaser: 0.012,
   lofi: 0.008,
+  // (the colors run their curves at twice the rate; the Resonance Tamer transforms and looks at every
+  // bin eight times a window)
+  tapecolor: 0.01,
+  vinylcolor: 0.02,
+  shaper: 0.02,
+  tamer: 0.035,
+  punchcomp: 0.015,
+  colorbox: 0.02,
+  // (Console Warmth, on each strip that takes it)
+  warmth: 0.012,
 };
 
 /**

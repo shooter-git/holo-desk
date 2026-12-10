@@ -365,7 +365,7 @@ export class Packs {
         size: i.size ?? 0,
         // what a page holds of it: let go of when this changes
         stamp: stamps.get(i.name) ?? '',
-        // its knobs' window: a kit's tune and decay, and a level for each microphone
+        // a kit (its pads' page in its window), and a level for each microphone it was recorded with
         ...(i.pads?.length || i.pitched === false ? { kit: true } : {}),
         ...(i.mics?.length ? { mics: i.mics } : {}),
         // it plays through a synth: that synth's window

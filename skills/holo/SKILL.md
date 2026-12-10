@@ -56,7 +56,7 @@ holo synth Pad space=0.7 shimmer=0.6 bloom=2                     # Ethereal Pad/
 holo track add Organ --instrument synth:"Tonewheel Gospel"      # drawbar organ, rotor fast on the mod wheel
 holo synth Organ drawbars=6 rotor=2 drive=0.5                    # stepped knobs take their option's number
 holo track add Beat --instrument synth:"Analog Machine"         # a drum machine on the GM drum keys
-holo kit Drums mic:room=-6 mic:overheads=2 tune=-1 decay=70      # a kit's microphones, tune and decay (holo kit Drums lists them)
+holo kit Drums mic:room=-6 mic:overheads=2 tune=-1 decay=70      # a sampled instrument's microphones, tune and decay (holo kit Cello lists a cello's)
 holo kit Drums pad:38:drive=40 pad:38:character=1 pad:36:curve=1 # a pad's own sound: saturator, velocity curve (see kit-pads.ts)
 holo synth Keys op2:ratio=3.5 "mod:2>1=4"                        # the FM synth's and Prism's sounds are whole patches (holo synth Keys --guide)
 holo sampler make Chops --region "Vocal take"                   # a Sampler: a recording (--file) or a region's stretch, played from the keys

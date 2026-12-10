@@ -33,6 +33,8 @@ import {
   type TempoPoint,
   type Track,
   type TrackScore,
+  WARMTH_DRIVE_MAX,
+  WARMTH_TONE_MAX,
 } from './types.ts';
 
 export class SessionError extends Error {}
@@ -117,6 +119,7 @@ function channel(v: unknown, where: string, output = 'master'): Channel {
         }
       : {}),
     ...(isObj(v.stage) ? { stage: stage(v.stage, `${where}.stage`) } : {}),
+    ...(v.warmth === 'before' || v.warmth === 'after' || v.warmth === 'off' ? { warmth: v.warmth } : {}),
   };
 }
 
@@ -656,6 +659,21 @@ export function parseProject(value: unknown): Project {
             glue: value.finish.glue !== false,
             lowcut: Math.max(5, Math.min(200, num(value.finish.lowcut, 'finish.lowcut', 28))),
             tilt: Math.max(-6, Math.min(6, num(value.finish.tilt, 'finish.tilt', 0))),
+          },
+        }
+      : {}),
+    ...(isObj(value.warmth)
+      ? {
+          warmth: {
+            drive: Math.max(
+              -WARMTH_DRIVE_MAX,
+              Math.min(WARMTH_DRIVE_MAX, Math.round(num(value.warmth.drive, 'warmth.drive', 0))),
+            ),
+            tone: Math.max(
+              -WARMTH_TONE_MAX,
+              Math.min(WARMTH_TONE_MAX, Math.round(num(value.warmth.tone, 'warmth.tone', 0))),
+            ),
+            ...(value.warmth.off === true ? { off: true } : {}),
           },
         }
       : {}),

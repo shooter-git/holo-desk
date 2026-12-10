@@ -1,0 +1,57 @@
+/**
+ * Console Warmth through the agent's tools: song_set switches it on and sets its drive and tone,
+ * track_set says where a track or a bus takes it, song_show reads it back, and a frozen track's render
+ * leaves it out (the track takes it live as it plays).
+ */
+import { newBus } from '@holo/session';
+import { describe, expect, it } from 'vitest';
+import { freezeCopy } from '../src/edits/freeze.ts';
+import { call, lastOps, refused, setup } from './helpers.ts';
+
+describe('Console Warmth', () => {
+  it('is switched on and set by song_set, its tone alone once it has been on', async () => {
+    const api = setup();
+    expect(await refused(api, 'song_set', { warmth_tone: 1 })).toContain('never been on');
+    const said = await call(api, 'song_set', { warmth: -2 });
+    expect(lastOps(api)).toEqual([{ op: 'setProject', patch: { warmth: { drive: -2, tone: 0 } } }]);
+    expect(said.text).toBe('Set Console Warmth tape 2, tone middle.');
+    await call(api, 'song_set', { warmth_tone: 2 });
+    expect(api.project.warmth).toEqual({ drive: -2, tone: 2 });
+    // (setting it switches it on again when it was off)
+    api.project.warmth = { drive: 3, tone: 0, off: true };
+    await call(api, 'song_set', { warmth: 3 });
+    expect(api.project.warmth).toEqual({ drive: 3, tone: 0 });
+    await expect(call(api, 'song_set', { warmth: 6 })).rejects.toThrow();
+  });
+
+  it('is placed on a track or a bus by track_set', async () => {
+    const api = setup();
+    api.project.buses.push({ ...newBus('Drums'), id: 'bus_drums' });
+    const track = await call(api, 'track_set', { track: 'Bass', warmth: 'before' });
+    expect(lastOps(api)).toEqual([{ op: 'updateChannel', target: 'trk_bass', patch: { warmth: 'before' } }]);
+    expect(track.text).toContain('Console Warmth before its plugins');
+    await call(api, 'track_set', { track: 'Drums', warmth: 'after' });
+    expect(lastOps(api)).toEqual([{ op: 'updateChannel', target: 'bus_drums', patch: { warmth: 'after' } }]);
+    await call(api, 'track_set', { track: 'Strummed', warmth: 'off' });
+    expect(api.project.tracks.find((t) => t.id === 'trk_strum')?.channel.warmth).toBe('off');
+  });
+
+  it('is read back by song_show: its settings, and the strips that take it otherwise', async () => {
+    const api = setup();
+    api.project.buses.push({ ...newBus('Drums'), id: 'bus_drums' });
+    await call(api, 'song_set', { warmth: 2, warmth_tone: -1 });
+    await call(api, 'track_set', { track: 'Bass', warmth: 'before' });
+    await call(api, 'track_set', { track: 'Drums', warmth: 'after' });
+    const shown = (await call(api, 'song_show')).text;
+    expect(shown).toContain(
+      'Console Warmth valves 2, tone darker 1: on every track after its plugins, but Bass (before its plugins); on the bus Drums (after its plugins)',
+    );
+  });
+
+  it("is left out of a frozen track's render", () => {
+    const api = setup();
+    api.project.warmth = { drive: -3, tone: 0 };
+    const render = freezeCopy(api.project, 'trk_strings');
+    expect(render.song.warmth).toBeUndefined();
+  });
+});

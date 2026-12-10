@@ -343,8 +343,9 @@ lists them. A plugin may also carry text `settings`:
   average over this way. (Songs saved before it was spelled `center` say `centre`, which is still read.)
 - A side chain: `"settings": { "sidechain": "trk_…" }` (a track's or a bus's id) on a plugin that
   can take one (`sidechain: true` in the plugin table: the Compressor, the Character Compressor, the
-  Noise Gate, the Auto Filter, the Dynamic EQ, the Vocoder). The plugin listens to that strip in place
-  of its own sound: what it plays before its fader and its mute, a block (128 frames) behind. Empty,
+  Bus Compressor, the Punch Compressor, the Multiband Compressor (each band hears that band of the
+  other strip), the Noise Gate, the Expander Gate, the Dynamic EQ, the Precision EQ, the Resonance
+  Tamer, the Auto Filter, the Vocoder). The plugin listens to that strip in place of its own sound: what it plays before its fader and its mute, a block (128 frames) behind. Empty,
   or a strip that isn't in the song or is inactive: its own sound, or silence for one that is named
   and doesn't play.
 - A Drum Replacer's kit is `"settings": { "kit": "drums/Studio Kit" }` (a pack's instrument, loaded
@@ -373,6 +374,23 @@ wetter. Post-fader sends of a staged channel hear that sound too. `updateChannel
 Lanes (`"automation"`) are `{ "param", "points": [[tick, value]…], "mode": "read"|"off", "curve" }`.
 `curve: "smooth"` eases between points (a cosine: `v0 + (v1 − v0)·(½ − ½·cos(π·u))`) instead of a
 straight line. Volume, pan, sends and distance move every sample; plugin parameters once a block.
+
+## Console Warmth
+
+```jsonc
+"warmth": { "drive": -2, "tone": 1 }      // the song's; "off": true switches it off, settings kept
+"warmth": "before"                        // a channel's: "after" its plugins, "before" them, or "off"
+```
+
+The whole mixer's analog color (`packages/engine/src/warmth.ts`), not a plugin anyone inserts: the
+graph puts one on each strip that takes it, after its plugins or before them. A track takes it unless
+its channel says `"off"`; a bus only with `"before"` or `"after"`; Stereo Out never. `drive` is in
+steps, −5 to 5: below 0 tape (a tanh curve between a record curve that lifts the highs from 3 kHz,
+6 dB less 2 dB a Tone step, and its exact inverse; up to +1 dB around 90 Hz), above 0 valves (the
+curve leaning 0.2 off its middle, for even harmonics; the highs lifted 2 dB less 1.5 dB a Tone step).
+The curve's slope is 1 at its middle, so the level stays; `tone` (−3 to 3) also tilts what the curve
+adds, 1.5 dB a step from 2.5 kHz. At twice the rate: late by 31 frames, made up by the mixer (none in
+Low Latency Mode). A frozen track's render leaves it out, and the track takes it as it plays.
 
 ## The song's finish and loop
 
@@ -407,7 +425,7 @@ Edits travel as operations (`ops.ts`): `setProject`, `addTrack`, `removeTrack`, 
 `removeBus`, `updateBus`, `addRegion`, `updateRegion`, `removeRegion`, `moveRegion`, `setNotes`,
 `splitRegion`, `addNotes`, `setNotesIn` and `setMarksIn` (replace only what starts in `[from, to)` of a
 region), `setCC`, `setAutomation` (with `curve`), `addFile`, `setFrozen`, `arrange`, and the track stacks' `addStack`,
-`updateStack`, `removeStack` and `moveStack`. `setProject` takes `finish`, `loop`, `keys`, `form` and `score` (`null`
+`updateStack`, `removeStack` and `moveStack`. `setProject` takes `finish`, `loop`, `keys`, `form`, `score` and `warmth` (`null`
 removes them). An operation's `patch` takes only that operation's fields (`updateBus` a bus's `name` and
 `color`; its fader, pan, sends and output are its channel's, `updateChannel` with the bus's id as
 `target`): one naming another is refused, not applied as nothing. `updateTrack`'s `stack` and `frozen`

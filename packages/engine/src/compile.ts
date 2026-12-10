@@ -11,6 +11,8 @@ import {
   type Track,
   ticksPerBar,
   ticksPerBeat,
+  warmthHeard,
+  warmthPlace,
 } from '@holo/session';
 import { type PatchJob, regionPatches } from './notes/plan.ts';
 import {
@@ -235,12 +237,37 @@ export function songClips(project: Project): AudioClip[] {
   return [...keys.values()];
 }
 
+/**
+ * Console Warmth on a strip that takes it (the song's, heard): a plugin of its own, before the strip's
+ * plugins or after them. Its id is the strip's, so it's the same plugin from one graph to the next
+ * (Drive and Tone move it as a knob does).
+ */
+function withWarmth(
+  inserts: PluginSpec[],
+  id: string,
+  c: Channel,
+  kind: 'track' | 'bus' | 'master',
+  project: Project,
+): PluginSpec[] {
+  const heard = warmthHeard(project);
+  const place = warmthPlace(c, kind);
+  if (!heard || place === 'off') return inserts;
+  const w: PluginSpec = {
+    id: `warmth~${id}`,
+    type: 'warmth',
+    bypass: false,
+    params: { drive: Math.round(heard.drive), tone: Math.round(heard.tone) },
+  };
+  return place === 'before' ? [w, ...inserts] : [...inserts, w];
+}
+
 function channelSpec(
   num: number,
   id: string,
   c: Channel,
   project: Project,
   segments: readonly TempoSegment[],
+  kind: 'track' | 'bus' | 'master',
 ): ChannelSpec {
   const targets = c.automation?.length ? automationTargets(project, c) : [];
   return {
@@ -249,13 +276,19 @@ function channelSpec(
     volume: c.volume,
     pan: c.pan,
     mute: c.mute,
-    inserts: c.inserts.map((p) => ({
-      id: p.id,
-      type: p.type,
-      bypass: p.bypass,
-      params: p.params,
-      ...(p.settings ? { settings: p.settings } : {}),
-    })),
+    inserts: withWarmth(
+      c.inserts.map((p) => ({
+        id: p.id,
+        type: p.type,
+        bypass: p.bypass,
+        params: p.params,
+        ...(p.settings ? { settings: p.settings } : {}),
+      })),
+      id,
+      c,
+      kind,
+      project,
+    ),
     sends: c.sends.map((s) => ({ bus: s.bus, level: s.level, pre: s.pre })),
     output: c.output,
     automation: (c.automation ?? [])
@@ -277,7 +310,7 @@ export function compileGraph(
   segments: readonly TempoSegment[],
 ): GraphSpec {
   const tracks: TrackSpec[] = project.tracks.map((t) => ({
-    ...channelSpec(numOf(t.id), t.id, t.channel, project, segments),
+    ...channelSpec(numOf(t.id), t.id, t.channel, project, segments, 'track'),
     // (its stack's level, as a VCA: on top of its fader, without moving it)
     ...(stackLevel(project, t) ? { trim: stackLevel(project, t) } : {}),
     instrument: instrumentSpec(t.instrument),
@@ -287,8 +320,8 @@ export function compileGraph(
   const anySolo = project.tracks.some((t) => t.channel.solo);
   return {
     tracks,
-    buses: mixOrder(project).map((b) => channelSpec(numOf(b.id), b.id, b.channel, project, segments)),
-    master: channelSpec(0, 'master', project.master, project, segments),
+    buses: mixOrder(project).map((b) => channelSpec(numOf(b.id), b.id, b.channel, project, segments, 'bus')),
+    master: channelSpec(0, 'master', project.master, project, segments, 'master'),
     // buses stay audible when something is soloed (a soloed track still reaches its reverb)
     soloed: anySolo
       ? [...project.tracks.filter((t) => t.channel.solo).map((t) => t.id), ...project.buses.map((b) => b.id)]

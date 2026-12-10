@@ -1760,6 +1760,7 @@ export class EngineCore implements Host {
       return;
     }
     m[SCOPE_AT] = s.watchTag;
+    for (const ins of s.inserts) if (ins.id === s.watch) ins.effect.onRead?.();
     const count = Math.min(scope.length, SCOPE_FLOATS - 1);
     for (let i = 0; i < count; i++) m[SCOPE_AT + 1 + i] = scope[i] as number;
   }

@@ -5,8 +5,8 @@ taste come first, and a choice they made on purpose stays. Measure before and af
 (`measure`), say what changed in musical terms, and never claim a move helped without measuring it.
 Small moves add up: two or three 2 dB changes usually do more good than one 8 dB change.
 
-Topics (`measure` with `what` "guide" and a `topic`): levels, eq, dynamics, space, width, low-end,
-vocals, master, delivery, reference, translation.
+Topics (`measure` with `what` "guide" and a `topic`): levels, eq, dynamics, color, space, width,
+low-end, vocals, master, delivery, reference, translation.
 
 A mixing pass, in order:
 1. Measure the mix and each track alone (`measure` `mix`, then `tracks`): loudness, peaks, balance.
@@ -86,7 +86,14 @@ part plays a lot may be the music itself: leave it, or cut gently.
 
 Which EQ: the Channel EQ (`eq`) for quick tone, the Parametric EQ (`peq`, eight bands) for exact
 bands, the Studio EQ (`studioeq`) for musical shelves and steep cuts, the Dynamic EQ (`dyneq`) for a
-problem that comes and goes. After any EQ, `measure` `plugin` gives its real curve.
+problem that comes and goes. The Precision EQ (`precisioneq`) does all of that in one: up to 24 bands
+(`t1`… shape: 1 Bell, 2 Low Shelf, 3 Low Cut, 4 High Shelf, 5 High Cut, 6 Notch, 7 Band Pass, 8 Tilt
+Shelf, 9 Flat Tilt; `f`, `g`, `q`, `s` slope 0 = 6 … 8 = 96 dB/oct, 9 Brickwall on cuts), each on
+both sides, the left, the right, the middle or the side (0–4 in `w`), any bell or shelf dynamic (its
+range in `d`, threshold in `h`, −80 = Auto, `e` 1 to hear the side chain). Its `mode` 0 Zero Latency (default),
+1 Natural Phase (a mix bus or master: analog phase to the top, 0.6 ms late), 2 Linear Phase
+(mastering, or parallel copies of one part: no phase change at all, late by half its `resolution`'s
+filter). After any EQ, `measure` `plugin` gives its real curve.
 
 The mix's tilt (`measure` `mix`): well above the usual range sounds bright and thin; well below,
 dull or heavy. Fix it with the parts that cause it before reaching for a master EQ.
@@ -97,7 +104,9 @@ A compressor that works all the time, hard, flattens a part. Read its gain reduc
 `plugin` (typical, median and at most). Common amounts on the loud moments:
 - Voices 3–6 dB, more for dense pop, better in two gentle stages than one hard one.
 - Bass 3–6 dB. Acoustic instruments and piano 1–3 dB.
-- A drum bus 2–4 dB. A mix bus or a stack's bus (glue) 1–2 dB.
+- A drum bus 2–4 dB. A mix bus or a stack's bus (glue) 1–2 dB: the Bus Compressor (`buscomp`) is made
+  for it (attack 30 ms, release Auto, 2:1 or 4:1, its "Mix Bus Glue" preset; `buscomp.scFilter`
+  60–120 Hz so the kick doesn't pump it; `buscomp.mix` 30–60 % to smash a drum bus in parallel).
 - A Clipper on drums or a drum bus takes the very tips of the hits (1–3 dB) with no pumping; a
   compressor then shapes what's left.
 
@@ -120,14 +129,59 @@ through a gain cell (`charcomp.cell`, `charcomp.cellPower`, `charcomp.cellFloor`
 Other dynamics:
 - The Transient Shaper changes attack and sustain whatever the level: `transient.attack` +20 to +40 %
   for a snare's or kick's crack, `transient.sustain` -20 to -40 % to tighten a room.
-- The Noise Gate takes out spill or noise between hits.
+- The Noise Gate takes out spill or noise between hits. The Expander Gate (`expander`) does more: a
+  ratio under 100 is a gentler expander (2–4 for a voice's breaths), `expander.range` keeps some bleed
+  (20–40 dB), `expander.hold` keeps a hit open through its ring, `expander.lookahead` 1–3 ms opens
+  before a hit's front, `expander.scLow`/`scHigh` tune what it hears (a snare's gate deaf to the kick:
+  `scLow` 150 Hz), the side chain opens a room mic from the snare's own track; style 4 (Upward) adds
+  punch, 5 (Ducking) turns a part down under another; `expander.delta` plays what it takes away.
 - A side chain ducks one part under another: a compressor on the pad or bass with the kick as its
   `sidechain`, 2–4 dB, fast attack, release to the next beat.
 - The Multiband Compressor controls one range only (boomy lows, harsh upper mids).
+- The Resonance Tamer (`tamer`) turns down only the narrow peaks that stick out, only while they
+  sound: harshness and ringing a fixed EQ cut would dull everywhere. Set `tamer.from`/`tamer.to` to
+  the range `measure` `tracks` names (its resonances), `tamer.amount` 25–50 % (more takes more than
+  the peaks), `tamer.maxCut` -6 to -12 dB. `measure` `plugin` on it reports how much quieter it makes the
+  part; more than about 2 dB on a voice dulls it. `tamer.delta` plays only what it takes out (to
+  check it's the harshness and not the voice); about 45 ms late, which the mixer makes up.
 
 Signs of too much: the mix's loudness range under about 3 LU across a song meant to breathe; a peak
 to loudness ratio (true peak minus integrated loudness) under about 8 dB before mastering; a voice
 whose phrases all measure within 1 dB of each other with no life left.
+
+## color
+
+Saturation adds harmonics: a part sounds fuller and louder at the same peak, and cuts through on small
+speakers. A little on several parts usually beats a lot on one. Listen at matched loudness (the color
+plugins keep their level) and measure the peaks after: harmonics raise them.
+
+Console Warmth (song_set `warmth`) colors every track at once, after its plugins: -1 to -3 (tape) glues
+a mix and fills it out, 1 to 3 (valves) brings it forward; `warmth_tone` 1 brighter when it dulls the top.
+Set it at the start of a mix: it changes how everything after it sits. A part that should stay clean takes
+none (track_set `warmth` "off"); a bus takes it only when asked.
+
+Which: Saturation or Tape Warmth for quick warmth; Tape Color (`tapecolor`) for tape's rounding, more
+the harder it's hit (`tapecolor.drive`, `tapecolor.amount`); Vinyl Color (`vinylcolor`) for a fuller low
+middle and softer highs; the Amp for grit.
+
+The Curve Shaper (`shaper`) bends a static curve: `shaper.detail` lifts quiet detail (like parallel
+compression without its pumping), `shaper.peaks` with `shaper.hardness` rounds the loudest peaks
+(bass, a drum bus), `shaper.top` or `shaper.bottom` alone thicken with even harmonics.
+
+The Punch Compressor (`punchcomp`) is for character: no threshold, `punchcomp.input` drives it,
+`punchcomp.output` brings the level back; `ratio` 0–9 (1:1 colour only … 9 Brick), `snap` 4–7 keeps a
+snare's or kick's crack under heavy squash, `saturation` 2–4 thickens, `detGain` with `detFreq` makes
+it react more to a range (+12 dB at 6 kHz: a de-essing squash), `blend` 30–60 % for parallel drums.
+
+The Color Box (`colorbox`) is three stages in a row, each off at 0: `saturation` 0–10 with `headroom`
+(little: color early; a lot: only the peaks) and `satMix`; `compression` 0–10 lowers the threshold, `style`
+picks its character (0 Bite fast on peaks, 1 Round, 2 Glue, 3 Pump, 4 Smash), `compHp` keeps the low end
+from driving it, `compMix` for parallel; `density` 0–10 lifts the quiet parts (up to 12 dB) of the whole
+sound, the mids or the top (0–2 in `focus`). `autoGain` (on) keeps the level; Mix Bus Weight and Drum Bus
+Smack are its starting points for a bus.
+
+Signs of too much: a part that's louder only because it's denser (match its level, then compare), a
+fizz on the top of cymbals or voices, a low end that blurs (saturate a bass's mids, not its sub).
 
 ## space
 
@@ -218,7 +272,8 @@ The lowest octave holds the most energy, so most mix trouble starts here.
   should read the 63 and 125 Hz bands' correlation near 1 and their side 20 dB or more under the
   middle; it names the 3 seconds below 250 Hz whose sides are least alike.
 - Small speakers can't play the lowest octave, so a bass line needs harmonics to be heard on a phone:
-  a little Saturation or Tape Warmth on the bass, then measure that it didn't get louder overall.
+  a little Saturation, Tape Warmth or Tape Color (Full, its "Bass Weight" preset) on the bass, then
+  measure that it didn't get louder overall.
 
 ## vocals
 
@@ -231,6 +286,8 @@ then the sends. Put the De-esser before the compressor when esses make the compr
   raised with fader automation (`automate`) before compression, so the compressor doesn't have to.
 - Compression: 3–6 dB on the loud phrases; the Character Compressor's Opto circuit or its "Vocal"
   preset is a good start.
+- Harshness that isn't esses (a ringing 2–5 kHz, a whistle): the Resonance Tamer's "Vocal Harshness"
+  preset, before or after compression; its "De-ess" preset is a gentler, smoother de-esser too.
 - Esses: `deesser.freq` about 5–8 kHz (lower voices 4–6 kHz, higher 6–9 kHz), taking 3–6 dB off the
   esses only. Too much makes the singer lisp. `measure` `tracks` with the voice as `track` lists its
   esses as heard through its plugins: how many, their usual level, the loudest and where. Esses that
@@ -255,7 +312,18 @@ Plugins on the master play live and in bounces. Keep them gentle, in this order:
    lift of the middle's presence (2–4 kHz) brings the voice forward without the wide parts.
 2. Glue: 1–2 dB of gain reduction (the Multiband Compressor's "Master Glue", the Character
    Compressor's "Bus Glue").
-3. Colour: a touch of Tape Warmth or Saturation, if the song wants it.
+3. Colour: a touch of Tape Color, Vinyl Color, Tape Warmth or Saturation, if the song wants it. Vinyl
+   Color's "Record Mix" (`vinylcolor.harmonics` 30–40 %) thickens the low middle and softens the
+   loudest highs like a record. For broad, musical tone on the master, the Passive EQ (`passiveeq`):
+   a wide low shelf boost with a narrow-ish bandwidth (`l1width` 6–8) lifts the bottom while it clears
+   the low middle; a high shelf at 16k or 27k (`l4freq` 9 or 10) adds air; 1–3 dB is plenty. On the master, Tape
+   Color's "Mix Bus Glue" (Bloom at 10–20 % `tapecolor.amount`) adds density and rounds the loudest
+   peaks without a change you'd hear as tone. What it does depends on how hot the mix hits it (0 VU is
+   −18 dBFS RMS after `tapecolor.drive`): a mix far over that is pushed hard, so lower `drive` rather
+   than `amount` to keep it gentle. Its characters: Clear adds the least, Full a fuller low end, Firm
+   more compression and grit, Dark holds the highs back first (sibilance, cymbals), Bloom is gentle at
+   a little `amount` and as driven as Dark at all of it. `measure` `plugin` on it reports how far it holds the peaks down
+   (keep it to a dB or so on the master).
 4. Width, carefully: lows kept mono (the Imager's lowest band at 0 %), the top a little wider at most.
 5. For a loud master, a Clipper (`clipper`) before the limiter: it takes the sharpest peaks off at
    once (1–3 dB of `clipper.drive`, `clipper.ceiling` about -1 dB, its "Before Limiter" preset), so the

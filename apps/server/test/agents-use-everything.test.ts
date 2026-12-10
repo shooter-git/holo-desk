@@ -196,6 +196,25 @@ const KEYED: Record<string, Record<string, unknown>> = {
   dyneq: { preset: 'Duck for the Kick' },
   // (its envelope follows the side chain once it has a depth)
   autofilter: { params: { envDepth: 60 } },
+  // (it cuts the pad where the kick's own peaks stand out)
+  tamer: { params: { amount: 70 } },
+  buscomp: { params: { threshold: -15, ratio: 2 } },
+  // (opened by the kick: the pad comes through only on its hits)
+  expander: { params: { threshold: -30, range: 60 } },
+  // (a band that moves with the kick: dynamic, listening to the side chain)
+  precisioneq: { params: { t1: 1, f1: 120, g1: 0, q1: 1, d1: -12, h1: -50, e1: 1 } },
+  // (driven hard enough that the kick's hits hold the pad down)
+  punchcomp: { params: { input: 24, ratio: 6 } },
+  // (every band on and low: each holds the pad's band down where the kick has that band)
+  multiband: {
+    params: Object.fromEntries(
+      [1, 2, 3, 4].flatMap((b) => [
+        [`on${b}`, 1],
+        [`t${b}`, -40],
+        [`r${b}`, 6],
+      ]),
+    ),
+  },
 };
 
 describe('the agent’s tools use every stock plugin, and it’s heard', () => {

@@ -111,6 +111,100 @@ export function prepareImpulse(ir: ImpulseResponse): PreparedImpulse {
   };
 }
 
+/**
+ * A response prepared a part at a time (one transform per step), for a response that changes while it
+ * plays (a linear-phase EQ's, made again as it's set): `step()` does one part's transform on each of
+ * the paths and says whether it's done; then `prepared` is what prepareImpulse would have made.
+ */
+export class ImpulsePreparer {
+  prepared: PreparedImpulse | null = null;
+  private readonly ir: ImpulseResponse;
+  private readonly length: number;
+  private readonly jobs: { segment: PreparedSegment; part: number }[] = [];
+  private at = 0;
+  private readonly re: Float64Array[] = [];
+  private readonly im: Float64Array[] = [];
+  private readonly segments: PreparedSegment[] = [];
+  constructor(ir: ImpulseResponse) {
+    this.ir = ir;
+    this.length = Math.max(ir.ll.length, ir.rr.length, ir.lr?.length ?? 0, ir.rl?.length ?? 0);
+    PLAN.forEach(([start, size], i) => {
+      if (start >= this.length) return;
+      const end = Math.min(this.length, ENDS[i] as number);
+      const parts = Math.ceil((end - start) / size);
+      const bins = size + 1;
+      const make = (path: Float32Array | null) => (path ? new Float32Array(bins * parts * 2) : null);
+      const segment: PreparedSegment = {
+        size,
+        start,
+        parts,
+        ll: make(ir.ll) as Float32Array,
+        rr: make(ir.rr) as Float32Array,
+        lr: make(ir.lr),
+        rl: make(ir.rl),
+      };
+      this.segments.push(segment);
+      for (let p = 0; p < parts; p++) this.jobs.push({ segment, part: p });
+    });
+  }
+  /** One part on every path; true once the whole response is prepared. */
+  step(): boolean {
+    if (this.prepared) return true;
+    const job = this.jobs[this.at++];
+    if (job) {
+      const { segment, part } = job;
+      const m = segment.size * 2;
+      const bins = segment.size + 1;
+      const pairs: [Float32Array | null, Float32Array | null][] = [
+        [this.ir.ll, segment.ll],
+        [this.ir.rr, segment.rr],
+        [this.ir.lr, segment.lr],
+        [this.ir.rl, segment.rl],
+      ];
+      let re = this.re.find((a) => a.length === m);
+      let im = this.im.find((a) => a.length === m);
+      if (!re || !im) {
+        re = new Float64Array(m);
+        im = new Float64Array(m);
+        this.re.push(re);
+        this.im.push(im);
+      }
+      for (const [path, out] of pairs) {
+        if (!path || !out) continue;
+        re.fill(0);
+        im.fill(0);
+        const from = segment.start + part * segment.size;
+        const to = Math.min(path.length, from + segment.size);
+        for (let i = from; i < to; i++) re[i - from] = path[i] as number;
+        fft(re, im);
+        for (let k = 0; k < bins; k++) {
+          out[(k * segment.parts + part) * 2] = re[k] as number;
+          out[(k * segment.parts + part) * 2 + 1] = im[k] as number;
+        }
+      }
+    }
+    if (this.at < this.jobs.length) return false;
+    const { ir } = this;
+    const paths = [ir.ll, ir.rr, ir.lr, ir.rl];
+    const headOf = (p: Float32Array | null) => (p ? p.slice(0, BLOCK) : null);
+    const silent = paths.every((p) => !p || p.subarray(0, BLOCK).every((v) => v === 0));
+    this.prepared = {
+      rate: ir.rate,
+      length: this.length,
+      head: silent
+        ? null
+        : {
+            ll: headOf(ir.ll) as Float32Array,
+            rr: headOf(ir.rr) as Float32Array,
+            lr: headOf(ir.lr),
+            rl: headOf(ir.rl),
+          },
+      segments: this.segments,
+    };
+    return true;
+  }
+}
+
 /** Every array a prepared response holds (to hand it to another thread without copying). */
 export function impulseBuffers(p: PreparedImpulse): ArrayBuffer[] {
   const out: ArrayBuffer[] = [];

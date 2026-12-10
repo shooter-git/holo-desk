@@ -3,7 +3,9 @@
  * windows, the command line and the AI all read this one table, so a value means the same thing
  * everywhere. Choice parameters store the option's index.
  */
+
 import { DRUMMER_CYMBALS, DRUMMER_PERCUSSION, GROOVE_VARIATIONS, GROOVES } from './drummer.ts';
+import { MORE_PRESETS } from './plugin-presets.ts';
 
 export interface ParamDef {
   id: string;
@@ -18,6 +20,8 @@ export interface ParamDef {
   options?: string[];
   /** At its lowest it's off, and says so (a microphone's level all the way down). */
   offAtMin?: boolean;
+  /** At its lowest it works by itself, and says so ("Auto": a threshold that follows the sound). */
+  autoAtMin?: boolean;
   /**
    * Not on the plugin's face or among the automation lanes: an exact value a song, the command line
    * or the AI may give (a recreated sound's). At its default it changes nothing.
@@ -194,6 +198,90 @@ function peqParams(): ParamDef[] {
     out.push(choice(`w${b}`, `Band ${b} Mid/Side`, PEQ_PATHS));
   }
   out.push(db('output', 'Output', -24, 24, 0));
+  return out;
+}
+
+/** Precision EQ: its bands, their shapes, slopes and where each works, its modes. */
+export const PRECISION_BANDS = 24;
+export const PRECISION_SHAPES = [
+  'Off',
+  'Bell',
+  'Low Shelf',
+  'Low Cut',
+  'High Shelf',
+  'High Cut',
+  'Notch',
+  'Band Pass',
+  'Tilt Shelf',
+  'Flat Tilt',
+];
+/** dB an octave (a cut's Brickwall: as steep as it goes). */
+export const PRECISION_SLOPES = ['6', '12', '18', '24', '30', '36', '48', '72', '96', 'Brickwall'];
+export const PRECISION_PLACES = ['Stereo', 'Left', 'Right', 'Mid', 'Side'];
+export const PRECISION_MODES = ['Zero Latency', 'Natural Phase', 'Linear Phase'];
+export const PRECISION_RESOLUTIONS = ['Low', 'Medium', 'High', 'Very High', 'Maximum'];
+export const PRECISION_RANGES = ['±3 dB', '±6 dB', '±12 dB', '±30 dB'];
+export const PRECISION_ANALYZER = ['Off', 'Pre', 'Post', 'Pre+Post'];
+
+function precisionParams(): ParamDef[] {
+  const out: ParamDef[] = [
+    choice('mode', 'Mode', PRECISION_MODES),
+    choice('resolution', 'Resolution', PRECISION_RESOLUTIONS, 1),
+    ms('attack', 'Dynamic Attack', 0.5, 200, 10),
+    ms('release', 'Dynamic Release', 10, 2000, 150),
+    { id: 'gainScale', name: 'Gain Scale', min: -100, max: 200, default: 100, unit: '%' },
+    onOff('autoGain', 'Auto Gain'),
+    db('output', 'Output', -36, 36, 0),
+    { id: 'pan', name: 'Pan', min: -100, max: 100, default: 0, unit: 'LR' },
+    onOff('invert', 'Phase Invert'),
+    // (the window's: how much its display shows, and what its analyzer hears; no sound)
+    { ...choice('display', 'Display Range', PRECISION_RANGES, 2), hidden: true },
+    { ...choice('analyzer', 'Analyzer', PRECISION_ANALYZER, 2), hidden: true },
+  ];
+  for (let b = 1; b <= PRECISION_BANDS; b++) {
+    out.push({ ...choice(`t${b}`, `Band ${b} Shape`, PRECISION_SHAPES), default: 0 });
+    out.push(hz(`f${b}`, `Band ${b} Freq`, 10, 30000, Math.round(30 * 2 ** ((b - 1) * 0.4))));
+    out.push(db(`g${b}`, `Band ${b} Gain`, -30, 30, 0));
+    out.push({ id: `q${b}`, name: `Band ${b} Q`, min: 0.025, max: 40, default: 1, scale: 'log' });
+    out.push(choice(`s${b}`, `Band ${b} Slope`, PRECISION_SLOPES, 1));
+    out.push(choice(`w${b}`, `Band ${b} Placement`, PRECISION_PLACES));
+    out.push(db(`d${b}`, `Band ${b} Dynamic Range`, -30, 30, 0));
+    out.push({ ...db(`h${b}`, `Band ${b} Threshold`, -80, 0, -80), autoAtMin: true });
+    out.push(onOff(`e${b}`, `Band ${b} Side Chain`));
+    out.push(onOff(`x${b}`, `Band ${b} Bypass`));
+  }
+  return out;
+}
+
+/** Passive EQ: each band's eleven frequencies as the switch reads them, and the filters' steps. */
+export const PASSIVE_FREQ_NAMES = [
+  ['20', '30', '45', '68', '100', '150', '220', '330', '470', '680', '1k'],
+  ['80', '120', '180', '270', '390', '560', '820', '1k2', '1k8', '2k7', '3k9'],
+  ['220', '330', '470', '680', '1k', '1k5', '2k2', '3k3', '4k7', '6k8', '10k'],
+  ['560', '820', '1k2', '1k8', '2k7', '3k9', '5k6', '8k2', '12k', '16k', '27k'],
+];
+export const PASSIVE_BAND_NAMES = ['Low', 'Low Mid', 'High Mid', 'High'];
+
+function passiveParams(): ParamDef[] {
+  const out: ParamDef[] = [];
+  for (const [side, name] of [
+    ['l', 'Left'],
+    ['r', 'Right'],
+  ] as const) {
+    for (let k = 1; k <= 4; k++) {
+      const band = `${name} ${PASSIVE_BAND_NAMES[k - 1]}`;
+      out.push(choice(`${side}${k}mode`, `${band} Boost/Cut`, ['Cut', 'Out', 'Boost'], 1));
+      out.push(choice(`${side}${k}shape`, `${band} Shape`, ['Shelf', 'Bell'], k === 1 || k === 4 ? 0 : 1));
+      out.push({ id: `${side}${k}gain`, name: `${band} Gain`, min: 0, max: 11, default: 0, step: 0.5, unit: 'dB' });
+      out.push({ id: `${side}${k}width`, name: `${band} Bandwidth`, min: 0, max: 10, default: 5, step: 0.5 });
+      out.push(choice(`${side}${k}freq`, `${band} Frequency`, PASSIVE_FREQ_NAMES[k - 1] as string[], 5));
+    }
+    out.push(choice(`${side}hp`, `${name} High-Pass`, ['Off', '12 Hz', '16 Hz', '22 Hz', '30 Hz', '40 Hz']));
+    out.push(choice(`${side}lp`, `${name} Low-Pass`, ['Off', '52k', '40k', '27k', '20k', '15k']));
+    out.push({ id: `${side}trim`, name: `${name} Trim`, min: -2.5, max: 2.5, default: 0, step: 0.5, unit: 'dB' });
+  }
+  out.push(onOff('link', 'Link', 1));
+  out.push(choice('stereo', 'Stereo', ['Left/Right', 'Mid/Side']));
   return out;
 }
 
@@ -473,6 +561,7 @@ function dynEqParams(): ParamDef[] {
 export const PLUGINS: PluginDef[] = [
   {
     type: 'eq',
+    presets: MORE_PRESETS.eq,
     name: 'Channel EQ',
     kind: 'audio',
     category: 'EQ',
@@ -500,6 +589,7 @@ export const PLUGINS: PluginDef[] = [
   },
   {
     type: 'peq',
+    presets: MORE_PRESETS.peq,
     name: 'Parametric EQ',
     kind: 'audio',
     category: 'EQ',
@@ -642,6 +732,148 @@ export const PLUGINS: PluginDef[] = [
     ],
   },
   {
+    type: 'precisioneq',
+    name: 'Precision EQ',
+    kind: 'audio',
+    category: 'EQ',
+    description:
+      'Up to 24 bands, each any shape and slope, on both sides, one side, the middle or the side; a bell or shelf can move with the sound. Zero Latency, Natural Phase or Linear Phase.',
+    params: precisionParams(),
+    presets: [
+      {
+        name: 'Vocal Clean-Up',
+        params: {
+          t1: 3,
+          f1: 90,
+          s1: 3,
+          t2: 1,
+          f2: 300,
+          g2: -2.5,
+          q2: 1.4,
+          t3: 1,
+          f3: 3200,
+          g3: 1.5,
+          q3: 1.2,
+          t4: 1,
+          f4: 6500,
+          g4: 0,
+          q4: 3,
+          d4: -6,
+        },
+      },
+      {
+        name: 'Mix Bus Polish',
+        params: {
+          mode: 1,
+          t1: 3,
+          f1: 25,
+          s1: 3,
+          t2: 2,
+          f2: 90,
+          g2: 1,
+          q2: 0.7,
+          t3: 4,
+          f3: 12000,
+          g3: 1.5,
+          q3: 0.7,
+          t4: 3,
+          f4: 120,
+          s4: 1,
+          w4: 4,
+        },
+      },
+      {
+        name: 'Kick Tight',
+        params: {
+          t1: 3,
+          f1: 30,
+          s1: 5,
+          t2: 1,
+          f2: 55,
+          g2: 2.5,
+          q2: 1.5,
+          t3: 1,
+          f3: 380,
+          g3: -4,
+          q3: 2.5,
+          t4: 1,
+          f4: 4000,
+          g4: 2,
+          q4: 1.2,
+        },
+      },
+      {
+        name: 'Tame Harsh Peaks',
+        params: { t1: 1, f1: 2800, g1: 0, q1: 2.5, d1: -6, t2: 1, f2: 5200, g2: 0, q2: 3, d2: -5 },
+      },
+      {
+        name: 'Mid/Side Master',
+        params: {
+          mode: 1,
+          t1: 3,
+          f1: 120,
+          s1: 1,
+          w1: 4,
+          t2: 4,
+          f2: 9000,
+          g2: 1.5,
+          q2: 0.7,
+          w2: 4,
+          t3: 1,
+          f3: 2500,
+          g3: 0.8,
+          q3: 0.8,
+          w3: 3,
+        },
+      },
+      { name: 'Telephone', params: { t1: 7, f1: 1400, q1: 1.2, s1: 3, g1: 0, output: 6 } },
+    ],
+    sidechain: true,
+    scope: true,
+  },
+  {
+    type: 'passiveeq',
+    name: 'Passive EQ',
+    kind: 'audio',
+    category: 'EQ',
+    description:
+      'A mastering EQ that bends like a passive one: four bands a side, each a shelf or a bell to boost or cut, overlapping boosts sharing rather than adding up, a narrow shelf dipping just inside its corner; stepped, for recall.',
+    params: passiveParams(),
+    presets: [
+      {
+        name: 'Weight and Air',
+        params: { l1mode: 2, l1freq: 3, l1gain: 2.5, l1width: 3, l4mode: 2, l4freq: 9, l4gain: 2, l4width: 5 },
+      },
+      {
+        name: 'Low End Tidy',
+        params: { lhp: 3, l1mode: 2, l1freq: 4, l1gain: 3, l1width: 8, l2mode: 0, l2freq: 4, l2gain: 1.5, l2width: 4 },
+      },
+      {
+        name: 'Gentle Presence',
+        params: { l3mode: 2, l3freq: 7, l3gain: 1.5, l3width: 1, l4mode: 2, l4freq: 10, l4gain: 2, l4width: 3 },
+      },
+      {
+        name: 'Calm the Top',
+        params: { l3mode: 0, l3freq: 8, l3gain: 2, l3width: 3, l4mode: 2, l4freq: 10, l4gain: 1.5, l4width: 7 },
+      },
+      {
+        name: 'Wide Air (Mid/Side)',
+        params: {
+          stereo: 1,
+          link: 0,
+          r4mode: 2,
+          r4freq: 9,
+          r4gain: 2.5,
+          r4width: 4,
+          r1mode: 0,
+          r1freq: 4,
+          r1gain: 3,
+          r1width: 2,
+        },
+      },
+    ],
+  },
+  {
     type: 'dyneq',
     name: 'Dynamic EQ',
     kind: 'audio',
@@ -688,6 +920,7 @@ export const PLUGINS: PluginDef[] = [
   },
   {
     type: 'compressor',
+    presets: MORE_PRESETS.compressor,
     name: 'Compressor',
     kind: 'audio',
     category: 'Dynamics',
@@ -818,6 +1051,7 @@ export const PLUGINS: PluginDef[] = [
   },
   {
     type: 'gate',
+    presets: MORE_PRESETS.gate,
     name: 'Noise Gate',
     kind: 'audio',
     category: 'Dynamics',
@@ -832,7 +1066,178 @@ export const PLUGINS: PluginDef[] = [
     ],
   },
   {
+    type: 'expander',
+    name: 'Expander Gate',
+    kind: 'audio',
+    category: 'Dynamics',
+    description:
+      'A gate, an expander, an upward expander or a ducker: six styles, a ratio, range and knee, hold and lookahead, a side chain with its own filters, Wet and Dry, and Delta to hear what it takes away.',
+    params: [
+      choice('style', 'Style', ['Classic', 'Clean', 'Vocal', 'Guitar', 'Upward', 'Ducking']),
+      db('threshold', 'Threshold', -80, 0, -40),
+      { id: 'ratio', name: 'Ratio', min: 1, max: 100, default: 100, unit: ':1', scale: 'log' },
+      db('range', 'Range', 0, 100, 60),
+      ms('attack', 'Attack', 0.01, 1000, 1),
+      ms('release', 'Release', 5, 5000, 150),
+      ms('hold', 'Hold', 0, 250, 20, false),
+      db('knee', 'Knee', 0, 30, 0),
+      ms('lookahead', 'Lookahead', 0, 10, 0, false),
+      { ...hz('scLow', 'Side Chain Low Cut', 20, 2000, 20), offAtMin: true },
+      hz('scHigh', 'Side Chain High Cut', 500, 20000, 20000),
+      onOff('audition', 'Audition'),
+      choice('channels', 'Channels', ['Stereo', 'Left/Right', 'Mid/Side']),
+      db('wet', 'Wet', -36, 12, 0),
+      { ...db('dry', 'Dry', -60, 12, -60), offAtMin: true },
+      onOff('delta', 'Delta'),
+    ],
+    presets: [
+      {
+        name: 'Snare Tight',
+        params: {
+          threshold: -24,
+          ratio: 100,
+          range: 40,
+          attack: 0.05,
+          hold: 40,
+          release: 80,
+          lookahead: 2,
+          scLow: 150,
+        },
+      },
+      {
+        name: 'Kick Clean',
+        params: {
+          threshold: -22,
+          ratio: 100,
+          range: 60,
+          attack: 0.05,
+          hold: 30,
+          release: 120,
+          lookahead: 2,
+          scHigh: 2000,
+        },
+      },
+      {
+        name: 'Toms Open Up',
+        params: { style: 1, threshold: -30, range: 30, attack: 0.5, hold: 80, release: 300, scLow: 60 },
+      },
+      {
+        name: 'Vocal Breaths',
+        params: { style: 2, threshold: -50, ratio: 3, range: 12, attack: 5, hold: 50, release: 250, knee: 10 },
+      },
+      {
+        name: 'Guitar Hum Away',
+        params: { style: 3, threshold: -55, ratio: 4, range: 30, attack: 2, hold: 60, release: 400 },
+      },
+      { name: 'Drum Punch Up', params: { style: 4, threshold: -24, ratio: 30, range: 6, attack: 0.5, release: 80 } },
+      {
+        name: 'Duck Under the Kick',
+        params: { style: 5, threshold: -30, range: 8, attack: 1, hold: 10, release: 120 },
+      },
+      {
+        name: 'Room Mic Snap',
+        params: { threshold: -28, ratio: 100, range: 50, attack: 0.1, hold: 60, release: 180, dry: -12 },
+      },
+    ],
+    sidechain: true,
+  },
+  {
+    type: 'punchcomp',
+    name: 'Punch Compressor',
+    kind: 'audio',
+    category: 'Dynamics',
+    sidechain: true,
+    description:
+      "A character compressor driven by its input: ratios from colour only to a wall, optical cells, Snap to keep a hit's crack, saturation that leans even then odd, a detector with its own EQ (it can hear another track: a side chain), and Blend.",
+    params: [
+      db('input', 'Input', 0, 36, 6),
+      ms('attack', 'Attack', 0.05, 40, 5),
+      ms('release', 'Release', 50, 3000, 200),
+      db('output', 'Output', -24, 24, 0),
+      choice('ratio', 'Ratio', ['1:1', '1.5:1', '2:1', '3:1', '4:1', '6:1', '8:1', '10:1', '20:1', 'Brick'], 4),
+      choice('opto', 'Optical', ['Off', 'Cell 1', 'Cell 2']),
+      { id: 'snap', name: 'Snap', min: 0, max: 10, default: 2 },
+      { id: 'saturation', name: 'Saturation', min: 0, max: 10, default: 0 },
+      { ...hz('detHp', 'Detector Low Cut', 12, 1000, 12), offAtMin: true },
+      db('detGain', 'Detector Band', -30, 30, 0),
+      hz('detFreq', 'Detector Band Freq', 40, 10000, 3000),
+      { id: 'detWidth', name: 'Detector Band Width', min: 0.1, max: 5, default: 1, unit: 'oct' },
+      onOff('listen', 'Listen'),
+      choice('link', 'Link', ['Linked', 'Summed', 'Dual Mono']),
+      pct('blend', 'Blend', 100),
+    ],
+    presets: [
+      {
+        name: 'Vocal Upfront',
+        params: { input: 10, attack: 5, release: 300, ratio: 3, snap: 2, saturation: 2, output: -2 },
+      },
+      {
+        name: 'Snare Crack',
+        params: { input: 20, attack: 0.5, release: 150, ratio: 5, snap: 6, saturation: 3, output: -6 },
+      },
+      {
+        name: 'Room Smash',
+        params: { input: 30, attack: 2, release: 80, ratio: 9, snap: 0, saturation: 5, output: -10, blend: 40 },
+      },
+      {
+        name: 'Bass Even',
+        params: { input: 12, attack: 10, release: 400, ratio: 4, opto: 1, saturation: 3, detHp: 30 },
+      },
+      {
+        name: 'Esses Drive It',
+        params: { input: 8, attack: 1, release: 120, ratio: 3, detGain: 12, detFreq: 6000, detWidth: 2 },
+      },
+      { name: 'Guitar Sustain', params: { input: 18, attack: 1, release: 600, ratio: 6, saturation: 4, output: -6 } },
+      { name: 'Colour Only', params: { input: 0, ratio: 0, saturation: 4 } },
+    ],
+    scope: true,
+  },
+  {
+    type: 'colorbox',
+    name: 'Color Box',
+    kind: 'audio',
+    category: 'Distortion',
+    description:
+      'Saturation, then compression in five characters, then density that lifts the quiet parts. Each stage is off at 0, and Auto Gain keeps the level.',
+    params: [
+      { id: 'saturation', name: 'Saturation', min: 0, max: 10, default: 3 },
+      db('headroom', 'Headroom', 0, 24, 12),
+      pct('satMix', 'Saturation Mix', 100),
+      { id: 'compression', name: 'Compression', min: 0, max: 10, default: 3 },
+      choice('style', 'Character', ['Bite', 'Round', 'Glue', 'Pump', 'Smash'], 2),
+      { ...hz('compHp', 'Compression Low Cut', 20, 500, 20), offAtMin: true },
+      choice('link', 'Link', ['Linked', 'Dual Mono']),
+      pct('compMix', 'Compression Mix', 100),
+      { id: 'density', name: 'Density', min: 0, max: 10, default: 2 },
+      choice('focus', 'Density Range', ['Full', 'Mids', 'Top']),
+      onOff('autoGain', 'Auto Gain', 1),
+      db('output', 'Output', -18, 18, 0),
+      pct('mix', 'Mix', 100),
+    ],
+    presets: [
+      {
+        name: 'Mix Bus Weight',
+        params: { saturation: 2, headroom: 15, compression: 3, style: 2, compHp: 90, density: 2 },
+      },
+      {
+        name: 'Drum Bus Smack',
+        params: { saturation: 5, headroom: 9, compression: 6, style: 0, compMix: 60, density: 3, focus: 1 },
+      },
+      { name: 'Vocal Forward', params: { saturation: 3, compression: 5, style: 1, density: 4, focus: 2 } },
+      { name: 'Bass Thick', params: { saturation: 6, headroom: 8, compression: 4, style: 1, density: 5 } },
+      { name: 'Room Pump', params: { saturation: 4, compression: 9, style: 3, compMix: 50, density: 0 } },
+      { name: 'Parallel Smash', params: { saturation: 6, compression: 10, style: 4, compMix: 35, density: 0 } },
+      {
+        name: 'Keys Glow',
+        params: { saturation: 4, satMix: 60, compression: 2, style: 2, density: 3, focus: 1 },
+      },
+      { name: 'Density Only', params: { saturation: 0, compression: 0, density: 6 } },
+    ],
+    scope: true,
+  },
+  {
     type: 'softener',
+    presets: MORE_PRESETS.softener,
     name: 'Transient Softener',
     kind: 'audio',
     category: 'Dynamics',
@@ -844,6 +1249,82 @@ export const PLUGINS: PluginDef[] = [
       ms('slow', 'Slow', 2, 50, 10),
       ms('release', 'Release', 5, 200, 30),
     ],
+  },
+  {
+    type: 'tamer',
+    name: 'Resonance Tamer',
+    kind: 'audio',
+    category: 'Dynamics',
+    description:
+      'Finds the narrow peaks that stick out of a sound (harshness, ringing, a whistle) and turns down just those, only while they sound. Delta plays what it takes out.',
+    params: [
+      choice('mode', 'Mode', ['Relative', 'Absolute']),
+      pct('amount', 'Amount', 40),
+      pct('focus', 'Focus', 50),
+      db('maxCut', 'Max Cut', -36, -1, -12),
+      ms('attack', 'Attack', 1, 100, 5),
+      ms('release', 'Release', 10, 1000, 80),
+      hz('from', 'Listen From', 20, 16000, 20),
+      hz('to', 'Listen To', 100, 20000, 20000),
+      hz('e1Freq', 'Band 1', 100, 16000, 3000),
+      db('e1Gain', 'Band 1 Gain', -12, 12, 0),
+      { id: 'e1Width', name: 'Band 1 Width', min: 0.2, max: 4, default: 1, unit: 'oct' },
+      hz('e2Freq', 'Band 2', 100, 16000, 8000),
+      db('e2Gain', 'Band 2 Gain', -12, 12, 0),
+      { id: 'e2Width', name: 'Band 2 Width', min: 0.2, max: 4, default: 1, unit: 'oct' },
+      choice('stereo', 'Stereo', ['Left/Right', 'Mid/Side']),
+      pct('link', 'Link', 100),
+      { id: 'balance', name: 'Balance', min: -100, max: 100, default: 0, unit: '%' },
+      onOff('delta', 'Delta'),
+      pct('mix', 'Mix', 100),
+      db('output', 'Output', -12, 12, 0),
+    ],
+    presets: [
+      {
+        name: 'Vocal Harshness',
+        params: { amount: 45, focus: 55, from: 900, to: 10000, e1Freq: 3200, e1Gain: 4, e1Width: 1.5 },
+      },
+      { name: 'Gentle Vocal', params: { amount: 25, focus: 45, from: 600, to: 12000, release: 120, mix: 80 } },
+      { name: 'De-ess', params: { amount: 60, focus: 35, from: 4000, to: 12000, attack: 1, release: 40 } },
+      { name: 'Cymbal Smooth', params: { amount: 55, focus: 75, from: 2500, to: 16000, attack: 2, release: 60 } },
+      { name: 'Guitar Ring', params: { amount: 50, focus: 70, from: 300, to: 6000, release: 150 } },
+      { name: 'Room Mic Ring', params: { amount: 45, focus: 80, from: 150, to: 4000, release: 200 } },
+      { name: 'Low End Boom', params: { mode: 1, amount: 50, focus: 40, from: 30, to: 300, attack: 10, release: 150 } },
+      {
+        name: 'Mix Bus Presence',
+        params: { amount: 30, focus: 55, from: 1500, to: 7000, e1Freq: 2800, e1Gain: 4, stereo: 1, link: 50, mix: 75 },
+      },
+    ],
+    sidechain: true,
+    scope: true,
+  },
+  {
+    type: 'buscomp',
+    name: 'Bus Compressor',
+    kind: 'audio',
+    category: 'Dynamics',
+    description:
+      "A console bus compressor that glues a mix: stepped attack, release and ratio, Auto release that breathes, a side-chain high-pass so the kick doesn't pump it, Mix, and Auto Fade.",
+    params: [
+      db('threshold', 'Threshold', -15, 15, 0),
+      db('makeup', 'Make-Up', 0, 15, 0),
+      choice('attack', 'Attack', ['0.1 ms', '0.3 ms', '1 ms', '3 ms', '10 ms', '30 ms'], 5),
+      choice('release', 'Release', ['0.1 s', '0.3 s', '0.6 s', '1.2 s', 'Auto'], 4),
+      choice('ratio', 'Ratio', ['2:1', '4:1', '10:1'], 1),
+      { ...hz('scFilter', 'Side Chain Filter', 20, 500, 20), offAtMin: true },
+      pct('mix', 'Mix', 100),
+      onOff('fade', 'Auto Fade'),
+      { id: 'rate', name: 'Fade Rate', min: 1, max: 60, default: 10, unit: 's', scale: 'log' },
+    ],
+    presets: [
+      { name: 'Mix Bus Glue', params: { threshold: 4, ratio: 0, attack: 5, release: 4, makeup: 1.5 } },
+      { name: 'Classic Punch', params: { threshold: 0, ratio: 1, attack: 4, release: 4, makeup: 3 } },
+      { name: 'Kick Stays Out', params: { threshold: 2, ratio: 0, attack: 5, release: 4, scFilter: 90, makeup: 2 } },
+      { name: 'Drum Smash', params: { threshold: -10, ratio: 2, attack: 1, release: 0, makeup: 8, mix: 40 } },
+      { name: 'Parallel Drums', params: { threshold: -6, ratio: 1, attack: 2, release: 0, makeup: 6, mix: 50 } },
+      { name: 'Gentle Master', params: { threshold: 6, ratio: 0, attack: 5, release: 2, makeup: 1 } },
+    ],
+    sidechain: true,
   },
   {
     type: 'clipper',
@@ -898,8 +1379,9 @@ export const PLUGINS: PluginDef[] = [
     kind: 'audio',
     category: 'Dynamics',
     scope: true,
+    sidechain: true,
     description:
-      'The sound split at three points into four bands, each with a compressor of its own, then added back together: the low end held steady without the rest pumping, a harsh top tamed without dulling it.',
+      "The sound split at three points into four bands, each with a compressor of its own, then added back together: the low end held steady without the rest pumping, a harsh top tamed without dulling it. With a side chain each band hears that band of the other track (a bass's lows duck under the kick's, its top doesn't).",
     params: [
       hz('xLow', 'Low / Low Mid', 40, 500, 120),
       hz('xMid', 'Low Mid / High Mid', 300, 4000, 900),
@@ -1024,6 +1506,7 @@ export const PLUGINS: PluginDef[] = [
   },
   {
     type: 'reverb',
+    presets: MORE_PRESETS.reverb,
     name: 'Space Reverb',
     kind: 'audio',
     category: 'Reverb',
@@ -1358,6 +1841,7 @@ export const PLUGINS: PluginDef[] = [
   },
   {
     type: 'space',
+    presets: MORE_PRESETS.space,
     name: 'Convolution Reverb',
     kind: 'audio',
     category: 'Reverb',
@@ -1377,6 +1861,7 @@ export const PLUGINS: PluginDef[] = [
   },
   {
     type: 'shimmer',
+    presets: MORE_PRESETS.shimmer,
     name: 'Shimmer',
     kind: 'audio',
     category: 'Reverb',
@@ -1397,6 +1882,7 @@ export const PLUGINS: PluginDef[] = [
   },
   {
     type: 'resonance',
+    presets: MORE_PRESETS.resonance,
     name: 'String Resonance',
     kind: 'audio',
     category: 'Reverb',
@@ -1411,6 +1897,7 @@ export const PLUGINS: PluginDef[] = [
   },
   {
     type: 'delay',
+    presets: MORE_PRESETS.delay,
     name: 'Tape Delay',
     kind: 'audio',
     category: 'Delay',
@@ -1537,6 +2024,7 @@ export const PLUGINS: PluginDef[] = [
   },
   {
     type: 'chorus',
+    presets: MORE_PRESETS.chorus,
     name: 'Chorus',
     kind: 'audio',
     category: 'Modulation',
@@ -1550,6 +2038,7 @@ export const PLUGINS: PluginDef[] = [
   },
   {
     type: 'wow',
+    presets: MORE_PRESETS.wow,
     name: 'Wow & Flutter',
     kind: 'audio',
     category: 'Modulation',
@@ -1564,6 +2053,7 @@ export const PLUGINS: PluginDef[] = [
   },
   {
     type: 'rotary',
+    presets: MORE_PRESETS.rotary,
     name: 'Rotary Speaker',
     kind: 'audio',
     category: 'Modulation',
@@ -1585,6 +2075,7 @@ export const PLUGINS: PluginDef[] = [
   },
   {
     type: 'phaser',
+    presets: MORE_PRESETS.phaser,
     name: 'Phaser',
     kind: 'audio',
     category: 'Modulation',
@@ -1610,6 +2101,7 @@ export const PLUGINS: PluginDef[] = [
   },
   {
     type: 'tremolo',
+    presets: MORE_PRESETS.tremolo,
     name: 'Tremolo',
     kind: 'audio',
     category: 'Modulation',
@@ -1742,6 +2234,7 @@ export const PLUGINS: PluginDef[] = [
   },
   {
     type: 'width',
+    presets: MORE_PRESETS.width,
     name: 'Stereo Width',
     kind: 'audio',
     category: 'Imaging',
@@ -1806,6 +2299,7 @@ export const PLUGINS: PluginDef[] = [
   },
   {
     type: 'tape',
+    presets: MORE_PRESETS.tape,
     name: 'Tape Warmth',
     kind: 'audio',
     category: 'Distortion',
@@ -1821,7 +2315,81 @@ export const PLUGINS: PluginDef[] = [
     ],
   },
   {
+    type: 'tapecolor',
+    name: 'Tape Color',
+    kind: 'audio',
+    category: 'Distortion',
+    description:
+      "Tape's color without its hiss: the harder the sound hits the tape, the more it adds. Drive pushes it without making it louder; Amount blends it in.",
+    params: [
+      choice('character', 'Character', ['Clear', 'Full', 'Firm', 'Dark', 'Bloom'], 1),
+      choice('tone', 'Tone', ['Warm', 'Flat', 'Bright'], 1),
+      db('drive', 'Drive', -12, 12, 0),
+      pct('amount', 'Amount', 50),
+      db('output', 'Output', -12, 12, 0),
+    ],
+    presets: [
+      { name: 'Mix Bus Glue', params: { character: 4, tone: 1, drive: 0, amount: 15, output: 0 } },
+      { name: 'Vocal Body', params: { character: 1, tone: 1, drive: 2, amount: 40, output: 0 } },
+      { name: 'Drum Bus', params: { character: 2, tone: 1, drive: 4, amount: 50, output: 0 } },
+      { name: 'Room Squash', params: { character: 0, tone: 0, drive: 10, amount: 80, output: -1 } },
+      { name: 'Bass Weight', params: { character: 1, tone: 1, drive: 3, amount: 60, output: 0 } },
+      { name: 'Tame the Top', params: { character: 3, tone: 1, drive: 3, amount: 40, output: 0 } },
+      { name: 'Piano Sheen', params: { character: 4, tone: 2, drive: 0, amount: 55, output: 0 } },
+      { name: 'Hot Tape', params: { character: 3, tone: 1, drive: 8, amount: 100, output: -2 } },
+    ],
+    scope: true,
+  },
+  {
+    type: 'vinylcolor',
+    name: 'Vinyl Color',
+    kind: 'audio',
+    category: 'Distortion',
+    description:
+      "A record's color without the crackle: a fuller low middle, loud highs held back first, and the stylus's soft edge. Color goes from Light to Heavy.",
+    params: [
+      choice('color', 'Color', ['Light', 'Pressed', 'Warm', 'Thick', 'Heavy'], 1),
+      pct('harmonics', 'Harmonics', 50),
+      pct('motion', 'Motion', 0),
+      db('output', 'Output', -12, 12, 0),
+    ],
+    presets: [
+      { name: 'Record Mix', params: { color: 1, harmonics: 40, motion: 20, output: 0 } },
+      { name: 'Vintage Vocal', params: { color: 2, harmonics: 55, motion: 30, output: 0 } },
+      { name: 'Fat Snare', params: { color: 3, harmonics: 60, motion: 65, output: 0 } },
+      { name: 'Gentle Glue', params: { color: 0, harmonics: 20, motion: 10, output: 0 } },
+      { name: 'Small Speaker Bass', params: { color: 4, harmonics: 50, motion: 0, output: 0 } },
+      { name: 'Soft Tambourine', params: { color: 0, harmonics: 17, motion: 16, output: 0 } },
+    ],
+  },
+  {
+    type: 'shaper',
+    name: 'Curve Shaper',
+    kind: 'audio',
+    category: 'Distortion',
+    description:
+      'The sound through a curve you bend: Detail lifts the quiet parts, Peaks rounds the loud ones (Hardness sets how soon), Top and Bottom round each half of the wave.',
+    params: [
+      db('drive', 'Drive', -12, 12, 0),
+      pct('detail', 'Detail', 0),
+      pct('peaks', 'Peaks', 0),
+      pct('hardness', 'Hardness', 50),
+      pct('top', 'Top', 0),
+      pct('bottom', 'Bottom', 0),
+      db('output', 'Output', -12, 12, 0),
+    ],
+    presets: [
+      { name: 'More Detail', params: { detail: 60, peaks: 0, top: 0, bottom: 0 } },
+      { name: 'Snare Smack', params: { detail: 95, peaks: 80, hardness: 100, output: 3 } },
+      { name: 'Bass Round', params: { detail: 40, peaks: 60, hardness: 40, bottom: 35 } },
+      { name: 'Drum Bus', params: { detail: 30, peaks: 40, hardness: 30 } },
+      { name: 'Warm Even', params: { top: 40, detail: 20 } },
+      { name: 'Catch the Overs', params: { peaks: 100, hardness: 0 } },
+    ],
+  },
+  {
     type: 'saturator',
+    presets: MORE_PRESETS.saturator,
     name: 'Saturation',
     kind: 'audio',
     category: 'Distortion',
@@ -1835,6 +2403,7 @@ export const PLUGINS: PluginDef[] = [
   },
   {
     type: 'lofi',
+    presets: MORE_PRESETS.lofi,
     name: 'Lo-fi',
     kind: 'audio',
     category: 'Distortion',
@@ -1903,6 +2472,7 @@ export const PLUGINS: PluginDef[] = [
   },
   {
     type: 'replacer',
+    presets: MORE_PRESETS.replacer,
     name: 'Drum Replacer',
     kind: 'audio',
     category: 'Drums',
@@ -1932,6 +2502,7 @@ export const PLUGINS: PluginDef[] = [
   },
   {
     type: 'pitch',
+    presets: MORE_PRESETS.pitch,
     name: 'Pitch Correction',
     kind: 'audio',
     category: 'Pitch',
@@ -1983,6 +2554,7 @@ export const PLUGINS: PluginDef[] = [
   },
   {
     type: 'gain',
+    presets: MORE_PRESETS.gain,
     name: 'Gain',
     kind: 'audio',
     category: 'Utility',
@@ -1998,6 +2570,7 @@ export const PLUGINS: PluginDef[] = [
   },
   {
     type: 'tuner',
+    presets: MORE_PRESETS.tuner,
     name: 'Tuner',
     kind: 'audio',
     category: 'Utility',
@@ -2008,6 +2581,7 @@ export const PLUGINS: PluginDef[] = [
   },
   {
     type: 'analyzer',
+    presets: MORE_PRESETS.analyzer,
     name: 'Analyzer',
     kind: 'audio',
     category: 'Utility',
@@ -2023,6 +2597,7 @@ export const PLUGINS: PluginDef[] = [
   },
   {
     type: 'arpeggiator',
+    presets: MORE_PRESETS.arpeggiator,
     name: 'Arpeggiator',
     kind: 'midi',
     category: 'MIDI FX',
@@ -2038,6 +2613,7 @@ export const PLUGINS: PluginDef[] = [
   },
   {
     type: 'harmonizer',
+    presets: MORE_PRESETS.harmonizer,
     name: 'Harmonizer',
     kind: 'midi',
     category: 'MIDI FX',
@@ -2054,6 +2630,7 @@ export const PLUGINS: PluginDef[] = [
   },
   {
     type: 'scale',
+    presets: MORE_PRESETS.scale,
     name: 'Scale Quantizer',
     kind: 'midi',
     category: 'MIDI FX',
@@ -2067,6 +2644,7 @@ export const PLUGINS: PluginDef[] = [
   },
   {
     type: 'velocity',
+    presets: MORE_PRESETS.velocity,
     name: 'Velocity Processor',
     kind: 'midi',
     category: 'MIDI FX',
@@ -2081,6 +2659,7 @@ export const PLUGINS: PluginDef[] = [
   },
   {
     type: 'drummer',
+    presets: MORE_PRESETS.drummer,
     name: 'Session Drummer',
     kind: 'midi',
     category: 'MIDI FX',
@@ -2198,13 +2777,23 @@ export function pluginDef(type: string): PluginDef | undefined {
 
 /**
  * The settings a preset leaves where they are unless it names them: how loud an effect is in its
- * place (a reverb on a bus keeps its dry signal off, a send's delay its wet-only mix).
+ * place (a reverb on a bus keeps its dry signal off, a send's delay its wet-only mix), and the key a
+ * plugin follows.
  */
 const PRESET_KEEPS: Record<string, string[]> = {
+  reverb: ['mix'],
   roomreverb: ['dry', 'wet'],
   smoothhall: ['dry', 'wet'],
   envreverb: ['dry', 'wet'],
+  space: ['dry', 'wet'],
+  shimmer: ['dry', 'wet'],
+  delay: ['mix'],
   dualdelay: ['mix'],
+  // (a plugin that follows a key keeps the song's: a preset is a voicing, not a key)
+  pitch: ['key', 'scale', 'tune'],
+  harmonizer: ['key', 'scale'],
+  scale: ['key', 'scale'],
+  chord: ['key', 'scale'],
 };
 
 /**
@@ -2255,6 +2844,7 @@ export function paramValue(type: string, params: Record<string, number>, id: str
 export function formatParam(p: ParamDef, v: number): string {
   if (p.options) return p.options[Math.round(v)] ?? String(v);
   if (p.offAtMin && v <= p.min) return 'Off';
+  if (p.autoAtMin && v <= p.min) return 'Auto';
   if (p.unit === 'Hz') {
     if (v >= 1000) return `${(v / 1000).toFixed(v >= 10000 ? 1 : 2)} kHz`;
     // (a slow rate: a wobble's, a rotor's)

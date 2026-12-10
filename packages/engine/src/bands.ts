@@ -30,7 +30,8 @@ export const MULTIBAND_BANDS = 4;
  * its own (threshold, ratio, attack, release, gain), then added back together. With every band at
  * 1:1 and no gain, what comes out is what went in but for the crossovers' phase.
  *
- * Its window's readings (scope): each band's reduction (dB, ≤ 0), then each band's level going in (dB).
+ * Its window's readings (scope): each band's reduction (dB, ≤ 0), then the level each band's detector
+ * hears (dB): its own band's, or with a side chain that band of the other sound.
  */
 export class MultibandCompressor implements Effect {
   gr = 0;
@@ -55,10 +56,23 @@ export class MultibandCompressor implements Effect {
   private out = 1;
   private mix = 1;
   private readonly host: Host;
+  /**
+   * A side chain, split at the same three points: each band's detector hears that band of the other
+   * sound (the bass's lows duck to the kick's lows, its top keeps its own), null for its own.
+   */
+  private kl: Float32Array | null = null;
+  private kr: Float32Array | null = null;
+  private readonly keyMid = new Split();
+  private readonly keyLow = new Split();
+  private readonly keyHigh = new Split();
+  private readonly kbl: Float32Array[];
+  private readonly kbr: Float32Array[];
   constructor(host: Host, block = 1024) {
     this.host = host;
     this.bl = [0, 1, 2, 3].map(() => new Float32Array(block));
     this.br = [0, 1, 2, 3].map(() => new Float32Array(block));
+    this.kbl = [0, 1, 2, 3].map(() => new Float32Array(block));
+    this.kbr = [0, 1, 2, 3].map(() => new Float32Array(block));
     this.dryL = new Float32Array(block);
     this.dryR = new Float32Array(block);
   }
@@ -72,6 +86,9 @@ export class MultibandCompressor implements Effect {
     this.low.set(xLow, sr);
     this.mid.set(xMid, sr);
     this.high.set(xHigh, sr);
+    this.keyLow.set(xLow, sr);
+    this.keyMid.set(xMid, sr);
+    this.keyHigh.set(xHigh, sr);
     this.dryLow.set('allpass', xLow, Math.SQRT1_2, 0, sr);
     this.dryMid.set('allpass', xMid, Math.SQRT1_2, 0, sr);
     this.dryHigh.set('allpass', xHigh, Math.SQRT1_2, 0, sr);
@@ -115,10 +132,35 @@ export class MultibandCompressor implements Effect {
     this.low.ap.process(l2, r2, n);
     this.low.run(l0, r0, l1, r1, n);
     this.high.run(l2, r2, l3, r3, n);
+    // a side chain split the same way, for the detectors alone
+    const keyed = this.kl !== null && this.kr !== null;
+    if (keyed) {
+      const { kbl, kbr } = this;
+      const k0 = kbl[0] as Float32Array;
+      const j0 = kbr[0] as Float32Array;
+      for (let i = 0; i < n; i++) {
+        k0[i] = (this.kl as Float32Array)[i] as number;
+        j0[i] = (this.kr as Float32Array)[i] as number;
+      }
+      this.keyMid.run(k0, j0, kbl[2] as Float32Array, kbr[2] as Float32Array, n);
+      this.keyHigh.ap.process(k0, j0, n);
+      this.keyLow.ap.process(kbl[2] as Float32Array, kbr[2] as Float32Array, n);
+      this.keyLow.run(k0, j0, kbl[1] as Float32Array, kbr[1] as Float32Array, n);
+      this.keyHigh.run(
+        kbl[2] as Float32Array,
+        kbr[2] as Float32Array,
+        kbl[3] as Float32Array,
+        kbr[3] as Float32Array,
+        n,
+      );
+    }
     let most = 0;
     for (let b = 0; b < MULTIBAND_BANDS; b++) {
       const xl = bl[b] as Float32Array;
       const xr = br[b] as Float32Array;
+      // (what this band's detector hears: its own band, or the side chain's same band)
+      const hl = keyed ? (this.kbl[b] as Float32Array) : xl;
+      const hr = keyed ? (this.kbr[b] as Float32Array) : xr;
       const t = this.threshold[b] as number;
       const slope = this.slope[b] as number;
       const att = this.att[b] as number;
@@ -131,7 +173,9 @@ export class MultibandCompressor implements Effect {
         for (let i = 0; i < n; i++) {
           const a = xl[i] as number;
           const c = xr[i] as number;
-          const peak = Math.abs(a) > Math.abs(c) ? Math.abs(a) : Math.abs(c);
+          const ha = Math.abs(hl[i] as number);
+          const hc = Math.abs(hr[i] as number);
+          const peak = ha > hc ? ha : hc;
           if (peak > top) top = peak;
           const x = peak > FLOOR ? DB * Math.log(peak) : FLOOR_DB;
           env += (x - env) * (x > env ? att : rel);
@@ -143,8 +187,8 @@ export class MultibandCompressor implements Effect {
         }
       } else {
         for (let i = 0; i < n; i++) {
-          const a = Math.abs(xl[i] as number);
-          const c = Math.abs(xr[i] as number);
+          const a = Math.abs(hl[i] as number);
+          const c = Math.abs(hr[i] as number);
           if (a > top) top = a;
           if (c > top) top = c;
         }
@@ -180,10 +224,15 @@ export class MultibandCompressor implements Effect {
   private readonly dryMid = new Biquad();
   private readonly dryLow = new Biquad();
   private readonly dryHigh = new Biquad();
+  listen(l: Float32Array | null, r: Float32Array | null): void {
+    this.kl = l && r ? l : null;
+    this.kr = l && r ? r : null;
+  }
   reset(): void {
     this.mid.reset();
     this.low.reset();
     this.high.reset();
+    for (const s of [this.keyMid, this.keyLow, this.keyHigh]) s.reset();
     for (const f of [this.dryMid, this.dryLow, this.dryHigh]) f.reset();
     this.env.fill(FLOOR_DB);
     this.scope.fill(0);

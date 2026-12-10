@@ -29,6 +29,7 @@ import type {
   Stage,
   Track,
   TrackFrozen,
+  Warmth,
 } from './types.ts';
 
 /**
@@ -43,6 +44,8 @@ export type ProjectPatch = Partial<
   keys?: KeyPoint[] | null;
   form?: FormMark[] | null;
   score?: ScoreSettings | null;
+  /** Console Warmth's settings; `null` takes them away (never switched on). */
+  warmth?: Warmth | null;
 };
 /** A track's settings to change. Which stack it's in isn't one: `moveTrack` puts it in a stack or takes it out. */
 export type TrackPatch = Partial<Omit<Track, 'id' | 'kind' | 'regions' | 'channel' | 'stack' | 'frozen'>>;
@@ -162,6 +165,7 @@ const PATCH_FIELDS: { readonly [K in PatchOp['op']]: ReadonlySet<string> } = {
     'keys',
     'form',
     'score',
+    'warmth',
   ]),
   updateTrack: fields<TrackPatch>()([
     'name',
@@ -178,7 +182,17 @@ const PATCH_FIELDS: { readonly [K in PatchOp['op']]: ReadonlySet<string> } = {
     'comment',
     'score',
   ]),
-  updateChannel: fields<ChannelPatch>()(['volume', 'pan', 'mute', 'solo', 'sends', 'output', 'automation', 'stage']),
+  updateChannel: fields<ChannelPatch>()([
+    'volume',
+    'pan',
+    'mute',
+    'solo',
+    'sends',
+    'output',
+    'automation',
+    'stage',
+    'warmth',
+  ]),
   updatePlugin: fields<PluginPatch>()(['bypass', 'params', 'settings']),
   updateBus: fields<BusPatch>()(['name', 'color']),
   updateRegion: fields<RegionPatch>()(['name', 'start', 'length', 'muted', 'color', 'audio', 'marks']),
@@ -189,7 +203,18 @@ const PATCH_FIELDS: { readonly [K in PatchOp['op']]: ReadonlySet<string> } = {
 const UNHEARD_TRACK = new Set(['stack', 'frozen']);
 
 /** A channel's fields, as given to the operation for the track or bus it belongs to. */
-const CHANNEL_FIELDS = new Set(['volume', 'pan', 'mute', 'solo', 'sends', 'output', 'automation', 'stage', 'inserts']);
+const CHANNEL_FIELDS = new Set([
+  'volume',
+  'pan',
+  'mute',
+  'solo',
+  'sends',
+  'output',
+  'automation',
+  'stage',
+  'inserts',
+  'warmth',
+]);
 
 function checkPatch(op: PatchOp): void {
   const patch: unknown = op.patch;
@@ -300,8 +325,10 @@ export function applyOp(project: Project, op: Op): Project {
   if ('patch' in op && op.op in PATCH_FIELDS) checkPatch(op);
   switch (op.op) {
     case 'setProject': {
-      const { finish, loop, keys, form, score, ...rest } = op.patch;
+      const { finish, loop, keys, form, score, warmth, ...rest } = op.patch;
       const next: Project = { ...project, ...rest };
+      if (warmth === null) delete next.warmth;
+      else if (warmth) next.warmth = warmth;
       if (finish === null) delete next.finish;
       else if (finish) next.finish = finish;
       if (loop === null) delete next.loop;

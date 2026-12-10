@@ -132,6 +132,8 @@ export interface InstrumentInfo {
   pads?: unknown[];
   pitched?: boolean;
   mics?: SampleMic[];
+  /** It plays through a built-in synth (Prism): that synth's patch, not a sampler's knobs. */
+  synth?: string;
   [key: string]: unknown;
 }
 

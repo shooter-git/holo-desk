@@ -5,8 +5,9 @@
  * with its stepped times under it, its filter, mix and fade right).
  */
 import { type Plugin, paramValue, pluginDef } from '@holo/session';
-import { type ReactNode, useEffect } from 'react';
+import { type ReactNode, useEffect, useRef } from 'react';
 import { engine } from '../audio/engine.ts';
+import { useSize } from './frame.ts';
 import { BusCompView, PunchLights } from './MoreFxViews.tsx';
 import { GrLeds } from './pro-parts.tsx';
 
@@ -140,15 +141,18 @@ export function PunchFace({ target, plugin, setting, set }: FaceProps) {
 export function BusFace({ target, plugin, setting }: FaceProps) {
   const fade = paramValue('buscomp', plugin.params, 'fade') >= 0.5;
   void pluginDef;
+  // (its needle as wide as the face lets it be: a phone's face is narrower than the meter's own width)
+  const face = useRef<HTMLDivElement>(null);
+  const { w } = useSize(face);
   return (
-    <div className="bus-face">
+    <div className="bus-face" ref={face}>
       <div className="bus-side">
         {setting('threshold', 70)}
         {setting('makeup', 54, 'Make-up')}
       </div>
       <div className="bus-center">
         <div className="bus-meter">
-          <BusCompView target={target} plugin={plugin} width={330} />
+          <BusCompView target={target} plugin={plugin} width={w ? Math.min(330, w - 36) : 330} />
         </div>
         <span className="label-bar">Compression</span>
         <div className="bus-steps">

@@ -196,7 +196,7 @@ function used(name: string, bytes: number): void {
     if (indexDirty) return;
     indexDirty = setTimeout(() => {
       indexDirty = null;
-      void saveIndex().then(tidy);
+      void saveIndex().then(() => tidy());
     }, 2000);
   });
 }
@@ -221,9 +221,10 @@ async function saveIndex(): Promise<void> {
 /**
  * The store kept within its room (a quarter of what the browser allows this site, 8 GB at most):
  * the files used longest ago go first, never one that's open. Files the index doesn't know (a
- * writing that never finished) go too.
+ * writing that never finished) go too. When `aggressive` is true (recovering from a full-storage
+ * write), evict every closed file to maximize available headroom.
  */
-async function tidy(): Promise<void> {
+async function tidy(aggressive = false): Promise<void> {
   const i = await loadIndex();
   const open = new Set([...files.values()].map((f) => f.name));
   const dir = await folder();
@@ -235,7 +236,11 @@ async function tidy(): Promise<void> {
   }
   for (const name of Object.keys(i)) if (!present.has(name)) delete i[name];
   const quota = (await navigator.storage.estimate().catch(() => ({ quota: 0 }))).quota ?? 0;
-  const room = Math.min(8 * 2 ** 30, Math.max(512 * 2 ** 20, quota / 4));
+  const room = aggressive
+    ? 0
+    : quota > 0
+      ? Math.min(8 * 2 ** 30, Math.max(Math.min(512 * 2 ** 20, quota * 0.4), quota / 4))
+      : 512 * 2 ** 20;
   let total = Object.values(i).reduce((sum, e) => sum + e.bytes, 0);
   const oldest = Object.entries(i).sort((a, b) => a[1].used - b[1].used);
   for (const [name, e] of oldest) {
@@ -305,6 +310,7 @@ async function handle(msg: StoreRequest): Promise<void> {
     }
     case 'begin': {
       try {
+        await tidy();
         const h = await handleOf(msg.name, true);
         h.truncate(0);
         h.write(encodeHeader({ ...msg.header, complete: false }), { at: 0 });
@@ -328,9 +334,25 @@ async function handle(msg: StoreRequest): Promise<void> {
         if (!f?.handle) throw new Error('not being written');
         const bytes = new Uint8Array(msg.data);
         let done = 0;
+        let retried = false;
         while (done < bytes.length) {
-          const n = f.handle.write(bytes.subarray(done), { at: pageAt(msg.first) + done });
-          if (!(n > 0)) throw new Error('the device’s storage is full');
+          let n = 0;
+          try {
+            n = f.handle.write(bytes.subarray(done), { at: pageAt(msg.first) + done });
+          } catch (writeErr) {
+            if (retried) throw writeErr;
+            retried = true;
+            await tidy(true);
+            continue;
+          }
+          if (!(n > 0)) {
+            if (!retried) {
+              retried = true;
+              await tidy(true);
+              continue;
+            }
+            throw new Error('the device’s storage is full');
+          }
           done += n;
         }
         say({ id: msg.id, ok: true });

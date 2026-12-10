@@ -92,6 +92,7 @@ import { companion, STUDIO_ENGINE } from './companion.ts';
 import { engineRate } from './engine-rate.ts';
 import { audioFiles } from './files.ts';
 import ImpulseWorker from './impulse.worker.ts?worker';
+import { keepImpulse } from './impulse-cache.ts';
 import { Latest } from './latest.ts';
 import { type Listening, listeningCopy } from './listening.ts';
 import { OnceAFrame } from './once-a-frame.ts';
@@ -118,6 +119,13 @@ async function openContext(
   song?: number,
   chosen?: number | null,
 ): Promise<AudioContext> {
+  if (chosen != null) {
+    try {
+      return new AudioContext({ latencyHint: hint, sampleRate: chosen });
+    } catch {
+      // fall back to device rate below
+    }
+  }
   const ctx = new AudioContext({ latencyHint: hint });
   const rate = engineRate(ctx.sampleRate, song, chosen);
   if (rate === ctx.sampleRate) return ctx;
@@ -131,13 +139,16 @@ async function openContext(
   }
 }
 
-/** Workers making halls at once on a device of `cores`: three on a computer with eight or more, else one. */
-function impulseWorkersFor(cores: number): number {
+/** Workers making halls at once on a device of `cores`: always 1 on touch devices to avoid 360-600 MB spikes. */
+function impulseWorkersFor(cores: number, touch: boolean): number {
+  if (touch) return 1;
   return cores >= 8 ? Math.min(3, cores - 2) : 1;
 }
 
 /** How long an instrument no track plays keeps its samples (an undo often brings it back). */
 const FORGET_AFTER = 30_000;
+/** Shorter grace on touch devices so freezing/swapping tracks reclaims RAM promptly. */
+const FORGET_AFTER_TOUCH = 2_000;
 
 /**
  * What waits out that grace besides samplers, by its key under a prefix no sampler key has: a hall
@@ -422,7 +433,12 @@ export class AudioEngine {
       return;
     }
     const ctx = await openContext(HINT[mode], this.project?.sampleRate, chosen);
-    await ctx.audioWorklet.addModule(processorUrl);
+    const shared = globalThis.crossOriginIsolated === true && typeof SharedArrayBuffer !== 'undefined';
+    // Finish the OPFS probe in parallel with loading the worklet so a fast tap never disables streaming.
+    const probeReady = shared
+      ? Promise.race([streamStore.probe(), new Promise<boolean>((r) => setTimeout(() => r(false), 2000))])
+      : Promise.resolve(false);
+    await Promise.all([ctx.audioWorklet.addModule(processorUrl), probeReady]);
     const node = new AudioWorkletNode(ctx, 'holo-engine', {
       // the input is for audio tracks: monitoring and recording
       numberOfInputs: 1,
@@ -431,7 +447,6 @@ export class AudioEngine {
     });
     node.connect(ctx.destination);
     node.port.onmessage = (e: MessageEvent<FromWorklet>) => this.onMessage(e.data);
-    const shared = globalThis.crossOriginIsolated === true && typeof SharedArrayBuffer !== 'undefined';
     if (!shared && window.isSecureContext && !isolationWarned) {
       isolationWarned = true;
       console.warn(
@@ -474,7 +489,7 @@ export class AudioEngine {
       let ticks = 0;
       this.aheadTimer = setInterval(() => {
         for (const m of this.ahead?.check(this.playing, performance.now()) ?? []) this.post(m);
-        if (this.playing && ++ticks % 8 === 0) this.keepAhead();
+        if (this.playing && !this.takes.size && ++ticks % 8 === 0) this.keepAhead();
       }, 2000);
     }
     this.setStreaming(this.ahead?.stream ?? null);
@@ -808,22 +823,26 @@ export class AudioEngine {
           if (mix.changes.length || mix.soloed !== undefined) this.post({ type: 'mix', ...mix });
           this.sentMix = graph;
           this.sentGraph = '';
-        } else if (was === null || (this.sentGraph || JSON.stringify(was)) !== graphKey) {
-          this.post({ type: 'graph', graph });
-          this.sentMix = graph;
-          this.sentGraph = graphKey;
-          if (this.ahead) {
-            // the first layout of a song: by what its strips took the last time it played here
-            const known = this.aheadSong === project.id ? undefined : this.knownAhead(project.id, graph);
-            this.aheadSong = project.id;
-            for (const m of this.ahead.layout(graph, this.playing, known)) this.post(m);
+          // On a pure mixer delta, clips/performances/patches haven't changed; only check impulses if a plugin param changed.
+          if (mix.changes.some((c) => c.params?.length)) this.syncImpulses(project);
+        } else {
+          if (was === null || (this.sentGraph || JSON.stringify(was)) !== graphKey) {
+            this.post({ type: 'graph', graph });
+            this.sentMix = graph;
+            this.sentGraph = graphKey;
+            if (this.ahead) {
+              // the first layout of a song: by what its strips took the last time it played here
+              const known = this.aheadSong === project.id ? undefined : this.knownAhead(project.id, graph);
+              this.aheadSong = project.id;
+              for (const m of this.ahead.layout(graph, this.playing, known)) this.post(m);
+            }
+            this.pruneSamplers(graph);
           }
-          this.pruneSamplers(graph);
+          this.syncAudio(project);
+          this.syncImpulses(project);
+          this.prunePerformances(project);
+          this.syncPatches(project);
         }
-        this.syncAudio(project);
-        this.syncImpulses(project);
-        this.prunePerformances(project);
-        this.syncPatches(project);
       }
       for (const t of project.tracks) {
         const planned = isPlanned(t);
@@ -1185,16 +1204,28 @@ export class AudioEngine {
     void streamStore
       .ensure(stored, () => audioFiles.frames(project.id, clip, ctx), ctx.sampleRate)
       .then((f) => {
-        if (this.ctx !== ctx || !this.audioSent.has(key) || !this.streaming) return;
+        if (this.ctx !== ctx || !this.audioSent.has(key) || !this.streaming) {
+          streamStore.release(stored);
+          return;
+        }
         this.streamSent.set(key, stored);
         this.post({ type: 'stream', key, file: f.index, frames: f.frames, channels: f.channels });
         this.audioLoaded.add(key);
+        // Drop any duplicate raw WAV in holo-audio-v1 so Safari origin quota isn't doubled.
+        void audioFiles.forgetCached(project.id, clip.file);
         if (this.patchBases.has(key)) this.patchesSoon();
       })
       .catch((err: unknown) => {
         if (this.ctx !== ctx || !this.audioSent.has(key)) return;
+        if (err instanceof Error && err.message === 'released') return;
         console.warn(`[engine] ${err instanceof Error ? err.message : String(err)}: this recording is held`);
-        this.loadHeld(project, clip, key, false, ctx);
+        const compact = compactClip({
+          touch: this.compactRecordings,
+          remote: this.remote,
+          pluginData: false,
+          patchBase: this.patchBases.has(key),
+        });
+        this.loadHeld(project, clip, key, compact, ctx);
       })
       .finally(() => {
         this.clipsComing--;
@@ -1212,7 +1243,15 @@ export class AudioEngine {
       if (s !== stored) continue;
       this.streamSent.delete(key);
       const clip = songClips(project).find((c) => clipKey(c) === key);
-      if (clip && this.audioSent.has(key)) this.loadHeld(project, clip, key, false, ctx);
+      if (clip && this.audioSent.has(key)) {
+        const compact = compactClip({
+          touch: this.compactRecordings,
+          remote: this.remote,
+          pluginData: false,
+          patchBase: this.patchBases.has(key),
+        });
+        this.loadHeld(project, clip, key, compact, ctx);
+      }
     }
   }
 
@@ -1247,13 +1286,13 @@ export class AudioEngine {
       const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 2 : 2;
       const phone = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
       const renderer = new PatchRenderer({
-        workers: Math.max(1, Math.min(3, cores - 2)),
-        budget: (phone ? 96 : 256) * 2 ** 20,
+        workers: phone ? 1 : Math.max(1, Math.min(3, cores - 2)),
+        budget: (phone ? 32 : 256) * 2 ** 20,
         shared: sharedMemory(),
         make: () =>
           new Worker(new URL('./patch.worker.ts', import.meta.url), { type: 'module' }) as unknown as PatchWorker,
         // (kept on the device too, under the engine that renders them)
-        store: new PatchStore({ engine: STUDIO_ENGINE, budget: (phone ? 128 : 512) * 2 ** 20 }),
+        store: new PatchStore({ engine: STUDIO_ENGINE, budget: (phone ? 64 : 512) * 2 ** 20 }),
       });
       renderer.onRendered(() => {
         this.previewReady();
@@ -1357,7 +1396,11 @@ export class AudioEngine {
         // (held as 16-bit, or played from the device's storage: the engines take these floats in its place)
         if (this.ahead && (this.compactSent.has(key) || this.streamSent.has(key)) && this.audioSent.has(key)) {
           this.compactSent.delete(key);
-          this.streamSent.delete(key);
+          const prevStored = this.streamSent.get(key);
+          if (prevStored) {
+            this.streamSent.delete(key);
+            streamStore.release(prevStored);
+          }
           this.recordings.set(key, held);
           this.keptAudio.set(`${key}@${ctx.sampleRate}`, { channels: held });
           this.post({ type: 'audio', key, channels: held });
@@ -1466,8 +1509,9 @@ export class AudioEngine {
    * Play and an A/B wait for, so those bars are heard as they're edited from their first note.
    */
   patchesWithin(project: Project, fromTick: number, toTick: number): PatchJob[] {
+    if (project === this.project && !this.patchWanted.size && !this.patchRenderer) return [];
     const sr = this.sampleRate;
-    const segments = compileTempo(project, sr);
+    const segments = project === this.project ? this.segments : compileTempo(project, sr);
     return patchesWithin(project, segments, sr, tickToFrame(segments, fromTick), tickToFrame(segments, toTick));
   }
 
@@ -1681,7 +1725,9 @@ export class AudioEngine {
    * more than a phone's browser allows a page.
    */
   private makeImpulses(): void {
-    const most = impulseWorkersFor(navigator.hardwareConcurrency || 2);
+    const touch =
+      this.compactRecordings || (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches);
+    const most = impulseWorkersFor(navigator.hardwareConcurrency || 2, touch);
     while (this.impulsesMaking < most) {
       const job = this.impulseQueue.shift();
       if (!job) return;
@@ -1697,14 +1743,25 @@ export class AudioEngine {
         this.impulsesSent.delete(key);
         for (const fn of this.errorListeners) fn(error);
       };
-      w.onmessage = (e: MessageEvent<{ key: string; data?: PreparedImpulse; error?: string; stale?: boolean }>) => {
-        const { key: k, data, error, stale } = e.data;
+      w.onmessage = (
+        e: MessageEvent<{
+          key: string;
+          data?: PreparedImpulse;
+          cacheKey?: string;
+          packed?: ArrayBuffer;
+          error?: string;
+          stale?: boolean;
+        }>,
+      ) => {
+        const { key: k, data, cacheKey, packed, error, stale } = e.data;
         // (only the latest job for the key: an older one's, for an install let go of since, is dropped)
         const latest = this.impulseMade.is(k, job.made);
         if (data && latest && this.impulsesSent.has(k)) {
           if (this.ahead) this.post({ type: 'impulse', key: k, data: sharedImpulse(data) });
           else this.post({ type: 'impulse', key: k, data }, impulseBuffers(data));
         }
+        // Persist packed impulse on the page thread so worker termination never cancels CacheStorage write.
+        if (packed && cacheKey && job.engine) void keepImpulse(job.engine, cacheKey, packed);
         if (stale && job.source.kind === 'file') {
           // its pack is another install than the library said: the library asks again (and it comes again)
           if (latest) this.impulsesSent.delete(k);
@@ -1716,7 +1773,7 @@ export class AudioEngine {
         failed(job.key, `A space couldn’t be made: ${e.message}`);
         done();
       };
-      w.postMessage(job);
+      w.postMessage({ ...job, shared: this.ahead !== null });
     }
   }
   private impulseQueue: {
@@ -1800,7 +1857,8 @@ export class AudioEngine {
           noiseSuppression: false,
           autoGainControl: false,
           channelCount: { ideal: 2 },
-        },
+          latency: { ideal: 0 },
+        } as MediaTrackConstraints,
       });
       if (this.ctx !== ctx || !this.inputWanted) {
         for (const t of stream.getTracks()) t.stop();
@@ -1837,7 +1895,9 @@ export class AudioEngine {
 
   /** The input audio tracks record from ('' = the system's default). */
   async setInput(deviceId: string): Promise<void> {
+    if (deviceId === this.inputDevice && (this.inputSource || this.inputOpening)) return;
     this.inputDevice = deviceId;
+    if (this.inputOpening) await this.inputOpening;
     if (!this.inputSource) return;
     this.closeInput();
     if (this.inputWanted) await this.openInput();
@@ -1918,6 +1978,10 @@ export class AudioEngine {
     }
   }
 
+  private forgetGrace(): number {
+    return this.compactRecordings ? FORGET_AFTER_TOUCH : FORGET_AFTER;
+  }
+
   private markUnused(key: string): void {
     if (!this.unused.has(key)) this.unused.set(key, Date.now());
     this.scheduleForget();
@@ -1925,7 +1989,7 @@ export class AudioEngine {
 
   private scheduleForget(): void {
     if (this.unusedTimer || !this.unused.size) return;
-    const due = Math.min(...this.unused.values()) + FORGET_AFTER - Date.now();
+    const due = Math.min(...this.unused.values()) + this.forgetGrace() - Date.now();
     this.unusedTimer = setTimeout(
       () => {
         this.unusedTimer = null;
@@ -1935,11 +1999,24 @@ export class AudioEngine {
     );
   }
 
-  private forgetUnused(): void {
+  /**
+   * Immediately drop every unused sampler, hall, and Performance dataset (bypassing the grace
+   * timer) so switching songs or freezing tracks on mobile never holds two songs in RAM at once.
+   */
+  flushUnused(): void {
+    if (this.unusedTimer) {
+      clearTimeout(this.unusedTimer);
+      this.unusedTimer = null;
+    }
+    this.forgetUnused(true);
+  }
+
+  private forgetUnused(immediate = false): void {
     const now = Date.now();
+    const grace = this.forgetGrace();
     const gone: string[] = [];
     for (const [key, since] of this.unused) {
-      if (now - since < FORGET_AFTER) continue;
+      if (!immediate && now - since < grace) continue;
       this.unused.delete(key);
       if (key.startsWith(HALL)) {
         const hall = key.slice(HALL.length);
@@ -2111,9 +2188,6 @@ export class AudioEngine {
   play(fromTick: number, record = false, countInBars = 0): void {
     // (a drag's note isn't heard again once the song plays: the song stops any audition itself)
     this.previewing = null;
-    // starting: the strips laid out afresh by how long each has been taking, if that helps a good deal
-    // (a strip that moves builds what it plays with as it starts)
-    if (this.ahead && !this.playing) for (const m of this.ahead.rebalance(1.25)) this.post(m);
     const frame = Math.round(tickToFrame(this.segments, this.toPlayed(fromTick)));
     const bar = this.project ? meterTicks(this.project).barTicks : 3840;
     const countIn = countInBars > 0 ? Math.round(countInBars * bar * (this.segments[0]?.framesPerTick ?? 25)) : 0;
@@ -2125,6 +2199,8 @@ export class AudioEngine {
     const frame = this.songFrame();
     this.post({ type: 'stop', cmd: ++this.cmd });
     this.told = { frame, playing: false };
+    // Rebalance strip owners on stop rather than on play start so pressing Play never stalls to recast plugins.
+    if (this.ahead) for (const m of this.ahead.rebalance(1.25)) this.post(m);
     this.keepAhead();
   }
 

@@ -68,9 +68,11 @@ import { bouncesOnHost } from '../audio/bounce-on.ts';
 import { companion, STUDIO_ENGINE } from '../audio/companion.ts';
 import { engine, type RecordedTake, warmEngine } from '../audio/engine.ts';
 import { chosenRate, type RateChoice } from '../audio/engine-rate.ts';
-import { audioFiles } from '../audio/files.ts';
+import { audioFiles, computePeaks, type Peaks } from '../audio/files.ts';
 import { onSoundsComing, soundsComing } from '../audio/loading.ts';
 import { midi } from '../audio/midi.ts';
+import { recordingNotes } from '../audio/notes.ts';
+import { OnceAFrame } from '../audio/once-a-frame.ts';
 import { instrumentManifest } from '../audio/pack-files.ts';
 import { loadSampleInstruments } from '../audio/sample-instruments.ts';
 import { library, libraryLookup } from '../audio/samples.ts';
@@ -882,7 +884,10 @@ export async function resolveConflict(keep: 'mine' | 'theirs'): Promise<void> {
 // ---- opening ----
 
 /** The open song, kept on this device: its undo history, and its changes the host doesn't have yet (kept-history.ts). */
-const keeper = new Keeper(typeof window === 'undefined' ? null : browserShelf(), { made: STUDIO_ENGINE });
+const keeper = new Keeper(typeof window === 'undefined' ? null : browserShelf(), {
+  made: STUDIO_ENGINE,
+  delay: 600,
+});
 
 /**
  * Keep the open song on the device now (its changes the host doesn't have yet, or its history):
@@ -906,13 +911,51 @@ function keepable(): Keepable {
  * agent changes while it's away lands on the song as it is.
  */
 function keepOnDevice(): void {
-  store.subscribe(() => keeper.changed(keepable()));
+  let prev: {
+    project: Project | null;
+    serverRevision: number;
+    saveState: string;
+    undo: unknown;
+    redo: unknown;
+  } | null = null;
+  store.subscribe(() => {
+    // Pause IndexedDB history serialization during active pointer drags; endGesture/pagehide flushes.
+    if (gesture !== null) return;
+    const s = store.get();
+    if (
+      prev &&
+      prev.project === s.project &&
+      prev.serverRevision === s.serverRevision &&
+      prev.saveState === s.saveState &&
+      prev.undo === s.undo &&
+      prev.redo === s.redo
+    )
+      return;
+    prev = {
+      project: s.project,
+      serverRevision: s.serverRevision,
+      saveState: s.saveState,
+      undo: s.undo,
+      redo: s.redo,
+    };
+    keeper.changed(keepable());
+  });
   // (a request of the agent's starting on the song: it's kept as saved even with no history, for the
   // agent's changes while the song isn't open here, or the page is gone, to come back as its step)
   agent.subscribe(() => keeper.changed(keepable()));
-  addEventListener('pagehide', () => void keeper.flush());
+  addEventListener('pagehide', () => {
+    if (gesture !== null) {
+      gestureUI.flush();
+      keeper.changed(keepable());
+    }
+    void keeper.flush();
+  });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'hidden') return;
+    if (gesture !== null) {
+      gestureUI.flush();
+      keeper.changed(keepable());
+    }
     void keeper.flush();
     if (LEFT_TO_SAVE.has(store.get().saveState)) void saveNow();
   });
@@ -1111,9 +1154,17 @@ export function load(project: Project, { discard = false }: { discard?: boolean 
   addressNames(project.id);
   comingBack = null;
   engine.stop();
+  const switching = Boolean(left.project && left.project.id !== project.id);
   // (on a phone or a tablet, weighed before anything of it loads: heavy-songs.ts)
   openingSong(project, loadOpenSong);
   engine.sync(project);
+  if (switching) {
+    // Reclaim the previous song's samplers, halls, Performance samples, peaks, and note curves
+    // immediately instead of holding two full songs in RAM for the 30-second undo grace window.
+    engine.flushUnused();
+    audioFiles.prunePeaks(new Set((project.files ?? []).map((f) => f.id)));
+    recordingNotes.clear();
+  }
   engine.locate(0);
   loadInstruments(project);
   refreshRouting();
@@ -1569,9 +1620,13 @@ export function ensureAudio(): Promise<void> {
   if (!starting) {
     starting = (async () => {
       try {
+        // Apply input/monitoring preferences before startEngine so resend() opens the chosen device once.
+        const initial = store.get();
+        engine.setAutoMonitor(initial.autoMonitor);
+        engine.setLowLatency(initial.lowLatency);
+        void engine.setInput(initial.inputDevice);
         await startEngine();
         store.set({ audioReady: true });
-        engine.setAutoMonitor(store.get().autoMonitor);
         await engine.setInput(store.get().inputDevice);
         const p = store.get().project;
         if (p) {
@@ -1580,7 +1635,6 @@ export function ensureAudio(): Promise<void> {
           loadInstruments(p);
         }
         syncMetronome();
-        engine.setLowLatency(store.get().lowLatency);
         if (store.get().outputDevice)
           void engine.setOutput(store.get().outputDevice).catch(() => store.set({ outputDevice: '' }));
         void enableMidi();
@@ -2349,10 +2403,19 @@ export function roundTripFrames(sr: number): number {
   return Math.round(((l.base + l.output + input) / 1000) * sr) + 128;
 }
 
+/** Precomputed peaks for freshly recorded takes, seeded directly into audioFiles when placed. */
+const recordedPeaks = new Map<string, Peaks>();
+
 /** A take's regions into the open song, where it was played (false: its song isn't the one open). */
 function placeTake(take: TakePlan, file: AudioFile): boolean {
   const p = store.get().project;
   if (!p || p.id !== take.project) return false;
+  const takeKey = `${take.project}:${take.track}:${take.name}`;
+  const peaks = recordedPeaks.get(takeKey);
+  if (peaks) {
+    recordedPeaks.delete(takeKey);
+    audioFiles.seedPeaks(p.id, file.id, peaks);
+  }
   const ops: Op[] = [{ op: 'addFile', file }];
   const track = p.tracks.find((t) => t.id === take.track);
   if (track) {
@@ -2431,9 +2494,17 @@ async function keepTake(take: RecordedTake): Promise<void> {
       offset: skip / sr + (tickToFrame(engine.segments, span.at) - take.frame) / sr,
     })),
   };
+  // Precompute peaks from captured PCM (avoids redundant server /peaks scan & client decode) and
+  // drop references to take.channels before awaiting the async upload so 69+ MB isn't pinned in RAM.
+  const takeKey = `${p.id}:${track.id}:${name}`;
+  recordedPeaks.set(takeKey, computePeaks(take.channels, sr));
   // as it was captured (32-bit float, nothing lost); kept on this device before anything is sent
   const wav = new Blob([encodeWav(take.channels, sr, 'float32') as BlobPart], { type: 'audio/wav' });
-  if (!(await takeSender.record(plan, wav))) sendKeptTakes();
+  take.channels = [];
+  if (!(await takeSender.record(plan, wav))) {
+    recordedPeaks.delete(takeKey);
+    sendKeptTakes();
+  }
 }
 
 engine.onTake((take) => void keepTake(take));
@@ -2883,7 +2954,12 @@ export function updateChannel(target: string, patch: ChannelPatch, label = 'Mixe
  * changes back until it ends (`release`), so they don't land in the middle of its step.
  */
 let gesture: { label: string; before: Project; last?: Project; release: () => void } | null = null;
+/** Batches raw pointermove gesture store updates to once per animation frame (matching engine.syncSoon). */
+const gestureUI = new OnceAFrame<Project>((next) => {
+  store.set({ project: next, saveState: 'dirty' });
+});
 export function beginGesture(label: string): void {
+  gestureUI.flush();
   const p = store.get().project;
   if (!p) return;
   // (one that never ended, as a remote's whose connection went, holds them no longer)
@@ -2892,19 +2968,20 @@ export function beginGesture(label: string): void {
   old?.release();
 }
 export function gestureChange(ops: Op[]): void {
-  const s = store.get();
-  if (!s.project) return;
+  const base = gesture?.last ?? store.get().project;
+  if (!base) return;
   try {
-    const next = applyOps(s.project, ops);
+    const next = applyOps(base, ops);
     if (gesture) gesture.last = next;
-    store.set({ project: next, saveState: 'dirty' });
-    // (the pointer moves far more often than frames are drawn: the audio thread follows once a frame)
+    // (the pointer moves far more often than frames are drawn: both React and the audio thread follow once a frame)
+    gestureUI.ask(next);
     engine.syncSoon(next);
   } catch {
     // ignore a change that no longer applies mid-drag
   }
 }
 export function endGesture(): void {
+  gestureUI.flush();
   const s = store.get();
   const g = gesture;
   gesture = null;
@@ -2921,6 +2998,7 @@ export function endGesture(): void {
  * else changed the song meanwhile, that stays: the gesture ends as usual.
  */
 export function cancelGesture(): void {
+  gestureUI.flush();
   const s = store.get();
   if (!gesture?.last || s.project !== gesture.last) {
     endGesture();

@@ -361,14 +361,16 @@ export async function packFileData(
 ): Promise<ArrayBuffer> {
   const ask = askOf(pack, file, map?.hashes, gens.get(pack) ?? map?.gen);
   const since = generation(pack);
-  const release = await turn(priority);
   try {
-    return await fetchPackFile(ask, { still: () => generation(pack) === since, others: others.get(pack) ?? [] });
+    return await fetchPackFile(ask, {
+      still: () => generation(pack) === since,
+      others: others.get(pack) ?? [],
+      // Local CacheStorage hits bypass the network semaphore; only misses take a network turn.
+      beforeFetch: () => turn(priority),
+    });
   } catch (err) {
     if (err instanceof StalePack) stale(pack);
     throw err;
-  } finally {
-    release();
   }
 }
 
@@ -417,6 +419,20 @@ export function pcm16(data: ArrayBuffer): Pcm16 | null {
   return { rate, channels, offset: body[0], frames: Math.floor(body[1] / (2 * channels)) };
 }
 
+/** Whether `data` is a 16-bit FLAC file (STREAMINFO bits-per-sample === 16), safe to store losslessly as Int16Array. */
+export function flac16(data: ArrayBuffer): boolean {
+  if (data.byteLength < 42) return false;
+  const b = new Uint8Array(data, 0, 42);
+  // "fLaC" magic + metadata block type 0 (STREAMINFO, lower 7 bits of byte 4) + length >= 34
+  if (b[0] !== 0x66 || b[1] !== 0x4c || b[2] !== 0x61 || b[3] !== 0x43) return false;
+  if (((b[4] as number) & 0x7f) !== 0) return false;
+  // In STREAMINFO (starts at byte 8), bits-per-sample minus 1 is 5 bits spanning byte 20 low bit + byte 21 top 4 bits
+  const bps = ((((b[20] as number) & 0x01) << 4) | ((b[21] as number) >> 4)) + 1;
+  return bps === 16;
+}
+
+const LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+
 /** Frames as 16-bit PCM: in shared memory where the page has it (every thread plays the one copy). */
 function int16(frames: number): Int16Array {
   const n = Math.max(0, frames);
@@ -429,11 +445,25 @@ function int16(frames: number): Int16Array {
 export function pcmChannel(data: ArrayBuffer, wav: Pcm16, channel: number, start: number, end: number): Int16Array {
   const from = Math.max(0, Math.min(start, wav.frames));
   const to = Math.max(from, Math.min(end, wav.frames));
-  const out = int16(to - from);
+  const count = to - from;
+  const out = int16(count);
+  if (count === 0) return out;
+  const base = wav.offset + from * wav.channels * 2;
+  // Fast typed-array path on little-endian CPUs when 2-byte aligned
+  if (LITTLE_ENDIAN && (base & 1) === 0) {
+    const src = new Int16Array(data, base, count * wav.channels);
+    if (wav.channels === 1) {
+      out.set(src);
+      return out;
+    }
+    const ch = wav.channels;
+    for (let i = 0, s = channel; i < count; i++, s += ch) out[i] = src[s] as number;
+    return out;
+  }
   const view = new DataView(data);
   const stride = wav.channels * 2;
-  let p = wav.offset + from * stride + channel * 2;
-  for (let i = 0; i < out.length; i++, p += stride) out[i] = view.getInt16(p, true);
+  let p = base + channel * 2;
+  for (let i = 0; i < count; i++, p += stride) out[i] = view.getInt16(p, true);
   return out;
 }
 
@@ -474,6 +504,24 @@ export function forgetSampleFiles(pack: string, files: Iterable<string>): void {
   for (const key of [...decoded.keys()]) if (names.has(key.slice(0, key.lastIndexOf('#')))) decoded.delete(key);
 }
 
+let sampleDecodeActive = 0;
+const sampleDecodeQueue: (() => void)[] = [];
+function sampleDecodeLimit(): number {
+  return typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? 2 : 4;
+}
+async function runSampleDecode<T>(fn: () => Promise<T>): Promise<T> {
+  if (sampleDecodeActive >= sampleDecodeLimit()) {
+    await new Promise<void>((r) => sampleDecodeQueue.push(r));
+  }
+  sampleDecodeActive++;
+  try {
+    return await fn();
+  } finally {
+    sampleDecodeActive--;
+    sampleDecodeQueue.shift()?.();
+  }
+}
+
 /** A pack's sample file, decoded (the decoder resamples it to the context's rate); `map`: the instrument's map it's of. */
 export function sampleFile(
   pack: string,
@@ -486,7 +534,8 @@ export function sampleFile(
   let d = decoded.get(key);
   if (!d) {
     d = (async () => {
-      const audio = await ctx.decodeAudioData(await packFileData(pack, file, 1, map));
+      const raw = await packFileData(pack, file, 1, map);
+      const audio = await runSampleDecode(() => ctx.decodeAudioData(raw));
       const left = channelData(audio, 0, 0, audio.length);
       const right = audio.numberOfChannels > 1 ? channelData(audio, 1, 0, audio.length) : left;
       return [left, right] as [Float32Array, Float32Array];

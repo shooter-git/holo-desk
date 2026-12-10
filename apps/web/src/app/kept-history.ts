@@ -262,6 +262,15 @@ export class Keeper {
       this.clock = keep.kept.kept;
     }
     this.last.set(id, keep);
+    // Bound in-memory references to old songs' 300-step undo histories (keep current + 2 recent).
+    if (this.last.size > 3) {
+      for (const old of this.last.keys()) {
+        if (old !== id && !this.waiting.has(old)) {
+          this.last.delete(old);
+          if (this.last.size <= 3) break;
+        }
+      }
+    }
     this.waiting.set(id, keep);
     this.timer ??= setTimeout(() => void this.flush(), this.delay);
   }

@@ -12,10 +12,13 @@
  *   frozen to a current render isn't left out: its render costs next to nothing.
  */
 import { frozenState, type Project } from '@holo/session';
+import { aheadThreads } from '../audio/ahead.ts';
 import { engine } from '../audio/engine.ts';
 import { type InstrumentMap, instrumentManifest } from '../audio/pack-files.ts';
 import { PHONE_BUDGET, type SongCost, songCost, tracksToLeaveOut } from '../audio/phone-budget.ts';
 import { songKeys } from '../audio/song-samples.ts';
+import { streamStore } from '../audio/store.ts';
+import { streamsOnDevice } from '../audio/stream-policy.ts';
 import { freezeTracks } from './freeze-actions.ts';
 import { isTouch } from './layout.ts';
 import { store, toast } from './store.ts';
@@ -123,7 +126,20 @@ async function costOf(project: Project): Promise<SongCost> {
       }
     }),
   );
-  const streams = engine.streamsRecordings || store.get().streamFrom === 'storage';
+  const shared = globalThis.crossOriginIsolated === true && typeof SharedArrayBuffer !== 'undefined';
+  const probed = shared
+    ? await Promise.race([streamStore.probe(), new Promise<boolean>((r) => setTimeout(() => r(false), 1500))])
+    : false;
+  const streams =
+    engine.streamsRecordings ||
+    streamsOnDevice({
+      choice: store.get().streamFrom,
+      touch: true,
+      shared,
+      workers: aheadThreads(),
+      probed,
+      remote: engine.remote,
+    });
   return songCost(project, maps, engine.ctx?.sampleRate ?? 48000, streams);
 }
 

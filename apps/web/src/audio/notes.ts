@@ -74,6 +74,11 @@ export class RecordingNotes {
     return () => this.listeners.delete(fn);
   }
 
+  /** Drop cached pitch/power curves (e.g. on song switch) to reclaim Float64Array memory. */
+  clear(): void {
+    this.known.clear();
+  }
+
   private settle(file: string, state: NotesState): void {
     this.known.set(file, state);
     for (const fn of this.listeners) fn();
@@ -81,19 +86,38 @@ export class RecordingNotes {
 }
 
 let worker: Worker | null = null;
+let workerIdle: ReturnType<typeof setTimeout> | null = null;
 let asked = 0;
 const waiting = new Map<
   number,
   { ok: (r: { notes: AudioNote[]; curve: NoteCurve }) => void; fail: (e: Error) => void }
 >();
+const NOTES_IDLE_MS = 30_000;
+
+function scheduleNotesIdle(): void {
+  if (workerIdle) clearTimeout(workerIdle);
+  if (waiting.size > 0 || !worker) return;
+  workerIdle = setTimeout(() => {
+    workerIdle = null;
+    if (waiting.size === 0 && worker) {
+      worker.terminate();
+      worker = null;
+    }
+  }, NOTES_IDLE_MS);
+}
 
 /** A file's notes found in the worker (one, started the first time, finding one file after another). */
 function inWorker(project: string, file: string): Promise<{ notes: AudioNote[]; curve: NoteCurve }> {
+  if (workerIdle) {
+    clearTimeout(workerIdle);
+    workerIdle = null;
+  }
   if (!worker) {
     const w = new Worker(new URL('./notes.worker.ts', import.meta.url), { type: 'module' });
     w.onmessage = (e: MessageEvent<NotesReply>) => {
       const job = waiting.get(e.data.id);
       waiting.delete(e.data.id);
+      if (waiting.size === 0) scheduleNotesIdle();
       if (!job) return;
       if ('error' in e.data) job.fail(new Error(e.data.error));
       else job.ok({ notes: e.data.notes, curve: e.data.curve });

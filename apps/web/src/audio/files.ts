@@ -33,15 +33,34 @@ const hostPeaksUrl = (project: string, file: string) => `${fileUrl(project, file
 const HOST_PEAKS_MS = 30_000;
 
 let worker: Worker | null = null;
+let workerIdle: ReturnType<typeof setTimeout> | null = null;
 let jobs = 0;
 const waiting = new Map<number, (c: Float32Array[]) => void>();
+const STRETCH_IDLE_MS = 30_000;
+
+function scheduleStretchIdle(): void {
+  if (workerIdle) clearTimeout(workerIdle);
+  if (waiting.size > 0 || !worker) return;
+  workerIdle = setTimeout(() => {
+    workerIdle = null;
+    if (waiting.size === 0 && worker) {
+      worker.terminate();
+      worker = null;
+    }
+  }, STRETCH_IDLE_MS);
+}
 
 function stretchInWorker(channels: Float32Array[], ratio: number, sr: number): Promise<Float32Array[]> {
+  if (workerIdle) {
+    clearTimeout(workerIdle);
+    workerIdle = null;
+  }
   if (!worker) {
     worker = new StretchWorker();
     worker.onmessage = (e: MessageEvent<{ id: number; channels: Float32Array[] }>) => {
       waiting.get(e.data.id)?.(e.data.channels);
       waiting.delete(e.data.id);
+      if (waiting.size === 0) scheduleStretchIdle();
     };
   }
   const id = ++jobs;
@@ -54,7 +73,7 @@ function stretchInWorker(channels: Float32Array[], ratio: number, sr: number): P
   });
 }
 
-function computePeaks(chans: Float32Array[], rate: number, step = 256): Peaks {
+export function computePeaks(chans: Float32Array[], rate: number, step = 256): Peaks {
   const length = chans[0]?.length ?? 0;
   const n = Math.ceil(length / step);
   const min = new Float32Array(n);
@@ -160,6 +179,18 @@ export class AudioFiles {
   readonly peaks = new Map<string, Peaks>();
   private listeners = new Set<() => void>();
   version = 0;
+  private cacheRef: CacheStorage | undefined;
+  private cacheOpen: Promise<Cache | null> | null = null;
+  private peekCtx: OfflineAudioContext | null = null;
+
+  private openCache(): Promise<Cache | null> {
+    if (!('caches' in globalThis)) return Promise.resolve(null);
+    if (this.cacheRef !== globalThis.caches || !this.cacheOpen) {
+      this.cacheRef = globalThis.caches;
+      this.cacheOpen = globalThis.caches.open(CACHE).catch(() => null);
+    }
+    return this.cacheOpen;
+  }
 
   subscribe(fn: () => void): () => void {
     this.listeners.add(fn);
@@ -171,14 +202,35 @@ export class AudioFiles {
     for (const fn of this.listeners) fn();
   }
 
-  private async bytes(project: string, file: string): Promise<ArrayBuffer> {
+  /** Remove cached raw WAV bytes for a file now stored in OPFS so origin storage isn't doubled. */
+  async forgetCached(project: string, file: string): Promise<void> {
+    const cache = await this.openCache();
+    if (!cache) return;
+    await cache.delete(fileUrl(project, file)).catch(() => undefined);
+  }
+
+  /** Drop in-memory waveform peaks for files not in the active song. */
+  prunePeaks(keep: ReadonlySet<string>): void {
+    for (const key of this.peaks.keys()) if (!keep.has(key)) this.peaks.delete(key);
+    this.notKept.clear();
+  }
+
+  /** Seed precomputed peaks directly (e.g. from a freshly recorded take) and persist them to cache. */
+  seedPeaks(project: string, file: string, peaks: Peaks): void {
+    this.peaks.set(file, peaks);
+    this.notKept.delete(file);
+    this.emitSoon();
+    void this.keepPeaks(project, file, peaks);
+  }
+
+  private async bytes(project: string, file: string, skipCache = false): Promise<ArrayBuffer> {
     const url = fileUrl(project, file);
-    const cache = 'caches' in globalThis ? await caches.open(CACHE).catch(() => null) : null;
+    const cache = await this.openCache();
     let res = cache ? await cache.match(url) : undefined;
     if (!res) {
       res = await fetch(url);
       if (!res.ok) throw new Error(`Missing audio file ${file}`);
-      if (cache) await cache.put(url, res.clone()).catch(() => undefined);
+      if (cache && !skipCache) await cache.put(url, res.clone()).catch(() => undefined);
     }
     return res.arrayBuffer();
   }
@@ -261,14 +313,14 @@ export class AudioFiles {
    * for its clips, the screen for its waveform), a few files at a time, and not kept afterwards (the
    * engine has its copy). Its peaks are taken on the way, and kept on the device.
    */
-  private decode(project: string, file: string, ctx: BaseAudioContext): Promise<AudioBuffer> {
+  private decode(project: string, file: string, ctx: BaseAudioContext, skipCache = false): Promise<AudioBuffer> {
     const key = `${file}@${ctx.sampleRate}`;
     let job = this.decoding.get(key);
     if (!job) {
       // (a file of unknown length waits for the others and goes alone)
       job = this.turns
         .run(async () => {
-          const decoded = await ctx.decodeAudioData(await this.bytes(project, file));
+          const decoded = await ctx.decodeAudioData(await this.bytes(project, file, skipCache));
           if (!this.peaks.has(file)) {
             const peaks = computePeaks(channelsOf(decoded), decoded.sampleRate);
             this.peaks.set(file, peaks);
@@ -341,7 +393,8 @@ export class AudioFiles {
     clip: Pick<AudioClip, 'file' | 'stretch'>,
     ctx: BaseAudioContext,
   ): Promise<Float32Array[]> {
-    const decoded = await this.decode(project, clip.file, ctx);
+    // skip caching raw WAV in holo-audio-v1 when streaming to OPFS (avoids 2x origin storage quota)
+    const decoded = await this.decode(project, clip.file, ctx, true);
     const channels = Array.from({ length: Math.min(2, decoded.numberOfChannels) }, (_, c) => decoded.getChannelData(c));
     if (Math.abs(clip.stretch - 1) < 1e-4) return channels;
     return stretchInWorker(
@@ -401,8 +454,13 @@ export class AudioFiles {
           this.notKept.add(file);
           return;
         }
-        // (decode takes the peaks on its way)
-        await this.decode(project, file, ctx ?? new OfflineAudioContext(1, 1, 48000));
+        // (decode takes the peaks on its way; reuse a single OfflineAudioContext instead of one per file)
+        let decodeCtx = ctx;
+        if (!decodeCtx) {
+          if (!this.peekCtx) this.peekCtx = new OfflineAudioContext(1, 1, 48000);
+          decodeCtx = this.peekCtx;
+        }
+        await this.decode(project, file, decodeCtx);
       })
       .catch(() => undefined)
       .finally(() => this.pending.delete(file));
@@ -412,9 +470,10 @@ export class AudioFiles {
   private notKept = new Set<string>();
 
   private async keptPeaks(project: string, file: string): Promise<Peaks | null> {
-    if (!('caches' in globalThis)) return null;
+    const cache = await this.openCache();
+    if (!cache) return null;
     try {
-      const res = await (await caches.open(CACHE)).match(peaksUrl(project, file));
+      const res = await cache.match(peaksUrl(project, file));
       return res ? peaksFromBytes(await res.arrayBuffer()) : null;
     } catch {
       return null;
@@ -436,9 +495,10 @@ export class AudioFiles {
   }
 
   private async keepPeaks(project: string, file: string, peaks: Peaks): Promise<void> {
-    if (!('caches' in globalThis)) return;
+    const cache = await this.openCache();
+    if (!cache) return;
     try {
-      await (await caches.open(CACHE)).put(peaksUrl(project, file), new Response(peaksToBytes(peaks)));
+      await cache.put(peaksUrl(project, file), new Response(peaksToBytes(peaks)));
     } catch {
       // taken from the file again next time
     }

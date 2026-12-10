@@ -236,16 +236,35 @@ export async function redraw(source: ImageBitmapSource, name: string, as: 'image
 }
 
 let worker: Worker | null = null;
+let workerIdle: ReturnType<typeof setTimeout> | null = null;
 let asked = 0;
 const answers = new Map<number, (m: Record<string, unknown>) => void>();
+const PITCH_IDLE_MS = 30_000;
+
+function schedulePitchIdle(): void {
+  if (workerIdle) clearTimeout(workerIdle);
+  if (answers.size > 0 || !worker) return;
+  workerIdle = setTimeout(() => {
+    workerIdle = null;
+    if (answers.size === 0 && worker) {
+      worker.terminate();
+      worker = null;
+    }
+  }, PITCH_IDLE_MS);
+}
 
 /** A recording measured in a worker (its length, peak, tempo, and notes when it's one line). */
 async function measureAudio(samples: Float32Array, sampleRate: number): Promise<Record<string, unknown>> {
+  if (workerIdle) {
+    clearTimeout(workerIdle);
+    workerIdle = null;
+  }
   if (!worker) {
     worker = new Worker(new URL('../audio/pitch.worker.ts', import.meta.url), { type: 'module' });
     worker.onmessage = (e: MessageEvent<{ id: number; measure: Record<string, unknown> }>) => {
       answers.get(e.data.id)?.(e.data.measure);
       answers.delete(e.data.id);
+      if (answers.size === 0) schedulePitchIdle();
     };
   }
   const id = ++asked;

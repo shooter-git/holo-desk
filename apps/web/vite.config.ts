@@ -21,7 +21,8 @@ const isolation = {
 };
 
 /** Files cached when first used rather than when a version installs. */
-const LAZY = /score\.worker|pdf/;
+const LAZY =
+  /score\.worker|pdf|\.wasm$|AudioNotes|StepGrid|render\.worker|patch\.worker|stretch\.worker|notes\.worker|pitch\.worker/;
 
 /** Writes sw.js with this build's files, so the installed app opens offline. */
 function serviceWorker(): Plugin {
@@ -75,7 +76,7 @@ function precompress(): Plugin {
     // after every plugin has written (the service worker among them)
     closeBundle() {
       for (const file of readdirSync(outDir, { recursive: true, encoding: 'utf8' })) {
-        if (!/\.(js|css|svg|json|webmanifest|html)$/.test(file)) continue;
+        if (!/\.(js|css|svg|json|webmanifest|html|wasm)$/.test(file)) continue;
         const path = resolve(outDir, file);
         const data = readFileSync(path);
         // under a kilobyte, the headers outweigh the saving

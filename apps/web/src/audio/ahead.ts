@@ -6,9 +6,12 @@ import { AheadPool, type AheadScale, type AheadTiming, aheadWorkersFor } from '@
 import AheadWorkerScript from './ahead.worker.ts?worker';
 import aheadWorkerUrl from './ahead.worker.ts?worker&url';
 
-/** Workers to render ahead with on this device (aheadWorkersFor). */
+/** Workers to render ahead with on this device (capped at 2 on touch to save mobile RAM, >=1 on 2-3 core touch so OPFS streaming works). */
 export function aheadThreads(): number {
-  return aheadWorkersFor(typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 2 : 2);
+  const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 2 : 2;
+  const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  if (touch) return cores >= 4 ? 2 : cores >= 2 ? 1 : 0;
+  return aheadWorkersFor(cores);
 }
 
 /** The workers' script, fetched into the browser's cache before the studio starts (its file is hashed: it won't go stale). */

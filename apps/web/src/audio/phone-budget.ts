@@ -5,19 +5,22 @@
  * one at about 1.3 GB), and a song past that would end the page as it loads, again each time it opens.
  * So past `PHONE_BUDGET`, the studio asks before it loads (app/heavy-songs.ts).
  */
-import { songClips } from '@holo/engine';
+import { songClips, songImpulses } from '@holo/engine';
 import { frozenState, type Project, performed } from '@holo/session';
 import type { InstrumentMap } from './pack-files.ts';
 import { songKeys, zonesForKeys } from './song-samples.ts';
 
 /**
- * The most a song's samples and recordings may come to on a phone or a tablet (bytes): what's left
- * of Safari's limit once the page itself, and the peaks while samples decode, are taken out.
+ * The most a song's samples, impulses and recordings may come to on a phone or a tablet (bytes):
+ * leaves safe headroom below iOS Safari's ~1.0-1.4 GB WebContent Jetsam ceiling for browser baseline,
+ * worker heaps, canvas textures, and transient decode allocations.
  */
-export const PHONE_BUDGET = 950 * 2 ** 20;
+export const PHONE_BUDGET = 600 * 2 ** 20;
 
 /** What recordings played from the device's storage hold whatever their length (the stream's slots). */
 const STREAM_SLOTS = 64 * 2 ** 20;
+/** Estimated memory per unique Convolution Reverb / Shimmer impulse + active Convolver (~30 MiB). */
+const IMPULSE_COST = 30 * 2 ** 20;
 
 /** One sampled instrument's part of the estimate, and the tracks that play it. */
 export interface InstrumentCost {
@@ -78,8 +81,26 @@ export function songCost(
           ),
       )
       .map((t) => ({ id: t.id, name: t.name }));
+    const isPerformance = project.tracks.some(
+      (t) =>
+        !t.inactive &&
+        [t.instrument, ...t.articulations.map((a) => a.instrument)].some(
+          (i) => i.type === 'performance' && `${i.pack}/${i.name}` === key,
+        ),
+    );
+    // Performance instruments hold a Float32 stereo planned copy in addition to sampler zones (~2x)
+    const total = isPerformance ? bytes * 2 : bytes;
     // (a kit a plugin plays has no track of its own: it counts, and can't be left out)
-    instruments.push({ key, name: map.title ?? map.name ?? key, bytes: Math.round(bytes), tracks });
+    instruments.push({ key, name: map.title ?? map.name ?? key, bytes: Math.round(total), tracks });
+  }
+  // Sample instruments (type: 'sample') decoded into Float32 in RAM
+  const fileById = new Map((written.files ?? []).map((f) => [f.id, f]));
+  for (const t of project.tracks) {
+    if (t.inactive || t.instrument.type !== 'sample') continue;
+    const f = fileById.get(t.instrument.file);
+    if (!f) continue;
+    const bytes = Math.round(f.seconds * rate * Math.min(2, f.channels) * 4);
+    instruments.push({ key: `sample/${f.id}`, name: t.name, bytes, tracks: [{ id: t.id, name: t.name }] });
   }
   instruments.sort((a, b) => b.bytes - a.bytes);
   // its recordings, held 16-bit (compact.ts), or the stream's slots
@@ -89,7 +110,8 @@ export function songCost(
     const files = new Set(songClips(project).map((c) => c.file));
     for (const f of written.files ?? []) if (files.has(f.id)) recordings += f.seconds * rate * f.channels * 2;
   }
-  const bytes = instruments.reduce((n, i) => n + i.bytes, 0) + recordings;
+  const impulses = songImpulses(project, rate).length * IMPULSE_COST;
+  const bytes = instruments.reduce((n, i) => n + i.bytes, 0) + recordings + impulses;
   return { bytes: Math.round(bytes), instruments, recordings: Math.round(recordings) };
 }
 

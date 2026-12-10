@@ -57,7 +57,7 @@ export function packImpulse(p: PreparedImpulse): ArrayBuffer {
 }
 
 /** The response those bytes hold, each array its own memory (null when they aren't one). */
-export function unpackImpulse(bytes: ArrayBuffer): PreparedImpulse | null {
+export function unpackImpulse(bytes: ArrayBuffer, shared = false): PreparedImpulse | null {
   try {
     if (bytes.byteLength < 8) return null;
     const view = new DataView(bytes);
@@ -65,11 +65,18 @@ export function unpackImpulse(bytes: ArrayBuffer): PreparedImpulse | null {
     const textLength = view.getUint32(4, true);
     const at = 8 + Math.ceil(textLength / 4) * 4;
     const shape = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 8, textLength))) as Shape;
+    const useShared = shared && globalThis.crossOriginIsolated === true && typeof SharedArrayBuffer !== 'undefined';
     let o = at;
     const take = (n: number): Path => {
       if (n < 0) return null;
       if (o + n * 4 > bytes.byteLength) throw new Error('short');
-      const a = new Float32Array(bytes.slice(o, o + n * 4));
+      let a: Float32Array;
+      if (useShared) {
+        a = new Float32Array(new SharedArrayBuffer(n * 4));
+        a.set(new Float32Array(bytes, o, n));
+      } else {
+        a = new Float32Array(bytes.slice(o, o + n * 4));
+      }
       o += n * 4;
       return a;
     };
@@ -90,11 +97,11 @@ export function unpackImpulse(bytes: ArrayBuffer): PreparedImpulse | null {
 const urlOf = (engine: string, key: string) => `/halls/${encodeURIComponent(engine)}/${encodeURIComponent(key)}`;
 
 /** A hall kept from before (null: none, or nowhere to keep them). */
-export async function keptImpulse(engine: string, key: string): Promise<PreparedImpulse | null> {
+export async function keptImpulse(engine: string, key: string, shared = false): Promise<PreparedImpulse | null> {
   if (!engine || !('caches' in globalThis)) return null;
   try {
     const res = await (await caches.open(CACHE)).match(urlOf(engine, key));
-    return res ? unpackImpulse(await res.arrayBuffer()) : null;
+    return res ? unpackImpulse(await res.arrayBuffer(), shared) : null;
   } catch {
     return null;
   }

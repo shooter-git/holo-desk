@@ -10,8 +10,9 @@ import {
   impulseBuffers,
   impulseFromAudio,
   prepareImpulse,
+  sharedImpulse,
 } from '@holo/engine';
-import { keepImpulse, keptImpulse, packImpulse } from './impulse-cache.ts';
+import { keptImpulse, packImpulse } from './impulse-cache.ts';
 import { fetchSpace, StalePack } from './pack-fetch.ts';
 import { impulseUrl } from './pack-urls.ts';
 
@@ -23,15 +24,18 @@ interface Job {
   engine: string;
   /** A pack's response: by its sha256 (as the library lists it). */
   ask?: { h?: string };
+  /** True when the page renders ahead in shared memory: allocate partitions directly in SharedArrayBuffer. */
+  shared?: boolean;
 }
 
 self.onmessage = async (e: MessageEvent<Job>) => {
-  const { key, source, rate, engine, ask } = e.data;
+  const { key, source, rate, engine, ask, shared = false } = e.data;
   try {
-    // a generated hall as it was made the last time, when this device kept it
-    const kept = source.kind === 'space' ? await keptImpulse(engine, key) : null;
+    const cacheKey = source.kind === 'space' ? key : source.kind === 'file' && ask?.h ? `${key}#${ask.h}` : '';
+    // a generated hall or hashed pack IR as it was prepared the last time, when this device kept it
+    const kept = cacheKey && engine ? await keptImpulse(engine, cacheKey, shared) : null;
     if (kept) {
-      postMessage({ key, data: kept }, impulseBuffers(kept));
+      postMessage({ key, data: kept }, shared ? [] : impulseBuffers(kept));
       return;
     }
     const ir =
@@ -45,11 +49,14 @@ self.onmessage = async (e: MessageEvent<Job>) => {
               throw err;
             })
             .then((b) => impulseFromAudio(decodeWav(new Uint8Array(b)), rate));
-    const data = prepareImpulse(ir);
-    // (packed before it's handed over: its arrays go with the message)
-    const packed = source.kind === 'space' && engine ? packImpulse(data) : null;
-    postMessage({ key, data }, impulseBuffers(data));
-    if (packed) void keepImpulse(engine, key, packed);
+    const prepared = prepareImpulse(ir);
+    // Pack before transferring and return `packed` to the page so CacheStorage persistence isn't
+    // killed when the page terminates this worker after receiving `data`.
+    const packed = cacheKey && engine ? packImpulse(prepared) : null;
+    const data = shared ? sharedImpulse(prepared) : prepared;
+    const transfer: Transferable[] = shared ? [] : impulseBuffers(data);
+    if (packed) transfer.push(packed);
+    postMessage({ key, data, cacheKey: packed ? cacheKey : undefined, packed: packed ?? undefined }, transfer);
   } catch (err) {
     postMessage({
       key,

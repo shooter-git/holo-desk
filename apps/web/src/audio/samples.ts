@@ -31,6 +31,7 @@ import { StalePack } from './pack-fetch.ts';
 import {
   channelData,
   channelPcm,
+  flac16,
   followPacks,
   forgetHeld,
   forgetInstrumentManifest,
@@ -435,6 +436,7 @@ export class SampleLibrary {
           const bytes = await packFileData(pack, z.file, priority, manifest);
           // (read before decoding: the decoder takes the bytes)
           const wav = pcm16(bytes);
+          const is16Bit = wav !== null || flac16(bytes);
           let left: SampleFrames;
           let right: SampleFrames | null;
           let k: number;
@@ -453,8 +455,8 @@ export class SampleLibrary {
             const start = Math.max(0, Math.round(z.start * k));
             const end = Math.min(audio.length, z.end > 0 ? Math.round(z.end * k) : audio.length);
             // (in shared memory where the page has it: the audio thread and the workers play the one
-            // copy; a sample that was 16-bit stays 16-bit, at half a float's memory)
-            const take = wav ? channelPcm : channelData;
+            // copy; a sample that was 16-bit WAV or 16-bit FLAC stays 16-bit, at half a float's memory)
+            const take = is16Bit ? channelPcm : channelData;
             left = take(audio, 0, start, end);
             right = audio.numberOfChannels > 1 ? take(audio, 1, start, end) : null;
           }

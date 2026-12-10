@@ -29,10 +29,24 @@ class StreamStore {
   private probing: Promise<boolean> | null = null;
   private probed: boolean | null = null;
   /** Recordings found or written, by key (one on its way: the promise everyone asking waits on). */
-  private readonly kept = new Map<string, Promise<StoredRecording>>();
+  private readonly kept = new Map<string, { job: Promise<StoredRecording>; cancelled: boolean }>();
   private readonly byIndex = new Map<number, string>();
   private nextIndex = 1;
   private readonly failedListeners = new Set<(key: string) => void>();
+  /**
+   * Serializes the full open-miss -> decode -> OPFS write -> finish pipeline so at most one decoded
+   * AudioBuffer (~95 MB for a 4.5-min stem) is resident in RAM while mobile flash writes complete.
+   */
+  private writeQueue: Promise<void> = Promise.resolve();
+
+  private enqueueWrite<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.writeQueue.then(fn, fn);
+    this.writeQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
 
   /** Whether this browser can play recordings from its storage (known once probe has answered). */
   get usable(): boolean {
@@ -69,57 +83,83 @@ class StreamStore {
    * (full, refused): whoever asked holds it, as ever.
    */
   ensure(key: string, frames: () => Promise<readonly Float32Array[]>, rate: number): Promise<StoredRecording> {
-    let job = this.kept.get(key);
-    if (!job) {
-      job = this.keep(key, frames, rate);
-      this.kept.set(key, job);
+    let entry = this.kept.get(key);
+    if (!entry) {
+      const token = { cancelled: false };
+      const job = this.keep(key, frames, rate, token);
+      entry = { job, cancelled: false };
+      // keep token reference shared so release() cancels the in-flight job cleanly
+      const keptEntry = Object.defineProperty(entry, 'cancelled', {
+        get: () => token.cancelled,
+        set: (v: boolean) => {
+          token.cancelled = v;
+        },
+        enumerable: true,
+      });
+      this.kept.set(key, keptEntry);
       job.catch(() => {
-        if (this.kept.get(key) === job) this.kept.delete(key);
+        if (this.kept.get(key) === keptEntry) this.kept.delete(key);
       });
     }
-    return job;
+    return entry.job;
   }
 
   private async keep(
     key: string,
     frames: () => Promise<readonly Float32Array[]>,
     rate: number,
+    token: { cancelled: boolean },
   ): Promise<StoredRecording> {
     const index = this.nextIndex++;
     const name = await streamFileName(key);
+    if (token.cancelled) throw new Error('released');
     const found = await this.call({ type: 'open', index, name, key });
     if ('ok' in found && found.ok && found.frames !== undefined && found.channels !== undefined) {
+      if (token.cancelled) {
+        this.post({ type: 'close', index });
+        throw new Error('released');
+      }
       this.byIndex.set(index, key);
       return { index, frames: found.frames, channels: found.channels };
     }
-    const channels = await frames();
-    const count = Math.min(2, channels.length);
-    const length = channels[0]?.length ?? 0;
-    const header = { key, frames: length, channels: count, rate, sampleType: SAMPLE_FLOAT32, complete: false };
-    try {
-      await this.must({ type: 'begin', index, name, header });
-      const pages = pagesOf(length, count);
-      const lay = channels.slice(0, count);
-      for (let first = 0; first < pages; first += CHUNK_PAGES) {
-        const chunk = new Float32Array((Math.min(CHUNK_PAGES, pages - first) * PAGE_BYTES) / 4);
-        layPages(lay, first, chunk);
-        await this.must({ type: 'pages', index, first, data: chunk.buffer }, [chunk.buffer]);
+    return this.enqueueWrite(async () => {
+      if (token.cancelled) throw new Error('released');
+      const channels = await frames();
+      if (token.cancelled) throw new Error('released');
+      const count = Math.min(2, channels.length);
+      const length = channels[0]?.length ?? 0;
+      const header = { key, frames: length, channels: count, rate, sampleType: SAMPLE_FLOAT32, complete: false };
+      try {
+        await this.must({ type: 'begin', index, name, header });
+        const pages = pagesOf(length, count);
+        const lay = channels.slice(0, count);
+        for (let first = 0; first < pages; first += CHUNK_PAGES) {
+          if (token.cancelled) throw new Error('released');
+          const chunk = new Float32Array((Math.min(CHUNK_PAGES, pages - first) * PAGE_BYTES) / 4);
+          layPages(lay, first, chunk);
+          await this.must({ type: 'pages', index, first, data: chunk.buffer }, [chunk.buffer]);
+        }
+        await this.must({ type: 'finish', index });
+      } catch (err) {
+        this.post({ type: 'close', index });
+        throw err;
       }
-      await this.must({ type: 'finish', index });
-    } catch (err) {
-      this.post({ type: 'close', index });
-      throw err;
-    }
-    this.byIndex.set(index, key);
-    return { index, frames: length, channels: count };
+      if (token.cancelled) {
+        this.post({ type: 'close', index });
+        throw new Error('released');
+      }
+      this.byIndex.set(index, key);
+      return { index, frames: length, channels: count };
+    });
   }
 
   /** A recording no longer played: its file let go of (kept in the store for the next time). */
   release(key: string): void {
-    const job = this.kept.get(key);
-    if (!job) return;
+    const entry = this.kept.get(key);
+    if (!entry) return;
+    entry.cancelled = true;
     this.kept.delete(key);
-    void job.then(
+    void entry.job.then(
       (r) => {
         this.byIndex.delete(r.index);
         this.post({ type: 'close', index: r.index });
@@ -135,7 +175,7 @@ class StreamStore {
 
   /** The recording's file, as `ensure` gave it (one still on its way: undefined). */
   stored(key: string): Promise<StoredRecording> | undefined {
-    return this.kept.get(key);
+    return this.kept.get(key)?.job;
   }
 
   /** The engines' slots for the store to fill (null: none, the audio stopped or held). */

@@ -90,6 +90,8 @@ export interface FetchOptions {
   create?: boolean;
   /** The caches of the pack's other installs this device has (what's in them is moved over as it's asked for). */
   others?: readonly string[];
+  /** Optional network concurrency gate acquired only on a CacheStorage miss around `fetch()`. */
+  beforeFetch?: () => Promise<() => void>;
 }
 
 /** Each pack install's cache, opened once (each opening is a round trip to the browser). */
@@ -188,7 +190,13 @@ async function fetchOnce(a: FileAsk, o: FetchOptions): Promise<ArrayBuffer> {
     }
   }
   // (kept in the pack's cache, not in the browser's as well; where there's none, in the browser's)
-  const res = await fetch(fileUrl(a), cache ? { cache: 'no-store' } : {});
+  const release = o.beforeFetch ? await o.beforeFetch() : null;
+  let res: Response;
+  try {
+    res = await fetch(fileUrl(a), cache ? { cache: 'no-store' } : {});
+  } finally {
+    release?.();
+  }
   if (res.status === 409) throw new StalePack(a.pack);
   if (!res.ok) throw new Error(`Missing sample ${a.file}`);
   const said = res.headers.get('holo-pack-stamp');

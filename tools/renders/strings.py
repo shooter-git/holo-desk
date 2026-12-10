@@ -1,5 +1,6 @@
 # The strings' pictures for their windows' stage: a violin, a cello and a double bass, each with its bow, a concert
-# pedal harp, an erhu with its bow, and a solid-body electric guitar on its stand. Each is laid out from a
+# pedal harp, an erhu with its bow, and on their stands a solid-body electric guitar, a steel-string acoustic
+# guitar and an electric bass. Each is laid out from a
 # measured photo of a real one: its outline and the places of its parts read off the picture in pixels and
 # turned into millimetres with one known size (a violin's body is 356 mm long). The violin family's bodies
 # are lofted ring by ring along their length, so their plates arch, their ribs stand under an overhanging
@@ -1160,7 +1161,34 @@ def erhu():
     camera((1.22, -3.25, 0.8), (0.04, 0.0, 0.41), lens=70)
 
 
-def burst(name='burst', center=(0.0, 0.15), radii=(0.17, 0.25)):
+def smooth_closed(pts, steps=6):
+    """A closed outline through `pts`, rounded between them (a Catmull-Rom pass)."""
+    out = []
+    n = len(pts)
+    for i in range(n):
+        p0, p1, p2, p3 = pts[i - 1], pts[i], pts[(i + 1) % n], pts[(i + 2) % n]
+        for j in range(steps):
+            t = j / steps
+            out.append(tuple(0.5 * ((2 * p1[c]) + (-p0[c] + p2[c]) * t + (2 * p0[c] - 5 * p1[c] + 4 * p2[c] - p3[c]) * t * t
+                                    + (-p0[c] + 3 * p1[c] - 3 * p2[c] + p3[c]) * t ** 3) for c in (0, 1)))
+    return out
+
+
+def inset_poly(pts, d):
+    """A closed outline moved `d` inward all round."""
+    n = len(pts)
+    area2 = sum(pts[i][0] * pts[(i + 1) % n][1] - pts[(i + 1) % n][0] * pts[i][1] for i in range(n))
+    sgn = 1 if area2 > 0 else -1
+    out = []
+    for i in range(n):
+        tx = pts[(i + 1) % n][0] - pts[i - 1][0]
+        tL = pts[(i + 1) % n][1] - pts[i - 1][1]
+        ln_ = math.hypot(tx, tL) or 1
+        out.append((pts[i][0] - sgn * tL / ln_ * d, pts[i][1] + sgn * tx / ln_ * d))
+    return out
+
+
+def burst(name='burst', center=(0.0, 0.15), radii=(0.17, 0.25), colors=('#c98a24', '#7a2a0c', '#3a1206', '#140804')):
     """A sunburst lacquer: amber in the middle of the body, deepening through red-brown to near black at its
     edges, under a deep clear coat (an ellipse round the lower bout's middle, in the body's own coordinates)."""
     m = mat(name, srgb('#c07a1c'), rough=0.18, coat=1.0)
@@ -1187,12 +1215,12 @@ def burst(name='burst', center=(0.0, 0.15), radii=(0.17, 0.25)):
     nt.links.new(comb.outputs['Vector'], ln.inputs[0])
     ramp = nt.nodes.new('ShaderNodeValToRGB')
     els = ramp.color_ramp.elements
-    els[0].position, els[0].color = 0.35, (*srgb('#c98a24'), 1)
-    els[1].position, els[1].color = 1.02, (*srgb('#140804'), 1)
+    els[0].position, els[0].color = 0.35, (*srgb(colors[0]), 1)
+    els[1].position, els[1].color = 1.02, (*srgb(colors[3]), 1)
     e = els.new(0.72)
-    e.color = (*srgb('#7a2a0c'), 1)
+    e.color = (*srgb(colors[1]), 1)
     e = els.new(0.9)
-    e.color = (*srgb('#3a1206'), 1)
+    e.color = (*srgb(colors[2]), 1)
     nt.links.new(ln.outputs['Value'], ramp.inputs['Fac'])
     nt.links.new(ramp.outputs['Color'], b.inputs['Base Color'])
     return m
@@ -1268,29 +1296,6 @@ def electric_guitar():
             (-10, 948), (0, 944), (9, 948), (25, 955), (40, 950), (47, 935), (44, 910), (42, 880), (40, 846), (36, 814),
             (26, 798), (21, L_NUT + 4)]
 
-    def smooth_closed(pts, steps=6):
-        out = []
-        n = len(pts)
-        for i in range(n):
-            p0, p1, p2, p3 = pts[i - 1], pts[i], pts[(i + 1) % n], pts[(i + 2) % n]
-            for j in range(steps):
-                t = j / steps
-                out.append(tuple(0.5 * ((2 * p1[c]) + (-p0[c] + p2[c]) * t + (2 * p0[c] - 5 * p1[c] + 4 * p2[c] - p3[c]) * t * t
-                                        + (-p0[c] + 3 * p1[c] - 3 * p2[c] + p3[c]) * t ** 3) for c in (0, 1)))
-        return out
-
-    def inset(pts, d):
-        n = len(pts)
-        area2 = sum(pts[i][0] * pts[(i + 1) % n][1] - pts[(i + 1) % n][0] * pts[i][1] for i in range(n))
-        sgn = 1 if area2 > 0 else -1
-        out = []
-        for i in range(n):
-            tx = pts[(i + 1) % n][0] - pts[i - 1][0]
-            tL = pts[(i + 1) % n][1] - pts[i - 1][1]
-            ln_ = math.hypot(tx, tL) or 1
-            out.append((pts[i][0] - sgn * tL / ln_ * d, pts[i][1] + sgn * tx / ln_ * d))
-        return out
-
     shape = smooth_closed(head)
     # (the nut end straight across, where the headstock meets the neck)
     shape = [p for p in shape if p[1] >= L_NUT + 4 - 0.01]
@@ -1302,7 +1307,7 @@ def electric_guitar():
     bnd = outline([(x * k, L * k) for x, L in shape], 0, 1.1 * k, binding, 'binding', bevel=0.0004)
     bnd.rotation_euler = (R(90), 0, 0)
     bnd.location = (0, -4.0 * k, Z0)
-    vf = outline([(x * k, L * k) for x, L in inset(shape, 1.4) if L >= L_NUT + 5.4], 0, 1.3 * k, veneer, 'face', bevel=0.0004)
+    vf = outline([(x * k, L * k) for x, L in inset_poly(shape, 1.4) if L >= L_NUT + 5.4], 0, 1.3 * k, veneer, 'face', bevel=0.0004)
     vf.rotation_euler = (R(90), 0, 0)
     vf.location = (0, -4.0 * k, Z0)
     F_FACE = 5.3
@@ -1362,6 +1367,279 @@ def electric_guitar():
     area('soft', (0.4, -2.2, 2.2), (0, 0, 0.55), 260, 1.8)
     studio((0, 0, 0.55), key=420, spread=0.85)
     camera((0.72, -4.4, 1.0), (0.0, 0.0, 0.555), lens=70)
+
+
+def veneered_headstock(at, head, L_NUT, wood, k=0.001, thick=13.0, F_top=5.3, name='headstock'):
+    """A headstock as the electric guitar's: its wood, a gloss near-black veneer on its face inside a thin
+    cream binding (`head` its outline in millimetres, x across and L up, the nut end straight across)."""
+    shape = [p for p in smooth_closed(head) if p[1] >= L_NUT + 4 - 0.01]
+    o0 = at(0, 0, 0)
+    for pts, z0, z1, m, nm in ((shape, F_top - 1.3 - thick, F_top - 1.3, wood, name),
+                               (shape, F_top - 1.3, F_top - 0.2, mat('binding', srgb('#e8dcc0'), rough=0.35, coat=0.6), 'binding'),
+                               ([p for p in inset_poly(shape, 1.4) if p[1] >= L_NUT + 5.4], F_top - 1.3, F_top,
+                                mat('headstock face', srgb('#120806'), rough=0.2, coat=1.0), 'face')):
+        o = outline([(x * k, L * k) for x, L in pts], z0 * k, z1 * k, m, nm, bevel=0.0025 if m is wood else 0.0004)
+        o.rotation_euler = (R(90), 0, 0)
+        o.location = (o0.x, o0.y, o0.z)
+    return shape
+
+
+def tuner(at, x, L, F_face, chrome, k=0.001, big=False):
+    """A sealed tuner: its washer and bushing on the face, the post up through them, the housing behind,
+    the key out to the side."""
+    sx = -1 if x < 0 else 1
+    g = 1.35 if big else 1.0
+    cyl(7.0 * g * k, 0.8 * k, at(x, L, F_face + 0.4), (R(90), 0, 0), chrome, verts=32)
+    cyl(5.0 * g * k, 3.0 * k, at(x, L, F_face + 2.3), (R(90), 0, 0), chrome, verts=28)
+    cyl(3.0 * g * k, 9.0 * k, at(x, L, F_face + 7.5), (R(90), 0, 0), chrome, verts=20)
+    cyl(3.4 * g * k, 0.8 * k, at(x, L, F_face + 12.0), (R(90), 0, 0), chrome, verts=20)
+    box((12 * g * k, 16 * g * k, 12 * g * k), at(x + sx * 4 * g, L, F_face - 20.0), m=chrome, bevel=2.5 * k)
+    rod(tuple(at(x + sx * 10 * g, L, F_face - 20.0)), tuple(at(x + sx * 30 * g, L, F_face - 20.0)), 2.2 * g * k, chrome)
+    if big:
+        # (a bass's key: a broad flat wing)
+        wing = [(0, -6), (8, -9), (22, -14), (32, -11), (36, 0), (32, 11), (22, 14), (8, 9), (0, 6)]
+        slab([(sx * u * k, v * k) for u, v in wing], at(x + sx * 36, L, F_face - 20.0), (1, 0, 0), (0, 0, 1), 5.0 * k,
+             chrome, 'key', bevel=1.5 * k)
+    else:
+        key = sphere(1.0, at(x + sx * 37, L, F_face - 20.0), chrome)
+        key.scale = (9.0 * k, 3.6 * k, 8.0 * k)
+
+
+def guitar():
+    """A steel-string acoustic guitar on its stand, strung right-handed, laid out from a measured front view
+    of a real dreadnought (its scale 645 mm, the body joining the neck at the 14th fret, 20 frets in all). Its
+    spruce top bound in cream, a rosette round the soundhole, a tortoiseshell pickguard on the treble side, an
+    ebony bridge with its saddle and six pins; rosewood back and sides; a 3+3 headstock of our own outline,
+    veneered black like the electric guitar's."""
+    Z0, k = 0.12, 0.001
+    SCALE, L_SAD = 645.0, 221.0
+    L_NUT = L_SAD + SCALE
+    BODY, DEPTH = 508.0, 112.0
+
+    def at(x, L, F=0.0):
+        return Vector((x * k, -F * k, Z0 + L * k))
+
+    # the body: a dreadnought's broad waist and square shoulders, from half-widths up its length
+    half = monotone([(0, 0), (1.5, 70), (6, 118), (16, 152), (34, 178), (60, 193), (95, 198.5), (135, 196), (180, 186),
+                     (220, 171), (255, 156), (285, 143), (308, 137.5), (330, 139), (358, 144.5), (392, 148), (425, 147),
+                     (452, 142), (474, 132), (490, 117), (500, 96), (505.5, 68), (507.6, 36), (508, 0)])
+    Ls = [BODY * (1 - math.cos(math.pi * i / 120)) / 2 for i in range(121)]
+    right = [(half(L), L) for L in Ls]
+    shape = right + [(-x, L) for x, L in reversed(right[1:-1])]
+    rosewood = I.wood('back and sides', '#3a1a0e', '#24100a', scale=10, axis='Z', coat=0.8, rough=0.25)
+    spruce = I.wood('top', '#9c6c36', '#8e602c', scale=30, axis='Z', coat=0.85, rough=0.24)
+    cream = mat('binding', srgb('#e8dcc0'), rough=0.35, coat=0.6)
+    dark = mat('purfling', srgb('#1a0e08'), rough=0.4)
+
+    def layer(pts, F0, F1, m, nm, bevel=0.0):
+        o = outline([(x * k, L * k) for x, L in pts], F0 * k, F1 * k, m, nm, bevel=bevel)
+        o.rotation_euler = (R(90), 0, 0)
+        o.location = (0, 0, Z0)
+        return o
+
+    layer(shape, -DEPTH, -2.6, rosewood, 'sides', bevel=0.002)
+    layer(shape, -2.8, 0.2, cream, 'binding', bevel=0.0012)
+    layer(inset_poly(shape, 2.2), -2.0, 0.35, dark, 'purfling')
+    layer(inset_poly(shape, 3.2), -1.5, 0.5, spruce, 'top')
+    # the soundhole and its rosette
+    L_SH, R_SH = 362.0, 50.0
+    for r, F, m in ((67.0, 0.55, dark), (64.0, 0.6, cream), (61.5, 0.65, dark), (59.5, 0.7, cream), (57.5, 0.75, spruce)):
+        cyl(r * k, 0.3 * k, at(0, L_SH, F), (R(90), 0, 0), m, verts=96)
+    cyl(R_SH * k, 0.3 * k, at(0, L_SH, 0.85), (R(90), 0, 0), mat('soundhole', srgb('#070504'), rough=0.95, spec=0.05), verts=96)
+    # the pickguard, tortoiseshell, below the soundhole on the treble side, its inner edge following the rosette
+    tort = mat('tortoise', srgb('#2a1208'), rough=0.25, coat=0.6)
+    nt = tort.node_tree
+    nz = nt.nodes.new('ShaderNodeTexNoise')
+    nz.inputs['Scale'].default_value = 9
+    nz.inputs['Detail'].default_value = 10
+    nz.inputs['Distortion'].default_value = 2.5
+    rp = nt.nodes.new('ShaderNodeValToRGB')
+    rp.color_ramp.elements[0].position = 0.56
+    rp.color_ramp.elements[0].color = (*srgb('#0e0503'), 1)
+    rp.color_ramp.elements[1].position = 0.78
+    rp.color_ramp.elements[1].color = (*srgb('#9a4a14'), 1)
+    nt.links.new(nz.outputs['Fac'], rp.inputs['Fac'])
+    nt.links.new(rp.outputs['Color'], nt.nodes['Principled BSDF'].inputs['Base Color'])
+    inner = [(70 * math.cos(R(a)), L_SH + 70 * math.sin(R(a))) for a in range(40, -31, -10)]
+    guard = inner + [(88, 282), (100, 262), (116, 254), (130, 262), (139, 290), (139, 330), (132, 372), (118, 398),
+                     (98, 412), (76, 416), (58, 410)]
+    layer(smooth_closed(guard, 3), 0.6, 1.1, tort, 'pickguard')
+    # the bridge, its saddle and pins
+    ebony = mat('ebony', srgb('#0c0a09'), rough=0.33, coat=0.35)
+    bridge = [(-82, 206), (-60, 203), (-36, 205), (0, 204), (36, 205), (60, 203), (82, 206), (84, 214), (80, 224), (60, 228),
+              (36, 232), (0, 235), (-36, 232), (-60, 228), (-80, 224), (-84, 214)]
+    layer(smooth_closed(bridge, 3), 0.5, 9.5, ebony, 'bridge', bevel=0.0025)
+    bone = mat('bone', srgb('#efe8d8'), rough=0.35)
+    rod(tuple(at(-37, L_SAD + 1.8, 10.5)), tuple(at(37, L_SAD - 1.8, 10.5)), 1.6 * k, bone)
+    pin_x = [-27.5 + 11 * i for i in range(6)]
+    for x in pin_x:
+        cyl(3.0 * k, 2.0 * k, at(x, 210, 10.2), (R(90), 0, 0), bone, verts=20)
+        sphere(3.2 * k, at(x, 210, 11.0), bone).scale = (3.2 * k, 1.6 * k, 3.2 * k)
+        cyl(1.0 * k, 0.4 * k, at(x, 210, 12.65), (R(90), 0, 0), mat('pin dot', srgb('#2a3a4a'), metallic=0.5, rough=0.2), verts=12)
+    # the neck: mahogany, its ebony fingerboard of 20 frets running onto the top to the soundhole, dots
+    mahog = I.wood('neck', '#6a3418', '#552812', scale=8, axis='Z', coat=0.6, rough=0.3)
+    nickel = mat('frets', srgb('#d8d6d0'), metallic=1.0, rough=0.2)
+    pearl = mat('dots', srgb('#ece6da'), rough=0.3, coat=0.4)
+    L_FB = L_NUT - SCALE * (1 - 2 ** (-20 / 12)) - 6
+    fb_w = lambda L: 44.5 + (L_NUT - L) / (L_NUT - L_FB) * 13.0
+    crown = lambda x: 400.0 - math.sqrt(400.0 ** 2 - x * x)
+
+    def fb_ring(L):
+        w = fb_w(L) / 2
+        top = [(x, 6.6 - crown(x)) for x in [w * (-1 + 2 * i / 10) for i in range(11)]]
+        return [at(x, L, F) for x, F in top[::-1]] + [at(-w, L, 0.6), at(w, L, 0.6)]
+
+    loft([fb_ring(L_FB + (L_NUT - L_FB) * i / 24) for i in range(25)], ebony, 'fingerboard', sharp=(0, 10, 11, 12))
+
+    def neck_ring(L):
+        w = fb_w(L) / 2 - 0.3
+        d = 20.0 + 3.0 * (L_NUT - L) / (L_NUT - BODY)
+        if L < BODY + 40:
+            d += 70.0 * ((BODY + 40 - L) / 40) ** 2
+        return [at(w * math.cos(R(a)), L, 0.6 - d * math.sin(R(a)) ** 0.8) for a in range(0, 181, 12)]
+
+    loft([neck_ring(BODY - 6 + (L_NUT + 4 - BODY + 6) * i / 30) for i in range(31)], mahog, 'neck')
+    for f in range(1, 21):
+        L = L_NUT - SCALE * (1 - 2 ** (-f / 12))
+        w = fb_w(L) / 2
+        rod(tuple(at(-w + 0.6, L, 6.6 - crown(w) + 0.3)), tuple(at(w - 0.6, L, 6.6 - crown(w) + 0.3)), 0.9 * k, nickel)
+    for f in (3, 5, 7, 9, 12, 15, 17):
+        La = L_NUT - SCALE * (1 - 2 ** (-(f - 1) / 12))
+        Lb = L_NUT - SCALE * (1 - 2 ** (-f / 12))
+        for x in ((-7, 7) if f == 12 else (0,)):
+            cyl(2.8 * k, 0.6 * k, at(x, (La + Lb) / 2, 6.65), (R(90), 0, 0), pearl, verts=24)
+    box((45 * k, 5 * k, 6 * k), at(0, L_NUT + 2.5, 5.0), m=bone, bevel=0.8 * k)
+    # the headstock, of our own outline: a gentle arch across its top, a step at each shoulder
+    N = L_NUT
+    head = [(-22.5, N + 4), (-28, N + 20), (-39, N + 36), (-43, N + 80), (-44, N + 140), (-46, N + 160), (-43, N + 176),
+            (-26, N + 186), (0, N + 190), (26, N + 186), (43, N + 176), (46, N + 160), (44, N + 140), (43, N + 80),
+            (39, N + 36), (28, N + 20), (22.5, N + 4)]
+    veneered_headstock(at, head, L_NUT, mahog, F_top=5.3)
+    chrome = mat('hardware', srgb('#e4e6e8'), metallic=1.0, rough=0.18)
+    posts = [(-29, N + 48), (-30, N + 92), (-30, N + 136), (30, N + 136), (30, N + 92), (29, N + 48)]
+    for x, L in posts:
+        tuner(at, x, L, 5.3, chrome)
+    # the strings, low E on our left: bronze for the four wound, steel for the two plain
+    bronze = mat('bronze', srgb('#c89a58'), metallic=1.0, rough=0.3)
+    steel = mat('strings', srgb('#dcdad4'), metallic=1.0, rough=0.25)
+    radii = [0.6, 0.52, 0.45, 0.38, 0.3, 0.26]
+    for j in range(6):
+        xs, xn = pin_x[j], -18.0 + j * 7.2
+        m = bronze if j < 4 else steel
+        p_s = at(xs * 0.98, L_SAD + 1.8 - 0.65 * j, 12.1)
+        p_n = at(xn, L_NUT + 2.5, 8.2)
+        rod(tuple(at(xs, 210, 11.6)), tuple(p_s), radii[j] * k, m)
+        rod(tuple(p_s), tuple(p_n), radii[j] * k, m)
+        px_, pL = posts[j]
+        rod(tuple(p_n), tuple(at(px_, pL, 15.0)), radii[j] * k, m)
+    I.guitar_stand(Z0 + 0.62, Z0 + 0.01, back=0.2)
+    area('soft', (0.4, -2.4, 2.4), (0, 0, 0.6), 280, 1.9)
+    studio((0, 0, 0.6), key=420, spread=0.9)
+    camera((0.79, -4.84, 1.08), (0.0, 0.0, 0.615), lens=70)
+
+
+def bass():
+    """A solid-body electric bass on its stand, strung right-handed (its low E on our left), laid out from a
+    measured photo of a real one for its anatomy: a 34-inch (864 mm) scale, 24 frets, two bar pickups near the
+    bridge, a four-saddle bridge, three knobs. Its body outline is our own, an offset double cutaway with a
+    long bass horn; its 2+2 headstock too, veneered black like the electric guitar's, with four big tuners."""
+    Z0, T, k = 0.12, 0.044, 0.001
+    SCALE, L_SAD = 864.0, 85.0
+    L_NUT = L_SAD + SCALE
+
+    def at(x, L, F=0.0):
+        return Vector((x * k, -F * k, Z0 + L * k))
+
+    finish = burst('bass burst', center=(0.0, 0.16), radii=(0.18, 0.28), colors=('#9a2a16', '#5a0e0a', '#2a0605', '#120404'))
+    maple = I.wood('neck', '#cf9e5c', '#bd8a4a', scale=8, axis='Z', coat=0.4, rough=0.32)
+    rosewood = I.wood('fingerboard', '#3a2014', '#2a160c', scale=20, axis='Z', coat=0.0, rough=0.55)
+    nickel = mat('frets', srgb('#d8d6d0'), metallic=1.0, rough=0.2)
+    black = mat('pickups', srgb('#0e0e0e'), rough=0.35, coat=0.3)
+    pearl = mat('dots', srgb('#ece6da'), rough=0.3, coat=0.4)
+    bone = mat('nut', srgb('#ece4d2'), rough=0.4)
+    chrome = mat('hardware', srgb('#e4e6e8'), metallic=1.0, rough=0.18)
+    body = [(0, 0), (60, 4), (110, 16), (145, 40), (165, 75), (170, 115), (163, 155), (148, 190), (138, 220), (137, 250),
+            (143, 285), (150, 320), (152, 352), (148, 378), (138, 396), (122, 406), (106, 404), (94, 390), (84, 368),
+            (70, 350), (50, 342), (30, 343), (-30, 356), (-44, 366), (-58, 385), (-70, 412), (-82, 442), (-96, 470),
+            (-112, 490), (-130, 500), (-147, 496), (-158, 478), (-162, 450), (-160, 416), (-155, 380), (-151, 345),
+            (-150, 310), (-155, 272), (-165, 232), (-173, 188), (-176, 140), (-172, 95), (-160, 58), (-136, 28), (-100, 9),
+            (-52, 1)]
+    o = outline([(x * k, L * k) for x, L in smooth_closed(body, 4)], 0, T, finish, 'body', bevel=0.007)
+    o.modifiers['bevel'].segments = 4
+    I.upright(o, Z0, T)
+    # the neck: maple, its rosewood fingerboard of 24 frets, dots; the nut
+    L_FB = L_NUT - SCALE * (1 - 2 ** (-24 / 12)) - 5
+    fb_w = lambda L: 38.0 + (L_NUT - L) / (L_NUT - L_FB) * 26.0
+    crown = lambda x: 300.0 - math.sqrt(300.0 ** 2 - x * x)
+
+    def fb_ring(L):
+        w = fb_w(L) / 2
+        top = [(x, 11.0 - crown(x)) for x in [w * (-1 + 2 * i / 10) for i in range(11)]]
+        return [at(x, L, F) for x, F in top[::-1]] + [at(-w, L, 5.0), at(w, L, 5.0)]
+
+    loft([fb_ring(L_FB + (L_NUT - L_FB) * i / 24) for i in range(25)], rosewood, 'fingerboard', sharp=(0, 10, 11, 12))
+
+    def neck_ring(L):
+        w = fb_w(L) / 2 - 0.3
+        d = 16.0 + 3.0 * (L_NUT - L) / (L_NUT - L_FB)
+        return [at(w * math.cos(R(a)), L, 5.0 - d * math.sin(R(a)) ** 0.8) for a in range(0, 181, 12)]
+
+    loft([neck_ring(350 + (L_NUT + 4 - 350) * i / 30) for i in range(31)], maple, 'neck')
+    for f in range(1, 25):
+        L = L_NUT - SCALE * (1 - 2 ** (-f / 12))
+        w = fb_w(L) / 2
+        rod(tuple(at(-w + 0.6, L, 11.0 - crown(w) + 0.3)), tuple(at(w - 0.6, L, 11.0 - crown(w) + 0.3)), 1.0 * k, nickel)
+    for f in (3, 5, 7, 9, 12, 15, 17, 19, 21, 24):
+        La = L_NUT - SCALE * (1 - 2 ** (-(f - 1) / 12))
+        Lb = L_NUT - SCALE * (1 - 2 ** (-f / 12))
+        for x in ((-10, 10) if f in (12, 24) else (0,)):
+            cyl(3.2 * k, 0.6 * k, at(x, (La + Lb) / 2, 11.05), (R(90), 0, 0), pearl, verts=24)
+    box((39 * k, 5 * k, 8 * k), at(0, L_NUT + 2.5, 9.0), m=bone, bevel=0.8 * k)
+    # the headstock, 2+2, of our own outline: one shoulder lifted, its top swept across
+    N = L_NUT
+    head = [(-21, N + 4), (-27, N + 22), (-41, N + 42), (-47, N + 80), (-47, N + 128), (-40, N + 158), (-21, N + 171),
+            (7, N + 176), (30, N + 168), (44, N + 148), (48, N + 110), (46, N + 70), (40, N + 42), (27, N + 22), (21, N + 4)]
+    veneered_headstock(at, head, L_NUT, maple, F_top=5.3)
+    posts = {'E': (-30, N + 122), 'A': (-30, N + 62), 'D': (31, N + 62), 'G': (31, N + 118)}
+    for x, L in posts.values():
+        tuner(at, x, L, 5.3, chrome, big=True)
+    # the pickups, the bridge and its four saddles
+    for Lp in (235.0, 160.0):
+        o = outline([(x * k, y * k) for x, y in smooth_closed([(-48, -18), (48, -18), (52, -12), (52, 12), (48, 18), (-48, 18),
+                                                                 (-52, 12), (-52, -12)], 3)], 0, 0.009, black, 'pickup', bevel=0.002)
+        o.rotation_euler = (R(90), 0, 0)
+        o.location = at(0, Lp, 9.0)
+        for j in range(4):
+            for dx in (-3.5, 3.5):
+                cyl(2.2 * k, 0.8 * k, at(-28.5 + j * 19.0 + dx, Lp, 18.1), (R(90), 0, 0), nickel, verts=16)
+    box((84 * k, 3 * k, 50 * k), at(0, L_SAD - 5, 1.5), m=chrome, bevel=1.5 * k)
+    box((84 * k, 12 * k, 8 * k), at(0, L_SAD - 26, 6.0), m=chrome, bevel=2.0 * k)
+    for j in range(4):
+        box((14 * k, 11 * k, 18 * k), at(-28.5 + j * 19.0, L_SAD + 1 + (j % 2) * 2.5, 8.0), m=chrome, bevel=1.4 * k)
+    # three knobs down the treble side, the jack, the strap buttons
+    knob = mat('knob', srgb('#141414'), rough=0.35, coat=0.4)
+    for (x, L) in ((92, 150), (108, 118), (124, 86)):
+        cyl(12.5 * k, 16 * k, at(x, L, 8.0), (R(90), 0, 0), knob, verts=40)
+        cyl(11 * k, 2 * k, at(x, L, 16.4), (R(90), 0, 0), chrome, verts=40)
+    cyl(9 * k, 2 * k, at(120, 40, 1.0), (R(90), 0, 0), chrome, verts=32)
+    cyl(5 * k, 4 * k, at(120, 40, 2.5), (R(90), 0, 0), mat('jack', srgb('#0a0a0a'), rough=0.5), verts=24)
+    for p in ((0, -3, -22), (-131, 503, -22)):
+        sphere(5 * k, at(p[0], p[1], p[2]), chrome)
+    # the strings, E, A, D, G from our left: from the saddles to the nut, then out to their tuners
+    wound = mat('wound', srgb('#c8c4ba'), metallic=1.0, rough=0.32)
+    radii = [1.1, 0.95, 0.8, 0.66]
+    for j, nm in enumerate('EADG'):
+        xs, xn = -28.5 + j * 19.0, -15.75 + j * 10.5
+        p_s = at(xs, L_SAD + 1 + (j % 2) * 2.5, 17.5)
+        p_n = at(xn, L_NUT + 2.5, 13.0)
+        rod(tuple(at(xs, L_SAD - 22, 10.0)), tuple(p_s), radii[j] * k, wound)
+        rod(tuple(p_s), tuple(p_n), radii[j] * k, wound)
+        px_, pL = posts[nm]
+        rod(tuple(p_n), tuple(at(px_, pL, 15.0)), radii[j] * k, wound)
+    I.guitar_stand(Z0 + 0.6, Z0 + 0.01)
+    area('soft', (0.45, -2.6, 2.6), (0, 0, 0.64), 300, 2.0)
+    studio((0, 0, 0.64), key=420, spread=0.95)
+    camera((0.84, -5.1, 1.12), (0.0, 0.0, 0.655), lens=70)
 
 
 def harp():
@@ -1517,6 +1795,8 @@ SCENES = {
     'double-bass': double_bass,
     'erhu': erhu,
     'electric-guitar': electric_guitar,
+    'guitar': guitar,
+    'bass': bass,
     'harp': harp,
 }
 

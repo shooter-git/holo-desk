@@ -8,7 +8,7 @@ import os
 import sys
 
 import bpy
-from mathutils import Vector
+from mathutils import Euler, Vector
 
 sys.path.insert(0, os.path.dirname(__file__))
 from common import (add_bump, area, box, camera, cone, cyl, floor_catcher, lathe, mat, outline, render, reset, rod,
@@ -59,9 +59,10 @@ def bar(points, w, t, m, across=(1, 0, 0), name='bar', bevel=None):
     return o
 
 
-def reflections(top=0.9, bottom=0.22):
+def reflections(top=0.9, bottom=0.22, horizon=None):
     """A studio round the instrument seen only in its reflections: light above the horizon, dark below,
-    so chrome and polished metal read as such while the light on everything else stays as it was."""
+    so chrome and polished metal read as such while the light on everything else stays as it was (with
+    `horizon`, the light only overhead: dimmer walls between, so a flat bar facing up shows a gradient)."""
     nt = bpy.context.scene.world.node_tree
     base = nt.nodes['Background']
     out = nt.nodes['World Output']
@@ -74,6 +75,9 @@ def reflections(top=0.9, bottom=0.22):
     ramp.color_ramp.elements[0].color = (bottom, bottom, bottom * 1.1, 1)
     ramp.color_ramp.elements[1].position = 0.52
     ramp.color_ramp.elements[1].color = (top, top, top, 1)
+    if horizon is not None:
+        ramp.color_ramp.elements[1].color = (horizon, horizon, horizon, 1)
+        ramp.color_ramp.elements.new(0.92).color = (top, top, top, 1)
     # (the world's Generated direction runs from straight down to straight up as its Z goes -1 to 1)
     mr = nt.nodes.new('ShaderNodeMapRange')
     mr.inputs['From Min'].default_value = -1.0
@@ -453,7 +457,6 @@ def bass_drum():
     frame = mat('frame', srgb('#151517'), rough=0.35, spec=0.4)
     rubber = mat('rubber', srgb('#141414'), rough=0.75)
     Rd, depth, Zc, tilt = 0.4064, 0.457, 0.66, R(22)
-    from mathutils import Euler
     g = gather(lambda: bass_drum_body(Rd, depth, maple, head, hoop_m, steel))
     rot = Euler((math.pi / 2 - tilt, 0, 0))
     g.rotation_euler = rot
@@ -923,7 +926,6 @@ def hand_percussion():
     rod((sx, sy, 0.55), (sx, sy, H - 0.01), 0.0095, steel)
     tilt = (R(-8), R(5), 0)
     felt = mat('felt', srgb('#2a2a2c'), rough=0.95)
-    from mathutils import Euler
     up = Euler(tilt).to_matrix() @ Vector((0, 0, 1))
     base = Vector((sx, sy, H))
     cyl(0.02, 0.012, tuple(base - up * 0.006), tilt, felt, verts=32)
@@ -937,7 +939,117 @@ def hand_percussion():
     camera((-0.62, -2.75, 2.05), (0.0, 0.12, 0.47), lens=50)
 
 
+# ---- glockenspiel ----
+
+def glockenspiel():
+    """An orchestral glockenspiel in its open case, laid out from photos of real ones (a top view of the
+    bars and a case on its stand): two and a half octaves from F to C, 19 naturals in front and 13 sharps in
+    the raised row behind, steel bars 30 mm wide graduated from 170 mm at the low F to 94 mm at the top C
+    (as the top view has them), each held at its two nodes by pins over a felt-topped rail; the naturals'
+    front ends in a line along the case's front, the sharps' back ends along its back. The case is open, its
+    lid off; two mallets with hard round heads lie across the bars."""
+    steel_bar = mat('bars', srgb('#bcc0c6'), metallic=1.0, rough=0.3)
+    add_bump(steel_bar, scale=1200, strength=0.02)
+    tolex = add_bump(mat('tolex', srgb('#151516'), rough=0.8, spec=0.25), scale=700, strength=0.25)
+    felt = mat('felt', srgb('#3e0e10'), rough=1.0, spec=0.15)
+    add_bump(felt, scale=900, strength=0.3)
+    bed = mat('bed', srgb('#141414'), rough=1.0, spec=0.15)
+    add_bump(bed, scale=900, strength=0.3)
+    alu = mat('trim', srgb('#c9ccd0'), metallic=1.0, rough=0.3)
+    rail_m = mat('rail', srgb('#1e1a18'), rough=0.6)
+    pin = I.CHROME
+    hole = mat('hole', srgb('#050505'), rough=0.9)
+    W, gap, T = 0.03, 0.0035, 0.008
+    step = W + gap
+    names = 'FGABCDEFGABCDEFGABC'
+    # (each natural's semitones above the low F)
+    semis = {'F': 0, 'G': 2, 'A': 4, 'B': 6, 'C': 7, 'D': 9, 'E': 11}
+
+    def length(s):
+        return 0.17 * 0.55 ** (s / 31)
+
+    n = len(names)
+    x0 = -step * n / 2
+    yf = -0.13
+    zb = 0.075
+    lengths_n, xs = [], []
+    for i, c in enumerate(names):
+        lengths_n.append(length(12 * (i // 7) + semis[c]))
+        xs.append(x0 + step * (i + 0.5))
+    yb = yf + lengths_n[0] - 0.016 + length(1)
+    sharp_after = set('FGACD')
+
+    def bar_at(x, y0, L, z):
+        box((W, L, T), (x, y0 + L / 2, z + T / 2), m=steel_bar, bevel=0.0028)
+        for f in (0.224, 0.776):
+            cyl(0.0032, 0.0012, (x, y0 + L * f, z + T + 0.0004), m=hole, verts=16)
+            cyl(0.0016, 0.004, (x, y0 + L * f, z + T + 0.0012), m=pin, verts=12)
+
+    # the naturals on their two rails
+    for i in range(n):
+        bar_at(xs[i], yf, lengths_n[i], zb)
+    for f in (0.224, 0.776):
+        a = Vector((xs[0] - step / 2, yf + lengths_n[0] * f, zb - 0.006))
+        b = Vector((xs[-1] + step / 2, yf + lengths_n[-1] * f, zb - 0.006))
+        rod(tuple(a - Vector((0, 0, 0.012))), tuple(b - Vector((0, 0, 0.012))), 0.009, rail_m)
+        bar([a, b], 0.014, 0.006, felt, across=(0, 0, 1), name='felt rail', bevel=0.002)
+    # the sharps on theirs, a step higher, their back ends along the case's back
+    zs = zb + 0.024
+    sx, sl = [], []
+    for i, c in enumerate(names[:-1]):
+        if c in sharp_after:
+            s = 12 * (i // 7) + semis[c] + 1
+            L = length(s)
+            x = xs[i] + step / 2
+            bar_at(x, yb - L, L, zs)
+            sx.append(x)
+            sl.append(L)
+    for f in (0.224, 0.776):
+        a = Vector((sx[0] - step, yb - sl[0] * f, zs - 0.006))
+        b = Vector((sx[-1] + step, yb - sl[-1] * f, zs - 0.006))
+        bar([a, b], 0.014, 0.006, felt, across=(0, 0, 1), name='felt rail', bevel=0.002)
+    # the case: its walls in black tolex with an aluminium edge, the felt-lined bed, the step under the
+    # sharps; the handle and two latches on its front; the lid open behind, lined in felt
+    X = step * n / 2 + 0.035
+    Y0, Y1 = yf - 0.03, yb + 0.03
+    D = Y1 - Y0
+    H = 0.085
+    box((2 * X, D, 0.02), (0, (Y0 + Y1) / 2, 0.01), m=tolex, bevel=0.004)
+    for x in (-X + 0.0075, X - 0.0075):
+        box((0.015, D, H), (x, (Y0 + Y1) / 2, H / 2), m=tolex, bevel=0.003)
+    for y in (Y0 + 0.0075, Y1 - 0.0075):
+        box((2 * X, 0.015, H), (0, y, H / 2), m=tolex, bevel=0.003)
+    box((2 * X - 0.03, D - 0.03, 0.04), (0, (Y0 + Y1) / 2, 0.04), m=bed)
+    ymid = yf + lengths_n[0] - 0.02
+    box((2 * X - 0.03, Y1 - 0.015 - ymid, 0.064), (0, (ymid + Y1 - 0.015) / 2, 0.05), m=bed, bevel=0.003)
+    for x in (-X, X):
+        box((0.004, D + 0.004, 0.006), (x, (Y0 + Y1) / 2, H - 0.001), m=alu)
+    for y in (Y0, Y1):
+        box((2 * X + 0.004, 0.004, 0.006), (0, y, H - 0.001), m=alu)
+    for x in (-0.22, 0.22):
+        box((0.03, 0.008, 0.04), (x, Y0 - 0.003, H - 0.025), m=alu, bevel=0.002)
+    tube([(-0.06, Y0 - 0.004, 0.045), (-0.055, Y0 - 0.03, 0.05), (0.055, Y0 - 0.03, 0.05), (0.06, Y0 - 0.004, 0.045)], 0.007, tolex, name='handle')
+    # (the lid's hinges on the back edge)
+    for x in (-0.24, 0.24):
+        box((0.04, 0.01, 0.02), (x, Y1 + 0.004, H - 0.008), m=alu, bevel=0.002)
+    # the mallets across the naturals: hard round heads on birch shafts, their handles toward the player
+    head = mat('mallet head', srgb('#6a1218'), rough=0.35, coat=0.4)
+    shaft = I.wood('mallet', '#e0c49a', '#ccac80', scale=14, axis='Z', coat=0.3, rough=0.4)
+    zt = zb + T
+    for hx, hy, ex, ey in ((0.05, 0.02, 0.22, -0.3), (0.115, 0.03, 0.27, -0.27)):
+        r = 0.0125
+        c = Vector((hx, hy, zt + r))
+        e = Vector((ex, ey, zt + 0.004))
+        sphere(r, tuple(c), head)
+        rod(tuple(c + (e - c).normalized() * r * 0.8), tuple(e), 0.0035, shaft)
+    reflections(top=0.75, bottom=0.08, horizon=0.1)
+    studio((0, 0.05, 0.1), key=420, spread=0.55)
+    area('soft', (0, -1.1, 1.5), (0, 0.05, 0.08), 140, 1.1)
+    camera((-0.31, -0.97, 1.02), (0.0, 0.03, 0.035), lens=50)
+
+
 SCENES = {
+    'glockenspiel': glockenspiel,
     'timpani': timpani,
     'snare-drum': snare_drum,
     'bass-drum': bass_drum,

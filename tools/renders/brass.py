@@ -560,8 +560,178 @@ def french_horn():
     studio(target, spread=0.7)
 
 
+def mesh_mat(name, color, pitch=0.0016):
+    """Woven wire mesh: metal with its weave as a fine crossed ripple, darker where it is seen square on
+    (through the holes to the dark inside) and brighter where it turns away (the wires overlap), as a
+    microphone's grille looks."""
+    m = mat(name, srgb(color), metallic=0.75, rough=0.5)
+    nt = m.node_tree
+    b = nt.nodes['Principled BSDF']
+    tc = nt.nodes.new('ShaderNodeTexCoord')
+    waves = []
+    for axis in ('X', 'Z'):
+        w = nt.nodes.new('ShaderNodeTexWave')
+        w.wave_type = 'BANDS'
+        w.bands_direction = axis
+        w.inputs['Scale'].default_value = 1.0 / pitch
+        nt.links.new(tc.outputs['Object'], w.inputs['Vector'])
+        waves.append(w)
+    mix = nt.nodes.new('ShaderNodeMath')
+    mix.operation = 'MULTIPLY'
+    nt.links.new(waves[0].outputs['Fac'], mix.inputs[0])
+    nt.links.new(waves[1].outputs['Fac'], mix.inputs[1])
+    bump = nt.nodes.new('ShaderNodeBump')
+    bump.inputs['Strength'].default_value = 0.7
+    bump.inputs['Distance'].default_value = 0.0004
+    nt.links.new(mix.outputs['Value'], bump.inputs['Height'])
+    nt.links.new(bump.outputs['Normal'], b.inputs['Normal'])
+    lw = nt.nodes.new('ShaderNodeLayerWeight')
+    lw.inputs['Blend'].default_value = 0.35
+    ramp = nt.nodes.new('ShaderNodeValToRGB')
+    ramp.color_ramp.elements[0].color = (*[c * 0.2 for c in srgb(color)], 1)
+    ramp.color_ramp.elements[1].position = 0.85
+    ramp.color_ramp.elements[1].color = (*srgb(color), 1)
+    nt.links.new(lw.outputs['Facing'], ramp.inputs['Fac'])
+    shade = nt.nodes.new('ShaderNodeMixRGB')
+    shade.blend_type = 'MULTIPLY'
+    shade.inputs['Fac'].default_value = 0.7
+    nt.links.new(ramp.outputs['Color'], shade.inputs['Color1'])
+    nt.links.new(mix.outputs['Value'], shade.inputs['Color2'])
+    nt.links.new(shade.outputs['Color'], b.inputs['Base Color'])
+    return m
+
+
+def mic():
+    """A large-diaphragm studio condenser microphone for voices, laid out from measured pictures of real
+    ones (its proportions, the elastic mount, the pop filter, the boom stand), its design our own: a
+    slim dark body with a satin ring under a woven-mesh head, rounded at its top edge, upright in an
+    elastic spider mount at the end of a boom. The boom runs back from the mount to its clutch on the
+    stand's pole, a pop filter stands before the mic's front on a gooseneck clamped to the boom, and
+    the cable runs from the connector under the mic, in a loose loop, back along the boom and down the
+    pole."""
+    paint = mat('mic body', srgb('#17181a'), rough=0.42, coat=0.12)
+    trim = mat('trim', srgb('#c9ccd0'), metallic=1.0, rough=0.22)
+    head = mesh_mat('headbasket', '#c8cbce')
+    inner = mat('inner', srgb('#101011'), rough=0.6)
+    black = mat('black metal', srgb('#161616'), rough=0.32, coat=0.2)
+    rubber = mat('rubber', srgb('#0e0e0e'), rough=0.7, spec=0.3)
+    cord = mat('elastic', srgb('#1a1a1a'), rough=0.85)
+    gauze = mat('pop mesh', srgb('#26262a'), rough=0.6)
+    gauze.node_tree.nodes['Principled BSDF'].inputs['Alpha'].default_value = 0.26
+    gauze.blend_method = 'BLEND'
+    cable = mat('cable', srgb('#121212'), rough=0.55, coat=0.1)
+    up = Vector((0, 0, 1))
+    cam_dir = Vector((math.sin(R(10)), -math.cos(R(10)), 0))
+    # the mic's front faces 45 degrees to our left of the camera: toward the singer, the pop filter before it
+    F = Matrix.Rotation(R(-45), 3, 'Z') @ cam_dir
+    B = -F
+    SIDE = Vector((-F.y, F.x, 0))
+    if SIDE.dot(cam_dir) < 0:
+        SIDE = -SIDE
+
+    # the boom: from under the mount back and away to its clutch on the pole
+    E = B * 0.085 + up * 1.488
+    D = (B + up * -0.42).normalized()
+    C = E + D * 0.42
+    P = Vector((-D.y, D.x, 0)).normalized()
+    if P.dot(cam_dir) < 0:
+        P = -P
+    # (the stand's pole and the cable down it first: the camera frames what is above them)
+    rod(C - up * 0.03, Vector((C.x, C.y, 0.0)), 0.0125, black)
+    tube([C + D * 0.03 - up * 0.02, C + D * 0.03 - up * 0.08, C + Vector((0.004, 0.012, -0.3)), Vector((C.x + 0.01, C.y + 0.02, 0.2))], 0.0032, cable, name='cable down')
+    before = set(bpy.data.objects)
+    rod(C, C + D * 0.2, 0.0115, black)
+    cyl(0.0135, 0.035, C + D * 0.2, aim(D), rubber, verts=32)
+
+    # the microphone: its body tapering a little toward the connector, the ring, the head
+    Z_HEAD, Z_RING, Z_BODY = 1.592, 1.578, 1.46
+    lathe([(0.0, Z_BODY - 0.016), (0.0175, Z_BODY - 0.016), (0.021, Z_BODY - 0.012), (0.023, Z_BODY - 0.006),
+           (0.0232, Z_BODY), (0.024, Z_BODY + 0.06), (0.0245, Z_RING - 0.002), (0.0245, Z_RING)], paint, segments=96, name='body')
+    lathe([(0.0244, Z_RING), (0.0284, Z_RING + 0.001), (0.0286, Z_HEAD - 0.001), (0.0272, Z_HEAD)], trim, segments=96, name='ring')
+    # the head: upright sides, its top edge rounded and its top nearly flat
+    hp = [(0.0278, Z_HEAD), (0.028, Z_HEAD + 0.04)]
+    hp += [(0.016 + 0.012 * math.cos(R(a)), Z_HEAD + 0.04 + 0.022 * math.sin(R(a))) for a in range(10, 91, 10)]
+    hp += [(0.008, Z_HEAD + 0.0635), (0.0, Z_HEAD + 0.064)]
+    lathe(hp, head, segments=128, name='headbasket')
+    # (the inner basket dark behind the mesh, and the mesh's frame: a band round its foot)
+    cyl(0.025, 0.056, up * (Z_HEAD + 0.03), m=inner, verts=64)
+    torus(0.0279, 0.0012, up * (Z_HEAD + 0.003), m=trim)
+    # the connector under it and the cable's plug: its latch ring, its barrel, the boot
+    lathe([(0.0108, 0.0), (0.0108, 0.044), (0.0104, 0.047), (0.0098, 0.049)], black, loc=up * (Z_BODY - 0.065), name='plug')
+    cyl(0.0112, 0.006, up * (Z_BODY - 0.02), m=trim, verts=40)
+    lathe([(0.0035, -0.035), (0.0045, -0.02), (0.0075, -0.006), (0.0098, 0.0)], rubber, loc=up * (Z_BODY - 0.065), name='boot')
+
+    # the elastic mount: two outer rings joined by struts round the back and sides, two small rings
+    # clasping the body, crossed elastic cords between them, arms back to the swivel and its knob
+    Z_LO, Z_HI = 1.474, 1.566
+    for z in (Z_LO, Z_HI):
+        torus(0.05, 0.0026, up * z, m=black)
+        torus(0.0262, 0.0022, up * (z + (0.008 if z == Z_LO else -0.008)), m=black)
+    # (none across the front: it stays open to the voice)
+    for a in (-75, 0, 75):
+        d = Matrix.Rotation(R(a), 3, 'Z') @ B
+        tube([d * 0.05 + up * Z_LO, d * 0.056 + up * (Z_LO + 0.03), d * 0.056 + up * (Z_HI - 0.03), d * 0.05 + up * Z_HI], 0.0024, black, name='strut')
+    # (at each ring the elastic is laced in a zigzag star from the outer ring in to the small one; across
+    # the sides it crosses between the levels)
+    for z_out, z_in in ((Z_LO, Z_LO + 0.008), (Z_HI, Z_HI - 0.008)):
+        for k in range(10):
+            a, b = Matrix.Rotation(R(36 * k), 3, 'Z') @ B, Matrix.Rotation(R(36 * k + 18), 3, 'Z') @ B
+            tube([a * 0.049 + up * z_out, b * 0.0275 + up * z_in], 0.0011, cord, name='cord')
+            tube([b * 0.0275 + up * z_in, Matrix.Rotation(R(36), 3, 'Z') @ a * 0.049 + up * z_out], 0.0011, cord, name='cord')
+    for a in (80, 100, 260, 280):
+        d = Matrix.Rotation(R(a), 3, 'Z') @ B
+        for z_out, z_in in ((Z_HI, Z_LO + 0.008), (Z_LO, Z_HI - 0.008)):
+            tube([d * 0.049 + up * z_out, d * 0.0275 + up * z_in], 0.0011, cord, name='cord')
+    hinge = B * 0.075 + up * 1.52
+    tube([B * 0.05 + up * Z_HI, B * 0.064 + up * 1.546, hinge + up * 0.008], 0.0032, black, name='arm')
+    tube([B * 0.05 + up * Z_LO, B * 0.064 + up * 1.494, hinge - up * 0.008], 0.0032, black, name='arm')
+    box((0.02, 0.016, 0.026), hinge, (0, 0, math.atan2(B.y, B.x)), black, bevel=0.003)
+    cyl(0.013, 0.011, hinge + SIDE * 0.015, aim(SIDE), black, verts=12)
+    cyl(0.006, 0.008, hinge + SIDE * 0.0095, aim(SIDE), black, verts=24)
+    rod(hinge - up * 0.01, E + D * 0.01, 0.0065, black)
+
+    # the boom up to the clutch: its thin end, the locking collar, the sleeve
+    L1 = 0.16
+    rod(E, E + D * L1, 0.0082, black)
+    cyl(0.0135, 0.022, E + D * L1, aim(D), black, verts=32)
+    rod(E + D * L1, C, 0.0105, black)
+    # the clutch: a sleeve round the boom on a pivot across it, its T-handle toward us
+    cyl(0.0165, 0.07, C, aim(D), black, verts=40)
+    cyl(0.02, 0.05, C - up * 0.026, aim(P), black, verts=40)
+    rod(C - up * 0.026 + P * 0.025, C - up * 0.026 + P * 0.05, 0.0045, black)
+    rod(C - up * 0.026 + P * 0.05 - up * 0.025, C - up * 0.026 + P * 0.05 + up * 0.025, 0.006, rubber)
+    cyl(0.016, 0.05, C - up * 0.06, m=black, verts=40)
+
+    # the pop filter: a thin round frame, two layers of gauze, its clamp at the foot, and the gooseneck
+    # round to it from a clamp on the boom
+    pc = up * 1.622 + F * 0.105
+    rot = aim(F)
+    torus(0.0765, 0.0038, pc, rot, black)
+    for off in (-0.003, 0.003):
+        cyl(0.075, 0.0006, pc + F * off, rot, gauze, verts=96)
+    foot = pc - up * 0.084
+    box((0.016, 0.014, 0.018), foot, (0, 0, math.atan2(F.y, F.x)), black, bevel=0.003)
+    clamp = E + D * 0.09 - up * 0.002
+    box((0.026, 0.026, 0.032), clamp, (0, 0, math.atan2(D.y, D.x)), black, bevel=0.004)
+    cyl(0.008, 0.012, clamp + P * 0.019, aim(P), rubber, verts=24)
+    low = (clamp + foot) / 2 - up * 0.07 + SIDE * 0.03
+    tube([clamp - up * 0.016, clamp - up * 0.05 + SIDE * 0.01, low, foot - up * 0.05 + SIDE * 0.005, foot - up * 0.008], 0.0045, black, name='gooseneck')
+
+    # the cable from the plug: down in a loose loop and back up to the boom, clipped along under it
+    a0 = up * (Z_BODY - 0.1)
+    on_boom = lambda t: E + D * t - up * 0.016
+    tube([a0, a0 - up * 0.03 + B * 0.005, a0 - up * 0.06 + B * 0.04 + SIDE * 0.01, on_boom(0.1) - up * 0.06, on_boom(0.15) - up * 0.005,
+          on_boom(0.22), on_boom(0.33), C + D * 0.03 - up * 0.02], 0.0032, cable, name='cable')
+    for t in (0.2, 0.32):
+        torus(0.0125, 0.0025, E + D * t - up * 0.004, aim(D), rubber)
+
+    cam, target = frame(before, lens=85, fill=0.84, elev=8, side=10, dist=2.0)
+    studio(target, spread=0.45, key=420)
+    area('soft', target + Vector((0.3, -1.2, 1.2)), target, 160, 1.2)
+
 SCENES = {
     'french-horn': french_horn,
+    'mic': mic,
     'trombone': trombone,
     'tuba': tuba,
 }

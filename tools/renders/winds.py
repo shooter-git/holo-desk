@@ -12,8 +12,8 @@ import bpy
 from mathutils import Vector
 
 sys.path.insert(0, os.path.dirname(__file__))
-from common import (area, box, camera, cone, cyl, floor_catcher, lathe, mat, outline, render, reset, rod, sphere,
-                    srgb, studio, torus, tube)
+from common import (box, camera, cyl, floor_catcher, keyboard, lathe, mat, render, reset, rod, sphere, srgb, studio,
+                    torus, tube)
 import instruments as I
 
 R = math.radians
@@ -263,14 +263,16 @@ def drill(body, cutters):
         c.visible_shadow = False
 
 
-def ebony_mat(name='grenadilla', light='#1d1a18', dark='#0b0a09', coat=0.22, rough=0.38):
-    """A turned wood (near-black grenadilla unless given other tones): its grain fine streaks along the
-    body (local Z, the lathe's axis), faint under a satin polish."""
+def ebony_mat(name='grenadilla', light='#1d1a18', dark='#0b0a09', coat=0.22, rough=0.38, axis='Z', coat_rough=None):
+    """A wood (near-black grenadilla unless given other tones): its grain fine streaks along `axis` in the
+    object's own space (Z, a lathe's axis, by default), faint under a satin polish."""
     m = mat(name, srgb(light), rough=rough, coat=coat)
     nt = m.node_tree
+    if coat_rough is not None:
+        nt.nodes['Principled BSDF'].inputs['Coat Roughness'].default_value = coat_rough
     tc = nt.nodes.new('ShaderNodeTexCoord')
     mp = nt.nodes.new('ShaderNodeMapping')
-    mp.inputs['Scale'].default_value = (90.0, 90.0, 2.0)
+    mp.inputs['Scale'].default_value = {'X': (2.0, 90.0, 90.0), 'Y': (90.0, 2.0, 90.0), 'Z': (90.0, 90.0, 2.0)}[axis]
     nt.links.new(tc.outputs['Object'], mp.inputs['Vector'])
     noise = nt.nodes.new('ShaderNodeTexNoise')
     noise.inputs['Scale'].default_value = 6.0
@@ -1366,12 +1368,240 @@ def ocarina():
     d = 0.53
     camera((0.0, -d * math.cos(el), Z0 + d * math.sin(el)), (-0.004, -0.014, Z0 + 0.002), lens=85)
 
+# ---- harmonium ----
+
+def harmonium():
+    """A hand-pumped harmonium on the floor in three-quarter view, after photos of a real one (56 cm wide,
+    its keyboard 39 keys from C, 3 1/4 octaves). A wooden box on a plinth: its keys set into the top at the
+    front between two cheeks, a rail behind them, then the lid with its sound slots and an inlaid border;
+    on the front, a narrow strip with the drone stops' small knobs, a hinge, and the flap below with the
+    main stops' knobs. At the back the hand bellows, hinged at the bottom and drawn a little open, its
+    cloth folded in pleats between the box and its back board, a strap on the board for the hand; a drop
+    handle on each side."""
+    import bmesh
+    W, D = 0.56, 0.30
+    teak = ebony_mat('teak', light='#7d5233', dark='#5c3a22', coat=0.2, rough=0.45, axis='X', coat_rough=0.3)
+    teak_v = ebony_mat('teak end', light='#785032', dark='#5a3921', coat=0.2, rough=0.45, axis='Z', coat_rough=0.3)
+    inlay_l = mat('inlay light', srgb('#e2c88f'), rough=0.5)
+    inlay_d = mat('inlay dark', srgb('#3a2414'), rough=0.5)
+    dark = mat('slot', srgb('#0d0907'), rough=0.9)
+    keys_w = mat('keys', srgb('#eeebe4'), rough=0.3, coat=0.3)
+    keys_b = mat('sharps', srgb('#0c0c0c'), rough=0.42, coat=0.0, spec=0.35)
+    metal = silver_mat()
+    cloth = mat('bellows cloth', srgb('#34507e'), rough=0.85)
+    from common import add_bump
+    add_bump(cloth, scale=600, strength=0.2)
+    leather = mat('strap', srgb('#4a2c18'), rough=0.7)
+    cap = mat('knob cap', srgb('#6a1e1e'), rough=0.35, coat=0.4)
+
+    with Built() as b:
+        Y0, Y1 = -D / 2, D / 2   # front and back faces
+        # the plinth and the box: its lower flap and the strip over it, the sides
+        box((W + 0.014, D + 0.012, 0.022), (0, 0, 0.011), m=teak, bevel=0.004)
+        box((W, D, 0.153), (0, 0, 0.022 + 0.0765), m=teak, bevel=0.002)
+        box((W - 0.03, 0.006, 0.088), (0, Y0 - 0.002, 0.08), m=teak, bevel=0.0015)
+        box((W - 0.03, 0.006, 0.042), (0, Y0 - 0.002, 0.152), m=teak, bevel=0.0015)
+        rod((-W / 2 + 0.02, Y0 - 0.006, 0.1275), (W / 2 - 0.02, Y0 - 0.006, 0.1275), 0.0018, metal)
+        # (inlaid lines along the strip: light between dark)
+        for z, m_ in ((0.1395, inlay_d), (0.1415, inlay_l), (0.1435, inlay_d), (0.1665, inlay_d), (0.1685, inlay_l), (0.1705, inlay_d)):
+            box((W - 0.05, 0.0012, 0.0016), (0, Y0 - 0.0052, z), m=m_)
+        # the drone stops' small knobs on the strip (to the left), the main stops on the flap below
+        def knob(x, z, r, length):
+            rod((x, Y0 - 0.004, z), (x, Y0 - 0.004 - length, z), r * 0.35, metal)
+            lathe([(0.0, 0.0), (r * 0.8, 0.0005), (r, 0.003), (r, 0.006), (r * 0.85, 0.009), (0.0, 0.0095)], metal,
+                  loc=(x, Y0 - 0.004 - length, z), rot=(R(90), 0, 0), name='knob')
+            cyl(r * 0.62, 0.0015, (x, Y0 - 0.004 - length - 0.0094, z), (R(90), 0, 0), cap, verts=32)
+
+        for x in (-0.15, -0.1, -0.05, 0.0):
+            knob(x, 0.155, 0.0078, 0.01)
+        for x in (-0.18, -0.09, 0.0, 0.09, 0.18):
+            knob(x, 0.082, 0.0115, 0.014)
+
+        # the keyboard set into the top at the front: 23 white keys from C (39 keys), cheeks either side
+        kw = 0.0222 * 23
+        box((W - 0.02, 0.135, 0.012), (0, Y0 + 0.0675 + 0.004, 0.169), m=teak)
+        keyboard(-kw / 2, Y0 + 0.006, 0.183, kw, 23, keys_w, keys_b, start='C', depth=0.122)
+        for sx in (-1, 1):
+            box((0.018, 0.13, 0.03), (sx * (kw / 2 + 0.009), Y0 + 0.068, 0.181), m=teak_v, bevel=0.002)
+        # the rail behind the keys and the lid over the rest of the top, its sound slots and inlaid border
+        box((W, 0.016, 0.03), (0, Y0 + 0.136, 0.19), m=teak, bevel=0.002)
+        lid = box((W, D - 0.144, 0.022), (0, Y0 + 0.144 + (D - 0.144) / 2, 0.186), m=teak, bevel=0.003)
+        box((W - 0.06, D - 0.2, 0.004), (0, Y0 + 0.144 + (D - 0.144) / 2, 0.1945), m=dark)
+        cutters = []
+        lid_c = Y0 + 0.144 + (D - 0.144) / 2
+        for sx in (-1, 1):
+            for k in range(3):
+                c = box((0.13, 0.008, 0.06), (sx * 0.15, lid_c - 0.032 + k * 0.032, 0.2), m=dark, bevel=0.0035)
+                cutters.append(c)
+        for k in range(8):
+            a = 2 * math.pi * k / 8
+            cutters.append(cyl(0.006, 0.06, (0.034 * math.cos(a), lid_c + 0.034 * math.sin(a), 0.2), m=dark, verts=24))
+        cutters.append(cyl(0.01, 0.06, (0, lid_c, 0.2), m=dark, verts=32))
+        drill(lid, cutters)
+        for b_ in lid.modifiers:
+            if b_.type == 'BOOLEAN':
+                b_.material_mode = 'TRANSFER'
+        bw, bd = W - 0.05, D - 0.18
+        for (w_, d_, m_) in ((bw, bd, inlay_d), (bw - 0.004, bd - 0.004, inlay_l), (bw - 0.008, bd - 0.008, inlay_d)):
+            for sy in (-1, 1):
+                box((w_, 0.0015, 0.0008), (0, lid_c + sy * d_ / 2, 0.1972), m=m_)
+            for sx in (-1, 1):
+                box((0.0015, d_, 0.0008), (sx * w_ / 2, lid_c, 0.1972), m=m_)
+        # metal corners on the top and drop handles on the sides
+        for sx in (-1, 1):
+            for sy in (-1, 1):
+                box((0.022, 0.022, 0.0012), (sx * (W / 2 - 0.011), sy * (D / 2 - 0.011), 0.1755), m=metal)
+            for y in (-0.025, 0.025):
+                box((0.0015, 0.018, 0.026), (sx * (W / 2 + 0.0008), y, 0.13), m=metal, bevel=0.0005)
+            # (a half ring hanging below its two plates)
+            arc = [(sx * (W / 2 + 0.004), 0.025 * math.cos(R(a)), 0.13 - 0.025 * math.sin(R(a))) for a in range(0, 181, 15)]
+            tube(arc, 0.0025, metal, name='handle')
+
+        # the bellows at the back: hinged along the bottom, drawn open, its cloth in pleats to the back board
+        alpha = R(26)
+        hz, Hb, Wb = 0.03, 0.17, W - 0.02
+        N = 7
+        me = bpy.data.meshes.new('bellows')
+        bm = bmesh.new()
+        secs = []
+        for k in range(2 * N + 1):
+            th = alpha * k / (2 * N)
+            inward = k % 2 == 1
+            r = Hb - (0.012 if inward else 0.0)
+            w = Wb / 2 - (0.012 if inward else 0.0)
+            pts = []
+            for (xx, rr) in ((-w, 0.0), (-w, r), (w, r), (w, 0.0)):
+                pts.append(bm.verts.new((xx, Y1 + 0.002 + rr * math.sin(th), hz + rr * math.cos(th))))
+            secs.append(pts)
+        for a_, c_ in zip(secs, secs[1:]):
+            for j in range(3):
+                bm.faces.new((a_[j], a_[j + 1], c_[j + 1], c_[j]))
+        bm.to_mesh(me)
+        bm.free()
+        bel = bpy.data.objects.new('bellows', me)
+        bpy.context.collection.objects.link(bel)
+        bel.data.materials.append(cloth)
+        sol = bel.modifiers.new('cloth', 'SOLIDIFY')
+        sol.thickness = 0.0012
+        board = box((W, 0.012, Hb + 0.012), (0, 0, 0), m=teak_v, bevel=0.002)
+        board.rotation_euler = (alpha, 0, 0)
+        board.location = Vector((0, Y1 + 0.008, hz)) + Vector((0, math.sin(alpha), math.cos(alpha))) * ((Hb + 0.012) / 2) + Vector((0, math.cos(alpha), -math.sin(alpha))) * 0.0
+        # the strap on the back board for the left hand, and its two studs
+        top = Vector((0, Y1 + 0.016, hz)) + Vector((0, math.sin(alpha), math.cos(alpha))) * (Hb * 0.72)
+        st = box((0.07, 0.004, 0.022), tuple(top + Vector((-0.17, 0.004, 0))), m=leather, bevel=0.0015)
+        st.rotation_euler = (alpha, 0, 0)
+        for dx in (-0.2, -0.14):
+            sphere(0.003, tuple(top + Vector((dx, 0.007, 0))), metal)
+        # the hinge along the bottom of the back
+        rod((-W / 2 + 0.01, Y1 + 0.006, hz - 0.004), (W / 2 - 0.01, Y1 + 0.006, hz - 0.004), 0.0022, metal)
+
+    root = b.root
+    root.rotation_euler = (0, 0, R(float(os.environ.get('HM_YAW', '-42'))))
+    studio_world(top=0.4, below=0.32, horizon=0.12)
+    # (no strong light behind it: on a box's flat top seen from the front it spreads a pale sheen)
+    studio((0, 0.0, 0.12), spread=0.55, key=320, fill=120, rim=25)
+    el = R(float(os.environ.get('HM_EL', '36')))
+    d = 1.58
+    camera((0.0, -d * math.cos(el), 0.1 + d * math.sin(el)), (0.01, 0.03, 0.06), lens=50)
+
+
+# ---- pipes: a wooden folk flute and a whistle ----
+
+def pipes():
+    """A wooden folk flute and a tin whistle lying side by side on the floor, diagonally across it, their
+    holes up; after photos of real ones (the flute 60 cm long, the whistle 30 cm). The flute is keyless:
+    its head with the end cap and the embouchure hole, metal ferrules where its joints meet and at the
+    foot, six finger holes in two groups of three, the bore narrowing a little toward the foot. The
+    whistle is a brass tube with six finger holes, open at the bottom, and a plastic fipple head: the
+    windway a slot in its mouthpiece, the window cut in its top with the labium's bevel."""
+    wood = ebony_mat('flute wood', light='#5a3726', dark='#3c2416', coat=0.45, rough=0.32, axis='Z', coat_rough=0.15)
+    silver = mat('ferrule', srgb('#d9d9d6'), metallic=1.0, rough=0.2)
+    brass = mat('brass tube', srgb('#d6b560'), metallic=1.0, rough=0.24)
+    plastic = mat('fipple head', srgb('#1e382d'), rough=0.38, coat=0.2)
+    dark = mat('bore', srgb('#0c0906'), rough=0.9)
+    bevel = mat('labium', srgb('#2c4b3e'), rough=0.4)
+    up = Vector((0, 0, 1))
+
+    def turned(profile, m, x0=0.0, wall=0.0015, name='part'):
+        """A part turned round the x axis: (radius, x) in metres from its own end."""
+        return shell(lathe([(r, x - x0) for r, x in profile], m, loc=(x0, 0, 0), rot=(0, R(90), 0), name=name), wall)
+
+    def holes(body, spots, depth=0.02):
+        """Finger holes down through a body's top at (x, radius along, radius across)."""
+        cs = []
+        for x, ra, rc in spots:
+            c = cyl(1.0, 1.0, (x, 0, 0.012), m=dark, verts=40)
+            c.scale = (ra, rc, depth)
+            cs.append(c)
+        drill(body, cs)
+        for md in body.modifiers:
+            if md.type == 'BOOLEAN':
+                md.material_mode = 'TRANSFER'
+
+    # the flute: head end at x=0, foot at 0.6
+    with Built() as fl:
+        F_R = [(0.0125, 0.012), (0.0123, 0.178), (0.0124, 0.188), (0.0124, 0.243), (0.0121, 0.253), (0.0116, 0.4), (0.0113, 0.497),
+               (0.0111, 0.507), (0.0108, 0.594)]
+        body = turned(F_R, wood, x0=0.012, wall=0.003, name='flute')
+        shell(lathe([(0.0, 0.0), (0.006, 0.0002), (0.0118, 0.001), (0.0125, 0.003), (0.0125, 0.0125)], wood, loc=(0.0, 0, 0),
+                    rot=(0, R(90), 0), name='head cap'), 0)
+        for x0, x1, r in ((0.0015, 0.0125, 0.0134), (0.178, 0.188, 0.0136), (0.243, 0.253, 0.0135), (0.497, 0.507, 0.0127),
+                          (0.5935, 0.6, 0.0122)):
+            turned([(r - 0.0012, x0), (r, x0 + 0.0008), (r, x1 - 0.0008), (r - 0.0012, x1)], silver, wall=0.0012, name='ferrule')
+        # the embouchure (an oval along the flute) and the six finger holes, of slightly different sizes
+        holes(body, [(0.08, 0.0055, 0.0047), (0.307, 0.0040, 0.0040), (0.343, 0.0046, 0.0046), (0.372, 0.0042, 0.0042),
+                     (0.428, 0.0044, 0.0044), (0.452, 0.0048, 0.0048), (0.481, 0.0039, 0.0039)])
+        # (a dark plug just inside the open foot)
+        cyl(0.0077, 0.002, (0.596, 0, 0), (0, R(90), 0), dark, verts=32)
+
+    # the whistle: open bottom end at x=0, its mouthpiece at 0.3
+    with Built() as wh:
+        tube_ = turned([(0.0064, 0.0), (0.0064, 0.216)], brass, wall=0.0005, name='whistle')
+        holes(tube_, [(0.031, 0.0030, 0.0030), (0.051, 0.0036, 0.0036), (0.068, 0.0032, 0.0032), (0.089, 0.0034, 0.0034),
+                      (0.109, 0.0036, 0.0036), (0.129, 0.0030, 0.0030)])
+        head = turned([(0.0066, 0.212), (0.0082, 0.2135), (0.0085, 0.219), (0.0085, 0.282), (0.0081, 0.291), (0.0073, 0.297),
+                       (0.0062, 0.3), (0.0, 0.3001)], plastic, wall=0.0, name='fipple head')
+        # the window across the top, its labium edge on the far side and a bevel running up from it; the windway
+        cs = [box((0.0058, 0.0068, 0.02), (0.264, 0, 0.0085), m=dark)]
+        bev = box((0.012, 0.0068, 0.01), (0, 0, 0), m=bevel)
+        b_ = R(16)
+        edge = Vector((0.264 - 0.0029, 0, 0.0085 - 0.0011))
+        ax = Vector((-math.cos(b_), 0, math.sin(b_)))
+        nz = Vector((math.sin(b_), 0, math.cos(b_)))
+        bev.location = edge + ax * 0.006 + nz * 0.005
+        bev.rotation_euler = (0, -b_, 0)
+        cs.append(bev)
+        slot = box((0.02, 0.0062, 0.0012), (0.3, 0, 0.0028), m=dark)
+        cs.append(slot)
+        drill(head, cs)
+        for md in head.modifiers:
+            if md.type == 'BOOLEAN':
+                md.material_mode = 'TRANSFER'
+
+    # laid side by side on the floor, diagonally: the flute behind, the whistle before it, mouthpieces to our left
+    yaw = R(float(os.environ.get('PP_YAW', '24')))
+    fc = Vector((0.0, 0.035, 0.0136))
+    fl.root.location = fc - Vector((math.cos(yaw), math.sin(yaw), 0)) * 0.3
+    fl.root.rotation_euler = (R(8), 0, yaw)
+    wy = yaw + R(3)
+    wc = Vector((0.03, -0.06, 0.0074))
+    wh.root.location = wc + Vector((math.cos(wy), math.sin(wy), 0)) * 0.15
+    wh.root.rotation_euler = (R(-8), R(-0.4), wy + math.pi)
+    studio_world(top=0.55, below=0.45)
+    studio((0, 0, 0.01), spread=0.5, key=300, fill=100, rim=60)
+    el = R(float(os.environ.get('PP_EL', '42')))
+    d = 0.93
+    camera((0.0, -d * math.cos(el), d * math.sin(el)), (-0.012, 0.012, 0.0), lens=50)
+
+
 SCENES = {
     'flute': flute,
     'clarinet': clarinet,
     'oboe': oboe,
     'bassoon': bassoon,
     'ocarina': ocarina,
+    'harmonium': harmonium,
+    'pipes': pipes,
 }
 
 if __name__ == '__main__':

@@ -6,14 +6,9 @@ cd "$(dirname "$0")"
 OUT=../../apps/web/src/ui/renders
 S=${SAMPLES:-256}
 blender -b --factory-startup -P drum_kit.py -- "$OUT/drum-kit.webp" "$S"
-blender -b --factory-startup -P grand_piano.py -- "$OUT/grand-piano.webp" "$S"
 blender -b --factory-startup -P knobs.py -- "$OUT" "$S"
 blender -b --factory-startup -P parts.py -- "$OUT" "$S"
-for name in ep-tine ep-reed ep-clav organ mono-synth fm-synth poly-dark poly-silver poly-light poly-black \
-  harmonium drum-machine guitar bass koto pipes trumpet sax glockenspiel mic gong choir; do
-  blender -b --factory-startup -P instruments.py -- "$name" "$OUT/$name.webp" "$S"
-done
-# the sampled instruments' own pictures, a module for each kind (each laid out from a measured photo of a real one)
+# the instruments, a module for each kind (each laid out from a measured photo of a real one)
 scenes() {
   module=$1
   shift
@@ -21,9 +16,11 @@ scenes() {
     blender -b --factory-startup -P "$module.py" -- "$name" "$OUT/$name.webp" "$S"
   done
 }
-scenes strings violin cello double-bass erhu electric-guitar harp
-scenes winds flute clarinet oboe bassoon ocarina
-scenes brass french-horn trombone tuba
-scenes keys upright-piano accordion marimba vibraphone
-scenes percussion timpani snare-drum bass-drum congas tabla hand-percussion
-scenes world gamelan bonang singing-bowl angklung khaen steel-pan
+scenes instruments trumpet sax
+scenes synths poly-dark poly-silver poly-light poly-black mono-synth fm-synth drum-machine
+scenes keys grand-piano upright-piano ep-tine ep-reed ep-clav organ accordion marimba vibraphone
+scenes strings violin cello double-bass erhu guitar bass electric-guitar harp
+scenes winds flute clarinet oboe bassoon ocarina harmonium pipes
+scenes brass french-horn trombone tuba mic
+scenes percussion timpani snare-drum bass-drum congas tabla hand-percussion glockenspiel
+scenes world gamelan bonang singing-bowl angklung khaen steel-pan koto gong choir

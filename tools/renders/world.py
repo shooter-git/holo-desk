@@ -31,7 +31,7 @@ def frame(fill=0.85, w=1120, h=630):
     deps = bpy.context.evaluated_depsgraph_get()
     pts = []
     for o in scene.objects:
-        if o.type not in ('MESH', 'CURVE') or o.is_shadow_catcher:
+        if o.type not in ('MESH', 'CURVE') or o.is_shadow_catcher or o.hide_render:
             continue
         eo = o.evaluated_get(deps)
         me = eo.to_mesh()
@@ -478,6 +478,32 @@ def bowl_bronze():
     return m
 
 
+def brocade(name, ground, thread, scale=60):
+    """Brocade: a ground woven with roundels in a brighter thread, each a ring round a dot."""
+    m = mat(name, srgb(ground), rough=0.7, spec=0.35)
+    nt = m.node_tree
+    b = nt.nodes['Principled BSDF']
+    tc = nt.nodes.new('ShaderNodeTexCoord')
+    vor = nt.nodes.new('ShaderNodeTexVoronoi')
+    vor.inputs['Scale'].default_value = scale
+    vor.inputs['Randomness'].default_value = 0.35
+    nt.links.new(tc.outputs['Object'], vor.inputs['Vector'])
+    ramp = nt.nodes.new('ShaderNodeValToRGB')
+    ramp.color_ramp.interpolation = 'CONSTANT'
+    ramp.color_ramp.elements[0].color = (*srgb(thread), 1)
+    ramp.color_ramp.elements[1].position = 0.6
+    ramp.color_ramp.elements[1].color = (*srgb(ground), 1)
+    for pos, c in ((0.12, ground), (0.26, thread), (0.34, ground)):
+        ramp.color_ramp.elements.new(pos).color = (*srgb(c), 1)
+    nt.links.new(vor.outputs['Distance'], ramp.inputs['Fac'])
+    nt.links.new(ramp.outputs['Color'], b.inputs['Base Color'])
+    bump = nt.nodes.new('ShaderNodeBump')
+    bump.inputs['Strength'].default_value = 0.25
+    nt.links.new(ramp.outputs['Color'], bump.inputs['Height'])
+    nt.links.new(bump.outputs['Normal'], b.inputs['Normal'])
+    return m
+
+
 def velvet(name, color, sheen):
     """Velvet: a deep matte colour with a soft sheen of a lighter one where it turns away, a fine weave."""
     m = mat(name, srgb(color), rough=0.9, spec=0.2)
@@ -858,6 +884,511 @@ def CH():
     return I.CHROME
 
 
+def gong_bronze():
+    """A big gong's bronze: dark and hammered over its face and flange, the boss worn bright where it is
+    struck."""
+    m = bpy.data.materials.new('gong bronze')
+    m.use_nodes = True
+    nt = m.node_tree
+    b = nt.nodes['Principled BSDF']
+    b.inputs['Metallic'].default_value = 1.0
+    tc = nt.nodes.new('ShaderNodeTexCoord')
+    sep = nt.nodes.new('ShaderNodeSeparateXYZ')
+    nt.links.new(tc.outputs['Object'], sep.inputs['Vector'])
+    # (its radius from the axis, in metres: the boss within 9 cm)
+    rad = nt.nodes.new('ShaderNodeVectorMath')
+    rad.operation = 'LENGTH'
+    comb = nt.nodes.new('ShaderNodeCombineXYZ')
+    nt.links.new(sep.outputs['X'], comb.inputs['X'])
+    nt.links.new(sep.outputs['Y'], comb.inputs['Y'])
+    nt.links.new(comb.outputs['Vector'], rad.inputs[0])
+    noise = nt.nodes.new('ShaderNodeTexNoise')
+    noise.inputs['Scale'].default_value = 7
+    noise.inputs['Detail'].default_value = 5
+    nt.links.new(tc.outputs['Object'], noise.inputs['Vector'])
+    ramp = nt.nodes.new('ShaderNodeValToRGB')
+    ramp.color_ramp.elements[0].position = 0.0
+    ramp.color_ramp.elements[0].color = (*srgb('#c9a564'), 1)
+    ramp.color_ramp.elements[1].position = 1.0
+    ramp.color_ramp.elements[1].color = (*srgb('#76582e'), 1)
+    e = ramp.color_ramp.elements.new(0.2)
+    e.color = (*srgb('#b89050'), 1)
+    e = ramp.color_ramp.elements.new(0.26)
+    e.color = (*srgb('#9a7640'), 1)
+    mr = nt.nodes.new('ShaderNodeMapRange')
+    mr.inputs['From Min'].default_value = 0.0
+    mr.inputs['From Max'].default_value = 0.42
+    nt.links.new(rad.outputs['Value'], mr.inputs['Value'])
+    # (patches of darker patina over it)
+    add = nt.nodes.new('ShaderNodeMath')
+    add.operation = 'MULTIPLY_ADD'
+    add.inputs[1].default_value = 0.25
+    nt.links.new(noise.outputs['Fac'], add.inputs[0])
+    nt.links.new(mr.outputs['Result'], add.inputs[2])
+    nt.links.new(add.outputs['Value'], ramp.inputs['Fac'])
+    nt.links.new(ramp.outputs['Color'], b.inputs['Base Color'])
+    rough = nt.nodes.new('ShaderNodeMapRange')
+    rough.inputs['From Min'].default_value = 0.2
+    rough.inputs['From Max'].default_value = 0.3
+    rough.inputs['To Min'].default_value = 0.2
+    rough.inputs['To Max'].default_value = 0.36
+    nt.links.new(mr.outputs['Result'], rough.inputs['Value'])
+    nt.links.new(rough.outputs['Result'], b.inputs['Roughness'])
+    vor = nt.nodes.new('ShaderNodeTexVoronoi')
+    vor.feature = 'SMOOTH_F1'
+    vor.inputs['Scale'].default_value = 26
+    nt.links.new(tc.outputs['Object'], vor.inputs['Vector'])
+    bump = nt.nodes.new('ShaderNodeBump')
+    bump.inputs['Strength'].default_value = 0.12
+    nt.links.new(vor.outputs['Distance'], bump.inputs['Height'])
+    nt.links.new(bump.outputs['Normal'], b.inputs['Normal'])
+    return m
+
+
+# (a hanging gong's section, from a measured front view of a real one 80 cm across: its flange, the face
+# out to the step at 63 % of its width, the raised middle, the boss 21.5 % of its width)
+GONG = [(0.388, -0.13), (0.396, -0.12), (0.4, -0.09), (0.401, -0.04), (0.399, -0.014), (0.394, -0.003), (0.385, 0.004),
+        (0.33, 0.01), (0.27, 0.0155), (0.257, 0.017), (0.253, 0.023), (0.249, 0.03), (0.2, 0.035), (0.14, 0.04),
+        (0.094, 0.044), (0.087, 0.047), (0.086, 0.062), (0.08, 0.083), (0.066, 0.1), (0.045, 0.111), (0.02, 0.116),
+        (0.0, 0.117)]
+
+
+def gong():
+    """A large gong with a raised boss, hanging by cords in its frame, a padded beater leaning on a post.
+    The gong is laid out from a measured front view of a real one (80 cm across, its face stepping up
+    to a raised middle round the boss, its deep flange pierced near the top for the cords, which run up
+    and outward to the beam). The frame is lacquered red: turned posts on broad feet, a beam with a
+    carved, gilded crest; the beater's head is bound in cloth."""
+    dark, red, gold = lacquer()
+    ZC, K = 0.63, 1.06
+    face = Vector((0, -1, 0))
+    o = lathe([(r * K, z * K) for r, z in GONG], gong_bronze(), loc=(0, 0, ZC), rot=aim(face), name='gong')
+    o.modifiers['solid'].thickness = 0.004
+    # the frame: turned posts on broad feet, the beam and its crest
+    X, ZB = 0.57, 1.3
+    for sx in (-1, 1):
+        box((0.2, 0.34, 0.06), (sx * X, 0, 0.03), m=dark, bevel=0.012)
+        box((0.14, 0.26, 0.04), (sx * X, 0, 0.08), m=red, bevel=0.01)
+        lathe([(0.0, 0.0), (0.045, 0.0), (0.045, 0.03), (0.038, 0.04), (0.036, 0.1), (0.05, 0.16), (0.054, 0.22),
+               (0.046, 0.28), (0.036, 0.31), (0.04, 0.33), (0.046, 0.345), (0.036, 0.36), (0.034, 0.5), (0.042, 0.6),
+               (0.046, 0.7), (0.04, 0.8), (0.034, 0.86), (0.04, 0.88), (0.046, 0.895), (0.036, 0.91), (0.036, 1.12),
+               (0.044, 1.14), (0.044, 1.16), (0.0, 1.16)], red, loc=(sx * X, 0, 0.1), name='post')
+        for zz in (0.435, 0.985):
+            torus(0.047, 0.007, (sx * X, 0, 0.1 + zz - 0.04), m=gold)
+        lathe([(0.0, 0.0), (0.05, 0.0), (0.054, 0.02), (0.044, 0.05), (0.03, 0.08), (0.032, 0.1), (0.02, 0.13), (0.0, 0.15)],
+              gold, loc=(sx * X, 0, ZB + 0.05), name='finial')
+    box((2 * X + 0.16, 0.1, 0.1), (0, 0, ZB), m=red, bevel=0.012)
+    box((2 * X + 0.18, 0.11, 0.014), (0, 0, ZB - 0.054), m=gold, bevel=0.004)
+    box((2 * X + 0.18, 0.11, 0.014), (0, 0, ZB + 0.054), m=gold, bevel=0.004)
+    carving(vine(2 * X - 0.12, 0.07, turns=6, bold=1.6), gold, ((0, -0.0505, ZB), (R(90), 0, 0)), depth=0.002)
+    # the crest over the beam: an arched board, gilded leaves on red
+    crest = [(-0.42, 0.0), (0.42, 0.0)] + [(0.42 * math.cos(R(a)), 0.16 * math.sin(R(a)) ** 0.8) for a in range(5, 176, 10)]
+    stood(outline(crest, -0.02, 0.02, red, 'crest', bevel=0.004)).location.z = ZB + 0.055
+    carving([[(u, v + ZB + 0.12) for u, v in sh] for sh in vine(0.74, 0.12, turns=3, bold=1.9)], gold,
+            ((0, -0.0205, 0), (R(90), 0, 0)), depth=0.003)
+    tube([(0.42 * math.cos(R(a)), -0.021, ZB + 0.055 + 0.16 * math.sin(R(a)) ** 0.8) for a in range(5, 176, 5)], 0.008, gold,
+         name='crest bead')
+    # the cords: from the beam, down and in, through the holes in the flange's top
+    cord = mat('cord', srgb('#9a1c16'), rough=0.7)
+    add_bump(cord, scale=300, strength=0.5, kind='rings')
+    for sx in (-1, 1):
+        a = R(37)
+        hole = Vector((sx * 0.4 * K * math.sin(a), 0.055 * K, ZC + 0.4 * K * math.cos(a)))
+        top = Vector((sx * 0.44, 0.03, ZB - 0.05))
+        tube([tuple(top), tuple(top + (hole - top) * 0.5 + Vector((0, 0.01, 0))), tuple(hole)], 0.0055, cord, name='cord')
+        torus(0.012, 0.004, hole + Vector((0, 0, 0.004)), (0, R(90), 0), cord)
+        torus(0.022, 0.006, top, (0, R(90), 0), dark)
+    # the beater: a wooden handle, its head padded and bound in cloth, leaning head up on the right post
+    wood = I.wood('beater', '#6a3c1c', '#4a2810', scale=10, axis='Z', coat=0.3, rough=0.4)
+    cloth = mat('beater cloth', srgb('#5a1210'), rough=0.85)
+    add_bump(cloth, scale=500, strength=0.3)
+    foot = Vector((X - 0.3, -0.42, 0.014))
+    head = Vector((X - 0.02, -0.13, 0.56))
+    d = (head - foot).normalized()
+    rod(foot, head - d * 0.05, 0.014, wood)
+    sphere(0.088, head, cloth)
+    bpy.context.object.scale = (1.0, 1.0, 0.78)
+    bpy.context.object.rotation_euler = aim(d)
+    for t in (-0.034, 0.034):
+        torus(0.081, 0.006, head + d * t, aim(d), mat('binding', srgb('#c8a050'), rough=0.6))
+
+    studio((0, 0, 0.75), spread=0.85, key=420, fill=140, rim=420)
+    rim = bpy.data.objects['rim']
+    rim.location = (0.5, 2.0, 3.0)
+    look(rim, (0, 0, 0.75))
+    camera((1.3, -3.0, 1.3), (0.0, 0.0, 0.7), lens=50)
+    frame(0.85)
+
+
+def along(o):
+    """Lays an outline drawn in (across, up) and thick in z along the x axis: its across our y, its up
+    our z, its thickness running along x."""
+    o.rotation_euler = (R(90), 0, R(90))
+    return o
+
+
+def koto():
+    """A koto on the floor, laid out from measured photos of real ones (182 cm of paulownia, 24.5 cm
+    wide, its top arched across): its head to our right on two small feet, a brocade cover over it and
+    the fixed bridge before it; thirteen strings from there to the fixed bridge at its tail, where their
+    spare lengths lie coiled; the movable bridges standing under them in a slanting line, the far
+    (lowest) string's furthest from the head. Three plectra lie before it."""
+    L, W, H, A = 1.82, 0.245, 0.062, 0.014  # length, width, side height, the top's arch
+    top_wood = I.wood('paulownia', '#5e3c26', '#4c2e1c', scale=14, axis='X', coat=0.0, rough=0.5)
+    side_wood = I.wood('koto side', '#3a2214', '#2e1a0e', scale=10, axis='X', coat=0.4, rough=0.35)
+    lac = mat('black lacquer', srgb('#0e0a08'), rough=0.45, coat=0.15)
+    brass = mat('brass eyelet', srgb('#c9a450'), metallic=1.0, rough=0.3)
+    ivory = mat('ivory', srgb('#efe6d0'), rough=0.35, coat=0.2)
+    silk = mat('string', srgb('#f2ead8'), rough=0.45)
+    ZF = 0.022  # the feet lift it this much
+
+    def arch_z(y):
+        return A * (1 - (2 * y / W) ** 2)
+
+    def ztop(y):
+        return ZF + H + arch_z(y)
+
+    # the body: sides of darker wood, the arched top of paulownia over it, its edges rounded
+    ring = [(W / 2 * math.cos(R(a)), H + arch_z(W / 2 * math.cos(R(a)))) for a in range(0, 181, 10)]
+    body = along(outline([(-W / 2, 0.0), (W / 2, 0.0)] + ring, -L / 2, L / 2, side_wood, 'body', bevel=0.006))
+    body.location.z = ZF
+    skin = [(y * 0.995, z - 0.004) for y, z in ring] + [(y * 0.995, z + 0.0005) for y, z in reversed(ring)]
+    along(outline(skin, -L / 2 + 0.02, L / 2 - 0.12, top_wood, 'top', bevel=0.0015)).location.z = ZF
+    # its feet: two under the head, two under the tail
+    for x in (L / 2 - 0.07, -L / 2 + 0.06):
+        for sy in (-1, 1):
+            box((0.05, 0.03, ZF + 0.004), (x, sy * 0.09, (ZF + 0.004) / 2), m=lac, bevel=0.004)
+
+    def fixed_bridge(x, thick, rise):
+        """A fixed bridge across the top, its foot following the arch, `rise` above it."""
+        ys_ = [W / 2 * 0.93 * math.cos(R(a)) for a in range(0, 181, 10)]
+        sec = [(y, arch_z(y) + rise) for y in ys_] + [(y, arch_z(y) - 0.003) for y in reversed(ys_)]
+        o = along(outline(sec, -thick / 2, thick / 2, lac, 'bridge', bevel=0.002))
+        o.location = (x, 0, ZF + H)
+        return o
+
+    # the head: its end capped in black lacquer edged in gold, rounding down over the end, the fixed
+    # bridge before it
+    XH, XT = L / 2 - 0.13, -L / 2 + 0.07
+    cap = [(y, z) for y, z in ring]
+    capo = along(outline([(-W / 2, 0.0), (W / 2, 0.0)] + [(y * 1.01, z + 0.006) for y, z in cap], -0.055, 0.055, lac, 'head cap', bevel=0.012))
+    capo.location = (L / 2 - 0.055, 0, ZF)
+    capo.modifiers['bevel'].segments = 6
+    for x in (L / 2 - 0.112, L / 2 - 0.004):
+        tube([(x, y * 1.012, ZF + z + 0.0062) for y, z in ring], 0.0022, brass, name='gold edge')
+    fixed_bridge(XH, 0.014, 0.014)
+    ys = [0.0952 - i * 0.01587 for i in range(13)]  # string 1 farthest from the player, 13 nearest
+    for y in ys:
+        cyl(0.0022, 0.003, (XH + 0.03, y, ztop(y) + 0.0005), m=brass, verts=16)
+    # the tail: a lacquered cap, its fixed bridge, the strings' spare lengths coiled beyond it
+    capt = along(outline([(-W / 2, 0.0), (W / 2, 0.0)] + [(y * 1.01, z + 0.003) for y, z in cap], -0.025, 0.025, lac, 'tail cap', bevel=0.008))
+    capt.location = (-L / 2 + 0.025, 0, ZF)
+    fixed_bridge(XT, 0.012, 0.012)
+    for k, (cx, cy, rr, tilt) in enumerate(((-L / 2 + 0.05, 0.05, 0.045, 8), (-L / 2 + 0.035, -0.02, 0.05, -10),
+                                            (-L / 2 + 0.06, -0.07, 0.04, 14), (-L / 2 + 0.03, 0.0, 0.055, 4))):
+        torus(rr, 0.0014, (cx - 0.02, cy, ztop(cy) + 0.004 + 0.002 * k), (R(tilt), R(-6), 0), silk)
+    # the strings, over the head bridge, their movable bridges and the tail bridge
+    wobble = [0.0, 0.03, -0.015, 0.02, 0.0, -0.02, 0.025, 0.0, -0.015, 0.02, -0.01, 0.015, 0.0]
+    inner = [(-0.0135 * math.cos(R(a)), 0.02 * math.sin(R(a))) for a in range(0, 181, 15)]
+    ji = [(-0.023, 0.0)] + inner + [(0.023, 0.0), (0.0145, 0.018), (0.008, 0.032), (0.0048, 0.042), (0.0062, 0.048),
+                                     (0.0042, 0.0525), (0.0012, 0.0505), (-0.0012, 0.0505), (-0.0042, 0.0525),
+                                     (-0.0062, 0.048), (-0.0048, 0.042), (-0.008, 0.032), (-0.0145, 0.018)]
+    for i, y in enumerate(ys):
+        xj = -0.2 + 0.52 * i / 12 + wobble[i]
+        zj = ztop(y) + 0.0505
+        rod((XH, y, ZF + H + arch_z(y) + 0.014), (xj, y, zj), 0.0009, silk)
+        rod((xj, y, zj), (XT, y, ZF + H + arch_z(y) + 0.012), 0.0009, silk)
+        # (the movable bridge: two feet astride an arch, narrowing up to the notch the string sits in)
+        along(outline(ji, -0.0042, 0.0042, ivory, 'ji', bevel=0.0012)).location = (xj, y, ztop(y) - 0.0005)
+    # the three plectra before it: a ring of leather each, its ivory pick standing out
+    leather = mat('ring', srgb('#6a1a14'), rough=0.6)
+    for k, (x, y, a) in enumerate(((0.55, -0.27, 20), (0.63, -0.3, 75), (0.7, -0.255, 140))):
+        torus(0.0095, 0.0032, (x, y, 0.0032), m=leather)
+        d = Vector((math.cos(R(a)), math.sin(R(a)), 0))
+        box((0.022, 0.013, 0.0022), Vector((x, y, 0.004)) + d * 0.02, (0, 0, R(a)), ivory, bevel=0.001)
+
+    studio((0, 0, 0.1), spread=0.75, key=420, fill=140, rim=420)
+    rim = bpy.data.objects['rim']
+    rim.location = (-0.3, 1.6, 2.2)
+    look(rim, (0, 0, 0.1))
+    camera((1.45, -1.55, 1.22), (-0.05, 0.02, 0.06), lens=50)
+    frame(0.86)
+
+
+# ---- the choir's window ----
+
+def pointed(w, c, zs, z0=0.0, n=24):
+    """A two-centred arch's outline: sides w either side of the middle from z0 up to the springing zs,
+    each side's curve centred c past the middle (c = w makes it equilateral, less makes it blunter)."""
+    rr = w + c
+    ta = math.acos(c / rr)
+    right = [(-c + rr * math.cos(ta * k / n), zs + rr * math.sin(ta * k / n)) for k in range(n + 1)]
+    left = [(c + rr * math.cos(math.pi - ta + ta * k / n), zs + rr * math.sin(math.pi - ta + ta * k / n)) for k in range(1, n + 1)]
+    return [(-w, z0), (w, z0)] + right + left
+
+
+def slab(pts, y0, y1, m, name):
+    """An outline in (x, z) given depth from y0 to y1, its bevel left for after any cutting."""
+    o = outline(pts, -y1, -y0, m, name, bevel=0)
+    o.rotation_euler = (R(90), 0, 0)
+    return o
+
+
+def cut(o, cutters, bevel=0.0):
+    for k, c in enumerate(cutters):
+        c.hide_render = True
+        c.hide_viewport = True
+        b = o.modifiers.new('cut %d' % k, 'BOOLEAN')
+        b.operation = 'DIFFERENCE'
+        b.solver = 'EXACT'
+        b.object = c
+    if bevel:
+        bv = o.modifiers.new('bevel', 'BEVEL')
+        bv.width = bevel
+        bv.segments = 3
+        bv.limit_method = 'ANGLE'
+    return o
+
+
+def cusp(p, tdir, ndir, half, depth, n=10):
+    """A cusp: a stone point standing in from an edge at p (its tangent tdir, inward normal ndir),
+    half wide at its foot and reaching depth, its two sides curving in to the point."""
+    p, t, nn = Vector(p), Vector(tdir).normalized(), Vector(ndir).normalized()
+    a, b, tip = p - t * half, p + t * half, p + nn * depth
+    # (each side a foil's edge: leaving the stone almost along it, then curving in to the point)
+    ctrl1, ctrl2 = p + t * half * 0.3 + nn * depth * 0.12, p - t * half * 0.3 + nn * depth * 0.12
+    side1 = [(b * (1 - u) ** 2 + ctrl1 * 2 * u * (1 - u) + tip * u * u) for u in [k / n for k in range(n + 1)]]
+    side2 = [(tip * (1 - u) ** 2 + ctrl2 * 2 * u * (1 - u) + a * u * u) for u in [k / n for k in range(1, n + 1)]]
+    # (its foot runs a little way back into the stone it grows from)
+    return [(v.x, v.y) for v in [a - nn * 0.02, b - nn * 0.02] + side1 + side2]
+
+
+def glass_mat():
+    """Stained glass lit from behind: in each light a column of quatrefoil medallions, ruby inside a
+    gold ring round a gold heart, on a blue ground leaded in a diamond lattice, a border of gold and
+    ruby up each side; a rose of the same colours in the head; the lead dark between the pieces; the
+    light a little uneven, as old glass is."""
+    m = bpy.data.materials.new('stained glass')
+    m.use_nodes = True
+    nt = m.node_tree
+    b = nt.nodes['Principled BSDF']
+    b.inputs['Base Color'].default_value = (0.0, 0.0, 0.0, 1)
+    b.inputs['Roughness'].default_value = 0.2
+
+    def math_(op, x, y=None, z=None):
+        n = nt.nodes.new('ShaderNodeMath')
+        n.operation = op
+        for i, v in enumerate((x, y, z)):
+            if v is None:
+                continue
+            if isinstance(v, (int, float)):
+                n.inputs[i].default_value = v
+            else:
+                nt.links.new(v, n.inputs[i])
+        return n.outputs[0]
+
+    def mix(fac, a, bb):
+        n = nt.nodes.new('ShaderNodeMix')
+        n.data_type = 'RGBA'
+        nt.links.new(fac, n.inputs['Factor'])
+        for sock, v in ((n.inputs['A'], a), (n.inputs['B'], bb)):
+            if isinstance(v, tuple):
+                sock.default_value = (*srgb(v[0]), 1) if isinstance(v[0], str) else v
+            else:
+                nt.links.new(v, sock)
+        return n.outputs['Result']
+
+    def length(x, y):
+        return math_('SQRT', math_('ADD', math_('MULTIPLY', x, x), math_('MULTIPLY', y, y)))
+
+    def near(x, at, half):
+        return math_('LESS_THAN', math_('ABSOLUTE', math_('SUBTRACT', x, at)), half)
+
+    tc = nt.nodes.new('ShaderNodeTexCoord')
+    sep = nt.nodes.new('ShaderNodeSeparateXYZ')
+    nt.links.new(tc.outputs['Object'], sep.inputs['Vector'])
+    # (the glass is an outline stood up: its own y runs up from the sill)
+    u, v = sep.outputs['X'], sep.outputs['Y']
+    au = math_('ABSOLUTE', u)
+    lu = math_('SUBTRACT', au, 0.265)
+    lv = math_('SUBTRACT', math_('MODULO', v, 0.36), 0.18)
+    d = length(lu, lv)
+    th = math_('ARCTAN2', lv, lu)
+    rq = math_('MULTIPLY_ADD', math_('COSINE', math_('MULTIPLY', th, 4.0)), 0.022, 0.11)
+    ring = math_('ADD', rq, 0.014)
+    petal = math_('MULTIPLY_ADD', math_('COSINE', math_('MULTIPLY', th, 8.0)), 0.012, 0.05)
+    # each piece of glass its own shade, the lead between the pieces
+    cells = nt.nodes.new('ShaderNodeTexVoronoi')
+    cells.inputs['Scale'].default_value = 15
+    nt.links.new(tc.outputs['Object'], cells.inputs['Vector'])
+    rsep = nt.nodes.new('ShaderNodeSeparateColor')
+    nt.links.new(cells.outputs['Color'], rsep.inputs['Color'])
+    edges = nt.nodes.new('ShaderNodeTexVoronoi')
+    edges.feature = 'DISTANCE_TO_EDGE'
+    edges.inputs['Scale'].default_value = 15
+    nt.links.new(tc.outputs['Object'], edges.inputs['Vector'])
+    shade = math_('MULTIPLY_ADD', rsep.outputs['Red'], 0.4, 0.75)
+    col = mix(rsep.outputs['Green'], ('#081a58',), ('#12307c',))
+    col = mix(math_('LESS_THAN', d, ring), col, ('#c08418',))
+    # (the medallions ruby and green by turns up the light)
+    row = math_('MODULO', math_('FLOOR', math_('DIVIDE', v, 0.36)), 2.0)
+    col = mix(math_('LESS_THAN', d, rq), col, mix(row, ('#7e0a16',), ('#0c4a2c',)))
+    col = mix(math_('LESS_THAN', d, petal), col, ('#d8cca8',))
+    col = mix(math_('LESS_THAN', d, 0.018), col, ('#c08418',))
+    # the canopy in each light's head: pale glass, its pieces leaded
+    # (its lower edge an arch over the top medallion, highest in the middle of the light)
+    arch_v = math_('MULTIPLY_ADD', math_('SQRT', math_('MAXIMUM', math_('SUBTRACT', 1.0, math_('MULTIPLY', math_('DIVIDE', lu, 0.2), math_('DIVIDE', lu, 0.2))), 0.0)), 0.13, 1.3)
+    canopy = math_('MULTIPLY', math_('GREATER_THAN', v, arch_v), math_('SUBTRACT', 1.0, math_('LESS_THAN', d, ring)))
+    col = mix(canopy, col, mix(rsep.outputs['Blue'], ('#c8b888',), ('#e0d4a8',)))
+    # the border up each side of each light: gold and ruby by turns
+    bord = math_('MAXIMUM', math_('GREATER_THAN', au, 0.464), math_('LESS_THAN', au, 0.066))
+    turn = math_('MODULO', math_('FLOOR', math_('DIVIDE', v, 0.05)), 2.0)
+    col = mix(bord, col, mix(turn, ('#c08418',), ('#7e0a16',)))
+    # the rose in the head
+    dr = length(u, math_('SUBTRACT', v, 1.845))
+    tr = math_('ARCTAN2', math_('SUBTRACT', v, 1.845), u)
+    head = math_('LESS_THAN', dr, 0.25)
+    rpet = math_('MULTIPLY_ADD', math_('COSINE', math_('MULTIPLY', tr, 8.0)), 0.02, 0.12)
+    rose = mix(math_('LESS_THAN', dr, 0.19), col, ('#7e0a16',))
+    rose = mix(math_('LESS_THAN', dr, rpet), rose, ('#d8cca8',))
+    rose = mix(math_('LESS_THAN', dr, 0.045), rose, ('#c08418',))
+    col = mix(head, col, rose)
+    # the lead: round the shapes, between the pieces, across the border
+    # (the ground's pieces are bigger; the shapes' own lines do the drawing)
+    inside = math_('LESS_THAN', d, ring)
+    lead = math_('MULTIPLY', math_('LESS_THAN', edges.outputs['Distance'], 0.03), math_('SUBTRACT', 1.0, inside))
+    for at, half in ((rq, 0.003), (ring, 0.003), (petal, 0.0025)):
+        lead = math_('MAXIMUM', lead, math_('MULTIPLY', near(d, at, half), math_('SUBTRACT', 1.0, bord)))
+    for at in (0.464, 0.066):
+        lead = math_('MAXIMUM', lead, near(au, at, 0.0025))
+    lead = math_('MAXIMUM', lead, math_('MULTIPLY', bord, math_('LESS_THAN', math_('FRACT', math_('DIVIDE', v, 0.05)), 0.06)))
+    lead = math_('MAXIMUM', lead, math_('MULTIPLY', near(v, arch_v, 0.004), math_('SUBTRACT', 1.0, bord)))
+    for at in (0.19, 0.045):
+        lead = math_('MAXIMUM', lead, math_('MULTIPLY', near(dr, at, 0.003), head))
+    lead = math_('MAXIMUM', lead, math_('MULTIPLY', near(dr, rpet, 0.0025), head))
+    col = mix(math_('MINIMUM', lead, 1.0), col, ('#050403',))
+    nt.links.new(col, b.inputs['Emission Color'])
+    nt.links.new(math_('MULTIPLY', shade, 1.5), b.inputs['Emission Strength'])
+    return m
+
+
+def choir():
+    """A church window and its candles. The window is laid out from a measured photo of a real one with
+    cusped tracery: two lights 0.47 of its width under a blunt pointed arch (its height 2.1 times its
+    width), their heads cusped into trefoils, a roundel cusped into a quatrefoil above them, small lights
+    in the spandrels. It stands in a stone surround with a stepped reveal, a sill and a hood moulding,
+    its glass glowing; before it a wrought-iron stand of lit candles."""
+    stone = mat('stone', srgb('#a89c88'), rough=0.85)
+    add_bump(stone, scale=40, strength=0.25)
+    # (the surround laid in courses of dressed stone, the joints a little darker and sunk)
+    ashlar = mat('ashlar', srgb('#a89c88'), rough=0.85)
+    nt = ashlar.node_tree
+    tcn = nt.nodes.new('ShaderNodeTexCoord')
+    brick = nt.nodes.new('ShaderNodeTexBrick')
+    brick.inputs['Scale'].default_value = 1.0
+    brick.inputs['Brick Width'].default_value = 0.34
+    brick.inputs['Row Height'].default_value = 0.2
+    brick.inputs['Mortar Size'].default_value = 0.006
+    brick.inputs['Color1'].default_value = (*srgb('#ab9f8a'), 1)
+    brick.inputs['Color2'].default_value = (*srgb('#9e927e'), 1)
+    brick.inputs['Mortar'].default_value = (*srgb('#857a6a'), 1)
+    brick.inputs['Bias'].default_value = 0.0
+    nt.links.new(tcn.outputs['Object'], brick.inputs['Vector'])
+    nt.links.new(brick.outputs['Color'], nt.nodes['Principled BSDF'].inputs['Base Color'])
+    bmp = nt.nodes.new('ShaderNodeBump')
+    bmp.inputs['Strength'].default_value = 0.25
+    nt.links.new(brick.outputs['Fac'], bmp.inputs['Height'])
+    nt.links.new(bmp.outputs['Normal'], nt.nodes['Principled BSDF'].inputs['Normal'])
+    w, c, ZS = 0.5, 0.1, 0.8  # the opening's half-width, its arch's centres, its sill
+    SP = 1.52  # its springing above the sill
+    open_ = [(x, z + ZS) for x, z in pointed(w, c, SP)]
+    # the surround: a stone panel from the floor to its own arch, the opening through it, its reveal
+    panel = slab(pointed(w + 0.42, c, ZS + SP), -0.14, 0.16, ashlar, 'surround')
+    through = slab(open_, -0.5, 0.5, stone, 'opening')
+    step = slab([(x * 1.0, z) for x, z in pointed(w + 0.07, c, ZS + SP, ZS - 0.04)], -0.5, -0.05, stone, 'reveal')
+    cut(panel, [through, step], bevel=0.008)
+    # the sill, the hood moulding round the arch with its stops
+    box((2 * w + 0.2, 0.24, 0.05), (0, -0.14, ZS - 0.03), m=stone, bevel=0.01)
+    hood = [(x, -0.15, z) for x, z in pointed(w + 0.16, c, ZS + SP, ZS + SP)[2:]]
+    tube([(w + 0.16, -0.15, ZS + SP - 0.12)] + hood + [(-w - 0.16, -0.15, ZS + SP - 0.12)], 0.022, stone, name='hood')
+    for sx in (-1, 1):
+        sphere(0.034, (sx * (w + 0.16), -0.15, ZS + SP - 0.13), stone)
+    # the tracery: the opening's stone, the two lights, the roundel and the spandrel lights cut from it
+    a, cl = 0.235, 0.047
+    tracery = slab(open_, -0.05, 0.05, stone, 'tracery')
+    cutters = []
+    for sx in (-1, 1):
+        light = [(x + sx * 0.265, z + ZS) for x, z in pointed(a, cl, 1.437, -0.1)]
+        cutters.append(slab(light, -0.5, 0.5, stone, 'light'))
+        cutters.append(slab([(sx * 0.392 + 0.042 * math.cos(R(k * 15)), ZS + 1.765 + 0.042 * math.sin(R(k * 15))) for k in range(24)],
+                            -0.5, 0.5, stone, 'spandrel'))
+    cutters.append(slab([(0.24 * math.cos(R(k * 5)), ZS + 1.845 + 0.24 * math.sin(R(k * 5))) for k in range(72)], -0.5, 0.5, stone, 'roundel'))
+    cut(tracery, cutters, bevel=0.01)
+    # the cusps: two in each light's head (a trefoil), four in the roundel (a quatrefoil)
+    shapes = []
+    rr = a + cl
+    for sx in (-1, 1):
+        for side in (-1, 1):
+            # (a point up each side of the light's arch, a little above halfway to its apex)
+            ta = math.acos(cl / rr) * 0.5
+            cx = sx * 0.265 - side * cl
+            px, pz = cx + side * rr * math.cos(ta), ZS + 1.437 + rr * math.sin(ta)
+            nrm = (cx - px, ZS + 1.437 - pz)
+            tg = (-nrm[1] * side, nrm[0] * side)
+            shapes.append(cusp((px, pz), tg, nrm, 0.11, 0.115))
+    for k in range(4):
+        ang = R(45 + 90 * k)
+        p = (0.24 * math.cos(ang), ZS + 1.845 + 0.24 * math.sin(ang))
+        shapes.append(cusp(p, (-math.sin(ang), math.cos(ang)), (-math.cos(ang), -math.sin(ang)), 0.1, 0.1))
+    for sh in shapes:
+        o = slab(sh, -0.045, 0.045, stone, 'cusp')
+        bv = o.modifiers.new('bevel', 'BEVEL')
+        bv.width, bv.segments, bv.limit_method = 0.006, 3, 'ANGLE'
+    # the glass, glowing, held in the middle of the tracery
+    g = slab(pointed(w, c, SP), -0.004, 0.004, glass_mat(), 'glass')
+    g.location.z = ZS
+
+    # the candle stand: four iron legs, three trays stepping back and up, candles of different heights
+    iron = mat('iron', srgb('#16130f'), metallic=0.7, rough=0.45)
+    brass = I.brass_mat()
+    wax = mat('wax', srgb('#f1e8d6'), rough=0.5)
+    wax.node_tree.nodes['Principled BSDF'].inputs['Subsurface Weight'].default_value = 0.3
+    flame = mat('flame', srgb('#ffcf7a'), emission=srgb('#ffb04a'))
+    flame.node_tree.nodes['Principled BSDF'].inputs['Emission Strength'].default_value = 18
+    YS, WS = -0.6, 0.72
+    for sx in (-1, 1):
+        for y in (YS - 0.12, YS + 0.12):
+            rod((sx * WS, y, 0.0), (sx * WS, y, 0.62 + (y - YS + 0.12) * 0.8), 0.012, iron)
+            sphere(0.02, (sx * WS, y, 0.012), iron)
+        rod((sx * WS, YS - 0.12, 0.18), (sx * WS, YS + 0.12, 0.18), 0.009, iron)
+    rod((-WS, YS + 0.12, 0.18), (WS, YS + 0.12, 0.18), 0.009, iron)
+    import random
+    rnd = random.Random(7)
+    for t in range(3):
+        y, z = YS - 0.1 + 0.1 * t, 0.6 + 0.09 * t
+        box((2 * WS + 0.04, 0.07, 0.012), (0, y, z), m=iron, bevel=0.003)
+        tube([(-WS - 0.02, y - 0.036, z + 0.012), (WS + 0.02, y - 0.036, z + 0.012)], 0.004, iron, name='lip')
+        n = 11 - t
+        for k in range(n):
+            x = -WS + 0.07 + (2 * WS - 0.14) * k / max(1, n - 1)
+            h = 0.06 + 0.11 * rnd.random()
+            r = 0.016 + 0.007 * rnd.random()
+            cyl(r + 0.006, 0.014, (x, y, z + 0.013), m=brass, verts=24)
+            cyl(r, h, (x, y, z + 0.02 + h / 2), m=wax, verts=24)
+            top = z + 0.02 + h
+            rod((x, y, top), (x, y, top + 0.008), 0.0008, mat('wick', srgb('#1a1410'), rough=0.9))
+            sphere(1.0, (x, y, top + 0.022), flame, scale=(0.0065, 0.0065, 0.019))
+            bpy.ops.object.light_add(type='POINT', location=(x, y, top + 0.03))
+            lt = bpy.context.object
+            lt.data.energy = 2.2
+            lt.data.color = (1.0, 0.62, 0.28)
+            lt.data.shadow_soft_size = 0.01
+    bpy.context.scene.world.node_tree.nodes['Background'].inputs[1].default_value = 0.08
+    studio((0, 0, 1.4), key=70, fill=22, rim=120, spread=1.2)
+    camera((-1.1, -5.2, 1.5), (0.05, 0.0, 1.55), lens=50)
+    frame(0.86)
+
+
 SCENES = {
     'gamelan': gamelan,
     'bonang': bonang,
@@ -865,6 +1396,9 @@ SCENES = {
     'angklung': angklung,
     'khaen': khaen,
     'steel-pan': steel_pan,
+    'gong': gong,
+    'koto': koto,
+    'choir': choir,
 }
 
 if __name__ == '__main__':

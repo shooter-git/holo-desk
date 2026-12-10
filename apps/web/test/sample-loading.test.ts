@@ -55,8 +55,13 @@ function mockCaches(initial: Record<string, ArrayBuffer> = {}) {
 }
 
 function makeAudioBuffer(frames: number, rate = 48000, seed = 0): AudioBuffer {
-  const left = Float32Array.from({ length: frames }, (_, i) => Math.sin((i + seed) / 10));
-  const right = Float32Array.from({ length: frames }, (_, i) => Math.cos((i + seed) / 10));
+  const left = new Float32Array(frames);
+  const right = new Float32Array(frames);
+  const sampleCount = Math.min(frames, 1024);
+  for (let i = 0; i < sampleCount; i++) {
+    left[i] = Math.sin((i + seed) / 10);
+    right[i] = Math.cos((i + seed) / 10);
+  }
   return {
     length: frames,
     sampleRate: rate,

@@ -497,11 +497,21 @@ describe('ahead pool ring sizing, constant-gain edges, lazy dormant strips, and 
     }
     expect(enteredIdle).toBe(true);
 
+    // Wait for worker 0 to finish filling its current lead window and go to sleep too.
+    const consumedBefore = link.consumed();
+    const settleDeadline = Date.now() + 5_000;
+    let settledLeader = link.leader();
+    while (Date.now() < settleDeadline) {
+      await new Promise((ok) => setTimeout(ok, 15));
+      const now = link.leader();
+      if (now === settledLeader && now >= consumedBefore + link.lead()) break;
+      settledLeader = now;
+    }
+
     // While stopped-idle, continuing to pump the audio thread does NOT advance consumed or leader.
     const leaderBefore = link.leader();
-    const consumedBefore = link.consumed();
     for (let i = 0; i < 40; i++) expect(player.process(l, r, undefined, 0)).toBe(true);
-    await new Promise((ok) => setTimeout(ok, 20));
+    await new Promise((ok) => setTimeout(ok, 25));
     expect(link.consumed()).toBe(consumedBefore);
     expect(link.leader()).toBe(leaderBefore);
 

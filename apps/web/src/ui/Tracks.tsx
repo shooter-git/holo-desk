@@ -268,16 +268,64 @@ interface TrackRowProps {
   top: number;
   height: number;
   selected: boolean;
-  /** Phones leave no room for the icon beside the name and its buttons. */
-  phone: boolean;
+  showIcons: boolean;
+  showSub: boolean;
+  showButtons: boolean;
+  automationView: boolean;
   /** How far the list can scroll (a finger dragging a header scrolls it). */
   maxScrollY: number;
 }
 
-const TrackRow = memo(function TrackRow({ track, top, height, selected, phone, maxScrollY }: TrackRowProps) {
+function sameTrackRowProps(a: TrackRowProps, b: TrackRowProps): boolean {
+  if (
+    a.top !== b.top ||
+    a.height !== b.height ||
+    a.selected !== b.selected ||
+    a.showIcons !== b.showIcons ||
+    a.showSub !== b.showSub ||
+    a.showButtons !== b.showButtons ||
+    a.automationView !== b.automationView ||
+    a.maxScrollY !== b.maxScrollY
+  ) {
+    return false;
+  }
+  const ta = a.track;
+  const tb = b.track;
+  if (ta === tb) return true;
+  if (
+    a.automationView &&
+    (ta.channel.inserts !== tb.channel.inserts ||
+      ta.channel.sends !== tb.channel.sends ||
+      ta.channel.automation !== tb.channel.automation)
+  ) {
+    return false;
+  }
+  return (
+    ta.id === tb.id &&
+    ta.name === tb.name &&
+    ta.color === tb.color &&
+    ta.kind === tb.kind &&
+    ta.armed === tb.armed &&
+    ta.instrument === tb.instrument &&
+    ta.audioInput === tb.audioInput &&
+    ta.origin?.edited === tb.origin?.edited &&
+    ta.channel.mute === tb.channel.mute &&
+    ta.channel.solo === tb.channel.solo
+  );
+}
+
+const TrackRow = memo(function TrackRow({
+  track,
+  top,
+  height,
+  selected,
+  showIcons,
+  showSub,
+  showButtons,
+  automationView,
+  maxScrollY,
+}: TrackRowProps) {
   const [renaming, setRenaming] = useState(false);
-  const automationView = useApp((s) => s.automationView);
-  const show = useApp((s) => s.show);
   const touch = isTouch();
   const compact = height < 44;
   const menu = (x: number, y: number) =>
@@ -347,7 +395,7 @@ const TrackRow = memo(function TrackRow({ track, top, height, selected, phone, m
   };
   return (
     <div
-      className={`track-row${selected ? ' selected' : ''}${show.trackIcons && !phone ? '' : ' no-icon'}`}
+      className={`track-row${selected ? ' selected' : ''}${showIcons ? '' : ' no-icon'}`}
       style={{ top, height }}
       onPointerDown={onDown}
       onContextMenu={(e) => {
@@ -360,7 +408,7 @@ const TrackRow = memo(function TrackRow({ track, top, height, selected, phone, m
         className="swatch"
         style={{ background: track.color, boxShadow: selected ? `0 0 10px ${track.color}` : undefined }}
       />
-      {show.trackIcons && !phone && (
+      {showIcons && (
         <div className="ico" style={{ color: track.color }}>
           {track.kind === 'audio' ? <Mic /> : instrumentIcon(track.instrument)}
         </div>
@@ -390,7 +438,7 @@ const TrackRow = memo(function TrackRow({ track, top, height, selected, phone, m
             <div className="name" title={track.name}>
               {track.name}
             </div>
-            {!compact && !automationView && show.trackSub && (
+            {!compact && !automationView && showSub && (
               <div className="sub">
                 {track.kind === 'audio' ? inputLabel(track) : instrumentLabel(track.instrument)}
                 {track.origin?.edited ? ' · edited' : ''}
@@ -405,7 +453,7 @@ const TrackRow = memo(function TrackRow({ track, top, height, selected, phone, m
         <div className="chips" style={{ minWidth: 0 }}>
           <LaneSelect track={track} />
         </div>
-      ) : !show.trackButtons ? (
+      ) : !showButtons ? (
         <span />
       ) : (
         <div className="chips" onPointerDown={(e) => e.stopPropagation()}>
@@ -466,7 +514,7 @@ const TrackRow = memo(function TrackRow({ track, top, height, selected, phone, m
       )}
     </div>
   );
-});
+}, sameTrackRowProps);
 
 // ---- drawing ----
 
@@ -626,26 +674,48 @@ function drawTimeline(ctx: CanvasRenderingContext2D, d: Draw): void {
 }
 
 /** What's being recorded right now, drawn on the overlay so the timeline needn't redraw per frame. */
-function drawLiveTakes(ctx: CanvasRenderingContext2D, project: Project, trackHeight: number): void {
+function drawLiveTakes(
+  ctx: CanvasRenderingContext2D,
+  trackHeight: number,
+  w: number,
+  h: number,
+  trackRows: Map<string, number>,
+): void {
   const v = tracksView;
   const pxPerTick = v.pxPerTick;
   const now = engine.positionTick();
+  const visStart = v.x - 2 / pxPerTick;
+  const visEnd = v.xToTick(w);
+  const rh = trackHeight - 5;
   for (const take of liveTakes().values()) {
-    const i = project.tracks.findIndex((t) => t.id === take.track);
-    if (i < 0) continue;
+    const i = trackRows.get(take.track);
+    if (i === undefined) continue;
     const y = i * trackHeight - v.y + 2;
+    if (y > h || y + rh < 0) continue;
     let start = now;
     for (const n of take.notes) if (n.t < start) start = n.t;
     const x = v.tickToX(start);
+    const endX = v.tickToX(now);
+    if (x > w || endX < -4) continue;
     ctx.fillStyle = 'rgba(255, 79, 94, 0.28)';
-    roundRect(ctx, x, y, Math.max(4, v.tickToX(now) - x), trackHeight - 5, 4);
+    roundRect(ctx, x, y, Math.max(4, endX - x), rh, 4);
     ctx.fill();
+    if (!take.notes.length) continue;
     ctx.fillStyle = '#ffd9dc';
+    ctx.beginPath();
+    let drawn = false;
     for (const n of take.notes) {
+      if (n.t > visEnd) continue;
       const end = n.d > 1 ? n.t + n.d : now;
+      if (end < visStart) continue;
+      const nx = v.tickToX(n.t);
+      const nw = Math.max(2, (end - n.t) * pxPerTick);
+      if (nx > w || nx + nw < 0) continue;
       const ny = y + trackHeight - 8 - ((n.p % 48) / 48) * (trackHeight - 12);
-      ctx.fillRect(v.tickToX(n.t), ny, Math.max(2, (end - n.t) * pxPerTick), 2);
+      ctx.rect(nx, ny, nw, 2);
+      drawn = true;
     }
+    if (drawn) ctx.fill();
   }
 }
 
@@ -694,7 +764,7 @@ function drawRegion(
   if (dragging) ctx.setLineDash([4, 3]);
   roundRect(ctx, x + 0.5, y + 0.5, Math.max(3, w - 1), h, 4);
   ctx.stroke();
-  ctx.setLineDash([]);
+  if (dragging) ctx.setLineDash([]);
 }
 
 /** An audio region's waveform as the song plays it (offset, stretch, gain and fades), and its fades. */
@@ -872,7 +942,16 @@ export function TracksArea() {
   const drag = useRef<DragPreview | null>(null);
   /** The cycle while it's dragged on the ruler: drawn in place of the song's, committed once on release. */
   const cyclePreview = useRef<Project['cycle'] | null>(null);
-  const dirty = useRef(true);
+  const timelineDirty = useRef(true);
+  const rulerDirty = useRef(true);
+  /** Cached timeline container rect: refreshed on resize, pointerenter and pointerdown. */
+  const timelineRect = useRef<DOMRect | null>(null);
+  const lastCursor = useRef('');
+  const lastListY = useRef(Number.NaN);
+  const trackRowsCache = useRef<{ tracks: Track[] | null; map: Map<string, number> }>({
+    tracks: null,
+    map: new Map(),
+  });
   /** The one gesture under way on the timeline (a drag, a pan, a lane edit). */
   const gesture = useRef<Gesture | null>(null);
   /** The menu a long press opens for what's under the finger, set as each gesture starts. */
@@ -890,44 +969,92 @@ export function TracksArea() {
 
   const selectedRegions = useMemo(() => new Set(selectedRegionsList), [selectedRegionsList]);
 
-  const redraw = () => {
-    dirty.current = true;
+  const redraw = (ruler = false) => {
+    timelineDirty.current = true;
+    if (ruler) rulerDirty.current = true;
   };
 
-  // everything the timeline and ruler read: a change to any of it redraws them. Of the song, that's
+  const getTimelineRect = (): DOMRect | null => {
+    if (!timelineRect.current && timelineBox.current) {
+      timelineRect.current = timelineBox.current.getBoundingClientRect();
+    }
+    return timelineRect.current;
+  };
+
+  // everything the timeline reads: a change to any of it redraws the timeline. Of the song, that's
   // what's drawn (drawnOf): a fader, a knob or a mute moving redraws nothing here
   const drawnNow = project ? drawnOf(project, automationView) : [];
   const drawnBefore = useRef<unknown[]>([]);
   if (drawnNow.length !== drawnBefore.current.length || drawnNow.some((x, i) => x !== drawnBefore.current[i])) {
     drawnBefore.current = drawnNow;
-    dirty.current = true;
+    timelineDirty.current = true;
   }
   // biome-ignore lint/correctness/useExhaustiveDependencies: the list is what drawing reads, not what the effect touches
   useEffect(() => {
-    dirty.current = true;
-  }, [selectedTrack, selectedRegions, trackHeight, show, automationView, autoParam, size, rulerSize]);
+    timelineDirty.current = true;
+  }, [selectedTrack, selectedRegions, trackHeight, show, automationView, autoParam, size]);
 
-  // waveforms arrive after the regions
+  // ruler redraws only when horizontal view, ruler size, markers, form, meter, or cycle change
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the list is what the ruler reads, not what the effect touches
+  useEffect(() => {
+    rulerDirty.current = true;
+  }, [project?.cycle, project?.meter, project?.form, project?.markers, show.markers, rulerSize]);
+
+  const hasProject = project !== null;
+  // keep the cached timeline rect fresh across resizes and layout changes
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure when size or layout shifts
+  useLayoutEffect(() => {
+    timelineRect.current = timelineBox.current?.getBoundingClientRect() ?? null;
+  }, [size, layout, hasProject]);
+
+  useEffect(() => {
+    const invalidate = () => {
+      timelineRect.current = null;
+    };
+    window.addEventListener('resize', invalidate, { passive: true });
+    return () => window.removeEventListener('resize', invalidate);
+  }, []);
+
+  // waveforms arrive after the regions (ruler does not draw waveforms)
   useEffect(
     () =>
       audioFiles.subscribe(() => {
-        dirty.current = true;
+        timelineDirty.current = true;
       }),
     [],
   );
 
-  // scrolling moves the headers along with the canvases, without a render
-  useEffect(
-    () =>
-      tracksView.subscribe(() => {
-        dirty.current = true;
-        if (listInner.current) listInner.current.style.transform = `translateY(${-tracksView.y}px)`;
-      }),
-    [],
-  );
+  // scrolling dirties only the canvases affected (headers commit in useFrame right beside drawTimeline)
+  useEffect(() => {
+    let lastX = tracksView.x;
+    let lastY = tracksView.y;
+    let lastZoom = tracksView.zoom;
+    return tracksView.subscribe(() => {
+      const horiz = tracksView.x !== lastX || tracksView.zoom !== lastZoom;
+      const vert = tracksView.y !== lastY;
+      lastX = tracksView.x;
+      lastY = tracksView.y;
+      lastZoom = tracksView.zoom;
+      if (horiz) {
+        timelineDirty.current = true;
+        rulerDirty.current = true;
+      } else if (vert) {
+        timelineDirty.current = true;
+      }
+    });
+  }, []);
+
   useLayoutEffect(() => {
-    if (listInner.current) listInner.current.style.transform = `translateY(${-tracksView.y}px)`;
-  });
+    if (!hasProject) {
+      lastCursor.current = '';
+      lastListY.current = Number.NaN;
+      return;
+    }
+    if (listInner.current) {
+      lastListY.current = tracksView.y;
+      listInner.current.style.transform = `translateY(${-tracksView.y}px)`;
+    }
+  }, [hasProject]);
 
   useLayoutEffect(() => {
     const z = store.get().zoom;
@@ -972,24 +1099,33 @@ export function TracksArea() {
       else if (s.playing) tracksView.follow(tick, size.w);
     }
     lastTick.current = tick;
-    // a drag resting at an edge scrolls the view under it
+    // a drag resting at an edge scrolls the view under it (uses cached rect — zero reflow per frame)
     const g = gesture.current;
-    if (g?.edgeScroll && timelineBox.current) {
-      const { dx, dy } = edgeScroll(g.last, timelineBox.current.getBoundingClientRect(), g.edgeScroll);
-      if (dx || dy) {
-        tracksView.scrollBy(dx, dy, maxScrollY(p));
-        g.replay();
+    if (g?.edgeScroll) {
+      const rect = getTimelineRect();
+      if (rect) {
+        const { dx, dy } = edgeScroll(g.last, rect, g.edgeScroll);
+        if (dx || dy) {
+          tracksView.scrollBy(dx, dy, maxScrollY(p));
+          g.replay();
+        }
       }
     }
     // the screen's density changed (another screen, the browser zoomed): every canvas resizes
     const dpr = screenDpr();
     if (dpr !== lastDpr.current) {
       lastDpr.current = dpr;
-      dirty.current = true;
+      timelineDirty.current = true;
+      rulerDirty.current = true;
     }
-    if (dirty.current) {
-      dirty.current = false;
-      const cycle = cyclePreview.current ?? p.cycle;
+    const cycle = cyclePreview.current ?? p.cycle;
+    // commit track headers in the exact same frame as the timeline canvas
+    if (listInner.current && tracksView.y !== lastListY.current) {
+      lastListY.current = tracksView.y;
+      listInner.current.style.transform = `translateY(${-tracksView.y}px)`;
+    }
+    if (timelineDirty.current) {
+      timelineDirty.current = false;
       const ctx = prepare(canvas.current, size.w, size.h, true);
       if (ctx)
         drawTimeline(ctx, {
@@ -1004,6 +1140,9 @@ export function TracksArea() {
           drag: drag.current,
           automation: s.automationView ? { params: s.autoParam, preview: lanePreview.current } : null,
         });
+    }
+    if (rulerDirty.current) {
+      rulerDirty.current = false;
       const rctx = prepare(rulerCanvas.current, rulerSize.w, rulerSize.h, true);
       if (rctx) drawRuler(rctx, p, cycle, s.show.markers, rulerSize.w, rulerSize.h);
     }
@@ -1015,7 +1154,14 @@ export function TracksArea() {
       const octx = prepare(overlay.current, size.w, size.h);
       if (octx) {
         octx.clearRect(0, 0, size.w, size.h);
-        if (recording) drawLiveTakes(octx, p, trackHeight);
+        if (recording) {
+          if (trackRowsCache.current.tracks !== p.tracks) {
+            const map = new Map<string, number>();
+            for (let i = 0; i < p.tracks.length; i++) map.set((p.tracks[i] as Track).id, i);
+            trackRowsCache.current = { tracks: p.tracks, map };
+          }
+          drawLiveTakes(octx, trackHeight, size.w, size.h, trackRowsCache.current.map);
+        }
       }
     }
     // the playhead is an element of its own, moved only when it has gone a pixel
@@ -1123,11 +1269,12 @@ export function TracksArea() {
     const tap = tapAt.current;
     tapAt.current = null;
     const clear = () => {
+      const hadCycle = cyclePreview.current !== null;
       drag.current = null;
       lanePreview.current = null;
       cyclePreview.current = null;
       if (laneTip.current) laneTip.current.style.display = 'none';
-      redraw();
+      redraw(hadCycle);
     };
     const g = capture(e, {
       ...o,
@@ -1149,6 +1296,7 @@ export function TracksArea() {
 
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
+    timelineRect.current = rect;
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
     const touch = e.pointerType === 'touch';
@@ -1237,7 +1385,7 @@ export function TracksArea() {
   /** Automation: add a point (click), move one (drag), delete one (double-click or its menu). */
   const onLane = (e: ReactPointerEvent, x: number, y: number, track: Track, index: number, doubleTap: boolean) => {
     selectTrack(track.id);
-    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const rect = timelineRect.current ?? (e.currentTarget as HTMLElement).getBoundingClientRect();
     const target = targetOf(project, track, store.get().autoParam[track.id] ?? 'volume');
     const lane = findLane(track.channel, target.param);
     const points = (lane?.points ?? []).map((p): [number, number] => [p[0], p[1]]);
@@ -1358,7 +1506,7 @@ export function TracksArea() {
   };
 
   const marqueeDrag = (e: ReactPointerEvent, x0: number, y0: number) => {
-    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const rect = timelineRect.current ?? (e.currentTarget as HTMLElement).getBoundingClientRect();
     start(e, {
       edgeScroll: 'xy',
       onMove: (ev) => {
@@ -1525,7 +1673,7 @@ export function TracksArea() {
   const fadeDrag = (e: ReactPointerEvent, region: Region, track: Track, which: 'fadeIn' | 'fadeOut') => {
     const clip = region.audio;
     if (!clip) return;
-    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const rect = timelineRect.current ?? (e.currentTarget as HTMLElement).getBoundingClientRect();
     const trackIndex = project.tracks.indexOf(track);
     start(e, {
       edgeScroll: 'x',
@@ -1586,11 +1734,11 @@ export function TracksArea() {
         } else next = { start: Math.min(anchor, t), end: Math.max(anchor + snap, t) };
         // drawn in place of the song's cycle until release: one undo step, no store writes per pixel
         cyclePreview.current = { on: true, ...next };
-        redraw();
+        redraw(true);
       },
       onUp: (_ev, g) => {
         cyclePreview.current = null;
-        redraw();
+        redraw(true);
         if (finger && !g.moved) {
           playheadAt(x);
           return;
@@ -1700,7 +1848,10 @@ export function TracksArea() {
               top={i * trackHeight}
               height={trackHeight}
               selected={t.id === selectedTrack}
-              phone={phone}
+              showIcons={show.trackIcons && !phone}
+              showSub={show.trackSub}
+              showButtons={show.trackButtons}
+              automationView={automationView}
               maxScrollY={listMax}
             />
           ))}
@@ -1717,9 +1868,13 @@ export function TracksArea() {
       <div
         className="timeline"
         ref={timelineBox}
+        onPointerEnter={(e) => {
+          timelineRect.current = e.currentTarget.getBoundingClientRect();
+        }}
         onPointerDown={(e) => {
           // a second finger turns whatever the first was doing into a pinch
           if (pinch.current.down(e)) {
+            timelineRect.current = e.currentTarget.getBoundingClientRect();
             gesture.current?.abort();
             return;
           }
@@ -1729,12 +1884,13 @@ export function TracksArea() {
         onPointerMove={(e) => {
           const z = pinch.current.move(e);
           if (z) {
-            const rect = e.currentTarget.getBoundingClientRect();
-            tracksView.zoomAt(z.factor, z.x - rect.left, ...ZOOM.tracks);
-          } else if (e.pointerType !== 'touch') {
-            const rect = e.currentTarget.getBoundingClientRect();
+            const rect = getTimelineRect();
+            if (rect) tracksView.zoomAt(z.factor, z.x - rect.left, ...ZOOM.tracks);
+          } else if (e.pointerType !== 'touch' && !gesture.current) {
+            const rect = getTimelineRect();
+            if (!rect) return;
             const h = hit(e.clientX - rect.left, e.clientY - rect.top);
-            e.currentTarget.style.cursor =
+            const next =
               h?.edge === 'fadeIn' || h?.edge === 'fadeOut'
                 ? 'crosshair'
                 : h?.edge
@@ -1744,6 +1900,10 @@ export function TracksArea() {
                   : tool === 'pencil' && !h?.region
                     ? 'copy'
                     : 'default';
+            if (next !== lastCursor.current) {
+              lastCursor.current = next;
+              e.currentTarget.style.cursor = next;
+            }
           }
         }}
         onPointerUp={(e) => {

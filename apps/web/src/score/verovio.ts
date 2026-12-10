@@ -11,6 +11,7 @@ const IDLE_MS = 60_000;
 interface Channel {
   worker: Worker | null;
   idle: number;
+  retainers: number;
   waiting: Map<number, { resolve: (svg: string[] | null) => void; reject: (e: Error) => void }>;
 }
 const channels = new Map<string, Channel>();
@@ -19,10 +20,17 @@ let nextId = 1;
 function channelOf(name: string): Channel {
   let c = channels.get(name);
   if (!c) {
-    c = { worker: null, idle: 0, waiting: new Map() };
+    c = { worker: null, idle: 0, retainers: 0, waiting: new Map() };
     channels.set(name, c);
   }
   return c;
+}
+
+function scheduleIdle(c: Channel): void {
+  clearTimeout(c.idle);
+  c.idle = 0;
+  if (!c.worker || c.waiting.size > 0 || c.retainers > 0) return;
+  c.idle = window.setTimeout(() => stopWorker(c), IDLE_MS);
 }
 
 function start(c: Channel): Worker {
@@ -36,10 +44,7 @@ function start(c: Channel): Worker {
     if ('error' in r) p.reject(new Error(r.error));
     else if ('skipped' in r) p.resolve(null);
     else p.resolve(r.svg);
-    if (!c.waiting.size) {
-      clearTimeout(c.idle);
-      c.idle = window.setTimeout(() => stopWorker(c), IDLE_MS);
-    }
+    if (!c.waiting.size) scheduleIdle(c);
   };
   w.onerror = (e) => {
     for (const p of c.waiting.values()) p.reject(new Error(e.message || 'The score could not be drawn'));
@@ -51,8 +56,28 @@ function start(c: Channel): Worker {
 }
 
 function stopWorker(c: Channel): void {
+  clearTimeout(c.idle);
+  c.idle = 0;
   c.worker?.terminate();
   c.worker = null;
+}
+
+/**
+ * Keep a channel's engraver alive while a score view is mounted; the idle timer only starts once
+ * every retainer has released it.
+ */
+export function retainVerovio(channel = 'score'): () => void {
+  const c = channelOf(channel);
+  c.retainers++;
+  clearTimeout(c.idle);
+  c.idle = 0;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    c.retainers = Math.max(0, c.retainers - 1);
+    scheduleIdle(c);
+  };
 }
 
 /**
@@ -66,6 +91,7 @@ export function renderScore(
 ): Promise<string[] | null> {
   const c = channelOf(channel);
   clearTimeout(c.idle);
+  c.idle = 0;
   const w = start(c);
   const id = nextId++;
   const req: RenderRequest = { id, mei, options, allPages };

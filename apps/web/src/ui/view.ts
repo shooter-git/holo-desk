@@ -2,7 +2,7 @@
  * Scrolling and zoom for a timeline (the tracks area and the piano roll each have one). Kept out
  * of React: scrolling redraws canvases, not components.
  */
-import { wake } from './frame.ts';
+import { addPreFrame, wake } from './frame.ts';
 
 /** Pixels per quarter note each editor allows, [min, max]. */
 export const ZOOM = { tracks: [3, 600], roll: [10, 2400], audio: [4, 4000] } as const;
@@ -50,8 +50,8 @@ export class Viewport {
   /** Until when the user's own scrolling or zooming holds the view against following. */
   userScrollUntil = 0;
   private listeners = new Set<() => void>();
-  /** The animation frame of a fling under way (0: none). */
-  private flinging = 0;
+  /** Cancels a fling registered on the shared frame loop (null: none). */
+  private cancelFling: (() => void) | null = null;
   constructor(zoom: number) {
     this.zoom = zoom;
   }
@@ -72,12 +72,13 @@ export class Viewport {
   }
   /**
    * Carry the view on after a flick, at `vx`, `vy` pixels per millisecond, slowing as a phone's
-   * scrolling does until it stops, reaches an edge, or a finger catches it (stopFling).
+   * scrolling does until it stops, reaches an edge, or a finger catches it (stopFling). Runs as a
+   * pre-frame step on frame.ts so scroll position and canvases commit in the exact same frame.
    */
   fling(vx: number, vy: number, maxY = Number.POSITIVE_INFINITY): void {
     this.stopFling();
     let last = 0;
-    const step = (now: number) => {
+    const stop = addPreFrame((now: number) => {
       // (the first frame's time may come before the lift: it only sets the clock)
       const dt = last ? Math.min(50, now - last) : 0;
       last = now;
@@ -91,15 +92,18 @@ export class Viewport {
         vx *= keep;
         vy *= keep;
       }
-      this.flinging = Math.hypot(vx, vy) < FLING_STOP ? 0 : requestAnimationFrame(step);
-    };
-    this.flinging = requestAnimationFrame(step);
+      const moving = Math.hypot(vx, vy) >= FLING_STOP;
+      if (!moving) this.cancelFling = null;
+      return moving;
+    });
+    this.cancelFling = stop;
   }
   /** Stop a fling. True if the view was still moving: the finger that stops it caught it, and isn't a tap. */
   stopFling(): boolean {
-    if (!this.flinging) return false;
-    cancelAnimationFrame(this.flinging);
-    this.flinging = 0;
+    if (!this.cancelFling) return false;
+    const stop = this.cancelFling;
+    this.cancelFling = null;
+    stop();
     return true;
   }
   /** Zoom around a point on screen, so what's under the pointer stays put. */

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { addFrame } from '../src/ui/frame.ts';
 import { flickSpeed, panAxis, revealBy, TouchPan, Viewport } from '../src/ui/view.ts';
 
 describe('bringing a row into view', () => {
@@ -159,5 +160,38 @@ describe('a finger dragging the view', () => {
     for (let t = 1; t <= 6; t++) pan.move(at(0, 300 - t * 20, t * 10));
     pan.end(400);
     expect(frames).toHaveLength(0);
+  });
+
+  it('commits fling scroll before draw callbacks in the exact same animation frame', () => {
+    const view = new Viewport(100);
+    const events: string[] = [];
+    const seenY: number[] = [];
+    const offView = view.subscribe(() => events.push(`scroll:${Math.round(view.y)}`));
+    const offDraw = addFrame(() => {
+      events.push(`draw:${Math.round(view.y)}`);
+      seenY.push(view.y);
+    });
+    try {
+      const pan = new TouchPan(view, 'y', () => 10000, at(0, 300, 0));
+      for (let t = 1; t <= 6; t++) pan.move(at(0, 300 - t * 20, t * 10));
+      const lifted = view.y;
+      events.length = 0;
+      seenY.length = 0;
+      pan.end(60);
+      // Only a single shared rAF loop is scheduled (no second independent fling loop)
+      expect(frames).toHaveLength(1);
+      // Frame 1 sets clock; Frame 2 advances fling AND draws at the new y in the same frame
+      runFrames(100, 2);
+      expect(seenY[1]).toBeGreaterThan(lifted);
+      expect(seenY[1]).toBe(view.y);
+      const lastScrollIdx = events.findLastIndex((e) => e.startsWith('scroll:'));
+      const lastDrawIdx = events.findLastIndex((e) => e.startsWith('draw:'));
+      expect(lastScrollIdx).toBeGreaterThanOrEqual(0);
+      expect(lastDrawIdx).toBeGreaterThan(lastScrollIdx);
+    } finally {
+      view.stopFling();
+      offView();
+      offDraw();
+    }
   });
 });

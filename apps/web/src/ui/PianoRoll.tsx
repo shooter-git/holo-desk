@@ -7,6 +7,7 @@
 import {
   type CCPoint,
   DIVISIONS,
+  type MiddleC,
   type Note,
   newRegion,
   noteName,
@@ -19,7 +20,15 @@ import {
   tickToBarBeat,
 } from '@holo/session';
 import { Eraser, MousePointer2, Pencil, ZoomIn, ZoomOut } from 'lucide-react';
-import { type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  memo,
+  type PointerEvent as ReactPointerEvent,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   apply,
   deleteNotes,
@@ -78,6 +87,29 @@ function velColor(v: number): string {
   return c;
 }
 
+// alpha tints are parsed once per color+opacity pair
+const tints = new Map<string, string>();
+function tint(hex: string, a: number): string {
+  const key = `${hex}|${a}`;
+  let v = tints.get(key);
+  if (!v) {
+    v = alpha(hex, a);
+    tints.set(key, v);
+  }
+  return v;
+}
+
+// 128-entry MIDI pitch label lookup table per middle-C convention
+const noteNameTables = new Map<MiddleC, string[]>();
+function noteNameTable(middleC: MiddleC): string[] {
+  let table = noteNameTables.get(middleC);
+  if (!table) {
+    table = Array.from({ length: 128 }, (_, p) => noteName(p, middleC));
+    noteNameTables.set(middleC, table);
+  }
+  return table;
+}
+
 interface NoteRef {
   note: Note;
   region: Region;
@@ -86,11 +118,32 @@ interface NoteRef {
 interface Preview {
   /** Notes being dragged, as they would be. */
   changed: Map<Note, Note>;
+  /** The NoteRefs corresponding to `changed`, so dragging keeps viewport culling O(visible + dragged). */
+  changedRefs?: NoteRef[];
   /** A note being drawn. */
   drawing?: { start: number; length: number; pitch: number };
   marquee?: { x0: number; y0: number; x1: number; y1: number };
   /** Controller points being drawn. */
   points?: CCPoint[];
+}
+
+/** Visible slice `[lo, hi)` of sorted CC points for tick window `[visFrom, visTo]`. */
+function ccVisibleBounds(pts: readonly { at: number }[], visFrom: number, visTo: number): [number, number] {
+  let lo = 0;
+  let hi = pts.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if ((pts[mid] as { at: number }).at < visFrom) lo = mid + 1;
+    else hi = mid;
+  }
+  let eLo = lo;
+  let eHi = pts.length;
+  while (eLo < eHi) {
+    const mid = (eLo + eHi) >> 1;
+    if ((pts[mid] as { at: number }).at <= visTo) eLo = mid + 1;
+    else eHi = mid;
+  }
+  return [lo, eLo];
 }
 
 function lanePoints(regions: Region[], lane: string): { region: Region; at: number; value: number }[] {
@@ -107,7 +160,7 @@ const startOf = (r: NoteRef) => r.region.start + r.note.t;
 const EDGE = 8;
 const EDGE_TOUCH = 14;
 
-export function PianoRoll() {
+export const PianoRoll = memo(function PianoRoll() {
   const layout = useLayout();
   const phone = isPhone(layout);
   const project = useApp((s) => s.project);
@@ -134,10 +187,21 @@ export function PianoRoll() {
   const laneSize = useSize(laneBox);
   const rulerSize = useSize(rulerBox);
   const preview = useRef<Preview | null>(null);
-  /** Everything redraws; the keys and the lane also on their own, for what touches only them. */
-  const dirty = useRef(true);
-  const keysDirty = useRef(false);
-  const laneDirty = useRef(false);
+  /** Independent dirty flags so vertical scroll, horizontal scroll, selection and edits only redraw what changed. */
+  const keysDirty = useRef(true);
+  const notesDirty = useRef(true);
+  const rulerDirty = useRef(true);
+  const laneDirty = useRef(true);
+  /** Cached notes container rect: refreshed on resize, pointerenter and pointerdown. */
+  const notesRect = useRef<DOMRect | null>(null);
+  const lastCursor = useRef('');
+  const keyGrads = useRef<{
+    ctx: CanvasRenderingContext2D;
+    kw: number;
+    color: string;
+    white: CanvasGradient;
+    whiteLit: CanvasGradient;
+  } | null>(null);
   const held = useRef(new Set<number>());
   const lastLength = useRef(PPQ / 2);
   const lastVelocity = useRef(100);
@@ -146,6 +210,7 @@ export function PianoRoll() {
   const laneHeight = laneOverride ?? (layout === 'phone-landscape' ? 40 : phone ? 70 : 96);
   const keysWidth = phone ? 44 : 66;
   const selected = useMemo(() => new Set(selectedNotes), [selectedNotes]);
+  const selectedRegions = useMemo(() => new Set(selectedRegionIds), [selectedRegionIds]);
   const lastTap = useRef(0);
   /** When the lane's splitter was last pressed, for its double-click. */
   const lastLanePress = useRef(0);
@@ -161,6 +226,14 @@ export function PianoRoll() {
 
   const gridTicks = DIVISIONS[grid] ?? PPQ / 4;
   const total = 128 * keyHeight;
+  const hasTrack = !!project && !!track;
+
+  const getNotesRect = (): DOMRect | null => {
+    if (!notesRect.current && notesBox.current) {
+      notesRect.current = notesBox.current.getBoundingClientRect();
+    }
+    return notesRect.current;
+  };
 
   // The notes on screen: every region of the selected track, in order of where they start. They
   // are the track's regions and nothing else of it: a fader moved on the track's strip gives a new
@@ -175,30 +248,80 @@ export function PianoRoll() {
   const longest = useMemo(() => refs.reduce((m, r) => Math.max(m, r.note.d), 0), [refs]);
   const lanePts = useMemo(() => (regions && lane !== 'velocity' ? lanePoints(regions, lane) : []), [regions, lane]);
 
-  // Everything the surfaces read: a change to any of it redraws them all. Of the song that is its
-  // meter, and the track's regions and color, not the song itself: every fader, knob and mute
-  // anywhere is a new song, and none of them is drawn here.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the list is what drawing reads, not what the effect touches
+  // Split dirty effects per surface: selection and note edits don't dirty keys or ruler; fader/knob/mute moves dirty nothing.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the list is what drawKeys reads
   useEffect(() => {
-    dirty.current = true;
+    keysDirty.current = true;
+  }, [hasTrack, track?.color, keyHeight, middleC, size.h, keysWidth]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the list is what drawNotes reads
+  useEffect(() => {
+    notesDirty.current = true;
   }, [
+    hasTrack,
     project?.meter,
+    project?.cycle,
     regions,
     track?.id,
     track?.color,
-    selectedRegionIds,
+    selectedRegions,
     selected,
     keyHeight,
     gridTicks,
-    lane,
     middleC,
     size,
-    laneSize,
-    rulerSize,
-    keysWidth,
   ]);
 
-  useEffect(() => rollView.subscribe(() => (dirty.current = true)), []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the list is what drawRuler reads
+  useEffect(() => {
+    rulerDirty.current = true;
+  }, [hasTrack, project?.meter, rulerSize]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the list is what drawLane reads
+  useEffect(() => {
+    laneDirty.current = true;
+  }, [hasTrack, project?.meter, regions, track?.id, track?.color, selected, lane, laneSize]);
+
+  // keep the cached notes rect fresh across resizes and layout changes
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure when box layout shifts
+  useLayoutEffect(() => {
+    notesRect.current = notesBox.current?.getBoundingClientRect() ?? null;
+  }, [size, layout, keysWidth, laneHeight, hasTrack]);
+
+  useLayoutEffect(() => {
+    if (!hasTrack) lastCursor.current = '';
+  }, [hasTrack]);
+
+  useEffect(() => {
+    const invalidate = () => {
+      notesRect.current = null;
+    };
+    window.addEventListener('resize', invalidate, { passive: true });
+    return () => window.removeEventListener('resize', invalidate);
+  }, []);
+
+  // vertical scroll only dirties keys + notes; horizontal scroll / zoom dirties notes + ruler + lane
+  useEffect(() => {
+    let lastX = rollView.x;
+    let lastY = rollView.y;
+    let lastZoom = rollView.zoom;
+    return rollView.subscribe(() => {
+      const horiz = rollView.x !== lastX || rollView.zoom !== lastZoom;
+      const vert = rollView.y !== lastY;
+      lastX = rollView.x;
+      lastY = rollView.y;
+      lastZoom = rollView.zoom;
+      if (vert) {
+        keysDirty.current = true;
+        notesDirty.current = true;
+      }
+      if (horiz) {
+        notesDirty.current = true;
+        rulerDirty.current = true;
+        laneDirty.current = true;
+      }
+    });
+  }, []);
   useEffect(() => () => gesture.current?.abort(), []);
   // a rotation resets the lane to the layout's height
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs on a layout change, which it doesn't read
@@ -210,7 +333,7 @@ export function PianoRoll() {
   useLayoutEffect(() => {
     if (!track || !size.h) return;
     const at = engine.positionTick();
-    const first = track.regions.find((r) => selectedRegionIds.includes(r.id)) ?? track.regions[0];
+    const first = track.regions.find((r) => selectedRegions.has(r.id)) ?? track.regions[0];
     const from = at > 0 ? at : (first?.start ?? 0);
     rollView.x = Math.max(0, from - PPQ);
     const span = size.w / rollView.pxPerTick;
@@ -248,13 +371,21 @@ export function PianoRoll() {
     const color = track?.color ?? '#5cb8ff';
     kctx.fillStyle = '#0b0d10';
     kctx.fillRect(0, 0, kw, h);
-    // the white keys' sheen runs sideways, so one gradient serves every key
-    const white = kctx.createLinearGradient(0, 0, kw, 0);
-    white.addColorStop(0, '#d9dde3');
-    white.addColorStop(1, '#f1f3f6');
-    const whiteLit = kctx.createLinearGradient(0, 0, kw, 0);
-    whiteLit.addColorStop(0, color);
-    whiteLit.addColorStop(1, alpha(color, 0.7));
+    // the white keys' sheen runs sideways, so one cached gradient serves every key
+    let grads = keyGrads.current;
+    if (!grads || grads.ctx !== kctx || grads.kw !== kw || grads.color !== color) {
+      const white = kctx.createLinearGradient(0, 0, kw, 0);
+      white.addColorStop(0, '#d9dde3');
+      white.addColorStop(1, '#f1f3f6');
+      const whiteLit = kctx.createLinearGradient(0, 0, kw, 0);
+      whiteLit.addColorStop(0, color);
+      whiteLit.addColorStop(1, tint(color, 0.7));
+      grads = { ctx: kctx, kw, color, white, whiteLit };
+      keyGrads.current = grads;
+    }
+    const { white, whiteLit } = grads;
+    const blackLit = tint(color, 0.6);
+    const names = noteNameTable(middleC);
     const blackW = Math.round(kw * 0.6);
     const font = `600 ${Math.min(11, keyHeight - 2)}px Inter Variable, system-ui, sans-serif`;
     kctx.font = font;
@@ -266,7 +397,7 @@ export function PianoRoll() {
       if (isBlack(pitch)) {
         kctx.fillStyle = lit ? color : '#1d2026';
         kctx.fillRect(0, y, blackW, keyHeight);
-        kctx.fillStyle = lit ? alpha(color, 0.6) : '#e9ecf1';
+        kctx.fillStyle = lit ? blackLit : '#e9ecf1';
         kctx.fillRect(blackW, y, kw - blackW, keyHeight);
       } else {
         kctx.fillStyle = lit ? whiteLit : white;
@@ -278,7 +409,7 @@ export function PianoRoll() {
       }
       if (pitch % 12 === 0 && keyHeight >= 9) {
         kctx.fillStyle = '#3a414c';
-        kctx.fillText(noteName(pitch, middleC), kw - 22, y + keyHeight / 2);
+        kctx.fillText(names[pitch] ?? '', kw - 22, y + keyHeight / 2);
       }
     }
     kctx.fillStyle = '#0b0d10';
@@ -307,134 +438,164 @@ export function PianoRoll() {
     const beat = ticksPerBeat(m);
     const bar = ticksPerBar(m);
     const pv = preview.current;
-
     const ctx = prepare(notesCanvas.current, w, h, true);
-    if (ctx) {
-      // (the keys' rows cover the canvas; under them, all of it is filled, as an opaque canvas must be)
-      ctx.fillStyle = '#121418';
-      ctx.fillRect(0, 0, w, h);
-      for (let pitch = 0; pitch < 128; pitch++) {
-        const y = yOf(pitch);
-        if (y > h || y + keyHeight < 0) continue;
-        ctx.fillStyle = isBlack(pitch) ? '#121418' : '#181b20';
-        ctx.fillRect(0, y, w, keyHeight);
-        if (pitch % 12 === 0 || pitch % 12 === 5) {
-          ctx.fillStyle = pitch % 12 === 0 ? '#2a2f37' : '#1f2329';
-          ctx.fillRect(0, y + keyHeight - 1, w, 1);
-        }
-      }
-      // regions: lighter where the track has one, the selected ones a touch more
-      for (const r of track?.regions ?? []) {
-        const x0 = v.tickToX(r.start);
-        const x1 = v.tickToX(r.start + r.length);
-        if (x1 < 0 || x0 > w) continue;
-        ctx.fillStyle = selectedRegionIds.includes(r.id)
-          ? alpha(track?.color ?? '#5cb8ff', 0.07)
-          : 'rgba(255,255,255,0.025)';
-        ctx.fillRect(x0, 0, x1 - x0, h);
-        ctx.fillStyle = alpha(track?.color ?? '#5cb8ff', 0.5);
-        ctx.fillRect(x0, 0, 1, h);
-        ctx.fillRect(x1 - 1, 0, 1, h);
-      }
-      const step = Math.max(gridTicks, gridStep(v.pxPerTick, 9, beat, bar));
-      for (let t = Math.floor(v.x / step) * step; t < v.xToTick(w); t += step) {
-        const x = Math.round(v.tickToX(t)) + 0.5;
-        ctx.fillStyle =
-          t % bar === 0
-            ? 'rgba(255,255,255,0.12)'
-            : t % beat === 0
-              ? 'rgba(255,255,255,0.055)'
-              : 'rgba(255,255,255,0.025)';
-        ctx.fillRect(x, 0, 1, h);
-      }
-      if (p.cycle.on) {
-        ctx.fillStyle = 'rgba(246,196,83,0.045)';
-        ctx.fillRect(v.tickToX(p.cycle.start), 0, (p.cycle.end - p.cycle.start) * v.pxPerTick, h);
-      }
+    if (!ctx) return;
 
-      // notes
-      ctx.font = `600 ${Math.min(10.5, keyHeight - 3)}px Inter Variable, system-ui, sans-serif`;
-      ctx.textBaseline = 'middle';
-      const drawNote = (n: Note, region: Region, isSel: boolean, ghost = false) => {
-        const x = v.tickToX(region.start + n.t);
-        const nw = Math.max(3, n.d * v.pxPerTick - 1);
-        const y = yOf(n.p) + 1;
-        const nh = keyHeight - 2;
-        if (x > w || x + nw < 0 || y > h || y + nh < 0) return;
-        const c = velColor(n.v);
-        ctx.globalAlpha = ghost ? 0.35 : 1;
-        roundRect(ctx, x, y, nw, nh, Math.min(3, nh / 3));
-        ctx.fillStyle = isSel ? '#ffffff' : c;
-        ctx.fill();
-        ctx.strokeStyle = isSel ? '#ffffff' : 'rgba(0,0,0,0.55)';
-        ctx.lineWidth = isSel ? 1.25 : 1;
-        ctx.stroke();
-        // a lighter top edge gives the note its shape without a gradient per note
-        if (!isSel && nh > 4) {
-          ctx.fillStyle = 'rgba(255,255,255,0.22)';
-          ctx.fillRect(x + 1, y + 1, Math.max(1, nw - 2), 1);
-        }
-        // the velocity, as a line inside the note (as Logic draws it)
-        if (nw > 10 && nh > 6) {
-          ctx.fillStyle = 'rgba(0,0,0,0.35)';
-          ctx.fillRect(x + 2, y + nh / 2 - 0.5, Math.max(2, (nw - 4) * (n.v / 127)), 1);
-        }
-        if (nw > 34 && nh >= 10) {
-          // dark text on bright notes, light text on dark (soft) ones
-          ctx.fillStyle = isSel || n.v >= 64 ? 'rgba(8,10,12,0.85)' : 'rgba(235,241,255,0.92)';
-          ctx.fillText(noteName(n.p, middleC), x + 4, y + nh / 2 + 0.5);
-        }
-        ctx.globalAlpha = 1;
-      };
-      // dragged notes may be anywhere, so a drag draws them all; otherwise only those in reach
-      const [from, to] = pv?.changed.size ? [0, refs.length] : visibleRefs(v.x, v.xToTick(w));
-      for (let i = from; i < to; i++) {
-        const r = refs[i] as NoteRef;
-        const changed = pv?.changed.get(r.note);
-        if (changed) drawNote(r.note, r.region, false, true);
-        drawNote(changed ?? r.note, r.region, selected.has(r.note) || !!changed);
-      }
-      if (pv?.drawing) {
-        const d = pv.drawing;
-        drawNote({ t: d.start, d: d.length, p: d.pitch, v: lastVelocity.current }, { start: 0 } as Region, true);
-      }
-      if (pv?.marquee) {
-        const mq = pv.marquee;
-        ctx.fillStyle = 'rgba(92,184,255,0.1)';
-        ctx.strokeStyle = 'rgba(92,184,255,0.8)';
-        ctx.fillRect(Math.min(mq.x0, mq.x1), Math.min(mq.y0, mq.y1), Math.abs(mq.x1 - mq.x0), Math.abs(mq.y1 - mq.y0));
-        ctx.strokeRect(
-          Math.min(mq.x0, mq.x1) + 0.5,
-          Math.min(mq.y0, mq.y1) + 0.5,
-          Math.abs(mq.x1 - mq.x0),
-          Math.abs(mq.y1 - mq.y0),
-        );
+    // (the keys' rows cover the canvas; under them, all of it is filled, as an opaque canvas must be)
+    ctx.fillStyle = '#121418';
+    ctx.fillRect(0, 0, w, h);
+    for (let pitch = 0; pitch < 128; pitch++) {
+      const y = yOf(pitch);
+      if (y > h || y + keyHeight < 0) continue;
+      ctx.fillStyle = isBlack(pitch) ? '#121418' : '#181b20';
+      ctx.fillRect(0, y, w, keyHeight);
+      if (pitch % 12 === 0 || pitch % 12 === 5) {
+        ctx.fillStyle = pitch % 12 === 0 ? '#2a2f37' : '#1f2329';
+        ctx.fillRect(0, y + keyHeight - 1, w, 1);
       }
     }
+    // regions: lighter where the track has one, the selected ones a touch more
+    const trackColor = track?.color ?? '#5cb8ff';
+    const selRegionFill = tint(trackColor, 0.07);
+    const regionEdge = tint(trackColor, 0.5);
+    for (const r of track?.regions ?? []) {
+      const x0 = v.tickToX(r.start);
+      const x1 = v.tickToX(r.start + r.length);
+      if (x1 < 0 || x0 > w) continue;
+      ctx.fillStyle = selectedRegions.has(r.id) ? selRegionFill : 'rgba(255,255,255,0.025)';
+      ctx.fillRect(x0, 0, x1 - x0, h);
+      ctx.fillStyle = regionEdge;
+      ctx.fillRect(x0, 0, 1, h);
+      ctx.fillRect(x1 - 1, 0, 1, h);
+    }
+    const step = Math.max(gridTicks, gridStep(v.pxPerTick, 9, beat, bar));
+    for (let t = Math.floor(v.x / step) * step; t < v.xToTick(w); t += step) {
+      const x = Math.round(v.tickToX(t)) + 0.5;
+      ctx.fillStyle =
+        t % bar === 0
+          ? 'rgba(255,255,255,0.12)'
+          : t % beat === 0
+            ? 'rgba(255,255,255,0.055)'
+            : 'rgba(255,255,255,0.025)';
+      ctx.fillRect(x, 0, 1, h);
+    }
+    if (p.cycle.on) {
+      ctx.fillStyle = 'rgba(246,196,83,0.045)';
+      ctx.fillRect(v.tickToX(p.cycle.start), 0, (p.cycle.end - p.cycle.start) * v.pxPerTick, h);
+    }
 
-    // ruler
+    // notes
+    ctx.font = `600 ${Math.min(10.5, keyHeight - 3)}px Inter Variable, system-ui, sans-serif`;
+    ctx.textBaseline = 'middle';
+    const names = noteNameTable(middleC);
+    let curAlpha = 1;
+    const setAlpha = (a: number) => {
+      if (curAlpha !== a) {
+        curAlpha = a;
+        ctx.globalAlpha = a;
+      }
+    };
+    const drawNote = (n: Note, region: Region, isSel: boolean, ghost = false) => {
+      const x = v.tickToX(region.start + n.t);
+      const nw = Math.max(3, n.d * v.pxPerTick - 1);
+      const y = yOf(n.p) + 1;
+      const nh = keyHeight - 2;
+      if (x > w || x + nw < 0 || y > h || y + nh < 0) return;
+      const c = velColor(n.v);
+      setAlpha(ghost ? 0.35 : 1);
+      roundRect(ctx, x, y, nw, nh, Math.min(3, nh / 3));
+      ctx.fillStyle = isSel ? '#ffffff' : c;
+      ctx.fill();
+      ctx.strokeStyle = isSel ? '#ffffff' : 'rgba(0,0,0,0.55)';
+      ctx.lineWidth = isSel ? 1.25 : 1;
+      ctx.stroke();
+      // a lighter top edge gives the note its shape without a gradient per note
+      if (!isSel && nh > 4) {
+        ctx.fillStyle = 'rgba(255,255,255,0.22)';
+        ctx.fillRect(x + 1, y + 1, Math.max(1, nw - 2), 1);
+      }
+      // the velocity, as a line inside the note (as Logic draws it)
+      if (nw > 10 && nh > 6) {
+        ctx.fillStyle = 'rgba(0,0,0,0.35)';
+        ctx.fillRect(x + 2, y + nh / 2 - 0.5, Math.max(2, (nw - 4) * (n.v / 127)), 1);
+      }
+      if (nw > 34 && nh >= 10) {
+        // dark text on bright notes, light text on dark (soft) ones
+        ctx.fillStyle = isSel || n.v >= 64 ? 'rgba(8,10,12,0.85)' : 'rgba(235,241,255,0.92)';
+        ctx.fillText(names[n.p] ?? noteName(n.p, middleC), x + 4, y + nh / 2 + 0.5);
+      }
+    };
+    // keep viewport culling active even during drags: draw visible non-dragged notes + dragged notes O(visible + dragged)
+    const [from, to] = visibleRefs(v.x, v.xToTick(w));
+    const changed = pv?.changed;
+    for (let i = from; i < to; i++) {
+      const r = refs[i] as NoteRef;
+      if (changed?.has(r.note)) continue;
+      drawNote(r.note, r.region, selected.has(r.note));
+    }
+    if (changed?.size) {
+      if (pv?.changedRefs) {
+        for (const r of pv.changedRefs) {
+          const next = changed.get(r.note);
+          if (!next) continue;
+          drawNote(r.note, r.region, false, true);
+          drawNote(next, r.region, true);
+        }
+      } else {
+        for (let i = 0; i < refs.length; i++) {
+          const r = refs[i] as NoteRef;
+          const next = changed.get(r.note);
+          if (!next) continue;
+          drawNote(r.note, r.region, false, true);
+          drawNote(next, r.region, true);
+        }
+      }
+    }
+    if (pv?.drawing) {
+      const d = pv.drawing;
+      drawNote({ t: d.start, d: d.length, p: d.pitch, v: lastVelocity.current }, { start: 0 } as Region, true);
+    }
+    setAlpha(1);
+    if (pv?.marquee) {
+      const mq = pv.marquee;
+      ctx.fillStyle = 'rgba(92,184,255,0.1)';
+      ctx.strokeStyle = 'rgba(92,184,255,0.8)';
+      ctx.fillRect(Math.min(mq.x0, mq.x1), Math.min(mq.y0, mq.y1), Math.abs(mq.x1 - mq.x0), Math.abs(mq.y1 - mq.y0));
+      ctx.strokeRect(
+        Math.min(mq.x0, mq.x1) + 0.5,
+        Math.min(mq.y0, mq.y1) + 0.5,
+        Math.abs(mq.x1 - mq.x0),
+        Math.abs(mq.y1 - mq.y0),
+      );
+    }
+  };
+
+  const drawRuler = (p: Project) => {
+    const v = rollView;
+    const m = p.meter[0] ?? { tick: 0, num: 4, den: 4 };
+    const beat = ticksPerBeat(m);
+    const bar = ticksPerBar(m);
     const rctx = prepare(rulerCanvas.current, rulerSize.w, rulerSize.h, true);
-    if (rctx) {
-      rctx.fillStyle = '#1b1e23';
-      rctx.fillRect(0, 0, rulerSize.w, rulerSize.h);
-      rctx.font = '600 10.5px Inter Variable, system-ui, sans-serif';
-      const step = gridStep(v.pxPerTick, 7, beat, bar);
-      // labels on beats at the finest (a label between beats would repeat its beat's number)
-      const labels = Math.max(beat, gridStep(v.pxPerTick, 40, beat, bar));
-      for (let t = Math.floor(v.x / step) * step; t < v.xToTick(rulerSize.w); t += step) {
-        const x = Math.round(v.tickToX(t)) + 0.5;
-        const isBar = t % bar === 0;
-        rctx.fillStyle = isBar ? '#7d8796' : '#454c57';
-        rctx.fillRect(x, isBar ? rulerSize.h - 11 : rulerSize.h - 5, 1, isBar ? 11 : 5);
-        if (t % labels === 0) {
-          const bb = tickToBarBeat(p.meter, t);
-          rctx.fillStyle = isBar ? '#c3cad4' : '#7d8796';
-          rctx.fillText(isBar ? String(bb.bar) : `${bb.bar}.${bb.beat}`, x + 3, rulerSize.h - 4);
-        }
+    if (!rctx) return;
+    rctx.fillStyle = '#1b1e23';
+    rctx.fillRect(0, 0, rulerSize.w, rulerSize.h);
+    rctx.font = '600 10.5px Inter Variable, system-ui, sans-serif';
+    const step = gridStep(v.pxPerTick, 7, beat, bar);
+    // labels on beats at the finest (a label between beats would repeat its beat's number)
+    const labels = Math.max(beat, gridStep(v.pxPerTick, 40, beat, bar));
+    for (let t = Math.floor(v.x / step) * step; t < v.xToTick(rulerSize.w); t += step) {
+      const x = Math.round(v.tickToX(t)) + 0.5;
+      const isBar = t % bar === 0;
+      rctx.fillStyle = isBar ? '#7d8796' : '#454c57';
+      rctx.fillRect(x, isBar ? rulerSize.h - 11 : rulerSize.h - 5, 1, isBar ? 11 : 5);
+      if (t % labels === 0) {
+        const bb = tickToBarBeat(p.meter, t);
+        rctx.fillStyle = isBar ? '#c3cad4' : '#7d8796';
+        rctx.fillText(isBar ? String(bb.bar) : `${bb.bar}.${bb.beat}`, x + 3, rulerSize.h - 4);
       }
-      rctx.fillStyle = '#0b0d10';
-      rctx.fillRect(0, rulerSize.h - 1, rulerSize.w, 1);
     }
+    rctx.fillStyle = '#0b0d10';
+    rctx.fillRect(0, rulerSize.h - 1, rulerSize.w, 1);
   };
 
   const drawLane = (p: Project) => {
@@ -450,12 +611,11 @@ export function PianoRoll() {
     lctx.fillStyle = 'rgba(255,255,255,0.04)';
     for (const f of [0.25, 0.5, 0.75]) lctx.fillRect(0, Math.round(lh * f) + 0.5, lw, 1);
     if (lane === 'velocity') {
-      const [from, to] = pv?.changed.size ? [0, refs.length] : visibleRefs(v.x, v.xToTick(lw));
-      for (let i = from; i < to; i++) {
-        const r = refs[i] as NoteRef;
-        const n = pv?.changed.get(r.note) ?? r.note;
+      const [from, to] = visibleRefs(v.x, v.xToTick(lw));
+      const changed = pv?.changed;
+      const drawVel = (r: NoteRef, n: Note) => {
         const x = v.tickToX(r.region.start + n.t);
-        if (x < -4 || x > lw + 4) continue;
+        if (x < -4 || x > lw + 4) return;
         const bh = (n.v / 127) * (lh - 6);
         const isSel = selected.has(r.note);
         lctx.fillStyle = isSel ? '#ffffff' : velColor(n.v);
@@ -463,38 +623,81 @@ export function PianoRoll() {
         lctx.beginPath();
         lctx.arc(x + 1, lh - bh, isSel ? 3.5 : 2.5, 0, Math.PI * 2);
         lctx.fill();
+      };
+      for (let i = from; i < to; i++) {
+        const r = refs[i] as NoteRef;
+        if (changed?.has(r.note)) continue;
+        drawVel(r, r.note);
+      }
+      if (changed?.size) {
+        if (pv?.changedRefs) {
+          for (const r of pv.changedRefs) {
+            const next = changed.get(r.note);
+            if (next) drawVel(r, next);
+          }
+        } else {
+          for (let i = 0; i < refs.length; i++) {
+            const r = refs[i] as NoteRef;
+            const next = changed.get(r.note);
+            if (next) drawVel(r, next);
+          }
+        }
       }
     } else {
       const { min, max } = laneRange(lane);
       const pts = pv?.points ? pv.points.map(([at, value]) => ({ at, value })) : lanePts;
       const yv = (val: number) => lh - 3 - ((val - min) / (max - min)) * (lh - 6);
       lctx.strokeStyle = track.color;
-      lctx.fillStyle = alpha(track.color, 0.22);
+      lctx.fillStyle = tint(track.color, 0.22);
       lctx.lineWidth = 1.5;
       if (pts.length) {
-        lctx.beginPath();
+        const [lo, eLo] = ccVisibleBounds(pts, v.x, v.xToTick(lw));
         const base = lane === 'pb' ? yv(0) : lh;
-        lctx.moveTo(0, base);
+        lctx.beginPath();
         let lastY = base;
-        for (const pt of pts) {
+        if (lo > 0) {
+          const prevPt = pts[lo - 1] as { at: number; value: number };
+          lastY = yv(prevPt.value);
+          lctx.moveTo(-2, base);
+          lctx.lineTo(-2, lastY);
+        } else {
+          lctx.moveTo(0, base);
+        }
+        for (let i = lo; i < eLo; i++) {
+          const pt = pts[i] as { at: number; value: number };
           const x = v.tickToX(pt.at);
           lctx.lineTo(x, lastY);
           lastY = yv(pt.value);
           lctx.lineTo(x, lastY);
         }
-        lctx.lineTo(lw, lastY);
-        lctx.lineTo(lw, base);
+        if (eLo < pts.length) {
+          const nextPt = pts[eLo] as { at: number; value: number };
+          const rightX = Math.min(lw + 2, v.tickToX(nextPt.at));
+          lctx.lineTo(rightX, lastY);
+          lctx.lineTo(rightX, base);
+        } else {
+          lctx.lineTo(lw, lastY);
+          lctx.lineTo(lw, base);
+        }
         lctx.closePath();
         lctx.fill();
         lctx.stroke();
+        // visible handle dots (binary-searched slice with 1-point margins on each side)
+        const dotFrom = Math.max(0, lo - 1);
+        const dotTo = Math.min(pts.length, eLo + 1);
         lctx.fillStyle = '#ffffff';
-        for (const pt of pts) {
+        lctx.beginPath();
+        let dots = false;
+        for (let i = dotFrom; i < dotTo; i++) {
+          const pt = pts[i] as { at: number; value: number };
           const x = v.tickToX(pt.at);
           if (x < -4 || x > lw + 4) continue;
-          lctx.beginPath();
-          lctx.arc(x, yv(pt.value), 2.5, 0, Math.PI * 2);
-          lctx.fill();
+          const y = yv(pt.value);
+          lctx.moveTo(x + 2.5, y);
+          lctx.arc(x, y, 2.5, 0, Math.PI * 2);
+          dots = true;
         }
+        if (dots) lctx.fill();
       } else {
         lctx.fillStyle = '#4b525d';
         lctx.font = '500 11px Inter Variable, system-ui, sans-serif';
@@ -530,36 +733,41 @@ export function PianoRoll() {
       else if (s.playing) rollView.follow(tick, size.w);
     }
     lastTick.current = tick;
-    // a drag resting at an edge scrolls the view under it
+    // a drag resting at an edge scrolls the view under it (uses cached rect — zero reflow per frame)
     const g = gesture.current;
-    if (g?.edgeScroll && notesBox.current) {
-      const { dx, dy } = edgeScroll(g.last, notesBox.current.getBoundingClientRect(), g.edgeScroll);
-      if (dx || dy) {
-        rollView.scrollBy(dx, dy, maxY);
-        g.replay();
+    if (g?.edgeScroll) {
+      const rect = getNotesRect();
+      if (rect) {
+        const { dx, dy } = edgeScroll(g.last, rect, g.edgeScroll);
+        if (dx || dy) {
+          rollView.scrollBy(dx, dy, maxY);
+          g.replay();
+        }
       }
     }
     const dpr = screenDpr();
     if (dpr !== lastDpr.current) {
       lastDpr.current = dpr;
-      dirty.current = true;
+      keysDirty.current = true;
+      notesDirty.current = true;
+      rulerDirty.current = true;
+      laneDirty.current = true;
     }
-    if (dirty.current) {
-      dirty.current = false;
+    if (keysDirty.current) {
       keysDirty.current = false;
-      laneDirty.current = false;
       drawKeys();
+    }
+    if (notesDirty.current) {
+      notesDirty.current = false;
       drawNotes(p);
+    }
+    if (rulerDirty.current) {
+      rulerDirty.current = false;
+      drawRuler(p);
+    }
+    if (laneDirty.current) {
+      laneDirty.current = false;
       drawLane(p);
-    } else {
-      if (keysDirty.current) {
-        keysDirty.current = false;
-        drawKeys();
-      }
-      if (laneDirty.current) {
-        laneDirty.current = false;
-        drawLane(p);
-      }
     }
     // the playhead is an element of its own, moved only when it has gone a pixel
     movePlayhead(playhead.current, Math.round(rollView.tickToX(Math.max(0, tick))), size.w, s.recording);
@@ -594,7 +802,8 @@ export function PianoRoll() {
     const tick = rollView.xToTick(x);
     const pitch = pitchAt(y);
     const edgeMax = touch ? EDGE_TOUCH : EDGE;
-    for (let i = refs.length - 1; i >= 0; i--) {
+    const [from, to] = visibleRefs(tick, tick);
+    for (let i = to - 1; i >= from; i--) {
       const r = refs[i] as NoteRef;
       const start = r.region.start + r.note.t;
       if (Math.round(r.note.p) !== pitch || tick < start || tick > start + r.note.d) continue;
@@ -625,7 +834,8 @@ export function PianoRoll() {
       onAbort: () => {
         gesture.current = null;
         preview.current = null;
-        dirty.current = true;
+        notesDirty.current = true;
+        laneDirty.current = true;
         o.onAbort?.();
       },
       onLongPress: menu ? (ev) => menu(ev) : undefined,
@@ -687,6 +897,7 @@ export function PianoRoll() {
 
   const onNotesDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
+    notesRect.current = rect;
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
     const touch = e.pointerType === 'touch';
@@ -758,12 +969,12 @@ export function PianoRoll() {
           changed: new Map(),
           marquee: { x0: x, y0: y, x1: ev.clientX - rect.left, y1: ev.clientY - rect.top },
         };
-        dirty.current = true;
+        notesDirty.current = true;
       },
       onUp: () => {
         const mq = preview.current?.marquee;
         preview.current = null;
-        dirty.current = true;
+        notesDirty.current = true;
         if (!mq) return;
         const t0 = rollView.xToTick(Math.min(mq.x0, mq.x1));
         const t1 = rollView.xToTick(Math.max(mq.x0, mq.x1));
@@ -786,19 +997,19 @@ export function PianoRoll() {
     let length = lastLength.current;
     audition(pitch);
     preview.current = { changed: new Map(), drawing: { start: start0, length, pitch } };
-    dirty.current = true;
-    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    notesDirty.current = true;
+    const rect = notesRect.current ?? (e.currentTarget as HTMLElement).getBoundingClientRect();
     start(e, {
       edgeScroll: 'x',
       onMove: (ev) => {
         const t = rollView.xToTick(ev.clientX - rect.left);
         length = Math.max(gridTicks, quantize(t - start0, gridTicks));
         preview.current = { changed: new Map(), drawing: { start: start0, length, pitch } };
-        dirty.current = true;
+        notesDirty.current = true;
       },
       onUp: () => {
         preview.current = null;
-        dirty.current = true;
+        notesDirty.current = true;
         lastLength.current = length;
         const { region, created } = regionFor(start0);
         const note: Note = { t: start0 - region.start, d: length, p: pitch, v: lastVelocity.current };
@@ -832,6 +1043,7 @@ export function PianoRoll() {
     const startY = e.clientY;
     let lastPitchShift = 0;
     const byNote = new Map(refs.map((r) => [r.note, r]));
+    const draggedRefs = notes.map((n) => byNote.get(n)).filter((r): r is NoteRef => !!r);
     start(e, {
       edgeScroll: 'xy',
       onMove: (ev, g) => {
@@ -843,9 +1055,8 @@ export function PianoRoll() {
         const dTick = fine ? Math.round(dx / rollView.pxPerTick) : quantize(dx / rollView.pxPerTick, gridTicks);
         const dPitch = edge ? 0 : -Math.round(dy / keyHeight);
         const changed = new Map<Note, Note>();
-        for (const n of notes) {
-          const r = byNote.get(n);
-          if (!r) continue;
+        for (const r of draggedRefs) {
+          const n = r.note;
           if (edge === 'end') changed.set(n, { ...n, d: Math.max(fine ? 10 : gridTicks / 2, n.d + dTick) });
           else if (edge === 'start') {
             const t = Math.min(n.t + n.d - 10, Math.max(-r.region.start, n.t + dTick));
@@ -862,13 +1073,15 @@ export function PianoRoll() {
           lastPitchShift = dPitch;
           audition((changed.get(notes[0]) ?? notes[0]).p);
         }
-        preview.current = { changed };
-        dirty.current = true;
+        preview.current = { changed, changedRefs: draggedRefs };
+        notesDirty.current = true;
+        if (lane === 'velocity') laneDirty.current = true;
       },
       onUp: (_ev, g) => {
         const changed = preview.current?.changed;
         preview.current = null;
-        dirty.current = true;
+        notesDirty.current = true;
+        if (lane === 'velocity') laneDirty.current = true;
         if (!g.moved || !changed?.size) return;
         // a wobble that settled back where it started is not an edit
         const same = [...changed].every(([o, n]) => o.t === n.t && o.d === n.d && o.p === n.p && o.v === n.v);
@@ -964,7 +1177,9 @@ export function PianoRoll() {
       const pick = (x: number) => {
         let best: NoteRef | null = null;
         let dist = e.pointerType === 'touch' ? 14 : 8;
-        for (const r of refs) {
+        const [from, to] = visibleRefs(rollView.xToTick(x - dist), rollView.xToTick(x + dist));
+        for (let i = from; i < to; i++) {
+          const r = refs[i] as NoteRef;
           const d = Math.abs(rollView.tickToX(r.region.start + r.note.t) - x);
           if (d < dist) {
             dist = d;
@@ -975,33 +1190,43 @@ export function PianoRoll() {
       };
       const first = pick(e.clientX - rect.left);
       const group = first && selected.has(first.note) ? selectedNotes : first ? [first.note] : [];
+      const groupSet = new Set(group);
+      const groupRefs = group.length ? refs.filter((r) => groupSet.has(r.note)) : [];
       const startY = e.clientY;
       const base = new Map(group.map((n) => [n, n.v]));
       const drawn = new Map<Note, Note>();
+      const drawnRefs = new Map<Note, NoteRef>();
       start(e, {
         threshold: 0,
         onMove: (ev) => {
           const changed = new Map<Note, Note>();
+          let changedRefs: NoteRef[];
           if (tool === 'pencil' || !first) {
             // drawing across bars sets each one it crosses
             const r = pick(ev.clientX - rect.left);
-            if (r)
+            if (r) {
               drawn.set(r.note, {
                 ...r.note,
                 v: Math.round(Math.max(1, Math.min(127, ((lh - (ev.clientY - rect.top)) / (lh - 6)) * 127))),
               });
+              drawnRefs.set(r.note, r);
+            }
             for (const [k, v] of drawn) changed.set(k, v);
+            changedRefs = [...drawnRefs.values()];
           } else {
             const dv = Math.round(((startY - ev.clientY) / (lh - 6)) * 127);
             for (const n of group) changed.set(n, { ...n, v: Math.max(1, Math.min(127, (base.get(n) ?? n.v) + dv)) });
+            changedRefs = groupRefs;
           }
-          preview.current = { changed };
-          dirty.current = true;
+          preview.current = { changed, changedRefs };
+          notesDirty.current = true;
+          laneDirty.current = true;
         },
         onUp: () => {
           const changed = preview.current?.changed;
           preview.current = null;
-          dirty.current = true;
+          notesDirty.current = true;
+          laneDirty.current = true;
           if (changed?.size) {
             replaceNotes(changed, 'Velocity', group.length > 0);
             const v = [...changed.values()][0]?.v;
@@ -1069,10 +1294,15 @@ export function PianoRoll() {
   };
 
   const cursorFor = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.pointerType !== 'mouse') return;
-    const rect = e.currentTarget.getBoundingClientRect();
+    if (e.pointerType !== 'mouse' || gesture.current) return;
+    const rect = getNotesRect();
+    if (!rect) return;
     const h = hitNote(e.clientX - rect.left, e.clientY - rect.top);
-    e.currentTarget.style.cursor = h?.edge ? 'ew-resize' : h ? 'grab' : tool === 'pencil' ? 'crosshair' : 'default';
+    const next = h?.edge ? 'ew-resize' : h ? 'grab' : tool === 'pencil' ? 'crosshair' : 'default';
+    if (next !== lastCursor.current) {
+      lastCursor.current = next;
+      e.currentTarget.style.cursor = next;
+    }
   };
 
   return (
@@ -1107,9 +1337,13 @@ export function PianoRoll() {
       <div
         className="cell"
         ref={notesBox}
+        onPointerEnter={(e) => {
+          notesRect.current = e.currentTarget.getBoundingClientRect();
+        }}
         onPointerDown={(e) => {
           // a second finger turns whatever the first was doing into a pinch
           if (pinch.current.down(e)) {
+            notesRect.current = e.currentTarget.getBoundingClientRect();
             gesture.current?.abort();
             return;
           }
@@ -1119,8 +1353,8 @@ export function PianoRoll() {
         onPointerMove={(e) => {
           const z = pinch.current.move(e);
           if (z) {
-            const rect = e.currentTarget.getBoundingClientRect();
-            rollView.zoomAt(z.factor, z.x - rect.left, ...ZOOM.roll);
+            const rect = getNotesRect();
+            if (rect) rollView.zoomAt(z.factor, z.x - rect.left, ...ZOOM.roll);
           } else cursorFor(e);
         }}
         onPointerUp={(e) => {
@@ -1154,13 +1388,34 @@ export function PianoRoll() {
           const y0 = e.clientY;
           let h = laneHeight;
           let ly = e.clientY;
+          let raf = 0;
+          let pending = h;
           capture(e, {
             threshold: 0,
             onMove: (ev) => {
               if (Math.abs(ev.clientY - y0) > 3) lastLanePress.current = 0;
               h = Math.max(40, Math.min(260, h - (ev.clientY - ly)));
               ly = ev.clientY;
-              setLaneOverride(h);
+              pending = h;
+              if (!raf) {
+                raf = requestAnimationFrame(() => {
+                  raf = 0;
+                  setLaneOverride(pending);
+                });
+              }
+            },
+            onUp: () => {
+              if (raf) {
+                cancelAnimationFrame(raf);
+                raf = 0;
+                setLaneOverride(pending);
+              }
+            },
+            onAbort: () => {
+              if (raf) {
+                cancelAnimationFrame(raf);
+                raf = 0;
+              }
             },
           });
         }}
@@ -1190,10 +1445,10 @@ export function PianoRoll() {
       </div>
     </div>
   );
-}
+});
 
 /** The piano roll's own bar: tools, grid, quantize, transpose, velocity and zoom. */
-export function PianoRollBar() {
+export const PianoRollBar = memo(function PianoRollBar() {
   const tool = useApp((s) => s.tool);
   const grid = useApp((s) => s.grid);
   const selectedNotes = useApp((s) => s.selectedNotes);
@@ -1281,4 +1536,4 @@ export function PianoRollBar() {
       </button>
     </>
   );
-}
+});

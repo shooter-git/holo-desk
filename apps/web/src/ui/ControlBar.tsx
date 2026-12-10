@@ -1,5 +1,5 @@
 /** The control bar: views, the transport, the display (position, time, tempo, signature, key) and status. */
-import { formatBarBeat, KEYS, type MeterPoint, type Project, performed, tickToSeconds } from '@holo/session';
+import { formatBarBeat, KEYS, type Project, performed, tickToSeconds } from '@holo/session';
 import {
   Circle,
   FastForward,
@@ -20,7 +20,7 @@ import {
   Square,
   Usb,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { type RefObject, useEffect, useRef, useState } from 'react';
 import {
   apply,
   beginGesture,
@@ -42,7 +42,7 @@ import { openBar, openSettings, store, useApp, useShow } from '../app/store.ts';
 import { engine } from '../audio/engine.ts';
 import { midi } from '../audio/midi.ts';
 import { startDrag, TAP, Wordmark } from './controls.tsx';
-import { useFrame, useMedia, wake } from './frame.ts';
+import { useFrame, useMedia } from './frame.ts';
 import { keyShort } from './key-short.ts';
 import { MetronomeButton } from './Metronome.tsx';
 import { openMenuAt } from './menu.tsx';
@@ -54,6 +54,8 @@ import { ViewMenu } from './ViewMenu.tsx';
 
 /** Where the bar is too narrow for the full display: the position shortens and the time goes (the CSS hides the rest). */
 const NARROW_BAR = '(max-width: 900px), (max-width: 1100px) and (pointer: coarse)';
+/** Where the control bar hides the DSP meter via CSS (matching app.css): skip its 100 ms polling while hidden. */
+const HIDE_DSP = '(max-width: 1520px), (max-width: 1740px) and (pointer: coarse)';
 /** The least time between two readings of the position display, and of the DSP load (ms). */
 const LCD_EVERY = 1000 / 30 - 2;
 const DSP_EVERY = 100;
@@ -90,7 +92,10 @@ const SIGNATURES: [number, number, number[]?][] = [
  * position shows the time in its place, and another the position again.
  */
 export function Lcd({ compact = false, keyCell = !compact }: { compact?: boolean; keyCell?: boolean }) {
-  const project = useApp((s) => s.project);
+  const hasProject = useApp((s) => s.project !== null);
+  const tempo0 = useApp((s) => s.project?.tempo[0]?.bpm ?? 120);
+  const meter0 = useApp((s) => s.project?.meter[0]);
+  const keySig = useApp((s) => s.project?.key ?? null);
   const showTime = useShow('barTime');
   const showSig = useShow('barSig');
   const showKey = useShow('barKey');
@@ -113,11 +118,31 @@ export function Lcd({ compact = false, keyCell = !compact }: { compact?: boolean
   // What the display last showed. It is read thirty times a second at most (a tick's digits are a
   // blur any faster), and nothing is worked out or written for a position, a song and a display
   // that are as they were: stopped, the display costs a comparison a frame.
-  const shown = useRef({ at: 0, tick: Number.NaN, played: Number.NaN, project: null as Project | null, asTime: false });
-  // (a render may have put a new cell on the screen: the next frame fills it)
-  useEffect(() => {
-    shown.current.tick = Number.NaN;
+  const shown = useRef({
+    at: 0,
+    tick: Number.NaN,
+    played: Number.NaN,
+    meter: null as Project['meter'] | null,
+    tempo: null as Project['tempo'] | null,
+    form: undefined as Project['form'],
+    asTime: false,
   });
+  const perfCache = useRef<{
+    tempo: Project['tempo'];
+    form: Project['form'];
+    meter: Project['meter'];
+    performedTempo: ReturnType<typeof performed>['tempo'];
+  } | null>(null);
+  // (a render that put a new cell on the screen or changed meter/tempo/key: the next frame fills it)
+  useEffect(() => {
+    void compact;
+    void showTime;
+    void hasProject;
+    void tempo0;
+    void meter0;
+    void keySig;
+    shown.current.tick = Number.NaN;
+  }, [compact, showTime, hasProject, tempo0, meter0, keySig]);
   useFrame((now) => {
     const p = store.get().project;
     if (!p) return;
@@ -126,10 +151,31 @@ export function Lcd({ compact = false, keyCell = !compact }: { compact?: boolean
     const tick = engine.positionTick();
     const playedAt = engine.playedPosition();
     const timeShown = compact && store.get().positionTime;
-    if (tick === was.tick && playedAt === was.played && p === was.project && timeShown === was.asTime) return;
-    shown.current = { at: now, tick, played: playedAt, project: p, asTime: timeShown };
+    if (
+      tick === was.tick &&
+      playedAt === was.played &&
+      p.meter === was.meter &&
+      p.tempo === was.tempo &&
+      p.form === was.form &&
+      timeShown === was.asTime
+    )
+      return;
+    was.at = now;
+    was.tick = tick;
+    was.played = playedAt;
+    was.meter = p.meter;
+    was.tempo = p.tempo;
+    was.form = p.form;
+    was.asTime = timeShown;
     // (the time it's been playing: where the song repeats, the second time through is later)
-    const played = () => formatTime(tickToSeconds(performed(p).tempo, Math.max(0, playedAt)));
+    const getPerformedTempo = () => {
+      const c = perfCache.current;
+      if (c && c.tempo === p.tempo && c.form === p.form && c.meter === p.meter) return c.performedTempo;
+      const performedTempo = performed(p).tempo;
+      perfCache.current = { tempo: p.tempo, form: p.form, meter: p.meter, performedTempo };
+      return performedTempo;
+    };
+    const played = () => formatTime(tickToSeconds(getPerformedTempo(), Math.max(0, playedAt)));
     if (pos.current) {
       const text = timeShown
         ? played()
@@ -141,11 +187,13 @@ export function Lcd({ compact = false, keyCell = !compact }: { compact?: boolean
       if (time.current.textContent !== text) time.current.textContent = text;
     }
   });
-  if (!project) return <div className="lcd" />;
-  const bpm = project.tempo[0]?.bpm ?? 120;
-  const m = project.meter[0] as MeterPoint;
+  if (!hasProject || !meter0) return <div className="lcd" />;
+  const bpm = tempo0;
+  const m = meter0;
   const setBpm = (v: number) => {
-    const tempo = project.tempo.map((t, i) =>
+    const current = store.get().project?.tempo;
+    if (!current) return [];
+    const tempo = current.map((t, i) =>
       i === 0 ? { ...t, bpm: Math.round(Math.max(20, Math.min(400, v)) * 100) / 100 } : t,
     );
     return [{ op: 'setProject' as const, patch: { tempo } }];
@@ -299,7 +347,10 @@ export function Lcd({ compact = false, keyCell = !compact }: { compact?: boolean
                       {
                         op: 'setProject',
                         patch: {
-                          meter: [{ tick: 0, num, den, ...(groups ? { groups } : {}) }, ...project.meter.slice(1)],
+                          meter: [
+                            { tick: 0, num, den, ...(groups ? { groups } : {}) },
+                            ...(store.get().project?.meter.slice(1) ?? []),
+                          ],
                         },
                       },
                     ],
@@ -320,34 +371,34 @@ export function Lcd({ compact = false, keyCell = !compact }: { compact?: boolean
           type="button"
           className="btn bare cell lcd-key"
           // (compact, the key is written short: its whole name is here)
-          title={compact && project.key ? `Key: ${project.key}` : 'Key'}
+          title={compact && keySig ? `Key: ${keySig}` : 'Key'}
           aria-haspopup="menu"
           onClick={(e) =>
             openMenuAt(e.currentTarget, [
               {
                 label: 'No key',
-                checked: !project.key,
+                checked: !keySig,
                 onSelect: () => apply([{ op: 'setProject', patch: { key: null } }], 'Key'),
               },
               { heading: 'Major' },
               ...KEYS.map((k) => ({
                 label: `${k} major`,
-                checked: project.key === `${k} major`,
+                checked: keySig === `${k} major`,
                 // (the list is longer than most windows: it opens on the song's key)
-                focus: project.key === `${k} major`,
+                focus: keySig === `${k} major`,
                 onSelect: () => apply([{ op: 'setProject', patch: { key: `${k} major` } }], 'Key'),
               })),
               { heading: 'Minor' },
               ...KEYS.map((k) => ({
                 label: `${k} minor`,
-                checked: project.key === `${k} minor`,
-                focus: project.key === `${k} minor`,
+                checked: keySig === `${k} minor`,
+                focus: keySig === `${k} minor`,
                 onSelect: () => apply([{ op: 'setProject', patch: { key: `${k} minor` } }], 'Key'),
               })),
             ])
           }
         >
-          <span className="value small key">{project.key ? (compact ? keyShort(project.key) : project.key) : '—'}</span>
+          <span className="value small key">{keySig ? (compact ? keyShort(keySig) : keySig) : '—'}</span>
           <span className="caption">key</span>
         </button>
       )}
@@ -451,23 +502,34 @@ export function SaveDot() {
 
 function MidiLight() {
   const dot = useRef<HTMLSpanElement>(null);
-  // the newest activity the light has shown, and until when it stays lit for it
-  const seen = useRef(0);
-  const lit = useRef(0);
-  useFrame((now) => {
-    let last = 0;
-    for (const t of midi.lastActivity.values()) last = Math.max(last, t);
-    if (last > seen.current) {
-      seen.current = last;
-      // (the frame loop may have been at rest when it came: the flash is still its 90 ms on the screen)
-      lit.current = Math.max(last, now - 10) + 90;
-      wake();
-    }
-    const on = now < lit.current;
-    const cls = `status-dot ${on ? 'flash' : store.get().midiStatus === 'on' ? 'ok' : ''}`;
-    if (dot.current && dot.current.className !== cls) dot.current.className = cls;
-  });
-  return <span ref={dot} className="status-dot" />;
+  const status = useApp((s) => s.midiStatus);
+  const baseClass = status === 'on' ? 'status-dot ok' : 'status-dot';
+  const baseRef = useRef(baseClass);
+  baseRef.current = baseClass;
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (dot.current && timer.current === null) dot.current.className = baseClass;
+  }, [baseClass]);
+  useEffect(() => {
+    const off = midi.onEvent(() => {
+      if (dot.current && dot.current.className !== 'status-dot flash') {
+        dot.current.className = 'status-dot flash';
+      }
+      if (timer.current !== null) clearTimeout(timer.current);
+      timer.current = setTimeout(() => {
+        timer.current = null;
+        if (dot.current) dot.current.className = baseRef.current;
+      }, 90);
+    });
+    return () => {
+      off();
+      if (timer.current !== null) {
+        clearTimeout(timer.current);
+        timer.current = null;
+      }
+    };
+  }, []);
+  return <span ref={dot} className={baseClass} />;
 }
 
 /** The audio thread's load (HO[LO] Engine's render thread's, when it plays), and the workers' when the song renders ahead, in words. */
@@ -493,18 +555,21 @@ export function loadColor(share: number, overloaded: boolean): string {
   return 'var(--ok, #7ee08a)';
 }
 
-function DspMeter() {
-  const bar = useRef<HTMLSpanElement>(null);
-  const text = useRef<HTMLSpanElement>(null);
-  const box = useRef<HTMLButtonElement>(null);
+function DspMeterLoop({
+  bar,
+  text,
+  hover,
+  describe,
+}: {
+  bar: RefObject<HTMLSpanElement | null>;
+  text: RefObject<HTMLSpanElement | null>;
+  hover: RefObject<boolean>;
+  describe: () => void;
+}) {
   const seen = useRef({ overloads: 0, at: 0 });
   // what the meter last showed: only a change is written, so a steady load costs the page no layout
   const last = useRef({ width: -1, color: '', pct: -1 });
   const readAt = useRef(0);
-  const hover = useRef(false);
-  const describe = () => {
-    if (box.current) box.current.title = `DSP load: ${dspSummary(engine.dsp())}. Settings › Audio`;
-  };
   useFrame((now) => {
     // (ten readings a second: a load read every frame is a number nobody can follow)
     if (now - readAt.current < DSP_EVERY) return;
@@ -531,8 +596,22 @@ function DspMeter() {
       // the words behind the number are only put together while someone is reading them
       if (hover.current) describe();
     }
-    last.current = { width, color, pct };
+    l.width = width;
+    l.color = color;
+    l.pct = pct;
   });
+  return null;
+}
+
+function DspMeter() {
+  const bar = useRef<HTMLSpanElement>(null);
+  const text = useRef<HTMLSpanElement>(null);
+  const box = useRef<HTMLButtonElement>(null);
+  const hover = useRef(false);
+  const hidden = useMedia(HIDE_DSP);
+  const describe = () => {
+    if (box.current) box.current.title = `DSP load: ${dspSummary(engine.dsp())}. Settings › Audio`;
+  };
   return (
     <button
       ref={box}
@@ -549,6 +628,7 @@ function DspMeter() {
       }}
       onFocus={describe}
     >
+      {!hidden && <DspMeterLoop bar={bar} text={text} hover={hover} describe={describe} />}
       <span className="dsp-label">DSP</span>
       <span className="dsp-track">
         <span ref={bar} className="dsp-bar" />
@@ -588,6 +668,22 @@ export function BarButton() {
   );
 }
 
+function countDevicePorts(s: ReturnType<typeof store.get>): number {
+  let n = 0;
+  for (let i = 0; i < s.midiPorts.length; i++) {
+    if (s.midiPorts[i]?.source === 'device') n++;
+  }
+  return n;
+}
+
+function countRemotes(s: ReturnType<typeof store.get>): number {
+  let n = 0;
+  for (let i = 0; i < s.peers.length; i++) {
+    if (s.peers[i]?.role === 'remote') n++;
+  }
+  return n;
+}
+
 export function ControlBar() {
   const layout = useLayout();
   const phone = isPhone(layout);
@@ -596,8 +692,8 @@ export function ControlBar() {
   const inspector = useApp((s) => s.inspector);
   const library = useApp((s) => s.library);
   const typing = useApp((s) => s.typing);
-  const ports = useApp((s) => s.midiPorts.filter((p) => p.source === 'device').length);
-  const remotes = useApp((s) => s.peers.filter((p) => p.role === 'remote').length);
+  const ports = useApp(countDevicePorts);
+  const remotes = useApp(countRemotes);
   const show = useApp((s) => s.show);
   const narrow = useMedia(NARROW_BAR);
   const [full, setFull] = useState(() => document.fullscreenElement !== null);

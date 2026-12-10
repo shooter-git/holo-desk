@@ -17,7 +17,7 @@ import {
   songKits,
   tickToFrame,
 } from '@holo/engine';
-import type { LiveRoute } from '@holo/engine/companion';
+import type { LiveRoute, LiveRoutes } from '@holo/engine/companion';
 import {
   type AudioFile,
   applyOps,
@@ -61,9 +61,11 @@ import { companion, STUDIO_ENGINE } from '../audio/companion.ts';
 import { engine, type RecordedTake, warmEngine } from '../audio/engine.ts';
 import { CACHE as AUDIO_CACHE, audioFiles, type Peaks } from '../audio/files.ts';
 import { midi } from '../audio/midi.ts';
+import { OnceAFrame } from '../audio/once-a-frame.ts';
 import { instrumentManifest, packFileData } from '../audio/pack-files.ts';
 import { library } from '../audio/samples.ts';
 import { takes as keptTakes, type TakePlan, uploadTake } from '../audio/takes.ts';
+import { keepAwake, wake } from '../ui/frame.ts';
 import { holdDuringDrags } from '../ui/gesture.ts';
 import { NOTE_EFFECTS, playsHits } from '../ui/pads.ts';
 import { jobLabels } from './agent.ts';
@@ -107,8 +109,13 @@ function userStep(label: string): void {
   if (s.agentReport && Object.values(s.agentJobs).some(Boolean)) reportHistory('step', label);
 }
 
+function setDocumentTitle(projectTitle: string): void {
+  const title = `${projectTitle} · HO[LO] Desk`;
+  if (typeof document !== 'undefined' && document.title !== title) document.title = title;
+}
+
 function changed(project: Project): void {
-  document.title = `${project.title} · HO[LO] Desk`;
+  setDocumentTitle(project.title);
   engine.sync(project);
   loadInstruments(project);
   refreshRouting();
@@ -158,7 +165,20 @@ interface JobBatch {
 
 /** The agent's batches wait here while a gesture or a drag is in progress (they hold it). */
 const jobs = new history.JobQueue<JobBatch>(runJob);
-holdDuringDrags(() => jobs.hold());
+let activeDrags = 0;
+holdDuringDrags(() => {
+  activeDrags++;
+  const release = jobs.hold();
+  const stay = keepAwake(() => activeDrags > 0);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    activeDrags--;
+    stay();
+    release();
+  };
+});
 
 /**
  * How long a batch waits for a gesture before it goes in anyway: one that never ends (a remote's
@@ -188,6 +208,7 @@ export function applyJob(ops: Op[], job: string, batch: string, label: string): 
 }
 
 function runJob(b: JobBatch): history.JobResult {
+  flushGestureFrame.flush();
   const s = store.get();
   // (another song was opened while it waited)
   if (!s.project || s.project.id !== b.project) return { ok: false, error: 'That song is not open in the studio' };
@@ -262,7 +283,7 @@ export function playPasses(passes: readonly Pass[], ended?: () => void): { ok: t
     const back = store.get().project;
     if (back) engine.sync(back);
     engine.locate(last.from);
-    store.set({});
+    wake();
     ended?.();
   };
   const pass = (i: number) => {
@@ -559,6 +580,8 @@ async function saveLeft(left: AppState): Promise<void> {
  * go, the other version chosen).
  */
 export function load(project: Project, { discard = false }: { discard?: boolean } = {}): void {
+  pendingGestureOps = null;
+  flushGestureFrame.drop();
   const left = store.get();
   // what was kept of the song is read first (the state changing to it would let that go)
   const kept = keeper.open(project, { discard });
@@ -585,7 +608,7 @@ export function load(project: Project, { discard = false }: { discard?: boolean 
   loadInstruments(project);
   if (!engine.ctx) void warmProject(project);
   refreshRouting();
-  document.title = `${project.title} · HO[LO] Desk`;
+  setDocumentTitle(project.title);
   // changes, then takes recorded for this song, that never reached it (a reload, the tab closed, the
   // host away): back now, the takes placed in the song as it is with the changes
   void bringBack(project, kept).finally(sendKeptTakes);
@@ -969,13 +992,37 @@ export function loadInstruments(project: Project): void {
 
 // ---- live routing ----
 
+function sameRoute(a: LiveRoute | null, b: LiveRoute | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.num === b.num && a.port === b.port && a.channel === b.channel;
+}
+
+function sameRoutes(a: LiveRoutes, b: LiveRoutes): boolean {
+  if (!sameRoute(a.selected, b.selected) || a.armed.length !== b.armed.length) return false;
+  for (let i = 0; i < a.armed.length; i++) {
+    if (!sameRoute(a.armed[i] ?? null, b.armed[i] ?? null)) return false;
+  }
+  return true;
+}
+
+let lastRoutes: LiveRoutes | null = null;
+
 /** Live MIDI goes to the armed tracks whose input matches; with none armed, to the selected track. */
 export function refreshRouting(): void {
   const s = store.get();
   const tracks = s.project?.tracks ?? [];
-  const route = (t: Track): LiveRoute => ({ num: engine.numOf(t.id), port: t.input.port, channel: t.input.channel });
-  const selected = tracks.find((t) => t.id === s.selectedTrack);
-  midi.setRoutes({ armed: tracks.filter((t) => t.armed).map(route), selected: selected ? route(selected) : null });
+  const armed: LiveRoute[] = [];
+  let selected: LiveRoute | null = null;
+  for (let i = 0; i < tracks.length; i++) {
+    const t = tracks[i] as Track;
+    if (t.armed) armed.push({ num: engine.numOf(t.id), port: t.input.port, channel: t.input.channel });
+    if (t.id === s.selectedTrack) selected = { num: engine.numOf(t.id), port: t.input.port, channel: t.input.channel };
+  }
+  const next: LiveRoutes = { armed, selected };
+  if (lastRoutes && sameRoutes(lastRoutes, next)) return;
+  lastRoutes = next;
+  midi.setRoutes(next);
 }
 
 // ---- transport ----
@@ -1043,7 +1090,7 @@ export async function toggleRecord(): Promise<void> {
 
 export function locate(tick: number): void {
   engine.locate(Math.max(0, Math.round(tick)));
-  store.set({}); // let the position display catch up
+  wake(); // let the position display and playheads catch up without re-rendering React
 }
 
 export function moveBars(bars: number): void {
@@ -1758,16 +1805,15 @@ export function updateChannel(target: string, patch: ChannelPatch, label = 'Mixe
  * changes back until it ends (`release`), so they don't land in the middle of its step.
  */
 let gesture: { label: string; before: Project; last?: Project; release: () => void } | null = null;
-export function beginGesture(label: string): void {
-  const p = store.get().project;
-  if (!p) return;
-  // (one that never ended, as a remote's whose connection went, holds them no longer)
-  const old = gesture;
-  gesture = { label, before: p, release: jobs.hold() };
-  keeper.setGesturing(true);
-  old?.release();
-}
-export function gestureChange(ops: Op[]): void {
+let pendingGestureOps: Op[] | null = null;
+
+function flushGestureOps(): void {
+  const ops = pendingGestureOps;
+  if (!ops?.length) {
+    pendingGestureOps = null;
+    return;
+  }
+  pendingGestureOps = null;
   const s = store.get();
   if (!s.project) return;
   try {
@@ -1780,7 +1826,27 @@ export function gestureChange(ops: Op[]): void {
     // ignore a change that no longer applies mid-drag
   }
 }
+
+const flushGestureFrame = new OnceAFrame<true>(() => flushGestureOps());
+
+export function beginGesture(label: string): void {
+  flushGestureFrame.flush();
+  const p = store.get().project;
+  if (!p) return;
+  // (one that never ended, as a remote's whose connection went, holds them no longer)
+  const old = gesture;
+  gesture = { label, before: p, release: jobs.hold() };
+  keeper.setGesturing(true);
+  old?.release();
+}
+export function gestureChange(ops: Op[]): void {
+  if (!ops.length || !store.get().project) return;
+  if (!pendingGestureOps) pendingGestureOps = [...ops];
+  else for (let i = 0; i < ops.length; i++) pendingGestureOps.push(ops[i] as Op);
+  flushGestureFrame.ask(true);
+}
 export function endGesture(): void {
+  flushGestureFrame.flush();
   const s = store.get();
   const g = gesture;
   gesture = null;
@@ -1798,8 +1864,18 @@ export function endGesture(): void {
  * else changed the song meanwhile, that stays: the gesture ends as usual.
  */
 export function cancelGesture(): void {
+  pendingGestureOps = null;
+  flushGestureFrame.drop();
   const s = store.get();
-  if (!gesture?.last || s.project !== gesture.last) {
+  if (!gesture) return;
+  if (s.project === gesture.before) {
+    const { release } = gesture;
+    gesture = null;
+    keeper.setGesturing(false);
+    release();
+    return;
+  }
+  if (!gesture.last || s.project !== gesture.last) {
     endGesture();
     return;
   }

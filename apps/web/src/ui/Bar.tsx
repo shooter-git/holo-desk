@@ -12,7 +12,16 @@
  * leaves. Nothing else in the studio shows the agent.
  */
 import { AudioLines, FileMusic, FileText, Image as ImageIcon, Music, X } from 'lucide-react';
-import { type ClipboardEvent, type DragEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
+import {
+  type ClipboardEvent,
+  type DragEvent,
+  type KeyboardEvent,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { bounceSong, playheadTick, renderForAgent, sendToCreation } from '../app/actions.ts';
 import {
   agent,
@@ -63,8 +72,9 @@ const SWIPE_MS = 600;
  * On a phone held upright, a short swipe down that starts on the top bar opens the bar. It only
  * watches (nothing is held back), so a tap on the bar's buttons is still a tap.
  */
-function useSwipeDown(): void {
+function useSwipeDown(enabled: boolean): void {
   useEffect(() => {
+    if (!enabled) return;
     let from: { x: number; y: number; at: number } | null = null;
     let to: { x: number; y: number } | null = null;
     const start = (e: TouchEvent) => {
@@ -96,7 +106,7 @@ function useSwipeDown(): void {
       document.removeEventListener('touchend', end);
       document.removeEventListener('touchcancel', end);
     };
-  }, []);
+  }, [enabled]);
 }
 
 /** "0:07": how long a recording has run. */
@@ -391,57 +401,61 @@ function BarPanel() {
   const [dropping, setDropping] = useState(false);
   const field = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const scrollActive = useRef(false);
   const id = useId();
-  const playhead = playheadTick();
-  const state = { ...app, playhead, phone };
   const project = app.project?.id ?? null;
   const on = isOn(a);
   const ex = exchange(a, project);
   const typed = query.trim() !== '';
   // with nothing typed, the song's last exchange stands in for the list
   const talking = on && ex !== null && !typed;
-  const context = () => requestContext(app, playhead, phone);
   const busy = Object.values(a.jobs).some((j) => j.project === project && isLive(j.state));
-  const agentRows = agentCommands(
-    {
-      on,
-      project,
-      scan: app.scanView?.id ?? null,
-      busy,
-    },
-    {
-      scan: (task, scan) => project && void askScan(task, scan, project, context()),
-      reset: () => project && void newConversation(project).catch(() => undefined),
-    },
-  );
-  const extra: Extra =
-    on && project
-      ? {
-          suggest: agentRows.suggest,
-          commands: agentRows.commands,
-          ask: (text) => ({
-            id: 'ask',
-            title: chips.length
-              ? `Ask the agent, with ${chips.length === 1 ? 'the file' : `${chips.length} files`}`
-              : 'Ask the agent',
-            group: 'Agent',
-            keys: '↵',
-            keepOpen: true,
-            run: () => {
-              void ask(
-                text,
-                project,
-                context(),
-                chips.map((c) => c.ready),
-              );
-              setChips([]);
-              setNote('');
-            },
-          }),
-        }
-      : {};
-  // with the exchange showing, only what fits the window open (a scan's tasks) is offered under it
-  const rows = talking ? agentRows.suggest : barRows(query, state, ACTIONS, extra);
+  // Memoized independent of `active` hover index so moving the pointer across items doesn't re-run fuzzy search
+  const rows = useMemo(() => {
+    const context = () => requestContext(app, playheadTick(), phone);
+    const agentRows = agentCommands(
+      {
+        on,
+        project,
+        scan: app.scanView?.id ?? null,
+        busy,
+      },
+      {
+        scan: (task, scan) => project && void askScan(task, scan, project, context()),
+        reset: () => project && void newConversation(project).catch(() => undefined),
+      },
+    );
+    // with the exchange showing, only what fits the window open (a scan's tasks) is offered under it
+    if (talking) return agentRows.suggest;
+    const extra: Extra =
+      on && project
+        ? {
+            suggest: agentRows.suggest,
+            commands: agentRows.commands,
+            ask: (text) => ({
+              id: 'ask',
+              title: chips.length
+                ? `Ask the agent, with ${chips.length === 1 ? 'the file' : `${chips.length} files`}`
+                : 'Ask the agent',
+              group: 'Agent',
+              keys: '↵',
+              keepOpen: true,
+              run: () => {
+                void ask(
+                  text,
+                  project,
+                  context(),
+                  chips.map((c) => c.ready),
+                );
+                setChips([]);
+                setNote('');
+              },
+            }),
+          }
+        : {};
+    const state = { ...app, playhead: playheadTick(), phone };
+    return barRows(query, state, ACTIONS, extra);
+  }, [app, phone, on, project, busy, chips, talking, query]);
 
   /** Files dropped or pasted: each a chip, made ready at once; one HO[LO] doesn't take is said why. */
   const take = (files: File[]) => {
@@ -509,16 +523,21 @@ function BarPanel() {
     };
   }, []);
 
-  // the chosen row stays in sight where the list scrolls (a phone on its side, with its keyboard up)
+  // the chosen row stays in sight when moved by keyboard (not pointer hover)
   // biome-ignore lint/correctness/useExhaustiveDependencies: run when the chosen row or the rows change, read from the page
   useEffect(() => {
+    if (!scrollActive.current) return;
+    scrollActive.current = false;
     list.current?.querySelector('.hl')?.scrollIntoView({ block: 'nearest' });
   }, [at, query]);
 
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.nativeEvent.isComposing) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      if (rows.length) setActive((at + (e.key === 'ArrowDown' ? 1 : rows.length - 1)) % rows.length);
+      if (rows.length) {
+        scrollActive.current = true;
+        setActive((at + (e.key === 'ArrowDown' ? 1 : rows.length - 1)) % rows.length);
+      }
     } else if (e.key === 'Enter') {
       const row = rows[at];
       if (row) run(row);
@@ -589,6 +608,7 @@ function BarPanel() {
             spellCheck={false}
             value={query}
             onChange={(e) => {
+              scrollActive.current = true;
               setQuery(e.target.value);
               setActive(0);
             }}
@@ -613,7 +633,12 @@ function BarPanel() {
               tabIndex={-1}
               // the field keeps the keyboard (and a phone its keyboard) when a row is pressed
               onPointerDown={(e) => e.preventDefault()}
-              onPointerMove={() => i !== at && setActive(i)}
+              onPointerMove={() => {
+                if (i !== at) {
+                  scrollActive.current = false;
+                  setActive(i);
+                }
+              }}
               onClick={() => run(c)}
             >
               <span className="title">{c.title}</span>
@@ -628,6 +653,7 @@ function BarPanel() {
 
 export function Bar() {
   const open = useApp((s) => s.bar);
-  useSwipeDown();
+  const portrait = useLayout() === 'phone-portrait';
+  useSwipeDown(portrait);
   return open ? <BarPanel /> : null;
 }

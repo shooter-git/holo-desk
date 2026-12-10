@@ -5,7 +5,7 @@
  */
 import { type AudioClip, PPQ, type Project, type Region, secondsToTick, tickToSeconds } from '@holo/session';
 import { engine } from '../audio/engine.ts';
-import { audioFiles } from '../audio/files.ts';
+import { audioFiles, type Peaks } from '../audio/files.ts';
 
 export { fadeTo, fileSpan, setStretch, trimEnd, trimStart } from '@holo/session';
 
@@ -26,6 +26,111 @@ export interface WaveStyle {
   canvasWidth: number;
 }
 
+interface MipLevel {
+  min: Float32Array;
+  max: Float32Array;
+}
+
+interface PeakMips {
+  /** Level 0 is base peaks (1x); coarser levels aggregate 16x blocks (16x, 256x, 4096x). */
+  levels: MipLevel[];
+}
+
+const MIP_SHIFT = 4;
+const MIP_BLOCK = 1 << MIP_SHIFT;
+const MIP_MASK = MIP_BLOCK - 1;
+const MAX_MIP_LEVELS = 4;
+
+const peakMipsCache = new WeakMap<Peaks, PeakMips>();
+
+function buildMipLevel(prev: MipLevel): MipLevel {
+  const count = prev.min.length >> MIP_SHIFT;
+  const min = new Float32Array(count);
+  const max = new Float32Array(count);
+  const pMin = prev.min;
+  const pMax = prev.max;
+  for (let k = 0; k < count; k++) {
+    const base = k << MIP_SHIFT;
+    let lo = pMin[base] as number;
+    let hi = pMax[base] as number;
+    const end = base + MIP_BLOCK;
+    for (let i = base + 1; i < end; i++) {
+      const a = pMin[i] as number;
+      const b = pMax[i] as number;
+      if (a < lo) lo = a;
+      if (b > hi) hi = b;
+    }
+    min[k] = lo;
+    max[k] = hi;
+  }
+  return { min, max };
+}
+
+function getPeakMips(peaks: Peaks): PeakMips {
+  let mips = peakMipsCache.get(peaks);
+  if (mips) return mips;
+  const levels: MipLevel[] = [{ min: peaks.min, max: peaks.max }];
+  let cur = levels[0] as MipLevel;
+  while (levels.length < MAX_MIP_LEVELS && cur.min.length >= MIP_BLOCK) {
+    cur = buildMipLevel(cur);
+    levels.push(cur);
+  }
+  mips = { levels };
+  peakMipsCache.set(peaks, mips);
+  return mips;
+}
+
+function queryMips(mips: PeakMips, start: number, end: number, out: [number, number]): [number, number] {
+  const baseLen = (mips.levels[0] as MipLevel).min.length;
+  let a = start < 0 ? 0 : start;
+  let b = end > baseLen ? baseLen : end;
+  let lo = 0;
+  let hi = 0;
+  if (a < b) {
+    const levels = mips.levels;
+    const lastLevel = levels.length - 1;
+    for (let lvl = 0; lvl <= lastLevel; lvl++) {
+      const { min, max } = levels[lvl] as MipLevel;
+      if (lvl < lastLevel) {
+        const a1 = (a + MIP_MASK) & ~MIP_MASK;
+        const b1 = b & ~MIP_MASK;
+        if (a1 < b1) {
+          for (let i = a; i < a1; i++) {
+            const vLo = min[i] as number;
+            const vHi = max[i] as number;
+            if (vLo < lo) lo = vLo;
+            if (vHi > hi) hi = vHi;
+          }
+          for (let i = b1; i < b; i++) {
+            const vLo = min[i] as number;
+            const vHi = max[i] as number;
+            if (vLo < lo) lo = vLo;
+            if (vHi > hi) hi = vHi;
+          }
+          a = a1 >> MIP_SHIFT;
+          b = b1 >> MIP_SHIFT;
+          continue;
+        }
+      }
+      for (let i = a; i < b; i++) {
+        const vLo = min[i] as number;
+        const vHi = max[i] as number;
+        if (vLo < lo) lo = vLo;
+        if (vHi > hi) hi = vHi;
+      }
+      break;
+    }
+  }
+  out[0] = lo;
+  out[1] = hi;
+  return out;
+}
+
+/** Exact min/max across base peak indices `[start, end)`, accelerated by cached 16x/256x/4096x mipmaps. */
+export function peakMinMax(peaks: Peaks, start: number, end: number, out: [number, number] = [0, 0]): [number, number] {
+  return queryMips(getPeakMips(peaks), start, end, out);
+}
+
 const seconds = (project: Project, from: number, to: number) =>
   tickToSeconds(project.tempo, to) - tickToSeconds(project.tempo, from);
 
@@ -44,6 +149,8 @@ export function drawClipWave(
     audioFiles.ensurePeaks(project.id, clip.file, engine.ctx ?? undefined);
     return false;
   }
+  const mips = getPeakMips(peaks);
+  const mm: [number, number] = [0, 0];
   const tempo = project.tempo;
   const s0 = tickToSeconds(tempo, region.start);
   const total = seconds(project, region.start, region.start + region.length);
@@ -60,6 +167,8 @@ export function drawClipWave(
     return (single ? tick * single : tickToSeconds(tempo, tick)) - s0;
   };
   ctx.fillStyle = style.color;
+  ctx.beginPath();
+  let drawn = false;
   let sa = at(from);
   for (let px = from; px < to; px++) {
     const sb = at(px + 1);
@@ -67,14 +176,9 @@ export function drawClipWave(
     const i1 = Math.max(i0 + 1, Math.ceil((clip.offset + sb / clip.stretch) * perPeak));
     if (i0 >= peaks.min.length) break;
     if (i1 > 0) {
-      let lo = 0;
-      let hi = 0;
-      for (let i = Math.max(0, i0); i < i1 && i < peaks.min.length; i++) {
-        const a = peaks.min[i] as number;
-        const b = peaks.max[i] as number;
-        if (a < lo) lo = a;
-        if (b > hi) hi = b;
-      }
+      queryMips(mips, i0, i1, mm);
+      const lo = mm[0];
+      const hi = mm[1];
       let g = gain;
       if (style.shaped) {
         if (clip.fadeIn > 0 && sa < clip.fadeIn) g *= Math.max(0, sa) / clip.fadeIn;
@@ -82,10 +186,12 @@ export function drawClipWave(
       }
       const top = mid - Math.min(1, hi * g) * half;
       const bottom = mid - Math.max(-1, lo * g) * half;
-      ctx.fillRect(px, top, 1, Math.max(1, bottom - top));
+      ctx.rect(px, top, 1, Math.max(1, bottom - top));
+      drawn = true;
     }
     sa = sb;
   }
+  if (drawn) ctx.fill();
   return true;
 }
 

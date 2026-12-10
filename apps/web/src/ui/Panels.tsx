@@ -168,18 +168,16 @@ function AudioTrackRows({ trackId }: { trackId: string }) {
   );
 }
 
+const subscribeLibrary = (fn: () => void) => library.subscribe(fn);
+const getLibraryPacks = () => library.packs;
+const getLibraryVersion = () => library.version;
+
 function useLibrary() {
-  return useSyncExternalStore(
-    (fn) => library.subscribe(fn),
-    () => library.packs,
-  );
+  return useSyncExternalStore(subscribeLibrary, getLibraryPacks);
 }
 
 function useLoadStates() {
-  useSyncExternalStore(
-    (fn) => library.subscribe(fn),
-    () => library.version,
-  );
+  useSyncExternalStore(subscribeLibrary, getLibraryVersion);
   return library.states;
 }
 
@@ -425,6 +423,14 @@ const PRESET_ICON: Record<string, typeof Piano> = {
   'Ethereal Keys': Sparkles,
 };
 
+/** Pre-built stable Instrument objects for every built-in synth so memo(LibraryItem) keeps identical props. */
+const SYNTH_ITEMS: Record<string, Instrument> = {};
+for (const family of SYNTH_FAMILIES) {
+  for (const preset of family.presets) {
+    SYNTH_ITEMS[preset] = { type: 'synth', preset };
+  }
+}
+
 /** What names an instrument: the same preset, or the same pack and name, is the same instrument. */
 function instrumentKey(i: Instrument | undefined): string {
   if (!i) return '';
@@ -651,8 +657,10 @@ function categoryIcon(category: string): typeof Piano {
 export function LibraryPanel({ overlay = false, full = false }: { overlay?: boolean; full?: boolean }) {
   const packs = useLibrary();
   const states = useLoadStates();
-  // the selected track only: the whole song changing (a note played in) needn't redraw the list
-  const track = useApp((s) => s.project?.tracks.find((t) => t.id === s.selectedTrack));
+  // narrow to id, name and instrument: channel/note edits on the selected track needn't redraw the list
+  const trackId = useApp((s) => s.project?.tracks.find((t) => t.id === s.selectedTrack)?.id ?? null);
+  const trackName = useApp((s) => s.project?.tracks.find((t) => t.id === s.selectedTrack)?.name ?? null);
+  const trackInstrument = useApp((s) => s.project?.tracks.find((t) => t.id === s.selectedTrack)?.instrument);
   const [query, setQuery] = useState('');
   const [importing, setImporting] = useState(false);
   const file = useRef<HTMLInputElement>(null);
@@ -686,15 +694,16 @@ export function LibraryPanel({ overlay = false, full = false }: { overlay?: bool
 
   const pick = useCallback(
     (i: Instrument) => {
-      if (track)
-        setInstrument(track.id, i, track.regions.length === 0 && track.name === instrumentLabel(track.instrument));
+      const s = store.get();
+      const t = s.project?.tracks.find((x) => x.id === s.selectedTrack);
+      if (t) setInstrument(t.id, i, t.regions.length === 0 && t.name === instrumentLabel(t.instrument));
       else addTrack(i);
       // on a tablet the Library slides over the tracks: the choice made, it slides away
       if (overlay) store.set({ library: false });
     },
-    [track, overlay],
+    [overlay],
   );
-  const currentKey = instrumentKey(track?.instrument);
+  const currentKey = instrumentKey(trackInstrument);
   // a stable object per instrument, so a memoized row sees the same props
 
   const groups = useMemo(
@@ -722,7 +731,7 @@ export function LibraryPanel({ overlay = false, full = false }: { overlay?: bool
       ...SYNTH_FAMILIES.flatMap((family) =>
         family.presets.map((preset) => ({
           key: `synth:${preset}`,
-          instrument: { type: 'synth', preset } as Instrument,
+          instrument: SYNTH_ITEMS[preset] ?? ({ type: 'synth', preset } as Instrument),
           icon: PRESET_ICON[preset] ?? FAMILY_ICON[family.name] ?? Piano,
           title: preset,
           category: family.name,
@@ -763,11 +772,11 @@ export function LibraryPanel({ overlay = false, full = false }: { overlay?: bool
         />
       </div>
       <div className="muted library-hint">
-        {track ? (
+        {trackId && trackInstrument ? (
           // what a click does: the selected track's instrument is replaced
           <>
-            Click an instrument to put it on <b>{track.name}</b>
-            {track.instrument.type === 'none' ? '.' : `, in place of ${instrumentLabel(track.instrument)}.`}
+            Click an instrument to put it on <b>{trackName}</b>
+            {trackInstrument.type === 'none' ? '.' : `, in place of ${instrumentLabel(trackInstrument)}.`}
           </>
         ) : (
           'Click an instrument to make a new track with it.'
@@ -821,7 +830,7 @@ export function LibraryPanel({ overlay = false, full = false }: { overlay?: bool
                   <div className="label category">{family.name}</div>
                   <div className="list">
                     {presets.map((preset) => {
-                      const inst: Instrument = { type: 'synth', preset };
+                      const inst = SYNTH_ITEMS[preset] ?? ({ type: 'synth', preset } as Instrument);
                       return (
                         <LibraryItem
                           key={preset}

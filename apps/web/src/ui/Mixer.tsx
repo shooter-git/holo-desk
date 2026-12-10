@@ -29,9 +29,11 @@ import { ChevronDown, Headphones, Power, RotateCcw, SlidersHorizontal, X } from 
 import {
   memo,
   type ReactNode,
+  type RefObject,
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -151,27 +153,79 @@ interface StripProps {
   selected?: boolean;
   /** In the mixer, a track's strip can be dragged by its name to move the track. */
   movable?: boolean;
+  /** Measured once per Mixer row (subgrid gives every strip the exact same fader height). */
+  faderHeight?: number;
+  /** Attached on one strip in Mixer so a single ResizeObserver measures the shared fader row. */
+  faderRef?: RefObject<HTMLDivElement | null>;
 }
 
-const NO_BUSES: Bus[] = [];
+const subscribeLibrary = (fn: () => void) => library.subscribe(fn);
+const getLibraryPacks = () => library.packs;
+const getLibraryVersion = () => library.version;
+
+interface BusRef {
+  id: string;
+  name: string;
+}
+
+const NO_BUS_REFS: readonly BusRef[] = [];
+
+/** Stable primitive signature of bus IDs and names so bus fader/pan/mute edits never re-render every Strip. */
+function busListKey(buses: readonly Bus[] | undefined): string {
+  if (!buses || buses.length === 0) return '';
+  let key = '';
+  for (let i = 0; i < buses.length; i++) {
+    const b = buses[i] as Bus;
+    if (i > 0) key += '\0';
+    key += `${b.id}\u0001${b.name}`;
+  }
+  return key;
+}
+
+function parseBusKey(key: string): readonly BusRef[] {
+  if (!key) return NO_BUS_REFS;
+  return key.split('\0').map((part) => {
+    const sep = part.indexOf('\u0001');
+    return { id: part.slice(0, sep), name: part.slice(sep + 1) };
+  });
+}
 
 /**
  * One channel strip. Memoized: a song's edits leave the other strips' channel and track
  * objects as they were, so only the strip that changed is drawn again.
  */
-export const Strip = memo(function Strip({ id, kind, name, color, channel, track, selected, movable }: StripProps) {
-  const buses = useApp((s) => s.project?.buses ?? NO_BUSES);
+export const Strip = memo(function Strip({
+  id,
+  kind,
+  name,
+  color,
+  channel,
+  track,
+  selected,
+  movable,
+  faderHeight: faderHeightProp,
+  faderRef,
+}: StripProps) {
+  const busKey = useApp((s) => (kind === 'master' ? '' : busListKey(s.project?.buses)));
+  const buses = useMemo(() => parseBusKey(busKey), [busKey]);
   const show = useApp((s) => s.show);
   // (a kit's knobs show once the library knows it)
-  const packs = useSyncExternalStore(
-    (fn) => library.subscribe(fn),
-    () => library.packs,
+  const packs = useSyncExternalStore(subscribeLibrary, getLibraryPacks);
+  const beginPan = useCallback(() => beginGesture('Pan'), []);
+  const changePan = useCallback(
+    (v: number) => gestureChange([{ op: 'updateChannel', target: id, patch: { pan: v } }]),
+    [id],
   );
-  const set = (patch: Partial<Channel>) => gestureChange([{ op: 'updateChannel', target: id, patch }]);
+  const beginVol = useCallback(() => beginGesture('Volume'), []);
+  const changeVol = useCallback(
+    (v: number) => gestureChange([{ op: 'updateChannel', target: id, patch: { volume: v } }]),
+    [id],
+  );
   // the fader has the height its row gives it (the same on every strip: see strips.ts); the slots
   // above scroll where there are more than fit, and fade at the edge that has more
-  const faderBox = useRef<HTMLDivElement>(null);
-  const faderHeight = Math.max(56, useSize(faderBox).h - 2);
+  const localFaderBox = useRef<HTMLDivElement>(null);
+  const measuredFader = useSize(localFaderBox);
+  const faderHeight = faderHeightProp ?? Math.max(56, measuredFader.h - 2);
   const slots = useRef<HTMLDivElement>(null);
   useScrollCue(slots);
   // a tap on the strip selects its track; a scroll, a fader drag or a right-click doesn't
@@ -450,22 +504,17 @@ export const Strip = memo(function Strip({ id, kind, name, color, channel, track
         </select>
       )}
       <div className={`strip-pan${show.stripPan ? '' : ' off'}`}>
-        <PanKnob
-          value={channel.pan}
-          onBegin={() => beginGesture('Pan')}
-          onEnd={endGesture}
-          onChange={(v) => set({ pan: v })}
-        />
+        <PanKnob value={channel.pan} onBegin={beginPan} onEnd={endGesture} onChange={changePan} />
       </div>
       <div className="db-readout">{formatDb(channel.volume)}</div>
-      <div className="strip-fader" ref={faderBox}>
+      <div className="strip-fader" ref={faderHeightProp === undefined ? localFaderBox : faderRef}>
         <Fader
           db={channel.volume}
           height={faderHeight}
           label={`${name} volume`}
-          onBegin={() => beginGesture('Volume')}
+          onBegin={beginVol}
           onEnd={endGesture}
-          onChange={(v) => set({ volume: v })}
+          onChange={changeVol}
         />
         <Meter id={id} height={Math.max(40, faderHeight - 8)} width={12} />
       </div>
@@ -548,13 +597,16 @@ export const Strip = memo(function Strip({ id, kind, name, color, channel, track
 /** The editor pane's height the mixer wants at least: a few of its slots, a fader with room to travel, and the name, all in view. */
 const MIXER_PANE = 480;
 
-export function Mixer() {
+export const Mixer = memo(function Mixer() {
   // the slices are stable while something else changes, so an edit redraws one strip, not the row
   const tracks = useApp((s) => s.project?.tracks);
   const buses = useApp((s) => s.project?.buses);
   const master = useApp((s) => s.project?.master);
   const selected = useApp((s) => s.selectedTrack);
   const phone = isPhone(useLayout());
+  // CSS subgrid gives every strip the exact same .strip-fader height: observe master's once instead of N observers
+  const faderBox = useRef<HTMLDivElement>(null);
+  const faderHeight = Math.max(56, useSize(faderBox).h - 2);
   // in the editor pane (not a phone's own tab) the mixer opens tall enough to use
   useEffect(() => {
     if (phone) return;
@@ -574,22 +626,75 @@ export function Mixer() {
           track={t}
           selected={t.id === selected}
           movable
+          faderHeight={faderHeight}
         />
       ))}
       {buses.map((b) => (
-        <Strip key={b.id} id={b.id} kind="bus" name={b.name} color={b.color} channel={b.channel} />
+        <Strip
+          key={b.id}
+          id={b.id}
+          kind="bus"
+          name={b.name}
+          color={b.color}
+          channel={b.channel}
+          faderHeight={faderHeight}
+        />
       ))}
-      <Strip id="master" kind="master" name="Stereo Out" color="#e9d8b4" channel={master} />
+      <Strip
+        id="master"
+        kind="master"
+        name="Stereo Out"
+        color="#e9d8b4"
+        channel={master}
+        faderHeight={faderHeight}
+        faderRef={faderBox}
+      />
     </div>
   );
-}
+});
 
 // ---- plugin windows ----
 
+interface EqTrigTable {
+  cosW: Float64Array;
+  sinW: Float64Array;
+  cos2W: Float64Array;
+  sin2W: Float64Array;
+}
+
+const eqTrigCache = new WeakMap<Float64Array, Map<number, EqTrigTable>>();
+
+function eqTrigTable(freqs: Float64Array, sr: number): EqTrigTable {
+  let bySr = eqTrigCache.get(freqs);
+  if (!bySr) {
+    bySr = new Map();
+    eqTrigCache.set(freqs, bySr);
+  }
+  let table = bySr.get(sr);
+  if (!table) {
+    const n = freqs.length;
+    const cosW = new Float64Array(n);
+    const sinW = new Float64Array(n);
+    const cos2W = new Float64Array(n);
+    const sin2W = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      const w = (2 * Math.PI * (freqs[i] as number)) / sr;
+      cosW[i] = Math.cos(-w);
+      sinW[i] = Math.sin(-w);
+      cos2W[i] = Math.cos(-2 * w);
+      sin2W[i] = Math.sin(-2 * w);
+    }
+    table = { cosW, sinW, cos2W, sin2W };
+    bySr.set(sr, table);
+  }
+  return table;
+}
+
 /** The EQ's curve: the same filters as the engine, evaluated across the spectrum. */
-function eqResponse(params: Record<string, number>, freqs: Float64Array, sr = 48000): Float64Array {
+export function eqResponse(params: Record<string, number>, freqs: Float64Array, sr = 48000): Float64Array {
   const v = (id: string) => paramValue('eq', params, id);
-  const out = new Float64Array(freqs.length);
+  const n = freqs.length;
+  const out = new Float64Array(n);
   const bands: { kind: string; f: number; q: number; g: number; order?: number }[] = [];
   if (v('hpOn') >= 0.5) bands.push({ kind: 'hp', f: v('hpFreq'), q: Math.SQRT1_2, g: 0, order: 2 });
   bands.push({ kind: 'ls', f: v('lsFreq'), q: Math.SQRT1_2, g: v('lsGain') });
@@ -598,6 +703,7 @@ function eqResponse(params: Record<string, number>, freqs: Float64Array, sr = 48
   bands.push({ kind: 'pk', f: v('b3Freq'), q: v('b3Q'), g: v('b3Gain') });
   bands.push({ kind: 'hs', f: v('hsFreq'), q: Math.SQRT1_2, g: v('hsGain') });
   if (v('lpOn') >= 0.5) bands.push({ kind: 'lp', f: v('lpFreq'), q: Math.SQRT1_2, g: 0, order: 2 });
+  const { cosW, sinW, cos2W, sin2W } = eqTrigTable(freqs, sr);
   for (const b of bands) {
     const w0 = (2 * Math.PI * b.f) / sr;
     const cos = Math.cos(w0);
@@ -640,21 +746,24 @@ function eqResponse(params: Record<string, number>, freqs: Float64Array, sr = 48
       a1 = -2 * cos;
       a2 = 1 - alpha;
     }
-    freqs.forEach((f, i) => {
-      const w = (2 * Math.PI * f) / sr;
-      const cr = (x: number) => Math.cos(x);
-      const sr2 = (x: number) => Math.sin(x);
-      const nr = b0 + b1 * cr(-w) + b2 * cr(-2 * w);
-      const ni = b1 * sr2(-w) + b2 * sr2(-2 * w);
-      const dr = a0 + a1 * cr(-w) + a2 * cr(-2 * w);
-      const di = a1 * sr2(-w) + a2 * sr2(-2 * w);
+    const order = b.order ?? 1;
+    for (let i = 0; i < n; i++) {
+      const cw = cosW[i] as number;
+      const sw = sinW[i] as number;
+      const c2w = cos2W[i] as number;
+      const s2w = sin2W[i] as number;
+      const nr = b0 + b1 * cw + b2 * c2w;
+      const ni = b1 * sw + b2 * s2w;
+      const dr = a0 + a1 * cw + a2 * c2w;
+      const di = a1 * sw + a2 * s2w;
       const mag = Math.sqrt((nr * nr + ni * ni) / (dr * dr + di * di));
-      out[i] = (out[i] as number) + 20 * Math.log10(mag) * (b.order ?? 1);
-    });
+      out[i] = (out[i] as number) + 20 * Math.log10(mag) * order;
+    }
   }
-  out.forEach((v2, i) => {
-    out[i] = v2 + v('output');
-  });
+  const outputGain = v('output');
+  for (let i = 0; i < n; i++) {
+    out[i] = (out[i] as number) + outputGain;
+  }
   return out;
 }
 
@@ -675,7 +784,7 @@ const eqX = (f: number, width: number) => (Math.log(f / 20) / Math.log(1000)) * 
 const eqY = (db: number) => EQ_H / 2 - (db / 24) * (EQ_H / 2 - 8);
 
 /** The frequencies an EQ's curve is drawn through, 20 Hz to 20 kHz, even in octaves. */
-const EQ_FREQS = new Float64Array(220).map((_, i) => 20 * 1000 ** (i / 219));
+export const EQ_FREQS = new Float64Array(220).map((_, i) => 20 * 1000 ** (i / 219));
 
 /** Where a Parametric EQ's band handles sit on its curve (a cut's, notch's or band pass's on the 0 dB line). */
 function peqHandles(type: string, params: Record<string, number>, width: number) {
@@ -702,6 +811,7 @@ function EqDisplay({
   onBand?: { begin: (band: number) => void; move: (band: number, freq: number, gain: number) => void; end: () => void };
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const gradRef = useRef<{ ctx: CanvasRenderingContext2D; h: number; fill: CanvasGradient } | null>(null);
   const h = EQ_H;
   useLayoutEffect(() => {
     const ctx = prepare(ref.current, width, h, true);
@@ -735,9 +845,13 @@ function EqDisplay({
       [10000, '10k'],
     ] as const)
       ctx.fillText(label, x(f) + 3, h - 4);
-    const g = ctx.createLinearGradient(0, 0, 0, h);
-    g.addColorStop(0, 'rgba(92,184,255,0.35)');
-    g.addColorStop(1, 'rgba(92,184,255,0.02)');
+    if (gradRef.current?.ctx !== ctx || gradRef.current.h !== h) {
+      const fill = ctx.createLinearGradient(0, 0, 0, h);
+      fill.addColorStop(0, 'rgba(92,184,255,0.35)');
+      fill.addColorStop(1, 'rgba(92,184,255,0.02)');
+      gradRef.current = { ctx, h, fill };
+    }
+    const g = gradRef.current.fill;
     ctx.beginPath();
     resp.forEach((db, i) => {
       const px = (i / (n - 1)) * width;
@@ -832,7 +946,7 @@ interface SettingProps {
  * with two or three it goes round them, with more it opens a menu of them, since a knob swept
  * through names shows one at a time and none of the others.
  */
-function Setting({ def, value, onBegin, onEnd, onChange, color, size, label }: SettingProps) {
+const Setting = memo(function Setting({ def, value, onBegin, onEnd, onChange, color, size, label }: SettingProps) {
   const options = def.options;
   if (!options)
     return (
@@ -879,7 +993,7 @@ function Setting({ def, value, onBegin, onEnd, onChange, color, size, label }: S
       <span className="knob-label">{label ?? def.name}</span>
     </div>
   );
-}
+});
 
 interface PluginSettingProps {
   /** The channel the plugin is on, the plugin, and its name (for the undo step's). */
@@ -1195,11 +1309,15 @@ function Floating({
 
 export function PluginWindow() {
   const open = useApp((s) => s.plugin);
+  return open ? <PluginWindowOpen open={open} /> : null;
+}
+
+function PluginWindowOpen({ open }: { open: { target: string; id: string } }) {
   const project = useApp((s) => s.project);
   const layout = useLayout();
   const phone = isPhone(layout);
   const vp = useViewport();
-  if (!open || !project) return null;
+  if (!project) return null;
   const { target, id } = open;
   const owner =
     target === 'master'
@@ -1330,18 +1448,50 @@ const KIT_NOTE =
 const MICS_NOTE =
   'Each microphone the kit was recorded with, at its own level, mixed as it plays: all the way down, a microphone is off. ';
 
+/** Memoized knob wrapper for SynthWindow and KitWindow so dragging one knob doesn't re-render sibling knobs. */
+const InstrumentSetting = memo(function InstrumentSetting({
+  trackId,
+  of,
+  def,
+  value,
+}: {
+  trackId: string;
+  of: string;
+  def: ParamDef;
+  value: number;
+}) {
+  const begin = useCallback(() => beginGesture(`${of}: ${def.name}`), [of, def.name]);
+  const change = useCallback(
+    (v: number) => {
+      const track = store.get().project?.tracks.find((t) => t.id === trackId);
+      const inst = track?.instrument;
+      if (!inst || (inst.type !== 'synth' && inst.type !== 'sampler')) return;
+      gestureChange([
+        {
+          op: 'updateTrack',
+          track: trackId,
+          patch: { instrument: { ...inst, params: { ...inst.params, [def.id]: v } } },
+        } satisfies Op,
+      ]);
+    },
+    [trackId, def.id],
+  );
+  return <Setting def={def} value={value} onBegin={begin} onEnd={endGesture} onChange={change} />;
+});
+
 /** A synth's own knobs (Fat, Ethereal…), or a kit's (its microphones, tune, decay): turned, they change what's sounding. */
 export function SynthWindow() {
   const id = useApp((s) => s.synth);
+  return id ? <SynthWindowOpen id={id} /> : null;
+}
+
+function SynthWindowOpen({ id }: { id: string }) {
   const project = useApp((s) => s.project);
   const layout = useLayout();
   const phone = isPhone(layout);
   const vp = useViewport();
-  const packs = useSyncExternalStore(
-    (fn) => library.subscribe(fn),
-    () => library.packs,
-  );
-  if (!id || !project) return null;
+  const packs = useSyncExternalStore(subscribeLibrary, getLibraryPacks);
+  if (!project) return null;
   const track = project.tracks.find((t) => t.id === id);
   const inst = track?.instrument;
   if (track && inst?.type === 'sampler') return <KitWindow track={track} inst={inst} packs={packs} />;
@@ -1349,14 +1499,6 @@ export function SynthWindow() {
   const defs = SYNTH_MACROS[inst.preset];
   if (!defs) return null;
   const close = () => store.set({ synth: null });
-  const change = (param: string, value: number) =>
-    gestureChange([
-      {
-        op: 'updateTrack',
-        track: track.id,
-        patch: { instrument: { ...inst, params: { ...inst.params, [param]: value } } },
-      } satisfies Op,
-    ]);
   return (
     <Floating
       key={id}
@@ -1386,13 +1528,12 @@ export function SynthWindow() {
     >
       <div className="face">
         {defs.map((p) => (
-          <Setting
+          <InstrumentSetting
             key={p.id}
+            trackId={track.id}
+            of={inst.preset}
             def={p}
             value={macroValue(inst.preset, inst.params, p.id)}
-            onBegin={() => beginGesture(`${inst.preset}: ${p.name}`)}
-            onEnd={endGesture}
-            onChange={(v) => change(p.id, v)}
           />
         ))}
       </div>
@@ -1419,14 +1560,6 @@ function KitWindow({
   const title = instrumentLabel(inst);
   const mics = defs.length > 2;
   const close = () => store.set({ synth: null });
-  const change = (param: string, value: number) =>
-    gestureChange([
-      {
-        op: 'updateTrack',
-        track: track.id,
-        patch: { instrument: { ...inst, params: { ...inst.params, [param]: value } } },
-      } satisfies Op,
-    ]);
   return (
     <Floating
       key={track.id}
@@ -1458,13 +1591,12 @@ function KitWindow({
     >
       <div className="face">
         {defs.map((p) => (
-          <Setting
+          <InstrumentSetting
             key={p.id}
+            trackId={track.id}
+            of={title}
             def={p}
             value={samplerKnobValue(defs, inst.params, p.id)}
-            onBegin={() => beginGesture(`${title}: ${p.name}`)}
-            onEnd={endGesture}
-            onChange={(v) => change(p.id, v)}
           />
         ))}
       </div>
@@ -1483,17 +1615,108 @@ const DISTANCE: ParamDef = { id: 'distance', name: 'Distance', min: 0, max: 100,
 const DEPTH: ParamDef = { id: 'depth', name: 'Depth', min: 0, max: 100, default: 50, unit: '%' };
 const SEAT_SEND: ParamDef = { id: 'level', name: 'Level', min: -60, max: 6, default: -12, unit: 'dB' };
 
+function currentStage(target: string): Stage | null {
+  const p = store.get().project;
+  if (!p) return null;
+  const owner = p.tracks.find((t) => t.id === target) ?? p.buses.find((b) => b.id === target);
+  return owner?.channel.stage ?? null;
+}
+
+const StageDistanceKnob = memo(function StageDistanceKnob({ target, distance }: { target: string; distance: number }) {
+  const begin = useCallback(() => beginGesture('Stage: Distance'), []);
+  const change = useCallback(
+    (v: number) => {
+      const stage = currentStage(target);
+      if (!stage) return;
+      gestureChange([
+        { op: 'updateChannel', target, patch: { stage: { ...stage, distance: Math.round(v * 10) / 1000 } } },
+      ]);
+    },
+    [target],
+  );
+  return <Knob def={DISTANCE} value={distance * 100} size={54} onBegin={begin} onEnd={endGesture} onChange={change} />;
+});
+
+const StageDepthKnob = memo(function StageDepthKnob({
+  target,
+  which,
+  depth,
+}: {
+  target: string;
+  which: 'near' | 'far';
+  depth: number;
+}) {
+  const begin = useCallback(() => beginGesture(`Stage: ${which === 'near' ? 'Near' : 'Far'} Depth`), [which]);
+  const change = useCallback(
+    (v: number) => {
+      const stage = currentStage(target);
+      if (!stage) return;
+      const s = stage[which];
+      gestureChange([
+        {
+          op: 'updateChannel',
+          target,
+          patch: { stage: { ...stage, [which]: { ...s, depth: Math.round(v * 10) / 1000 } } },
+        },
+      ]);
+    },
+    [target, which],
+  );
+  return <Knob def={DEPTH} value={depth * 100} label="Depth" onBegin={begin} onEnd={endGesture} onChange={change} />;
+});
+
+const StageSendKnob = memo(function StageSendKnob({
+  target,
+  which,
+  bus,
+  level,
+}: {
+  target: string;
+  which: 'near' | 'far';
+  bus: string;
+  level: number;
+}) {
+  const begin = useCallback(() => beginGesture('Stage: Send'), []);
+  const change = useCallback(
+    (v: number) => {
+      const stage = currentStage(target);
+      if (!stage) return;
+      const s = stage[which];
+      gestureChange([
+        {
+          op: 'updateChannel',
+          target,
+          patch: {
+            stage: {
+              ...stage,
+              [which]: {
+                ...s,
+                sends: s.sends.map((y) => (y.bus === bus ? { ...y, level: Math.round(v * 10) / 10 } : y)),
+              },
+            },
+          },
+        },
+      ]);
+    },
+    [target, which, bus],
+  );
+  return <Knob def={SEAT_SEND} value={level} size={30} compact onBegin={begin} onEnd={endGesture} onChange={change} />;
+});
+
 /** A stage's seats, and the distance between them. */
 export function StageWindow() {
   const target = useApp((s) => s.stage);
+  return target ? <StageWindowOpen target={target} /> : null;
+}
+
+function StageWindowOpen({ target }: { target: string }) {
   const project = useApp((s) => s.project);
   const layout = useLayout();
   const phone = isPhone(layout);
-  if (!target || !project) return null;
+  if (!project) return null;
   const owner = project.tracks.find((t) => t.id === target) ?? project.buses.find((b) => b.id === target) ?? null;
   const stage = owner?.channel.stage;
   if (!owner || !stage) return null;
-  const setStage = (next: Stage) => gestureChange([{ op: 'updateChannel', target, patch: { stage: next } }]);
   const applyStage = (next: Stage, label: string) => updateChannel(target, { stage: next }, label);
   const seat = (which: 'near' | 'far') => {
     const s = stage[which];
@@ -1502,33 +1725,11 @@ export function StageWindow() {
     return (
       <div className="stage-seat">
         <span className="label">{which === 'near' ? 'Near seat' : 'Far seat'}</span>
-        <Knob
-          def={DEPTH}
-          value={s.depth * 100}
-          label="Depth"
-          onBegin={() => beginGesture(`Stage: ${which === 'near' ? 'Near' : 'Far'} Depth`)}
-          onEnd={endGesture}
-          onChange={(v) => setStage(put({ ...s, depth: Math.round(v * 10) / 1000 }))}
-        />
+        <StageDepthKnob target={target} which={which} depth={s.depth} />
         {s.sends.map((x) => (
           <div key={x.bus} className="stage-send">
             <span className="grow">{project.buses.find((b) => b.id === x.bus)?.name ?? 'No bus'}</span>
-            <Knob
-              def={SEAT_SEND}
-              value={x.level}
-              size={30}
-              compact
-              onBegin={() => beginGesture('Stage: Send')}
-              onEnd={endGesture}
-              onChange={(v) =>
-                setStage(
-                  put({
-                    ...s,
-                    sends: s.sends.map((y) => (y.bus === x.bus ? { ...y, level: Math.round(v * 10) / 10 } : y)),
-                  }),
-                )
-              }
-            />
+            <StageSendKnob target={target} which={which} bus={x.bus} level={x.level} />
             <span className="mono">{formatDb(x.level)}</span>
             <button
               type="button"
@@ -1583,14 +1784,7 @@ export function StageWindow() {
     >
       <div className="stage-distance">
         <span className="muted">Near</span>
-        <Knob
-          def={DISTANCE}
-          value={stage.distance * 100}
-          size={54}
-          onBegin={() => beginGesture('Stage: Distance')}
-          onEnd={endGesture}
-          onChange={(v) => setStage({ ...stage, distance: Math.round(v * 10) / 1000 })}
-        />
+        <StageDistanceKnob target={target} distance={stage.distance} />
         <span className="muted">Far</span>
       </div>
       <div className="stage-seats">
@@ -1630,10 +1824,7 @@ function WowDrift({ target, plugin }: { target: string; plugin: Plugin }) {
 
 /** Space Designer's (or Shimmer's) space: a generated one, or a pack's response file. */
 function SpacePicker({ target, plugin }: { target: string; plugin: Plugin }) {
-  const packs = useSyncExternalStore(
-    (fn) => library.subscribe(fn),
-    () => library.packs,
-  );
+  const packs = useSyncExternalStore(subscribeLibrary, getLibraryPacks);
   const space = Math.round(paramValue(plugin.type, plugin.params, 'space'));
   const files = packs.flatMap((p) =>
     (p.impulses ?? []).map((i) => ({ key: `${p.id}/${i.name}`, title: i.title, pack: p.name })),
@@ -1685,10 +1876,7 @@ function SpacePicker({ target, plugin }: { target: string; plugin: Plugin }) {
 
 /** The kits a Drum Replacer can play: the built-in ones, then every installed pack's drums and percussion. */
 function useKits(): { key: string; title: string; pack: string }[] {
-  const packs = useSyncExternalStore(
-    (fn) => library.subscribe(fn),
-    () => library.packs,
-  );
+  const packs = useSyncExternalStore(subscribeLibrary, getLibraryPacks);
   return packs.flatMap((p) =>
     p.instruments
       .filter((i) => /drum|kit|percussion/i.test(i.category))
@@ -1700,10 +1888,7 @@ function useKits(): { key: string; title: string; pack: string }[] {
 function KitPicker({ target, plugin }: { target: string; plugin: Plugin }) {
   const kits = useKits();
   const track = useApp((s) => s.project?.tracks.find((t) => t.id === target));
-  useSyncExternalStore(
-    (fn) => library.subscribe(fn),
-    () => library.version,
-  );
+  useSyncExternalStore(subscribeLibrary, getLibraryVersion);
   const kit = plugin.settings?.kit ?? '';
   const src = kitSource(kit);
   const piece = Math.round(paramValue('replacer', plugin.params, 'piece'));

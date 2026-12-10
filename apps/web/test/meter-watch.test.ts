@@ -120,4 +120,39 @@ describe('the meters kept for the agent while the song plays', () => {
     // a narrower look back misses the 0.8 as well
     expect(w.report(2000, ['master'], 500).channels[0]).toMatchObject({ peak: [db(0.1), db(0.1)] });
   });
+
+  it('reuses backing Float64Array ring buffers across Play presses and prunes removed channels', () => {
+    const w = new MeterWatch(3000);
+    w.start(0);
+    w.sample(['master', 'trk_a', 'trk_removed'], (id) => (id === 'trk_removed' ? [0.8, 0.8, 0] : [0.5, 0.4, -3]), 50);
+    w.stop(500);
+
+    // Track every Float64Array allocation on a second play with surviving channels
+    const OrigF64 = globalThis.Float64Array;
+    let allocated = 0;
+    const SpyF64 = new Proxy(OrigF64, {
+      construct(target, args, newTarget) {
+        allocated++;
+        return Reflect.construct(target, args, newTarget);
+      },
+    });
+    globalThis.Float64Array = SpyF64;
+    try {
+      w.start(1000);
+      // Old peaks/clips are cleared immediately on start
+      expect(w.report(1000)).toEqual({ playing: true, seconds: 0, covered: 0, channels: [] });
+      // Sampling surviving channels reuses their existing Float64Arrays (zero new allocations)
+      w.sample(['master', 'trk_a'], () => [0.25, 0.25, 0], 1050);
+      expect(allocated).toBe(0);
+      const r = w.report(1050);
+      expect(r.channels.map((c) => c.id)).toEqual(['master', 'trk_a']);
+      expect(r.channels[0]).toMatchObject({ peak: [db(0.25), db(0.25)], max: [db(0.25), db(0.25)], clipped: false });
+
+      // Removed channel was pruned on the first sample of the new play, so re-adding it allocates freshly
+      w.sample(['trk_removed'], () => [0.5, 0.5, 0], 1100);
+      expect(allocated).toBe(1);
+    } finally {
+      globalThis.Float64Array = OrigF64;
+    }
+  });
 });

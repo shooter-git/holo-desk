@@ -48,6 +48,12 @@ class Recent {
     return this.data.length / 4;
   }
 
+  /** Clear all readings while keeping the backing Float64Array for reuse across Play presses. */
+  reset(): void {
+    this.head = 0;
+    this.count = 0;
+  }
+
   /** Add a reading, letting go of those from before `oldest`. */
   push(at: number, l: number, r: number, g: number, oldest: number): void {
     while (this.count && (this.data[this.head * 4] as number) < oldest) {
@@ -96,6 +102,7 @@ interface Held {
   maxR: number;
   grMax: number;
   clipped: boolean;
+  gen: number;
 }
 
 /** How often the meters are expected to be read (ms): the room a channel's readings are given at first. */
@@ -120,15 +127,31 @@ export class MeterWatch {
   private held = new Map<string, Held>();
   private started: number | null = null;
   private stopped: number | null = null;
+  private generation = 0;
+  private pruned = true;
 
   /** `keepMs`: how much of the last of play is kept, the most a report can cover. */
   constructor(keepMs = METERS_KEEP_MS) {
     this.keepMs = keepMs;
   }
 
-  /** Play started: what was kept from before goes. */
-  start(now: number): void {
-    this.held = new Map();
+  /** Play started: reset existing channel buffers in-place (reusing their Float64Arrays) and prune removed ids. */
+  start(now: number, keepIds?: readonly string[]): void {
+    this.generation++;
+    if (keepIds) {
+      const keep = new Set(keepIds);
+      for (const id of this.held.keys()) if (!keep.has(id)) this.held.delete(id);
+      this.pruned = true;
+    } else {
+      this.pruned = false;
+    }
+    for (const h of this.held.values()) {
+      h.recent.reset();
+      h.maxL = 0;
+      h.maxR = 0;
+      h.grMax = 0;
+      h.clipped = false;
+    }
     this.started = now;
     this.stopped = null;
   }
@@ -158,20 +181,29 @@ export class MeterWatch {
   /** The channels' readings now. */
   sample(ids: readonly string[], read: (id: string) => MeterReading, now: number): void {
     if (!this.playing) return;
+    const gen = this.generation;
     for (const id of ids) {
       // (read at once: the reader may hand every channel the same array)
       const [l, r, g] = read(id);
       let h = this.held.get(id);
       if (!h) {
         const room = Math.ceil(this.keepMs / EXPECTED_EVERY_MS) + 16;
-        h = { recent: new Recent(room), maxL: 0, maxR: 0, grMax: 0, clipped: false };
+        h = { recent: new Recent(room), maxL: 0, maxR: 0, grMax: 0, clipped: false, gen };
         this.held.set(id, h);
+      } else {
+        h.gen = gen;
       }
       h.recent.push(now, l, r, g, now - this.keepMs);
       h.maxL = Math.max(h.maxL, l);
       h.maxR = Math.max(h.maxR, r);
       h.grMax = Math.min(h.grMax, g);
       if (l >= 1 || r >= 1) h.clipped = true;
+    }
+    if (!this.pruned) {
+      this.pruned = true;
+      for (const [id, h] of this.held) {
+        if (h.gen !== gen) this.held.delete(id);
+      }
     }
   }
 

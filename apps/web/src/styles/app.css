@@ -974,6 +974,7 @@ a.btn {
   background: linear-gradient(180deg, #1e2227, #1a1d22);
   box-shadow: inset 0 1px 0 var(--hi);
   cursor: default;
+  contain: layout style;
 }
 
 .track-row.no-icon {
@@ -1838,6 +1839,7 @@ a.btn {
   font: 500 10.5px / 18px var(--mono);
   text-align: center;
   box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.7);
+  contain: size layout style;
 }
 
 /* the fader */
@@ -1887,6 +1889,10 @@ a.btn {
   box-shadow:
     0 3px 6px rgba(0, 0, 0, 0.6),
     inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+.fader:active .fader-cap {
+  will-change: transform;
 }
 
 .fader-cap-line {
@@ -3599,13 +3605,16 @@ html[data-layout="phone-landscape"] .bar .field input {
 /* the value is the knob's readout, and a click on it puts a field in its place to type one: the
    two are the same height, so the knobs around don't move when it opens */
 .knob .knob-value {
+  width: 64px;
   height: 16px;
   padding: 0 4px;
   border-radius: 3px;
   color: var(--lcd-text);
   font: 500 10.5px / 16px var(--mono);
+  text-align: center;
   white-space: nowrap;
   cursor: text;
+  contain: size layout style;
 }
 
 .knob .knob-value:hover {
@@ -3624,6 +3633,7 @@ html[data-layout="phone-landscape"] .bar .field input {
 
 @media (pointer: coarse) {
   .knob .knob-value {
+    width: 76px;
     height: 24px;
     line-height: 24px;
   }
@@ -3736,6 +3746,7 @@ html[data-layout="phone-landscape"] .bar .field input {
   height: 100%;
   transform: scaleX(0);
   transform-origin: right;
+  will-change: transform;
   background: linear-gradient(90deg, var(--rec), var(--cycle));
   box-shadow: 0 0 8px rgb(var(--cycle-rgb) / 0.5);
 }
@@ -4047,9 +4058,7 @@ html[data-layout="phone-landscape"] .bar .field input {
   appearance: none;
   cursor: pointer;
   touch-action: none;
-  transition:
-    color 0.06s,
-    box-shadow 0.06s;
+  transition: color 0.06s;
 }
 
 .pad.hit {
@@ -4486,7 +4495,11 @@ html[data-layout="phone-landscape"] .toasts {
 }
 
 .remote-lcd .value {
+  width: 100%;
+  height: 1em;
   font-size: 30px;
+  text-align: center;
+  contain: size layout style;
 }
 
 .remote-lcd .value.small {
@@ -4686,6 +4699,7 @@ html[data-layout="phone-landscape"] .toasts {
   inset: 0;
   background: var(--bg-0);
   transform-origin: right;
+  will-change: transform;
 }
 
 .level.vertical > div {
@@ -4730,8 +4744,9 @@ html[data-layout="phone-landscape"] .toasts {
 
 .slide-fader .fill {
   position: absolute;
-  top: 0;
-  bottom: 0;
+  inset: 0;
+  transform-origin: left;
+  will-change: transform;
   background: linear-gradient(
     180deg,
     color-mix(in srgb, var(--c) 55%, transparent),
@@ -4743,8 +4758,19 @@ html[data-layout="phone-landscape"] .toasts {
   position: absolute;
   top: 5px;
   bottom: 5px;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.slide-fader .thumb::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -2px;
   width: 4px;
-  margin-left: -2px;
   border-radius: 2px;
   background: #fff;
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
@@ -5227,6 +5253,7 @@ html[data-layout^="phone"] .view-item kbd {
   inset: 0;
   transform: scaleX(0);
   transform-origin: left;
+  will-change: transform;
 }
 
 .dsp-meter .dsp-value {
@@ -5380,6 +5407,10 @@ html[data-layout^="phone"] .view-item kbd {
   position: relative;
   width: max-content;
   min-width: 100%;
+}
+
+.score-page {
+  contain: layout style;
 }
 
 .score-page svg {

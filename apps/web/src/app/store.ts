@@ -7,6 +7,7 @@ import type { DIVISIONS, MiddleC, Note, Project } from '@holo/session';
 import { useSyncExternalStore } from 'react';
 import type { LatencyMode } from '../audio/engine.ts';
 import type { MidiStatus, PortInfo } from '../audio/midi.ts';
+import { wake } from '../ui/frame.ts';
 
 export interface Step {
   project: Project;
@@ -280,6 +281,8 @@ const REMEMBER: (keyof AppState)[] = [
   'show',
 ];
 
+const REMEMBER_SET: ReadonlySet<string> = new Set(REMEMBER);
+
 let state = initial;
 const listeners = new Set<() => void>();
 let rememberTimer = 0;
@@ -288,9 +291,21 @@ export const store = {
   get: (): AppState => state,
   set(patch: Partial<AppState> | ((s: AppState) => Partial<AppState>)): void {
     const p = typeof patch === 'function' ? patch(state) : patch;
+    let changed = false;
+    let remember = false;
+    for (const k in p) {
+      if (!Object.hasOwn(p, k)) continue;
+      const key = k as keyof AppState;
+      if (!Object.is(state[key], p[key])) {
+        changed = true;
+        if (REMEMBER_SET.has(k)) remember = true;
+      }
+    }
+    if (!changed) return;
     state = { ...state, ...p };
+    wake();
     for (const l of listeners) l();
-    if (REMEMBER.some((k) => k in p)) {
+    if (remember && typeof window !== 'undefined') {
       clearTimeout(rememberTimer);
       rememberTimer = window.setTimeout(() => {
         try {

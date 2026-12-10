@@ -47,17 +47,25 @@ export function drawMiniNotes(
   range: { lo: number; hi: number },
   canvasWidth = Number.POSITIVE_INFINITY,
 ): void {
+  if (!notes.length || length <= 0 || box.w <= 0) return;
   const { lo, hi } = range;
   const span = Math.max(12, hi - lo + 1);
   const pxPerTick = box.w / length;
+  const visStart = (-box.x - 1.5) / pxPerTick;
+  const visEnd = Math.min(length, (canvasWidth - box.x) / pxPerTick);
+  const nh = Math.max(1.5, Math.min(3, box.h / span));
+  ctx.beginPath();
+  let drawn = false;
   for (const n of notes) {
-    if (n.t >= length) continue;
+    if (n.t >= length || n.t > visEnd || n.t + n.d < visStart) continue;
     const nx = box.x + n.t * pxPerTick;
     // (a long region zoomed in holds far more notes than the canvas shows: those off it aren't drawn)
     if (nx > canvasWidth) continue;
     const nw = Math.max(1.5, Math.min(n.d, length - n.t) * pxPerTick - 0.5);
     if (nx + nw < 0) continue;
     const ny = box.y + (1 - (n.p - lo + 0.5) / span) * box.h;
-    ctx.fillRect(nx, ny - 1, nw, Math.max(1.5, Math.min(3, box.h / span)));
+    ctx.rect(nx, ny - 1, nw, nh);
+    drawn = true;
   }
+  if (drawn) ctx.fill();
 }

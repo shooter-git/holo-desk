@@ -115,10 +115,18 @@ export function PlayPad({
   const box = useRef<HTMLDivElement>(null);
   const size = useSize(box);
   const touches = useRef(new Map<number, number>());
-  // The keys and pads held down light up by a class put on them here, not by drawing the pad again:
-  // a note played is a touch, and every touch used to render the whole keyboard while it was played.
-  const pad = useRef<HTMLDivElement>(null);
+  // Cached keyboard bounds: refreshed on pointerdown and invalidated when size changes so glissando
+  // pointermove never forces a synchronous getBoundingClientRect() reflow.
+  const kbRect = useRef<{ rect: DOMRect; w: number; h: number } | null>(null);
+  // The keys and pads held down light up by a class put on them via an O(1) Map ref lookup, not by
+  // re-rendering or calling querySelectorAll on every touch/glissando.
+  const noteEls = useRef(new Map<number, HTMLElement>());
   const lit = useRef(new Set<number>());
+
+  const bindNote = (n: number) => (el: HTMLElement | null) => {
+    if (el) noteEls.current.set(n, el);
+    else noteEls.current.delete(n);
+  };
 
   // the pads follow the instrument their notes reach (its map says what each key plays)
   const ownInstrument = useApp((s) => padTrack(s.project, s.selectedTrack, PORT, PAD_CHANNEL)?.instrument ?? null);
@@ -173,12 +181,12 @@ export function PlayPad({
   const velocityFor = (y: number) => Math.round(40 + 87 * Math.min(1, Math.max(0, 1 - y / size.h)) ** 0.8);
 
   const light = (n: number, on: boolean) => {
-    for (const el of pad.current?.querySelectorAll(`[data-note="${n}"]`) ?? []) {
-      if (el.classList.contains('pad')) {
-        el.classList.toggle('hit', on);
-        el.setAttribute('aria-pressed', String(on));
-      } else el.classList.toggle('lit', on);
-    }
+    const el = noteEls.current.get(n);
+    if (!el) return;
+    if (el.classList.contains('pad')) {
+      el.classList.toggle('hit', on);
+      el.setAttribute('aria-pressed', String(on));
+    } else el.classList.toggle('lit', on);
   };
   const update = () => {
     const held = new Set(touches.current.values());
@@ -192,7 +200,7 @@ export function PlayPad({
   });
 
   return (
-    <div className="playpad" ref={pad} style={{ ['--pad-color' as string]: color }}>
+    <div className="playpad" style={{ ['--pad-color' as string]: color }}>
       <div className="pane-bar">
         <div className="seg">
           {/* short names: on a phone the bar holds these, where the notes go, and the octave */}
@@ -267,6 +275,7 @@ export function PlayPad({
           {grid.pads.map(({ note: n, name }) => (
             <button
               key={n}
+              ref={bindNote(n)}
               type="button"
               aria-label={name}
               aria-pressed={false}
@@ -320,6 +329,7 @@ export function PlayPad({
             e.currentTarget.setPointerCapture(e.pointerId);
             wake();
             const r = e.currentTarget.getBoundingClientRect();
+            kbRect.current = { rect: r, w: size.w, h: size.h };
             const hit = noteAt(e.clientX - r.left, e.clientY - r.top);
             if (hit === null) return;
             touches.current.set(e.pointerId, hit);
@@ -329,7 +339,12 @@ export function PlayPad({
           onPointerMove={(e) => {
             const held = touches.current.get(e.pointerId);
             if (held === undefined) return;
-            const r = e.currentTarget.getBoundingClientRect();
+            let cached = kbRect.current;
+            if (!cached || cached.w !== size.w || cached.h !== size.h) {
+              cached = { rect: e.currentTarget.getBoundingClientRect(), w: size.w, h: size.h };
+              kbRect.current = cached;
+            }
+            const r = cached.rect;
             const hit = noteAt(e.clientX - r.left, e.clientY - r.top);
             if (hit === null || hit === held) return;
             play(0x80, held, 0);
@@ -340,12 +355,14 @@ export function PlayPad({
           onPointerUp={(e) => {
             const held = touches.current.get(e.pointerId);
             touches.current.delete(e.pointerId);
+            if (touches.current.size === 0) kbRect.current = null;
             update();
             if (held !== undefined) play(0x80, held, 0);
           }}
           onPointerCancel={(e) => {
             const held = touches.current.get(e.pointerId);
             touches.current.delete(e.pointerId);
+            if (touches.current.size === 0) kbRect.current = null;
             update();
             if (held !== undefined) play(0x80, held, 0);
           }}
@@ -354,6 +371,7 @@ export function PlayPad({
           {whites.map((n, i) => (
             <button
               key={n}
+              ref={bindNote(n)}
               type="button"
               tabIndex={-1}
               aria-label={noteName(n, middleC)}
@@ -368,6 +386,7 @@ export function PlayPad({
             BLACK.includes((n + 1) % 12) && i < whites.length - 1 ? (
               <button
                 key={`b${n}`}
+                ref={bindNote(n + 1)}
                 type="button"
                 tabIndex={-1}
                 aria-label={noteName(n + 1, middleC)}

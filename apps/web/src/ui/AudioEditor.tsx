@@ -16,7 +16,7 @@ import {
   tickToSeconds,
 } from '@holo/session';
 import { Upload, ZoomIn, ZoomOut } from 'lucide-react';
-import { type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   apply,
   beginGesture,
@@ -69,7 +69,7 @@ export function useAudioRegion(): { project: Project | null; track: Track | null
   return { project, track, region: shownRegion(track, selected) };
 }
 
-export function AudioEditor() {
+export const AudioEditor = memo(function AudioEditor() {
   const { project, track, region } = useAudioRegion();
   const box = useRef<HTMLDivElement>(null);
   const rulerBox = useRef<HTMLDivElement>(null);
@@ -78,12 +78,22 @@ export function AudioEditor() {
   const size = useSize(box);
   const rulerSize = useSize(rulerBox);
   const dirty = useRef(true);
+  const boxRect = useRef<DOMRect | null>(null);
+  const lastCursor = useRef('');
   const preview = useRef<{ start: number; length: number; audio: AudioClip } | null>(null);
   const [, bump] = useState(0);
   const gesture = useRef<Gesture | null>(null);
   const pinch = useRef(new Pinch());
   const playhead = useRef<HTMLDivElement>(null);
   const lastDpr = useRef(screenDpr());
+  const hasAudio = !!project && !!track && !!region?.audio;
+
+  const getBoxRect = (): DOMRect | null => {
+    if (!boxRect.current && box.current) {
+      boxRect.current = box.current.getBoundingClientRect();
+    }
+    return boxRect.current;
+  };
 
   // Everything the picture reads: a change to any of it redraws. Of the song that is its tempo,
   // meter and recordings, and the track's color, not the song itself: every fader, knob and mute
@@ -92,6 +102,25 @@ export function AudioEditor() {
   useEffect(() => {
     dirty.current = true;
   }, [project?.id, project?.tempo, project?.meter, project?.files, track?.color, region, size, rulerSize]);
+
+  // keep the cached box rect fresh across resizes and mounts
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure when box layout shifts
+  useLayoutEffect(() => {
+    boxRect.current = box.current?.getBoundingClientRect() ?? null;
+  }, [size, rulerSize, hasAudio]);
+
+  useLayoutEffect(() => {
+    if (!hasAudio) lastCursor.current = '';
+  }, [hasAudio]);
+
+  useEffect(() => {
+    const invalidate = () => {
+      boxRect.current = null;
+    };
+    window.addEventListener('resize', invalidate, { passive: true });
+    return () => window.removeEventListener('resize', invalidate);
+  }, []);
+
   useEffect(() => audioView.subscribe(() => (dirty.current = true)), []);
   useEffect(() => audioFiles.subscribe(() => (dirty.current = true)), []);
   useEffect(() => () => gesture.current?.abort(), []);
@@ -112,13 +141,16 @@ export function AudioEditor() {
   useFrame(() => {
     const p = store.get().project;
     if (!p) return;
-    // a drag resting at an edge scrolls the view under it
+    // a drag resting at an edge scrolls the view under it (uses cached rect — zero reflow per frame)
     const g = gesture.current;
-    if (g?.edgeScroll && box.current) {
-      const { dx } = edgeScroll(g.last, box.current.getBoundingClientRect(), 'x');
-      if (dx) {
-        audioView.scrollBy(dx, 0);
-        g.replay();
+    if (g?.edgeScroll) {
+      const rect = getBoxRect();
+      if (rect) {
+        const { dx } = edgeScroll(g.last, rect, 'x');
+        if (dx) {
+          audioView.scrollBy(dx, 0);
+          g.replay();
+        }
       }
     }
     const dpr = screenDpr();
@@ -207,6 +239,7 @@ export function AudioEditor() {
 
   const onDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
+    boxRect.current = rect;
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
     store.set({ selectedRegions: [region.id] });
@@ -261,14 +294,15 @@ export function AudioEditor() {
   const onMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     const z = pinch.current.move(e);
     if (z) {
-      const rect = e.currentTarget.getBoundingClientRect();
-      audioView.zoomAt(z.factor, z.x - rect.left, ...ZOOM.audio);
+      const rect = getBoxRect();
+      if (rect) audioView.zoomAt(z.factor, z.x - rect.left, ...ZOOM.audio);
       return;
     }
-    if (e.pointerType !== 'mouse' || e.buttons) return;
-    const rect = e.currentTarget.getBoundingClientRect();
+    if (e.pointerType !== 'mouse' || e.buttons || gesture.current) return;
+    const rect = getBoxRect();
+    if (!rect) return;
     const grab = grabAt(e.clientX - rect.left, e.clientY - rect.top);
-    e.currentTarget.style.cursor =
+    const next =
       grab === 'start' || grab === 'end'
         ? e.altKey && grab === 'end'
           ? 'col-resize'
@@ -276,6 +310,10 @@ export function AudioEditor() {
         : grab
           ? 'crosshair'
           : 'grab';
+    if (next !== lastCursor.current) {
+      lastCursor.current = next;
+      e.currentTarget.style.cursor = next;
+    }
   };
 
   return (
@@ -307,9 +345,13 @@ export function AudioEditor() {
       <div
         className="cell"
         ref={box}
+        onPointerEnter={(e) => {
+          boxRect.current = e.currentTarget.getBoundingClientRect();
+        }}
         onPointerDown={(e) => {
           // a second finger turns whatever the first was doing into a pinch
           if (pinch.current.down(e)) {
+            boxRect.current = e.currentTarget.getBoundingClientRect();
             gesture.current?.abort();
             return;
           }
@@ -325,7 +367,7 @@ export function AudioEditor() {
       </div>
     </div>
   );
-}
+});
 
 function draw(
   ctx: CanvasRenderingContext2D,
@@ -454,7 +496,7 @@ function drawRuler(ctx: CanvasRenderingContext2D, project: Project, w: number, h
   ctx.fillRect(0, h - 1, w, 1);
 }
 
-export function AudioEditorBar() {
+export const AudioEditorBar = memo(function AudioEditorBar() {
   const { project, track, region } = useAudioRegion();
   const layout = useLayout();
   const phone = isPhone(layout);
@@ -556,4 +598,4 @@ export function AudioEditorBar() {
       </button>
     </>
   );
-}
+});

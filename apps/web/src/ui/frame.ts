@@ -6,31 +6,47 @@ import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from 're
 
 /** A frame's work. One that returns true asks for the screen's pace to be kept (it still has something moving). */
 type Frame = (now: number) => unknown;
+/** Pre-frame work (flings, animations) run before draw callbacks in the same animation frame. Return false to stop. */
+type PreFrame = (now: number) => boolean;
+const preFrames = new Set<PreFrame>();
 const frames = new Set<Frame>();
 let running = false;
+let rafId = 0;
 
 // The loop keeps the screen's pace while there is something to keep up with: a song playing, sound
-// on the meters, a hand on the mouse, the keys or the glass, the song or the view changing. With
-// none of that for a moment it rests, and looks ten times a second: a studio left open, stopped,
-// no longer runs every frame's work at the screen's rate. Whatever needs the pace again asks for
-// it (wake), and gets its frame at once.
+// on the meters, an active fling or drag, a hand on the studio, or the song/view changing. Once
+// idle for AWAKE_MS with nothing moving, it sleeps completely (zero timers, zero rAF callbacks).
+// Anything that needs a frame again calls wake(), restarting requestAnimationFrame immediately.
 
-/** How long the loop keeps the screen's pace after the last thing that asked for it (ms). */
-const AWAKE_MS = 1200;
-/** Its pace at rest (ms a frame). */
-const REST_MS = 100;
+/** How long the loop keeps the screen's pace after the last thing that asked for it (ms; >1500ms meter peak hold). */
+const AWAKE_MS = 1600;
 let awakeUntil = 0;
-/** The timer of a frame put off while at rest (0: none). */
-let resting = 0;
 const keeping = new Set<() => boolean>();
+
+function cancelRaf(id: number): void {
+  if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(id);
+}
+
+function schedule(): void {
+  if (rafId || typeof requestAnimationFrame !== 'function') return;
+  running = true;
+  rafId = requestAnimationFrame(loop);
+}
+
+function stopIfIdle(): void {
+  if (frames.size || preFrames.size) return;
+  if (rafId) {
+    cancelRaf(rafId);
+    rafId = 0;
+  }
+  running = false;
+}
 
 /** Ask for the screen's pace, from now and for a moment after. */
 export function wake(): void {
-  awakeUntil = performance.now() + AWAKE_MS;
-  if (!resting) return;
-  window.clearTimeout(resting);
-  resting = 0;
-  requestAnimationFrame(loop);
+  const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  awakeUntil = Math.max(awakeUntil, now + AWAKE_MS);
+  if (!running && (frames.size > 0 || preFrames.size > 0)) schedule();
 }
 
 /** Keep the screen's pace for as long as `busy` says so (a song playing); what it returns ends that. */
@@ -42,6 +58,30 @@ export function keepAwake(busy: () => boolean): () => void {
   };
 }
 
+/** Register a callback on the shared animation loop. Returns an unregister function. */
+export function addFrame(fn: Frame): () => void {
+  frames.add(fn);
+  // (something new is on the screen: it's drawn at once)
+  wake();
+  return () => {
+    frames.delete(fn);
+    stopIfIdle();
+  };
+}
+
+/**
+ * Register pre-frame work (such as touch flings) that runs before draw callbacks in the exact same
+ * animation frame. Returning false automatically unregisters it; the returned function cancels it.
+ */
+export function addPreFrame(fn: PreFrame): () => void {
+  preFrames.add(fn);
+  wake();
+  return () => {
+    if (!preFrames.delete(fn)) return;
+    stopIfIdle();
+  };
+}
+
 function awake(now: number): boolean {
   if (now < awakeUntil) return true;
   for (const busy of keeping) if (busy()) return true;
@@ -49,29 +89,36 @@ function awake(now: number): boolean {
 }
 
 function loop(now: number): void {
+  rafId = 0;
   let asked = false;
+  if (preFrames.size > 0) {
+    for (const pf of preFrames) {
+      if (pf(now)) asked = true;
+      else preFrames.delete(pf);
+    }
+  }
   for (const f of frames) if (f(now) === true) asked = true;
-  if (asked) awakeUntil = now + AWAKE_MS;
-  if (!frames.size) {
+  if (asked) awakeUntil = Math.max(awakeUntil, now + AWAKE_MS);
+  if (!frames.size && !preFrames.size) {
     running = false;
     return;
   }
-  if (awake(now)) requestAnimationFrame(loop);
-  else
-    resting = window.setTimeout(() => {
-      resting = 0;
-      requestAnimationFrame(loop);
-    }, REST_MS);
+  if (preFrames.size > 0 || awake(now)) {
+    schedule();
+  } else {
+    running = false;
+  }
 }
 
-if (typeof window !== 'undefined') {
-  // a hand on the studio: it draws at the screen's pace while it's used
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  // a hand on the studio: it draws at the screen's pace while it's used (hovering does not wake it)
   const heard = { capture: true, passive: true } as const;
-  for (const type of ['pointerdown', 'pointermove', 'pointerup', 'wheel', 'keydown', 'touchstart', 'touchmove'])
+  for (const type of ['pointerdown', 'pointerup', 'wheel', 'keydown', 'touchstart'])
     window.addEventListener(type, wake, heard);
   window.addEventListener('resize', wake);
   window.addEventListener('focus', wake);
-  document.addEventListener('visibilitychange', wake);
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function')
+    document.addEventListener('visibilitychange', wake);
 }
 
 /** Whether a media query holds, kept current as the window changes. */
@@ -88,25 +135,13 @@ export function useMedia(query: string): boolean {
 }
 
 /**
- * Call `fn` every animation frame while the component is mounted (ten times a second while the
- * loop rests). Returning true from it keeps the screen's pace, as wake() does.
+ * Call `fn` every animation frame while the component is mounted (the loop sleeps when idle and
+ * wakes on demand). Returning true from it keeps the screen's pace, as wake() does.
  */
 export function useFrame(fn: Frame): void {
   const ref = useRef(fn);
   ref.current = fn;
-  useEffect(() => {
-    const f: Frame = (now) => ref.current(now);
-    frames.add(f);
-    // (something new is on the screen: it's drawn at once)
-    wake();
-    if (!running) {
-      running = true;
-      requestAnimationFrame(loop);
-    }
-    return () => {
-      frames.delete(f);
-    };
-  }, []);
+  useEffect(() => addFrame((now) => ref.current(now)), []);
 }
 
 export interface Size {
@@ -125,15 +160,19 @@ export function useSize(ref: RefObject<HTMLElement | null>): Size {
     observer.current?.disconnect();
     observed.current = el;
     if (!el) return;
-    const measure = () => {
-      const r = el.getBoundingClientRect();
-      const w = Math.round(r.width);
-      const h = Math.round(r.height);
+    const applySize = (width: number, height: number) => {
+      const w = Math.round(width);
+      const h = Math.round(height);
       setSize((s) => (s.w === w && s.h === h ? s : { w, h }));
     };
-    observer.current = new ResizeObserver(measure);
+    observer.current = new ResizeObserver((entries) => {
+      const entry = entries[entries.length - 1];
+      if (!entry) return;
+      applySize(entry.contentRect.width, entry.contentRect.height);
+    });
     observer.current.observe(el);
-    measure();
+    const r = el.getBoundingClientRect();
+    applySize(r.width, r.height);
   });
   useEffect(() => () => observer.current?.disconnect(), []);
   return size;

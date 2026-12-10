@@ -19,12 +19,13 @@ import { midi } from '../audio/midi.ts';
 import { useFrame, useSize } from '../ui/frame.ts';
 import { UndoRedo } from '../ui/UndoRedo.tsx';
 import { Entry } from './entry.ts';
-import { buildIndex, placeOf, type ScoreIndex, tickAt } from './layout-index.ts';
+import { barAt, buildIndex, placeOf, type ScoreIndex, tickAt } from './layout-index.ts';
 import { Palette } from './Palette.tsx';
 import { sameMusic } from './same-music.ts';
-import { renderScore } from './verovio.ts';
+import { renderScore, retainVerovio } from './verovio.ts';
 
 const ZOOM_RANGE: [number, number] = [20, 120];
+const RESIZE_DEBOUNCE_MS = 120;
 
 /**
  * The score as laid out now: shared by the drawing and the writing, made again only when the
@@ -38,7 +39,7 @@ function scoreOf(project: Project): ScoreDoc {
   const track = project.tracks.find((t) => t.id === s.selectedTrack);
   const part = !s.scoreAll && track?.kind === 'instrument' ? track.id : null;
   const key = s.scoreAll ? '*' : (part ?? '');
-  if (cached && cached.key === key && sameMusic(cached.project, project)) {
+  if (cached && cached.key === key && (cached.project === project || sameMusic(cached.project, project))) {
     cached.project = project;
     return cached.doc;
   }
@@ -48,6 +49,27 @@ function scoreOf(project: Project): ScoreDoc {
 }
 
 const entry = new Entry(scoreOf);
+const subscribeEntry = (fn: () => void) => entry.subscribe(fn);
+const getEntryState = () => entry.state;
+
+let transposesCache: { project: Project; selectedTrack: string | null; scoreAll: boolean; value: boolean } | null =
+  null;
+function hasTransposingPart(s: { project: Project | null; selectedTrack: string | null; scoreAll: boolean }): boolean {
+  const p = s.project;
+  if (!p) return false;
+  if (p.score?.concert) return true;
+  if (
+    transposesCache &&
+    transposesCache.project === p &&
+    transposesCache.selectedTrack === s.selectedTrack &&
+    transposesCache.scoreAll === s.scoreAll
+  ) {
+    return transposesCache.value;
+  }
+  const value = scoreOf(p).parts.some((part) => part.tr);
+  transposesCache = { project: p, selectedTrack: s.selectedTrack, scoreAll: s.scoreAll, value };
+  return value;
+}
 
 export function ScoreBar() {
   const all = useApp((s) => s.scoreAll);
@@ -60,7 +82,7 @@ export function ScoreBar() {
   const phone = isPhone(useLayout());
   const concert = useApp((s) => !!s.project?.score?.concert);
   // (only a song with a transposing part has a choice to make)
-  const transposes = useApp((s) => !!s.project && (concert || scoreOf(s.project).parts.some((p) => p.tr)));
+  const transposes = useApp(hasTransposingPart);
   const zoomBy = (f: number) =>
     store.set({ scoreZoom: Math.round(Math.max(ZOOM_RANGE[0], Math.min(ZOOM_RANGE[1], zoom * f))) });
   return (
@@ -199,26 +221,57 @@ export function Score() {
   const page = useRef<HTMLDivElement>(null);
   const cursor = useRef<HTMLDivElement>(null);
   const caretEl = useRef<HTMLDivElement>(null);
-  const index = useRef<ScoreIndex>({ bars: [] });
+  const index = useRef<ScoreIndex>({ bars: [], byId: new Map() });
+  const selectedEls = useRef<Element[]>([]);
+  const cursorState = useRef<{ x: number; y: number; h: number; visible: boolean | null }>({
+    x: Number.NaN,
+    y: Number.NaN,
+    h: Number.NaN,
+    visible: null,
+  });
   const size = useSize(box);
+  const [renderWidth, setRenderWidth] = useState(0);
   const [svg, setSvg] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const caret = useSyncExternalStore(
-    (fn) => entry.subscribe(fn),
-    () => entry.state,
-  );
+  const caret = useSyncExternalStore(subscribeEntry, getEntryState);
+
+  // keep the Verovio worker warm while a Score view is mounted
+  useEffect(() => retainVerovio(), []);
+
+  // render immediately on initial mount (0 -> >0), debounce subsequent splitter/window resizes
+  useEffect(() => {
+    if (size.w <= 0) return;
+    if (renderWidth === 0) {
+      setRenderWidth(size.w);
+      return;
+    }
+    if (size.w === renderWidth) return;
+    const timer = window.setTimeout(() => setRenderWidth(size.w), RESIZE_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [size.w, renderWidth]);
 
   const track = project?.tracks.find((t) => t.id === selectedTrack);
   const part = !all && track?.kind === 'instrument' ? track.id : null;
+  const hasPage = !!project && (all || !!part);
   const doc = useMemo(() => (project && (all || part) ? scoreOf(project) : null), [project, all, part]);
   const ids = useMemo(() => (doc ? notesById(doc) : new Map()), [doc]);
+  const idsByNote = useMemo(() => {
+    const out = new Map<Note, string[]>();
+    if (!doc) return out;
+    for (const [id, ref] of doc.refs) {
+      const list = out.get(ref.note);
+      if (list) list.push(id);
+      else out.set(ref.note, [id]);
+    }
+    return out;
+  }, [doc]);
   // a narrow screen leaves the parts' names out: the music needs the width
-  const narrow = size.w > 0 && size.w < 600;
+  const narrow = renderWidth > 0 && renderWidth < 600;
   const mei = useMemo(() => (doc ? toMEI(doc, { credits: false, labels: !narrow }) : null), [doc, narrow]);
 
   useEffect(() => {
     // the width inside a scrollbar, which the box's own size counts
-    const width = Math.min(size.w, box.current?.clientWidth ?? size.w);
+    const width = Math.min(renderWidth, box.current?.clientWidth ?? renderWidth);
     if (!mei || width < 60) return;
     let live = true;
     renderScore(mei, {
@@ -246,7 +299,7 @@ export function Score() {
     return () => {
       live = false;
     };
-  }, [mei, doc, narrow, size.w, zoom]);
+  }, [mei, doc, narrow, renderWidth, zoom]);
 
   // where everything landed, once it's on the page
   const [placed, setPlaced] = useState(0);
@@ -257,15 +310,32 @@ export function Score() {
     }
   }, [svg, doc]);
 
-  // the selection, shared with the Piano Roll
+  // reset cached cursor styles when the cursor element unmounts/remounts
   useLayoutEffect(() => {
+    if (!hasPage) cursorState.current = { x: Number.NaN, y: Number.NaN, h: Number.NaN, visible: null };
+  }, [hasPage]);
+
+  // the selection, shared with the Piano Roll (O(selected) via index.byId)
+  useLayoutEffect(() => {
+    for (const n of selectedEls.current) n.classList.remove('sel');
+    selectedEls.current = [];
     const el = page.current;
-    if (!el || !doc || !svg) return;
-    for (const n of el.querySelectorAll('.sel')) n.classList.remove('sel');
-    if (!selected.length) return;
-    const chosen = new Set(selected);
-    for (const [id, ref] of doc.refs) if (chosen.has(ref.note)) el.querySelector(`[id="${id}"]`)?.classList.add('sel');
-  }, [selected, svg, doc]);
+    if (!el || !doc || !svg || !selected.length) return;
+    const byId = index.current.byId;
+    const next: Element[] = [];
+    for (const note of selected) {
+      const noteIds = idsByNote.get(note);
+      if (!noteIds) continue;
+      for (const id of noteIds) {
+        const node = byId.get(id);
+        if (node) {
+          node.classList.add('sel');
+          next.push(node);
+        }
+      }
+    }
+    selectedEls.current = next;
+  }, [selected, svg, doc, idsByNote]);
 
   // writing: start at the selected note or the playhead, on the part shown; keys and MIDI come here
   useEffect(() => {
@@ -320,9 +390,7 @@ export function Score() {
     const at = placeOf(index.current, caret.tick);
     const part = doc.parts.find((p) => p.track === caret.track);
     const n = part?.staves[caret.staff - 1]?.n;
-    const bars = index.current.bars;
-    let bar = bars[0];
-    for (const b of bars) if (b.bar.start <= caret.tick) bar = b;
+    const bar = barAt(index.current.bars, caret.tick);
     const staff = bar?.staves.find((s) => s.n === n);
     if (!at || !staff || !bar) {
       el.style.display = 'none';
@@ -335,25 +403,49 @@ export function Score() {
     el.style.height = `${Math.round(staff.bottom - staff.top) + 20}px`;
   }, [caret, doc, placed]);
 
-  // the playhead, and keeping it in view while it plays
+  // the playhead, and keeping it in view while it plays (reads before writes, skips unchanged frames)
   useFrame(() => {
     const c = cursor.current;
     const b = box.current;
     if (!c || !b) return;
     const at = placeOf(index.current, Math.max(0, engine.positionTick()));
+    const prev = cursorState.current;
     if (!at) {
-      c.style.display = 'none';
+      if (prev.visible !== false) {
+        prev.visible = false;
+        c.style.display = 'none';
+      }
       return;
     }
-    c.style.display = '';
-    c.style.transform = `translate(${Math.round(at.x) - 1}px, ${Math.round(at.top) - 8}px)`;
-    c.style.height = `${Math.round(at.bottom - at.top) + 16}px`;
+    const x = Math.round(at.x) - 1;
+    const y = Math.round(at.top) - 8;
+    const h = Math.round(at.bottom - at.top) + 16;
     const s = store.get();
-    if (s.playing && s.follow) {
-      const above = at.top - 24 < b.scrollTop;
-      const below = at.bottom + 24 > b.scrollTop + b.clientHeight;
-      if (above || below) b.scrollTop = Math.max(0, at.top - 32);
+    const needFollow = s.playing && s.follow;
+    if (prev.visible === true && prev.x === x && prev.y === y && prev.h === h && !needFollow) return;
+    // read scroll/layout metrics before mutating cursor styles to avoid forced synchronous layout
+    let scrollTo: number | null = null;
+    if (needFollow) {
+      const scrollTop = b.scrollTop;
+      const clientHeight = b.clientHeight;
+      if (at.top - 24 < scrollTop || at.bottom + 24 > scrollTop + clientHeight) {
+        scrollTo = Math.max(0, at.top - 32);
+      }
     }
+    if (prev.visible !== true) {
+      prev.visible = true;
+      c.style.display = '';
+    }
+    if (prev.x !== x || prev.y !== y) {
+      prev.x = x;
+      prev.y = y;
+      c.style.transform = `translate(${x}px, ${y}px)`;
+    }
+    if (prev.h !== h) {
+      prev.h = h;
+      c.style.height = `${h}px`;
+    }
+    if (scrollTo !== null) b.scrollTop = scrollTo;
   });
 
   // a click: a note selects it (and plays it); while writing, a click on a staff writes a note there;
@@ -426,12 +518,13 @@ export function Score() {
     store.set({ selectedNotes: [] });
   };
   useEffect(() => {
+    if (!hasPage) return;
     const el = page.current;
     if (!el) return;
     const on = (e: MouseEvent) => click.current(e);
     el.addEventListener('click', on);
     return () => el.removeEventListener('click', on);
-  });
+  }, [hasPage]);
 
   if (!project) return <div className="score" />;
   if (!all && !part) {

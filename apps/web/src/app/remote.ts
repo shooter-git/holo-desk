@@ -6,6 +6,7 @@
  */
 import type { Instrument, MeterPoint, MiddleC, TempoPoint } from '@holo/session';
 import { useSyncExternalStore } from 'react';
+import { wake } from '../ui/frame.ts';
 
 export interface StudioTrack {
   id: string;
@@ -137,10 +138,38 @@ function heardFrom(name: string, now: number): void {
   asked.delete(name);
 }
 
+/** High-frequency playback position per studio, kept out of React so playback ticks never re-render tabs. */
+export interface RemotePlayhead {
+  tick: number;
+  position: string;
+  seconds: number;
+  at: number;
+}
+const playheads = new Map<string, RemotePlayhead>();
+
+/** Latest playhead for the given studio (or the active studio when omitted), read by frame callbacks. */
+export function remotePlayhead(name?: string): RemotePlayhead | null {
+  const id = name ?? activeStudio()?.name;
+  return id ? (playheads.get(id) ?? null) : null;
+}
+
+function updatePlayhead(name: string, s: StudioState, at: number): void {
+  const prev = playheads.get(name);
+  if (prev) {
+    prev.tick = s.tick;
+    prev.position = s.position;
+    prev.seconds = s.seconds;
+    prev.at = at;
+  } else {
+    playheads.set(name, { tick: s.tick, position: s.position, seconds: s.seconds, at });
+  }
+}
+
 /** A studio is gone. */
 function forget(name: string): void {
   heard.delete(name);
   asked.delete(name);
+  playheads.delete(name);
 }
 
 /** How long ago the studio was heard from (its last report, when it has sent no levels since). */
@@ -265,6 +294,112 @@ function complete(raw: unknown): StudioState {
   };
 }
 
+function sameRecord(a: Record<string, number> | undefined, b: Record<string, number> | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i] as string;
+    if (a[k] !== b[k]) return false;
+  }
+  return true;
+}
+
+function sameInstrument(a: Instrument | undefined, b: Instrument | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.type !== b.type) return false;
+  switch (a.type) {
+    case 'sampler':
+      return b.type === 'sampler' && a.pack === b.pack && a.name === b.name && sameRecord(a.params, b.params);
+    case 'synth':
+      return b.type === 'synth' && a.preset === b.preset && sameRecord(a.params, b.params);
+    case 'performance':
+      return b.type === 'performance' && a.pack === b.pack && a.name === b.name;
+    case 'glass':
+      return b.type === 'glass' && a.line === b.line && sameRecord(a.options, b.options);
+    case 'none':
+      return true;
+  }
+}
+
+/** True when every field except the high-frequency playhead (tick, position, seconds) is identical. */
+function sameNonPlayhead(a: StudioState, b: StudioState): boolean {
+  if (
+    a.project !== b.project ||
+    a.title !== b.title ||
+    a.playing !== b.playing ||
+    a.recording !== b.recording ||
+    a.bpm !== b.bpm ||
+    a.selection.track !== b.selection.track ||
+    a.cycle.on !== b.cycle.on ||
+    a.cycle.start !== b.cycle.start ||
+    a.cycle.end !== b.cycle.end ||
+    a.middleC !== b.middleC ||
+    a.device !== b.device ||
+    a.audio !== b.audio ||
+    a.sig !== b.sig ||
+    a.key !== b.key ||
+    a.metronome !== b.metronome ||
+    a.countIn !== b.countIn ||
+    a.canUndo !== b.canUndo ||
+    a.canRedo !== b.canRedo ||
+    a.saveState !== b.saveState ||
+    a.hidden !== b.hidden ||
+    (a.master?.volume ?? null) !== (b.master?.volume ?? null)
+  )
+    return false;
+  if (a.markers.length !== b.markers.length) return false;
+  for (let i = 0; i < a.markers.length; i++) {
+    const x = a.markers[i];
+    const y = b.markers[i];
+    if (!x || !y || x.tick !== y.tick || x.name !== y.name || x.at !== y.at) return false;
+  }
+  const at = a.tempo ?? [];
+  const bt = b.tempo ?? [];
+  if (at.length !== bt.length) return false;
+  for (let i = 0; i < at.length; i++) {
+    const x = at[i];
+    const y = bt[i];
+    if (!x || !y || x.tick !== y.tick || x.bpm !== y.bpm) return false;
+  }
+  const am = a.meter ?? [];
+  const bm = b.meter ?? [];
+  if (am.length !== bm.length) return false;
+  for (let i = 0; i < am.length; i++) {
+    const x = am[i];
+    const y = bm[i];
+    if (!x || !y || x.tick !== y.tick || x.num !== y.num || x.den !== y.den) return false;
+  }
+  if (a.tracks.length !== b.tracks.length) return false;
+  for (let i = 0; i < a.tracks.length; i++) {
+    const x = a.tracks[i];
+    const y = b.tracks[i];
+    if (
+      !x ||
+      !y ||
+      x.id !== y.id ||
+      x.name !== y.name ||
+      x.color !== y.color ||
+      x.kind !== y.kind ||
+      x.sub !== y.sub ||
+      x.armed !== y.armed ||
+      x.mute !== y.mute ||
+      x.solo !== y.solo ||
+      x.volume !== y.volume ||
+      x.pan !== y.pan ||
+      !sameInstrument(x.instrument, y.instrument)
+    )
+      return false;
+  }
+  return true;
+}
+
+/** Process one incoming host message on the remote channel (exported for tests). */
+export function handleRemoteMessage(msg: Record<string, unknown>): void {
+  onMessage(msg);
+}
+
 function onMessage(msg: Record<string, unknown>): void {
   switch (msg.type) {
     case 'studio': {
@@ -273,8 +408,21 @@ function onMessage(msg: Record<string, unknown>): void {
       const known = state.studios[name];
       if (known && typeof updated === 'number' && known.updated === updated) return;
       const now = Date.now();
+      const prevActive = known && state.chosen === null ? activeStudio(state)?.name : null;
       heardFrom(name, now);
-      const entry: StudioEntry = { name, state: complete(msg.state), at: now };
+      const nextState = complete(msg.state);
+      updatePlayhead(name, nextState, now);
+      if (known && sameNonPlayhead(known.state, nextState) && (prevActive === null || prevActive === name)) {
+        // Playhead-only update during playback: mutate in-place for RemoteLcd's useFrame without re-rendering React tabs.
+        known.state.tick = nextState.tick;
+        known.state.position = nextState.position;
+        known.state.seconds = nextState.seconds;
+        known.at = now;
+        if (typeof updated === 'number') known.updated = updated;
+        wake();
+        return;
+      }
+      const entry: StudioEntry = { name, state: nextState, at: now };
       if (typeof updated === 'number') entry.updated = updated;
       set({ studios: { ...state.studios, [name]: entry } });
       return;
@@ -309,7 +457,18 @@ function onMessage(msg: Record<string, unknown>): void {
       heardFrom(String(msg.name), Date.now());
       const active = activeStudio();
       if (!active || active.name !== msg.name || !Array.isArray(msg.levels)) return;
-      for (const [id, l, r] of msg.levels as [string, number, number][]) levels.set(id, [l, r]);
+      let anySound = false;
+      for (const [id, l, r] of msg.levels as [string, number, number][]) {
+        const pair = levels.get(id);
+        if (pair) {
+          pair[0] = l;
+          pair[1] = r;
+        } else {
+          levels.set(id, [l, r]);
+        }
+        if (l > 0 || r > 0) anySound = true;
+      }
+      if (anySound) wake();
       return;
     }
     case 'notice':

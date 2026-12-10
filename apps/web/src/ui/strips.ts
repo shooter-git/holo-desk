@@ -46,11 +46,14 @@ export function slotName(type: string, name: string): string {
 export function stripRows(el: HTMLElement | null): (() => void) | undefined {
   if (!el) return;
   let short = false;
+  let lastH = 0;
   const measure = () => {
     const h = el.clientHeight;
-    if (!h) return;
-    el.style.setProperty('--strips-h', `${h}px`);
+    if (!h || h === lastH) return;
+    lastH = h;
+    // Read computed style before writing inline --strips-h so we don't force a synchronous style recalc
     const limit = Number.parseFloat(getComputedStyle(el).getPropertyValue('--strips-short')) || 360;
+    el.style.setProperty('--strips-h', `${h}px`);
     const now = h < limit;
     el.toggleAttribute('data-short', now);
     if (now && !short) el.scrollTop = el.scrollHeight;

@@ -1,18 +1,19 @@
 /** Knobs, faders and meters: the hands-on parts of the mixer and the plugins. */
 import { formatParam, fromUnit, type ParamDef, toUnit } from '@holo/session';
 import {
+  memo,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
   useCallback,
   useEffect,
-  useId,
   useMemo,
   useRef,
   useState,
 } from 'react';
 import { engine } from '../audio/engine.ts';
 import { prepare, useFrame } from './frame.ts';
+import { screenDpr } from './gesture.ts';
 import { entryText, parseParam } from './param-entry.ts';
 import { pastSlop, upDownOnly } from './slop.ts';
 import { sideways, WheelSteps } from './wheel-steps.ts';
@@ -126,6 +127,62 @@ function keyStep(e: ReactKeyboardEvent, fine: boolean): number | 'home' | 'end' 
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 
+// ---- shared SVG knob cap gradient (one <defs> in document.body instead of N duplicated per knob) ----
+
+const KNOB_CAP_ID = 'holo-knob-cap';
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function ensureKnobCapDef(): void {
+  if (typeof document === 'undefined' || !document.body || document.getElementById(KNOB_CAP_ID)) return;
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('width', '0');
+  svg.setAttribute('height', '0');
+  svg.style.position = 'absolute';
+  svg.style.pointerEvents = 'none';
+  svg.style.overflow = 'hidden';
+  const defs = document.createElementNS(SVG_NS, 'defs');
+  const grad = document.createElementNS(SVG_NS, 'radialGradient');
+  grad.setAttribute('id', KNOB_CAP_ID);
+  grad.setAttribute('cx', '40%');
+  grad.setAttribute('cy', '30%');
+  grad.setAttribute('r', '80%');
+  const stop0 = document.createElementNS(SVG_NS, 'stop');
+  stop0.setAttribute('offset', '0%');
+  stop0.setAttribute('stop-color', '#4a515c');
+  const stop1 = document.createElementNS(SVG_NS, 'stop');
+  stop1.setAttribute('offset', '100%');
+  stop1.setAttribute('stop-color', '#1c1f24');
+  grad.append(stop0, stop1);
+  defs.append(grad);
+  svg.append(defs);
+  document.body.append(svg);
+}
+
+// ---- shared visibility observer for meters and level bars ----
+
+const visCallbacks = new WeakMap<Element, (visible: boolean) => void>();
+let visObserver: IntersectionObserver | null = null;
+
+/** Share a single IntersectionObserver across all meters and level bars so scrolling doesn't maintain N observers. */
+export function observeVisible(el: Element, onChange: (visible: boolean) => void): () => void {
+  if (typeof IntersectionObserver === 'undefined') return () => undefined;
+  if (!visObserver) {
+    visObserver = new IntersectionObserver((entries) => {
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i] as IntersectionObserverEntry;
+        visCallbacks.get(entry.target)?.(entry.isIntersecting);
+      }
+    });
+  }
+  visCallbacks.set(el, onChange);
+  visObserver.observe(el);
+  return () => {
+    visCallbacks.delete(el);
+    visObserver?.unobserve(el);
+  };
+}
+
 // ---- knob ----
 
 interface KnobProps {
@@ -142,7 +199,7 @@ interface KnobProps {
   detent?: number;
 }
 
-export function Knob({
+export const Knob = memo(function Knob({
   def,
   value,
   onChange,
@@ -156,9 +213,9 @@ export function Knob({
 }: KnobProps) {
   const root = useRef<HTMLDivElement>(null);
   const unit = useRef(toUnit(def, value));
-  // every knob draws its own cap, so each gradient needs an id of its own
-  const reactId = useId();
-  const capId = `knob-cap-${reactId.replace(/[^a-zA-Z0-9]/g, '')}`;
+  useEffect(() => {
+    ensureKnobCapDef();
+  }, []);
   const burst = useBurst(onBegin, onEnd);
   const u = toUnit(def, value);
   const a0 = -135;
@@ -255,12 +312,6 @@ export function Knob({
       }}
     >
       <svg width={size} height={size} aria-hidden="true">
-        <defs>
-          <radialGradient id={capId} cx="40%" cy="30%" r="80%">
-            <stop offset="0%" stopColor="#4a515c" />
-            <stop offset="100%" stopColor="#1c1f24" />
-          </radialGradient>
-        </defs>
         <path d={arc(a0, a0 + 270)} stroke="#0b0d10" strokeWidth="3.5" fill="none" strokeLinecap="round" />
         {lit && (
           <>
@@ -269,7 +320,7 @@ export function Knob({
             <path d={lit} strokeWidth="3.5" fill="none" strokeLinecap="round" style={{ stroke: color }} />
           </>
         )}
-        <circle cx={c} cy={c} r={r - 5} fill={`url(#${capId})`} stroke="#000" strokeWidth="1" />
+        <circle cx={c} cy={c} r={r - 5} fill={`url(#${KNOB_CAP_ID})`} stroke="#000" strokeWidth="1" />
         <line
           x1={c + (r - 12) * Math.cos(rad(a)) * 0.3}
           y1={c + (r - 12) * Math.sin(rad(a)) * 0.3}
@@ -319,12 +370,12 @@ export function Knob({
       {!compact && <span className="knob-label">{name}</span>}
     </div>
   );
-}
+});
 
 /** Pan, as the mixer counts it: 64 steps each side of the center, with a detent there (as HO[LO] Remote has). */
 const PAN: ParamDef = { id: 'pan', name: 'Pan', min: -64, max: 64, default: 0, step: 1, unit: 'LR' };
 
-export function PanKnob({
+export const PanKnob = memo(function PanKnob({
   value,
   onChange,
   onBegin,
@@ -336,12 +387,13 @@ export function PanKnob({
   onEnd?: () => void;
 }) {
   const steps = Math.round(value * 64);
+  const handleChange = useCallback((v: number) => onChange(Math.max(-1, Math.min(1, v / 64))), [onChange]);
   return (
     <div className="pan-knob">
       <Knob
         def={PAN}
         value={steps}
-        onChange={(v) => onChange(Math.max(-1, Math.min(1, v / 64)))}
+        onChange={handleChange}
         onBegin={onBegin}
         onEnd={onEnd}
         size={34}
@@ -354,7 +406,7 @@ export function PanKnob({
       </span>
     </div>
   );
-}
+});
 
 // ---- meter ----
 
@@ -372,22 +424,21 @@ const METER_EVERY = 32;
  * (a 144 Hz screen would have every strip's drawn five times as often), and not at all while it's
  * scrolled out of sight.
  */
-export function Meter({ id, width = 14, height }: { id: string; width?: number; height: number }) {
+export const Meter = memo(function Meter({ id, width = 14, height }: { id: string; width?: number; height: number }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const ctxRef = useRef<{ el: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null>(null);
   const hold = useRef({ l: 0, r: 0, t: 0 });
   // what the last frame drew, to the half pixel: a quiet meter is not repainted
   const drawn = useRef({ w: 0, h: 0, dpr: 0, l: -1, r: -1, hl: -1, hr: -1, over: -1 });
-  const grad = useRef<{ h: number; fill: CanvasGradient } | null>(null);
+  const grad = useRef<{ ctx: CanvasRenderingContext2D; h: number; fill: CanvasGradient } | null>(null);
   const seen = useRef(true);
   const last = useRef(0);
   useEffect(() => {
     const el = canvas.current;
-    if (!el || typeof IntersectionObserver === 'undefined') return;
-    const watch = new IntersectionObserver((entries) => {
-      for (const e of entries) seen.current = e.isIntersecting;
+    if (!el) return;
+    return observeVisible(el, (visible) => {
+      seen.current = visible;
     });
-    watch.observe(el);
-    return () => watch.disconnect();
   }, []);
   useFrame((now) => {
     if (!seen.current || now - last.current < METER_EVERY) return;
@@ -399,17 +450,16 @@ export function Meter({ id, width = 14, height }: { id: string; width?: number; 
       h.r = Math.max(r, now - h.t > 1500 ? 0 : h.r);
       h.t = now;
     }
-    const px = (g: number) => Math.round(meterPos(g) * height * 2) / 2;
-    const pl = px(l);
-    const pr = px(r);
+    const pl = Math.round(meterPos(l) * height * 2) / 2;
+    const pr = Math.round(meterPos(r) * height * 2) / 2;
     // a level on a meter keeps the screen's pace, song or no song (a part played live, a tail still
     // showing): that is what this frame returns
     const lit = pl > 0 || pr > 0;
-    const phl = px(h.l);
-    const phr = px(h.r);
+    const phl = Math.round(meterPos(h.l) * height * 2) / 2;
+    const phr = Math.round(meterPos(h.r) * height * 2) / 2;
     const over = (h.l > 1 ? 1 : 0) + (h.r > 1 ? 2 : 0);
     const d = drawn.current;
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = screenDpr();
     if (
       d.w === width &&
       d.h === height &&
@@ -422,35 +472,56 @@ export function Meter({ id, width = 14, height }: { id: string; width?: number; 
     )
       return lit;
     // (the canvas is only touched once there is something new to draw on it)
-    const ctx = prepare(canvas.current, width, height, true);
-    if (!ctx) return lit;
-    drawn.current = { w: width, h: height, dpr, l: pl, r: pr, hl: phl, hr: phr, over };
-    ctx.clearRect(0, 0, width, height);
+    const el = canvas.current;
+    if (!el) return lit;
+    let ctx: CanvasRenderingContext2D | null;
+    if (ctxRef.current?.el === el && d.w === width && d.h === height && d.dpr === dpr) {
+      ctx = ctxRef.current.ctx;
+    } else {
+      ctx = prepare(el, width, height, true);
+      if (!ctx) return lit;
+      ctxRef.current = { el, ctx };
+    }
+    d.w = width;
+    d.h = height;
+    d.dpr = dpr;
+    d.l = pl;
+    d.r = pr;
+    d.hl = phl;
+    d.hr = phr;
+    d.over = over;
     ctx.fillStyle = '#07090b';
     ctx.fillRect(0, 0, width, height);
     const bw = (width - 3) / 2;
-    if (grad.current?.h !== height) {
+    if (grad.current?.ctx !== ctx || grad.current.h !== height) {
       const fill = ctx.createLinearGradient(0, height, 0, 0);
       fill.addColorStop(0, '#1f9d5b');
       fill.addColorStop(0.62, '#3ddc84');
       fill.addColorStop(0.8, '#e2d54a');
       fill.addColorStop(0.9, '#f59a3d');
       fill.addColorStop(0.95, '#ff4f5e');
-      grad.current = { h: height, fill };
+      grad.current = { ctx, h: height, fill };
     }
     const fill = grad.current.fill;
-    [pl, pr].forEach((ph, i) => {
-      const x = 1 + i * (bw + 1);
-      ctx.fillStyle = '#13171b';
-      ctx.fillRect(x, 0, bw, height);
-      ctx.fillStyle = fill;
-      ctx.fillRect(x, height - ph, bw, ph);
-      const hp = i ? phr : phl;
-      if (hp > 1) {
-        ctx.fillStyle = (i ? h.r : h.l) > 1 ? '#ff4f5e' : '#e8edf3';
-        ctx.fillRect(x, height - hp, bw, 1.5);
-      }
-    });
+    // Left channel
+    ctx.fillStyle = '#13171b';
+    ctx.fillRect(1, 0, bw, height);
+    ctx.fillStyle = fill;
+    ctx.fillRect(1, height - pl, bw, pl);
+    if (phl > 1) {
+      ctx.fillStyle = h.l > 1 ? '#ff4f5e' : '#e8edf3';
+      ctx.fillRect(1, height - phl, bw, 1.5);
+    }
+    // Right channel
+    const xR = 1 + bw + 1;
+    ctx.fillStyle = '#13171b';
+    ctx.fillRect(xR, 0, bw, height);
+    ctx.fillStyle = fill;
+    ctx.fillRect(xR, height - pr, bw, pr);
+    if (phr > 1) {
+      ctx.fillStyle = h.r > 1 ? '#ff4f5e' : '#e8edf3';
+      ctx.fillRect(xR, height - phr, bw, 1.5);
+    }
     // segment lines every 6 dB
     ctx.fillStyle = 'rgba(0,0,0,0.45)';
     for (let db = 0; db >= METER_MIN; db -= 6) {
@@ -460,7 +531,7 @@ export function Meter({ id, width = 14, height }: { id: string; width?: number; 
     return lit;
   });
   return <canvas ref={canvas} className="meter-canvas" style={{ width, height }} />;
-}
+});
 
 // ---- fader ----
 
@@ -475,7 +546,7 @@ interface FaderProps {
 
 const SCALE = [6, 0, -6, -12, -24, -48];
 
-export function Fader({ db, onChange, onBegin, onEnd, height, label = 'Volume' }: FaderProps) {
+export const Fader = memo(function Fader({ db, onChange, onBegin, onEnd, height, label = 'Volume' }: FaderProps) {
   const root = useRef<HTMLDivElement>(null);
   const pos = dbToFader(db);
   const travel = height - 26;
@@ -547,7 +618,7 @@ export function Fader({ db, onChange, onBegin, onEnd, height, label = 'Volume' }
       </div>
     </div>
   );
-}
+});
 
 /**
  * The name as it's set: HO heavy, [LO] with its lights out (the letters dimmed, thin brackets in the

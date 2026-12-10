@@ -20,6 +20,8 @@ export interface PlacedBar {
 
 export interface ScoreIndex {
   bars: PlacedBar[];
+  /** Elements indexed by their `id` attribute from a single DOM pass. */
+  byId: Map<string, Element>;
 }
 
 /** The element a score event is drawn as: a lone note is drawn as the note, a chord as the chord. */
@@ -35,6 +37,12 @@ export function buildIndex(page: HTMLElement, doc: ScoreDoc): ScoreIndex {
     top: r.top - origin.top,
     bottom: r.bottom - origin.top,
   });
+  // single DOM pass over all id'd elements (avoids O(N^2) querySelector('[id="..."]') scans)
+  const byId = new Map<string, Element>();
+  for (const el of page.querySelectorAll('[id]')) {
+    const id = el.getAttribute('id');
+    if (id && !byId.has(id)) byId.set(id, el);
+  }
   // every event's ticks, by bar
   const events = new Map<number, { tick: number; id: string }[]>();
   for (const part of doc.parts) {
@@ -49,7 +57,7 @@ export function buildIndex(page: HTMLElement, doc: ScoreDoc): ScoreIndex {
   }
   const bars: PlacedBar[] = [];
   for (const bar of doc.bars) {
-    const el = page.querySelector<SVGGElement>(`[id="b${bar.index}"]`);
+    const el = byId.get(`b${bar.index}`) as SVGGElement | undefined;
     if (!el) continue;
     const staves = el.querySelectorAll<SVGGElement>(':scope > g.staff');
     const box = rel(el.getBoundingClientRect());
@@ -71,7 +79,7 @@ export function buildIndex(page: HTMLElement, doc: ScoreDoc): ScoreIndex {
     });
     const xs = new Map<number, number>();
     for (const { tick, id } of events.get(bar.index) ?? []) {
-      const node = page.querySelector<SVGGElement>(`[id="${id}"]`);
+      const node = byId.get(id) as SVGGElement | undefined;
       if (!node) continue;
       const head = node.querySelector<SVGGElement>('g.notehead') ?? node;
       const x = rel(head.getBoundingClientRect()).left;
@@ -91,18 +99,26 @@ export function buildIndex(page: HTMLElement, doc: ScoreDoc): ScoreIndex {
       staves: lines,
     });
   }
-  return { bars };
+  return { bars, byId };
+}
+
+/** The last bar starting at or before `tick` (or the first bar when `tick` precedes it). */
+export function barAt(bars: readonly PlacedBar[], tick: number): PlacedBar | null {
+  if (!bars.length) return null;
+  let lo = 0;
+  let hi = bars.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if ((bars[mid] as PlacedBar).bar.start <= tick) lo = mid;
+    else hi = mid - 1;
+  }
+  return bars[lo] as PlacedBar;
 }
 
 /** Where a tick is on the page: x, and its bar's system top and bottom. */
 export function placeOf(index: ScoreIndex, tick: number): { x: number; top: number; bottom: number } | null {
-  const bars = index.bars;
-  if (!bars.length) return null;
-  let found = bars[0] as PlacedBar;
-  for (const b of bars) {
-    if (b.bar.start > tick) break;
-    found = b;
-  }
+  const found = barAt(index.bars, tick);
+  if (!found) return null;
   const pts = found.points;
   let x = (pts[0] as [number, number])[1];
   for (let i = 0; i + 1 < pts.length; i++) {

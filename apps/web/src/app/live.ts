@@ -80,6 +80,37 @@ let sentAt = 0;
 let listening = 0;
 const played: { tick: number | null; status: number; d1: number; d2: number; port: string }[] = [];
 
+/** Playhead-only report interval when playing/recording with no remote or agent peer connected (ms). */
+const SOLO_PLAYHEAD_REPORT_MS = 1000;
+/** Keepalive cadence for silent stopped meters while a remote is connected (< remote STALE_MS = 2000 ms). */
+const SILENT_METER_KEEPALIVE_MS = 1000;
+
+interface ReportSnapshot {
+  project: Project | null;
+  packs: PackSummary[];
+  revision: number;
+  playing: boolean;
+  recording: boolean;
+  tick: number;
+  selectedTrack: string | null;
+  selectedRegions: string[];
+  selectedNotesCount: number;
+  middleC: string;
+  midiPorts: unknown;
+  latencyMs: number | null;
+  device: string;
+  audio: boolean;
+  metronome: boolean;
+  countIn: number;
+  canUndo: boolean;
+  canRedo: boolean;
+  saveState: string;
+  view: string;
+  scan: string | null;
+  hidden: boolean;
+}
+let lastSnap: ReportSnapshot | null = null;
+
 function send(msg: unknown): void {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(msg));
 }
@@ -117,8 +148,78 @@ function report(): boolean {
   if (socket?.readyState !== WebSocket.OPEN) return false;
   const s = store.get();
   const p = s.project;
+  const packs = library.packs;
   const tick = engine.positionTick();
+  const roundedTick = Math.round(tick);
   const lat = engine.latency();
+  const latencyMs = engine.ctx ? Math.round((lat.base + lat.output) * 10) / 10 : null;
+  const dev = device();
+  const audio = engine.started;
+  const canUndo = s.undo.length > 0;
+  const canRedo = s.redo.length > 0;
+  const view = viewName(s, document.documentElement.dataset.layout?.startsWith('phone') ?? false);
+  const scan = s.scanView?.id ?? null;
+  const hidden = document.visibilityState === 'hidden';
+
+  const prev = lastSnap;
+  const nonTickSame =
+    prev !== null &&
+    prev.project === p &&
+    prev.packs === packs &&
+    prev.revision === s.serverRevision &&
+    prev.playing === s.playing &&
+    prev.recording === s.recording &&
+    prev.selectedTrack === s.selectedTrack &&
+    prev.selectedRegions === s.selectedRegions &&
+    prev.selectedNotesCount === s.selectedNotes.length &&
+    prev.middleC === s.middleC &&
+    prev.midiPorts === s.midiPorts &&
+    prev.latencyMs === latencyMs &&
+    prev.device === dev &&
+    prev.audio === audio &&
+    prev.metronome === s.metronome &&
+    prev.countIn === s.countIn &&
+    prev.canUndo === canUndo &&
+    prev.canRedo === canRedo &&
+    prev.saveState === s.saveState &&
+    prev.view === view &&
+    prev.scan === scan &&
+    prev.hidden === hidden;
+
+  if (nonTickSame && prev.tick === roundedTick) return false;
+
+  // During playback/recording with no remote or agent peer connected, throttle playhead-only
+  // full-song state blasts to 1 s while still sending structural changes (play/stop/edit/locate) at once.
+  if (nonTickSame && (s.playing || s.recording)) {
+    const hasPeerListener = s.peers.some((x) => x.role === 'remote' || x.role === 'agent');
+    if (!hasPeerListener && Date.now() - sentAt < SOLO_PLAYHEAD_REPORT_MS) return false;
+  }
+
+  lastSnap = {
+    project: p,
+    packs,
+    revision: s.serverRevision,
+    playing: s.playing,
+    recording: s.recording,
+    tick: roundedTick,
+    selectedTrack: s.selectedTrack,
+    selectedRegions: s.selectedRegions,
+    selectedNotesCount: s.selectedNotes.length,
+    middleC: s.middleC,
+    midiPorts: s.midiPorts,
+    latencyMs,
+    device: dev,
+    audio,
+    metronome: s.metronome,
+    countIn: s.countIn,
+    canUndo,
+    canRedo,
+    saveState: s.saveState,
+    view,
+    scan,
+    hidden,
+  };
+
   const { markers, tracks } = songShape(p);
   const state = {
     project: p?.id ?? null,
@@ -126,24 +227,24 @@ function report(): boolean {
     revision: s.serverRevision,
     playing: s.playing,
     recording: s.recording,
-    tick: Math.round(tick),
+    tick: roundedTick,
     position: p ? formatBarBeat(p.meter, Math.max(0, tick), true) : '',
     bpm: p?.tempo[0]?.bpm ?? 120,
     selection: { track: s.selectedTrack, regions: s.selectedRegions, notes: s.selectedNotes.length },
     cycle: p?.cycle ?? { on: false, start: 0, end: 0 },
     middleC: s.middleC,
     midiPorts: s.midiPorts.map((x) => x.name),
-    latencyMs: engine.ctx ? Math.round((lat.base + lat.output) * 10) / 10 : null,
-    device: device(),
+    latencyMs,
+    device: dev,
     // for remotes: what a phone by the instruments shows and controls
-    audio: engine.started,
+    audio,
     seconds: p ? Math.round(tickToSeconds(p.tempo, Math.max(0, tick)) * 10) / 10 : 0,
     sig: p ? `${p.meter[0]?.num ?? 4}/${p.meter[0]?.den ?? 4}` : '4/4',
     key: p?.key ?? null,
     metronome: s.metronome,
     countIn: s.countIn,
-    canUndo: s.undo.length > 0,
-    canRedo: s.redo.length > 0,
+    canUndo,
+    canRedo,
     saveState: s.saveState,
     markers,
     tracks,
@@ -151,11 +252,11 @@ function report(): boolean {
     tempo: p?.tempo ?? [],
     meter: p?.meter ?? [],
     // what the agent's request is about: the view, and the scan open in it
-    view: viewName(s, document.documentElement.dataset.layout?.startsWith('phone') ?? false),
-    scan: s.scanView?.id ?? null,
+    view,
+    scan,
     // the tab is hidden: its browser slows its timers, so these reports may come only once a minute
     // (remotes allow for it: see isStale in remote.ts)
-    hidden: document.visibilityState === 'hidden',
+    hidden,
   };
   // (the one text is both the comparison and what's sent)
   const json = JSON.stringify({ type: 'state', state });
@@ -178,7 +279,10 @@ const ANSWER_MS = 1000;
  */
 function answerRemote(): void {
   if (document.visibilityState !== 'hidden') return;
-  if (Date.now() - sentAt >= ANSWER_MS) lastSent = '';
+  if (Date.now() - sentAt >= ANSWER_MS) {
+    lastSent = '';
+    lastSnap = null;
+  }
   report();
 }
 
@@ -528,18 +632,45 @@ async function command(msg: Record<string, unknown>): Promise<void> {
 
 /** Levels for remotes, a dozen times a second, while any is connected. */
 let metersTimer = 0;
+const meterReading: [number, number, number] = [0, 0, 0];
+let meterTracks: Project['tracks'] | null = null;
+let meterLevels: [string, number, number][] = [];
+let sentZeroMeters = false;
+let meterSentAt = 0;
+
 function metersWhileRemotes(): void {
   const remotes = store.get().peers.some((x) => x.role === 'remote');
+  // a new remote may have joined while stopped: send it one fresh frame
+  sentZeroMeters = false;
   if (remotes && !metersTimer) {
     metersTimer = window.setInterval(() => {
-      const p = store.get().project;
+      const s = store.get();
+      const p = s.project;
       if (!p || !engine.started) return;
-      const r3 = (v: number) => Math.round(v * 1000) / 1000;
-      const levels = [...p.tracks.map((t) => t.id), 'master'].map((id) => {
-        const [l, r] = engine.meter(id);
-        return [id, r3(l), r3(r)];
-      });
-      send({ type: 'meters', levels });
+      if (meterTracks !== p.tracks) {
+        meterTracks = p.tracks;
+        meterLevels = [...p.tracks.map((t): [string, number, number] => [t.id, 0, 0]), ['master', 0, 0]];
+      }
+      let allZero = true;
+      for (let i = 0; i < meterLevels.length; i++) {
+        const row = meterLevels[i] as [string, number, number];
+        engine.meterInto(row[0], meterReading);
+        const l = Math.round(meterReading[0] * 1000) / 1000;
+        const r = Math.round(meterReading[1] * 1000) / 1000;
+        row[1] = l;
+        row[2] = r;
+        if (l > 0 || r > 0) allZero = false;
+      }
+      const active = s.playing || s.recording || !allZero;
+      if (!active) {
+        const now = Date.now();
+        if (sentZeroMeters && now - Math.max(sentAt, meterSentAt) < SILENT_METER_KEEPALIVE_MS) return;
+        sentZeroMeters = true;
+      } else {
+        sentZeroMeters = false;
+      }
+      meterSentAt = Date.now();
+      send({ type: 'meters', levels: meterLevels });
     }, 80);
   } else if (!remotes && metersTimer) {
     window.clearInterval(metersTimer);
@@ -678,6 +809,7 @@ export function connectLive(): void {
   ws.onopen = () => {
     retry = 1000;
     lastSent = '';
+    lastSnap = null;
     store.set({ connection: 'online' });
     void checkBuild();
     hello();

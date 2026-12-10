@@ -6,6 +6,8 @@ import { clampEditorHeight, fitEditorHeight, isPhone, type Layout, useLayout } f
 import { otherStudioToDrive } from '../app/live.ts';
 import { type MobileTab, openBar, openSettings, store, useApp, useShow } from '../app/store.ts';
 import { useVersion } from '../app/version.ts';
+import { audioFiles } from '../audio/files.ts';
+import { midi } from '../audio/midi.ts';
 import { BarButton, ControlBar, Lcd, SaveDot, TransportButtons } from './ControlBar.tsx';
 import { Wordmark } from './controls.tsx';
 import { keepAwake, wake } from './frame.ts';
@@ -120,8 +122,7 @@ function Scanning() {
 }
 
 /** Whether the notes editor shows the Score (an audio track always has its Audio Editor). */
-function useScoreShown(): boolean {
-  const audio = useAudioSelected();
+function useScoreShown(audio: boolean): boolean {
   return useApp((s) => s.noteView === 'score') && !audio;
 }
 
@@ -166,7 +167,7 @@ function EditorPane() {
   const editor = useApp((s) => s.editor);
   const height = clampEditorHeight(useApp((s) => s.editorHeight));
   const audio = useAudioSelected();
-  const score = useScoreShown();
+  const score = useScoreShown(audio);
   const lastPress = useRef(0);
   if (!editor) return null;
   const editorName = audio ? 'Audio Editor' : score ? 'Score' : 'Piano Roll';
@@ -191,16 +192,31 @@ function EditorPane() {
           const y0 = e.clientY;
           let h = height;
           let y = e.clientY;
+          let raf = 0;
+          let pending: number | null = null;
+          const commit = () => {
+            raf = 0;
+            if (pending === null) return;
+            const next = pending;
+            pending = null;
+            store.set({ editorHeight: next });
+          };
           const move = (ev: PointerEvent) => {
             if (ev.pointerId !== id) return;
             // a drag isn't the first click of a double-click
             if (Math.abs(ev.clientY - y0) > 3) lastPress.current = 0;
             h = clampEditorHeight(h - (ev.clientY - y));
             y = ev.clientY;
-            store.set({ editorHeight: Math.round(h) });
+            pending = Math.round(h);
+            if (!raf) raf = requestAnimationFrame(commit);
           };
           // a touch the browser takes over (a scroll, a system gesture) ends the drag like a lifted finger
           const up = () => {
+            if (raf) {
+              cancelAnimationFrame(raf);
+              raf = 0;
+            }
+            commit();
             el.removeEventListener('pointermove', move);
             el.removeEventListener('pointerup', up);
             el.removeEventListener('pointercancel', up);
@@ -394,7 +410,7 @@ const TABS: [MobileTab, string, typeof Rows3][] = [
 function TabBar() {
   const tab = useApp((s) => s.mobileTab);
   const audio = useAudioSelected();
-  const score = useScoreShown();
+  const score = useScoreShown(audio);
   return (
     <nav className="tabbar" aria-label="Views">
       {TABS.map(([id, label, Icon]) => (
@@ -416,7 +432,7 @@ function TabBar() {
 function PhoneView() {
   const tab = useApp((s) => s.mobileTab);
   const audio = useAudioSelected();
-  const score = useScoreShown();
+  const score = useScoreShown(audio);
   if (tab === 'editor') {
     return (
       <div className="phone-view editor">
@@ -578,15 +594,28 @@ export function App() {
     document.documentElement.dataset.layout = layout;
   }, [layout]);
 
-  // The screen is drawn at its own pace while a song plays or records, and for a moment after
-  // anything changes in the studio (an edit from here, from the agent or from a remote); left
-  // alone and stopped, the frame loop rests (frame.ts).
+  // The screen is drawn at its own pace while a song plays, records, or monitors live audio input,
+  // and wakes on state changes (store.set), live MIDI events, and arriving waveform peaks; left
+  // alone and stopped, the frame loop sleeps completely (frame.ts).
   useEffect(() => {
-    const playing = keepAwake(() => store.get().playing || store.get().recording);
-    const changed = store.subscribe(wake);
+    const playing = keepAwake(() => {
+      const s = store.get();
+      if (s.playing || s.recording) return true;
+      const tracks = s.project?.tracks;
+      if (tracks) {
+        for (let i = 0; i < tracks.length; i++) {
+          const t = tracks[i];
+          if (t && t.kind === 'audio' && (t.armed || t.audioInput?.monitor)) return true;
+        }
+      }
+      return false;
+    });
+    const onMidi = midi.onEvent(wake);
+    const onPeaks = audioFiles.subscribe(wake);
     return () => {
       playing();
-      changed();
+      onMidi();
+      onPeaks();
     };
   }, []);
 

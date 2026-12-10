@@ -1120,9 +1120,7 @@ export async function buildApp(
         const upload = join(audioDir(req.params.id), `.${id}.upload${ext}`);
         try {
           await saveStream(req.body as NodeJS.ReadableStream, upload);
-          const outWav = join(audioDir(req.params.id), `${id}.wav`);
-          const wav = convertToWav(upload, outWav);
-          void peaksOf(outWav).catch(() => undefined);
+          const wav = convertToWav(upload, join(audioDir(req.params.id), `${id}.wav`));
           return reply.code(201).send({ id, name, seconds: wav.seconds, rate: wav.rate, channels: wav.channels });
         } catch (err) {
           return reply
@@ -1136,7 +1134,6 @@ export async function buildApp(
       await saveStream(req.body as NodeJS.ReadableStream, path);
       // a WAV says how long it is (enough for the command line to place it)
       const info = ext === '.wav' ? audioInfo(path) : null;
-      if (ext === '.wav') void peaksOf(path).catch(() => undefined);
       return reply.code(201).send({
         id,
         name,

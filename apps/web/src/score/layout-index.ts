@@ -35,6 +35,11 @@ export function buildIndex(page: HTMLElement, doc: ScoreDoc): ScoreIndex {
     top: r.top - origin.top,
     bottom: r.bottom - origin.top,
   });
+  // Single DOM pass to index all [id] elements instead of O(N) querySelector('[id="..."]') walks.
+  const byId = new Map<string, Element>();
+  for (const el of page.querySelectorAll('[id]')) {
+    if (el.id) byId.set(el.id, el);
+  }
   // every event's ticks, by bar
   const events = new Map<number, { tick: number; id: string }[]>();
   for (const part of doc.parts) {
@@ -49,7 +54,7 @@ export function buildIndex(page: HTMLElement, doc: ScoreDoc): ScoreIndex {
   }
   const bars: PlacedBar[] = [];
   for (const bar of doc.bars) {
-    const el = page.querySelector<SVGGElement>(`[id="b${bar.index}"]`);
+    const el = byId.get(`b${bar.index}`) as SVGGElement | undefined;
     if (!el) continue;
     const staves = el.querySelectorAll<SVGGElement>(':scope > g.staff');
     const box = rel(el.getBoundingClientRect());
@@ -71,7 +76,7 @@ export function buildIndex(page: HTMLElement, doc: ScoreDoc): ScoreIndex {
     });
     const xs = new Map<number, number>();
     for (const { tick, id } of events.get(bar.index) ?? []) {
-      const node = page.querySelector<SVGGElement>(`[id="${id}"]`);
+      const node = byId.get(id) as SVGGElement | undefined;
       if (!node) continue;
       const head = node.querySelector<SVGGElement>('g.notehead') ?? node;
       const x = rel(head.getBoundingClientRect()).left;

@@ -554,6 +554,7 @@ const GROOVE = 4;
 function GrooveLevel({ id, width }: { id: string; width: number }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const drawn = useRef({ w: 0, dpr: 0, p: -1 });
+  const grooveGrad = useRef<{ w: number; fill: CanvasGradient | null }>({ w: 0, fill: null });
   const seen = useRef(true);
   const last = useRef(0);
   useEffect(() => {
@@ -579,12 +580,16 @@ function GrooveLevel({ id, width }: { id: string; width: number }) {
     drawn.current = { w: width, dpr, p };
     ctx.clearRect(0, 0, width, GROOVE);
     if (p > 0) {
-      const fill = ctx.createLinearGradient(0, 0, width, 0);
-      fill.addColorStop(0, '#1f9d5b');
-      fill.addColorStop(0.62, '#3ddc84');
-      fill.addColorStop(0.8, '#e2d54a');
-      fill.addColorStop(0.9, '#f59a3d');
-      fill.addColorStop(0.95, '#ff4f5e');
+      let fill = grooveGrad.current.w === width ? grooveGrad.current.fill : null;
+      if (!fill) {
+        fill = ctx.createLinearGradient(0, 0, width, 0);
+        fill.addColorStop(0, '#1f9d5b');
+        fill.addColorStop(0.62, '#3ddc84');
+        fill.addColorStop(0.8, '#e2d54a');
+        fill.addColorStop(0.9, '#f59a3d');
+        fill.addColorStop(0.95, '#ff4f5e');
+        grooveGrad.current = { w: width, fill };
+      }
       ctx.fillStyle = fill;
       ctx.fillRect(0, 0, p, GROOVE);
     }
@@ -617,6 +622,7 @@ export function InputLevel({ id }: { id: string }) {
   const width = useSize(box).w;
   const hold = useRef({ g: 0, t: 0 });
   const drawn = useRef({ w: 0, dpr: 0, p: -1, h: -1, clip: false });
+  const inputGrad = useRef<{ w: number; fill: CanvasGradient | null }>({ w: 0, fill: null });
   const seen = useRef(true);
   const last = useRef(0);
   useEffect(() => {
@@ -650,12 +656,16 @@ export function InputLevel({ id }: { id: string }) {
     drawn.current = { w: width, dpr, p, h: hp, clip };
     ctx.clearRect(0, 0, width, INPUT_LINE);
     if (p > 0) {
-      const fill = ctx.createLinearGradient(0, 0, width, 0);
-      fill.addColorStop(0, '#1f9d5b');
-      fill.addColorStop(0.7, '#3ddc84');
-      fill.addColorStop(0.85, '#e2d54a');
-      fill.addColorStop(0.95, '#f59a3d');
-      fill.addColorStop(1, '#ff4f5e');
+      let fill = inputGrad.current.w === width ? inputGrad.current.fill : null;
+      if (!fill) {
+        fill = ctx.createLinearGradient(0, 0, width, 0);
+        fill.addColorStop(0, '#1f9d5b');
+        fill.addColorStop(0.7, '#3ddc84');
+        fill.addColorStop(0.85, '#e2d54a');
+        fill.addColorStop(0.95, '#f59a3d');
+        fill.addColorStop(1, '#ff4f5e');
+        inputGrad.current = { w: width, fill };
+      }
       ctx.fillStyle = fill;
       ctx.fillRect(0, 0, p, INPUT_LINE);
     }

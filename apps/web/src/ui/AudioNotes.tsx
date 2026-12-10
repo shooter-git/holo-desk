@@ -614,7 +614,7 @@ export function AudioNotes() {
     if (dirty.current) {
       dirty.current = false;
       const v = pitchView(size.h);
-      const kctx = prepare(keysCanvas.current, keysWidth, size.h);
+      const kctx = prepare(keysCanvas.current, keysWidth, size.h, true);
       if (kctx) {
         drawKeys(kctx, {
           width: keysWidth,
@@ -625,13 +625,13 @@ export function AudioNotes() {
           middleC,
         });
       }
-      const ctx = prepare(canvas.current, size.w, size.h);
+      const ctx = prepare(canvas.current, size.w, size.h, true);
       const scene = sceneOf(p, true);
       if (ctx && scene) {
         draw(ctx, scene);
         drawn.current = { boxes: sceneBoxes(scene), notes: placed(scene, true).notes ?? [] };
       }
-      const rctx = prepare(rulerCanvas.current, rulerSize.w, rulerSize.h);
+      const rctx = prepare(rulerCanvas.current, rulerSize.w, rulerSize.h, true);
       if (rctx) drawRuler(rctx, p, audioView, rulerSize.w, rulerSize.h);
     }
     // the playhead, on its own layer, redrawn only when it has moved a pixel

@@ -5,7 +5,7 @@
  * channel). Followed here as it goes (`freezing`, shown on the track's header), and said when it
  * can't be. Unfreezing is the studio's own: one step, the track played live again.
  */
-import { freezeRefusal, frozenState, type Op, type Track } from '@holo/session';
+import { freezeRefusal, frozenState, type Op, type Project, type Track } from '@holo/session';
 import { apply } from './actions.ts';
 import { helloFields } from './agent.ts';
 import { store, toast, useApp } from './store.ts';
@@ -212,6 +212,40 @@ export function freezeLook(
   return { kind: 'live', refusal: freezeRefusal(project, track.id) };
 }
 
+const lookCache = new WeakMap<
+  Project,
+  { freezing: unknown; looks: Map<string, FreezeLook>; fresh: Map<string, boolean> }
+>();
+
+function cachedLook(project: Project, track: Track, freezing: Parameters<typeof freezeLook>[2]): FreezeLook {
+  let entry = lookCache.get(project);
+  if (!entry || entry.freezing !== freezing) {
+    entry = { freezing, looks: new Map(), fresh: new Map() };
+    lookCache.set(project, entry);
+  }
+  let look = entry.looks.get(track.id);
+  if (!look) {
+    look = freezeLook(project, track, freezing);
+    entry.looks.set(track.id, look);
+  }
+  return look;
+}
+
+function cachedPlaysRender(project: Project, track: Track): boolean {
+  if (!track.frozen) return false;
+  let entry = lookCache.get(project);
+  if (!entry) {
+    entry = { freezing: null, looks: new Map(), fresh: new Map() };
+    lookCache.set(project, entry);
+  }
+  let isFresh = entry.fresh.get(track.id);
+  if (isFresh === undefined) {
+    isFresh = frozenState(project, track.id) === 'fresh';
+    entry.fresh.set(track.id, isFresh);
+  }
+  return isFresh;
+}
+
 /**
  * A track's freeze as it looks now, for a header or a strip: read as one word (and a line), so a
  * change elsewhere in the song (a fader dragged) doesn't draw it again.
@@ -219,7 +253,7 @@ export function freezeLook(
 export function useFreezeLook(track: Track): FreezeLook {
   const said = useApp((s) => {
     if (!s.project) return 'live:';
-    const look = freezeLook(s.project, track, s.freezing);
+    const look = cachedLook(s.project, track, s.freezing);
     return look.kind === 'freezing'
       ? `freezing:${look.line}`
       : look.kind === 'live'
@@ -236,7 +270,7 @@ export function useFreezeLook(track: Track): FreezeLook {
 export function useFreezeKind(id: string | null | undefined): FreezeLook['kind'] {
   return useApp((s) => {
     const t = id && s.project ? s.project.tracks.find((x) => x.id === id) : undefined;
-    return t && s.project ? freezeLook(s.project, t, s.freezing).kind : 'live';
+    return t && s.project ? cachedLook(s.project, t, s.freezing).kind : 'live';
   });
 }
 
@@ -244,7 +278,7 @@ export function useFreezeKind(id: string | null | undefined): FreezeLook['kind']
 export function usePlaysRender(id: string | null | undefined): boolean {
   return useApp((s) => {
     const t = id ? s.project?.tracks.find((x) => x.id === id) : undefined;
-    return !!(t?.frozen && s.project && frozenState(s.project, t.id) === 'fresh');
+    return !!(t && s.project && cachedPlaysRender(s.project, t));
   });
 }
 

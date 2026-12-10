@@ -111,6 +111,9 @@ export function installEdgeGuard(win: Window = window): () => void {
     );
   };
 
+  // In a Home Screen PWA (history.length <= 1), iOS has no back/forward history to swipe to, so
+  // skipping the document-wide non-passive touchstart keeps native compositor scrolling fast.
+  if (win.history && win.history.length <= 1) return () => undefined;
   doc.addEventListener('touchstart', start, { capture: true, passive: false });
   doc.addEventListener('touchmove', move, { capture: true, passive: true });
   doc.addEventListener('touchend', end, { capture: true, passive: true });

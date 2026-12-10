@@ -1114,7 +1114,6 @@ a.btn {
   left: 0;
   right: 0;
   height: 100%;
-  will-change: transform;
 }
 
 .track-row {
@@ -1128,6 +1127,7 @@ a.btn {
   padding-right: 8px;
   border-bottom: 1px solid var(--line);
   background: linear-gradient(180deg, #1e2227, #1a1d22);
+  contain: layout style paint;
   box-shadow: inset 0 1px 0 var(--hi);
   cursor: default;
 }

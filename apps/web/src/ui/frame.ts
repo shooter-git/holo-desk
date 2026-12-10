@@ -220,6 +220,8 @@ const OPAQUE: CanvasRenderingContext2DSettings = { alpha: false };
  * meter): it has no alpha channel, so the page under it needn't be blended with it each time it
  * changes. It must be asked for the same way every time: a canvas keeps the context it's first given.
  */
+const maxDpr = () => (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? 2 : 3);
+
 export function prepare(
   canvas: HTMLCanvasElement | null,
   w: number,
@@ -227,7 +229,7 @@ export function prepare(
   opaque = false,
 ): CanvasRenderingContext2D | null {
   if (!canvas || w <= 0 || h <= 0) return null;
-  const dpr = Math.min(3, window.devicePixelRatio || 1);
+  const dpr = Math.min(maxDpr(), window.devicePixelRatio || 1);
   const pw = Math.round(w * dpr);
   const ph = Math.round(h * dpr);
   if (canvas.width !== pw || canvas.height !== ph) {

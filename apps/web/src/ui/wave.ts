@@ -62,6 +62,7 @@ export function drawClipWave(
     return (single ? tick * single : tickToSeconds(tempo, tick)) - s0;
   };
   ctx.fillStyle = style.color;
+  ctx.beginPath();
   let sa = at(from);
   for (let px = from; px < to; px++) {
     const sb = at(px + 1);
@@ -84,10 +85,11 @@ export function drawClipWave(
       }
       const top = mid - Math.min(1, hi * g) * half;
       const bottom = mid - Math.max(-1, lo * g) * half;
-      ctx.fillRect(px, top, 1, Math.max(1, bottom - top));
+      ctx.rect(px, top, 1, Math.max(1, bottom - top));
     }
     sa = sb;
   }
+  ctx.fill();
   return true;
 }
 

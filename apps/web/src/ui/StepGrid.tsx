@@ -74,8 +74,8 @@ function swell(el: Element | null, big = 1.22): void {
   if (!el || reducedMotion() || typeof el.animate !== 'function') return;
   el.animate(
     [
-      { transform: `scale(${big})`, filter: 'brightness(1.7)' },
-      { transform: 'scale(1)', filter: 'brightness(1)' },
+      { transform: `scale(${big})`, opacity: 1 },
+      { transform: 'scale(1)', opacity: 0.92 },
     ],
     { duration: 240, easing: 'cubic-bezier(.2,.8,.3,1)' },
   );

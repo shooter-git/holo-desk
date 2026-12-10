@@ -626,7 +626,8 @@ export function PianoRoll() {
     const tick = rollView.xToTick(x);
     const pitch = pitchAt(y);
     const edgeMax = touch ? EDGE_TOUCH : EDGE;
-    for (let i = refs.length - 1; i >= 0; i--) {
+    const [lo, hi] = visibleRefs(tick, tick);
+    for (let i = hi - 1; i >= lo; i--) {
       const r = refs[i] as NoteRef;
       const start = r.region.start + r.note.t;
       if (Math.round(r.note.p) !== pitch || tick < start || tick > start + r.note.d) continue;

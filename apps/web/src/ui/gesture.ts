@@ -266,5 +266,8 @@ export function useWheel(
   useEffect(() => () => unbind.current(), []);
 }
 
-/** Device pixel ratio as the canvases use it (capped, as `prepare` caps it). */
-export const screenDpr = () => Math.min(3, window.devicePixelRatio || 1);
+/** Device pixel ratio as the canvases use it (capped at 2 on touch to cut iPhone DPR=3 GPU RAM by 56%). */
+export const screenDpr = () => {
+  const cap = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? 2 : 3;
+  return Math.min(cap, window.devicePixelRatio || 1);
+};

@@ -2111,10 +2111,17 @@ export function TracksArea() {
     const recording = liveTakes().size > 0;
     if (recording || takesDrawn.current) {
       takesDrawn.current = recording;
-      const octx = prepare(overlay.current, size.w, size.h);
-      if (octx) {
-        octx.clearRect(0, 0, size.w, size.h);
-        if (recording) drawLiveTakes(octx, p, trackHeight);
+      const ov = overlay.current;
+      if (recording) {
+        const octx = prepare(ov, size.w, size.h);
+        if (octx) {
+          octx.clearRect(0, 0, size.w, size.h);
+          drawLiveTakes(octx, p, trackHeight);
+        }
+      } else if (ov) {
+        // Shrink overlay backing store to 0x0 when idle to free up to ~12.7 MB GPU RAM on mobile.
+        ov.width = 0;
+        ov.height = 0;
       }
     }
     // the playhead is an element of its own, moved only when it has gone a pixel

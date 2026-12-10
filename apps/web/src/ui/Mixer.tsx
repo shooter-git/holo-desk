@@ -2013,7 +2013,7 @@ function GainReduction({ target, plugin }: { target: string; plugin: string }) {
 
 export function PluginWindow() {
   const open = useApp((s) => s.plugin);
-  const project = useApp((s) => s.project);
+  const project = useApp((s) => (s.plugin ? s.project : null));
   const layout = useLayout();
   const phone = isPhone(layout);
   const vp = useViewport();
@@ -2299,7 +2299,7 @@ const MICS_NOTE =
 /** A synth's own knobs (Fat, Ethereal…), or a kit's (its microphones, tune, decay): turned, they change what's sounding. */
 export function SynthWindow() {
   const id = useApp((s) => s.synth);
-  const project = useApp((s) => s.project);
+  const project = useApp((s) => (s.synth ? s.project : null));
   const layout = useLayout();
   const phone = isPhone(layout);
   const vp = useViewport();
@@ -2504,7 +2504,7 @@ const SEAT_SEND: ParamDef = { id: 'level', name: 'Level', min: -60, max: 6, defa
 /** A stage's seats, and the distance between them. */
 export function StageWindow() {
   const target = useApp((s) => s.stage);
-  const project = useApp((s) => s.project);
+  const project = useApp((s) => (s.stage ? s.project : null));
   const layout = useLayout();
   const phone = isPhone(layout);
   if (!target || !project) return null;

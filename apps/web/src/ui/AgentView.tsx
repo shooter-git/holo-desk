@@ -367,10 +367,11 @@ function Chart({
   const span = hi - lo || 1;
   const pad = 6;
   const px = (x: number) => pad + (x1 === x0 ? (w - 2 * pad) / 2 : ((x - x0) / (x1 - x0)) * (w - 2 * pad));
-  const py = (y: number) => pad + (1 - (Math.min(hi, Math.max(lo, y)) - lo) / span) * (CHART_H - 2 * pad);
   useEffect(() => {
     const c = prepare(canvas.current, w, CHART_H);
     if (!c) return;
+    const toX = (x: number) => pad + (x1 === x0 ? (w - 2 * pad) / 2 : ((x - x0) / (x1 - x0)) * (w - 2 * pad));
+    const toY = (y: number) => pad + (1 - (Math.min(hi, Math.max(lo, y)) - lo) / span) * (CHART_H - 2 * pad);
     c.clearRect(0, 0, w, CHART_H);
     const accent = token('--accent', '#4c8dff');
     const line = token('--line-2', 'rgba(255,255,255,0.14)');
@@ -379,19 +380,19 @@ function Chart({
       c.lineWidth = 1;
       c.setLineDash([3, 3]);
       c.beginPath();
-      c.moveTo(pad, py(refLine) + 0.5);
-      c.lineTo(w - pad, py(refLine) + 0.5);
+      c.moveTo(pad, toY(refLine) + 0.5);
+      c.lineTo(w - pad, toY(refLine) + 0.5);
       c.stroke();
       c.setLineDash([]);
     }
     c.fillStyle = accent;
     c.strokeStyle = accent;
     if (kind === 'bars') {
-      const base = py(refLine ?? Math.max(lo, Math.min(hi, 0)));
+      const base = toY(refLine ?? Math.max(lo, Math.min(hi, 0)));
       const bw = Math.max(2, Math.min(18, (w - 2 * pad) / points.length - 2));
       points.forEach((p, i) => {
-        const x = px(xs[i] as number) - bw / 2;
-        const y = py(p.y);
+        const x = toX(p.x ?? i) - bw / 2;
+        const y = toY(p.y);
         c.globalAlpha = hover === i ? 1 : 0.75;
         c.fillRect(x, Math.min(y, base), bw, Math.max(1, Math.abs(base - y)));
       });
@@ -401,19 +402,19 @@ function Chart({
         c.lineWidth = 1.5;
         c.beginPath();
         points.forEach((p, i) => {
-          const x = px(xs[i] as number);
-          if (i === 0) c.moveTo(x, py(p.y));
-          else c.lineTo(x, py(p.y));
+          const x = toX(p.x ?? i);
+          if (i === 0) c.moveTo(x, toY(p.y));
+          else c.lineTo(x, toY(p.y));
         });
         c.stroke();
       }
       points.forEach((p, i) => {
         c.beginPath();
-        c.arc(px(xs[i] as number), py(p.y), hover === i ? 4 : kind === 'dots' ? 3 : 2, 0, Math.PI * 2);
+        c.arc(toX(p.x ?? i), toY(p.y), hover === i ? 4 : kind === 'dots' ? 3 : 2, 0, Math.PI * 2);
         c.fill();
       });
     }
-  });
+  }, [w, kind, points, refLine, hover, lo, hi, span, x0, x1]);
   const nearest = (clientX: number): number | null => {
     const r = canvas.current?.getBoundingClientRect();
     if (!r || !points.length) return null;

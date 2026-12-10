@@ -245,6 +245,7 @@ export function Score() {
   const tip = useRef<HTMLDivElement>(null);
   const boxEl = useRef<HTMLDivElement>(null);
   const index = useRef<ScoreIndex>({ bars: [] });
+  const cursorLast = useRef({ show: false, x: Number.NaN, y: Number.NaN, h: Number.NaN });
   const size = useSize(box);
   const [svg, setSvg] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -399,19 +400,40 @@ export function Score() {
     const b = box.current;
     if (!c || !b) return;
     const at = placeOf(index.current, Math.max(0, engine.positionTick()));
+    const prev = cursorLast.current;
     if (!at) {
-      c.style.display = 'none';
+      if (prev.show) {
+        c.style.display = 'none';
+        prev.show = false;
+      }
       return;
     }
-    c.style.display = '';
-    c.style.transform = `translate(${Math.round(at.x) - 1}px, ${Math.round(at.top) - 8}px)`;
-    c.style.height = `${Math.round(at.bottom - at.top) + 16}px`;
+    const x = Math.round(at.x) - 1;
+    const y = Math.round(at.top) - 8;
+    const h = Math.round(at.bottom - at.top) + 16;
+    // Read scroll geometry BEFORE any DOM writes to avoid forced synchronous layout at 60 fps.
     const s = store.get();
+    let scrollTarget: number | null = null;
     if (s.playing && s.follow) {
-      const above = at.top - 24 < b.scrollTop;
-      const below = at.bottom + 24 > b.scrollTop + b.clientHeight;
-      if (above || below) b.scrollTop = Math.max(0, at.top - 32);
+      const top = b.scrollTop;
+      const above = at.top - 24 < top;
+      const below = at.bottom + 24 > top + b.clientHeight;
+      if (above || below) scrollTarget = Math.max(0, at.top - 32);
     }
+    if (!prev.show) {
+      c.style.display = '';
+      prev.show = true;
+    }
+    if (prev.x !== x || prev.y !== y) {
+      c.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+      prev.x = x;
+      prev.y = y;
+    }
+    if (prev.h !== h) {
+      c.style.height = `${h}px`;
+      prev.h = h;
+    }
+    if (scrollTarget !== null) b.scrollTop = scrollTarget;
   });
 
   /** The staff nearest a place on the page, in the bar there: its bar, its lines, and its part's track and number. */
@@ -738,7 +760,7 @@ export function Score() {
       el.removeEventListener('click', on);
       el.removeEventListener('touchmove', still);
     };
-  });
+  }, []);
 
   if (!project) return <div className="score" />;
   if (!all && !part) {

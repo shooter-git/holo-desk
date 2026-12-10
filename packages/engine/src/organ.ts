@@ -124,10 +124,17 @@ class OrganVoice implements Voice {
     this.noise = new Noise(seed * 4447 + 3);
     this.clickCoef = Math.exp(-1 / (0.0012 * sr));
     this.stagger = new Float64Array(9);
+    // A note between keys (a song's pitch may be fractional: sung notes read from a recording, a
+    // tuning) plays the nearest key's wheels turned that much sharper or flatter, as every other
+    // instrument plays it at its own pitch. (Looking the wheels up by the fraction itself found none
+    // and made NaN, which silenced the whole mix.) A whole key is played by its wheels as they are.
+    const nearest = Math.round(key);
+    const detune = key === nearest ? 1 : 2 ** ((key - nearest) / 12);
     for (let j = 0; j < 9; j++) {
       this.noise.step();
       this.stagger[j] = 0.5 + 0.5 * this.noise.value;
-      const f = WHEEL_HZ[wheelFor(key, FOOTAGE[j] as number)] as number;
+      const wheel = WHEEL_HZ[wheelFor(nearest, FOOTAGE[j] as number)] as number;
+      const f = detune === 1 ? wheel : wheel * detune;
       this.inc[j] = f / sr;
       // the wheels never stop: where this one is now
       const at = (f * time) / sr;

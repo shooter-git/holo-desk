@@ -69,6 +69,28 @@ describe('Tonewheel organ', () => {
     expect(inside(o).hornHz).toBeGreaterThan(6);
   });
 
+  it('plays a note between keys at its own pitch, and a whole key exactly as before', () => {
+    // a fractional pitch (a sung note read from a recording) used to find no wheel: NaN, a silent mix
+    const o = new TonewheelOrgan(SR, 'Tonewheel Ballad', { rotor: 0, vibrato: 0, percussion: 0 });
+    for (const k of [24.3, 60.37, 61.5, 107.9]) o.noteOn(k, 100);
+    const { l, r } = play(o, 0.5);
+    expect(l.every(Number.isFinite) && r.every(Number.isFinite)).toBe(true);
+    expect(peak(l)).toBeGreaterThan(0.01);
+    // its 8′ wheel turns at the nearest key's rate, a third of a semitone sharp
+    type Rates = { voices: { key: number; inc: Float64Array }[] };
+    const rates = (x: TonewheelOrgan) => x as unknown as Rates;
+    const between = rates(o).voices.find((v) => v.key === 60.37);
+    const whole = new TonewheelOrgan(SR, 'Tonewheel Ballad', { rotor: 0, vibrato: 0, percussion: 0 });
+    whole.noteOn(60, 100);
+    const c4 = rates(whole).voices[0];
+    expect((between?.inc[2] as number) / (c4?.inc[2] as number)).toBeCloseTo(2 ** (0.37 / 12), 12);
+    // its key is the one it was played with, so letting go of it ends it
+    o.noteOff(60.37);
+    expect(rates(o).voices.find((v) => v.key === 60.37 && !(v as unknown as { released: boolean }).released)).toBe(
+      undefined,
+    );
+  });
+
   it('stays finite and in bounds with every knob up and a dense chord held', () => {
     const o = new TonewheelOrgan(SR, 'Tonewheel Rock', {
       drawbars: 6,

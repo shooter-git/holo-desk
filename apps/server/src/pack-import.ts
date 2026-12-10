@@ -97,49 +97,74 @@ export function audioInfo(path: string): AudioInfo {
   return { rate: 44100, frames: 0, channels: 2 };
 }
 
+export interface SampleHeldInfo {
+  frames: number;
+  channels: number;
+  bytes: number;
+}
+
+/**
+ * Header-only sample layout (frames, channels, bytes-per-sample in browser memory): reads 4 KB
+ * first (covering 99.9% of WAV/FLAC headers) and falls back to 64 KB only if the `data` chunk is
+ * further into the file. 16-bit WAV and 16-bit FLAC stay 16-bit (2 bytes/sample) on the client.
+ */
+export function sampleHeldInfo(path: string): SampleHeldInfo | null {
+  const parse = (b: Buffer): { info: SampleHeldInfo | null; needMore: boolean } => {
+    let frames = 0;
+    let channels = 2;
+    let bytes = 4;
+    if (b.toString('ascii', 0, 4) === 'RIFF' && b.toString('ascii', 8, 12) === 'WAVE') {
+      let at = 12;
+      let block = 4;
+      let format = 1;
+      let bits = 16;
+      let foundData = false;
+      while (at + 8 <= b.length) {
+        const id = b.toString('ascii', at, at + 4);
+        const size = b.readUInt32LE(at + 4);
+        if (id === 'fmt ') {
+          if (at + 24 > b.length) return { info: null, needMore: true };
+          format = b.readUInt16LE(at + 8);
+          channels = b.readUInt16LE(at + 10) || 2;
+          block = b.readUInt16LE(at + 20) || 4;
+          bits = b.readUInt16LE(at + 22);
+        } else if (id === 'data') {
+          frames = Math.floor(Math.min(size, statSync(path).size - at - 8) / block);
+          foundData = true;
+          break;
+        }
+        at += 8 + size + (size & 1);
+      }
+      if (!foundData) return { info: null, needMore: true };
+      // (a 16-bit PCM file stays 16-bit in memory; WAVE_FORMAT_EXTENSIBLE is 0xFFFE)
+      if (bits === 16 && (format === 1 || format === 0xfffe)) bytes = 2;
+    } else if (b.toString('ascii', 0, 4) === 'fLaC' && b.length >= 26) {
+      const s = 8;
+      const hi = b.readUInt8(s + 13) & 0x0f;
+      frames = hi * 2 ** 32 + b.readUInt32BE(s + 14);
+      channels = ((b.readUInt8(s + 12) >> 1) & 7) + 1;
+      const bps = (((b.readUInt8(s + 12) & 0x01) << 4) | (b.readUInt8(s + 13) >> 4)) + 1;
+      if (bps === 16) bytes = 2;
+    }
+    return { info: frames > 0 ? { frames, channels, bytes } : null, needMore: false };
+  };
+  const first = readHead(path, 4096);
+  const r = parse(first);
+  if (!r.needMore || first.length < 4096) return r.info;
+  return parse(readHead(path, 64 * 1024)).info;
+}
+
 /**
  * What a sample holds in a page's memory once loaded, in bytes at its file's own rate: its frames from
- * `start` to `end` (to its end when `end` isn't above 0), each channel 2 bytes for a 16-bit WAV (kept
- * as it is) and 4 for anything else (decoded to floats). Read from its header alone; null for a file
- * whose length its header doesn't say.
+ * `start` to `end` (to its end when `end` isn't above 0), each channel 2 bytes for a 16-bit WAV/FLAC
+ * and 4 for anything else. Read from its header alone; null for a file whose length its header doesn't say.
  */
 export function sampleHeldBytes(path: string, start: number, end: number): number | null {
-  const b = readHead(path, 64 * 1024);
-  let frames = 0;
-  let channels = 2;
-  let bytes = 4;
-  if (b.toString('ascii', 0, 4) === 'RIFF' && b.toString('ascii', 8, 12) === 'WAVE') {
-    let at = 12;
-    let block = 4;
-    let format = 1;
-    let bits = 16;
-    while (at + 8 <= b.length) {
-      const id = b.toString('ascii', at, at + 4);
-      const size = b.readUInt32LE(at + 4);
-      if (id === 'fmt ') {
-        if (at + 24 > b.length) break;
-        format = b.readUInt16LE(at + 8);
-        channels = b.readUInt16LE(at + 10) || 2;
-        block = b.readUInt16LE(at + 20) || 4;
-        bits = b.readUInt16LE(at + 22);
-      } else if (id === 'data') {
-        frames = Math.floor(Math.min(size, statSync(path).size - at - 8) / block);
-        break;
-      }
-      at += 8 + size + (size & 1);
-    }
-    // (a 16-bit PCM file stays 16-bit in memory; WAVE_FORMAT_EXTENSIBLE is 0xFFFE)
-    if (bits === 16 && (format === 1 || format === 0xfffe)) bytes = 2;
-  } else if (b.toString('ascii', 0, 4) === 'fLaC' && b.length >= 26) {
-    const s = 8;
-    const hi = b.readUInt8(s + 13) & 0x0f;
-    frames = hi * 2 ** 32 + b.readUInt32BE(s + 14);
-    channels = ((b.readUInt8(s + 12) >> 1) & 7) + 1;
-  }
-  if (!frames) return null;
+  const info = sampleHeldInfo(path);
+  if (!info) return null;
   const from = Math.max(0, Math.round(start));
-  const to = end > 0 ? Math.min(frames, Math.round(end)) : frames;
-  return Math.max(0, to - from) * channels * bytes;
+  const to = end > 0 ? Math.min(info.frames, Math.round(end)) : info.frames;
+  return Math.max(0, to - from) * info.channels * info.bytes;
 }
 
 /** An AIFF header's sample rate: an 80-bit extended float. */

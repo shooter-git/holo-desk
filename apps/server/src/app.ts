@@ -199,7 +199,7 @@ export async function buildApp(
     dataDir: config.dataDir,
     ...(options.bounceSpawn ? { spawn: options.bounceSpawn } : {}),
   });
-  live.latestRevision = (id) => store.get(id)?.revision ?? null;
+  live.latestRevision = (id) => store.row(id)?.revision ?? null;
   const creations = new Creations(config.creationsDir);
   /** The engine this studio plays: what an experience's pinned engine is measured against. */
   const studio = studioEngine(config.repoDir);
@@ -320,12 +320,18 @@ export async function buildApp(
 
   app.post<{ Body: { title?: string; doc?: unknown } }>('/api/projects', async (req, reply) => {
     const project = req.body.doc ? parseProject(req.body.doc) : newProject(req.body.title?.trim() || 'Untitled');
-    if (store.get(project.id)) project.id = newId('prj');
+    if (store.row(project.id)) project.id = newId('prj');
     const saved = store.save({ ...project, revision: 0 }, null, 'studio');
     return reply.code(201).send(saved);
   });
 
   app.get<{ Params: { id: string } }>('/api/projects/:id', async (req, reply) => {
+    const meta = store.row(req.params.id);
+    if (!meta) return reply.code(404).send({ error: 'No such project' });
+    const etag = `W/"${meta.id}-${meta.revision}"`;
+    reply.header('etag', etag);
+    reply.header('cache-control', 'no-cache');
+    if (req.headers['if-none-match'] === etag) return reply.code(304).send();
     const project = store.get(req.params.id);
     return project ?? reply.code(404).send({ error: 'No such project' });
   });
@@ -349,7 +355,7 @@ export async function buildApp(
   // sheet music on its way into songs: photographed or scanned pages, and their systems
   const scans = scanRoutes(app, {
     dataDir: config.dataDir,
-    projectExists: (id) => !!store.get(id),
+    projectExists: (id) => !!store.row(id),
     changed: (scan) => live.tell({ type: 'scan', id: scan.id, project: scan.project }),
   });
 
@@ -1099,7 +1105,7 @@ export async function buildApp(
     // long recordings and a creation's renders are big (lossless, 32-bit float)
     { bodyLimit: 4 * 1024 ** 3 },
     async (req, reply) => {
-      if (!store.get(req.params.id)) return reply.code(404).send({ error: 'No such project' });
+      if (!store.row(req.params.id)) return reply.code(404).send({ error: 'No such project' });
       // (a body of another kind isn't streamed here: refused before any file is made)
       if (!isUpload(req.body))
         return reply.code(415).send({ error: 'An audio file is sent as application/x-holo-audio' });
@@ -1114,7 +1120,9 @@ export async function buildApp(
         const upload = join(audioDir(req.params.id), `.${id}.upload${ext}`);
         try {
           await saveStream(req.body as NodeJS.ReadableStream, upload);
-          const wav = convertToWav(upload, join(audioDir(req.params.id), `${id}.wav`));
+          const outWav = join(audioDir(req.params.id), `${id}.wav`);
+          const wav = convertToWav(upload, outWav);
+          void peaksOf(outWav).catch(() => undefined);
           return reply.code(201).send({ id, name, seconds: wav.seconds, rate: wav.rate, channels: wav.channels });
         } catch (err) {
           return reply
@@ -1128,6 +1136,7 @@ export async function buildApp(
       await saveStream(req.body as NodeJS.ReadableStream, path);
       // a WAV says how long it is (enough for the command line to place it)
       const info = ext === '.wav' ? audioInfo(path) : null;
+      if (ext === '.wav') void peaksOf(path).catch(() => undefined);
       return reply.code(201).send({
         id,
         name,
@@ -1142,7 +1151,11 @@ export async function buildApp(
   /** Where a song's audio file is kept, whatever its ending (null: no such file). */
   const audioPath = (id: string, file: string): string | null => {
     const dir = audioDir(id);
-    if (!/^aud_[a-z0-9]+$/.test(file) || !existsSync(dir)) return null;
+    if (!/^aud_[a-z0-9]+$/.test(file)) return null;
+    // Fast-path .wav (99%+ of stored audio files) without scanning the directory
+    const wav = join(dir, `${file}.wav`);
+    if (existsSync(wav)) return wav;
+    if (!existsSync(dir)) return null;
     const found = readdirSync(dir).find((f) => f.startsWith(`${file}.`));
     return found ? join(dir, found) : null;
   };

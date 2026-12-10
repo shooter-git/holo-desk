@@ -12,14 +12,15 @@
  * value, then each one's highest, over every channel. The values are those the engine's own reader
  * (decodeWav) makes of the file.
  */
-import { existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { type FileHandle, open } from 'node:fs/promises';
+import { renameSync, rmSync, writeFileSync } from 'node:fs';
+import { type FileHandle, open, readFile, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 
 /** Frames a peak covers: the studio's own step (5 ms at 48 kHz). */
 export const PEAK_STEP = 256;
-/** Peaks read from the file at once (a stereo float file: a quarter of a megabyte). */
-const PEAKS_A_READ = 128;
+/** Peaks read from the file at once (~1-2 MB chunks for fast sequential disk reads). */
+const PEAKS_A_READ = 1024;
+const LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 
 interface WavData {
   /** 1: PCM, 3: floating point. */
@@ -98,7 +99,12 @@ export async function wavPeaks(path: string, step = PEAK_STEP): Promise<Uint8Arr
     out[2] = count;
     const most = step * PEAKS_A_READ;
     const piece = Buffer.alloc(most * frame);
-    const sample = reader(piece, wav);
+    const fastFloat32 = LITTLE_ENDIAN && wav.format === 3 && wav.bits === 32 && (piece.byteOffset & 3) === 0;
+    const fastInt16 = LITTLE_ENDIAN && wav.format === 1 && wav.bits === 16 && (piece.byteOffset & 1) === 0;
+    const f32View = fastFloat32 ? new Float32Array(piece.buffer, piece.byteOffset, piece.byteLength / 4) : null;
+    const i16View = fastInt16 ? new Int16Array(piece.buffer, piece.byteOffset, piece.byteLength / 2) : null;
+    const sample = !f32View && !i16View ? reader(piece, wav) : null;
+    const ch = wav.channels;
     for (let first = 0; first < frames; first += most) {
       const wanted = Math.min(most, frames - first);
       // (awaited: the server answers others between the pieces)
@@ -107,11 +113,32 @@ export async function wavPeaks(path: string, step = PEAK_STEP): Promise<Uint8Arr
       for (let i = 0; i < got; i += step) {
         let lo = 0;
         let hi = 0;
-        const end = Math.min(got, i + step) * frame;
-        for (let at = i * frame; at < end; at += width) {
-          const v = sample(at);
-          if (v < lo) lo = v;
-          if (v > hi) hi = v;
+        const endFrames = Math.min(got, i + step);
+        if (f32View) {
+          const endIdx = endFrames * ch;
+          for (let idx = i * ch; idx < endIdx; idx++) {
+            const v = f32View[idx] as number;
+            if (v < lo) lo = v;
+            if (v > hi) hi = v;
+          }
+        } else if (i16View) {
+          let loI = 0;
+          let hiI = 0;
+          const endIdx = endFrames * ch;
+          for (let idx = i * ch; idx < endIdx; idx++) {
+            const v = i16View[idx] as number;
+            if (v < loI) loI = v;
+            if (v > hiI) hiI = v;
+          }
+          lo = loI / 32768;
+          hi = hiI / 32768;
+        } else if (sample) {
+          const end = endFrames * frame;
+          for (let at = i * frame; at < end; at += width) {
+            const v = sample(at);
+            if (v < lo) lo = v;
+            if (v > hi) hi = v;
+          }
         }
         const peak = (first + i) / step;
         out[3 + peak] = lo;
@@ -130,11 +157,12 @@ export async function wavPeaks(path: string, step = PEAK_STEP): Promise<Uint8Arr
 export const peaksPath = (audio: string) => join(dirname(audio), `.${basename(audio).replace(/\.[^.]+$/, '')}.peaks`);
 
 /** Peaks as kept, when they're whole and no older than their file (null otherwise). */
-function kept(audio: string): Uint8Array | null {
+async function kept(audio: string): Promise<Uint8Array | null> {
   const path = peaksPath(audio);
   try {
-    if (!existsSync(path) || statSync(path).mtimeMs < statSync(audio).mtimeMs) return null;
-    const bytes = readFileSync(path);
+    const [ps, as] = await Promise.all([stat(path), stat(audio)]);
+    if (ps.mtimeMs < as.mtimeMs) return null;
+    const bytes = await readFile(path);
     if (bytes.length < 12 || bytes.length % 4) return null;
     const count = bytes.readFloatLE(8);
     return bytes.length === (3 + count * 2) * 4 ? new Uint8Array(bytes) : null;
@@ -152,9 +180,9 @@ let turn: Promise<unknown> = Promise.resolve();
  * everyone who asks meanwhile) and kept. Null when the file isn't a WAV the engine reads. Where they
  * can't be kept (a folder that can't be written), they're made again the next time.
  */
-export function peaksOf(audio: string): Promise<Uint8Array | null> {
-  const have = kept(audio);
-  if (have) return Promise.resolve(have);
+export async function peaksOf(audio: string): Promise<Uint8Array | null> {
+  const have = await kept(audio);
+  if (have) return have;
   let job = making.get(audio);
   if (!job) {
     job = turn

@@ -8,7 +8,7 @@ import { type Dirent, existsSync, readdirSync, readFileSync, type Stats, statSyn
 import { dirname, join, normalize, resolve, sep } from 'node:path';
 import type { KitPad, PackSound, SampleMic } from '@holo/session';
 import { Hasher, type HashJob, holds, PackHashes } from './pack-hashes.ts';
-import { sampleHeldBytes } from './pack-import.ts';
+import { type SampleHeldInfo, sampleHeldInfo } from './pack-import.ts';
 import { MovedFiles } from './pack-renames.ts';
 
 export interface Zone {
@@ -601,14 +601,25 @@ export class Packs {
     }
     let held = byName.get(name);
     if (held === undefined) {
+      // Deduplicate header reads by file path so a 1000-zone instrument sharing 100 WAVs reads 100 headers, not 1000.
+      const infoByPath = new Map<string, SampleHeldInfo | null>();
       held = zones.length
         ? zones.map((z) => {
             const path = this.within(loaded, z.file);
-            try {
-              return path && existsSync(path) ? sampleHeldBytes(path, z.start, z.end) : null;
-            } catch {
-              return null;
+            if (!path) return null;
+            let info = infoByPath.get(path);
+            if (info === undefined) {
+              try {
+                info = existsSync(path) ? sampleHeldInfo(path) : null;
+              } catch {
+                info = null;
+              }
+              infoByPath.set(path, info);
             }
+            if (!info) return null;
+            const from = Math.max(0, Math.round(z.start));
+            const to = z.end > 0 ? Math.min(info.frames, Math.round(z.end)) : info.frames;
+            return Math.max(0, to - from) * info.channels * info.bytes;
           })
         : null;
       byName.set(name, held);

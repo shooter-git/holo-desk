@@ -99,6 +99,9 @@ export class Store {
     this.db.exec(
       'CREATE TABLE IF NOT EXISTS song_packs (id TEXT PRIMARY KEY, modified TEXT NOT NULL, packs TEXT NOT NULL)',
     );
+    this.db.exec(
+      'CREATE INDEX IF NOT EXISTS idx_projects_deleted_modified ON projects (deleted, modified DESC); CREATE INDEX IF NOT EXISTS idx_projects_origin ON projects (deleted, creation, piece);',
+    );
   }
 
   list(): ProjectRow[] {

@@ -536,6 +536,11 @@ export async function toolCommand(ctx: ToolCommandContext): Promise<void> {
         say(await runTool(env, 'fx', { action: 'show', target }, how));
         return;
       }
+      if (action === 'hits') {
+        // (a Drum Replacer's Hits to MIDI: holo fx hits Drums [replacer|ID])
+        say(await runTool(env, 'fx', { action: 'hits', target, plugin: words.shift() || 'replacer' }, how));
+        return;
+      }
       const plugin = words.shift() ?? '';
       if (!plugin) throw new Error(`Which plugin? holo fx ${action} ${target} TYPE|ID …`);
       const given: Args = { target, plugin };

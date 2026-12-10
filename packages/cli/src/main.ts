@@ -786,7 +786,7 @@ async function main(): Promise<void> {
     case 'fx': {
       // (a chain shown, a preset, a side chain, a plugin moved or bypassed: the agent's fx tool does those)
       if (
-        ['show', 'preset', 'sidechain', 'bypass', 'move'].includes(words[0] ?? '') ||
+        ['show', 'preset', 'sidechain', 'bypass', 'move', 'hits'].includes(words[0] ?? '') ||
         (words[0] === 'add' && (flags.has('preset') || flags.has('sidechain')))
       ) {
         const { toolCommand } = await import('./tool-commands.ts');

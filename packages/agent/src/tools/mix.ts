@@ -23,6 +23,7 @@ import {
   sidechainOf,
   tickToBarBeat,
 } from '@holo/session';
+import { drumHitsTrack } from '../edits/drum-hits.ts';
 import {
   bool,
   type ChannelRef,
@@ -36,7 +37,9 @@ import {
   position,
   str,
   type Tool,
+  type ToolContext,
   ToolError,
+  type ToolResult,
 } from './common.ts';
 import { posText } from './regions.ts';
 
@@ -218,16 +221,50 @@ function keyValues(project: Project, k: KeyPoint | undefined): { key?: number; s
   return { key: ((pc % 12) + 12) % 12, scale: SCALES.findIndex((s) => s.name === scale) };
 }
 
+/**
+ * fx "hits": a Drum Replacer's Hits to MIDI. The host hears the hits in the track's recordings as the
+ * studio's button would; the new track (its piece's notes, playing its kit, under the track) is made
+ * as the button makes it (@holo/agent/edits), one step to undo.
+ */
+async function hitsToMidi(ctx: ToolContext, project: Project, target: ChannelRef, ref: string): Promise<ToolResult> {
+  const track = target.track;
+  if (track?.kind !== 'audio')
+    throw new ToolError(`Hits to MIDI is a Drum Replacer's on an audio track: ${target.name} isn't one`);
+  const plugin = pluginRef(track.channel.inserts, ref);
+  if (plugin?.type !== 'replacer')
+    throw new ToolError(`${track.name} has no Drum Replacer "${ref}": fx show lists its plugins`);
+  if (!track.regions.some((r) => r.audio && !r.muted)) throw new ToolError(`${track.name} has no recording playing`);
+  const heard = await ctx.api.drumHits(track.id, plugin.id);
+  const made = drumHitsTrack(
+    project.tracks,
+    track,
+    plugin,
+    heard.hits.map(([tick, velocity]) => ({ tick, velocity })),
+    heard.kit,
+  );
+  if (!made)
+    return {
+      text: `No hits heard on ${track.name}: lower the Drum Replacer's threshold or raise its sensitivity, then try again.`,
+    };
+  const label = `Hits to MIDI: ${made.track.name}`;
+  await change(ctx, project, [{ op: 'addTrack', track: made.track, index: made.index }], label);
+  const n = heard.hits.length;
+  return {
+    text: `${n} hit${n === 1 ? '' : 's'} on a new track, ${made.track.name}, under ${track.name}.`,
+    progress: label,
+  };
+}
+
 export const fx: Tool = {
   name: 'fx',
   kind: 'change',
   summary:
-    'Plugins on a track, a bus or the master ("target": a track or bus name, or "master"). action "show" lists what\'s there, in order, with every value, its preset if it is one, its side chain and its other settings; "add" puts a plugin of "plugin" type on it (audio effects in its inserts, MIDI effects before a track\'s instrument) with optional "preset", "params" (over the preset\'s), "sidechain", "settings" and "index" (1 first); a plugin with a key and scale (Harmonizer, Scale Quantizer, Chord Trigger, Pitch Correction) takes the song\'s key unless "params" say otherwise; "set" changes a plugin\'s "params", "preset", "sidechain", "settings" or "bypass"; "move" puts it at "index", or "before" or "after" another; "remove" takes it off. "plugin" is a type ("reverb", the first one there), "eq#2" (the second), or a plugin id from show; params are numbers by parameter id (a choice may be given by its option name). "sidechain" is the track or bus a plugin listens to in place of its own sound, or "none" (the plugins tool says which can: a compressor ducks to it, a Multiband Compressor\'s bands each hear their own band of it, a gate opens to it, an Auto Filter\'s envelope follows it, a Dynamic EQ\'s bands hear it, a Vocoder speaks with it): the other track is heard before its fader, so it still works muted or turned down. Examples: {"action": "add", "target": "Keys", "plugin": "harmonizer", "params": {"voice1": 2}}; {"action": "add", "target": "Bass", "plugin": "compressor", "sidechain": "Kick", "params": {"threshold": -30, "ratio": 6, "attack": 2, "release": 120}}; {"action": "set", "target": "Vocal", "plugin": "deesser", "preset": "Female Vocal"}; {"action": "move", "target": "Vocal", "plugin": "reverb", "before": "delay"}; {"action": "set", "target": "master", "plugin": "limiter", "params": {"ceiling": -1}}.',
+    'Plugins on a track, a bus or the master ("target": a track or bus name, or "master"). action "show" lists what\'s there, in order, with every value, its preset if it is one, its side chain and its other settings; "add" puts a plugin of "plugin" type on it (audio effects in its inserts, MIDI effects before a track\'s instrument) with optional "preset", "params" (over the preset\'s), "sidechain", "settings" and "index" (1 first); a plugin with a key and scale (Harmonizer, Scale Quantizer, Chord Trigger, Pitch Correction) takes the song\'s key unless "params" say otherwise; "set" changes a plugin\'s "params", "preset", "sidechain", "settings" or "bypass"; "move" puts it at "index", or "before" or "after" another; "remove" takes it off. "hits" (a Drum Replacer on an audio track, as "plugin") is its Hits to MIDI: the hits it hears in the track\'s recordings, found on the host, become its piece\'s notes on a new track under it that plays its kit. "plugin" is a type ("reverb", the first one there), "eq#2" (the second), or a plugin id from show; params are numbers by parameter id (a choice may be given by its option name). "sidechain" is the track or bus a plugin listens to in place of its own sound, or "none" (the plugins tool says which can: a compressor ducks to it, a Multiband Compressor\'s bands each hear their own band of it, a gate opens to it, an Auto Filter\'s envelope follows it, a Dynamic EQ\'s bands hear it, a Vocoder speaks with it): the other track is heard before its fader, so it still works muted or turned down. Examples: {"action": "add", "target": "Keys", "plugin": "harmonizer", "params": {"voice1": 2}}; {"action": "add", "target": "Bass", "plugin": "compressor", "sidechain": "Kick", "params": {"threshold": -30, "ratio": 6, "attack": 2, "release": 120}}; {"action": "set", "target": "Vocal", "plugin": "deesser", "preset": "Female Vocal"}; {"action": "move", "target": "Vocal", "plugin": "reverb", "before": "delay"}; {"action": "set", "target": "master", "plugin": "limiter", "params": {"ceiling": -1}}.',
   args: [
     {
       name: 'action',
       type: 'enum',
-      values: ['show', 'add', 'set', 'move', 'remove'],
+      values: ['show', 'add', 'set', 'move', 'remove', 'hits'],
       describe: 'What to do',
       required: true,
     },
@@ -275,6 +312,7 @@ export const fx: Tool = {
       };
     }
     const ref = need(args, 'plugin');
+    if (action === 'hits') return hitsToMidi(ctx, project, target, ref);
     const given = obj(args, 'params') ?? {};
     const presetName = str(args, 'preset')?.trim();
     const keyText = str(args, 'sidechain');

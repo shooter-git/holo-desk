@@ -17,6 +17,7 @@ import {
   type Project,
   type SampleMic,
 } from '@holo/session';
+import type { DrumKit } from './edits/drum-hits.ts';
 import type { Block, Go } from './view.ts';
 
 /** Where Play starts while the cycle is on: from the playhead (inside it), or always the cycle's start (its top). */
@@ -641,6 +642,12 @@ export interface JobApi {
     file: string,
     opts?: { sensitivity?: number; from?: number; to?: number },
   ): Promise<{ seconds: number; hits: number[] }>;
+  /**
+   * GET …/drum-hits: where a Drum Replacer (`plugin`, on the audio track `track`) hears hits in the
+   * track's recordings as it plays them, found on the host as the studio's Hits to MIDI finds them:
+   * each [tick of the song as played, velocity 1–127], in the song's order; and the kit it plays.
+   */
+  drumHits(track: string, plugin: string): Promise<{ hits: [number, number][]; kit: DrumKit }>;
   /** GET …/scans/:id */
   scan(id: string): Promise<Scan>;
   /** GET …/scans/:id/strip/:page/:system: a system's strip, as an image. */
@@ -788,6 +795,8 @@ export function httpJobApi(base: string, job: string, tokenFile: string): JobApi
     packsAvailable: () => json('GET', '/packs/available'),
     instrument: (pack, name) => json('GET', `/instruments/${seg(pack)}/${seg(name)}`),
     hits: (file, opts = {}) => json('GET', `/files/${seg(file)}/hits${hitsQuery(opts)}`),
+    drumHits: (track, plugin) =>
+      json('GET', `/drum-hits?track=${encodeURIComponent(track)}&plugin=${encodeURIComponent(plugin)}`),
     scan: (id) => json('GET', `/scans/${seg(id)}`),
     async scanStrip(id, page, system) {
       const res = await request('GET', `/scans/${seg(id)}/strip/${page}/${system}`);
@@ -840,6 +849,8 @@ export interface FakeJobApiOptions {
   instruments?: Record<string, InstrumentInfo>;
   /** Where each recording's hits are, by file id. */
   hits?: Record<string, { seconds: number; hits: number[] }>;
+  /** Where a Drum Replacer hears hits, by "track id/plugin id". */
+  drumHits?: Record<string, { hits: [number, number][]; kit: DrumKit }>;
   scans?: Record<string, Scan>;
   strips?: Record<string, Image>;
   played?: PlayedNote[];
@@ -980,6 +991,10 @@ export function fakeJobApi(project: Project, options: FakeJobApiOptions = {}): F
     async hits(file, opts) {
       log('hits', file, opts);
       return options.hits?.[file] ?? missing('file');
+    },
+    async drumHits(track, plugin) {
+      log('drumHits', track, plugin);
+      return options.drumHits?.[`${track}/${plugin}`] ?? missing('track');
     },
     async scan(id) {
       log('scan', id);

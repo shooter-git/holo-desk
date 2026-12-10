@@ -24,15 +24,17 @@ export interface SongGroup {
   pieces: CreationPiece[];
 }
 
+const collator = new Intl.Collator();
+
+/** Compare two ISO timestamps newest-first without locale collation overhead. */
+const compareIsoDesc = (a: string, b: string) => (a === b ? 0 : b > a ? 1 : -1);
+
 /** When a group's songs were last worked on ('' for none). */
-const latest = (g: SongGroup) => g.songs.reduce((m, s) => (s.modified > m ? s.modified : m), '');
-/** Those worked on last first; those with nothing in the studio after them, by title. */
-const byLatest = (a: SongGroup, b: SongGroup) => latest(b).localeCompare(latest(a)) || a.title.localeCompare(b.title);
-/** Albums by their artist A to Z (those by no one said last), and each artist's latest first. */
-const byArtist = (a: SongGroup, b: SongGroup) =>
-  (a.artist === null ? 1 : 0) - (b.artist === null ? 1 : 0) ||
-  (a.artist ?? '').localeCompare(b.artist ?? '') ||
-  byLatest(a, b);
+function latestModified(g: SongGroup): string {
+  let max = '';
+  for (const s of g.songs) if (s.modified > max) max = s.modified;
+  return max;
+}
 
 const group = (key: string, kind: SongGroup['kind'], title: string): SongGroup => ({
   key,
@@ -49,11 +51,12 @@ export function groupSongs(rows: ProjectRow[], creations: Creation[]): SongGroup
   const own = group('', 'own', 'Your songs');
   const albums = new Map<string, SongGroup>();
   const groups = new Map<string, SongGroup>();
+  const rowIds = new Set(rows.map((r) => r.id));
   for (const c of creations) {
     groups.set(c.name, {
       ...group(c.name, 'creation', c.title),
       creation: c,
-      pieces: c.pieces.filter((p) => !p.project || !rows.some((r) => r.id === p.project)),
+      pieces: c.pieces.filter((p) => !p.project || !rowIds.has(p.project)),
     });
   }
   for (const r of rows) {
@@ -74,6 +77,18 @@ export function groupSongs(rows: ProjectRow[], creations: Creation[]): SongGroup
       g.songs.push(r);
     } else own.songs.push(r);
   }
+  // precompute each group's latest timestamp once before sorting
+  const latestOf = new Map<SongGroup, string>();
+  for (const g of albums.values()) latestOf.set(g, latestModified(g));
+  for (const g of groups.values()) latestOf.set(g, latestModified(g));
+  // those worked on last first; those with nothing in the studio after them, by title
+  const byLatest = (a: SongGroup, b: SongGroup) =>
+    compareIsoDesc(latestOf.get(a) ?? '', latestOf.get(b) ?? '') || collator.compare(a.title, b.title);
+  // albums by their artist A to Z (those by no one said last), and each artist's latest first
+  const byArtist = (a: SongGroup, b: SongGroup) =>
+    (a.artist === null ? 1 : 0) - (b.artist === null ? 1 : 0) ||
+    collator.compare(a.artist ?? '', b.artist ?? '') ||
+    byLatest(a, b);
   // your songs with neither, unless every one has one; then the albums, then the experiences
   const filed = [...albums.values()].sort(byArtist);
   return [...(own.songs.length || !filed.length ? [own] : []), ...filed, ...[...groups.values()].sort(byLatest)];
@@ -88,7 +103,7 @@ export function songDetailNames(rows: ProjectRow[]): { artists: string[]; albums
     if (r.artist) artists.add(r.artist);
     if (r.album) albums.add(r.album);
   }
-  const az = (s: Set<string>) => [...s].sort((a, b) => a.localeCompare(b));
+  const az = (s: Set<string>) => [...s].sort((a, b) => collator.compare(a, b));
   return { artists: az(artists), albums: az(albums) };
 }
 

@@ -59,9 +59,9 @@ import {
 import { bounce, bounceRange } from '../audio/bounce.ts';
 import { companion, STUDIO_ENGINE } from '../audio/companion.ts';
 import { engine, type RecordedTake, warmEngine } from '../audio/engine.ts';
-import { audioFiles, type Peaks } from '../audio/files.ts';
+import { CACHE as AUDIO_CACHE, audioFiles, type Peaks } from '../audio/files.ts';
 import { midi } from '../audio/midi.ts';
-import { instrumentManifest } from '../audio/pack-files.ts';
+import { instrumentManifest, packFileData } from '../audio/pack-files.ts';
 import { library } from '../audio/samples.ts';
 import { takes as keptTakes, type TakePlan, uploadTake } from '../audio/takes.ts';
 import { holdDuringDrags } from '../ui/gesture.ts';
@@ -583,6 +583,7 @@ export function load(project: Project, { discard = false }: { discard?: boolean 
   engine.sync(project);
   engine.locate(0);
   loadInstruments(project);
+  if (!engine.ctx) void warmProject(project);
   refreshRouting();
   document.title = `${project.title} · HO[LO] Desk`;
   // changes, then takes recorded for this song, that never reached it (a reload, the tab closed, the
@@ -590,12 +591,22 @@ export function load(project: Project, { discard = false }: { discard?: boolean 
   void bringBack(project, kept).finally(sendKeptTakes);
 }
 
+let openController: AbortController | null = null;
+
 export async function openProject(id: string): Promise<void> {
+  openController?.abort();
+  const controller = new AbortController();
+  openController = controller;
   try {
-    load(await api.project(id));
+    const project = await api.project(id, controller.signal);
+    if (controller.signal.aborted) return;
+    load(project);
     store.set({ dialog: null });
   } catch (err) {
+    if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) return;
     toast(err instanceof Error ? err.message : String(err), 'error');
+  } finally {
+    if (openController === controller) openController = null;
   }
 }
 
@@ -675,18 +686,16 @@ export async function startup(): Promise<void> {
   } catch {
     id = null;
   }
-  // the last song and the list are asked for together: a song that's gone costs no second round trip
-  const last = id ? api.project(id).catch(() => null) : Promise.resolve(null);
-  const list = api.projects();
-  list.catch(() => undefined);
-  const project = await last;
-  if (project) {
-    load(project);
-    goToLinkedBar();
-    return;
+  if (id) {
+    const project = await api.project(id).catch(() => null);
+    if (project) {
+      load(project);
+      goToLinkedBar();
+      return;
+    }
   }
   try {
-    const first = (await list)[0];
+    const first = (await api.projects())[0];
     if (first) load(await api.project(first.id));
     else load(await api.create('My First Song'));
   } catch {
@@ -843,9 +852,106 @@ export function setShareDevice(on: boolean): void {
   companion.setExclusive(!on);
 }
 
+/** Max unique sample files warmed in the background for priority-0 tracks before AudioContext starts. */
+const WARM_SAMPLE_LIMIT = 24;
+let warmGen = 0;
+
+/**
+ * Before "Start the studio" is clicked (when no AudioContext exists yet), prefetch instrument
+ * manifests, warm the first batch of priority-0 track samples into CacheStorage, and warm uncached
+ * audio clip files into holo-audio-v1 so audio starts with data ready on disk/memory.
+ */
+async function warmProject(project: Project): Promise<void> {
+  const gen = ++warmGen;
+  const selected = store.get().selectedTrack;
+  const priority0: { pack: string; name: string }[] = [];
+  const rest: { pack: string; name: string }[] = [];
+  const seen = new Set<string>();
+  const add = (pack: string, name: string, first: boolean) => {
+    const key = `${pack}/${name}`;
+    if (!pack || !name || seen.has(key)) return;
+    seen.add(key);
+    (first ? priority0 : rest).push({ pack, name });
+  };
+  for (const t of project.tracks) {
+    const first = t.id === selected || t.armed;
+    for (const i of [t.instrument, ...t.articulations.map((a) => a.instrument)]) {
+      if (i.type === 'sampler' || i.type === 'performance') add(i.pack, i.name, first);
+    }
+  }
+  for (const kit of songKits(project)) {
+    const [pack = '', ...parts] = kit.split('/');
+    add(pack, parts.join('/'), false);
+  }
+
+  // Kick off all manifest fetches (memoized in pack-files.ts), awaiting priority-0 to warm their samples
+  const p0Manifests = priority0.map((inst) =>
+    instrumentManifest(inst.pack, inst.name)
+      .then((manifest) => ({ ...inst, manifest }))
+      .catch(() => null),
+  );
+  for (const inst of rest) void instrumentManifest(inst.pack, inst.name).catch(() => undefined);
+
+  // Warm uncached audio clip files into holo-audio-v1 in parallel with sample warming
+  const audioWarm = warmAudioClips(project, gen);
+
+  const loaded = await Promise.all(p0Manifests);
+  if (gen !== warmGen || engine.ctx) return;
+
+  const files: { pack: string; file: string }[] = [];
+  const seenFiles = new Set<string>();
+  for (const entry of loaded) {
+    if (!entry) continue;
+    for (const z of entry.manifest.zones) {
+      const fkey = `${entry.pack}/${z.file}`;
+      if (seenFiles.has(fkey)) continue;
+      seenFiles.add(fkey);
+      files.push({ pack: entry.pack, file: z.file });
+      if (files.length >= WARM_SAMPLE_LIMIT) break;
+    }
+    if (files.length >= WARM_SAMPLE_LIMIT) break;
+  }
+
+  // Priority 2 stays strictly below live priority 0/1 loads once AudioContext starts
+  await Promise.all([
+    audioWarm,
+    Promise.all(
+      files.map(({ pack, file }) =>
+        gen === warmGen && !engine.ctx ? packFileData(pack, file, 2).catch(() => undefined) : Promise.resolve(),
+      ),
+    ),
+  ]);
+}
+
+async function warmAudioClips(project: Project, gen: number): Promise<void> {
+  const files = project.files;
+  if (!files?.length || !('caches' in globalThis)) return;
+  const cache = await caches.open(AUDIO_CACHE).catch(() => null);
+  if (!cache || gen !== warmGen || engine.ctx) return;
+  const queue = [...files];
+  const worker = async () => {
+    while (queue.length) {
+      if (gen !== warmGen || engine.ctx) return;
+      const f = queue.shift();
+      if (!f) return;
+      const url = `/api/projects/${project.id}/files/${f.id}`;
+      const hit = await cache.match(url).catch(() => undefined);
+      if (hit || gen !== warmGen || engine.ctx) continue;
+      try {
+        const res = await fetch(url);
+        if (res.ok) await cache.put(url, res);
+      } catch {
+        // fetched again when needed
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(2, queue.length) }, worker));
+}
+
 /** The song's instruments into the audio thread, the selected and armed tracks' first (they're the ones about to be played). */
 export function loadInstruments(project: Project): void {
   if (!engine.ctx) return;
+  warmGen++;
   const selected = store.get().selectedTrack;
   for (const t of project.tracks) {
     const first = t.id === selected || t.armed;

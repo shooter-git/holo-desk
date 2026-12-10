@@ -21,7 +21,48 @@ const isolation = {
 };
 
 /** Files cached when first used rather than when a version installs. */
-const LAZY = /score\.worker|pdf/;
+const LAZY =
+  /score\.worker|Score-|verovio|pdf|Scan|Print-|qrcode|render\.worker|pitch\.worker|prep\.worker|Dialogs-|Bar-|AudioEditor-/;
+
+/** Keep only Latin and Latin-ext subsets from Fontsource variable CSS so Cyrillic/Greek/Vietnamese aren't bundled. */
+function latinFonts(): Plugin {
+  return {
+    name: 'holo-latin-fonts',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!/@fontsource-variable\/(inter|jetbrains-mono)\/(index|wght)\.css(?:\?|$)/.test(id)) return null;
+      const blocks = code.match(/(?:\/\*[^*]*\*\/\s*)?@font-face\s*\{[^}]*\}/g);
+      if (!blocks) return null;
+      const kept = blocks.filter((b) => /-latin(?:-ext)?-/.test(b));
+      if (!kept.length) return null;
+      return { code: `${kept.join('\n\n')}\n`, map: null };
+    },
+  };
+}
+
+/** Preload the primary Inter Latin variable woff2 so UI text paints without a font-discovery waterfall. */
+function fontPreload(): Plugin {
+  return {
+    name: 'holo-font-preload',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'post',
+      handler(_html, ctx) {
+        const inter = Object.keys(ctx.bundle ?? {}).find((f) =>
+          /^assets\/inter-latin-wght-normal-[^/]+\.woff2$/.test(f),
+        );
+        if (!inter) return;
+        return [
+          {
+            tag: 'link',
+            attrs: { rel: 'preload', as: 'font', type: 'font/woff2', crossorigin: true, href: `/${inter}` },
+            injectTo: 'head',
+          },
+        ];
+      },
+    },
+  };
+}
 
 /** Writes sw.js with this build's files, so the installed app opens offline. */
 function serviceWorker(): Plugin {
@@ -75,7 +116,7 @@ function precompress(): Plugin {
     // after every plugin has written (the service worker among them)
     closeBundle() {
       for (const file of readdirSync(outDir, { recursive: true, encoding: 'utf8' })) {
-        if (!/\.(js|css|svg|json|webmanifest|html)$/.test(file)) continue;
+        if (!/\.(js|mjs|css|svg|json|webmanifest|html|wasm)$/.test(file)) continue;
         const path = resolve(outDir, file);
         const data = readFileSync(path);
         // under a kilobyte, the headers outweigh the saving
@@ -93,7 +134,7 @@ function precompress(): Plugin {
 process.env.VITE_HOLO_ENGINE = liveSource(resolve(here, '../..'));
 
 export default defineConfig({
-  plugins: [react(), serviceWorker(), precompress()],
+  plugins: [latinFonts(), react(), fontPreload(), serviceWorker(), precompress()],
   worker: { format: 'es' },
   build: { target: 'es2022', sourcemap: true, chunkSizeWarningLimit: 900 },
   server: {

@@ -58,6 +58,37 @@ describe('jobs as many at a time as their weights allow', () => {
     await expect(turns.run(() => Promise.reject(new Error('no')))).rejects.toThrow('no');
     expect(await turns.run(async () => 3)).toBe(3);
   });
+
+  it('cancels queued jobs immediately via AbortSignal and unblocks jobs behind them', async () => {
+    const turns = new Turns(10);
+    let releaseFirst!: () => void;
+    const first = turns.run(
+      () =>
+        new Promise<string>((r) => {
+          releaseFirst = () => r('first');
+        }),
+      6,
+    );
+    const ac = new AbortController();
+    const ranCancelled = vi.fn(async () => 'cancelled');
+    // Heavy queued job (weight 9) blocks the light job (weight 3) behind it until aborted
+    const queued = turns.run(ranCancelled, 9, ac.signal);
+    const light = turns.run(async () => 'light', 3);
+
+    ac.abort();
+    await expect(queued).rejects.toMatchObject({ name: 'AbortError' });
+    expect(ranCancelled).not.toHaveBeenCalled();
+    // Light job (weight 3) now fits alongside first (weight 6) immediately!
+    expect(await light).toBe('light');
+
+    releaseFirst();
+    expect(await first).toBe('first');
+
+    // Pre-aborted signal rejects immediately without running the job
+    const ranPre = vi.fn(async () => 'pre');
+    await expect(turns.run(ranPre, 1, ac.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(ranPre).not.toHaveBeenCalled();
+  });
 });
 
 describe("a file's peaks, kept on the device", () => {
@@ -223,6 +254,88 @@ describe('audio files for the engine and the screen', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(channels).toHaveLength(2);
     expect(channels[0]?.length).toBe(1024);
+  });
+
+  it('memoizes caches.open across repeated loads and peak writes', async () => {
+    const store = new Map<string, Response>();
+    let opens = 0;
+    const cache: Cache = {
+      match: async (req) => store.get(String(req))?.clone(),
+      put: async (req, res) => {
+        store.set(String(req), res.clone());
+      },
+      delete: async (req) => store.delete(String(req)),
+      keys: async () => [],
+      add: async () => undefined,
+      addAll: async () => undefined,
+      matchAll: async () => [],
+    };
+    vi.stubGlobal('caches', {
+      open: async () => {
+        opens++;
+        return cache;
+      },
+      delete: async () => false,
+      has: async () => true,
+      keys: async () => [],
+      match: async () => undefined,
+    });
+    served();
+    const files = new AudioFiles();
+    const { ctx } = decoder();
+    await Promise.all([
+      files.load('prj_a', { file: 'aud_1', stretch: 1 }, ctx),
+      files.load('prj_a', { file: 'aud_2', stretch: 1 }, ctx),
+      files.load('prj_a', { file: 'aud_3', stretch: 1 }, ctx),
+    ]);
+    expect(opens).toBe(1);
+  });
+
+  it('prune() evicts old songs peaks/sizes/seeds and cancels queued decodes for closed songs', async () => {
+    served();
+    const files = new AudioFiles();
+    // Gate the first decode so queued decodes for prj_old stay waiting in Turns
+    let releaseFirst!: () => void;
+    let calls = 0;
+    const ctx = {
+      sampleRate: 48000,
+      async decodeAudioData() {
+        const n = ++calls;
+        if (n === 1) {
+          await new Promise<void>((r) => {
+            releaseFirst = r;
+          });
+        }
+        const ch = new Float32Array(256);
+        return {
+          numberOfChannels: 1,
+          sampleRate: 48000,
+          duration: 256 / 48000,
+          getChannelData: () => ch,
+        } as unknown as AudioBuffer;
+      },
+    } as unknown as BaseAudioContext;
+
+    files.seed('prj_old', 'aud_old_seed', [new Float32Array(256)], 48000);
+    files.seed('prj_new', 'aud_keep', [new Float32Array(256)], 48000);
+    files.know([file('aud_old_1', 600), file('aud_old_2', 600), file('aud_keep', 10)]);
+
+    const first = files.load('prj_old', { file: 'aud_old_1', stretch: 1 }, ctx);
+    const queued = files.load('prj_old', { file: 'aud_old_2', stretch: 1 }, ctx);
+    // Allow first job to enter decodeAudioData
+    await new Promise((r) => setTimeout(r, 10));
+
+    // Switch to prj_new: prj_old's queued decode cancels immediately and old peaks/seeds are evicted
+    files.prune('prj_new', new Set(['aud_keep']));
+    await expect(queued).rejects.toMatchObject({ name: 'AbortError' });
+    expect(files.peaks.has('aud_old_seed')).toBe(false);
+    expect(files.peaks.has('aud_keep')).toBe(true);
+
+    // Release in-flight decode; it also aborts before storing peaks for the closed song
+    releaseFirst();
+    await expect(first).rejects.toMatchObject({ name: 'AbortError' });
+    expect(files.peaks.has('aud_old_1')).toBe(false);
+    expect(calls).toBe(1);
   });
 });
 

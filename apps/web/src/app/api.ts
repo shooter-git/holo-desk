@@ -59,9 +59,11 @@ export class ApiError extends Error {
   }
 }
 
-async function call<T>(path: string, init?: RequestInit): Promise<T> {
+async function call<T>(path: string, init?: RequestInit, signal?: AbortSignal): Promise<T> {
+  const effectiveSignal = signal ?? init?.signal;
   const res = await fetch(path, {
     ...init,
+    ...(effectiveSignal ? { signal: effectiveSignal } : {}),
     headers:
       init?.body && typeof init.body === 'string'
         ? { 'content-type': 'application/json', ...init.headers }
@@ -77,8 +79,8 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  projects: () => call<ProjectRow[]>('/api/projects'),
-  project: (id: string) => call<Project>(`/api/projects/${id}`),
+  projects: (signal?: AbortSignal) => call<ProjectRow[]>('/api/projects', undefined, signal),
+  project: (id: string, signal?: AbortSignal) => call<Project>(`/api/projects/${id}`, undefined, signal),
   /** A song as one of its kept revisions had it (a version a reply plays or keeps). */
   revision: (id: string, revision: number) => call<Project>(`/api/projects/${id}/history/${revision}`),
   create: (title: string) => call<Project>('/api/projects', { method: 'POST', body: JSON.stringify({ title }) }),
@@ -107,7 +109,7 @@ export const api = {
       body: file,
       headers: { 'content-type': 'application/vnd.recordare.musicxml+xml' },
     }),
-  creations: () => call<Creation[]>('/api/creations'),
+  creations: (signal?: AbortSignal) => call<Creation[]>('/api/creations', undefined, signal),
   openPiece: (creation: string, piece: string, mode: 'new' | 'replace' = 'replace') =>
     call<Project>(`/api/creations/${creation}/pieces/${piece}/open`, {
       method: 'POST',

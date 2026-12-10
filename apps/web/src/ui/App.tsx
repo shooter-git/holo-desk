@@ -4,19 +4,15 @@ import { lazy, type ReactNode, Suspense, useEffect, useRef, useState } from 'rea
 import { ensureAudio, resolveConflict } from '../app/actions.ts';
 import { clampEditorHeight, fitEditorHeight, isPhone, type Layout, useLayout } from '../app/layout.ts';
 import { otherStudioToDrive } from '../app/live.ts';
-import { type MobileTab, openSettings, store, useApp, useShow } from '../app/store.ts';
+import { type MobileTab, openBar, openSettings, store, useApp, useShow } from '../app/store.ts';
 import { useVersion } from '../app/version.ts';
-import { AudioEditor, AudioEditorBar } from './AudioEditor.tsx';
-import { Bar } from './Bar.tsx';
 import { BarButton, ControlBar, Lcd, SaveDot, TransportButtons } from './ControlBar.tsx';
 import { Wordmark } from './controls.tsx';
-import { Dialogs } from './Dialogs.tsx';
 import { keepAwake, wake } from './frame.ts';
 import { Mixer, PluginWindow, StageWindow, SynthWindow } from './Mixer.tsx';
 import { MenuHost } from './menu.tsx';
 import { Inspector, LibraryPanel } from './Panels.tsx';
 import { PianoRoll, PianoRollBar } from './PianoRoll.tsx';
-import { PlayPad } from './PlayPad.tsx';
 import { useScrollCue } from './scroll-cue.ts';
 import { spareTrackRoom, TracksArea } from './Tracks.tsx';
 import { UndoRedo } from './UndoRedo.tsx';
@@ -27,11 +23,79 @@ function useAudioSelected(): boolean {
   return useApp((s) => s.project?.tracks.find((t) => t.id === s.selectedTrack)?.kind === 'audio');
 }
 
-// the Score (and its engraver) loads the first time it's shown
+// heavy optional views and overlays load the first time they're shown
+const Dialogs = lazy(() => import('./Dialogs.tsx').then((m) => ({ default: m.Dialogs })));
+const Bar = lazy(() => import('./Bar.tsx').then((m) => ({ default: m.Bar })));
+const PlayPad = lazy(() => import('./PlayPad.tsx').then((m) => ({ default: m.PlayPad })));
+const AudioEditor = lazy(() => import('./AudioEditor.tsx').then((m) => ({ default: m.AudioEditor })));
+const AudioEditorBar = lazy(() => import('./AudioEditor.tsx').then((m) => ({ default: m.AudioEditorBar })));
 const Score = lazy(() => import('../score/Score.tsx').then((m) => ({ default: m.Score })));
 const ScoreBar = lazy(() => import('../score/Score.tsx').then((m) => ({ default: m.ScoreBar })));
 const ScanWindow = lazy(() => import('../score/scan/ScanWindow.tsx'));
 const PrintWindow = lazy(() => import('../score/Print.tsx'));
+
+const BAR_SWIPE_PX = 36;
+const BAR_SWIPE_MS = 600;
+
+/** On a phone held upright, a short swipe down from the top bar opens the bar (even before Bar loads). */
+function useBarSwipeDown(): void {
+  useEffect(() => {
+    let from: { x: number; y: number; at: number } | null = null;
+    let to: { x: number; y: number } | null = null;
+    const start = (e: TouchEvent) => {
+      const t = e.touches[0];
+      const onBar = (e.target as Element | null)?.closest?.('.phone-portrait > .control-bar');
+      from = e.touches.length === 1 && t && onBar ? { x: t.clientX, y: t.clientY, at: e.timeStamp } : null;
+      to = from;
+    };
+    const move = (e: TouchEvent) => {
+      const t = e.touches[0];
+      if (from && t) to = { x: t.clientX, y: t.clientY };
+    };
+    const end = (e: TouchEvent) => {
+      if (from && to) {
+        const down = to.y - from.y;
+        if (down >= BAR_SWIPE_PX && down > 1.5 * Math.abs(to.x - from.x) && e.timeStamp - from.at < BAR_SWIPE_MS)
+          openBar();
+      }
+      from = null;
+      to = null;
+    };
+    document.addEventListener('touchstart', start, { passive: true });
+    document.addEventListener('touchmove', move, { passive: true });
+    document.addEventListener('touchend', end, { passive: true });
+    document.addEventListener('touchcancel', end, { passive: true });
+    return () => {
+      document.removeEventListener('touchstart', start);
+      document.removeEventListener('touchmove', move);
+      document.removeEventListener('touchend', end);
+      document.removeEventListener('touchcancel', end);
+    };
+  }, []);
+}
+
+/** Modal dialogs (Songs, Settings, Key commands, About, Remote): loaded on first open. */
+function DialogHost() {
+  const open = useApp((s) => s.dialog !== null);
+  if (!open) return null;
+  return (
+    <Suspense fallback={null}>
+      <Dialogs />
+    </Suspense>
+  );
+}
+
+/** The command/agent bar: loaded on first open while keeping the phone swipe-down trigger active. */
+function BarHost() {
+  const open = useApp((s) => s.bar);
+  useBarSwipeDown();
+  if (!open) return null;
+  return (
+    <Suspense fallback={null}>
+      <Bar />
+    </Suspense>
+  );
+}
 
 /** Printing the score: its pages, over the studio, while it's open. */
 function Printing() {
@@ -151,7 +215,9 @@ function EditorPane() {
       <PaneBar>
         {editor === 'piano' ? (
           audio ? (
-            <AudioEditorBar />
+            <Suspense fallback={<span className="title">Audio Editor</span>}>
+              <AudioEditorBar />
+            </Suspense>
           ) : score ? (
             <Suspense fallback={<span className="title">Score</span>}>
               <ScoreBar />
@@ -172,7 +238,9 @@ function EditorPane() {
       </PaneBar>
       {editor === 'piano' ? (
         audio ? (
-          <AudioEditor />
+          <Suspense fallback={null}>
+            <AudioEditor />
+          </Suspense>
         ) : score ? (
           <Suspense fallback={<div className="score" />}>
             <Score />
@@ -354,7 +422,9 @@ function PhoneView() {
       <div className="phone-view editor">
         <PaneBar>
           {audio ? (
-            <AudioEditorBar />
+            <Suspense fallback={null}>
+              <AudioEditorBar />
+            </Suspense>
           ) : score ? (
             <Suspense fallback={null}>
               <ScoreBar />
@@ -365,7 +435,9 @@ function PhoneView() {
           {!audio && <NoteViewSwitch />}
         </PaneBar>
         {audio ? (
-          <AudioEditor />
+          <Suspense fallback={null}>
+            <AudioEditor />
+          </Suspense>
         ) : score ? (
           <Suspense fallback={<div className="score" />}>
             <Score />
@@ -386,7 +458,9 @@ function PhoneView() {
   if (tab === 'play') {
     return (
       <div className="phone-view">
-        <PlayPad />
+        <Suspense fallback={null}>
+          <PlayPad />
+        </Suspense>
       </div>
     );
   }
@@ -569,11 +643,11 @@ export function App() {
       <PluginWindow />
       <SynthWindow />
       <StageWindow />
-      <Dialogs />
+      <DialogHost />
       <Scanning />
       <Printing />
       {/* outside the studio's frame, so a dialog making the studio inert leaves the bar working over it */}
-      <Bar />
+      <BarHost />
       <MenuHost />
       <Toasts />
       <BounceStatus />

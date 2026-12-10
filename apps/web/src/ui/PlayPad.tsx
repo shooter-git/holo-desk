@@ -5,10 +5,7 @@
  */
 import { type Instrument, type MiddleC, noteName } from '@holo/session';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ensureAudio } from '../app/actions.ts';
-import { sendMidi } from '../app/live.ts';
 import { toast, useApp } from '../app/store.ts';
-import { midi } from '../audio/midi.ts';
 import { type InstrumentMap, instrumentManifest } from '../audio/pack-files.ts';
 import { useMedia, useSize } from './frame.ts';
 import { padManifestKey, padsFor, padTrack } from './pads.ts';
@@ -40,10 +37,49 @@ let remote = (() => {
   }
 })();
 
+/** Loaded lazily only in the Studio (never in /remote, which passes `onMidi` and ships no audio engine). */
+interface StudioMidiBridge {
+  ensureAudio: () => Promise<void>;
+  sendMidi: (data: number[]) => boolean;
+  sendLocal: (port: string, data: number[], at: number) => void;
+}
+let studioBridge: StudioMidiBridge | null = null;
+let studioBridgePromise: Promise<StudioMidiBridge> | null = null;
+function loadStudioBridge(): Promise<StudioMidiBridge> {
+  if (studioBridge) return Promise.resolve(studioBridge);
+  if (!studioBridgePromise) {
+    studioBridgePromise = Promise.all([
+      import('../app/actions.ts'),
+      import('../app/live.ts'),
+      import('../audio/midi.ts'),
+    ]).then(([actions, live, midiMod]) => {
+      const bridge: StudioMidiBridge = {
+        ensureAudio: actions.ensureAudio,
+        sendMidi: live.sendMidi,
+        sendLocal: (port, data, at) => {
+          midiMod.midi.addVirtualPort(port, 'typing');
+          midiMod.midi.receive(port, data, at);
+        },
+      };
+      studioBridge = bridge;
+      return bridge;
+    });
+  }
+  return studioBridgePromise;
+}
+
 function send(status: number, d1: number, d2: number): void {
-  if (remote && sendMidi([status, d1, d2])) return;
-  midi.addVirtualPort(PORT, 'typing');
-  midi.receive(PORT, [status, d1, d2], performance.now());
+  const data = [status, d1, d2];
+  const at = performance.now();
+  if (studioBridge) {
+    if (remote && studioBridge.sendMidi(data)) return;
+    studioBridge.sendLocal(PORT, data, at);
+    return;
+  }
+  void loadStudioBridge().then((b) => {
+    if (remote && b.sendMidi(data)) return;
+    b.sendLocal(PORT, data, at);
+  });
 }
 
 interface PlayPadProps {
@@ -71,8 +107,11 @@ export function PlayPad({
   const color = colorProp ?? ownColor;
   const play = (status: number, d1: number, d2: number) => (onMidi ? onMidi([status, d1, d2]) : send(status, d1, d2));
   const wake = () => {
-    if (!onMidi) void ensureAudio();
+    if (!onMidi) void loadStudioBridge().then((b) => b.ensureAudio());
   };
+  useEffect(() => {
+    if (!onMidi) void loadStudioBridge();
+  }, [onMidi]);
   const box = useRef<HTMLDivElement>(null);
   const size = useSize(box);
   const touches = useRef(new Map<number, number>());

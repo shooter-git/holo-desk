@@ -5,6 +5,7 @@
  */
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { access, readdir, rm } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { constants as zlib } from 'node:zlib';
 import fastifyCompress from '@fastify/compress';
@@ -41,7 +42,7 @@ import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
 import { parsePlayed } from './agent/jobs.ts';
 import { runnerKey } from './agent/keys.ts';
 import { agentRoutes } from './agent/routes.ts';
-import { convertToWav, sweepAudio, TO_WAV } from './audio-files.ts';
+import { convertToWavAsync, sweepAudio, TO_WAV } from './audio-files.ts';
 import type { Config } from './config.ts';
 import { Creations, sessionText } from './creations.ts';
 import { type SongDetails, Store } from './db.ts';
@@ -75,6 +76,21 @@ const ISOLATION = {
  */
 const CLOSE_GRACE = 1000;
 
+/** Weak-comparison ETag check (RFC 9110) supporting single tags, comma-separated lists, and `*`. */
+function matchesEtag(header: string | string[] | undefined, etag: string): boolean {
+  if (!header) return false;
+  const raw = Array.isArray(header) ? header.join(',') : header;
+  if (raw.trim() === '*') return true;
+  const target = etag.startsWith('W/') ? etag.slice(2) : etag;
+  for (const part of raw.split(',')) {
+    const token = part.trim();
+    if (!token) continue;
+    const normalized = token.startsWith('W/') ? token.slice(2) : token;
+    if (normalized === target) return true;
+  }
+  return false;
+}
+
 export interface Services {
   store: Store;
   packs: Packs;
@@ -102,9 +118,9 @@ export async function buildApp(config: Config): Promise<{ app: FastifyInstance; 
   const packs = new Packs(join(config.dataDir, 'packs'));
   // the installed packs whose pinned map changed (their samples didn't) play by the new one
   void refreshMaps(join(config.dataDir, 'packs'))
-    .then((names) => {
+    .then(async (names) => {
       for (const name of names) console.log(`${name}: its map is brought up to date`);
-      if (names.length) packs.scan();
+      if (names.length) await packs.scanAsync();
     })
     .catch((err: unknown) =>
       console.warn(`The packs' maps couldn't be checked (${err instanceof Error ? err.message : String(err)})`),
@@ -119,7 +135,7 @@ export async function buildApp(config: Config): Promise<{ app: FastifyInstance; 
     );
   }
   const live = new Live({ key });
-  live.latestRevision = (id) => store.get(id)?.revision ?? null;
+  live.latestRevision = (id) => store.revisionOf(id);
   const creations = new Creations(config.creationsDir);
   /** The engine this studio plays: what an experience's pinned engine is measured against. */
   const studio = studioEngine(config.repoDir);
@@ -210,12 +226,17 @@ export async function buildApp(config: Config): Promise<{ app: FastifyInstance; 
 
   app.post<{ Body: { title?: string; doc?: unknown } }>('/api/projects', async (req, reply) => {
     const project = req.body.doc ? parseProject(req.body.doc) : newProject(req.body.title?.trim() || 'Untitled');
-    if (store.get(project.id)) project.id = newId('prj');
+    if (store.exists(project.id)) project.id = newId('prj');
     const saved = store.save({ ...project, revision: 0 }, null, 'studio');
     return reply.code(201).send(saved);
   });
 
   app.get<{ Params: { id: string } }>('/api/projects/:id', async (req, reply) => {
+    const rev = store.revisionOf(req.params.id);
+    if (rev === null) return reply.code(404).send({ error: 'No such project' });
+    const etag = `W/"${req.params.id}-r${rev}"`;
+    reply.header('etag', etag).header('cache-control', 'no-cache');
+    if (matchesEtag(req.headers['if-none-match'], etag)) return reply.code(304).send();
     const project = store.get(req.params.id);
     return project ?? reply.code(404).send({ error: 'No such project' });
   });
@@ -236,7 +257,7 @@ export async function buildApp(config: Config): Promise<{ app: FastifyInstance; 
   // sheet music on its way into songs: photographed or scanned pages, and their systems
   const scans = scanRoutes(app, {
     dataDir: config.dataDir,
-    projectExists: (id) => !!store.get(id),
+    projectExists: (id) => store.exists(id),
     changed: (scan) => live.tell({ type: 'scan', id: scan.id, project: scan.project }),
   });
 
@@ -410,14 +431,21 @@ export async function buildApp(config: Config): Promise<{ app: FastifyInstance; 
 
   // ---- sample packs ----
 
-  app.get('/api/packs', async () => packs.summaries());
+  app.get('/api/packs', async (req, reply) => {
+    const payload = packs.summariesPayload();
+    reply.header('etag', payload.etag).header('cache-control', 'no-cache');
+    if (matchesEtag(req.headers['if-none-match'], payload.etag)) return reply.code(304).send();
+    return reply.type('application/json; charset=utf-8').send(payload.json);
+  });
   app.post('/api/packs/rescan', async () => {
-    packs.scan();
+    await packs.scanAsync();
     return packs.summaries();
   });
   // the libraries HO[LO] ships maps for, installed from the Library (one at a time) as from `pnpm packs install`
   const packsDir = join(config.dataDir, 'packs');
-  const installer = new Installer(packsDir, () => packs.scan());
+  const installer = new Installer(packsDir, () => {
+    void packs.scanAsync();
+  });
   app.get('/api/packs/available', async () => {
     let shipped: Awaited<ReturnType<typeof availablePacks>>;
     try {
@@ -474,7 +502,7 @@ export async function buildApp(config: Config): Promise<{ app: FastifyInstance; 
       return reply.code(409).send({ error: `${installer.job?.name ?? id} is installing: remove it once it's done` });
     try {
       const freed = removePack(packsDir, id);
-      packs.scan();
+      await packs.scanAsync();
       return { ok: true, id, freed };
     } catch (err) {
       return reply.code(404).send({ error: err instanceof Error ? err.message : String(err) });
@@ -498,7 +526,7 @@ export async function buildApp(config: Config): Promise<{ app: FastifyInstance; 
         name: req.query.name?.trim() || 'Imported pack',
         ...(req.query.license ? { license: req.query.license } : {}),
       });
-      packs.scan();
+      await packs.scanAsync();
       return reply.code(201).send({ id: pack.id, name: pack.name, instruments: pack.instruments.map((i) => i.title) });
     } catch (err) {
       return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
@@ -520,14 +548,12 @@ export async function buildApp(config: Config): Promise<{ app: FastifyInstance; 
   const SAMPLE_CACHE = 'public, max-age=604800';
 
   app.get<{ Params: { pack: string; name: string } }>('/api/packs/:pack/instruments/:name', async (req, reply) => {
-    const instrument = packs.instrument(req.params.pack, req.params.name);
-    if (!instrument) return reply.code(404).send({ error: 'No such instrument' });
-    // tagged by its content, so a studio that has it already gets a short answer and no body
-    const body = JSON.stringify(instrument);
-    const etag = `W/"${createHash('sha256').update(body).digest('base64url').slice(0, 16)}"`;
-    reply.header('etag', etag).header('cache-control', 'no-cache');
-    if (req.headers['if-none-match'] === etag) return reply.code(304).send();
-    return reply.type('application/json; charset=utf-8').send(body);
+    const payload = packs.instrumentPayload(req.params.pack, req.params.name);
+    if (!payload) return reply.code(404).send({ error: 'No such instrument' });
+    // pre-serialized and tagged at scan time, so a studio that has it already gets a 304 with zero work
+    reply.header('etag', payload.etag).header('cache-control', 'no-cache');
+    if (matchesEtag(req.headers['if-none-match'], payload.etag)) return reply.code(304).send();
+    return reply.type('application/json; charset=utf-8').send(payload.json);
   });
   app.get<{ Params: { pack: string; name: string } }>('/api/packs/:pack/impulses/:name', async (req, reply) => {
     const path = packs.impulse(req.params.pack, req.params.name);
@@ -641,7 +667,7 @@ export async function buildApp(config: Config): Promise<{ app: FastifyInstance; 
   // ---- creations ----
 
   app.get('/api/creations', async () => {
-    const list = creations.list();
+    const [list, origins] = [await creations.listAsync(), store.originMap()];
     return list.map((c) => ({
       ...c,
       // an experience's songs build with its pinned engine: how that stands to the studio's
@@ -656,7 +682,7 @@ export async function buildApp(config: Config): Promise<{ app: FastifyInstance; 
             studioDate: studio.date,
           }
         : null,
-      pieces: c.pieces.map((p) => ({ ...p, project: store.findByOrigin(c.name, p.piece)?.id ?? null })),
+      pieces: c.pieces.map((p) => ({ ...p, project: origins.get(`${c.name}\0${p.piece}`) ?? null })),
     }));
   });
 
@@ -671,7 +697,7 @@ export async function buildApp(config: Config): Promise<{ app: FastifyInstance; 
   ): Promise<{ packs: PackChange; note: string } | null> => {
     const root = creations.experienceRoot(creation);
     if (!root) return null;
-    const title = creations.list().find((c) => c.name === creation)?.title ?? creation;
+    const title = (await creations.listAsync()).find((c) => c.name === creation)?.title ?? creation;
     const name = (id: string) => shippedMaps()?.cached(id)?.name ?? installedPack(packsDir, id)?.name ?? id;
     try {
       const packs = await syncPinnedPacks(root, {
@@ -844,7 +870,7 @@ export async function buildApp(config: Config): Promise<{ app: FastifyInstance; 
     // long recordings and a creation's renders are big (lossless, 32-bit float)
     { bodyLimit: 4 * 1024 ** 3 },
     async (req, reply) => {
-      if (!store.get(req.params.id)) return reply.code(404).send({ error: 'No such project' });
+      if (!store.exists(req.params.id)) return reply.code(404).send({ error: 'No such project' });
       const name = (req.query.name ?? 'audio.wav').slice(0, 120);
       const ext = (/\.[a-z0-9]{2,5}$/i.exec(name)?.[0] ?? '.wav').toLowerCase();
       if (!AUDIO_EXT[ext])
@@ -856,14 +882,14 @@ export async function buildApp(config: Config): Promise<{ app: FastifyInstance; 
         const upload = join(audioDir(req.params.id), `.${id}.upload${ext}`);
         try {
           await saveStream(req.body as NodeJS.ReadableStream, upload);
-          const wav = convertToWav(upload, join(audioDir(req.params.id), `${id}.wav`));
+          const wav = await convertToWavAsync(upload, join(audioDir(req.params.id), `${id}.wav`));
+          await rm(upload, { force: true });
           return reply.code(201).send({ id, name, seconds: wav.seconds, rate: wav.rate, channels: wav.channels });
         } catch (err) {
+          await rm(upload, { force: true });
           return reply
             .code(415)
             .send({ error: `${name} couldn't be read (${err instanceof Error ? err.message : String(err)})` });
-        } finally {
-          rmSync(upload, { force: true });
         }
       }
       const path = join(audioDir(req.params.id), `${id}${ext}`);
@@ -879,10 +905,23 @@ export async function buildApp(config: Config): Promise<{ app: FastifyInstance; 
   );
 
   app.get<{ Params: { id: string; file: string } }>('/api/projects/:id/files/:file', async (req, reply) => {
+    const file = req.params.file;
+    if (!/^aud_[a-z0-9]+$/.test(file)) return reply.code(404).send({ error: 'No such file' });
     const dir = audioDir(req.params.id);
-    if (!/^aud_[a-z0-9]+$/.test(req.params.file) || !existsSync(dir))
+    const wavPath = join(dir, `${file}.wav`);
+    try {
+      await access(wavPath);
+      return sendFile(reply, wavPath, 'audio/wav', 'private, max-age=31536000, immutable');
+    } catch {
+      // not a .wav (e.g. .mp3, .ogg, .m4a, or missing): fall back to async directory scan
+    }
+    let entries: string[];
+    try {
+      entries = await readdir(dir);
+    } catch {
       return reply.code(404).send({ error: 'No such file' });
-    const found = readdirSync(dir).find((f) => f.startsWith(`${req.params.file}.`));
+    }
+    const found = entries.find((f) => f.startsWith(`${file}.`));
     if (!found) return reply.code(404).send({ error: 'No such file' });
     const ext = found.slice(found.lastIndexOf('.'));
     return sendFile(

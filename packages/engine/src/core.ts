@@ -1316,6 +1316,9 @@ export class EngineCore implements Host {
         this.refreshed();
         break;
       }
+      case 'forgetImpulse':
+        this.impulses.delete(msg.key);
+        break;
       case 'forgetAudio':
         this.audio.delete(msg.key);
         break;
@@ -1354,6 +1357,9 @@ export class EngineCore implements Host {
             this.prepareLengthened(t.part.plans);
         break;
       }
+      case 'forgetPerformance':
+        this.perfData.delete(msg.key);
+        break;
       case 'inputs':
         for (const t of this.trackOrder) {
           const spec = msg.tracks.find((x) => x.num === t.num) ?? null;

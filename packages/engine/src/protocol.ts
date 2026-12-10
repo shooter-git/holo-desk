@@ -266,6 +266,8 @@ export type ToWorklet =
   | { type: 'forgetSampler'; key: string }
   /** A Space Designer's response, prepared (transferred). */
   | { type: 'impulse'; key: string; data: PreparedImpulse }
+  /** No Space Designer or Shimmer uses this response any more: its spectra are let go. */
+  | { type: 'forgetImpulse'; key: string }
   /** Audio for clips: one or two channels at the context's rate (transferred). */
   | { type: 'audio'; key: string; channels: Float32Array[] }
   | { type: 'forgetAudio'; key: string }
@@ -283,6 +285,8 @@ export type ToWorklet =
   | { type: 'plans'; num: number; plans: import('./parts.ts').PartPlans | null }
   /** Sample files of a Performance instrument (`pack/name`), by their index in its manifest. */
   | { type: 'performance'; key: string; samples: { index: number; left: Float32Array; right: Float32Array }[] }
+  /** No track plays this Performance instrument any more: its samples are let go. */
+  | { type: 'forgetPerformance'; key: string }
   /**
    * `sound`: the click's (engines before it play the beep); `audition`: one click now, to hear the
    * sound and level being chosen.

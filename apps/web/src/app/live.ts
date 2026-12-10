@@ -8,7 +8,6 @@ import { type ChannelPatch, formatBarBeat, newId, type Op, type Project, tickToS
 import { engine } from '../audio/engine.ts';
 import { midi } from '../audio/midi.ts';
 import { library, type PackSummary } from '../audio/samples.ts';
-import { inputLabel, instrumentLabel } from '../ui/Tracks.tsx';
 import {
   apply,
   applyJob,
@@ -50,8 +49,12 @@ import {
 } from './agent.ts';
 import { answerAgentRequest } from './agent-studio.ts';
 import { goTo } from './agent-view.ts';
+import { device, deviceKind } from './device.ts';
 import { PlayedMemory } from './played.ts';
 import { store, toast } from './store.ts';
+import { inputLabel, instrumentLabel } from './track-labels.ts';
+
+export { device, deviceKind } from './device.ts';
 
 // the modules that answer more of the agent's requests (each registers its own in agent-studio.ts),
 // each area's in its block
@@ -79,28 +82,6 @@ const played: { tick: number | null; status: number; d1: number; d2: number; por
 
 function send(msg: unknown): void {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(msg));
-}
-
-/** What kind of device this is, from the browser's own description. */
-function deviceKind(): 'phone' | 'tablet' | 'computer' {
-  const ua = navigator.userAgent;
-  return /iPhone|Android.+Mobile/.test(ua) ? 'phone' : /iPad|Android/.test(ua) ? 'tablet' : 'computer';
-}
-
-/** This device's name for the others: the one set in Settings › General, or the browser and kind. */
-export function device(): string {
-  const named = store.get().deviceName.trim();
-  if (named) return named;
-  const ua = navigator.userAgent;
-  const kind = deviceKind();
-  const browser = /Edg\//.test(ua)
-    ? 'Edge'
-    : /Firefox\//.test(ua)
-      ? 'Firefox'
-      : /Chrome\//.test(ua)
-        ? 'Chrome'
-        : 'Safari';
-  return `${browser} on a ${kind}`;
 }
 
 /**

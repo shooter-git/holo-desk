@@ -27,6 +27,27 @@ const fileUrl = (project: string, file: string) => `/api/projects/${project}/fil
 /** Where a file's peaks are kept in the device's cache (never fetched: no such address on the server). */
 const peaksUrl = (project: string, file: string) => `${fileUrl(project, file)}?peaks=1`;
 
+let cacheOwner: CacheStorage | null = null;
+let cachePromise: Promise<Cache | null> | null = null;
+
+function openCache(): Promise<Cache | null> {
+  if (!('caches' in globalThis) || !globalThis.caches) return Promise.resolve(null);
+  if (cacheOwner !== globalThis.caches || !cachePromise) {
+    cacheOwner = globalThis.caches;
+    cachePromise = globalThis.caches.open(CACHE).catch(() => {
+      if (cacheOwner === globalThis.caches) cachePromise = null;
+      return null;
+    });
+  }
+  return cachePromise;
+}
+
+function abortError(): Error {
+  const err = new Error('Aborted');
+  err.name = 'AbortError';
+  return err;
+}
+
 let worker: Worker | null = null;
 let jobs = 0;
 const waiting = new Map<number, { resolve: (c: Float32Array[]) => void; reject: (err: Error) => void }>();
@@ -96,35 +117,60 @@ const channelsOf = (b: AudioBuffer) => Array.from({ length: b.numberOfChannels }
  */
 const DECODING_AT_ONCE = 1000;
 
+interface TurnItem {
+  weight: number;
+  start: () => void;
+}
+
 /** Jobs as many at a time as their weights allow (one at least, whatever it weighs), in the order they came. */
 export class Turns {
   private running = 0;
   private weight = 0;
-  private readonly waiting: { weight: number; start: () => void }[] = [];
+  private readonly waiting: TurnItem[] = [];
   private readonly room: number;
   constructor(room: number) {
     this.room = room;
   }
-  run<T>(job: () => Promise<T>, weight = 1): Promise<T> {
+  run<T>(job: () => Promise<T>, weight = 1, signal?: AbortSignal): Promise<T> {
+    if (signal?.aborted) return Promise.reject(abortError());
     return new Promise<T>((resolve, reject) => {
-      const start = () => {
-        this.running++;
-        this.weight += weight;
-        (async () => job())()
-          .then(resolve, reject)
-          .finally(() => {
-            this.running--;
-            this.weight -= weight;
-            this.next();
-          });
+      let started = false;
+      const onAbort = () => {
+        if (started) return;
+        const idx = this.waiting.indexOf(item);
+        if (idx >= 0) this.waiting.splice(idx, 1);
+        reject(abortError());
+        this.next();
       };
-      this.waiting.push({ weight, start });
+      const item: TurnItem = {
+        weight,
+        start: () => {
+          started = true;
+          signal?.removeEventListener('abort', onAbort);
+          if (signal?.aborted) {
+            reject(abortError());
+            this.next();
+            return;
+          }
+          this.running++;
+          this.weight += weight;
+          (async () => job())()
+            .then(resolve, reject)
+            .finally(() => {
+              this.running--;
+              this.weight -= weight;
+              this.next();
+            });
+        },
+      };
+      if (signal) signal.addEventListener('abort', onAbort, { once: true });
+      this.waiting.push(item);
       this.next();
     });
   }
   private next(): void {
     while (this.waiting.length) {
-      const first = this.waiting[0] as { weight: number; start: () => void };
+      const first = this.waiting[0] as TurnItem;
       if (this.running > 0 && this.weight + first.weight > this.room) return;
       this.waiting.shift();
       first.start();
@@ -183,6 +229,8 @@ export class AudioFiles {
     string,
     { channels: Float32Array[]; sampleRate: number; timer: ReturnType<typeof setTimeout> }
   >();
+  private readonly projectControllers = new Map<string, AbortController>();
+  private readonly fileProject = new Map<string, string>();
   version = 0;
 
   subscribe(fn: () => void): () => void {
@@ -195,12 +243,54 @@ export class AudioFiles {
     for (const fn of this.listeners) fn();
   }
 
+  private signalFor(project: string): AbortSignal {
+    let ctrl = this.projectControllers.get(project);
+    if (!ctrl) {
+      ctrl = new AbortController();
+      this.projectControllers.set(project, ctrl);
+    }
+    return ctrl.signal;
+  }
+
+  /**
+   * Release RAM held for closed songs (`peaks`, `sizes`, `seeded` buffers) and immediately cancel
+   * any queued decode/fetch jobs belonging to projects other than `keepProjectId`.
+   */
+  prune(keepProjectId: string, keepFileIds?: Set<string>): void {
+    for (const [proj, ctrl] of this.projectControllers) {
+      if (proj === keepProjectId) continue;
+      this.projectControllers.delete(proj);
+      ctrl.abort();
+    }
+    const seedPrefix = `${keepProjectId}/`;
+    for (const [key, entry] of this.seeded) {
+      if (key.startsWith(seedPrefix)) continue;
+      clearTimeout(entry.timer);
+      this.seeded.delete(key);
+    }
+    if (keepFileIds) {
+      for (const id of this.peaks.keys()) if (!keepFileIds.has(id)) this.peaks.delete(id);
+      for (const id of this.sizes.keys()) if (!keepFileIds.has(id)) this.sizes.delete(id);
+      for (const id of this.pending) if (!keepFileIds.has(id)) this.pending.delete(id);
+      for (const id of this.fileProject.keys()) if (!keepFileIds.has(id)) this.fileProject.delete(id);
+    } else {
+      for (const [id, proj] of this.fileProject) {
+        if (proj === keepProjectId) continue;
+        this.fileProject.delete(id);
+        this.peaks.delete(id);
+        this.sizes.delete(id);
+        this.pending.delete(id);
+      }
+    }
+  }
+
   /**
    * Hand already-decoded PCM (and optionally precomputed peaks) directly to the store so the screen
    * draws immediately and the next `load()` at a matching sample rate skips CacheStorage and
    * `decodeAudioData()`.
    */
   seed(project: string, fileId: string, channels: Float32Array[], sampleRate: number, peaks?: Peaks): void {
+    this.fileProject.set(fileId, project);
     const p = peaks ?? computePeaks(channels, sampleRate);
     this.peaks.set(fileId, p);
     this.emit();
@@ -215,15 +305,19 @@ export class AudioFiles {
     this.seeded.set(key, { channels, sampleRate, timer });
   }
 
-  private async bytes(project: string, file: string): Promise<ArrayBuffer> {
+  private async bytes(project: string, file: string, signal?: AbortSignal): Promise<ArrayBuffer> {
+    if (signal?.aborted) throw abortError();
     const url = fileUrl(project, file);
-    const cache = 'caches' in globalThis ? await caches.open(CACHE).catch(() => null) : null;
+    const cache = await openCache();
+    if (signal?.aborted) throw abortError();
     let res = cache ? await cache.match(url) : undefined;
     if (!res) {
-      res = await fetch(url);
+      if (signal?.aborted) throw abortError();
+      res = await fetch(url, signal ? { signal } : undefined);
       if (!res.ok) throw new Error(`Missing audio file ${file}`);
       if (cache) await cache.put(url, res.clone()).catch(() => undefined);
     }
+    if (signal?.aborted) throw abortError();
     return res.arrayBuffer();
   }
 
@@ -261,15 +355,12 @@ export class AudioFiles {
       channels?: number;
     };
     if (!res.ok || !body.id) throw new Error(body.error ?? 'The upload failed');
-    if ('caches' in globalThis) {
-      const url = fileUrl(project, body.id);
-      void caches
-        .open(CACHE)
-        .then((cache) => cache.put(url, new Response(payload)))
-        .catch(() => {
-          // fetched again when needed
-        });
-    }
+    const url = fileUrl(project, body.id);
+    void openCache()
+      .then((cache) => cache?.put(url, new Response(payload)))
+      .catch(() => {
+        // fetched again when needed
+      });
     this.seed(project, body.id, channels, decoded.sampleRate);
     return {
       id: body.id,
@@ -290,15 +381,12 @@ export class AudioFiles {
     });
     const body = (await res.json()) as { id?: string; error?: string };
     if (!res.ok || !body.id) throw new Error(body.error ?? 'The recording couldn’t be saved');
-    if ('caches' in globalThis) {
-      const url = fileUrl(project, body.id);
-      void caches
-        .open(CACHE)
-        .then((cache) => cache.put(url, new Response(wav)))
-        .catch(() => {
-          // fetched again when needed
-        });
-    }
+    const url = fileUrl(project, body.id);
+    void openCache()
+      .then((cache) => cache?.put(url, new Response(wav)))
+      .catch(() => {
+        // fetched again when needed
+      });
     this.seed(project, body.id, channels, rate);
     return { id: body.id, name, seconds: (channels[0]?.length ?? 0) / rate, rate, channels: channels.length };
   }
@@ -309,21 +397,30 @@ export class AudioFiles {
    * engine has its copy). Its peaks are taken on the way, and kept on the device.
    */
   private decode(project: string, file: string, ctx: BaseAudioContext): Promise<AudioBuffer> {
-    const key = `${file}@${ctx.sampleRate}`;
+    const key = `${project}/${file}@${ctx.sampleRate}`;
     let job = this.decoding.get(key);
     if (!job) {
+      const signal = this.signalFor(project);
+      this.fileProject.set(file, project);
       // (a file of unknown length waits for the others and goes alone)
       job = this.turns
-        .run(async () => {
-          const decoded = await ctx.decodeAudioData(await this.bytes(project, file));
-          if (!this.peaks.has(file)) {
-            const peaks = computePeaks(channelsOf(decoded), decoded.sampleRate);
-            this.peaks.set(file, peaks);
-            this.emitSoon();
-            void this.keepPeaks(project, file, peaks);
-          }
-          return decoded;
-        }, this.sizes.get(file) ?? DECODING_AT_ONCE)
+        .run(
+          async () => {
+            const raw = await this.bytes(project, file, signal);
+            if (signal.aborted) throw abortError();
+            const decoded = await ctx.decodeAudioData(raw);
+            if (signal.aborted) throw abortError();
+            if (!this.peaks.has(file)) {
+              const peaks = computePeaks(channelsOf(decoded), decoded.sampleRate);
+              this.peaks.set(file, peaks);
+              this.emitSoon();
+              void this.keepPeaks(project, file, peaks);
+            }
+            return decoded;
+          },
+          this.sizes.get(file) ?? DECODING_AT_ONCE,
+          signal,
+        )
         .finally(() => this.decoding.delete(key));
       this.decoding.set(key, job);
     }
@@ -389,6 +486,7 @@ export class AudioFiles {
    */
   ensurePeaks(project: string, file: string, ctx?: BaseAudioContext): void {
     if (this.peaks.has(file) || this.pending.has(file)) return;
+    this.fileProject.set(file, project);
     this.pending.add(file);
     void this.keptPeaks(project, file)
       .then(async (kept) => {
@@ -407,9 +505,10 @@ export class AudioFiles {
   private pending = new Set<string>();
 
   private async keptPeaks(project: string, file: string): Promise<Peaks | null> {
-    if (!('caches' in globalThis)) return null;
+    const cache = await openCache();
+    if (!cache) return null;
     try {
-      const res = await (await caches.open(CACHE)).match(peaksUrl(project, file));
+      const res = await cache.match(peaksUrl(project, file));
       return res ? peaksFromBytes(await res.arrayBuffer()) : null;
     } catch {
       return null;
@@ -417,9 +516,10 @@ export class AudioFiles {
   }
 
   private async keepPeaks(project: string, file: string, peaks: Peaks): Promise<void> {
-    if (!('caches' in globalThis)) return;
+    const cache = await openCache();
+    if (!cache) return;
     try {
-      await (await caches.open(CACHE)).put(peaksUrl(project, file), new Response(peaksToBytes(peaks)));
+      await cache.put(peaksUrl(project, file), new Response(peaksToBytes(peaks)));
     } catch {
       // taken from the file again next time
     }

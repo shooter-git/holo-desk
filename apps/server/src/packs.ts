@@ -3,8 +3,10 @@
  * instruments (every sample's key and velocity range, true pitch, level and loop) and the sample
  * files under its root.
  */
+import { createHash } from 'node:crypto';
 import { type Dirent, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, normalize, resolve, sep } from 'node:path';
+import { readdir, readFile, stat } from 'node:fs/promises';
+import { join, resolve, sep } from 'node:path';
 import type { PackSound, SampleMic } from '@holo/session';
 
 export interface Zone {
@@ -88,16 +90,189 @@ export interface Pack {
   sounds?: PackSound[];
 }
 
+export interface CachedPayload {
+  json: string;
+  etag: string;
+}
+
 interface Loaded {
   pack: Pack;
   dir: string;
   root: string;
   /** Its folder's size on disk. */
   bytes: number;
+  /** Relative POSIX paths of every file inside `root`, for O(1) lookup with zero syscalls. */
+  files: Set<string>;
+  /** Instruments keyed by name, for O(1) lookup. */
+  instruments: Map<string, PackInstrument>;
+  /** Pre-serialized JSON + weak ETag per instrument name. */
+  instrumentPayloads: Map<string, CachedPayload>;
+}
+
+interface WalkResult {
+  bytes: number;
+  fileSizes: Map<string, number>;
+  files: Set<string>;
+}
+
+function makePayload(value: unknown): CachedPayload {
+  const json = JSON.stringify(value);
+  const etag = `W/"${createHash('sha256').update(json).digest('base64url').slice(0, 16)}"`;
+  return { json, etag };
+}
+
+function pathPrefix(dir: string): string {
+  return dir.endsWith(sep) ? dir : dir + sep;
+}
+
+function isInside(path: string, dir: string): boolean {
+  return path === dir || path.startsWith(pathPrefix(dir));
+}
+
+function walkDirSync(dir: string, root: string | null): WalkResult {
+  const seen = new Set<string>();
+  const fileSizes = new Map<string, number>();
+  const files = new Set<string>();
+  const rootPrefix = root ? pathPrefix(root) : null;
+  let bytes = 0;
+
+  const recordFile = (absPath: string, size: number, dev: number, ino: number, countBytes: boolean) => {
+    fileSizes.set(absPath, size);
+    if (rootPrefix && absPath.startsWith(rootPrefix)) {
+      files.add(absPath.slice(rootPrefix.length).split(sep).join('/'));
+    }
+    if (countBytes) {
+      const key = `${dev}:${ino}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        bytes += size;
+      }
+    }
+  };
+
+  const walk = (d: string, countBytes: boolean) => {
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(d, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      const path = join(d, e.name);
+      if (e.isDirectory()) {
+        walk(path, countBytes);
+      } else if (e.isFile()) {
+        try {
+          const st = statSync(path);
+          recordFile(path, st.size, st.dev, st.ino, countBytes);
+        } catch {
+          // disappeared during scan
+        }
+      } else if (e.isSymbolicLink()) {
+        try {
+          const st = statSync(path);
+          if (st.isFile()) recordFile(path, st.size, st.dev, st.ino, false);
+        } catch {
+          // broken symlink
+        }
+      }
+    }
+  };
+
+  walk(dir, true);
+  if (root && !isInside(root, dir)) walk(root, false);
+  return { bytes, fileSizes, files };
+}
+
+async function walkDirAsync(dir: string, root: string | null): Promise<WalkResult> {
+  const seen = new Set<string>();
+  const fileSizes = new Map<string, number>();
+  const files = new Set<string>();
+  const rootPrefix = root ? pathPrefix(root) : null;
+  let bytes = 0;
+
+  const recordFile = (absPath: string, size: number, dev: number, ino: number, countBytes: boolean) => {
+    fileSizes.set(absPath, size);
+    if (rootPrefix && absPath.startsWith(rootPrefix)) {
+      files.add(absPath.slice(rootPrefix.length).split(sep).join('/'));
+    }
+    if (countBytes) {
+      const key = `${dev}:${ino}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        bytes += size;
+      }
+    }
+  };
+
+  const walk = async (d: string, countBytes: boolean): Promise<void> => {
+    let entries: Dirent[];
+    try {
+      entries = await readdir(d, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      const path = join(d, e.name);
+      if (e.isDirectory()) {
+        await walk(path, countBytes);
+      } else if (e.isFile()) {
+        try {
+          const st = await stat(path);
+          recordFile(path, st.size, st.dev, st.ino, countBytes);
+        } catch {
+          // disappeared during scan
+        }
+      } else if (e.isSymbolicLink()) {
+        try {
+          const st = await stat(path);
+          if (st.isFile()) recordFile(path, st.size, st.dev, st.ino, false);
+        } catch {
+          // broken symlink
+        }
+      }
+    }
+  };
+
+  await walk(dir, true);
+  if (root && !isInside(root, dir)) await walk(root, false);
+  return { bytes, fileSizes, files };
+}
+
+function buildLoaded(pack: Pack, dir: string, root: string, walked: WalkResult): Loaded {
+  // a palette may have no instruments of its own
+  pack.instruments ??= [];
+  const instruments = new Map<string, PackInstrument>();
+  const instrumentPayloads = new Map<string, CachedPayload>();
+  // a pack's size on disk, per instrument, deduplicated across shared zones
+  for (const inst of pack.instruments) {
+    const counted = new Set<string>();
+    let bytes = 0;
+    for (const z of inst.zones) {
+      const abs = resolve(root, z.file.replace(/\\/g, '/'));
+      if (counted.has(abs)) continue;
+      counted.add(abs);
+      const size = walked.fileSizes.get(abs);
+      if (size !== undefined) bytes += size;
+    }
+    inst.size = Math.round((bytes / 1048576) * 10) / 10;
+    instruments.set(inst.name, inst);
+    instrumentPayloads.set(inst.name, makePayload({ pack: pack.id, ...inst }));
+  }
+  return {
+    pack,
+    dir,
+    root,
+    bytes: walked.bytes,
+    files: walked.files,
+    instruments,
+    instrumentPayloads,
+  };
 }
 
 export class Packs {
   private packs = new Map<string, Loaded>();
+  private cachedSummaries: CachedPayload = makePayload([]);
 
   private readonly dir: string;
   constructor(dir: string) {
@@ -106,36 +281,59 @@ export class Packs {
   }
 
   scan(): void {
-    this.packs.clear();
-    if (!existsSync(this.dir)) return;
-    for (const entry of readdirSync(this.dir, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
-      const dir = join(this.dir, entry.name);
-      const file = join(dir, 'holo-pack.json');
-      if (!existsSync(file)) continue;
-      try {
-        const pack = JSON.parse(readFileSync(file, 'utf8')) as Pack;
-        // a palette may have no instruments of its own
-        pack.instruments ??= [];
-        const root = resolve(dir, pack.root || 'samples');
-        // a pack's size on disk, per instrument, for the library to show
-        for (const inst of pack.instruments) {
-          let bytes = 0;
-          for (const z of inst.zones) {
-            try {
-              bytes += statSync(join(root, z.file)).size;
-            } catch {
-              // a missing file shows up when it's loaded
-            }
-          }
-          inst.size = Math.round((bytes / 1048576) * 10) / 10;
+    const next = new Map<string, Loaded>();
+    if (existsSync(this.dir)) {
+      for (const entry of readdirSync(this.dir, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const dir = resolve(this.dir, entry.name);
+        const file = join(dir, 'holo-pack.json');
+        if (!existsSync(file)) continue;
+        try {
+          const pack = JSON.parse(readFileSync(file, 'utf8')) as Pack;
+          const root = resolve(dir, pack.root || 'samples');
+          const walked = walkDirSync(dir, root);
+          next.set(pack.id, buildLoaded(pack, dir, root, walked));
+        } catch (err) {
+          console.error(`Skipping pack ${entry.name}: ${err instanceof Error ? err.message : String(err)}`);
         }
-        // the whole folder (what removing it frees)
-        this.packs.set(pack.id, { pack, dir, root, bytes: folderBytes(dir) });
+      }
+    }
+    this.packs = next;
+    this.cachedSummaries = makePayload(this.summaries());
+  }
+
+  /** Non-blocking rescan using fs.promises; swaps the catalog atomically once ready. */
+  async scanAsync(): Promise<void> {
+    const next = new Map<string, Loaded>();
+    let entries: Dirent[];
+    try {
+      entries = await readdir(this.dir, { withFileTypes: true });
+    } catch {
+      this.packs = next;
+      this.cachedSummaries = makePayload([]);
+      return;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const dir = resolve(this.dir, entry.name);
+      const file = join(dir, 'holo-pack.json');
+      let raw: string;
+      try {
+        raw = await readFile(file, 'utf8');
+      } catch {
+        continue;
+      }
+      try {
+        const pack = JSON.parse(raw) as Pack;
+        const root = resolve(dir, pack.root || 'samples');
+        const walked = await walkDirAsync(dir, root);
+        next.set(pack.id, buildLoaded(pack, dir, root, walked));
       } catch (err) {
         console.error(`Skipping pack ${entry.name}: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
+    this.packs = next;
+    this.cachedSummaries = makePayload(this.summaries());
   }
 
   summaries() {
@@ -169,6 +367,11 @@ export class Packs {
     }));
   }
 
+  /** Pre-serialized JSON and weak ETag for GET /api/packs, invalidated on scan(). */
+  summariesPayload(): CachedPayload {
+    return this.cachedSummaries;
+  }
+
   /** The path of an impulse response file, only if it's inside the pack's root. */
   impulse(packId: string, name: string): string | null {
     const found = this.packs.get(packId)?.pack.impulses?.find((i) => i.name === name);
@@ -177,44 +380,29 @@ export class Packs {
 
   instrument(packId: string, name: string) {
     const loaded = this.packs.get(packId);
-    const inst = loaded?.pack.instruments.find((i) => i.name === name);
+    const inst = loaded?.instruments.get(name);
     if (!loaded || !inst) return null;
     return { pack: packId, ...inst };
   }
 
-  /** The path of a sample file, only if it really is inside the pack's root. */
+  /** Pre-serialized JSON and weak ETag for GET /api/packs/:pack/instruments/:name. */
+  instrumentPayload(packId: string, name: string): CachedPayload | null {
+    return this.packs.get(packId)?.instrumentPayloads.get(name) ?? null;
+  }
+
+  /** The path of a sample file, validated in O(1) against the scanned file set with zero syscalls. */
   file(packId: string, rel: string): string | null {
     const loaded = this.packs.get(packId);
-    if (!loaded) return null;
-    const path = normalize(join(loaded.root, rel));
-    if (!path.startsWith(loaded.root + sep)) return null;
-    return existsSync(path) && statSync(path).isFile() ? path : null;
+    if (!loaded || !rel) return null;
+    const path = resolve(loaded.root, rel.replace(/\\/g, '/'));
+    const prefix = pathPrefix(loaded.root);
+    if (!path.startsWith(prefix)) return null;
+    const key = path.slice(prefix.length).split(sep).join('/');
+    return loaded.files.has(key) ? path : null;
   }
 }
 
 /** The bytes a folder's files take (each file once, however many links it has here). */
 export function folderBytes(dir: string): number {
-  const seen = new Set<string>();
-  let total = 0;
-  const walk = (d: string) => {
-    let entries: Dirent[];
-    try {
-      entries = readdirSync(d, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const e of entries) {
-      const path = join(d, e.name);
-      if (e.isDirectory()) walk(path);
-      else if (e.isFile()) {
-        const st = statSync(path);
-        const key = `${st.dev}:${st.ino}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        total += st.size;
-      }
-    }
-  };
-  walk(dir);
-  return total;
+  return walkDirSync(resolve(dir), null).bytes;
 }

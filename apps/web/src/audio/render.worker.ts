@@ -19,8 +19,28 @@ interface Job {
 const SAMPLES = 'holo-samples-v1';
 const AUDIO = 'holo-audio-v1';
 
+let cacheOwner: CacheStorage | null = null;
+const openCaches = new Map<string, Promise<Cache | null>>();
+
+function openCache(name: string): Promise<Cache | null> {
+  if (!('caches' in globalThis) || !globalThis.caches) return Promise.resolve(null);
+  if (cacheOwner !== globalThis.caches) {
+    cacheOwner = globalThis.caches;
+    openCaches.clear();
+  }
+  let p = openCaches.get(name);
+  if (!p) {
+    p = globalThis.caches.open(name).catch(() => {
+      if (openCaches.get(name) === p) openCaches.delete(name);
+      return null;
+    });
+    openCaches.set(name, p);
+  }
+  return p;
+}
+
 async function cached(cacheName: string, url: string): Promise<Uint8Array> {
-  const cache = await caches.open(cacheName).catch(() => null);
+  const cache = await openCache(cacheName);
   let res = cache ? await cache.match(url) : undefined;
   if (!res) {
     res = await fetch(url);

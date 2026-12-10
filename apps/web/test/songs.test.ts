@@ -136,4 +136,48 @@ describe('the Songs dialog', () => {
     expect(engineBadge('X', engine('newer'))?.detail).toMatch(/Rebuild the studio \(pnpm up\)/);
     expect(engineBadge('X', engine('different'))?.text).toBe('Builds with engine 0.1.0+1111111');
   });
+
+  it('handles large song and creation lists accurately and fast', () => {
+    const rows: ProjectRow[] = [];
+    const creations: Creation[] = [];
+    for (let c = 0; c < 40; c++) {
+      const pieces: Creation['pieces'] = [];
+      for (let p = 0; p < 15; p++) {
+        const open = p < 5;
+        const pid = open ? `p-${c}-${p}` : null;
+        if (pid) {
+          rows.push(
+            row(pid, `Song ${c}-${p}`, `2026-10-${String((p % 28) + 1).padStart(2, '0')}T10:00:00Z`, `exp-${c}`),
+          );
+        }
+        pieces.push({ piece: `piece-${p}`, title: `Piece ${p}`, modified: '', tracks: 2, edited: 0, project: pid });
+      }
+      creations.push(creation(`exp-${c}`, `Experience ${String(c).padStart(2, '0')}`, pieces, null));
+    }
+    for (let i = 0; i < 300; i++) {
+      rows.push(
+        row(`own-${i}`, `Track ${i}`, `2026-11-${String((i % 28) + 1).padStart(2, '0')}T12:00:00Z`, null, {
+          artist: i % 3 === 0 ? undefined : `Artist ${i % 12}`,
+          album: i % 4 === 0 ? undefined : `Album ${i % 20}`,
+        }),
+      );
+    }
+
+    const t0 = performance.now();
+    const groups = groupSongs(rows, creations);
+    const elapsed = performance.now() - t0;
+
+    // Each creation had 5 open pieces and 10 unopened pieces
+    const exp0 = groups.find((g) => g.key === 'exp-0');
+    expect(exp0?.songs).toHaveLength(5);
+    expect(exp0?.pieces).toHaveLength(10);
+    expect(exp0?.pieces.every((p) => p.project === null)).toBe(true);
+    // Creatons with no songs in the studio come after ones with songs, ordered by title
+    const emptyFirst = creation('z-empty', 'Zeta Empty', [], null);
+    const emptySecond = creation('a-empty', 'Alpha Empty', [], null);
+    const withEmpty = groupSongs(rows.slice(0, 1), [emptyFirst, emptySecond]);
+    const emptyTitles = withEmpty.filter((g) => g.kind === 'creation' && g.songs.length === 0).map((g) => g.title);
+    expect(emptyTitles).toEqual(['Alpha Empty', 'Zeta Empty']);
+    expect(elapsed).toBeLessThan(200);
+  });
 });

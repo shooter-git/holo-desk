@@ -8,6 +8,7 @@
  */
 import {
   copyFileSync,
+  type Dirent,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -17,6 +18,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { join, normalize, sep } from 'node:path';
 import { audioFolder, type PinnedEngine, slug } from '@holo/music';
 import { formatJson, type Project, parseProject } from '@holo/session';
@@ -57,7 +59,42 @@ interface Found {
   sessions: string;
 }
 
+interface PieceSummary {
+  title: string;
+  modified: string;
+  tracks: number;
+  edited: number;
+}
+
+interface CachedPiece {
+  mtimeMs: number;
+  size: number;
+  summary: PieceSummary;
+}
+
 const NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const MAX_PIECE_CACHE = 4096;
+
+/** Per-file `.holo.json` summary cache validated by `(mtimeMs, size)`. */
+const pieceCache = new Map<string, CachedPiece>();
+
+function cachePiece(file: string, entry: CachedPiece): void {
+  if (pieceCache.size >= MAX_PIECE_CACHE && !pieceCache.has(file)) {
+    const oldest = pieceCache.keys().next().value;
+    if (oldest !== undefined) pieceCache.delete(oldest);
+  }
+  pieceCache.set(file, entry);
+}
+
+function summarizeProject(raw: string, mtime: Date): PieceSummary {
+  const project = parseProject(JSON.parse(raw));
+  return {
+    title: project.title,
+    modified: mtime.toISOString(),
+    tracks: project.tracks.length,
+    edited: project.tracks.filter((t) => t.origin?.edited).length,
+  };
+}
 
 export class Creations {
   private readonly dir: string | null;
@@ -86,6 +123,32 @@ export class Creations {
     return out;
   }
 
+  private async allAsync(): Promise<Found[]> {
+    if (!this.dir) return [];
+    let entries: Dirent[];
+    try {
+      entries = await readdir(this.dir, { withFileTypes: true });
+    } catch {
+      return [];
+    }
+    const out: Found[] = [];
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+      const root = join(this.dir, entry.name);
+      const file = join(root, 'holo.creation.json');
+      try {
+        const manifest = JSON.parse(await readFile(file, 'utf8')) as CreationManifest;
+        if (manifest.format !== 'holo-creation' || !NAME.test(manifest.name)) continue;
+        const sessions = normalize(join(root, manifest.sessions));
+        if (!sessions.startsWith(root + sep)) continue;
+        out.push({ manifest, root, sessions });
+      } catch {
+        // missing or not readable: not listed
+      }
+    }
+    return out;
+  }
+
   private find(name: string): Found | null {
     return this.all().find((c) => c.manifest.name === name) ?? null;
   }
@@ -102,20 +165,67 @@ export class Creations {
     }));
   }
 
+  async listAsync() {
+    const found = await this.allAsync();
+    return Promise.all(
+      found.map(async ({ manifest, sessions }) => ({
+        name: manifest.name,
+        title: manifest.title,
+        exportHelp: manifest.exportHelp ?? null,
+        renderHelp: manifest.renderHelp ?? null,
+        canRender: Array.isArray(manifest.render?.command) && typeof manifest.render?.output === 'string',
+        engine: manifest.engine ?? null,
+        pieces: await this.piecesAsync(sessions),
+      })),
+    );
+  }
+
   private pieces(dir: string): Piece[] {
     if (!existsSync(dir)) return [];
     const out: Piece[] = [];
     for (const f of readdirSync(dir)) {
       if (!f.endsWith('.holo.json')) continue;
+      const file = join(dir, f);
       try {
-        const project = parseProject(JSON.parse(readFileSync(join(dir, f), 'utf8')));
-        out.push({
-          piece: f.slice(0, -'.holo.json'.length),
-          title: project.title,
-          modified: statSync(join(dir, f)).mtime.toISOString(),
-          tracks: project.tracks.length,
-          edited: project.tracks.filter((t) => t.origin?.edited).length,
-        });
+        const st = statSync(file);
+        const cached = pieceCache.get(file);
+        let summary: PieceSummary;
+        if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+          summary = cached.summary;
+        } else {
+          summary = summarizeProject(readFileSync(file, 'utf8'), st.mtime);
+          cachePiece(file, { mtimeMs: st.mtimeMs, size: st.size, summary });
+        }
+        out.push({ piece: f.slice(0, -'.holo.json'.length), ...summary });
+      } catch {
+        // a broken file isn't offered
+      }
+    }
+    return out.sort((a, b) => a.piece.localeCompare(b.piece));
+  }
+
+  private async piecesAsync(dir: string): Promise<Piece[]> {
+    let names: string[];
+    try {
+      names = await readdir(dir);
+    } catch {
+      return [];
+    }
+    const out: Piece[] = [];
+    for (const f of names) {
+      if (!f.endsWith('.holo.json')) continue;
+      const file = join(dir, f);
+      try {
+        const st = await stat(file);
+        const cached = pieceCache.get(file);
+        let summary: PieceSummary;
+        if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+          summary = cached.summary;
+        } else {
+          summary = summarizeProject(await readFile(file, 'utf8'), st.mtime);
+          cachePiece(file, { mtimeMs: st.mtimeMs, size: st.size, summary });
+        }
+        out.push({ piece: f.slice(0, -'.holo.json'.length), ...summary });
       } catch {
         // a broken file isn't offered
       }
@@ -175,6 +285,7 @@ export class Creations {
     const tmp = `${file}.tmp`;
     writeFileSync(tmp, sessionText(project));
     renameSync(tmp, file);
+    pieceCache.delete(file);
     if (audioDir) this.writeAudio(c.sessions, origin.piece, project, audioDir);
     return `${c.manifest.sessions}/${origin.piece}.holo.json`;
   }

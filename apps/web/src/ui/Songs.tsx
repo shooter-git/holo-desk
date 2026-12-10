@@ -3,7 +3,7 @@
  * with the engine each experience builds with; and a search across them all.
  */
 import { Disc3, FileMusic, FolderOpen, History, Pencil, Plus, Search, Trash2 } from 'lucide-react';
-import { type KeyboardEvent, useState } from 'react';
+import { type KeyboardEvent, useMemo, useState } from 'react';
 import { openPiece, openProject, renameSong } from '../app/actions.ts';
 import { api, type Creation, type ProjectRow } from '../app/api.ts';
 import { engineBadge, groupSongs, type SongGroup, searchSongs, songDetailNames } from '../app/songs.ts';
@@ -45,9 +45,10 @@ export function SongGroups({
   const [describing, setDescribing] = useState<string | null>(null);
   const [artist, setArtist] = useState('');
   const [album, setAlbum] = useState('');
+  const allGroups = useMemo(() => (rows ? groupSongs(rows, creations) : []), [rows, creations]);
+  const groups = useMemo(() => searchSongs(allGroups, query), [allGroups, query]);
+  const names = useMemo(() => (rows ? songDetailNames(rows) : { artists: [], albums: [] }), [rows]);
   if (rows === null) return <div className="list-item muted">Loading…</div>;
-  const groups = searchSongs(groupSongs(rows, creations), query);
-  const names = songDetailNames(rows);
   // a new song for a creation is written into its folder; one for an album is by its artist, on it
   const newSong = async (g: SongGroup) => {
     const name = title.trim();

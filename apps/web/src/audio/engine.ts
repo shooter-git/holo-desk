@@ -79,7 +79,7 @@ import { engineRate } from './engine-rate.ts';
 import { audioFiles, type Peaks } from './files.ts';
 import ImpulseWorker from './impulse.worker.ts?worker';
 import { OnceAFrame } from './once-a-frame.ts';
-import { instrumentManifest, sampleFile } from './pack-files.ts';
+import { instrumentManifest, isAbortError, sampleFile } from './pack-files.ts';
 import { TakeRecorder } from './recorder.ts';
 import processorUrl from './worklet/processor.ts?worker&url';
 
@@ -100,8 +100,12 @@ async function openContext(hint: AudioContextLatencyCategory | number, song?: nu
   }
 }
 
-/** How long an instrument no track plays keeps its samples (an undo often brings it back). */
+/** How long an unused sampler, impulse or performance instrument stays cached in RAM (undo grace). */
 const FORGET_AFTER = 30_000;
+/** How long idle impulse workers stay alive after finishing all pending jobs before terminating. */
+const IMPULSE_IDLE_MS = 25_000;
+/** Maximum concurrent sample file fetches/decodes for a Performance part. */
+const PERF_LOAD_CONCURRENCY = 4;
 
 /** The audio thread's and the workers' scripts into the browser's cache, so the Start click doesn't wait for them. */
 export function warmEngine(): void {
@@ -208,16 +212,25 @@ export class AudioEngine {
   private unusedTimer: ReturnType<typeof setTimeout> | null = null;
   private restartListeners = new Set<(keys: string[]) => void>();
   private forgetListeners = new Set<(keys: string[]) => void>();
+  private usedSamplersListeners = new Set<(wanted: Set<string>) => void>();
   private errorListeners = new Set<(message: string) => void>();
   latencyMode: LatencyMode = 'balanced';
   private lowLatency = true;
   /** The sound device to play through ('' = the system's default). */
   private output = '';
   private idleTick = 0;
+  /** Last project id synced for clip audio (prunes peaks/sizes and cancels queued decodes on switch). */
+  private audioProject: string | null = null;
   /** Clip audio the audio thread has (or is being given), by key. */
   private audioSent = new Set<string>();
   /** Space Designer responses the audio thread has (or is being given), by key. */
   private impulsesSent = new Set<string>();
+  private usedImpulses = new Set<string>();
+  private unusedImpulses = new Map<string, number>();
+  private unusedImpulseTimer: ReturnType<typeof setTimeout> | null = null;
+  private usedPerfs = new Set<string>();
+  private unusedPerfs = new Map<string, number>();
+  private unusedPerfTimer: ReturnType<typeof setTimeout> | null = null;
   private sentInputs = '';
   /** The track list the inputs were last worked out from. */
   private inputTracks: Project['tracks'] | null = null;
@@ -353,6 +366,14 @@ export class AudioEngine {
     this.sentMix = null;
     this.audioSent.clear();
     this.impulsesSent.clear();
+    this.usedImpulses.clear();
+    this.unusedImpulses.clear();
+    if (this.unusedImpulseTimer) clearTimeout(this.unusedImpulseTimer);
+    this.unusedImpulseTimer = null;
+    this.usedPerfs.clear();
+    this.unusedPerfs.clear();
+    if (this.unusedPerfTimer) clearTimeout(this.unusedPerfTimer);
+    this.unusedPerfTimer = null;
     this.capturePoolWarmed = false;
     this.closeInput();
     // a new audio thread needs its samples again: those in shared memory are handed over as they
@@ -381,9 +402,17 @@ export class AudioEngine {
     this.onVisibilityChange = null;
     if (this.aheadTimer) clearInterval(this.aheadTimer);
     this.aheadTimer = null;
+    if (this.unusedTimer) clearTimeout(this.unusedTimer);
+    this.unusedTimer = null;
+    if (this.unusedImpulseTimer) clearTimeout(this.unusedImpulseTimer);
+    this.unusedImpulseTimer = null;
+    if (this.unusedPerfTimer) clearTimeout(this.unusedPerfTimer);
+    this.unusedPerfTimer = null;
+    if (this.impulseIdleTimer) clearTimeout(this.impulseIdleTimer);
+    this.impulseIdleTimer = null;
     this.ahead?.close();
     this.ahead = null;
-    for (const w of this.impulseWorkers) w.terminate();
+    for (const w of this.impulseWorkers) w.worker.terminate();
     this.impulseWorkers = [];
     this.impulseTurn = 0;
     for (const take of this.takes.values()) take.recorder?.dispose();
@@ -636,6 +665,7 @@ export class AudioEngine {
             }
             this.pruneSamplers(graph);
           }
+          this.prunePerformances(project);
           this.syncAudio(project);
           this.syncImpulses(project);
         }
@@ -728,14 +758,23 @@ export class AudioEngine {
       if (plans?.kind === 'performance' && perf && inst.type === 'performance') {
         const sent = this.perfSent.get(plans.key) ?? new Set<number>();
         this.perfSent.set(plans.key, sent);
+        if (this.usedPerfs.has(plans.key)) this.unusedPerfs.delete(plans.key);
+        else this.markUnusedPerf(plans.key);
         const wanted = partSamples(plans).filter((i) => !sent.has(i));
-        const samples = await Promise.all(
-          wanted.map(async (index) => {
+        const samples: { index: number; left: Float32Array; right: Float32Array }[] = new Array(wanted.length);
+        let next = 0;
+        const worker = async () => {
+          while (next < wanted.length) {
+            if (!current()) return;
+            const pos = next++;
+            const index = wanted[pos] as number;
             const [left, right] = await sampleFile(inst.pack, perf?.files[index] as string, ctx);
+            if (!current()) return;
             const l = this.share(left);
-            return { index, left: l, right: right === left ? l : this.share(right) };
-          }),
-        );
+            samples[pos] = { index, left: l, right: right === left ? l : this.share(right) };
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(PERF_LOAD_CONCURRENCY, wanted.length) }, worker));
         if (!current()) return;
         for (const x of samples) sent.add(x.index);
         if (samples.length)
@@ -771,6 +810,13 @@ export class AudioEngine {
     const ctx = this.ctx;
     if (!ctx) return;
     const wanted = songClips(project);
+    if (this.audioProject !== null && this.audioProject !== project.id) {
+      const keepFileIds = new Set<string>();
+      for (const f of project.files ?? []) keepFileIds.add(f.id);
+      for (const clip of wanted) keepFileIds.add(clip.file);
+      audioFiles.prune(project.id, keepFileIds);
+    }
+    this.audioProject = project.id;
     audioFiles.know(project.files ?? []);
     const keys = new Set(wanted.map(clipKey));
     for (const key of this.audioSent) {
@@ -788,14 +834,11 @@ export class AudioEngine {
           // still wanted, and still the same audio thread?
           if (this.ctx !== ctx || !this.audioSent.has(key)) return;
           if (this.ahead) this.post({ type: 'audio', key, channels: channels.map(toShared) });
-          else
-            this.post(
-              { type: 'audio', key, channels },
-              channels.map((c) => c.buffer as ArrayBuffer),
-            );
+          else this.post({ type: 'audio', key, channels }, transferable(channels));
         })
         .catch((err: unknown) => {
           this.audioSent.delete(key);
+          if (isAbortError(err)) return;
           for (const fn of this.errorListeners) fn(err instanceof Error ? err.message : String(err));
         });
     }
@@ -805,40 +848,163 @@ export class AudioEngine {
   private syncImpulses(project: Project): void {
     const ctx = this.ctx;
     if (!ctx) return;
-    for (const { key, source } of songImpulses(project, ctx.sampleRate)) {
+    const wanted = songImpulses(project, ctx.sampleRate);
+    const used = new Set<string>();
+    for (const { key, source } of wanted) {
+      used.add(key);
+      this.unusedImpulses.delete(key);
       if (this.impulsesSent.has(key)) continue;
       this.impulsesSent.add(key);
-      this.impulseMaker().postMessage({ key, source, rate: ctx.sampleRate, engine: STUDIO_ENGINE });
+      if (this.impulseIdleTimer) {
+        clearTimeout(this.impulseIdleTimer);
+        this.impulseIdleTimer = null;
+      }
+      const slot = this.impulseMaker();
+      slot.pending++;
+      slot.worker.postMessage({
+        key,
+        source,
+        rate: ctx.sampleRate,
+        engine: STUDIO_ENGINE,
+        shared: this.ahead !== null,
+      });
     }
+    this.usedImpulses = used;
+    for (const key of this.impulsesSent) {
+      if (!used.has(key)) this.markUnusedImpulse(key);
+    }
+  }
+
+  private markUnusedImpulse(key: string): void {
+    if (!this.unusedImpulses.has(key)) this.unusedImpulses.set(key, Date.now());
+    this.scheduleForgetImpulse();
+  }
+
+  private scheduleForgetImpulse(): void {
+    if (this.unusedImpulseTimer || !this.unusedImpulses.size) return;
+    const due = Math.min(...this.unusedImpulses.values()) + FORGET_AFTER - Date.now();
+    this.unusedImpulseTimer = setTimeout(
+      () => {
+        this.unusedImpulseTimer = null;
+        this.forgetUnusedImpulses();
+      },
+      Math.max(0, due),
+    );
+  }
+
+  private forgetUnusedImpulses(): void {
+    const now = Date.now();
+    for (const [key, since] of this.unusedImpulses) {
+      if (now - since < FORGET_AFTER) continue;
+      this.unusedImpulses.delete(key);
+      if (this.usedImpulses.has(key)) continue;
+      if (!this.impulsesSent.delete(key)) continue;
+      this.post({ type: 'forgetImpulse', key });
+    }
+    this.scheduleForgetImpulse();
+  }
+
+  /** Performance instruments no track plays are let go after a grace, in every thread. */
+  private prunePerformances(project: Project): void {
+    const used = new Set<string>();
+    for (const t of project.tracks) {
+      if (t.instrument.type === 'performance') used.add(`${t.instrument.pack}/${t.instrument.name}`);
+    }
+    this.usedPerfs = used;
+    for (const key of this.perfSent.keys()) {
+      if (used.has(key)) this.unusedPerfs.delete(key);
+      else this.markUnusedPerf(key);
+    }
+  }
+
+  private markUnusedPerf(key: string): void {
+    if (!this.unusedPerfs.has(key)) this.unusedPerfs.set(key, Date.now());
+    this.scheduleForgetPerf();
+  }
+
+  private scheduleForgetPerf(): void {
+    if (this.unusedPerfTimer || !this.unusedPerfs.size) return;
+    const due = Math.min(...this.unusedPerfs.values()) + FORGET_AFTER - Date.now();
+    this.unusedPerfTimer = setTimeout(
+      () => {
+        this.unusedPerfTimer = null;
+        this.forgetUnusedPerfs();
+      },
+      Math.max(0, due),
+    );
+  }
+
+  private forgetUnusedPerfs(): void {
+    const now = Date.now();
+    for (const [key, since] of this.unusedPerfs) {
+      if (now - since < FORGET_AFTER) continue;
+      this.unusedPerfs.delete(key);
+      if (this.usedPerfs.has(key)) continue;
+      if (!this.perfSent.delete(key)) continue;
+      this.post({ type: 'forgetPerformance', key });
+    }
+    this.scheduleForgetPerf();
   }
 
   /**
    * A worker to make a hall: up to three of them while stopped (or 1 while playing, so impulse
-   * generation doesn't contend with ahead workers on CPU cores).
+   * generation doesn't contend with ahead workers on CPU cores). Idle workers terminate after
+   * IMPULSE_IDLE_MS once all pending jobs finish.
    */
-  private impulseMaker(): Worker {
+  private impulseMaker(): { worker: Worker; pending: number } {
     const most = this.playing ? 1 : Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 2) - 2));
     if (this.impulseWorkers.length < most) {
       const w = new ImpulseWorker();
+      const slot = { worker: w, pending: 0 };
       w.onmessage = (e: MessageEvent<{ key: string; data?: PreparedImpulse; error?: string }>) => {
+        slot.pending = Math.max(0, slot.pending - 1);
+        this.scheduleImpulseIdle();
         const { key: k, data, error } = e.data;
         if (data && this.impulsesSent.has(k)) {
-          if (this.ahead) this.post({ type: 'impulse', key: k, data: sharedImpulse(data) });
-          else this.post({ type: 'impulse', key: k, data }, impulseBuffers(data));
+          if (this.ahead) {
+            this.post({ type: 'impulse', key: k, data: isImpulseShared(data) ? data : sharedImpulse(data) });
+          } else {
+            this.post({ type: 'impulse', key: k, data }, transferableImpulseBuffers(data));
+          }
         }
         if (error) {
           this.impulsesSent.delete(k);
           for (const fn of this.errorListeners) fn(error);
         }
       };
-      this.impulseWorkers.push(w);
-      return w;
+      w.onerror = (e: ErrorEvent) => {
+        slot.pending = 0;
+        const idx = this.impulseWorkers.indexOf(slot);
+        if (idx >= 0) this.impulseWorkers.splice(idx, 1);
+        w.terminate();
+        this.scheduleImpulseIdle();
+        for (const fn of this.errorListeners) fn(e.message || 'Impulse worker failed');
+      };
+      this.impulseWorkers.push(slot);
+      return slot;
     }
-    if (this.playing) return this.impulseWorkers[0] as Worker;
-    return this.impulseWorkers[this.impulseTurn++ % this.impulseWorkers.length] as Worker;
+    if (this.playing) return this.impulseWorkers[0] as { worker: Worker; pending: number };
+    return this.impulseWorkers[this.impulseTurn++ % this.impulseWorkers.length] as { worker: Worker; pending: number };
   }
-  private impulseWorkers: Worker[] = [];
+
+  private scheduleImpulseIdle(): void {
+    if (this.impulseIdleTimer) {
+      clearTimeout(this.impulseIdleTimer);
+      this.impulseIdleTimer = null;
+    }
+    if (!this.impulseWorkers.length || this.impulseWorkers.some((s) => s.pending > 0)) return;
+    this.impulseIdleTimer = setTimeout(() => {
+      this.impulseIdleTimer = null;
+      if (this.impulseWorkers.some((s) => s.pending > 0)) return;
+      for (const s of this.impulseWorkers) s.worker.terminate();
+      this.impulseWorkers = [];
+      this.impulseTurn = 0;
+    }, IMPULSE_IDLE_MS);
+  }
+
+  private impulseWorkers: { worker: Worker; pending: number }[] = [];
   private impulseTurn = 0;
+  private impulseIdleTimer: ReturnType<typeof setTimeout> | null = null;
 
   /** Audio tracks that are armed or monitoring listen to this device's input. */
   private syncInputs(project: Project): void {
@@ -988,6 +1154,7 @@ export class AudioEngine {
       if (this.usedSamplers.has(key)) this.unused.delete(key);
       else this.markUnused(key);
     }
+    for (const fn of this.usedSamplersListeners) fn(this.usedSamplers);
   }
 
   private markUnused(key: string): void {
@@ -1032,6 +1199,12 @@ export class AudioEngine {
   onForget(fn: (keys: string[]) => void): () => void {
     this.forgetListeners.add(fn);
     return () => this.forgetListeners.delete(fn);
+  }
+
+  /** Called with the active song's wanted sampler keys whenever the graph's sampler set changes. */
+  onUsedSamplers(fn: (wanted: Set<string>) => void): () => void {
+    this.usedSamplersListeners.add(fn);
+    return () => this.usedSamplersListeners.delete(fn);
   }
 
   hasSampler(key: string): boolean {
@@ -1416,6 +1589,25 @@ function partKey(t: Track, project: Project): string {
 
 function isShared(a: ArrayBufferView): boolean {
   return typeof SharedArrayBuffer !== 'undefined' && a.buffer instanceof SharedArrayBuffer;
+}
+
+/** Whether every typed array in a PreparedImpulse is already backed by SharedArrayBuffer. */
+function isImpulseShared(p: PreparedImpulse): boolean {
+  const ok = (a: Float32Array | null) => !a || isShared(a);
+  if (p.head && !(ok(p.head.ll) && ok(p.head.rr) && ok(p.head.lr) && ok(p.head.rl))) return false;
+  for (const s of p.segments) {
+    if (!(ok(s.ll) && ok(s.rr) && ok(s.lr) && ok(s.rl))) return false;
+  }
+  return true;
+}
+
+/** Transferable (non-SAB) buffers of a PreparedImpulse so postMessage never tries to transfer a SAB. */
+function transferableImpulseBuffers(p: PreparedImpulse): Transferable[] {
+  const out: Transferable[] = [];
+  for (const buf of impulseBuffers(p)) {
+    if (!(typeof SharedArrayBuffer !== 'undefined' && buf instanceof SharedArrayBuffer)) out.push(buf);
+  }
+  return out;
 }
 
 /** Whether any plugin whose parameters changed in a `mix` update is a convolution space (`space` or `shimmer`). */

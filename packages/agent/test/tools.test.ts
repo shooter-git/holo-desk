@@ -544,6 +544,56 @@ describe('tracks', () => {
     expect(await refused(api, 'synth_set', { track: 'Bass', knobs: { cutoff: 1 } })).toContain('cutoff goes from 40');
     expect(await refused(api, 'synth_set', { track: 'Bass', knobs: { wobble: 1 } })).toContain('has no "wobble"');
   });
+
+  it("sets a pack instrument played through Prism as its window does: its macros and its patch's keys", async () => {
+    const api = setup({
+      instruments: {
+        'morph/lead': { synth: 'Pulse Bells', params: { 'patch:blank': 1, 'amp:level': 1 } },
+        'kit/drums': { mics: [] },
+      },
+    });
+    const strings = api.project.tracks.find((t) => t.name === 'Strings');
+    const bass = api.project.tracks.find((t) => t.name === 'Bass');
+    if (!strings || !bass) throw new Error('the test song changed');
+    strings.instrument = { type: 'sampler', pack: 'morph', name: 'lead' };
+    bass.instrument = { type: 'sampler', pack: 'kit', name: 'drums' };
+    const shown = (await call(api, 'synth_set', { track: 'Strings' })).text;
+    expect(shown).toContain('morph/lead, a sound of its own played through Prism');
+    expect(shown).toContain('m1: 0.5 (0..1) Macro 1');
+    expect(shown).toContain("Its patch is the sound's own");
+    // a macro by id or by name, and any Prism key, over the sound's own patch (to five places)
+    await call(api, 'synth_set', { track: 'Strings', knobs: { m1: 0.3, 'Macro 2': '0.75', 'amp:level': 2.123456 } });
+    expect(lastOps(api)).toEqual([
+      {
+        op: 'updateTrack',
+        track: 'trk_strings',
+        patch: {
+          instrument: {
+            type: 'sampler',
+            pack: 'morph',
+            name: 'lead',
+            params: { m1: 0.3, m2: 0.75, 'amp:level': 2.12346 },
+          },
+        },
+      },
+    ]);
+    expect((await call(api, 'synth_set', { track: 'Strings' })).text).toContain(
+      "Patch keys set here (over the sound's own): amp:level=2.12346",
+    );
+    expect(await refused(api, 'synth_set', { track: 'Strings', knobs: { m1: 2 } })).toContain('m1 goes from 0 to 1');
+    expect(await refused(api, 'synth_set', { track: 'Strings', knobs: { 'amp:level': 9 } })).toContain(
+      'amp:level goes from 0 to 4',
+    );
+    expect(await refused(api, 'synth_set', { track: 'Strings', knobs: { wobble: 1 } })).toContain(
+      'morph/lead has no "wobble"',
+    );
+    expect((await call(api, 'synth_set', { track: 'Strings', guide: true })).text).toContain('amp:level');
+    // kit_set sends it here; a plain sampled instrument is kit_set's
+    expect(await refused(api, 'kit_set', { track: 'Strings', knobs: { tune: 1 } })).toContain(
+      'plays through Prism: synth_set sets its macros and patch',
+    );
+    expect(await refused(api, 'synth_set', { track: 'Bass' })).toContain('kit_set has its microphones, tune and decay');
+  });
 });
 
 describe('the mix', () => {

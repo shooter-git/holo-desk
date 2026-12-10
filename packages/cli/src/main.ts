@@ -675,7 +675,7 @@ async function main(): Promise<void> {
       }>(`/api/packs/${encodeURIComponent(inst.pack)}/instruments/${encodeURIComponent(inst.name)}`);
       if (m.synth)
         throw new Error(
-          `${inst.pack}/${inst.name} plays through a synth: its patch is in its window, and it takes no tune or decay`,
+          `${inst.pack}/${inst.name} plays through Prism: holo synth ${track.name.includes(' ') ? `"${track.name}"` : track.name} sets its macros and patch (it takes no tune or decay)`,
         );
       const defs = samplerKnobs(m.mics);
       const kit = { velocityRange: m.velocityRange ?? 0, oneShot: m.oneShot !== false };
@@ -729,6 +729,20 @@ async function main(): Promise<void> {
       const project = await song();
       const track = trackOf(project, words.shift() ?? '');
       const inst = track.instrument;
+      if (inst.type === 'sampler') {
+        // (a pack instrument played through Prism: its macros and patch are the agent's synth_set's)
+        const { toolCommand } = await import('./tool-commands.ts');
+        await toolCommand({
+          command,
+          words: [track.id, ...words],
+          flags,
+          base: BASE,
+          author: AUTHOR,
+          middleC: names(),
+          songId,
+        });
+        return;
+      }
       const defs = inst.type === 'synth' ? SYNTH_MACROS[inst.preset] : undefined;
       if (inst.type !== 'synth' || !defs)
         throw new Error(

@@ -23,10 +23,12 @@ import {
   newTrackColor,
   type Op,
   type PackSound,
+  PRISM_MACRO_IDS,
   PRISM_SOUNDS,
   type Project,
   packLookup,
   padLines,
+  prismKey,
   SYNTH_FAMILIES,
   SYNTH_MACROS,
   SYNTH_NOTES,
@@ -540,10 +542,72 @@ function patchGuide(kind: keyof typeof PATCH_FORMATS): string {
   }
 }
 
+/** A pack instrument played through Prism: its window's macros (each 0–1, 0.5 where the sound leaves it). */
+const PACK_MACROS = PRISM_MACRO_IDS.map((id, i) => ({ id, name: `Macro ${i + 1}`, min: 0, max: 1, default: 0.5 }));
+
+/** A knob's value as the model gives it: a number, or a number written as text. */
+const numberOf = (raw: unknown): number =>
+  typeof raw === 'number' ? raw : typeof raw === 'string' && /^\s*-?[\d.]+\s*$/.test(raw) ? Number(raw) : Number.NaN;
+
+/**
+ * synth_set on a pack instrument that plays through Prism (its manifest names the synth, and its own
+ * patch is the pack's): its macros and any key of its patch, set over the sound's own as its window
+ * sets them (in range, to five places). Null when the instrument isn't one.
+ */
+async function packPatchSet(
+  ctx: Parameters<Tool['run']>[0],
+  project: Project,
+  track: Project['tracks'][number],
+  inst: Extract<Instrument, { type: 'sampler' }>,
+  args: Args,
+): Promise<{ text: string; progress?: string } | null> {
+  const m = await ctx.api.instrument(inst.pack, inst.name);
+  if (!m.synth) return null;
+  const title = `${inst.pack}/${inst.name}`;
+  if (bool(args, 'guide')) return { text: patchGuide('prism') };
+  const knobs = obj(args, 'knobs');
+  const own = inst.params ?? {};
+  if (!knobs || !Object.keys(knobs).length) {
+    const keys = Object.entries(own).filter(([k]) => !PRISM_MACRO_IDS.includes(k));
+    return {
+      text: [
+        `${track.name}: ${title}, a sound of its own played through Prism`,
+        ...knobLines(PACK_MACROS, (id) => own[id] ?? 0.5),
+        keys.length
+          ? `Patch keys set here (over the sound's own): ${keys.map(([k, v]) => `${k}=${v}`).join(' ')}`
+          : "Its patch is the sound's own: no key is set over it.",
+        'Its patch takes any Prism key: {"guide": true} lists every key and its range.',
+      ].join('\n'),
+    };
+  }
+  const params: Record<string, number> = {};
+  for (const [k, raw] of Object.entries(knobs)) {
+    const macro = PACK_MACROS.find((d) => d.id === k || d.name.toLowerCase() === k.toLowerCase());
+    const range = macro ?? prismKey(k);
+    if (!range)
+      throw new ToolError(
+        `${title} has no "${k}": its macros are ${PACK_MACROS.map((d) => d.id).join(', ')} ("Macro 1"…), and {"guide": true} lists its patch's keys`,
+      );
+    const v = numberOf(raw);
+    if (!Number.isFinite(v) || v < range.min || v > range.max)
+      throw new ToolError(`${k} goes from ${range.min} to ${range.max} (got ${String(raw)})`);
+    params[macro?.id ?? k] = Math.round(v * 1e5) / 1e5;
+  }
+  const said = Object.entries(params).map(([k, v]) => `${k}=${v}`);
+  const label = `${track.name}'s ${inst.name}: ${said.length > 8 ? `${said.slice(0, 8).join(' ')} and ${said.length - 8} more` : said.join(' ')}`;
+  await change(
+    ctx,
+    project,
+    [{ op: 'updateTrack', track: track.id, patch: { instrument: { ...inst, params: { ...inst.params, ...params } } } }],
+    label,
+  );
+  return { text: `${label}.`, progress: label };
+}
+
 export const synthSet: Tool = {
   name: 'synth_set',
   kind: 'change',
-  summary: `A built-in synth's own settings on a track: without "knobs" it lists its knobs with their values and ranges; with "knobs" ({"cutoff": 500, "glide": 0.12}) it sets them. Synths with knobs: ${Object.keys(SYNTH_MACROS).join(', ')}. A stepped knob takes its option's number. The six-operator FM synth's sounds (${FM6_SOUNDS.join(', ')}) and Prism's (${PRISM_SOUNDS.join(', ')}) are whole patches as well: "knobs" may also carry any key of the patch ({"op2:ratio": 3.5, "mod:2>1": 4, "env1:t1": 0.4} for the FM synth; a source, a filter, an LFO, a link for Prism), and {"guide": true} gives every key with its range. {"patch:blank": 1} starts a patch from nothing. To change the preset itself, use track_set's instrument.`,
+  summary: `A built-in synth's own settings on a track: without "knobs" it lists its knobs with their values and ranges; with "knobs" ({"cutoff": 500, "glide": 0.12}) it sets them. Synths with knobs: ${Object.keys(SYNTH_MACROS).join(', ')}. A stepped knob takes its option's number. The six-operator FM synth's sounds (${FM6_SOUNDS.join(', ')}) and Prism's (${PRISM_SOUNDS.join(', ')}) are whole patches as well: "knobs" may also carry any key of the patch ({"op2:ratio": 3.5, "mod:2>1": 4, "env1:t1": 0.4} for the FM synth; a source, a filter, an LFO, a link for Prism), and {"guide": true} gives every key with its range. {"patch:blank": 1} starts a patch from nothing. A pack instrument that plays through Prism (kit_set says so) is set here too: its macros m1…m6 (0–1) and any Prism key, over its own patch. To change the preset itself, use track_set's instrument.`,
   args: [
     { name: 'track', type: 'string', describe: 'The track: its name (or the start of it) or id', required: true },
     {
@@ -557,6 +621,13 @@ export const synthSet: Tool = {
     const project = await ctx.api.song();
     const track = trackRef(project, str(args, 'track'));
     const inst = track.instrument;
+    if (inst.type === 'sampler') {
+      const done = await packPatchSet(ctx, project, track, inst, args);
+      if (done) return done;
+      throw new ToolError(
+        `${track.name} plays ${describeInstrument(inst)}, a sampled instrument: kit_set has its microphones, tune and decay`,
+      );
+    }
     const defs = inst.type === 'synth' ? SYNTH_MACROS[inst.preset] : undefined;
     if (inst.type !== 'synth' || !defs)
       throw new ToolError(
@@ -598,12 +669,7 @@ export const synthSet: Tool = {
             ? `${inst.preset} has no "${k}": its knobs are ${defs.map((d) => d.id).join(', ')}, and {"guide": true} lists its patch's keys`
             : `${inst.preset} has no "${k}": ${defs.map((d) => d.id).join(', ')}`,
         );
-      const v =
-        typeof raw === 'number'
-          ? raw
-          : typeof raw === 'string' && /^\s*-?[\d.]+\s*$/.test(raw)
-            ? Number(raw)
-            : Number.NaN;
+      const v = numberOf(raw);
       if (!Number.isFinite(v) || v < key.min || v > key.max)
         throw new ToolError(`${k} goes from ${key.min} to ${key.max} (got ${String(raw)})`);
       params[k] = v;
@@ -630,7 +696,7 @@ export const kitSet: Tool = {
   name: 'kit_set',
   kind: 'change',
   summary:
-    'A sampled instrument\'s own knobs on a track (a kit, a piano, a cello, any pack instrument but one that plays through a synth): each microphone it was recorded with at its level ("mic:room", "mic:overheads", in dB; -60 is off), "tune" (semitones) and "decay" (% of each note\'s or hit\'s ring kept); and a kit\'s pads\' own, "pad:KEY:ID": level (dB), tune (semitones), pan (-1 to 1), drive (saturator, 0-100 %), character (0 soft, 1 hard), output (dB), curve (velocity: 0 dB, 1 cubic, 2 linear), range (dB, for dB), intensity (%, for cubic and linear), pitchEnv (semitones), pitchDecay (s), filter (0 off, 1 low-pass, 2 high-pass), cutoff (Hz), resonance (%), filterVelocity (%), play (0 one-shot, 1 gated). Without "knobs" it lists them (and the pads that sound their own way); with "knobs" ({"mic:room": -6, "decay": 70, "pad:38:drive": 40}) it sets them. ' +
+    'A sampled instrument\'s own knobs on a track (a kit, a piano, a cello, any pack instrument but one that plays through Prism, which synth_set sets): each microphone it was recorded with at its level ("mic:room", "mic:overheads", in dB; -60 is off), "tune" (semitones) and "decay" (% of each note\'s or hit\'s ring kept); and a kit\'s pads\' own, "pad:KEY:ID": level (dB), tune (semitones), pan (-1 to 1), drive (saturator, 0-100 %), character (0 soft, 1 hard), output (dB), curve (velocity: 0 dB, 1 cubic, 2 linear), range (dB, for dB), intensity (%, for cubic and linear), pitchEnv (semitones), pitchDecay (s), filter (0 off, 1 low-pass, 2 high-pass), cutoff (Hz), resonance (%), filterVelocity (%), play (0 one-shot, 1 gated). Without "knobs" it lists them (and the pads that sound their own way); with "knobs" ({"mic:room": -6, "decay": 70, "pad:38:drive": 40}) it sets them. ' +
     SAMPLER_SETTINGS,
   args: [
     { name: 'track', type: 'string', describe: 'The track: its name (or the start of it) or id', required: true },
@@ -651,7 +717,7 @@ export const kitSet: Tool = {
     const m = await ctx.api.instrument(inst.pack, inst.name);
     if (m.synth)
       throw new ToolError(
-        `${inst.pack}/${inst.name} plays through a synth: its patch is in its window, and it takes no tune or decay`,
+        `${inst.pack}/${inst.name} plays through Prism: synth_set sets its macros and patch (it takes no tune or decay)`,
       );
     const defs = samplerKnobs(m.mics);
     const kit = { velocityRange: Number(m.velocityRange ?? 0), oneShot: m.oneShot !== false };

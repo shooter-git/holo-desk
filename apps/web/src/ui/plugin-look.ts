@@ -224,7 +224,9 @@ const FAMILY: Record<string, string> = {
   'MIDI FX': 'MIDI',
 };
 
-type RGB = [number, number, number];
+export type RGB = [number, number, number];
+/** A wooden deck's brushed aluminum, at the foot of its gradient (app.css, .skin-wood .plugin-body). */
+const DECK_ALUMINUM: RGB = [185, 190, 193];
 const parse = (hex: string): RGB => [
   Number.parseInt(hex.slice(1, 3), 16),
   Number.parseInt(hex.slice(3, 5), 16),
@@ -243,6 +245,27 @@ const mix = (a: RGB, b: RGB, t: number): RGB => [
   a[1] + (b[1] - a[1]) * t,
   a[2] + (b[2] - a[2]) * t,
 ];
+const luminance = (c: RGB) => {
+  const [r, g, b] = c.map((v) => {
+    const s = v / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  }) as RGB;
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+/** Two colors' contrast, as a ratio (1 to 21). */
+export const contrast = (a: RGB, b: RGB) => {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number];
+  return (hi + 0.05) / (lo + 0.05);
+};
+/**
+ * How strong a see-through ink must be (its alpha) to stand `ratio` from every one of its grounds: no
+ * fainter than `least`, as strong as it must be past that (all of it, where even that isn't enough).
+ */
+export function inkStrength(ink: RGB, grounds: RGB[], least: number, ratio: number): number {
+  for (let a = least; a < 1; a += 0.02)
+    if (grounds.every((g) => contrast(mix(g, ink, a), g) >= ratio)) return Math.round(a * 100) / 100;
+  return 1;
+}
 export interface PluginLook {
   skin: Skin;
   knob: KnobStyle;
@@ -284,6 +307,18 @@ export function buildLook(own: string, d: Design, family: string): PluginLook {
   // (a light display line where the lamp is dark: a lamp on a light panel)
   const lit = (lamp[0] + lamp[1] + lamp[2]) / 3 < 140 ? mix(lamp, white, 0.55) : lamp;
   const ink = d.dark ? '29,27,24' : '239,228,204';
+  // (its quieter inks as strong as what they're printed on needs: the second, a panel's words, at 4.5:1 at
+  // least wherever they're set (aimed higher on the plate, for the sections inset in it a shade lighter or
+  // darker); the third, its marks and scales, at 3:1. On a dark plate they're as quiet as ever, on a
+  // mid-tone one firmer. An amp's lettering is on its control panel, a wooden deck's on its aluminum at
+  // its darker end, not on the cabinet)
+  const inkRgb = ink.split(',').map(Number) as RGB;
+  const grounds =
+    d.skin === 'amp'
+      ? [parse(d.panel ?? d.plate)]
+      : d.skin === 'wood'
+        ? [DECK_ALUMINUM]
+        : [plate, parse(d.panel ?? d.plate)];
   const caps = d.caps ?? {};
   return {
     skin: d.skin,
@@ -309,6 +344,10 @@ export function buildLook(own: string, d: Design, family: string): PluginLook {
       '--lamp-light-rgb': mix(lit, white, 0.42).map(Math.round).join(','),
       '--lamp-alt-rgb': alt.join(','),
       '--ink-rgb': ink,
+      '--ink-2-a': String(inkStrength(inkRgb, grounds, 0.68, 5.8)),
+      '--ink-3-a': String(inkStrength(inkRgb, grounds, 0.42, 3.4)),
+      // (what's written on a key lit in the lamp as it is: white, or near black where that reads better)
+      '--on-lamp': contrast(white, lamp) >= contrast([31, 18, 6], lamp) ? '#fff' : '#1f1206',
       // (a display's glass is near black, its grid a quiet grey: only what it draws is lit)
       '--glass': hex(mix([17, 18, 19], lit, 0.02)),
       '--glass-grid': 'rgba(255,255,255,0.065)',

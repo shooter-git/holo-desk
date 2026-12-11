@@ -246,8 +246,13 @@ kbd {
     transform 0.05s;
 }
 
-.btn:hover {
-  background: linear-gradient(180deg, #333944 0%, #2b3038 100%);
+/* A pointer resting over a button lifts it. A touch has no pointer resting anywhere: a phone keeps a
+   tapped button's hover until the next tap somewhere else, so there hovers aren't drawn at all, and a
+   button shows it's pressed only while it's held (:active). */
+@media (hover: hover) {
+  .btn:hover {
+    background: linear-gradient(180deg, #333944 0%, #2b3038 100%);
+  }
 }
 
 .btn:active {
@@ -272,7 +277,15 @@ kbd {
   color: var(--text-2);
 }
 
-.btn.ghost:hover {
+/* (a lit one keeps its light under the pointer and under a finger) */
+@media (hover: hover) {
+  .btn.ghost:where(:not(.on)):hover {
+    background: var(--bg-4);
+    color: var(--text);
+  }
+}
+
+.btn.ghost:where(:not(.on)):active {
   background: var(--bg-4);
   color: var(--text);
 }
@@ -2703,7 +2716,14 @@ a.btn {
   touch-action: pan-x;
 }
 
-.slot:hover {
+@media (hover: hover) {
+  .slot:hover {
+    border-color: var(--line-3);
+    color: var(--text);
+  }
+}
+
+.slot:active {
   border-color: var(--line-3);
   color: var(--text);
 }
@@ -2739,7 +2759,13 @@ a.btn {
   cursor: pointer;
 }
 
-.slot-edit:hover,
+@media (hover: hover) {
+  .slot-edit:hover {
+    background: rgb(255 255 255 / 0.18);
+  }
+}
+
+.slot-edit:active,
 .slot-edit:focus-visible {
   background: rgb(255 255 255 / 0.18);
 }
@@ -6778,12 +6804,16 @@ html[data-layout="phone-landscape"] .tray {
   min-width: 24px;
 }
 
-/* everything under the header scrolls when the window can't be tall enough */
+/* everything under the header scrolls when the window can't be tall enough: up and down only, never
+   sideways (nor every way at once under a finger), whatever pixel of its contents reaches past its side */
 .plugin-body {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  overflow-x: hidden;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y pinch-zoom;
 }
 
 .plugin-note {
@@ -6891,8 +6921,10 @@ html[data-layout="phone-landscape"] .tray {
   overflow: hidden;
 }
 
-.kit-pad:hover {
-  color: var(--text);
+@media (hover: hover) {
+  .kit-pad:hover {
+    color: var(--text);
+  }
 }
 
 .kit-pad.on {
@@ -7140,8 +7172,10 @@ html[data-layout="phone-landscape"] .tray {
   cursor: pointer;
 }
 
-.fm6-op:hover {
-  background: rgba(255, 255, 255, 0.04);
+@media (hover: hover) {
+  .fm6-op:hover {
+    background: rgba(255, 255, 255, 0.04);
+  }
 }
 
 .fm6-op.on {
@@ -7289,8 +7323,10 @@ html[data-layout="phone-landscape"] .tray {
   text-align: left;
 }
 
-.prism-source:hover {
-  background: rgba(255, 255, 255, 0.04);
+@media (hover: hover) {
+  .prism-source:hover {
+    background: rgba(255, 255, 255, 0.04);
+  }
 }
 
 .prism-source.on {
@@ -7559,8 +7595,10 @@ html[data-layout="phone-landscape"] .tray {
   cursor: text;
 }
 
-.knob .knob-value:hover {
-  background: rgb(255 255 255 / 0.07);
+@media (hover: hover) {
+  .knob .knob-value:hover {
+    background: rgb(255 255 255 / 0.07);
+  }
 }
 
 .knob .knob-entry {
@@ -12013,12 +12051,14 @@ html:not([data-layout="desktop"]) .scan-tools {
 
 /* ---------- plugins' windows: a design of each one's own ----------
    plugin-look.ts gives each window a skin (`skin-…`), its own class (`pl-type`) and its colors as
-   variables: --plate, --lamp (what's lit), --lamp-2, --panel, --ink-rgb (its lettering), and the glass of
-   its displays. Below: what every panel shares, then each skin's material, then a few windows' own. */
+   variables: --plate, --lamp (what's lit), --lamp-2, --panel, --ink-rgb (its lettering, and how strong its
+   quieter two must be on its plate to be read: --ink-2-a, --ink-3-a), and the glass of its displays.
+   Below: what every panel shares, then each skin's material, then a few windows' own. Words are in the
+   first or the second ink; the third is for marks, scales and rules. */
 .plugin-window.panel {
   --ink: rgb(var(--ink-rgb));
-  --ink-2: rgba(var(--ink-rgb), 0.68);
-  --ink-3: rgba(var(--ink-rgb), 0.42);
+  --ink-2: rgba(var(--ink-rgb), var(--ink-2-a, 0.68));
+  --ink-3: rgba(var(--ink-rgb), var(--ink-3-a, 0.42));
   color: var(--ink);
   border-color: #000;
 }
@@ -12043,7 +12083,7 @@ html:not([data-layout="desktop"]) .scan-tools {
 }
 
 .plugin-window.panel header .name small {
-  color: var(--ink-3);
+  color: var(--ink-2);
   font-size: 9px;
   font-weight: 650;
   letter-spacing: 0.24em;
@@ -12089,7 +12129,7 @@ html:not([data-layout="desktop"]) .scan-tools {
 }
 
 .plugin-window.panel header .owner-name {
-  color: var(--ink-3);
+  color: var(--ink-2);
   font-size: 10.5px;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -12214,7 +12254,7 @@ html:not([data-layout="desktop"]) .scan-tools {
 }
 
 .plugin-window.panel .muted {
-  color: var(--ink-3);
+  color: var(--ink-2);
 }
 
 .plugin-window.panel .plugin-body .btn:not(.icon) {
@@ -12255,11 +12295,23 @@ html:not([data-layout="desktop"]) .scan-tools {
   box-shadow: inset 0 1px 5px rgba(0, 0, 0, 0.8);
 }
 
+/* (a panel's own field keeps no border to light up: the keys reaching it draw the studio's ring) */
+.plugin-window.panel .plugin-body .select:focus-visible,
+.plugin-window.panel .plugin-body .input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* (a dynamics display's GR is on its glass, whatever the panel's ink) */
+.plugin-window.panel .dyn-label {
+  color: var(--glass-label);
+}
+
 .plate-foot {
   display: flex;
   justify-content: space-between;
   padding: 10px 26px 14px;
-  color: var(--ink-3);
+  color: var(--ink-2);
   font-size: 8.5px;
   font-weight: 800;
   letter-spacing: 0.32em;
@@ -12509,7 +12561,7 @@ html:not([data-layout="desktop"]) .scan-tools {
 .bat-names button {
   padding: 0;
   border: 0;
-  color: var(--ink-3);
+  color: var(--ink-2);
   font: 700 9.5px var(--font);
   letter-spacing: 0.08em;
   text-align: left;
@@ -12519,6 +12571,17 @@ html:not([data-layout="desktop"]) .scan-tools {
 }
 
 .bat-names button.on {
+  color: var(--ink);
+}
+
+/* (a switch's names are words: one under the pointer, or pressed, in full ink) */
+@media (hover: hover) {
+  .plugin-window .bat-names button:hover {
+    color: var(--ink);
+  }
+}
+
+.plugin-window .bat-names button:active {
   color: var(--ink);
 }
 
@@ -12695,14 +12758,15 @@ html:not([data-layout="desktop"]) .scan-tools {
   text-transform: none;
 }
 
+/* (its family, its track and its quiet buttons light enough to read on a walnut cabinet as on tolex) */
 .plugin-window.skin-amp header .name small {
-  color: rgba(246, 239, 219, 0.5);
+  color: rgba(246, 239, 219, 0.8);
   font-style: normal;
 }
 
 .plugin-window.skin-amp header .owner-name,
 .plugin-window.skin-amp header .btn.ghost {
-  color: rgba(246, 239, 219, 0.6);
+  color: rgba(246, 239, 219, 0.82);
 }
 
 .plugin-window.skin-amp header .btn:not(.power):not(.ghost) {
@@ -12968,7 +13032,11 @@ html:not([data-layout="desktop"]) .scan-tools {
   background: var(--tex-wood), linear-gradient(180deg, #5a3620, var(--plate) 40%, #24150b);
 }
 
+/* (the drawbars' box is dark wherever it's set, on a synth's light page too: its words in cream) */
 .drawbars {
+  --ink: #f3e7cf;
+  --ink-2: rgba(243, 231, 207, 0.78);
+  --ink-3: rgba(243, 231, 207, 0.5);
   display: flex;
   align-items: flex-start;
   gap: 18px;
@@ -13275,10 +13343,16 @@ html:not([data-layout="desktop"]) .scan-tools {
   stroke-width: 1;
 }
 
+/* (the skirt's numbers in print, a pale halo round each under it: where the metal's shading turns dark,
+   past 6 or by 0, they're still read) */
 .knob-face .skirt-num {
   fill: #2a2a28;
   font-family: var(--font);
   font-weight: 700;
+  paint-order: stroke fill;
+  stroke: rgba(238, 238, 234, 0.8);
+  stroke-width: 1.5px;
+  stroke-linejoin: round;
 }
 
 .knob-face .skirt-num.on {
@@ -13303,7 +13377,7 @@ html:not([data-layout="desktop"]) .scan-tools {
   left: -2px;
   display: none;
   justify-content: space-between;
-  color: var(--ink-3);
+  color: var(--ink-2);
   font: 650 8px var(--font);
   pointer-events: none;
 }
@@ -13434,9 +13508,11 @@ html:not([data-layout="desktop"]) .scan-tools {
   cursor: pointer;
 }
 
-.pro-step:hover {
-  color: #fff;
-  background: rgba(255, 255, 255, 0.06);
+@media (hover: hover) {
+  .pro-step:hover {
+    color: #fff;
+    background: rgba(255, 255, 255, 0.06);
+  }
 }
 
 .plugin-window.panel .pro-bar .btn:not(.icon) {
@@ -13448,12 +13524,12 @@ html:not([data-layout="desktop"]) .scan-tools {
 }
 
 .pro-owner {
-  color: #7d848c;
+  color: #9aa1a8;
 }
 
 .pro-mark {
   margin-left: auto;
-  color: #7d848c;
+  color: #959ca4;
   font: 800 9px var(--font);
   letter-spacing: 0.24em;
   text-transform: uppercase;
@@ -14012,7 +14088,7 @@ html:not([data-layout="desktop"]) .scan-tools {
 
 .plugin-window.skin-studio .pl-title {
   padding-top: 4px;
-  color: var(--ink-3);
+  color: var(--ink-2);
   font: 750 9px / 14px var(--font);
   letter-spacing: 0.2em;
   text-align: center;
@@ -14136,8 +14212,10 @@ html:not([data-layout="desktop"]) .scan-tools {
   cursor: pointer;
 }
 
-.sq-key:hover {
-  color: #fff;
+@media (hover: hover) {
+  .sq-key:hover {
+    color: #fff;
+  }
 }
 
 .sq-key.on {
@@ -14159,7 +14237,7 @@ html:not([data-layout="desktop"]) .scan-tools {
 }
 
 .ink-dark .sq-key.on {
-  color: #fff;
+  color: var(--on-lamp, #fff);
   background: linear-gradient(180deg, color-mix(in srgb, var(--lamp-deep) 85%, white), var(--lamp-deep));
   box-shadow:
     0 0 0 1px rgba(0, 0, 0, 0.35),
@@ -14235,7 +14313,7 @@ html:not([data-layout="desktop"]) .scan-tools {
 }
 
 .plugin-window.skin-amp .pl-layout .knob .knob-value {
-  color: rgba(36, 29, 18, 0.7);
+  color: rgba(36, 29, 18, 0.84);
 }
 
 /* ---- level ladders: green, then amber, red at the top; no glow ---- */
@@ -14632,16 +14710,28 @@ html:not([data-layout="desktop"]) .scan-tools {
     transform: none;
   }
 
-  /* the level's ladder beside a phone's narrow panel: its lights alone, no name or scale */
+  /* the level's ladder beside a phone's narrow panel: its lights alone, no name or scale, its two
+     columns inside it */
   .led-ladder {
     width: 18px;
     margin-right: 6px;
-    padding: 6px 3px;
+    padding: 6px 2px;
   }
 
   .led-ladder .ladder-label,
   .led-ladder .ladder-marks {
     display: none;
+  }
+
+  .led-ladder .ladder-body {
+    align-self: stretch;
+    gap: 2px;
+    padding-left: 0;
+  }
+
+  .led-ladder .ladder-col {
+    flex: 1;
+    width: auto;
   }
 }
 
@@ -14780,8 +14870,13 @@ html:not([data-layout="desktop"]) .scan-tools {
     0 1px 0 rgba(0, 0, 0, 0.08);
 }
 
+/* (a side that follows the other: its bands faded, as they can't be worked; what it follows still read) */
 .pl-passiveeq .passive-side.follows {
-  opacity: 0.75;
+  opacity: 1;
+}
+
+.pl-passiveeq .passive-side.follows .passive-bands {
+  opacity: 0.7;
 }
 
 .pl-passiveeq .passive-side-head {
@@ -14804,7 +14899,7 @@ html:not([data-layout="desktop"]) .scan-tools {
 }
 
 .pl-passiveeq .passive-side-head small {
-  color: var(--ink-3);
+  color: var(--ink-2);
   font-size: 8.5px;
   letter-spacing: 0.1em;
 }
@@ -14835,7 +14930,7 @@ html:not([data-layout="desktop"]) .scan-tools {
 }
 
 .inst-group-title {
-  color: var(--ink-3);
+  color: var(--ink-2);
   font: 650 9px var(--font);
   letter-spacing: 0.28em;
   text-transform: uppercase;
@@ -14858,7 +14953,8 @@ html:not([data-layout="desktop"]) .scan-tools {
   stroke: var(--ink-2);
 }
 
-/* a window's pages (a kit's own knobs, its pads): words, the one open underlined */
+/* a window's pages (a kit's own knobs, its pads): words, the one open in full ink and underlined, the
+   other in the page's second ink (still words to read, not a faint mark) */
 .stage-pages {
   display: flex;
   gap: 14px;
@@ -14868,7 +14964,7 @@ html:not([data-layout="desktop"]) .scan-tools {
   padding: 4px 0;
   border: 0;
   border-bottom: 1.5px solid transparent;
-  color: var(--ink-3);
+  color: var(--ink-2);
   font: 650 10px var(--font);
   letter-spacing: 0.2em;
   text-transform: uppercase;
@@ -14878,6 +14974,16 @@ html:not([data-layout="desktop"]) .scan-tools {
 
 .stage-pages button.on {
   border-bottom-color: var(--ink);
+  color: var(--ink);
+}
+
+@media (hover: hover) {
+  .plugin-window .stage-pages button:hover {
+    color: var(--ink);
+  }
+}
+
+.plugin-window .stage-pages button:active {
   color: var(--ink);
 }
 
@@ -14896,7 +15002,7 @@ html:not([data-layout="desktop"]) .scan-tools {
 }
 
 .sample-tools-title {
-  color: var(--ink-3);
+  color: var(--ink-2);
   font: 750 9px var(--font);
   letter-spacing: 0.2em;
   text-transform: uppercase;
@@ -15056,6 +15162,11 @@ html:not([data-layout="desktop"]) .scan-tools {
   background: rgba(255, 255, 255, 0.08);
 }
 
+/* (a pad's sections are named on the page itself: in its ink, not the studio's grey for dark bars) */
+.stage-layout .kit-pad-title {
+  color: var(--ink-2);
+}
+
 /* a phone: a plugin's sections one under another, an EQ's output under its bands */
 @media (max-width: 700px) {
   .pl-secs {
@@ -15208,7 +15319,7 @@ html:not([data-layout="desktop"]) .scan-tools {
 
 .preset-box-label {
   margin-right: 6px;
-  color: var(--ink-3);
+  color: var(--ink-2);
   font: 750 8.5px var(--font);
   letter-spacing: 0.2em;
   text-transform: uppercase;
@@ -15288,6 +15399,20 @@ html:not([data-layout="desktop"]) .scan-tools {
   color: #fff;
   background: var(--ink);
   box-shadow: none;
+}
+
+/* (a pale button on the page shades a little deeper under the pointer, and deeper while it's pressed:
+   brightened, a face that pale wouldn't change) */
+@media (hover: hover) {
+  .plugin-window.panel.stage-layout .plugin-body .btn:not(.icon, .on, [aria-checked="true"], :disabled):hover {
+    background: rgba(0, 0, 0, 0.11);
+    filter: none;
+  }
+}
+
+.plugin-window.panel.stage-layout .plugin-body .btn:not(.icon, .on, [aria-checked="true"], :disabled):active {
+  background: rgba(0, 0, 0, 0.17);
+  filter: none;
 }
 
 /* (a pad's graphs keep to their column: no display margin from the plugin windows) */
@@ -15478,4 +15603,59 @@ html:not([data-layout="desktop"]) .scan-tools {
     font-size: 12px;
     -webkit-line-clamp: 3;
   }
+}
+
+/* ======== a window's buttons, in every skin: under a pointer, pressed, lit ========
+   A window's buttons are drawn in its skin's colors, so what a pointer or a finger does to them is drawn
+   from those colors too, never from the studio's dark bars. A button with a face brightens a little under
+   the pointer and dims while it's pressed, whatever its colors; one without (a ghost: About, Close, a
+   preset's arrows) takes a wash of its own ink; words alone (a page's tab, a switch's names) go to full
+   ink. A touch screen draws no hovers (a phone would keep a tapped button's until the next tap
+   elsewhere): a press shows only while the button is held. */
+@media (hover: hover) {
+  .plugin-window button:not(.ghost, .pro-step, .knob-value, .stage-pages button, .bat-names button, :disabled):hover {
+    filter: brightness(1.12);
+  }
+
+  .plugin-window :is(.btn.ghost, .pro-step):not(.on, :disabled):hover {
+    background: color-mix(in srgb, currentColor 12%, transparent);
+  }
+
+  .plugin-window .btn.ghost.on:hover {
+    filter: brightness(1.15);
+  }
+}
+
+.plugin-window button:not(.ghost, .pro-step, .knob-value, .stage-pages button, .bat-names button, :disabled):active {
+  filter: brightness(0.86);
+}
+
+.plugin-window :is(.btn.ghost, .pro-step):not(.on, :disabled):active {
+  background: color-mix(in srgb, currentColor 18%, transparent);
+}
+
+/* a lit ghost (About while it's open): its ink, a wash and a hairline of it, not the studio's blue fill */
+.plugin-window .btn.ghost.on {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 45%, transparent);
+}
+
+/* on a light header (an instrument's page, a deck's aluminum, an enamel or cream plate: dark lettering, all
+   but an amp's, whose header is its tolex), About lit in the header's ink: a lamp's color is too pale there.
+   An instrument's About is a light card, so its words and its Close are ink on pale as the page's are. */
+.plugin-window.panel.stage-layout header .about-btn.on,
+.plugin-window.panel.ink-dark:not(.skin-amp) header .about-btn.on {
+  color: var(--ink);
+}
+
+.plugin-window.panel.stage-layout .plugin-about {
+  color: var(--ink);
+  background: rgba(255, 253, 248, 0.97);
+  box-shadow:
+    0 10px 28px rgba(42, 38, 34, 0.2),
+    inset 0 0 0 1px rgba(42, 38, 34, 0.12);
+}
+
+.plugin-window.panel.stage-layout .plugin-about .muted {
+  color: var(--ink-2);
 }

@@ -10,6 +10,7 @@
 import { fileToTicks } from './audio-notes.ts';
 import { noteChanges as audioNoteChanges, noteChangesText } from './audio-notes-edit.ts';
 import { automationTargets } from './automation.ts';
+import { shownBuses } from './bus-order.ts';
 import { keyText } from './keysig.ts';
 import { type MiddleC, noteName } from './notation.ts';
 import { formatParam, pluginDef } from './plugins.ts';
@@ -412,7 +413,7 @@ function strips(a: Project, b: Project): Strip[] {
     if (o) out.push({ name: t.name, was: o.channel, now: t.channel, fxWas: o.midiFx, fxNow: t.midiFx });
   }
   const buses = byId(a.buses);
-  for (const x of b.buses) {
+  for (const x of shownBuses(b)) {
     const o = buses.get(x.id);
     if (o) out.push({ name: x.name, was: o.channel, now: x.channel, fxWas: [], fxNow: [] });
   }
@@ -431,6 +432,7 @@ function mixChanges(ctx: Context): string[] {
     if (!o) out.push(`Added bus ${x.name}`);
     else if (o.name !== x.name) out.push(`Bus "${o.name}" renamed "${x.name}"`);
   }
+  if (reordered(shownBuses(a), shownBuses(b))) out.push("Bus order changed (where they're shown in the mixer)");
   for (const s of ctx.strips) {
     const parts = channelChanges(ctx, s.was, s.now);
     if (parts.length) out.push(`${s.name}: ${parts.join('; ')}`);

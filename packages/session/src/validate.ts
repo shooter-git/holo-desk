@@ -4,6 +4,7 @@
  */
 
 import { parseAudioNotes } from './audio-notes.ts';
+import { tidyBusOrder } from './bus-order.ts';
 import { newChannel, TRACK_COLORS, TYPING_PORT } from './defaults.ts';
 import { KEY_MODES, textForKeys } from './keysig.ts';
 import { type SampleInstrument, sampleParam, sampleSlices } from './sample.ts';
@@ -632,6 +633,9 @@ export function parseProject(value: unknown): Project {
     }),
     tracks: arr(value.tracks, 'tracks').map(track),
     buses,
+    ...(Array.isArray(value.busOrder) && value.busOrder.length
+      ? { busOrder: value.busOrder.filter((id): id is string => typeof id === 'string') }
+      : {}),
     master: channel(value.master, 'master', ''),
     cycle: {
       on: cycle.on === true,
@@ -726,8 +730,9 @@ export function parseProject(value: unknown): Project {
         }
       : {}),
   };
-  // (each stack one block of the tracks it has, and nothing pointing at what the song doesn't have)
-  return healStacks(song);
+  // (each stack one block of the tracks it has, and nothing pointing at what the song doesn't have;
+  // the mixer's order of the buses, of those it has, each once)
+  return healStacks(tidyBusOrder(song));
 }
 
 /**

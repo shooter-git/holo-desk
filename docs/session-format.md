@@ -17,6 +17,7 @@ in what's missing.
   "chords": [{ "tick": 0, "symbol": "Dm" }],
   "tracks": [ /* … */ ],
   "buses": [{ "id": "bus_…", "name": "Hall", "color": "#7c8a99", "channel": { /* … */ } }],
+  "busOrder": ["bus_…", "bus_…"],                // where the mixer shows the buses, once one is moved; absent: as listed
   "master": { /* a channel */ },
   "cycle": { "on": false, "start": 0, "end": 15360 },
   "origin": { "creation": "your-game", "piece": "theme", "exportedAt": "…", "extra": {} },
@@ -329,6 +330,15 @@ that plays back into it: `updateChannel` and `addBus` refuse a loop (`routing.ts
 doesn't offer one. A song read from a file with one keeps it, but a loop has no order to be mixed in:
 what comes round to a bus already mixed that block isn't heard.
 
+**Where the mixer shows the buses** is the song's `busOrder` (their ids), once one has been moved
+(`bus-order.ts`). `buses` itself stays in the order they were made, which is where the engine starts from
+as it works out the order to mix them in (each after whatever feeds it); so a bus moved in the mixer is
+moved there only, and the song renders to the same samples. Reading a song keeps `busOrder` to the buses it
+has, each once (any it leaves out follow, as listed), and drops it where it's the order they're listed in.
+Optional in version 1: an older HO[LO] shows the buses as listed and plays the song the same. The studio's
+"Group buses first, then returns" calls a bus a group when a stack's header controls it or something plays
+into it (a track's or a bus's output), and a return otherwise (only sends reach it).
+
 Plugin types and every parameter's range are in `packages/session/src/plugins.ts`; `holo plugins`
 lists them. A plugin may also carry text `settings`:
 
@@ -422,7 +432,7 @@ song stops naming it (`apps/server/src/host-renders.ts`).
 
 Edits travel as operations (`ops.ts`): `setProject`, `addTrack`, `removeTrack`, `moveTrack`,
 `updateTrack`, `updateChannel`, `addPlugin`, `updatePlugin`, `removePlugin`, `movePlugin`, `addBus`,
-`removeBus`, `updateBus`, `addRegion`, `updateRegion`, `removeRegion`, `moveRegion`, `setNotes`,
+`removeBus`, `updateBus`, `moveBus`, `orderBuses`, `addRegion`, `updateRegion`, `removeRegion`, `moveRegion`, `setNotes`,
 `splitRegion`, `addNotes`, `setNotesIn` and `setMarksIn` (replace only what starts in `[from, to)` of a
 region), `setCC`, `setAutomation` (with `curve`), `addFile`, `setFrozen`, `arrange`, and the track stacks' `addStack`,
 `updateStack`, `removeStack` and `moveStack`. `setProject` takes `finish`, `loop`, `keys`, `form`, `score` and `warmth` (`null`
@@ -443,6 +453,12 @@ changes which stack a track is in. `updateTrack` doesn't either (a `stack` in it
 and `addTrack` takes a track's own `stack` when the song has that stack. A stack goes with its last
 track, and `removeBus` leaves a stack whose bus it was a folder. None of these changes a track's
 output.
+
+`{ "op": "moveBus", "bus", "index" }` moves a bus in the mixer, `index` being its place among the buses as
+shown (0 first) once it's there; `{ "op": "moveBus", "bus", "before" }` or `"after"` (another bus's id)
+puts it beside one, worked out on the song where it's applied. `{ "op": "orderBuses", "buses": [ids] }`
+shows those first, in that order, and the rest after them as they were. Neither changes `buses` or anything
+heard. A new bus is shown last; a removed one leaves the order.
 
 `{ "op": "splitRegion", "track", "region", "at", "id" }` cuts a region in two at `at` (a tick of the song,
 inside the region), as the studio's Split does: the left half keeps the region's id, the right half takes

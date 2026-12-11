@@ -158,7 +158,7 @@ describe('the song as the agent reads it', () => {
     });
     const text = describeProject(p);
     expect(text).toContain('     sends Hall -12.0 dB; into Vocals\n');
-    expect(text).toContain('  Vocals [bus_vocals] 0.0 dB, pan 16, muted; sends Plate -9.0 dB pre-fader\n');
-    expect(text).toMatch(/ {2}Hall \[bus_hall\] 0\.0 dB\n/);
+    expect(text).toContain('  Vocals [bus_vocals] group: 0.0 dB, pan 16, muted; sends Plate -9.0 dB pre-fader\n');
+    expect(text).toMatch(/ {2}Hall \[bus_hall\] return: 0\.0 dB\n/);
   });
 });

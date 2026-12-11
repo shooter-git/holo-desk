@@ -36,6 +36,7 @@ import {
   SYNTH_PRESETS,
   samplerKnobs,
   samplerKnobValue,
+  shownBuses,
   soundInstrument,
   soundTrack,
   synthParam,
@@ -221,7 +222,12 @@ export const trackSet: Tool = {
     { name: 'solo', type: 'boolean', describe: 'Solo it' },
     { name: 'armed', type: 'boolean', describe: 'Arm it to record live MIDI' },
     { name: 'instrument', type: 'string', describe: 'synth:PRESET, pack/name or sample:RECORDING' },
-    { name: 'index', type: 'integer', describe: 'Its place in the track list, 1 at the top', min: 1 },
+    {
+      name: 'index',
+      type: 'integer',
+      describe: "Its place in the track list, 1 at the top (a bus's: in the mixer's buses)",
+      min: 1,
+    },
     // (a list, not an object keyed by bus name: a bus is often named in two words, and a model whose
     // harness can't send an argument's key with a space in it has its whole reply refused, see
     // docs/agent-harnesses.md, "A refused conversation")
@@ -381,7 +387,19 @@ export const trackSet: Tool = {
 };
 
 /** What `track_set` changes on a bus; the rest of its arguments are a track's. */
-const BUS_ARGS = new Set(['track', 'volume', 'pan', 'mute', 'sends', 'output', 'warmth', 'stage', 'name', 'color']);
+const BUS_ARGS = new Set([
+  'track',
+  'volume',
+  'pan',
+  'mute',
+  'sends',
+  'output',
+  'warmth',
+  'stage',
+  'name',
+  'color',
+  'index',
+]);
 
 /** The bus `track_set` names: by its id or whole name, when no track has that id or name. */
 function busNamed(project: Project, ref: string | undefined): Bus | undefined {
@@ -574,7 +592,7 @@ async function setBus(ctx: ToolContext, project: Project, bus: Bus, args: Args):
   const others = Object.keys(args).filter((k) => args[k] !== undefined && !BUS_ARGS.has(k));
   if (others.length)
     throw new ToolError(
-      `${bus.name} is a bus: track_set changes a bus's volume, pan, mute, sends, output, warmth, stage, name and color, not ${others.map((k) => `"${k}"`).join(', ')}`,
+      `${bus.name} is a bus: track_set changes a bus's volume, pan, mute, sends, output, warmth, stage, name, color and index (its place in the mixer), not ${others.map((k) => `"${k}"`).join(', ')}`,
     );
   const done: string[] = [];
   const ops: Op[] = [];
@@ -594,9 +612,19 @@ async function setBus(ctx: ToolContext, project: Project, bus: Bus, args: Args):
     done.push(`color ${color}`);
   }
   if (Object.keys(patch).length) ops.push({ op: 'updateBus', bus: bus.id, patch });
+  // its place among the buses as the mixer shows them (only where it's shown: nothing heard changes)
+  const index = num(args, 'index');
+  if (index !== undefined) {
+    const shown = shownBuses(project);
+    const place = Math.max(1, Math.min(shown.length, Math.round(index)));
+    if (shown[place - 1]?.id !== bus.id) {
+      ops.push({ op: 'moveBus', bus: bus.id, index: place - 1 });
+      done.push(`moved to place ${place} of the buses`);
+    } else if (!ops.length) throw new ToolError(`${bus.name} is the bus at place ${place} already`);
+  }
   if (!ops.length)
     throw new ToolError(
-      `Say what to change on the bus ${bus.name}: volume, pan, mute, sends, output, warmth, stage, name or color`,
+      `Say what to change on the bus ${bus.name}: volume, pan, mute, sends, output, warmth, stage, name, color or index`,
     );
   const label = `${bus.name}: ${done.join(', ')}`;
   await change(ctx, project, ops, label);

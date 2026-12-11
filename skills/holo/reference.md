@@ -250,4 +250,8 @@ in dBTP and dBFS, bands in dB. A render estimated past ten minutes is refused wi
  { "op": "addNotes", "track": "trk_…", "region": "rgn_…", "notes": [{ "t": 0, "d": 480, "p": 69, "v": 90 }] }]
 ```
 
-Note times are ticks from the region's start. See docs/session-format.md in the holo-desk repository.
+Note times are ticks from the region's start. Where the mixer shows a bus is `moveBus` (`"index"` from 0,
+or `"before"`/`"after"` another bus's id) or `orderBuses` (`"buses"`: ids in the order to show them, the
+rest after): only where it's shown, never what's heard. `holo show` lists the buses in the mixer's order,
+each a group (a stack's header controls it, or something plays into it) or a return (only sends reach it).
+See docs/session-format.md in the holo-desk repository.

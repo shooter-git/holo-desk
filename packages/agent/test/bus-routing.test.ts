@@ -69,7 +69,7 @@ describe('track_set on a bus', () => {
       { op: 'updateBus', bus: 'bus_group', patch: { name: 'Strings Group', color: '#336699' } },
     ]);
     expect(await refused(api, 'track_set', { track: 'Strings Group', instrument: 'synth:Warm Pad', solo: true })).toBe(
-      'Strings Group is a bus: track_set changes a bus\'s volume, pan, mute, sends, output, warmth, stage, name and color, not "solo", "instrument"',
+      'Strings Group is a bus: track_set changes a bus\'s volume, pan, mute, sends, output, warmth, stage, name, color and index (its place in the mixer), not "solo", "instrument"',
     );
     expect(await refused(api, 'track_set', { track: 'Strings Group' })).toContain('Say what to change on the bus');
   });
@@ -113,6 +113,55 @@ describe('ops_apply', () => {
         { op: 'updateChannel', target: 'bus_group', patch: { sends: [{ bus: 'bus_plate', level: -12, pre: false }] } },
       ],
     });
-    expect((await call(api, 'song_show')).text).toContain('Strings Bus [bus_group] 0.0 dB; sends Plate -12.0 dB');
+    expect((await call(api, 'song_show')).text).toContain(
+      'Strings Bus [bus_group] group: 0.0 dB; sends Plate -12.0 dB',
+    );
+  });
+});
+
+describe("a bus's place in the mixer", () => {
+  /** The buses' names as song_show lists them. */
+  const listed = async (api: ReturnType<typeof routed>) => {
+    const lines = (await call(api, 'song_show')).text.split('\n');
+    const at = lines.findIndex((l) => l.startsWith("Buses, in the mixer's order"));
+    return lines
+      .slice(at + 1)
+      .filter((l) => /^ {2}\S/.test(l))
+      .map((l) => l.trim().split(' [')[0]);
+  };
+
+  it('is set by track_set\'s "index" on the bus, which changes nothing else', async () => {
+    const api = routed();
+    expect(await listed(api)).toEqual(['Reverb', 'Strings Bus', 'Plate']);
+    const said = await call(api, 'track_set', { track: 'Plate', index: 1 });
+    expect(lastOps(api)).toEqual([{ op: 'moveBus', bus: 'bus_plate', index: 0 }]);
+    expect(said.text).toBe('Plate: moved to place 1 of the buses.');
+    expect(await listed(api)).toEqual(['Plate', 'Reverb', 'Strings Bus']);
+    // (a place past the end is the last; the place it has already is said so)
+    await call(api, 'track_set', { track: 'Plate', index: 9 });
+    expect(await listed(api)).toEqual(['Reverb', 'Strings Bus', 'Plate']);
+    expect(await refused(api, 'track_set', { track: 'Plate', index: 3 })).toContain('at place 3 already');
+  });
+
+  it("is set by ops_apply's moveBus and orderBuses, by index or beside another bus", async () => {
+    const api = routed();
+    await call(api, 'ops_apply', {
+      label: 'Plate first',
+      ops: [{ op: 'moveBus', bus: 'bus_plate', before: 'bus_group' }],
+    });
+    expect(await listed(api)).toEqual(['Reverb', 'Plate', 'Strings Bus']);
+    await call(api, 'ops_apply', {
+      label: 'Groups first',
+      ops: [{ op: 'orderBuses', buses: ['bus_group'] }],
+    });
+    expect(await listed(api)).toEqual(['Strings Bus', 'Reverb', 'Plate']);
+    const why = await refused(api, 'ops_apply', {
+      label: 'Nowhere',
+      ops: [{ op: 'moveBus', bus: 'bus_plate' }],
+    });
+    expect(why).toContain('moveBus takes one of "index"');
+    expect(await refused(api, 'ops_apply', { label: 'No list', ops: [{ op: 'orderBuses' }] })).toContain(
+      '"buses" must be a list',
+    );
   });
 });

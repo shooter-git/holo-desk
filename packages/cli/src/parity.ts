@@ -53,7 +53,7 @@ export const TOOL_PARITY: Readonly<Record<string, Parity>> = {
   },
   track_set: {
     commands: ['track', 'freeze'],
-    rest: "a track's place in the list (--index), its sends and output, its stack (holo stack add and remove do that), and a bus's mix (--track a bus's name)",
+    rest: "a track's place in the list (--index), its sends and output, its stack (holo stack add and remove do that), and a bus's mix and place among the buses (--track a bus's name)",
   },
   synth_set: { commands: ['synth'] },
   kit_set: { commands: ['kit', 'sampler'] },

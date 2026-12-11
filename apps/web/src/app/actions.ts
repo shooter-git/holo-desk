@@ -27,6 +27,7 @@ import {
   barToTick,
   type ChannelPatch,
   DIVISIONS,
+  groupsFirst,
   type Instrument,
   joinColorOps,
   meterAt,
@@ -50,6 +51,7 @@ import {
   type Region,
   scaleAt,
   secondsToTick,
+  shownBuses,
   soundInstrument,
   soundTrack,
   splitRegionAt,
@@ -2929,6 +2931,35 @@ export function addPlugin(target: string, type: string, slot: 'inserts' | 'midiF
 export function addBus(name = 'Bus'): string | null {
   const bus = newBus(name);
   return apply([{ op: 'addBus', bus }], 'New Bus') ? bus.id : null;
+}
+
+/**
+ * A bus to the `index`th place among the buses as the mixer shows them (dragged there, or moved by
+ * its menu): only where it's shown, never what's heard (bus-order.ts). One undo step.
+ */
+export function moveBus(id: string, index: number): void {
+  const p = store.get().project;
+  if (!p) return;
+  const shown = shownBuses(p);
+  const from = shown.findIndex((b) => b.id === id);
+  const to = Math.max(0, Math.min(shown.length - 1, index));
+  if (from >= 0 && to !== from) apply([{ op: 'moveBus', bus: id, index: to }], 'Move Bus');
+}
+
+/**
+ * The buses shown as a console has them: the groups (a stack's header controls them, or something
+ * plays into them) first, then the returns, each kept in its order. One undo step.
+ */
+export function groupBusesFirst(): void {
+  const p = store.get().project;
+  if (!p || busesGroupedFirst(p)) return;
+  apply([{ op: 'orderBuses', buses: groupsFirst(p) }], 'Group Buses First');
+}
+
+/** Whether the buses are shown groups first already (nothing for groupBusesFirst to do). */
+export function busesGroupedFirst(p: Project): boolean {
+  const shown = shownBuses(p);
+  return groupsFirst(p).every((id, i) => shown[i]?.id === id);
 }
 
 /** A new bus with a send to it from a channel, as one undo step (undone, the bus goes with the send). */

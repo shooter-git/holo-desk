@@ -3,6 +3,7 @@ export * from './audio-notes.ts';
 export * from './audio-notes-edit.ts';
 export * from './audio-region.ts';
 export * from './automation.ts';
+export * from './bus-order.ts';
 export * from './defaults.ts';
 export * from './diff.ts';
 export * from './drummer.ts';

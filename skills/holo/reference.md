@@ -147,8 +147,9 @@ LFO and an envelope), `vocoder`, `amp` (`model` 0 clean, 1 crunch, 2 lead, 3 bas
 windows, `tuner` and `analyzer`; MIDI effects `chord` (Chord Trigger) and `repeat` (Note Repeat);
 `holo plugins` lists every parameter with its range, and each plugin's presets (`holo fx preset`).
 
-A side chain is `"settings": { "sidechain": "trk_…" }` on a `compressor`, `charcomp`, `gate`,
-`autofilter`, `dyneq` or `vocoder`: the track or bus it listens to in place of its own sound (heard
+A side chain is `"settings": { "sidechain": "trk_…" }` on a `compressor`, `charcomp`, `punchcomp`,
+`buscomp`, `multiband`, `gate`, `expander`, `precisioneq`, `dyneq`, `tamer`, `autofilter` or `vocoder`
+(`holo plugins` marks them): the track or bus it listens to in place of its own sound (heard
 before its fader, so it works muted). `holo fx sidechain T TYPE SOURCE|none` sets it.
 
 A Sampler is an instrument, `{ "type": "sample", "file": "aud_…", "params": {…}, "slices": [seconds…] }`:

@@ -15,6 +15,7 @@ import {
   PLUGINS,
   type Plugin,
   type PluginDef,
+  PRECISION_BANDS,
   type Project,
   pluginDef,
   presetNamed,
@@ -81,11 +82,19 @@ async function withImpulses(
   return place && file >= 0 && params.space === undefined ? { ...params, space: file } : params;
 }
 
+/** Parameters only a plugin's window reads (what its display shows, what its analyzer hears): no sound. */
+const WINDOW_ONLY: Record<string, ReadonlySet<string>> = { precisioneq: new Set(['display', 'analyzer']) };
+
+/** The plugins that can take a side chain, by name, as the plugins tool marks them. */
+const SIDECHAIN_NAMES = PLUGINS.filter((p) => p.sidechain)
+  .map((p) => p.name)
+  .join(', ');
+
 export const plugins: Tool = {
   name: 'plugins',
   kind: 'see',
   summary:
-    'The stock plugins: each type, what it does, and whether it\'s an audio effect (on a track, a bus or the master) or a MIDI effect (before a track\'s instrument: arpeggiator, harmonizer, chord trigger, note repeat…). Those marked "side chain" can listen to another track or bus in place of their own sound (fx\'s "sidechain"); those marked "readings" show what they hear in their window (a tuner, an analyzer) and change nothing you can measure from here: use measure for levels, loudness and spectra. With "type" it lists that plugin\'s parameters, ranges, units and defaults (choices are numbered options), and its presets\' settings (fx\'s "preset" applies one by name).',
+    'The stock plugins: each type, what it does, and whether it\'s an audio effect (on a track, a bus or the master) or a MIDI effect (before a track\'s instrument: arpeggiator, harmonizer, chord trigger, note repeat…). Those marked "side chain" can listen to another track or bus in place of their own sound (fx\'s "sidechain"); those marked "readings" also show what they hear in their window (a tuner, an analyzer, a compressor\'s gain reduction, an EQ\'s curve), which you can\'t see from here: measure hears what any plugin does (only the Tuner and the Analyzer change no sound). With "type" it lists that plugin\'s parameters, ranges, units and defaults (choices are numbered options), and its presets\' settings (fx\'s "preset" applies one by name).',
   args: [{ name: 'type', type: 'string', describe: 'A plugin type, e.g. "compressor" or "harmonizer"', maxLength: 40 }],
   async run(ctx, args) {
     const type = str(args, 'type')?.trim();
@@ -110,7 +119,8 @@ export const plugins: Tool = {
               ]
             : []),
           ...def.params.map(
-            (p) => `  ${paramLine(p)}  ${p.name}${p.hidden ? ' (not on its face: for an exact sound)' : ''}`,
+            (p) =>
+              `  ${paramLine(p)}  ${p.name}${WINDOW_ONLY[def.type]?.has(p.id) ? " (its window's: it changes no sound)" : p.hidden ? ' (not on its face: for an exact sound)' : ''}`,
           ),
           // (a preset is its settings: what it leaves out stays at the default)
           ...(def.presets ?? []).map(
@@ -158,12 +168,22 @@ function sidechainName(project: Project, p: Plugin): string | undefined {
   return project.buses.find((b) => b.id === id)?.name ?? `${id} (not in the song)`;
 }
 
+/** A Precision EQ's bands whose shape is Off (their other values change nothing). */
+function precisionOff(p: Plugin): Set<number> {
+  const off = new Set<number>();
+  for (let b = 1; b <= PRECISION_BANDS; b++) if (Math.round(p.params[`t${b}`] ?? 0) === 0) off.add(b);
+  return off;
+}
+
 const pluginText = (p: Plugin, project?: Project): string => {
   const def = pluginDef(p.type);
+  // (a Precision EQ's 24 bands: those switched off are said in a word, not ten values each)
+  const off = p.type === 'precisioneq' ? precisionOff(p) : new Set<number>();
   const values = def
     ? def.params
         // (an exact sound's values only where a song gives them)
         .filter((d) => !d.hidden || (p.params[d.id] ?? d.default) !== d.default)
+        .filter((d) => !off.has(Number(/^[tfgqswdhex](\d+)$/.exec(d.id)?.[1] ?? 0)))
         .map((d) => `${d.id}=${formatParam(d, p.params[d.id] ?? d.default)}`)
         .join(', ')
     : Object.entries(p.params)
@@ -173,6 +193,9 @@ const pluginText = (p: Plugin, project?: Project): string => {
   const key = project ? sidechainName(project, p) : undefined;
   const own = Object.entries(p.settings ?? {}).filter(([k, v]) => k !== 'sidechain' && v);
   const extras = [
+    ...(off.size
+      ? [`${off.size === PRECISION_BANDS ? 'every band' : `${off.size} of its ${PRECISION_BANDS} bands`} off`]
+      : []),
     ...(preset ? [`preset "${preset}"`] : []),
     ...(key ? [`side chain: ${key}`] : []),
     ...own.map(([k, v]) => `${k}: ${v}`),
@@ -320,7 +343,9 @@ export const fx: Tool = {
   name: 'fx',
   kind: 'change',
   summary:
-    'Plugins on a track, a bus or the master ("target": a track or bus name, or "master"). action "show" lists what\'s there, in order, with every value, its preset if it is one, its side chain and its other settings; "add" puts a plugin of "plugin" type on it (audio effects in its inserts, MIDI effects before a track\'s instrument) with optional "preset", "params" (over the preset\'s), "sidechain", "settings" and "index" (1 first); a plugin with a key and scale (Harmonizer, Scale Quantizer, Chord Trigger, Pitch Correction) takes the song\'s key unless "params" say otherwise; "set" changes a plugin\'s "params", "preset", "sidechain", "settings" or "bypass"; "move" puts it at "index", or "before" or "after" another; "remove" takes it off. "hits" (a Drum Replacer on an audio track, as "plugin") is its Hits to MIDI: the hits it hears in the track\'s recordings, found on the host, become its piece\'s notes on a new track under it that plays its kit. "plugin" is a type ("reverb", the first one there), "eq#2" (the second), or a plugin id from show; params are numbers by parameter id (a choice may be given by its option name). "sidechain" is the track or bus a plugin listens to in place of its own sound, or "none" (the plugins tool says which can: a compressor ducks to it, a Multiband Compressor\'s bands each hear their own band of it, a gate opens to it, an Auto Filter\'s envelope follows it, a Dynamic EQ\'s bands hear it, a Vocoder speaks with it): the other track is heard before its fader, so it still works muted or turned down. Examples: {"action": "add", "target": "Keys", "plugin": "harmonizer", "params": {"voice1": 2}}; {"action": "add", "target": "Bass", "plugin": "compressor", "sidechain": "Kick", "params": {"threshold": -30, "ratio": 6, "attack": 2, "release": 120}}; {"action": "set", "target": "Vocal", "plugin": "deesser", "preset": "Female Vocal"}; {"action": "move", "target": "Vocal", "plugin": "reverb", "before": "delay"}; {"action": "set", "target": "master", "plugin": "limiter", "params": {"ceiling": -1}}.',
+    'Plugins on a track, a bus or the master ("target": a track or bus name, or "master"). action "show" lists what\'s there, in order, with every value, its preset if it is one, its side chain and its other settings; "add" puts a plugin of "plugin" type on it (audio effects in its inserts, MIDI effects before a track\'s instrument) with optional "preset", "params" (over the preset\'s), "sidechain", "settings" and "index" (1 first); a plugin with a key and scale (Harmonizer, Scale Quantizer, Chord Trigger, Pitch Correction) takes the song\'s key unless "params" say otherwise; "set" changes a plugin\'s "params", "preset", "sidechain", "settings" or "bypass"; "move" puts it at "index", or "before" or "after" another; "remove" takes it off. "hits" (a Drum Replacer on an audio track, as "plugin") is its Hits to MIDI: the hits it hears in the track\'s recordings, found on the host, become its piece\'s notes on a new track under it that plays its kit. "plugin" is a type ("reverb", the first one there), "eq#2" (the second), or a plugin id from show; params are numbers by parameter id (a choice may be given by its option name). "sidechain" is the track or bus a plugin listens to in place of its own sound, or "none" (these can: ' +
+    SIDECHAIN_NAMES +
+    '; a compressor ducks to it, a Multiband Compressor\'s bands each hear their own band of it, a gate opens to it, an Auto Filter\'s envelope follows it, an EQ\'s dynamic bands hear it, a Vocoder speaks with it): the other track is heard before its fader, so it still works muted or turned down. Examples: {"action": "add", "target": "Keys", "plugin": "harmonizer", "params": {"voice1": 2}}; {"action": "add", "target": "Bass", "plugin": "compressor", "sidechain": "Kick", "params": {"threshold": -30, "ratio": 6, "attack": 2, "release": 120}}; {"action": "set", "target": "Vocal", "plugin": "deesser", "preset": "Female Vocal"}; {"action": "move", "target": "Vocal", "plugin": "reverb", "before": "delay"}; {"action": "set", "target": "master", "plugin": "limiter", "params": {"ceiling": -1}}.',
   args: [
     {
       name: 'action',

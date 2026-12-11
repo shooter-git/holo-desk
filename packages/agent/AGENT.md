@@ -69,11 +69,13 @@ To tune a recorded voice, put `pitch` on its track with `fx`: it takes the song'
 follows its key changes) unless you give `key` and `scale` yourself. The recording itself doesn't
 change, so to check the result, measure the take with `through: "effects"`.
 To make one sound give way to another (a bass under the kick, music under a voice, a pad that opens
-to the drums), give a plugin a side chain with `fx`'s `sidechain`: a compressor, a gate, the Auto
-Filter, the Dynamic EQ and the Vocoder can listen to another track or bus. The other track is heard
+to the drums), give a plugin a side chain with `fx`'s `sidechain`: the compressors (Compressor, Character, Punch,
+Bus, Multiband), the Noise Gate and Expander Gate, the Precision and Dynamic EQs, the Resonance Tamer,
+the Auto Filter and the Vocoder can listen to another track or bus (`plugins` marks them). The other track is heard
 before its fader, so it works muted too. `plugins` lists every plugin, its presets (`fx`'s `preset`
-applies one by name: start from one, then turn what needs turning) and what it does; the Tuner and
-the Analyzer only show readings in their windows, so measure with `measure`, not with them.
+applies one by name: start from one, then turn what needs turning) and what it does. A plugin marked
+"readings" shows what it hears in its window, which you can't see: hear what any plugin does with
+`measure`; only the Tuner and the Analyzer change no sound.
 To play a recording from the keys (a vocal chop, a drum loop on pads), make a track's instrument a
 Sampler (`track_add` or `track_set` with `sample:RECORDING`, or an audio region's name for just its
 stretch), then `kit_set` for its settings and to slice it; a sliced one is written with `steps` or

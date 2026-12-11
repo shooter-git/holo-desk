@@ -51,6 +51,13 @@
 //   - a scan's review (Scan, over the whole studio) isn't whole, or its header's Commands button can't
 //     be pressed; the commands opened from it don't come up over the review, under its header; Escape
 //     closes the review instead of them; or, with the agent on, they don't offer to read the scan;
+//   - a window opened from the Mixer on a phone (synths', an organ's, an FM synth's, plugins laid out as
+//     hardware or with a picture) isn't whole: wider than the screen, something in it scrolling sideways or
+//     past its side, words cut short, controls over each other;
+//   - a window's buttons (its header's and its preset's arrows, at rest, under a pointer and pressed; About
+//     lit, its panel's words and its Close), on every screen, a synth's light page and a plugin's dark panel
+//     among them: an icon or words fading into their face, a face turning from light to dark or back under a
+//     pointer or a press (a phone keeps a tapped button's hover), About's words too faint to read;
 //   - the page throws.
 //
 // It starts a studio of its own (a server on a free port, a data folder that's removed after) with a
@@ -575,11 +582,15 @@ function windowWhole() {
       if (getComputedStyle(a).overflowX !== 'visible') return true;
     return false;
   };
+  // (a pixel is enough: a phone lets a box whose contents are wider by one pan sideways, and every way at
+  // once; the window's body, which never pans sideways, would cut that pixel off)
   for (const el of win.querySelectorAll('*')) {
     if (!shown(el)) continue;
     const cs = getComputedStyle(el);
-    if ((cs.overflowX === 'auto' || cs.overflowX === 'scroll') && el.scrollWidth > el.clientWidth + 2)
+    if ((cs.overflowX === 'auto' || cs.overflowX === 'scroll') && el.scrollWidth > el.clientWidth)
       out.push(`${name(el)} scrolls sideways (${el.scrollWidth} px in ${el.clientWidth})`);
+    if (el.classList.contains('plugin-body') && el.scrollWidth > el.clientWidth)
+      out.push(`the window's body is narrower than what's in it (${el.scrollWidth} px in ${el.clientWidth})`);
     const r = el.getBoundingClientRect();
     if ((r.right > w.right + 1 || r.left < w.left - 1) && !clips(el))
       out.push(`${name(el)} runs past the window's side`);
@@ -618,6 +629,153 @@ function windowWhole() {
       const oy = Math.min(boxes[i].bottom, boxes[j].bottom) - Math.max(boxes[i].top, boxes[j].top);
       if (ox > 3 && oy > 3) out.push(`${name(controls[i])} and ${name(controls[j])} are over each other`);
     }
+  return [...new Set(out)];
+}
+
+/**
+ * In the page: a picture of something (a PNG, base64, `scale` pixels a CSS pixel) and two boxes in it, the
+ * one whose face it's drawn on (`box`: a ring just inside its edges, its corners left out) and the one its
+ * ink is in (`ink`, the same box less that ring where it isn't given): the face's luminance, and how far the
+ * ink stands from it as a contrast ratio (its strongest pixels, a few strays left out); the face as its
+ * lightness (CIE L*, 0 to 100).
+ */
+async function inkOnFace({ png, box, ink, scale }) {
+  const bytes = Uint8Array.from(atob(png), (c) => c.charCodeAt(0));
+  const img = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+  const canvas = new OffscreenCanvas(img.width, img.height);
+  const g = canvas.getContext('2d');
+  g.drawImage(img, 0, 0);
+  const { data } = g.getImageData(0, 0, img.width, img.height);
+  const lin = (v) => {
+    const s = v / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  const lum = (x, y) => {
+    const i = (Math.min(img.height - 1, Math.max(0, y)) * img.width + Math.min(img.width - 1, Math.max(0, x))) * 4;
+    return 0.2126 * lin(data[i]) + 0.7152 * lin(data[i + 1]) + 0.0722 * lin(data[i + 2]);
+  };
+  const px = (r) => ({
+    x: Math.round(r.x * scale),
+    y: Math.round(r.y * scale),
+    w: Math.round(r.w * scale),
+    h: Math.round(r.h * scale),
+  });
+  const b = px(box);
+  const k = Math.max(3, Math.floor(Math.min(b.w, b.h) / 12));
+  const ring = [];
+  for (let x = Math.floor(b.w * 0.2); x < b.w * 0.8; x++)
+    for (const y of [k, k + 1, b.h - k - 2, b.h - k - 1]) ring.push(lum(b.x + x, b.y + y));
+  for (let y = Math.floor(b.h * 0.2); y < b.h * 0.8; y++)
+    for (const x of [k, k + 1, b.w - k - 2, b.w - k - 1]) ring.push(lum(b.x + x, b.y + y));
+  ring.sort((p, q) => p - q);
+  const face = ring[ring.length >> 1] ?? 0;
+  const m = k + 2;
+  const n = ink ? px(ink) : { x: b.x + m, y: b.y + m, w: b.w - 2 * m, h: b.h - 2 * m };
+  const ratios = [];
+  for (let y = n.y; y < n.y + n.h; y++)
+    for (let x = n.x; x < n.x + n.w; x++) {
+      const l = lum(x, y);
+      ratios.push((Math.max(l, face) + 0.05) / (Math.min(l, face) + 0.05));
+    }
+  ratios.sort((p, q) => q - p);
+  // (and the face's lightness as an eye sees it, 0 to 100)
+  const lightness = face > 216 / 24389 ? 116 * Math.cbrt(face) - 16 : (24389 / 27) * face;
+  return {
+    face: lightness,
+    ink: ratios[Math.min(ratios.length - 1, Math.max(3, Math.floor(ratios.length * 0.0015)))] ?? 1,
+  };
+}
+
+/**
+ * An open window's buttons seen in every state they can be in: its header's (power, About, Close) and its
+ * preset's arrows at rest, under a pointer and pressed (forced, so nothing is pressed for real; on a touch
+ * screen what's drawn under a pointer is what a phone would keep on a button after it's tapped), then About
+ * opened: its button lit, its panel's words and its Close. Fails where a button's icon or words fade into
+ * its face (under 3:1), where a pointer or a press turns its face from light to dark or back, or where
+ * About's words can't be read (under 4.5:1).
+ */
+async function windowStates(page, press) {
+  const out = [];
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('DOM.enable');
+  await cdp.send('CSS.enable');
+  const quiet = await page.addStyleTag({
+    content: '*, *::before, *::after { transition: none !important; animation: none !important; }',
+  });
+  const scale = await page.evaluate(() => devicePixelRatio);
+  const view = page.viewportSize();
+  const frame = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const shot = async (el, inner) => {
+    const box = await el.boundingBox();
+    if (!box || box.width < 8 || box.height < 8) return null;
+    const x = Math.max(0, Math.floor(box.x - 4));
+    const y = Math.max(0, Math.floor(box.y - 4));
+    const clip = {
+      x,
+      y,
+      width: Math.min(view.width, Math.ceil(box.x + box.width + 4)) - x,
+      height: Math.min(view.height, Math.ceil(box.y + box.height + 4)) - y,
+    };
+    const png = (await page.screenshot({ clip })).toString('base64');
+    const rel = (r) => ({ x: r.x - x, y: r.y - y, w: r.width, h: r.height });
+    return page.evaluate(inkOnFace, { png, box: rel(box), ink: inner ? rel(inner) : null, scale });
+  };
+  const STATES = [
+    ['at rest', []],
+    ['under a pointer', ['hover']],
+    ['pressed', ['hover', 'active']],
+  ];
+  const states = async (selector, what, list = STATES) => {
+    const els = await page.locator(selector).all();
+    for (const [i, el] of els.entries()) {
+      if (!(await el.isVisible()) || (await el.isDisabled())) continue;
+      const name = await el.evaluate((e) => e.getAttribute('aria-label') || e.textContent.trim() || e.className);
+      await el.evaluate((e, i) => e.setAttribute('data-ui-state', String(i)), i);
+      const { root } = await cdp.send('DOM.getDocument', { depth: 0 });
+      const { nodeId } = await cdp.send('DOM.querySelector', {
+        nodeId: root.nodeId,
+        selector: `[data-ui-state="${i}"]`,
+      });
+      let rest = null;
+      for (const [state, forced] of list) {
+        await cdp.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: forced });
+        await frame();
+        const m = await shot(el);
+        await cdp.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: [] });
+        if (!m) continue;
+        rest ??= m;
+        if (m.ink < 3) out.push(`${what} “${name}” ${state}: its ink fades into its face (${m.ink.toFixed(2)}:1)`);
+        if (Math.abs(m.face - rest.face) > 35)
+          out.push(
+            `${what} “${name}” ${state}: its face turns from ${rest.face > m.face ? 'light to dark' : 'dark to light'}`,
+          );
+      }
+      await el.evaluate((e) => e.removeAttribute('data-ui-state'));
+    }
+  };
+  try {
+    await page.mouse.move(0, 0);
+    await states('.plugin-window header button, .plugin-window .pro-toolbar .pro-step', 'the header’s button');
+    const about = page.locator('.plugin-window header .about-btn').first();
+    if (await about.count()) {
+      await press(about);
+      await page.mouse.move(0, 0);
+      await page.locator('.plugin-about').waitFor();
+      await frame();
+      await states('.plugin-window header .about-btn', 'About, open,', [['lit', []]]);
+      await states('.plugin-about button', 'About’s');
+      const card = page.locator('.plugin-about').first();
+      for (const p of await card.locator('p').all()) {
+        const m = await shot(card, await p.boundingBox());
+        if (m && m.ink < 4.5) out.push(`About’s words can’t be read on its panel (${m.ink.toFixed(2)}:1)`);
+      }
+      await press(about);
+      await page.mouse.move(0, 0);
+    }
+  } finally {
+    await quiet.evaluate((el) => el.remove());
+    await cdp.detach();
+  }
   return [...new Set(out)];
 }
 
@@ -2443,19 +2601,22 @@ function stepGrid(page, layout, press) {
 }
 
 /**
- * On a phone, windows opened from the Mixer and looked at whole: synths' windows (their picture under a
- * named header, their knobs in groups) and the plugins laid out as hardware or with a picture.
+ * Windows opened from the Mixer: on a phone looked at whole, synths' windows (their picture under a named
+ * header, their knobs in groups) and the plugins laid out as hardware or with a picture; everywhere, their
+ * buttons in every state they can be in (a synth's light page and a plugin's dark panel on a desktop, a
+ * tablet and a narrow window).
  */
 function windowViews(page, layout, press) {
-  if (!layout.startsWith('phone')) return [];
+  const phone = layout.startsWith('phone');
   const rows = layout === 'phone-landscape';
   const tab = (label) => press(page.locator('.tabbar button', { hasText: label }).first());
+  const mixer = () => (phone ? tab('Mixer') : page.keyboard.press('x'));
   const strip = (track) =>
     page.locator('.mixer .strip').filter({ has: page.locator('.strip-name', { hasText: new RegExp(`^${track}$`) }) });
   const view = (label, track, slot) => [
     label,
     async () => {
-      await tab('Mixer');
+      await mixer();
       await page.waitForTimeout(300);
       if (rows) {
         // (on its side the Mixer is rows, their slots folded away: the row's FX opens them)
@@ -2475,10 +2636,16 @@ function windowViews(page, layout, press) {
     async () => {
       await press(page.locator('.plugin-window header button[aria-label="Close"]').first());
       await page.waitForTimeout(250);
-      await tab('Tracks');
+      if (phone) await tab('Tracks');
+      else await page.keyboard.press('x');
     },
-    ['windowWhole'],
+    phone ? ['windowWhole', () => windowStates(page, press)] : [() => windowStates(page, press)],
   ];
+  if (!phone)
+    return [
+      view('a synth’s window, its buttons', 'A pad with a name too long for its strip'),
+      view('the Punch Compressor’s window, its buttons', 'Lead', 'Punch'),
+    ];
   return [
     view('a synth’s window (its picture, its knobs in groups)', 'A pad with a name too long for its strip'),
     view('an organ’s window (its drawbars)', 'Organ'),
@@ -2607,6 +2774,7 @@ function views(page, layout, finger) {
     ...commands(page, layout, press),
     ...scanViews(page, layout, press, false),
     stepGrid(page, layout, press),
+    ...windowViews(page, layout, press),
   ];
 }
 
@@ -2662,7 +2830,10 @@ try {
         await page.waitForTimeout(450);
         if (shots) await page.screenshot({ path: join(shots, `${`${name} ${what}`.replace(/[^\w]+/g, '-')}.png`) });
         for (const problem of await page.evaluate(problems)) fail(what, problem);
-        for (const check of checks) for (const problem of await page.evaluate(CHECKS[check])) fail(what, problem);
+        // (a check is looked at in the page, by its name; or it's a function of its own, run from here)
+        for (const check of checks)
+          for (const problem of typeof check === 'function' ? await check() : await page.evaluate(CHECKS[check]))
+            fail(what, problem);
         if (shut) await shut();
         if (shut) await page.waitForTimeout(250);
         looked++;

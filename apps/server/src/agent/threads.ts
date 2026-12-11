@@ -139,7 +139,7 @@ export class Threads {
   private setLeg(
     threadId: string,
     harness: HarnessId,
-    patch: Partial<Pick<LegRow, 'session' | 'seen_doc' | 'seen_revision' | 'told'>>,
+    patch: Partial<Pick<LegRow, 'session' | 'seen_doc' | 'seen_revision' | 'told' | 'version'>>,
   ): void {
     const thread = this.store.thread(threadId);
     if (!thread) return;
@@ -153,16 +153,17 @@ export class Threads {
       workspace: this.store.legs(threadId).length === 0 ? threadId : `${threadId}_${harness}`,
     };
     this.store.putLeg({ ...leg, ...patch });
-    const { told: _, ...mirrored } = patch;
+    const { told: _, version: __, ...mirrored } = patch;
     if (thread.harness === harness && Object.keys(mirrored).length) this.store.updateThread(threadId, mirrored);
   }
 
   /**
    * A turn reached its harness's session (its tools were heard from, or it ended well): the session
-   * now knows the conversation up to that turn, whose prompt told it what came before.
+   * now knows the conversation up to that turn, whose prompt told it what came before, and it ran on
+   * this `version` of HO[LO] (its tools as they are in it; none given: as it was).
    */
-  reached(threadId: string, harness: HarnessId, job: string): void {
-    this.setLeg(threadId, harness, { told: job });
+  reached(threadId: string, harness: HarnessId, job: string, version?: string): void {
+    this.setLeg(threadId, harness, { told: job, ...(version ? { version } : {}) });
   }
 
   events(thread: ThreadRow): ThreadEvent[] {
@@ -208,8 +209,10 @@ export class Threads {
     this.setLeg(threadId, harness, { seen_doc: JSON.stringify(song), seen_revision: song.revision });
   }
 
-  setSession(threadId: string, harness: HarnessId, session: string): void {
-    this.setLeg(threadId, harness, { session });
+  /** A harness's session in a thread; a new one runs on this `version` of HO[LO] (none given: not known). */
+  setSession(threadId: string, harness: HarnessId, session: string, version?: string): void {
+    const fresh = this.store.leg(threadId, harness)?.session !== session;
+    this.setLeg(threadId, harness, { session, ...(fresh && version ? { version } : {}) });
   }
 
   /**
@@ -218,7 +221,7 @@ export class Threads {
    * nothing to it (it's told what was asked and answered so far instead).
    */
   forgetSession(threadId: string, harness: HarnessId): void {
-    this.setLeg(threadId, harness, { session: null, seen_doc: null, seen_revision: null, told: null });
+    this.setLeg(threadId, harness, { session: null, seen_doc: null, seen_revision: null, told: null, version: null });
   }
 
   /**

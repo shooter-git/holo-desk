@@ -125,6 +125,12 @@ export interface LegRow {
   workspace: string;
   /** What its session's last run was billed to (null: the plan, as every run was before keys). */
   auth?: Auth | null;
+  /**
+   * The version of HO[LO] its session last ran on (its latest turn that reached it, or its first):
+   * when HO[LO] is updated since, its next turn is told so. Null: none yet, or not known (a leg
+   * from before this was kept, whose session last ran on an older HO[LO]).
+   */
+  version?: string | null;
   updated: number;
 }
 
@@ -432,6 +438,8 @@ export class AgentStore {
         SELECT id, harness, session, seen_doc, seen_revision, id, updated FROM agent_threads WHERE current = 1;
       `);
     if (!has('agent_legs').has('auth')) this.db.exec('ALTER TABLE agent_legs ADD COLUMN auth TEXT');
+    // added with telling a session carried on that HO[LO] was updated since it last ran
+    if (!has('agent_legs').has('version')) this.db.exec('ALTER TABLE agent_legs ADD COLUMN version TEXT');
     // (the turns that weren't over when HO[LO] stopped are seen to as it starts: Jobs.recover)
   }
 
@@ -706,11 +714,12 @@ export class AgentStore {
     const updated = Date.now();
     this.db
       .prepare(
-        `INSERT INTO agent_legs (thread, harness, session, seen_doc, seen_revision, told, workspace, auth, updated)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO agent_legs (thread, harness, session, seen_doc, seen_revision, told, workspace, auth, version, updated)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (thread, harness) DO UPDATE SET
            session = excluded.session, seen_doc = excluded.seen_doc, seen_revision = excluded.seen_revision,
-           told = excluded.told, workspace = excluded.workspace, auth = excluded.auth, updated = excluded.updated`,
+           told = excluded.told, workspace = excluded.workspace, auth = excluded.auth, version = excluded.version,
+           updated = excluded.updated`,
       )
       .run(
         leg.thread,
@@ -721,6 +730,7 @@ export class AgentStore {
         leg.told,
         leg.workspace,
         leg.auth ?? null,
+        leg.version ?? null,
         updated,
       );
     return { ...leg, updated };

@@ -374,6 +374,7 @@ export async function buildApp(
     store,
     live,
     repoDir: config.repoDir,
+    version,
     dataDir: config.dataDir,
     scans,
     // the tools run on this computer, beside the runner: they reach the server here

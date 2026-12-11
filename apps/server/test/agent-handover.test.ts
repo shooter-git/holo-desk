@@ -513,3 +513,81 @@ describe('the record of a conversation', () => {
     );
   });
 });
+
+describe('a session carried on across an update of HO[LO]', () => {
+  const request = async (w: World, text: string) => {
+    const res = await w.t.app.inject({
+      method: 'POST',
+      url: '/api/agent/requests',
+      headers: auth(w.token),
+      payload: { project: w.s.id, text },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    const { job } = res.json() as { job: string };
+    return { job, sent: sentFor(w.run, job) };
+  };
+  const finish = async (w: World, job: string, token: string) => {
+    await tool(w.t, job, token, '/finish', { label: 'Done', reply: 'Done.' });
+    w.run.say({ type: 'agent-done', job });
+    await waitFor(() => w.t.services.jobs.get(job)?.view.state === 'done');
+  };
+  const legVersion = (w: World, thread: string) =>
+    (
+      w.t.services.store.database.prepare('SELECT version FROM agent_legs WHERE thread = ?').get(thread) as {
+        version: string | null;
+      }
+    ).version;
+  const setLegVersion = (w: World, thread: string, version: string | null) =>
+    w.t.services.store.database.prepare('UPDATE agent_legs SET version = ? WHERE thread = ?').run(version, thread);
+
+  it('is told once that HO[LO] was updated: what it found it couldn’t do may have changed', async () => {
+    const w = await world();
+    const { version } = (await w.t.app.inject({ method: 'GET', url: '/api/health' })).json() as { version: string };
+    await turn(w, 'Send the stacks to the reverb', { session: 'claude-1', label: 'One', reply: 'Buses can’t send.' });
+    const [thread] = threads(w.t, w.s.id);
+    const id = thread?.id ?? '';
+    // its session ran on this version: nothing to tell
+    expect(legVersion(w, id)).toBe(version);
+    const same = await request(w, 'Two');
+    expect(same.sent).toMatchObject({ session: 'claude-1' });
+    expect(same.sent.prompt).not.toContain('HO[LO] was updated');
+    await finish(w, same.job, same.sent.token);
+
+    // as though its last turn ran on an older HO[LO]
+    setLegVersion(w, id, '0.18.0');
+    const after = await request(w, 'Try the sends again');
+    expect(after.sent).toMatchObject({ session: 'claude-1' });
+    expect(after.sent.prompt).toContain('## Since your last reply');
+    expect(after.sent.prompt).toContain(`HO[LO] was updated since your last reply here (0.18.0 to ${version})`);
+    expect(after.sent.prompt).toContain("before you say it can't");
+    await finish(w, after.job, after.sent.token);
+    // said once: the turn that reached it keeps the version it ran on
+    expect(legVersion(w, id)).toBe(version);
+    const next = await request(w, 'Four');
+    expect(next.sent.prompt).not.toContain('HO[LO] was updated');
+    await finish(w, next.job, next.sent.token);
+
+    // a leg from before the version was kept: its session last ran on an older HO[LO]
+    setLegVersion(w, id, null);
+    const legacy = await request(w, 'Five');
+    expect(legacy.sent.prompt).toContain(
+      `HO[LO] was updated since your last reply here (an earlier version to ${version})`,
+    );
+  });
+
+  it('is told again when its go never reached the session, and never in a conversation started over', async () => {
+    const w = await world();
+    await turn(w, 'One', { session: 'claude-1', label: 'One', reply: 'Done.' });
+    const id = threads(w.t, w.s.id)[0]?.id ?? '';
+    setLegVersion(w, id, '0.18.0');
+    const lost = await request(w, 'Two');
+    expect(lost.sent.prompt).toContain('HO[LO] was updated');
+    w.run.say({ type: 'agent-failed', job: lost.job, error: 'Claude Code couldn’t start: spawn ENOENT' });
+    await waitFor(() => w.t.services.jobs.get(lost.job)?.view.state === 'failed');
+    expect(legVersion(w, id)).toBe('0.18.0');
+    const again = await request(w, 'Three');
+    expect(again.sent.prompt).toContain('HO[LO] was updated');
+    // a new conversation of its own reads its tools as they are: the record is told, not an update
+    expect(again.sent.freshPrompt ?? '').not.toContain('HO[LO] was updated');
+  });
+});

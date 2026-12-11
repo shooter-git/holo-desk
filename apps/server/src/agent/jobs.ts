@@ -532,6 +532,8 @@ export interface JobsOptions {
   threads: Threads;
   /** HO[LO]'s folder (where packages/agent/AGENT.md is). */
   repoDir: string;
+  /** HO[LO]'s version: a session carried on that last ran on another is told it was updated (none: never). */
+  version?: string;
   /** The URL the agent's tools reach this server at. */
   base: () => string;
   scan: (id: string) => Scan | null;
@@ -745,7 +747,7 @@ export class Jobs implements AgentHooks {
   private reachedSession(job: AgentJob): void {
     if (this.reachedBy.has(job)) return;
     this.reachedBy.add(job);
-    this.o.threads.reached(job.thread, job.harness, job.view.id);
+    this.o.threads.reached(job.thread, job.harness, job.view.id, this.o.version);
   }
 
   /** Whether a request is at work, or being started: an update of HO[LO] waits for it (`/api/health`). */
@@ -1349,11 +1351,19 @@ export class Jobs implements AgentHooks {
     // What was asked of another harness since this one's session last knew the conversation: after
     // the last turn that reached it (a go that never started told it nothing), or, where that isn't
     // known (a leg from before it was kept, a turn no longer kept), after its last turn.
-    const told = this.o.threads.legOf(thread.id, thread.harness)?.told ?? null;
+    const leg = this.o.threads.legOf(thread.id, thread.harness);
+    const told = leg?.told ?? null;
     const reached = told ? rows.findIndex((r) => r.job === told) : -1;
     const from = reached >= 0 ? reached : turns.findLastIndex((t) => t.own);
+    // a session carried on that last ran on another HO[LO] (or on one from before this was kept)
+    const version = this.o.version;
+    const updated =
+      !fresh && thread.session && version && leg?.version !== version
+        ? { from: leg?.version ?? null, to: version }
+        : null;
     return historySections({
       session: !fresh && !!thread.session,
+      updated,
       turns: turns.map((t) => t.turn),
       missed: turns
         .slice(from + 1)
@@ -2267,7 +2277,7 @@ export class Jobs implements AgentHooks {
         break;
       case 'agent-session':
         if (typeof msg.session === 'string' && /^[A-Za-z0-9][\w.:-]{0,199}$/.test(msg.session)) {
-          this.o.threads.setSession(job.thread, job.harness, msg.session);
+          this.o.threads.setSession(job.thread, job.harness, msg.session, this.o.version);
           if (job.view.state === 'waiting') {
             job.view.state = 'running';
             this.tell(job);

@@ -4,6 +4,7 @@
  * @holo/session), so it runs in the browser, on the host and in the `holo` command alike.
  */
 export * from './chords.ts';
+export * from './drum-hits.ts';
 export * from './freeze.ts';
 export * from './pitch.ts';
 export * from './sections.ts';

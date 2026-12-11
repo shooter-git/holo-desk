@@ -4,7 +4,7 @@
  * and the AI all call these.
  */
 
-import { notesIntoKey, type StemsBy, stepInKey, swings, swungAt } from '@holo/agent/edits';
+import { drumHitsTrack, notesIntoKey, type StemsBy, stepInKey, swings, swungAt } from '@holo/agent/edits';
 import {
   type ClickSound,
   clipKey,
@@ -27,7 +27,6 @@ import {
   barToTick,
   type ChannelPatch,
   DIVISIONS,
-  DRUM_PIECES,
   type Instrument,
   joinColorOps,
   meterAt,
@@ -43,7 +42,6 @@ import {
   type PackSound,
   PPQ,
   type Project,
-  paramValue,
   parseProject,
   performed,
   pluginDef,
@@ -2631,29 +2629,17 @@ export async function hitsToMidi(trackId: string, pluginId: string): Promise<voi
     toast('No hits heard: lower the Threshold or raise the Sensitivity, then try again', 'info');
     return;
   }
-  const key = DRUM_PIECES[Math.round(paramValue('replacer', plugin.params, 'piece'))]?.key ?? 36;
-  const kit = kitSource(plugin.settings?.kit);
-  let instrument: Instrument = { type: 'synth', preset: 'Drum Synth' };
-  if (kit.kind === 'synth') instrument = { type: 'synth', preset: kit.preset };
-  else {
-    const [pack = '', ...rest] = kit.key.split('/');
-    instrument = { type: 'sampler', pack, name: rest.join('/') };
-  }
-  const audible = t.regions.filter((r) => r.audio && !r.muted);
-  const start = Math.min(...audible.map((r) => r.start));
-  const end = Math.max(...audible.map((r) => r.start + r.length));
-  const region = newRegion(start, end - start, `${t.name} hits`);
-  region.notes = frames.map((h) => ({
-    t: Math.max(0, Math.round(frameToTick(segments, h.frame)) - start),
-    d: PPQ / 4,
-    p: key,
-    v: h.velocity,
-  }));
-  const track = newTrack(`${t.name} Hits`, instrument, t.color);
-  track.regions = [region];
-  const index = p.tracks.findIndex((x) => x.id === t.id) + 1;
-  apply([{ op: 'addTrack', track, index }], 'Hits to MIDI');
-  toast(`${frames.length} hits on ${track.name}`, 'info');
+  // (the track itself is made as the agent's fx tool makes it: @holo/agent/edits)
+  const made = drumHitsTrack(
+    p.tracks,
+    t,
+    plugin,
+    frames.map((h) => ({ tick: frameToTick(segments, h.frame), velocity: h.velocity })),
+    kitSource(plugin.settings?.kit),
+  );
+  if (!made) return;
+  apply([{ op: 'addTrack', track: made.track, index: made.index }], 'Hits to MIDI');
+  toast(`${frames.length} hits on ${made.track.name}`, 'info');
 }
 
 export function defaultName(i: Instrument): string {

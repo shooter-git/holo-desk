@@ -66,6 +66,7 @@ holo sampler set Loop tune=-2 filter=Low-pass cutoff=1200        # its settings 
 holo fx add Bass compressor --sidechain Kick threshold=-30 ratio=6 attack=2 release=120   # a side chain: the bass ducks under the kick
 holo fx sidechain Pad autofilter Drums                           # …on a plugin that's there (none takes it off); holo fx show Pad
 holo fx preset Vocal deesser "Female Vocal"                      # a plugin's preset by name (holo plugins --type deesser lists them)
+holo fx hits "Drum Take"                                        # a Drum Replacer's Hits to MIDI: its hits as notes on a new track playing its kit
 holo automate --track Strings volume 9=-24 13=-6 17=-6 21=-30  # a swell and a fade (dB)
 holo automate --track Keys reverb.mix 1=10 17=45                # a plugin moving (on its first reverb)
 holo automate --bus Hall volume 33=0 41=-60                     # a bus; --track master for the master

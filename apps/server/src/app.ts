@@ -1201,6 +1201,58 @@ export async function buildApp(
   );
 
   /**
+   * A Drum Replacer's hits in its audio track's recordings, as the track plays them (each region at its
+   * gain, the later of overlapping regions on top, a stretched one as stretched), found here from the
+   * WAVs as the studio's Hits to MIDI finds them (one recording read at a time), so the agent and `holo`
+   * needn't have the audio: each [tick of the song as played, velocity 1–127], in the song's order,
+   * and the kit the replacer plays.
+   */
+  app.get<{ Params: { id: string }; Querystring: { track?: string; plugin?: string } }>(
+    '/api/projects/:id/drum-hits',
+    async (req, reply) => {
+      const project = store.get(req.params.id);
+      if (!project) return reply.code(404).send({ error: 'No such project' });
+      const track = project.tracks.find((t) => t.id === req.query.track);
+      if (track?.kind !== 'audio') return reply.code(404).send({ error: 'No such audio track' });
+      const plugin = track.channel.inserts.find((p) => p.id === req.query.plugin);
+      if (plugin?.type !== 'replacer')
+        return reply.code(404).send({ error: `${track.name} has no such Drum Replacer` });
+      // (the engine is loaded when it's first asked for, not with the server)
+      const { clipKey, compileClips, compileTempo, detectHits, frameToTick, kitSource, loadClipAudio } = await import(
+        '@holo/engine'
+      );
+      const { dataFolderSource } = await import('@holo/engine/node');
+      const rate = project.sampleRate ?? 48000;
+      const segments = compileTempo(project, rate);
+      const source = dataFolderSource(config.dataDir, project.id);
+      const audioOf = new Map(track.regions.flatMap((r) => (r.audio ? [[clipKey(r.audio), r.audio] as const] : [])));
+      // (the recordings as they were: hits are found in what was played, edits or not)
+      const pieces = compileClips(track, segments, rate, () => false);
+      const hits: [number, number][] = [];
+      for (const key of new Set(pieces.map((c) => c.key))) {
+        const audio = audioOf.get(key);
+        if (!audio) continue;
+        const channels = await loadClipAudio(source, audio, rate);
+        for (const clip of pieces) {
+          if (clip.key !== key) continue;
+          const from = Math.max(0, clip.source);
+          const to = Math.min(channels[0]?.length ?? 0, clip.source + (clip.end - clip.start));
+          if (to <= from) continue;
+          const played = channels.map((c) => c.slice(from, to).map((v) => v * clip.gain));
+          for (const h of detectHits(played, rate, plugin.params))
+            hits.push([clip.start + (from - clip.source) + h.frame, h.velocity]);
+        }
+      }
+      hits.sort((a, b) => a[0] - b[0]);
+      // in ticks of the song as played, and the kit it plays, as the agent makes its track of them
+      return {
+        hits: hits.map(([frame, velocity]) => [frameToTick(segments, frame), velocity]),
+        kit: kitSource(plugin.settings?.kit),
+      };
+    },
+  );
+
+  /**
    * A recording's integrated loudness (LUFS, BS.1770) and sample peak: for the studio's reference A/B,
    * which plays a reference recording at the mix's loudness, read here from the WAV so a phone needn't
    * decode a whole song again to know it. One channel counts as both sides.

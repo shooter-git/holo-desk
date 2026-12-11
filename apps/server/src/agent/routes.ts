@@ -1051,6 +1051,18 @@ export function agentRoutes(
     }),
   );
 
+  // where a Drum Replacer on the job's song hears hits (for its Hits to MIDI)
+  app.get(
+    `${J}/drum-hits`,
+    forJob(async (req, reply, job) => {
+      const q = req.query as Record<string, unknown>;
+      const track = typeof q.track === 'string' && /^trk_[a-z0-9]+$/.test(q.track) ? q.track : null;
+      const plugin = typeof q.plugin === 'string' && /^fx_[a-z0-9]+$/.test(q.plugin) ? q.plugin : null;
+      if (!track || !plugin) throw new Refusal(404, 'No such Drum Replacer');
+      return relayJson(reply, 'GET', `/api/projects/${job.view.project}/drum-hits?track=${track}&plugin=${plugin}`);
+    }),
+  );
+
   /** A scan of the job's song (another song's is no business of this job's). */
   const scanOf = (job: AgentJob, id: string | undefined) => {
     const scan = id && SCAN_ID.test(id) ? o.scans.get(id) : null;

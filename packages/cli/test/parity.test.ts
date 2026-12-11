@@ -10,6 +10,20 @@ import { notesHelp, terminalWords, toolArgs } from '../src/tool-commands.ts';
 const main = readFileSync(join(import.meta.dirname, '../src/main.ts'), 'utf8');
 
 describe('the terminal has what the in-app agent has', () => {
+  it("answers every call of the agent's API with a route, or says why it has none (never by default)", () => {
+    // (the terminal's API answers a call it has no entry for as "no route for it here": a tool that
+    // needs a new call reaches the terminal only once terminal-api.ts has it)
+    const api = readFileSync(join(import.meta.dirname, '../../agent/src/api.ts'), 'utf8');
+    const block = api.slice(api.indexOf('export interface JobApi {'));
+    const methods = [...block.slice(0, block.indexOf('\n}\n')).matchAll(/^ {2}([a-zA-Z]+)\(/gm)].map(
+      (m) => m[1] as string,
+    );
+    expect(methods.length).toBeGreaterThan(20);
+    const terminal = readFileSync(join(import.meta.dirname, '../src/terminal-api.ts'), 'utf8');
+    const missing = methods.filter((m) => !new RegExp(`^\\s+(async )?${m}(:|\\()`, 'm').test(terminal));
+    expect(missing, 'calls of the agent API with no entry in terminal-api.ts').toEqual([]);
+  });
+
   it('lists the commands the dispatcher takes, in its order', () => {
     const cases = [...main.matchAll(/^ {4}case '([^']+)':/gm)].map((m) => m[1]);
     expect(cases).toEqual([...COMMANDS]);

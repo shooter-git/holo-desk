@@ -314,7 +314,10 @@ Plugins on the master play live and in bounces. Keep them gentle, in this order:
    lift of the middle's presence (2–4 kHz) brings the voice forward without the wide parts.
 2. Glue: 1–2 dB of gain reduction (the Multiband Compressor's "Master Glue", the Character
    Compressor's "Bus Glue").
-3. Colour: a touch of Tape Color, Vinyl Color, Tape Warmth or Saturation, if the song wants it. Vinyl
+3. Colour: a touch of Tape Color, Vinyl Color, Tape Warmth or Saturation, if the song wants it. Or
+   Console Warmth on Stereo Out (song_set `warmth_stereo_out` "before", first in the chain, at the
+   song's drive and tone): on top of what the tracks take, or the mix's only warmth with
+   `warmth_tracks` "off"; its place shows in `fx` `show` on the master. Vinyl
    Color's "Record Mix" (`vinylcolor.harmonics` 30–40 %) thickens the low middle and softens the
    loudest highs like a record. For broad, musical tone on the master, the Passive EQ (`passiveeq`):
    a wide low shelf boost with a narrow-ish bandwidth (`l1width` 6–8) lifts the bottom while it clears

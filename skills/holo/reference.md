@@ -163,7 +163,7 @@ level). Every track takes it after its plugins unless its channel's `warmth` say
 a bus or Stereo Out (the song's `master`) only with `"before"` or `"after"`. `holo warmth -2 [--tone 1]`,
 `holo warmth off|on`, `holo warmth` alone to show it; `holo track set T --warmth before|after|off`;
 `holo warmth tracks before|after|off` for every track, `holo warmth stereo-out before|after|off` for
-Stereo Out. A frozen track's render leaves it out: it takes it live as it plays.
+Stereo Out (before its plugins is the usual place, ahead of its limiter). A frozen track's render leaves it out: it takes it live as it plays.
 
 ## Audio regions
 

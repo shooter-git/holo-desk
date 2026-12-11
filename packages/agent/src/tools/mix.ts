@@ -23,6 +23,9 @@ import {
   SCALES,
   sidechainOf,
   tickToBarBeat,
+  warmthHeard,
+  warmthPlace,
+  warmthText,
 } from '@holo/session';
 import { drumHitsTrack } from '../edits/drum-hits.ts';
 import {
@@ -339,6 +342,11 @@ async function hitsToMidi(ctx: ToolContext, project: Project, target: ChannelRef
   };
 }
 
+/** Console Warmth asked for as a plugin: it's the song's, put on the strips by where each takes it. */
+const CONSOLE_WARMTH = /^(console[\s_-]*)?warmth$/i;
+const WARMTH_NOT_A_PLUGIN =
+  'Console Warmth isn\'t a plugin: song_set "warmth" switches it on (every track takes it after its plugins), "warmth_stereo_out" puts it on Stereo Out (before or after its plugins), and track_set "warmth" says where a track or bus takes it. The plugin "tape" is Tape Warmth, a plugin of its own.';
+
 export const fx: Tool = {
   name: 'fx',
   kind: 'change',
@@ -388,12 +396,23 @@ export const fx: Tool = {
     const inserts = target.channel.inserts;
     const chain = [...midi, ...inserts];
     if (action === 'show') {
-      if (!chain.length) return { text: `${target.name} has no plugins.` };
+      // (Console Warmth where the strip takes it, in its place in the chain: not a plugin, but heard there)
+      const heard = warmthHeard(project);
+      const place = heard ? warmthPlace(target.channel, target.kind) : 'off';
+      const warm =
+        place === 'off'
+          ? []
+          : [
+              `  Console Warmth, ${warmthText(heard ?? undefined)}, ${place} its plugins (the song's, not a plugin: ${target.kind === 'master' ? 'song_set "warmth_stereo_out"' : 'track_set "warmth"'} moves it)`,
+            ];
+      if (!chain.length && !warm.length) return { text: `${target.name} has no plugins.` };
       return {
         text: [
           `${target.name}:`,
           ...midi.map((p, i) => `  MIDI ${i + 1}. ${pluginText(p, project)}`),
+          ...(place === 'before' ? warm : []),
           ...inserts.map((p, i) => `  ${i + 1}. ${pluginText(p, project)}`),
+          ...(place === 'after' ? warm : []),
         ].join('\n'),
       };
     }
@@ -427,6 +446,7 @@ export const fx: Tool = {
     };
     if (action === 'add') {
       const def = pluginDef(ref) ?? PLUGINS.find((p) => p.name.toLowerCase() === ref.toLowerCase());
+      if (!def && CONSOLE_WARMTH.test(ref)) throw new ToolError(WARMTH_NOT_A_PLUGIN);
       if (!def) throw new ToolError(`No plugin type "${ref}": ${PLUGINS.map((p) => p.type).join(', ')}`);
       const slot = def.kind === 'midi' ? 'midiFx' : 'inserts';
       if (slot === 'midiFx' && target.kind !== 'track') throw new ToolError('MIDI effects go on tracks');

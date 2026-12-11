@@ -398,6 +398,24 @@ describe('automate', () => {
     expect(r.text).toContain('  delay.mix (');
   });
 
+  it('names the sends a track or a bus could add, so a bus with none yet doesn’t read as one that can’t send', async () => {
+    const api = setup();
+    // a stack's bus, as a summing stack makes one: no sends yet
+    await call(api, 'stack', { action: 'make', name: 'Keys', tracks: ['Piano', 'Pad'], bus: 'new' });
+    const stackBus = api.project.buses.find((b) => b.name === 'Keys');
+    const reverb = api.project.buses.find((b) => b.name !== 'Keys');
+    expect(stackBus?.channel.sends).toEqual([]);
+    const bus = await call(api, 'automate', { action: 'list', target: 'Keys' });
+    // the reverb it could send to, not itself
+    expect(bus.text).toContain(`and sends it doesn't have yet: send:${reverb?.name} (track_set's "sends" adds one`);
+    expect(bus.text).not.toContain('send:Keys');
+    // a bus the stack's bus plays into (or that plays into it) would loop: not offered
+    await call(api, 'track_set', { track: reverb?.name, output: 'Keys' });
+    expect((await call(api, 'automate', { action: 'list', target: 'Keys' })).text).not.toContain("doesn't have yet");
+    // the master sends nowhere
+    expect((await call(api, 'automate', { action: 'list', target: 'master' })).text).not.toContain("doesn't have yet");
+  });
+
   it('takes a plugin by position or id, and shows the lane', async () => {
     const api = setup();
     await call(api, 'automate', { target: 'Vocal', param: 'eq#2.hsGain', points: '5=0 7=-6' });

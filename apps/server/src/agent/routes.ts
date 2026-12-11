@@ -56,6 +56,8 @@ export interface AgentOptions {
   store: Store;
   live: Live;
   repoDir: string;
+  /** HO[LO]'s version (a session carried on across an update is told of it). */
+  version?: string;
   /** HO[LO]'s data folder (attachments are kept in agent/attachments there). */
   dataDir: string;
   /** The URL the agent's tools reach this server at. */
@@ -178,6 +180,7 @@ export function agentRoutes(
     agentStore,
     threads,
     repoDir: o.repoDir,
+    ...(o.version ? { version: o.version } : {}),
     base: o.base,
     scan: o.scans.get,
     attachment: (id, project, device) => {

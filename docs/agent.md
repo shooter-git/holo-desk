@@ -1775,6 +1775,14 @@ the request, by how it stands in the conversation:
 | has none, and the conversation has turns (another harness takes over; or its own session was refused or is gone) | **The conversation so far**: every turn; then **The song now**: to read the song as it is before changing it (the record isn't the song), with what the user did since |
 | has none, in a new conversation | nothing, as ever |
 
+A session carried on across an update of HO[LO] is told so too (`updatedLine`, in whichever of the
+first two it gets): its leg keeps the version its session last ran on (`version`: set by the turn that
+reaches it, or by a new session), and when that isn't HO[LO]'s now (or isn't known: a leg from before
+it was kept) the line says it was updated, from which version to which, and that anything this
+conversation found HO[LO] can't do may have changed. A session reads its tools as they are, but
+believes what it found itself: without the line, a "buses can't send" from a turn before the fix
+stays true for it. It's said once (the next turn that reaches the session keeps the new version).
+
 A session knows the conversation up to the last of its harness's turns that **reached** it (`told`:
 its tools were heard from, its runner said a line of it, or it ended well; `Jobs.reachedSession`). A
 go that never got that far (the harness couldn't start, the runner was gone) told it nothing, so what

@@ -5,6 +5,7 @@
 import {
   automationTargets,
   type Channel,
+  feedsBack,
   formatParam,
   type KeyPoint,
   keysOf,
@@ -670,6 +671,17 @@ export const automate: Tool = {
         const fxId = /^fx:([^:]+):/.exec(t.param)?.[1];
         return `  ${paramWords(project, target.channel, t.param)} (${t.name}${fxId ? `, ${fxId}` : ''}): ${range}${t.stepped && t.param !== 'mute' ? ', in steps' : ''}, now ${Math.round(t.value * 1000) / 1000}${lane ? `; lane: ${plural(lane.points.length, 'point')}${lane.mode === 'off' ? ', off' : ''}${lane.curve === 'smooth' ? ', smooth' : ''}` : ''}`;
       });
+      // A send's lane is listed only once the send is there: the buses it could send to besides are
+      // named, so a channel with no sends yet (a stack's bus) doesn't read as one that can't send
+      const sending = new Set(target.channel.sends.map((s) => s.bus));
+      const could =
+        target.kind === 'master'
+          ? []
+          : project.buses.filter((b) => !sending.has(b.id) && !feedsBack(project.buses, target.id, b.id));
+      if (could.length)
+        lines.push(
+          `  and sends it doesn't have yet: ${could.map((b) => `send:${b.name}`).join(', ')} (track_set's "sends" adds one; its level can then move here)`,
+        );
       return { text: [`${target.name}: what can be automated`, ...lines].join('\n') };
     }
     const spec = need(args, 'param');

@@ -160,9 +160,10 @@ Console Warmth is the whole mixer's analog color, not a plugin: the song's `warm
 (`{ "drive": -5…5, "tone": -3…3, "off": true }`: below 0 tape, odd harmonics, the highs rounder and the
 lows fuller; above 0 valves, even harmonics too; 0 none; Tone colors the harmonics, never a quiet sound's
 level). Every track takes it after its plugins unless its channel's `warmth` says `"before"` or `"off"`;
-a bus only with `"before"` or `"after"`; never Stereo Out. `holo warmth -2 [--tone 1]`, `holo warmth off|on`,
-`holo warmth` alone to show it; `holo track set T --warmth before|after|off`. A frozen track's render
-leaves it out: it takes it live as it plays.
+a bus or Stereo Out (the song's `master`) only with `"before"` or `"after"`. `holo warmth -2 [--tone 1]`,
+`holo warmth off|on`, `holo warmth` alone to show it; `holo track set T --warmth before|after|off`;
+`holo warmth tracks before|after|off` for every track, `holo warmth stereo-out before|after|off` for
+Stereo Out (before its plugins is the usual place, ahead of its limiter). A frozen track's render leaves it out: it takes it live as it plays.
 
 ## Audio regions
 

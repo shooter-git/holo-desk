@@ -1,8 +1,8 @@
 /**
- * Console Warmth: the mixer's own analog color, on every track at once (and on the buses set to take
- * it). Not a plugin anyone inserts: the song says how much (`Project.warmth`) and each strip whether it
- * takes it before its plugins, after them or not at all; the graph puts one of these on each strip
- * that does (compile.ts).
+ * Console Warmth: the mixer's own analog color, on every track at once (and on the buses and Stereo
+ * Out set to take it). Not a plugin anyone inserts: the song says how much (`Project.warmth`) and each
+ * strip whether it takes it before its plugins, after them or not at all; the graph puts one of these
+ * on each strip that does (compile.ts).
  *
  * - Drive, in steps either side of none: to the left tape, odd harmonics in a record and play-back
  *   pair of curves, so the highs bend first and soften while the lows and low middle fill out a

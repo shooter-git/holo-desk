@@ -139,7 +139,7 @@ describe('Console Warmth', () => {
     expect(jump).toBeLessThan(step * 1.3);
   });
 
-  it('is on the strips that take it: tracks after their plugins, buses that ask, never Stereo Out', () => {
+  it('is on the strips that take it: tracks after their plugins, buses and Stereo Out that ask', () => {
     const p: Project = newProject('Warm');
     const a = newTrack('Keys', { type: 'synth', preset: 'Soft Keys' });
     a.channel.inserts.push(newPlugin('compressor'));
@@ -170,5 +170,14 @@ describe('Console Warmth', () => {
     // (the buses in their mixing order: Drums then Room)
     expect(types(on)).toEqual(['compressor,warmth', 'warmth,eq', '', '', 'warmth', 'limiter']);
     expect(on.tracks[0]?.inserts[1]?.params).toEqual({ drive: -2, tone: 1 });
+    // Stereo Out takes it only when it says so, before its plugins or after them, with the song's settings
+    const before = graph({ ...p, warmth: { drive: -2, tone: 1 }, master: { ...p.master, warmth: 'before' } });
+    expect(types(before)).toEqual(['compressor,warmth', 'warmth,eq', '', '', 'warmth', 'warmth,limiter']);
+    expect(before.master.inserts[0]).toMatchObject({ id: 'warmth~master', params: { drive: -2, tone: 1 } });
+    const after = graph({ ...p, warmth: { drive: 3, tone: 0 }, master: { ...p.master, warmth: 'after' } });
+    expect(types(after)).toEqual(['compressor,warmth', 'warmth,eq', '', '', 'warmth', 'limiter,warmth']);
+    // (and nowhere while the song's is off, wherever Stereo Out says)
+    const off = graph({ ...p, warmth: { drive: -2, tone: 0, off: true }, master: { ...p.master, warmth: 'before' } });
+    expect(types(off)).toEqual(types(graph(p)));
   });
 });

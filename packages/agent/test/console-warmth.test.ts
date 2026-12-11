@@ -1,9 +1,9 @@
 /**
- * Console Warmth through the agent's tools: song_set switches it on and sets its drive and tone,
- * track_set says where a track or a bus takes it, song_show reads it back, and a frozen track's render
- * leaves it out (the track takes it live as it plays).
+ * Console Warmth through the agent's tools: song_set switches it on, sets its drive and tone and says
+ * where Stereo Out takes it, track_set says where a track or a bus takes it, song_show reads it back,
+ * and a frozen track's render leaves it out (the track takes it live as it plays).
  */
-import { newBus } from '@holo/session';
+import { newBus, newPlugin } from '@holo/session';
 import { describe, expect, it } from 'vitest';
 import { freezeCopy } from '../src/edits/freeze.ts';
 import { call, lastOps, refused, setup } from './helpers.ts';
@@ -67,6 +67,52 @@ describe('Console Warmth', () => {
     expect(lastOps(api)).toEqual([{ op: 'updateChannel', target: 'bus_drums', patch: { warmth: 'after' } }]);
     await call(api, 'track_set', { track: 'Strummed', warmth: 'off' });
     expect(api.project.tracks.find((t) => t.id === 'trk_strum')?.channel.warmth).toBe('off');
+  });
+
+  it('is placed on Stereo Out by song_set only when asked, each track keeping its own', async () => {
+    const api = setup();
+    await call(api, 'song_set', { warmth: -2 });
+    expect(api.project.master.warmth).toBeUndefined();
+    await call(api, 'track_set', { track: 'Bass', warmth: 'off' });
+    const said = await call(api, 'song_set', { warmth_stereo_out: 'before' });
+    expect(said.text).toBe('Set Stereo Out takes Console Warmth before its plugins.');
+    expect(lastOps(api)).toEqual([{ op: 'updateChannel', target: 'master', patch: { warmth: 'before' } }]);
+    // (the Bass still without it, every other track still after its plugins)
+    expect(api.project.tracks.find((t) => t.id === 'trk_bass')?.channel.warmth).toBe('off');
+    const shown = (await call(api, 'song_show')).text;
+    expect(shown).toContain('but Bass (off); on no bus; on Stereo Out (before its plugins)');
+    // Stereo Out only: every track off, Stereo Out after its plugins, in one call
+    await call(api, 'song_set', { warmth_tracks: 'off', warmth_stereo_out: 'after' });
+    expect(api.project.tracks.every((t) => t.channel.warmth === 'off')).toBe(true);
+    expect(api.project.master.warmth).toBe('after');
+    await call(api, 'song_set', { warmth_stereo_out: 'off' });
+    expect(api.project.master.warmth).toBe('off');
+    await expect(call(api, 'song_set', { warmth_stereo_out: 'middle' })).rejects.toThrow();
+    // track_set says where to set it instead
+    expect(await refused(api, 'track_set', { track: 'Stereo Out', warmth: 'before' })).toContain('warmth_stereo_out');
+  });
+
+  it("shows in fx's chain where a strip takes it, and isn't added as a plugin", async () => {
+    const api = setup();
+    api.project.master.inserts = [newPlugin('limiter')];
+    // (not switched on: no line)
+    expect((await call(api, 'fx', { action: 'show', target: 'master' })).text).not.toContain('Console Warmth');
+    await call(api, 'song_set', { warmth: -2, warmth_stereo_out: 'before' });
+    const master = (await call(api, 'fx', { action: 'show', target: 'master' })).text.split('\n');
+    expect(master[1]).toContain('Console Warmth, tape 2, tone middle, before its plugins');
+    expect(master[1]).toContain('warmth_stereo_out');
+    expect(master[2]).toContain('1. Limiter');
+    // a track with no plugins still shows it, after them
+    const bass = (await call(api, 'fx', { action: 'show', target: 'Bass' })).text;
+    expect(bass).toContain('Console Warmth, tape 2, tone middle, after its plugins');
+    expect(bass).toContain('track_set "warmth"');
+    // asked for as a plugin: where it's set instead (and Tape Warmth, the plugin, named)
+    const said = await refused(api, 'fx', { action: 'add', target: 'master', plugin: 'warmth' });
+    expect(said).toContain('warmth_stereo_out');
+    expect(said).toContain('Tape Warmth');
+    expect(await refused(api, 'fx', { action: 'add', target: 'Bass', plugin: 'Console Warmth' })).toContain(
+      "isn't a plugin",
+    );
   });
 
   it('is read back by song_show: its settings, and the strips that take it otherwise', async () => {

@@ -269,6 +269,11 @@ export const trackSet: Tool = {
     const project = await ctx.api.song();
     const bus = busNamed(project, str(args, 'track'));
     if (bus) return setBus(ctx, project, bus, args);
+    const ref = str(args, 'track')?.trim() ?? '';
+    if (/^(stereo out|master)$/i.test(ref) && !project.tracks.some((t) => t.name.toLowerCase() === ref.toLowerCase()))
+      throw new ToolError(
+        'Stereo Out isn\'t a track: song_set "warmth_stereo_out" says where it takes Console Warmth, and fx (target "master") changes its plugins',
+      );
     const track = trackRef(project, str(args, 'track'));
     const freeze = bool(args, 'freeze');
     const ops: Op[] = [];

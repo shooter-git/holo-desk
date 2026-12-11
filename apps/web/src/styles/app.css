@@ -12040,14 +12040,6 @@ html:not([data-layout="desktop"]) .scan-tools {
   box-shadow: 0 0 6px rgba(255, 150, 60, 0.9);
   opacity: 0;
 }
-.warmth-slot .warmth-flame {
-  flex: none;
-  margin: 0 4px 0 4px;
-  color: rgb(255, 170, 90);
-}
-.warmth-slot.bypass .warmth-flame {
-  color: inherit;
-}
 
 /* ---------- plugins' windows: a design of each one's own ----------
    plugin-look.ts gives each window a skin (`skin-…`), its own class (`pl-type`) and its colors as

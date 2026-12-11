@@ -357,6 +357,10 @@ Writing (positions are bar.beat.sixteenth: 14, 14.3, 14.3.2; notes as "D5:1 B5:2
   holo warmth [-5…5] [--tone -3…3] | holo warmth off | holo warmth on
                                       Console Warmth, analog color on every track: -1…-5 tape, 1…5 valves,
                                       0 none; tone darker or brighter harmonics (shown with nothing)
+  holo warmth tracks|stereo-out after|before|off
+                                      where every track takes it (after its plugins unless set), or
+                                      Stereo Out (off unless set; before its plugins, ahead of a limiter,
+                                      is the usual place)
   holo looping 1 57 [--tail 4] | holo looping off
                                       the song is a loop (a game's music): renders play it as it loops
                                       forever, its end ringing into its start, then its first --tail seconds again
@@ -585,7 +589,16 @@ async function main(): Promise<void> {
         return;
       }
       if (sub === 'set') {
-        const t = trackOf(project, words.join(' ') || flag('track'));
+        const ref = words.join(' ') || flag('track');
+        if (
+          /^(stereo out|master)$/i.test(ref?.trim() ?? '') &&
+          flag('warmth') !== undefined &&
+          !project.tracks.some((t) => t.name.toLowerCase() === ref?.trim().toLowerCase())
+        )
+          throw new Error(
+            "Stereo Out isn't a track: holo warmth stereo-out after|before|off says where it takes Console Warmth",
+          );
+        const t = trackOf(project, ref);
         const list: Op[] = [];
         const ch: Record<string, unknown> = {};
         if (flag('volume')) ch.volume = Number(flag('volume'));
@@ -811,6 +824,10 @@ async function main(): Promise<void> {
       if (sub === 'add') {
         const type = words.shift() ?? '';
         const def = pluginDef(type);
+        if (!def && /^(console[\s_-]*)?warmth$/i.test(type))
+          throw new Error(
+            'Console Warmth isn\'t a plugin: holo warmth -2 switches it on (every track takes it after its plugins), holo warmth stereo-out before puts it on Stereo Out, holo track set T --warmth before|after|off says where a track takes it. The plugin "tape" is Tape Warmth, a plugin of its own.',
+          );
         if (!def) throw new Error(`No plugin "${type}": ${PLUGINS.map((p) => p.type).join(', ')}`);
         const plugin = newPlugin(type, parseParams(words));
         const slot = def.kind === 'midi' ? 'midiFx' : 'inserts';
@@ -988,7 +1005,27 @@ async function main(): Promise<void> {
           ...project.tracks.map((t) => [t.name, warmthPlace(t.channel, 'track')] as const),
           ...project.buses.map((b) => [`${b.name} (bus)`, warmthPlace(b.channel, 'bus')] as const),
         ].filter(([, p], i) => (i < project.tracks.length ? p !== 'after' : p !== 'off'));
+        const master = warmthPlace(project.master, 'master');
+        if (master !== 'off') places.push(['Stereo Out', master]);
         for (const [name, p] of places) console.log(`  ${name}: ${p === 'off' ? 'off' : `${p} its plugins`}`);
+        return;
+      }
+      if (first === 'stereo-out' || first === 'master') {
+        // where Stereo Out takes it (its own Warmth row): off unless it says otherwise
+        const place = words[1];
+        if (place !== 'after' && place !== 'before' && place !== 'off')
+          throw new Error('holo warmth stereo-out after|before|off: where Stereo Out takes Console Warmth');
+        if (warmthPlace(project.master, 'master') === place) {
+          console.log(
+            `Stereo Out takes Console Warmth ${place === 'off' ? 'nowhere' : `${place} its plugins`} already`,
+          );
+          return;
+        }
+        await ops(
+          project,
+          [{ op: 'updateChannel', target: 'master', patch: { warmth: place } }],
+          `Console Warmth: Stereo Out ${place === 'off' ? 'off' : `${place} its plugins`}`,
+        );
         return;
       }
       if (first === 'off' || first === 'on') {

@@ -71,6 +71,7 @@ holo fx hits "Drum Take"                                        # a Drum Replace
 holo warmth -2 --tone 1                                          # Console Warmth on every track: -5…-1 tape, 1…5 valves (holo warmth shows it)
 holo warmth off                                                  # switched off, its drive and tone kept (holo warmth on brings them back)
 holo warmth tracks before                                        # every track takes it before its plugins (after, the default; off)
+holo warmth stereo-out before                                    # Stereo Out takes it too, before its plugins (off, the default; after)
 holo automate --track Strings volume 9=-24 13=-6 17=-6 21=-30  # a swell and a fade (dB)
 holo automate --track Keys reverb.mix 1=10 17=45                # a plugin moving (on its first reverb)
 holo automate --bus Hall volume 33=0 41=-60                     # a bus; --track master for the master

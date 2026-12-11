@@ -1,8 +1,9 @@
 /**
  * Console Warmth in the studio: its window (on or off, Drive and Tone in steps, what it adds to a
  * tone, and which strips take it) and each strip's row in its Audio FX, where it sits in the chain
- * (before the plugins or after them), glowing as hard as it works there. Stereo Out has the button
- * that opens the window; it never takes the warmth itself.
+ * (before the plugins or after them), glowing as hard as it works there. Stereo Out has its row like
+ * any strip (off unless it says otherwise), and always, even before the song has ever had it on: its
+ * menu is the way to the window.
  */
 import { warmthHarmonics } from '@holo/engine';
 import {
@@ -16,10 +17,9 @@ import {
   type WarmthPlace,
   warmthDriveText,
   warmthPlace,
-  warmthText,
   warmthToneText,
 } from '@holo/session';
-import { Flame, Info, Power, X } from 'lucide-react';
+import { Info, Power, X } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { apply } from '../app/actions.ts';
 import { isPhone, useLayout } from '../app/layout.ts';
@@ -53,11 +53,13 @@ function stripsText(project: Project): string {
   const before = places.filter((p) => p === 'before').length;
   const off = places.length - after - before;
   const buses = project.buses.filter((b) => warmthPlace(b.channel, 'bus') !== 'off').length;
+  const master = warmthPlace(project.master, 'master');
   const parts = [
     after && `${after} track${after === 1 ? '' : 's'} after ${after === 1 ? 'its' : 'their'} plugins`,
     before && `${before} before them`,
     off && `${off} without it`,
     `${buses ? buses : 'no'} bus${buses === 1 ? '' : 'es'}`,
+    master !== 'off' && `Stereo Out ${master} its plugins`,
   ].filter(Boolean);
   return `On ${parts.join(', ')}.`;
 }
@@ -252,7 +254,7 @@ export function WarmthWindow() {
             Analog color on every track at once. Tape adds odd harmonics, rounds the highs first and fills the lows a
             little; valves add even harmonics too, more forward. The harder a sound hits it, the more it adds, and it
             keeps the level. Tone colors the harmonics, not the EQ. Each strip&rsquo;s Warmth row says where it takes
-            it; a bus takes it only when asked.
+            it; a bus or Stereo Out takes it only when asked.
           </p>
           <button type="button" className="btn tight" onClick={() => setAbout(false)}>
             Close
@@ -312,13 +314,17 @@ function glowOf(peak: number, volume: number, drive: number): number {
   return Math.max(0, Math.min(1, (db + 30) / 30)) * (Math.abs(drive) / WARMTH_DRIVE_MAX) ** 0.5;
 }
 
-/** A strip's Warmth row: where it takes Console Warmth, glowing with how hard it works there. */
-export function WarmthSlot({ id, kind, channel }: { id: string; kind: 'track' | 'bus'; channel: Channel }) {
+/**
+ * A strip's Warmth row: where it takes Console Warmth, glowing with how hard it works there. Stereo
+ * Out's shows even before the song has ever had it on, so the window is always a click away.
+ */
+export function WarmthSlot({ id, kind, channel }: { id: string; kind: 'track' | 'bus' | 'master'; channel: Channel }) {
   const warmth = useApp((s) => s.project?.warmth);
   const dot = useRef<HTMLSpanElement>(null);
   const reading = useRef<[number, number, number]>([0, 0, 0]);
   const place = warmthPlace(channel, kind);
-  const heard = !!warmth && !warmth.off && warmth.drive !== 0 && place !== 'off';
+  const songOn = !!warmth && !warmth.off && warmth.drive !== 0;
+  const heard = songOn && place !== 'off';
   useFrame(() => {
     const el = dot.current;
     if (!el || !warmth) return false;
@@ -331,7 +337,7 @@ export function WarmthSlot({ id, kind, channel }: { id: string; kind: 'track' | 
     el.style.opacity = (0.15 + 0.85 * g).toFixed(2);
     return true;
   });
-  if (!warmth) return null;
+  if (!warmth && kind !== 'master') return null;
   const pick = (p: WarmthPlace) =>
     apply([{ op: 'updateChannel', target: id, patch: { warmth: p } }], `Console Warmth: ${PLACE_WORDS[p]}`);
   const menu = (x: number, y: number) =>
@@ -343,12 +349,17 @@ export function WarmthSlot({ id, kind, channel }: { id: string; kind: 'track' | 
         onSelect: () => pick(p),
       })),
       'sep',
-      { label: 'Console Warmth…', onSelect: () => store.set({ warmth: true }) },
+      // (its window, with the song's setting beside it: a place is kept, but heard only while it's on)
+      {
+        label: 'Console Warmth…',
+        hint: songOn ? warmthDriveText(warmth.drive) : 'Off',
+        onSelect: () => store.set({ warmth: true }),
+      },
     ]);
   return (
     <div
       className={`slot filled warmth-slot${heard ? '' : ' bypass'}`}
-      title={`Console Warmth: ${heard ? PLACE_WORDS[place].toLowerCase() : 'off here'} (click for where)`}
+      title={`Console Warmth: ${heard ? PLACE_WORDS[place].toLowerCase() : songOn ? 'off here' : 'switched off'} (click for where)`}
       onClick={(e) => {
         const box = e.currentTarget.getBoundingClientRect();
         menu(box.left, box.bottom);
@@ -359,22 +370,6 @@ export function WarmthSlot({ id, kind, channel }: { id: string; kind: 'track' | 
       }}
     >
       <span ref={dot} className="warmth-glow" aria-hidden="true" />
-      <span className="grow">Warmth</span>
-    </div>
-  );
-}
-
-/** Stereo Out's button for the window: the warmth's settings at a glance. */
-export function WarmthButton() {
-  const warmth = useApp((s) => s.project?.warmth);
-  const on = !!warmth && !warmth.off;
-  return (
-    <div
-      className={`slot filled warmth-slot${on && warmth.drive !== 0 ? '' : ' bypass'}`}
-      title={`Console Warmth (analog color on every track): ${on ? warmthText(warmth) : 'off'}`}
-      onClick={() => store.set({ warmth: true })}
-    >
-      <Flame size={11} className="warmth-flame" />
       <span className="grow">Warmth</span>
     </div>
   );

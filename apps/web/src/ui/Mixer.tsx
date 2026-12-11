@@ -94,7 +94,7 @@ import { trackRows } from '../app/track-rows.ts';
 import { engine } from '../audio/engine.ts';
 import { library, libraryLookup, type PackSummary, samplerKnobDefs } from '../audio/samples.ts';
 import { commentLine } from './Comments.tsx';
-import { WarmthButton, WarmthSlot } from './ConsoleWarmth.tsx';
+import { WarmthSlot } from './ConsoleWarmth.tsx';
 import { Fader, formatDb, InputLevel, Knob, Meter, PanKnob, startDrag, TAP } from './controls.tsx';
 import { Fm6Window } from './Fm6Window.tsx';
 import {
@@ -446,16 +446,11 @@ export const Strip = memo(function Strip({
         <div className="section">
           <span className="label">Audio FX</span>
           {/* (Console Warmth's row where it sits in the chain: before the plugins or after them) */}
-          {kind !== 'master' && warmthPlace(channel, kind) === 'before' && (
-            <WarmthSlot id={id} kind={kind} channel={channel} />
-          )}
+          {warmthPlace(channel, kind) === 'before' && <WarmthSlot id={id} kind={kind} channel={channel} />}
           {channel.inserts.map((p) => (
             <PluginSlot key={p.id} target={id} plugin={p} />
           ))}
-          {kind !== 'master' && warmthPlace(channel, kind) !== 'before' && (
-            <WarmthSlot id={id} kind={kind} channel={channel} />
-          )}
-          {kind === 'master' && <WarmthButton />}
+          {warmthPlace(channel, kind) !== 'before' && <WarmthSlot id={id} kind={kind} channel={channel} />}
           <div
             className="slot empty"
             title="Add an effect"

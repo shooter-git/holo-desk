@@ -206,7 +206,7 @@ export function describeProject(project: Project): string {
   return lines.join('\n');
 }
 
-/** Console Warmth's line: its settings, and the tracks and buses that take it otherwise than usual. */
+/** Console Warmth's line: its settings, and the tracks, buses and Stereo Out that take it otherwise than usual. */
 function warmthLine(project: Project): string {
   const w = project.warmth;
   if (!w || w.off) return `Console Warmth off${w ? ` (set to ${warmthText({ ...w, off: false })})` : ''}`;
@@ -217,10 +217,12 @@ function warmthLine(project: Project): string {
   const buses = project.buses
     .filter((b) => warmthPlace(b.channel, 'bus') !== 'off')
     .map((b) => `${b.name} (${place(warmthPlace(b.channel, 'bus'))})`);
+  const master = warmthPlace(project.master, 'master');
   return (
     `Console Warmth ${warmthText(w)}: on every track after its plugins` +
     (tracks.length ? `, but ${tracks.join(', ')}` : '') +
-    (buses.length ? `; on the bus${buses.length > 1 ? 'es' : ''} ${buses.join(', ')}` : '; on no bus')
+    (buses.length ? `; on the bus${buses.length > 1 ? 'es' : ''} ${buses.join(', ')}` : '; on no bus') +
+    (master !== 'off' ? `; on Stereo Out (${place(master)})` : '')
   );
 }
 

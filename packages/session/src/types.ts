@@ -70,8 +70,8 @@ export interface Project {
   /** Track stacks: tracks kept together under one header (stacks.ts). None when the song has none. */
   stacks?: Stack[];
   /**
-   * Console Warmth: the mixer's own analog color, on every track (and each bus set to take it, by its
-   * channel's `warmth`). Absent: never switched on.
+   * Console Warmth: the mixer's own analog color, on every track (and each bus, and Stereo Out, set to
+   * take it, by its channel's `warmth`). Absent: never switched on.
    */
   warmth?: Warmth;
 }
@@ -95,7 +95,7 @@ export interface Warmth {
 
 /**
  * Where a strip takes Console Warmth: before its plugins, after them, or not at all. A track takes it
- * after its plugins unless it says otherwise, a bus not at all; Stereo Out never does.
+ * after its plugins unless it says otherwise; a bus and Stereo Out not at all unless they say so.
  */
 export type WarmthPlace = 'before' | 'after' | 'off';
 
@@ -590,7 +590,7 @@ export interface Channel {
   automation?: AutomationLane[];
   /** Where it sits on a stage: a near seat, a far seat, and how far back between them. */
   stage?: Stage;
-  /** Where it takes Console Warmth (see WarmthPlace): absent is a track's after its plugins, a bus's off. */
+  /** Where it takes Console Warmth (see WarmthPlace): absent is a track's after its plugins, a bus's and Stereo Out's off. */
   warmth?: WarmthPlace;
 }
 

@@ -13,9 +13,8 @@ export function warmthHeard(project: Pick<Project, 'warmth'>): Warmth | null {
   return w && !w.off && Math.round(w.drive) !== 0 ? w : null;
 }
 
-/** Where a strip takes it: what it says, or a track's after its plugins and a bus's not at all; never Stereo Out. */
+/** Where a strip takes it: what it says, or a track's after its plugins, and a bus or Stereo Out not at all. */
 export function warmthPlace(channel: Pick<Channel, 'warmth'>, kind: 'track' | 'bus' | 'master'): WarmthPlace {
-  if (kind === 'master') return 'off';
   return channel.warmth ?? (kind === 'track' ? 'after' : 'off');
 }
 

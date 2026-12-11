@@ -384,7 +384,7 @@ straight line. Volume, pan, sends and distance move every sample; plugin paramet
 
 The whole mixer's analog color (`packages/engine/src/warmth.ts`), not a plugin anyone inserts: the
 graph puts one on each strip that takes it, after its plugins or before them. A track takes it unless
-its channel says `"off"`; a bus only with `"before"` or `"after"`; Stereo Out never. `drive` is in
+its channel says `"off"`; a bus or Stereo Out (`master`) only with `"before"` or `"after"`. `drive` is in
 steps, −5 to 5: below 0 tape (a tanh curve between a record curve that lifts the highs from 3 kHz,
 6 dB less 2 dB a Tone step, and its exact inverse; up to +1 dB around 90 Hz), above 0 valves (the
 curve leaning 0.2 off its middle, for even harmonics; the highs lifted 2 dB less 1.5 dB a Tone step).

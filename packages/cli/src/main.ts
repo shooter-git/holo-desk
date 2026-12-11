@@ -357,6 +357,9 @@ Writing (positions are bar.beat.sixteenth: 14, 14.3, 14.3.2; notes as "D5:1 B5:2
   holo warmth [-5…5] [--tone -3…3] | holo warmth off | holo warmth on
                                       Console Warmth, analog color on every track: -1…-5 tape, 1…5 valves,
                                       0 none; tone darker or brighter harmonics (shown with nothing)
+  holo warmth tracks|stereo-out after|before|off
+                                      where every track takes it (after its plugins unless set), or
+                                      Stereo Out (off unless set)
   holo looping 1 57 [--tail 4] | holo looping off
                                       the song is a loop (a game's music): renders play it as it loops
                                       forever, its end ringing into its start, then its first --tail seconds again
@@ -988,7 +991,27 @@ async function main(): Promise<void> {
           ...project.tracks.map((t) => [t.name, warmthPlace(t.channel, 'track')] as const),
           ...project.buses.map((b) => [`${b.name} (bus)`, warmthPlace(b.channel, 'bus')] as const),
         ].filter(([, p], i) => (i < project.tracks.length ? p !== 'after' : p !== 'off'));
+        const master = warmthPlace(project.master, 'master');
+        if (master !== 'off') places.push(['Stereo Out', master]);
         for (const [name, p] of places) console.log(`  ${name}: ${p === 'off' ? 'off' : `${p} its plugins`}`);
+        return;
+      }
+      if (first === 'stereo-out' || first === 'master') {
+        // where Stereo Out takes it (its own Warmth row): off unless it says otherwise
+        const place = words[1];
+        if (place !== 'after' && place !== 'before' && place !== 'off')
+          throw new Error('holo warmth stereo-out after|before|off: where Stereo Out takes Console Warmth');
+        if (warmthPlace(project.master, 'master') === place) {
+          console.log(
+            `Stereo Out takes Console Warmth ${place === 'off' ? 'nowhere' : `${place} its plugins`} already`,
+          );
+          return;
+        }
+        await ops(
+          project,
+          [{ op: 'updateChannel', target: 'master', patch: { warmth: place } }],
+          `Console Warmth: Stereo Out ${place === 'off' ? 'off' : `${place} its plugins`}`,
+        );
         return;
       }
       if (first === 'off' || first === 'on') {

@@ -158,7 +158,9 @@ plugins keep their level) and measure the peaks after: harmonics raise them.
 Console Warmth (song_set `warmth`) colors every track at once, after its plugins: -1 to -3 (tape) glues
 a mix and fills it out, 1 to 3 (valves) brings it forward; `warmth_tone` 1 brighter when it dulls the top.
 Set it at the start of a mix: it changes how everything after it sits. A part that should stay clean takes
-none (track_set `warmth` "off"); a bus takes it only when asked.
+none (track_set `warmth` "off"); a bus takes it only when asked, and Stereo Out too (song_set
+`warmth_stereo_out`, best "before" its plugins): the whole mix through it once more, on top of what the
+tracks take, or alone with `warmth_tracks` "off".
 
 Which: Saturation or Tape Warmth for quick warmth; Tape Color (`tapecolor`) for tape's rounding, more
 the harder it's hit (`tapecolor.drive`, `tapecolor.amount`); Vinyl Color (`vinylcolor`) for a fuller low

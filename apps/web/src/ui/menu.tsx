@@ -56,9 +56,10 @@ export function openMenuAt(el: Element, items: MenuEntry[]): void {
  * The click that ends a press is let go by: the press closed the menu from its own button. A
  * finger's tap clicks whatever is under it once the menu has gone, which is that button, and its
  * click would open the menu again. (A mouse's press doesn't click there, so the next press, or a
- * moment, ends the wait.)
+ * moment, ends the wait.) The same for a finger held until a menu opened under it: let go, its click
+ * would press the item it's on.
  */
-function swallowClick(): void {
+export function swallowClick(): void {
   const stop = (e: MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();

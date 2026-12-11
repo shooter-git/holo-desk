@@ -52,6 +52,7 @@ import {
   paramValue,
   pluginDef,
   REPEAT_BEATS,
+  shownBuses,
   sidechainOf,
 } from '@holo/session';
 import { ChevronDown } from 'lucide-react';
@@ -151,7 +152,9 @@ export function SidechainButton({ target, plugin, project }: { target: string; p
     ...project.tracks
       .filter((t) => t.id !== target)
       .map((t) => ({ id: t.id, name: t.name, gone: Boolean(t.inactive) })),
-    ...project.buses.filter((b) => b.id !== target).map((b) => ({ id: b.id, name: b.name, gone: false })),
+    ...shownBuses(project)
+      .filter((b) => b.id !== target)
+      .map((b) => ({ id: b.id, name: b.name, gone: false })),
   ];
   const current = sources.find((s) => s.id === now);
   const set = (id: string, name: string) =>

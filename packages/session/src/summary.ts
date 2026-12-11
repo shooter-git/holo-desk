@@ -4,6 +4,7 @@
 
 import { isNoteEdited } from './audio-notes.ts';
 import { automationTargets } from './automation.ts';
+import { busRoles, shownBuses } from './bus-order.ts';
 import { frozenState } from './freeze.ts';
 import { keyText } from './keysig.ts';
 import { type MiddleC, noteName } from './notation.ts';
@@ -192,14 +193,15 @@ export function describeProject(project: Project): string {
     }
   }
   if (project.buses.length) {
-    lines.push('Buses:');
-    for (const b of project.buses) {
+    const roles = busRoles(project);
+    lines.push("Buses, in the mixer's order (a group plays what's routed into it, a return only takes sends):");
+    for (const b of shownBuses(project)) {
       const c = b.channel;
       const fx = c.inserts.map((p) => pluginDef(p.type)?.name ?? p.type);
       const fader = [db(c.volume), c.pan && `pan ${Math.round(c.pan * 64)}`, c.mute && 'muted'].filter(Boolean);
       const routing = routingText(project, c);
       lines.push(
-        `  ${b.name} [${b.id}] ${fader.join(', ')}${fx.length ? `; ${fx.join(' → ')}` : ''}${routing ? `; ${routing}` : ''}`,
+        `  ${b.name} [${b.id}] ${roles.get(b.id)}: ${fader.join(', ')}${fx.length ? `; ${fx.join(' → ')}` : ''}${routing ? `; ${routing}` : ''}`,
       );
     }
   }

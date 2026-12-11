@@ -38,6 +38,7 @@ import {
   SYNTH_MACROS,
   SYNTH_NOTES,
   samplerKnobValue,
+  shownBuses,
   type Track,
   trackFamily,
   warmthPlace,
@@ -70,10 +71,13 @@ import {
   addPlugin,
   apply,
   beginGesture,
+  busesGroupedFirst,
   endGesture,
   foldStack,
   gestureChange,
+  groupBusesFirst,
   hitsToMidi,
+  moveBus,
   moveShownTrack,
   referenceCandidates,
   selectTrack,
@@ -142,7 +146,7 @@ import {
   VinylColorView,
   VocoderView,
 } from './MoreFxViews.tsx';
-import { openMenu, openMenuAt } from './menu.tsx';
+import { openMenu, openMenuAt, swallowClick } from './menu.tsx';
 import { PassiveEqView } from './PassiveEq.tsx';
 import { PrecisionEqView } from './PrecisionEq.tsx';
 import { PrismPackWindow, PrismWindow } from './PrismWindow.tsx';
@@ -256,7 +260,7 @@ interface StripProps {
   channel: Channel;
   track?: Track;
   selected?: boolean;
-  /** In the mixer, a track's strip can be dragged by its name to move the track. */
+  /** In the mixer, a track's or a bus's strip can be dragged by its name to move it (a bus among the buses). */
   movable?: boolean;
   /** A track's place in the song, shown before its name where View › Track numbers is on. */
   number?: number;
@@ -275,6 +279,13 @@ interface StripProps {
 }
 
 const NO_BUSES: Bus[] = [];
+
+/** The song's buses as the mixer shows them (bus-order.ts): the same list while neither they nor their order change. */
+function useShownBuses(): Bus[] {
+  const buses = useApp((s) => s.project?.buses ?? NO_BUSES);
+  const order = useApp((s) => s.project?.busOrder);
+  return useMemo(() => shownBuses(order ? { buses, busOrder: order } : { buses }), [buses, order]);
+}
 
 /**
  * One channel strip. Memoized: a song's edits leave the other strips' channel and track
@@ -298,7 +309,7 @@ export const Strip = memo(function Strip({
   open = false,
   onOpen,
 }: StripProps) {
-  const buses = useApp((s) => s.project?.buses ?? NO_BUSES);
+  const buses = useShownBuses();
   const monitor = useApp((s) => s.monitor);
   // (a frozen track plays its render: nothing comes in on it until it's unfrozen)
   const frozen = usePlaysRender(track?.id);
@@ -351,9 +362,11 @@ export const Strip = memo(function Strip({
     const r = el.getBoundingClientRect();
     if (r.bottom > foot) list.scrollTop += Math.min(r.bottom - foot, r.top - box.top);
   }, [row, open]);
-  // in the mixer, a track strip's name is its handle: drag it (a finger holds it first) to move the track
+  // in the mixer, a track's or a bus's strip's name is its handle: drag it (a finger holds it first) to move it
   const nameBar = useRef<HTMLDivElement>(null);
   useNoScrollWhileDragging(nameBar);
+  // (a finger on a bus's name: its long press opens the menu itself, so the browser's menu event for it opens nothing)
+  const fingerDown = useRef(false);
   // a track's or a bus's name, double-clicked, is typed over where it stands (Stereo Out keeps its own)
   const [renaming, setRenaming] = useState(false);
   const canceled = useRef(false);
@@ -364,6 +377,29 @@ export const Strip = memo(function Strip({
     if (!to || to === name) return;
     if (kind === 'track') updateTrack(id, { name: to }, 'Rename');
     else if (kind === 'bus') apply([{ op: 'updateBus', bus: id, patch: { name: to } }], 'Rename Bus');
+  };
+  // a bus's menu (a right-click on its name, or a finger held there): move it along the buses, put the
+  // groups before the returns, rename it
+  const busMenu = (x: number, y: number) => {
+    const p = store.get().project;
+    if (kind !== 'bus' || !p) return;
+    const shown = shownBuses(p);
+    const at = shown.findIndex((b) => b.id === id);
+    openMenu(x, y, [
+      { label: row ? 'Move up' : 'Move left', disabled: at <= 0, onSelect: () => moveBus(id, at - 1) },
+      {
+        label: row ? 'Move down' : 'Move right',
+        disabled: at < 0 || at >= shown.length - 1,
+        onSelect: () => moveBus(id, at + 1),
+      },
+      {
+        label: 'Group buses first, then returns',
+        disabled: busesGroupedFirst(p),
+        onSelect: groupBusesFirst,
+      },
+      'sep',
+      { label: 'Rename…', onSelect: () => setRenaming(true) },
+    ]);
   };
   // the strip's parts: a strip stands them in a column, a row lays them side by side
   const sections = (
@@ -809,11 +845,13 @@ export const Strip = memo(function Strip({
       className={`strip-name${movable ? ' movable' : ''}${track?.comment?.trim() ? ' has-comment' : ''}`}
       style={{ background: color }}
       title={`${
-        movable
-          ? `${name}: drag to move the track, double-click to rename`
-          : kind === 'master'
-            ? name
-            : `${name}: double-click to rename`
+        movable && kind === 'bus'
+          ? `${name}: drag to move the bus, double-click to rename, right-click or hold for more`
+          : movable
+            ? `${name}: drag to move the track, double-click to rename`
+            : kind === 'master'
+              ? name
+              : `${name}: double-click to rename`
       }${track?.comment?.trim() ? `\nComments: ${commentLine(track.comment, 120)}` : ''}`}
       onDoubleClick={() => {
         if (kind !== 'master') setRenaming(true);
@@ -825,9 +863,14 @@ export const Strip = memo(function Strip({
         const strip = e.currentTarget.closest<HTMLElement>('.strip');
         const mixer = strip?.parentElement;
         if (!strip || !mixer) return;
+        const bus = kind === 'bus';
+        if (bus && e.pointerType === 'touch') fingerDown.current = true;
+        // (whether a finger held still opened the menu: the click its lift makes would press an item under it)
+        let held = false;
         pressToReorder(e, {
           item: strip,
-          items: () => [...mixer.querySelectorAll<HTMLElement>(':scope > .strip.track')],
+          // (a track among the tracks' strips, a bus among the buses')
+          items: () => [...mixer.querySelectorAll<HTMLElement>(bus ? ':scope > .strip.bus' : ':scope > .strip.track')],
           axis: row ? 'y' : 'x',
           box: mixer,
           scroll: row
@@ -843,13 +886,28 @@ export const Strip = memo(function Strip({
                   mixer.scrollLeft += d;
                 },
               },
-          onLift: () => selectTrack(id),
-          onDrop: (index) => moveShownTrack(id, index),
+          ...(bus
+            ? {
+                // (a finger held still lifts it and opens its menu: dragging on moves it and closes the menu)
+                onHold: (ev: PointerEvent) => {
+                  held = true;
+                  busMenu(ev.clientX, ev.clientY);
+                },
+                onEnd: (ev?: PointerEvent) => {
+                  fingerDown.current = false;
+                  if (ev && held) swallowClick();
+                },
+                onDrop: (index: number) => moveBus(id, index),
+              }
+            : { onLift: () => selectTrack(id), onDrop: (index: number) => moveShownTrack(id, index) }),
         });
       }}
-      // a finger's long press is the drag here, not the browser's menu
+      // a finger's long press is the drag here (and a bus's menu), not the browser's menu
       onContextMenu={(e) => {
-        if (movable) e.preventDefault();
+        if (renaming || !movable) return;
+        e.preventDefault();
+        // (a bus in the mixer, not the Inspector's: moving it left or right means something there)
+        if (kind === 'bus' && !fingerDown.current) busMenu(e.clientX, e.clientY);
       }}
     >
       {renaming ? (
@@ -1061,7 +1119,7 @@ export function Mixer() {
   const tracks = useApp((s) => s.project?.tracks);
   const stacks = useApp((s) => s.project?.stacks);
   const folded = useApp((s) => s.foldedStacks);
-  const buses = useApp((s) => s.project?.buses);
+  const buses = useShownBuses();
   const master = useApp((s) => s.project?.master);
   const selected = useApp((s) => s.selectedTrack);
   const show = useApp((s) => s.show);
@@ -1081,7 +1139,7 @@ export function Mixer() {
     if (phone) return;
     store.set((s) => ({ editorHeight: Math.max(s.editorHeight, Math.min(MIXER_PANE, window.innerHeight - 180)) }));
   }, [phone]);
-  if (!tracks || !buses || !master) return null;
+  if (!tracks || !master) return null;
   // View leaves strips out: the inactive tracks' (with the tracks pane), the buses' and the master's;
   // a stack has a tab before its strips, and a closed one's strips are folded away under it
   const rows = trackRows({ tracks, ...(stacks ? { stacks } : {}) }, { inactiveTracks: show.inactiveTracks, folded });
@@ -1136,6 +1194,7 @@ export function Mixer() {
               name={b.name}
               color={b.color}
               channel={b.channel}
+              movable
               row
               open={openRow === b.id}
               onOpen={setOpenRow}
@@ -1187,7 +1246,9 @@ export function Mixer() {
         );
       })}
       {show.mixerBuses &&
-        buses.map((b) => <Strip key={b.id} id={b.id} kind="bus" name={b.name} color={b.color} channel={b.channel} />)}
+        buses.map((b) => (
+          <Strip key={b.id} id={b.id} kind="bus" name={b.name} color={b.color} channel={b.channel} movable />
+        ))}
       {show.mixerMaster && !pinned && !pinnedHere && (
         <Strip id="master" kind="master" name="Stereo Out" color="#e9d8b4" channel={master} />
       )}
@@ -2809,7 +2870,7 @@ export function StageWindow() {
   const seat = (which: 'near' | 'far') => {
     const s = stage[which];
     const put = (next: Seat) => ({ ...stage, [which]: next });
-    const unsent = project.buses.filter(
+    const unsent = shownBuses(project).filter(
       (b) => !s.sends.some((x) => x.bus === b.id) && !feedsBack(project.buses, target, b.id),
     );
     return (

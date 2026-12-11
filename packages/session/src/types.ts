@@ -35,7 +35,16 @@ export interface Project {
   markers: Marker[];
   chords: ChordMark[];
   tracks: Track[];
+  /**
+   * In the order they were made, which is where the engine starts from as it works out the order to
+   * mix them in. The mixer shows them in `busOrder`'s.
+   */
   buses: Bus[];
+  /**
+   * Where the mixer shows the buses (bus-order.ts), by id, once one has been moved: absent, they're
+   * shown as `buses` lists them. Only where they're shown: what's heard never changes with it.
+   */
+  busOrder?: string[];
   master: Channel;
   cycle: Cycle;
   /** Where the song came from, when a creation sent it here. */

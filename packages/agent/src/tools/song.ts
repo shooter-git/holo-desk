@@ -572,6 +572,8 @@ const OPS: Record<Op['op'], Record<string, 'string' | 'number' | 'object' | 'arr
   addBus: { bus: 'object' },
   removeBus: 'confirm',
   updateBus: { bus: 'string', patch: 'object' },
+  moveBus: { bus: 'string' },
+  orderBuses: { buses: 'array' },
   addRegion: { track: 'string', region: 'object' },
   updateRegion: { track: 'string', region: 'string', patch: 'object' },
   removeRegion: 'confirm',
@@ -604,7 +606,7 @@ export const opsApply: Tool = {
   name: 'ops_apply',
   kind: 'change',
   summary:
-    'Raw session operations, for what no other tool covers (moving or splitting regions, region names and colors, controller lanes, buses, sends, score marks…). Each is an object {"op": KIND, …} as in HO[LO]\'s session format, with ids from song_show (track ids trk_…, region ids rgn_…, bus ids bus_…); ticks are 960 to a quarter note, and note times are ticks from their region\'s start. Kinds: setProject, addTrack, moveTrack, updateTrack, updateChannel (a track\'s or a bus\'s fader, pan, mute, sends, output: "target" its id), addPlugin, updatePlugin, removePlugin, movePlugin, addBus, updateBus (a bus\'s name and color only), addRegion, updateRegion, moveRegion, splitRegion (track, region, at a tick inside it, id for the right half), arrange (edit insert, delete, copy or move; from, to and at in ticks on bar lines), addNotes, setNotesIn (replaces only the notes starting in [from, to)), setMarksIn, setCC, setAutomation, and the track stacks\' addStack, updateStack, removeStack, moveStack (the stack tool does these by name); removeTrack, removeRegion, removeBus, and arrange\'s delete and move only with "confirm": true. They\'re tried first and refused, with the reason, if any would fail (a patch field the op doesn\'t take, a bus routed into a loop). Example: {"ops": [{"op": "updateRegion", "track": "trk_…", "region": "rgn_…", "patch": {"name": "Intro"}}], "label": "Named the intro"}.',
+    'Raw session operations, for what no other tool covers (moving or splitting regions, region names and colors, controller lanes, buses, sends, score marks…). Each is an object {"op": KIND, …} as in HO[LO]\'s session format, with ids from song_show (track ids trk_…, region ids rgn_…, bus ids bus_…); ticks are 960 to a quarter note, and note times are ticks from their region\'s start. Kinds: setProject, addTrack, moveTrack, updateTrack, updateChannel (a track\'s or a bus\'s fader, pan, mute, sends, output: "target" its id), addPlugin, updatePlugin, removePlugin, movePlugin, addBus, updateBus (a bus\'s name and color only), moveBus (its place in the mixer: "index" from 0, or "before" or "after" a bus id; nothing heard changes), orderBuses ("buses": ids in the mixer\'s order), addRegion, updateRegion, moveRegion, splitRegion (track, region, at a tick inside it, id for the right half), arrange (edit insert, delete, copy or move; from, to and at in ticks on bar lines), addNotes, setNotesIn (replaces only the notes starting in [from, to)), setMarksIn, setCC, setAutomation, and the track stacks\' addStack, updateStack, removeStack, moveStack (the stack tool does these by name); removeTrack, removeRegion, removeBus, and arrange\'s delete and move only with "confirm": true. They\'re tried first and refused, with the reason, if any would fail (a patch field the op doesn\'t take, a bus routed into a loop). Example: {"ops": [{"op": "updateRegion", "track": "trk_…", "region": "rgn_…", "patch": {"name": "Intro"}}], "label": "Named the intro"}.',
   args: [
     {
       name: 'ops',

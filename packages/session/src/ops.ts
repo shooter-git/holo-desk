@@ -5,6 +5,7 @@
  */
 import { arrange } from './arrange.ts';
 import { splitRegionAt } from './audio-region.ts';
+import { shownBuses, tidyBusOrder, withBusOrder } from './bus-order.ts';
 import { freezeKey as frozenKeyOf } from './freeze.ts';
 import { keysForText, textForKeys } from './keysig.ts';
 import { busLoop } from './routing.ts';
@@ -90,6 +91,14 @@ export type Op =
   | { op: 'addBus'; bus: Bus }
   | { op: 'removeBus'; bus: string }
   | { op: 'updateBus'; bus: string; patch: BusPatch }
+  /**
+   * A bus to a new place in the mixer (bus-order.ts): `index`, where it is once it's there among the
+   * buses as shown (0 first), or `before` or `after` another bus (its id), one of the three. Only
+   * where it's shown changes, never the order the buses are listed or mixed in: nothing that's heard.
+   */
+  | { op: 'moveBus'; bus: string; index?: number; before?: string; after?: string }
+  /** The buses shown in this order (their ids): those it leaves out after them, in the order they were shown. */
+  | { op: 'orderBuses'; buses: string[] }
   | { op: 'addRegion'; track: string; region: Region }
   | { op: 'updateRegion'; track: string; region: string; patch: RegionPatch }
   | { op: 'removeRegion'; track: string; region: string }
@@ -529,7 +538,8 @@ export function applyOp(project: Project, op: Op): Project {
           const { bus: _bus, ...rest } = s;
           return rest;
         });
-      return next;
+      // (and the mixer's order of them forgets it)
+      return tidyBusOrder(next);
     }
     case 'updateBus':
       if (!project.buses.some((b) => b.id === op.bus)) throw new OpError(`No bus "${op.bus}"`);
@@ -537,6 +547,44 @@ export function applyOp(project: Project, op: Op): Project {
         ...project,
         buses: project.buses.map((b) => (b.id === op.bus ? { ...b, ...op.patch } : b)),
       };
+    case 'moveBus': {
+      const shown = shownBuses(project);
+      if (!shown.some((b) => b.id === op.bus)) throw new OpError(`No bus "${op.bus}"`);
+      const given = (['index', 'before', 'after'] as const).filter((k) => op[k] !== undefined);
+      if (given.length !== 1)
+        throw new OpError(
+          'moveBus takes one of "index" (its place among the buses, 0 first), "before" or "after" (another bus\'s id)',
+        );
+      const rest = shown.filter((b) => b.id !== op.bus).map((b) => b.id);
+      let to: number;
+      if (op.index !== undefined) {
+        if (typeof op.index !== 'number' || !Number.isFinite(op.index))
+          throw new OpError(`A bus's "index" is its place among the buses, 0 first (got ${JSON.stringify(op.index)})`);
+        to = Math.max(0, Math.min(rest.length, Math.round(op.index)));
+      } else {
+        const other = op.before ?? op.after;
+        if (other === op.bus) throw new OpError("A bus can't go before or after itself");
+        const at = rest.indexOf(other as string);
+        if (at < 0) throw new OpError(`No bus "${other}"`);
+        to = op.before !== undefined ? at : at + 1;
+      }
+      rest.splice(to, 0, op.bus);
+      return withBusOrder(project, rest);
+    }
+    case 'orderBuses': {
+      if (!Array.isArray(op.buses)) throw new OpError('orderBuses needs "buses": their ids, in the order to show them');
+      const named = new Set<string>();
+      for (const id of op.buses) {
+        if (typeof id !== 'string' || !project.buses.some((b) => b.id === id))
+          throw new OpError(`No bus ${JSON.stringify(id)}`);
+        if (named.has(id)) throw new OpError(`orderBuses names the bus "${id}" twice`);
+        named.add(id);
+      }
+      const rest = shownBuses(project)
+        .map((b) => b.id)
+        .filter((id) => !named.has(id));
+      return withBusOrder(project, [...op.buses, ...rest]);
+    }
     case 'addRegion':
       return mapTrack(project, op.track, (t) =>
         edited({ ...t, regions: [...t.regions, { ...op.region, notes: op.region.notes.slice().sort(byStart) }] }),

@@ -9,6 +9,9 @@
 //
 //   - a request: typed in the bar, it adds a track; the reply shows, the track is in the studio, and
 //     one Undo takes it out again;
+//   - a request's words copied: they can be selected, as the reply's can, the newest turn's and an
+//     earlier turn's once it's opened (said under its row, which still folds it), on a computer and a
+//     phone;
 //   - freezing: the agent freezes a track (the host renders it), edits it, and freezes it again; the
 //     studio shows it frozen, and the song on the host has it frozen to its second render (the first
 //     let go of);
@@ -438,6 +441,79 @@ const SCENARIOS = {
     await page.locator('button[aria-label="Undo"]').first().click();
     await track(page, 'Bass').waitFor({ state: 'detached' });
     await page.close();
+  },
+
+  /**
+   * A request's words can be copied, as its reply's can: the newest turn's, and an earlier turn's once
+   * it's opened, said under its row (a button, which a finger can't select in); the row still folds it.
+   * Selected with the mouse on a computer's dock; on a phone's page, where a held finger selects, they
+   * take a selection.
+   */
+  async copyRequest({ ctx, id, token, device }) {
+    const first = 'standin: finish The first reply';
+    const second = 'standin: finish The second reply';
+    const page = await open(ctx, id);
+    await ask(page, first);
+    await page.locator('.talk-page .reply', { hasText: 'The first reply' }).waitFor();
+    await ask(page, second);
+    await page.locator('.talk-page .reply', { hasText: 'The second reply' }).waitFor();
+    const selects = async (you, words, where) => {
+      await you.click({ clickCount: 3 });
+      const got = (await page.evaluate(() => String(document.getSelection()))).trim();
+      if (got !== words) throw new Error(`the request ${where} selects as “${got}”, not its words`);
+    };
+    await selects(page.locator('.talk-page .talk.newest > .you'), second, 'last sent');
+    const turn = page.locator('.talk-page .talk-turn').first();
+    await turn.locator('.talk-row').click();
+    await turn.locator('.talk > .you', { hasText: first }).waitFor();
+    if (await turn.locator('.talk-row .you').isVisible())
+      throw new Error('an opened turn says its request in its row as well as under it');
+    await selects(turn.locator('.talk > .you'), first, 'of an opened turn');
+    await turn.locator('.talk-row').click();
+    await page.locator('.talk-page .talk-turn:not(.open)').first().waitFor();
+    await page.close();
+
+    const phones = await ctx.browser().newContext({
+      viewport: { width: 390, height: 844 },
+      deviceScaleFactor: 3,
+      isMobile: true,
+      hasTouch: true,
+    });
+    await phones.addInitScript(
+      ([t, d]) => {
+        try {
+          localStorage.setItem('holo:agent-token', t);
+          localStorage.setItem('holo:agent-device', d);
+        } catch {
+          // (a document with no storage of its own)
+        }
+      },
+      [token, device.id],
+    );
+    try {
+      const phone = await phones.newPage();
+      phone.setDefaultTimeout(15_000);
+      await phone.goto(`${base}/?project=${id}`);
+      await phone.getByRole('button', { name: 'Start the studio' }).tap();
+      await phone.locator('.track-row').first().waitFor();
+      await phone.locator('button[aria-label^="Commands"]:visible').first().tap();
+      const newest = phone.locator('.talk-page .talk.newest > .you', { hasText: second });
+      await newest.waitFor();
+      const opened = phone.locator('.talk-page .talk-turn').first();
+      await opened.locator('.talk-row').tap();
+      const under = opened.locator('.talk > .you', { hasText: first });
+      await under.waitFor();
+      // (the body's none reads as auto on what's in it, so only text says it can be selected)
+      for (const [you, where] of [
+        [newest, 'last sent'],
+        [under, 'of an opened turn'],
+      ]) {
+        const how = await you.evaluate((el) => getComputedStyle(el).userSelect);
+        if (how !== 'text') throw new Error(`a phone can’t select the request ${where} (${how})`);
+      }
+    } finally {
+      await phones.close();
+    }
   },
 
   /**

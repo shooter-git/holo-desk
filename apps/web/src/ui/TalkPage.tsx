@@ -194,7 +194,15 @@ function Turn({
 }) {
   return (
     <div className={`talk-turn${open ? ' open' : ''}`} data-turn={ex.job ?? undefined}>
-      <button type="button" className="talk-row" aria-expanded={open} title={ex.label ?? undefined} onClick={onToggle}>
+      {/* (open, its words are under it, so the row is named for them) */}
+      <button
+        type="button"
+        className="talk-row"
+        aria-expanded={open}
+        aria-label={open ? ex.request : undefined}
+        title={ex.label ?? undefined}
+        onClick={onToggle}
+      >
         <ChevronRight className="chev" aria-hidden="true" />
         <span className="you">{ex.request}</span>
         {!open && <span className="said">{after(ex)}</span>}

@@ -48,21 +48,67 @@ const paramLine = (p: PluginDef['params'][number]): string =>
     ? `${p.id} (${p.options.map((o, i) => `${i}=${o}`).join(' ')}; default ${p.default})`
     : `${p.id} ${p.min}..${p.max}${p.unit ? ` ${p.unit}` : ''} (default ${p.default})`;
 
+/** The installed packs' impulse responses, as "pack/name" with their titles and lengths. */
+async function impulsesHere(ctx: ToolContext): Promise<{ key: string; title: string; seconds: number | null }[]> {
+  return (await ctx.api.packs()).flatMap((p) =>
+    (p.impulses ?? []).map((i) => ({ key: `${p.id}/${i.name}`, title: i.title ?? i.name, seconds: i.seconds ?? null })),
+  );
+}
+
+/**
+ * A Convolution Reverb's or Shimmer's impulse responses as given ("ir", "ir1"…), checked against the
+ * installed packs' (a name that isn't one would play nothing); with one, Space goes to "From a file"
+ * as its picker puts it (`place`: not when it's there already), unless the params say where it is.
+ * The params, so changed.
+ */
+async function withImpulses(
+  ctx: ToolContext,
+  def: PluginDef,
+  text: Record<string, string>,
+  params: Record<string, number>,
+  place = true,
+): Promise<Record<string, number>> {
+  const given = Object.entries(text).filter(([k, v]) => /^ir\d*$/.test(k) && v);
+  if (!given.length || (def.type !== 'space' && def.type !== 'shimmer')) return params;
+  const here = (await impulsesHere(ctx)).map((i) => i.key);
+  for (const [k, v] of given)
+    if (!here.includes(v))
+      throw new ToolError(
+        `No impulse response "${v}" for "${k}": ${here.length ? here.join(', ') : 'no installed pack has one'}`,
+      );
+  const space = def.params.find((p) => p.id === 'space');
+  const file = space?.options?.indexOf('From a file') ?? -1;
+  return place && file >= 0 && params.space === undefined ? { ...params, space: file } : params;
+}
+
 export const plugins: Tool = {
   name: 'plugins',
   kind: 'see',
   summary:
     'The stock plugins: each type, what it does, and whether it\'s an audio effect (on a track, a bus or the master) or a MIDI effect (before a track\'s instrument: arpeggiator, harmonizer, chord trigger, note repeat…). Those marked "side chain" can listen to another track or bus in place of their own sound (fx\'s "sidechain"); those marked "readings" show what they hear in their window (a tuner, an analyzer) and change nothing you can measure from here: use measure for levels, loudness and spectra. With "type" it lists that plugin\'s parameters, ranges, units and defaults (choices are numbered options), and its presets\' settings (fx\'s "preset" applies one by name).',
   args: [{ name: 'type', type: 'string', describe: 'A plugin type, e.g. "compressor" or "harmonizer"', maxLength: 40 }],
-  async run(_ctx, args) {
+  async run(ctx, args) {
     const type = str(args, 'type')?.trim();
     if (type) {
       const def = pluginDef(type) ?? PLUGINS.find((p) => p.name.toLowerCase() === type.toLowerCase());
       if (!def) throw new ToolError(`No plugin "${type}": ${PLUGINS.map((p) => p.type).join(', ')}`);
+      // (a Convolution Reverb's or Shimmer's files: what its "From a file" picker lists)
+      const files =
+        def.type === 'space' || def.type === 'shimmer' ? await impulsesHere(ctx).catch(() => undefined) : null;
       return {
         text: [
           `${def.type} (${def.name}, ${def.kind === 'midi' ? 'MIDI effect' : `audio effect, ${def.category}`}${def.sidechain ? ', side chain' : ''}${def.scope ? ', readings' : ''}): ${def.description}`,
           ...(TEXT_SETTINGS[def.type] ? [`  settings: ${TEXT_SETTINGS[def.type]}`] : []),
+          ...(files === undefined
+            ? ["  impulse responses: the packs tool lists them (HO[LO] wasn't reached here)"]
+            : []),
+          ...(files
+            ? [
+                files.length
+                  ? `  impulse responses installed (settings "ir"): ${files.map((f) => `${f.key} "${f.title}"${f.seconds ? ` ${f.seconds.toFixed(1)} s` : ''}`).join(', ')}`
+                  : '  impulse responses installed: none (a pack can bring some)',
+              ]
+            : []),
           ...def.params.map(
             (p) => `  ${paramLine(p)}  ${p.name}${p.hidden ? ' (not on its face: for an exact sound)' : ''}`,
           ),
@@ -90,8 +136,12 @@ export const plugins: Tool = {
  * that can take a side chain has "sidechain" too, set with fx's own "sidechain".)
  */
 const TEXT_SETTINGS: Record<string, string> = {
-  space: '"ir": an impulse response file, "pack/name" (with its Space parameter at "From a file")',
-  shimmer: '"ir": an impulse response file, "pack/name"; "ir1", "ir2"…: later generations\' own',
+  space:
+    '"ir": an impulse response file, "pack/name" (plugins with this type lists the installed ones; Space goes to "From a file" with it)',
+  shimmer:
+    '"ir": an impulse response file, "pack/name" (plugins with this type lists them); "ir1", "ir2"…: later generations\' own',
+  envreverb:
+    '"combs": its own comb lengths, up to seven, in frames at 48 kHz, comma separated; "allpass": its own eight allpass lengths, the left side\'s four then the right\'s, in ms at a Spread of 100% ("" for its own)',
   replacer: '"kit": the kit it plays, "pack/Instrument name" or "synth:Analog Machine" (none: the Drum Synth)',
   wow: '"curve": one of the song\'s audio files (aud_…) to follow as its drift instead of making its own',
   tape: '"center": "left,right", a fixed center taken off its saturated sound',
@@ -157,6 +207,7 @@ const TEXT_KEYS: Record<string, RegExp> = {
   wow: /^curve$/,
   tape: /^center$/,
   charcomp: /^curve$/,
+  envreverb: /^(combs|allpass)$/,
 };
 
 /** The text settings given for a plugin, checked: only the ones its type has. */
@@ -171,6 +222,16 @@ function textSettings(def: PluginDef, given: Record<string, unknown> | undefined
       );
     if (typeof v !== 'string') throw new ToolError(`"${k}" takes text`);
     out[k] = v.trim();
+    // (the Envelope Reverb reads lengths it can use and falls back to its own: say so rather than fall back)
+    if (def.type === 'envreverb' && out[k]) {
+      const n = out[k].split(k === 'combs' ? ',' : /[,/ ]+/).map(Number);
+      if (k === 'combs' && (n.length > 7 || n.some((x) => !Number.isFinite(x) || x < 1)))
+        throw new ToolError('"combs" is up to seven lengths in frames at 48 kHz, each at least 1, comma separated');
+      if (k === 'allpass' && (n.length !== 8 || n.some((x) => !Number.isFinite(x) || x <= 0)))
+        throw new ToolError(
+          '"allpass" is eight lengths in ms, the left side\'s four then the right\'s, comma separated',
+        );
+    }
   }
   return out;
 }
@@ -344,9 +405,12 @@ export const fx: Tool = {
       if (!def) throw new ToolError(`No plugin type "${ref}": ${PLUGINS.map((p) => p.type).join(', ')}`);
       const slot = def.kind === 'midi' ? 'midiFx' : 'inserts';
       if (slot === 'midiFx' && target.kind !== 'track') throw new ToolError('MIDI effects go on tracks');
-      const values = { ...presetOf(def, {}), ...knobValues(given, def.params, def.name) };
       const key = keyOf(def);
       const text = textSettings(def, obj(args, 'settings'));
+      const values = await withImpulses(ctx, def, text, {
+        ...presetOf(def, {}),
+        ...knobValues(given, def.params, def.name),
+      });
       // a plugin that plays in a key plays in the song's, unless told otherwise
       const keys = keysOf(project);
       const hasKey = def.params.some((p) => p.id === 'key');
@@ -434,10 +498,14 @@ export const fx: Tool = {
         progress: label,
       };
     }
-    const params = def ? { ...presetOf(def, plugin.params), ...knobValues(given, def.params, def.name) } : {};
     const bypass = bool(args, 'bypass');
     const key = def ? keyOf(def) : null;
     const text = def ? textSettings(def, obj(args, 'settings')) : {};
+    const asked = def ? { ...presetOf(def, plugin.params), ...knobValues(given, def.params, def.name) } : {};
+    // (a response given to one playing a file already leaves its Space where it is)
+    const fileAt = def?.params.find((p) => p.id === 'space')?.options?.indexOf('From a file') ?? -1;
+    const playsFile = fileAt >= 0 && Math.round(plugin.params.space ?? -1) === fileAt;
+    const params = def ? await withImpulses(ctx, def, text, asked, !playsFile) : asked;
     const settings = { ...text, ...(key ? { sidechain: key.id } : {}) };
     if (!Object.keys(params).length && bypass === undefined && !Object.keys(settings).length)
       throw new ToolError('Say "params", "preset", "sidechain", "settings" or "bypass" to set');

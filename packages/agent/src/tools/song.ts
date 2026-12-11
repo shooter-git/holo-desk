@@ -20,8 +20,11 @@ import {
   ticksPerBar,
   tickToBarBeat,
   WARMTH_DRIVE_MAX,
+  WARMTH_START,
   WARMTH_TONE_MAX,
   type Warmth,
+  type WarmthPlace,
+  warmthPlace,
   warmthText,
 } from '@holo/session';
 import { ApiError, type CycleFrom } from '../api.ts';
@@ -136,7 +139,7 @@ export const songSet: Tool = {
   name: 'song_set',
   kind: 'change',
   summary:
-    'Change the song\'s settings: title, tempo (bpm), key ("D minor", "Bb major", "A lydian"; "none" clears it) and meter ("3/4", "6/8", "7/8 2+2+3" with the grouping in eighths). Without "at" they change from the start of the song; with "at" (a position, e.g. "17") a tempo, key or meter change is added there (a meter change only on a bar line). "comment" replaces the song\'s comments: plain words people keep with it (where it was recorded, what\'s still to do), never heard; song_show shows them, and "" clears them. Console Warmth ("warmth") is analog color on every track at once, after its plugins: -1…-5 tape (odd harmonics, the highs rounder, the lows fuller), 1…5 valves (even harmonics too, more forward), 0 none, two steps the usual start; "warmth_tone" -3 darker … 3 brighter changes the harmonics, not the EQ; it keeps the level; track_set "warmth" says where a track or bus takes it. Also who it\'s by ("artist") and its "album" ("none" clears one): the library keeps those beside the song, so undo doesn\'t take them back, and a creation\'s song has its creation\'s. Example: {"tempo": 92, "key": "E minor"}; {"artist": "Example Artist"}. Asked to start a new song: {"new": true, "title": "Rain", "request": "…"}, the rest of their request in their words; it starts there, with the request\'s attachments, and opens in their studio.',
+    'Change the song\'s settings: title, tempo (bpm), key ("D minor", "Bb major", "A lydian"; "none" clears it) and meter ("3/4", "6/8", "7/8 2+2+3" with the grouping in eighths). Without "at" they change from the start of the song; with "at" (a position, e.g. "17") a tempo, key or meter change is added there (a meter change only on a bar line). "comment" replaces the song\'s comments: plain words people keep with it (where it was recorded, what\'s still to do), never heard; song_show shows them, and "" clears them. Console Warmth ("warmth") is analog color on every track at once, after its plugins: -1…-5 tape (odd harmonics, the highs rounder, the lows fuller), 1…5 valves (even harmonics too, more forward), 0 none, two steps the usual start; "warmth_tone" -3 darker … 3 brighter changes the harmonics, not the EQ; it keeps the level; "warmth_power" "off" switches it off keeping both ("on" again brings them back); "warmth_tracks" sets where every track takes it at once; track_set "warmth" says where a track or bus takes it. Also who it\'s by ("artist") and its "album" ("none" clears one): the library keeps those beside the song, so undo doesn\'t take them back, and a creation\'s song has its creation\'s. Example: {"tempo": 92, "key": "E minor"}; {"artist": "Example Artist"}. Asked to start a new song: {"new": true, "title": "Rain", "request": "…"}, the rest of their request in their words; it starts there, with the request\'s attachments, and opens in their studio.',
   args: [
     { name: 'title', type: 'string', describe: "The song's title", maxLength: 200 },
     { name: 'tempo', type: 'number', describe: 'Quarter notes per minute, e.g. 96', min: 20, max: 400 },
@@ -168,6 +171,18 @@ export const songSet: Tool = {
       describe: "Console Warmth's harmonics: -3 darker … 3 brighter",
       min: -WARMTH_TONE_MAX,
       max: WARMTH_TONE_MAX,
+    },
+    {
+      name: 'warmth_power',
+      type: 'enum',
+      values: ['on', 'off'],
+      describe: 'Console Warmth switched off (its drive and tone kept) or on again, as its power button',
+    },
+    {
+      name: 'warmth_tracks',
+      type: 'enum',
+      values: ['after', 'before', 'off'],
+      describe: 'Where every track takes Console Warmth at once: after its plugins, before them, or not at all',
     },
     {
       name: 'at',
@@ -252,6 +267,36 @@ export const songSet: Tool = {
       patch.warmth = next;
       done.push(`Console Warmth ${warmthText(next)}`);
     }
+    // its power button: off keeps its drive and tone, on brings them back (or its start, the first time)
+    const power = str(args, 'warmth_power');
+    if (power !== undefined) {
+      if (power !== 'on' && power !== 'off') throw new ToolError('"warmth_power" is "on" or "off"');
+      if (drive !== undefined || tone !== undefined)
+        throw new ToolError('Setting "warmth" or "warmth_tone" switches it on: leave "warmth_power" out');
+      const w = project.warmth;
+      if (power === 'off') {
+        if (!w) throw new ToolError('Console Warmth has never been on in this song: there is nothing to switch off');
+        patch.warmth = { drive: w.drive, tone: w.tone, off: true };
+        done.push(`Console Warmth off (kept at ${warmthText({ drive: w.drive, tone: w.tone })})`);
+      } else {
+        const next: Warmth = w ? { drive: w.drive, tone: w.tone } : WARMTH_START;
+        patch.warmth = next;
+        done.push(`Console Warmth on, ${warmthText(next)}`);
+      }
+    }
+    // every track's place at once, as its window's every-track switch sets them (buses keep theirs)
+    const place = str(args, 'warmth_tracks') as WarmthPlace | undefined;
+    const trackOps: Op[] = [];
+    if (place !== undefined) {
+      if (place !== 'after' && place !== 'before' && place !== 'off')
+        throw new ToolError('"warmth_tracks" is "after" (their plugins), "before" (them) or "off"');
+      for (const t of project.tracks)
+        if (warmthPlace(t.channel, 'track') !== place)
+          trackOps.push({ op: 'updateChannel', target: t.id, patch: { warmth: place } });
+      done.push(
+        place === 'off' ? 'no Console Warmth on any track' : `every track takes Console Warmth ${place} its plugins`,
+      );
+    }
     // who it's by and its album: the library's, beside the song (outside undo)
     const details: { artist?: string | null; album?: string | null } = {};
     for (const field of ['artist', 'album'] as const) {
@@ -264,7 +309,7 @@ export const songSet: Tool = {
       throw new ToolError(
         comment !== undefined
           ? `The song has ${comment.trim() ? 'those comments' : 'no comments'} already`
-          : 'Say what to set: title, tempo, key, meter, comment, warmth, artist or album',
+          : 'Say what to set: title, tempo, key, meter, comment, warmth (warmth_tone, warmth_power, warmth_tracks), artist or album',
       );
     const label = done.join('; ');
     // (asked first: a creation's song refuses them, and then nothing else changes either)
@@ -277,8 +322,8 @@ export const songSet: Tool = {
         throw err;
       }
     }
-    if (done.length)
-      await change(ctx, project, [{ op: 'setProject', patch }], label[0]?.toUpperCase() + label.slice(1));
+    const ops: Op[] = [...(Object.keys(patch).length ? [{ op: 'setProject', patch } as Op] : []), ...trackOps];
+    if (ops.length) await change(ctx, project, ops, label[0]?.toUpperCase() + label.slice(1));
     if (!outside) return { text: `Set ${label}.`, progress: `Set ${label}` };
     const said = (['artist', 'album'] as const)
       .filter((f) => f in details)

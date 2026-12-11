@@ -69,7 +69,7 @@ describe('track_set on a bus', () => {
       { op: 'updateBus', bus: 'bus_group', patch: { name: 'Strings Group', color: '#336699' } },
     ]);
     expect(await refused(api, 'track_set', { track: 'Strings Group', instrument: 'synth:Warm Pad', solo: true })).toBe(
-      'Strings Group is a bus: track_set changes a bus\'s volume, pan, mute, sends, output, warmth, name and color, not "solo", "instrument"',
+      'Strings Group is a bus: track_set changes a bus\'s volume, pan, mute, sends, output, warmth, stage, name and color, not "solo", "instrument"',
     );
     expect(await refused(api, 'track_set', { track: 'Strings Group' })).toContain('Say what to change on the bus');
   });

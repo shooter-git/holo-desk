@@ -443,7 +443,7 @@ function laneParam(project: Project, target: ChannelRef, spec: string): string {
   if (['volume', 'pan', 'mute'].includes(spec)) return spec;
   if (spec === 'distance') {
     if (!target.channel.stage)
-      throw new ToolError(`${target.name} isn't on a stage (the mixer's Stage slot puts it on one)`);
+      throw new ToolError(`${target.name} isn't on a stage (track_set's "stage" puts it on one)`);
     return spec;
   }
   const inserts = target.channel.inserts;

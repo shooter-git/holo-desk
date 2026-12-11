@@ -25,6 +25,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Store } from '../db.ts';
 import { secureOrigin } from '../guard.ts';
 import type { Live } from '../live.ts';
+import { stagesText } from '../stages-text.ts';
 import {
   ATTACHMENT_ID,
   ATTACHMENT_TYPES,
@@ -908,7 +909,8 @@ export function agentRoutes(
     `${J}/describe`,
     forJob(async (_req, _reply, job) => {
       // the song as text, after who it's by, its album and its creation (the library's, beside the song)
-      const text = describeProject(await theJobs.song(job));
+      const song = await theJobs.song(job);
+      const text = describeProject(song) + stagesText(song);
       const about = theJobs.about(job.view.project);
       return { text: about.length ? `${about.join('\n')}\n${text}` : text };
     }),

@@ -101,6 +101,7 @@ import { scanRoutes } from './scans.ts';
 import { songFileRoutes } from './song-file.ts';
 import { packsTurn } from './song-file-shared.ts';
 import { speechRoutes } from './speech.ts';
+import { stagesText } from './stages-text.ts';
 
 const ISOLATION = {
   'cross-origin-opener-policy': 'same-origin',
@@ -494,7 +495,7 @@ export async function buildApp(
       if (!project) return reply.code(404).send({ error: 'No such project' });
       reply.type('text/plain; charset=utf-8');
       const middleC = (req.query.middleC ?? store.setting('middleC') ?? 'C3') === 'C4' ? 'C4' : 'C3';
-      if (!req.query.track) return describeProject(project);
+      if (!req.query.track) return describeProject(project) + stagesText(project);
       const track = findTrack(project, req.query.track);
       if (!track) return reply.code(404).send(`No track "${req.query.track}"`);
       const from = req.query.from ? parsePosition(project.meter, req.query.from) : 0;

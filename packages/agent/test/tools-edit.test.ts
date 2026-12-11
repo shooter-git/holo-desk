@@ -524,8 +524,10 @@ describe('kit_set on a sampled instrument that is no kit', () => {
     expect(await refused(a, 'kit_set', { track: 'Cello', knobs: { decay: 2 } })).toMatch(/decay goes from 5 to 100/);
   });
 
-  it('refuses one that plays through a synth', async () => {
-    expect(await refused(api(), 'kit_set', { track: 'Glass' })).toMatch(/plays through a synth/);
+  it('sends one that plays through Prism to synth_set', async () => {
+    expect(await refused(api(), 'kit_set', { track: 'Glass' })).toMatch(
+      /plays through Prism: synth_set sets its macros and patch/,
+    );
   });
 });
 

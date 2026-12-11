@@ -507,8 +507,21 @@ export async function toolCommand(ctx: ToolCommandContext): Promise<void> {
     }
 
     case 'synth': {
-      // (holo synth T --guide: every key of a whole patch)
-      say(await runTool(env, 'synth_set', { track: words.join(' '), guide: true }, { command: 'holo synth' }));
+      // (holo synth T --guide: every key of a whole patch; holo synth T [KEY=VALUE…] on a pack
+      // instrument played through Prism: its macros and patch, as the agent's synth_set sets them)
+      const how: Wording = { command: 'holo synth' };
+      if (flags.has('guide')) {
+        say(await runTool(env, 'synth_set', { track: words.join(' '), guide: true }, how));
+        return;
+      }
+      const [track = '', ...pairs] = words;
+      const knobs: Record<string, string> = {};
+      for (const pair of pairs) {
+        const at = pair.indexOf('=');
+        if (at < 1) throw new Error(`"${pair}" isn't KEY=VALUE (holo synth T m1=0.3 amp:level=2)`);
+        knobs[pair.slice(0, at)] = pair.slice(at + 1);
+      }
+      say(await runTool(env, 'synth_set', { track, ...(pairs.length ? { knobs } : {}) }, how));
       return;
     }
 

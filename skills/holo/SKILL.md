@@ -59,6 +59,7 @@ holo track add Beat --instrument synth:"Analog Machine"         # a drum machine
 holo kit Drums mic:room=-6 mic:overheads=2 tune=-1 decay=70      # a sampled instrument's microphones, tune and decay (holo kit Cello lists a cello's)
 holo kit Drums pad:38:drive=40 pad:38:character=1 pad:36:curve=1 # a pad's own sound: saturator, velocity curve (see kit-pads.ts)
 holo synth Keys op2:ratio=3.5 "mod:2>1=4"                        # the FM synth's and Prism's sounds are whole patches (holo synth Keys --guide)
+holo synth Lead m1=0.3 amp:level=2                               # a pack instrument played through Prism: its macros and patch keys
 holo sampler make Chops --region "Vocal take"                   # a Sampler: a recording (--file) or a region's stretch, played from the keys
 holo sampler slice Loop hits --sensitivity 60                   # cut a loop at its hits (or: even 8 · at 0.5 1.02 · clear): a key for each piece
 holo sampler set Loop tune=-2 filter=Low-pass cutoff=1200        # its settings (holo sampler Loop lists them)

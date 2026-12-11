@@ -17,25 +17,28 @@ on:
       - '.nvmrc'
       - '.github/workflows/engine.yml'
   workflow_dispatch:
+    inputs:
+      mac:
+        description: The Mac that builds the macOS downloads ("intel" tries the stand-in)
+        type: choice
+        options: [apple-silicon, intel]
+        default: apple-silicon
 
 permissions:
   contents: write
 
+# Windows and Linux build anywhere with Zig; macOS on a Mac, where Apple's frameworks are (either kind
+# builds both downloads). Runners are pinned, and moved on when GitHub retires the image (macos-14 went
+# in November 2026; macos-15-intel, the last Intel one, goes in fall 2027).
 jobs:
   build:
     strategy:
-      fail-fast: false
       matrix:
         include:
-          # Windows and Linux build anywhere with Zig; macOS on a Mac, where Apple's frameworks are (an
-          # Apple silicon one, which builds the Intel download too). Pinned, and moved on when GitHub
-          # retires the image (macos-14 went in November 2026)
           - runner: ubuntu-24.04
             targets: win32-x64 linux-x64
-          - runner: macos-15
-            targets: darwin-arm64 darwin-x64
     runs-on: ${{ matrix.runner }}
-    steps:
+    steps: &build
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -84,3 +87,27 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
         working-directory: apps/companion/dist
         run: gh release upload "$TAG" $(ls *.exe *.zip 2>/dev/null) --clobber
+
+  macos:
+    if: inputs.mac != 'intel'
+    strategy:
+      matrix:
+        include:
+          - runner: macos-15
+            targets: darwin-arm64 darwin-x64
+    runs-on: ${{ matrix.runner }}
+    steps: *build
+
+  # GitHub sometimes has no Apple silicon Mac to give: the job above waits 15 minutes and is cancelled
+  # without running a step. An Intel Mac builds the macOS downloads then. (always(): a job that was
+  # never run is cancelled, and nothing else here can say so; a run cancelled by hand starts this too.)
+  macos-intel:
+    needs: macos
+    if: always() && (needs.macos.result == 'cancelled' || inputs.mac == 'intel')
+    strategy:
+      matrix:
+        include:
+          - runner: macos-15-intel
+            targets: darwin-arm64 darwin-x64
+    runs-on: ${{ matrix.runner }}
+    steps: *build

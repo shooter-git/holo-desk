@@ -119,7 +119,13 @@ export function ReverbTailView({ params, width }: { params: Record<string, numbe
       <path d={area} className="pd-fill" />
       <path d={path(pts)} className="pd-line" />
       <line x1={x(pre + decay)} x2={x(pre + decay)} y1={8} y2={H - 14} className="pd-mark" />
-      <text x={x(pre + decay) + 5} y={20} className="pd-text">
+      {/* (its words after the mark, or before it where they'd run past the display's edge) */}
+      <text
+        x={x(pre + decay) + (x(pre + decay) + 100 > width ? -5 : 5)}
+        y={20}
+        textAnchor={x(pre + decay) + 100 > width ? 'end' : 'start'}
+        className="pd-text"
+      >
         −60 dB at {decay.toFixed(2)} s
       </text>
     </Frame>

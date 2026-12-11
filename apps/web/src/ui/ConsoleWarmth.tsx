@@ -25,7 +25,7 @@ import { apply } from '../app/actions.ts';
 import { isPhone, useLayout } from '../app/layout.ts';
 import { store, useApp } from '../app/store.ts';
 import { engine } from '../audio/engine.ts';
-import { prepare, useFrame } from './frame.ts';
+import { prepare, useFrame, useSize } from './frame.ts';
 import { openMenu } from './menu.tsx';
 import { Valve } from './plugin-art.tsx';
 import { glass, pluginLook } from './plugin-look.ts';
@@ -102,11 +102,17 @@ function HarmonicsView({ drive, width }: { drive: number; width: number }) {
         ctx.fillRect(x0 + dx, y(v), bw, bottom - y(v));
       }
       ctx.fillStyle = glass(ctx).label;
-      ctx.fillText(`${k + 2}${k === 0 ? 'nd' : k === 1 ? 'rd' : 'th'}`, x0, H - 8);
+      // (each its order, 2nd to 7th; just the number where the columns are too narrow for the word)
+      ctx.fillText(span >= 24 ? `${k + 2}${k === 0 ? 'nd' : k === 1 ? 'rd' : 'th'}` : `${k + 2}`, x0, H - 8);
     }
     ctx.fillStyle = glass(ctx).label;
+    const said = 'Added to a tone: loud (−6 dBFS), and at its body (−18, fainter)';
     ctx.fillText(
-      drive === 0 ? 'Nothing added at 0' : 'Added to a tone: loud (−6 dBFS), and at its body (−18, fainter)',
+      drive === 0
+        ? 'Nothing added at 0'
+        : ctx.measureText(said).width <= width - 16
+          ? said
+          : 'Loud and, fainter, at its body',
       8,
       12,
     );
@@ -179,6 +185,9 @@ export function WarmthWindow() {
   const phone = isPhone(layout);
   const vp = useViewport();
   const [about, setAbout] = useState(false);
+  // (the harmonics' display as wide as the room beside the valve: a phone's is narrower than a window's)
+  const shown = useRef<HTMLDivElement>(null);
+  const shownSize = useSize(shown);
   if (!open || !project) return null;
   const w = project.warmth;
   const on = !!w && !w.off;
@@ -252,8 +261,8 @@ export function WarmthWindow() {
       )}
       <div className="warmth-show">
         <Valve drive={drive} on={on} />
-        <div className="display">
-          <HarmonicsView drive={on ? drive : 0} width={width - 36 - 110} />
+        <div className="display" ref={shown}>
+          <HarmonicsView drive={on ? drive : 0} width={shownSize.w ? shownSize.w - 2 : width - 36 - 110} />
         </div>
       </div>
       <div className={`warmth-body${on ? '' : ' off'}`}>

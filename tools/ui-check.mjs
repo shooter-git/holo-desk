@@ -109,14 +109,14 @@ function song() {
   const parts = [
     ['Keys', 'Electric Piano', ['eq', 'compressor', 'chorus', 'delay', 'limiter']],
     ['A pad with a name too long for its strip', 'Ethereal Pad', ['eq', 'width']],
-    ['Lead', 'Fat Mono', ['saturator', 'phaser', 'tremolo']],
-    ['Bass', 'FM Bass', ['eq']],
+    ['Lead', 'Fat Mono', ['saturator', 'phaser', 'tremolo', 'punchcomp']],
+    ['Bass', 'FM Bass', ['eq', 'buscomp']],
     ['Drums', 'Analog Machine', ['gate', 'compressor']],
     ['Organ', 'Tonewheel Jazz', ['rotary']],
     ['Bells', 'FM Bells', []],
     ['Strings', 'Strings Ensemble', ['eq']],
-    ['Pluck', 'Morph Pluck', []],
-    ['Sub', 'Sub Bass', []],
+    ['Pluck', 'Morph Pluck', ['tapecolor']],
+    ['Sub', 'Sub Bass', ['vinylcolor']],
   ];
   p.tracks = parts.map(([name, preset, inserts], i) => {
     const t = newTrack(name, { type: 'synth', preset }, TRACK_COLORS[i % TRACK_COLORS.length]);
@@ -352,10 +352,13 @@ function problems() {
   };
   const controls =
     'button, a[href], input, select, textarea, [role=button], [role=slider], [role=tab], [role=switch], [role=checkbox], [tabindex]:not([tabindex="-1"])';
-  const over = '[role=dialog], [role=menu], .view-menu, .scrim, .bar-scrim, .toast, .banner, .overlay-panel';
+  const over =
+    '[role=dialog], [role=menu], .view-menu, .scrim, .bar-scrim, .toast, .banner, .overlay-panel, .plugin-window, .sheet-scrim';
   const said = new Set();
   for (const el of document.querySelectorAll(controls)) {
     if (el.disabled || !shown(el)) continue;
+    // (a window's scrim on a phone is what's behind it, there to be pressed beside it: not a control to reach)
+    if (el.classList.contains('sheet-scrim')) continue;
     const c = seen(el);
     const w = Math.max(0, c.x1 - c.x0);
     const h = Math.max(0, c.y1 - c.y0);
@@ -375,6 +378,8 @@ function problems() {
       // a plugin's or an instrument's window is over the agent's page on purpose too)
       if (top.closest('label')?.contains(el) || (top.closest(over) && !el.closest(over))) continue;
       if (top.closest('.plugin-window, .sheet-scrim') && el.closest('.talk-page')) continue;
+      // (an organ's presets are keys, the sharps over the naturals as on a keyboard)
+      if (top.closest('.preset-key.sharp') && el.closest('.preset-key')) continue;
       // (an open menu is over everything on purpose, a dialog included: Songs' menu of a song)
       if (top.closest('.menu, .menu-backdrop') && !el.closest('.menu')) continue;
       // (the splitter under the tracks answers a little past its edge, so the foot of the row that
@@ -546,6 +551,74 @@ function windowClear() {
   }
   if (!document.querySelector('.talk-page')) out.push('the sheet closed: it should only go under the window');
   return out;
+}
+
+/**
+ * A window opened on a phone, whole: nothing past its sides or its header's (a name cut off on either
+ * side included), nothing in it that scrolls sideways, no words cut short, no controls over each other.
+ */
+function windowWhole() {
+  const win = document.querySelector('.plugin-window');
+  if (!win) return ['no window opened'];
+  const out = [];
+  const name = (el) =>
+    `${el.tagName.toLowerCase()}.${String(el.className).trim().split(/\s+/)[0]}${el.textContent?.trim() ? ` "${el.textContent.trim().slice(0, 24)}"` : ''}`;
+  const shown = (el) => {
+    const r = el.getBoundingClientRect();
+    const cs = getComputedStyle(el);
+    return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && Number(cs.opacity) > 0.05;
+  };
+  const w = win.getBoundingClientRect();
+  if (w.left < -1 || w.right > innerWidth + 1) out.push('the window is wider than the screen');
+  const clips = (el) => {
+    for (let a = el.parentElement; a && a !== win; a = a.parentElement)
+      if (getComputedStyle(a).overflowX !== 'visible') return true;
+    return false;
+  };
+  for (const el of win.querySelectorAll('*')) {
+    if (!shown(el)) continue;
+    const cs = getComputedStyle(el);
+    if ((cs.overflowX === 'auto' || cs.overflowX === 'scroll') && el.scrollWidth > el.clientWidth + 2)
+      out.push(`${name(el)} scrolls sideways (${el.scrollWidth} px in ${el.clientWidth})`);
+    const r = el.getBoundingClientRect();
+    if ((r.right > w.right + 1 || r.left < w.left - 1) && !clips(el))
+      out.push(`${name(el)} runs past the window's side`);
+  }
+  // words: wherever they're shown, inside whatever clips them and inside the window
+  const texts = document.createTreeWalker(win, NodeFilter.SHOW_TEXT);
+  for (let n = texts.nextNode(); n; n = texts.nextNode()) {
+    const el = n.parentElement;
+    if (!n.textContent.trim() || !shown(el)) continue;
+    const range = document.createRange();
+    range.selectNodeContents(n);
+    const t = range.getBoundingClientRect();
+    if (!t.width) continue;
+    let box = w;
+    for (let a = el; a && a !== win; a = a.parentElement)
+      if (getComputedStyle(a).overflowX !== 'visible') {
+        box = a.getBoundingClientRect();
+        break;
+      }
+    const cut =
+      t.left < Math.max(box.left, w.left) - 1 ||
+      t.right > Math.min(box.right, w.right) + 1 ||
+      (getComputedStyle(el).textOverflow === 'ellipsis' && el.scrollWidth > el.clientWidth + 1);
+    if (cut) out.push(`words cut short: ${name(el)}`);
+  }
+  const controls = [
+    ...win.querySelectorAll('button, select, input, [role="radio"], .knob, .knob-label, .knob-value'),
+  ].filter(shown);
+  const boxes = controls.map((el) => el.getBoundingClientRect());
+  for (let i = 0; i < controls.length; i++)
+    for (let j = i + 1; j < controls.length; j++) {
+      if (controls[i].contains(controls[j]) || controls[j].contains(controls[i])) continue;
+      // (an organ's presets are keys, the sharps over the naturals)
+      if (controls[i].closest('.preset-key') && controls[j].closest('.preset-key')) continue;
+      const ox = Math.min(boxes[i].right, boxes[j].right) - Math.max(boxes[i].left, boxes[j].left);
+      const oy = Math.min(boxes[i].bottom, boxes[j].bottom) - Math.max(boxes[i].top, boxes[j].top);
+      if (ox > 3 && oy > 3) out.push(`${name(controls[i])} and ${name(controls[j])} are over each other`);
+    }
+  return [...new Set(out)];
 }
 
 /** Typing on a phone on its side, with the keyboard up: the sheet is across the column, over it. */
@@ -1305,6 +1378,7 @@ const CHECKS = {
   solid,
   workingFits,
   windowClear,
+  windowWhole,
   wide,
   noticesFit,
   songChoiceFits,
@@ -2368,6 +2442,54 @@ function stepGrid(page, layout, press) {
   ];
 }
 
+/**
+ * On a phone, windows opened from the Mixer and looked at whole: synths' windows (their picture under a
+ * named header, their knobs in groups) and the plugins laid out as hardware or with a picture.
+ */
+function windowViews(page, layout, press) {
+  if (!layout.startsWith('phone')) return [];
+  const rows = layout === 'phone-landscape';
+  const tab = (label) => press(page.locator('.tabbar button', { hasText: label }).first());
+  const strip = (track) =>
+    page.locator('.mixer .strip').filter({ has: page.locator('.strip-name', { hasText: new RegExp(`^${track}$`) }) });
+  const view = (label, track, slot) => [
+    label,
+    async () => {
+      await tab('Mixer');
+      await page.waitForTimeout(300);
+      if (rows) {
+        // (on its side the Mixer is rows, their slots folded away: the row's FX opens them)
+        const more = strip(track).locator('.strip-more').first();
+        await more.scrollIntoViewIfNeeded();
+        await press(more);
+        await page.waitForTimeout(250);
+      }
+      const opener = slot
+        ? strip(track).locator('.slot.filled', { hasText: slot }).first().locator('.grow')
+        : strip(track).locator('.slot-edit').first();
+      await opener.scrollIntoViewIfNeeded();
+      await press(opener);
+      await page.locator('.plugin-window').waitFor();
+      await page.waitForTimeout(400);
+    },
+    async () => {
+      await press(page.locator('.plugin-window header button[aria-label="Close"]').first());
+      await page.waitForTimeout(250);
+      await tab('Tracks');
+    },
+    ['windowWhole'],
+  ];
+  return [
+    view('a synth’s window (its picture, its knobs in groups)', 'A pad with a name too long for its strip'),
+    view('an organ’s window (its drawbars)', 'Organ'),
+    view('an FM synth’s window (its screen)', 'Bass'),
+    view('the Punch Compressor’s window', 'Lead', 'Punch'),
+    view('the Bus Compressor’s window', 'Bass', 'Bus Comp'),
+    view('Tape Color’s window (its reels)', 'Pluck', 'Tape Col.'),
+    view('Vinyl Color’s window (its turntable)', 'Sub', 'Vinyl'),
+  ];
+}
+
 function views(page, layout, finger) {
   const phone = layout.startsWith('phone');
   const press = (loc) => (finger ? loc.tap() : loc.click());
@@ -2470,6 +2592,7 @@ function views(page, layout, finger) {
       ...commands(page, layout, press),
       ...scanViews(page, layout, press, false),
       stepGrid(page, layout, press),
+      ...windowViews(page, layout, press),
     ];
   }
   const key = (label, k) => [label, () => page.keyboard.press(k), () => page.keyboard.press(k)];

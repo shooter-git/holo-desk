@@ -2030,6 +2030,12 @@ export function PluginWindow() {
   const vp = useViewport();
   // (its About: what it does and how to work it, over the panel until closed)
   const [about, setAbout] = useState<string | null>(null);
+  // (the room its picture has, beside the meter or not: the reels and the turntable fit it)
+  const artBox = useRef<HTMLDivElement>(null);
+  const artSize = useSize(artBox);
+  // (and the room its displays have: the column beside the level's ladder, less a display's margins)
+  const mainBox = useRef<HTMLDivElement>(null);
+  const mainSize = useSize(mainBox);
   if (!open || !project) return null;
   const { target, id } = open;
   const owner =
@@ -2050,6 +2056,8 @@ export function PluginWindow() {
     ? vp.w
     : Math.min(1060, Math.max(WINDOW_WIDTHS[plugin.type] ?? 460, face ? layoutWidth(face) : 0));
   const bpm = project.tempo[0]?.bpm ?? 120;
+  // (a display's width: what its column leaves it, inside a panel's display margins and border)
+  const shown = mainSize.w ? Math.max(120, mainSize.w - 38) : width - 30;
   const close = () => store.set({ plugin: null });
   const look = pluginLook(plugin.type);
   const normal = KNOB_SIZES[look.skin][1];
@@ -2156,7 +2164,7 @@ export function PluginWindow() {
           <SidechainButton target={target} plugin={plugin} project={project} />
         </div>
         <div className="pro-row">
-          <div className="pro-main">
+          <div className="pro-main" ref={mainBox}>
             {about === id && (
               <div className="plugin-about" role="note">
                 <p>{def.description}</p>
@@ -2167,14 +2175,14 @@ export function PluginWindow() {
               </div>
             )}
             {look.art === 'reels' && (
-              <div className="art">
-                <TapeReels width={width - 36} playing={playing && !plugin.bypass} />
+              <div className="art" ref={artBox}>
+                <TapeReels width={artSize.w || width - 36} playing={playing && !plugin.bypass} />
               </div>
             )}
             {look.art === 'turntable' && (
-              <div className="art">
+              <div className="art" ref={artBox}>
                 <Turntable
-                  width={width - 36}
+                  width={artSize.w || width - 36}
                   playing={playing && !plugin.bypass}
                   depth={paramValue(def.type, plugin.params, 'harmonics') / 100}
                 />
@@ -2186,7 +2194,7 @@ export function PluginWindow() {
               <>
                 {plugin.type === 'eq' && (
                   <div className="display">
-                    <EqDisplay params={plugin.params} width={width - 30} />
+                    <EqDisplay params={plugin.params} width={shown} />
                   </div>
                 )}
                 {plugin.type === 'peq' && (
@@ -2194,7 +2202,7 @@ export function PluginWindow() {
                     <EqDisplay
                       type="peq"
                       params={plugin.params}
-                      width={width - 30}
+                      width={shown}
                       onBand={{
                         begin: (b) => beginGesture(`Parametric EQ: Band ${b}`),
                         move: (b, freq, gain) => {
@@ -2211,7 +2219,7 @@ export function PluginWindow() {
 
                 {plugin.type === 'studioeq' && (
                   <div className="display">
-                    <StudioEqView target={target} plugin={plugin} width={width - 30} sr={engine.sampleRate} />
+                    <StudioEqView target={target} plugin={plugin} width={shown} sr={engine.sampleRate} />
                   </div>
                 )}
                 {(plugin.type === 'charcomp' ||
@@ -2220,22 +2228,22 @@ export function PluginWindow() {
                   plugin.type === 'expander' ||
                   plugin.type === 'clipper') && (
                   <div className="display">
-                    <DynamicsView target={target} plugin={plugin} width={width - 30} />
+                    <DynamicsView target={target} plugin={plugin} width={shown} />
                   </div>
                 )}
                 {plugin.type === 'saturator' && (
                   <div className="display">
-                    <SaturationView params={plugin.params} width={width - 30} />
+                    <SaturationView params={plugin.params} width={shown} />
                   </div>
                 )}
                 {plugin.type === 'reverb' && (
                   <div className="display">
-                    <ReverbTailView params={plugin.params} width={width - 30} />
+                    <ReverbTailView params={plugin.params} width={shown} />
                   </div>
                 )}
                 {plugin.type === 'lofi' && (
                   <div className="display">
-                    <CrushView params={plugin.params} width={width - 30} />
+                    <CrushView params={plugin.params} width={shown} />
                   </div>
                 )}
                 {plugin.type === 'gate' && (
@@ -2245,12 +2253,12 @@ export function PluginWindow() {
                 )}
                 {plugin.type === 'dualdelay' && (
                   <div className="display">
-                    <DelayView params={plugin.params} width={width - 30} bpm={bpm} />
+                    <DelayView params={plugin.params} width={shown} bpm={bpm} />
                   </div>
                 )}
                 {(plugin.type === 'roomreverb' || plugin.type === 'smoothhall') && (
                   <div className="display">
-                    <ReverbView type={plugin.type} params={plugin.params} width={width - 30} />
+                    <ReverbView type={plugin.type} params={plugin.params} width={shown} />
                   </div>
                 )}
                 {plugin.type === 'envreverb' && (
@@ -2258,74 +2266,74 @@ export function PluginWindow() {
                     <EnvelopeView
                       params={plugin.params}
                       settings={plugin.settings}
-                      width={width - 30}
+                      width={shown}
                       sr={engine.sampleRate}
                     />
                   </div>
                 )}
                 {plugin.type === 'bandspread' && (
                   <div className="display">
-                    <SpreadView params={plugin.params} width={width - 30} sr={engine.sampleRate} />
+                    <SpreadView params={plugin.params} width={shown} sr={engine.sampleRate} />
                   </div>
                 )}
                 {plugin.type === 'tuner' && (
                   <div className="display">
-                    <TunerView target={target} plugin={plugin} width={width - 30} />
+                    <TunerView target={target} plugin={plugin} width={shown} />
                   </div>
                 )}
                 {plugin.type === 'analyzer' && (
                   <div className="display">
-                    <AnalyzerView target={target} plugin={plugin} width={width - 30} />
+                    <AnalyzerView target={target} plugin={plugin} width={shown} />
                   </div>
                 )}
                 {plugin.type === 'multiband' && (
                   <div className="display">
-                    <MultibandView target={target} plugin={plugin} width={width - 30} />
+                    <MultibandView target={target} plugin={plugin} width={shown} />
                   </div>
                 )}
                 {plugin.type === 'imager' && (
                   <div className="display">
-                    <ImagerView target={target} plugin={plugin} width={width - 30} />
+                    <ImagerView target={target} plugin={plugin} width={shown} />
                   </div>
                 )}
                 {plugin.type === 'dyneq' && (
                   <div className="display">
-                    <DynEqView target={target} plugin={plugin} width={width - 30} sr={engine.sampleRate} />
+                    <DynEqView target={target} plugin={plugin} width={shown} sr={engine.sampleRate} />
                   </div>
                 )}
                 {plugin.type === 'deesser' && (
                   <div className="display">
-                    <DeEsserView target={target} plugin={plugin} width={width - 30} />
+                    <DeEsserView target={target} plugin={plugin} width={shown} />
                   </div>
                 )}
                 {plugin.type === 'transient' && (
                   <div className="display">
-                    <TransientView target={target} plugin={plugin} width={width - 30} />
+                    <TransientView target={target} plugin={plugin} width={shown} />
                   </div>
                 )}
                 {plugin.type === 'autofilter' && (
                   <div className="display">
-                    <AutoFilterView target={target} plugin={plugin} width={width - 30} />
+                    <AutoFilterView target={target} plugin={plugin} width={shown} />
                   </div>
                 )}
                 {plugin.type === 'flanger' && (
                   <div className="display">
-                    <FlangerView params={plugin.params} width={width - 30} />
+                    <FlangerView params={plugin.params} width={shown} />
                   </div>
                 )}
                 {plugin.type === 'vocoder' && (
                   <div className="display">
-                    <VocoderView target={target} plugin={plugin} width={width - 30} />
+                    <VocoderView target={target} plugin={plugin} width={shown} />
                   </div>
                 )}
                 {plugin.type === 'amp' && (
                   <div className="display">
-                    <AmpView params={plugin.params} width={width - 30} sr={engine.sampleRate} />
+                    <AmpView params={plugin.params} width={shown} sr={engine.sampleRate} />
                   </div>
                 )}
                 {plugin.type === 'tapecolor' && (
                   <div className="display">
-                    <TapeColorView target={target} plugin={plugin} width={width - 30} sr={engine.sampleRate} />
+                    <TapeColorView target={target} plugin={plugin} width={shown} sr={engine.sampleRate} />
                   </div>
                 )}
                 {plugin.type === 'precisioneq' && (
@@ -2333,7 +2341,7 @@ export function PluginWindow() {
                     <PrecisionEqView
                       target={target}
                       plugin={plugin}
-                      width={width - 30}
+                      width={shown}
                       phone={phone}
                       knob={(d, value, label, color) => (
                         <PluginSetting
@@ -2354,7 +2362,7 @@ export function PluginWindow() {
                   <PassiveEqView
                     target={target}
                     plugin={plugin}
-                    width={width - 30}
+                    width={shown}
                     phone={phone}
                     knob={(d, value, label, color, size) => (
                       <PluginSetting
@@ -2372,32 +2380,32 @@ export function PluginWindow() {
                 )}
                 {plugin.type === 'colorbox' && (
                   <div className="display">
-                    <ColorBoxMeters target={target} plugin={plugin} width={width - 30} />
+                    <ColorBoxMeters target={target} plugin={plugin} width={shown} />
                   </div>
                 )}
                 {plugin.type === 'vinylcolor' && (
                   <div className="display">
-                    <VinylColorView params={plugin.params} width={width - 30} sr={engine.sampleRate} />
+                    <VinylColorView params={plugin.params} width={shown} sr={engine.sampleRate} />
                   </div>
                 )}
                 {plugin.type === 'shaper' && (
                   <div className="display">
-                    <ShaperView target={target} plugin={plugin} width={width - 30} />
+                    <ShaperView target={target} plugin={plugin} width={shown} />
                   </div>
                 )}
                 {plugin.type === 'tamer' && (
                   <div className="display">
-                    <TamerView target={target} plugin={plugin} width={width - 30} />
+                    <TamerView target={target} plugin={plugin} width={shown} />
                   </div>
                 )}
                 {plugin.type === 'chord' && (
                   <div className="display">
-                    <ChordView params={plugin.params} width={width - 30} />
+                    <ChordView params={plugin.params} width={shown} />
                   </div>
                 )}
                 {plugin.type === 'repeat' && (
                   <div className="display">
-                    <RepeatView params={plugin.params} width={width - 30} />
+                    <RepeatView params={plugin.params} width={shown} />
                   </div>
                 )}
                 {(plugin.type === 'space' || plugin.type === 'shimmer') && (
@@ -2448,6 +2456,14 @@ const SAMPLED_NOTE =
   "Tune moves the notes that come after it, a semitone a step: an octave either way. Decay keeps that much of each note's ring, held or let go, shortening what rings now too.";
 const MICS_NOTE = (what: string) =>
   `Each microphone the ${what} was recorded with, at its own level, mixed as it plays: all the way down, a microphone is off. `;
+
+/**
+ * An instrument's picture on a phone: as wide as the window leaves it, but no taller than half the
+ * screen, so on a phone on its side the knobs aren't pushed out of sight (the pictures are 16 by 9).
+ */
+function stagePicture(room: number, screenHeight: number): number {
+  return Math.min(room, Math.round(((screenHeight * 0.5) / 9) * 16));
+}
 
 /** A synth's own knobs (Fat, Ethereal…), or a sampled instrument's (its microphones, tune, decay): turned, they change what's sounding. */
 export function SynthWindow() {
@@ -2535,7 +2551,7 @@ export function SynthWindow() {
           >
             <Info />
           </button>
-          <span className="muted owner-name">{track.name}</span>
+          {!phone && <span className="muted owner-name">{track.name}</span>}
           <button
             type="button"
             className="btn ghost icon"
@@ -2562,7 +2578,7 @@ export function SynthWindow() {
           </div>
         )}
         <div className="stage" style={{ ['--backdrop' as string]: scene.backdrop }}>
-          <SynthScene preset={inst.preset} kind={kind} width={inner} />
+          <SynthScene preset={inst.preset} kind={kind} width={phone ? stagePicture(inner, vp.h) : inner} />
           {kind === 'fm' && (
             <div className="stage-lcd">
               <FmLcd
@@ -2661,6 +2677,33 @@ function KitWindow({
       size={40}
     />
   );
+  // (its pages, Kit and Pads: in the header, or on a phone in a row of their own under it)
+  const pageSwitch = grid && (
+    <div className="stage-pages" role="radiogroup" aria-label="Page">
+      {/* biome-ignore lint/a11y/useSemanticElements: a window's pages, as a radio group */}
+      <button
+        type="button"
+        role="radio"
+        aria-checked={!pads}
+        className={pads ? '' : 'on'}
+        title="The kit's own knobs: tune, decay and its microphones"
+        onClick={() => show('kit')}
+      >
+        Kit
+      </button>
+      {/* biome-ignore lint/a11y/useSemanticElements: a window's pages, as a radio group */}
+      <button
+        type="button"
+        role="radio"
+        aria-checked={pads}
+        className={pads ? 'on' : ''}
+        title="Each pad's own level, tune, velocity curve and saturator"
+        onClick={() => show('pads')}
+      >
+        Pads
+      </button>
+    </div>
+  );
   const sound = defs.filter((p) => p.id === 'tune' || p.id === 'decay');
   const micDefs = defs.filter((p) => !sound.includes(p));
   return (
@@ -2691,32 +2734,7 @@ function KitWindow({
             <Info />
           </button>
           {!phone && <span className="muted owner-name">{track.name}</span>}
-          {grid && (
-            <div className="stage-pages" role="radiogroup" aria-label="Page">
-              {/* biome-ignore lint/a11y/useSemanticElements: a window's pages, as a radio group */}
-              <button
-                type="button"
-                role="radio"
-                aria-checked={!pads}
-                className={pads ? '' : 'on'}
-                title="The kit's own knobs: tune, decay and its microphones"
-                onClick={() => show('kit')}
-              >
-                Kit
-              </button>
-              {/* biome-ignore lint/a11y/useSemanticElements: a window's pages, as a radio group */}
-              <button
-                type="button"
-                role="radio"
-                aria-checked={pads}
-                className={pads ? 'on' : ''}
-                title="Each pad's own level, tune, velocity curve and saturator"
-                onClick={() => show('pads')}
-              >
-                Pads
-              </button>
-            </div>
-          )}
+          {!phone && pageSwitch}
           <button
             type="button"
             className="btn ghost icon"
@@ -2736,6 +2754,7 @@ function KitWindow({
       }
     >
       <PanelContext.Provider value={STAGE_PANEL}>
+        {phone && pageSwitch && <div className="stage-pages-row">{pageSwitch}</div>}
         {about && (
           <div className="plugin-about" role="note">
             <p>{(mics ? MICS_NOTE(isKit ? 'kit' : 'instrument') : '') + (isKit ? KIT_NOTE : SAMPLED_NOTE)}</p>
@@ -2749,7 +2768,7 @@ function KitWindow({
         ) : (
           <>
             <div className="stage" style={{ ['--backdrop' as string]: stage.backdrop }}>
-              <FamilyScene family={family} words={words} width={width - 40} />
+              <FamilyScene family={family} words={words} width={phone ? stagePicture(width - 40, vp.h) : width - 40} />
             </div>
             <div className="inst-controls">
               {micDefs.length > 0 && (

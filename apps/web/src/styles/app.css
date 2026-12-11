@@ -366,13 +366,15 @@ a.btn {
   border-left: 1px solid var(--line);
 }
 
-/* in a dialog's page a segment never runs past its edge: on the narrowest phones its buttons give up
-   width and their words go onto two lines (wherever they fit, they look as they always have). A row of
-   tabs that scrolls sideways (Settings') keeps its buttons whole. */
-.dialog .content .seg {
+/* in a dialog's page or a window a segment never runs past its edge: on the narrowest phones its buttons
+   give up width and their words go onto two lines (wherever they fit, they look as they always have). A
+   row of tabs that scrolls sideways (Settings') keeps its buttons whole. */
+.dialog .content .seg,
+.plugin-window .seg {
   max-width: 100%;
 }
-.dialog .content .seg .btn {
+.dialog .content .seg .btn,
+.plugin-window .seg .btn {
   flex: 0 1 auto;
   min-width: 0;
   height: auto;
@@ -6859,7 +6861,8 @@ html[data-layout="phone-landscape"] .tray {
 }
 
 .kit-pads.phone .kit-pad-grid {
-  grid-auto-rows: 52px;
+  /* (a row as tall as its longest name: two lines on a phone's narrow pads) */
+  grid-auto-rows: minmax(52px, auto);
 }
 
 /* a pad's tile: its name, what it has of its own, and its level as a bar along its foot */
@@ -6905,6 +6908,15 @@ html[data-layout="phone-landscape"] .tray {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* a phone's pads are narrow: a long name takes two lines rather than being cut */
+.plugin-window.sheet .kit-pad-name {
+  display: -webkit-box;
+  white-space: normal;
+  line-height: 1.15;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .kit-pad-tags {
@@ -12547,6 +12559,7 @@ html:not([data-layout="desktop"]) .scan-tools {
 
 .warmth-show .display {
   flex: 1;
+  min-width: 0;
   margin: 0;
 }
 
@@ -13602,6 +13615,7 @@ html:not([data-layout="desktop"]) .scan-tools {
 
 .stage {
   display: flex;
+  flex: none;
   flex-direction: column;
   align-items: center;
   justify-content: center;
@@ -14549,8 +14563,8 @@ html:not([data-layout="desktop"]) .scan-tools {
   box-shadow: 0 0 6px rgba(255, 59, 47, 0.85);
 }
 
-/* a phone: the Punch Compressor's grid folds */
-@media (max-width: 700px) {
+/* a phone (and one on its side): the Punch Compressor's grid folds */
+@media (max-width: 900px) {
   .punch-top {
     grid-template-columns: repeat(3, 1fr);
     grid-template-rows: none;
@@ -14595,9 +14609,12 @@ html:not([data-layout="desktop"]) .scan-tools {
   .punch-top .k2 {
     grid-column: 3;
   }
+}
 
+/* a phone upright: two big knobs to a row, the detector's under its title */
+@media (max-width: 700px) {
   .punch-knobs {
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px;
   }
 
@@ -14605,9 +14622,47 @@ html:not([data-layout="desktop"]) .scan-tools {
     grid-template-columns: 1fr;
   }
 
+  .punch-sub-knobs {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
   .punch-sub-title {
     writing-mode: horizontal-tb;
     transform: none;
+  }
+
+  /* the level's ladder beside a phone's narrow panel: its lights alone, no name or scale */
+  .led-ladder {
+    width: 18px;
+    margin-right: 6px;
+    padding: 6px 3px;
+  }
+
+  .led-ladder .ladder-label,
+  .led-ladder .ladder-marks {
+    display: none;
+  }
+}
+
+/* a small phone: the Punch Compressor's panel closer to its edges, its lights' numbers smaller */
+@media (max-width: 400px) {
+  .punch-face {
+    padding: 10px 8px 6px;
+  }
+
+  .punch-top {
+    gap: 10px 8px;
+    padding: 12px 10px;
+  }
+
+  .ratio-row {
+    gap: 2px;
+  }
+
+  .ratio-led,
+  .gr-nums span {
+    font-size: 8.5px;
   }
 }
 
@@ -14895,6 +14950,63 @@ html:not([data-layout="desktop"]) .scan-tools {
   font-size: 15px;
 }
 
+/* on a phone the stage's header is narrow: the name sits at the left, smaller, and takes two lines
+   rather than being cut; the buttons keep their place at the right */
+.plugin-window.sheet.panel.stage-layout header {
+  height: auto;
+  min-height: 64px;
+  padding: 10px 8px 10px 18px;
+}
+
+.plugin-window.sheet.panel.stage-layout header .name,
+.plugin-window.sheet.panel.stage-layout header .name.long,
+.plugin-window.sheet.panel.stage-layout header .name.longer {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 20px;
+  line-height: 1.15;
+  letter-spacing: 0.04em;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.plugin-window.sheet.panel.stage-layout header .name.long {
+  font-size: 17px;
+}
+
+.plugin-window.sheet.panel.stage-layout header .name.longer {
+  font-size: 15px;
+}
+
+.plugin-window.sheet.panel.stage-layout header .name small {
+  display: block;
+  margin-bottom: 3px;
+  letter-spacing: 0.2em;
+}
+
+/* a kit's pages on a phone: a row of their own under the header */
+.stage-pages-row {
+  display: flex;
+  justify-content: center;
+  padding: 2px 0 8px;
+}
+
+/* on a phone the groups stack, parted by a rule across rather than beside */
+@media (max-width: 600px) {
+  .inst-controls .inst-group {
+    flex: 1 1 100%;
+    padding: 10px 0;
+  }
+
+  .inst-controls .inst-group + .inst-group {
+    border-top: 1px solid rgba(0, 0, 0, 0.12);
+    border-left: 0;
+  }
+}
+
 /* a group of many knobs (a kit's microphones) wraps inside itself; the groups stay side by side */
 .inst-controls {
   flex-wrap: nowrap;
@@ -14964,12 +15076,62 @@ html:not([data-layout="desktop"]) .scan-tools {
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
   }
 
+  /* (the bands across the whole width, four to a row, and the output under them rather than beside) */
   .eq-strip {
-    flex-wrap: wrap;
+    flex-direction: column;
   }
 
   .pl-row {
     flex-wrap: wrap;
+  }
+}
+
+/* a phone on its side (and narrow windows): a plugin's sections side by side where they fit, the next
+   one onto a line of its own where it doesn't, rather than squeezed into each other */
+@media (max-width: 900px) {
+  .pl-secs:not(.pl-grid) {
+    flex-wrap: wrap;
+  }
+
+  .pl-secs:not(.pl-grid) > .pl-sec {
+    min-width: fit-content;
+  }
+}
+
+/* a phone: an organ's preset keys over its drawbars rather than beside them, the drawbars a little closer */
+@media (max-width: 700px) {
+  .drawbars {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 12px;
+    padding: 12px 10px 14px;
+  }
+
+  .drawbars .drawbar-row {
+    gap: 6px;
+  }
+}
+
+/* a phone: the Bus Compressor's face folds too, its needle and its steps over its two sides */
+@media (max-width: 700px) {
+  .bus-face {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .bus-center {
+    grid-column: 1 / -1;
+    order: -1;
+  }
+
+  .bus-steps {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  /* a row of stepped keys (Vinyl Color's colours, a release's times) onto a second line */
+  .sq-row {
+    flex-wrap: wrap;
+    justify-content: center;
   }
 }
 
@@ -15012,6 +15174,7 @@ html:not([data-layout="desktop"]) .scan-tools {
 /* a plugin's presets in its header: the one it's on in a dark window, the one before and after */
 .pro-toolbar {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 10px;
   min-height: 40px;
@@ -15151,6 +15314,12 @@ html:not([data-layout="desktop"]) .scan-tools {
   flex: none;
 }
 
+/* (the tonearm's picture is square, its arm in the middle: the clear corners past the plinth are cut
+   off, or they'd widen the window) */
+.turntable {
+  overflow: hidden;
+}
+
 .tape-reels img,
 .turntable img,
 .valve img {
@@ -15219,4 +15388,94 @@ html:not([data-layout="desktop"]) .scan-tools {
   mix-blend-mode: multiply;
   box-shadow: 0 0 10px 2px rgba(var(--lamp-rgb), 0.55);
   pointer-events: none;
+}
+
+/* ---- a phone's windows: what doesn't fit one line takes another rather than being cut short ---- */
+@media (max-width: 700px) {
+  /* a plugin's name in its header: two lines */
+  .plugin-window.sheet.panel header {
+    height: auto;
+    min-height: 54px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+
+  .plugin-window.sheet.panel header .name {
+    white-space: normal;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+  }
+
+  /* a preset's name takes the toolbar's room, and the side chain a line of its own when there's none left */
+  .pro-toolbar {
+    flex-wrap: wrap;
+    row-gap: 6px;
+    padding-block: 6px;
+  }
+
+  .preset-box {
+    flex: 1 1 auto;
+  }
+
+  .preset-box-name {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 96px;
+  }
+
+  /* a picker's column no wider than its display, its words wrapping */
+  .space-picker {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .space-picker select {
+    min-width: 0;
+  }
+
+  /* a long word on a pad is hyphenated where it can be, broken where it can't, rather than cut */
+  .plugin-window.sheet .kit-pad-name {
+    overflow-wrap: anywhere;
+    -webkit-hyphens: auto;
+    hyphens: auto;
+  }
+
+  /* keys and tabs that don't fit one row take a second */
+  .plate-keyrow,
+  .fm6-tabs,
+  .prism-tabs,
+  .sample-modes {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  /* Console Warmth's steps stay one row, each key narrower */
+  .pl-warmth .warmth-step-row,
+  .pl-warmth .warmth-steps .seg {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .pl-warmth .warmth-steps .seg .btn {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 0;
+  }
+}
+
+/* a small phone: the FM and Prism editors' tabs closer, so a one-word tab (Modulators) keeps its word */
+@media (max-width: 400px) {
+  .fm6-tabs .seg .btn,
+  .prism-tabs .seg .btn {
+    padding-inline: 5px;
+    font-size: 11px;
+  }
+}
+
+/* a small phone's pads, four to a row as a kit's pads are laid out: their names a little smaller, on up to
+   three lines */
+@media (max-width: 360px) {
+  .plugin-window.sheet .kit-pad-name {
+    font-size: 12px;
+    -webkit-line-clamp: 3;
+  }
 }

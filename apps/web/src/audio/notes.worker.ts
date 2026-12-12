@@ -28,7 +28,7 @@ function findNotes(channels: Float32Array[], rate: number): { notes: AudioNote[]
 
 async function bytesOf(url: string): Promise<Uint8Array> {
   const cache = await caches.open(AUDIO).catch(() => null);
-  let res = cache ? await cache.match(url) : undefined;
+  let res = cache ? await cache.match(url).catch(() => undefined) : undefined;
   if (!res) {
     res = await fetch(url, { cache: 'no-store' });
     if (!res.ok)

@@ -40,6 +40,11 @@ export interface KeepInput {
   /** The song open here while it isn't known yet what it plays (left as it is). */
   opening?: string | null;
   urgent: boolean;
+  /**
+   * Whether copies can be played or held from here (false: a browser that can't read its storage into
+   * shared memory): if not, a held file keeps its download, and the song's copies stay as they are.
+   */
+  readable?: boolean;
   copies: readonly KeptFile[];
   cached: readonly CachedFile[];
 }
@@ -111,6 +116,10 @@ export function keepPlan(input: KeepInput): KeepPlan {
       for (const c of f.copies) if (urgent || !fresh(c.at)) dropCopy(c);
       if (f.download && (urgent || !fresh(f.download.at))) dropCached(f.download);
       if (f.peaks && (urgent || !fresh(f.download?.at ?? f.peaks.at))) dropCached(f.peaks);
+      continue;
+    }
+    if (wanted.length && input.readable === false) {
+      // (copies can't be read here now: what's held comes from the download, and the copies wait)
       continue;
     }
     if (wanted.length) {

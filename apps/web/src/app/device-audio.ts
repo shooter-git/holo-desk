@@ -191,6 +191,7 @@ async function tendNow(urgent: boolean): Promise<number> {
     open,
     opening: open ? null : (here ?? opening),
     urgent,
+    readable: streamStore.usable,
     copies,
     cached,
   });

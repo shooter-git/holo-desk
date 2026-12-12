@@ -277,9 +277,9 @@ export function startDeviceAudio(songState: SongState, opening: string | null): 
   engine.noRoom = noRoomFor;
   // a take that can't be kept for want of room: what nothing plays goes first (a take is never let go of)
   takes.whenFull(() => tend({ urgent: true }));
-  // the song open here, tended once it's all in (nothing on its way)
+  // the song open here, tended once the audio has started and it's sent (its clips on their way)
   engine.onPending(() => {
-    if (openRun && engine.pending === 0) schedule(2000);
+    if (openRun) schedule(2000);
   });
   // edits that may leave a file unnamed: undone past, or a new step clearing what could be redone
   let was = store.get();

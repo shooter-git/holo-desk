@@ -1807,13 +1807,15 @@ export class AudioEngine {
    * storage (stream-file.ts copyOf), whether it plays from there, and whether it needs the song's
    * file itself (a recording whose notes are edited: the notes view and its patches read the file;
    * a plugin's data); and each Sampler's file on a track that plays. Null until the audio has
-   * started and what this device plays is known (not while a song is weighed, nor while anything
-   * is still on its way).
+   * started and what this device plays is known (not while a song is weighed). Known while its
+   * clips are still on their way: they're sent (and so wanted) the moment the song is, and a copy
+   * still being written keeps its download. So the device's storage full while a song loads can
+   * make room from that song's own spare downloads.
    */
   wantedAudio(): WantedAudio | null {
     const ctx = this.ctx;
     const written = this.project;
-    if (!ctx || !written || this.heldBack === 'all' || this.pending > 0) return null;
+    if (!ctx || !this.port || !written || this.heldBack === 'all') return null;
     const project = performed(written);
     const plugin = new Set(pluginClips(project).map(clipKey));
     const clips: WantedClip[] = [];

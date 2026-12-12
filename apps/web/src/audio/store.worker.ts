@@ -527,6 +527,24 @@ async function readAll(name: string, key: string, shared: boolean): Promise<Floa
   }
 }
 
+/** Whether a file opens with a sync access handle and reads into shared memory (a page, or what it has). */
+async function readsInto(name: string): Promise<boolean> {
+  const h = await handleOf(name, false);
+  try {
+    const want = Math.min(PAGE_BYTES, h.getSize());
+    const into = new Uint8Array(new SharedArrayBuffer(PAGE_BYTES), 0, want);
+    let n: number;
+    try {
+      n = h.read(into, { at: 0 });
+    } catch {
+      n = h.read(new Uint8Array(want), { at: 0 });
+    }
+    return n === want;
+  } finally {
+    h.close();
+  }
+}
+
 /** A file the store keeps already (a copy first, else the index): read to probe a store too full to write in. */
 async function keptFileName(dir: FileSystemDirectoryHandle): Promise<string | null> {
   let index: string | null = null;
@@ -543,53 +561,47 @@ function failed(id: number, err: unknown): StoreReply {
   return { id, ok: false, error: String(e?.message ?? err), name: e?.name ?? 'Error' };
 }
 
+/**
+ * A write that failed, as the page is told it: no room, whatever the browser called it (Safari says
+ * "Internal error", an UnknownError, where others say QuotaExceededError), so room is made and the
+ * write tried again, and the person asked if that's not enough. Not a file another tab has open.
+ */
+function writeFailed(id: number, err: unknown): StoreReply {
+  const r = failed(id, err);
+  if ('name' in r && r.name !== 'NoModificationAllowedError' && r.name !== 'NotFoundError')
+    r.name = 'QuotaExceededError';
+  return r;
+}
+
 async function handle(msg: StoreRequest): Promise<void> {
   switch (msg.type) {
     case 'probe': {
-      // the store as it will be used: a file, a sync access handle, a read into shared memory. Not room to
-      // write: a device whose storage is full still plays what it keeps, and needs it tended most of all,
-      // so no room is said as `full`, never as a store that can't be used
+      // the store as it will be used: a sync access handle, a read into shared memory. Shown first on a file
+      // the store keeps already (no room needed), else on a page written for it. Room to write is asked
+      // apart: a device whose storage is full still plays what it keeps, and needs it tended most of all,
+      // so any write that fails (Safari says "Internal error" where others say the quota) is `full`, never
+      // a store that can't be used
       let full = false;
       try {
         const dir = await folder();
-        let name = 'probe.bin';
-        let h: FileSystemSyncAccessHandle;
+        const kept = await keptFileName(dir);
+        let shown = kept !== null && (await readsInto(kept).catch(() => false));
         try {
-          h = await handleOf(name, true);
-        } catch (err) {
-          if ((err as Error)?.name !== 'QuotaExceededError') throw err;
-          full = true;
-          const kept = await keptFileName(dir);
-          if (!kept) throw err;
-          name = kept;
-          h = await handleOf(name, false);
-        }
-        try {
-          if (name === 'probe.bin') {
-            h.truncate(0);
-            try {
-              if (h.write(new Uint8Array(PAGE_BYTES).fill(7), { at: 0 }) !== PAGE_BYTES)
-                throw new DOMException('the device’s storage is full', 'QuotaExceededError');
-              h.flush();
-            } catch (err) {
-              if ((err as Error)?.name !== 'QuotaExceededError') throw err;
-              full = true;
-            }
-          }
-          // (what's there read into shared memory: a page, or what the file has)
-          const want = Math.min(PAGE_BYTES, h.getSize());
-          const into = new Uint8Array(new SharedArrayBuffer(PAGE_BYTES), 0, want);
-          let n: number;
+          const h = await handleOf('probe.bin', true);
           try {
-            n = h.read(into, { at: 0 });
-          } catch {
-            n = h.read(new Uint8Array(want), { at: 0 });
+            h.truncate(0);
+            if (h.write(new Uint8Array(PAGE_BYTES).fill(7), { at: 0 }) !== PAGE_BYTES)
+              throw new DOMException('the device’s storage is full', 'QuotaExceededError');
+            h.flush();
+          } finally {
+            h.close();
           }
-          if (n !== want) throw new Error('short read');
-        } finally {
-          h.close();
+          if (!shown) shown = await readsInto('probe.bin');
+        } catch {
+          full = true;
         }
-        if (name === 'probe.bin') await dir.removeEntry('probe.bin').catch(() => undefined);
+        await dir.removeEntry('probe.bin').catch(() => undefined);
+        if (!shown) throw new Error('this browser can’t read its storage into shared memory');
         say({ id: msg.id, ok: true, full });
       } catch (err) {
         say(failed(msg.id, err));
@@ -643,7 +655,7 @@ async function handle(msg: StoreRequest): Promise<void> {
           }
           await (await folder()).removeEntry(msg.name).catch(() => undefined);
         }
-        say(failed(msg.id, err));
+        say(writeFailed(msg.id, err));
       }
       return;
     }
@@ -663,7 +675,7 @@ async function handle(msg: StoreRequest): Promise<void> {
         for (const page of msg.pages) f.map[page] = ++f.stored;
         say({ id: msg.id, ok: true });
       } catch (err) {
-        say(failed(msg.id, err));
+        say(writeFailed(msg.id, err));
       }
       return;
     }
@@ -689,7 +701,7 @@ async function handle(msg: StoreRequest): Promise<void> {
         used(f.name, f.handle.getSize());
         say({ id: msg.id, ok: true, name: f.name });
       } catch (err) {
-        say(failed(msg.id, err));
+        say(writeFailed(msg.id, err));
       }
       return;
     }

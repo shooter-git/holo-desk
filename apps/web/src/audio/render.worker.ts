@@ -28,7 +28,7 @@ const AUDIO = 'holo-audio-v1';
 
 async function cached(cacheName: string, url: string): Promise<Uint8Array> {
   const cache = await caches.open(cacheName).catch(() => null);
-  let res = cache ? await cache.match(url) : undefined;
+  let res = cache ? await cache.match(url).catch(() => undefined) : undefined;
   if (!res) {
     res = await fetch(url, { cache: 'no-store' });
     if (!res.ok) throw new Error(`${url}: ${res.status}`);

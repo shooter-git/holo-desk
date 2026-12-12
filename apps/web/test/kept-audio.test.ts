@@ -219,6 +219,17 @@ describe('what a device keeps of songs’ audio', () => {
     expect(plan).toMatchObject({ copies: [], cached: [] });
   });
 
+  it('keeps a held file’s download, and the song’s copies, where copies can’t be read', () => {
+    const open = { project: 'prj_a', named: new Set<string>(), wanted: [held('prj_a', 'aud_1')] };
+    const plan = keepPlan(
+      base({ open, readable: false, copies: [copy('prj_a', 'aud_1')], cached: [download('prj_a', 'aud_1')] }),
+    );
+    expect(plan).toMatchObject({ copies: [], cached: [] });
+    // (another song's go as ever)
+    const other = keepPlan(base({ open, readable: false, copies: [copy('prj_old', 'aud_9')] }));
+    expect(other.copies).toEqual(['rec-prj_old-aud_9-44100']);
+  });
+
   it('leaves a file whose song isn’t known alone', () => {
     const plan = keepPlan(base({ urgent: true, copies: [copy('', 'aud_1', 44100, { project: '' })] }));
     expect(plan.copies).toEqual([]);

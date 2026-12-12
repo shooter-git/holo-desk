@@ -204,7 +204,8 @@ export class AudioFiles {
   private async bytes(project: string, file: string): Promise<ArrayBuffer> {
     const url = fileUrl(project, file);
     const cache = 'caches' in globalThis ? await caches.open(CACHE).catch(() => null) : null;
-    const res = cache ? await cache.match(url) : undefined;
+    // (a cache that can't be read, as Safari's on a device whose storage is full: fetched instead)
+    const res = cache ? await cache.match(url).catch(() => undefined) : undefined;
     if (res) return res.arrayBuffer();
     // (the browser's own cache keeps none: this one is the device's copy)
     const got = await fetch(url, { cache: 'no-store' });

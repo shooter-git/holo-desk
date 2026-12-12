@@ -46,6 +46,16 @@ class StreamStore {
   private nextIndex = 1;
   private readonly failedListeners = new Set<(key: string) => void>();
 
+  /** Whether this page can reach the browser's private storage at all (to list and delete what's there). */
+  private get reachable(): boolean {
+    return (
+      typeof navigator !== 'undefined' &&
+      typeof navigator.storage?.getDirectory === 'function' &&
+      typeof Worker !== 'undefined' &&
+      this.probed !== null
+    );
+  }
+
   /** Whether the device's storage was full as the studio started (the probe could write nothing). */
   fullAtStart = false;
 
@@ -161,7 +171,9 @@ class StreamStore {
 
   /** Every file the store keeps, and whose recording each is (kept-audio.ts decides what goes). */
   async files(): Promise<KeptFile[]> {
-    if (!this.usable) return [];
+    // (listed and let go of whether or not they can be played from: a store too full or too broken to play
+    // from is still made room in, its files read and deleted without a sync access handle)
+    if (!this.reachable) return [];
     const r = await this.call({ type: 'list' });
     return 'ok' in r && r.ok ? (r.files ?? []) : [];
   }
@@ -181,7 +193,7 @@ class StreamStore {
    * keeps those). How much was freed, and the names that couldn't go (another tab has them open).
    */
   async forget(names: readonly string[]): Promise<{ freed: number; kept: string[] }> {
-    if (!names.length || !this.usable) return { freed: 0, kept: [...names] };
+    if (!names.length || !this.reachable) return { freed: 0, kept: [...names] };
     const going = new Set(names);
     for (const [key, job] of [...this.kept]) {
       const r = await job.catch(() => null);

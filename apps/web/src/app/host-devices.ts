@@ -30,7 +30,14 @@ export function useHostDevices(
         setDevices(d);
         setError(null);
       } catch (err) {
-        if (open) setError(err instanceof Error ? err.message : String(err));
+        if (open)
+          setError(
+            (err as Error)?.name === 'AbortError'
+              ? 'HO[LO]’s host didn’t answer in time: looking again…'
+              : err instanceof Error
+                ? err.message
+                : String(err),
+          );
       }
       if (open) timer = setTimeout(() => void look(), everyMs);
     };

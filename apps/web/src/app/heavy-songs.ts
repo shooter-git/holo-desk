@@ -11,11 +11,12 @@
  *   anyway opens it without them the next time, and its menu's "Load on this phone" brings it back. One
  *   frozen to a current render isn't left out: its render costs next to nothing.
  */
-import { frozenState, type Project } from '@holo/session';
+import { freezeRefusal, frozenState, type Project } from '@holo/session';
 import { engine } from '../audio/engine.ts';
 import { type InstrumentMap, instrumentManifest } from '../audio/pack-files.ts';
 import { PHONE_BUDGET, type SongCost, songCost, tracksToLeaveOut } from '../audio/phone-budget.ts';
 import { songKeys } from '../audio/song-samples.ts';
+import { streamStore } from '../audio/store.ts';
 import { freezeTracks } from './freeze-actions.ts';
 import { isTouch } from './layout.ts';
 import { store, toast } from './store.ts';
@@ -220,7 +221,9 @@ async function costOf(project: Project): Promise<SongCost> {
       }
     }),
   );
-  const streams = engine.streamsRecordings || store.get().streamFrom === 'storage';
+  // (as this device will play them: Automatic is the storage on a phone, known once the store's been asked)
+  await streamStore.probe().catch(() => false);
+  const streams = engine.wouldStream(store.get().streamFrom);
   return songCost(project, maps, engine.ctx?.sampleRate ?? 48000, streams);
 }
 
@@ -252,10 +255,7 @@ async function weigh(opened: Project): Promise<void> {
   if (!leave.length) return hold(before);
   const choice = await new Promise<'freeze' | 'without' | 'anyway'>((resolve) => {
     answer = resolve;
-    const freezable = leave.every((id) => {
-      const t = project.tracks.find((x) => x.id === id);
-      return t && !t.armed && !t.audioInput?.monitor;
-    });
+    const freezable = canFreezeAll(project, leave);
     store.set({ heavy: { song: project.id, cost, budget: PHONE_BUDGET, leave, freezable } });
   });
   answer = null;
@@ -266,6 +266,14 @@ async function weigh(opened: Project): Promise<void> {
   remember(now.id, leave);
   hold(leave);
   if (choice === 'freeze') void freezeTracks({ tracks: leave });
+}
+
+/**
+ * Whether the host can freeze every one of these tracks (none armed, monitored or inactive, none with
+ * nothing to play: freeze.ts freezeRefusal): only then is Freeze offered for them.
+ */
+export function canFreezeAll(project: Project, ids: readonly string[]): boolean {
+  return ids.length > 0 && ids.every((id) => freezeRefusal(project, id) === null);
 }
 
 /** The answer to the question about a song too big for this device (or its storage too full for its recordings). */

@@ -1143,15 +1143,24 @@ export class AudioEngine {
   // ---- recordings played from the device's storage (store.ts) ----
 
   /** Whether the audio, started now, would play recordings from the device's storage (stream-policy.ts). */
-  private streamsWanted(remote: boolean): boolean {
+  private streamsWanted(remote: boolean, choice: StreamChoice = this.streamChoice): boolean {
     return streamsOnDevice({
-      choice: this.streamChoice,
+      choice,
       touch: typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches,
       shared: sharedMemory(),
       workers: aheadThreads(),
       probed: streamStore.usable,
       remote,
     });
+  }
+
+  /**
+   * Whether this device plays recordings from its storage, or will once its audio starts with
+   * Settings › Audio's `choice` (Automatic is the storage on a phone or a tablet): what a song is
+   * weighed by before anything of it loads (app/heavy-songs.ts). Known once the store has been probed.
+   */
+  wouldStream(choice: StreamChoice): boolean {
+    return this.streaming || this.streamsWanted(companion.device !== null, choice);
   }
 
   /** The engines' slots for the store to fill (null: recordings held), and decoding as it suits. */

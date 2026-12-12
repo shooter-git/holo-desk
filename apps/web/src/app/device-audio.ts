@@ -266,6 +266,22 @@ export function keepTakesSafe(): void {
 let askedToPersist = false;
 
 /**
+ * Whether the studio runs as an app installed on the device (added to a phone's Home Screen, or
+ * installed from a computer's browser): a browser keeps such an app's storage when asked, without
+ * asking the person.
+ */
+function installed(): boolean {
+  try {
+    return (
+      (typeof matchMedia === 'function' && matchMedia('(display-mode: standalone)').matches) ||
+      (typeof navigator !== 'undefined' && (navigator as Navigator & { standalone?: boolean }).standalone === true)
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Tending begun, at the studio's start (`opening`: the song about to open, kept as it is): each tab
  * says which song it has from now on, and the engines' storage full lets go of what nothing plays.
  */
@@ -303,6 +319,10 @@ export function startDeviceAudio(songState: SongState, opening: string | null): 
     if (s.undo !== was.undo || s.redo !== was.redo) schedule();
     was = s;
   });
+  // an installed app's storage kept as it is from the start (its settings, this device's agent pass, takes
+  // not yet sent): a phone short of room may otherwise clear it all (a browser in a tab waits for Record,
+  // where one that asks the person does so)
+  if (installed()) keepTakesSafe();
   // (the device's storage full as the studio starts: what nothing plays goes at once, as when a write fails)
   void tend({ urgent: streamStore.fullAtStart });
 }

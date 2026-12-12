@@ -147,6 +147,16 @@ function showSpace(a: NonNullable<typeof spaceAsking>): void {
     answerSpace('without');
     return;
   }
+  // (the question about the song's size is up: this one waits its turn, never put in its place, where
+  // that question's answer would never come)
+  if (store.get().heavy && store.get().heavy?.kind !== 'space') {
+    const off = store.subscribe(() => {
+      if (store.get().heavy) return;
+      off();
+      if (spaceAsking === a) showSpace(a);
+    });
+    return;
+  }
   const memory = isTouch() ? Math.round(a.need / 2) : a.need;
   store.set({
     heavy: {

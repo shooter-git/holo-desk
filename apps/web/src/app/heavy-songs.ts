@@ -236,6 +236,14 @@ async function weigh(opened: Project): Promise<void> {
   if (!cost) return hold(leftOutOf(project));
   // what was left out here before, out again: enough, and it opens so
   const before = leftOutOf(project);
+  // the whole song fits now (tracks frozen since, or a song once weighed wrongly): none stays left out
+  if (cost.bytes <= PHONE_BUDGET) {
+    if (before.length) {
+      remember(project.id, []);
+      toast(`Loaded on this device again, it fits now: ${names(project, before)}`, 'info', 8000);
+    }
+    return hold([]);
+  }
   const withoutBefore = new Set(before);
   const rest = cost.instruments.reduce(
     (n, i) => n + (i.tracks.length && i.tracks.every((t) => withoutBefore.has(t.id)) ? 0 : i.bytes),

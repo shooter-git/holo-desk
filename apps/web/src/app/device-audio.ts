@@ -376,14 +376,12 @@ export function startDeviceAudio(songState: SongState, opening: string | null): 
   // (and should that not be enough, asked: left out here, or held in memory)
   engine.noRoom = noRoomFor;
   // the browser's storage stopped answering, and a new start of the store was no better: said, with how
-  // to get it back (a device whose storage is full, Safari's storage process gone with it)
+  // to get it back (Safari's storage process gone, and the page's connection to it with it)
   streamStore.onLost(() =>
-    toast(
-      'This device’s storage stopped answering, likely because it’s full. Free some space on the device, then reopen HO[LO].',
-      'error',
-      120_000,
-      { label: 'Reopen', run: () => location.reload() },
-    ),
+    toast('This device’s storage stopped answering. Reopen HO[LO] to carry on.', 'error', 120_000, {
+      label: 'Reopen',
+      run: () => location.reload(),
+    }),
   );
   // a take that can't be kept for want of room: what nothing plays goes first (a take is never let go of)
   takes.whenFull(() => tend({ urgent: true }));

@@ -285,6 +285,11 @@ Engine's, as Node threads):
   - One of each: a streamed file keeps its copy, not its download (unless something reads the file
     itself: note edits, a Sampler, a plugin's data); a held one keeps its copy if it has one, else its
     download.
+  - The cache is never listed nor opened to be sized: Safari reads every body in a cache to list it, and
+    a few GB of downloads crash its storage process (taking the page's storage and its connection to the
+    host with it). Each download and its peaks are written down as they're kept, in localStorage
+    (`holo:downloads`, `apps/web/src/audio/download-index.ts`); a cache that index doesn't know (from
+    before it, or whose index the device cleared) is deleted whole, unread, as a page starts with it.
   - It runs at the start (songs not in use), once the open song is in, 30 s after edits, and at once when
     the storage is full, before the write is tried again; should that not be enough, the studio asks
     (open without those tracks here, or hold them in memory). Settings › Audio says what's kept and has

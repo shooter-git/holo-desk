@@ -7,6 +7,7 @@
 import { encodeWav } from '@holo/engine';
 import type { AudioClip, AudioFile } from '@holo/session';
 import { type Compact, compactChannels } from './compact.ts';
+import { DownloadIndex, localStorageOrNull } from './download-index.ts';
 import StretchWorker from './stretch.worker.ts?worker';
 
 export { clipKey } from '@holo/engine';
@@ -38,9 +39,46 @@ export function cachedFileOf(url: string): Omit<CachedFile, 'bytes' | 'at'> | nu
   };
 }
 
-/** A response kept in the cache, with its size and when (kept-audio.ts reads them). */
+/** A response kept in the cache, with its size and when (as the download index says them too). */
 export function keeping(body: BodyInit, bytes: number): Response {
   return new Response(body, { headers: { 'x-holo-size': String(bytes), 'x-holo-at': String(Date.now()) } });
+}
+
+/** What the cache holds, written beside it: the cache is never listed nor opened to be sized (download-index.ts). */
+const downloads = new DownloadIndex(localStorageOrNull());
+let downloadsKnown: Promise<boolean> | null = null;
+
+/**
+ * Whether the cache may be used: one its index doesn't know (kept before the index, or whose index the
+ * device cleared) is let go of whole first, unread, as this page starts with it. False: no cache here,
+ * or it couldn't be let go of (nothing is kept in it this page, it's tried again the next).
+ */
+export function downloadsReady(): Promise<boolean> {
+  downloadsKnown ??= (async () => {
+    if (!('caches' in globalThis)) return false;
+    if (downloads.begun) return true;
+    try {
+      await caches.delete(CACHE);
+    } catch {
+      return false;
+    }
+    downloads.begin();
+    // (an index that couldn't be written, its storage full: nothing kept this page, it's begun the next)
+    return downloads.begun;
+  })();
+  return downloadsKnown;
+}
+
+/** A file (or its peaks) kept in the device's cache, and in its index: written down first, struck out should it fail. */
+export async function keepDownload(url: string, body: BodyInit, bytes: number): Promise<void> {
+  if (!(await downloadsReady())) return;
+  downloads.note(url, bytes);
+  try {
+    await (await caches.open(CACHE)).put(url, keeping(body, bytes));
+  } catch {
+    // (fetched again when needed)
+    downloads.drop([url]);
+  }
 }
 
 export interface Peaks {
@@ -203,15 +241,21 @@ export class AudioFiles {
 
   private async bytes(project: string, file: string): Promise<ArrayBuffer> {
     const url = fileUrl(project, file);
-    const cache = 'caches' in globalThis ? await caches.open(CACHE).catch(() => null) : null;
+    const ready = await downloadsReady();
+    const cache = ready ? await caches.open(CACHE).catch(() => null) : null;
     // (a cache that can't be read, as Safari's on a device whose storage is full: fetched instead)
     const res = cache ? await cache.match(url).catch(() => undefined) : undefined;
-    if (res) return res.arrayBuffer();
+    if (res) {
+      const kept = await res.arrayBuffer();
+      // (one kept by a tab whose index write was lost: known from now on, so it goes in its turn)
+      if (!downloads.has(url)) downloads.note(url, kept.byteLength);
+      return kept;
+    }
     // (the browser's own cache keeps none: this one is the device's copy)
     const got = await fetch(url, { cache: 'no-store' });
     if (!got.ok) throw new Error(`Missing audio file ${file}`);
     const bytes = await got.arrayBuffer();
-    if (cache) await cache.put(url, keeping(bytes.slice(0), bytes.byteLength)).catch(() => undefined);
+    if (ready) await keepDownload(url, bytes.slice(0), bytes.byteLength);
     return bytes;
   }
 
@@ -252,43 +296,32 @@ export class AudioFiles {
     );
   }
 
-  /** Every song's file kept in the device's cache, and its peaks (kept-audio.ts). */
+  /**
+   * Every song's file kept in the device's cache, and its peaks (kept-audio.ts), as its index says:
+   * the cache is never listed nor opened to be sized (download-index.ts).
+   */
   async cached(): Promise<CachedFile[]> {
-    if (!('caches' in globalThis)) return [];
-    try {
-      const cache = await caches.open(CACHE);
-      const out: CachedFile[] = [];
-      for (const req of await cache.keys()) {
-        const of = cachedFileOf(req.url);
-        if (!of) continue;
-        // (peaks are a few KB each, and opened for nothing: only downloads are sized)
-        if (of.peaks) {
-          out.push({ ...of, bytes: 0, at: 0 });
-          continue;
-        }
-        const res = await cache.match(req);
-        const h = res?.headers;
-        out.push({
-          ...of,
-          bytes: Number(h?.get('x-holo-size') ?? h?.get('content-length') ?? 0) || 0,
-          at: Number(h?.get('x-holo-at') ?? 0) || 0,
-        });
-      }
-      return out;
-    } catch {
-      return [];
-    }
+    if (!(await downloadsReady())) return [];
+    return downloads.entries().flatMap((e) => {
+      const of = cachedFileOf(e.url);
+      return of ? [{ ...of, bytes: e.bytes, at: e.at }] : [];
+    });
   }
 
   /** Files and peaks let go of from the device's cache, by address (they're fetched again when asked for). */
   async forgetCached(urls: readonly string[]): Promise<void> {
-    if (!urls.length || !('caches' in globalThis)) return;
+    if (!urls.length || !(await downloadsReady())) return;
+    const gone: string[] = [];
     try {
       const cache = await caches.open(CACHE);
-      for (const url of urls) await cache.delete(url);
+      for (const url of urls) {
+        await cache.delete(url);
+        gone.push(url);
+      }
     } catch {
-      // (asked again next time)
+      // (the rest asked again next time)
     }
+    downloads.drop(gone);
   }
 
   /**
@@ -322,12 +355,7 @@ export class AudioFiles {
       channels?: number;
     };
     if (!res.ok || !body.id) throw new Error(body.error ?? 'The upload failed');
-    try {
-      const cache = await caches.open(CACHE);
-      await cache.put(fileUrl(project, body.id), keeping(data, data.byteLength));
-    } catch {
-      // fetched again when needed
-    }
+    await keepDownload(fileUrl(project, body.id), data, data.byteLength);
     const peaks = computePeaks(channelsOf(decoded), decoded.sampleRate);
     this.peaks.set(body.id, peaks);
     this.emit();
@@ -351,12 +379,7 @@ export class AudioFiles {
     });
     const body = (await res.json()) as { id?: string; error?: string };
     if (!res.ok || !body.id) throw new Error(body.error ?? 'The recording couldn’t be saved');
-    try {
-      const cache = await caches.open(CACHE);
-      await cache.put(fileUrl(project, body.id), keeping(wav, wav.size));
-    } catch {
-      // fetched again when needed
-    }
+    await keepDownload(fileUrl(project, body.id), wav, wav.size);
     const peaks = computePeaks(channels, rate);
     this.peaks.set(body.id, peaks);
     this.emit();
@@ -524,7 +547,7 @@ export class AudioFiles {
   private notKept = new Set<string>();
 
   private async keptPeaks(project: string, file: string): Promise<Peaks | null> {
-    if (!('caches' in globalThis)) return null;
+    if (!(await downloadsReady())) return null;
     try {
       const res = await (await caches.open(CACHE)).match(peaksUrl(project, file));
       return res ? peaksFromBytes(await res.arrayBuffer()) : null;
@@ -548,13 +571,9 @@ export class AudioFiles {
   }
 
   private async keepPeaks(project: string, file: string, peaks: Peaks): Promise<void> {
-    if (!('caches' in globalThis)) return;
-    try {
-      const bytes = peaksToBytes(peaks);
-      await (await caches.open(CACHE)).put(peaksUrl(project, file), keeping(bytes, bytes.byteLength));
-    } catch {
-      // taken from the file again next time
-    }
+    // (taken from the file again next time, should it not be kept)
+    const bytes = peaksToBytes(peaks);
+    await keepDownload(peaksUrl(project, file), bytes, bytes.byteLength);
   }
 }
 

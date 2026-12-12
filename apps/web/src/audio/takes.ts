@@ -5,7 +5,7 @@
  * and the server answers. It's forgotten here once it's with the song.
  */
 import type { AudioFile } from '@holo/session';
-import { CACHE, keeping } from './files.ts';
+import { keepDownload } from './files.ts';
 
 /** Where a take goes once its file is with the song: its track, and the regions that play it. */
 export interface TakePlan {
@@ -169,12 +169,7 @@ export async function uploadTake(take: TakePlan, wav: Blob): Promise<AudioFile> 
   }
   const body = (await res.json().catch(() => ({}))) as { id?: string; error?: string };
   if (!res.ok || !body.id) throw new UploadError(body.error ?? 'the server refused it', res.status);
-  try {
-    const cache = await caches.open(CACHE);
-    // (with when: a take the song doesn't name yet is left a while, kept-audio.ts)
-    await cache.put(`/api/projects/${take.project}/files/${body.id}`, keeping(wav, wav.size));
-  } catch {
-    // fetched again when needed
-  }
+  // (with when: a take the song doesn't name yet is left a while, kept-audio.ts)
+  await keepDownload(`/api/projects/${take.project}/files/${body.id}`, wav, wav.size);
   return { id: body.id, name, seconds: take.seconds, rate: take.rate, channels: take.channels };
 }

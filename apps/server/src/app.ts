@@ -77,7 +77,7 @@ import {
 } from './host-bounce.ts';
 import { hostDevicesRoutes } from './host-devices.ts';
 import { sweepRenders } from './host-renders.ts';
-import { Live, NO_ANSWER, type RenderJob } from './live.ts';
+import { GONE, Live, NO_ANSWER, type RenderJob } from './live.ts';
 import { liveVoiceRoutes } from './live-voice.ts';
 import { NetworkMidi } from './network-midi.ts';
 import { omrRoutes } from './omr.ts';
@@ -425,6 +425,11 @@ export async function buildApp(
       freeze.landed = true;
       return;
     }
+    // A studio that has the song open applies the change at once and answers once it has saved: one that
+    // answers late (a big song's save, a slow network, a phone's page paused), or whose connection went
+    // first, may well have it, and saves the song naming the render. Its render stays: if the song never
+    // names it, the sweep deletes it (host-renders.ts), as any render a song lets go of.
+    if (done.error === NO_ANSWER || done.error === GONE) return;
     // (changed while it rendered, or the song gone: the render is nobody's)
     rmSync(join(config.dataDir, 'audio', job.project.replace(/[^\w-]/g, ''), `${file.id}.wav`), { force: true });
     job.state = 'failed';

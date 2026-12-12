@@ -15,10 +15,12 @@ import {
   decodeHeader,
   encodeHeader,
   HEADER_BYTES,
+  layoutOf,
   PAGE_BYTES,
-  pageAt,
-  pagesOf,
+  placeOf,
+  runsOf,
   SAMPLE_FLOAT32,
+  STREAM_FORMAT,
   type StreamHeader,
   unlayPages,
 } from './stream-file.ts';
@@ -27,7 +29,8 @@ export type StoreRequest =
   | { type: 'probe'; id: number }
   | { type: 'open'; id: number; index: number; name: string; key: string }
   | { type: 'begin'; id: number; index: number; name: string; header: StreamHeader }
-  | { type: 'pages'; id: number; index: number; first: number; data: ArrayBuffer }
+  /** Pages written, in order: their numbers, and their frames one after another (silent ones left out). */
+  | { type: 'pages'; id: number; index: number; pages: number[]; data: ArrayBuffer }
   | { type: 'finish'; id: number; index: number }
   | { type: 'close'; index: number }
   | { type: 'closeAll' }
@@ -71,6 +74,12 @@ interface Open {
   /** Reads that went wrong in a row (a third gives the file up). */
   broken: number;
   writing: boolean;
+  /** Where each page is among those written, counting from 1, 0 for silence (null: every page, in order). */
+  map: Uint32Array | null;
+  /** Where the pages written begin. */
+  data: number;
+  /** How many pages have been written (one being written). */
+  stored: number;
 }
 
 const files = new Map<number, Open>();
@@ -107,7 +116,12 @@ function readPage(f: Open, page: number, into: Float32Array): 'ok' | 'failed' | 
     reopen(f);
     return 'later';
   }
-  const at = pageAt(page);
+  const at = placeOf(page, f.data, f.map);
+  // (silence, not written: zeros, as it was)
+  if (at === null) {
+    into.fill(0, 0, PAGE_BYTES / 4);
+    return 'ok';
+  }
   try {
     let n: number;
     if (scratch) {
@@ -441,7 +455,28 @@ async function open(index: number, name: string, key: string): Promise<Opened> {
     h.close();
     return { ok: false, error: 'not the recording asked for' };
   }
-  files.set(index, { name: found, key, handle: h, reopening: false, broken: 0, writing: false });
+  // (the second format: where its pages are)
+  const layout = layoutOf(header);
+  let map: Uint32Array | null = null;
+  if (layout.map !== null) {
+    map = new Uint32Array(layout.pages);
+    const bytes = new Uint8Array(map.buffer);
+    if (h.read(bytes, { at: layout.map }) !== bytes.length) {
+      h.close();
+      return { ok: false, error: 'not the recording asked for' };
+    }
+  }
+  files.set(index, {
+    name: found,
+    key,
+    handle: h,
+    reopening: false,
+    broken: 0,
+    writing: false,
+    map,
+    data: layout.data,
+    stored: 0,
+  });
   const of = copyOf(header.key);
   change(found, { project: of?.project, file: of?.file, copy: want, complete: true });
   used(found, h.getSize());
@@ -469,12 +504,18 @@ async function readAll(name: string, key: string, shared: boolean): Promise<Floa
         ? new Float32Array(new SharedArrayBuffer(header.frames * 4))
         : new Float32Array(header.frames),
     );
-    const pages = pagesOf(header.frames, count);
-    const chunk = new Uint8Array(Math.min(64, Math.max(1, pages)) * PAGE_BYTES);
-    for (let first = 0; first < pages; first += 64) {
-      const n = Math.min(64, pages - first);
+    const layout = layoutOf(header);
+    let map: Uint32Array | null = null;
+    if (layout.map !== null) {
+      map = new Uint32Array(layout.pages);
+      const bytes = new Uint8Array(map.buffer);
+      if (h.read(bytes, { at: layout.map }) !== bytes.length) throw new Error('short read');
+    }
+    // read a run of pages at a time, those that follow one another in the file (silence stays the zeros it is)
+    const chunk = new Uint8Array(Math.min(64, Math.max(1, layout.pages)) * PAGE_BYTES);
+    for (const { first, count: n, at } of runsOf(layout.pages, layout.data, map, 64)) {
       const view = chunk.subarray(0, n * PAGE_BYTES);
-      if (h.read(view, { at: pageAt(first) }) !== view.length) throw new Error('short read');
+      if (h.read(view, { at }) !== view.length) throw new Error('short read');
       unlayPages(new Float32Array(chunk.buffer, 0, (n * PAGE_BYTES) / 4), first, out);
     }
     used(found, h.getSize());
@@ -532,6 +573,7 @@ async function handle(msg: StoreRequest): Promise<void> {
         // (a short write: the storage full)
         if (!(h.write(encodeHeader({ ...msg.header, complete: false }), { at: 0 }) > 0))
           throw new DOMException('the device’s storage is full', 'QuotaExceededError');
+        const layout = layoutOf({ ...msg.header, format: STREAM_FORMAT });
         files.set(msg.index, {
           name: msg.name,
           key: msg.header.key,
@@ -539,6 +581,9 @@ async function handle(msg: StoreRequest): Promise<void> {
           reopening: false,
           broken: 0,
           writing: true,
+          map: new Uint32Array(layout.pages),
+          data: layout.data,
+          stored: 0,
         });
         const of = copyOf(msg.header.key);
         const now = Date.now();
@@ -569,14 +614,17 @@ async function handle(msg: StoreRequest): Promise<void> {
     case 'pages': {
       const f = files.get(msg.index);
       try {
-        if (!f?.handle) throw new Error('not being written');
-        const bytes = new Uint8Array(msg.data);
+        if (!f?.handle || !f.map) throw new Error('not being written');
+        const bytes = new Uint8Array(msg.data, 0, msg.pages.length * PAGE_BYTES);
+        // each after the last written (silent pages aren't: the map says so)
+        const at = f.data + f.stored * PAGE_BYTES;
         let done = 0;
         while (done < bytes.length) {
-          const n = f.handle.write(bytes.subarray(done), { at: pageAt(msg.first) + done });
+          const n = f.handle.write(bytes.subarray(done), { at: at + done });
           if (!(n > 0)) throw new DOMException('the device’s storage is full', 'QuotaExceededError');
           done += n;
         }
+        for (const page of msg.pages) f.map[page] = ++f.stored;
         say({ id: msg.id, ok: true });
       } catch (err) {
         say(failed(msg.id, err));
@@ -587,6 +635,12 @@ async function handle(msg: StoreRequest): Promise<void> {
       const f = files.get(msg.index);
       try {
         if (!f?.handle) throw new Error('not being written');
+        // the map, then the header saying it's whole
+        if (f.map) {
+          const map = new Uint8Array(f.map.buffer);
+          if (f.handle.write(map, { at: HEADER_BYTES }) !== map.length)
+            throw new DOMException('the device’s storage is full', 'QuotaExceededError');
+        }
         f.handle.flush();
         const head = new Uint8Array(HEADER_BYTES);
         f.handle.read(head, { at: 0 });

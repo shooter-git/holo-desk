@@ -8,7 +8,7 @@
 import type { StreamSpec } from '@holo/engine';
 import type { KeptFile, StoreReply, StoreRequest } from './store.worker.ts';
 import StoreWorker from './store.worker.ts?worker';
-import { layPages, PAGE_BYTES, pagesOf, SAMPLE_FLOAT32, streamFileName } from './stream-file.ts';
+import { layPages, PAGE_BYTES, packSound, pagesOf, SAMPLE_FLOAT32, streamFileName } from './stream-file.ts';
 
 /** Pages written at a time: 4 MB. */
 const CHUNK_PAGES = 64;
@@ -113,9 +113,12 @@ class StreamStore {
       const pages = pagesOf(length, count);
       const lay = channels.slice(0, count);
       for (let first = 0; first < pages; first += CHUNK_PAGES) {
-        const chunk = new Float32Array((Math.min(CHUNK_PAGES, pages - first) * PAGE_BYTES) / 4);
+        const n = Math.min(CHUNK_PAGES, pages - first);
+        const chunk = new Float32Array((n * PAGE_BYTES) / 4);
         layPages(lay, first, chunk);
-        await this.must({ type: 'pages', index, first, data: chunk.buffer }, [chunk.buffer]);
+        // (silence through and through isn't written: the file's map says so, and it's read as zeros)
+        const sound = packSound(chunk, first, n);
+        if (sound.length) await this.must({ type: 'pages', index, pages: sound, data: chunk.buffer }, [chunk.buffer]);
       }
       await this.must({ type: 'finish', index });
     } catch (err) {

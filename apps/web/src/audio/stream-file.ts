@@ -3,6 +3,11 @@
  * the engine's rate, exactly as they'd be held, in pages of 64 KB, each a page of the engine's slots
  * (a stereo page's left channel, then its right; the last page filled out with silence). A header
  * says what the file holds and whose it is, and whether it was written to the end.
+ *
+ * Since the second format, a page that's silence through and through (every bit zero: a frozen
+ * track's render between its notes, say) isn't written: a map after the header says where each page
+ * is, 0 for silence, which is read as the zeros it is. The same frames, a third smaller for a song of
+ * frozen tracks. Files of the first format (every page, in order) are read as they are.
  */
 import { STREAM_SLOT_BYTES, streamPageFrames } from '@holo/engine';
 
@@ -10,14 +15,18 @@ import { STREAM_SLOT_BYTES, streamPageFrames } from '@holo/engine';
 export const HEADER_BYTES = 4096;
 export const PAGE_BYTES = STREAM_SLOT_BYTES;
 const MAGIC = 'HOLOSTRM';
-/** The file's own version: one of another can't be read, and is written again. */
-export const STREAM_FORMAT = 1;
+/** The file's own version, as written now: one of another can't be read, and is written again. */
+export const STREAM_FORMAT = 2;
+/** The versions read: the first (every page in order) and the second (silent pages left out). */
+const FORMATS_READ = [1, 2];
 /** The frames' kind: 32-bit floats (16-bit, for samples, to come). */
 export const SAMPLE_FLOAT32 = 1;
 
 export interface StreamHeader {
   /** What it's the frames of (streamKey): one whose key isn't the one asked for is another's. */
   key: string;
+  /** How its pages are laid out (STREAM_FORMAT: absent, as written now). */
+  format?: number;
   frames: number;
   channels: number;
   rate: number;
@@ -92,9 +101,81 @@ export function fileBytes(frames: number, channels: number): number {
   return HEADER_BYTES + pagesOf(frames, channels) * PAGE_BYTES;
 }
 
-/** Where a page starts in the file. */
+/** Where a page starts in a file of the first format (every page, in order). */
 export function pageAt(page: number): number {
   return HEADER_BYTES + page * PAGE_BYTES;
+}
+
+/**
+ * Where a file's pages are: how many it has, where its map is (the second format: a 32-bit number a
+ * page, its place among the pages written counting from 1, or 0 for silence; none in the first), and
+ * where the pages written begin.
+ */
+export function layoutOf(h: Pick<StreamHeader, 'format' | 'frames' | 'channels'>): {
+  pages: number;
+  map: number | null;
+  mapBytes: number;
+  data: number;
+} {
+  const pages = pagesOf(h.frames, h.channels);
+  if ((h.format ?? STREAM_FORMAT) < 2) return { pages, map: null, mapBytes: 0, data: HEADER_BYTES };
+  const mapBytes = Math.ceil((pages * 4) / HEADER_BYTES) * HEADER_BYTES;
+  return { pages, map: HEADER_BYTES, mapBytes, data: HEADER_BYTES + mapBytes };
+}
+
+/** Where page `page` is in the file (`map`: the second format's), or null: silence, not written. */
+export function placeOf(page: number, data: number, map: Uint32Array | null): number | null {
+  const slot = map ? (map[page] ?? 0) : page + 1;
+  return slot ? data + (slot - 1) * PAGE_BYTES : null;
+}
+
+/**
+ * A file's pages as runs to read at once, each of pages that follow one another in the file (at most
+ * `most` pages a run): silent pages are in none (they're the zeros the reader starts from).
+ */
+export function runsOf(
+  pages: number,
+  data: number,
+  map: Uint32Array | null,
+  most = 64,
+): { first: number; count: number; at: number }[] {
+  const runs: { first: number; count: number; at: number }[] = [];
+  for (let first = 0; first < pages; ) {
+    const at = placeOf(first, data, map);
+    if (at === null) {
+      first++;
+      continue;
+    }
+    let count = 1;
+    while (count < most && first + count < pages && placeOf(first + count, data, map) === at + count * PAGE_BYTES)
+      count++;
+    runs.push({ first, count, at });
+    first += count;
+  }
+  return runs;
+}
+
+/**
+ * The pages of a stretch laid out (layPages, pages `first` on, `count` of them) that aren't silence
+ * through and through, moved to the front of it in order (silent ones are left out of the file): their
+ * numbers. A page of zeros with a negative zero in it isn't silence: it's written as it is.
+ */
+export function packSound(chunk: Float32Array, first: number, count: number): number[] {
+  const bits = new Uint32Array(chunk.buffer, chunk.byteOffset, chunk.length);
+  const floats = PAGE_BYTES / 4;
+  const sound: number[] = [];
+  for (let p = 0; p < count; p++) {
+    let silent = true;
+    for (let i = p * floats, end = i + floats; i < end; i++)
+      if (bits[i] !== 0) {
+        silent = false;
+        break;
+      }
+    if (silent) continue;
+    if (sound.length !== p) chunk.copyWithin(sound.length * floats, p * floats, (p + 1) * floats);
+    sound.push(first + p);
+  }
+  return sound;
 }
 
 export function encodeHeader(h: StreamHeader): Uint8Array {
@@ -103,7 +184,7 @@ export function encodeHeader(h: StreamHeader): Uint8Array {
   if (key.length > HEADER_BYTES - 40) throw new Error('A recording’s name is too long to keep');
   out.set(new TextEncoder().encode(MAGIC), 0);
   const v = new DataView(out.buffer);
-  v.setUint32(8, STREAM_FORMAT, true);
+  v.setUint32(8, h.format ?? STREAM_FORMAT, true);
   v.setUint32(12, h.complete ? 1 : 0, true);
   v.setFloat64(16, h.frames, true);
   v.setUint32(24, h.channels, true);
@@ -119,7 +200,8 @@ export function decodeHeader(bytes: Uint8Array): StreamHeader | null {
   if (bytes.length < 40) return null;
   if (new TextDecoder().decode(bytes.subarray(0, 8)) !== MAGIC) return null;
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (v.getUint32(8, true) !== STREAM_FORMAT) return null;
+  const format = v.getUint32(8, true);
+  if (!FORMATS_READ.includes(format)) return null;
   const length = v.getUint32(36, true);
   if (40 + length > bytes.length) return null;
   const frames = v.getFloat64(16, true);
@@ -127,6 +209,7 @@ export function decodeHeader(bytes: Uint8Array): StreamHeader | null {
   if (!Number.isInteger(frames) || frames < 0 || (channels !== 1 && channels !== 2)) return null;
   return {
     key: new TextDecoder().decode(bytes.subarray(40, 40 + length)),
+    format,
     frames,
     channels,
     rate: v.getUint32(28, true),

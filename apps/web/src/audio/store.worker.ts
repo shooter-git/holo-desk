@@ -430,8 +430,13 @@ async function open(index: number, name: string, key: string): Promise<Opened> {
     return { ok: false, error: (err as Error)?.name ?? 'not there' };
   }
   const head = new Uint8Array(HEADER_BYTES);
-  h.read(head, { at: 0 });
-  const header = decodeHeader(head);
+  let header: StreamHeader | null = null;
+  try {
+    h.read(head, { at: 0 });
+    header = decodeHeader(head);
+  } catch {
+    // (unreadable: as one that isn't the recording asked for)
+  }
   if (!header?.complete || copyOf(header.key)?.copy !== want || header.sampleType !== SAMPLE_FLOAT32) {
     h.close();
     return { ok: false, error: 'not the recording asked for' };
@@ -520,10 +525,13 @@ async function handle(msg: StoreRequest): Promise<void> {
       return;
     }
     case 'begin': {
+      let h: FileSystemSyncAccessHandle | null = null;
       try {
-        const h = await handleOf(msg.name, true);
+        h = await handleOf(msg.name, true);
         h.truncate(0);
-        h.write(encodeHeader({ ...msg.header, complete: false }), { at: 0 });
+        // (a short write: the storage full)
+        if (!(h.write(encodeHeader({ ...msg.header, complete: false }), { at: 0 }) > 0))
+          throw new DOMException('the device’s storage is full', 'QuotaExceededError');
         files.set(msg.index, {
           name: msg.name,
           key: msg.header.key,
@@ -545,6 +553,15 @@ async function handle(msg: StoreRequest): Promise<void> {
         });
         say({ id: msg.id, ok: true });
       } catch (err) {
+        // (not begun: its handle let go of, and the file with it, so nothing holds it when it's tried again)
+        if (h && !files.has(msg.index)) {
+          try {
+            h.close();
+          } catch {
+            // (closed already)
+          }
+          await (await folder()).removeEntry(msg.name).catch(() => undefined);
+        }
         say(failed(msg.id, err));
       }
       return;

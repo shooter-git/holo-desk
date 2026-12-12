@@ -17,6 +17,8 @@ import {
   setStreamFrom,
 } from '../app/actions.ts';
 import { api, type Creation, type ProjectRow } from '../app/api.ts';
+import { clearHere, type KeptHere, keptHere } from '../app/device-audio.ts';
+import { diskSize } from '../app/disk-size.ts';
 import { useHostDevices } from '../app/host-devices.ts';
 import { KEY_COMMANDS } from '../app/keys.ts';
 import { device, renameDevice } from '../app/live.ts';
@@ -654,6 +656,92 @@ function MonitoringSetting() {
   );
 }
 
+/** Bytes in words: "4.3 GB", "780 MB" (as Settings › Audio says what this device keeps). */
+const kept = (bytes: number) => diskSize(Math.max(0, bytes));
+
+/**
+ * What this device keeps for HO[LO], and Clear: songs' audio (the open song's, the song before's,
+ * another tab's…), the instruments' files. It looks after itself (app/device-audio.ts); Clear is there
+ * to free the space at once, and is the only way to on a phone's Home Screen app.
+ */
+function KeptOnDevice() {
+  const open = useApp((s) => s.project?.id ?? null);
+  const [here, setHere] = useState<KeptHere | null>(null);
+  const [titles, setTitles] = useState<Map<string, string>>(new Map());
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [count, setCount] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `count` is why it's counted again (after Clear)
+  useEffect(() => {
+    let live = true;
+    void keptHere().then((k) => {
+      if (live) setHere(k);
+    });
+    void api
+      .projects()
+      .then((rows) => {
+        if (live) setTitles(new Map(rows.map((r) => [r.id, r.title])));
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [count]);
+  const clear = async () => {
+    setBusy(true);
+    try {
+      const freed = await clearHere();
+      toast(freed > 0 ? `Cleared ${kept(freed)} from this device` : 'Nothing to clear: the open song plays the rest');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : String(err), 'error', 8000);
+    } finally {
+      setBusy(false);
+      setAsking(false);
+      setCount((n) => n + 1);
+    }
+  };
+  const songs = here?.songs.filter((x) => x.bytes > 0) ?? [];
+  const named = songs
+    .slice(0, 3)
+    .map((x) => (x.id === open ? `${titles.get(x.id) ?? 'this song'}, open` : (titles.get(x.id) ?? 'another song')));
+  return (
+    <>
+      <div className="label">Kept on this device</div>
+      {!asking ? (
+        <div className="hstack" style={{ alignItems: 'baseline', flexWrap: 'wrap', gap: 8 }}>
+          <span className="kept-here">
+            {here
+              ? `${kept(here.songBytes)} of song audio${named.length ? ` (${named.join('; ')}${songs.length > 3 ? '…' : ''})` : ''} · ${kept(here.instrumentBytes)} of instruments`
+              : 'Counting…'}
+          </span>
+          <button type="button" className="btn ghost" disabled={!here} onClick={() => setAsking(true)}>
+            Clear
+          </button>
+        </div>
+      ) : (
+        <div className="pack-remove" role="alertdialog" aria-label="Clear what this device keeps?">
+          <div>
+            Clear everything this device keeps that the open song isn’t playing now? Other songs’ recordings and
+            instruments download again from the host the next time they’re needed.
+          </div>
+          <div className="hstack">
+            <button type="button" className="btn danger" disabled={busy} onClick={() => void clear()}>
+              {busy ? 'Clearing…' : 'Clear'}
+            </button>
+            <button type="button" className="btn ghost" disabled={busy} onClick={() => setAsking(false)}>
+              Keep it
+            </button>
+          </div>
+        </div>
+      )}
+      <span className="muted">
+        Recordings and instruments are kept here so songs open quickly. Only the songs in use keep them (the open one,
+        those open in other tabs, the one before), one copy of each file, and the rest goes on its own.
+      </span>
+    </>
+  );
+}
+
 function RoundTrip() {
   const saved = useApp((s) => s.roundTrip);
   const [state, setState] = useState<string | null>(null);
@@ -889,6 +977,7 @@ function AudioSettings() {
         Automatic is this device's storage on a phone or tablet, where memory is short, and memory elsewhere. Changing
         it starts the audio again.
       </span>
+      <KeptOnDevice />
       <EngineLink />
       <OutputPicker />
       <InputPicker />

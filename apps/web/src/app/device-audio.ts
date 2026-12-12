@@ -12,8 +12,12 @@ import type { Project } from '@holo/session';
 import { engine } from '../audio/engine.ts';
 import { audioFiles } from '../audio/files.ts';
 import { keepPlan } from '../audio/kept-audio.ts';
+import { forgetPackFilesExcept, packFilesBytes } from '../audio/pack-files.ts';
+import { songKeys } from '../audio/song-samples.ts';
 import { streamStore } from '../audio/store.ts';
+import { takes } from '../audio/takes.ts';
 import { audioRefIds } from './audio-refs.ts';
+import { noRoomFor } from './heavy-songs.ts';
 import { store } from './store.ts';
 
 const OPEN_PREFIX = 'holo:open:';
@@ -197,6 +201,55 @@ async function tendNow(urgent: boolean): Promise<number> {
   return freed + cachedBytes;
 }
 
+/** What this device keeps for HO[LO] (Settings › Audio): song audio by song, the largest first, and instruments. */
+export interface KeptHere {
+  songs: { id: string; bytes: number }[];
+  songBytes: number;
+  instrumentBytes: number;
+}
+
+/** What this device keeps now: its songs' audio (copies and downloads) and its instruments' files. */
+export async function keptHere(): Promise<KeptHere> {
+  const [copies, cached, instrumentBytes] = await Promise.all([
+    streamStore.files(),
+    audioFiles.cached(),
+    packFilesBytes(),
+  ]);
+  const by = new Map<string, number>();
+  for (const c of copies) if (c.project) by.set(c.project, (by.get(c.project) ?? 0) + (c.bytes || 0));
+  for (const c of cached) by.set(c.project, (by.get(c.project) ?? 0) + (c.bytes || 0));
+  const songs = [...by].map(([id, bytes]) => ({ id, bytes })).sort((a, b) => b.bytes - a.bytes);
+  return { songs, songBytes: songs.reduce((n, x) => n + x.bytes, 0), instrumentBytes };
+}
+
+/**
+ * Settings › Audio's Clear: everything this device keeps that the song open here isn't playing now
+ * let go of (other songs' audio, the song before's, what only the history names; instruments the open
+ * song doesn't play). It all comes back from the host as it's needed. How much was freed (bytes).
+ */
+export async function clearHere(): Promise<number> {
+  const song = store.get().project;
+  const packs = new Set(song ? [...songKeys(song).keys()].map((k) => k.split('/')[0] ?? '') : []);
+  const [audio, instruments] = await Promise.all([tend({ urgent: true }), forgetPackFilesExcept(packs)]);
+  return audio + instruments;
+}
+
+/**
+ * Takes not yet sent to the host kept safe: this device's storage asked to be kept as it is (a browser
+ * may otherwise clear a site's storage when the device runs short, takes and all). Asked once, as a
+ * take begins (a press of Record: where a browser that asks the person does so). Safe to ask now that
+ * what HO[LO] keeps here looks after itself.
+ */
+export function keepTakesSafe(): void {
+  if (askedToPersist || typeof navigator === 'undefined' || !navigator.storage?.persist) return;
+  askedToPersist = true;
+  void navigator.storage
+    .persisted()
+    .then((yes) => (yes ? true : navigator.storage.persist()))
+    .catch(() => undefined);
+}
+let askedToPersist = false;
+
 /**
  * Tending begun, at the studio's start (`opening`: the song about to open, kept as it is): each tab
  * says which song it has from now on, and the engines' storage full lets go of what nothing plays.
@@ -220,6 +273,10 @@ export function startDeviceAudio(songState: SongState, opening: string | null): 
   engine.storageFull = async () => {
     await tend({ urgent: true });
   };
+  // (and should that not be enough, asked: left out here, or held in memory)
+  engine.noRoom = noRoomFor;
+  // a take that can't be kept for want of room: what nothing plays goes first (a take is never let go of)
+  takes.whenFull(() => tend({ urgent: true }));
   // the song open here, tended once it's all in (nothing on its way)
   engine.onPending(() => {
     if (openRun && engine.pending === 0) schedule(2000);

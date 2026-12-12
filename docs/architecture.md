@@ -261,19 +261,35 @@ Engine's, as Node threads):
   `holo-recordings`): the first time a song is opened on a device, each recording is decoded as ever
   (one at a time) and written there a few MB at a time from the decoder's own frames, then let go of;
   the next time, the file is opened and nothing is fetched or decoded. A file is named after what its
-  frames depend on (the song and file, its stretch, the rate, the browser, and the engine for a
-  stretched one), its header written last as complete. Each is opened with a sync access handle and
-  kept open while it plays; the worker fills the engines' slots from it, straight into their memory.
-  The files are a cache: those used longest ago go once the store passes a quarter of what the browser
-  allows the site (8 GB at most), and a browser that clears them has them written again. What it
-  takes (`stream-policy.ts`): rendering ahead (shared memory and a worker), the browser's storage read
-  from a worker (asked once as the studio starts), the browser's own audio (HO[LO] Engine holds what it
-  plays), and for each clip a plain recording (not a plugin's data, nor one whose notes are edited:
-  that one is held while it has edits, and played from the store again after) on tracks a worker
-  plays. Anything else, or a store that refuses a file, holds it as ever; on a phone a streamed
-  recording is its floats, not the 16-bit copy a held one is. A file another tab (or a page reloaded
-  a moment ago) still has open is tried again, for a minute on a phone (a few seconds elsewhere),
-  before the recording is held instead.
+  frames depend on (the song and file, its stretch, the rate, and the engine for a stretched one; not
+  the browser: a device keeps what it decoded through a browser update), its header written last as
+  complete; the store finds a file by what it holds, so those named before (with the browser in the
+  name) are found as they are. Each is opened with a sync access handle and kept open while it plays;
+  the worker fills the engines' slots from it, straight into their memory. A clip held in memory is
+  read from its file too when one is kept (`AudioFiles.load`), so the choice can change without a
+  download. What it takes (`stream-policy.ts`): rendering ahead (shared memory and a worker), the
+  browser's storage read from a worker (asked once as the studio starts), the browser's own audio
+  (HO[LO] Engine holds what it plays), and for each clip a plain recording (not a plugin's data, nor one
+  whose notes are edited: that one is held while it has edits, and played from the store again after)
+  on tracks a worker plays. Anything else holds it as ever (16-bit on a phone). A file another tab (or a
+  page reloaded a moment ago) still has open is tried again, for a minute on a phone (a few seconds
+  elsewhere), before the recording is held instead.
+- **What a device keeps of songs' audio** looks after itself (`apps/web/src/app/device-audio.ts`, deciding
+  in the pure `apps/web/src/audio/kept-audio.ts`). Two places hold it: the cache (each file's download, and
+  its peaks) and the store above (its copy). The host keeps every file, so everything here is a cache:
+  - Only the songs in use: the song open here, songs open in other tabs (each tab says which it has in
+    localStorage every 30 s), the song opened before (`holo:recent`), and songs with unsaved changes.
+    Counted in songs, not bytes.
+  - Only what a song can play: a file goes once neither the song nor its undo history names it
+    (`app/audio-refs.ts`, the studio's copy of the host's `songAudioIds` without the bare file list).
+  - One of each: a streamed file keeps its copy, not its download (unless something reads the file
+    itself: note edits, a Sampler, a plugin's data); a held one keeps its copy if it has one, else its
+    download.
+  - It runs at the start (songs not in use), once the open song is in, 30 s after edits, and at once when
+    the storage is full, before the write is tried again; should that not be enough, the studio asks
+    (open without those tracks here, or hold them in memory). Settings › Audio says what's kept and has
+    Clear (everything the open song isn't playing now, instruments it doesn't play too). The host sends
+    song files with `no-store`, so the browser's own cache keeps no third copy.
 - **HO[LO] Engine** runs the same pool on `worker_threads`, started and warmed up with the app and
   given each studio's song as it starts its engine; its render thread plays the master and live
   notes as the studio's audio thread does, and renders each block when the device asks for it, as
@@ -380,7 +396,7 @@ how the host renders it under "A bounce on the host" below.
   (`GET /api/projects/:id/freezes`). The header's line says the state first (frozen, out of date,
   freezing and how far), never cut: what the track plays gives way.
 - **Old renders.** A render the song lets go of leaves its files in the same step (Undo brings it
-  back), and the host deletes the file a week after the song stops naming it (`host-renders.ts`: only
+  back), and the host deletes the file 30 days after the song stops naming it (`host-renders.ts`: only
   files it wrote as renders, listed in `data/audio/<song>/.renders.json`; swept as it starts and each
   hour). An Undo or a revision brought back after that finds the render gone: the track plays live,
   marked out of date, until it's frozen again.

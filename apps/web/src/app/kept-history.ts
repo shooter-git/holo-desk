@@ -248,12 +248,21 @@ export class Keeper {
   /** When the last history was kept: each one after is later, so the oldest is always the one to go. */
   private clock = 0;
 
-  /** `made`: the fingerprint of the code that makes the songs (kept with each). */
-  constructor(shelf: Shelf | null, { made = '', delay = 100 }: { made?: string; delay?: number } = {}) {
+  /**
+   * `made`: the fingerprint of the code that makes the songs (kept with each). `full`: called when the
+   * device's storage is full (what it keeps of songs' audio that nothing plays now goes), before an
+   * unsaved song is kept again.
+   */
+  constructor(
+    shelf: Shelf | null,
+    { made = '', delay = 100, full }: { made?: string; delay?: number; full?: () => Promise<unknown> } = {},
+  ) {
     this.shelf = shelf;
     this.made = made;
     this.delay = delay;
+    this.full = full ?? null;
   }
+  private readonly full: (() => Promise<unknown>) | null;
 
   /** The studio's state changed (or a song left behind was saved): what's new of it is kept soon. */
   changed(s: Keepable): void {
@@ -301,8 +310,12 @@ export class Keeper {
       for (const k of keeps) {
         try {
           await this.write(shelf, k);
-        } catch {
-          // not kept: it's there until the page goes, as before
+        } catch (err) {
+          // the device's storage full: room made (songs' audio nothing plays now), and unsaved changes kept
+          // once more; otherwise not kept: it's there until the page goes, as before
+          if (k.kind !== 'unsaved' || (err as Error)?.name !== 'QuotaExceededError' || !this.full) continue;
+          await this.full().catch(() => undefined);
+          await this.write(shelf, k).catch(() => undefined);
         }
       }
     });

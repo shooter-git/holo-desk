@@ -427,7 +427,7 @@ the bytes stores one and answers its id). `setFrozen` freezes a track to a rende
 (`{ track, frozen: { file, key, rate }, file }`, the file listed if it isn't yet), refused when the
 track has changed since the render was made; `frozen: null` unfreezes it. The render a track lets go
 of (frozen again to another, unfrozen, or the track removed) leaves `files` in the same operation,
-unless something else in the song still names it; the host deletes the file itself a week after the
+unless something else in the song still names it; the host deletes the file itself 30 days after the
 song stops naming it (`apps/server/src/host-renders.ts`).
 
 Edits travel as operations (`ops.ts`): `setProject`, `addTrack`, `removeTrack`, `moveTrack`,

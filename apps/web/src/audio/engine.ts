@@ -294,6 +294,12 @@ export class AudioEngine {
   private streamParked = new Map<string, string>();
   /** Called when the device's storage is full (the app lets go of what nothing wants now: kept-audio.ts). */
   storageFull: (() => Promise<void>) | null = null;
+  /**
+   * Asked when a recording can't be written to the device's storage even with all else let go of
+   * (app/heavy-songs.ts asks): 'without' leaves its tracks out on this device, 'anyway' holds it in
+   * memory instead. Unset: held, as ever.
+   */
+  noRoom: ((ask: NoRoom) => Promise<'without' | 'anyway'>) | null = null;
   private streamFailures: (() => void) | null = null;
   /** Sampler keys the song's tracks play (as of the last graph). */
   private usedSamplers = new Set<string>();
@@ -1214,9 +1220,24 @@ export class AudioEngine {
         this.audioLoaded.add(key);
         if (this.patchBases.has(key)) this.patchesSoon();
       })
-      .catch((err: unknown) => {
+      .catch(async (err: unknown) => {
         if (this.streamIntent.get(key) === stored) this.streamIntent.delete(key);
         if (this.ctx !== ctx || !this.audioSent.has(key)) return;
+        // no room for it even with all else let go of: asked, never held without a word (a phone holding
+        // a big song's recordings in memory closes the page)
+        if ((err as Error)?.name === 'QuotaExceededError' && this.noRoom) {
+          const tracks = project.tracks
+            .filter((t) => t.regions.some((r) => r.audio && clipKey(r.audio) === key))
+            .map((t) => t.id);
+          const file = project.files?.find((f) => f.id === clip.file);
+          const frames = file ? Math.ceil(file.seconds * clip.stretch * ctx.sampleRate) : 0;
+          const answer = await this.noRoom({
+            project: project.id,
+            tracks,
+            bytes: frames * Math.min(2, file?.channels ?? 2) * 4,
+          });
+          if (answer === 'without' || this.ctx !== ctx || !this.audioSent.has(key)) return;
+        }
         console.warn(`[engine] ${err instanceof Error ? err.message : String(err)}: this recording is held`);
         // (as a recording is held here: as 16-bit on a phone or a tablet)
         this.loadHeld(project, clip, key, this.compactRecordings && !this.remote, ctx);
@@ -2639,6 +2660,15 @@ function atRate(perf: PerformanceManifest, sr: number): PerformanceManifest {
 }
 
 export const engine = new AudioEngine();
+
+/** A recording the device's storage has no room for (AudioEngine.noRoom). */
+export interface NoRoom {
+  project: string;
+  /** The tracks that play it. */
+  tracks: string[];
+  /** About how much it needs there (bytes). */
+  bytes: number;
+}
 
 /** A clip of the song's audio this device plays now (AudioEngine.wantedAudio). */
 export interface WantedClip {

@@ -86,7 +86,7 @@ import { bounceShelf, holdFile, letFileGo, type SaveWay, saveFile, thisSaveWay }
 // (live.ts imports this module too: neither uses the other while loading, so the cycle is harmless)
 import { type CapturePlan, captured, planCapture, playsLive, takeRegions } from './capture.ts';
 import { comparePlan, type Pass } from './compare.ts';
-import { type SongState, songOpened, songSettled, startDeviceAudio } from './device-audio.ts';
+import { keepTakesSafe, type SongState, songOpened, songSettled, startDeviceAudio, tend } from './device-audio.ts';
 import { openingSong, songChanged, weighingSong } from './heavy-songs.ts';
 import * as history from './history.ts';
 import {
@@ -883,7 +883,11 @@ export async function resolveConflict(keep: 'mine' | 'theirs'): Promise<void> {
 // ---- opening ----
 
 /** The open song, kept on this device: its undo history, and its changes the host doesn't have yet (kept-history.ts). */
-const keeper = new Keeper(typeof window === 'undefined' ? null : browserShelf(), { made: STUDIO_ENGINE });
+const keeper = new Keeper(typeof window === 'undefined' ? null : browserShelf(), {
+  made: STUDIO_ENGINE,
+  // (the device's storage full: songs' audio nothing plays goes before unsaved changes are kept again)
+  full: () => tend({ urgent: true }),
+});
 
 /**
  * Keep the open song on the device now (its changes the host doesn't have yet, or its history):
@@ -1942,6 +1946,8 @@ export function stop(): void {
 }
 
 export async function toggleRecord(): Promise<void> {
+  // (takes not yet sent are kept on this device: asked, once, that a browser short of room not clear them)
+  keepTakesSafe();
   await ensureAudio();
   const s = store.get();
   if (s.playWaiting) {

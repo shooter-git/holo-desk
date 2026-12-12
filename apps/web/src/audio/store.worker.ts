@@ -55,6 +55,8 @@ export type StoreReply =
       files?: KeptFile[];
       freed?: number;
       kept?: string[];
+      /** What went wrong reaching the store's files lately (Settings › Audio's details). */
+      troubles?: string[];
     }
   | { id: number; ok: false; error: string; name?: string }
   | { type: 'failed'; index: number };
@@ -319,13 +321,76 @@ async function saveIndex(): Promise<void> {
   }
 }
 
-/** A file's header, read without opening it for writing (null: not one of the store's, or not readable now). */
-async function headerOf(name: string): Promise<{ header: StreamHeader | null; modified: number; size: number } | null> {
+/**
+ * What went wrong reaching the store's files lately (listing them, reading what one holds, deleting
+ * one, writing): said in Settings › Audio's details, so a device's own trouble can be seen.
+ */
+const troubles: string[] = [];
+function trouble(what: string, err: unknown): void {
+  const e = err as Error | undefined;
+  const line = `${what}: ${e?.name ?? 'Error'}${e?.message ? ` (${e.message})` : ''}`;
+  if (troubles.includes(line)) return;
+  troubles.push(line);
+  if (troubles.length > 8) troubles.shift();
+}
+
+/** What a file holds, as far as its header says: its key, whether it was written to the end, its size. */
+interface FileHead {
+  key: string | null;
+  complete: boolean;
+  size: number;
+  /** When it was last written (0: not known). */
+  modified: number;
+}
+
+/**
+ * What a file holds, read without writing to it: one this store has open is known already; else its
+ * header as a File gives it, else as a sync access handle reads it (as playback does: a browser whose
+ * storage is full may hand no File out). Null: not readable now (another tab has it open, say).
+ */
+async function headerOf(name: string): Promise<FileHead | null> {
+  const mine = [...files.values()].find((f) => f.name === name);
+  if (mine) {
+    let size = 0;
+    try {
+      size = mine.handle?.getSize() ?? 0;
+    } catch {
+      // (closed under it: its size comes with the next look)
+    }
+    return { key: mine.key, complete: !mine.writing, size, modified: Date.now() };
+  }
+  let handle: FileSystemFileHandle;
   try {
-    const file = await (await (await folder()).getFileHandle(name)).getFile();
+    handle = await (await folder()).getFileHandle(name);
+  } catch (err) {
+    // (not there: one being looked for that was never written, an everyday miss)
+    if ((err as Error)?.name !== 'NotFoundError') trouble('finding a file', err);
+    return null;
+  }
+  try {
+    const file = await handle.getFile();
     const header = decodeHeader(new Uint8Array(await file.slice(0, HEADER_BYTES).arrayBuffer()));
-    return { header, modified: file.lastModified, size: file.size };
-  } catch {
+    return {
+      key: header?.key ?? null,
+      complete: header?.complete === true,
+      size: file.size,
+      modified: file.lastModified,
+    };
+  } catch (err) {
+    trouble('reading a file', err);
+  }
+  try {
+    const h = await handle.createSyncAccessHandle();
+    try {
+      const head = new Uint8Array(HEADER_BYTES);
+      h.read(head, { at: 0 });
+      const header = decodeHeader(head);
+      return { key: header?.key ?? null, complete: header?.complete === true, size: h.getSize(), modified: 0 };
+    } finally {
+      h.close();
+    }
+  } catch (err) {
+    if ((err as Error)?.name !== 'NoModificationAllowedError') trouble('opening a file', err);
     return null;
   }
 }
@@ -334,7 +399,7 @@ async function headerOf(name: string): Promise<{ header: StreamHeader | null; mo
 async function learn(name: string, e: KeptEntry | undefined): Promise<void> {
   const read = await headerOf(name);
   if (!read) return;
-  const of = read.header ? copyOf(read.header.key) : null;
+  const of = read.key ? copyOf(read.key) : null;
   change(name, {
     bytes: e?.bytes || read.size,
     used: e?.used || read.modified,
@@ -342,7 +407,7 @@ async function learn(name: string, e: KeptEntry | undefined): Promise<void> {
     project: of?.project ?? '',
     file: of?.file ?? '',
     copy: of?.copy ?? '',
-    complete: read.header?.complete === true,
+    complete: read.complete,
   });
 }
 
@@ -356,31 +421,50 @@ async function tidy(): Promise<void> {
   const open = new Set([...files.values()].map((f) => f.name));
   const dir = await folder();
   const present = new Set<string>();
-  for await (const name of (dir as unknown as { keys(): AsyncIterable<string> }).keys()) present.add(name);
+  // (a listing that fails part way: those listed, and those the index knows, are looked at, and nothing is
+  // taken for gone)
+  let listed = true;
+  try {
+    for await (const name of (dir as unknown as { keys(): AsyncIterable<string> }).keys()) present.add(name);
+  } catch (err) {
+    listed = false;
+    trouble('listing the files', err);
+    for (const name of Object.keys(i)) present.add(name);
+  }
   const now = Date.now();
   for (const name of present) {
     if (name === INDEX || name === 'probe.bin' || open.has(name)) continue;
-    const e = i[name];
-    if (!e || e.copy === undefined) await learn(name, e);
-    const known = (index ?? i)[name];
-    if (known && known.complete === false && now - (known.at ?? 0) > GRACE) {
-      if (
-        await dir.removeEntry(name).then(
-          () => true,
-          () => false,
+    try {
+      const e = (index ?? i)[name];
+      if (!e || e.copy === undefined || (e.copy === '' && !e.project)) await learn(name, e);
+      const known = (index ?? i)[name];
+      if (known && known.complete === false && now - (known.at ?? 0) > GRACE) {
+        if (
+          await dir.removeEntry(name).then(
+            () => true,
+            () => false,
+          )
         )
-      )
-        change(name, null);
+          change(name, null);
+      }
+    } catch (err) {
+      trouble('looking at a file', err);
     }
   }
-  for (const name of Object.keys(index ?? i)) if (!present.has(name) && !open.has(name)) change(name, null);
+  if (listed) for (const name of Object.keys(index ?? i)) if (!present.has(name) && !open.has(name)) change(name, null);
   await saveIndex();
 }
 
 /** Every file the store keeps, and whose it is (the page decides what goes: kept-audio.ts). */
 async function list(): Promise<KeptFile[]> {
-  await tidy();
-  return Object.entries(await loadIndex()).map(([name, e]) => ({ ...e, name }));
+  try {
+    await tidy();
+  } catch (err) {
+    trouble('tidying the files', err);
+  }
+  return Object.entries(await loadIndex())
+    .filter(([name]) => name !== INDEX && name !== 'probe.bin')
+    .map(([name, e]) => ({ ...e, name }));
 }
 
 /** Files let go of, by name: closed here first (the page released them), then deleted. How much was freed. */
@@ -402,7 +486,11 @@ async function forget(names: readonly string[]): Promise<{ freed: number; kept: 
     const bytes = i[name]?.bytes ?? 0;
     const gone = await dir.removeEntry(name).then(
       () => true,
-      (err: unknown) => (err as Error)?.name === 'NotFoundError',
+      (err: unknown) => {
+        if ((err as Error)?.name === 'NotFoundError') return true;
+        trouble('deleting a file', err);
+        return false;
+      },
     );
     if (gone) {
       freed += bytes;
@@ -430,7 +518,7 @@ async function findCopy(name: string, key: string): Promise<string | null> {
   if (matches[0]) return matches[0];
   // (one another tab finished a moment ago, its index entry not written yet: by its own name)
   const read = await headerOf(name);
-  return read?.header?.complete && copyOf(read.header.key)?.copy === want ? name : null;
+  return read?.complete && read.key && copyOf(read.key)?.copy === want ? name : null;
 }
 
 type Opened = { ok: true; frames: number; channels: number; name: string } | { ok: false; error: string };
@@ -597,8 +685,9 @@ async function handle(msg: StoreRequest): Promise<void> {
             h.close();
           }
           if (!shown) shown = await readsInto('probe.bin');
-        } catch {
+        } catch (err) {
           full = true;
+          trouble('writing (the device’s storage is taken as full)', err);
         }
         await dir.removeEntry('probe.bin').catch(() => undefined);
         if (!shown) throw new Error('this browser can’t read its storage into shared memory');
@@ -733,7 +822,7 @@ async function handle(msg: StoreRequest): Promise<void> {
     }
     case 'list': {
       try {
-        say({ id: msg.id, ok: true, files: await list() });
+        say({ id: msg.id, ok: true, files: await list(), troubles: [...troubles] });
       } catch (err) {
         say(failed(msg.id, err));
       }
@@ -742,7 +831,7 @@ async function handle(msg: StoreRequest): Promise<void> {
     case 'forget': {
       try {
         const { freed, kept } = await forget(msg.names);
-        say({ id: msg.id, ok: true, freed, kept });
+        say({ id: msg.id, ok: true, freed, kept, troubles: [...troubles] });
       } catch (err) {
         say(failed(msg.id, err));
       }

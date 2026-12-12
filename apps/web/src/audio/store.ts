@@ -56,6 +56,9 @@ class StreamStore {
     );
   }
 
+  /** What went wrong reaching the store's files lately, as the store said (Settings › Audio's details). */
+  troubles: string[] = [];
+
   /** Whether the device's storage was full as the studio started (the probe could write nothing). */
   fullAtStart = false;
 
@@ -175,6 +178,8 @@ class StreamStore {
     // from is still made room in, its files read and deleted without a sync access handle)
     if (!this.reachable) return [];
     const r = await this.call({ type: 'list' });
+    if ('ok' in r && r.ok) this.troubles = r.troubles ?? [];
+    else this.troubles = [...this.troubles, `listing the store: ${'error' in r ? r.error : 'refused'}`].slice(-8);
     return 'ok' in r && r.ok ? (r.files ?? []) : [];
   }
 
@@ -200,6 +205,7 @@ class StreamStore {
       if (r && going.has(r.name)) this.release(key);
     }
     const r = await this.call({ type: 'forget', names: [...names] });
+    if ('ok' in r && r.ok && r.troubles) this.troubles = r.troubles;
     return 'ok' in r && r.ok ? { freed: r.freed ?? 0, kept: r.kept ?? [] } : { freed: 0, kept: [...names] };
   }
 

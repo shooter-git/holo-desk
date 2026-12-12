@@ -12,7 +12,7 @@ import type { Project } from '@holo/session';
 import { engine } from '../audio/engine.ts';
 import { audioFiles } from '../audio/files.ts';
 import { keepPlan } from '../audio/kept-audio.ts';
-import { forgetPackFilesExcept, packFilesBytes } from '../audio/pack-files.ts';
+import { forgetPackFilesExcept } from '../audio/pack-files.ts';
 import { songKeys } from '../audio/song-samples.ts';
 import { streamStore } from '../audio/store.ts';
 import { takes } from '../audio/takes.ts';
@@ -201,37 +201,52 @@ async function tendNow(urgent: boolean): Promise<number> {
   return freed + cachedBytes;
 }
 
-/** What this device keeps for HO[LO] (Settings › Audio): song audio by song, the largest first, and instruments. */
+/** What this device keeps for HO[LO] (Settings › Audio): song audio by song, the largest first, and all it keeps. */
 export interface KeptHere {
   songs: { id: string; bytes: number }[];
   songBytes: number;
-  instrumentBytes: number;
+  /** Everything this site keeps on the device, as the browser says (null: it doesn't say). */
+  allBytes: number | null;
 }
 
-/** What this device keeps now: its songs' audio (copies and downloads) and its instruments' files. */
+/** How much this site keeps on the device, as the browser counts it (null: it doesn't say). */
+async function usage(): Promise<number | null> {
+  try {
+    const e = await navigator.storage?.estimate?.();
+    return typeof e?.usage === 'number' ? e.usage : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * What this device keeps now: its songs' audio (copies and downloads, from the store's index and the
+ * downloads' own sizes), and all it keeps (instruments and the rest, as the browser counts it: no
+ * instrument's file is opened to be sized).
+ */
 export async function keptHere(): Promise<KeptHere> {
-  const [copies, cached, instrumentBytes] = await Promise.all([
-    streamStore.files(),
-    audioFiles.cached(),
-    packFilesBytes(),
-  ]);
+  const [copies, cached, all] = await Promise.all([streamStore.files(), audioFiles.cached(), usage()]);
   const by = new Map<string, number>();
   for (const c of copies) if (c.project) by.set(c.project, (by.get(c.project) ?? 0) + (c.bytes || 0));
   for (const c of cached) by.set(c.project, (by.get(c.project) ?? 0) + (c.bytes || 0));
   const songs = [...by].map(([id, bytes]) => ({ id, bytes })).sort((a, b) => b.bytes - a.bytes);
-  return { songs, songBytes: songs.reduce((n, x) => n + x.bytes, 0), instrumentBytes };
+  const songBytes = songs.reduce((n, x) => n + x.bytes, 0);
+  return { songs, songBytes, allBytes: all === null ? null : Math.max(all, songBytes) };
 }
 
 /**
  * Settings › Audio's Clear: everything this device keeps that the song open here isn't playing now
  * let go of (other songs' audio, the song before's, what only the history names; instruments the open
- * song doesn't play). It all comes back from the host as it's needed. How much was freed (bytes).
+ * song doesn't play). It all comes back from the host as it's needed. How much was freed (bytes: as
+ * the browser counts it, where it says, else the song audio that went).
  */
 export async function clearHere(): Promise<number> {
   const song = store.get().project;
   const packs = new Set(song ? [...songKeys(song).keys()].map((k) => k.split('/')[0] ?? '') : []);
-  const [audio, instruments] = await Promise.all([tend({ urgent: true }), forgetPackFilesExcept(packs)]);
-  return audio + instruments;
+  const before = await usage();
+  const [audio] = await Promise.all([tend({ urgent: true }), forgetPackFilesExcept(packs)]);
+  const after = await usage();
+  return before !== null && after !== null ? Math.max(audio, before - after) : audio;
 }
 
 /**

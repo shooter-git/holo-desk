@@ -183,51 +183,22 @@ export async function forgetPackFiles(pack: string): Promise<number> {
   return n;
 }
 
-/** How much a cache holds (bytes, as its responses say: one that doesn't say counts nothing). */
-async function cacheBytes(name: string): Promise<number> {
-  try {
-    const cache = await caches.open(name);
-    let total = 0;
-    for (const req of await cache.keys()) {
-      const res = await cache.match(req);
-      total += Number(res?.headers.get('content-length') ?? 0) || 0;
-    }
-    return total;
-  } catch {
-    return 0;
-  }
-}
-
-/** How much this device keeps of packs' files (bytes): every install's cache, and the old one's (Settings › Audio). */
-export async function packFilesBytes(): Promise<number> {
-  if (!('caches' in globalThis)) return 0;
-  let total = 0;
-  for (const c of await packCaches()) total += await cacheBytes(c.name);
-  if (await caches.has(LEGACY_CACHE).catch(() => false)) total += await cacheBytes(LEGACY_CACHE);
-  return total;
-}
-
 /**
  * What this device keeps of packs' files let go of, but those of `keep` (the packs the open song
- * plays): on this device only, the host keeps them, and they come back as they're asked for. How much
- * was freed (bytes).
+ * plays): on this device only, the host keeps them, and they come back as they're asked for. How many
+ * packs' files went. (Nothing is opened to be sized: a phone can have thousands, and a cache's lookups
+ * wait in line with the page's requests.)
  */
 export async function forgetPackFilesExcept(keep: ReadonlySet<string>): Promise<number> {
   if (!('caches' in globalThis)) return 0;
-  let freed = 0;
   const going = new Set<string>();
-  for (const c of await packCaches()) {
-    if (keep.has(c.pack)) continue;
-    freed += await cacheBytes(c.name);
-    going.add(c.pack);
-  }
+  for (const c of await packCaches()) if (!keep.has(c.pack)) going.add(c.pack);
   for (const pack of going) await forgetPackFiles(pack);
   if (await caches.has(LEGACY_CACHE).catch(() => false)) {
-    freed += await cacheBytes(LEGACY_CACHE);
     forgetLegacy();
     await caches.delete(LEGACY_CACHE).catch(() => false);
   }
-  return freed;
+  return going.size;
 }
 
 /**

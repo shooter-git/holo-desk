@@ -260,6 +260,11 @@ export class AudioFiles {
       for (const req of await cache.keys()) {
         const of = cachedFileOf(req.url);
         if (!of) continue;
+        // (peaks are a few KB each, and opened for nothing: only downloads are sized)
+        if (of.peaks) {
+          out.push({ ...of, bytes: 0, at: 0 });
+          continue;
+        }
         const res = await cache.match(req);
         const h = res?.headers;
         out.push({

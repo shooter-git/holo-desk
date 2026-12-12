@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -5,11 +6,29 @@ import { renderSession } from '@holo/engine';
 import { dataFolderSource } from '@holo/engine/node';
 import { frozenState, newPlugin, newProject, newRegion, newTrack, PPQ, type Project, type Track } from '@holo/session';
 import { afterAll, describe, expect, it, vi } from 'vitest';
+import type { WebSocket } from 'ws';
 import { buildApp } from '../src/app.ts';
 import { withoutFrozen } from '../src/creations.ts';
 import { HostBounces } from '../src/host-bounce.ts';
 import { songAudioIds } from '../src/song-file.ts';
 import { FakeChild } from './measure-fakes.ts';
+
+/** A connection as the host's live channel sees one: messages in, what it was sent kept. */
+class FakeSocket extends EventEmitter {
+  readonly OPEN = 1;
+  readyState = 1;
+  sent: Record<string, unknown>[] = [];
+  send(data: string): void {
+    this.sent.push(JSON.parse(data) as Record<string, unknown>);
+  }
+  say(msg: Record<string, unknown>): void {
+    this.emit('message', Buffer.from(JSON.stringify(msg)));
+  }
+  close(): void {
+    this.readyState = 3;
+    this.emit('close');
+  }
+}
 
 // Freezing tracks on the host: each rendered in the queue bounces wait in (one render at a time, as the
 // host's update waits for), its render written as one of the song's audio files, and the track then
@@ -247,6 +266,67 @@ describe('tracks frozen on the host', () => {
       expect((await app.inject({ method: 'DELETE', url: `/api/bounce-jobs/${id}` })).json()).toEqual({ stopped: true });
       expect(await freezes()).toEqual({ jobs: [] });
       expect((await app.inject({ method: 'DELETE', url: '/api/bounce-jobs/bnc_nosuch' })).statusCode).toBe(404);
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+describe('a freeze landing in a studio that answers late', () => {
+  it('keeps its render: the studio may have it, and saves the song naming it', async () => {
+    const dataDir = scratch();
+    const children: FakeChild[] = [];
+    const { app, services } = await buildApp(
+      {
+        port: 0,
+        host: '127.0.0.1',
+        dataDir,
+        creationsDir: null,
+        webDir: join(dataDir, 'no-web'),
+        install: 'checkout' as const,
+        repoDir: resolve(import.meta.dirname, '../../..'),
+        networkMidi: null,
+      },
+      {
+        bounceSpawn: () => {
+          const child = new FakeChild();
+          children.push(child);
+          return child;
+        },
+      },
+    );
+    try {
+      const p = song('prj_late');
+      await app.inject({ method: 'POST', url: '/api/projects', payload: { doc: p } });
+      // a studio with the song open: it takes the freeze's change, but its answer comes too late
+      const studio = new FakeSocket();
+      services.live.attach(studio as unknown as WebSocket);
+      studio.say({ type: 'hello', role: 'editor', name: 'phone' });
+      studio.say({ type: 'state', state: { project: p.id, revision: 1 } });
+      const pad = p.tracks[1] as Track;
+      const res = await app.inject({
+        method: 'POST',
+        url: `/api/projects/${p.id}/freeze`,
+        payload: { tracks: [pad.id] },
+      });
+      const job = (res.json() as { jobs: { id: string }[] }).jobs[0]?.id;
+      const input = children[0]?.sent[0]?.input as { part: string };
+      writeFileSync(input.part, 'RIFF');
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        children[0]?.say({ type: 'done', id: job, seconds: 4, rate: 48000, channels: 2 });
+        await vi.waitFor(() => expect(studio.sent.some((m) => m.type === 'ops')).toBe(true));
+        // the host's wait for its answer runs out
+        await vi.advanceTimersByTimeAsync(9000);
+      } finally {
+        vi.useRealTimers();
+      }
+      const state = (await app.inject({ method: 'GET', url: `/api/bounce-jobs/${job}` })).json() as { state: string };
+      expect(state.state).toBe('done');
+      // the render is still there for the song the studio saves, frozen to it
+      expect(existsSync(input.part)).toBe(true);
+      const ops = studio.sent.find((m) => m.type === 'ops') as { ops: { frozen: { file: string } }[] };
+      expect(input.part.endsWith(`${ops.ops[0]?.frozen.file}.wav`)).toBe(true);
     } finally {
       await app.close();
     }

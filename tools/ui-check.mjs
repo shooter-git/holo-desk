@@ -805,7 +805,7 @@ function keptFits() {
   const out = [];
   if (!clear) out.push('it has no Clear');
   if (line.textContent.startsWith('Counting')) out.push('it’s still counting');
-  else if (!/of song audio .*of instruments/.test(line.textContent)) out.push(`it says “${line.textContent}”`);
+  else if (!/of song audio/.test(line.textContent)) out.push(`it says “${line.textContent}”`);
   for (const el of [line, clear, row?.nextElementSibling].filter(Boolean)) {
     const r = el.getBoundingClientRect();
     const what = el.textContent.trim().slice(0, 30);

@@ -711,7 +711,7 @@ function KeptOnDevice() {
         <div className="hstack" style={{ alignItems: 'baseline', flexWrap: 'wrap', gap: 8 }}>
           <span className="kept-here">
             {here
-              ? `${kept(here.songBytes)} of song audio${named.length ? ` (${named.join('; ')}${songs.length > 3 ? '…' : ''})` : ''} · ${kept(here.instrumentBytes)} of instruments`
+              ? `${kept(here.songBytes)} of song audio${named.length ? ` (${named.join('; ')}${songs.length > 3 ? '…' : ''})` : ''}${here.allBytes !== null ? ` · ${kept(here.allBytes)} in all, instruments too` : ''}`
               : 'Counting…'}
           </span>
           <button type="button" className="btn ghost" disabled={!here} onClick={() => setAsking(true)}>

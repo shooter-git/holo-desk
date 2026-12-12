@@ -12,7 +12,7 @@ import type { Project } from '@holo/session';
 import { engine } from '../audio/engine.ts';
 import { audioFiles } from '../audio/files.ts';
 import { keepPlan } from '../audio/kept-audio.ts';
-import { forgetPackFilesExcept, packFilesBytes } from '../audio/pack-files.ts';
+import { forgetPackFilesExcept } from '../audio/pack-files.ts';
 import { songKeys } from '../audio/song-samples.ts';
 import { streamStore } from '../audio/store.ts';
 import { takes } from '../audio/takes.ts';
@@ -201,37 +201,52 @@ async function tendNow(urgent: boolean): Promise<number> {
   return freed + cachedBytes;
 }
 
-/** What this device keeps for HO[LO] (Settings › Audio): song audio by song, the largest first, and instruments. */
+/** What this device keeps for HO[LO] (Settings › Audio): song audio by song, the largest first, and all it keeps. */
 export interface KeptHere {
   songs: { id: string; bytes: number }[];
   songBytes: number;
-  instrumentBytes: number;
+  /** Everything this site keeps on the device, as the browser says (null: it doesn't say). */
+  allBytes: number | null;
 }
 
-/** What this device keeps now: its songs' audio (copies and downloads) and its instruments' files. */
+/** How much this site keeps on the device, as the browser counts it (null: it doesn't say). */
+async function usage(): Promise<number | null> {
+  try {
+    const e = await navigator.storage?.estimate?.();
+    return typeof e?.usage === 'number' ? e.usage : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * What this device keeps now: its songs' audio (copies and downloads, from the store's index and the
+ * downloads' own sizes), and all it keeps (instruments and the rest, as the browser counts it: no
+ * instrument's file is opened to be sized).
+ */
 export async function keptHere(): Promise<KeptHere> {
-  const [copies, cached, instrumentBytes] = await Promise.all([
-    streamStore.files(),
-    audioFiles.cached(),
-    packFilesBytes(),
-  ]);
+  const [copies, cached, all] = await Promise.all([streamStore.files(), audioFiles.cached(), usage()]);
   const by = new Map<string, number>();
   for (const c of copies) if (c.project) by.set(c.project, (by.get(c.project) ?? 0) + (c.bytes || 0));
   for (const c of cached) by.set(c.project, (by.get(c.project) ?? 0) + (c.bytes || 0));
   const songs = [...by].map(([id, bytes]) => ({ id, bytes })).sort((a, b) => b.bytes - a.bytes);
-  return { songs, songBytes: songs.reduce((n, x) => n + x.bytes, 0), instrumentBytes };
+  const songBytes = songs.reduce((n, x) => n + x.bytes, 0);
+  return { songs, songBytes, allBytes: all === null ? null : Math.max(all, songBytes) };
 }
 
 /**
  * Settings › Audio's Clear: everything this device keeps that the song open here isn't playing now
  * let go of (other songs' audio, the song before's, what only the history names; instruments the open
- * song doesn't play). It all comes back from the host as it's needed. How much was freed (bytes).
+ * song doesn't play). It all comes back from the host as it's needed. How much was freed (bytes: as
+ * the browser counts it, where it says, else the song audio that went).
  */
 export async function clearHere(): Promise<number> {
   const song = store.get().project;
   const packs = new Set(song ? [...songKeys(song).keys()].map((k) => k.split('/')[0] ?? '') : []);
-  const [audio, instruments] = await Promise.all([tend({ urgent: true }), forgetPackFilesExcept(packs)]);
-  return audio + instruments;
+  const before = await usage();
+  const [audio] = await Promise.all([tend({ urgent: true }), forgetPackFilesExcept(packs)]);
+  const after = await usage();
+  return before !== null && after !== null ? Math.max(audio, before - after) : audio;
 }
 
 /**
@@ -249,6 +264,22 @@ export function keepTakesSafe(): void {
     .catch(() => undefined);
 }
 let askedToPersist = false;
+
+/**
+ * Whether the studio runs as an app installed on the device (added to a phone's Home Screen, or
+ * installed from a computer's browser): a browser keeps such an app's storage when asked, without
+ * asking the person.
+ */
+function installed(): boolean {
+  try {
+    return (
+      (typeof matchMedia === 'function' && matchMedia('(display-mode: standalone)').matches) ||
+      (typeof navigator !== 'undefined' && (navigator as Navigator & { standalone?: boolean }).standalone === true)
+    );
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Tending begun, at the studio's start (`opening`: the song about to open, kept as it is): each tab
@@ -277,9 +308,9 @@ export function startDeviceAudio(songState: SongState, opening: string | null): 
   engine.noRoom = noRoomFor;
   // a take that can't be kept for want of room: what nothing plays goes first (a take is never let go of)
   takes.whenFull(() => tend({ urgent: true }));
-  // the song open here, tended once it's all in (nothing on its way)
+  // the song open here, tended once the audio has started and it's sent (its clips on their way)
   engine.onPending(() => {
-    if (openRun && engine.pending === 0) schedule(2000);
+    if (openRun) schedule(2000);
   });
   // edits that may leave a file unnamed: undone past, or a new step clearing what could be redone
   let was = store.get();
@@ -288,5 +319,10 @@ export function startDeviceAudio(songState: SongState, opening: string | null): 
     if (s.undo !== was.undo || s.redo !== was.redo) schedule();
     was = s;
   });
-  void tend();
+  // an installed app's storage kept as it is from the start (its settings, this device's agent pass, takes
+  // not yet sent): a phone short of room may otherwise clear it all (a browser in a tab waits for Record,
+  // where one that asks the person does so)
+  if (installed()) keepTakesSafe();
+  // (the device's storage full as the studio starts: what nothing plays goes at once, as when a write fails)
+  void tend({ urgent: streamStore.fullAtStart });
 }

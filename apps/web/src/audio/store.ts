@@ -56,6 +56,12 @@ class StreamStore {
     );
   }
 
+  /**
+   * Whether a copy failed for want of room, and nothing has been let go of since: no copy is begun
+   * meanwhile (the recording is asked about, or held), so a full device never grows.
+   */
+  noRoom = false;
+
   /** What went wrong reaching the store's files lately, as the store said (Settings › Audio's details). */
   troubles: string[] = [];
 
@@ -102,11 +108,17 @@ class StreamStore {
   ensure(key: string, frames: () => Promise<readonly Float32Array[]>, rate: number): Promise<StoredRecording> {
     let job = this.kept.get(key);
     if (!job) {
-      job = this.keep(key, frames, rate);
-      this.kept.set(key, job);
-      job.catch(() => {
-        if (this.kept.get(key) === job) this.kept.delete(key);
-      });
+      const made = this.keep(key, frames, rate);
+      job = made;
+      this.kept.set(key, made);
+      made.then(
+        (r) => {
+          if (this.kept.get(key) === made) this.openByKey.set(key, r.name);
+        },
+        () => {
+          if (this.kept.get(key) === made) this.kept.delete(key);
+        },
+      );
     }
     return job;
   }
@@ -123,6 +135,8 @@ class StreamStore {
       this.byIndex.set(index, key);
       return { index, frames: found.frames, channels: found.channels, name: found.name ?? name };
     }
+    // (the device found full, and no room made since: no copy begun, so a full device never grows)
+    if (this.noRoom) throw new StoreError('The device’s storage: full', 'QuotaExceededError');
     const channels = await frames();
     const count = Math.min(2, channels.length);
     const length = channels[0]?.length ?? 0;
@@ -142,6 +156,7 @@ class StreamStore {
       await this.must({ type: 'finish', index });
     } catch (err) {
       this.post({ type: 'close', index });
+      if ((err as Error)?.name === 'QuotaExceededError') this.noRoom = true;
       throw err;
     }
     this.byIndex.set(index, key);
@@ -153,6 +168,7 @@ class StreamStore {
     const job = this.kept.get(key);
     if (!job) return;
     this.kept.delete(key);
+    this.openByKey.delete(key);
     void job.then(
       (r) => {
         this.byIndex.delete(r.index);
@@ -185,13 +201,11 @@ class StreamStore {
 
   /** The names of the files open here now (found or written, and not let go of). */
   async openNames(): Promise<Set<string>> {
-    const names = new Set<string>();
-    for (const job of this.kept.values()) {
-      const r = await job.catch(() => null);
-      if (r) names.add(r.name);
-    }
-    return names;
+    // (those found or written: one still on its way is being written, and kept as such, never waited for)
+    return new Set(this.openByKey.values());
   }
+  /** The file each recording found or written is open as, by key (openNames). */
+  private readonly openByKey = new Map<string, string>();
 
   /**
    * Files deleted, by name: any open here let go of first (none the engines are playing: the plan
@@ -206,6 +220,8 @@ class StreamStore {
     }
     const r = await this.call({ type: 'forget', names: [...names] });
     if ('ok' in r && r.ok && r.troubles) this.troubles = r.troubles;
+    // (room made: copies may be begun again)
+    if ('ok' in r && r.ok && (r.freed ?? 0) > 0) this.noRoom = false;
     return 'ok' in r && r.ok ? { freed: r.freed ?? 0, kept: r.kept ?? [] } : { freed: 0, kept: [...names] };
   }
 
@@ -221,16 +237,79 @@ class StreamStore {
 
   /** The engines' slots for the store to fill (null: none, the audio stopped or held). */
   attach(spec: StreamSpec | null): void {
+    this.spec = spec;
     if (!spec && !this.worker) return;
     this.post({ type: 'attach', spec });
   }
+  /** The engines' slots as last handed over (given again to a worker started anew). */
+  private spec: StreamSpec | null = null;
+  /** The patience as last asked (given again to a worker started anew). */
+  private lockedMs: number | null = null;
 
   /**
    * How long a file another tab (or a page reloaded a moment ago) has open is tried again for before
    * the recording is held instead, ms.
    */
   patience(ms: number): void {
+    this.lockedMs = ms;
     this.post({ type: 'patience', ms });
+  }
+
+  /**
+   * The browser's storage stopped answering the store's worker (Safari: "Connection is lost", its storage
+   * process gone, on a device whose storage is full, say): a new worker, with a new connection, is handed
+   * the engines' slots and opens each file again under its number (the engines read on as they were). A
+   * few times a page at most: after that, or when the new one is no better, the person is told (onLost).
+   */
+  private restart(): Promise<void> {
+    if (this.restarting) return this.restarting;
+    this.restarting = (async () => {
+      if (this.restarts >= 3) {
+        this.giveUp();
+        return;
+      }
+      this.restarts++;
+      this.worker?.terminate();
+      this.worker = null;
+      // (what was asked of the old one is answered as lost: its asker holds or tries again)
+      for (const [id, answer] of this.calls)
+        answer({ id, ok: false, error: 'Connection is lost', name: 'UnknownError' });
+      this.calls.clear();
+      if (this.lockedMs !== null) this.post({ type: 'patience', ms: this.lockedMs });
+      if (this.spec) this.post({ type: 'attach', spec: this.spec });
+      let reopened = true;
+      for (const [key, job] of [...this.kept]) {
+        const r = await job.catch(() => null);
+        if (!r || this.kept.get(key) !== job) continue;
+        const again = await this.call({ type: 'open', index: r.index, name: r.name, key });
+        if (!('ok' in again) || !again.ok) reopened = false;
+      }
+      if (!reopened) this.giveUp();
+    })().finally(() => {
+      this.restarting = null;
+    });
+    return this.restarting;
+  }
+  private restarting: Promise<void> | null = null;
+  private restarts = 0;
+  /** How many times the store's worker was started anew this page (Settings › Audio's details). */
+  get restarted(): number {
+    return this.restarts;
+  }
+  /** Whether the browser's storage has stopped answering for good this page (the person was told). */
+  lost = false;
+  private readonly lostListeners = new Set<() => void>();
+
+  private giveUp(): void {
+    if (this.lost) return;
+    this.lost = true;
+    for (const fn of this.lostListeners) fn();
+  }
+
+  /** The browser's storage has stopped answering, and a new worker was no better: the person is told. */
+  onLost(fn: () => void): () => void {
+    this.lostListeners.add(fn);
+    return () => this.lostListeners.delete(fn);
   }
 
   /** A recording whose pages couldn't be read (its file gone wrong): whoever plays it holds it instead. */
@@ -239,12 +318,20 @@ class StreamStore {
     return () => this.failedListeners.delete(fn);
   }
 
+  private listening = false;
+
   private start(): Worker {
     if (this.worker) return this.worker;
     const w = new StoreWorker();
     w.onmessage = (e: MessageEvent<StoreReply>) => {
       const msg = e.data;
       if ('type' in msg) {
+        if (msg.type === 'lost') {
+          if (this.worker === w) void this.restart();
+          return;
+        }
+        // (a worker whose storage was lost, being started anew: its files aren't at fault)
+        if (this.worker !== w || this.restarting) return;
         const key = this.byIndex.get(msg.index);
         if (key) {
           this.release(key);
@@ -256,10 +343,12 @@ class StreamStore {
       this.calls.delete(msg.id);
     };
     // put away with the page (the back/forward cache), its files are let go of for another tab to have
-    if (typeof addEventListener === 'function')
+    if (typeof addEventListener === 'function' && !this.listening) {
+      this.listening = true;
       addEventListener('pagehide', () => {
         this.post({ type: 'closeAll' });
       });
+    }
     this.worker = w;
     return w;
   }

@@ -59,7 +59,9 @@ export type StoreReply =
       troubles?: string[];
     }
   | { id: number; ok: false; error: string; name?: string }
-  | { type: 'failed'; index: number };
+  | { type: 'failed'; index: number }
+  /** The browser's storage stopped answering this worker (Safari: "Connection is lost"): a new one is needed. */
+  | { type: 'lost' };
 
 const FOLDER = 'holo-recordings';
 const INDEX = 'index.json';
@@ -144,7 +146,12 @@ function readPage(f: Open, page: number, into: Float32Array): 'ok' | 'failed' | 
     if (n !== PAGE_BYTES) throw new Error(`page ${page}: ${n} bytes`);
     f.broken = 0;
     return 'ok';
-  } catch {
+  } catch (err) {
+    // (the storage gone for this worker: the page starts a new one, and the page is read there)
+    if (isLost(err)) {
+      noteLost(err);
+      return 'later';
+    }
     // (closed under it, or the file itself gone wrong: opened again, then given up)
     if (++f.broken >= 3) return 'failed';
     try {
@@ -166,14 +173,20 @@ function reopen(f: Open): void {
       if ([...files.values()].includes(f)) f.handle = h;
       else h.close();
     })
-    .catch(() => {
-      f.broken = 3;
+    .catch((err: unknown) => {
+      // (the storage gone for this worker: not the file's fault, the page starts a new worker)
+      if (isLost(err)) noteLost(err);
+      else f.broken = 3;
     })
     .finally(() => {
       f.reopening = false;
       server?.serve();
     });
 }
+
+/** When this worker started, and how long a file it doesn't have yet is waited for after that (ms). */
+const born = Date.now();
+const REOPEN_MS = 15_000;
 
 let server: StreamServer | null = null;
 let serving = 0;
@@ -183,7 +196,9 @@ function attach(spec: StreamSpec | null): void {
   server = spec
     ? new StreamServer(spec, (index, page, into) => {
         const f = files.get(index);
-        if (!f) return 'failed';
+        // (a worker started anew a moment ago: the page is opening its files again under their numbers,
+        // and the engines wait for them a moment rather than take them as failed)
+        if (!f) return Date.now() - born < REOPEN_MS ? 'later' : 'failed';
         const got = readPage(f, page, into);
         if (got === 'failed') say({ type: 'failed', index });
         return got;
@@ -326,7 +341,22 @@ async function saveIndex(): Promise<void> {
  * one, writing): said in Settings › Audio's details, so a device's own trouble can be seen.
  */
 const troubles: string[] = [];
+
+/**
+ * Whether the browser's storage has stopped answering this worker for good: Safari says "Connection is
+ * lost" once its storage process has gone (a device whose storage is full, say), and every call after
+ * fails. A new worker has a new connection.
+ */
+const isLost = (err: unknown) => /connection is lost/i.test(String((err as Error)?.message ?? ''));
+let saidLost = false;
+function noteLost(err: unknown): void {
+  if (saidLost || !isLost(err)) return;
+  saidLost = true;
+  say({ type: 'lost' });
+}
+
 function trouble(what: string, err: unknown): void {
+  noteLost(err);
   const e = err as Error | undefined;
   const line = `${what}: ${e?.name ?? 'Error'}${e?.message ? ` (${e.message})` : ''}`;
   if (troubles.includes(line)) return;
@@ -645,6 +675,7 @@ async function keptFileName(dir: FileSystemDirectoryHandle): Promise<string | nu
 
 /** An error as the page is told it: its message and its kind (the storage full, a file another tab has open). */
 function failed(id: number, err: unknown): StoreReply {
+  noteLost(err);
   const e = err as Error | undefined;
   return { id, ok: false, error: String(e?.message ?? err), name: e?.name ?? 'Error' };
 }

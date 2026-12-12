@@ -18,7 +18,7 @@ import { streamStore } from '../audio/store.ts';
 import { takes } from '../audio/takes.ts';
 import { audioRefIds } from './audio-refs.ts';
 import { noRoomFor } from './heavy-songs.ts';
-import { store } from './store.ts';
+import { store, toast } from './store.ts';
 
 const OPEN_PREFIX = 'holo:open:';
 const RECENT = 'holo:recent';
@@ -226,8 +226,22 @@ export interface LastTend {
 export let lastTend: LastTend | null = null;
 
 /** Whether this device plays recordings from its storage, and whether it was full as the studio started. */
-export function storeState(): { usable: boolean; full: boolean; troubles: string[] } {
-  return { usable: streamStore.usable, full: streamStore.fullAtStart, troubles: streamStore.troubles };
+export function storeState(): {
+  usable: boolean;
+  full: boolean;
+  noRoom: boolean;
+  restarted: number;
+  lost: boolean;
+  troubles: string[];
+} {
+  return {
+    usable: streamStore.usable,
+    full: streamStore.fullAtStart,
+    noRoom: streamStore.noRoom,
+    restarted: streamStore.restarted,
+    lost: streamStore.lost,
+    troubles: streamStore.troubles,
+  };
 }
 
 /** What this device keeps for HO[LO] (Settings › Audio): song audio by song, the largest first, and all it keeps. */
@@ -298,7 +312,10 @@ export async function clearHere(): Promise<number> {
   const before = await usage();
   const [audio] = await Promise.all([tend({ urgent: true }), forgetPackFilesExcept(packs)]);
   const after = await usage();
-  return before !== null && after !== null ? Math.max(audio, before - after) : audio;
+  const freed = before !== null && after !== null ? Math.max(audio, before - after) : audio;
+  // (room made: copies may be begun again)
+  if (freed > 0) streamStore.noRoom = false;
+  return freed;
 }
 
 /**
@@ -358,6 +375,16 @@ export function startDeviceAudio(songState: SongState, opening: string | null): 
   };
   // (and should that not be enough, asked: left out here, or held in memory)
   engine.noRoom = noRoomFor;
+  // the browser's storage stopped answering, and a new start of the store was no better: said, with how
+  // to get it back (a device whose storage is full, Safari's storage process gone with it)
+  streamStore.onLost(() =>
+    toast(
+      'This device’s storage stopped answering, likely because it’s full. Free some space on the device, then reopen HO[LO].',
+      'error',
+      120_000,
+      { label: 'Reopen', run: () => location.reload() },
+    ),
+  );
   // a take that can't be kept for want of room: what nothing plays goes first (a take is never let go of)
   takes.whenFull(() => tend({ urgent: true }));
   // the song open here, tended once the audio has started and it's sent (its clips on their way)

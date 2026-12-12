@@ -144,7 +144,7 @@ async function call<T>(path: string, init?: RequestInit, idleMs?: number): Promi
 
 export const api = {
   /** Settings › Other devices: HO[LO] on the tailnet, as the runner on the host last said (host-devices.ts). */
-  hostDevices: () => call<HostDevices>('/api/host/devices'),
+  hostDevices: () => call<HostDevices>('/api/host/devices', undefined, IDLE_MS),
   /** Turn HO[LO] on or off on the tailnet, or stop waiting on Tailscale's link (from this computer only). */
   hostTailnet: (change: { on: boolean } | { login: true } | { cancel: true }) =>
     call<HostDevices>('/api/host/tailnet', { method: 'POST', body: JSON.stringify(change) }),

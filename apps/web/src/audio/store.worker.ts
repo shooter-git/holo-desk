@@ -50,6 +50,8 @@ export type StoreReply =
       audio?: Float32Array[];
       /** The file opened or finished (a recording found under a key from before has another's name). */
       name?: string;
+      /** The probe: the store can be used, but the device's storage is full (nothing could be written). */
+      full?: boolean;
       files?: KeptFile[];
       freed?: number;
       kept?: string[];
@@ -525,6 +527,16 @@ async function readAll(name: string, key: string, shared: boolean): Promise<Floa
   }
 }
 
+/** A file the store keeps already (a copy first, else the index): read to probe a store too full to write in. */
+async function keptFileName(dir: FileSystemDirectoryHandle): Promise<string | null> {
+  let index: string | null = null;
+  for await (const name of (dir as unknown as { keys(): AsyncIterable<string> }).keys()) {
+    if (name.endsWith('.holostream')) return name;
+    if (name === INDEX) index = name;
+  }
+  return index;
+}
+
 /** An error as the page is told it: its message and its kind (the storage full, a file another tab has open). */
 function failed(id: number, err: unknown): StoreReply {
   const e = err as Error | undefined;
@@ -534,27 +546,51 @@ function failed(id: number, err: unknown): StoreReply {
 async function handle(msg: StoreRequest): Promise<void> {
   switch (msg.type) {
     case 'probe': {
-      // the store as it will be used: a file, a sync access handle, a read into shared memory
+      // the store as it will be used: a file, a sync access handle, a read into shared memory. Not room to
+      // write: a device whose storage is full still plays what it keeps, and needs it tended most of all,
+      // so no room is said as `full`, never as a store that can't be used
+      let full = false;
       try {
-        const h = await handleOf('probe.bin', true);
+        const dir = await folder();
+        let name = 'probe.bin';
+        let h: FileSystemSyncAccessHandle;
         try {
-          h.truncate(0);
-          const bytes = new Uint8Array(PAGE_BYTES).fill(7);
-          h.write(bytes, { at: 0 });
-          h.flush();
-          const into = new Uint8Array(new SharedArrayBuffer(PAGE_BYTES));
+          h = await handleOf(name, true);
+        } catch (err) {
+          if ((err as Error)?.name !== 'QuotaExceededError') throw err;
+          full = true;
+          const kept = await keptFileName(dir);
+          if (!kept) throw err;
+          name = kept;
+          h = await handleOf(name, false);
+        }
+        try {
+          if (name === 'probe.bin') {
+            h.truncate(0);
+            try {
+              if (h.write(new Uint8Array(PAGE_BYTES).fill(7), { at: 0 }) !== PAGE_BYTES)
+                throw new DOMException('the device’s storage is full', 'QuotaExceededError');
+              h.flush();
+            } catch (err) {
+              if ((err as Error)?.name !== 'QuotaExceededError') throw err;
+              full = true;
+            }
+          }
+          // (what's there read into shared memory: a page, or what the file has)
+          const want = Math.min(PAGE_BYTES, h.getSize());
+          const into = new Uint8Array(new SharedArrayBuffer(PAGE_BYTES), 0, want);
           let n: number;
           try {
             n = h.read(into, { at: 0 });
           } catch {
-            n = h.read(new Uint8Array(PAGE_BYTES), { at: 0 });
+            n = h.read(new Uint8Array(want), { at: 0 });
           }
-          if (n !== PAGE_BYTES) throw new Error('short read');
+          if (n !== want) throw new Error('short read');
         } finally {
           h.close();
         }
-        await (await folder()).removeEntry('probe.bin').catch(() => undefined);
-        say({ id: msg.id, ok: true });
+        if (name === 'probe.bin') await dir.removeEntry('probe.bin').catch(() => undefined);
+        say({ id: msg.id, ok: true, full });
       } catch (err) {
         say(failed(msg.id, err));
       }

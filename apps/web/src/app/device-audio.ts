@@ -288,5 +288,6 @@ export function startDeviceAudio(songState: SongState, opening: string | null): 
     if (s.undo !== was.undo || s.redo !== was.redo) schedule();
     was = s;
   });
-  void tend();
+  // (the device's storage full as the studio starts: what nothing plays goes at once, as when a write fails)
+  void tend({ urgent: streamStore.fullAtStart });
 }

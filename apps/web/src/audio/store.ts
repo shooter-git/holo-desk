@@ -46,6 +46,9 @@ class StreamStore {
   private nextIndex = 1;
   private readonly failedListeners = new Set<(key: string) => void>();
 
+  /** Whether the device's storage was full as the studio started (the probe could write nothing). */
+  fullAtStart = false;
+
   /** Whether this browser can play recordings from its storage (known once probe has answered). */
   get usable(): boolean {
     return this.probed === true;
@@ -65,7 +68,10 @@ class StreamStore {
       typeof Worker !== 'undefined';
     this.probing = can
       ? this.call({ type: 'probe' }).then(
-          (r) => 'ok' in r && r.ok,
+          (r) => {
+            if ('ok' in r && r.ok && r.full) this.fullAtStart = true;
+            return 'ok' in r && r.ok;
+          },
           () => false,
         )
       : Promise.resolve(false);

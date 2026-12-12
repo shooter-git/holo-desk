@@ -1,8 +1,9 @@
 /**
  * Frozen tracks' renders on the host (host-bounce.ts writes them, as songs' audio files): each kept while
- * its song names it, and deleted once it has gone unnamed for a week (frozen again to a new render,
+ * its song names it, and deleted once it has gone unnamed for 30 days (frozen again to a new render,
  * unfrozen, its track deleted: the song lets go of it then, @holo/session ops.ts `letGoRender`). An Undo,
- * or a revision brought back, within that week finds it still there; after it, the track plays live,
+ * or a revision brought back, within those 30 days finds it still there (a studio's undo history is kept
+ * on its device, and the device no longer keeps a render nothing plays); after it, the track plays live,
  * marked out of date, until it's frozen again.
  *
  * Which of a song's files are renders is kept beside them, in `data/audio/<song>/.renders.json`: only
@@ -14,7 +15,7 @@ import type { Project } from '@holo/session';
 import { songAudioIds } from './song-file.ts';
 
 /** How long a render the song no longer names is kept (ms). */
-export const RENDER_KEPT_MS = 7 * 24 * 60 * 60 * 1000;
+export const RENDER_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
 
 const INDEX = '.renders.json';
 

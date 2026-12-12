@@ -1,5 +1,5 @@
 /**
- * Frozen tracks' renders on the host: kept while their song names them, deleted a week after it stops
+ * Frozen tracks' renders on the host: kept while their song names them, deleted 30 days after it stops
  * (frozen again, unfrozen, the track gone); a song's other files never.
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -32,7 +32,7 @@ function setup() {
 }
 
 describe('frozen tracks’ renders on the host', () => {
-  it('deletes one its song let go of a week ago, and keeps the rest', () => {
+  it('deletes one its song let go of 30 days ago, and keeps the rest', () => {
     const { dataDir, dir, song, has } = setup();
     const t0 = 1_000_000;
     // the first look marks the render the song no longer names
@@ -44,13 +44,13 @@ describe('frozen tracks’ renders on the host', () => {
     // a day on, still there (Undo finds it)
     expect(sweepRenders(dataDir, () => song, t0 + 24 * 3600 * 1000)).toBe(0);
     expect(has('aud_old')).toBe(true);
-    // a week on: gone; the song's render and its recording stay
+    // 30 days on: gone; the song's render and its recording stay
     expect(sweepRenders(dataDir, () => song, t0 + RENDER_KEPT_MS)).toBe(1);
     expect([has('aud_old'), has('aud_new'), has('aud_take')]).toEqual([false, true, true]);
     expect(JSON.parse(readFileSync(join(dir, '.renders.json'), 'utf8'))).toEqual({ aud_new: {} });
   });
 
-  it('keeps one its song names again (an Undo), its week starting over', () => {
+  it('keeps one its song names again (an Undo), its 30 days starting over', () => {
     const { dataDir, song, has } = setup();
     const t0 = 1_000_000;
     sweepRenders(dataDir, () => song, t0);
@@ -62,7 +62,7 @@ describe('frozen tracks’ renders on the host', () => {
       ],
     };
     sweepRenders(dataDir, () => undone, t0 + 3 * 24 * 3600 * 1000);
-    // let go again: a week from then, not from the first time
+    // let go again: 30 days from then, not from the first time
     sweepRenders(dataDir, () => song, t0 + 4 * 24 * 3600 * 1000);
     expect(sweepRenders(dataDir, () => song, t0 + RENDER_KEPT_MS + 24 * 3600 * 1000)).toBe(0);
     expect(has('aud_old')).toBe(true);

@@ -20,8 +20,9 @@ import { freezeTracks } from './freeze-actions.ts';
 import { isTouch } from './layout.ts';
 import { store, toast } from './store.ts';
 
-/** What the studio asks about a song too big for this device. */
-export interface HeavyAsk {
+/** What the studio asks about a song too big for this device (its memory: the song is weighed first). */
+export interface MemoryAsk {
+  kind?: 'memory';
   song: string;
   cost: SongCost;
   budget: number;
@@ -30,6 +31,26 @@ export interface HeavyAsk {
   /** Whether the host can freeze all of them (none armed, inactive…). */
   freezable: boolean;
 }
+
+/**
+ * What the studio asks when the device's storage has no room for some tracks' recordings, even with
+ * everything else it keeps there let go of (audio/kept-audio.ts): leave them out here, or hold them in
+ * memory instead.
+ */
+export interface SpaceAsk {
+  kind: 'space';
+  song: string;
+  /** The tracks whose recordings don't fit, by id. */
+  leave: string[];
+  /** About how much they need in the device's storage (bytes). */
+  need: number;
+  /** About what they'd hold in memory instead (bytes: 16-bit on a phone or a tablet). */
+  memory: number;
+  /** Whether holding them too would take the song past what a phone's or a tablet's browser allows. */
+  over: boolean;
+}
+
+export type HeavyAsk = MemoryAsk | SpaceAsk;
 
 const KEY = 'holo:left-out';
 const NONE: ReadonlySet<string> = new Set();
@@ -75,10 +96,86 @@ let weighing: string | null = null;
 let reload: (() => void) | null = null;
 let answer: ((choice: 'freeze' | 'without' | 'anyway') => void) | null = null;
 
-function hold(ids: readonly string[]): void {
+/**
+ * Tracks left out on this device because its storage had no room for their recordings (SpaceAsk), by
+ * song: for as long as the page is open (the device may have room the next time), frozen ones too.
+ */
+const spaceHeld = new Map<string, Set<string>>();
+/** What each song was weighed at here (what holding more would add to). */
+const weights = new Map<string, number>();
+
+function hold(remembered: readonly string[]): void {
+  const song = store.get().project?.id;
+  const full = song ? spaceHeld.get(song) : undefined;
+  const ids = full?.size ? [...new Set([...remembered, ...full])] : remembered;
   engine.setHeldBack(ids.length ? new Set(ids) : NONE);
   const same = store.get().leftOut;
   if (same.length !== ids.length || same.some((id, i) => id !== ids[i])) store.set({ leftOut: [...ids] });
+}
+
+/** The question about recordings the device's storage has no room for, gathered while it's asked. */
+let spaceAsking: {
+  song: string;
+  tracks: Set<string>;
+  need: number;
+  waiting: ((choice: 'without' | 'anyway') => void)[];
+  timer: ReturnType<typeof setTimeout> | null;
+} | null = null;
+
+/**
+ * A recording the device's storage has no room for (engine.noRoom): asked about, once for all those
+ * that don't fit together (a moment's gathering, then one question, which takes more while it's up).
+ * 'without' leaves their tracks out here; 'anyway' holds them in memory.
+ */
+export function noRoomFor(ask: { project: string; tracks: string[]; bytes: number }): Promise<'without' | 'anyway'> {
+  return new Promise((resolve) => {
+    if (!spaceAsking || spaceAsking.song !== ask.project)
+      spaceAsking = { song: ask.project, tracks: new Set(), need: 0, waiting: [], timer: null };
+    const a = spaceAsking;
+    for (const id of ask.tracks) a.tracks.add(id);
+    a.need += ask.bytes;
+    a.waiting.push(resolve);
+    if (store.get().heavy?.kind === 'space') showSpace(a);
+    else a.timer ??= setTimeout(() => showSpace(a), 1500);
+  });
+}
+
+function showSpace(a: NonNullable<typeof spaceAsking>): void {
+  const project = store.get().project;
+  if (!project || project.id !== a.song) {
+    answerSpace('without');
+    return;
+  }
+  const memory = isTouch() ? Math.round(a.need / 2) : a.need;
+  store.set({
+    heavy: {
+      kind: 'space',
+      song: a.song,
+      leave: [...a.tracks],
+      need: a.need,
+      memory,
+      over: isTouch() && (weights.get(a.song) ?? 0) + memory > PHONE_BUDGET,
+    },
+  });
+}
+
+function answerSpace(choice: 'without' | 'anyway'): void {
+  const a = spaceAsking;
+  spaceAsking = null;
+  if (!a) return;
+  if (a.timer) clearTimeout(a.timer);
+  if (store.get().heavy?.kind === 'space') store.set({ heavy: null });
+  if (choice === 'without') {
+    const held = spaceHeld.get(a.song) ?? new Set<string>();
+    for (const id of a.tracks) held.add(id);
+    spaceHeld.set(a.song, held);
+    const project = store.get().project;
+    if (project?.id === a.song) {
+      hold(isTouch() ? leftOutOf(project) : []);
+      toast(`Left out on this device, no room for its recordings: ${names(project, [...a.tracks])}`, 'info', 8000);
+    }
+  }
+  for (const resolve of a.waiting) resolve(choice);
 }
 
 /** Whether a song is still being weighed here (nothing of it loads until it is). */
@@ -132,6 +229,7 @@ async function weigh(opened: Project): Promise<void> {
   const project = store.get().project;
   if (!project || project.id !== opened.id) return;
   weighed.add(project.id);
+  if (cost) weights.set(project.id, cost.bytes);
   if (!cost) return hold(leftOutOf(project));
   // what was left out here before, out again: enough, and it opens so
   const before = leftOutOf(project);
@@ -170,9 +268,10 @@ async function weigh(opened: Project): Promise<void> {
   if (choice === 'freeze') void freezeTracks({ tracks: leave });
 }
 
-/** The answer to the question about a song too big for this device. */
+/** The answer to the question about a song too big for this device (or its storage too full for its recordings). */
 export function answerHeavy(choice: 'freeze' | 'without' | 'anyway'): void {
-  answer?.(choice);
+  if (store.get().heavy?.kind === 'space') answerSpace(choice === 'anyway' ? 'anyway' : 'without');
+  else answer?.(choice);
 }
 
 /** A track left out on this device loaded again (its menu's "Load on this phone"). */
@@ -181,6 +280,7 @@ export function loadHere(id: string): void {
   if (!project) return;
   const ids = (remembered()[project.id] ?? []).filter((x) => x !== id);
   remember(project.id, ids);
+  spaceHeld.get(project.id)?.delete(id);
   hold(leftOutOf(project));
   reload?.();
 }

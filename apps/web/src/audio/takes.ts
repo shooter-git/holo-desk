@@ -65,8 +65,16 @@ function read(res: Response): KeptTake | null {
 
 export class Takes {
   private readonly open: () => Promise<Shelf | null>;
-  constructor(open: () => Promise<Shelf | null> = browserShelf) {
+  /** Called when the device's storage is full, before a take is kept again (songs' audio nothing plays goes). */
+  private full: (() => Promise<unknown>) | null;
+  constructor(open: () => Promise<Shelf | null> = browserShelf, full?: () => Promise<unknown>) {
     this.open = open;
+    this.full = full ?? null;
+  }
+
+  /** What makes room when the device's storage is full (app/device-audio.ts). */
+  whenFull(full: () => Promise<unknown>): void {
+    this.full = full;
   }
 
   /** Keep a take's sound and where it goes. Null when this device has nowhere to keep it. */
@@ -74,10 +82,20 @@ export class Takes {
     const shelf = await this.open();
     if (!shelf) return null;
     const take: KeptTake = { ...plan, id: `${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`, kept: now };
+    const put = () => shelf.put(keyOf(take.id), new Response(wav, { headers: about(take) }));
     try {
-      await shelf.put(keyOf(take.id), new Response(wav, { headers: about(take) }));
+      await put();
       return take;
-    } catch {
+    } catch (err) {
+      // (no room: what the device keeps of songs' audio that nothing plays now goes, and once more)
+      if ((err as Error)?.name === 'QuotaExceededError' && this.full)
+        try {
+          await this.full();
+          await put();
+          return take;
+        } catch {
+          // (still no room)
+        }
       // (no room, or storage refused)
       return null;
     }

@@ -91,6 +91,31 @@ describe('which history is kept', () => {
     });
   });
 
+  it('changes not saved yet make room when the device’s storage is full, and are kept after all', async () => {
+    const { state, songs } = edited(7);
+    const unsaved = { ...state, saveState: 'dirty' as const, saved: songs[2] as Project };
+    const shelf = new MemoryShelf();
+    const keep = shelf.keepUnsaved.bind(shelf);
+    let room = false;
+    shelf.keepUnsaved = async (u: Unsaved) => {
+      if (!room) throw new DOMException('full', 'QuotaExceededError');
+      return keep(u);
+    };
+    let made = 0;
+    const keeper = new Keeper(shelf, {
+      delay: 0,
+      full: async () => {
+        made++;
+        room = true;
+      },
+    });
+    keeper.changed(unsaved);
+    await keeper.flush();
+    expect(made).toBe(1);
+    expect(shelf.unsavedItems.has((state.project as Project).id)).toBe(true);
+    expect(await keeper.unsavedSongs()).toEqual([(state.project as Project).id]);
+  });
+
   it('changes not saved yet, with the song they were made on when it’s known, and both come back', async () => {
     const { state, songs } = edited(7);
     const base = songs[2] as Project;

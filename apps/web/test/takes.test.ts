@@ -65,6 +65,41 @@ function rig(answers: (number | null | 'ok')[], open = true) {
 }
 
 describe('takes kept on the device', () => {
+  it('make room when the device’s storage is full, and are kept after all', async () => {
+    const store = shelf();
+    let room = false;
+    let made = 0;
+    const full: Shelf = {
+      ...store,
+      put: async (key, value) => {
+        if (!room) throw new DOMException('full', 'QuotaExceededError');
+        await store.put(key, value);
+      },
+    };
+    const takes = new Takes(async () => full);
+    // (nothing to make room with: not kept, as before)
+    expect(await takes.keep(plan(), wav())).toBeNull();
+    takes.whenFull(async () => {
+      made++;
+      room = true;
+    });
+    expect(await takes.keep(plan(), wav())).not.toBeNull();
+    expect(made).toBe(1);
+    expect(store.size()).toBe(1);
+    // (another refusal isn't the storage being full: nothing to make room for)
+    const refusing = new Takes(
+      async () => ({
+        ...store,
+        put: async () => {
+          throw new Error('refused');
+        },
+      }),
+      async () => void made++,
+    );
+    expect(await refusing.keep(plan(), wav())).toBeNull();
+    expect(made).toBe(1);
+  });
+
   it('come back as they were kept, oldest first, a song’s when one is named', async () => {
     const takes = new Takes(async () => shelf());
     expect(await takes.list()).toEqual([]);

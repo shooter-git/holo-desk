@@ -793,6 +793,29 @@ function wide() {
 }
 
 /**
+ * Settings › Audio's Kept on this device: how much is kept and Clear, whole and inside the dialog, and
+ * what's said under them.
+ */
+function keptFits() {
+  const line = document.querySelector('.kept-here');
+  if (!line) return ['Kept on this device isn’t in Settings › Audio'];
+  const box = (line.closest('.content') ?? document.documentElement).getBoundingClientRect();
+  const row = line.parentElement;
+  const clear = [...(row?.querySelectorAll('button') ?? [])].find((b) => b.textContent.trim() === 'Clear');
+  const out = [];
+  if (!clear) out.push('it has no Clear');
+  if (line.textContent.startsWith('Counting')) out.push('it’s still counting');
+  else if (!/of song audio .*of instruments/.test(line.textContent)) out.push(`it says “${line.textContent}”`);
+  for (const el of [line, clear, row?.nextElementSibling].filter(Boolean)) {
+    const r = el.getBoundingClientRect();
+    const what = el.textContent.trim().slice(0, 30);
+    if (el.scrollWidth > el.clientWidth + 1) out.push(`“${what}” is cut off`);
+    if (r.left < box.left - 1 || r.right > box.right + 1) out.push(`“${what}” runs past the dialog`);
+  }
+  return out;
+}
+
+/**
  * Settings › Agent's Tell me outside HO[LO]: its three choices whole and side by side, and what's said
  * under them, inside the dialog.
  */
@@ -1538,6 +1561,7 @@ const CHECKS = {
   windowClear,
   windowWhole,
   wide,
+  keptFits,
   noticesFit,
   songChoiceFits,
   usageFits,
@@ -2738,6 +2762,21 @@ function views(page, layout, finger) {
         await press(page.getByRole('tab', { name: 'General' }));
         await page.keyboard.press('Escape');
       },
+    ],
+    // Settings › Audio: what this device keeps for HO[LO], and Clear
+    [
+      'Settings › Audio, kept on this device',
+      async () => {
+        await press(control(page, 'Settings'));
+        await press(page.getByRole('tab', { name: 'Audio' }));
+        await page.locator('.kept-here').scrollIntoViewIfNeeded();
+        await page.waitForFunction(() => !document.querySelector('.kept-here')?.textContent.startsWith('Counting'));
+      },
+      async () => {
+        await press(page.getByRole('tab', { name: 'General' }));
+        await page.keyboard.press('Escape');
+      },
+      ['keptFits'],
     ],
   ];
   if (phone) {

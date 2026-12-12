@@ -1148,8 +1148,9 @@ export async function buildApp(
     const found = readdirSync(dir).find((f) => f.startsWith(`${file}.`));
     return found ? join(dir, found) : null;
   };
-  // (a file never changes under its id)
-  const AUDIO_CACHE = 'private, max-age=31536000, immutable';
+  // (a file never changes under its id, but the studio keeps its own copy of each on the device: the
+  // browser's cache would hold another, as big, that nothing clears)
+  const AUDIO_CACHE = 'no-store';
 
   app.get<{ Params: { id: string; file: string } }>('/api/projects/:id/files/:file', async (req, reply) => {
     const path = audioPath(req.params.id, req.params.file);

@@ -86,6 +86,7 @@ import { bounceShelf, holdFile, letFileGo, type SaveWay, saveFile, thisSaveWay }
 // (live.ts imports this module too: neither uses the other while loading, so the cycle is harmless)
 import { type CapturePlan, captured, planCapture, playsLive, takeRegions } from './capture.ts';
 import { comparePlan, type Pass } from './compare.ts';
+import { type SongState, songOpened, songSettled, startDeviceAudio } from './device-audio.ts';
 import { openingSong, songChanged, weighingSong } from './heavy-songs.ts';
 import * as history from './history.ts';
 import {
@@ -1108,6 +1109,8 @@ export function load(project: Project, { discard = false }: { discard?: boolean 
   } catch {
     // remembered next time if storage allows
   }
+  settledSong = null;
+  songOpened(project.id);
   addressNames(project.id);
   comingBack = null;
   engine.stop();
@@ -1120,8 +1123,25 @@ export function load(project: Project, { discard = false }: { discard?: boolean 
   document.title = `${project.title} · HO[LO] Desk`;
   // changes, then takes recorded for this song, that never reached it (a reload, the tab closed, the
   // host away): back now, the takes placed in the song as it is with the changes
-  void bringBack(project, kept, jobs.hold()).finally(sendKeptTakes);
+  void bringBack(project, kept, jobs.hold())
+    .finally(sendKeptTakes)
+    .finally(() => {
+      // (what this device keeps of its audio tended once it's in: device-audio.ts)
+      if (store.get().project?.id !== project.id) return;
+      settledSong = project.id;
+      songSettled();
+    });
 }
+
+/** The song open here once it's in: opened from the host, and what this device kept of it back. */
+let settledSong: string | null = null;
+
+/** What the studio knows of the open song, for what this device keeps of songs' audio (device-audio.ts). */
+const songState: SongState = {
+  versions: () => [saved?.song, ...[...lately.values()].flatMap((l) => [l.before, l.after])],
+  unsaved: () => keeper.unsavedSongs(),
+  settled: (id) => settledSong === id,
+};
 
 export async function openProject(id: string): Promise<void> {
   try {
@@ -1319,9 +1339,6 @@ export async function startup(): Promise<void> {
   void resumeHostBounce();
   void library.refresh();
   warmEngine();
-  // (whether this browser can play recordings from its storage: asked now, never between a tap and
-  // the audio starting)
-  void streamStore.probe();
   void api
     .settings()
     .then((s) => store.set({ middleC: s.middleC }))
@@ -1332,6 +1349,10 @@ export async function startup(): Promise<void> {
   } catch {
     id = null;
   }
+  // (whether this browser can play recordings from its storage: asked now, never between a tap and
+  // the audio starting; then what this device keeps of songs' audio tended, the song about to open's kept)
+  const opening = id;
+  void streamStore.probe().then(() => startDeviceAudio(songState, opening));
   const turn = takeLinkedTurn();
   // the last song and the list are asked for together: a song that's gone costs no second round trip
   const last = id ? api.project(id).catch(() => null) : Promise.resolve(null);

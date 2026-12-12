@@ -106,7 +106,7 @@ import {
 import { PatchStore } from './patch-store.ts';
 import { PatchRenderer, type PatchWorker, patchesWithin, planPatches, recordingOf } from './patches.ts';
 import { streamStore } from './store.ts';
-import { streamKey } from './stream-file.ts';
+import { copyOf, streamKey } from './stream-file.ts';
 import { type StreamChoice, streamShares, streamsClip, streamsOnDevice } from './stream-policy.ts';
 import processorUrl from './worklet/processor.ts?worker&url';
 
@@ -285,6 +285,15 @@ export class AudioEngine {
   private streaming = false;
   /** Clips the engines play from the device's storage, by key: each one's key in the store. */
   private streamSent = new Map<string, string>();
+  /** Clips sent to be played from the device's storage (found or being written), by key: each one's key in the store. */
+  private streamIntent = new Map<string, string>();
+  /**
+   * Clips played from the device's storage until their notes were edited (held now, holdRecording):
+   * each one's file kept open in the store, to be played from again once the edits are gone (restream).
+   */
+  private streamParked = new Map<string, string>();
+  /** Called when the device's storage is full (the app lets go of what nothing wants now: kept-audio.ts). */
+  storageFull: (() => Promise<void>) | null = null;
   private streamFailures: (() => void) | null = null;
   /** Sampler keys the song's tracks play (as of the last graph). */
   private usedSamplers = new Set<string>();
@@ -503,8 +512,16 @@ export class AudioEngine {
     this.clipsSent.clear();
     this.recordings.clear();
     this.compactSent.clear();
-    // (the store keeps the files open: they're handed over again at once)
+    // (the store's files let go of: those played from it again are found again, at once)
+    for (const stored of new Set([
+      ...this.streamSent.values(),
+      ...this.streamIntent.values(),
+      ...this.streamParked.values(),
+    ]))
+      streamStore.release(stored);
     this.streamSent.clear();
+    this.streamIntent.clear();
+    this.streamParked.clear();
     // note edits: the engines have no patches, and the workers' recordings go (perhaps at another
     // rate); those rendered are kept, under keys that say their rate
     this.patchSent.clear();
@@ -991,10 +1008,14 @@ export class AudioEngine {
       this.audioLoaded.delete(key);
       this.recordings.delete(key);
       this.compactSent.delete(key);
-      const stored = this.streamSent.get(key);
-      if (stored) {
-        this.streamSent.delete(key);
-        streamStore.release(stored);
+      const stored = this.streamSent.get(key) ?? this.streamIntent.get(key);
+      this.streamSent.delete(key);
+      this.streamIntent.delete(key);
+      if (stored) streamStore.release(stored);
+      const parked = this.streamParked.get(key);
+      if (parked) {
+        this.streamParked.delete(key);
+        streamStore.release(parked);
       }
       this.post({ type: 'forgetAudio', key });
     }
@@ -1156,16 +1177,9 @@ export class AudioEngine {
     return users;
   }
 
-  /** A clip's key in the store: its song, file, stretch, the rate, the browser, the engine (stream-file.ts). */
+  /** A clip's key in the store: its song, file, stretch, the rate, the engine (stream-file.ts). */
   private storeKey(projectId: string, clip: Pick<AudioClip, 'file' | 'stretch'>, rate: number): string {
-    return streamKey({
-      project: projectId,
-      file: clip.file,
-      stretch: clip.stretch,
-      rate,
-      browser: typeof navigator !== 'undefined' ? navigator.userAgent : '',
-      engine: STUDIO_ENGINE,
-    });
+    return streamKey({ project: projectId, file: clip.file, stretch: clip.stretch, rate, engine: STUDIO_ENGINE });
   }
 
   /**
@@ -1180,21 +1194,32 @@ export class AudioEngine {
     ctx: AudioContext,
   ): void {
     const stored = this.storeKey(project.id, clip, ctx.sampleRate);
+    this.streamIntent.set(key, stored);
     this.clipsComing++;
     this.pendingChanged();
-    void streamStore
-      .ensure(stored, () => audioFiles.frames(project.id, clip, ctx), ctx.sampleRate)
+    const ensure = () => streamStore.ensure(stored, () => audioFiles.frames(project.id, clip, ctx), ctx.sampleRate);
+    void ensure()
+      .catch(async (err: unknown) => {
+        // the device's storage full: what this device keeps that nothing wants now let go of, and once more
+        if ((err as Error)?.name !== 'QuotaExceededError' || !this.storageFull) throw err;
+        await this.storageFull();
+        return ensure();
+      })
       .then((f) => {
         if (this.ctx !== ctx || !this.audioSent.has(key) || !this.streaming) return;
         this.streamSent.set(key, stored);
+        // (held in shared memory before, by an audio thread that held recordings: let go of)
+        this.keptAudio.delete(`${key}@${ctx.sampleRate}`);
         this.post({ type: 'stream', key, file: f.index, frames: f.frames, channels: f.channels });
         this.audioLoaded.add(key);
         if (this.patchBases.has(key)) this.patchesSoon();
       })
       .catch((err: unknown) => {
+        if (this.streamIntent.get(key) === stored) this.streamIntent.delete(key);
         if (this.ctx !== ctx || !this.audioSent.has(key)) return;
         console.warn(`[engine] ${err instanceof Error ? err.message : String(err)}: this recording is held`);
-        this.loadHeld(project, clip, key, false, ctx);
+        // (as a recording is held here: as 16-bit on a phone or a tablet)
+        this.loadHeld(project, clip, key, this.compactRecordings && !this.remote, ctx);
       })
       .finally(() => {
         this.clipsComing--;
@@ -1211,8 +1236,10 @@ export class AudioEngine {
     for (const [key, s] of this.streamSent) {
       if (s !== stored) continue;
       this.streamSent.delete(key);
+      this.streamIntent.delete(key);
       const clip = songClips(project).find((c) => clipKey(c) === key);
-      if (clip && this.audioSent.has(key)) this.loadHeld(project, clip, key, false, ctx);
+      if (clip && this.audioSent.has(key))
+        this.loadHeld(project, clip, key, this.compactRecordings && !this.remote, ctx);
     }
   }
 
@@ -1227,12 +1254,18 @@ export class AudioEngine {
     const clip = songClips(performed(written)).find((c) => clipKey(c) === key);
     if (!clip) return;
     const stored = this.storeKey(written.id, clip, ctx.sampleRate);
-    const job = streamStore.stored(stored);
-    if (!job) return;
+    const parked = this.streamParked.get(key);
+    this.streamParked.delete(key);
+    if (parked && parked !== stored) streamStore.release(parked);
+    // (its file as it was kept open, or found again: the store has it, or makes it from the song's file)
+    const job =
+      streamStore.stored(stored) ??
+      streamStore.ensure(stored, () => audioFiles.frames(written.id, clip, ctx), ctx.sampleRate);
     void job.then(
       (f) => {
         if (this.ctx !== ctx || !this.streaming || this.streamSent.has(key) || this.patchBases.has(key)) return;
         this.streamSent.set(key, stored);
+        this.streamIntent.set(key, stored);
         this.recordings.delete(key);
         this.keptAudio.delete(`${key}@${ctx.sampleRate}`);
         this.post({ type: 'stream', key, file: f.index, frames: f.frames, channels: f.channels });
@@ -1357,7 +1390,13 @@ export class AudioEngine {
         // (held as 16-bit, or played from the device's storage: the engines take these floats in its place)
         if (this.ahead && (this.compactSent.has(key) || this.streamSent.has(key)) && this.audioSent.has(key)) {
           this.compactSent.delete(key);
-          this.streamSent.delete(key);
+          const stored = this.streamSent.get(key);
+          if (stored) {
+            // (its file kept open: played from it again once its notes are as they were: restream)
+            this.streamParked.set(key, stored);
+            this.streamSent.delete(key);
+            this.streamIntent.delete(key);
+          }
           this.recordings.set(key, held);
           this.keptAudio.set(`${key}@${ctx.sampleRate}`, { channels: held });
           this.post({ type: 'audio', key, channels: held });
@@ -1740,6 +1779,40 @@ export class AudioEngine {
   }
   private clipsComing = 0;
   private partsComing = 0;
+
+  /**
+   * What of the song's audio this device plays now (kept-audio.ts keeps it, and lets the rest go):
+   * each clip the engines were sent, loaded or on its way, with its file, its copy in the device's
+   * storage (stream-file.ts copyOf), whether it plays from there, and whether it needs the song's
+   * file itself (a recording whose notes are edited: the notes view and its patches read the file;
+   * a plugin's data); and each Sampler's file on a track that plays. Null until the audio has
+   * started and what this device plays is known (not while a song is weighed, nor while anything
+   * is still on its way).
+   */
+  wantedAudio(): WantedAudio | null {
+    const ctx = this.ctx;
+    const written = this.project;
+    if (!ctx || !written || this.heldBack === 'all' || this.pending > 0) return null;
+    const project = performed(written);
+    const plugin = new Set(pluginClips(project).map(clipKey));
+    const clips: WantedClip[] = [];
+    for (const clip of songClips(project)) {
+      const key = clipKey(clip);
+      if (!this.audioSent.has(key)) continue;
+      clips.push({
+        file: clip.file,
+        copy: copyOf(this.storeKey(written.id, clip, ctx.sampleRate))?.copy ?? null,
+        streamed: this.streamSent.has(key) || this.streamIntent.has(key),
+        needsFile: this.patchBases.has(key) || plugin.has(key),
+      });
+    }
+    for (const t of written.tracks) {
+      if (t.inactive) continue;
+      for (const i of [t.instrument, ...(t.articulations ?? []).map((a) => a.instrument)])
+        if (i.type === 'sample' && i.file) clips.push({ file: i.file, copy: null, streamed: false, needsFile: true });
+    }
+    return { project: written.id, rate: ctx.sampleRate, clips };
+  }
   private pendingListeners = new Set<() => void>();
   onPending(fn: () => void): () => void {
     this.pendingListeners.add(fn);
@@ -2566,3 +2639,26 @@ function atRate(perf: PerformanceManifest, sr: number): PerformanceManifest {
 }
 
 export const engine = new AudioEngine();
+
+/** A clip of the song's audio this device plays now (AudioEngine.wantedAudio). */
+export interface WantedClip {
+  file: string;
+  /** Its copy in the device's storage at this rate (stream-file.ts copyOf), whether or not one is kept. */
+  copy: string | null;
+  /** Played from the device's storage (its copy is what's played). */
+  streamed: boolean;
+  /** The song's file itself is read (the notes view, a Sampler, a plugin's data). */
+  needsFile: boolean;
+}
+
+export interface WantedAudio {
+  project: string;
+  rate: number;
+  clips: WantedClip[];
+}
+
+// a clip held here is read from its copy in the device's storage when one is kept: exactly what
+// decoding its file would give, with no download (Settings › Audio's choice changed, say)
+audioFiles.readCopiesWith((project, clip, rate, shared) =>
+  streamStore.read(streamKey({ project, file: clip.file, stretch: clip.stretch, rate, engine: STUDIO_ENGINE }), shared),
+);

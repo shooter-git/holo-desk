@@ -1,6 +1,7 @@
 import { StreamPool, StreamServer, streamMemory, streamPageFrames } from '@holo/engine';
 import { describe, expect, it } from 'vitest';
 import {
+  copyOf,
   decodeHeader,
   encodeHeader,
   fileBytes,
@@ -12,6 +13,7 @@ import {
   SAMPLE_FLOAT32,
   streamFileName,
   streamKey,
+  unlayPages,
 } from '../src/audio/stream-file.ts';
 import { streamShares, streamsClip, streamsOnDevice } from '../src/audio/stream-policy.ts';
 
@@ -99,12 +101,11 @@ describe('a recording in the device’s storage', () => {
     expect(decodeHeader(odd)).toBeNull();
   });
 
-  it('is named by what its frames depend on: the engine only for a stretched one', async () => {
-    const base = { project: 'prj_a', file: 'aud_b', stretch: 1, rate: 48000, browser: 'Safari/27', engine: 'e1' };
+  it('is named by what its frames depend on: the engine only for a stretched one, never the browser', async () => {
+    const base = { project: 'prj_a', file: 'aud_b', stretch: 1, rate: 48000, engine: 'e1' };
     const key = streamKey(base);
     expect(streamKey({ ...base, engine: 'e2' })).toBe(key);
     expect(streamKey({ ...base, rate: 44100 })).not.toBe(key);
-    expect(streamKey({ ...base, browser: 'Safari/28' })).not.toBe(key);
     expect(streamKey({ ...base, file: 'aud_c' })).not.toBe(key);
     const stretched = streamKey({ ...base, stretch: 1.25 });
     expect(stretched).not.toBe(key);
@@ -114,6 +115,41 @@ describe('a recording in the device’s storage', () => {
     expect(name).toMatch(/^rec-[0-9a-f]{64}\.holostream$/);
     expect(await streamFileName(key)).toBe(name);
     expect(await streamFileName(stretched)).not.toBe(name);
+  });
+
+  it('knows the recording a key names, a key from before (with the browser in it) as well', () => {
+    const base = { project: 'prj_a', file: 'aud_b', stretch: 1, rate: 44100, engine: 'e1' };
+    const key = streamKey(base);
+    const of = copyOf(key);
+    expect(of).toEqual({ project: 'prj_a', file: 'aud_b', copy: 'p65536|prj_a|aud_b|s1|r44100' });
+    // the first version's keys: the same recording, whatever browser wrote it (one with a | in it too)
+    expect(copyOf('v1|p65536|prj_a|aud_b|s1|r44100|Mozilla/5.0 (iPhone) Safari/604.1')?.copy).toBe(of?.copy);
+    expect(copyOf('v1|p65536|prj_a|aud_b|s1|r44100|odd|agent')?.copy).toBe(of?.copy);
+    // another rate, another stretch, another page size: another copy
+    expect(copyOf(streamKey({ ...base, rate: 48000 }))?.copy).not.toBe(of?.copy);
+    expect(copyOf(streamKey({ ...base, stretch: 1.5 }))?.copy).toBe('p65536|prj_a|aud_b|s1.5@e1|r44100');
+    expect(copyOf('v1|p32768|prj_a|aud_b|s1|r44100|Safari')?.copy).not.toBe(of?.copy);
+    // not one of the store's
+    expect(copyOf('k')).toBeNull();
+    expect(copyOf('v2|p65536|prj_a|aud_b|s1|r44100|Safari')).toBeNull();
+    expect(copyOf('k1|p65536|prj_a|aud_b|s1')).toBeNull();
+  });
+
+  it.each([
+    ['stereo', 2, 8192 * 5 + 1234],
+    ['mono', 1, 16384 * 3 + 7],
+    ['exactly whole pages', 2, 8192 * 4],
+  ])('reads back from its pages exactly as it was laid out (%s)', (_name, count, frames) => {
+    const channels = Array.from({ length: count }, (_, c) => noise(frames, c + 7));
+    const file = fileOf(channels, 2);
+    const out = Array.from({ length: count }, () => new Float32Array(frames));
+    const pages = pagesOf(frames, count);
+    // read a few pages at a time, as the store does
+    for (let first = 0; first < pages; first += 3) {
+      const n = Math.min(3, pages - first);
+      unlayPages(new Float32Array(file.buffer.slice(pageAt(first), pageAt(first + n))), first, out);
+    }
+    for (let c = 0; c < count; c++) expect(out[c]).toEqual(channels[c]);
   });
 });
 

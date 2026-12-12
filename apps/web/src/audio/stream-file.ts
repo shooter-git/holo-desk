@@ -27,29 +27,52 @@ export interface StreamHeader {
 }
 
 /**
- * What a recording's frames depend on, as a name: the song and its file, the stretch, the rate it's
- * decoded at, the browser that decodes it (another version may decode it otherwise), the file's
- * format, and for a stretched one the engine (it stretches). Not the engine for a plain recording: an
- * update would have every phone decode every recording again.
+ * The key's own version: it names the same recording in every format the file may be written in, so
+ * a new format (silent pages left out, say) never has a phone take its recordings again.
  */
-export function streamKey(o: {
-  project: string;
-  file: string;
-  stretch: number;
-  rate: number;
-  browser: string;
-  engine: string;
-}): string {
+export const KEY_VERSION = 1;
+
+/**
+ * What a recording's frames depend on, as a name: the song and its file, the stretch, the rate it's
+ * decoded at, and for a stretched one the engine (it stretches). Not the engine for a plain recording
+ * (an update would have every phone decode every recording again), nor the browser: a phone keeps
+ * the frames it decoded through a browser update (they're what it played until then), where the
+ * browser in the name had a phone take every recording of the song again after each update.
+ */
+export function streamKey(o: { project: string; file: string; stretch: number; rate: number; engine: string }): string {
   const plain = Math.abs(o.stretch - 1) < 1e-4;
   return [
-    `v${STREAM_FORMAT}`,
+    `k${KEY_VERSION}`,
     `p${PAGE_BYTES}`,
     o.project,
     o.file,
     plain ? 's1' : `s${o.stretch}@${o.engine}`,
     `r${o.rate}`,
-    o.browser,
   ].join('|');
+}
+
+/** Which recording a copy is of, whatever its key's version: its song, its file, and how it was made. */
+export interface CopyOf {
+  project: string;
+  file: string;
+  /**
+   * The copy itself, as one name: the song, the file, the stretch, the rate and the page size. Two
+   * keys with the same `copy` hold the same frames (an older key's browser left out: see streamKey).
+   */
+  copy: string;
+}
+
+/**
+ * The recording a key names (null: not one of a store's keys). Takes this version's keys and the
+ * first's (`v1|p…|song|file|s…|r…|browser`), whose files a phone still has.
+ */
+export function copyOf(key: string): CopyOf | null {
+  const parts = key.split('|');
+  const [version, page, project, file, stretch, rate] = parts;
+  const known = (version === `k${KEY_VERSION}` && parts.length === 6) || (version === 'v1' && parts.length >= 7);
+  if (!known || !page?.startsWith('p') || !project || !file || !stretch?.startsWith('s') || !rate?.startsWith('r'))
+    return null;
+  return { project, file, copy: [page, project, file, stretch, rate].join('|') };
 }
 
 /** The name the file is kept under: the key's SHA-256 (a key holds characters no file name may). */
@@ -129,4 +152,26 @@ export function layPages(channels: readonly Float32Array[], first: number, out: 
     for (let c = 0; c < count; c++) out.set((channels[c] as Float32Array).subarray(from, to), p * pageFloats + c * pf);
   }
   return Math.max(0, pages);
+}
+
+/**
+ * Whole pages read back from a file (`chunk`, pages `first` on) into a recording's channels, as
+ * layPages laid them out: `out` is as long as the recording (the silence the last page is filled out
+ * with stays behind).
+ */
+export function unlayPages(chunk: Float32Array, first: number, out: readonly Float32Array[]): void {
+  const count = out.length > 1 ? 2 : 1;
+  const pf = streamPageFrames(count);
+  const frames = out[0]?.length ?? 0;
+  const pageFloats = PAGE_BYTES / 4;
+  const pages = Math.floor(chunk.length / pageFloats);
+  for (let p = 0; p < pages; p++) {
+    const from = (first + p) * pf;
+    const n = Math.min(pf, frames - from);
+    if (n <= 0) return;
+    for (let c = 0; c < count; c++) {
+      const at = p * pageFloats + c * pf;
+      (out[c] as Float32Array).set(chunk.subarray(at, at + n), from);
+    }
+  }
 }

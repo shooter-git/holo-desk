@@ -30,7 +30,7 @@ async function bytesOf(url: string): Promise<Uint8Array> {
   const cache = await caches.open(AUDIO).catch(() => null);
   let res = cache ? await cache.match(url) : undefined;
   if (!res) {
-    res = await fetch(url);
+    res = await fetch(url, { cache: 'no-store' });
     if (!res.ok)
       throw new Error(
         res.status === 404 ? 'The recording is missing' : `The recording couldn’t be fetched (${res.status})`,

@@ -1,0 +1,235 @@
+/**
+ * Songs' audio kept on this device, tended as the studio goes (audio/kept-audio.ts decides what
+ * stays): at the start, for songs no longer in use; once the song open here is in and its history
+ * back, for what it no longer plays; after edits, a while after; at once when the device's storage is
+ * full. Nothing to set and nothing to do: a device keeps what the songs in use play, one of each.
+ *
+ * Which songs are in use: the one open here, those open in other tabs (each tab says which it has,
+ * every half minute, in this device's storage: one that hasn't for a minute and a half has closed),
+ * the song opened before (`holo:recent`), and songs whose changes aren't saved yet.
+ */
+import type { Project } from '@holo/session';
+import { engine } from '../audio/engine.ts';
+import { audioFiles } from '../audio/files.ts';
+import { keepPlan } from '../audio/kept-audio.ts';
+import { streamStore } from '../audio/store.ts';
+import { audioRefIds } from './audio-refs.ts';
+import { store } from './store.ts';
+
+const OPEN_PREFIX = 'holo:open:';
+const RECENT = 'holo:recent';
+const BEAT_MS = 30_000;
+const GONE_MS = 90_000;
+/** How long after an edit what the song no longer plays is let go of (ms). */
+const AFTER_EDITS_MS = 30_000;
+
+const tab = Math.random().toString(36).slice(2, 10);
+
+/** What the studio knows of the open song that the store doesn't (actions.ts gives it). */
+export interface SongState {
+  /** The song's other versions this page holds: as the host has it, the agent's batches as they came. */
+  versions(): (Project | null | undefined)[];
+  /** Songs with changes this device keeps that the host doesn't have yet. */
+  unsaved(): Promise<string[]>;
+  /** Whether the song open here is in: opened from the host, and what this device kept of it back. */
+  settled(id: string): boolean;
+}
+
+let state: SongState | null = null;
+let beat: ReturnType<typeof setInterval> | null = null;
+
+function storage(): Storage | null {
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** This tab's song, said for the others to see. */
+function sayOpen(): void {
+  const ls = storage();
+  const id = store.get().project?.id;
+  try {
+    if (id) ls?.setItem(OPEN_PREFIX + tab, JSON.stringify({ song: id, at: Date.now() }));
+    else ls?.removeItem(OPEN_PREFIX + tab);
+  } catch {
+    // (another tab won't know: the song before stays anyway)
+  }
+}
+
+/** The songs other tabs have open now, and how many have each. */
+export function openElsewhere(now = Date.now()): Map<string, number> {
+  const out = new Map<string, number>();
+  const ls = storage();
+  if (!ls) return out;
+  for (let i = 0; i < ls.length; i++) {
+    const k = ls.key(i);
+    if (!k?.startsWith(OPEN_PREFIX) || k === OPEN_PREFIX + tab) continue;
+    try {
+      const v = JSON.parse(ls.getItem(k) ?? '') as { song?: unknown; at?: unknown };
+      if (typeof v.song !== 'string' || typeof v.at !== 'number') continue;
+      if (now - v.at > GONE_MS) {
+        ls.removeItem(k);
+        i--;
+        continue;
+      }
+      out.set(v.song, (out.get(v.song) ?? 0) + 1);
+    } catch {
+      // (not one of ours)
+    }
+  }
+  return out;
+}
+
+/** The songs opened on this device, the latest first. */
+function recent(): string[] {
+  try {
+    const v = JSON.parse(storage()?.getItem(RECENT) ?? '[]') as unknown;
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+/** A song opened here: the others see it, and it's the latest. */
+export function songOpened(id: string): void {
+  try {
+    storage()?.setItem(RECENT, JSON.stringify([id, ...recent().filter((x) => x !== id)].slice(0, 6)));
+  } catch {
+    // (the song before isn't known: what's in use still is)
+  }
+  sayOpen();
+  openRun = true;
+  schedule(0);
+}
+
+/** The song open here is in (actions.ts, once what was kept of it is back). */
+export function songSettled(): void {
+  openRun = true;
+  schedule(0);
+}
+
+let timer: ReturnType<typeof setTimeout> | null = null;
+let due = 0;
+/** Whether the song open here waits to be tended (it wasn't in yet the last time). */
+let openRun = false;
+
+/** Tended in a while (sooner if asked sooner). */
+export function schedule(ms = AFTER_EDITS_MS): void {
+  const at = Date.now() + ms;
+  if (timer && due <= at) return;
+  if (timer) clearTimeout(timer);
+  due = at;
+  timer = setTimeout(() => {
+    timer = null;
+    void tend();
+  }, ms);
+}
+
+/** Each tending after the one before; one waiting is enough (an urgent one always goes). */
+let chain: Promise<unknown> = Promise.resolve();
+let waiting: Promise<number> | null = null;
+/** The song about to open at the studio's start (kept as it is until it's in). */
+let startOpening: string | null = null;
+
+/**
+ * What this device keeps tended now: what goes, by kept-audio.ts. `urgent`: everything the song open
+ * here doesn't play now goes (the device's storage full, or Clear). How much was freed (bytes).
+ */
+export function tend({ urgent = false }: { urgent?: boolean } = {}): Promise<number> {
+  // (not before the studio has started tending: it doesn't know yet what the device can keep)
+  if (!state) return Promise.resolve(0);
+  if (!urgent && waiting) return waiting;
+  const job = chain.then(() => {
+    if (!urgent) waiting = null;
+    return tendNow(urgent);
+  });
+  if (!urgent) waiting = job;
+  chain = job.catch(() => 0);
+  return job;
+}
+
+async function tendNow(urgent: boolean): Promise<number> {
+  const s = store.get();
+  const opening = startOpening;
+  const here = s.project?.id ?? null;
+  const others = openElsewhere();
+  const protect = new Set<string>(others.keys());
+  for (const id of (await state?.unsaved().catch(() => [])) ?? []) protect.add(id);
+  const before = recent().find((id) => id !== here && id !== opening && !others.has(id));
+  // the song open here, finely: once it's in and the engines know what it plays, and only when no
+  // other tab has it too (whose history this one can't see)
+  let open: Parameters<typeof keepPlan>[0]['open'] = null;
+  const wanted = here && !others.has(here) && state?.settled(here) ? engine.wantedAudio() : null;
+  if (here && wanted?.project === here && s.project) {
+    open = {
+      project: here,
+      named: audioRefIds([
+        s.project,
+        ...s.undo.map((x) => x.project),
+        ...s.redo.map((x) => x.project),
+        ...(state?.versions() ?? []),
+      ]),
+      wanted: wanted.clips,
+    };
+    openRun = false;
+  }
+  const [copies, cached, openHere] = await Promise.all([
+    streamStore.files(),
+    audioFiles.cached(),
+    streamStore.openNames(),
+  ]);
+  const plan = keepPlan({
+    now: Date.now(),
+    protect,
+    keep: new Set(before ? [before] : []),
+    open,
+    opening: open ? null : (here ?? opening),
+    urgent,
+    copies,
+    cached,
+  });
+  // (never a file this page has open: the engines may be playing it)
+  const going = plan.copies.filter((n) => !openHere.has(n));
+  const [{ freed }] = await Promise.all([streamStore.forget(going), audioFiles.forgetCached(plan.cached)]);
+  const cachedBytes = cached.filter((c) => plan.cached.includes(c.url)).reduce((sum, c) => sum + (c.bytes || 0), 0);
+  return freed + cachedBytes;
+}
+
+/**
+ * Tending begun, at the studio's start (`opening`: the song about to open, kept as it is): each tab
+ * says which song it has from now on, and the engines' storage full lets go of what nothing plays.
+ */
+export function startDeviceAudio(songState: SongState, opening: string | null): void {
+  state = songState;
+  startOpening = opening;
+  if (beat) return;
+  sayOpen();
+  beat = setInterval(sayOpen, BEAT_MS);
+  if (typeof addEventListener === 'function') {
+    addEventListener('pagehide', () => {
+      try {
+        storage()?.removeItem(OPEN_PREFIX + tab);
+      } catch {
+        // (it goes on its own)
+      }
+    });
+    addEventListener('pageshow', sayOpen);
+  }
+  engine.storageFull = async () => {
+    await tend({ urgent: true });
+  };
+  // the song open here, tended once it's all in (nothing on its way)
+  engine.onPending(() => {
+    if (openRun && engine.pending === 0) schedule(2000);
+  });
+  // edits that may leave a file unnamed: undone past, or a new step clearing what could be redone
+  let was = store.get();
+  store.subscribe(() => {
+    const s = store.get();
+    if (s.undo !== was.undo || s.redo !== was.redo) schedule();
+    was = s;
+  });
+  void tend();
+}

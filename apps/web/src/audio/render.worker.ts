@@ -30,9 +30,11 @@ async function cached(cacheName: string, url: string): Promise<Uint8Array> {
   const cache = await caches.open(cacheName).catch(() => null);
   let res = cache ? await cache.match(url) : undefined;
   if (!res) {
-    res = await fetch(url);
+    res = await fetch(url, { cache: 'no-store' });
     if (!res.ok) throw new Error(`${url}: ${res.status}`);
-    if (cache) await cache.put(url, res.clone()).catch(() => undefined);
+    // (a song's file read for a bounce isn't kept: the device keeps what the song plays, one of each,
+    // and a bounce would otherwise keep a second of every recording: kept-audio.ts)
+    if (cache && cacheName !== AUDIO) await cache.put(url, res.clone()).catch(() => undefined);
   }
   return new Uint8Array(await res.arrayBuffer());
 }

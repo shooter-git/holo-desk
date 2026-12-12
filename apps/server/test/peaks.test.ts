@@ -220,7 +220,8 @@ describe('the peaks of a song’s audio files, from the host', () => {
     const res = await peaks(id);
     expect(res.statusCode).toBe(200);
     expect(res.headers['content-type']).toBe('application/octet-stream');
-    expect(res.headers['cache-control']).toContain('immutable');
+    // (the studio keeps them on the device itself: the browser's cache keeps none)
+    expect(res.headers['cache-control']).toBe('no-store');
     const got = read(new Uint8Array(res.rawPayload));
     expect(got).toMatchObject({ step: PEAK_STEP, rate: 48000, count: 65 });
     expect(got.max).toEqual(studioPeaks(decodeWav(wav).channels, PEAK_STEP).max);

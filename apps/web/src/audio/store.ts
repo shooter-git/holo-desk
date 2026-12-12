@@ -6,7 +6,7 @@
  * another's: the engines know pages by it).
  */
 import type { StreamSpec } from '@holo/engine';
-import type { StoreReply, StoreRequest } from './store.worker.ts';
+import type { KeptFile, StoreReply, StoreRequest } from './store.worker.ts';
 import StoreWorker from './store.worker.ts?worker';
 import { layPages, PAGE_BYTES, pagesOf, SAMPLE_FLOAT32, streamFileName } from './stream-file.ts';
 
@@ -18,6 +18,18 @@ export interface StoredRecording {
   index: number;
   frames: number;
   channels: number;
+  /** The file's name in the store (one written under a key from before has its own). */
+  name: string;
+}
+
+export type { KeptFile };
+
+/** The store's refusal, with its kind: `QuotaExceededError` when the device's storage is full. */
+export class StoreError extends Error {
+  constructor(message: string, kind: string) {
+    super(message);
+    this.name = kind;
+  }
 }
 
 type Request = StoreRequest extends infer R ? (R extends { id: number } ? Omit<R, 'id'> : never) : never;
@@ -90,7 +102,7 @@ class StreamStore {
     const found = await this.call({ type: 'open', index, name, key });
     if ('ok' in found && found.ok && found.frames !== undefined && found.channels !== undefined) {
       this.byIndex.set(index, key);
-      return { index, frames: found.frames, channels: found.channels };
+      return { index, frames: found.frames, channels: found.channels, name: found.name ?? name };
     }
     const channels = await frames();
     const count = Math.min(2, channels.length);
@@ -111,7 +123,7 @@ class StreamStore {
       throw err;
     }
     this.byIndex.set(index, key);
-    return { index, frames: length, channels: count };
+    return { index, frames: length, channels: count, name };
   }
 
   /** A recording no longer played: its file let go of (kept in the store for the next time). */
@@ -136,6 +148,48 @@ class StreamStore {
   /** The recording's file, as `ensure` gave it (one still on its way: undefined). */
   stored(key: string): Promise<StoredRecording> | undefined {
     return this.kept.get(key);
+  }
+
+  /** Every file the store keeps, and whose recording each is (kept-audio.ts decides what goes). */
+  async files(): Promise<KeptFile[]> {
+    if (!this.usable) return [];
+    const r = await this.call({ type: 'list' });
+    return 'ok' in r && r.ok ? (r.files ?? []) : [];
+  }
+
+  /** The names of the files open here now (found or written, and not let go of). */
+  async openNames(): Promise<Set<string>> {
+    const names = new Set<string>();
+    for (const job of this.kept.values()) {
+      const r = await job.catch(() => null);
+      if (r) names.add(r.name);
+    }
+    return names;
+  }
+
+  /**
+   * Files deleted, by name: any open here let go of first (none the engines are playing: the plan
+   * keeps those). How much was freed, and the names that couldn't go (another tab has them open).
+   */
+  async forget(names: readonly string[]): Promise<{ freed: number; kept: string[] }> {
+    if (!names.length || !this.usable) return { freed: 0, kept: [...names] };
+    const going = new Set(names);
+    for (const [key, job] of [...this.kept]) {
+      const r = await job.catch(() => null);
+      if (r && going.has(r.name)) this.release(key);
+    }
+    const r = await this.call({ type: 'forget', names: [...names] });
+    return 'ok' in r && r.ok ? { freed: r.freed ?? 0, kept: r.kept ?? [] } : { freed: 0, kept: [...names] };
+  }
+
+  /**
+   * A recording's frames read whole from its file, as `load` would have decoded them (into shared
+   * memory, `shared`): null when the store has no complete copy of it.
+   */
+  async read(key: string, shared: boolean): Promise<Float32Array[] | null> {
+    if (!this.usable) return null;
+    const r = await this.call({ type: 'read', name: await streamFileName(key), key, shared });
+    return 'ok' in r && r.ok ? (r.audio ?? null) : null;
   }
 
   /** The engines' slots for the store to fill (null: none, the audio stopped or held). */
@@ -197,7 +251,11 @@ class StreamStore {
 
   private async must(msg: Request, transfer: Transferable[] = []): Promise<void> {
     const r = await this.call(msg, transfer);
-    if (!('ok' in r) || !r.ok) throw new Error(`The device’s storage: ${'error' in r ? r.error : 'refused'}`);
+    if (!('ok' in r) || !r.ok)
+      throw new StoreError(
+        `The device’s storage: ${'error' in r ? r.error : 'refused'}`,
+        ('name' in r && r.name) || 'Error',
+      );
   }
 }
 

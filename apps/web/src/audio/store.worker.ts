@@ -11,13 +11,16 @@
  */
 import { StreamServer, type StreamSpec } from '@holo/engine';
 import {
+  copyOf,
   decodeHeader,
   encodeHeader,
   HEADER_BYTES,
   PAGE_BYTES,
   pageAt,
+  pagesOf,
   SAMPLE_FLOAT32,
   type StreamHeader,
+  unlayPages,
 } from './stream-file.ts';
 
 export type StoreRequest =
@@ -29,11 +32,26 @@ export type StoreRequest =
   | { type: 'close'; index: number }
   | { type: 'closeAll' }
   | { type: 'attach'; spec: StreamSpec | null }
-  | { type: 'patience'; ms: number };
+  | { type: 'patience'; ms: number }
+  | { type: 'list'; id: number }
+  | { type: 'forget'; id: number; names: string[] }
+  | { type: 'read'; id: number; name: string; key: string; shared: boolean };
 
 export type StoreReply =
-  | { id: number; ok: true; frames?: number; channels?: number }
-  | { id: number; ok: false; error: string }
+  | {
+      id: number;
+      ok: true;
+      frames?: number;
+      channels?: number;
+      /** A recording's frames read whole (`read`). */
+      audio?: Float32Array[];
+      /** The file opened or finished (a recording found under a key from before has another's name). */
+      name?: string;
+      files?: KeptFile[];
+      freed?: number;
+      kept?: string[];
+    }
+  | { id: number; ok: false; error: string; name?: string }
   | { type: 'failed'; index: number };
 
 const FOLDER = 'holo-recordings';
@@ -165,63 +183,157 @@ async function serve(s: StreamServer, gen: number): Promise<void> {
   }
 }
 
-// ---- writing, and what's kept ----
+// ---- what's kept ----
 
-/** When each file was last used, and its size: what goes first when the store is full. */
-let index: Record<string, { bytes: number; used: number }> | null = null;
+/**
+ * What the store knows of each file, by name: its size, when it was last used and begun, and whose
+ * recording it is (stream-file.ts copyOf). Files from before these were kept (only size and use) are
+ * read for them once (their header says). Another tab's store writes the same index: each change is
+ * put onto the index as it is on the device at that moment, never the whole of a copy held here.
+ */
+export interface KeptEntry {
+  bytes: number;
+  used: number;
+  /** When its writing began (a file begun a moment ago, by this tab or another, is never let go of). */
+  at?: number;
+  project?: string;
+  file?: string;
+  copy?: string;
+  /** Written to the end (absent in an index from before: only finished files were in it). */
+  complete?: boolean;
+}
+
+export interface KeptFile extends KeptEntry {
+  name: string;
+}
+
+/** How long a file begun is left alone, whatever the index says of it (ms). */
+const GRACE = 10 * 60 * 1000;
+
+/** The index as last read and changed here. */
+let index: Record<string, KeptEntry> | null = null;
+/** Changes not yet written (null: the file's gone). */
+const pending = new Map<string, Partial<KeptEntry> | null>();
 let indexDirty: ReturnType<typeof setTimeout> | null = null;
 
-async function loadIndex(): Promise<Record<string, { bytes: number; used: number }>> {
-  if (index) return index;
-  index = {};
+async function readIndex(): Promise<Record<string, KeptEntry>> {
+  let read: Record<string, KeptEntry> = {};
   try {
     const h = await handleOf(INDEX, true);
     try {
       const bytes = new Uint8Array(h.getSize());
       h.read(bytes, { at: 0 });
-      const read = bytes.length ? (JSON.parse(new TextDecoder().decode(bytes)) as unknown) : {};
-      if (read && typeof read === 'object') index = read as Record<string, { bytes: number; used: number }>;
+      const parsed = bytes.length ? (JSON.parse(new TextDecoder().decode(bytes)) as unknown) : {};
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) read = parsed as Record<string, KeptEntry>;
     } finally {
       h.close();
     }
   } catch {
     // (none yet, or unreadable: begun afresh)
   }
+  return read;
+}
+
+/** The index with the changes made here put onto it. */
+function merged(base: Record<string, KeptEntry>): Record<string, KeptEntry> {
+  const out = { ...base };
+  for (const [name, change] of pending) {
+    if (change === null) delete out[name];
+    else out[name] = { bytes: 0, used: 0, ...out[name], ...change };
+  }
+  return out;
+}
+
+async function loadIndex(): Promise<Record<string, KeptEntry>> {
+  if (!index) index = merged(await readIndex());
   return index;
 }
 
-function used(name: string, bytes: number): void {
-  void loadIndex().then((i) => {
-    i[name] = { bytes, used: Date.now() };
-    if (indexDirty) return;
-    indexDirty = setTimeout(() => {
-      indexDirty = null;
-      void saveIndex().then(tidy);
-    }, 2000);
-  });
+function change(name: string, c: Partial<KeptEntry> | null): void {
+  const was = pending.get(name);
+  pending.set(name, c === null ? null : { ...(was ?? {}), ...c });
+  if (index) {
+    if (c === null) delete index[name];
+    else index[name] = { bytes: 0, used: 0, ...index[name], ...c };
+  }
+  if (indexDirty) return;
+  indexDirty = setTimeout(() => {
+    indexDirty = null;
+    void saveIndex().then(tidy);
+  }, 2000);
 }
 
+function used(name: string, bytes: number): void {
+  change(name, { bytes, used: Date.now() });
+}
+
+/** The changes made here written onto the index as the device has it now (another tab's with them). */
 async function saveIndex(): Promise<void> {
-  const i = await loadIndex();
+  if (!pending.size) return;
+  const writing = new Map(pending);
+  pending.clear();
   try {
     const h = await handleOf(INDEX, true);
     try {
-      const bytes = new TextEncoder().encode(JSON.stringify(i));
+      const bytes = new Uint8Array(h.getSize());
+      h.read(bytes, { at: 0 });
+      let base: Record<string, KeptEntry> = {};
+      try {
+        const parsed = bytes.length ? (JSON.parse(new TextDecoder().decode(bytes)) as unknown) : {};
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) base = parsed as Record<string, KeptEntry>;
+      } catch {
+        // (unreadable: written afresh)
+      }
+      for (const [name, c] of writing) {
+        if (c === null) delete base[name];
+        else base[name] = { bytes: 0, used: 0, ...base[name], ...c };
+      }
+      const out = new TextEncoder().encode(JSON.stringify(base));
       h.truncate(0);
-      h.write(bytes, { at: 0 });
+      h.write(out, { at: 0 });
       h.flush();
+      // (what this page knows is what the device has, with what's changed here since)
+      index = merged(base);
     } finally {
       h.close();
     }
   } catch {
-    // (kept in memory: written the next time)
+    // (kept: written the next time)
+    for (const [name, c] of writing) if (!pending.has(name)) pending.set(name, c);
   }
 }
 
+/** A file's header, read without opening it for writing (null: not one of the store's, or not readable now). */
+async function headerOf(name: string): Promise<{ header: StreamHeader | null; modified: number; size: number } | null> {
+  try {
+    const file = await (await (await folder()).getFileHandle(name)).getFile();
+    const header = decodeHeader(new Uint8Array(await file.slice(0, HEADER_BYTES).arrayBuffer()));
+    return { header, modified: file.lastModified, size: file.size };
+  } catch {
+    return null;
+  }
+}
+
+/** What a file whose index entry doesn't say whose it is (from before, or another tab's) holds, from its header. */
+async function learn(name: string, e: KeptEntry | undefined): Promise<void> {
+  const read = await headerOf(name);
+  if (!read) return;
+  const of = read.header ? copyOf(read.header.key) : null;
+  change(name, {
+    bytes: e?.bytes || read.size,
+    used: e?.used || read.modified,
+    at: e?.at ?? read.modified,
+    project: of?.project ?? '',
+    file: of?.file ?? '',
+    copy: of?.copy ?? '',
+    complete: read.header?.complete === true,
+  });
+}
+
 /**
- * The store kept within its room (a quarter of what the browser allows this site, 8 GB at most):
- * the files used longest ago go first, never one that's open. Files the index doesn't know (a
- * writing that never finished) go too.
+ * The index made whole: every file in the folder in it (one another tab wrote, or a writing that never
+ * finished), each one saying whose it is, and none that's gone. A file that never finished and is past
+ * its grace goes.
  */
 async function tidy(): Promise<void> {
   const i = await loadIndex();
@@ -229,44 +341,148 @@ async function tidy(): Promise<void> {
   const dir = await folder();
   const present = new Set<string>();
   for await (const name of (dir as unknown as { keys(): AsyncIterable<string> }).keys()) present.add(name);
+  const now = Date.now();
   for (const name of present) {
-    if (name === INDEX || open.has(name) || i[name]) continue;
-    await dir.removeEntry(name).catch(() => undefined);
+    if (name === INDEX || name === 'probe.bin' || open.has(name)) continue;
+    const e = i[name];
+    if (!e || e.copy === undefined) await learn(name, e);
+    const known = (index ?? i)[name];
+    if (known && known.complete === false && now - (known.at ?? 0) > GRACE) {
+      if (
+        await dir.removeEntry(name).then(
+          () => true,
+          () => false,
+        )
+      )
+        change(name, null);
+    }
   }
-  for (const name of Object.keys(i)) if (!present.has(name)) delete i[name];
-  const quota = (await navigator.storage.estimate().catch(() => ({ quota: 0 }))).quota ?? 0;
-  const room = Math.min(8 * 2 ** 30, Math.max(512 * 2 ** 20, quota / 4));
-  let total = Object.values(i).reduce((sum, e) => sum + e.bytes, 0);
-  const oldest = Object.entries(i).sort((a, b) => a[1].used - b[1].used);
-  for (const [name, e] of oldest) {
-    if (total <= room) break;
-    if (open.has(name)) continue;
-    await dir.removeEntry(name).catch(() => undefined);
-    delete i[name];
-    total -= e.bytes;
-  }
+  for (const name of Object.keys(index ?? i)) if (!present.has(name) && !open.has(name)) change(name, null);
   await saveIndex();
 }
 
-type Opened = { ok: true; frames: number; channels: number } | { ok: false; error: string };
+/** Every file the store keeps, and whose it is (the page decides what goes: kept-audio.ts). */
+async function list(): Promise<KeptFile[]> {
+  await tidy();
+  return Object.entries(await loadIndex()).map(([name, e]) => ({ ...e, name }));
+}
+
+/** Files let go of, by name: closed here first (the page released them), then deleted. How much was freed. */
+async function forget(names: readonly string[]): Promise<{ freed: number; kept: string[] }> {
+  const i = await loadIndex();
+  const dir = await folder();
+  let freed = 0;
+  const kept: string[] = [];
+  for (const name of names) {
+    for (const [n, f] of files)
+      if (f.name === name) {
+        files.delete(n);
+        try {
+          f.handle?.close();
+        } catch {
+          // (closed already)
+        }
+      }
+    const bytes = i[name]?.bytes ?? 0;
+    const gone = await dir.removeEntry(name).then(
+      () => true,
+      (err: unknown) => (err as Error)?.name === 'NotFoundError',
+    );
+    if (gone) {
+      freed += bytes;
+      change(name, null);
+    } else kept.push(name);
+  }
+  await saveIndex();
+  return { freed, kept };
+}
+
+/**
+ * The complete file holding the recording `key` names, whatever key it was written under (one from
+ * before has the browser in its key, and its name from that): null, none here.
+ */
+async function findCopy(name: string, key: string): Promise<string | null> {
+  const want = copyOf(key)?.copy;
+  if (!want) return null;
+  // (files from before, or another tab's, read once for whose they are)
+  for (const [n, e] of Object.entries(await loadIndex())) if (e.copy === undefined) await learn(n, e);
+  const i = await loadIndex();
+  const matches = Object.keys(i)
+    .filter((n) => i[n]?.copy === want && i[n]?.complete !== false)
+    .sort((a, b) => (i[b]?.used ?? 0) - (i[a]?.used ?? 0));
+  if (matches.includes(name)) return name;
+  if (matches[0]) return matches[0];
+  // (one another tab finished a moment ago, its index entry not written yet: by its own name)
+  const read = await headerOf(name);
+  return read?.header?.complete && copyOf(read.header.key)?.copy === want ? name : null;
+}
+
+type Opened = { ok: true; frames: number; channels: number; name: string } | { ok: false; error: string };
 
 async function open(index: number, name: string, key: string): Promise<Opened> {
+  const want = copyOf(key)?.copy;
+  const found = await findCopy(name, key);
+  if (!found || !want) return { ok: false, error: 'not there' };
   let h: FileSystemSyncAccessHandle;
   try {
-    h = await handleOf(name, false);
+    h = await handleOf(found, false);
   } catch (err) {
     return { ok: false, error: (err as Error)?.name ?? 'not there' };
   }
   const head = new Uint8Array(HEADER_BYTES);
   h.read(head, { at: 0 });
   const header = decodeHeader(head);
-  if (!header?.complete || header.key !== key || header.sampleType !== SAMPLE_FLOAT32) {
+  if (!header?.complete || copyOf(header.key)?.copy !== want || header.sampleType !== SAMPLE_FLOAT32) {
     h.close();
     return { ok: false, error: 'not the recording asked for' };
   }
-  files.set(index, { name, key, handle: h, reopening: false, broken: 0, writing: false });
-  used(name, h.getSize());
-  return { ok: true, frames: header.frames, channels: header.channels };
+  files.set(index, { name: found, key, handle: h, reopening: false, broken: 0, writing: false });
+  const of = copyOf(header.key);
+  change(found, { project: of?.project, file: of?.file, copy: want, complete: true });
+  used(found, h.getSize());
+  return { ok: true, frames: header.frames, channels: header.channels, name: found };
+}
+
+/**
+ * A recording's frames read whole from its file (held from the device's storage, as `load` would
+ * have decoded them): into shared memory when asked. Null: no complete copy of it here.
+ */
+async function readAll(name: string, key: string, shared: boolean): Promise<Float32Array[] | null> {
+  const found = await findCopy(name, key);
+  if (!found) return null;
+  // (one this store has open to play from: read through its handle)
+  const mine = [...files.values()].find((f) => f.name === found && f.handle && !f.writing);
+  const h = mine?.handle ?? (await handleOf(found, false));
+  try {
+    const head = new Uint8Array(HEADER_BYTES);
+    h.read(head, { at: 0 });
+    const header = decodeHeader(head);
+    if (!header?.complete || copyOf(header.key)?.copy !== copyOf(key)?.copy) return null;
+    const count = header.channels > 1 ? 2 : 1;
+    const out = Array.from({ length: count }, () =>
+      shared && typeof SharedArrayBuffer !== 'undefined'
+        ? new Float32Array(new SharedArrayBuffer(header.frames * 4))
+        : new Float32Array(header.frames),
+    );
+    const pages = pagesOf(header.frames, count);
+    const chunk = new Uint8Array(Math.min(64, Math.max(1, pages)) * PAGE_BYTES);
+    for (let first = 0; first < pages; first += 64) {
+      const n = Math.min(64, pages - first);
+      const view = chunk.subarray(0, n * PAGE_BYTES);
+      if (h.read(view, { at: pageAt(first) }) !== view.length) throw new Error('short read');
+      unlayPages(new Float32Array(chunk.buffer, 0, (n * PAGE_BYTES) / 4), first, out);
+    }
+    used(found, h.getSize());
+    return out;
+  } finally {
+    if (!mine) h.close();
+  }
+}
+
+/** An error as the page is told it: its message and its kind (the storage full, a file another tab has open). */
+function failed(id: number, err: unknown): StoreReply {
+  const e = err as Error | undefined;
+  return { id, ok: false, error: String(e?.message ?? err), name: e?.name ?? 'Error' };
 }
 
 async function handle(msg: StoreRequest): Promise<void> {
@@ -294,7 +510,7 @@ async function handle(msg: StoreRequest): Promise<void> {
         await (await folder()).removeEntry('probe.bin').catch(() => undefined);
         say({ id: msg.id, ok: true });
       } catch (err) {
-        say({ id: msg.id, ok: false, error: String((err as Error)?.message ?? err) });
+        say(failed(msg.id, err));
       }
       return;
     }
@@ -316,9 +532,20 @@ async function handle(msg: StoreRequest): Promise<void> {
           broken: 0,
           writing: true,
         });
+        const of = copyOf(msg.header.key);
+        const now = Date.now();
+        change(msg.name, {
+          bytes: HEADER_BYTES,
+          used: now,
+          at: now,
+          project: of?.project ?? '',
+          file: of?.file ?? '',
+          copy: of?.copy ?? '',
+          complete: false,
+        });
         say({ id: msg.id, ok: true });
       } catch (err) {
-        say({ id: msg.id, ok: false, error: String((err as Error)?.message ?? err) });
+        say(failed(msg.id, err));
       }
       return;
     }
@@ -330,12 +557,12 @@ async function handle(msg: StoreRequest): Promise<void> {
         let done = 0;
         while (done < bytes.length) {
           const n = f.handle.write(bytes.subarray(done), { at: pageAt(msg.first) + done });
-          if (!(n > 0)) throw new Error('the device’s storage is full');
+          if (!(n > 0)) throw new DOMException('the device’s storage is full', 'QuotaExceededError');
           done += n;
         }
         say({ id: msg.id, ok: true });
       } catch (err) {
-        say({ id: msg.id, ok: false, error: String((err as Error)?.message ?? err) });
+        say(failed(msg.id, err));
       }
       return;
     }
@@ -351,10 +578,11 @@ async function handle(msg: StoreRequest): Promise<void> {
         f.handle.write(encodeHeader({ ...header, complete: true }), { at: 0 });
         f.handle.flush();
         f.writing = false;
+        change(f.name, { complete: true });
         used(f.name, f.handle.getSize());
-        say({ id: msg.id, ok: true });
+        say({ id: msg.id, ok: true, name: f.name });
       } catch (err) {
-        say({ id: msg.id, ok: false, error: String((err as Error)?.message ?? err) });
+        say(failed(msg.id, err));
       }
       return;
     }
@@ -366,7 +594,10 @@ async function handle(msg: StoreRequest): Promise<void> {
       } catch {
         // (closed already)
       }
-      if (f?.writing) await (await folder()).removeEntry(f.name).catch(() => undefined);
+      if (f?.writing) {
+        await (await folder()).removeEntry(f.name).catch(() => undefined);
+        change(f.name, null);
+      }
       return;
     }
     case 'closeAll': {
@@ -378,6 +609,37 @@ async function handle(msg: StoreRequest): Promise<void> {
           // (closed already)
         }
         f.handle = null;
+      }
+      return;
+    }
+    case 'list': {
+      try {
+        say({ id: msg.id, ok: true, files: await list() });
+      } catch (err) {
+        say(failed(msg.id, err));
+      }
+      return;
+    }
+    case 'forget': {
+      try {
+        const { freed, kept } = await forget(msg.names);
+        say({ id: msg.id, ok: true, freed, kept });
+      } catch (err) {
+        say(failed(msg.id, err));
+      }
+      return;
+    }
+    case 'read': {
+      try {
+        const channels = await readAll(msg.name, msg.key, msg.shared);
+        if (!channels) say({ id: msg.id, ok: false, error: 'not there', name: 'NotFoundError' });
+        else
+          (self as unknown as DedicatedWorkerGlobalScope).postMessage(
+            { id: msg.id, ok: true, audio: channels } satisfies StoreReply,
+            channels.filter((c) => !(c.buffer instanceof SharedArrayBuffer)).map((c) => c.buffer as ArrayBuffer),
+          );
+      } catch (err) {
+        say(failed(msg.id, err));
       }
       return;
     }

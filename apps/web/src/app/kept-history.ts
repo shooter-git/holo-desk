@@ -86,6 +86,8 @@ export interface Shelf {
   unsaved(project: string): Promise<Unsaved | undefined>;
   keepUnsaved(unsaved: Unsaved): Promise<void>;
   dropUnsaved(project: string): Promise<void>;
+  /** The songs whose unsaved changes are kept (their audio stays on the device: kept-audio.ts). */
+  unsavedSongs?(): Promise<string[]>;
 }
 
 /** What of the studio's state is kept. */
@@ -205,6 +207,9 @@ type Keep =
   /** Saved, with no history to keep: unsaved changes kept from before go. */
   | { kind: 'saved'; project: string };
 
+/** The song a write keeps unsaved changes of (none: another kind of write). */
+const unsavedOf = (k: Keep): string[] => (k.kind === 'unsaved' ? [k.unsaved.project] : []);
+
 /** Whether two writes would keep the same thing. */
 function sameKeep(a: Keep, b: Keep | undefined): boolean {
   if (!b || a.kind !== b.kind) return false;
@@ -274,6 +279,12 @@ export class Keeper {
     // saved, with no history (the other version was taken, say): changes kept from before go
     const id = s.project?.id;
     return id && this.unsavedKept.has(id) ? { kind: 'saved', project: id } : null;
+  }
+
+  /** The songs whose unsaved changes are kept on this device (their audio stays here: kept-audio.ts). */
+  async unsavedSongs(): Promise<string[]> {
+    const listed = (await this.shelf?.unsavedSongs?.().catch(() => [])) ?? [];
+    return [...new Set([...listed, ...this.unsavedKept, ...[...this.waiting.values()].flatMap(unsavedOf)])];
   }
 
   /** Keep what's waiting now. Resolves once it's kept (or couldn't be). */
@@ -517,6 +528,10 @@ export function browserShelf(): Shelf | null {
     },
     async dropUnsaved(project) {
       await within(await connect(), [UNSAVED], 'readwrite', (s) => s(UNSAVED).delete(project));
+    },
+    async unsavedSongs() {
+      const keys = await within(await connect(), [UNSAVED], 'readonly', (s) => s(UNSAVED).getAllKeys());
+      return (keys as IDBValidKey[]).map(String);
     },
   };
 }

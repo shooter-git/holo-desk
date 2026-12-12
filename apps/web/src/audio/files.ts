@@ -13,6 +13,36 @@ export { clipKey } from '@holo/engine';
 
 export const CACHE = 'holo-audio-v1';
 
+/** A song's file in the device's cache: its download, or its peaks (kept-audio.ts decides what goes). */
+export interface CachedFile {
+  url: string;
+  project: string;
+  file: string;
+  peaks: boolean;
+  /** Its size (0: not known, one kept before sizes were). */
+  bytes: number;
+  /** When it was kept (0: not known). */
+  at: number;
+}
+
+/** The song and file an address in the cache is of (null: not one of a song's files). */
+export function cachedFileOf(url: string): Omit<CachedFile, 'bytes' | 'at'> | null {
+  const u = new URL(url, 'http://x');
+  const m = /^\/api\/projects\/([^/]+)\/files\/([^/]+)$/.exec(u.pathname);
+  if (!m) return null;
+  return {
+    url,
+    project: decodeURIComponent(m[1] as string),
+    file: decodeURIComponent(m[2] as string),
+    peaks: u.searchParams.has('peaks'),
+  };
+}
+
+/** A response kept in the cache, with its size and when (kept-audio.ts reads them). */
+export function keeping(body: BodyInit, bytes: number): Response {
+  return new Response(body, { headers: { 'x-holo-size': String(bytes), 'x-holo-at': String(Date.now()) } });
+}
+
 export interface Peaks {
   /** Frames (at the decoded rate) per peak pair. */
   step: number;
@@ -174,13 +204,85 @@ export class AudioFiles {
   private async bytes(project: string, file: string): Promise<ArrayBuffer> {
     const url = fileUrl(project, file);
     const cache = 'caches' in globalThis ? await caches.open(CACHE).catch(() => null) : null;
-    let res = cache ? await cache.match(url) : undefined;
-    if (!res) {
-      res = await fetch(url);
-      if (!res.ok) throw new Error(`Missing audio file ${file}`);
-      if (cache) await cache.put(url, res.clone()).catch(() => undefined);
+    const res = cache ? await cache.match(url) : undefined;
+    if (res) return res.arrayBuffer();
+    // (the browser's own cache keeps none: this one is the device's copy)
+    const got = await fetch(url, { cache: 'no-store' });
+    if (!got.ok) throw new Error(`Missing audio file ${file}`);
+    const bytes = await got.arrayBuffer();
+    if (cache) await cache.put(url, keeping(bytes.slice(0), bytes.byteLength)).catch(() => undefined);
+    return bytes;
+  }
+
+  /**
+   * How a clip's frames are read from the device's storage, when a copy of them is kept there
+   * (engine.ts: store.ts by the clip's key at that rate): null, none kept.
+   */
+  private copies:
+    | ((
+        project: string,
+        clip: Pick<AudioClip, 'file' | 'stretch'>,
+        rate: number,
+        shared: boolean,
+      ) => Promise<Float32Array[] | null>)
+    | null = null;
+
+  /** Read clips from their copies in the device's storage where there are any (null: never). */
+  readCopiesWith(read: AudioFiles['copies']): void {
+    this.copies = read;
+  }
+
+  /**
+   * A clip's frames from its copy in the device's storage: the frames the decoder gave when it was
+   * written (stretched as it asks), so exactly what decoding the file here would give. One at a time
+   * as decoding goes. Null: no copy kept.
+   */
+  private fromCopy(
+    project: string,
+    clip: Pick<AudioClip, 'file' | 'stretch'>,
+    rate: number,
+    shared: boolean,
+  ): Promise<Float32Array[] | null> {
+    const read = this.copies;
+    if (!read) return Promise.resolve(null);
+    return this.turns.run(
+      () => read(project, clip, rate, shared).catch(() => null),
+      this.sizes.get(clip.file) ?? DECODING_AT_ONCE,
+    );
+  }
+
+  /** Every song's file kept in the device's cache, and its peaks (kept-audio.ts). */
+  async cached(): Promise<CachedFile[]> {
+    if (!('caches' in globalThis)) return [];
+    try {
+      const cache = await caches.open(CACHE);
+      const out: CachedFile[] = [];
+      for (const req of await cache.keys()) {
+        const of = cachedFileOf(req.url);
+        if (!of) continue;
+        const res = await cache.match(req);
+        const h = res?.headers;
+        out.push({
+          ...of,
+          bytes: Number(h?.get('x-holo-size') ?? h?.get('content-length') ?? 0) || 0,
+          at: Number(h?.get('x-holo-at') ?? 0) || 0,
+        });
+      }
+      return out;
+    } catch {
+      return [];
     }
-    return res.arrayBuffer();
+  }
+
+  /** Files and peaks let go of from the device's cache, by address (they're fetched again when asked for). */
+  async forgetCached(urls: readonly string[]): Promise<void> {
+    if (!urls.length || !('caches' in globalThis)) return;
+    try {
+      const cache = await caches.open(CACHE);
+      for (const url of urls) await cache.delete(url);
+    } catch {
+      // (asked again next time)
+    }
   }
 
   /**
@@ -216,7 +318,7 @@ export class AudioFiles {
     if (!res.ok || !body.id) throw new Error(body.error ?? 'The upload failed');
     try {
       const cache = await caches.open(CACHE);
-      await cache.put(fileUrl(project, body.id), new Response(data));
+      await cache.put(fileUrl(project, body.id), keeping(data, data.byteLength));
     } catch {
       // fetched again when needed
     }
@@ -245,7 +347,7 @@ export class AudioFiles {
     if (!res.ok || !body.id) throw new Error(body.error ?? 'The recording couldn’t be saved');
     try {
       const cache = await caches.open(CACHE);
-      await cache.put(fileUrl(project, body.id), new Response(wav));
+      await cache.put(fileUrl(project, body.id), keeping(wav, wav.size));
     } catch {
       // fetched again when needed
     }
@@ -322,6 +424,8 @@ export class AudioFiles {
     ctx: BaseAudioContext,
     shared = false,
   ): Promise<Float32Array[]> {
+    const kept = await this.fromCopy(project, clip, ctx.sampleRate, shared);
+    if (kept) return kept;
     const decoded = await this.decode(project, clip.file, ctx);
     const plain = Math.abs(clip.stretch - 1) < 1e-4;
     const channels = Array.from({ length: Math.min(2, decoded.numberOfChannels) }, (_, c) =>
@@ -362,6 +466,8 @@ export class AudioFiles {
     ctx: BaseAudioContext,
     shared = false,
   ): Promise<Compact> {
+    const kept = await this.fromCopy(project, clip, ctx.sampleRate, false);
+    if (kept) return compactChannels(kept, shared);
     const decoded = await this.decode(project, clip.file, ctx);
     const channels = Array.from({ length: Math.min(2, decoded.numberOfChannels) }, (_, c) => decoded.getChannelData(c));
     if (Math.abs(clip.stretch - 1) < 1e-4) return compactChannels(channels, shared);
@@ -426,7 +532,7 @@ export class AudioFiles {
     const giveUp = new AbortController();
     const timer = setTimeout(() => giveUp.abort(), HOST_PEAKS_MS);
     try {
-      const res = await fetch(hostPeaksUrl(project, file), { signal: giveUp.signal });
+      const res = await fetch(hostPeaksUrl(project, file), { signal: giveUp.signal, cache: 'no-store' });
       return res.ok ? peaksFromBytes(await res.arrayBuffer()) : null;
     } catch {
       return null;
@@ -438,7 +544,8 @@ export class AudioFiles {
   private async keepPeaks(project: string, file: string, peaks: Peaks): Promise<void> {
     if (!('caches' in globalThis)) return;
     try {
-      await (await caches.open(CACHE)).put(peaksUrl(project, file), new Response(peaksToBytes(peaks)));
+      const bytes = peaksToBytes(peaks);
+      await (await caches.open(CACHE)).put(peaksUrl(project, file), keeping(bytes, bytes.byteLength));
     } catch {
       // taken from the file again next time
     }

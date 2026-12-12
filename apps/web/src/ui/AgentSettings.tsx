@@ -44,6 +44,7 @@ import {
   type UsageSum,
   useAgent,
 } from '../app/agent.ts';
+import { IDLE_MS } from '../app/api.ts';
 import { device } from '../app/live.ts';
 import {
   getPush,
@@ -90,7 +91,12 @@ type Step =
   | { kind: 'lapsed' }
   | { kind: 'lost' };
 
-const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
+const message = (err: unknown) =>
+  (err as Error)?.name === 'AbortError'
+    ? 'HO[LO]’s host didn’t answer in time: try again (a device whose storage is full can be slow to reach it)'
+    : err instanceof Error
+      ? err.message
+      : String(err);
 
 /** The model and effort names the harnesses take (sent as `--opt=value`, so nothing that reads as more). */
 const MODEL = /^[A-Za-z0-9][\w.:\-[\]=]{0,79}$/;
@@ -161,7 +167,7 @@ export function AgentSettings() {
   const turnOn = () => {
     if (on || starting) return;
     void doing(async () => {
-      const info = await refreshAgent();
+      const info = await refreshAgent(IDLE_MS);
       if (!info) throw new Error('Can’t reach HO[LO]’s host');
       if (info.allowed) await setSettings({ enabled: true });
       else if (info.pairing) {

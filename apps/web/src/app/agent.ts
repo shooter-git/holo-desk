@@ -1445,7 +1445,7 @@ export async function loadDevices(): Promise<void> {
  */
 export async function startPairing(fresh = false): Promise<boolean> {
   try {
-    await call<{ expires: number }>('POST', '/api/agent/pairing', fresh ? { fresh: true } : {});
+    await call<{ expires: number }>('POST', '/api/agent/pairing', fresh ? { fresh: true } : {}, IDLE_MS);
     return true;
   } catch (err) {
     if (err instanceof AgentError && err.reason === 'no-runner') return false;
@@ -1515,7 +1515,8 @@ async function settle(): Promise<void> {
 
 /** A later device asks to join: an allowed one approves it. */
 export async function askToJoin(name: string): Promise<{ id: string; secret: string; code: string }> {
-  return call('POST', '/api/agent/devices/requests', { name });
+  // (given up once the host says nothing for a while: a device in trouble shows it, never waits for ever)
+  return call('POST', '/api/agent/devices/requests', { name }, IDLE_MS);
 }
 
 /**

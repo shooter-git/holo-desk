@@ -758,7 +758,12 @@ function KeptDetails({ here }: { here: KeptHere }) {
   const lines = [
     `Recordings in the storage: ${here.counts.copies} file${here.counts.copies === 1 ? '' : 's'}${here.counts.writing ? ` (${here.counts.writing} being written)` : ''}${here.unsorted.count ? `, ${here.unsorted.count} whose song can’t be told (${kept(here.unsorted.bytes)})` : ''}`,
     `Downloads in the cache: ${here.counts.downloads} (${kept(here.counts.downloadBytes)})`,
-    `Playing from the storage: ${store.usable ? 'yes' : 'no'}${store.full ? '; it was full as the studio started' : ''}`,
+    `Playing from the storage: ${store.usable ? 'yes' : 'no'}${store.full ? '; it was full as the studio started' : ''}${store.noRoom ? '; no new copies until room is made' : ''}`,
+    ...(store.restarted || store.lost
+      ? [
+          `The storage’s connection: started again ${store.restarted} time${store.restarted === 1 ? '' : 's'}${store.lost ? ', and it still doesn’t answer' : ''}`,
+        ]
+      : []),
     last
       ? `Last tidied ${ago(last.at)}${last.urgent ? ' (urgent)' : ''}${last.open ? '' : ', the open song not yet'}: ${last.copies} recording${last.copies === 1 ? '' : 's'} and ${last.downloads} download${last.downloads === 1 ? '' : 's'} let go of (${kept(last.freed)})${last.couldnt ? `, ${last.couldnt} couldn’t be` : ''}`
       : 'Not tidied yet',

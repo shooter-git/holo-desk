@@ -197,15 +197,47 @@ async function tendNow(urgent: boolean): Promise<number> {
   });
   // (never a file this page has open: the engines may be playing it)
   const going = plan.copies.filter((n) => !openHere.has(n));
-  const [{ freed }] = await Promise.all([streamStore.forget(going), audioFiles.forgetCached(plan.cached)]);
+  const [{ freed, kept }] = await Promise.all([streamStore.forget(going), audioFiles.forgetCached(plan.cached)]);
   const cachedBytes = cached.filter((c) => plan.cached.includes(c.url)).reduce((sum, c) => sum + (c.bytes || 0), 0);
+  lastTend = {
+    at: Date.now(),
+    urgent,
+    open: open !== null,
+    copies: going.length - kept.length,
+    couldnt: kept.length,
+    downloads: plan.cached.length,
+    freed: freed + cachedBytes,
+  };
   return freed + cachedBytes;
+}
+
+/** The last tending: when, how, and what went (Settings › Audio's details). */
+export interface LastTend {
+  at: number;
+  urgent: boolean;
+  /** Whether the open song was tended finely (known what it plays). */
+  open: boolean;
+  copies: number;
+  /** Copies that couldn't be deleted (another tab has them open, or the browser refused). */
+  couldnt: number;
+  downloads: number;
+  freed: number;
+}
+export let lastTend: LastTend | null = null;
+
+/** Whether this device plays recordings from its storage, and whether it was full as the studio started. */
+export function storeState(): { usable: boolean; full: boolean; troubles: string[] } {
+  return { usable: streamStore.usable, full: streamStore.fullAtStart, troubles: streamStore.troubles };
 }
 
 /** What this device keeps for HO[LO] (Settings › Audio): song audio by song, the largest first, and all it keeps. */
 export interface KeptHere {
   songs: { id: string; bytes: number }[];
   songBytes: number;
+  /** Copies whose song can't be told (their header unreadable): how many, how big. */
+  unsorted: { count: number; bytes: number };
+  /** What's kept, counted: the store's files, the cache's downloads (Settings › Audio's details). */
+  counts: { copies: number; writing: number; downloads: number; downloadBytes: number };
   /** Everything this site keeps on the device, as the browser says (null: it doesn't say). */
   allBytes: number | null;
 }
@@ -228,11 +260,30 @@ async function usage(): Promise<number | null> {
 export async function keptHere(): Promise<KeptHere> {
   const [copies, cached, all] = await Promise.all([streamStore.files(), audioFiles.cached(), usage()]);
   const by = new Map<string, number>();
-  for (const c of copies) if (c.project) by.set(c.project, (by.get(c.project) ?? 0) + (c.bytes || 0));
+  const unsorted = { count: 0, bytes: 0 };
+  for (const c of copies) {
+    if (c.project) by.set(c.project, (by.get(c.project) ?? 0) + (c.bytes || 0));
+    else {
+      unsorted.count++;
+      unsorted.bytes += c.bytes || 0;
+    }
+  }
+  const downloads = cached.filter((c) => !c.peaks);
   for (const c of cached) by.set(c.project, (by.get(c.project) ?? 0) + (c.bytes || 0));
   const songs = [...by].map(([id, bytes]) => ({ id, bytes })).sort((a, b) => b.bytes - a.bytes);
   const songBytes = songs.reduce((n, x) => n + x.bytes, 0);
-  return { songs, songBytes, allBytes: all === null ? null : Math.max(all, songBytes) };
+  return {
+    songs,
+    songBytes,
+    unsorted,
+    counts: {
+      copies: copies.length,
+      writing: copies.filter((c) => c.complete === false).length,
+      downloads: downloads.length,
+      downloadBytes: downloads.reduce((n, c) => n + (c.bytes || 0), 0),
+    },
+    allBytes: all === null ? null : Math.max(all, songBytes + unsorted.bytes),
+  };
 }
 
 /**

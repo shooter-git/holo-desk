@@ -17,7 +17,7 @@ import {
   setStreamFrom,
 } from '../app/actions.ts';
 import { api, type Creation, type ProjectRow } from '../app/api.ts';
-import { clearHere, type KeptHere, keptHere } from '../app/device-audio.ts';
+import { clearHere, type KeptHere, keptHere, lastTend, storeState } from '../app/device-audio.ts';
 import { diskSize } from '../app/disk-size.ts';
 import { useHostDevices } from '../app/host-devices.ts';
 import { KEY_COMMANDS } from '../app/keys.ts';
@@ -671,6 +671,7 @@ function KeptOnDevice() {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [count, setCount] = useState(0);
+  const [details, setDetails] = useState(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `count` is why it's counted again (after Clear)
   useEffect(() => {
     let live = true;
@@ -711,11 +712,14 @@ function KeptOnDevice() {
         <div className="hstack" style={{ alignItems: 'baseline', flexWrap: 'wrap', gap: 8 }}>
           <span className="kept-here">
             {here
-              ? `${kept(here.songBytes)} of song audio${named.length ? ` (${named.join('; ')}${songs.length > 3 ? '…' : ''})` : ''}${here.allBytes !== null ? ` · ${kept(here.allBytes)} in all, instruments too` : ''}`
+              ? `${kept(here.songBytes)} of song audio${named.length ? ` (${named.join('; ')}${songs.length > 3 ? '…' : ''})` : ''}${here.unsorted.count ? ` · ${kept(here.unsorted.bytes)} of older recordings` : ''}${here.allBytes !== null ? ` · ${kept(here.allBytes)} in all, instruments too` : ''}`
               : 'Counting…'}
           </span>
           <button type="button" className="btn ghost" disabled={!here} onClick={() => setAsking(true)}>
             Clear
+          </button>
+          <button type="button" className="btn ghost" aria-expanded={details} onClick={() => setDetails((d) => !d)}>
+            Details
           </button>
         </div>
       ) : (
@@ -734,12 +738,33 @@ function KeptOnDevice() {
           </div>
         </div>
       )}
+      {details && here && <KeptDetails here={here} />}
       <span className="muted">
         Recordings and instruments are kept here so songs open quickly. Only the songs in use keep them (the open one,
         those open in other tabs, the one before), one copy of each file, and the rest goes on its own.
       </span>
     </>
   );
+}
+
+/** What's kept, counted, and what went wrong reaching it lately: for a device whose numbers look wrong. */
+function KeptDetails({ here }: { here: KeptHere }) {
+  const store = storeState();
+  const last = lastTend;
+  const ago = (at: number) => {
+    const s = Math.round((Date.now() - at) / 1000);
+    return s < 90 ? `${s} s ago` : `${Math.round(s / 60)} min ago`;
+  };
+  const lines = [
+    `Recordings in the storage: ${here.counts.copies} file${here.counts.copies === 1 ? '' : 's'}${here.counts.writing ? ` (${here.counts.writing} being written)` : ''}${here.unsorted.count ? `, ${here.unsorted.count} whose song can’t be told (${kept(here.unsorted.bytes)})` : ''}`,
+    `Downloads in the cache: ${here.counts.downloads} (${kept(here.counts.downloadBytes)})`,
+    `Playing from the storage: ${store.usable ? 'yes' : 'no'}${store.full ? '; it was full as the studio started' : ''}`,
+    last
+      ? `Last tidied ${ago(last.at)}${last.urgent ? ' (urgent)' : ''}${last.open ? '' : ', the open song not yet'}: ${last.copies} recording${last.copies === 1 ? '' : 's'} and ${last.downloads} download${last.downloads === 1 ? '' : 's'} let go of (${kept(last.freed)})${last.couldnt ? `, ${last.couldnt} couldn’t be` : ''}`
+      : 'Not tidied yet',
+    ...store.troubles.map((t) => `Trouble ${t}`),
+  ];
+  return <pre className="kept-details mono muted">{lines.join('\n')}</pre>;
 }
 
 function RoundTrip() {

@@ -230,8 +230,12 @@ describe('what a device keeps of songs’ audio', () => {
     expect(other.copies).toEqual(['rec-prj_old-aud_9-44100']);
   });
 
-  it('leaves a file whose song isn’t known alone', () => {
-    const plan = keepPlan(base({ urgent: true, copies: [copy('', 'aud_1', 44100, { project: '' })] }));
-    expect(plan.copies).toEqual([]);
+  it('leaves a file whose song can’t be told alone, unless it’s urgent', () => {
+    const unknown = copy('', 'aud_1', 44100, { project: '', name: 'rec-unknown' });
+    expect(keepPlan(base({ copies: [unknown] })).copies).toEqual([]);
+    expect(keepPlan(base({ urgent: true, copies: [unknown] })).copies).toEqual(['rec-unknown']);
+    // (one being written: never)
+    const writing = { ...unknown, complete: false, at: NOW - 1000 };
+    expect(keepPlan(base({ urgent: true, copies: [writing] })).copies).toEqual([]);
   });
 });

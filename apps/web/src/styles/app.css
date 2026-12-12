@@ -15654,3 +15654,12 @@ html:not([data-layout="desktop"]) .scan-tools {
 .plugin-window.panel.stage-layout .plugin-about .muted {
   color: var(--ink-2);
 }
+
+/* Settings › Audio, Kept on this device › Details: what's kept, counted, and what went wrong reaching it */
+.kept-details {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.5;
+}

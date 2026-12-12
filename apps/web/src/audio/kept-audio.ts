@@ -80,8 +80,14 @@ export function keepPlan(input: KeepInput): KeepPlan {
   // the song open here: by file
   const mine = new Map<string, { copies: KeptFile[]; download: CachedFile | null; peaks: CachedFile | null }>();
   for (const c of input.copies) {
-    // (one whose song isn't known: left alone; one being written: always)
-    if (!c.project || writing(c)) continue;
+    // (one being written: always left alone)
+    if (writing(c)) continue;
+    // one whose song can't be told (its header unreadable): left alone, unless it's urgent (the device
+    // full, or Clear): a copy is never the only one of anything, the host has its song's file
+    if (!c.project) {
+      if (urgent) dropCopy(c);
+      continue;
+    }
     if (open && c.project === open.project && !input.protect.has(c.project)) {
       const f = mine.get(c.file ?? '') ?? { copies: [], download: null, peaks: null };
       f.copies.push(c);

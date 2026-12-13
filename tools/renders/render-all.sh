@@ -18,7 +18,7 @@ scenes() {
 }
 scenes instruments trumpet sax
 scenes synths poly-dark poly-silver poly-light poly-black mono-synth fm-synth drum-machine
-scenes keys grand-piano upright-piano ep-tine ep-reed ep-clav organ accordion marimba vibraphone
+scenes keys grand-piano upright-piano ep-tine ep-grand ep-reed ep-clav organ accordion marimba vibraphone
 scenes strings violin cello double-bass erhu guitar bass electric-guitar harp
 scenes winds flute clarinet oboe bassoon ocarina harmonium pipes
 scenes brass french-horn trombone tuba mic

@@ -17,6 +17,8 @@ describe('pictureFor', () => {
       ['Marimba (Rubber Mallets)', 'marimba_rubber', 'marimba'],
       ['Vibraphone (Bowed)', 'vibes_bowed', 'vibraphone'],
       ['Honky-tonk Upright', 'honky-tonk', 'upright-piano'],
+      ['Yamaha CP80 Electric Grand', 'cp80', 'electric-grand'],
+      ['Stage Piano Layer (CP80 and Upright)', 'stage-layer', 'electric-grand'],
       ['Electric Guitar (Distorted)', 'distorted', 'electric-guitar'],
       ['Gendèr Barung (Pelog)', 'gender-barung-pelog', 'gamelan'],
       ['Kenong (Slendro, Damped)', 'kenong-slendro-damped', 'bonang'],

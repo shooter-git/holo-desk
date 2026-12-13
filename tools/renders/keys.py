@@ -1105,6 +1105,83 @@ def organ():
     camera((2.6, -5.6, 2.9), (0.0, -0.45, 0.48), lens=56)
 
 
+def bezier(p0, p1, p2, p3, n=16):
+    """Points along a cubic curve from p0 to p3, its pulls p1 and p2."""
+    out = []
+    for k in range(n + 1):
+        t = k / n
+        a, b, c, d = (1 - t) ** 3, 3 * (1 - t) ** 2 * t, 3 * (1 - t) * t * t, t ** 3
+        out.append((a * p0[0] + b * p1[0] + c * p2[0] + d * p3[0], a * p0[1] + b * p1[1] + c * p2[1] + d * p3[1]))
+    return out
+
+
+def ep_grand():
+    """An electric grand: strings with pickups in a short grand's case, in two parts that lift apart for
+    the road, laid out from measured photos of a real 88-key stage model (its case 1.42 m wide, 1.04
+    deep at the bass, 0.60 at the treble, its keys 0.73 m up). The keyboard case below, black tolex
+    with aluminium trim, its 88 keys from A between end blocks; on it the harp case, its flat lid
+    seamed across, long on the bass side and curving round to its tail; on the harp case's face over
+    the keys, a recessed panel of knobs at the left and an aluminium strip along its foot. Four splayed
+    chrome legs with thin braces up to the case, and the sustain pedal on the floor under the keys on
+    its cable. The outline and the panel are our own; no name."""
+    tol = I.tolex('#101010')
+    lid = I.tolex('#141414')
+    alu = mat('trim', srgb('#c4c7ca'), metallic=1.0, rough=0.3)
+    panel = mat('panel', srgb('#0b0b0c'), rough=0.55)
+    rubber = mat('rubber', srgb('#151515'), rough=0.8)
+    W, F = 1.42, -0.30
+    ZB, ZK, ZT = 0.60, 0.70, 0.905
+    # the case's outline from above: square at the front and the treble side, the bentside curving back
+    # to the tail at the bass side
+    edge = [(-W / 2, F), (W / 2, F), (W / 2, F + 0.60)]
+    edge += bezier((W / 2, F + 0.60), (0.40, F + 0.63), (0.02, F + 0.98), (-0.44, F + 1.04))[1:]
+    # (the tail: a quarter round from the bentside's end to the bass side)
+    edge += [(-0.44 - 0.27 * math.sin(R(t)), F + 0.86 + 0.18 * math.cos(R(t))) for t in range(10, 91, 10)]
+    # the keyboard case: its bottom shell the whole outline, its keys and their end blocks at the front
+    outline(edge, ZB, ZK, tol, 'keyboard case', bevel=0.012)
+    box((W - 0.004, 0.006, 0.014), (0, F - 0.002, ZB + 0.03), m=alu)
+    keyboard(-0.611, F + 0.035, ZK + 0.012, 1.222, 52, I.IVORY, I.EBONY, start='A', depth=0.16)
+    box((1.222, 0.012, 0.01), (0, F + 0.2, ZK + 0.024), m=mat('felt', srgb('#7a1420'), rough=0.9))
+    for s in (-1, 1):
+        box((W / 2 - 0.613, 0.24, 0.07), (s * (W / 2 + 0.613) / 2, F + 0.12, ZK + 0.035), m=tol, bevel=0.01)
+    # the power switch, square in the bass end block
+    box((0.05, 0.05, 0.004), (-(W / 2 + 0.613) / 2, F + 0.06, ZK + 0.071), m=panel, bevel=0.002)
+    box((0.022, 0.03, 0.008), (-(W / 2 + 0.613) / 2, F + 0.06, ZK + 0.074), m=I.BLACK, bevel=0.002)
+    # aluminium strips along the seam between the two cases, down each side
+    for s, d in ((-1, 0.86), (1, 0.60)):
+        box((0.004, d, 0.014), (s * (W / 2 + 0.002), F + d / 2, ZK), m=alu)
+    # the harp case on it, from behind the keys to the tail, its face over their ends
+    harp = [(x, max(y, F + 0.19)) for x, y in edge]
+    outline(harp, ZK, ZT, tol, 'harp case', bevel=0.012)
+    outline(harp, ZT - 0.002, ZT + 0.012, lid, 'lid', bevel=0.008, inset=0.004)
+    box((W - 0.06, 0.004, 0.003), (0, F + 0.55, ZT + 0.013), m=mat('lid seam', srgb('#060606'), rough=0.6))
+    # its face: an aluminium strip along its foot, a recessed panel of knobs and two jacks at the left
+    box((W - 0.01, 0.006, 0.018), (0, F + 0.187, ZK + 0.06), m=alu, bevel=0.002)
+    box((0.42, 0.008, 0.07), (-0.38, F + 0.188, ZK + 0.13), m=panel, bevel=0.004)
+    for k in range(6):
+        x = -0.54 + 0.055 * k + (0.03 if k >= 4 else 0)
+        cyl(0.011, 0.016, (x, F + 0.18, ZK + 0.128), (R(90), 0, 0), alu, verts=32)
+        cyl(0.004, 0.003, (x, F + 0.171, ZK + 0.132), (R(90), 0, 0), mat('mark', srgb('#222222'), rough=0.4), verts=12)
+    for x in (-0.24, -0.215):
+        cyl(0.006, 0.006, (x, F + 0.183, ZK + 0.128), (R(90), 0, 0), I.BLACK, verts=24)
+    # four chrome legs splayed out from under the ends, thin braces from their feet up to the case
+    feet = []
+    for sx in (-1, 1):
+        for top, foot in (((sx * 0.62, F + 0.12, ZB), (sx * 0.68, F - 0.03, 0.0)),
+                          ((sx * 0.62, F + 0.62, ZB), (sx * 0.68, F + 0.80, 0.0))):
+            stand_leg(top, foot, 0.012, I.CHROME, rubber)
+            feet.append(foot)
+            rod((foot[0] * 0.98, foot[1], 0.03), (sx * 0.3, F + 0.38, ZB), 0.0035, I.CHROME)
+    # the sustain pedal under the keys, its cable back along the floor and up to the case
+    sustain_pedal(0.06, F - 0.03, None, I.BLACK, cable=((0.2, F + 0.35, 0.004), (0.24, F + 0.4, ZB - 0.002)))
+    T = (0, F + 0.4, 0.5)
+    studio(T, key=380, spread=0.95)
+    card((-1.5, -1.6, 1.0), (0, 0, 0.8), 1.5, 1.0, 1.6, fade=1.2)
+    # (the low card kept clear of the floor, or its edge shows in the floor's shadow)
+    card((-1.0, -0.8, 0.75), (0, 0, 0.45), 0.6, 1.0, 2.5, fade=0.3)
+    camera((1.8, -2.65, 1.75), (0.0, 0.06, 0.45), lens=43)
+
+
 SCENES = {
     'upright-piano': upright_piano,
     'accordion': accordion,
@@ -1112,6 +1189,7 @@ SCENES = {
     'vibraphone': vibraphone,
     'grand-piano': grand_piano,
     'ep-tine': ep_tine,
+    'ep-grand': ep_grand,
     'ep-reed': ep_reed,
     'ep-clav': ep_clav,
     'organ': organ,

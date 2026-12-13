@@ -15,6 +15,9 @@ const COLORS = ['#a6ecff', '#ffc56b'];
 const H = 150;
 const FREQS = Float64Array.from({ length: 240 }, (_, i) => 20 * 1000 ** (i / 239));
 
+/** The room one side's four bands want across. */
+const SIDE_ROOM = 440;
+
 interface Props {
   target: string;
   plugin: Plugin;
@@ -24,6 +27,11 @@ interface Props {
 }
 
 export function PassiveEqView({ target, plugin, width, phone, knob }: Props) {
+  // its two sides side by side where each has room for its four bands (a band's Cut/Out/Boost and Shelf/Bell
+  // toggles with their names want about 105 px), one under the other where they haven't (a tablet), and a
+  // side's bands two to a row where even one side hasn't (a phone)
+  const stacked = phone || width < SIDE_ROOM * 2 + 14;
+  const pairs = phone || width < SIDE_ROOM;
   const ref = useRef<HTMLCanvasElement>(null);
   const params = plugin.params;
   const v = (id: string) => paramValue('passiveeq', params, id);
@@ -172,7 +180,7 @@ export function PassiveEqView({ target, plugin, width, phone, knob }: Props) {
           ))}
         </div>
       </div>
-      <div className={`passive-sides${phone ? ' stacked' : ''}`}>
+      <div className={`passive-sides${stacked ? ' stacked' : ''}${pairs ? ' pairs' : ''}`}>
         {side('l', 0)}
         {side('r', 1)}
       </div>

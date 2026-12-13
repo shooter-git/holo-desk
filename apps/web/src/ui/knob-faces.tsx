@@ -51,8 +51,12 @@ const capOf = (r: number, kind: keyof typeof RENDERS) => (r * RENDERS[kind].cap)
 
 export type KnobStyle = 'line' | 'console' | 'xs' | 'skirt' | 'plate' | 'chicken' | 'alu';
 
-/** A plugin window's panel, for the knobs and settings in it: its skin and its knob (none outside a window). */
-export const PanelContext = createContext<{ skin: string; knob: KnobStyle } | null>(null);
+/**
+ * A plugin window's panel, for the knobs and settings in it: its skin and its knob (none outside a window);
+ * `tight` in a narrow column (an EQ's band), where a choice of many is a readout rather than a rotary with
+ * its names printed round it.
+ */
+export const PanelContext = createContext<{ skin: string; knob: KnobStyle; tight?: boolean } | null>(null);
 
 export interface FaceProps {
   /** The knob's diameter; the picture is `size + 18` across, for its scale. */

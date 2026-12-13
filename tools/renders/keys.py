@@ -859,7 +859,9 @@ def ep_tine():
     stage model (its case 1.14 m wide, 0.56 deep, its keys 0.74 m up): a black tolex case, its keys
     from E across the front between the end blocks, a brushed name rail with no name and two knobs at
     its left, the flat lid over the harp behind, a metal trim under the lid's edge; the sustain pedal on
-    the floor in front, its rod rising to the case."""
+    the floor under the case, its foot plate reaching toward the player under the keys, its rod rising
+    plumb from its heel into the sustain cup in the case's back half; the two cross bars from a collar
+    low on each back leg up to their knob in the case's centre hole."""
     tol = I.tolex('#0f0f0f')
     lidm = I.tolex('#121212')
     alu = mat('rail', srgb('#c9ccd0'), metallic=1.0, rough=0.28)
@@ -883,11 +885,19 @@ def ep_tine():
     # the flat lid over the harp, its edge rounded, a metal trim under it
     box((W + 0.006, 0.405, 0.075), (0, 0.08, ZB + 0.197), m=lidm, bevel=0.018)
     box((W - 0.02, 0.006, 0.012), (0, -0.121, ZB + 0.165), m=alu, bevel=0.002)
-    # four chrome legs splayed a little, the pedal in front and its rod
+    # four chrome legs splayed a little; the pedal under the case, its rod straight up from its heel
     for sx in (-1, 1):
         for sy in (-1, 1):
             stand_leg((sx * 0.5, sy * 0.2, ZB), (sx * 0.55, sy * 0.25, 0.0), 0.0115, I.CHROME, rubber)
-    sustain_pedal(-0.06, -0.42, (-0.04, -0.06, ZB), I.BLACK, rod_m=I.CHROME)
+    # the cross bars: from a collar low on each back leg up to the brace knob in the case's centre hole
+    cyl(0.02, 0.016, (0.0, 0.0, ZB - 0.008), m=I.CHROME, verts=32)
+    for sx in (-1, 1):
+        top, foot = Vector((sx * 0.5, 0.2, ZB)), Vector((sx * 0.55, 0.25, 0.0))
+        at = foot + (top - foot) * (0.12 / ZB)
+        cyl(0.0165, 0.022, tuple(at), m=I.CHROME, verts=24)
+        rod(tuple(at), (sx * 0.012, 0.004, ZB - 0.016), 0.0045, I.CHROME)
+    px, py = -0.04, 0.01
+    sustain_pedal(px, py, (px, py + 0.11, ZB), I.BLACK, rod_m=I.CHROME)
     T = (0, 0, 0.5)
     studio(T, key=360, spread=0.8)
     card((-1.4, -1.4, 0.9), (0, 0, 0.75), 1.4, 1.0, 1.6, fade=1.2)

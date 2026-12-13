@@ -6895,7 +6895,8 @@ html[data-layout="phone-landscape"] .tray {
 
 .kit-pad-grid {
   display: grid;
-  grid-auto-rows: 56px;
+  /* (a row as tall as its longest name, on as many lines as it takes) */
+  grid-auto-rows: minmax(56px, auto);
   align-content: start;
   gap: 6px;
   min-width: 0;
@@ -6905,7 +6906,6 @@ html[data-layout="phone-landscape"] .tray {
 }
 
 .kit-pads.phone .kit-pad-grid {
-  /* (a row as tall as its longest name: two lines on a phone's narrow pads) */
   grid-auto-rows: minmax(52px, auto);
 }
 
@@ -6950,19 +6950,11 @@ html[data-layout="phone-landscape"] .tray {
   color: var(--text);
 }
 
+/* a pad's name, whole: a long one takes more lines rather than being cut (a word wider than the pad,
+   alone, broken inside it) */
 .kit-pad-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* a phone's pads are narrow: a long name takes two lines rather than being cut */
-.plugin-window.sheet .kit-pad-name {
-  display: -webkit-box;
-  white-space: normal;
   line-height: 1.15;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  overflow-wrap: break-word;
 }
 
 .kit-pad-tags {
@@ -7684,8 +7676,12 @@ html[data-layout="phone-landscape"] .tray {
   min-width: 0;
 }
 
+/* (a band's name on one line where the window has the room, which it's made to have where the screen
+   does; on two where it doesn't, rather than over the next band) */
 .eq-band > .label {
-  white-space: nowrap;
+  max-width: 100%;
+  text-align: center;
+  overflow-wrap: break-word;
 }
 
 /* (a cut's switch stands where the other bands have their gain, as tall as a knob with its value,
@@ -7743,10 +7739,12 @@ html[data-layout="phone-landscape"] .tray {
   box-shadow: 0 0 8px rgb(var(--cycle-rgb) / 0.5);
 }
 
-/* a plugin's name in its window's header gives way first */
+/* a plugin's name in its window's header gives way first (made smaller, then on more lines: ui/name-fit.ts);
+   cut only at its sides, never at its top or foot (a comma's tail, an accent) */
 .plugin-window header .name {
   min-width: 0;
-  overflow: hidden;
+  overflow-x: clip;
+  overflow-y: visible;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -7809,11 +7807,13 @@ html[data-layout="phone-landscape"] .tray {
   cursor: grabbing;
 }
 
+/* the track a window is on, whole: a long name takes more lines, at the right */
 .plugin-window header .owner-name {
-  max-width: 120px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  flex: 0 1 auto;
+  max-width: 140px;
+  line-height: 1.2;
+  text-align: right;
+  overflow-wrap: break-word;
 }
 
 /* a dynamics plugin's display: its transfer curve, then its meter, falling from the top */
@@ -7958,8 +7958,10 @@ html[data-layout="phone-landscape"] .tray {
 .studio-band-name {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
-  white-space: nowrap;
+  max-width: 100%;
+  overflow-wrap: break-word;
 }
 
 .studio-dot {
@@ -11942,7 +11944,7 @@ html:not([data-layout="desktop"]) .scan-tools {
   grid-template-columns: 1fr;
 }
 /* (on a phone, two bands a row: a band's Cut/Out/Boost needs its room) */
-.passive-sides.stacked .passive-bands {
+.passive-sides.pairs .passive-bands {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   row-gap: 14px;
 }
@@ -12465,6 +12467,12 @@ html:not([data-layout="desktop"]) .scan-tools {
   text-overflow: ellipsis;
   white-space: nowrap;
   text-align: left;
+}
+
+/* (in a band's narrow column, as wide as its words) */
+.eq-band .plate-readout {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .pills {
@@ -13491,9 +13499,10 @@ html:not([data-layout="desktop"]) .scan-tools {
   display: flex;
   align-items: center;
   gap: 12px;
-  height: 36px;
+  /* (as tall as a long track's name on two lines needs) */
+  min-height: 36px;
   margin-top: 10px;
-  padding: 0 14px;
+  padding: 5px 14px;
   border-top: 1px solid rgba(0, 0, 0, 0.6);
   color: #c9ced4;
   font-size: 11px;
@@ -13530,10 +13539,14 @@ html:not([data-layout="desktop"]) .scan-tools {
 }
 
 .pro-owner {
+  min-width: 0;
   color: #9aa1a8;
+  line-height: 1.25;
+  overflow-wrap: break-word;
 }
 
 .pro-mark {
+  flex: none;
   margin-left: auto;
   color: #959ca4;
   font: 800 9px var(--font);
@@ -13876,15 +13889,49 @@ html:not([data-layout="desktop"]) .scan-tools {
 
 .pl-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: center;
   gap: 8px;
 }
 
+/* a control as wide as it is (a row of keys, a long label), never squeezed under the next one: where a
+   row hasn't the room the window is made wider (ui/Mixer.tsx measures it), and where the screen hasn't
+   either, the row takes another line */
 .pl-cell {
   display: flex;
+  flex-shrink: 0;
   justify-content: center;
   min-width: 70px;
+  max-width: 100%;
+}
+
+/* sections side by side where they fit, the next one onto a line of its own where they don't, rather
+   than squeezed into each other */
+.pl-secs:not(.pl-grid) {
+  flex-wrap: wrap;
+}
+
+.pl-secs:not(.pl-grid) > .pl-sec {
+  min-width: fit-content;
+}
+
+/* (measured as the face would be with all the room it wants: every row and section on one line, every
+   band's name too) */
+:is(.pl-layout, .eq-strip)[data-measuring] {
+  width: max-content;
+}
+
+[data-measuring] :is(.pl-secs, .pl-row) {
+  flex-wrap: nowrap;
+}
+
+[data-measuring] .pl-cell {
+  max-width: none;
+}
+
+[data-measuring] :is(.eq-band > .label, .studio-band-name) {
+  white-space: nowrap;
 }
 
 .pl-cell.dim {
@@ -15040,63 +15087,49 @@ html:not([data-layout="desktop"]) .scan-tools {
   cursor: default;
 }
 
-/* a long name on the stage's header, smaller rather than cut */
+/* the stage's name on one line: where it doesn't fit, the room left of it gives way, then it gets
+   smaller, then it takes more lines (ui/name-fit.ts), never cut */
 .plugin-window.panel.stage-layout header .name {
   min-width: 0;
-  overflow: hidden;
+  overflow-x: clip;
+  overflow-y: visible;
   white-space: nowrap;
 }
 
-.plugin-window.panel.stage-layout header .name.long {
-  display: block;
-  font-size: 20px;
-  text-overflow: ellipsis;
-}
-
-.plugin-window.panel.stage-layout header .name.long small {
-  display: block;
-  margin-bottom: 4px;
-}
-
-.plugin-window.panel.stage-layout header .name.longer {
-  font-size: 15px;
-}
-
-/* on a phone the stage's header is narrow: the name sits at the left, smaller, and takes two lines
-   rather than being cut; the buttons keep their place at the right */
+/* on a phone the stage's header is narrow: the name sits at the left, smaller; the buttons keep their
+   place at the right */
 .plugin-window.sheet.panel.stage-layout header {
   height: auto;
   min-height: 64px;
   padding: 10px 8px 10px 18px;
 }
 
-.plugin-window.sheet.panel.stage-layout header .name,
-.plugin-window.sheet.panel.stage-layout header .name.long,
-.plugin-window.sheet.panel.stage-layout header .name.longer {
-  display: -webkit-box;
-  overflow: hidden;
+.plugin-window.sheet.panel.stage-layout header .name {
+  align-items: flex-start;
   font-size: 20px;
   line-height: 1.15;
   letter-spacing: 0.04em;
   text-align: left;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-}
-
-.plugin-window.sheet.panel.stage-layout header .name.long {
-  font-size: 17px;
-}
-
-.plugin-window.sheet.panel.stage-layout header .name.longer {
-  font-size: 15px;
 }
 
 .plugin-window.sheet.panel.stage-layout header .name small {
-  display: block;
-  margin-bottom: 3px;
+  margin-bottom: 1px;
   letter-spacing: 0.2em;
+}
+
+/* a window's name that doesn't fit one line even made smaller (ui/name-fit.ts): on as many as it takes,
+   broken between its words (a word wider than the line, alone, broken inside it), its lines kept even;
+   the header as tall as they need */
+.plugin-window header[data-wrap] {
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.plugin-window header[data-wrap] > .name[data-wrap] {
+  line-height: 1.12;
+  text-overflow: clip;
+  overflow-wrap: break-word;
+  text-wrap: balance;
 }
 
 /* a kit's pages on a phone: a row of their own under the header */
@@ -15197,22 +15230,6 @@ html:not([data-layout="desktop"]) .scan-tools {
   .eq-strip {
     flex-direction: column;
   }
-
-  .pl-row {
-    flex-wrap: wrap;
-  }
-}
-
-/* a phone on its side (and narrow windows): a plugin's sections side by side where they fit, the next
-   one onto a line of its own where it doesn't, rather than squeezed into each other */
-@media (max-width: 900px) {
-  .pl-secs:not(.pl-grid) {
-    flex-wrap: wrap;
-  }
-
-  .pl-secs:not(.pl-grid) > .pl-sec {
-    min-width: fit-content;
-  }
 }
 
 /* a phone: an organ's preset keys over its drawbars rather than beside them, the drawbars a little closer */
@@ -15288,14 +15305,16 @@ html:not([data-layout="desktop"]) .scan-tools {
     0 0 9px rgba(var(--lamp-rgb), 0.3);
 }
 
-/* a plugin's presets in its header: the one it's on in a dark window, the one before and after */
+/* a plugin's presets in its header: the one it's on in a dark window, the one before and after; the side
+   chain on a line of its own where the two don't fit one */
 .pro-toolbar {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 6px 10px;
   min-height: 40px;
-  padding: 0 12px 0 14px;
+  padding: 7px 12px 7px 14px;
   border-bottom: 1px solid rgba(0, 0, 0, 0.45);
   background: rgba(0, 0, 0, 0.14);
   box-shadow: 0 1px 0 rgba(255, 255, 255, 0.04);
@@ -15308,11 +15327,23 @@ html:not([data-layout="desktop"]) .scan-tools {
 }
 
 .pro-toolbar .sidechain-btn {
-  flex: none;
-  max-width: 190px;
-  height: 26px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  min-height: 26px;
+  padding-block: 3px;
   margin-left: auto;
   font-size: 11.5px;
+}
+
+/* (what it listens to, whole: a long name takes another line) */
+.pro-toolbar .sidechain-btn .grow {
+  overflow: visible;
+  line-height: 1.15;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 
 .preset-box {
@@ -15335,10 +15366,10 @@ html:not([data-layout="desktop"]) .scan-tools {
   display: flex;
   align-items: center;
   gap: 6px;
-  width: 190px;
-  min-width: 0;
-  height: 26px;
-  padding: 0 9px;
+  /* (as wide as its name, never narrower than this) */
+  min-width: 190px;
+  min-height: 26px;
+  padding: 3px 9px;
   border: 1px solid rgba(0, 0, 0, 0.7);
   border-radius: 3px;
   color: rgb(var(--lamp-light-rgb, 232, 220, 196));
@@ -15351,10 +15382,11 @@ html:not([data-layout="desktop"]) .scan-tools {
   cursor: pointer;
 }
 
+/* (a name longer than the toolbar has room for takes another line rather than being cut) */
 .preset-box-name .grow {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  line-height: 1.15;
+  overflow-wrap: break-word;
 }
 
 .preset-box-name.custom {
@@ -15379,7 +15411,7 @@ html:not([data-layout="desktop"]) .scan-tools {
   }
 
   .preset-box-name {
-    width: 120px;
+    min-width: 120px;
   }
 }
 
@@ -15538,12 +15570,6 @@ html:not([data-layout="desktop"]) .scan-tools {
   }
 
   /* a preset's name takes the toolbar's room, and the side chain a line of its own when there's none left */
-  .pro-toolbar {
-    flex-wrap: wrap;
-    row-gap: 6px;
-    padding-block: 6px;
-  }
-
   .preset-box {
     flex: 1 1 auto;
   }
@@ -15602,12 +15628,10 @@ html:not([data-layout="desktop"]) .scan-tools {
   }
 }
 
-/* a small phone's pads, four to a row as a kit's pads are laid out: their names a little smaller, on up to
-   three lines */
+/* a small phone's pads, four to a row as a kit's pads are laid out: their names a little smaller */
 @media (max-width: 360px) {
   .plugin-window.sheet .kit-pad-name {
     font-size: 12px;
-    -webkit-line-clamp: 3;
   }
 }
 

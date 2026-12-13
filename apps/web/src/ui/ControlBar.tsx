@@ -22,6 +22,7 @@ import {
   Piano,
   Play,
   Rewind,
+  Rows3,
   Settings,
   SkipBack,
   SlidersVertical,
@@ -45,7 +46,7 @@ import {
   toggleRecord,
 } from '../app/actions.ts';
 import { barSign, useAgent } from '../app/agent.ts';
-import { isPhone, useLayout } from '../app/layout.ts';
+import { editorFills, isPhone, useLayout } from '../app/layout.ts';
 import { closeBar, openBar, openSettings, store, useApp, useShow } from '../app/store.ts';
 import { companion } from '../audio/companion.ts';
 import { engine } from '../audio/engine.ts';
@@ -66,7 +67,7 @@ import { UndoRedo } from './UndoRedo.tsx';
 import { ViewMenu } from './ViewMenu.tsx';
 
 /** Where the bar is too narrow for the full display: the position shortens and the time goes (the CSS hides the rest). */
-const NARROW_BAR = '(max-width: 900px), (max-width: 1100px) and (pointer: coarse)';
+const NARROW_BAR = '(max-width: 950px), (max-width: 1100px) and (pointer: coarse)';
 /** The least time between two readings of the position display, and of the DSP load (ms). */
 const LCD_EVERY = 1000 / 30 - 2;
 const DSP_EVERY = 100;
@@ -731,6 +732,8 @@ export function ControlBar() {
   const phone = isPhone(layout);
   const title = useApp((s) => s.project?.title ?? '');
   const editor = useApp((s) => s.editor);
+  // the tracks are on screen, on their own or over the editor: everywhere but where the editor fills the window
+  const tracksShown = useApp((s) => !editorFills(layout, s.editor, s.editorFull));
   const inspector = useApp((s) => s.inspector);
   const library = useApp((s) => s.library);
   const typing = useApp((s) => s.typing);
@@ -854,6 +857,21 @@ export function ControlBar() {
           </button>
         </div>
         <div className="seg">
+          {/* the tracks on their own: whatever editor is open closes. Where the editor fills the window,
+              it's how the tracks come back; with the editor under them it's lit too, since they show.
+              (Each of the three is lit while what it opens is on screen.) */}
+          <button
+            type="button"
+            className={`btn icon${tracksShown ? ' on' : ''}`}
+            title={
+              editor === null ? 'Tracks' : `Tracks on their own: closes the ${editor === 'mixer' ? 'Mixer' : 'editor'}`
+            }
+            aria-label="Tracks"
+            aria-pressed={tracksShown}
+            onClick={() => store.set({ editor: null })}
+          >
+            <Rows3 />
+          </button>
           <button
             type="button"
             className={`btn icon${editor === 'piano' ? ' on' : ''}`}

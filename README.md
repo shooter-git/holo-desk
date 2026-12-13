@@ -38,7 +38,8 @@ played, and undo anything. That's the picture at the top of this page: above the
 sections (Intro, Theme) and its chords, and the cellos and the bass are kept together under one header, a
 **track stack**. Press <kbd>F</kbd> (or the button at the end of the editor's bar) and the Piano Roll has the
 window to itself, the tracks out of sight; the Score and the Mixer do the same, and <kbd>F</kbd> again brings the
-tracks back.
+tracks back under it. The control bar's **Tracks** button, beside Piano Roll and Mixer, gives the tracks the
+window to themselves.
 
 You don't have to click notes in. Plug in a MIDI keyboard or drum pads and play, type on your computer's
 keyboard, or tap the keys and pads on a touch screen, and record what you played with a metronome and a

@@ -992,7 +992,9 @@ a.btn {
     display: none;
   }
 }
-@media (max-width: 1100px) {
+/* (from here down the sides take only the room they need, and the display isn't kept in the middle:
+   a centered display left the title a letter or two just above here) */
+@media (max-width: 1210px) {
   .app:not(.phone) .control-bar {
     grid-template-columns: auto auto auto;
     justify-content: space-between;
@@ -1004,8 +1006,26 @@ a.btn {
     display: none;
   }
 }
-@media (max-width: 900px) {
+/* where the song's name would be cut to a letter or two, the Songs button stands in for it, and the
+   name beside it is HO[LO] alone */
+@media (max-width: 1070px) {
+  .app:not(.phone) .control-bar .cb-songs {
+    display: inline-flex;
+  }
+  .app:not(.phone) .control-bar .brand .title,
+  .app:not(.phone) .control-bar .wordmark .desk {
+    display: none;
+  }
+}
+@media (max-width: 1000px) {
   .app:not(.phone) .control-bar .cb-metro {
+    display: none;
+  }
+}
+/* View is in Settings too (as on a phone): on a tablet its button gives way where the display would
+   reach the buttons beside it (a window under 760 px is laid out as a tablet held upright, below) */
+@media (max-width: 940px) and (pointer: coarse) {
+  .app:not(.phone) .control-bar .cb-view {
     display: none;
   }
 }
@@ -1048,8 +1068,10 @@ a.btn {
     display: none;
   }
 }
-@media (max-width: 1100px) and (pointer: coarse) {
+@media (max-width: 1230px) and (pointer: coarse) {
   .app:not(.phone) .control-bar {
+    grid-template-columns: auto auto auto;
+    justify-content: space-between;
     --control: 34px;
     gap: 8px;
   }
@@ -1061,9 +1083,26 @@ a.btn {
     display: none;
   }
 }
-/* a tablet held upright: the name is HO[LO] alone, View is in Settings (as on a phone), and the
-   display's cells sit closer, so the display doesn't run under the buttons beside it */
-@media (max-width: 860px) and (pointer: coarse) {
+/* narrower still, the groups sit closer (after the gaps set above, mouse and touch), and on a tablet
+   the transport's buttons are no wider than a finger needs */
+@media (max-width: 800px), (max-width: 900px) and (pointer: coarse) {
+  .app:not(.phone) .control-bar,
+  .app:not(.phone) .control-bar .left,
+  .app:not(.phone) .control-bar .right {
+    gap: 4px;
+  }
+  .app:not(.phone) .control-bar .cb-center {
+    gap: 6px;
+  }
+}
+@media (max-width: 800px) and (pointer: coarse) {
+  .app:not(.phone) .control-bar .transport .btn {
+    width: 36px;
+  }
+}
+/* a tablet held upright (and a window as narrow): the name is HO[LO] alone, View is in Settings (as on
+   a phone), and the display's cells sit closer, so the display doesn't run under the buttons beside it */
+@media (max-width: 860px) and (pointer: coarse), (max-width: 760px) {
   .app:not(.phone) .control-bar .wordmark .desk,
   .app:not(.phone) .control-bar .cb-view {
     display: none;
@@ -1071,6 +1110,16 @@ a.btn {
   .app:not(.phone) .control-bar .lcd > div,
   .app:not(.phone) .control-bar .lcd > .cell {
     padding: 0 8px;
+  }
+}
+/* (a small tablet held upright: the transport's buttons as wide as the bar's others, the display's cells closer) */
+@media (max-width: 760px) and (pointer: coarse) {
+  .app:not(.phone) .control-bar .transport .btn {
+    width: 34px;
+  }
+  .app:not(.phone) .control-bar .lcd > div,
+  .app:not(.phone) .control-bar .lcd > .cell {
+    padding: 0 5px;
   }
 }
 

@@ -31,8 +31,6 @@ interface Open {
 let open: Open | null = null;
 /** What had the keyboard when the menu opened: it gets it back when the menu closes. */
 let opener: Element | null = null;
-/** The button the menu opened under: pressed again, it closes the menu (and doesn't open it again). */
-let anchor: Element | null = null;
 const listeners = new Set<() => void>();
 const emit = () => {
   for (const l of listeners) l();
@@ -41,21 +39,19 @@ const emit = () => {
 export function openMenu(x: number, y: number, items: MenuEntry[]): void {
   if (!open) opener = document.activeElement;
   open = { x, y, items };
-  anchor = null;
   emit();
 }
 
-/** Open a menu under an element (a button that was clicked). */
+/** Open a menu under an element (a button that was clicked: pressed again, it closes the menu). */
 export function openMenuAt(el: Element, items: MenuEntry[]): void {
   const r = el.getBoundingClientRect();
   openMenu(r.left, r.bottom + 4, items);
-  anchor = el;
 }
 
 /**
- * The click that ends a press is let go by: the press closed the menu from its own button. A
- * finger's tap clicks whatever is under it once the menu has gone, which is that button, and its
- * click would open the menu again. (A mouse's press doesn't click there, so the next press, or a
+ * The click that ends a press is let go by: the press closed the menu from beside it, or from its
+ * own button. A finger's tap clicks whatever is under it once the menu has gone, which would press
+ * that control (or open the menu again from its button). (A mouse's press doesn't click there, so the next press, or a
  * moment, ends the wait.) The same for a finger held until a menu opened under it: let go, its click
  * would press the item it's on.
  */
@@ -79,7 +75,6 @@ export function swallowClick(): void {
 export function closeMenu(): void {
   if (!open) return;
   open = null;
-  anchor = null;
   emit();
   const back = opener;
   opener = null;
@@ -121,13 +116,13 @@ export function MenuHost() {
     if (!state) return;
     const down = (e: PointerEvent) => {
       if (!ref.current || ref.current.contains(e.target as Node)) return;
-      // a press outside closes the menu and goes no further: the control under it isn't pressed as well
+      // a press outside closes the menu and goes no further: the control under it isn't pressed as well.
+      // Stopping the press isn't enough: a finger's tap clicks whatever is under it once the menu has
+      // gone (on a phone a tap beside a menu opened About from the logo), so its click goes too. That
+      // takes in the menu's own button, whose second press closes the menu and doesn't open it again
       e.preventDefault();
       e.stopPropagation();
-      // (and on the menu's own button it's a toggle's second press: it closes the menu, and that's all)
-      const r = anchor?.getBoundingClientRect();
-      if (r && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom)
-        swallowClick();
+      swallowClick();
       closeMenu();
     };
     const key = (e: KeyboardEvent) => {

@@ -57,6 +57,7 @@ import {
 import {
   type CSSProperties,
   memo,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   useCallback,
   useContext,
@@ -93,9 +94,10 @@ import {
 import { FROZEN_INPUT, useFreezeKind, usePlaysRender } from '../app/freeze-actions.ts';
 import { isPhone, useLayout } from '../app/layout.ts';
 import { measureMatch, setMatch } from '../app/match-eq.ts';
-import { beginLevel, endLevel, level, muteStack, soloStack, stackState } from '../app/stack-actions.ts';
+import { beginLevel, endLevel, level, muteStack, renameStack, soloStack, stackState } from '../app/stack-actions.ts';
 import { store, useApp } from '../app/store.ts';
 import { trackRows } from '../app/track-rows.ts';
+import { selectedTracks, selectTrackRange, toggleTrack } from '../app/track-selection.ts';
 import { engine } from '../audio/engine.ts';
 import { library, libraryLookup, type PackSummary, samplerKnobDefs } from '../audio/samples.ts';
 import { commentLine } from './Comments.tsx';
@@ -112,7 +114,7 @@ import {
   StudioEqView,
 } from './FxViews.tsx';
 import { prepare, useFrame, useSize } from './frame.ts';
-import { isMenuPress } from './gesture.ts';
+import { isMenuPress, MAC } from './gesture.ts';
 import { useHold } from './hold.ts';
 import {
   Drawbars,
@@ -168,6 +170,8 @@ import {
   instrumentLabel,
   instrumentMenu,
   MONITOR_TITLE,
+  openStackMenu,
+  openTrackMenu,
   PowerChip,
   toggleMonitor,
 } from './Tracks.tsx';
@@ -281,6 +285,9 @@ interface StripProps {
 
 const NO_BUSES: Bus[] = [];
 
+/** A strip's controls: a tap on one plays its part, and leaves the tracks selected alone while several are picked. */
+const STRIP_CONTROLS = 'input, select, textarea, button, [role="slider"], .slot';
+
 /** The song's buses as the mixer shows them (bus-order.ts): the same list while neither they nor their order change. */
 function useShownBuses(): Bus[] {
   const buses = useApp((s) => s.project?.buses ?? NO_BUSES);
@@ -366,8 +373,10 @@ export const Strip = memo(function Strip({
   // in the mixer, a track's or a bus's strip's name is its handle: drag it (a finger holds it first) to move it
   const nameBar = useRef<HTMLDivElement>(null);
   useNoScrollWhileDragging(nameBar);
-  // (a finger on a bus's name: its long press opens the menu itself, so the browser's menu event for it opens nothing)
+  // (a finger on a track's or a bus's name: its long press opens the menu itself, so the browser's menu event for it opens nothing)
   const fingerDown = useRef(false);
+  // (what pressed the strip last: a finger's long press elsewhere on it is a fader's or a knob's, not its menu)
+  const pointer = useRef('');
   // a track's or a bus's name, double-clicked, is typed over where it stands (Stereo Out keeps its own)
   const [renaming, setRenaming] = useState(false);
   const canceled = useRef(false);
@@ -402,6 +411,15 @@ export const Strip = memo(function Strip({
       { label: 'Rename…', onSelect: () => setRenaming(true) },
     ]);
   };
+  // a track's menu (a right-click on its strip, or a finger held on its name): its header's own
+  // (Tracks.tsx), moving it along the strips. One of several selected keeps them: it's for them all
+  const trackMenu = (x: number, y: number) => {
+    if (kind !== 'track' || !track) return;
+    if (!selectedTracks().includes(id)) selectTrack(id);
+    openTrackMenu(track, x, y, { rename: () => setRenaming(true), across: !row });
+  };
+  // (whether a finger held on the name opened the menu: its lift is no tap on the strip then)
+  const heldMenu = useRef(false);
   // the strip's parts: a strip stands them in a column, a row lays them side by side
   const sections = (
     <>
@@ -849,7 +867,7 @@ export const Strip = memo(function Strip({
         movable && kind === 'bus'
           ? `${name}: drag to move the bus, double-click to rename, right-click or hold for more`
           : movable
-            ? `${name}: drag to move the track, double-click to rename`
+            ? `${name}: drag to move the track, double-click to rename, right-click or hold for more`
             : kind === 'master'
               ? name
               : `${name}: double-click to rename`
@@ -865,7 +883,8 @@ export const Strip = memo(function Strip({
         const mixer = strip?.parentElement;
         if (!strip || !mixer) return;
         const bus = kind === 'bus';
-        if (bus && e.pointerType === 'touch') fingerDown.current = true;
+        const finger = e.pointerType === 'touch';
+        if (finger) fingerDown.current = true;
         // (whether a finger held still opened the menu: the click its lift makes would press an item under it)
         let held = false;
         pressToReorder(e, {
@@ -887,28 +906,36 @@ export const Strip = memo(function Strip({
                   mixer.scrollLeft += d;
                 },
               },
+          // (a finger held still lifts it and opens its menu: dragging on moves it and closes the menu)
+          onHold: (ev: PointerEvent) => {
+            held = true;
+            heldMenu.current = true;
+            if (bus) busMenu(ev.clientX, ev.clientY);
+            else trackMenu(ev.clientX, ev.clientY);
+          },
+          onEnd: (ev?: PointerEvent) => {
+            fingerDown.current = false;
+            if (ev && held) swallowClick();
+          },
           ...(bus
-            ? {
-                // (a finger held still lifts it and opens its menu: dragging on moves it and closes the menu)
-                onHold: (ev: PointerEvent) => {
-                  held = true;
-                  busMenu(ev.clientX, ev.clientY);
+            ? { onDrop: (index: number) => moveBus(id, index) }
+            : {
+                // (a mouse drags the track alone; a finger's hold keeps the tracks selected with it, for its menu)
+                onLift: () => {
+                  if (!finger || !selectedTracks().includes(id)) selectTrack(id);
                 },
-                onEnd: (ev?: PointerEvent) => {
-                  fingerDown.current = false;
-                  if (ev && held) swallowClick();
-                },
-                onDrop: (index: number) => moveBus(id, index),
-              }
-            : { onLift: () => selectTrack(id), onDrop: (index: number) => moveShownTrack(id, index) }),
+                onDrop: (index: number) => moveShownTrack(id, index),
+              }),
         });
       }}
-      // a finger's long press is the drag here (and a bus's menu), not the browser's menu
+      // a finger's long press is the drag here and its menu, not the browser's menu
       onContextMenu={(e) => {
         if (renaming || !movable) return;
         e.preventDefault();
-        // (a bus in the mixer, not the Inspector's: moving it left or right means something there)
-        if (kind === 'bus' && !fingerDown.current) busMenu(e.clientX, e.clientY);
+        if (fingerDown.current) return;
+        // (a bus or a track in the mixer, not the Inspector's: moving it left or right means something there)
+        if (kind === 'bus') busMenu(e.clientX, e.clientY);
+        else trackMenu(e.clientX, e.clientY);
       }}
     >
       {renaming ? (
@@ -942,14 +969,34 @@ export const Strip = memo(function Strip({
   const fx = channel.inserts.length + (track && track.kind !== 'audio' ? track.midiFx.length : 0);
   const classes = `strip${row ? ' row' : ''} ${kind}${selected ? ' selected' : ''}${track?.inactive ? ' inactive' : ''}${pinned ? ' pinned' : ''}${stackColor ? ' in-stack' : ''}${freeze !== 'live' ? ` frost-${freeze}` : ''}${row && open ? ' open' : ''}`;
   // (a tap on the strip, or the row, selects its track: see press above)
+  // Ctrl or ⌘ adds it to the tracks selected or takes it out, as a tap does while "Select more" is on
+  // (its menu's), and Shift selects the run of them up to it: a tap on one of its controls then leaves
+  // the tracks selected as they are. A right-click anywhere on it that nothing there takes is its menu
   const tapSelects = {
     onPointerDown: (e: ReactPointerEvent) => {
-      press.current = e.button === 0 ? { x: e.clientX, y: e.clientY } : null;
+      press.current = e.button === 0 && !isMenuPress(e) ? { x: e.clientX, y: e.clientY } : null;
+      pointer.current = e.pointerType;
+      heldMenu.current = false;
     },
     onPointerUp: (e: ReactPointerEvent) => {
       const p = press.current;
       press.current = null;
-      if (p && kind === 'track' && Math.hypot(e.clientX - p.x, e.clientY - p.y) < TAP) selectTrack(id);
+      if (!p || kind !== 'track' || heldMenu.current || Math.hypot(e.clientX - p.x, e.clientY - p.y) >= TAP) return;
+      // (the Mixer's strips: the Inspector's is the selected track's own)
+      const picking = movable && store.get().picking;
+      const adding = picking || (movable && (MAC ? e.metaKey : e.ctrlKey));
+      const run = movable && e.shiftKey && !picking;
+      if (!adding && !run) selectTrack(id);
+      else if (e.target instanceof Element && e.target.closest(STRIP_CONTROLS)) return;
+      else if (run) selectTrackRange(id);
+      else toggleTrack(id);
+    },
+    onContextMenu: (e: ReactMouseEvent) => {
+      if (kind !== 'track' || !movable || e.defaultPrevented || pointer.current === 'touch') return;
+      // (a field keeps the browser's own menu: copy and paste)
+      if (e.target instanceof Element && e.target.closest('input, textarea')) return;
+      e.preventDefault();
+      trackMenu(e.clientX, e.clientY);
     },
   };
   const style = stackColor ? ({ '--stack': stackColor } as CSSProperties) : undefined;
@@ -1035,7 +1082,9 @@ const MIXER_PANE = 480;
  * without moving them, their post-fader sends following) stands in line with theirs, and M and S act
  * on its tracks together (M on its bus, when it has one: that bus's strip is among the buses, with
  * its own fader). Among the rows of a phone on its side it's a header row over its tracks' rows, the
- * same arrow, name, M and S and level, the fader lying down in line with theirs.
+ * same arrow, name, M and S and level, the fader lying down in line with theirs. Its menu is its
+ * header's (a right-click on the tab, or a finger held on its name), and its name is typed over where
+ * it stands: in a field over it, across the strips after it where the name runs up the tab.
  */
 function StackTab({ stack, open, color, row = false }: { stack: Stack; open: boolean; color: string; row?: boolean }) {
   const state = useApp((s) => {
@@ -1050,11 +1099,50 @@ function StackTab({ stack, open, color, row = false }: { stack: Stack; open: boo
   const levelSize = useSize(levelBox);
   const levelLength = row ? Math.max(80, levelSize.w) : Math.max(56, levelSize.h - 2);
   const db = stack.volume ?? 0;
+  const [renaming, setRenaming] = useState(false);
+  const canceled = useRef(false);
+  const menu = (x: number, y: number) => openStackMenu(stack, x, y, { rename: () => setRenaming(true), across: !row });
+  // a finger held on its name is its right-click (hold.ts); a finger's long press elsewhere is its fader's
+  const hold = useHold();
+  const pointer = useRef('');
+  const nameField = renaming && (
+    <input
+      className="input stack-tab-rename"
+      // biome-ignore lint/a11y/noAutofocus: shown because Rename was chosen, or the name double-clicked
+      autoFocus
+      defaultValue={stack.name}
+      aria-label="The stack's name"
+      onFocus={(e) => e.currentTarget.select()}
+      onPointerDown={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        // (Escape leaves the name as it was: leaving the field is what sets it)
+        if (e.key === 'Escape') canceled.current = true;
+        if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
+      }}
+      onBlur={(e) => {
+        if (!canceled.current) renameStack(stack.id, e.currentTarget.value);
+        canceled.current = false;
+        setRenaming(false);
+      }}
+    />
+  );
   return (
     <section
       className={`stack-tab${row ? ' row' : ''}${open ? ' open' : ''}${inactive ? ' inactive' : ''}`}
       style={{ '--stack': color } as CSSProperties}
       aria-label={`The stack ${stack.name}: ${what}`}
+      onPointerDown={(e) => {
+        pointer.current = e.pointerType;
+      }}
+      // (a right-click anywhere on it that nothing there takes for its own)
+      onContextMenu={(e) => {
+        if (e.defaultPrevented || pointer.current === 'touch') return;
+        if (e.target instanceof Element && e.target.closest('input')) return;
+        e.preventDefault();
+        menu(e.clientX, e.clientY);
+      }}
     >
       <div className="stack-tab-head">
         <button
@@ -1067,11 +1155,22 @@ function StackTab({ stack, open, color, row = false }: { stack: Stack; open: boo
         >
           {open ? <ChevronDown /> : <ChevronRight />}
         </button>
-        <div className="stack-tab-name" title={`${stack.name}: ${what}`}>
+        <div
+          className="stack-tab-name"
+          title={`${stack.name}: ${what}. Double-click to rename, right-click or hold for more`}
+          onDoubleClick={() => setRenaming(true)}
+          onPointerDown={(e) => hold.down(e, menu)}
+          // (a finger held until the menu opened under it: its lift would press the item it's on)
+          onPointerUp={() => {
+            if (hold.opened) swallowClick();
+          }}
+          onContextMenu={(e) => hold.context(e, menu)}
+        >
           <span>{stack.name}</span>
           <span className="stack-tab-count">{count}</span>
         </div>
       </div>
+      {nameField}
       <div className="db-readout" title={`${stack.name}'s level: on its tracks' faders`}>
         {formatDb(db)}
       </div>
@@ -1123,6 +1222,8 @@ export function Mixer() {
   const buses = useShownBuses();
   const master = useApp((s) => s.project?.master);
   const selected = useApp((s) => s.selectedTrack);
+  // (the tracks selected with it: their menu is for them all, so their strips are lit too)
+  const more = useApp((s) => s.moreTracks);
   const show = useApp((s) => s.show);
   const layout = useLayout();
   const phone = isPhone(layout);
@@ -1176,7 +1277,7 @@ export function Mixer() {
               color={t.color}
               channel={t.channel}
               track={t}
-              selected={t.id === selected}
+              selected={t.id === selected || more.includes(t.id)}
               movable
               number={show.trackNumbers ? tracks.indexOf(t) + 1 : undefined}
               {...(inStack ? { stackColor: inStack } : {})}
@@ -1238,7 +1339,7 @@ export function Mixer() {
             color={t.color}
             channel={t.channel}
             track={t}
-            selected={t.id === selected}
+            selected={t.id === selected || more.includes(t.id)}
             movable
             // (its place in the song, whatever View leaves out of the mixer)
             number={show.trackNumbers ? tracks.indexOf(t) + 1 : undefined}

@@ -13,6 +13,7 @@ import {
   rowId,
   rowNumbers,
   rowsSong,
+  stackMoves,
   stackRow,
   trackRows,
 } from '../src/app/track-rows.ts';
@@ -298,5 +299,43 @@ describe('a remote’s rows', () => {
   it('are a row a track for a studio that reports no stacks, or a stack it doesn’t list', () => {
     expect(said(remoteRows(tracks, undefined, ['stk_x']))).toBe('A B C D');
     expect(said(remoteRows(tracks, [], []))).toBe('A B C D');
+  });
+});
+
+describe('a stack moved a step by its menu', () => {
+  // A [X] ·B ·C ·D [Y] ·E ·F G
+  const step = (p: Project, stack: string, show = open as Parameters<typeof planDrop>[1]) => {
+    const { up, down } = stackMoves(trackRows(p, show), stack);
+    const id = `stack:${stack}`;
+    return {
+      up: up === null ? 'nowhere' : dropped(p, id, up, show),
+      down: down === null ? 'nowhere' : dropped(p, id, down, show),
+    };
+  };
+
+  it('steps over the track beside it, open or closed', () => {
+    expect(step(song(), 'stk_x').up).toBe('B:x C:x D:x A E:y F:y G');
+    const closed = { inactiveTracks: true, folded: ['stk_x'] };
+    expect(step(song(), 'stk_x', closed).up).toBe('B:x C:x D:x A E:y F:y G');
+    expect(step(song(), 'stk_x', closed).down).toBe('A E:y F:y B:x C:x D:x G');
+  });
+
+  it('steps over the whole stack beside it, never into its tracks', () => {
+    expect(step(song(), 'stk_x').down).toBe('A E:y F:y B:x C:x D:x G');
+    expect(step(song(), 'stk_y').up).toBe('A E:y F:y B:x C:x D:x G');
+    expect(step(song(), 'stk_y').down).toBe('A B:x C:x D:x G E:y F:y');
+  });
+
+  it('goes nowhere past an end', () => {
+    const top = applyOps(song(), [{ op: 'moveStack', stack: 'stk_x', index: 0 }]);
+    expect(order(top)).toBe('B:x C:x D:x A E:y F:y G');
+    expect(step(top, 'stk_x').up).toBe('nowhere');
+    const bottom = applyOps(song(), [{ op: 'moveStack', stack: 'stk_y', index: 5 }]);
+    expect(order(bottom)).toBe('A B:x C:x D:x G E:y F:y');
+    expect(step(bottom, 'stk_y').down).toBe('nowhere');
+  });
+
+  it('where one row down would land an open stack on its own tracks, and move nothing', () => {
+    expect(dropped(song(), 'stack:stk_x', 2)).toBe('nothing');
   });
 });

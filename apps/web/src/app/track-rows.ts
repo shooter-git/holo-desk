@@ -121,6 +121,28 @@ export function rowNumbers(song: Pick<Project, 'tracks'>, pane: Pick<Project, 't
 // ---- dragging a row to a new place ----
 
 /**
+ * Where a stack goes for its menu's Move up and Move down: the places to drop its header at
+ * (planDrop's `index`) so it steps over the whole of what's beside it, a track or another stack with
+ * its tracks. A step of one row would land an open stack on its own tracks (nothing moves), or put
+ * it among the tracks of the stack beside it. Null where it's at that end already.
+ */
+export function stackMoves(rows: Row[], stack: string): { up: number | null; down: number | null } {
+  // where each of what's in the list begins: a stack's header (its tracks follow it), or a track in none
+  const starts = rows.flatMap((r, i) => (r.kind === 'stack' || !r.stack ? [i] : []));
+  const k = starts.findIndex((i) => {
+    const r = rows[i];
+    return r?.kind === 'stack' && r.stack.id === stack;
+  });
+  if (k < 0) return { up: null, down: null };
+  // (planDrop counts the rows without the header moved: those after it are a place nearer the top)
+  const afterNext = starts[k + 2];
+  return {
+    up: k > 0 ? (starts[k - 1] as number) : null,
+    down: k < starts.length - 1 ? (afterNext === undefined ? rows.length - 1 : afterNext - 1) : null,
+  };
+}
+
+/**
  * What dragging the row `id` to the `index`th place among the rows does to the song: a track moved
  * (into a stack when it lands among its tracks or under its open header, out of its own when it
  * lands outside it), or a stack moved whole. Null when nothing would change.

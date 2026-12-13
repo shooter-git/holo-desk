@@ -48,33 +48,80 @@ export function markScrollCue(el: HTMLElement, axis: 'x' | 'y'): void {
 }
 
 /**
- * Keep a scrolling box's marks. They are read again as the box scrolls, and as it or anything
- * directly in it changes size or comes and goes: what a box holds can outgrow it without the box
- * itself changing.
+ * One watcher for every box's size and the sizes of what's directly in it. A change anywhere comes
+ * in one call, so the boxes it touched are marked together. (A watcher of each box's own was called
+ * for each box in turn, and each call's marks were made before the next box was read: a big song's
+ * mixer, as its strips settled, was laid out again once for each strip.) An element can be watched
+ * for more than one box (a box inside another), and is let go once no box needs it.
  */
+const owners = new Map<Element, Map<HTMLElement, 'x' | 'y'>>();
+let sizes: ResizeObserver | null = null;
+
+function sizesNow(): ResizeObserver {
+  sizes ??= new ResizeObserver((entries) => {
+    for (const entry of entries) for (const [box, axis] of owners.get(entry.target) ?? []) markScrollCue(box, axis);
+  });
+  return sizes;
+}
+
+function watchFor(el: Element, box: HTMLElement, axis: 'x' | 'y'): void {
+  let boxes = owners.get(el);
+  if (!boxes) {
+    boxes = new Map();
+    owners.set(el, boxes);
+    sizesNow().observe(el);
+  }
+  boxes.set(box, axis);
+}
+
+function unwatchFor(el: Element, box: HTMLElement): void {
+  const boxes = owners.get(el);
+  if (!boxes) return;
+  boxes.delete(box);
+  if (boxes.size) return;
+  owners.delete(el);
+  sizes?.unobserve(el);
+}
+
+/**
+ * Keep a box's marks from now on: read again as it scrolls, and as it or anything directly in it
+ * changes size or comes and goes (what a box holds can outgrow it without the box itself changing).
+ * Returns what stops it, letting go of everything it watched.
+ */
+export function watchBox(el: HTMLElement, axis: 'x' | 'y'): () => void {
+  const on = () => markScrollCue(el, axis);
+  el.addEventListener('scroll', on, { passive: true });
+  let watched = new Set<Element>();
+  const watch = () => {
+    const now = new Set<Element>([el, ...el.children]);
+    for (const x of watched) if (!now.has(x)) unwatchFor(x, el);
+    for (const x of now) if (!watched.has(x)) watchFor(x, el, axis);
+    watched = now;
+  };
+  const children = new MutationObserver(() => {
+    watch();
+    on();
+  });
+  children.observe(el, { childList: true });
+  watch();
+  on();
+  return () => {
+    el.removeEventListener('scroll', on);
+    children.disconnect();
+    for (const x of watched) unwatchFor(x, el);
+    watched.clear();
+    due.delete(el);
+  };
+}
+
+/** Keep a scrolling box's marks while it's shown (watchBox). */
 export function useScrollCue(ref: RefObject<HTMLElement | null>, axis: 'x' | 'y' = 'y'): void {
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const on = () => markScrollCue(el, axis);
-    el.addEventListener('scroll', on, { passive: true });
-    const sizes = new ResizeObserver(on);
-    const watch = () => {
-      sizes.disconnect();
-      sizes.observe(el);
-      for (const child of el.children) sizes.observe(child);
-    };
-    const children = new MutationObserver(() => {
-      watch();
-      on();
-    });
-    children.observe(el, { childList: true });
-    watch();
-    on();
-    return () => {
-      el.removeEventListener('scroll', on);
-      sizes.disconnect();
-      children.disconnect();
-    };
+    return watchBox(el, axis);
   }, [ref, axis]);
 }
+
+/** How many elements the shared watcher holds (none once every box has gone). */
+export const watchedCount = (): number => owners.size;

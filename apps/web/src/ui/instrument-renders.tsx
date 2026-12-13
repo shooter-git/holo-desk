@@ -24,6 +24,7 @@ import drumKit from './renders/drum-kit.webp';
 import drumMachine from './renders/drum-machine.webp';
 import electricGuitar from './renders/electric-guitar.webp';
 import epClav from './renders/ep-clav.webp';
+import epGrand from './renders/ep-grand.webp';
 import epReed from './renders/ep-reed.webp';
 import epTine from './renders/ep-tine.webp';
 import erhu from './renders/erhu.webp';
@@ -118,6 +119,7 @@ const BY_KEY: Record<PictureKey, Picture> = {
   pipes: P(pipes, 'A wooden flute and a whistle'),
   harmonium: P(harmonium, 'A harmonium'),
   accordion: P(accordion, 'An accordion'),
+  'electric-grand': P(epGrand, 'An electric grand on its legs'),
   'upright-piano': P(uprightPiano, 'An upright piano'),
   'double-bass': P(doubleBass, 'A double bass and its bow'),
   violin: P(violin, 'A violin and its bow'),

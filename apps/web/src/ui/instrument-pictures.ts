@@ -11,6 +11,7 @@ export type PictureKey =
   | 'pipes'
   | 'harmonium'
   | 'accordion'
+  | 'electric-grand'
   | 'upright-piano'
   | 'double-bass'
   | 'violin'
@@ -53,6 +54,9 @@ const RULES: readonly (readonly [RegExp, PictureKey])[] = [
   [/\bwhistles?\b/, 'pipes'],
   [/\bharmonium\b/, 'harmonium'],
   [/\baccordions?\b/, 'accordion'],
+  // (an electric grand's strings in a short grand's case, on legs: its own, also where it's layered with
+  // an upright)
+  [/\b(cp ?[78]0|electric grands?)\b/, 'electric-grand'],
   [/\b(upright piano|honky.?tonk)\b/, 'upright-piano'],
   [/\b(double bass(es)?|contrabass(es)?|upright bass|basses)\b/, 'double-bass'],
   [/\b(violins?|violas?|fiddles?)\b/, 'violin'],

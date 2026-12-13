@@ -161,7 +161,7 @@ import { pressToReorder, useNoScrollWhileDragging } from './reorder.ts';
 import { SampleWindow } from './SampleWindow.tsx';
 import { useScrollCue } from './scroll-cue.ts';
 import { pastSlop, sidewaysOnly, upDownOnly } from './slop.ts';
-import { pluginPlace, slotName, stripRows } from './strips.ts';
+import { pluginPlace, rowProps, slotName, stripRows } from './strips.ts';
 import {
   FreezeSlotButton,
   inputLabel,
@@ -1218,7 +1218,7 @@ export function Mixer() {
       </div>
     );
   return (
-    <div key="strips" className="mixer" ref={stripRows}>
+    <div key="strips" className="mixer" ref={stripRows} {...rowProps('mixer')}>
       {pinnedHere && <Strip id="master" kind="master" name="Stereo Out" color="#e9d8b4" channel={master} pinned />}
       {rows.map((row) => {
         if (row.kind === 'stack') {

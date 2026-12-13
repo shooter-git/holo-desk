@@ -6,6 +6,7 @@
  */
 
 import type { Project } from '@holo/session';
+import type { CSSProperties } from 'react';
 
 /**
  * Where a plugin stands on its channel: its place in its own list, and how long that list is. A
@@ -87,6 +88,22 @@ export function slotName(type: string, name: string): string {
   return SLOT_NAMES[type] ?? name;
 }
 
+/** What each kind of row (by its class: the Mixer's, the Inspector's) last measured: its height, and whether that was short. */
+const rows = new Map<string, { h: number; short: boolean }>();
+
+/**
+ * What a row of strips opens with: the height its kind last measured, and whether that was short.
+ * The fader's share and the short row's layout are then right from the first layout. (Learned only
+ * once the row was in, the new height had everything in the row styled again: a big song's mixer
+ * had its ten thousand elements styled twice as it opened.) A row that has changed since is put
+ * right as it's measured.
+ */
+export function rowProps(kind: string): { style?: CSSProperties; 'data-short'?: boolean } {
+  const was = rows.get(kind);
+  if (!was) return {};
+  return { style: { '--strips-h': `${was.h}px` } as CSSProperties, ...(was.short ? { 'data-short': true } : {}) };
+}
+
 /**
  * A row of strips, as a ref: its height goes to its style (--strips-h, which the fader's share is
  * worked out from), and under the height its style names (--strips-short) it is marked data-short.
@@ -101,11 +118,13 @@ export function stripRows(el: HTMLElement | null): (() => void) | undefined {
     if (!h) return;
     // (read before the height is set: read after, the whole row's style is worked out again first)
     const limit = Number.parseFloat(getComputedStyle(el).getPropertyValue('--strips-short')) || 360;
-    el.style.setProperty('--strips-h', `${h}px`);
+    // (set only when it changes: the row opened with the height it had last time)
+    if (el.style.getPropertyValue('--strips-h') !== `${h}px`) el.style.setProperty('--strips-h', `${h}px`);
     const now = h < limit;
     el.toggleAttribute('data-short', now);
     if (now && !short) el.scrollTop = el.scrollHeight;
     short = now;
+    rows.set(el.className, { h, short: now });
   };
   const watch = new ResizeObserver(measure);
   watch.observe(el);

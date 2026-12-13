@@ -36,7 +36,9 @@ and its notes open in the **Piano Roll** underneath: each colored strip is a not
 and a longer strip is a longer note. Drag notes where you want them, stretch them, draw new ones, set how hard each is
 played, and undo anything. That's the picture at the top of this page: above the tracks are the song's
 sections (Intro, Theme) and its chords, and the cellos and the bass are kept together under one header, a
-**track stack**.
+**track stack**. Press <kbd>F</kbd> (or the button at the end of the editor's bar) and the Piano Roll has the
+window to itself, the tracks out of sight; the Score and the Mixer do the same, and <kbd>F</kbd> again brings the
+tracks back.
 
 You don't have to click notes in. Plug in a MIDI keyboard or drum pads and play, type on your computer's
 keyboard, or tap the keys and pads on a touch screen, and record what you played with a metronome and a
@@ -805,7 +807,7 @@ Ctrl is ⌘ on a Mac. Press <kbd>?</kbd> in the studio for the list.
 | | |
 |---|---|
 | **Transport** | Space play/stop (Stop twice: back to the beginning, or to the cycle's start where Play starts there), R record, Shift R capture what was just played, C cycle, K metronome, Return to the beginning, `,` and `.` back or forward a bar |
-| **Windows** | X mixer, P Piano Roll, N Score, A automation, I Inspector, Y Library, Ctrl K Keyboard Piano, Ctrl Shift F full screen, Ctrl / the bar |
+| **Windows** | X mixer, P Piano Roll, N Score, F the open one fills the window (F again: the tracks back), A automation, I Inspector, Y Library, Ctrl K Keyboard Piano, Ctrl Shift F full screen, Ctrl / the bar |
 | **Edit** | Ctrl Z undo, Ctrl Shift Z redo, Delete, Ctrl A select all, Q quantize, Ctrl T split, Ctrl R repeat, ↑ ↓ transpose (Shift: an octave) or select a track |
 | **Tracks and song** | M mute, S solo, Alt Ctrl N new track, Ctrl Shift D a new stack with the selected track, Ctrl S save now, Ctrl B bounce |
 | **Score** | Shift N writes in it: letters for notes, 1–7 for values (as in MuseScore; with notes selected, their values), `.` dotted, `;` triplet, 0 a rest, T tie, S slur, J respell, Alt 1 and Alt 2 voices, Alt ↑ ↓ a step in the key, Ctrl C, X and V copy, cut and paste notes, Shift L lyrics, Shift Q chord symbols |

@@ -63,7 +63,7 @@ import { drawKeys, drawLanes } from './keys.ts';
 import { type MenuEntry, openMenu, openMenuAt } from './menu.tsx';
 import { QuantizeButton, QuantizePanel, quantizeHint } from './Quantize.tsx';
 import { UndoRedo } from './UndoRedo.tsx';
-import { UprightBar } from './UprightBar.tsx';
+import { TrackChip, UprightBar } from './UprightBar.tsx';
 import { DOUBLE_TAP_MS, gridStep, TouchPan, Viewport, WHEEL_ZOOM, ZOOM } from './view.ts';
 
 export const rollView = new Viewport(store.get().pianoZoom);
@@ -1238,7 +1238,6 @@ export function PianoRollBar() {
   const tool = useApp((s) => s.tool);
   const grid = useApp((s) => s.grid);
   const selectedNotes = useApp((s) => s.selectedNotes);
-  const trackName = useApp((s) => s.project?.tracks.find((t) => t.id === s.selectedTrack)?.name ?? '');
   const layout = useLayout();
   const phone = isPhone(layout);
   // (as narrow as the control bar leaves undo and redo to this bar: the velocity slider makes room)
@@ -1368,9 +1367,7 @@ export function PianoRollBar() {
   return (
     <>
       {!phone && <span className="title view-title">Piano Roll</span>}
-      <span className="muted" style={{ whiteSpace: 'nowrap' }}>
-        {trackName}
-      </span>
+      <TrackChip />
       {tools}
       {gridSelect}
       <QuantizeButton />

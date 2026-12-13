@@ -48,6 +48,7 @@ export type BarState = Pick<
   | 'selectedRegions'
   | 'selectedNotes'
   | 'editor'
+  | 'editorFull'
   | 'noteView'
   | 'inspector'
   | 'library'
@@ -193,7 +194,10 @@ function quantizes(s: BarState): boolean {
   return someNotes(s) || regionsInPlay(s).some((r) => r.notes.length > 0);
 }
 
-/** The panes, opened and closed as their keys do (X, P, N); a phone shows one at a time, so they go to its tab. */
+/**
+ * The panes, opened and closed as their keys do (X, P, N, and F for the editor on its own); a phone
+ * shows one at a time, so they go to its tab.
+ */
 function panes(s: BarState, act: Actions): Command[] {
   const notes = (view: 'roll' | 'score' | 'steps') => () => {
     if (s.phone) act.set({ noteView: view, mobileTab: 'editor' });
@@ -223,6 +227,18 @@ function panes(s: BarState, act: Actions): Command[] {
       also: 'drums pattern sequencer beat steps',
       available: (x) => x.kit === true,
       run: notes('steps'),
+    },
+    {
+      // the open editor on its own, the tracks out of sight, or back under them (a phone's are on their own already)
+      id: 'editor-full',
+      title: s.editorFull
+        ? 'Show the tracks again'
+        : `Fill the window with the ${s.editor === 'mixer' ? 'Mixer' : 'editor'}`,
+      group: 'Windows',
+      keys: 'F',
+      also: 'maximize maximise alone only on its own hide tracks bigger expand',
+      available: (x) => !x.phone && x.editor !== null,
+      run: () => act.set({ editorFull: !s.editorFull }),
     },
     {
       id: 'score-write',

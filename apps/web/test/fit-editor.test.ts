@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clampEditorHeight, fitEditorHeight } from '../src/app/layout.ts';
+import { clampEditorHeight, editorFills, fitEditorHeight } from '../src/app/layout.ts';
 
 describe('a double-click on the bar above the editor', () => {
   it('gives the editor the empty room under the last track', () => {
@@ -29,5 +29,22 @@ describe("the editor's height", () => {
     expect(clampEditorHeight(50, 900)).toBe(140);
     expect(clampEditorHeight(2000, 900)).toBe(720);
     expect(clampEditorHeight(400, 900)).toBe(400);
+  });
+});
+
+describe('the editor on its own', () => {
+  it('fills the middle when asked to and an editor is open', () => {
+    expect(editorFills('desktop', 'piano', true)).toBe(true);
+    expect(editorFills('tablet', 'mixer', true)).toBe(true);
+    expect(editorFills('desktop', 'piano', false)).toBe(false);
+  });
+
+  it('leaves the tracks on their own when no editor is open', () => {
+    expect(editorFills('desktop', null, true)).toBe(false);
+  });
+
+  it('is never asked of a phone, which shows one view at a time anyway', () => {
+    expect(editorFills('phone-portrait', 'piano', true)).toBe(false);
+    expect(editorFills('phone-landscape', 'mixer', true)).toBe(false);
   });
 });

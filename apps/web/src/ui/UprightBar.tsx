@@ -3,6 +3,8 @@
  * rest. All of them side by side are wider than the phone, so what is used less (the other view,
  * the editor's actions, zoom, which two fingers do too) goes behind ⋯. The track is a chip that
  * lists the song's tracks: another one is edited from here, without going back to the Tracks tab.
+ * The wider bars have the same chip where they name the track: with the editor on its own, filling
+ * the window, the tracks are out of sight there too.
  */
 import { ChevronDown, Ellipsis } from 'lucide-react';
 import { type ReactNode, useRef } from 'react';
@@ -13,7 +15,7 @@ import { type MenuEntry, openMenuAt } from './menu.tsx';
 import { useScrollCue } from './scroll-cue.ts';
 
 /** The track being edited; pressed, every track, to edit another. */
-function TrackChip() {
+export function TrackChip() {
   const name = useApp((s) => s.project?.tracks.find((t) => t.id === s.selectedTrack)?.name ?? null);
   const color = useApp((s) => s.project?.tracks.find((t) => t.id === s.selectedTrack)?.color ?? null);
   const none = useApp((s) => !s.project?.tracks.length);

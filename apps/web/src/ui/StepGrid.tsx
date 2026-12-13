@@ -62,7 +62,7 @@ import {
   velocityDragged,
 } from './step-grid.ts';
 import { UndoRedo } from './UndoRedo.tsx';
-import { UprightBar } from './UprightBar.tsx';
+import { TrackChip, UprightBar } from './UprightBar.tsx';
 
 /** How long a finger rests on a step before it holds it (then: up and down for how hard, or let go for the levels). */
 const HOLD_MS = 320;
@@ -988,9 +988,7 @@ export function StepGridBar() {
   return (
     <>
       {!phone && <span className="title view-title">Step Grid</span>}
-      <span className="muted" style={{ whiteSpace: 'nowrap' }}>
-        {track?.name ?? ''}
-      </span>
+      <TrackChip />
       {grids}
       {swingButton}
       <button

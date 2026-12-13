@@ -33,7 +33,7 @@ import { useFrame, useMedia, useSize } from '../ui/frame.ts';
 import { capture, type Gesture, isMenuPress, LONG_PRESS_MS } from '../ui/gesture.ts';
 import { openMenu } from '../ui/menu.tsx';
 import { UndoRedo } from '../ui/UndoRedo.tsx';
-import { UprightBar } from '../ui/UprightBar.tsx';
+import { TrackChip, UprightBar } from '../ui/UprightBar.tsx';
 import { entry, scoreOf } from './doc.ts';
 import { DraggedNotes, halfSpaceAt, nameAfter } from './drag.ts';
 import {
@@ -76,7 +76,6 @@ export function ScoreBar() {
   const all = useApp((s) => s.scoreAll);
   const zoom = useApp((s) => s.scoreZoom);
   const write = useApp((s) => s.scoreWrite);
-  const trackName = useApp((s) => s.project?.tracks.find((t) => t.id === s.selectedTrack)?.name ?? '');
   const selected = useApp((s) =>
     s.project?.tracks.some((t) => t.id === s.selectedTrack && t.kind === 'instrument') ? s.selectedTrack : null,
   );
@@ -154,11 +153,7 @@ export function ScoreBar() {
   return (
     <>
       {!phone && <span className="title view-title">Score</span>}
-      {!all && (
-        <span className="muted" style={{ whiteSpace: 'nowrap' }}>
-          {trackName}
-        </span>
-      )}
+      {!all && <TrackChip />}
       {parts}
       {writeButton}
       <button type="button" className="btn" title="Print the score or its parts, or save them as a PDF" onClick={print}>

@@ -96,6 +96,13 @@ export interface AppState {
   /** Goes up when the host says a scan changed (the review reads it again). */
   scanTick: number;
   editorHeight: number;
+  /**
+   * The editor (the Mixer, the Piano Roll, the Score…) fills the studio's middle on its own, the tracks
+   * out of sight, wherever the editor is open beside them (not on a phone, which shows one view at a
+   * time anyway). Kept while the editor is closed: the next one opened fills it again, so X, P and N go
+   * from one view on its own to another, as the tracks are on their own with the editor closed.
+   */
+  editorFull: boolean;
   inspector: boolean;
   library: boolean;
   dialog: Dialog;
@@ -332,6 +339,7 @@ const initial: AppState = {
   // the editor takes a good share of the window to start with; a remembered height stands over this
   editorHeight:
     typeof window === 'undefined' ? 300 : Math.max(260, Math.min(520, Math.round(window.innerHeight * 0.42))),
+  editorFull: false,
   inspector: true,
   library: false,
   dialog: null,
@@ -428,6 +436,7 @@ const REMEMBER: (keyof AppState)[] = [
   'scoreAll',
   'scoreZoom',
   'editorHeight',
+  'editorFull',
   'inspector',
   'library',
   'grid',

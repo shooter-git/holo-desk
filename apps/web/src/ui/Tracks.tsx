@@ -83,6 +83,7 @@ import {
 import {
   FROZEN_INPUT,
   type FreezeLook,
+  freezeLook,
   freezeTracks,
   freezeWords,
   stopFreezing,
@@ -112,7 +113,16 @@ import {
   unstack,
 } from '../app/stack-actions.ts';
 import { type AppState, type CycleFrom, store, useApp } from '../app/store.ts';
-import { rowId, rowNumbers, rowsSong, stackRow, trackRows } from '../app/track-rows.ts';
+import {
+  isStackRowId,
+  rowId,
+  rowNumbers,
+  rowsSong,
+  STACK_ROW,
+  stackMoves,
+  stackRow,
+  trackRows,
+} from '../app/track-rows.ts';
 import {
   selectedTracks,
   selectOne,
@@ -363,15 +373,28 @@ export function spareTrackRoom(): number {
 
 /**
  * Move up and Move down, for a track's menu (the keyboard's way to reorder, and a finger's without
- * dragging): a place up or down among the tracks shown, as a drag goes.
+ * dragging): a place up or down among the tracks shown, as a drag goes. The Mixer's strips stand in
+ * the same order, stack tabs and all, side by side: there it's Move left and Move right (`across`).
  */
-function moveEntries(id: string): MenuEntry[] {
+function moveEntries(id: string, across = false): MenuEntry[] {
   const s = store.get();
   const rows = s.project ? trackRows(s.project, showNow(s)) : [];
   const i = rows.findIndex((r) => rowId(r) === id);
+  // (a stack steps over the whole of what's beside it, a track a row at a time: into a stack, or out)
+  const { up, down } = isStackRowId(id)
+    ? stackMoves(rows, id.slice(STACK_ROW.length))
+    : { up: i > 0 ? i - 1 : null, down: i >= 0 && i < rows.length - 1 ? i + 1 : null };
   return [
-    { label: 'Move up', disabled: i <= 0, onSelect: () => dropRow(id, i - 1) },
-    { label: 'Move down', disabled: i < 0 || i >= rows.length - 1, onSelect: () => dropRow(id, i + 1) },
+    {
+      label: across ? 'Move left' : 'Move up',
+      disabled: up === null,
+      onSelect: () => up !== null && dropRow(id, up),
+    },
+    {
+      label: across ? 'Move right' : 'Move down',
+      disabled: down === null,
+      onSelect: () => down !== null && dropRow(id, down),
+    },
   ];
 }
 
@@ -437,6 +460,163 @@ function stackEntries(track: Track): MenuEntry[] {
   ];
 }
 
+/**
+ * A track's menu, the same from its header and from its strip in the Mixer: its mute and solo, name,
+ * looks, instrument, recording, on/off, freeze, stacks, its place, and deleting it. When it's one of
+ * several selected, what's done with them all comes first, then its own, under its name. Where it was
+ * opened says how its name is typed over there (`rename`), and whether its place is along strips
+ * standing side by side (`across`: the Mixer's, but for a phone's rows).
+ */
+export function openTrackMenu(
+  track: Track,
+  x: number,
+  y: number,
+  here: { rename: () => void; across?: boolean },
+): void {
+  const s = store.get();
+  const freeze: FreezeLook = s.project ? freezeLook(s.project, track, s.freezing) : { kind: 'live', refusal: null };
+  // (left out on this device: too big to load here, heavy-songs.ts)
+  const leftOut = s.leftOut.includes(track.id);
+  const own: MenuEntry[] = [
+    // (first, where a finger held on a phone's rail finds them: the rail has no buttons of its own)
+    {
+      label: track.channel.mute ? 'Unmute' : 'Mute',
+      hint: 'M',
+      disabled: !!track.inactive,
+      onSelect: () => updateChannel(track.id, { mute: !track.channel.mute }, 'Mute'),
+    },
+    {
+      label: track.channel.solo ? 'Unsolo' : 'Solo',
+      hint: 'S',
+      disabled: !!track.inactive,
+      onSelect: () => updateChannel(track.id, { solo: !track.channel.solo }, 'Solo'),
+    },
+    'sep',
+    { label: 'Rename', onSelect: here.rename },
+    { label: 'Icon and color…', onSelect: () => store.set({ look: { track: track.id } }) },
+    {
+      label: 'Comments…',
+      hint: commentLine(track.comment, 18) || undefined,
+      onSelect: () => openTrackComments(track.id),
+    },
+    track.kind === 'audio'
+      ? { label: 'Import audio file…', onSelect: () => chooseAudioFiles() }
+      : {
+          label: 'Instrument…',
+          onSelect: () =>
+            openMenu(
+              x,
+              y,
+              instrumentMenu((i) =>
+                apply([{ op: 'updateTrack', track: track.id, patch: { instrument: i } }], 'Instrument'),
+              ),
+            ),
+        },
+    {
+      label: track.armed ? 'Disarm' : 'Arm for recording',
+      // (an inactive track records nothing, nor does a frozen one: it plays its render)
+      disabled: !!track.inactive || freeze.kind === 'fresh',
+      onSelect: () => updateTrack(track.id, { armed: !track.armed }, 'Arm'),
+    },
+    {
+      label: track.inactive ? 'Make active' : 'Make inactive',
+      onSelect: () => setTrackActive(track.id, !!track.inactive),
+    },
+    ...freezeEntries(track, freeze),
+    ...(leftOut
+      ? [{ label: 'Load on this device', hint: 'left out: too big', onSelect: () => loadHere(track.id) }]
+      : []),
+  ];
+  const stacking = stackEntries(track);
+  const rest: MenuEntry[] = [
+    ...moveEntries(track.id, here.across),
+    'sep',
+    { label: 'Delete track', onSelect: () => deleteTrack(track.id) },
+  ];
+  // one of several selected: what's done with them all comes first, then this track's own, under its name
+  openMenu(
+    x,
+    y,
+    tracksFor(track.id).length > 1
+      ? [...stacking, 'sep', { heading: track.name }, ...own, 'sep', ...rest]
+      : [...own, 'sep', ...stacking, 'sep', ...rest],
+  );
+}
+
+/**
+ * A stack's menu, the same from its header and from its tab in the Mixer: M and S for its tracks
+ * together (a phone's rail has no room for its buttons), open or close it, its name, colour and
+ * level, its bus, its tracks on or off, frozen or not, its place, and unstacking it. Read from the
+ * song as it is when it opens. Where it was opened says how its name is typed over there (`rename`),
+ * and whether its place is along strips standing side by side (`across`: the Mixer's, but for a
+ * phone's rows).
+ */
+export function openStackMenu(
+  given: Stack,
+  x: number,
+  y: number,
+  here: { rename: () => void; across?: boolean },
+): void {
+  const s = store.get();
+  const p = s.project;
+  if (!p) return;
+  const stack = p.stacks?.find((x) => x.id === given.id) ?? given;
+  const { mute, solo, inactive } = stackState(p, stack);
+  const bus = stack.bus ? (p.buses.find((b) => b.id === stack.bus) ?? null) : null;
+  const open = !s.foldedStacks.includes(stack.id);
+  const frozenIn = p.tracks.filter((t) => t.stack === stack.id && t.frozen).map((t) => t.id);
+  openMenu(x, y, [
+    { heading: stack.name },
+    {
+      label: mute ? 'Unmute' : 'Mute',
+      hint: bus ? `its bus, ${bus.name}` : 'its tracks',
+      disabled: inactive,
+      onSelect: () => muteStack(stack.id),
+    },
+    {
+      label: solo ? 'Unsolo' : 'Solo',
+      hint: 'its tracks',
+      disabled: inactive,
+      onSelect: () => soloStack(stack.id),
+    },
+    'sep',
+    { label: open ? 'Close' : 'Open', onSelect: () => foldStack(stack.id, open) },
+    { label: 'Rename', onSelect: here.rename },
+    { label: 'Color…', hint: 'its tracks follow', onSelect: () => store.set({ look: { stack: stack.id } }) },
+    // (its level, the Mixer's fader on its tab: a folder's is its header's here too)
+    ...(stack.volume
+      ? [
+          {
+            label: 'Reset level',
+            hint: `${formatDb(stack.volume)} on its tracks`,
+            onSelect: () => resetLevel(stack.id),
+          },
+        ]
+      : []),
+    'sep',
+    bus
+      ? { label: 'Stop mixing through its bus', onSelect: () => mixStackThroughBus(stack.id, false) }
+      : { label: 'Mix through a bus', onSelect: () => mixStackThroughBus(stack.id, true) },
+    {
+      label: inactive ? 'Make its tracks active' : 'Make its tracks inactive',
+      onSelect: () => setStackActive(stack.id, inactive),
+    },
+    {
+      label: 'Freeze its tracks',
+      hint: 'rendered on the host',
+      disabled: inactive,
+      onSelect: () => void freezeTracks({ stack: stack.id }),
+    },
+    ...(frozenIn.length
+      ? [{ label: 'Unfreeze its tracks', onSelect: () => unfreezeTracks(frozenIn, 'Unfreeze stack') }]
+      : []),
+    'sep',
+    ...moveEntries(`${STACK_ROW}${stack.id}`, here.across),
+    'sep',
+    { label: 'Unstack', hint: 'the tracks stay', onSelect: () => unstack(stack.id) },
+  ]);
+}
+
 interface TrackRowProps {
   track: Track;
   top: number;
@@ -471,72 +651,7 @@ const TrackRow = memo(function TrackRow({
   const leftOut = useApp((s) => s.leftOut.includes(track.id));
   // (two lines need 44 px and a little air: shorter, the row is one line, without what the track plays)
   const compact = height < FLAT_ROW;
-  const menu = (x: number, y: number) => {
-    const own: MenuEntry[] = [
-      // (first, where a finger held on a phone's rail finds them: the rail has no buttons of its own)
-      {
-        label: track.channel.mute ? 'Unmute' : 'Mute',
-        hint: 'M',
-        disabled: !!track.inactive,
-        onSelect: () => updateChannel(track.id, { mute: !track.channel.mute }, 'Mute'),
-      },
-      {
-        label: track.channel.solo ? 'Unsolo' : 'Solo',
-        hint: 'S',
-        disabled: !!track.inactive,
-        onSelect: () => updateChannel(track.id, { solo: !track.channel.solo }, 'Solo'),
-      },
-      'sep',
-      { label: 'Rename', onSelect: () => setRenaming(true) },
-      { label: 'Icon and color…', onSelect: () => store.set({ look: { track: track.id } }) },
-      {
-        label: 'Comments…',
-        hint: commentLine(track.comment, 18) || undefined,
-        onSelect: () => openTrackComments(track.id),
-      },
-      track.kind === 'audio'
-        ? { label: 'Import audio file…', onSelect: () => chooseAudioFiles() }
-        : {
-            label: 'Instrument…',
-            onSelect: () =>
-              openMenu(
-                x,
-                y,
-                instrumentMenu((i) =>
-                  apply([{ op: 'updateTrack', track: track.id, patch: { instrument: i } }], 'Instrument'),
-                ),
-              ),
-          },
-      {
-        label: track.armed ? 'Disarm' : 'Arm for recording',
-        // (an inactive track records nothing, nor does a frozen one: it plays its render)
-        disabled: !!track.inactive || freeze.kind === 'fresh',
-        onSelect: () => updateTrack(track.id, { armed: !track.armed }, 'Arm'),
-      },
-      {
-        label: track.inactive ? 'Make active' : 'Make inactive',
-        onSelect: () => setTrackActive(track.id, !!track.inactive),
-      },
-      ...freezeEntries(track, freeze),
-      ...(leftOut
-        ? [{ label: 'Load on this device', hint: 'left out: too big', onSelect: () => loadHere(track.id) }]
-        : []),
-    ];
-    const stacking = stackEntries(track);
-    const rest: MenuEntry[] = [
-      ...moveEntries(track.id),
-      'sep',
-      { label: 'Delete track', onSelect: () => deleteTrack(track.id) },
-    ];
-    // one of several selected: what's done with them all comes first, then this track's own, under its name
-    openMenu(
-      x,
-      y,
-      tracksFor(track.id).length > 1
-        ? [...stacking, 'sep', { heading: track.name }, ...own, 'sep', ...rest]
-        : [...own, 'sep', ...stacking, 'sep', ...rest],
-    );
-  };
+  const menu = (x: number, y: number) => openTrackMenu(track, x, y, { rename: () => setRenaming(true) });
   // a mouse selects on the press and drags the track to a new place; a finger scrolls the list,
   // selects on a tap, and when held opens the menu and can then drag the track
   const fingerDown = useRef(false);
@@ -775,59 +890,7 @@ const StackRow = memo(function StackRow({ id, stack, open, color, top, height, f
   const compact = height < FLAT_ROW;
   const what = `${count === 1 ? '1 track' : `${count} tracks`}${bus ? ` · through ${bus.name}` : ''}`;
   const toggle = () => foldStack(stack.id, open);
-  const frozenIn = (store.get().project?.tracks ?? []).filter((t) => t.stack === stack.id && t.frozen).map((t) => t.id);
-  const menu = (x: number, y: number) =>
-    openMenu(x, y, [
-      { heading: stack.name },
-      // (its tracks together, as its M and S buttons do: a phone's rail has no room for those)
-      {
-        label: mute ? 'Unmute' : 'Mute',
-        hint: bus ? `its bus, ${bus.name}` : 'its tracks',
-        disabled: !!inactive,
-        onSelect: () => muteStack(stack.id),
-      },
-      {
-        label: solo ? 'Unsolo' : 'Solo',
-        hint: 'its tracks',
-        disabled: !!inactive,
-        onSelect: () => soloStack(stack.id),
-      },
-      'sep',
-      { label: open ? 'Close' : 'Open', onSelect: toggle },
-      { label: 'Rename', onSelect: () => setRenaming(true) },
-      { label: 'Color…', hint: 'its tracks follow', onSelect: () => store.set({ look: { stack: stack.id } }) },
-      // (its level, the Mixer's fader on its tab: a folder's is its header's here too)
-      ...(stack.volume
-        ? [
-            {
-              label: 'Reset level',
-              hint: `${formatDb(stack.volume)} on its tracks`,
-              onSelect: () => resetLevel(stack.id),
-            },
-          ]
-        : []),
-      'sep',
-      bus
-        ? { label: 'Stop mixing through its bus', onSelect: () => mixStackThroughBus(stack.id, false) }
-        : { label: 'Mix through a bus', onSelect: () => mixStackThroughBus(stack.id, true) },
-      {
-        label: inactive ? 'Make its tracks active' : 'Make its tracks inactive',
-        onSelect: () => setStackActive(stack.id, !!inactive),
-      },
-      {
-        label: 'Freeze its tracks',
-        hint: 'rendered on the host',
-        disabled: !!inactive,
-        onSelect: () => void freezeTracks({ stack: stack.id }),
-      },
-      ...(frozenIn.length
-        ? [{ label: 'Unfreeze its tracks', onSelect: () => unfreezeTracks(frozenIn, 'Unfreeze stack') }]
-        : []),
-      'sep',
-      ...moveEntries(id),
-      'sep',
-      { label: 'Unstack', hint: 'the tracks stay', onSelect: () => unstack(stack.id) },
-    ]);
+  const menu = (x: number, y: number) => openStackMenu(stack, x, y, { rename: () => setRenaming(true) });
   const fingerDown = useRef(false);
   const onDown = (e: ReactPointerEvent<HTMLElement>) => {
     const row = e.currentTarget;

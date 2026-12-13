@@ -2535,6 +2535,29 @@ a.btn {
   color: var(--text-3);
 }
 
+/* its name typed over: a field across the tab and the strips after it, where the name runs up the
+   tab; over its row's name and buttons in a phone's rows */
+.stack-tab {
+  position: relative;
+}
+
+.stack-tab-rename {
+  position: absolute;
+  z-index: 3;
+  top: 38px;
+  left: 2px;
+  width: 168px;
+  height: 26px;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 45%);
+}
+
+.mixer.rows .stack-tab-rename {
+  top: 50%;
+  left: 34px;
+  width: 190px;
+  transform: translateY(-50%);
+}
+
 /* a stack's strips carry its colour along their top edge */
 .strip.in-stack {
   box-shadow:

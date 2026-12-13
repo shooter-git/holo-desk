@@ -52,6 +52,13 @@ export const layoutNow = (): Layout => current;
 export const isPhone = (l: Layout) => l === 'phone-portrait' || l === 'phone-landscape';
 export const isTouch = () => window.matchMedia('(pointer: coarse)').matches;
 
+/**
+ * Whether the editor fills the studio's middle on its own, the tracks out of sight: asked for, and an
+ * editor is open to fill it. A phone shows one view at a time anyway, so it never does there.
+ */
+export const editorFills = (layout: Layout, editor: string | null, full: boolean): boolean =>
+  full && editor !== null && !isPhone(layout);
+
 /** The editor never takes more than the window leaves for the tracks (a remembered height may be from a taller one). */
 export function clampEditorHeight(h: number, windowHeight = window.innerHeight): number {
   return Math.max(140, Math.min(windowHeight - 180, h));

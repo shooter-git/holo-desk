@@ -47,6 +47,9 @@
 //     delete asked) isn't whole, or Keep doesn't bring the bounce back;
 //   - the Arrangement and Chords lanes, switched on in Settings › View, cut a control off or don't go when
 //     switched off again;
+//   - the Mixer, the Piano Roll or the Score on its own (F, or the button at the end of its bar) doesn't
+//     have the studio's middle to itself (the tracks or the splitter still there, or room left under
+//     it), or F again doesn't bring the tracks back;
 //   - Scan's list of a song's earlier scans, a delete asked, isn't whole, or Keep doesn't bring the scan back;
 //   - a scan's review (Scan, over the whole studio) isn't whole, or its header's Commands button can't
 //     be pressed; the commands opened from it don't come up over the review, under its header; Escape
@@ -2802,10 +2805,43 @@ function views(page, layout, finger) {
     ];
   }
   const key = (label, k) => [label, () => page.keyboard.press(k), () => page.keyboard.press(k)];
+  // the editor on its own (F, or the button at the end of its bar): the tracks out of sight, and it has
+  // the whole middle, with no splitter (the Mixer's strips their full height); F again, the tracks are back
+  const alone = (label, k, button) => [
+    `${label} on its own`,
+    async () => {
+      await page.keyboard.press(k);
+      if (button) await press(page.locator('.pane-fill'));
+      else await page.keyboard.press('f');
+      await page.locator('.center.editor-full .editor-pane.full').waitFor();
+      // (the Score is looked at engraved: its engraver loads the first time it's shown)
+      if (k === 'n') await page.locator('.score-page svg').first().waitFor({ timeout: 30_000 });
+      const seen = await page.evaluate(() => {
+        const middle = document.querySelector('.center').getBoundingClientRect();
+        const pane = document.querySelector('.editor-pane').getBoundingClientRect();
+        return {
+          tracks: !!document.querySelector('.center .tracks'),
+          // (the one above the editor: the Piano Roll has its own, over its lane)
+          splitter: !!document.querySelector('.editor-pane > .splitter'),
+          short: Math.round(middle.height - pane.height),
+        };
+      });
+      if (seen.tracks || seen.splitter || seen.short > 1)
+        throw new Error(`the ${label} on its own doesn't have the middle to itself: ${JSON.stringify(seen)}`);
+    },
+    async () => {
+      await page.keyboard.press('f');
+      await page.locator('.center .tracks').waitFor();
+      await page.keyboard.press(k);
+    },
+  ];
   return [
     ['Tracks', null, null],
     key('Mixer', 'x'),
     key('Piano Roll', 'p'),
+    alone('Mixer', 'x', true),
+    alone('Piano Roll', 'p', false),
+    alone('Score', 'n', false),
     key('Inspector', 'i'),
     key('Library', 'y'),
     key('Automation', 'a'),

@@ -52,6 +52,7 @@ function studio(patch: Partial<BarState> = {}): BarState {
     selectedRegions: [],
     selectedNotes: [],
     editor: 'piano',
+    editorFull: false,
     noteView: 'roll',
     inspector: true,
     library: false,
@@ -270,5 +271,35 @@ describe('the bar’s commands', () => {
     active?.run();
     expect(calls).toEqual([`setActive("${piano}", true)`]);
     for (const id of ['mute', 'solo']) expect(table.find((c) => c.id === id)?.available?.(s)).toBe(false);
+  });
+
+  it('fills the window with the open editor, and brings the tracks back', () => {
+    const full = (s: BarState, act = recorder().act) => commandTable(s, act).find((c) => c.id === 'editor-full');
+    const roll = studio({ editor: 'piano' });
+    expect(full(roll)?.title).toBe('Fill the window with the editor');
+    expect(full(roll)?.available?.(roll)).toBe(true);
+    const mixer = studio({ editor: 'mixer' });
+    expect(full(mixer)?.title).toBe('Fill the window with the Mixer');
+    const filled = studio({ editor: 'mixer', editorFull: true });
+    expect(full(filled)?.title).toBe('Show the tracks again');
+    // found by the words people use for it
+    expect(titles('maximize', roll)).toContain('Fill the window with the editor');
+
+    const { act, calls } = recorder();
+    full(roll, act)?.run();
+    full(filled, act)?.run();
+    expect(calls).toEqual(['set({"editorFull":true})', 'set({"editorFull":false})']);
+  });
+
+  it('has no editor to fill the window with when none is open, or on a phone', () => {
+    const none = studio({ editor: null });
+    const phone = studio({ editor: 'piano', phone: true });
+    for (const s of [none, phone]) {
+      expect(
+        commandTable(s, recorder().act)
+          .find((c) => c.id === 'editor-full')
+          ?.available?.(s),
+      ).toBe(false);
+    }
   });
 });

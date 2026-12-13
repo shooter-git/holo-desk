@@ -30,7 +30,7 @@ import {
   updateChannel,
 } from './actions.ts';
 import { spaceIsTransport } from './fields.ts';
-import { layoutNow } from './layout.ts';
+import { isPhone, layoutNow } from './layout.ts';
 import { shownNoteView } from './note-view.ts';
 import { agentOnNow, pageCovers, pageDocks, usesPage } from './page-layout.ts';
 import { stackSelected } from './stack-actions.ts';
@@ -54,6 +54,7 @@ export const KEY_COMMANDS: KeyCommand[] = [
   { keys: 'A', what: 'Automation lanes', group: 'Windows' },
   { keys: 'P', what: 'Piano Roll', group: 'Windows' },
   { keys: 'N', what: 'Score', group: 'Windows' },
+  { keys: 'F', what: 'The open editor or Mixer fills the window, or the tracks come back', group: 'Windows' },
   { keys: 'Shift N', what: 'Write in the Score (Esc stops)', group: 'Score' },
   { keys: 'A … G', what: 'A note, in the key, near the last (Shift: add to the chord)', group: 'Score' },
   {
@@ -320,6 +321,9 @@ function onKeyDown(e: KeyboardEvent): void {
   } else if (key === 'n') {
     const open = s.editor === 'piano' && s.noteView === 'score';
     store.set({ editor: open ? null : 'piano', noteView: 'score', mobileTab: 'editor' });
+  } else if (key === 'f' && s.editor && !isPhone(layoutNow())) {
+    // the editor open on its own, filling the middle, or back under the tracks (a phone's are on their own already)
+    store.set({ editorFull: !s.editorFull });
   } else if (key === 'i') store.set({ inspector: !s.inspector });
   else if (key === 'y') store.set({ library: !s.library });
   else if (key === '?') store.set({ dialog: s.dialog === 'shortcuts' ? null : 'shortcuts' });

@@ -35,7 +35,7 @@ import { capture, edgeScroll, type Gesture, Pinch, screenDpr, useWheel } from '.
 import { drawRuler } from './ruler.ts';
 import { chooseAudioFiles, inputLabel } from './Tracks.tsx';
 import { UndoRedo } from './UndoRedo.tsx';
-import { UprightBar } from './UprightBar.tsx';
+import { TrackChip, UprightBar } from './UprightBar.tsx';
 import { gridStep, Viewport, WHEEL_ZOOM, ZOOM } from './view.ts';
 import { drawClipWave, drawFades, fadeTo, fileSpan, setStretch, trimEnd, trimStart } from './wave.ts';
 
@@ -577,9 +577,7 @@ export function AudioEditorBar() {
   return (
     <>
       {!phone && <span className="title">Audio Editor</span>}
-      <span className="muted" style={{ whiteSpace: 'nowrap' }}>
-        {track?.name ?? ''}
-      </span>
+      <TrackChip />
       {project && track && region && clip && (
         <>
           {fields}

@@ -152,7 +152,7 @@ import {
 } from './note-tools.ts';
 import { drawRuler } from './ruler.ts';
 import { UndoRedo } from './UndoRedo.tsx';
-import { UprightBar } from './UprightBar.tsx';
+import { TrackChip, UprightBar } from './UprightBar.tsx';
 import { DOUBLE_TAP_MS, gridStep, TouchPan, WHEEL_ZOOM, ZOOM } from './view.ts';
 
 /**
@@ -2045,11 +2045,7 @@ export function AudioNotesBar() {
   return (
     <>
       {!phone && <span className="title">Audio Editor</span>}
-      {!phone && (
-        <span className="muted" style={{ whiteSpace: 'nowrap' }}>
-          {track?.name ?? ''}
-        </span>
-      )}
+      {!phone && <TrackChip />}
       {project && region && clip && <NoteTools phone={phone} more={more} />}
       {status}
       {ab}

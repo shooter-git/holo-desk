@@ -221,6 +221,11 @@ kbd {
   min-height: 0;
 }
 
+/* the editor on its own (F): it has the whole middle, the tracks out of sight */
+.center.editor-full {
+  grid-template-rows: minmax(0, 1fr);
+}
+
 /* ---------- controls ---------- */
 
 .btn {
@@ -1981,6 +1986,12 @@ a.btn {
   min-height: 0;
   border-top: 1px solid var(--line);
   background: var(--bg-2);
+}
+
+/* on its own there's no splitter, and the workspace's own line is above it */
+.editor-pane.full {
+  grid-template-rows: calc(var(--control) + 8px) minmax(0, 1fr);
+  border-top: none;
 }
 
 /* the splitter: a finger-sized grab area on touch screens, and a grip you can see */

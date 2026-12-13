@@ -1,9 +1,27 @@
 /** The studio's frame: the desktop layout, the tablet's, and the phone's (portrait and landscape). */
 import { playsHits } from '@holo/agent/edits';
-import { Library as LibraryIcon, Music2, Piano, Rows3, Settings, SlidersVertical, X } from 'lucide-react';
+import {
+  Library as LibraryIcon,
+  Music2,
+  PanelTopClose,
+  PanelTopOpen,
+  Piano,
+  Rows3,
+  Settings,
+  SlidersVertical,
+  X,
+} from 'lucide-react';
 import { lazy, type ReactNode, Suspense, useEffect, useRef, useState } from 'react';
 import { bounceClock, ensureAudio, putBounceAway, resolveConflict, saveBounce } from '../app/actions.ts';
-import { clampEditorHeight, fitEditorHeight, isPhone, type Layout, layoutNow, useLayout } from '../app/layout.ts';
+import {
+  clampEditorHeight,
+  editorFills,
+  fitEditorHeight,
+  isPhone,
+  type Layout,
+  layoutNow,
+  useLayout,
+} from '../app/layout.ts';
 import { otherStudioToDrive } from '../app/live.ts';
 import { useKitMap } from '../app/note-view.ts';
 import { pageCovers, paneCovered } from '../app/page-layout.ts';
@@ -183,57 +201,90 @@ function PaneBar({ children }: { children: ReactNode }) {
   );
 }
 
-function EditorPane() {
+/** The bar between the tracks and the editor: dragged, it sets the editor's height; double-clicked, it fits the tracks. */
+function Splitter({ height }: { height: number }) {
+  const lastPress = useRef(0);
+  return (
+    <div
+      className="splitter"
+      title="Drag to resize, double-click to fit the tracks"
+      onPointerDown={(e) => {
+        // a double-click (a finger's double tap too) fits the tracks: the room under the last one goes to the editor
+        const now = performance.now();
+        if (now - lastPress.current < DOUBLE_TAP_MS) {
+          lastPress.current = 0;
+          const fitted = fitEditorHeight(height, spareTrackRoom());
+          if (fitted !== null) store.set({ editorHeight: fitted });
+          return;
+        }
+        lastPress.current = now;
+        const el = e.currentTarget;
+        const id = e.pointerId;
+        el.setPointerCapture(id);
+        const y0 = e.clientY;
+        let h = height;
+        let y = e.clientY;
+        const move = (ev: PointerEvent) => {
+          if (ev.pointerId !== id) return;
+          // a drag isn't the first click of a double-click
+          if (Math.abs(ev.clientY - y0) > 3) lastPress.current = 0;
+          h = clampEditorHeight(h - (ev.clientY - y));
+          y = ev.clientY;
+          store.set({ editorHeight: Math.round(h) });
+        };
+        // a touch the browser takes over (a scroll, a system gesture) ends the drag like a lifted finger
+        const up = () => {
+          el.removeEventListener('pointermove', move);
+          el.removeEventListener('pointerup', up);
+          el.removeEventListener('pointercancel', up);
+          el.removeEventListener('lostpointercapture', up);
+        };
+        el.addEventListener('pointermove', move);
+        el.addEventListener('pointerup', up);
+        el.addEventListener('pointercancel', up);
+        el.addEventListener('lostpointercapture', up);
+      }}
+    />
+  );
+}
+
+/**
+ * The editor on its own, filling the studio's middle with the tracks out of sight (F), or back under
+ * them: at the end of the bar, the Mixer's and every editor's alike. It stays on its own as X, P and N
+ * go from one to another; closed, it leaves the tracks on their own, and the next one opened fills the
+ * middle again, until this is pressed.
+ */
+function FillButton({ full }: { full: boolean }) {
+  return (
+    <button
+      type="button"
+      className={`btn ghost icon pane-fill${full ? ' on' : ''}`}
+      title={full ? 'Show the tracks again (F)' : 'Fill the window: the tracks out of sight (F)'}
+      aria-label="Fill the window (F)"
+      aria-pressed={full}
+      onClick={() => store.set({ editorFull: !full })}
+    >
+      {full ? <PanelTopOpen /> : <PanelTopClose />}
+    </button>
+  );
+}
+
+function EditorPane({ full }: { full: boolean }) {
   const editor = useApp((s) => s.editor);
   const height = clampEditorHeight(useApp((s) => s.editorHeight));
   const audio = useAudioSelected();
   const score = useScoreShown();
   const steps = useStepsShown() && !audio;
-  const lastPress = useRef(0);
   if (!editor) return null;
   const editorName = audio ? 'Audio Editor' : score ? 'Score' : steps ? 'Step Grid' : 'Piano Roll';
   return (
-    <section className="editor-pane" style={{ height }} aria-label={editor === 'piano' ? editorName : 'Mixer'}>
-      <div
-        className="splitter"
-        title="Drag to resize, double-click to fit the tracks"
-        onPointerDown={(e) => {
-          // a double-click (a finger's double tap too) fits the tracks: the room under the last one goes to the editor
-          const now = performance.now();
-          if (now - lastPress.current < DOUBLE_TAP_MS) {
-            lastPress.current = 0;
-            const fitted = fitEditorHeight(height, spareTrackRoom());
-            if (fitted !== null) store.set({ editorHeight: fitted });
-            return;
-          }
-          lastPress.current = now;
-          const el = e.currentTarget;
-          const id = e.pointerId;
-          el.setPointerCapture(id);
-          const y0 = e.clientY;
-          let h = height;
-          let y = e.clientY;
-          const move = (ev: PointerEvent) => {
-            if (ev.pointerId !== id) return;
-            // a drag isn't the first click of a double-click
-            if (Math.abs(ev.clientY - y0) > 3) lastPress.current = 0;
-            h = clampEditorHeight(h - (ev.clientY - y));
-            y = ev.clientY;
-            store.set({ editorHeight: Math.round(h) });
-          };
-          // a touch the browser takes over (a scroll, a system gesture) ends the drag like a lifted finger
-          const up = () => {
-            el.removeEventListener('pointermove', move);
-            el.removeEventListener('pointerup', up);
-            el.removeEventListener('pointercancel', up);
-            el.removeEventListener('lostpointercapture', up);
-          };
-          el.addEventListener('pointermove', move);
-          el.addEventListener('pointerup', up);
-          el.addEventListener('pointercancel', up);
-          el.addEventListener('lostpointercapture', up);
-        }}
-      />
+    <section
+      className={`editor-pane${full ? ' full' : ''}`}
+      // (on its own it has the middle's height, with no splitter to share it by)
+      style={full ? undefined : { height }}
+      aria-label={editor === 'piano' ? editorName : 'Mixer'}
+    >
+      {!full && <Splitter height={height} />}
       <PaneBar>
         {editor === 'piano' ? (
           audio ? (
@@ -259,6 +310,7 @@ function EditorPane() {
         )}
         {/* how the notes (or the recording) are shown; the Piano Roll and the Mixer themselves are opened at the top right */}
         {editor === 'piano' && (audio ? <AudioModeSwitch /> : <NoteViewSwitch />)}
+        <FillButton full={full} />
       </PaneBar>
       {editor === 'piano' ? (
         audio ? (
@@ -665,6 +717,9 @@ export function App() {
   const workspace = useRef<HTMLDivElement>(null);
   const overlays = layout === 'tablet';
   const masterRail = useMasterRail();
+  // the editor on its own (F): the tracks aren't drawn while it has their room (a phone's tabs leave
+  // them out the same way, and they come back scrolled where they were)
+  const full = useApp((s) => editorFills(layout, s.editor, s.editorFull));
 
   useEffect(() => {
     document.documentElement.dataset.layout = layout;
@@ -729,9 +784,9 @@ export function App() {
             <div className={`workspace${masterRail ? ' with-rail' : ''}`} ref={workspace}>
               {masterRail ? <MasterRail /> : <div />}
               {inspector && !overlays ? <Inspector /> : <div />}
-              <div className="center">
-                <TracksArea />
-                <EditorPane />
+              <div className={`center${full ? ' editor-full' : ''}`}>
+                {!full && <TracksArea />}
+                <EditorPane full={full} />
               </div>
               {library && !overlays ? <LibraryPanel /> : <div />}
               {overlays && inspector && <Inspector overlay />}

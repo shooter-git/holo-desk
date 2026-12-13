@@ -1,17 +1,28 @@
 import type { AudioFile } from '@holo/session';
 import { describe, expect, it } from 'vitest';
 import { TakeSender } from '../src/app/take-sender.ts';
-import { type Shelf, type TakePlan, Takes, UploadError } from '../src/audio/takes.ts';
+import { type KeptTake, type Shelf, type TakePlan, Takes, UploadError } from '../src/audio/takes.ts';
 
-/** The browser's Cache, as far as takes use it. */
-function shelf(): Shelf & { size: () => number } {
+/** The browser's Cache, as far as takes use it (what's asked of it counted). */
+function shelf(): Shelf & { size: () => number; asked: { keys: number; match: number; put: number } } {
   const kept = new Map<string, Response>();
+  const asked = { keys: 0, match: 0, put: 0 };
   return {
-    put: async (key, value) => void kept.set(key, value),
-    match: async (key) => kept.get(key)?.clone(),
-    keys: async () => [...kept.keys()].map((url) => ({ url: `https://studio.example${url}` })),
+    put: async (key, value) => {
+      asked.put++;
+      kept.set(key, value);
+    },
+    match: async (key) => {
+      asked.match++;
+      return kept.get(key)?.clone();
+    },
+    keys: async () => {
+      asked.keys++;
+      return [...kept.keys()].map((url) => ({ url: `https://studio.example${url}` }));
+    },
     delete: async (key) => kept.delete(key),
     size: () => kept.size,
+    asked,
   };
 }
 
@@ -36,7 +47,12 @@ const fileOf = (take: TakePlan, id = 'aud_new'): AudioFile => ({
 /** A sender with a server that answers as told, and a song that is or isn't open. */
 function rig(answers: (number | null | 'ok')[], open = true) {
   const store = shelf();
-  const takes = new Takes(async () => store);
+  const listed = shelf();
+  const takes = new Takes(
+    async () => store,
+    undefined,
+    async () => listed,
+  );
   const log = {
     uploads: 0,
     placed: [] as string[],
@@ -115,6 +131,102 @@ describe('takes kept on the device', () => {
     expect((await kept.list('prj_a')).map((t) => t.name)).toEqual(['Vocal #02']);
   });
 
+  it('are listed without a sound being read: Safari reads every body to list a cache', async () => {
+    const sounds = shelf();
+    const list = shelf();
+    const takes = new Takes(
+      async () => sounds,
+      undefined,
+      async () => list,
+    );
+    const a = await takes.keep(plan('Vocal #01'), wav(), 1000);
+    await takes.keep(plan('Vocal #02', 'prj_b'), wav(), 2000);
+    expect(sounds.size()).toBe(2);
+    // (the shelf looked through once, for takes from before the list; never again)
+    await takes.list();
+    const before = { ...sounds.asked };
+    expect((await takes.list()).map((t) => t.name)).toEqual(['Vocal #01', 'Vocal #02']);
+    expect((await takes.list('prj_b')).map((t) => t.name)).toEqual(['Vocal #02']);
+    expect(sounds.asked.keys).toBe(before.keys);
+    expect(sounds.asked.match).toBe(before.match);
+    // the one sent: its sound read, by itself
+    expect((await takes.wav(a?.id as string))?.size).toBe(8);
+    expect(sounds.asked.keys).toBe(before.keys);
+    // sent, not placed: the list alone says so, the sound isn't written again
+    const puts = sounds.asked.put;
+    await takes.sent(a as KeptTake, fileOf(plan('Vocal #01'), 'aud_x'));
+    expect(sounds.asked.put).toBe(puts);
+    expect((await takes.list('prj_a'))[0]?.file?.id).toBe('aud_x');
+    // forgotten: from both
+    await takes.forget(a?.id as string);
+    expect(sounds.size()).toBe(1);
+    expect((await takes.list()).map((t) => t.name)).toEqual(['Vocal #02']);
+  });
+
+  it('kept before the list are found on the shelf once, and listed from then on', async () => {
+    const sounds = shelf();
+    // (kept the old way: the shelf alone)
+    const old = new Takes(
+      async () => sounds,
+      undefined,
+      async () => null,
+    );
+    await old.keep(plan('Vocal #01'), wav(), 1000);
+    await old.keep(plan('Vocal #02'), wav(), 2000);
+    const list = shelf();
+    const takes = new Takes(
+      async () => sounds,
+      undefined,
+      async () => list,
+    );
+    expect((await takes.list('prj_a')).map((t) => t.name)).toEqual(['Vocal #01', 'Vocal #02']);
+    expect(sounds.asked.keys).toBe(1);
+    const looked = sounds.asked.match;
+    expect((await takes.list('prj_a')).map((t) => t.name)).toEqual(['Vocal #01', 'Vocal #02']);
+    await takes.keep(plan('Vocal #03'), wav(), 3000);
+    expect((await takes.list('prj_a')).map((t) => t.name)).toEqual(['Vocal #01', 'Vocal #02', 'Vocal #03']);
+    expect(sounds.asked.keys).toBe(1);
+    expect(sounds.asked.match).toBe(looked);
+  });
+
+  it('are never on the shelf unlisted, nor listed without their sound', async () => {
+    const sounds = shelf();
+    const list = shelf();
+    // the sound refused: nothing kept, nothing listed
+    const refusing = new Takes(
+      async () => ({
+        ...sounds,
+        put: async () => {
+          throw new Error('refused');
+        },
+      }),
+      undefined,
+      async () => list,
+    );
+    expect(await refusing.keep(plan(), wav())).toBeNull();
+    expect(list.size()).toBe(0);
+    // the list refused, the sound kept: the shelf is looked through again, and the take found
+    const takes = new Takes(
+      async () => sounds,
+      undefined,
+      async () => list,
+    );
+    await takes.list();
+    const listFull = new Takes(
+      async () => sounds,
+      undefined,
+      async () => ({
+        ...list,
+        put: async () => {
+          throw new Error('refused');
+        },
+      }),
+    );
+    const kept = await listFull.keep(plan('Vocal #09'), wav(), 9000);
+    expect(kept).not.toBeNull();
+    expect((await takes.list()).map((t) => t.name)).toEqual(['Vocal #09']);
+  });
+
   it('are not kept where the device has nowhere to keep them', async () => {
     const none = new Takes(async () => null);
     expect(await none.keep(plan(), wav())).toBeNull();
@@ -169,6 +281,16 @@ describe('a recorded take on its way to the song', () => {
     expect(await sender.resume('prj_a')).toBe(0);
     expect(log.uploads).toBe(1);
     expect(log.placed).toEqual(['Vocal #01:aud_1']);
+    expect(await takes.list()).toEqual([]);
+  });
+
+  it('whose sound is gone (forgotten part way) is forgotten as it’s sent, not sent', async () => {
+    const { sender, takes, store, log } = rig([null, null, null, 'ok']);
+    expect(await sender.record(plan(), wav())).toBe(false);
+    const [kept] = await takes.list('prj_a');
+    await store.delete(`/takes/${kept?.id}`);
+    expect(await sender.resume('prj_a')).toBe(0);
+    expect(log.uploads).toBe(3);
     expect(await takes.list()).toEqual([]);
   });
 

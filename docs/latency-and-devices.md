@@ -191,7 +191,9 @@ Measure again after changing the output, the input or the latency setting.
 A take is kept on the device the moment it's recorded, before it's sent to the song. If the server
 doesn't answer, the take stays there and is sent again by itself (while the song is open, and the
 next time it's opened), then placed where it was played; the notice that says so has a button to
-save a copy as a WAV file.
+save a copy as a WAV file. Any number of takes can wait like this: HO[LO] finds them from a small list
+kept beside them and reads only the take being sent (an iPhone's Safari reads every recording whole
+to list them, and a long session of takes would crash its storage).
 
 Input monitoring (the headphones button on an audio track's header, or on its Input slot in the
 Mixer) plays the input through the track, its effects and its pan, which adds that same round trip to

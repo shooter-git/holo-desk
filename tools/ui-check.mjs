@@ -51,9 +51,10 @@
 //   - a scan's review (Scan, over the whole studio) isn't whole, or its header's Commands button can't
 //     be pressed; the commands opened from it don't come up over the review, under its header; Escape
 //     closes the review instead of them; or, with the agent on, they don't offer to read the scan;
-//   - a window opened from the Mixer on a phone (synths', an organ's, an FM synth's, plugins laid out as
-//     hardware or with a picture) isn't whole: wider than the screen, something in it scrolling sideways or
-//     past its side, words cut short, controls over each other;
+//   - a window opened from the Mixer (on a phone: synths', an organ's, an FM synth's, plugins laid out as
+//     hardware or with a picture; on a desktop and a tablet: a synth's, a drum machine's long name, Punch,
+//     Color Box's keys, Studio EQ's bands) isn't whole: wider than the screen, something in it scrolling
+//     sideways or past its side, words cut short or painted over, controls over each other;
 //   - a window's buttons (its header's and its preset's arrows, at rest, under a pointer and pressed; About
 //     lit, its panel's words and its Close), on every screen, a synth's light page and a plugin's dark panel
 //     among them: an icon or words fading into their face, a face turning from light to dark or back under a
@@ -114,14 +115,14 @@ function song() {
   plate.channel.inserts.push(newPlugin('reverb'), newPlugin('eq'));
   p.buses.push(plate);
   const parts = [
-    ['Keys', 'Electric Piano', ['eq', 'compressor', 'chorus', 'delay', 'limiter']],
+    ['Keys', 'Electric Piano', ['eq', 'compressor', 'chorus', 'delay', 'limiter', 'studioeq']],
     ['A pad with a name too long for its strip', 'Ethereal Pad', ['eq', 'width']],
     ['Lead', 'Fat Mono', ['saturator', 'phaser', 'tremolo', 'punchcomp']],
     ['Bass', 'FM Bass', ['eq', 'buscomp']],
     ['Drums', 'Analog Machine', ['gate', 'compressor']],
     ['Organ', 'Tonewheel Jazz', ['rotary']],
     ['Bells', 'FM Bells', []],
-    ['Strings', 'Strings Ensemble', ['eq']],
+    ['Strings', 'Strings Ensemble', ['eq', 'colorbox']],
     ['Pluck', 'Morph Pluck', ['tapecolor']],
     ['Sub', 'Sub Bass', ['vinylcolor']],
   ];
@@ -561,8 +562,10 @@ function windowClear() {
 }
 
 /**
- * A window opened on a phone, whole: nothing past its sides or its header's (a name cut off on either
- * side included), nothing in it that scrolls sideways, no words cut short, no controls over each other.
+ * A window opened, whole (on a phone, a tablet or a desktop): nothing past its sides or its header's (a
+ * name cut off on either side included), nothing in it that scrolls sideways, no words cut short (at a
+ * side, by an ellipsis, by a box that hides lines, by a limit on lines) nor painted over by something
+ * drawn after them (a neighbour's face over a word's end), no controls over each other.
  */
 function windowWhole() {
   const win = document.querySelector('.plugin-window');
@@ -610,11 +613,54 @@ function windowWhole() {
         box = a.getBoundingClientRect();
         break;
       }
+    const cs = getComputedStyle(el);
     const cut =
       t.left < Math.max(box.left, w.left) - 1 ||
       t.right > Math.min(box.right, w.right) + 1 ||
-      (getComputedStyle(el).textOverflow === 'ellipsis' && el.scrollWidth > el.clientWidth + 1);
+      (cs.textOverflow === 'ellipsis' && el.scrollWidth > el.clientWidth + 1);
     if (cut) out.push(`words cut short: ${name(el)}`);
+    // up and down: lines past a box that hides them (not one that scrolls them), or past a limit on lines
+    for (let a = el; a && a !== document.body; a = a.parentElement) {
+      const c = getComputedStyle(a);
+      if (c.overflowY === 'auto' || c.overflowY === 'scroll') break;
+      if (c.overflowY !== 'hidden' && c.overflowY !== 'clip') continue;
+      const b = a.getBoundingClientRect();
+      if (t.bottom > b.bottom + 1 || t.top < b.top - 1) out.push(`lines cut off: ${name(el)}`);
+      break;
+    }
+    if (cs.webkitLineClamp && cs.webkitLineClamp !== 'none' && el.scrollHeight > el.clientHeight + 1)
+      out.push(`lines cut off: ${name(el)}`);
+    // painted over: what's on top at points along each of its lines is it, or what holds it (a knob's or a
+    // picture's clear corners aside: controls over each other are found below)
+    if (el instanceof SVGElement) continue;
+    // (only where it shows: inside every box that scrolls or clips it, so what has scrolled under the
+    // header or out of the window isn't counted)
+    let view = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+    for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
+      const c = getComputedStyle(a);
+      if (c.overflowX === 'visible' && c.overflowY === 'visible') continue;
+      const b = a.getBoundingClientRect();
+      view = {
+        left: Math.max(view.left, b.left),
+        top: Math.max(view.top, b.top),
+        right: Math.min(view.right, b.right),
+        bottom: Math.min(view.bottom, b.bottom),
+      };
+    }
+    for (const r of range.getClientRects()) {
+      if (r.width < 2) continue;
+      const y = r.top + r.height / 2;
+      const hidden = [0.04, 0.25, 0.5, 0.75, 0.96].some((f) => {
+        const x = r.left + r.width * f;
+        if (x < view.left || y < view.top || x >= view.right || y >= view.bottom) return false;
+        const hit = document.elementFromPoint(x, y);
+        return hit && !el.contains(hit) && !hit.contains(el) && !(hit instanceof SVGElement) && hit.tagName !== 'IMG';
+      });
+      if (hidden) {
+        out.push(`words painted over: ${name(el)}`);
+        break;
+      }
+    }
   }
   const controls = [
     ...win.querySelectorAll('button, select, input, [role="radio"], .knob, .knob-label, .knob-value'),
@@ -2663,12 +2709,17 @@ function windowViews(page, layout, press) {
       if (phone) await tab('Tracks');
       else await page.keyboard.press('x');
     },
-    phone ? ['windowWhole', () => windowStates(page, press)] : [() => windowStates(page, press)],
+    ['windowWhole', () => windowStates(page, press)],
   ];
   if (!phone)
     return [
       view('a synth’s window, its buttons', 'A pad with a name too long for its strip'),
+      // (a name as long as its header has room for: its own size where the room left of it gives way)
+      view('a drum machine’s window (its name whole in its header)', 'Drums'),
       view('the Punch Compressor’s window, its buttons', 'Lead', 'Punch'),
+      // (keys wider than a knob: the window as wide as its sections are measured to want)
+      view('Color Box’s window (its keys clear of its knobs)', 'Strings', 'Color Box'),
+      view('Studio EQ’s window (its bands’ names whole)', 'Keys', 'Studio EQ'),
     ];
   return [
     view('a synth’s window (its picture, its knobs in groups)', 'A pad with a name too long for its strip'),

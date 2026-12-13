@@ -154,6 +154,19 @@ export function layoutWidth(layout: Layout): number {
   return body + 36 + (layout.ladder ? 64 : 0);
 }
 
+/**
+ * How wide a face's sections want to be as they're drawn now, measured: each control as wide as its words
+ * and keys are, none squeezed, the rows and the sections side by side as laid out (data-measuring, a
+ * moment never drawn, styles/app.css). `layoutWidth` is a first guess from the controls' sizes alone; a
+ * row of keys or a long label can want more.
+ */
+export function measureLayout(face: HTMLElement): number {
+  face.setAttribute('data-measuring', '');
+  const width = face.getBoundingClientRect().width;
+  face.removeAttribute('data-measuring');
+  return width;
+}
+
 /** A plugin's face from its layout: its sections' title bars and rows, as the settings stand. */
 export function ProLayout({
   layout,

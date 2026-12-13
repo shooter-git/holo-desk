@@ -59,6 +59,7 @@ import {
   memo,
   type PointerEvent as ReactPointerEvent,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -154,7 +155,7 @@ import { TapeReels, Turntable } from './plugin-art.tsx';
 import { pluginLook, type Skin } from './plugin-look.ts';
 import { CrushView, ReverbTailView, SaturationView } from './pro-displays.tsx';
 import { PRO_FACES } from './pro-faces.tsx';
-import { LAYOUTS, layoutWidth, ProLayout } from './pro-layout.tsx';
+import { LAYOUTS, layoutWidth, measureLayout, ProLayout } from './pro-layout.tsx';
 import { LedLadder, PresetBox, ProBar } from './pro-parts.tsx';
 import { pressToReorder, useNoScrollWhileDragging } from './reorder.ts';
 import { SampleWindow } from './SampleWindow.tsx';
@@ -1664,6 +1665,7 @@ function StudioEqBands({
   target: string;
   plugin: string;
 }) {
+  const panel = useContext(PanelContext);
   const param = (id: string) => def.params.find((p) => p.id === id);
   const setting = (id: string, label: string, color: string, dim: boolean) => {
     const p = param(id);
@@ -1684,23 +1686,26 @@ function StudioEqBands({
     );
   };
   return (
-    <div className="studio-bands">
-      {STUDIO_BANDS.map((b) => {
-        const off = paramValue('studioeq', params, `${b.key}On`) < 0.5;
-        return (
-          <div key={b.key} className={`eq-band studio-band${off ? ' off' : ''}`}>
-            <span className="label studio-band-name">
-              <span className="studio-dot" style={{ background: b.color }} />
-              {b.name}
-            </span>
-            {setting(`${b.key}On`, '', b.color, false)}
-            {setting(`${b.key}Freq`, 'Freq', b.color, off)}
-            {b.cut ? setting(`${b.key}Slope`, 'Slope', b.color, off) : setting(`${b.key}Gain`, 'Gain', b.color, off)}
-            {setting(`${b.key}Q`, 'Q', b.color, off)}
-          </div>
-        );
-      })}
-    </div>
+    // (a band's column is narrow: its slope a readout, not a rotary with its names printed round it)
+    <PanelContext.Provider value={panel ? { ...panel, tight: true } : null}>
+      <div className="studio-bands">
+        {STUDIO_BANDS.map((b) => {
+          const off = paramValue('studioeq', params, `${b.key}On`) < 0.5;
+          return (
+            <div key={b.key} className={`eq-band studio-band${off ? ' off' : ''}`}>
+              <span className="label studio-band-name">
+                <span className="studio-dot" style={{ background: b.color }} />
+                {b.name}
+              </span>
+              {setting(`${b.key}On`, '', b.color, false)}
+              {setting(`${b.key}Freq`, 'Freq', b.color, off)}
+              {b.cut ? setting(`${b.key}Slope`, 'Slope', b.color, off) : setting(`${b.key}Gain`, 'Gain', b.color, off)}
+              {setting(`${b.key}Q`, 'Q', b.color, off)}
+            </div>
+          );
+        })}
+      </div>
+    </PanelContext.Provider>
   );
 }
 
@@ -2092,6 +2097,19 @@ export function PluginWindow() {
   // (and the room its displays have: the column beside the level's ladder, less a display's margins)
   const mainBox = useRef<HTMLDivElement>(null);
   const mainSize = useSize(mainBox);
+  // (and as wide as its sections are measured to want, where that's wider than the first guess: a row of
+  // keys, a long label; never narrower again while it's open, so it doesn't jump as a value's words change)
+  const [fitted, setFitted] = useState<{ id: string; width: number }>({ id: '', width: 0 });
+  useLayoutEffect(() => {
+    // (an EQ's bands with its output beside them, or a face's sections)
+    const face = phone ? null : mainBox.current?.querySelector<HTMLElement>('.eq-strip, .pl-layout');
+    const win = face?.closest<HTMLElement>('.plugin-window');
+    if (!open || !face || !win) return;
+    const short = measureLayout(face) - face.getBoundingClientRect().width;
+    if (short <= 0.5) return;
+    const want = Math.ceil(win.getBoundingClientRect().width + short);
+    setFitted((f) => (f.id === open.id && f.width >= want ? f : { id: open.id, width: want }));
+  });
   if (!open || !project) return null;
   const { target, id } = open;
   const owner =
@@ -2110,7 +2128,12 @@ export function PluginWindow() {
   const face = LAYOUTS[plugin.type];
   const width = phone
     ? vp.w
-    : Math.min(1060, Math.max(WINDOW_WIDTHS[plugin.type] ?? 460, face ? layoutWidth(face) : 0));
+    : Math.min(
+        Math.max(1060, fitted.id === id ? fitted.width : 0),
+        Math.max(WINDOW_WIDTHS[plugin.type] ?? 460, face ? layoutWidth(face) : 0, fitted.id === id ? fitted.width : 0),
+        // (on a screen too narrow for it, as wide as the screen: its rows and sections then take more lines)
+        Math.max(320, vp.w - 16),
+      );
   const bpm = project.tempo[0]?.bpm ?? 120;
   // (a display's width: what its column leaves it, inside a panel's display margins and border)
   const shown = mainSize.w ? Math.max(120, mainSize.w - 38) : width - 30;
@@ -2593,7 +2616,7 @@ export function SynthWindow() {
       onClose={close}
       header={
         <>
-          <span className={`name${inst.preset.length > 15 ? ' long' : ''}`}>
+          <span className="name">
             <small>{scene.category}</small>
             {inst.preset}
           </span>
@@ -2772,10 +2795,7 @@ function KitWindow({
       onClose={close}
       header={
         <>
-          <span
-            className={`name${title.length > 15 ? ' long' : ''}${title.length > 26 ? ' longer' : ''}`}
-            title={title}
-          >
+          <span className="name" title={title}>
             <small>{stageCategory(family, words)}</small>
             {title}
           </span>

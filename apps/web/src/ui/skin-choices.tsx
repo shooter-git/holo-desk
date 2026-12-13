@@ -8,7 +8,9 @@
  */
 import type { ParamDef } from '@holo/session';
 import { ChevronDown } from 'lucide-react';
+import { useContext } from 'react';
 import { Knob } from './controls.tsx';
+import { PanelContext } from './knob-faces.tsx';
 import { openMenuAt } from './menu.tsx';
 import batDown from './renders/bat-down.webp';
 import batMid from './renders/bat-mid.webp';
@@ -37,6 +39,8 @@ export function PanelChoice({ skin, def, value, onBegin, onEnd, onChange, label 
   const options = def.options ?? [];
   const at = Math.round(value);
   const name = label ?? def.name;
+  // (in a narrow column a rotary's names, printed round it, would run into its neighbours)
+  const tight = useContext(PanelContext)?.tight === true;
   const set = (v: number) => {
     if (v === at) return;
     onBegin();
@@ -151,7 +155,7 @@ export function PanelChoice({ skin, def, value, onBegin, onEnd, onChange, label 
         <span className="knob-label">{name}</span>
       </div>
     );
-  if (!soft && skin !== 'studio' && options.length <= 13)
+  if (!soft && skin !== 'studio' && !tight && options.length <= 13)
     // a stepped rotary, its names printed around it where they're short
     return (
       <div className="knob panel-rotary">

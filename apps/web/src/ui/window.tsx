@@ -9,6 +9,7 @@ import { windowLeft } from '../app/page-layout.ts';
 import { Knob, startDrag } from './controls.tsx';
 import { PanelContext } from './knob-faces.tsx';
 import { openMenuAt } from './menu.tsx';
+import { useFitName } from './name-fit.ts';
 import { PanelChoice } from './skin-choices.tsx';
 
 /** The window's size, so a floating window stays on screen when it changes (a window resized, a phone turned). */
@@ -57,6 +58,9 @@ export function Floating({
 }) {
   const vp = useViewport();
   const win = useRef<HTMLDivElement>(null);
+  const head = useRef<HTMLElement>(null);
+  // its name whole in its header, however long and however narrow the window
+  useFitName(head);
   // (with the agent's sheet open on a tablet, in the room beside it when there's enough)
   const [pos, setPos] = useState(() => ({
     x: windowLeft(width, window.innerWidth, document.querySelector('.talk-page')?.getBoundingClientRect().left ?? null),
@@ -80,6 +84,19 @@ export function Floating({
     watch.observe(el);
     return () => watch.disconnect();
   }, []);
+  // a window that changes width while open (its settings measured wider than first thought, a kit's Pads
+  // page) keeps its middle where it was, so going there and back leaves it in place; one that grows stays
+  // on the screen
+  const drawnWidth = useRef(width);
+  useLayoutEffect(() => {
+    const by = width - drawnWidth.current;
+    drawnWidth.current = width;
+    if (phone || !by) return;
+    setPos((p) => {
+      const x = by > 0 ? Math.max(8, Math.min(p.x - by / 2, window.innerWidth - width - 8)) : p.x - by / 2;
+      return x === p.x ? p : { ...p, x };
+    });
+  }, [width, phone]);
   useEffect(() => {
     const before = document.activeElement;
     win.current?.focus({ preventScroll: true });
@@ -107,6 +124,7 @@ export function Floating({
         }}
       >
         <header
+          ref={head}
           onPointerDown={(e) => {
             if (phone || e.button !== 0 || (e.target as HTMLElement).closest('button')) return;
             const el = win.current;

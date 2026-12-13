@@ -195,8 +195,8 @@ function quantizes(s: BarState): boolean {
 }
 
 /**
- * The panes, opened and closed as their keys do (X, P, N, and F for the editor on its own); a phone
- * shows one at a time, so they go to its tab.
+ * The panes, opened and closed as their keys do (X, P, N, and F for the editor on its own), and the
+ * tracks on their own; a phone shows one at a time, so they go to its tab.
  */
 function panes(s: BarState, act: Actions): Command[] {
   const notes = (view: 'roll' | 'score' | 'steps') => () => {
@@ -207,6 +207,14 @@ function panes(s: BarState, act: Actions): Command[] {
     }
   };
   return [
+    {
+      // the tracks on their own, as the control bar's Tracks button has them: whatever editor is open closes
+      id: 'tracks',
+      title: 'Tracks',
+      group: 'Windows',
+      also: 'arrangement timeline regions on their own alone',
+      run: () => act.set(s.phone ? { mobileTab: 'tracks' } : { editor: null, mobileTab: 'tracks' }),
+    },
     {
       id: 'mixer',
       title: 'Mixer',

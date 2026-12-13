@@ -273,6 +273,23 @@ describe('the bar’s commands', () => {
     for (const id of ['mute', 'solo']) expect(table.find((c) => c.id === id)?.available?.(s)).toBe(false);
   });
 
+  it('shows the tracks on their own, closing whatever editor is open (a phone goes to its tab)', () => {
+    const { act, calls } = recorder();
+    const run = (s: BarState) =>
+      commandTable(s, act)
+        .find((c) => c.id === 'tracks')
+        ?.run();
+    run(studio({ editor: 'mixer', editorFull: true }));
+    run(studio({ editor: null }));
+    run(studio({ editor: 'piano', phone: true }));
+    expect(calls).toEqual([
+      'set({"editor":null,"mobileTab":"tracks"})',
+      'set({"editor":null,"mobileTab":"tracks"})',
+      'set({"mobileTab":"tracks"})',
+    ]);
+    expect(titles('tracks', studio())[0]).toBe('Tracks');
+  });
+
   it('fills the window with the open editor, and brings the tracks back', () => {
     const full = (s: BarState, act = recorder().act) => commandTable(s, act).find((c) => c.id === 'editor-full');
     const roll = studio({ editor: 'piano' });

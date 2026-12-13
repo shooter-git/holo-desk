@@ -50,6 +50,10 @@
 //   - the Mixer, the Piano Roll or the Score on its own (F, or the button at the end of its bar) doesn't
 //     have the studio's middle to itself (the tracks or the splitter still there, or room left under
 //     it), or F again doesn't bring the tracks back;
+//   - the control bar's Tracks is lit while the Mixer fills the window, or pressed then, doesn't leave the
+//     tracks on their own (the editor closed) with it lit;
+//   - at any width from 740 to 1950 px, with a mouse or a finger, something in the control bar runs past
+//     it or over something else, or the song's name is cut to a letter or two with no Songs button for it;
 //   - Scan's list of a song's earlier scans, a delete asked, isn't whole, or Keep doesn't bring the scan back;
 //   - a scan's review (Scan, over the whole studio) isn't whole, or its header's Commands button can't
 //     be pressed; the commands opened from it don't come up over the review, under its header; Escape
@@ -1595,6 +1599,38 @@ function queueFits() {
   return out;
 }
 
+/**
+ * The control bar at the window's width, looked at in the page: what's wrong with it, or null. It's no
+ * wider than the window, nothing runs past it or sits over something else in it, and the song's name
+ * isn't cut to a letter or two without the Songs button standing in for it.
+ */
+const BAR_FITS = () => {
+  if (document.documentElement.dataset.layout?.startsWith('phone')) return null;
+  const bar = document.querySelector('.control-bar');
+  if (!bar) return 'no control bar';
+  const b = bar.getBoundingClientRect();
+  const shown = (el) => !!el && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0;
+  const name = (el) => el.getAttribute('aria-label') || el.title || el.className;
+  const items = [...bar.querySelectorAll('button, .lcd')].filter(shown);
+  for (const el of items) {
+    const r = el.getBoundingClientRect();
+    if (r.left < b.left - 0.5 || r.right > b.right + 0.5) return `${name(el)} runs past the bar`;
+  }
+  for (let i = 0; i < items.length; i++)
+    for (let j = i + 1; j < items.length; j++) {
+      if (items[i].contains(items[j]) || items[j].contains(items[i])) continue;
+      const p = items[i].getBoundingClientRect();
+      const q = items[j].getBoundingClientRect();
+      if (p.left < q.right - 1 && q.left < p.right - 1 && p.top < q.bottom - 1 && q.top < p.bottom - 1)
+        return `${name(items[i])} is over ${name(items[j])} by ${Math.round(Math.min(p.right, q.right) - Math.max(p.left, q.left))} px`;
+    }
+  const title = bar.querySelector('.brand .title');
+  if (!shown(bar.querySelector('.cb-songs')) && !(shown(title) && title.getBoundingClientRect().width >= 24))
+    return "the song's name is cut to a letter or two, with no Songs button in its place";
+  if (b.right > innerWidth + 0.5) return 'the bar is wider than the window';
+  return null;
+};
+
 const CHECKS = {
   runsFit,
   queueFits,
@@ -2886,6 +2922,30 @@ function views(page, layout, finger) {
       await page.keyboard.press(k);
     },
   ];
+  // the control bar's Tracks: unlit while the editor fills the window, and pressed, the tracks on their
+  // own (the editor closed) and it lit
+  const tracksButton = [
+    'Tracks from the Mixer on its own',
+    async () => {
+      await page.keyboard.press('x');
+      await page.keyboard.press('f');
+      await page.locator('.center.editor-full').waitFor();
+      const button = page.locator('.control-bar button[aria-label="Tracks"]');
+      if ((await button.getAttribute('aria-pressed')) !== 'false')
+        throw new Error('the Tracks button is lit while the Mixer fills the window');
+      await press(button);
+      await page.locator('.center .tracks').waitFor();
+      if (await page.locator('.editor-pane').count()) throw new Error('an editor is still open after Tracks');
+      if ((await button.getAttribute('aria-pressed')) !== 'true')
+        throw new Error("the Tracks button isn't lit with the tracks on their own");
+    },
+    async () => {
+      // (the editor on its own is kept while it's closed: put back under the tracks, and closed, for the views after)
+      await page.keyboard.press('x');
+      await page.keyboard.press('f');
+      await page.keyboard.press('x');
+    },
+  ];
   return [
     ['Tracks', null, null],
     key('Mixer', 'x'),
@@ -2893,6 +2953,7 @@ function views(page, layout, finger) {
     alone('Mixer', 'x', true),
     alone('Piano Roll', 'p', false),
     alone('Score', 'n', false),
+    tracksButton,
     key('Inspector', 'i'),
     key('Library', 'y'),
     key('Automation', 'a'),
@@ -2991,6 +3052,38 @@ try {
         newest,
       });
     console.log(`${name} (${screen.viewport.width}×${screen.viewport.height}): ${looked} views looked at`);
+  }
+  // the control bar at every width a desktop window or a tablet has, by 10 px, with a mouse and with a
+  // finger (BAR_FITS). Its parts give way at set widths (styles/app.css), so a button added to it moves
+  // where they should, and the screens above look at only a few widths. (Tablets narrower than 740 px,
+  // held upright, are left out: there the bar holds more than fits.)
+  if (!only || 'control bar widths'.includes(only)) {
+    for (const touch of [false, true]) {
+      const ctx = await browser.newContext({
+        viewport: { width: 1400, height: 900 },
+        ...(touch ? { hasTouch: true, isMobile: true } : {}),
+      });
+      const page = await ctx.newPage();
+      page.setDefaultTimeout(8000);
+      await page.goto(`${base}/?project=${id}`);
+      const start = page.getByRole('button', { name: 'Start the studio' });
+      await start.waitFor();
+      await (touch ? start.tap() : start.click());
+      await page.locator('.track-row').first().waitFor();
+      const bad = [];
+      for (let w = 740; w <= 1950; w += 10) {
+        await page.setViewportSize({ width: w, height: touch ? 768 : 900 });
+        await page.waitForTimeout(60);
+        const wrong = await page.evaluate(BAR_FITS);
+        if (wrong) bad.push(`${w} px: ${wrong}`);
+      }
+      if (bad.length)
+        failures.push(
+          `control bar (${touch ? 'touch' : 'mouse'}): ${bad.slice(0, 6).join('; ')}${bad.length > 6 ? `; and ${bad.length - 6} more widths` : ''}`,
+        );
+      await ctx.close();
+    }
+    console.log('control bar: every width from 740 to 1950 px looked at, with a mouse and with a finger');
   }
 } catch (e) {
   failures.push(String(e?.message ?? e));

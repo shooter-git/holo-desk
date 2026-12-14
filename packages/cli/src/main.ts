@@ -91,13 +91,6 @@ const SWITCHES = new Set([
   'all-samples',
   'stems',
   'whole',
-  // (the commands that do what the agent's tools do)
-  'confirm',
-  'clear',
-  'json',
-  'analyze',
-  'available',
-  'remove',
   // (experiences: holo init, build, send, update-engine and experience)
   'private',
   'public',
@@ -106,6 +99,13 @@ const SWITCHES = new Set([
   'force',
   'older',
   'any-node',
+  // (the commands that do what the agent's tools do)
+  'confirm',
+  'clear',
+  'json',
+  'analyze',
+  'available',
+  'remove',
 ]);
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i] as string;

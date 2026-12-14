@@ -316,33 +316,42 @@ and the project builds its songs itself with a pinned copy of HO[LO]'s engine (n
 one beside their other projects; HO[LO] only shows it from the creations folder, `HOLO_CREATIONS_DIR`):
 
 ```bash
-holo init ../moon-garden --title "Moon Garden"   # holo.creation.json, music/sessions, music/holo (the engine), npm run music
+holo init ../moon-garden --title "Moon Garden"   # its music private: .holo/ (songs, engine), assets/music for the built files
 holo new "Title Theme" --for moon-garden          # a song of its own: its file is written, the studio opens it
 holo send --to moon-garden                        # or give it the open song (one of the user's own)
 ```
 
 Then compose and edit through the song files and `holo` commands:
 
+- By default the music's sources are **private**: in the project's `.holo/`, which the project's git
+  ignores and which is a git repository of its own that HO[LO] commits to. **Never** add `.holo/` to the
+  project's own repository, never commit or push in `.holo/` yourself unless asked (HO[LO] does it), and
+  run `holo experience check` before pushing the project. `holo init --public` keeps the songs in the
+  project instead (`music/sessions`, `music/holo`), only when the user wants the music open.
 - Write with `holo write`, `holo track`, `holo fx`, `holo automate`… as for any song; they go into the open
-  studio as undoable steps. `holo send` writes the song's file (`music/sessions/<piece>.holo.json`):
-  that file is the score the project builds, so send after each round of changes the user is happy with.
+  studio as undoable steps. `holo send` writes the song's file (`.holo/sessions/<piece>.holo.json`, or
+  `music/sessions/` in a public project): that file is the score the project builds, so send after each
+  round of changes the user is happy with. A private project's songs are written by `holo runner` on its
+  computer: if `holo send` says it's waiting, the runner isn't running. If it says the piece changed in
+  the game since the song was opened, ask the user which to keep (`holo send --force` keeps this one).
 - You may also edit a song's file directly (docs/session-format.md); then `holo pull moon-garden title-theme`
   brings it into the studio, so the user hears it.
-- `npm run music` in the project builds every song whose file changed into `music/build/` (lossless WAV),
-  exactly as the studio renders it. Never commit `music/build/` or sample files; commit the song files,
-  `holo.creation.json` and `music/holo/` when the user asks for a commit.
+- `holo build` (or `npm run music --prefix .holo`) builds every song whose file changed (lossless WAV, with
+  its cues), exactly as the studio renders it. In a private project the built files in `assets/music/`
+  are what the project commits; in a public one never commit `music/build/`, and commit the song files,
+  `holo.creation.json` and `music/holo/` when the user asks for a commit. Never commit sample files.
 - `holo render` (with `pnpm runner` running on the host) has the project render the open song with its own
   pinned engine, beside the studio's mix.
 - A badge in *Songs* (**Builds with engine … · holo update-engine**) means the project's pinned engine is
   older than the studio's in what it plays: its code, or a pack its songs play. Tell the user;
   `holo update-engine ../moon-garden` moves it to the studio's engine, rebuilds every song and reports
   how far each moved. Run it only when the user agrees: it changes what the project builds.
-- An experience pins only the sample packs its songs play (`music/holo/packs.json`). `holo send` (and
+- An experience pins only the sample packs its songs play (`packs.json` beside its engine). `holo send` (and
   the studio's Send) adds a pack a song starts playing and lets go of one no song plays, and says so.
   If it says a pack can't be played with the project's engine, that pack is newer than the engine:
   `holo update-engine` (with the user's go-ahead). The packs and their pages are in
   [HO[LO] Packs](https://github.com/shooter-git/holo-packs).
-- Don't use `holo init` on a project that already has a `holo.creation.json` (it refuses), and never on a
+- Don't use `holo init` on a project that already has a `holo.creation.json` or `.holo/` (it refuses), and never on a
   creation whose music is its own code: that one keeps its own round trip (next section).
 
 ## Creations whose music is code

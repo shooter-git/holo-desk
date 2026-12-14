@@ -96,6 +96,11 @@ export interface PackManifest {
 export interface PinnedPack extends Omit<PackManifest, 'format' | 'version'> {
   /** sha256 of every file, by its path under the pack's root. */
   files: Record<string, string>;
+  /**
+   * A pack of your own a private project carries (carried.ts): its folder, whose files are read from
+   * `files/` there and never fetched (none has a checksum here).
+   */
+  carried?: string;
 }
 
 export interface PinnedPacks {
@@ -239,6 +244,11 @@ export function songFiles(
   const problems: string[] = [];
   const byId = new Map(packs.packs.map((p) => [p.id, p]));
   const want = (pack: PinnedPack, path: string) => {
+    // a carried pack's files are on disk with the project
+    if (pack.carried) {
+      files.set(`carried:${pack.id}/${path}`, { pack, path, sha256: '' });
+      return;
+    }
     const sha256 = pack.files[path];
     if (!sha256) problems.push(`${pack.id}: ${path} has no checksum in the pinned libraries`);
     else files.set(sha256, { pack, path, sha256 });

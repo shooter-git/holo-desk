@@ -6,24 +6,21 @@
  *   - the creation writes it from its own score (its adapter does), and HO[LO] opens it;
  *   - HO[LO] writes it back when you send, and the creation's renderer plays the edited tracks.
  */
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, normalize, sep } from 'node:path';
-import { audioFolder, type PinnedEngine, slug } from '@holo/music';
-import { formatJson, type Project, parseProject, thawed } from '@holo/session';
+import { fileSha, pieceFile, writePiece } from '@holo/agent/creation-files';
+import { audioFolder, manifestFile, type PinnedEngine, slug } from '@holo/music';
+import { type Project, parseProject } from '@holo/session';
+
+export { sessionText, withoutFrozen } from '@holo/agent/creation-files';
 
 export interface CreationManifest {
   format: 'holo-creation';
   version: 1;
+  /** What tells it from another of the same name (made by `holo init`). */
+  id?: string;
+  /** "private": its music's sources are in its .holo/, which only a runner on its computer writes. */
+  layout?: 'public' | 'private';
   name: string;
   title: string;
   /** Folder of the creation's sessions, relative to its root. */
@@ -59,23 +56,6 @@ interface Found {
 
 const NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
-/** The song with its frozen tracks played live, and the files only their renders were (no longer listed). */
-export function withoutFrozen(project: Project): Project {
-  const renders = new Set(project.tracks.flatMap((t) => (t.frozen ? [t.frozen.file] : [])));
-  if (!renders.size) return project;
-  const live = thawed(project);
-  // (a file a region or an instrument plays too stays: songAudioIds-like, the places a file is named)
-  const named = new Set<string>();
-  for (const t of live.tracks) {
-    for (const r of t.regions) if (r.audio) named.add(r.audio.file);
-    for (const i of [t.instrument, ...t.articulations.map((a) => a.instrument)])
-      if (i.type === 'sample') named.add(i.file);
-  }
-  for (const c of [live.master, ...live.buses.map((b) => b.channel), ...live.tracks.map((t) => t.channel)])
-    for (const p of c.inserts) if (p.settings?.curve) named.add(p.settings.curve);
-  return { ...live, files: (live.files ?? []).filter((f) => !renders.has(f.id) || named.has(f.id)) };
-}
-
 export class Creations {
   private readonly dir: string | null;
   constructor(dir: string | null) {
@@ -88,8 +68,14 @@ export class Creations {
     for (const entry of readdirSync(this.dir, { withFileTypes: true })) {
       if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
       const root = join(this.dir, entry.name);
-      const file = join(root, 'holo.creation.json');
-      if (!existsSync(file)) continue;
+      // a private project keeps it in its .holo/ (read here; never written by the server)
+      let file: string | null;
+      try {
+        file = manifestFile(root);
+      } catch {
+        continue;
+      }
+      if (!file) continue;
       try {
         const manifest = JSON.parse(readFileSync(file, 'utf8')) as CreationManifest;
         if (manifest.format !== 'holo-creation' || !NAME.test(manifest.name)) continue;
@@ -107,8 +93,28 @@ export class Creations {
     return this.all().find((c) => c.manifest.name === name) ?? null;
   }
 
+  /** A creation by its id when it has one (else its name): where it is, and whether it's private. */
+  info(name: string, id?: string | null): { root: string; sessions: string; manifest: CreationManifest } | null {
+    const all = this.all();
+    const c = (id ? all.find((x) => x.manifest.id === id) : null) ?? all.find((x) => x.manifest.name === name);
+    return c ? { root: c.root, sessions: c.sessions, manifest: c.manifest } : null;
+  }
+
+  /** Whether a creation keeps its music private (only a runner on its computer writes into it). */
+  isPrivate(name: string): boolean {
+    return this.find(name)?.manifest.layout === 'private';
+  }
+
+  /** sha256 of a piece's session file as it is now, or null when it has none. */
+  pieceSha(name: string, piece: string): string | null {
+    const c = this.find(name);
+    return c && NAME.test(piece) ? fileSha(pieceFile(c.sessions, piece)) : null;
+  }
+
   list() {
     return this.all().map(({ manifest, sessions }) => ({
+      ...(manifest.id ? { id: manifest.id } : {}),
+      layout: manifest.layout ?? 'public',
       name: manifest.name,
       title: manifest.title,
       exportHelp: manifest.exportHelp ?? null,
@@ -182,36 +188,25 @@ export class Creations {
    * Write a session back into its creation (atomically: a renderer never reads half a file), and the
    * song's own audio files beside it (<piece>.audio/), so they travel with the creation.
    */
-  write(written: Project, audioDir?: string): string {
+  write(project: Project, audioDir?: string): { path: string; sha: string } {
     // (a creation's build has its own pinned engine and packs, and plays its tracks itself: frozen
     // tracks go in live, and their renders stay with the song here)
-    const project = withoutFrozen(written);
     const origin = project.origin;
     if (!origin) throw new Error('This song did not come from a creation');
     const c = this.find(origin.creation);
     if (!c || !NAME.test(origin.piece)) throw new Error(`No creation "${origin.creation}" here`);
-    mkdirSync(c.sessions, { recursive: true });
-    const file = join(c.sessions, `${origin.piece}.holo.json`);
-    const tmp = `${file}.tmp`;
-    writeFileSync(tmp, sessionText(project));
-    renameSync(tmp, file);
-    if (audioDir) this.writeAudio(c.sessions, origin.piece, project, audioDir);
-    return `${c.manifest.sessions}/${origin.piece}.holo.json`;
-  }
-
-  /** The song's audio files into <piece>.audio/: those it plays, and no others. */
-  private writeAudio(sessions: string, piece: string, project: Project, audioDir: string): void {
-    const ids = new Set((project.files ?? []).map((f) => f.id));
-    const dest = audioFolder(sessions, piece);
-    const have = existsSync(audioDir) ? readdirSync(audioDir).filter((f) => ids.has(f.replace(/\..*$/, ''))) : [];
-    if (!have.length && !existsSync(dest)) return;
-    mkdirSync(dest, { recursive: true });
-    for (const f of have) {
-      const to = join(dest, f);
-      if (!existsSync(to) || statSync(to).size !== statSync(join(audioDir, f)).size)
-        copyFileSync(join(audioDir, f), to);
-    }
-    for (const f of readdirSync(dest)) if (/^aud_[a-z0-9]+\./.test(f) && !have.includes(f)) rmSync(join(dest, f));
+    // a private project's sources are written only on its own computer, by a runner or the terminal
+    if (c.manifest.layout === 'private')
+      throw Object.assign(new Error(`${c.manifest.title}'s music is private: a runner on its computer sends it`), {
+        statusCode: 409,
+      });
+    const sha = writePiece({
+      sessions: c.sessions,
+      piece: origin.piece,
+      project,
+      ...(audioDir ? { audioDir } : {}),
+    });
+    return { path: `${c.manifest.sessions}/${origin.piece}.holo.json`, sha };
   }
 
   /** A piece's audio files in its creation (to bring in with it). */
@@ -225,10 +220,4 @@ export class Creations {
           .map((f) => join(dir, f))
       : [];
   }
-}
-
-/** A song as its creation's session file (what Send writes, and what a render reads). */
-export function sessionText(project: Project): string {
-  const origin = project.origin;
-  return formatJson(origin ? { ...project, origin: { ...origin, sentAt: new Date().toISOString() } } : project);
 }

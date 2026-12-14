@@ -1,7 +1,9 @@
 /**
  * Music for an experience: a new project (a game, an app, an installation) whose music is composed in
  * HO[LO]. `holo init` sets one up to build its songs itself with a pinned copy of HO[LO]'s engine;
- * `holo update-engine` moves it to this HO[LO]'s engine, and says how far each song moved.
+ * `holo update-engine` moves it to this HO[LO]'s engine, and says how far each song moved. A checkout
+ * pins its engine from git; an installed copy or the studio's image, the one its release pinned
+ * (shipped.ts).
  */
 import { execFileSync } from 'node:child_process';
 import {
@@ -42,7 +44,7 @@ import {
   titleOf,
   writeManifest,
 } from '@holo/music';
-import { PACKS, type Pin, pinEngine, RENDERER } from '@holo/music/pin';
+import { PACKS, type Pin, RENDERER } from '@holo/music/pin';
 import { parseProject } from '@holo/session';
 import {
   commitMusic,
@@ -57,6 +59,7 @@ import {
   startHoloRepo,
   writeHoloFiles,
 } from './private-music.ts';
+import { pinnerFor } from './shipped.ts';
 
 /** Where the pinned engine lives in a project. */
 const PIN_DIR = 'music/holo';
@@ -136,18 +139,14 @@ export async function init(repo: string, dir: string, opts: InitOptions, log: Lo
   if (opts.private && opts.public) throw new Error('--private or --public, not both');
   if (opts.private ?? (opts.public ? false : PRIVATE_BY_DEFAULT)) {
     if (opts.sessions) throw new Error('--sessions is for --public projects: a private one keeps its songs in .holo/');
+    const pinWith = pinnerFor(repo, opts.ref);
     let note: Pin | null = null;
     const { root, manifest } = await initPrivate(
       dir,
       opts,
       async (into) => {
         const sessions = resolve(dir, PRIVATE_SESSIONS);
-        const pin = await pinEngine({
-          repo,
-          dir: into,
-          packs: experiencePacks(sessions),
-          ...(opts.ref ? { ref: opts.ref } : {}),
-        });
+        const pin = await pinWith({ dir: into, packs: experiencePacks(sessions) });
         note = pin;
         return { engine: pinned(pin, PRIVATE_PIN_DIR), render: renderSpec(PRIVATE_PIN_DIR) };
       },
@@ -170,11 +169,12 @@ export async function init(repo: string, dir: string, opts: InitOptions, log: Lo
   if (!NAME.test(name)) throw new Error(`"${name}" can't be a name: lower case letters, digits, - and _ (--name)`);
   const format = (opts.format ?? DEFAULT_BUILD.format) as 'wav' | 'wav24';
   if (format !== 'wav' && format !== 'wav24') throw new Error('--format is wav (32-bit float) or wav24 (24-bit PCM)');
+  const pinWith = pinnerFor(repo, opts.ref);
   mkdirSync(root, { recursive: true });
   const sessions = opts.sessions ?? 'music/sessions';
   // the packs its songs play: none yet, unless the folder has songs already
   const packs = experiencePacks(resolve(root, sessions));
-  const pin = await pinEngine({ repo, dir: join(root, PIN_DIR), packs, ...(opts.ref ? { ref: opts.ref } : {}) });
+  const pin = await pinWith({ dir: join(root, PIN_DIR), packs });
   mkdirSync(join(root, sessions), { recursive: true });
   if (!existsSync(join(root, sessions, '.gitkeep'))) writeFileSync(join(root, sessions, '.gitkeep'), '');
   const build = { ...DEFAULT_BUILD, out: opts.out ?? DEFAULT_BUILD.out, format };
@@ -256,11 +256,12 @@ export async function updateEngine(
   const manifest = readManifest(root);
   const was = manifest.engine;
   if (!was) throw new Error(`${root} pins no engine: \`holo init\` sets it up`);
+  const pinWith = pinnerFor(repo, opts.ref);
   const scratch = mkdtempSync(join(tmpdir(), 'holo-update-'));
   try {
     // the packs its songs play, and no others
     const packs = experiencePacks(resolve(root, manifest.sessions));
-    const pin = await pinEngine({ repo, dir: join(scratch, 'pin'), packs, ...(opts.ref ? { ref: opts.ref } : {}) });
+    const pin = await pinWith({ dir: join(scratch, 'pin'), packs });
     // the engine stays in the folder the project keeps it in (.holo/engine for a private one)
     const pinDir = dirname(was.file).split(sep).join('/');
     const next = pinned(pin, pinDir);
@@ -379,6 +380,8 @@ export async function makePrivate(
   if (!was) throw new Error(`${root} pins no engine: \`holo init\` sets it up`);
   const holo = join(root, PRIVATE_DIR);
   if (existsSync(holo)) throw new Error(`${root} has a ${PRIVATE_DIR}/ already`);
+  // (before anything moves: an installed HO[LO] with --ref stops here)
+  const pinWith = pinnerFor(repo, opts.ref);
   const who = prepareGit(root, opts.author);
   const scratch = mkdtempSync(join(tmpdir(), 'holo-private-'));
   try {
@@ -418,11 +421,9 @@ export async function makePrivate(
     ignorePrivate(root, opts.noTrace === true, log);
     mkdirSync(join(root, PRIVATE_SESSIONS), { recursive: true });
     cpSync(oldSessions, join(root, PRIVATE_SESSIONS), { recursive: true });
-    const pin = await pinEngine({
-      repo,
+    const pin = await pinWith({
       dir: join(root, PRIVATE_PIN_DIR),
       packs: experiencePacks(join(root, PRIVATE_SESSIONS)),
-      ...(opts.ref ? { ref: opts.ref } : {}),
     });
     unpinnedNote(pin, log);
     const lfs = lfsHere(root);

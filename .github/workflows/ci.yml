@@ -88,6 +88,7 @@ jobs:
   # The release bundle an installed copy runs (tools/bundle.mjs): built here on Linux, so line endings
   # can't change the engine's fingerprint, then run from its archive with nothing but Node and the
   # bundle's own loader (tools/bundle-check.mjs): the server, a host bounce, the MCP server, the runner.
+  # The engine it ships for experiences sets a project up as this checkout does (tools/shipped-check.mjs).
   bundle:
     runs-on: ubuntu-24.04
     steps:
@@ -112,6 +113,8 @@ jobs:
           mkdir "$RUNNER_TEMP/unpacked"
           tar -xzf "$RUNNER_TEMP"/bundle/holo-desk-*.tar.gz -C "$RUNNER_TEMP/unpacked"
           node tools/bundle-check.mjs "$RUNNER_TEMP/unpacked"
+      - name: The engine it ships for experiences is a checkout's pin of this commit, byte for byte
+        run: node tools/shipped-check.mjs "$RUNNER_TEMP/unpacked"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bundle
@@ -170,9 +173,10 @@ jobs:
         run: pnpm exec vitest run packages/host
 
   # An installed copy from this bundle, as a person's would be (tools/host-smoke.mjs): installed by the
-  # one-line installer itself (install.ps1 on Windows, install.sh on Linux), started, updated, a broken update
-  # refused, rolled back, then uninstalled, and checked that nothing's left. The release workflow runs the
-  # same on macOS too (installed as the installer will, there) before a release becomes the latest.
+  # one-line installer itself (install.ps1 on Windows, install.sh on Linux), started, an experience set up and
+  # its song built, updated, a broken update refused, rolled back, then uninstalled, and checked that
+  # nothing's left. The release workflow runs the same on macOS too (installed as the installer will,
+  # there) before a release becomes the latest.
   host-smoke:
     needs: bundle
     strategy:

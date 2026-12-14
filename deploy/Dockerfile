@@ -49,6 +49,8 @@ COPY --from=deps /app/packages/score/node_modules ./packages/score/node_modules
 COPY --from=deps /app/packages/agent/node_modules ./packages/agent/node_modules
 COPY package.json pnpm-workspace.yaml ./
 COPY apps/server ./apps/server
+# (with the engine's stamp and the engine pinned for experiences, which holo init copies, when CI or
+# pnpm run up made them: tools/engine-stamp.mjs, tools/engine-ship.mjs)
 COPY packages ./packages
 COPY packs.lock.json ./
 COPY --from=build /app/apps/web/dist ./apps/web/dist

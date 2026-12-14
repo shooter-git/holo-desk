@@ -351,6 +351,9 @@ Then compose and edit through the song files and `holo` commands:
   [HO[LO] Packs](https://github.com/shooter-git/holo-packs).
 - Don't use `holo init` on a project that already has a `holo.creation.json` or `.holo/` (it refuses), and never on a
   creation whose music is its own code: that one keeps its own round trip (next section).
+- An installed HO[LO] (or its Docker image) pins its own release's engine; `--ref` (another commit's
+  engine) needs a checkout of HO[LO]. In Docker, run `holo` in the container on a folder it can reach
+  (`/creations` is the studio's creations folder).
 
 ## Creations whose music is code
 

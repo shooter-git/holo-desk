@@ -429,11 +429,12 @@ Experiences (a new project whose music is made here and built by the project its
   holo init [--private] [DIR] [--name N] [--title T] [--out assets/music] [--format wav24|wav] [--ref REF]
             [--remote URL] [--author "Name <email>"] [--no-lfs] [--no-trace]
                                       set a project up with its music private: its songs, recordings and
-                                      HO[LO]'s engine (as commit REF has it, HEAD by default) in .holo/, which
-                                      the project's git ignores and which is a repository of its own (HO[LO]
-                                      commits to it; --remote is where it pushes); the project gets only the
-                                      built music, its cues and a README in --out. --no-trace keeps even the
-                                      ignore line out of the project (.git/info/exclude)
+                                      HO[LO]'s engine (this release's; in a checkout, as commit REF has it,
+                                      HEAD by default) in .holo/, which the project's git ignores and which is
+                                      a repository of its own (HO[LO] commits to it; --remote is where it
+                                      pushes); the project gets only the built music, its cues and a README
+                                      in --out. --no-trace keeps even the ignore line out of the project
+                                      (.git/info/exclude)
   holo init --public [DIR] [--name N] [--title T] [--sessions S] [--out music/build] [--format wav|wav24]
                                       its music kept in the project's own repository: its holo.creation.json,
                                       music/sessions, music/holo (the engine) and npm run music
@@ -447,8 +448,8 @@ Experiences (a new project whose music is made here and built by the project its
                                       the open song into an experience (it belongs to it from then on); the
                                       packs it plays are pinned there, those no song plays let go
   holo update-engine [DIR] [--ref REF] [--older]
-                                      pin this HO[LO]'s engine and the packs the songs play, rebuild every
-                                      song, say how far each moved
+                                      pin this HO[LO]'s engine (in a checkout, as commit REF has it) and the
+                                      packs the songs play, rebuild every song, say how far each moved
 
 ${TOOL_HELP}
 

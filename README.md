@@ -139,7 +139,8 @@ If you work in a terminal, the `holo` command and a Claude Code skill do all of 
 If you're building a game or an app whose music is code, HO[LO] can be its studio. A piece goes from the
 project into HO[LO] and your edits go back, and `holo init` gives a new project its songs folder and a
 pinned copy of HO[LO]'s engine, so the project builds its own music, sample for sample as the studio
-plays it, with or without HO[LO] Desk installed ([how](docs/creations.md)).
+plays it, with or without HO[LO] Desk installed. `holo init` works from an installed HO[LO], in Docker
+and from a checkout alike ([how](docs/creations.md)).
 
 ## Is it for you?
 

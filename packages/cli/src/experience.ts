@@ -1,7 +1,9 @@
 /**
  * Music for an experience: a new project (a game, an app, an installation) whose music is composed in
  * HO[LO]. `holo init` sets one up to build its songs itself with a pinned copy of HO[LO]'s engine;
- * `holo update-engine` moves it to this HO[LO]'s engine, and says how far each song moved.
+ * `holo update-engine` moves it to this HO[LO]'s engine, and says how far each song moved. A checkout
+ * pins its engine from git; an installed copy or the studio's image, the one its release pinned
+ * (shipped.ts).
  */
 import { execFileSync } from 'node:child_process';
 import {
@@ -40,8 +42,9 @@ import {
   titleOf,
   writeManifest,
 } from '@holo/music';
-import { PACKS, type Pin, pinEngine, RENDERER } from '@holo/music/pin';
+import { PACKS, type Pin, RENDERER } from '@holo/music/pin';
 import { parseProject } from '@holo/session';
+import { pinnerFor } from './shipped.ts';
 
 /** Where the pinned engine lives in a project. */
 const PIN_DIR = 'music/holo';
@@ -112,11 +115,12 @@ export async function init(repo: string, dir: string, opts: InitOptions, log: Lo
   if (!NAME.test(name)) throw new Error(`"${name}" can't be a name: lower case letters, digits, - and _ (--name)`);
   const format = (opts.format ?? DEFAULT_BUILD.format) as 'wav' | 'wav24';
   if (format !== 'wav' && format !== 'wav24') throw new Error('--format is wav (32-bit float) or wav24 (24-bit PCM)');
+  const pinWith = pinnerFor(repo, opts.ref);
   mkdirSync(root, { recursive: true });
   const sessions = opts.sessions ?? 'music/sessions';
   // the packs its songs play: none yet, unless the folder has songs already
   const packs = experiencePacks(resolve(root, sessions));
-  const pin = await pinEngine({ repo, dir: join(root, PIN_DIR), packs, ...(opts.ref ? { ref: opts.ref } : {}) });
+  const pin = await pinWith({ dir: join(root, PIN_DIR), packs });
   mkdirSync(join(root, sessions), { recursive: true });
   if (!existsSync(join(root, sessions, '.gitkeep'))) writeFileSync(join(root, sessions, '.gitkeep'), '');
   const build = { ...DEFAULT_BUILD, out: opts.out ?? DEFAULT_BUILD.out, format };
@@ -193,11 +197,12 @@ export async function updateEngine(repo: string, dir: string, opts: { ref?: stri
   const manifest = readManifest(root);
   const was = manifest.engine;
   if (!was) throw new Error(`${root} pins no engine: \`holo init\` sets it up`);
+  const pinWith = pinnerFor(repo, opts.ref);
   const scratch = mkdtempSync(join(tmpdir(), 'holo-update-'));
   try {
     // the packs its songs play, and no others
     const packs = experiencePacks(resolve(root, manifest.sessions));
-    const pin = await pinEngine({ repo, dir: join(scratch, 'pin'), packs, ...(opts.ref ? { ref: opts.ref } : {}) });
+    const pin = await pinWith({ dir: join(scratch, 'pin'), packs });
     const next = pinned(pin);
     const oldFile = join(root, was.file);
     const intact = existsSync(oldFile) && sha256(readFileSync(oldFile)) === was.sha256;

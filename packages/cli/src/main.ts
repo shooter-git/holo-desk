@@ -428,16 +428,17 @@ Files and creations
 Experiences (a new project whose music is made here and built by the project itself)
   holo init [DIR] [--name N] [--title T] [--out music/build] [--format wav|wav24] [--ref REF]
                                       set a project up: its holo.creation.json, music/sessions for its songs,
-                                      HO[LO]'s engine pinned in music/holo (as commit REF has it, HEAD by
-                                      default) with the packs its songs play, and npm run music to build them
+                                      HO[LO]'s engine pinned in music/holo (this release's; in a checkout, as
+                                      commit REF has it, HEAD by default) with the packs its songs play, and
+                                      npm run music to build them
   holo new "Title" --for EXPERIENCE [--piece P]
                                       a song for an experience: written into it, and open in the studio
   holo send --to EXPERIENCE [--piece P]
                                       the open song into an experience (it belongs to it from then on); the
                                       packs it plays are pinned there, those no song plays let go
   holo update-engine [DIR] [--ref REF]
-                                      pin this HO[LO]'s engine and the packs the songs play, rebuild every
-                                      song, say how far each moved
+                                      pin this HO[LO]'s engine (in a checkout, as commit REF has it) and the
+                                      packs the songs play, rebuild every song, say how far each moved
 
 ${TOOL_HELP}
 

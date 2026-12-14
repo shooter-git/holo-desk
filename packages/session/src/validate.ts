@@ -44,6 +44,16 @@ import {
 
 export class SessionError extends Error {}
 
+/** A song's MIDI controls as read: those that are mappings, or no list where none are. */
+function midiMapOf(v: unknown): { midiMap?: MidiMapping[] } {
+  if (!Array.isArray(v)) return {};
+  const read = v
+    .slice(0, MIDI_MAP_MAX)
+    .map(readMidiMapping)
+    .filter((m): m is MidiMapping => m !== null);
+  return read.length ? { midiMap: read } : {};
+}
+
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 const num = (v: unknown, where: string, fallback?: number): number => {
@@ -641,15 +651,8 @@ export function parseProject(value: unknown): Project {
     ...(Array.isArray(value.busOrder) && value.busOrder.length
       ? { busOrder: value.busOrder.filter((id): id is string => typeof id === 'string') }
       : {}),
-    // (a mapping that isn't one is left out: the rest of the song reads)
-    ...(Array.isArray(value.midiMap) && value.midiMap.length
-      ? {
-          midiMap: value.midiMap
-            .slice(0, MIDI_MAP_MAX)
-            .map(readMidiMapping)
-            .filter((m): m is MidiMapping => m !== null),
-        }
-      : {}),
+    // (a mapping that isn't one is left out, and with none left there's no list: the rest of the song reads)
+    ...midiMapOf(value.midiMap),
     master: channel(value.master, 'master', ''),
     cycle: {
       on: cycle.on === true,

@@ -3330,10 +3330,18 @@ export async function sendToCreation(quiet = false, force = false): Promise<{ ok
   } catch (err) {
     const text = err instanceof Error ? err.message : String(err);
     // the game's copy changed since this song was opened: which to keep, never written over unseen
-    const body = err instanceof ApiError ? (err.body as { changed?: boolean } | null) : null;
+    const body = err instanceof ApiError ? (err.body as { changed?: boolean; creationId?: string } | null) : null;
     if (body?.changed && !quiet && p.origin) {
       const title = p.origin.creation;
-      store.set({ sendConflict: { project: p.id, creation: p.origin.creation, piece: p.origin.piece, title } });
+      store.set({
+        sendConflict: {
+          project: p.id,
+          creation: p.origin.creation,
+          creationId: body.creationId ?? null,
+          piece: p.origin.piece,
+          title,
+        },
+      });
       return { ok: false, text };
     }
     if (!quiet) toast(text, 'error', 8000);
@@ -3342,25 +3350,30 @@ export async function sendToCreation(quiet = false, force = false): Promise<{ ok
 }
 
 /** "Keep the game's": the song becomes the piece's copy in the game (its own changes stay in its history). */
-export async function keepGamesCopy(ask: { creation: string; piece: string }): Promise<void> {
+export async function keepGamesCopy(ask: {
+  creation: string;
+  creationId: string | null;
+  piece: string;
+}): Promise<void> {
   store.set({ sendConflict: null });
-  await openPiece(ask.creation, ask.piece);
+  await openPiece(ask.creation, ask.piece, ask.creationId);
 }
 
 /** "Keep both": the game's copy opens as a new song; this one stays as it is, not sent. */
-export async function keepBoth(ask: { creation: string; piece: string }): Promise<void> {
+export async function keepBoth(ask: { creation: string; creationId: string | null; piece: string }): Promise<void> {
   store.set({ sendConflict: null });
   try {
-    if (await openSong(await api.openPiece(ask.creation, ask.piece, 'new')))
+    if (await openSong(await api.openPiece(ask.creation, ask.piece, 'new', ask.creationId)))
       toast('The game’s copy is open as a new song; the one you were in is as you left it, not sent', 'info', 10000);
   } catch (err) {
     toast(err instanceof Error ? err.message : String(err), 'error', 8000);
   }
 }
 
-export async function openPiece(creation: string, piece: string): Promise<void> {
+/** A piece of a creation (`id`: the creation's, when it has one) opened as the song it is in the creation. */
+export async function openPiece(creation: string, piece: string, id?: string | null): Promise<void> {
   try {
-    if (await openSong(await api.openPiece(creation, piece))) store.set({ dialog: null });
+    if (await openSong(await api.openPiece(creation, piece, 'replace', id))) store.set({ dialog: null });
   } catch (err) {
     toast(err instanceof Error ? err.message : String(err), 'error', 8000);
   }

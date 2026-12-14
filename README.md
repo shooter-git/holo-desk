@@ -140,7 +140,9 @@ If you're building a game or an app whose music is code, HO[LO] can be its studi
 project into HO[LO] and your edits go back, and `holo init` gives a new project its songs folder and a
 pinned copy of HO[LO]'s engine, so the project builds its own music, sample for sample as the studio
 plays it, with or without HO[LO] Desk installed. `holo init` works from an installed HO[LO], in Docker
-and from a checkout alike ([how](docs/creations.md)).
+and from a checkout alike ([how](docs/creations.md)). The project can be on another computer than the
+studio: `holo link` there offers its songs to the studio, and Send writes them back into it
+([how](docs/creations.md#making-a-games-music-on-another-computer)).
 
 Use HO[LO] from Codex, Claude Code, Cursor or any MCP app: `holo mcp` ([how](docs/agent.md#from-other-apps-holo-mcp)).
 

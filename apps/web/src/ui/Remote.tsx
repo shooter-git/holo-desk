@@ -449,11 +449,47 @@ function toggle(track: StudioTrack, what: 'mute' | 'solo' | 'armed') {
   command(what === 'armed' ? 'arm' : what, { track: track.id });
 }
 
-/** A track's mute, solo and arm (an inactive track's do nothing until the studio turns it on again). */
-function TrackChips({ track }: { track: StudioTrack }) {
+const MODE_NAMES = { read: 'Read', touch: 'Touch', latch: 'Latch', write: 'Write' } as const;
+
+/**
+ * A track's automation mode as a letter (A while it reads, T, L or W while it records): a tap switches
+ * it between Read and Touch, so a fader ridden as the song plays is written into its automation. The
+ * studio's own A button has Latch and Write too.
+ */
+function AutoChip({ track }: { track: StudioTrack }) {
+  const mode = track.mode ?? 'read';
+  const next = mode === 'read' ? 'touch' : 'read';
+  return (
+    <button
+      type="button"
+      className={`chip auto${mode === 'read' ? '' : ' on'}`}
+      aria-label={`${track.name} automation: ${MODE_NAMES[mode]}. Tap for ${MODE_NAMES[next]}`}
+      title={
+        mode === 'read'
+          ? 'Automation: Read. Tap for Touch: a fader moved as the song plays is written into its automation'
+          : `Automation: ${MODE_NAMES[mode]}: a fader moved as the song plays is written. Tap for Read`
+      }
+      disabled={!!track.inactive}
+      onClick={(e) => {
+        e.stopPropagation();
+        optimistic((s) => ({
+          ...s,
+          tracks: s.tracks.map((t) => (t.id === track.id ? { ...t, mode: next === 'read' ? undefined : next } : t)),
+        }));
+        command('automation', { track: track.id, mode: next });
+      }}
+    >
+      {mode === 'read' ? 'A' : mode.charAt(0).toUpperCase()}
+    </button>
+  );
+}
+
+/** A track's mute, solo and arm (an inactive track's do nothing until the studio turns it on again); `auto`: its automation mode first. */
+function TrackChips({ track, auto = false }: { track: StudioTrack; auto?: boolean }) {
   const off = !!track.inactive;
   return (
     <div className="chips" onClick={(e) => e.stopPropagation()}>
+      {auto && <AutoChip track={track} />}
       <button
         type="button"
         className={`chip mute${track.mute ? ' on' : ''}`}
@@ -742,7 +778,7 @@ function TracksTab() {
                 <span className="sub">{t.sub}</span>
                 <LevelBar id={t.id} />
               </div>
-              <TrackChips track={t} />
+              <TrackChips track={t} auto />
             </div>
             {selected && <TrackControls track={t} />}
           </div>
@@ -822,7 +858,10 @@ function MiniStrip({ track, height, selected }: { track: StudioTrack; height: nu
       <span className="name" onClick={() => command('select', { track: track.id })}>
         {track.name}
       </span>
-      <span className="db mono">{formatDb(db)}</span>
+      <div className="db-row">
+        <span className="db mono">{formatDb(db)}</span>
+        <AutoChip track={track} />
+      </div>
       <div className="fader-row">
         <Fader
           db={db}

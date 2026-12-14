@@ -5,6 +5,8 @@ name: Studio image
 # follows one of them (pnpm run update, pnpm run autoupdate on). Built on each architecture's own
 # runner (amd64, arm64), then joined into one tag; each image carries a signed record of the commit and
 # workflow that built it (gh attestation verify oci://ghcr.io/<owner>/holo-desk:main --owner <owner>).
+# The engine's stamp and the engine pinned for experiences are made here first, from git, since the image
+# has none: the studio knows its engine's commit, and `holo init` works in it.
 on:
   push:
     branches: [main]
@@ -43,11 +45,16 @@ jobs:
         with:
           # the engine stamp reads the engine's last commit from git
           fetch-depth: 0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
+          cache: pnpm
       - name: The engine's commit and date, for the image (it has no git)
         run: node tools/engine-stamp.mjs
+      - run: pnpm install --frozen-lockfile
+      - name: The engine pinned for experiences, for the image (holo init copies it there, with no git to pin one)
+        run: node tools/engine-ship.mjs
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:

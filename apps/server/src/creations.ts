@@ -56,6 +56,23 @@ interface Found {
 
 const NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
+/**
+ * A name for a new piece in a creation (`taken` says which it has): the one asked for, or one from the
+ * title not yet taken.
+ */
+export function freePiece(title: string, taken: (piece: string) => boolean, songTitle: string, asked?: string): string {
+  const fail = (status: number, message: string) => Object.assign(new Error(message), { statusCode: status });
+  if (asked) {
+    if (!NAME.test(asked)) throw fail(400, `"${asked}" can't be a piece's name: lower case letters, digits, - and _`);
+    if (taken(asked)) throw fail(409, `${title} has a song "${asked}" already`);
+    return asked;
+  }
+  const base = slug(songTitle);
+  let piece = base;
+  for (let n = 2; taken(piece); n++) piece = `${base.slice(0, 60)}-${n}`;
+  return piece;
+}
+
 export class Creations {
   private readonly dir: string | null;
   constructor(dir: string | null) {
@@ -89,25 +106,30 @@ export class Creations {
     return out;
   }
 
-  private find(name: string): Found | null {
-    return this.all().find((c) => c.manifest.name === name) ?? null;
+  /**
+   * A creation here: by its id when one is given (and only that one: a creation of the same name
+   * elsewhere, on a linked computer, is another), else by its name (a song from before ids).
+   */
+  private find(name: string, id?: string | null): Found | null {
+    const all = this.all();
+    if (id) return all.find((c) => c.manifest.id === id) ?? null;
+    return all.find((c) => c.manifest.name === name) ?? null;
   }
 
-  /** A creation by its id when it has one (else its name): where it is, and whether it's private. */
+  /** A creation by its id when one is given (else its name): where it is, and whether it's private. */
   info(name: string, id?: string | null): { root: string; sessions: string; manifest: CreationManifest } | null {
-    const all = this.all();
-    const c = (id ? all.find((x) => x.manifest.id === id) : null) ?? all.find((x) => x.manifest.name === name);
+    const c = this.find(name, id);
     return c ? { root: c.root, sessions: c.sessions, manifest: c.manifest } : null;
   }
 
   /** Whether a creation keeps its music private (only a runner on its computer writes into it). */
-  isPrivate(name: string): boolean {
-    return this.find(name)?.manifest.layout === 'private';
+  isPrivate(name: string, id?: string | null): boolean {
+    return this.find(name, id)?.manifest.layout === 'private';
   }
 
   /** sha256 of a piece's session file as it is now, or null when it has none. */
-  pieceSha(name: string, piece: string): string | null {
-    const c = this.find(name);
+  pieceSha(name: string, piece: string, id?: string | null): string | null {
+    const c = this.find(name, id);
     return c && NAME.test(piece) ? fileSha(pieceFile(c.sessions, piece)) : null;
   }
 
@@ -146,8 +168,8 @@ export class Creations {
     return out.sort((a, b) => a.piece.localeCompare(b.piece));
   }
 
-  read(name: string, piece: string): Project {
-    const c = this.find(name);
+  read(name: string, piece: string, id?: string | null): Project {
+    const c = this.find(name, id);
     if (!c || !NAME.test(piece)) throw new Error(`No creation "${name}" or piece "${piece}"`);
     const file = join(c.sessions, `${piece}.holo.json`);
     if (!existsSync(file))
@@ -156,44 +178,34 @@ export class Creations {
   }
 
   /** An experience's folder (a creation that builds its music with a pinned engine), else null. */
-  experienceRoot(name: string): string | null {
-    const c = this.find(name);
+  experienceRoot(name: string, id?: string | null): string | null {
+    const c = this.find(name, id);
     return c?.manifest.engine ? c.root : null;
   }
 
   /** Whether a creation exists here and declares a render. */
-  renderable(name: string): { title: string } | null {
-    const c = this.find(name);
+  renderable(name: string, id?: string | null): { title: string } | null {
+    const c = this.find(name, id);
     return c?.manifest.render ? { title: c.manifest.title } : null;
   }
 
   /** A name for a new piece in a creation: the one asked for, or one from the title not yet taken. */
-  freePiece(name: string, title: string, asked?: string): string {
-    const fail = (status: number, message: string) => Object.assign(new Error(message), { statusCode: status });
-    const c = this.find(name);
-    if (!c) throw fail(404, `No creation "${name}" in the creations folder`);
-    const taken = (p: string) => existsSync(join(c.sessions, `${p}.holo.json`));
-    if (asked) {
-      if (!NAME.test(asked)) throw fail(400, `"${asked}" can't be a piece's name: lower case letters, digits, - and _`);
-      if (taken(asked)) throw fail(409, `${c.manifest.title} has a song "${asked}" already`);
-      return asked;
-    }
-    const base = slug(title);
-    let piece = base;
-    for (let n = 2; taken(piece); n++) piece = `${base.slice(0, 60)}-${n}`;
-    return piece;
+  freePiece(name: string, title: string, asked?: string, id?: string | null): string {
+    const c = this.find(name, id);
+    if (!c) throw Object.assign(new Error(`No creation "${name}" in the creations folder`), { statusCode: 404 });
+    return freePiece(c.manifest.title, (p) => existsSync(join(c.sessions, `${p}.holo.json`)), title, asked);
   }
 
   /**
    * Write a session back into its creation (atomically: a renderer never reads half a file), and the
    * song's own audio files beside it (<piece>.audio/), so they travel with the creation.
    */
-  write(project: Project, audioDir?: string): { path: string; sha: string } {
+  write(project: Project, audioDir?: string, id?: string | null): { path: string; sha: string } {
     // (a creation's build has its own pinned engine and packs, and plays its tracks itself: frozen
     // tracks go in live, and their renders stay with the song here)
     const origin = project.origin;
     if (!origin) throw new Error('This song did not come from a creation');
-    const c = this.find(origin.creation);
+    const c = this.find(origin.creation, id);
     if (!c || !NAME.test(origin.piece)) throw new Error(`No creation "${origin.creation}" here`);
     // a private project's sources are written only on its own computer, by a runner or the terminal
     if (c.manifest.layout === 'private')
@@ -210,8 +222,8 @@ export class Creations {
   }
 
   /** A piece's audio files in its creation (to bring in with it). */
-  audioFiles(name: string, piece: string): string[] {
-    const c = this.find(name);
+  audioFiles(name: string, piece: string, id?: string | null): string[] {
+    const c = this.find(name, id);
     if (!c || !NAME.test(piece)) return [];
     const dir = audioFolder(c.sessions, piece);
     return existsSync(dir)

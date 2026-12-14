@@ -7,8 +7,10 @@ name: Release files
 #   install.ps1                  the one-line installer for Windows (deploy/installer/install.ps1)
 #   install.sh                   the one-line installer for Linux (deploy/installer/install.sh)
 #   SHA256SUMS                   every file's sha256, for checking by hand
-# with provenance attested. Then it's installed and run on Linux, Windows and macOS from those very files
-# (tools/host-smoke.mjs: installed, started, updated, a broken update refused, rolled back, stopped), and
+# with provenance attested, once the engine the bundle ships for experiences is checked to be this commit's,
+# pinned as a checkout pins it, byte for byte (tools/shipped-check.mjs). Then it's installed and run on Linux,
+# Windows and macOS from those very files (tools/host-smoke.mjs: installed, started, an experience set up and
+# its song built, updated, a broken update refused, rolled back, stopped), and
 # only then is the release made the latest: installed copies look at releases/latest/download/, so a
 # release is created with --latest=false (CONTRIBUTING.md) and becomes the latest here, files and all.
 #
@@ -58,6 +60,11 @@ jobs:
         run: node tools/engine-stamp.mjs
       - name: Build the bundle (it runs it once before packing)
         run: node tools/bundle.mjs --out "$RUNNER_TEMP/bundle"
+      - name: The engine it ships for experiences is a checkout's pin of this commit, byte for byte
+        run: |
+          mkdir "$RUNNER_TEMP/unpacked"
+          tar -xzf "$RUNNER_TEMP"/bundle/holo-desk-*.tar.gz -C "$RUNNER_TEMP/unpacked"
+          node tools/shipped-check.mjs "$RUNNER_TEMP/unpacked"
       - name: Wait for HO[LO] Engine's downloads (engine.yml attaches them to this release)
         env:
           GH_TOKEN: ${{ github.token }}

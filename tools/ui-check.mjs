@@ -2886,6 +2886,71 @@ function articulationViews(page, layout, press, finger) {
         },
       ],
     ],
+    ...(layout === 'phone-portrait'
+      ? [
+          [
+            'Shape menu',
+            async () => {
+              await roll();
+              await press(control(page, 'More'));
+              await press(page.getByRole('menuitem', { name: /^Shape/ }));
+              await page.getByRole('menuitem', { name: /Humanize timing/ }).waitFor();
+            },
+            async () => {
+              await page.keyboard.press('Escape');
+              await press(page.locator('.tabbar button', { hasText: 'Tracks' }).first());
+            },
+          ],
+        ]
+      : []),
+    ...(layout === 'desktop'
+      ? [
+          [
+            'Piano Roll keys: nudge, copy and paste',
+            async () => {
+              await roll();
+              await page.keyboard.press('Escape');
+            },
+            back,
+            [
+              async () => {
+                // all of the part, a step later with →, copied, and pasted at the playhead (the top): the
+                // song has twice the notes, those pasted where the part was before the nudge
+                const starts = async () => {
+                  const songId = new URL(page.url()).searchParams.get('project');
+                  const doc = await (await fetch(`${base}/api/projects/${songId}`)).json();
+                  const t = (doc.doc ?? doc).tracks.find((x) => x.name === 'Violins');
+                  return t.regions.flatMap((r) => r.notes.map((n) => r.start + n.t)).sort((a, b) => a - b);
+                };
+                const before = await starts();
+                await page.keyboard.press('Control+a');
+                await page.keyboard.press('ArrowRight');
+                await page.keyboard.press('Control+c');
+                await page.keyboard.press('Home');
+                await page.keyboard.press('Control+v');
+                for (let i = 0; i < 40; i++) {
+                  const now = await starts();
+                  if (now.length === before.length * 2) {
+                    // (each note a step on, and all of them again from the top)
+                    const want = [...before.map((t) => t + PPQ / 4), ...before.map((t) => t - before[0])].sort(
+                      (a, b) => a - b,
+                    );
+                    return now.every((t, k) => t === want[k])
+                      ? []
+                      : [
+                          `nudged and pasted, the notes start at ${now.slice(0, 6).join(', ')}…, not ${want.slice(0, 6).join(', ')}…`,
+                        ];
+                  }
+                  await page.waitForTimeout(250);
+                }
+                return [
+                  `nudged, copied and pasted, the part has ${(await starts()).length} notes, not ${before.length * 2}`,
+                ];
+              },
+            ],
+          ],
+        ]
+      : []),
     [
       'Articulation menu',
       async () => {

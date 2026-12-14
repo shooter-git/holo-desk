@@ -55,6 +55,7 @@ import {
   runShape,
   setArticulation,
   setArticulations,
+  shapeTools,
   slurringKinds,
 } from '../app/note-shaping.ts';
 import { store, useApp } from '../app/store.ts';
@@ -883,6 +884,10 @@ export function PianoRoll() {
       { heading: 'Legato' },
       ...legatoShapes().map((sh): MenuEntry => ({ label: sh.name, onSelect: () => runShape(sh) })),
     ];
+    const shape = (): MenuEntry[] => [
+      { heading: 'Shape' },
+      ...shapeTools().map((sh): MenuEntry => ({ label: sh.name, onSelect: () => runShape(sh) })),
+    ];
     openMenu(x, y, [
       { label: 'Quantize', hint: 'Q', onSelect: quantizeSelection },
       { label: 'Up an octave', hint: 'Shift ↑', onSelect: () => transposeSelection(12) },
@@ -893,6 +898,7 @@ export function PianoRoll() {
       'sep',
       ...(offers.length ? [{ label: 'Articulation', hint: '▸', onSelect: () => openMenu(x, y, articulation()) }] : []),
       { label: 'Legato', hint: '▸', onSelect: () => openMenu(x, y, legato()) },
+      { label: 'Shape', hint: '▸', onSelect: () => openMenu(x, y, shape()) },
       'sep',
       { heading: 'Velocity' },
       { label: 'Soft', hint: '50', onSelect: () => velocity(50) },
@@ -1544,6 +1550,10 @@ export function PianoRollBar() {
     { heading: selectedNotes.length ? 'Legato' : 'Legato: all the notes' },
     ...legatoShapes().map((sh): MenuEntry => ({ label: sh.name, onSelect: () => runShape(sh) })),
   ];
+  const shapeEntries = (): MenuEntry[] => [
+    { heading: selectedNotes.length ? 'Shape' : 'Shape: all the notes' },
+    ...shapeTools().map((sh): MenuEntry => ({ label: sh.name, onSelect: () => runShape(sh) })),
+  ];
   const artChip = offers.length ? (
     <button
       type="button"
@@ -1633,6 +1643,7 @@ export function PianoRollBar() {
               ? [{ label: 'Articulation', hint: shownArt?.name ?? '…', onSelect: () => openMenuAt(at, artEntries()) }]
               : []),
             { label: 'Legato', hint: '▸', onSelect: () => openMenuAt(at, legatoEntries()) },
+            { label: 'Shape', hint: '▸', onSelect: () => openMenuAt(at, shapeEntries()) },
             ...(hasKey ? ['sep' as const, { heading: `Key: ${songKey}` }, ...keyEntries()] : []),
             ...(vel === null ? [] : [{ label: 'Grid', hint: grid, onSelect: () => openMenuAt(at, grids()) }]),
             'sep',

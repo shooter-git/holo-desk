@@ -194,7 +194,10 @@ On notes rather than regions (MIDI; the region's, `selected`, the studio's selec
 selected regions, or the track's, from `--start` to `--end`): `articulations [--refresh]` lists what the
 track's pack offers it and which notes are on each (`--refresh` drops one no note is on);
 `articulation --articulation pizz|spic|trem|stac|arco` puts the notes on one; `shape --shape ID
-[--amount N] [--seed N]` runs a Piano Roll note tool (`slur`, `separate`). The same from
+[--amount N] [--seed N]` runs a Piano Roll note tool: `slur`, `separate` (Legato); `length-to-next`, `staccato`,
+`set-length` (amount: ticks, 0 the grid), `humanize-timing` (ms) and `humanize-velocity` (steps), both seeded,
+`strum-up`/`strum-down` (ms), `flam` (ms), `swell`/`fade` (% softer at the quiet end), `remove-overlaps`,
+`join` (Shape); `nudge` (ticks, less than 0 earlier). The same from
 `holo articulations [KIND] --track T [--bars 9-12]` and `holo shape ID --track T [--bars 9-12]`.
 
 ## A recording's notes (holo notes ACTION …)

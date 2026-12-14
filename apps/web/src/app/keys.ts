@@ -31,9 +31,10 @@ import {
 } from './actions.ts';
 import { spaceIsTransport } from './fields.ts';
 import { isPhone, layoutNow } from './layout.ts';
-import { offersFor, setArticulation } from './note-shaping.ts';
+import { nudgeSelection, offersFor, setArticulation } from './note-shaping.ts';
 import { shownNoteView } from './note-view.ts';
 import { agentOnNow, pageCovers, pageDocks, usesPage } from './page-layout.ts';
+import { copyRollNotes, pasteRollNotes } from './roll-clipboard.ts';
 import { stackSelected } from './stack-actions.ts';
 import { closeBar, openBar, store } from './store.ts';
 
@@ -295,6 +296,9 @@ function onKeyDown(e: KeyboardEvent): void {
   else if (ctrl && key === 'y') redo();
   else if (ctrl && key === 's') void saveNow();
   else if (ctrl && key === 'b') void bounceSong(true);
+  else if (ctrl && !e.altKey && (key === 'c' || key === 'x' || key === 'v') && rollShown(s))
+    // the Piano Roll's notes: copied or cut, and pasted at the playhead on the selected track
+    handled = key === 'v' ? pasteRollNotes() : copyRollNotes(key === 'x');
   else if (ctrl && key === 'a') selectAll();
   else if (ctrl && key === 't') splitAtPlayhead();
   else if (ctrl && key === 'r') repeatRegions();
@@ -360,6 +364,9 @@ function onKeyDown(e: KeyboardEvent): void {
     const offer = offersFor(t)[Number(key) - 1];
     if (offer) setArticulation(offer.kind);
     else handled = false;
+  } else if ((key === 'ArrowLeft' || key === 'ArrowRight') && s.selectedNotes.length && rollShown(s)) {
+    // the selected notes by the grid's step (Alt: a quarter of it; Shift: a bar)
+    nudgeSelection(key === 'ArrowRight' ? 1 : -1, { fine: e.altKey, bar: e.shiftKey });
   } else if (key === 'ArrowUp' || key === 'ArrowDown') {
     const up = key === 'ArrowUp';
     if (s.selectedNotes.length) transposeSelection((up ? 1 : -1) * (e.shiftKey ? 12 : 1));

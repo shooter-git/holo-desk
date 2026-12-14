@@ -13,6 +13,7 @@ import {
   articulationListOp,
   BPM_MAX,
   BPM_MIN,
+  laneTolerance,
   meterOps,
   meterText,
   notesOnArticulations,
@@ -20,7 +21,9 @@ import {
   outOfDateLine,
   type PackInstruments,
   parseMeter,
+  spliceLane,
   tempoOps,
+  thinPoints,
   trackOffers,
   withMeterAt,
   withoutMeterAt,
@@ -34,8 +37,12 @@ import { installKind } from '@holo/host/install-kind';
 import { ownPacksText, songFileSizeProblem } from '@holo/host/song-file';
 import { newerStudio, renderNeeds, startHolo } from '@holo/host/words';
 import {
+  AUTOMATION_MODES,
+  type AutomationMode,
   applyOps,
   asTrackColor,
+  automationModeName,
+  automationTargets,
   COMMENT_MAX,
   DIVISIONS,
   FM6_SOUNDS,
@@ -106,6 +113,7 @@ const SWITCHES = new Set([
   'no-wait',
   'smooth',
   'linear',
+  'thin',
   'no-finish',
   'no-loop',
   'all-samples',
@@ -390,6 +398,11 @@ Writing (positions are bar.beat.sixteenth: 14, 14.3, 14.3.2; notes as "D5:1 B5:2
          PARAM: volume (dB) | pan (-1..1) | mute (0/1) | distance (0 near..1 far, on a stage) | send:BUS (dB)
                 | TYPE.PARAM (reverb.mix, eq.b2Gain…)
   holo automate --track T PARAM clear|off|read
+  holo automate --track T [PARAM] --mode off|read|touch|latch|write   a lane's mode, or every lane's on T
+                                      without PARAM (touch, latch and write play as read; a hand on the
+                                      control records over the lane as the song plays in the studio)
+  holo automate --track T PARAM 9=-12 … [--thin] [--replace] [--mode M]   --thin keeps only the points
+                                      that hold the shape; --replace writes over their stretch only
   holo tempo BPM | holo key "A lydian" | holo marker 9 "Chorus"
   holo tempo BPM --at BAR [--text "Allegro"] [--mark]    a tempo change there (words over it, its ♩ = mark shown)
   holo tempo BPM --from BAR --at BAR [--text "rit."]    a gradual change (rit., accel.), arriving at BPM at --at
@@ -465,7 +478,9 @@ Files and creations
                                       HO[LO]'s tools for Codex, Claude Code, Cursor or any MCP app, over stdio
                                       (the app starts it): the agent's tools and songs_list, song_use, song_open,
                                       song_new and stems. --creation: only that experience's songs, and files
-                                      only in its folder; --tools a group, for an app that takes only so many
+                                      only in its folder, with its own tools (piece_new, piece_send, piece_pull,
+                                      creation_build…) working in it here; --tools a group, for an app that
+                                      takes only so many
   holo mcp --print-config claude|codex|cursor|desktop [--creation .] [--shared]
                                       what to add to that app, in its private scope (--shared: a project file
                                       that names no address); HO[LO] writes no app's config itself
@@ -967,6 +982,22 @@ async function main(): Promise<void> {
               const t = trackOf(project, ref);
               return { id: t.id, channel: t.channel, name: t.name };
             })();
+      const modeFlag = flag('mode');
+      const mode = modeFlag === undefined ? undefined : (modeFlag as AutomationMode);
+      if (mode !== undefined && !AUTOMATION_MODES.includes(mode))
+        throw new Error(`--mode is ${AUTOMATION_MODES.join(', ')}`);
+      // a mode alone, with no PARAM: every lane on it
+      if (mode && !words.length) {
+        const lanes = target.channel.automation ?? [];
+        if (!lanes.length)
+          throw new Error(`${target.name} has no automation lanes yet: a mode goes on its lanes (draw one first)`);
+        await ops(
+          project,
+          lanes.map((l) => ({ op: 'setAutomation', target: target.id, param: l.param, points: l.points, mode })),
+          `${target.name}: automation to ${automationModeName(mode)}`,
+        );
+        return;
+      }
       const spec = words.shift() ?? '';
       let param = spec;
       if (spec.startsWith('send:')) {
@@ -989,7 +1020,9 @@ async function main(): Promise<void> {
       }
       const lane = target.channel.automation?.find((a) => a.param === param);
       const first = words[0];
-      if (first === 'clear' || first === 'off' || first === 'read') {
+      if (first === 'clear' || first === 'off' || first === 'read' || (mode && !first)) {
+        if (mode && !lane) throw new Error(`${target.name} has no ${spec} automation`);
+        const set = first === 'off' || first === 'read' ? first : (mode ?? 'read');
         await ops(
           project,
           [
@@ -998,24 +1031,49 @@ async function main(): Promise<void> {
               target: target.id,
               param,
               points: first === 'clear' ? [] : (lane?.points ?? []),
-              mode: first === 'off' ? 'off' : 'read',
+              mode: set,
             },
           ],
-          `${target.name}: ${spec} automation ${first}`,
+          `${target.name}: ${spec} automation ${first === 'clear' || first === 'off' || first === 'read' ? first : `to ${automationModeName(set)}`}`,
         );
         return;
       }
-      const points = words.map((w): [number, number] => {
+      const given = words.map((w): [number, number] => {
         const m = /^([\d.]+|t:\d+)=(-?[\d.]+)$/.exec(w);
         if (!m) throw new Error(`"${w}": points are position=value, e.g. 9=-12 or 9.3=0.5`);
         return [position(project, m[1] as string), Number(m[2])];
       });
-      if (!points.length) throw new Error('Give the points: holo automate --track Strings volume 9=-20 13=-6');
+      if (!given.length) throw new Error('Give the points: holo automate --track Strings volume 9=-20 13=-6');
+      const known = automationTargets(project, target.channel).find((t) => t.param === param);
+      const pass = has('thin') && known ? thinPoints(given, laneTolerance(target.channel, known)) : given;
+      const points = has('replace')
+        ? spliceLane(
+            lane,
+            known?.value ?? 0,
+            { points: pass.slice().sort((a, b) => a[0] - b[0]) },
+            known?.stepped ?? false,
+          )
+        : pass;
       const curve = flag('smooth') !== undefined ? 'smooth' : flag('linear') !== undefined ? 'linear' : undefined;
+      const extra = [
+        ...(pass.length !== given.length ? [`thinned from ${given.length}`] : []),
+        ...(has('replace') ? ['over that stretch'] : []),
+        ...(curve ? [curve] : []),
+        ...(mode && mode !== 'read' ? [mode] : []),
+      ];
       await ops(
         project,
-        [{ op: 'setAutomation', target: target.id, param, points, ...(curve ? { curve } : {}) }],
-        `${target.name}: ${spec} automation (${points.length} points${curve ? `, ${curve}` : ''})`,
+        [
+          {
+            op: 'setAutomation',
+            target: target.id,
+            param,
+            points,
+            ...(curve ? { curve } : {}),
+            ...(mode ? { mode } : {}),
+          },
+        ],
+        `${target.name}: ${spec} automation (${pass.length} points${extra.map((x) => `, ${x}`).join('')})`,
       );
       return;
     }
@@ -1619,6 +1677,10 @@ async function main(): Promise<void> {
       const root = findRoot(flag('root') ?? '.');
       const m = readManifest(root);
       if (!m.engine) throw new Error(`${root} pins no engine: \`holo init\` sets it up`);
+      // (a pin older than what the project asks of its build would leave it out without a word)
+      const { pinReads, unmade, unmadeLine } = await import('./pin-reads.ts');
+      const missing = unmade(m.build, pinReads(join(root, m.engine.file)));
+      if (missing.length) throw new Error(unmadeLine(m.title, missing));
       const args = [join(root, m.engine.file), 'build', ...words, '--root', root];
       if (has('force')) args.push('--force');
       if (has('any-node')) args.push('--any-node');

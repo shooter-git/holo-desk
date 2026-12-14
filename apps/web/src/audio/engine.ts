@@ -709,6 +709,18 @@ export class AudioEngine {
     this.following.ask(project);
   }
 
+  /**
+   * A hand takes a control of a track's, bus's or the master's (`on`) or lets it go: while it has it,
+   * the setting as set is heard in place of its lane (recording automation over it). An engine that
+   * doesn't take it (an older HO[LO] Engine) plays the lane.
+   */
+  touch(id: string, param: string, on: boolean): void {
+    if (this.remote && companion.snapshot().matches !== true) return;
+    // (the mix the hand has moved so far goes first: the engine starts the hand from there)
+    this.following.flush();
+    this.post({ type: 'touch', num: id === 'master' ? 0 : this.numOf(id), param, on });
+  }
+
   // ---- tracks this device leaves out ----
 
   /** The song as the studio last gave it (before what this device leaves out). */

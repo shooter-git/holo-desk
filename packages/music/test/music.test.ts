@@ -518,6 +518,90 @@ describe("building an experience's music", () => {
     expect(() => statSync(join(root, 'music/build/ending.wav'))).toThrow();
   }, 60_000);
 
+  it('builds a song’s layers beside it: a file a stack, the song’s length, together the mix before its finish', async () => {
+    const p = song('Layered');
+    // a stack of the tone and a bell, the pad loose; a finish, and nothing on Stereo Out that reacts to level
+    const bell = newTrack('Bell', { type: 'synth', preset: 'Glass Bells' }, '#fff');
+    bell.regions = [{ ...newRegion(0, PPQ * 4, ''), notes: [{ t: PPQ * 2, d: PPQ, p: 76, v: 90 }] }];
+    p.tracks.push(bell);
+    p.stacks = [{ id: 'stk_melody', name: 'Melody & Bell' }];
+    for (const t of p.tracks) if (t.name !== 'Pad') t.stack = 'stk_melody';
+    p.master = { ...p.master, inserts: [] };
+    p.finish = { lufs: -16, ceiling: -1, glue: true, lowcut: 28, tilt: 0 };
+    const { root, cache, tone } = experience('layered-garden', { forest: p });
+    const m = readManifest(root);
+    writeManifest(root, { ...m, build: { ...(m.build as NonNullable<typeof m.build>), cues: true, stems: 'stacks' } });
+    const exp = openExperience(root);
+    const built = await buildMusic(exp, { fetch: { cache }, log: () => undefined });
+    expect(built.built).toEqual([expect.objectContaining({ piece: 'forest', layers: 2 })]);
+    const out = join(root, 'music/build');
+    const cues = JSON.parse(readFileSync(join(out, 'forest.cues.json'), 'utf8'));
+    expect(cues.layers).toEqual([
+      { name: 'Melody & Bell', file: 'forest.melody-bell.wav' },
+      { name: 'Pad', file: 'forest.pad.wav' },
+    ]);
+    const main = decodeWav(new Uint8Array(readFileSync(join(out, 'forest.wav'))));
+    const layers = cues.layers.map((l: { file: string }) => decodeWav(new Uint8Array(readFileSync(join(out, l.file)))));
+    for (const l of layers) expect(l.channels[0]?.length).toBe(main.channels[0]?.length);
+    // together: the song as it plays before its finish, as the engine renders it
+    const source = {
+      instrument: async () => ({ ...exp.packs.packs[0]?.instruments[0], pack: 'tones' }) as never,
+      sample: async () => tone,
+      audio: async () => {
+        throw new Error('none');
+      },
+      impulse: async () => {
+        throw new Error('none');
+      },
+    };
+    const unfinished = await renderSession(parseProject(JSON.parse(JSON.stringify(p))), source, {
+      sampleRate: 48000,
+      tail: 1,
+      finish: false,
+    });
+    const sum = (unfinished.channels as Float32Array[]).map((c, ch) =>
+      c.map((_, i) => layers.reduce((a: number, l: { channels: Float32Array[] }) => a + (l.channels[ch]?.[i] ?? 0), 0)),
+    );
+    const d = distance(unfinished.channels, sum);
+    expect(d.identical || d.peakDb < -90, JSON.stringify(d)).toBe(true);
+    // built again only when something changed; a layer it no longer has goes
+    expect((await buildMusic(exp, { fetch: { cache }, log: () => undefined })).fresh).toEqual(['forest']);
+    p.stacks = [];
+    for (const t of p.tracks) delete t.stack;
+    writeFileSync(join(root, 'music/sessions/forest.holo.json'), JSON.stringify(p));
+    await buildMusic(exp, { fetch: { cache }, log: () => undefined });
+    expect(() => statSync(join(out, 'forest.melody-bell.wav'))).toThrow();
+    expect(statSync(join(out, 'forest.bell.wav')).size).toBeGreaterThan(44);
+    // the song gone, its layers go with it
+    rmSync(join(root, 'music/sessions/forest.holo.json'));
+    await buildMusic(exp, { fetch: { cache }, log: () => undefined });
+    expect(() => statSync(join(out, 'forest.pad.wav'))).toThrow();
+  }, 60_000);
+
+  it('builds a loop’s layers with its loop, the same turn as the song’s, marked in each file', async () => {
+    const p = song('Looped');
+    p.stacks = [{ id: 'stk_all', name: 'Tones' }];
+    for (const t of p.tracks) if (t.name === 'Tone') t.stack = 'stk_all';
+    p.loop = { start: 0, end: PPQ * 4, tail: 0.5 };
+    const { root, cache } = experience('looped-garden', { turn: p });
+    const m = readManifest(root);
+    writeManifest(root, {
+      ...m,
+      build: { ...(m.build as NonNullable<typeof m.build>), cues: true, loopPoints: true, stems: 'stacks' },
+    });
+    await buildMusic(openExperience(root), { fetch: { cache }, log: () => undefined });
+    const out = join(root, 'music/build');
+    const cues = JSON.parse(readFileSync(join(out, 'turn.cues.json'), 'utf8'));
+    expect(cues.layers.map((l: { file: string }) => l.file)).toEqual(['turn.tones.wav', 'turn.pad.wav']);
+    const main = readFileSync(join(out, 'turn.wav'));
+    for (const l of cues.layers) {
+      const wav = readFileSync(join(out, l.file));
+      expect(wav.length, l.file).toBe(main.length);
+      // a smpl chunk at its end, as the song's has
+      expect(wav.subarray(wav.length - 68, wav.length - 64).toString('latin1'), l.file).toBe('smpl');
+    }
+  }, 60_000);
+
   it('plays a song’s own audio files, kept beside it', async () => {
     const p = song('With audio');
     p.files = [{ id: 'aud_abc123', name: 'take.wav', seconds: 0.5, rate: 44100, channels: 1 }];

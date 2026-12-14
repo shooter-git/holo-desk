@@ -14,7 +14,7 @@ import { Click, type ClickSound, isClickSound } from './click.ts';
 import type { PreparedImpulse } from './convolver.ts';
 import { DRONE_PRESETS, DroneSynth } from './drone.ts';
 import { DrumSynth } from './drums.ts';
-import { Biquad, dbToGain, Smooth } from './dsp.ts';
+import { Biquad, dbToGain, gainToDb, Smooth } from './dsp.ts';
 import { ETHEREAL_PRESETS, EtherealSynth } from './ethereal.ts';
 import { FM_PRESETS, FmSynth } from './fm.ts';
 import { FM6_PRESETS, Fm6Synth } from './fm6.ts';
@@ -170,6 +170,8 @@ interface Insert {
    */
   params: Record<string, number>;
   owned: boolean;
+  /** The parameters as last set (by a graph or a `mix`), under automation's: what a lane taken away leaves. */
+  base: Record<string, number>;
   settings: Record<string, string> | undefined;
   /** Its side chain, when it listens to another strip (null: to itself). */
   key: KeyIn | null;
@@ -207,12 +209,34 @@ interface Lane {
   points: number[];
   stepped: boolean;
   smooth: boolean;
-  /** The last value applied, so a plugin is only re-tuned when its value moves. */
+  /**
+   * The last value applied, so a plugin is only re-tuned when its value moves (a lane that moves
+   * every frame: its value at the end of the last block).
+   */
   last: number;
   /** A mute lane; or a plugin's parameter: the insert and the parameter's id (found once, when the strip is set up). */
   mute: boolean;
   insert: Insert | null;
   id: string;
+  /** A hand has the control (a `touch`): the setting as set is heard, not the lane. */
+  touched: boolean;
+  /** Let go as the song plays: frames left of the glide from the hand's value back to the lane's, and that value. */
+  glide: number;
+  glideFrom: number;
+}
+
+/** A control let go as the song plays comes back to its lane over this, seconds. */
+const GLIDE_SECONDS = 0.1;
+
+/** A lane's values for a block, gliding from where the hand left the control for the frames still to go. */
+function glideIn(lane: Lane, out: Float64Array, n: number, length: number): void {
+  const from = lane.glideFrom;
+  for (let i = 0; i < n; i++) {
+    const left = lane.glide - i;
+    if (left <= 0) break;
+    out[i] = from + ((out[i] as number) - from) * (1 - left / length);
+  }
+  lane.glide = Math.max(0, lane.glide - n);
 }
 
 /** A lane's value at a frame: a straight line (or a cosine ease) between points, held outside them. */
@@ -394,6 +418,8 @@ class Strip {
   watchTag = 0;
   /** Lanes taken once a block (mute, plugins); the fader, balance, sends and distance move every frame. */
   lanes: Lane[] = [];
+  /** The settings a hand has now (`touch`), by lane param: kept from one graph to the next. */
+  private readonly held = new Set<string>();
   private autoMute = false;
   private volLane: Lane | null = null;
   private panLane: Lane | null = null;
@@ -464,23 +490,6 @@ class Strip {
     this.output = spec.output || 'master';
     this.inserts = reconcile(this.inserts, spec.inserts, host, spec.id);
     if (first) for (const ins of this.inserts) ins.effect.settle?.();
-    const lanes: Lane[] = spec.automation.map((a) => {
-      const fx = a.param.startsWith('fx:') ? a.param.split(':') : null;
-      return {
-        param: a.param,
-        points: a.points,
-        stepped: a.stepped,
-        smooth: a.smooth ?? false,
-        last: Number.NaN,
-        mute: a.param === 'mute',
-        insert: fx ? (this.inserts.find((x) => x.id === fx[1]) ?? null) : null,
-        id: fx?.[2] ?? '',
-      };
-    });
-    const take = (param: string) => lanes.find((l) => l.param === param) ?? null;
-    this.volLane = take('volume');
-    this.panLane = take('pan');
-    this.distLane = spec.stage ? take('distance') : null;
     this.sends = spec.sends.map((s) => {
       const old = this.sends.find((x) => x.bus === s.bus);
       const gain = old?.gain ?? new Smooth(dbToGain(s.level), this.sr);
@@ -490,15 +499,13 @@ class Strip {
         gain,
         pre: s.pre,
         comp: old?.comp ?? new Compensation(),
-        lane: take(`send:${s.bus}`),
+        lane: null,
         frames: old?.frames ?? new Float64Array(MAX_BLOCK),
         lastDb: Number.NaN,
         lastGain: 0,
       };
     });
-    this.lanes = lanes.filter(
-      (l) => l.param !== 'volume' && l.param !== 'pan' && l.param !== 'distance' && !l.param.startsWith('send:'),
-    );
+    this.setLanes(spec.automation, !!spec.stage);
     this.autoMute = false;
     this.applyStage(spec);
   }
@@ -528,10 +535,119 @@ class Strip {
         ins.json = json;
         ins.params = x.params;
         ins.owned = false;
+        ins.base = x.params;
       }
       // a lane on one of its settings has the last word again from the next block (as after a graph)
       for (const lane of this.lanes) if (lane.insert === ins) lane.last = Number.NaN;
     }
+    if (c.automation) {
+      // (a plugin's setting whose lane has gone goes back to where it's set)
+      const had = this.lanes.filter((l) => l.insert && l.id);
+      this.setLanes(c.automation, this.near !== null);
+      for (const old of had) {
+        const ins = old.insert as Insert;
+        if (this.lanes.some((l) => l.insert === ins && l.id === old.id) || !this.inserts.includes(ins)) continue;
+        const v = ins.base[old.id];
+        if (v === undefined || ins.params[old.id] === v) continue;
+        if (!ins.owned) {
+          ins.params = { ...ins.params };
+          ins.owned = true;
+        }
+        ins.params[old.id] = v;
+        if (ins.effect.setParam) ins.effect.setParam(old.id, ins.params, ins.settings);
+        else ins.effect.setParams(ins.params, ins.settings);
+      }
+    }
+  }
+
+  /**
+   * The lanes to play, from a graph or a `mix`: those that move every frame (fader, balance,
+   * distance, sends) apart, the rest taken once a block. A setting a hand has stays the hand's.
+   */
+  private setLanes(automation: ChannelSpec['automation'], staged: boolean): void {
+    const lanes: Lane[] = automation.map((a) => {
+      const fx = a.param.startsWith('fx:') ? a.param.split(':') : null;
+      return {
+        param: a.param,
+        points: a.points,
+        stepped: a.stepped,
+        smooth: a.smooth ?? false,
+        last: Number.NaN,
+        mute: a.param === 'mute',
+        insert: fx ? (this.inserts.find((x) => x.id === fx[1]) ?? null) : null,
+        id: fx?.[2] ?? '',
+        touched: this.held.has(a.param),
+        glide: 0,
+        glideFrom: 0,
+      };
+    });
+    const take = (param: string) => lanes.find((l) => l.param === param) ?? null;
+    this.volLane = take('volume');
+    this.panLane = take('pan');
+    this.distLane = staged ? take('distance') : null;
+    for (const send of this.sends) {
+      send.lane = take(`send:${send.bus}`);
+      send.lastDb = Number.NaN;
+    }
+    this.lanes = lanes.filter(
+      (l) => l.param !== 'volume' && l.param !== 'pan' && l.param !== 'distance' && !l.param.startsWith('send:'),
+    );
+  }
+
+  /** The lane of a setting, if it has one. */
+  private laneOf(param: string): Lane | null {
+    if (param === 'volume') return this.volLane;
+    if (param === 'pan') return this.panLane;
+    if (param === 'distance') return this.distLane;
+    if (param.startsWith('send:')) return this.sends.find((s) => s.lane?.param === param)?.lane ?? null;
+    return this.lanes.find((l) => l.param === param) ?? null;
+  }
+
+  /**
+   * A hand takes a control (`on`) or lets it go. While it has it, the setting as set is heard in
+   * place of its lane, starting from where the lane had it; let go as the song plays, the lane takes
+   * over again, gliding back from the hand's value in 100 ms.
+   */
+  touch(param: string, on: boolean, playing: boolean): void {
+    if (on) this.held.add(param);
+    else this.held.delete(param);
+    const lane = this.laneOf(param);
+    if (!lane || lane.touched === on) return;
+    lane.touched = on;
+    lane.glide = 0;
+    if (on) this.handFrom(lane);
+    else if (playing && !lane.stepped && !lane.mute) {
+      lane.glideFrom = this.handValue(lane);
+      lane.glide = Math.round(GLIDE_SECONDS * this.sr);
+    }
+    // (a lane taken once a block has its say again from the next)
+    if (lane.insert || lane.mute) lane.last = Number.NaN;
+  }
+
+  /** A hand's control starts where its lane last had it (a plugin's setting is there already). */
+  private handFrom(lane: Lane): void {
+    const v = lane.last;
+    if (Number.isNaN(v)) return;
+    if (lane === this.volLane) this.vol.set(dbToGain(v), true);
+    else if (lane === this.panLane) {
+      const pan = Math.max(-1, Math.min(1, v));
+      this.panL.set(Math.min(1, 1 - pan), true);
+      this.panR.set(Math.min(1, 1 + pan), true);
+    } else if (lane === this.distLane) this.distance.set(Math.max(0, Math.min(1, v)), true);
+    else {
+      const send = this.sends.find((s) => s.lane === lane);
+      if (send) send.gain.set(dbToGain(v), true);
+    }
+  }
+
+  /** Where the hand has left a control, in its lane's units. */
+  private handValue(lane: Lane): number {
+    if (lane === this.volLane) return gainToDb(this.vol.value);
+    if (lane === this.panLane) return this.panL.value < 1 ? 1 - this.panL.value : this.panR.value - 1;
+    if (lane === this.distLane) return this.distance.value;
+    if (lane.insert && lane.id) return lane.insert.params[lane.id] ?? lane.last;
+    const send = this.sends.find((s) => s.lane === lane);
+    return send ? gainToDb(send.gain.value) : lane.last;
   }
 
   /** The stage's seats, kept (filters and all) while they stay as they are. */
@@ -568,7 +684,10 @@ class Strip {
     let moved = false;
     const late = frame - this.inLatency;
     for (const lane of this.lanes) {
-      const v = laneAt(lane.points, late, lane.stepped, lane.smooth);
+      // (a hand has it: the setting as set)
+      if (lane.touched) continue;
+      let v = laneAt(lane.points, late, lane.stepped, lane.smooth);
+      if (lane.glide > 0) v = lane.glideFrom + (v - lane.glideFrom) * (1 - lane.glide / (GLIDE_SECONDS * this.sr));
       if (lane.mute) this.autoMute = v >= 0.5;
       else if (v !== lane.last) {
         const ins = lane.insert;
@@ -638,15 +757,25 @@ class Strip {
       spans = this.lateSpans;
       at -= this.inLatency;
     }
-    if (this.volLane) fillLane(this.volLane, spans, count, n, at, this.volFrames);
-    if (this.panLane) fillLane(this.panLane, spans, count, n, at, this.panFrames);
-    if (this.distLane) fillLane(this.distLane, spans, count, n, at, this.distFrames);
-    for (const s of this.sends) if (s.lane) fillLane(s.lane, spans, count, n, at, s.frames);
+    if (this.volLane) this.fillHeard(this.volLane, spans, count, n, at, this.volFrames);
+    if (this.panLane) this.fillHeard(this.panLane, spans, count, n, at, this.panFrames);
+    if (this.distLane) this.fillHeard(this.distLane, spans, count, n, at, this.distFrames);
+    for (const s of this.sends) if (s.lane) this.fillHeard(s.lane, spans, count, n, at, s.frames);
+    // (a plugin's lane let go glides back block by block: automate)
+    for (const lane of this.lanes) if (lane.glide > 0) lane.glide = Math.max(0, lane.glide - n);
+  }
+
+  /** A lane that moves every frame, as heard: its values (gliding back from a hand), unless a hand has it. */
+  private fillHeard(lane: Lane, spans: Float64Array, count: number, n: number, at: number, out: Float64Array): void {
+    if (lane.touched) return;
+    fillLane(lane, spans, count, n, at, out);
+    if (lane.glide > 0) glideIn(lane, out, n, Math.round(GLIDE_SECONDS * this.sr));
+    lane.last = out[n - 1] as number;
   }
 
   /** A send's gain at each frame of the block, into `out` (its lane's, worked out again only when it moves; else its smoothed level). */
   sendGains(s: Strip['sends'][number], n: number, out: Float64Array): void {
-    if (!s.lane) {
+    if (!s.lane || s.lane.touched) {
       const gain = s.gain;
       // (arrived at its level: the same number every frame, as stepping would give)
       if (gain.still) {
@@ -695,7 +824,10 @@ class Strip {
       preR[i] = this.r[i] as number;
     }
     const on = this.audible && !this.mute && !this.autoMute ? 1 : 0;
-    const { volLane, panLane, volFrames, panFrames, vol, trim, panL, panR } = this;
+    const { volFrames, panFrames, vol, trim, panL, panR } = this;
+    // (a lane a hand has isn't heard: the setting as set is)
+    const volLane = this.volLane?.touched ? null : this.volLane;
+    const panLane = this.panLane?.touched ? null : this.panLane;
     vol.land();
     trim.land();
     panL.land();
@@ -756,7 +888,8 @@ class Strip {
    * the sound before that, each at its seats' levels.
    */
   private seat(near: SeatNode, far: SeatNode, n: number): void {
-    const { l, r, cn, cf, nearL, nearR, farL, farR, postL, postR, distance, distLane, distFrames } = this;
+    const { l, r, cn, cf, nearL, nearR, farL, farR, postL, postR, distance, distFrames } = this;
+    const distLane = this.distLane?.touched ? null : this.distLane;
     for (let i = 0; i < n; i++) {
       postL[i] = l[i] as number;
       postR[i] = r[i] as number;
@@ -819,6 +952,7 @@ function reconcile(old: Insert[], specs: PluginSpec[], host: Host, self: string)
         json,
         params: s.params,
         owned: false,
+        base: s.params,
         settings: s.settings,
         key: null,
       };
@@ -827,6 +961,7 @@ function reconcile(old: Insert[], specs: PluginSpec[], host: Host, self: string)
       ins.json = json;
       ins.params = s.params;
       ins.owned = false;
+      ins.base = s.params;
       ins.settings = s.settings;
     }
     ins.bypass = s.bypass;
@@ -1302,6 +1437,14 @@ export class EngineCore implements Host {
       case 'mix':
         this.applyMix(msg.changes, msg.soloed);
         break;
+      case 'touch': {
+        const s = msg.num === 0 ? this.master : (this.tracks.get(msg.num) ?? this.buses.find((b) => b.num === msg.num));
+        if (s) {
+          s.touch(msg.param, msg.on, this.playing);
+          s.heard = this.tick;
+        }
+        break;
+      }
       case 'sequence': {
         const t = this.tracks.get(msg.num);
         if (t) {

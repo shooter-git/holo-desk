@@ -3,6 +3,9 @@
  * list of the stock plugins with their parameters.
  */
 import {
+  type AutomationLane,
+  type AutomationMode,
+  automationModeName,
   automationTargets,
   type Channel,
   feedsBack,
@@ -28,6 +31,7 @@ import {
   warmthPlace,
   warmthText,
 } from '@holo/session';
+import { laneTolerance, spliceLane, thinPoints } from '../edits/automation.ts';
 import { drumHitsTrack } from '../edits/drum-hits.ts';
 import { toNotesOps, toNotesRefusal, toNotesSpan } from '../edits/midi-to-notes.ts';
 import {
@@ -665,11 +669,13 @@ function paramWords(project: Project, channel: Channel, param: string): string {
   return plugin ? `${pluginLabel(channel.inserts, plugin)}.${fxParam[2]}` : param;
 }
 
+const MODE_WORDS =
+  'off (kept, not played), read (played), and touch, latch or write (played as read; a hand on the control records over the lane as the song plays in the studio: touch while held, gliding back when let go; latch on to Stop; write every control from Play to Stop)';
+
 export const automate: Tool = {
   name: 'automate',
   kind: 'change',
-  summary:
-    'Automation on a track, a bus or the master ("target"; "master" for the master): how a setting moves through the song. action "list" gives every setting there that can move (with its range, its value now, and its lane if it has one); "show" a lane\'s points; "set" (the default) writes "points", position=value pairs, e.g. "9=-24 13=-6 17.3=-6 21=-30" (between them the value moves in a line; "smooth" eases it); "clear" removes the lane, "off" keeps it but stops it playing, "read" turns it back on. "param" is volume (dB), pan (-1..1), mute (0/1), distance (0 near … 1 far, for a channel on a stage), send:BUS (dB, e.g. send:Reverb), or an audio effect\'s parameter: TYPE.PARAM for the first of that type (reverb.mix), TYPE#2.PARAM for the second (eq#2.hsGain), or PLUGIN_ID.PARAM.',
+  summary: `Automation on a track, a bus or the master ("target"; "master" for the master): how a setting moves through the song. action "list" gives every setting there that can move (with its range, its value now, and its lane if it has one); "show" a lane's points; "set" (the default) writes "points", position=value pairs, e.g. "9=-24 13=-6 17.3=-6 21=-30" (between them the value moves in a line; "smooth" eases it), in place of the lane; "replace" writes them over the lane between the first and the last only, joining what's on either side; "thin" keeps only the points that hold the shape (0.1 dB, half a percent of a knob's travel, steps exact); "clear" removes the lane. "mode" is a lane's: ${MODE_WORDS}; given alone it sets the lane's mode, or every lane's on the target when "param" is left out ("off" and "read" as actions do the same). "param" is volume (dB), pan (-1..1), mute (0/1), distance (0 near … 1 far, for a channel on a stage), send:BUS (dB, e.g. send:Reverb), or an audio effect's parameter: TYPE.PARAM for the first of that type (reverb.mix), TYPE#2.PARAM for the second (eq#2.hsGain), or PLUGIN_ID.PARAM.`,
   args: [
     { name: 'target', type: 'string', describe: 'A track or bus name (or id), or "master"', required: true },
     {
@@ -680,10 +686,21 @@ export const automate: Tool = {
     { name: 'points', type: 'string', describe: 'position=value pairs, e.g. "9=-24 13=-6 17=-6"', maxLength: 4000 },
     { name: 'smooth', type: 'boolean', describe: 'Ease between the points instead of straight lines' },
     {
+      name: 'thin',
+      type: 'boolean',
+      describe: "Keep only the points that hold the shape within the setting's tolerance",
+    },
+    {
+      name: 'mode',
+      type: 'enum',
+      values: ['off', 'read', 'touch', 'latch', 'write'],
+      describe: 'The lane\'s mode (alone: every lane on the target when "param" is left out)',
+    },
+    {
       name: 'action',
       type: 'enum',
-      values: ['set', 'list', 'show', 'clear', 'off', 'read'],
-      describe: 'set (the default) writes the points',
+      values: ['set', 'replace', 'list', 'show', 'clear', 'off', 'read'],
+      describe: 'set (the default) writes the points in place of the lane; replace over their stretch only',
       default: 'set',
     },
   ],
@@ -692,13 +709,15 @@ export const automate: Tool = {
     const target = channelRef(project, str(args, 'target'));
     const action = str(args, 'action') ?? 'set';
     const targets = automationTargets(project, target.channel);
+    const given = str(args, 'mode') as AutomationMode | undefined;
+    const modeOf = (lane: AutomationLane) => (lane.mode === 'read' ? '' : `, ${lane.mode}`);
     if (action === 'list') {
       const lines = targets.map((t) => {
         const lane = target.channel.automation?.find((a) => a.param === t.param);
         const range =
           t.stepped && t.min === 0 && t.max === 1 ? '0/1' : `${t.min}..${t.max}${t.unit ? ` ${t.unit}` : ''}`;
         const fxId = /^fx:([^:]+):/.exec(t.param)?.[1];
-        return `  ${paramWords(project, target.channel, t.param)} (${t.name}${fxId ? `, ${fxId}` : ''}): ${range}${t.stepped && t.param !== 'mute' ? ', in steps' : ''}, now ${Math.round(t.value * 1000) / 1000}${lane ? `; lane: ${plural(lane.points.length, 'point')}${lane.mode === 'off' ? ', off' : ''}${lane.curve === 'smooth' ? ', smooth' : ''}` : ''}`;
+        return `  ${paramWords(project, target.channel, t.param)} (${t.name}${fxId ? `, ${fxId}` : ''}): ${range}${t.stepped && t.param !== 'mute' ? ', in steps' : ''}, now ${Math.round(t.value * 1000) / 1000}${lane ? `; lane: ${plural(lane.points.length, 'point')}${modeOf(lane)}${lane.curve === 'smooth' ? ', smooth' : ''}` : ''}`;
       });
       // A send's lane is listed only once the send is there: the buses it could send to besides are
       // named, so a channel with no sends yet (a stack's bus) doesn't read as one that can't send
@@ -713,6 +732,30 @@ export const automate: Tool = {
         );
       return { text: [`${target.name}: what can be automated`, ...lines].join('\n') };
     }
+    // a mode alone, for every lane on the target
+    const asMode: AutomationMode | undefined =
+      action === 'off' || action === 'read' ? action : action === 'set' && !str(args, 'points') ? given : undefined;
+    if (asMode && str(args, 'param') === undefined) {
+      const lanes = target.channel.automation ?? [];
+      if (!lanes.length)
+        throw new ToolError(
+          `${target.name} has no automation lanes yet: a mode goes on its lanes (draw one, or record one in the studio)`,
+        );
+      const label = `${target.name}: automation ${asMode === 'off' ? 'off' : `to ${automationModeName(asMode)}`}`;
+      await change(
+        ctx,
+        project,
+        lanes.map((lane) => ({
+          op: 'setAutomation',
+          target: target.id,
+          param: lane.param,
+          points: lane.points,
+          mode: asMode,
+        })),
+        label,
+      );
+      return { text: `${label} (${plural(lanes.length, 'lane')}).`, progress: label };
+    }
     const spec = need(args, 'param');
     const param = laneParam(project, target, spec);
     const known = targets.find((t) => t.param === param);
@@ -721,26 +764,19 @@ export const automate: Tool = {
     if (action === 'show') {
       if (!lane) return { text: `${target.name} has no ${name} automation.` };
       return {
-        text: `${target.name}: ${name} (${paramWords(project, target.channel, param)}), ${lane.mode === 'off' ? 'off' : 'read'}${lane.curve === 'smooth' ? ', smooth' : ''}: ${lane.points
+        text: `${target.name}: ${name} (${paramWords(project, target.channel, param)}), ${lane.mode}${lane.curve === 'smooth' ? ', smooth' : ''}: ${lane.points
           .map(([t, v]) => `${posText(project, t)}=${Math.round(v * 1000) / 1000}`)
           .join(' ')}`,
       };
     }
-    if (action !== 'set') {
+    if (action === 'clear' || asMode) {
       if (!lane) throw new ToolError(`${target.name} has no ${spec} automation`);
-      const label = `${target.name}: ${name} automation ${action === 'clear' ? 'removed' : action}`;
+      const mode = asMode ?? lane.mode;
+      const label = `${target.name}: ${name} automation ${action === 'clear' ? 'removed' : mode === 'off' || mode === 'read' ? mode : `to ${automationModeName(mode)}`}`;
       await change(
         ctx,
         project,
-        [
-          {
-            op: 'setAutomation',
-            target: target.id,
-            param,
-            points: action === 'clear' ? [] : lane.points,
-            mode: action === 'off' ? 'off' : 'read',
-          },
-        ],
+        [{ op: 'setAutomation', target: target.id, param, points: action === 'clear' ? [] : lane.points, mode }],
         label,
       );
       return { text: `${label}.`, progress: label };
@@ -750,7 +786,7 @@ export const automate: Tool = {
       .split(/[\s,]+/)
       .filter(Boolean);
     if (!words.length) throw new ToolError('Give the points, e.g. "9=-24 13=-6 17=-6"');
-    const points = words.map((w): [number, number] => {
+    const given_ = words.map((w): [number, number] => {
       const m = /^([\d.]+|t:\d+)=(-?[\d.]+)$/.exec(w);
       if (!m) throw new ToolError(`"${w}": points are position=value, e.g. 9=-12 or 9.3=0.5`);
       const value = Number(m[2]);
@@ -758,15 +794,24 @@ export const automate: Tool = {
         throw new ToolError(`${name} goes from ${known.min} to ${known.max} (got ${value})`);
       return [position(project, m[1] as string), value];
     });
+    const pass =
+      bool(args, 'thin') && known
+        ? thinPoints(given_, laneTolerance(target.channel, known))
+        : given_.slice().sort((a, b) => a[0] - b[0]);
+    const points =
+      action === 'replace' ? spliceLane(lane, known?.value ?? 0, { points: pass }, known?.stepped ?? false) : pass;
     const smooth = bool(args, 'smooth');
     const curve = smooth === undefined ? undefined : smooth ? 'smooth' : 'linear';
-    const first = tickToBarBeat(project.meter, Math.min(...points.map((p) => p[0]))).bar;
-    const last = tickToBarBeat(project.meter, Math.max(...points.map((p) => p[0]))).bar;
-    const label = `${target.name}: ${name} automation, bars ${first}–${last} (${plural(points.length, 'point')}${curve === 'smooth' ? ', smooth' : ''})`;
+    const first = tickToBarBeat(project.meter, (pass[0] as [number, number])[0]).bar;
+    const last = tickToBarBeat(project.meter, (pass[pass.length - 1] as [number, number])[0]).bar;
+    // (a lane that records keeps its mode; an off one is turned on, as before)
+    const mode: AutomationMode = given ?? (lane && lane.mode !== 'off' ? lane.mode : 'read');
+    const thinned = pass.length !== given_.length ? `, thinned from ${given_.length}` : '';
+    const label = `${target.name}: ${name} automation, bars ${first}–${last} (${plural(pass.length, 'point')}${thinned}${action === 'replace' ? ', over that stretch' : ''}${curve === 'smooth' ? ', smooth' : ''}${mode === 'read' ? '' : `, ${mode}`})`;
     await change(
       ctx,
       project,
-      [{ op: 'setAutomation', target: target.id, param, points, mode: 'read', ...(curve ? { curve } : {}) }],
+      [{ op: 'setAutomation', target: target.id, param, points, mode, ...(curve ? { curve } : {}) }],
       label,
     );
     return { text: `${label}.`, progress: label };

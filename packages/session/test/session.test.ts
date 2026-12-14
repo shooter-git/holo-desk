@@ -261,6 +261,97 @@ describe('automation', () => {
     // (and each, at its default, gives the slope's own section)
     expect(hidden.filter((p) => p.id.endsWith('F')).every((p) => p.default === 0)).toBe(true);
   });
+
+  it('keeps Touch, Latch and Write through a save, reads a mode it does not know as Read, and says a change of one', async () => {
+    const { applyOp, freezeKey, newPlugin, describeChanges } = await import('../src/index.ts');
+    let project = newProject('Modes');
+    const track = project.tracks[0];
+    if (!track) throw new Error('no track');
+    const gain = newPlugin('gain');
+    project = applyOp(project, { op: 'addPlugin', target: track.id, slot: 'inserts', plugin: gain });
+    const lanes = ['touch', 'latch', 'write', 'off', 'read', 'trim'].map((mode, i) => ({
+      param: i === 0 ? 'volume' : i === 1 ? `fx:${gain.id}:gain` : i === 2 ? 'pan' : `fx:${gain.id}:p${i}`,
+      mode,
+      points: [
+        [0, -3],
+        [PPQ, -6],
+      ],
+    }));
+    const json = JSON.parse(JSON.stringify(project));
+    json.tracks[0].channel.automation = lanes;
+    const read = parseProject(json);
+    expect(read.tracks[0]?.channel.automation?.map((a) => a.mode)).toEqual([
+      'touch',
+      'latch',
+      'write',
+      'off',
+      'read',
+      'read',
+    ]);
+    // a frozen track's render doesn't change with how its lanes record: they play as Read
+    const asRead = parseProject({
+      ...json,
+      tracks: [
+        {
+          ...json.tracks[0],
+          channel: {
+            ...json.tracks[0].channel,
+            automation: lanes.map((l) => ({ ...l, mode: l.mode === 'off' ? 'off' : 'read' })),
+          },
+        },
+      ],
+    });
+    expect(freezeKey(read, track.id)).toBe(freezeKey(asRead, track.id));
+    // (and the op keeps a lane's mode when only its points are written)
+    const again = applyOp(read, { op: 'setAutomation', target: track.id, param: 'volume', points: [[0, -1]] });
+    expect(again.tracks[0]?.channel.automation?.find((a) => a.param === 'volume')?.mode).toBe('touch');
+    const latched = applyOp(read, {
+      op: 'setAutomation',
+      target: track.id,
+      param: 'pan',
+      points: [[0, 0.5]],
+      mode: 'latch',
+    });
+    expect(describeChanges(read, latched).join('\n')).toMatch(/Pan changed.*Pan set to Latch/s);
+  });
+});
+
+describe("a song's MIDI controls (midiMap)", () => {
+  it('are kept through a save, leave out what isn’t one, are set whole by setProject, and are said in words', async () => {
+    const { applyOp, describeProject } = await import('../src/index.ts');
+    const p = newProject('Controls');
+    const t = p.tracks[0];
+    if (!t) throw new Error('no track');
+    const json = JSON.parse(JSON.stringify(p));
+    json.midiMap = [
+      { port: 'Knobs', channel: 1, message: 'cc', number: 21, target: t.id, param: 'volume', pickup: true, min: 0.1 },
+      { message: 'pb', target: t.id, param: 'pan', invert: true },
+      { message: 'cc', number: 200, target: t.id, param: 'volume' },
+      { message: 'sysex', number: 1, target: t.id, param: 'volume' },
+      'not one',
+    ];
+    const read = parseProject(json);
+    expect(read.midiMap).toEqual([
+      { port: 'Knobs', channel: 1, message: 'cc', number: 21, target: t.id, param: 'volume', min: 0.1, pickup: true },
+      { port: '*', channel: 0, message: 'pb', number: 0, target: t.id, param: 'pan', invert: true },
+    ]);
+    expect(parseProject(JSON.parse(JSON.stringify(read))).midiMap).toEqual(read.midiMap);
+    // a song without them has none, and a song set to none drops the field
+    expect(parseProject(JSON.parse(JSON.stringify(p))).midiMap).toBeUndefined();
+    expect(applyOp(read, { op: 'setProject', patch: { midiMap: [] } }).midiMap).toBeUndefined();
+    const set = applyOp(p, {
+      op: 'setProject',
+      patch: { midiMap: [{ port: '*', channel: 0, message: 'note', number: 36, target: t.id, param: 'mute' }] },
+    });
+    expect(set.midiMap?.[0]).toMatchObject({ message: 'note', number: 36 });
+    expect(() => applyOp(p, { op: 'setProject', patch: { midiMap: [{ message: 'cc' } as never] } })).toThrow(
+      /midiMap entries/,
+    );
+    const words = describeProject(read);
+    expect(words).toContain("This song's MIDI controls");
+    expect(words).toContain(`CC 21 on Knobs → ${t.name}: volume (10–100%, pickup)`);
+    expect(words).toContain(`pitch bend → ${t.name}: pan (inverted)`);
+  });
 });
 
 describe('audio tracks', () => {

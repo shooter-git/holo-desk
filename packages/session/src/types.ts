@@ -45,6 +45,11 @@ export interface Project {
    * shown as `buses` lists them. Only where they're shown: what's heard never changes with it.
    */
   busOrder?: string[];
+  /**
+   * This song's MIDI controls (MIDI learn): a controller's knob, fader or button that moves one of
+   * its settings. Absent when there are none.
+   */
+  midiMap?: MidiMapping[];
   master: Channel;
   cycle: Cycle;
   /** Where the song came from, when a creation sent it here. */
@@ -629,6 +634,53 @@ export interface Seat {
   sends: { bus: string; level: number }[];
 }
 
+/**
+ * A knob, fader or button on a MIDI controller, mapped to a setting (MIDI learn). A song keeps its own
+ * (`midiMap`, by track and plugin id); the studio keeps those that work in every song on each device.
+ */
+export interface MidiMapping {
+  /** The device's name, or "*" for any. */
+  port: string;
+  /** 1–16, or 0 for any. */
+  channel: number;
+  /** A control change (its number), a note (its key) or the pitch bend (number 0). */
+  message: 'cc' | 'note' | 'pb';
+  number: number;
+  /** A control change read as a 14-bit pair: this number and the one 32 above it (0–31 only). */
+  fine?: boolean;
+  /**
+   * What it moves: a track's, a bus's or Stereo Out's ("master") setting, named as its automation
+   * lane is ("volume", "pan", "mute", "send:<bus id>", "fx:<plugin id>:<parameter id>"), or a track
+   * stack's level (`target` "stack:<id>", `param` "level"). The studio's own name what they move by
+   * role (`target` "studio").
+   */
+  target: string;
+  param: string;
+  /** The stretch of the setting's travel it moves over, 0 to 1 each (absent: all of it). */
+  min?: number;
+  max?: number;
+  /** Turned up, it moves the setting down. */
+  invert?: boolean;
+  /** Soft takeover: it moves the setting only once it has passed where the setting is, so nothing jumps. */
+  pickup?: boolean;
+  /** An endless encoder's steps: two's complement (1 up, 127 down) or binary offset (65 up, 63 down). */
+  relative?: 'twos' | 'offset';
+  /** A button: each press switches it (toggle), or it's on while held (momentary). */
+  button?: 'toggle' | 'momentary';
+  /** Also played on the instrument (a mapped message is otherwise used up by the control). */
+  through?: boolean;
+}
+
+/**
+ * How a lane plays and records. Off and Read as their names say. The other three play as Read; while
+ * the song plays in the studio, a hand on the control records over the lane: Touch from the touch
+ * until it's let go (then the lane takes over again, gliding back in 100 ms), Latch on to Stop
+ * (keeping the last value), and Write every control from Play to Stop, moved or not. Every render
+ * (a bounce, a freeze, stems, a game's build) plays them as Read; so does an older HO[LO].
+ */
+export type AutomationMode = 'off' | 'read' | 'touch' | 'latch' | 'write';
+export const AUTOMATION_MODES: readonly AutomationMode[] = ['off', 'read', 'touch', 'latch', 'write'];
+
 export interface AutomationLane {
   /** "volume", "pan", "mute", "distance", "send:<bus id>" or "fx:<plugin id>:<parameter id>". */
   param: string;
@@ -638,8 +690,11 @@ export interface AutomationLane {
    * in a straight line (mute steps); before the first and after the last it holds.
    */
   points: [number, number][];
-  /** "read" plays it; "off" keeps it but leaves the setting where it is. */
-  mode: 'read' | 'off';
+  /**
+   * "read" plays it; "off" keeps it but leaves the setting where it is. "touch", "latch" and "write"
+   * play it as "read" does and say how the studio records over it as the song plays (AutomationMode).
+   */
+  mode: AutomationMode;
   /** "smooth" eases between points (a cosine: slow out of one, slow into the next) instead of a straight line. */
   curve?: 'linear' | 'smooth';
 }

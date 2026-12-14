@@ -3,6 +3,7 @@
  * the common articulations and dynamics), the rest in one menu. Every button has a key, shown in its
  * tooltip, so the row can be ignored once the keys are known.
  */
+import { TEMPO_WORDS } from '@holo/agent/edits';
 import type { FormKind } from '@holo/score';
 import { keyText } from '@holo/session';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -135,6 +136,20 @@ export function Palette({ entry }: { entry: Entry }) {
         })),
       ]),
     ]);
+  const tempos = (el: Element) =>
+    openMenuAt(el, [
+      { label: 'Metronome mark (♩ = the tempo here)', onSelect: () => entry.tempoMark({ kind: 'mm' }) },
+      { heading: 'Tempo words' },
+      ...TEMPO_WORDS.map(([words, bpm]) => ({
+        label: words,
+        hint: `♩ = ${bpm}`,
+        onSelect: () => entry.tempoMark({ kind: 'words', words, bpm }),
+      })),
+      { heading: 'Gradual changes' },
+      { label: 'rit. (slower, over two bars)', onSelect: () => entry.tempoMark({ kind: 'rit.' }) },
+      { label: 'accel. (faster, over two bars)', onSelect: () => entry.tempoMark({ kind: 'accel.' }) },
+      { label: 'a tempo (back to the tempo before)', onSelect: () => entry.tempoMark({ kind: 'a tempo' }) },
+    ]);
   // (a new place, a new field: what's there already, ready to type over)
   if (s.text) return <TextEntry key={s.text.n} entry={entry} target={s.text} />;
   return (
@@ -254,6 +269,14 @@ export function Palette({ entry }: { entry: Entry }) {
       </div>
       <button type="button" className="btn" title="Key from this bar" onClick={(e) => keys(e.currentTarget)}>
         Key ▾
+      </button>
+      <button
+        type="button"
+        className="btn"
+        title="Tempo mark at the selected note: a metronome mark, tempo words, rit., accel., a tempo"
+        onClick={(e) => tempos(e.currentTarget)}
+      >
+        Tempo ▾
       </button>
       <button
         type="button"

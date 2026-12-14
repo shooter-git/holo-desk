@@ -92,7 +92,10 @@ export class Store {
     const columns = new Set(
       (this.db.prepare('PRAGMA table_info(projects)').all() as { name: string }[]).map((c) => c.name),
     );
-    for (const column of ['artist', 'album'])
+    // (creation_id: the id of the creation a song belongs to, which tells two of the same name apart;
+    // creation_base: the sha256 of its piece's file as the song last had it, opened or sent, so a Send
+    // never writes over a version it hasn't seen)
+    for (const column of ['artist', 'album', 'creation_id', 'creation_base'])
       if (!columns.has(column)) this.db.exec(`ALTER TABLE projects ADD COLUMN ${column} TEXT`);
     // the packs each song names, as it was last saved (`modified`): a table of its own, its rows small, so
     // looking through it never reads a song (see packsNamed)
@@ -203,13 +206,43 @@ export class Store {
     return (row as unknown as ProjectRow | undefined) ?? null;
   }
 
-  findByOrigin(creation: string, piece: string): ProjectRow | null {
-    const row = this.db
-      .prepare(
-        'SELECT id, title, revision, created, modified, creation, piece, artist, album FROM projects WHERE deleted = 0 AND creation = ? AND piece = ? ORDER BY modified DESC',
-      )
-      .get(creation, piece);
+  /**
+   * The song of a creation's piece. Given the creation's id, a song that knows its creation's id must
+   * have that one (two creations of the same name never cross); a song from before ids goes by name.
+   */
+  findByOrigin(creation: string, piece: string, creationId?: string | null): ProjectRow | null {
+    const row = creationId
+      ? this.db
+          .prepare(
+            'SELECT id, title, revision, created, modified, creation, piece, artist, album FROM projects WHERE deleted = 0 AND piece = ? AND (creation_id = ? OR (creation_id IS NULL AND creation = ?)) ORDER BY modified DESC',
+          )
+          .get(piece, creationId, creation)
+      : this.db
+          .prepare(
+            'SELECT id, title, revision, created, modified, creation, piece, artist, album FROM projects WHERE deleted = 0 AND creation = ? AND piece = ? ORDER BY modified DESC',
+          )
+          .get(creation, piece);
     return (row as unknown as ProjectRow | undefined) ?? null;
+  }
+
+  /** Which creation (by id) a song belongs to, and the piece file's sha256 it last had. */
+  creationLink(id: string): { creationId: string | null; base: string | null } {
+    const row = this.db.prepare('SELECT creation_id, creation_base FROM projects WHERE id = ?').get(id) as
+      | { creation_id: string | null; creation_base: string | null }
+      | undefined;
+    return { creationId: row?.creation_id ?? null, base: row?.creation_base ?? null };
+  }
+
+  /** Records the creation a song belongs to (its id, when it has one) and the piece file's sha256 it has now. */
+  linkCreation(id: string, link: { creationId?: string | null; base?: string | null }): void {
+    const now = this.creationLink(id);
+    this.db
+      .prepare('UPDATE projects SET creation_id = ?, creation_base = ? WHERE id = ?')
+      .run(
+        link.creationId === undefined ? now.creationId : link.creationId,
+        link.base === undefined ? now.base : link.base,
+        id,
+      );
   }
 
   /** Save a session as the next revision. Returns the saved session, or null on a conflict. */

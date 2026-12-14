@@ -550,7 +550,10 @@ export function songFileRoutes(app: FastifyInstance, deps: SongFileDeps): void {
     }
   });
 
-  app.get<{ Params: { id: string } }>('/api/projects/:id/song', async (req, reply) => {
+  app.get<{ Params: { id: string }; Querystring: { packs?: string } }>('/api/projects/:id/song', async (req, reply) => {
+    // `?packs=only`: the song and the packs of your own it plays, without its recordings (what a runner
+    // carries into a private project: its recordings go with each Send already)
+    const packsOnly = req.query.packs === 'only';
     let got: Awaited<ReturnType<typeof plan>>;
     try {
       got = await plan(req.params.id);
@@ -564,7 +567,7 @@ export function songFileRoutes(app: FastifyInstance, deps: SongFileDeps): void {
     const file = join(dir, 'song.holo');
     try {
       if (free(deps.dataDir) < got.plan.bytes + SPARE_BYTES) throw new SongFileError(NO_ROOM, 507);
-      await writeSongFile(file, got.plan);
+      await writeSongFile(file, packsOnly ? { ...got.plan, present: [] } : got.plan);
     } catch (err) {
       rmSync(dir, { recursive: true, force: true });
       if ((err as NodeJS.ErrnoException).code === 'ENOSPC')

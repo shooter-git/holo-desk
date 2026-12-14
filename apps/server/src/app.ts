@@ -1400,6 +1400,34 @@ export async function buildApp(
   });
 
   /**
+   * The creation a song belongs to (by its id) and the sha256 of its piece's file as the song last had it,
+   * opened or sent: what a Send checks the game's file against. `holo mcp`, on the game's own computer,
+   * writes and reads its pieces there itself, and keeps these in step, so a Send from a studio (or through
+   * a link) afterwards finds the file as the song last had it. With the recordings the song has here, by
+   * hash (what needn't be uploaded again).
+   */
+  app.get<{ Params: { id: string } }>('/api/projects/:id/creation', async (req, reply) => {
+    if (!store.get(req.params.id)) return reply.code(404).send({ error: 'No such project' });
+    return { ...store.creationLink(req.params.id), recordings: await recordingShas(req.params.id) };
+  });
+
+  app.put<{ Params: { id: string }; Body: { creationId?: unknown; base?: unknown } | null }>(
+    '/api/projects/:id/creation',
+    async (req, reply) => {
+      if (!store.get(req.params.id)) return reply.code(404).send({ error: 'No such project' });
+      const { creationId, base } = req.body ?? {};
+      const fits = (v: unknown, re: RegExp) => v === undefined || v === null || (typeof v === 'string' && re.test(v));
+      if (!fits(creationId, /^[A-Za-z0-9_-]{1,80}$/) || !fits(base, /^[0-9a-f]{64}$/))
+        return reply.code(400).send({ error: 'creationId is a creation’s id, base a sha256 (or null)' });
+      store.linkCreation(req.params.id, {
+        ...(creationId !== undefined ? { creationId: creationId as string | null } : {}),
+        ...(base !== undefined ? { base: base as string | null } : {}),
+      });
+      return store.creationLink(req.params.id);
+    },
+  );
+
+  /**
    * The creation renders the song itself (the game's own sound of it, edits and all), on the computer
    * that has it: through the creation runner here, or the link that offers it; the result comes back as
    * an audio track.

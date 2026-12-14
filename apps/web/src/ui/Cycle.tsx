@@ -3,9 +3,11 @@
  * a right-click (or a finger held on it) opens its panel, to have Play start at the cycle's top
  * every time (teal, the default) or from the playhead (yellow). The choice is this device's.
  */
+
 import { Repeat } from 'lucide-react';
 import { useId } from 'react';
 import { setCycleFrom, toggleCycle } from '../app/actions.ts';
+import { learn } from '../app/midi-learn.ts';
 import { type CycleFrom, useApp } from '../app/store.ts';
 import { ButtonPanel } from './button-panel.tsx';
 
@@ -52,6 +54,9 @@ export function CycleSettings() {
           ))}
         </div>
       </div>
+      <button type="button" className="btn small" onClick={() => learn({ target: 'studio', param: 'cycle' })}>
+        Learn MIDI control
+      </button>
     </div>
   );
 }

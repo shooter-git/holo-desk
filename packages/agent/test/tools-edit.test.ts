@@ -437,6 +437,50 @@ describe('automate', () => {
     expect(await refused(api, 'automate', { target: 'Vocal', param: 'list' })).toMatch(/"param" is volume/);
   });
 
+  it("sets a lane's mode, or every lane's on a track, and keeps it when the points are written again", async () => {
+    const api = setup();
+    await call(api, 'automate', { target: 'Vocal', param: 'volume', points: '5=-6 9=0', mode: 'touch' });
+    expect(lastOps(api)[0]).toMatchObject({ op: 'setAutomation', param: 'volume', mode: 'touch' });
+    await call(api, 'automate', { target: 'Vocal', param: 'pan', points: '5=0 9=1' });
+    // the mode alone, for one lane and for all of them
+    const one = await call(api, 'automate', { target: 'Vocal', param: 'pan', mode: 'latch' });
+    expect(one.text).toBe('Vocal: Pan automation to Latch.');
+    const all = await call(api, 'automate', { target: 'Vocal', mode: 'write' });
+    expect(all.text).toBe('Vocal: automation to Write (2 lanes).');
+    expect(trackOf(api, 'trk_vocal').channel.automation?.map((a) => a.mode)).toEqual(['write', 'write']);
+    // written again, a lane keeps how it records
+    await call(api, 'automate', { target: 'Vocal', param: 'volume', points: '5=-3' });
+    expect(lastOps(api)[0]).toMatchObject({ mode: 'write' });
+    const shown = await call(api, 'automate', { action: 'show', target: 'Vocal', param: 'volume' });
+    expect(shown.text).toBe('Vocal: Volume (volume), write: 5=-3');
+    expect(await refused(api, 'automate', { target: 'Piano', mode: 'touch' })).toMatch(/no automation lanes yet/);
+  });
+
+  it('thins the points it is given, and writes over their stretch only', async () => {
+    const api = setup();
+    await call(api, 'automate', { target: 'Vocal', param: 'volume', points: '1=-20 9=0 17=-20' });
+    // (bars 5 to 7, a point every 192 ticks: -10 dB up to 0)
+    const ramp = Array.from({ length: 41 }, (_, i) => `t:${PPQ * 16 + i * 192}=${-10 + i * 0.25}`).join(' ');
+    const r = await call(api, 'automate', {
+      target: 'Vocal',
+      param: 'volume',
+      points: ramp,
+      thin: true,
+      action: 'replace',
+    });
+    expect(r.text).toMatch(/2 points, thinned from 41, over that stretch/);
+    const lane = trackOf(api, 'trk_vocal').channel.automation?.find((a) => a.param === 'volume');
+    // the lane before and after the stretch is as it was, joined at its edges
+    expect(lane?.points).toEqual([
+      [0, -20],
+      [PPQ * 16, -10],
+      [PPQ * 24, 0],
+      [PPQ * 24, -5],
+      [PPQ * 32, 0],
+      [PPQ * 64, -20],
+    ]);
+  });
+
   it('says a MIDI effect’s settings can’t be automated', async () => {
     const api = setup();
     await call(api, 'fx', { action: 'add', target: 'Piano', plugin: 'arpeggiator' });

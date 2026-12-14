@@ -136,6 +136,31 @@ export interface LiveRoute {
 export interface LiveRoutes {
   armed: LiveRoute[];
   selected: LiveRoute | null;
+  /**
+   * Messages a mapped control uses up (MIDI learn), played on no track: a device's name or '*', a
+   * channel 1–16 or 0 for any, the kind (0xb0 a control change, 0x90 a note on or off, 0xe0 the
+   * pitch bend) and its number (a control's, a note's key; the bend's is 0). An engine from before
+   * it plays them.
+   */
+  taken?: { port: string; channel: number; kind: number; number: number }[];
+}
+
+/** Whether a mapped control uses this message up (LiveRoutes' `taken`). */
+export function takenBy(routes: LiveRoutes, port: string, status: number, d1: number): boolean {
+  const taken = routes.taken;
+  if (!taken?.length) return false;
+  const kind = status & 0xf0;
+  const as = kind === 0x80 ? 0x90 : kind;
+  const channel = (status & 0x0f) + 1;
+  for (const t of taken)
+    if (
+      t.kind === as &&
+      (t.port === '*' || t.port === port) &&
+      (t.channel === 0 || t.channel === channel) &&
+      (as === 0xe0 || t.number === d1)
+    )
+      return true;
+  return false;
 }
 
 function matches(r: LiveRoute, port: string, channel: number): boolean {

@@ -23,7 +23,7 @@ import { constants as zlib } from 'node:zlib';
 import fastifyCompress from '@fastify/compress';
 import fastifyStatic from '@fastify/static';
 import fastifyWebsocket from '@fastify/websocket';
-import { describeSong, isStemsBy, stemSongs, tempoUpToDate } from '@holo/agent/edits';
+import { describeSong, isStemsBy, stemSongs, tempoUpToDate, withTempoUpToDate } from '@holo/agent/edits';
 import { noCreationRunner } from '@holo/host/words';
 import {
   describePackChange,
@@ -1128,6 +1128,9 @@ export async function buildApp(
         project = adopted;
         store.linkCreation(project.id, { creationId: creations.info(to)?.manifest.id ?? null, base: null });
       }
+      // (a gradual change or a fermata without its steps, from a song file edited by hand: made now, so
+      // the game's pinned engine, which only plays steps, plays it as written)
+      project = withTempoUpToDate(project);
       if (project.origin && creations.isPrivate(project.origin.creation)) {
         // `force`: the person chose this song over the game's newer copy
         const base = req.body?.force ? null : store.creationLink(project.id).base;
@@ -1199,7 +1202,8 @@ export async function buildApp(
     const job = live.renders.get(req.params.id);
     const project = job ? store.get(job.project) : null;
     if (!job || !project) return reply.code(404).send({ error: 'No such render' });
-    return reply.type('application/json').send(sessionText(project));
+    // (its ramps' and fermatas' steps made, as a send makes them)
+    return reply.type('application/json').send(sessionText(withTempoUpToDate(project)));
   });
 
   // ---- audio files: recordings and imported audio, kept with their song ----

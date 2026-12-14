@@ -1,29 +1,41 @@
 /**
- * The Arrangement and Chords lanes' arithmetic, with no screen in it: what's under a point, where a
- * dragged section may land, where a marker's line may go, which beat a chord is typed at.
+ * The Arrangement, Chords and Tempo lanes' arithmetic, with no screen in it: what's under a point,
+ * where a dragged section may land, where a marker's line may go, which beat a chord is typed at, and
+ * where the tempo's line runs.
  */
-import type { Section } from '@holo/agent/edits';
-import { type ChordMark, type MeterPoint, meterAt, ticksPerBar, ticksPerBeat } from '@holo/session';
+import { rampOf, type Section, writtenTempo } from '@holo/agent/edits';
+import { type ChordMark, type MeterPoint, meterAt, type TempoPoint, ticksPerBar, ticksPerBeat } from '@holo/session';
 
 /** A lane's height: a mouse's, and a finger's. */
 export const LANE = 24;
 export const LANE_TOUCH = 30;
 
-/** What View has on, as the lanes' heights from the top: the Arrangement lane first. */
+/** What View has on, as the lanes' heights from the top: the Arrangement lane first, then Chords, then Tempo. */
 export interface LaneRows {
   arrangement: boolean;
   chords: boolean;
+  tempo: boolean;
   /** One lane's height. */
   row: number;
 }
 
-export const lanesHeight = (rows: LaneRows): number => (Number(rows.arrangement) + Number(rows.chords)) * rows.row;
+export type LaneName = 'arrangement' | 'chords' | 'tempo';
+
+export const lanesHeight = (rows: LaneRows): number =>
+  (Number(rows.arrangement) + Number(rows.chords) + Number(rows.tempo)) * rows.row;
+
+/** The lanes shown, top to bottom. */
+export const lanesShown = (rows: LaneRows): LaneName[] =>
+  (['arrangement', 'chords', 'tempo'] as const).filter((l) => rows[l]);
+
+/** Where a lane starts, from the top of the box. */
+export const laneTop = (rows: LaneRows, lane: LaneName): number =>
+  Math.max(0, lanesShown(rows).indexOf(lane)) * rows.row;
 
 /** The lane at a height in the box. */
-export function laneAt(rows: LaneRows, y: number): 'arrangement' | 'chords' | null {
+export function laneAt(rows: LaneRows, y: number): LaneName | null {
   if (y < 0 || y >= lanesHeight(rows)) return null;
-  if (rows.arrangement && y < rows.row) return 'arrangement';
-  return rows.chords ? 'chords' : null;
+  return lanesShown(rows)[Math.floor(y / rows.row)] ?? null;
 }
 
 /** The colours sections take, by name: two sections with one name (a theme that comes back) share theirs. */
@@ -136,3 +148,86 @@ export function chordsShown(chords: readonly ChordMark[], pxPerTick: number): Ch
   }
   return out;
 }
+
+// ---- the Tempo lane ----
+
+/** The space above and below the tempo's line in its band of the lane, pixels. */
+const TEMPO_PAD = 2;
+
+/** The slowest and fastest tempos the lane's height spans: the song's, with room around them (20 bpm at least). */
+export function tempoScale(tempo: readonly TempoPoint[]): { lo: number; hi: number } {
+  const written = writtenTempo(tempo);
+  const all = written.flatMap((p) => [p.bpm, ...(p.to !== undefined && p.ramp !== undefined ? [p.to] : [])]);
+  if (!all.length) all.push(120);
+  const lo = Math.min(...all);
+  const hi = Math.max(...all);
+  const room = Math.max(20 - (hi - lo), 0) / 2 + (hi - lo) * 0.1;
+  return { lo: lo - room, hi: hi + room };
+}
+
+/** Where a tempo is drawn in a band `height` high starting at `top` (slower lower). */
+export function tempoY(bpm: number, scale: { lo: number; hi: number }, top: number, height: number): number {
+  const span = Math.max(1e-6, scale.hi - scale.lo);
+  return top + TEMPO_PAD + (1 - (bpm - scale.lo) / span) * (height - 2 * TEMPO_PAD - 1);
+}
+
+/** One stretch of the tempo's line: from a written point to the next, sloped through a ramp. */
+export interface TempoSpan {
+  /** The written point it starts at, and its place among them. */
+  point: TempoPoint;
+  index: number;
+  from: number;
+  /** Where it ends (the next point, or the end of the lane). */
+  to: number;
+  bpm: number;
+  /** A gradual change: where it arrives, and at what tempo (held from there to `to`). */
+  ramp: { end: number; to: number } | null;
+}
+
+/** The tempo's line, a stretch from each written point (the steps made for ramps and fermatas never drawn). */
+export function tempoSpans(tempo: readonly TempoPoint[], end: number): TempoSpan[] {
+  const written = writtenTempo(tempo);
+  return written.map((point, index) => ({
+    point,
+    index,
+    from: point.tick,
+    to: Math.max(point.tick, written[index + 1]?.tick ?? end),
+    bpm: point.bpm,
+    ramp: rampOf(written, index),
+  }));
+}
+
+/** How far right of a step's point its handle sits (drag it to make the change gradual), pixels. */
+export const HANDLE_DX = 8;
+
+/** What a press on the Tempo lane takes hold of: a change's point, the handle at its right end, or nothing. */
+export type TempoGrip = { kind: 'point' | 'handle'; index: number } | null;
+
+/** The change's point or handle within `slop` pixels of a point of the lane (the nearest; a point before a handle). */
+export function tempoGrip(
+  spans: readonly TempoSpan[],
+  x: number,
+  xOf: (tick: number) => number,
+  slop: number,
+): TempoGrip {
+  let best: TempoGrip = null;
+  let far = slop;
+  for (const s of spans) {
+    const px = xOf(s.from);
+    const hx = s.ramp ? xOf(s.ramp.end) : px + HANDLE_DX;
+    const dp = Math.abs(x - px);
+    const dh = Math.abs(x - hx);
+    if (dp <= far) {
+      far = dp;
+      best = { kind: 'point', index: s.index };
+    }
+    if (dh < far) {
+      far = dh;
+      best = { kind: 'handle', index: s.index };
+    }
+  }
+  return best;
+}
+
+/** Words for a gradual change: its own, or which way it goes. */
+export const rampWords = (from: number, to: number, text?: string): string => text || (to < from ? 'rit.' : 'accel.');

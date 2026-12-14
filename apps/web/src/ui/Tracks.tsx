@@ -2193,10 +2193,11 @@ export function TracksArea() {
     if (store.get().project) tracksView.scrollBy(0, dy, maxScrollY());
   });
 
-  // the Arrangement and Chords lanes, under the ruler, when View has them on
+  // the Arrangement, Chords and Tempo lanes, under the ruler, when View has them on
   const laneRows: LaneRows = {
     arrangement: show.arrangement,
     chords: show.chordLane,
+    tempo: show.tempoLane,
     row: isTouch() ? LANE_TOUCH : LANE,
   };
   const lanesTall = lanesHeight(laneRows);

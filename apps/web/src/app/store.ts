@@ -287,6 +287,7 @@ export const SHOW_DEFAULTS = {
   markers: true,
   arrangement: false,
   chordLane: false,
+  tempoLane: false,
   inactiveTracks: true,
   masterRail: false,
   stripInstrument: true,

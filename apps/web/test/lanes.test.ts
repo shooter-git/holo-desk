@@ -1,6 +1,6 @@
 /** The Arrangement and Chords lanes' arithmetic: what's under a point, where a section or a marker's line may land. */
 import { type Section, sections } from '@holo/agent/edits';
-import { type ChordMark, newProject, newRegion, newTrack, PPQ, type Project } from '@holo/session';
+import { type ChordMark, newProject, newRegion, newTrack, PPQ, type Project, type TempoPoint } from '@holo/session';
 import { describe, expect, it } from 'vitest';
 import {
   barStart,
@@ -11,13 +11,20 @@ import {
   dropPlace,
   edgeAt,
   edgePlace,
+  HANDLE_DX,
   LANE,
   type LaneRows,
   laneAt,
   lanesHeight,
+  laneTop,
   nearestBar,
+  rampWords,
   sectionAt,
   sectionColor,
+  tempoGrip,
+  tempoScale,
+  tempoSpans,
+  tempoY,
 } from '../src/ui/lanes.ts';
 
 const BAR = PPQ * 4;
@@ -41,7 +48,7 @@ const named = (list: Section[], name: string) => list.find((s) => s.name === nam
 
 describe('the lanes’ rows', () => {
   it('are as tall as what View has on, the Arrangement lane first', () => {
-    const both: LaneRows = { arrangement: true, chords: true, row: LANE };
+    const both: LaneRows = { arrangement: true, chords: true, tempo: false, row: LANE };
     expect(lanesHeight(both)).toBe(2 * LANE);
     expect([laneAt(both, 0), laneAt(both, LANE - 1), laneAt(both, LANE), laneAt(both, 2 * LANE)]).toEqual([
       'arrangement',
@@ -49,10 +56,59 @@ describe('the lanes’ rows', () => {
       'chords',
       null,
     ]);
-    const chords: LaneRows = { arrangement: false, chords: true, row: LANE };
+    const chords: LaneRows = { arrangement: false, chords: true, tempo: false, row: LANE };
     expect([lanesHeight(chords), laneAt(chords, 3)]).toEqual([LANE, 'chords']);
-    expect(lanesHeight({ arrangement: false, chords: false, row: LANE })).toBe(0);
+    expect(lanesHeight({ arrangement: false, chords: false, tempo: false, row: LANE })).toBe(0);
     expect(laneAt(both, -1)).toBeNull();
+    // the Tempo lane last, under whichever others are on
+    const tempo: LaneRows = { arrangement: true, chords: false, tempo: true, row: LANE };
+    expect([laneAt(tempo, LANE - 1), laneAt(tempo, LANE), laneTop(tempo, 'tempo')]).toEqual([
+      'arrangement',
+      'tempo',
+      LANE,
+    ]);
+  });
+});
+
+describe('the Tempo lane', () => {
+  const song120 = (): TempoPoint[] => [
+    { tick: 0, bpm: 120 },
+    { tick: 4 * BAR, bpm: 120, ramp: 6 * BAR, to: 80 },
+    { tick: 8 * BAR, bpm: 96, gen: true },
+    { tick: 10 * BAR, bpm: 100 },
+  ];
+
+  it('draws a stretch from each written change, a ramp sloped, never the steps made for it', () => {
+    expect(tempoSpans(song120(), 20 * BAR).map((s) => [s.from, s.to, s.bpm, s.ramp])).toEqual([
+      [0, 4 * BAR, 120, null],
+      [4 * BAR, 10 * BAR, 120, { end: 6 * BAR, to: 80 }],
+      [10 * BAR, 20 * BAR, 100, null],
+    ]);
+  });
+
+  it('spans the song’s tempos with room, at least 20 bpm, slower lower', () => {
+    const scale = tempoScale(song120());
+    expect(scale.lo).toBeLessThan(80);
+    expect(scale.hi).toBeGreaterThan(120);
+    const flat = tempoScale([{ tick: 0, bpm: 96 }]);
+    expect(flat.hi - flat.lo).toBeCloseTo(20);
+    expect(tempoY(80, scale, 0, 12)).toBeGreaterThan(tempoY(120, scale, 0, 12));
+  });
+
+  it('takes hold of a change’s point, or the handle at its right end', () => {
+    const spans = tempoSpans(song120(), 20 * BAR);
+    const x = (t: number) => t / 100;
+    expect(tempoGrip(spans, x(4 * BAR) + 1, x, 6)).toEqual({ kind: 'point', index: 1 });
+    expect(tempoGrip(spans, x(6 * BAR), x, 6)).toEqual({ kind: 'handle', index: 1 });
+    // a step's handle just right of its point
+    expect(tempoGrip(spans, x(10 * BAR) + HANDLE_DX, x, 6)).toEqual({ kind: 'handle', index: 2 });
+    expect(tempoGrip(spans, x(2 * BAR), x, 6)).toBeNull();
+  });
+
+  it('says which way a gradual change goes', () => {
+    expect(rampWords(120, 80)).toBe('rit.');
+    expect(rampWords(80, 120)).toBe('accel.');
+    expect(rampWords(120, 80, 'rall.')).toBe('rall.');
   });
 });
 

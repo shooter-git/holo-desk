@@ -11,6 +11,7 @@ import {
   describeProject,
   formatBarBeat,
   type MeterPoint,
+  meterAt,
   type Op,
   onBarLine,
   type Project,
@@ -215,6 +216,74 @@ export function rampsOf(
     if (ramp) out.push({ from: p.tick, end: ramp.end, bpm: p.bpm, to: ramp.to, ...(p.text ? { text: p.text } : {}) });
   });
   return out;
+}
+
+/** The tempo playing just before a written point: where the one before it stays, or arrives. */
+function tempoBefore(written: readonly TempoPoint[], i: number): number | null {
+  const before = written[i - 1];
+  if (!before) return null;
+  return rampOf(written, i - 1)?.to ?? before.bpm;
+}
+
+/**
+ * The written points with the change at `tick` made gradual, arriving where it was going at `end`
+ * (the next change at the latest), from the tempo playing before it: what dragging the handle at a
+ * change's right end does. At its own tick or before, it's a step again, at the tempo it arrived at.
+ */
+export function withRampTo(project: Pick<Project, 'tempo'>, tick: number, end: number): TempoPoint[] {
+  const written = cleanTempo(project.tempo);
+  const i = written.findIndex((p) => p.tick === tick);
+  const p = written[i];
+  if (!p) return written;
+  const ramp = rampOf(written, i);
+  const target = ramp ? ramp.to : p.bpm;
+  const next = written[i + 1];
+  const until = Math.round(next ? Math.min(end, next.tick) : end);
+  if (until <= tick) return ramp ? withTempoAt(project, tick, { bpm: target, ramp: null }) : written;
+  const from = ramp ? p.bpm : (tempoBefore(written, i) ?? p.bpm);
+  return withTempoAt(project, tick, { bpm: from, ramp: { end: until, to: target } });
+}
+
+/** Tempo words and the tempo each usually means, as the Score's palette writes them. */
+export const TEMPO_WORDS: readonly (readonly [string, number])[] = [
+  ['Largo', 50],
+  ['Adagio', 70],
+  ['Andante', 92],
+  ['Moderato', 112],
+  ['Allegro', 132],
+  ['Vivace', 160],
+  ['Presto', 180],
+];
+
+/**
+ * A rit. (or accel.) written at a tick: a gradual change from the tempo playing there to three
+ * quarters of it (five quarters for an accel.), over two bars or as far as the next change.
+ */
+export function withRampWords(
+  project: Pick<Project, 'tempo' | 'meter'>,
+  tick: number,
+  words: 'rit.' | 'accel.',
+): TempoPoint[] {
+  const written = cleanTempo(project.tempo);
+  const playing = bpmAt(
+    [...project.tempo].sort((a, b) => a.tick - b.tick),
+    tick,
+  );
+  const next = written.find((p) => p.tick > tick);
+  const twoBars = tick + 2 * ticksPerBar(meterAt(project.meter, tick));
+  const end = next ? Math.min(next.tick, twoBars) : twoBars;
+  const to = Math.max(BPM_MIN, Math.min(BPM_MAX, playing * (words === 'rit.' ? 0.75 : 1.25)));
+  return withTempoAt(project, tick, { bpm: playing, text: words, ramp: { end, to: Math.round(to) } });
+}
+
+/** "a tempo" written at a tick: back to the tempo before the last gradual change before it. */
+export function withATempo(project: Pick<Project, 'tempo'>, tick: number): TempoPoint[] {
+  const written = cleanTempo(project.tempo);
+  let back = written[0]?.bpm ?? 120;
+  written.forEach((p, i) => {
+    if (p.tick < tick && rampOf(written, i)) back = tempoBefore(written, i) ?? p.bpm;
+  });
+  return withTempoAt(project, tick, { bpm: back, text: 'a tempo', ramp: null });
 }
 
 // ---- meter ----

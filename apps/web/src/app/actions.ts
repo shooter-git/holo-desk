@@ -2984,6 +2984,8 @@ let gesture: {
   /** Every setting it has moved records automation (auto-record.ts): its step is the pass's. */
   recorded?: boolean;
 } | null = null;
+/** Whether a gesture is under way (a fader held, a knob turned). */
+export const gestureActive = (): boolean => gesture !== null;
 export function beginGesture(label: string): void {
   const p = store.get().project;
   if (!p) return;

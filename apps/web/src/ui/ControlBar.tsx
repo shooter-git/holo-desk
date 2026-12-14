@@ -42,7 +42,13 @@ import {
   Square,
   Usb,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import {
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import {
   apply,
   beginGesture,
@@ -68,7 +74,9 @@ import { CycleButton } from './Cycle.tsx';
 import { startDrag, TAP, Wordmark } from './controls.tsx';
 import { useFrame, useMedia, wake } from './frame.ts';
 import { LONG_PRESS_MS } from './gesture.ts';
+import { type Hold, useHold } from './hold.ts';
 import { keyShort } from './key-short.ts';
+import { openLearnMenu } from './learn-menu.ts';
 import { MetronomeButton } from './Metronome.tsx';
 import { openMenuAt } from './menu.tsx';
 import { type Playback, PlaybackWatch } from './playback-watch.ts';
@@ -430,6 +438,8 @@ export function TransportButtons({ minimal = false, capture = false }: { minimal
   const letGo = () => {
     if (held.current) clearTimeout(held.current.timer);
   };
+  // a right-click (or a finger held) on Play or Stop: MIDI learn's menu for it
+  const hold = useHold();
   return (
     <div className="transport">
       {!minimal && (
@@ -463,7 +473,17 @@ export function TransportButtons({ minimal = false, capture = false }: { minimal
           </button>
         </>
       )}
-      <button type="button" className="btn" title={stopTitle} aria-label={stopTitle} onClick={() => stop()}>
+      <button
+        type="button"
+        className="btn"
+        title={stopTitle}
+        aria-label={stopTitle}
+        onClick={() => {
+          if (hold.opened) return;
+          stop();
+        }}
+        {...learnPress(hold, 'stop')}
+      >
         <Square fill="currentColor" />
       </button>
       <button
@@ -476,7 +496,11 @@ export function TransportButtons({ minimal = false, capture = false }: { minimal
         }
         aria-label="Play (Space)"
         aria-pressed={playing}
-        onClick={() => void togglePlay()}
+        onClick={() => {
+          if (hold.opened) return;
+          void togglePlay();
+        }}
+        {...learnPress(hold, 'play')}
       >
         <Play fill="currentColor" />
       </button>
@@ -498,7 +522,12 @@ export function TransportButtons({ minimal = false, capture = false }: { minimal
           }
           void toggleRecord();
         }}
-        onContextMenu={(e) => e.preventDefault()}
+        // (a right-click's menu: MIDI learn; a finger held captures)
+        onContextMenu={(e) => {
+          e.preventDefault();
+          if (e.button === 2 && !held.current)
+            openLearnMenu(e.clientX, e.clientY, { target: 'studio', param: 'record' });
+        }}
         onPointerDown={(e) => {
           if (e.pointerType !== 'touch' || recording || waiting) return;
           letGo();
@@ -987,4 +1016,13 @@ export function ControlBar() {
       </div>
     </div>
   );
+}
+
+/** A transport button's MIDI learn menu: a right-click, or a finger held (then its lift presses nothing). */
+function learnPress(hold: Hold, param: 'play' | 'stop') {
+  const menu = (x: number, y: number) => openLearnMenu(x, y, { target: 'studio', param });
+  return {
+    onPointerDown: (e: ReactPointerEvent) => hold.down(e, menu),
+    onContextMenu: (e: ReactMouseEvent) => hold.context(e, menu),
+  };
 }

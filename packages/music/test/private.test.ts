@@ -394,12 +394,13 @@ describe('what an engine plays differently', () => {
 
   it('says what a newer HO[LO] wrote that it drops, and plugins and synths it lacks', () => {
     const raw = JSON.parse(JSON.stringify(song('Newer')));
-    raw.midiMap = [{ cc: 74 }];
+    // (a field no HO[LO] has written yet)
+    raw.notYetAField = [{ cc: 74 }];
     raw.tracks[0].glide = 3;
     raw.tracks[1].instrument.preset = 'Future Pad';
     raw.tracks[1].channel.inserts.push({ id: 'fx_1', type: 'time-machine', bypass: false, params: {} });
     const lines = wontPlay(raw, parseProject(raw));
-    expect(lines.some((l) => l.includes('midiMap'))).toBe(true);
+    expect(lines.some((l) => l.includes('notYetAField'))).toBe(true);
     expect(lines.some((l) => l.includes('tracks["Tone"].glide'))).toBe(true);
     expect(lines.some((l) => l.includes('no time-machine plugin'))).toBe(true);
     expect(lines.some((l) => l.includes('no "Future Pad" synth'))).toBe(true);

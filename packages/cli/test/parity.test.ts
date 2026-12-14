@@ -4,7 +4,7 @@ import { TOOLS, toolNamed } from '@holo/agent';
 import { missingNoteEdits, missingNoteExtras, NOTE_EDITS, NOTE_EXTRAS } from '@holo/session';
 import { describe, expect, it } from 'vitest';
 import { COMMANDS, TOOL_HELP } from '../src/commands.ts';
-import { TOOL_PARITY } from '../src/parity.ts';
+import { STUDIO_ONLY, TOOL_PARITY } from '../src/parity.ts';
 import { notesHelp, terminalWords, toolArgs } from '../src/tool-commands.ts';
 
 const main = readFileSync(join(import.meta.dirname, '../src/main.ts'), 'utf8');
@@ -51,6 +51,11 @@ describe('the terminal has what the in-app agent has', () => {
       }
     }
     expect(missing, 'tools with neither a holo command nor a reason (add their line to src/parity.ts)').toEqual([]);
+  });
+
+  it("says why each of the studio's own (a performance, a device's settings) has no tool or command", () => {
+    expect(Object.keys(STUDIO_ONLY).length).toBeGreaterThan(0);
+    for (const why of Object.values(STUDIO_ONLY)) expect(why.length).toBeGreaterThan(40);
   });
 
   it('has no line for a tool the agent no longer has', () => {

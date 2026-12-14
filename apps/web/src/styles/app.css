@@ -15810,3 +15810,45 @@ html:not([data-layout="desktop"]) .scan-tools {
   font-size: 12px;
   line-height: 1.5;
 }
+
+/* Settings › MIDI › Controls: a controller's knob, fader or button and what it moves, with how it moves it */
+.midi-controls .learn-studio {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.midi-controls .learn-studio .select {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.midi-controls .mapping {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+.midi-controls .mapping-head {
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.midi-controls .mapping-target {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.midi-controls .mapping-opts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  font-size: 12px;
+}
+.midi-controls .mapping-opts label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.midi-controls .mapping-opts .input {
+  width: 58px;
+}
+.midi-controls .mapping-opts .select {
+  max-width: 100%;
+}

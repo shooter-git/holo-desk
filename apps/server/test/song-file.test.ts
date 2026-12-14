@@ -129,6 +129,11 @@ function song(files: { take: string; hit: string }): Project {
     { id: files.hit, name: 'Hit.wav', seconds: 0.25, rate: 48000, channels: 1 },
   ];
   p.origin = { creation: 'some-game', piece: 'title', exportedAt: '2026-12-01T00:00:00.000Z' };
+  // (its MIDI controls go with it)
+  p.midiMap = [
+    { port: '*', channel: 0, message: 'cc', number: 7, target: vox.id, param: 'volume', pickup: true },
+    { port: 'Pads', channel: 10, message: 'note', number: 36, target: sampler.id, param: 'mute', button: 'toggle' },
+  ];
   return p;
 }
 
@@ -230,6 +235,8 @@ describe('a song as one file', () => {
       expect(got.tracks[0]?.regions[0]?.audio?.file).toBe(ids.get(files.take));
       expect(got.tracks[1]?.instrument).toMatchObject({ type: 'sample', file: ids.get(files.hit) });
       expect(content(got)).toEqual(content(withAudioIds(saved, ids)));
+      expect(got.midiMap).toEqual(saved.midiMap);
+      expect(got.midiMap).toHaveLength(2);
       // the recordings, byte for byte, under the new song and their new ids
       for (const [from, to] of ids) {
         const a = await here.app.inject({ method: 'GET', url: `/api/projects/${made.id}/files/${from}` });

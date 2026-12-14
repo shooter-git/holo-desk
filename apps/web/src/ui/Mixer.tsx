@@ -95,6 +95,7 @@ import {
 import { FROZEN_INPUT, useFreezeKind, usePlaysRender } from '../app/freeze-actions.ts';
 import { isPhone, useLayout } from '../app/layout.ts';
 import { measureMatch, setMatch } from '../app/match-eq.ts';
+import type { LearnTarget } from '../app/midi-learn.ts';
 import { beginLevel, endLevel, level, muteStack, renameStack, soloStack, stackState } from '../app/stack-actions.ts';
 import { store, useApp } from '../app/store.ts';
 import { trackRows } from '../app/track-rows.ts';
@@ -130,6 +131,7 @@ import {
 import { FAMILY_STAGES, FamilyScene, SynthScene, stageCategory } from './instrument-renders.tsx';
 import { KitPads, kitPadGrid, useInstrumentMap } from './KitPads.tsx';
 import { PanelContext } from './knob-faces.tsx';
+import { learnEntries, openLearnMenu } from './learn-menu.ts';
 import {
   AmpView,
   AnalyzerView,
@@ -565,6 +567,8 @@ export const Strip = memo(function Strip({
                   onSelect: () =>
                     updateChannel(id, { sends: channel.sends.filter((x) => x.bus !== s.bus) }, 'Remove Send'),
                 },
+                'sep',
+                ...learnEntries({ target: id, param: `send:${s.bus}` }),
               ]);
             return (
               <div
@@ -782,6 +786,7 @@ export const Strip = memo(function Strip({
       <ShownPan
         owner={id}
         channel={channel}
+        learn={{ target: id, param: 'pan' }}
         value={channel.pan}
         onBegin={() => beginGesture('Pan')}
         onEnd={endGesture}
@@ -795,6 +800,7 @@ export const Strip = memo(function Strip({
       <ShownFader
         owner={id}
         channel={channel}
+        learn={kind === 'master' ? { target: 'studio', param: 'master:volume' } : { target: id, param: 'volume' }}
         db={channel.volume}
         length={faderLength}
         label={`${name} volume`}
@@ -859,6 +865,11 @@ export const Strip = memo(function Strip({
             aria-pressed={channel.mute}
             disabled={!!track?.inactive}
             onClick={() => updateChannel(id, { mute: !channel.mute }, 'Mute')}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              openLearnMenu(e.clientX, e.clientY, { target: id, param: 'mute' });
+            }}
           >
             M
           </button>
@@ -1219,6 +1230,7 @@ function StackTab({ stack, open, color, row = false }: { stack: Stack; open: boo
           onBegin={beginLevel}
           onEnd={endLevel}
           onChange={(v) => level(stack.id, v)}
+          learn={{ target: `stack:${stack.id}`, param: 'level' }}
         />
       </div>
       <div className="stack-tab-chips">
@@ -1719,9 +1731,22 @@ const PluginSetting = memo(function PluginSetting({
       size={size}
       label={label}
       ring={shown.recording}
+      learn={learnOf(target, plugin, def.id)}
     />
   );
 });
+
+/** A plugin's setting as MIDI learn maps it (made once each, so a memo'd knob stays as it is). */
+const learned = new Map<string, LearnTarget>();
+function learnOf(target: string, plugin: string, param: string): LearnTarget {
+  const key = `${target}|fx:${plugin}:${param}`;
+  let t = learned.get(key);
+  if (!t) {
+    t = { target, param: `fx:${plugin}:${param}` };
+    learned.set(key, t);
+  }
+  return t;
+}
 
 /** A track's, a bus's or Stereo Out's channel, by its id ("master"). */
 function channelOf(p: Project | null, id: string): Channel | undefined {

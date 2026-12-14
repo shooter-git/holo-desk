@@ -12,9 +12,13 @@ import {
   useRef,
   useState,
 } from 'react';
+import type { LearnTarget } from '../app/midi-learn.ts';
 import { engine } from '../audio/engine.ts';
+import { dbToFader, faderToDb } from './fader-law.ts';
 import { prepare, useFrame, useSize } from './frame.ts';
+import { useHold } from './hold.ts';
 import { KnobFace, PanelContext } from './knob-faces.tsx';
+import { openLearnMenu } from './learn-menu.ts';
 import { entryText, parseParam } from './param-entry.ts';
 import { pastSlop, sidewaysOnly, upDownOnly } from './slop.ts';
 import { sideways, WheelSteps } from './wheel-steps.ts';
@@ -38,8 +42,7 @@ function scaleMarks(def: ParamDef): number {
 
 // ---- the fader law: about 0 dB at 84% of the travel, +6 dB at the top ----
 
-export const faderToDb = (p: number): number => (p <= 0.0005 ? -144 : 20 * Math.log10(2 * p ** 4));
-export const dbToFader = (db: number): number => (db <= -144 ? 0 : (10 ** (db / 20) / 2) ** 0.25);
+export { dbToFader, faderToDb };
 export const formatDb = (db: number): string => (db <= -144 ? '-∞' : `${db > 0 ? '+' : ''}${db.toFixed(1)}`);
 
 interface DragOptions {
@@ -168,6 +171,8 @@ interface KnobProps {
   noWheel?: boolean;
   /** It's recording automation now: a red ring. */
   ring?: boolean;
+  /** What MIDI learn maps to it (its menu: a right-click, or a finger held). */
+  learn?: LearnTarget;
 }
 
 export function Knob({
@@ -183,8 +188,11 @@ export function Knob({
   detent,
   noWheel,
   ring,
+  learn,
 }: KnobProps) {
   const root = useRef<HTMLDivElement>(null);
+  const hold = useHold();
+  const menu = learn ? (x: number, y: number) => openLearnMenu(x, y, learn) : null;
   const panel = useContext(PanelContext);
   const unit = useRef(toUnit(def, value));
   // every knob draws its own cap, so each gradient needs an id of its own
@@ -252,7 +260,17 @@ export function Knob({
       aria-valuenow={value}
       aria-valuetext={text}
       title={`${name}: ${text} (double-click resets, Shift for fine${compact ? '' : ', click the value to type one'})`}
+      onContextMenu={
+        menu
+          ? (e) => {
+              // (its own menu, not the header's or the strip's it sits in)
+              e.stopPropagation();
+              hold.context(e, menu);
+            }
+          : undefined
+      }
       onPointerDown={(e) => {
+        if (menu) hold.down(e, menu);
         if (e.button !== 0) return;
         burst.flush();
         unit.current = toUnit(def, value);
@@ -265,6 +283,8 @@ export function Knob({
         startDrag(e, {
           onStart: onBegin,
           onMove: (dx, dy, ev) => {
+            // (a finger held for the menu drags nothing)
+            if (hold.opened) return;
             const by = upDown ? -rise(dy) : side ? rise(dx) : dx - dy;
             if (by === 0) return;
             const speed = ev.shiftKey ? 0.0015 : 0.006;
@@ -406,6 +426,7 @@ export function PanKnob({
   size = 34,
   bare = false,
   ring,
+  learn,
 }: {
   value: number;
   onChange: (v: number) => void;
@@ -416,6 +437,8 @@ export function PanKnob({
   bare?: boolean;
   /** It's recording automation now: a red ring. */
   ring?: boolean;
+  /** What MIDI learn maps to it. */
+  learn?: LearnTarget;
 }) {
   const steps = Math.round(value * 64);
   const knob = (
@@ -431,6 +454,7 @@ export function PanKnob({
       label="Pan"
       noWheel={bare}
       ring={ring}
+      learn={learn}
     />
   );
   if (bare) return knob;
@@ -595,6 +619,8 @@ export interface FaderProps {
   noWheel?: boolean;
   /** It's recording automation now: a red ring around its cap. */
   ring?: boolean;
+  /** What MIDI learn maps to it (its menu: a right-click, or a finger held). */
+  learn?: LearnTarget;
 }
 
 const SCALE = [6, 0, -6, -12, -24, -48];
@@ -740,8 +766,11 @@ export function Fader({
   meter,
   noWheel = false,
   ring = false,
+  learn,
 }: FaderProps) {
   const root = useRef<HTMLDivElement>(null);
+  const hold = useHold();
+  const menu = learn ? (x: number, y: number) => openLearnMenu(x, y, learn) : null;
   const horizontal = side || mini;
   const pos = dbToFader(db);
   // the cap's travel: its own length and the room at each end taken off (a small one runs end to end)
@@ -765,7 +794,17 @@ export function Fader({
       aria-valuetext={`${formatDb(db)} dB`}
       style={horizontal ? { width: length } : { height: length }}
       title={`${formatDb(db)} dB (double-click: 0 dB)`}
+      onContextMenu={
+        menu
+          ? (e) => {
+              // (its own menu, not the header's or the strip's it sits in)
+              e.stopPropagation();
+              hold.context(e, menu);
+            }
+          : undefined
+      }
       onPointerDown={(e) => {
+        if (menu) hold.down(e, menu);
         if (e.button !== 0) return;
         burst.flush();
         p.current = dbToFader(db);
@@ -777,6 +816,8 @@ export function Fader({
         startDrag(e, {
           onStart: onBegin,
           onMove: (dx, dy, ev) => {
+            // (a finger held for the menu drags nothing)
+            if (hold.opened) return;
             // (on its side, a move to the right is a move up)
             const by = horizontal ? (side ? -rise(dx) : -dx) : upDown ? rise(dy) : dy;
             if (by === 0) return;

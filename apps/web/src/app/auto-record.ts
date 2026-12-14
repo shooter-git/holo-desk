@@ -1,0 +1,498 @@
+/**
+ * Recording automation: a hand on a track's control as the song plays writes the move into its lane.
+ *
+ * A lane's mode says how (Touch, Latch, Write; Read and Off don't record), and a setting with no lane
+ * yet takes the track's (its A button). A pass starts at a control's first move while the song plays
+ * (Write: at Play, for every lane), and HO[LO] Engine is told the hand has the control (`touch`), so
+ * the hand is heard over the lane. Each move is noted against the song position heard then (the
+ * output's latency taken off, so the move lands where it was heard). When the hand lets go (Touch) or
+ * the song stops (Latch, Write, and a switch such as Mute), the points are thinned and written over
+ * their stretch of the lane (packages/agent/src/edits/automation.ts), the settings themselves go back
+ * to where they were, and the whole pass is one undo step.
+ *
+ * The moves come through the gestures (actions.ts), so the Mixer, the track headers, the plugin
+ * windows, HO[LO] Remote and mapped MIDI controls all record the same way.
+ */
+import { GLIDE_SECONDS, writePass } from '@holo/agent/edits';
+import {
+  type AutomationMode,
+  type AutomationTarget,
+  applyOps,
+  automationAt,
+  automationModeName,
+  automationTargets,
+  type Channel,
+  findLane,
+  laneRecords,
+  type Op,
+  type Project,
+  pluginDef,
+  secondsToTick,
+  type Track,
+  tickToSeconds,
+} from '@holo/session';
+import { useSyncExternalStore } from 'react';
+import { engine } from '../audio/engine.ts';
+import { store, toast } from './store.ts';
+
+type Recording = 'touch' | 'latch' | 'write';
+/** A track's mode, as its A button shows it. */
+export type TrackMode = 'read' | Recording;
+export const TRACK_MODES: readonly TrackMode[] = ['read', 'touch', 'latch', 'write'];
+
+/** A rest longer than this between two moves is held in the lane, not drawn as a slope across it (ms). */
+const REST_MS = 250;
+/** At most a point this often (ms). */
+const EVERY_MS = 10;
+
+interface Take {
+  track: string;
+  param: string;
+  mode: Recording;
+  /** The setting's value before the pass: where it goes back to when the pass is written. */
+  before: number;
+  /** [tick, value] as heard, a run of them each time through (a cycle comes round: another). */
+  runs: [number, number][][];
+  /** The value the hand has it at now. */
+  value: number;
+  /** A hand has it now (a gesture under way); let go, a Touch take is written, a Latch one holds. */
+  held: boolean;
+  /** A switch (Mute): pressed, it holds to Stop whatever the mode. */
+  latched: boolean;
+  /** performance.now() of the last point. */
+  at: number;
+}
+
+const takes = new Map<string, Take>();
+/** Tracks with no lanes yet, in Touch, Latch or Write: by song and track. */
+const pending = new Map<string, Recording>();
+/** Songs whose Write was agreed to on this device (asked once per song). */
+const WRITE_ASKED = 'holo:write-asked';
+
+// ---- what the screen follows ----
+
+let version = 0;
+const listeners = new Set<() => void>();
+function told(): void {
+  version++;
+  for (const l of listeners) l();
+}
+function subscribe(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+const keyOf = (track: string, param: string) => `${track}|${param}`;
+
+/** Whether a control is being recorded now (its red ring). */
+export function isRecording(track: string, param: string): boolean {
+  return takes.has(keyOf(track, param));
+}
+
+export function useRecording(track: string | undefined, param: string): boolean {
+  return useSyncExternalStore(subscribe, () => (track ? isRecording(track, param) : false));
+}
+
+/** Changes as the modes and the passes do (for a track's A button). */
+export function useAutoVersion(): number {
+  return useSyncExternalStore(subscribe, () => version);
+}
+
+// ---- modes ----
+
+const pendingKey = (p: Project, track: string) => `${p.id}|${track}`;
+
+/**
+ * A track's mode, as its A button shows it: the strongest its lanes are in (Write, then Latch, then
+ * Touch), Read where they all read (or are off), and where it has no lanes the one chosen for it.
+ */
+export function trackMode(p: Project, track: Track): TrackMode {
+  const lanes = (track.channel.automation ?? []).filter((l) => l.mode !== 'off');
+  if (!lanes.length) return pending.get(pendingKey(p, track.id)) ?? 'read';
+  for (const m of ['write', 'latch', 'touch'] as const) if (lanes.some((l) => l.mode === m)) return m;
+  return 'read';
+}
+
+/** How a setting of a track records: its lane's mode, or with no lane the track's. */
+export function paramMode(p: Project, track: Track, param: string): AutomationMode {
+  const lane = findLane(track.channel, param);
+  return lane ? lane.mode : trackMode(p, track);
+}
+
+const asked = (song: string): boolean => {
+  try {
+    return (JSON.parse(localStorage.getItem(WRITE_ASKED) ?? '[]') as string[]).includes(song);
+  } catch {
+    return false;
+  }
+};
+const agree = (song: string): void => {
+  try {
+    const was = JSON.parse(localStorage.getItem(WRITE_ASKED) ?? '[]') as string[];
+    localStorage.setItem(WRITE_ASKED, JSON.stringify([...was.filter((x) => x !== song), song].slice(-200)));
+  } catch {
+    // (a private window may refuse storage: it asks again next time)
+  }
+};
+
+/**
+ * A track to a mode (its A button, its menu, HO[LO] Remote): every lane it has that isn't off, one
+ * undo step; with no lanes, the mode its first recording's lanes take. Write is asked once per song.
+ */
+export function setTrackMode(
+  trackId: string,
+  mode: TrackMode,
+  apply: (ops: Op[], label: string) => unknown,
+  confirmed = false,
+): void {
+  const p = store.get().project;
+  const track = p?.tracks.find((t) => t.id === trackId);
+  if (!p || !track) return;
+  if (mode === 'write' && !confirmed && !asked(p.id)) {
+    toast(
+      `Write records every control of ${track.name} from Play to Stop, over what its lanes had there.`,
+      'info',
+      9000,
+      {
+        label: 'Write',
+        run: () => {
+          agree(p.id);
+          setTrackMode(trackId, mode, apply, true);
+        },
+      },
+    );
+    return;
+  }
+  if (mode === 'write') agree(p.id);
+  const key = pendingKey(p, trackId);
+  if (mode === 'read') pending.delete(key);
+  else pending.set(key, mode);
+  const lanes = (track.channel.automation ?? []).filter((l) => l.mode !== 'off' && l.mode !== mode);
+  if (lanes.length)
+    apply(
+      lanes.map((l) => ({ op: 'setAutomation', target: trackId, param: l.param, points: l.points, mode })),
+      `Automation: ${automationModeName(mode)}`,
+    );
+  told();
+}
+
+/** The next mode a track's A button goes to: Read, Touch, Latch, Write, and round. */
+export const nextMode = (m: TrackMode): TrackMode =>
+  TRACK_MODES[(TRACK_MODES.indexOf(m) + 1) % TRACK_MODES.length] as TrackMode;
+
+export const MODE_LETTER: Record<TrackMode, string> = { read: 'R', touch: 'T', latch: 'L', write: 'W' };
+
+export const MODE_WORDS: Record<TrackMode, string> = {
+  read: 'Read: its automation plays, and moving a control doesn’t record',
+  touch: 'Touch: a control moved as the song plays records until it’s let go, then the lane takes over again',
+  latch: 'Latch: a control moved as the song plays records, and holds where it was left until Stop',
+  write: 'Write: every control records from Play to Stop, moved or not, over its lanes',
+};
+
+// ---- a setting's value ----
+
+/** A setting's value on a channel now (as set: the hand's while it has it). */
+function settingOf(channel: Channel, param: string): number | null {
+  if (param === 'volume') return channel.volume;
+  if (param === 'pan') return channel.pan;
+  if (param === 'mute') return channel.mute ? 1 : 0;
+  if (param.startsWith('send:')) return channel.sends.find((s) => s.bus === param.slice(5))?.level ?? null;
+  const fx = /^fx:([^:]+):([^:]+)$/.exec(param);
+  if (!fx) return null;
+  const plugin = channel.inserts.find((p) => p.id === fx[1]);
+  if (!plugin) return null;
+  const def = pluginDef(plugin.type)?.params.find((d) => d.id === fx[2]);
+  return plugin.params[fx[2] as string] ?? def?.default ?? null;
+}
+
+/** The ops that set settings of a track to values. */
+function setOps(p: Project, trackId: string, values: Map<string, number>): Op[] {
+  const track = p.tracks.find((t) => t.id === trackId);
+  if (!track || !values.size) return [];
+  const c = track.channel;
+  const patch: Partial<Channel> = {};
+  const plugins = new Map<string, Record<string, number>>();
+  let sends: Channel['sends'] | null = null;
+  for (const [param, v] of values) {
+    if (param === 'volume') patch.volume = v;
+    else if (param === 'pan') patch.pan = v;
+    else if (param === 'mute') patch.mute = v >= 0.5;
+    else if (param.startsWith('send:')) {
+      sends = (sends ?? c.sends).map((s) => (s.bus === param.slice(5) ? { ...s, level: v } : s));
+    } else {
+      const fx = /^fx:([^:]+):([^:]+)$/.exec(param);
+      if (fx) plugins.set(fx[1] as string, { ...(plugins.get(fx[1] as string) ?? {}), [fx[2] as string]: v });
+    }
+  }
+  if (sends) patch.sends = sends;
+  const ops: Op[] = [];
+  if (Object.keys(patch).length) ops.push({ op: 'updateChannel', target: trackId, patch });
+  for (const [plugin, params] of plugins)
+    if (c.inserts.some((x) => x.id === plugin))
+      ops.push({ op: 'updatePlugin', target: trackId, plugin, patch: { params } });
+  return ops;
+}
+
+/** Ticks a few milliseconds before a tick (where a rest ends, just before the move that ends it). */
+const before = (p: Project, tick: number, ms: number) =>
+  Math.max(0, secondsToTick(p.tempo, tickToSeconds(p.tempo, tick) - ms / 1000));
+
+// ---- passes ----
+
+/** The song position heard now (ticks of the song as written), or null while it isn't playing. */
+function heardNow(): number | null {
+  if (!store.get().playing) return null;
+  const t = engine.heardTick(performance.now());
+  return t === null ? null : Math.max(0, t);
+}
+
+/** A point of a take at a tick: a rest before it held, a jump back (a cycle) a run of its own. */
+function note(take: Take, tick: number, value: number, now: number, p: Project): void {
+  const run = take.runs[take.runs.length - 1];
+  const last = run?.[run.length - 1];
+  if (!run || !last || tick < last[0] - 1) {
+    take.runs.push([[tick, value]]);
+  } else {
+    // (a rest: the value it had held up to just before this move)
+    if (now - take.at > REST_MS && value !== last[1]) {
+      const held = before(p, tick, 1000 / 60);
+      if (held > last[0]) run.push([held, last[1]]);
+    }
+    if (now - take.at < EVERY_MS && run.length > 1) run[run.length - 1] = [tick, value];
+    else run.push([tick, value]);
+  }
+  take.at = now;
+  take.value = value;
+}
+
+/**
+ * A take begins: the engine plays the hand over the lane from here, starting where the lane had it
+ * (`from`: the setting's value then, as heard).
+ */
+function begin(track: Track, param: string, mode: Recording, beforeValue: number, latched = false): Take {
+  const take: Take = {
+    track: track.id,
+    param,
+    mode,
+    before: beforeValue,
+    runs: [],
+    value: beforeValue,
+    held: !latched,
+    latched,
+    at: 0,
+  };
+  takes.set(keyOf(track.id, param), take);
+  engine.touch(track.id, param, true);
+  return take;
+}
+
+/** The settings a set of ops changed, track by track (only tracks: buses and Stereo Out don't record yet). */
+function moved(prev: Project, next: Project, ops: readonly Op[]): { track: Track; param: string; value: number }[] {
+  const ids = new Set<string>();
+  for (const op of ops) if ((op.op === 'updateChannel' || op.op === 'updatePlugin') && op.target) ids.add(op.target);
+  const out: { track: Track; param: string; value: number }[] = [];
+  for (const id of ids) {
+    const a = prev.tracks.find((t) => t.id === id);
+    const b = next.tracks.find((t) => t.id === id);
+    if (!a || !b || a.channel === b.channel) continue;
+    for (const target of automationTargets(next, b.channel)) {
+      if (target.param === 'distance') continue;
+      const was = settingOf(a.channel, target.param);
+      const now = settingOf(b.channel, target.param);
+      if (now !== null && was !== now) out.push({ track: b, param: target.param, value: now });
+    }
+  }
+  return out;
+}
+
+/**
+ * A gesture's change, as the song plays: each setting it moved on a track that records is noted (a
+ * take begun where it hadn't one). True when every setting it moved records, so the gesture is the
+ * pass's and makes no step of its own.
+ */
+export function recordMoves(prev: Project, next: Project, ops: readonly Op[], switchPress = false): boolean {
+  const tick = heardNow();
+  if (tick === null) return false;
+  const changes = moved(prev, next, ops);
+  if (!changes.length) return false;
+  const now = performance.now();
+  let all = true;
+  for (const { track, param, value } of changes) {
+    const mode = paramMode(next, track, param);
+    if (!laneRecords(mode)) {
+      all = false;
+      continue;
+    }
+    const key = keyOf(track.id, param);
+    let take = takes.get(key);
+    if (!take) {
+      // (from the lane as it was heard: where the hand took the control; with none, the setting as it was)
+      const prevTrack = prev.tracks.find((t) => t.id === track.id);
+      const was = (prevTrack ? settingOf(prevTrack.channel, param) : null) ?? value;
+      const lane = findLane(track.channel, param);
+      const stepped = automationTargets(next, track.channel).find((t) => t.param === param)?.stepped ?? false;
+      const heard = lane?.points.length && lane.mode !== 'off' ? (automationAt(lane, tick, stepped) ?? was) : was;
+      take = begin(track, param, mode as Recording, was, switchPress || param === 'mute');
+      note(take, tick, heard, now - REST_MS * 2, next);
+      told();
+    } else if (!take.held && !take.latched && !switchPress) {
+      take.held = true;
+      told();
+    }
+    note(take, tick, value, now, next);
+  }
+  return all;
+}
+
+/**
+ * A gesture ends: the takes its hand held are let go. Touch ones are written now, with what else the
+ * gesture changed, as one step (its song after, and its name); Latch and Write ones hold to Stop.
+ */
+export function letGo(now: Project | null): Written | null {
+  const held = [...takes.values()].filter((t) => t.held);
+  if (!held.length || !now) return null;
+  const tick = heardNow();
+  const stamp = performance.now();
+  const done: Take[] = [];
+  for (const t of held) {
+    t.held = false;
+    if (t.mode === 'touch' && !t.latched) {
+      if (tick !== null) note(t, tick, t.value, stamp, now);
+      done.push(t);
+    }
+  }
+  const written = done.length ? write(now, done, GLIDE_SECONDS) : null;
+  told();
+  return written;
+}
+
+/** A pass written: the song after it, the song before it (its settings where they were), and its step's name. */
+export interface Written {
+  project: Project;
+  before: Project;
+  label: string;
+}
+
+/** Takes written into their lanes and their settings put back. */
+function write(p: Project, done: readonly Take[], glide: number): Written | null {
+  for (const t of done) {
+    takes.delete(keyOf(t.track, t.param));
+    engine.touch(t.track, t.param, false);
+  }
+  let project = p;
+  // the settings back where they were before the pass
+  const back = new Map<string, Map<string, number>>();
+  for (const t of done) {
+    const m = back.get(t.track) ?? new Map<string, number>();
+    m.set(t.param, t.before);
+    back.set(t.track, m);
+  }
+  for (const [track, values] of back) {
+    try {
+      project = applyOps(project, setOps(project, track, values));
+    } catch {
+      // (a plugin taken away meanwhile: its setting has nothing to go back to)
+    }
+  }
+  const ops: Op[] = [];
+  const names: string[] = [];
+  for (const t of done) {
+    const track = project.tracks.find((x) => x.id === t.track);
+    if (!track) continue;
+    const target = automationTargets(project, track.channel).find((x) => x.param === t.param);
+    if (!target) continue;
+    let channel = track.channel;
+    let points: [number, number][] | null = null;
+    for (const run of t.runs) {
+      if (!run.length) continue;
+      // (a switch steps; a pass that's one point is a step held to its end)
+      points = writePass(project, channel, target as AutomationTarget, run, target.stepped ? 0 : glide);
+      const lanes = (channel.automation ?? []).filter((l) => l.param !== t.param);
+      channel = { ...channel, automation: [...lanes, { param: t.param, points, mode: t.mode }] };
+    }
+    if (!points) continue;
+    const lane = findLane(track.channel, t.param);
+    ops.push({
+      op: 'setAutomation',
+      target: t.track,
+      param: t.param,
+      points,
+      mode: lane && lane.mode !== 'off' ? lane.mode : t.mode,
+    });
+    names.push(`${track.name} ${target.name.charAt(0).toLowerCase()}${target.name.slice(1)}`);
+  }
+  const restored = project;
+  if (!ops.length) return project === p ? null : { project, before: restored, label: 'Record automation' };
+  try {
+    project = applyOps(project, ops);
+  } catch {
+    return null;
+  }
+  const label = `Record automation: ${names.length <= 2 ? names.join(', ') : `${names.length} settings`}`;
+  return { project, before: restored, label };
+}
+
+/**
+ * The song starts: a track in Write records every lane it has from here (each control holding where
+ * its lane has it now, until it's moved).
+ */
+export function passStarts(): Op[] {
+  const p = store.get().project;
+  if (!p) return [];
+  const from = Math.max(0, engine.positionTick());
+  const sets: Op[] = [];
+  const stamp = performance.now();
+  for (const track of p.tracks) {
+    if (track.inactive) continue;
+    const values = new Map<string, number>();
+    for (const lane of track.channel.automation ?? []) {
+      if (lane.mode !== 'write' || !lane.points.length || takes.has(keyOf(track.id, lane.param))) continue;
+      const target = automationTargets(p, track.channel).find((t) => t.param === lane.param);
+      const was = settingOf(track.channel, lane.param);
+      if (!target || was === null || lane.param === 'distance') continue;
+      const v = automationAt(lane, from, target.stepped) ?? was;
+      const take = begin(track, lane.param, 'write', was, true);
+      note(take, from, v, stamp - REST_MS * 2, p);
+      values.set(lane.param, v);
+    }
+    sets.push(...setOps(p, track.id, values));
+  }
+  if (sets.length) told();
+  return sets;
+}
+
+/**
+ * The song stops (`tick`: where it was heard last): every take still going is written, one step
+ * for the pass. Null when there was none.
+ */
+export function passEnds(p: Project | null, tick: number | null): Written | null {
+  if (!takes.size || !p) return null;
+  const stamp = performance.now();
+  const all = [...takes.values()];
+  if (tick !== null) for (const t of all) note(t, tick, t.value, stamp, p);
+  const out = write(p, all, GLIDE_SECONDS);
+  told();
+  return out;
+}
+
+/** Where the song was heard last while a pass is under way (for a stop that comes from elsewhere). */
+export function heardTick(): number | null {
+  return heardNow();
+}
+
+/** Whether a pass is under way (something is being recorded). */
+export const recordingNow = (): boolean => takes.size > 0;
+
+/** The song changed (another opened): nothing carries over. */
+export function forgetPasses(): void {
+  for (const t of takes.values()) engine.touch(t.track, t.param, false);
+  takes.clear();
+  told();
+}
+
+/** A setting's value as heard while the song plays: its lane's at the position heard, or null where there's no lane playing it. */
+export function laneValueNow(channel: Channel, param: string, stepped: boolean): number | null {
+  const lane = findLane(channel, param);
+  if (!lane || lane.mode === 'off' || !lane.points.length) return null;
+  const t = engine.heardTick(performance.now()) ?? engine.positionTick();
+  return automationAt(lane, Math.max(0, t), stepped);
+}

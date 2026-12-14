@@ -848,20 +848,22 @@ describe("the mixer's settings alone, moved", () => {
         (hall.inserts[0] as (typeof hall.inserts)[number]).bypass = true;
       }),
     ).toBeNull();
-    expect(
-      other((q) => {
-        (q.tracks[0] as Track).channel.automation = [
-          {
-            param: 'pan',
-            mode: 'read',
-            points: [
-              [0, -1],
-              [BAR, 1],
-            ],
-          },
-        ];
-      }),
-    ).toBeNull();
+    // a strip's lanes go whole, with the settings (a pass recorded as the song plays)
+    const laned = other((q) => {
+      (q.tracks[0] as Track).channel.automation = [
+        {
+          param: 'pan',
+          mode: 'read',
+          points: [
+            [0, -1],
+            [BAR, 1],
+          ],
+        },
+      ];
+    });
+    expect(laned?.changes.find((c) => c.num === after.tracks[0]?.num)?.automation).toEqual([
+      { param: 'pan', points: [0, -1, expect.any(Number), 1], stepped: false },
+    ]);
   });
 
   it('play the same numbers said that way as said by the whole graph, on one engine and split', () => {

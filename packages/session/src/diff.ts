@@ -9,7 +9,7 @@
 
 import { fileToTicks } from './audio-notes.ts';
 import { noteChanges as audioNoteChanges, noteChangesText } from './audio-notes-edit.ts';
-import { automationTargets } from './automation.ts';
+import { automationModeName, automationTargets } from './automation.ts';
 import { shownBuses } from './bus-order.ts';
 import { keyText } from './keysig.ts';
 import { type MiddleC, noteName } from './notation.ts';
@@ -551,7 +551,15 @@ function automationChanges(ctx: Context): string[] {
       if (!equal(o.points, l.points) || (o.curve ?? 'linear') !== (l.curve ?? 'linear')) {
         parts.push(`${name(l.param)} changed${changedSpan(meter, o.points, l.points)}`);
       }
-      if (o.mode !== l.mode) parts.push(`${name(l.param)} ${l.mode === 'off' ? 'turned off' : 'turned on'}`);
+      if (o.mode !== l.mode) {
+        const how =
+          l.mode === 'off'
+            ? 'turned off'
+            : o.mode === 'off' && l.mode === 'read'
+              ? 'turned on'
+              : `set to ${automationModeName(l.mode)}`;
+        parts.push(`${name(l.param)} ${how}`);
+      }
     }
     for (const o of was) if (!params.has(o.param)) parts.push(`${name(o.param)} removed`);
     if (parts.length) out.push(`${s.name} automation: ${parts.join('; ')}`);

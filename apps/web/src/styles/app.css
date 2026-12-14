@@ -508,6 +508,24 @@ a.btn {
   color: #fff;
   box-shadow: 0 0 10px rgb(var(--rec-rgb) / 0.5);
 }
+/* A track's A button (automation): lit in the record colour while it records (Touch, Latch, Write) */
+.chip.auto.on {
+  border-color: var(--rec);
+  color: var(--rec);
+  background: rgb(var(--rec-rgb) / 0.14);
+}
+/* A control recording automation now: a red ring */
+.fader.recording .fader-cap,
+.knob.recording > svg,
+.knob.recording .knob-dial {
+  border-radius: 999px;
+  box-shadow:
+    0 0 0 2px var(--rec),
+    0 0 8px rgb(var(--rec-rgb) / 0.55);
+}
+.fader.recording .fader-cap {
+  border-radius: 4px;
+}
 /* Listen's A/B and streaming level, on: what's heard isn't the mix as it is (as the Listen selector lights) */
 .chip.listen-ab.on,
 .chip.listen-streaming.on {
@@ -3300,7 +3318,8 @@ a.btn {
    and a level's place says the same on each. A row's FX button opens its slots under it. */
 .mixer.rows {
   --row-name: 100px;
-  --row-chips: 66px;
+  /* (M, S, A and R) */
+  --row-chips: 89px;
   --row-more: 54px;
   display: flex;
   flex-direction: column;
@@ -3312,7 +3331,7 @@ a.btn {
 
 @media (pointer: coarse) {
   .mixer.rows {
-    --row-chips: 108px;
+    --row-chips: 145px;
     --row-more: 64px;
   }
 }
@@ -9289,6 +9308,17 @@ html[data-layout="phone-landscape"] .toasts {
   min-width: 26px;
   height: 30px;
   font-size: 11.5px;
+}
+
+/* a remote's strip: its level and, beside it, its automation's letter */
+.mini-strip .db-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.mini-strip .db-row .chip {
+  min-width: 24px;
+  height: 24px;
 }
 
 @media (pointer: coarse) {
@@ -15789,4 +15819,46 @@ html:not([data-layout="desktop"]) .scan-tools {
   overflow-wrap: anywhere;
   font-size: 12px;
   line-height: 1.5;
+}
+
+/* Settings › MIDI › Controls: a controller's knob, fader or button and what it moves, with how it moves it */
+.midi-controls .learn-studio {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.midi-controls .learn-studio .select {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.midi-controls .mapping {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+.midi-controls .mapping-head {
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.midi-controls .mapping-target {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.midi-controls .mapping-opts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  font-size: 12px;
+}
+.midi-controls .mapping-opts label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.midi-controls .mapping-opts .input {
+  width: 58px;
+}
+.midi-controls .mapping-opts .select {
+  max-width: 100%;
 }

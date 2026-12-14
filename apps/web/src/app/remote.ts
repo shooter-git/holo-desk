@@ -29,6 +29,11 @@ export interface StudioTrack {
   frozen?: 'fresh' | 'stale';
   /** The track stack it's in (a studio before stacks didn't say). */
   stack?: string;
+  /**
+   * How its automation records as the song plays (Touch, Latch, Write); absent while it reads (and
+   * from a studio before recording automation).
+   */
+  mode?: 'touch' | 'latch' | 'write';
 }
 
 /** A track stack, as the studio reports it: tracks kept together under one header. */

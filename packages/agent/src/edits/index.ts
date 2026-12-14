@@ -4,6 +4,7 @@
  * and the score's tempo steps), so they run in the browser, on the host and in the `holo` command alike.
  */
 export * from './articulations.ts';
+export * from './automation.ts';
 export * from './chords.ts';
 export * from './drum-hits.ts';
 export * from './freeze.ts';

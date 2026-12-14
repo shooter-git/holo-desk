@@ -174,6 +174,10 @@ stages or pushes anything in the project's own repository. `"autoCommit": false`
   *Songs*. `holo send --to my-experience` gives it one of your own songs.
 - Edit it in the studio, or with `holo write`, `holo fx` and the rest. **Send** (or `holo send`) writes
   the song's file: that file is the score the project builds.
+- A coding agent in the project (Claude Code, Codex, Cursor) does the same through `holo mcp --creation .`:
+  it makes, sends, pulls and builds the project's pieces in its folder, on the computer it runs on,
+  whichever HO[LO] the songs are in. [A game's music, made with a coding agent](games-with-mcp.md) walks
+  through it.
 - **A private project's songs are written by `holo runner`** on its computer, never by the server: a
   Send with no runner connected waits, and goes in as soon as one is. Each Send is checked against the
   piece's file as the song last had it: if it changed there since (another studio, the terminal, a
@@ -304,7 +308,7 @@ builds them all). A song whose file is gone takes its build with it.
 
 ### What a game needs beside the music
 
-Three build settings in `holo.creation.json`'s `"build"` help a game play its music on the beat. A
+Four build settings in `holo.creation.json`'s `"build"` help a game play its music on the beat. A
 project from before them has none, and builds exactly as it always did.
 
 - **`"cues": true`** writes `<piece>.cues.json` beside each song. It says, in seconds and in sample
@@ -320,6 +324,19 @@ project from before them has none, and builds exactly as it always did.
 - **`"loopPoints": true`** marks a loop's turn in its WAV, as a `smpl` chunk: one forward loop,
   forever. Game engines and sound middleware that loop a file by its own points then loop it exactly.
   For one that loops a whole file instead, set the song's loop tail to 0: the file is then just the turn.
+- **`"stems": "stacks"`** builds each song's layers beside it, for a game to bring parts of the music in
+  and out as it plays (the drums when a fight starts, the melody when the player finds something): a
+  file for each of the song's stacks, its tracks together, and one for each track in none,
+  `<piece>.<layer>.wav` (`forest.drums.wav`), named after the stack or track. Each is the song's length,
+  with its loop, and marked as the song is (`"loopPoints"`); its cues list them (`"layers"`).
+  - **Layers are without the finish.** They're the song's stems: together they're its mix before its
+    finish masters it, so they're quieter than the finished song, and what reacts to the level of the
+    whole mix (a limiter on Stereo Out, a compressor on a bus several layers reach) works on each alone.
+    Put a limiter on the game's music bus, and set the layers' levels from the finish's loudness in the
+    cues. In the studio, `holo stems --by stacks` splits a song the same way, to listen to the parts.
+  - Layers came after cues. A project pinned before them builds none: `holo build` (and holo mcp's
+    `creation_build`) says so rather than build without them, and `holo update-engine` pins an engine
+    that makes them.
 - **`"state"`** says where the build keeps track of what it built (a file, relative to the project),
   instead of `.holo-build.json` in the build folder. That keeps the folder a game commits to the music
   and its cues alone.

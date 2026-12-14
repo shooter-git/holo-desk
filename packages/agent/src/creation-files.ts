@@ -18,7 +18,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { audioFolder } from '@holo/music';
+import { audioFolder, NAME, slug } from '@holo/music';
 import { formatJson, type Project, thawed } from '@holo/session';
 
 /** The song with its frozen tracks played live, and the files only their renders were (no longer listed). */
@@ -49,6 +49,23 @@ export function sessionText(project: Project, stamp = true): string {
   if (stamp) return formatJson({ ...project, origin: { ...origin, sentAt: new Date().toISOString() } });
   const { sentAt: _, ...rest } = origin as typeof origin & { sentAt?: string };
   return formatJson({ ...project, origin: rest });
+}
+
+/**
+ * A name for a new piece in a creation (`taken` says which it has): the one asked for, or one from the
+ * title not yet taken. (`title`: the creation's, said when the one asked for is taken.)
+ */
+export function freePiece(title: string, taken: (piece: string) => boolean, songTitle: string, asked?: string): string {
+  const fail = (status: number, message: string) => Object.assign(new Error(message), { statusCode: status });
+  if (asked) {
+    if (!NAME.test(asked)) throw fail(400, `"${asked}" can't be a piece's name: lower case letters, digits, - and _`);
+    if (taken(asked)) throw fail(409, `${title} has a song "${asked}" already`);
+    return asked;
+  }
+  const base = slug(songTitle);
+  let piece = base;
+  for (let n = 2; taken(piece); n++) piece = `${base.slice(0, 60)}-${n}`;
+  return piece;
 }
 
 /** A piece's session file in a sessions folder. */

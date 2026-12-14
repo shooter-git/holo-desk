@@ -98,6 +98,14 @@ const SWITCHES = new Set([
   'analyze',
   'available',
   'remove',
+  // (experiences: holo init, build, send, update-engine and experience)
+  'private',
+  'public',
+  'no-lfs',
+  'no-trace',
+  'force',
+  'older',
+  'any-node',
 ]);
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i] as string;

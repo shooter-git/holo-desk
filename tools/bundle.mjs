@@ -6,6 +6,8 @@
 //     (no tests, no engine bench, no stand-in harness), the built studio (apps/web/dist) and the engine
 //     stamp, as they are: the server reads its engine's sources as text (their fingerprint), and it
 //     starts .ts files itself;
+//   - HO[LO]'s engine pinned for experiences at this commit, as a checkout pins it (packages/music/shipped:
+//     packages/cli/src/shipped.ts), since an installed copy has no git or rolldown to pin it itself;
 //   - the production dependencies of the server and the CLI, hoisted into ordinary folders, trimmed of
 //     what never runs (tests, examples, docs, type declarations, source maps), licences kept;
 //   - no links at all: HO[LO]'s own packages are found by packages/host/src/loader.cjs
@@ -34,8 +36,9 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
+import { SHIPPED_DIR, shipEngine } from '../packages/cli/src/shipped.ts';
 import { LAUNCH } from '../packages/host/src/launch.ts';
-import { engineSource, STAMP_FILE } from '../packages/music/src/identity.ts';
+import { engineLabel, engineSource, STAMP_FILE } from '../packages/music/src/identity.ts';
 
 const root = resolve(import.meta.dirname, '..');
 const argv = process.argv.slice(2);
@@ -129,6 +132,9 @@ for (const file of tracked) {
 }
 cpSync(join(root, 'apps/web/dist'), join(stage, 'apps/web/dist'), { recursive: true });
 copyFileSync(join(root, STAMP_FILE), join(stage, STAMP_FILE));
+// the engine an experience pins from an installed copy: this commit's, pinned as a checkout pins it
+const shipped = await shipEngine({ repo: root, dir: join(stage, SHIPPED_DIR) });
+console.log(`bundle: engine ${engineLabel(shipped.engine)} pinned for experiences (${SHIPPED_DIR})`);
 
 // 2. the server's and the CLI's production dependencies, hoisted into ordinary folders. The
 // workspace is the server and the packages only: hoisting otherwise brings the studio's own
@@ -190,6 +196,10 @@ for (const [path, st] of walk(stage)) {
 const source = engineSource(stage);
 if (source !== engineSource(root))
   problems.push(`the engine's fingerprint changed in the bundle (${source.slice(0, 12)})`);
+if (shipped.engine.source !== source)
+  problems.push(
+    `the engine pinned for experiences (the last commit's) isn't the one it carries: commit the engine's changes first`,
+  );
 if (problems.length) fail(`not fit to install:\n  ${problems.slice(0, 20).join('\n  ')}`);
 
 // 6. what it is

@@ -23,6 +23,8 @@ export interface ProjectRow {
    */
   artist: string | null;
   album: string | null;
+  /** The id of the creation it belongs to, when it knows it (two creations of one name never mix). */
+  creationId?: string | null;
 }
 
 /** A song's artist and album as they change: a value sets it, null clears it, left out keeps it. */
@@ -107,7 +109,7 @@ export class Store {
   list(): ProjectRow[] {
     return this.db
       .prepare(
-        'SELECT id, title, revision, created, modified, creation, piece, artist, album FROM projects WHERE deleted = 0 ORDER BY modified DESC',
+        'SELECT id, title, revision, created, modified, creation, piece, artist, album, creation_id AS creationId FROM projects WHERE deleted = 0 ORDER BY modified DESC',
       )
       .all() as unknown as ProjectRow[];
   }

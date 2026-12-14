@@ -355,6 +355,30 @@ Then compose and edit through the song files and `holo` commands:
   engine) needs a checkout of HO[LO]. In Docker, run `holo` in the container on a folder it can reach
   (`/creations` is the studio's creations folder).
 
+### The project on one computer, the studio on another
+
+When the project is on one computer and the user records and mixes in a HO[LO] on another, the project's
+folder is **linked** to that studio from the project's computer:
+
+```bash
+holo link http://studio-address:47800 --creation ../moon-garden   # keep it running; the first time it's approved in the studio
+holo link status                                                   # how each link stands; holo unlink removes one
+holo init ../new-game --for-studio http://studio-address:47800     # a new project pinned to the engine that studio plays
+```
+
+- The game's songs then show in that studio's *Songs*, grouped under the game ("on <computer>"); `holo pull`,
+  `holo send` and `holo render` against that studio go through the link, which writes and commits on the
+  project's computer. If a send says it's waiting for the computer, `holo link` isn't running there: say so
+  and leave starting it to the user.
+- The user approves a link in the studio (Settings › Other devices › Linked music, from a device allowed in
+  Settings › Agent). Never approve or remove one yourself, and never copy a link's token or the studio's
+  `runner.key` anywhere: a link needs neither copied.
+- If linking says the project's engine is newer than the studio's, the studio would refuse its sends:
+  tell the user the fix it prints (`holo update-engine DIR --for-studio URL --older`, or updating the studio)
+  and run it only with their go-ahead.
+- `holo creations` lists linked games too; when two share a name, `--id` (shown there) says which one to
+  `holo pull` or `holo new --for`.
+
 ## Creations whose music is code
 
 A creation's music is code; HO[LO] edits a copy of its notes, and the creation plays the edited tracks

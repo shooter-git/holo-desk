@@ -1,13 +1,15 @@
 /**
  * Edits the studio and the agent make the same way: each is worked out here once, and the studio's
- * control and the agent's tool both call it. Plain functions of the song (it imports only
- * @holo/session), so it runs in the browser, on the host and in the `holo` command alike.
+ * control and the agent's tool both call it. Plain functions of the song (they import @holo/session,
+ * and the score's tempo steps), so they run in the browser, on the host and in the `holo` command alike.
  */
 export * from './chords.ts';
 export * from './drum-hits.ts';
 export * from './freeze.ts';
 export * from './pitch.ts';
+export * from './refit.ts';
 export * from './sections.ts';
 export * from './stems.ts';
 export * from './steps.ts';
+export * from './tempo.ts';
 export * from './timing.ts';

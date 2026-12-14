@@ -237,6 +237,12 @@ function applyHeader(
       const point: TempoPoint = { tick, bpm: t[1] ? Number(t[1]) : (prev?.bpm ?? 120) };
       if (t[2]) point.text = t[2];
       if (t[1]) point.mm = true;
+      // (a gradual change starting here goes on: the text names its tempo and words, not where it ends)
+      const was = list.find((x) => x.tick === tick && !x.gen);
+      if (was?.ramp !== undefined) {
+        point.ramp = was.ramp;
+        if (was.to !== undefined) point.to = was.to;
+      }
       list = [...list.filter((x) => x.tick !== tick), point].sort((a, b) => a.tick - b.tick);
     }
     patch.patch.tempo = list;

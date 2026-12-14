@@ -76,6 +76,7 @@ import type { CompanionDevice } from '@holo/engine/companion';
 import {
   type AudioClip,
   type AudioNotes,
+  barToTick,
   frozenState,
   type PlayMap,
   type Project,
@@ -85,6 +86,7 @@ import {
   playMap,
   projectEnd,
   type Track,
+  tickToBarBeat,
   writtenAt,
 } from '@holo/session';
 import { aheadThreads, loadAheadScale, loadAheadTimings, saveAhead, startAhead, warmAhead } from './ahead.ts';
@@ -2242,9 +2244,15 @@ export class AudioEngine {
     // starting: the strips laid out afresh by how long each has been taking, if that helps a good deal
     // (a strip that moves builds what it plays with as it starts)
     if (this.ahead && !this.playing) for (const m of this.ahead.rebalance(1.25)) this.post(m);
-    const frame = Math.round(tickToFrame(this.segments, this.toPlayed(fromTick)));
-    const bar = this.project ? meterTicks(this.project).barTicks : 3840;
-    const countIn = countInBars > 0 ? Math.round(countInBars * bar * (this.segments[0]?.framesPerTick ?? 25)) : 0;
+    const played = this.toPlayed(fromTick);
+    const frame = Math.round(tickToFrame(this.segments, played));
+    // the count-in: the bars before where playing starts, each in its own time signature and at its own
+    // tempo, as the song plays them (its clicks are the song's beats there; before the song's start,
+    // bars of its first)
+    const meter = this.project?.meter ?? [];
+    const bar = tickToBarBeat(meter, fromTick).bar;
+    const lead = barToTick(meter, bar) - barToTick(meter, bar - countInBars);
+    const countIn = countInBars > 0 ? Math.max(0, frame - Math.round(tickToFrame(this.segments, played - lead))) : 0;
     this.post({ type: 'play', frame, record, countIn, cmd: ++this.cmd });
     this.told = { frame: frame - countIn, playing: true };
   }

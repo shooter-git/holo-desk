@@ -48,8 +48,13 @@ export interface HostStems {
 
 /** `holo stems`: the host makes the ZIP and keeps it with the song's bounces. */
 export async function hostStems(o: HostStems): Promise<{ path: string; url: string }> {
+  announce(o.project, o.log, o.by);
+  return (await followStems(o, await startStems(o))) as { path: string; url: string };
+}
+
+/** The stems asked of the host: its job's id (`followStems` waits for it). */
+export async function startStems(o: Pick<HostStems, 'call' | 'project' | 'whole' | 'by'>): Promise<string> {
   const p = o.project;
-  announce(p, o.log, o.by);
   const cycle = !o.whole && p.cycle.on && p.cycle.end > p.cycle.start;
   const started = await o.call<{ id: string }>(`/api/projects/${p.id}/bounces/host`, {
     method: 'POST',
@@ -62,9 +67,21 @@ export async function hostStems(o: HostStems): Promise<{ path: string; url: stri
       name: `${p.title}${cycle ? ' (cycle)' : ''} (stems)`,
     }),
   });
+  return started.id;
+}
+
+/**
+ * The host's stems job followed until the ZIP is made (and saved here, with `out`), or until `until`
+ * (a time, ms): then null, the job going on on the host.
+ */
+export async function followStems(
+  o: HostStems,
+  id: string,
+  until = Number.POSITIVE_INFINITY,
+): Promise<{ path: string; url: string } | null> {
   let last = '';
   for (;;) {
-    const job = await o.call<Job>(`/api/bounce-jobs/${started.id}`);
+    const job = await o.call<Job>(`/api/bounce-jobs/${id}`);
     if (job.state === 'failed') throw new Error(`The stems failed on the host: ${job.error ?? 'it didn’t say why'}`);
     if (job.state === 'done' && job.url && job.path) {
       o.progress('');
@@ -81,6 +98,7 @@ export async function hostStems(o: HostStems): Promise<{ path: string; url: stri
     const line = job.state === 'waiting' ? 'Waiting for the host…' : job.line;
     if (line && line !== last) o.progress(line);
     last = line;
+    if (Date.now() >= until) return null;
     await new Promise((ok) => setTimeout(ok, o.every ?? 1000));
   }
 }

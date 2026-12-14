@@ -56,6 +56,7 @@ export const COMMANDS = [
   'links',
   'pair',
   'agent',
+  'mcp',
   'speech',
   'voice',
   'render',

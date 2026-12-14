@@ -941,8 +941,8 @@ empty file), so installing it is writing its map, and
   hasn't got, or a pack that isn't pinned yet, shows as coming rather than playing half-made. holo-packs'
   `tools/check.mjs` runs the same check, so a palette can name pieces still being made (`coming`).
 - An experience pins the packs its songs play and the packs those require (`withRequired`, in
-  `pin.ts` and `sync.ts`); a track made from a palette plays its packs directly, so the palette itself
-  is never needed to build the music.
+  `pin.ts`, `sync.ts` and the CLI's `shipped.ts`); a track made from a palette plays its packs directly,
+  so the palette itself is never needed to build the music.
 
 **The recipes**, in HO[LO] Packs, run this repository's own code. They measure every layer's loudness
 and set it where one velocity curve meets it, so an instrument gets louder smoothly the harder it's
@@ -1104,8 +1104,18 @@ engine/, logs/, data/, creations/
   - **Uninstall:** takes these down and removes only HO[LO]'s own names from the folder, the songs too
     only when asked.
 - **Releases:** `release.yml` attaches the bundle, `holo-release.json`, the installers and `SHA256SUMS`.
-  It installs them with the one-liners on Windows and Linux (`tools/host-smoke.mjs`), updates, rolls
-  back and uninstalls, and only then makes the release the latest that installed copies see.
+  It installs them with the one-liners on Windows and Linux (`tools/host-smoke.mjs`), sets up an
+  experience and builds its song, updates, rolls back and uninstalls, and only then makes the release
+  the latest that installed copies see.
+- **The engine for experiences:** an installed copy has no git and no rolldown, so `holo init` and
+  `holo update-engine` can't pin the engine there as a checkout does (`packages/music/src/pin.ts`). The
+  bundle carries it pinned at its commit by that same code (`packages/music/shipped`, made by
+  `packages/cli/src/shipped.ts`): the renderer, its LICENSE, NOTICE.md and README.md, and `engine.json`
+  (the engine, the packs' catalog, the renderer's sha256, the commit and the Node.js that pinned it).
+  They copy it and pin the packs a project's songs play from the catalog. Before a release's files are
+  attached, `tools/shipped-check.mjs` sets a project up from the bundle and from a checkout of the same
+  commit and checks they're the same, byte for byte. The studio's image gets the same from
+  `tools/engine-ship.mjs` (CI, and `pnpm run up`), since it has no git either.
 - **Other devices:** the runner reads and drives Tailscale for **Settings › Other devices**
   (`@holo/host/tailnet-runner`, through `@holo/host/tailscale`); the server only relays it
   (apps/server/src/host-devices.ts). Its **Sign in** (Windows, macOS) asks the runner to start

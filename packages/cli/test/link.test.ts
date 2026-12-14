@@ -4,12 +4,12 @@
  * sent, opened back, heard as the game and sent while the link is away, all through the link.
  */
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { hostname, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { encodeWav } from '@holo/engine';
-import { readManifest } from '@holo/music';
+import { CODE_PATHS, engineSource, readManifest, sha256 } from '@holo/music';
 import { newAudioTrack, newRegion, PPQ, type Project } from '@holo/session';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { init, studioRef } from '../src/experience.ts';
@@ -295,6 +295,45 @@ describe('a game pinned for the studio it is made in', () => {
       const at = stand.address();
       const url = `http://127.0.0.1:${typeof at === 'object' && at ? at.port : 0}`;
       await expect(studioRef(REPO, url)).rejects.toThrow(error);
+      await new Promise((done) => stand.close(done));
+    }
+  });
+
+  it('pins from an installed copy only when its release’s engine is the studio’s', async () => {
+    // an installed copy: no git, this checkout's engine files, and the engine its release shipped
+    const copy = join(work, 'installed-copy');
+    for (const p of [...CODE_PATHS, 'packs.lock.json']) cpSync(join(REPO, p), join(copy, p), { recursive: true });
+    const shipped = join(copy, 'packages/music/shipped');
+    mkdirSync(shipped, { recursive: true });
+    writeFileSync(join(shipped, 'holo-music.mjs'), '// the renderer\n');
+    const source = engineSource(copy);
+    writeFileSync(
+      join(shipped, 'engine.json'),
+      JSON.stringify({
+        format: 'holo-shipped-engine',
+        version: 1,
+        engine: { version: '0.1.0', source, commit: 'c'.repeat(40), date: null },
+        catalog: {},
+        packsAt: { repo: 'https://example.com/packs', commit: 'd'.repeat(40) },
+        sha256: sha256(readFileSync(join(shipped, 'holo-music.mjs'))),
+        commit: 'c'.repeat(40),
+        node: process.versions.node,
+      }),
+    );
+    for (const [studio, ok] of [
+      [source, true],
+      ['f'.repeat(64), false],
+    ] as const) {
+      const stand = createServer((_req, res) =>
+        res
+          .writeHead(200)
+          .end(JSON.stringify({ version: '9.9.9', engine: { source: studio, commit: null, label: '9.9.9' } })),
+      );
+      await new Promise<void>((done) => stand.listen(0, '127.0.0.1', done));
+      const at = stand.address();
+      const url = `http://127.0.0.1:${typeof at === 'object' && at ? at.port : 0}`;
+      if (ok) expect((await studioRef(copy, url)).ref).toBeNull();
+      else await expect(studioRef(copy, url)).rejects.toThrow(/another engine.*install HO\[LO\] 9\.9\.9 here/);
       await new Promise((done) => stand.close(done));
     }
   });

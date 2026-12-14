@@ -5,16 +5,7 @@
  * also remembers the last minute of what was played here, for the agent to ask about after the fact.
  */
 import { MONITOR_MODES, type MonitorMode } from '@holo/engine';
-import {
-  bpmAt,
-  formatBarBeat,
-  frozenState,
-  meterAt,
-  newId,
-  type Op,
-  type Project,
-  tickToSeconds,
-} from '@holo/session';
+import { bpmAt, formatBarBeat, frozenState, meterAt, newId, type Op, type Project, tickToSeconds } from '@holo/session';
 import { engine } from '../audio/engine.ts';
 import { midi } from '../audio/midi.ts';
 import { library, type PackSummary } from '../audio/samples.ts';

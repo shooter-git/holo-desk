@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, normalize, relative, resolve, sep } from 'node:path';
 import { encodeWav, renderSession } from '@holo/engine';
-import { type Project, parseProject } from '@holo/session';
+import { type Project, parseProject, projectEnd, thawed } from '@holo/session';
 import { carriedPacks, carriedPrint, OWN_PACKS } from './carried.ts';
 import { headCommit, songCues, withLoopPoints } from './cues.ts';
 import { type FetchOptions, fetchFiles, sha256 } from './fetch.ts';
@@ -23,12 +23,14 @@ import {
   type PinnedEngine,
   PRIVATE_DIR,
   readManifest,
+  slug,
 } from './manifest.ts';
 import { packSha256 } from './pack-lock.ts';
 import { type PinnedPacks, parsePinnedPacks, songFiles, songPacks } from './packs.ts';
 import type { PinnedSelf } from './pinned.ts';
 import { musicReadme, README } from './readme.ts';
 import { audioFolder, experienceSource } from './source.ts';
+import { stemSongs } from './stems.ts';
 
 export interface Experience {
   root: string;
@@ -201,6 +203,24 @@ export function listSongs(exp: Pick<Experience, 'sessions'>): Song[] {
     .map((f) => ({ piece: f.slice(0, -'.holo.json'.length), file: join(exp.sessions, f) }));
 }
 
+/**
+ * The build settings this engine reads. A pinned engine says them (`version --json`), so HO[LO] asks
+ * one for nothing it would leave out without a word (an engine from before this list read those it had
+ * then: not `stems`).
+ */
+export const BUILD_READS = [
+  'out',
+  'format',
+  'rate',
+  'tail',
+  'state',
+  'cues',
+  'loopPoints',
+  'readme',
+  'ownPacks',
+  'stems',
+] as const;
+
 export interface BuildState {
   format: 'holo-build';
   version: 1;
@@ -217,6 +237,8 @@ export interface BuildState {
       seconds: number;
       rate: number;
       built: string;
+      /** Its layers' files (`build.stems`), as built. */
+      layers?: { file: string; bytes: number; sha256: string }[];
     }
   >;
 }
@@ -263,6 +285,7 @@ export function songInput(
       // (only when set: a project from before them builds as it always did)
       ...(exp.build.cues ? { cues: true } : {}),
       ...(exp.build.loopPoints ? { loopPoints: true } : {}),
+      ...(exp.build.stems ? { stems: exp.build.stems } : {}),
     }),
   );
   h.update(bytes);
@@ -288,6 +311,7 @@ export async function renderSong(
   audioDir: string,
   fetch: FetchOptions,
   progress?: (text: string) => void,
+  stretch?: { from: number; to: number },
 ): Promise<RenderedSong> {
   const { files, problems } = songFiles(project, exp.packs, exp.catalog);
   if (problems.length) throw new Error(`"${project.title}" can't be built:\n  ${problems.join('\n  ')}`);
@@ -300,6 +324,7 @@ export async function renderSong(
   const out = await renderSession(project, experienceSource(exp.packs, audioDir, fetch), {
     sampleRate: rate,
     tail: exp.build.tail,
+    ...(stretch ? stretch : {}),
     ...(progress ? { onProgress: progress } : {}),
   });
   if (out.errors.length) throw new Error(`The engine stopped on "${project.title}": ${out.errors[0]}`);
@@ -316,8 +341,33 @@ export function writeAtomic(file: string, bytes: Uint8Array): void {
   renameSync(tmp, file);
 }
 
+/**
+ * A song's layers (`build.stems`), as files beside it: each stack's (its tracks together) and each loose
+ * track's, in the song's order, named `<piece>.<layer>.wav`, a layer's name made of its stack's or track's.
+ */
+export function songLayers(piece: string, project: Project): { name: string; file: string; song: Project }[] {
+  const taken = new Set<string>();
+  return stemSongs(project, 'stacks').map((stem) => {
+    const base = slug(stem.name);
+    let layer = base;
+    for (let n = 2; taken.has(layer); n++) layer = `${base.slice(0, 60)}-${n}`;
+    taken.add(layer);
+    return { name: stem.name, file: `${piece}.${layer}.wav`, song: stem.song };
+  });
+}
+
+/** Channels made exactly `frames` long: cut, or followed by silence. */
+function fitTo(channels: Float32Array[], frames: number): Float32Array[] {
+  return channels.map((c) => {
+    if (c.length === frames) return c;
+    const out = new Float32Array(frames);
+    out.set(c.subarray(0, frames));
+    return out;
+  });
+}
+
 export interface BuildReport {
-  built: { piece: string; seconds: number; took: number }[];
+  built: { piece: string; seconds: number; took: number; layers?: number }[];
   fresh: string[];
   removed: string[];
 }
@@ -355,7 +405,14 @@ export async function buildMusic(exp: Experience, opts: BuildOptions): Promise<B
     const output = `${song.piece}.wav`;
     const file = join(exp.out, output);
     const was = state.songs[song.piece];
-    if (!opts.force && was?.input === input && existsSync(file) && statSync(file).size === was.bytes) {
+    const there = (f: string, bytes: number) =>
+      existsSync(join(exp.out, f)) && statSync(join(exp.out, f)).size === bytes;
+    if (
+      !opts.force &&
+      was?.input === input &&
+      there(output, was.bytes) &&
+      (was.layers ?? []).every((l) => there(l.file, l.bytes))
+    ) {
       report.fresh.push(song.piece);
       continue;
     }
@@ -377,6 +434,27 @@ export async function buildMusic(exp: Experience, opts: BuildOptions): Promise<B
     let wav = encodeSong(exp, rendered);
     if (exp.build.loopPoints && cues?.loop) wav = withLoopPoints(wav, rendered.rate, 0, cues.loop.frames);
     writeAtomic(file, wav);
+    // its layers: each rendered over the song's own stretch (a loop's, or the song's to the end of what
+    // the song plays), and made the song's length, so they line up with it and with its cues
+    const layers: { name: string; file: string; bytes: number; sha256: string }[] = [];
+    if (exp.build.stems === 'stacks') {
+      const live = thawed(project);
+      const stretch = project.loop
+        ? undefined
+        : { from: 0, to: projectEnd({ ...live, tracks: live.tracks.filter((t) => !t.inactive) }) };
+      for (const layer of songLayers(song.piece, project)) {
+        const r = await renderSong(exp, layer.song, audioDir, opts.fetch, opts.progress, stretch);
+        let lw = encodeSong(exp, { channels: fitTo(r.channels, frames), rate: r.rate });
+        if (exp.build.loopPoints && cues?.loop) lw = withLoopPoints(lw, r.rate, 0, cues.loop.frames);
+        writeAtomic(join(exp.out, layer.file), lw);
+        layers.push({ name: layer.name, file: layer.file, bytes: lw.length, sha256: sha256(lw) });
+      }
+      if (cues) cues.layers = layers.map(({ name, file }) => ({ name, file }));
+    }
+    // a layer it no longer has (a stack gone or renamed, or layers no longer made) goes
+    for (const l of was?.layers ?? [])
+      if (!layers.some((n) => n.file === l.file) && /^[a-z0-9][a-z0-9_.-]*\.wav$/.test(l.file))
+        rmSync(join(exp.out, l.file), { force: true });
     if (exp.build.cues && cues)
       writeAtomic(join(exp.out, `${song.piece}.cues.json`), Buffer.from(`${JSON.stringify(cues, null, 2)}\n`));
     const seconds = frames / rendered.rate;
@@ -390,9 +468,15 @@ export async function buildMusic(exp: Experience, opts: BuildOptions): Promise<B
       seconds: Math.round(seconds * 1000) / 1000,
       rate: rendered.rate,
       built: new Date().toISOString(),
+      ...(layers.length ? { layers: layers.map(({ file, bytes, sha256 }) => ({ file, bytes, sha256 })) } : {}),
     };
     writeState(exp.state, state);
-    report.built.push({ piece: song.piece, seconds, took: (Date.now() - started) / 1000 });
+    report.built.push({
+      piece: song.piece,
+      seconds,
+      took: (Date.now() - started) / 1000,
+      ...(layers.length ? { layers: layers.length } : {}),
+    });
   }
   // a song that's gone takes its build with it
   if (!only) {
@@ -401,6 +485,8 @@ export async function buildMusic(exp: Experience, opts: BuildOptions): Promise<B
       if (NAME.test(piece)) {
         rmSync(join(exp.out, `${piece}.wav`), { force: true });
         rmSync(join(exp.out, `${piece}.cues.json`), { force: true });
+        for (const l of state.songs[piece]?.layers ?? [])
+          if (l.file.startsWith(`${piece}.`)) rmSync(join(exp.out, l.file), { force: true });
       }
       delete state.songs[piece];
       report.removed.push(piece);

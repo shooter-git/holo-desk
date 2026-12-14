@@ -1,6 +1,7 @@
 import { listTools, TOOLS, toolNamed } from '@holo/agent';
 import { describe, expect, it } from 'vitest';
-import { holoMcp, readsOnly } from '../src/mcp.ts';
+import { type Creation, holoMcp, readsOnly } from '../src/mcp.ts';
+import { CREATION_TOOLS } from '../src/mcp-creation.ts';
 import {
   AGENT_TOOL_GROUPS,
   GROUP_MOST,
@@ -11,9 +12,19 @@ import {
   terminalLeavesOut,
 } from '../src/mcp-tools.ts';
 
-/** The tools `holo mcp` serves, by name, for a choice of `--tools` (and `--read-only`). */
-const served = (tools: ToolChoice, readOnly = false) =>
-  holoMcp({ base: 'http://127.0.0.1:9', tools, readOnly }).tools.map((t) => t.name);
+/** An experience's folder, as `--creation` reads it (listing its tools reads nothing more of it). */
+const game: Creation = {
+  root: '/games/forest',
+  manifest: '/games/forest/.holo/holo.creation.json',
+  id: 'exp_forest',
+  name: 'forest',
+  title: 'Forest',
+  layout: 'private',
+};
+
+/** The tools `holo mcp` serves, by name, for a choice of `--tools` (and `--read-only`, and `--creation`). */
+const served = (tools: ToolChoice, readOnly = false, creation: Creation | null = null) =>
+  holoMcp({ base: 'http://127.0.0.1:9', tools, readOnly, creation }).tools.map((t) => t.name);
 
 describe('the tools holo mcp serves', () => {
   it("has a line for every one of the agent's tools: its groups, or why it's left out", () => {
@@ -39,24 +50,37 @@ describe('the tools holo mcp serves', () => {
 
   it("adds the terminal's own tools, which the agent never has", () => {
     const own = Object.keys(TERMINAL_TOOL_GROUPS);
-    expect(own).toEqual(['songs_list', 'song_use', 'song_open', 'song_new', 'stems']);
+    const songs = ['songs_list', 'song_use', 'song_open'];
+    expect(own).toEqual([...songs, 'song_new', 'stems', ...CREATION_TOOLS]);
     for (const name of own) expect(toolNamed(name), name).toBeUndefined();
+    const agent = TOOLS.filter((t) => !terminalLeavesOut(t.name)).map((t) => t.name);
     const all = served('all');
-    expect(all).toEqual([...TOOLS.filter((t) => !terminalLeavesOut(t.name)).map((t) => t.name), ...own]);
+    expect(all).toEqual([...agent, ...songs, 'song_new', 'stems']);
     expect(all.length).toBeGreaterThan(40);
+    // with a creation: its own tools, and piece_new in song_new's place
+    expect(served('all', false, game)).toEqual([...agent, ...songs, ...CREATION_TOOLS, 'stems']);
   });
 
-  it(`keeps each group under 40 tools (at most ${GROUP_MOST}), each within all`, () => {
-    const all = new Set(served('all'));
-    for (const g of MCP_GROUPS) {
-      const tools = served(g);
-      expect(tools.length, g).toBeLessThanOrEqual(GROUP_MOST);
-      expect(tools.length, g).toBeGreaterThan(0);
-      for (const name of tools) expect(all.has(name), `${g}: ${name}`).toBe(true);
-      // the songs are reached the same way in each
-      for (const name of ['songs_list', 'song_use', 'song_open', 'song_new', 'song_status', 'song_show'])
-        expect(tools, `${g}: ${name}`).toContain(name);
+  it(`keeps each group under 40 tools (at most ${GROUP_MOST}), each within all, with a creation or none`, () => {
+    for (const creation of [null, game]) {
+      const all = new Set(served('all', false, creation));
+      for (const g of MCP_GROUPS) {
+        const tools = served(g, false, creation);
+        expect(tools.length, g).toBeLessThanOrEqual(GROUP_MOST);
+        expect(tools.length, g).toBeGreaterThan(0);
+        for (const name of tools) expect(all.has(name), `${g}: ${name}`).toBe(true);
+        // the songs are reached the same way in each, and a creation's sent and seen
+        const each = creation ? ['creation_status', 'piece_send'] : ['song_new'];
+        for (const name of ['songs_list', 'song_use', 'song_open', 'song_status', 'song_show', ...each])
+          expect(tools, `${g}: ${name}`).toContain(name);
+      }
     }
+    expect(served('creation', false, game)).toEqual(
+      expect.arrayContaining([...CREATION_TOOLS, 'songs_list', 'song_use', 'song_open']),
+    );
+    expect(served('compose', false, game)).toEqual(
+      expect.arrayContaining(['piece_new', 'piece_send', 'piece_pull', 'creation_build', 'looping', 'measure']),
+    );
     expect(served('compose')).toEqual(expect.arrayContaining(['notes_write', 'track_add', 'chords', 'timeline']));
     expect(served('mix')).toEqual(expect.arrayContaining(['fx', 'automate', 'finish_master', 'measure', 'stems']));
     expect(served('score')).toEqual(expect.arrayContaining(['score_show', 'score_write', 'score_part']));
@@ -73,6 +97,11 @@ describe('the tools holo mcp serves', () => {
     expect(ro).toEqual(expect.arrayContaining(['song_show', 'notes_show', 'measure', 'songs_list', 'song_use']));
     for (const name of ['notes_write', 'track_set', 'ops_apply', 'transport', 'song_open', 'song_new', 'stems'])
       expect(ro, name).not.toContain(name);
+    // a creation's: what it is and how it stands, never what writes its folder or its history
+    const gameRo = served('all', true, game);
+    expect(gameRo).toEqual(expect.arrayContaining(['creation_status', 'creation_check']));
+    for (const name of ['creation_build', 'creation_pull', 'piece_new', 'piece_send', 'piece_pull', 'piece_rename'])
+      expect(gameRo, name).not.toContain(name);
   });
 
   it('says its tools in words for an app outside the bar: no attachment ids, no asking in the bar', () => {

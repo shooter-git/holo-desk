@@ -418,7 +418,8 @@ Apps without this skill (Codex, Cursor, Claude Desktop, a chat app on a local mo
 through `holo mcp`, a Model Context Protocol server the app starts. `holo mcp --print-config
 codex|claude|cursor|desktop [--creation .]` prints what to add to the app, in its own private scope; tell
 the user to add it themselves (HO[LO] never writes an app's configuration, and neither do you). With
-`--creation`, its tools reach only that experience's songs and folder.
+`--creation`, its tools reach only that experience's songs and folder, and make, send, pull and build its
+pieces there (`piece_new`, `piece_send`, `creation_build`…): docs/games-with-mcp.md walks through it.
 
 ## Safe by default
 

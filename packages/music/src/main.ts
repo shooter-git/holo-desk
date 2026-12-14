@@ -8,6 +8,7 @@ import { join, relative, resolve } from 'node:path';
 import { decodeWav } from '@holo/engine';
 import { parseProject } from '@holo/session';
 import {
+  BUILD_READS,
   buildMusic,
   checkNode,
   type Experience,
@@ -101,7 +102,8 @@ async function main(): Promise<void> {
     case 'version': {
       const self = PINNED;
       if (has('json')) {
-        say(JSON.stringify(self, null, 2));
+        // (with the build settings it reads: what HO[LO] may ask of it)
+        say(JSON.stringify(self ? { ...self, reads: BUILD_READS } : null, null, 2));
         return;
       }
       if (!self) say("HO[LO]'s engine, run from its sources (not pinned)");
@@ -126,7 +128,9 @@ async function main(): Promise<void> {
       const here = relative(process.cwd(), exp.out);
       const where = here.startsWith('..') ? relative(exp.root, exp.out) : here || '.';
       for (const b of report.built)
-        say(`  ${b.piece}.wav: ${b.seconds.toFixed(1)} s of music in ${b.took.toFixed(1)} s`);
+        say(
+          `  ${b.piece}.wav: ${b.seconds.toFixed(1)} s of music${b.layers ? `, and ${b.layers} layer${b.layers === 1 ? '' : 's'}` : ''} in ${b.took.toFixed(1)} s`,
+        );
       for (const r of report.removed) say(`  ${r}.wav: removed (its song is gone)`);
       say(
         report.built.length

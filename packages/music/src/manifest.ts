@@ -52,6 +52,12 @@ export interface BuildSettings {
    * said): read from there by the build, never fetched.
    */
   ownPacks?: string;
+  /**
+   * "stacks": beside each song, its layers: a file for each of its stacks (the stack's tracks together)
+   * and for each track in none, `<piece>.<layer>.wav`, each with the loop applied and without the
+   * song's finish, so together they're the mix before it. For a game to bring parts in and out.
+   */
+  stems?: 'stacks';
 }
 
 export interface ExperienceManifest {

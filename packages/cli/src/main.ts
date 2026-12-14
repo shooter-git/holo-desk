@@ -469,7 +469,9 @@ Files and creations
                                       HO[LO]'s tools for Codex, Claude Code, Cursor or any MCP app, over stdio
                                       (the app starts it): the agent's tools and songs_list, song_use, song_open,
                                       song_new and stems. --creation: only that experience's songs, and files
-                                      only in its folder; --tools a group, for an app that takes only so many
+                                      only in its folder, with its own tools (piece_new, piece_send, piece_pull,
+                                      creation_build…) working in it here; --tools a group, for an app that
+                                      takes only so many
   holo mcp --print-config claude|codex|cursor|desktop [--creation .] [--shared]
                                       what to add to that app, in its private scope (--shared: a project file
                                       that names no address); HO[LO] writes no app's config itself
@@ -1657,6 +1659,10 @@ async function main(): Promise<void> {
       const root = findRoot(flag('root') ?? '.');
       const m = readManifest(root);
       if (!m.engine) throw new Error(`${root} pins no engine: \`holo init\` sets it up`);
+      // (a pin older than what the project asks of its build would leave it out without a word)
+      const { pinReads, unmade, unmadeLine } = await import('./pin-reads.ts');
+      const missing = unmade(m.build, pinReads(join(root, m.engine.file)));
+      if (missing.length) throw new Error(unmadeLine(m.title, missing));
       const args = [join(root, m.engine.file), 'build', ...words, '--root', root];
       if (has('force')) args.push('--force');
       if (has('any-node')) args.push('--any-node');

@@ -166,10 +166,11 @@ function song() {
     }
   }
   p.tracks[0].armed = true;
+  // (in Touch: its A button shows on its header too, the most a header has)
   p.tracks[0].channel.automation = [
     {
       param: 'volume',
-      mode: 'read',
+      mode: 'touch',
       points: [
         [0, -12],
         [BAR * 4, -3],
@@ -2789,7 +2790,20 @@ function views(page, layout, finger) {
     else if (await page.locator('.song-lanes').count())
       throw new Error('the lanes are still there with View’s two off');
   };
+  // a track's menu (a right-click, or a finger held), and its Automation… modes
+  const trackMenu = [
+    'A track’s menu, its automation modes',
+    async () => {
+      const row = page.locator('.track-row').first();
+      const box = await row.boundingBox();
+      await row.dispatchEvent('contextmenu', { clientX: box.x + 20, clientY: box.y + 10, button: 2 });
+      await press(page.getByRole('menuitem', { name: 'Automation…' }));
+      await page.getByRole('menuitemradio', { name: 'Touch' }).waitFor();
+    },
+    () => page.keyboard.press('Escape'),
+  ];
   const dialogs = [
+    trackMenu,
     ['Songs', () => press(control(page, 'Songs')), () => page.keyboard.press('Escape')],
     // a song's ⋯ menu: Rename, Artist and album, Move to the bin, its dates
     [

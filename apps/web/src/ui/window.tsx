@@ -162,6 +162,8 @@ export interface SettingProps {
   color?: string;
   size?: number;
   label?: string;
+  /** It's recording automation now: a red ring. */
+  ring?: boolean;
 }
 
 /**
@@ -169,7 +171,7 @@ export interface SettingProps {
  * with two or three it goes round them, with more it opens a menu of them, since a knob swept
  * through names shows one at a time and none of the others.
  */
-export function Setting({ def, value, onBegin, onEnd, onChange, color, size, label }: SettingProps) {
+export function Setting({ def, value, onBegin, onEnd, onChange, color, size, label, ring }: SettingProps) {
   const options = def.options;
   const panel = useContext(PanelContext);
   if (options && panel)
@@ -195,6 +197,7 @@ export function Setting({ def, value, onBegin, onEnd, onChange, color, size, lab
         color={color}
         size={size}
         label={label}
+        ring={ring}
       />
     );
   const at = Math.round(value);

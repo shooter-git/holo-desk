@@ -1,0 +1,304 @@
+/**
+ * Recording automation in the studio, with a scripted hand and a fake clock: Touch writes only while
+ * the control is held and glides back, Latch holds to Stop, Write replaces Play to Stop, Read and Off
+ * don't write, and each pass is one undo step. HO[LO] Engine is told when a hand has a control.
+ */
+import { automationAt, newPlugin, newProject, PPQ, type Project } from '@holo/session';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type * as ActionsModule from '../src/app/actions.ts';
+import type * as RecordModule from '../src/app/auto-record.ts';
+import type * as StoreModule from '../src/app/store.ts';
+import type * as EngineModule from '../src/audio/engine.ts';
+
+class Storage {
+  items = new Map<string, string>();
+  getItem(key: string): string | null {
+    return this.items.get(key) ?? null;
+  }
+  setItem(key: string, value: string): void {
+    this.items.set(key, String(value));
+  }
+  removeItem(key: string): void {
+    this.items.delete(key);
+  }
+}
+
+let S: typeof StoreModule;
+let A: typeof ActionsModule;
+let R: typeof RecordModule;
+let E: typeof EngineModule;
+
+/** The song position heard and the time now, as the test moves them (120 bpm: 1920 ticks a second). */
+const clock = { tick: 0, ms: 0 };
+const at = (seconds: number) => {
+  clock.tick = Math.round(seconds * PPQ * 2);
+  clock.ms = seconds * 1000;
+};
+const touches: { id: string; param: string; on: boolean }[] = [];
+
+beforeAll(async () => {
+  vi.stubGlobal('localStorage', new Storage());
+  vi.stubGlobal('window', globalThis);
+  vi.stubGlobal('innerWidth', 1440);
+  vi.stubGlobal('innerHeight', 900);
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal('addEventListener', () => {});
+  vi.stubGlobal('removeEventListener', () => {});
+  vi.stubGlobal('document', {
+    addEventListener() {},
+    removeEventListener() {},
+    documentElement: { style: { setProperty() {} }, classList: { toggle() {}, add() {}, remove() {} } },
+    visibilityState: 'visible',
+    hidden: false,
+  });
+  S = await import('../src/app/store.ts');
+  A = await import('../src/app/actions.ts');
+  R = await import('../src/app/auto-record.ts');
+  E = await import('../src/audio/engine.ts');
+  vi.spyOn(performance, 'now').mockImplementation(() => clock.ms);
+  vi.spyOn(E.engine, 'heardTick').mockImplementation(() => (S.store.get().playing ? clock.tick : null));
+  vi.spyOn(E.engine, 'positionTick').mockImplementation(() => clock.tick);
+  vi.spyOn(E.engine, 'touch').mockImplementation((id, param, on) => {
+    touches.push({ id, param, on });
+  });
+  // (no audio here: the transport only says where it is)
+  vi.spyOn(E.engine, 'play').mockImplementation(() => {});
+  vi.spyOn(E.engine, 'stop').mockImplementation(() => {});
+});
+
+const BAR = PPQ * 4;
+let song: Project;
+let vocal: string;
+
+beforeEach(() => {
+  song = newProject('Rides');
+  song.tempo = [{ tick: 0, bpm: 120 }];
+  const t = song.tracks[0];
+  if (!t) throw new Error('no track');
+  t.name = 'Vocal';
+  t.channel.volume = -3;
+  const gain = newPlugin('gain');
+  gain.id = 'fx_gain';
+  t.channel.inserts = [gain];
+  // a lane that moves: -20 dB up to 0 over four bars
+  t.channel.automation = [
+    {
+      param: 'volume',
+      mode: 'read',
+      points: [
+        [0, -20],
+        [BAR * 4, 0],
+      ],
+    },
+  ];
+  vocal = t.id;
+  touches.length = 0;
+  at(0);
+  S.store.set({ project: song, undo: [], redo: [], toasts: [], playing: false, recording: false });
+});
+
+const lane = (param = 'volume') =>
+  S.store.get().project?.tracks[0]?.channel.automation?.find((l) => l.param === param) ?? null;
+const channel = () => S.store.get().project?.tracks[0]?.channel;
+
+/** A hand on the fader: it takes it at `from`, moves it through the values, a tenth of a second apart. */
+function ride(from: number, values: number[], param: 'volume' | 'pan' = 'volume'): void {
+  at(from);
+  A.beginGesture(param === 'volume' ? 'Volume' : 'Pan');
+  values.forEach((v, i) => {
+    at(from + i * 0.1);
+    A.gestureChange([{ op: 'updateChannel', target: vocal, patch: { [param]: v } }]);
+  });
+}
+
+function play(from = 0): void {
+  at(from);
+  A.play(false, Math.round(from * PPQ * 2));
+}
+
+describe('a track in Touch', () => {
+  it('writes only while the fader is held, glides back to the lane, and is one undo step', () => {
+    R.setTrackMode(vocal, 'touch', A.apply);
+    expect(lane()?.mode).toBe('touch');
+    const steps = S.store.get().undo.length;
+    play(0);
+    // (from 1 s to 2 s: a ramp from -12 up to -2 dB)
+    ride(1, [-12, -10, -8, -6, -4, -2]);
+    expect(touches).toEqual([{ id: vocal, param: 'volume', on: true }]);
+    at(1.5 + 0.1);
+    A.endGesture();
+    expect(touches.at(-1)).toEqual({ id: vocal, param: 'volume', on: false });
+    const l = lane();
+    if (!l) throw new Error('no lane');
+    // before the touch, the lane as it was
+    expect(automationAt(l, PPQ)).toBeCloseTo(-18.75);
+    // while held, what the hand did (its points thinned: a ramp keeps its ends)
+    expect(automationAt(l, PPQ * 2 + PPQ * 2 * 0.25)).toBeCloseTo(-7, 0);
+    expect(l.points.length).toBeLessThan(8);
+    // let go at 1.6 s, back on the lane a tenth of a second later
+    const back = Math.round(1.7 * PPQ * 2);
+    expect(automationAt(l, back)).toBeCloseTo(
+      automationAt(
+        {
+          points: [
+            [0, -20],
+            [BAR * 4, 0],
+          ],
+        },
+        back,
+      ) as number,
+      1,
+    );
+    expect(automationAt(l, BAR * 3)).toBeCloseTo(-5);
+    // the fader itself back where it was; one step, named for what it recorded
+    expect(channel()?.volume).toBe(-3);
+    expect(S.store.get().undo.length).toBe(steps + 1);
+    expect(S.store.get().undo.at(-1)?.label).toBe('Record automation: Vocal volume');
+    A.stop();
+    A.undo();
+    expect(lane()?.points).toEqual([
+      [0, -20],
+      [BAR * 4, 0],
+    ]);
+  });
+
+  it('records a setting with no lane yet in the mode chosen for the track, joining its own value', () => {
+    R.setTrackMode(vocal, 'touch', A.apply);
+    play(0);
+    ride(1, [0.2, 0.5, 0.8], 'pan');
+    at(1.3);
+    A.endGesture();
+    const l = lane('pan');
+    expect(l?.mode).toBe('touch');
+    expect(automationAt(l ?? { points: [] }, 0)).toBe(0);
+    expect(automationAt(l ?? { points: [] }, PPQ * 2 * 1.2)).toBeCloseTo(0.8);
+    expect(automationAt(l ?? { points: [] }, BAR * 2)).toBe(0);
+    expect(channel()?.pan).toBe(0);
+  });
+});
+
+describe('a rest in a ride', () => {
+  it('is held in the lane, not drawn as a slope across it', () => {
+    R.setTrackMode(vocal, 'touch', A.apply);
+    play(0);
+    ride(1, [-10]);
+    // held at -10 for a second, then a quick move to -4
+    at(2);
+    A.gestureChange([{ op: 'updateChannel', target: vocal, patch: { volume: -4 } }]);
+    at(2.1);
+    A.endGesture();
+    const l = lane();
+    if (!l) throw new Error('no lane');
+    expect(automationAt(l, PPQ * 2 * 1.5)).toBeCloseTo(-10);
+    expect(automationAt(l, PPQ * 2 * 1.95)).toBeCloseTo(-10);
+    expect(automationAt(l, PPQ * 2 * 2.05)).toBeCloseTo(-4);
+  });
+});
+
+describe('a track in Latch', () => {
+  it('holds the last value from the let-go to Stop, one step for the pass', () => {
+    R.setTrackMode(vocal, 'latch', A.apply);
+    const steps = S.store.get().undo.length;
+    play(0);
+    ride(1, [-12, -9, -6]);
+    at(1.3);
+    A.endGesture();
+    // still the hand's: nothing written yet, and the engine still has the hand
+    expect(lane()?.points).toHaveLength(2);
+    expect(touches.at(-1)?.on).toBe(true);
+    at(3);
+    A.stop();
+    expect(touches.at(-1)).toEqual({ id: vocal, param: 'volume', on: false });
+    const l = lane();
+    if (!l) throw new Error('no lane');
+    expect(automationAt(l, PPQ * 2 * 2.5)).toBeCloseTo(-6);
+    expect(automationAt(l, PPQ * 2 * 2.99)).toBeCloseTo(-6);
+    expect(automationAt(l, BAR * 3.5)).toBeCloseTo(-2.5);
+    expect(channel()?.volume).toBe(-3);
+    expect(S.store.get().undo.length).toBe(steps + 1);
+    expect(S.store.get().undo.at(-1)?.label).toBe('Record automation: Vocal volume');
+  });
+});
+
+describe('a track in Write', () => {
+  it('replaces the lane from Play to Stop with the control as it is, moved or not', () => {
+    R.setTrackMode(vocal, 'write', A.apply);
+    // asked once per song: agreed to here
+    const asked = S.store.get().toasts.at(-1);
+    expect(asked?.action?.label).toBe('Write');
+    asked?.action?.run();
+    expect(lane()?.mode).toBe('write');
+    const steps = S.store.get().undo.length;
+    // from 1 s (where the lane is at -17.5 dB) to 3 s, the fader moved to -9 at 2 s
+    play(1);
+    expect(touches).toEqual([{ id: vocal, param: 'volume', on: true }]);
+    expect(channel()?.volume).toBeCloseTo(-17.5);
+    ride(2, [-9]);
+    at(2.05);
+    A.endGesture();
+    at(3);
+    A.stop();
+    const l = lane();
+    if (!l) throw new Error('no lane');
+    expect(automationAt(l, PPQ * 2 * 1.5)).toBeCloseTo(-17.5);
+    expect(automationAt(l, PPQ * 2 * 2.5)).toBeCloseTo(-9);
+    // outside the pass, the lane as it was
+    expect(automationAt(l, PPQ)).toBeCloseTo(-20 + 20 * (PPQ / (BAR * 4)));
+    expect(automationAt(l, BAR * 3.5)).toBeCloseTo(-2.5);
+    expect(channel()?.volume).toBe(-3);
+    expect(S.store.get().undo.length).toBe(steps + 1);
+  });
+});
+
+describe('Read and Off', () => {
+  it("don't write: a fader moved as the song plays is the mixer's step, as before", () => {
+    play(0);
+    ride(1, [-10, -8]);
+    A.endGesture();
+    expect(touches).toEqual([]);
+    expect(lane()?.points).toHaveLength(2);
+    expect(channel()?.volume).toBe(-8);
+    expect(S.store.get().undo.at(-1)?.label).toBe('Volume');
+    A.stop();
+    // a lane that's off doesn't record, whatever the track's mode
+    R.setTrackMode(vocal, 'touch', A.apply);
+    A.apply(
+      [{ op: 'setAutomation', target: vocal, param: 'volume', points: lane()?.points ?? [], mode: 'off' }],
+      'Off',
+    );
+    play(0);
+    ride(1, [-4]);
+    A.endGesture();
+    expect(touches).toEqual([]);
+    expect(lane()?.mode).toBe('off');
+  });
+
+  it("don't write while the song is stopped", () => {
+    R.setTrackMode(vocal, 'touch', A.apply);
+    ride(1, [-10]);
+    A.endGesture();
+    expect(touches).toEqual([]);
+    expect(channel()?.volume).toBe(-10);
+  });
+});
+
+describe('a switch', () => {
+  it('pressed as the song plays (Mute) holds to Stop, a step for the pass', () => {
+    R.setTrackMode(vocal, 'touch', A.apply);
+    const steps = S.store.get().undo.length;
+    play(0);
+    at(1);
+    A.updateChannel(vocal, { mute: true }, 'Mute');
+    at(2);
+    A.updateChannel(vocal, { mute: false }, 'Mute');
+    at(3);
+    A.stop();
+    const l = lane('mute');
+    if (!l) throw new Error('no lane');
+    expect(automationAt(l, PPQ * 2 * 0.5, true)).toBe(0);
+    expect(automationAt(l, PPQ * 2 * 1.5, true)).toBe(1);
+    expect(automationAt(l, PPQ * 2 * 2.5, true)).toBe(0);
+    expect(channel()?.mute).toBe(false);
+    expect(S.store.get().undo.length).toBe(steps + 1);
+  });
+});

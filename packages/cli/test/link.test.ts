@@ -1,0 +1,361 @@
+/**
+ * `holo link` end to end: a private game's folder linked to a real HO[LO] server (on this computer,
+ * standing in for one on another), approved by an allowed device, then a song made, recorded into,
+ * sent, opened back, heard as the game and sent while the link is away, all through the link.
+ */
+import { execFileSync } from 'node:child_process';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { hostname, tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { encodeWav } from '@holo/engine';
+import { CODE_PATHS, engineSource, readManifest, sha256 } from '@holo/music';
+import { newAudioTrack, newRegion, PPQ, type Project } from '@holo/session';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { init, studioRef } from '../src/experience.ts';
+import { engineFix, type LinkHandle, readLinks, startLink, unlink } from '../src/link.ts';
+
+const REPO = resolve(import.meta.dirname, '../../..');
+const work = mkdtempSync(join(tmpdir(), 'holo-link-'));
+const game = join(work, 'laptop', 'harbour');
+/** A second game, its music public (in its own repository), set up before ids. */
+const open = join(work, 'laptop', 'open-sea');
+const linksJson = join(work, 'laptop', 'data', 'links.json');
+const savedEnv = { ...process.env };
+const take = Buffer.from(encodeWav([new Float32Array(4800).fill(0.25)], 48000, 'pcm24'));
+let server: { close: () => Promise<void>; services: { live: { linkConnected(id: string): boolean } } } | null = null;
+let base = '';
+let device = '';
+let link: LinkHandle | null = null;
+let creationId = '';
+
+const sh = (dir: string, ...args: string[]) =>
+  execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
+    encoding: 'utf8',
+  }).trim();
+
+async function api<T = Record<string, unknown>>(
+  method: string,
+  path: string,
+  body?: unknown,
+  headers: Record<string, string> = {},
+): Promise<{ status: number; body: T }> {
+  const res = await fetch(`${base}${path}`, {
+    method,
+    headers: { ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...headers },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
+  const text = await res.text();
+  return { status: res.status, body: (text ? JSON.parse(text) : {}) as T };
+}
+
+async function until<T>(get: () => Promise<T | undefined> | T | undefined, what: string, ms = 20_000): Promise<T> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await get();
+    if (v !== undefined) return v;
+    if (Date.now() > end) throw new Error(`no ${what}`);
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+
+/** The link started, asked for, and approved by the allowed device as the studio's Settings would. */
+async function linkUp(): Promise<LinkHandle> {
+  const starting = startLink({
+    base,
+    roots: [game, open],
+    file: linksJson,
+    name: 'game-laptop',
+    log: () => undefined,
+    askEvery: 50,
+    lookEvery: 200,
+  });
+  if (!readLinks(linksJson)[base]) {
+    const ask = await until(async () => {
+      const r = await api<{ requests?: { id: string }[] }>('GET', '/api/links', undefined, {
+        authorization: `Bearer ${device}`,
+      });
+      return r.body.requests?.[0];
+    }, 'request');
+    expect(
+      (await api('POST', `/api/links/requests/${ask.id}/approve`, {}, { authorization: `Bearer ${device}` })).status,
+    ).toBe(200);
+  }
+  const started = await starting;
+  await started.ready;
+  return started;
+}
+
+beforeAll(async () => {
+  const empty = join(work, 'gitconfig');
+  writeFileSync(empty, '');
+  process.env.GIT_CONFIG_GLOBAL = empty;
+  process.env.GIT_CONFIG_NOSYSTEM = '1';
+  // the game, on "the laptop": its music private, in .holo/
+  mkdirSync(game, { recursive: true });
+  sh(game, 'init', '-q', '-b', 'main');
+  await init(REPO, game, { private: true, author: 'Test Writer <test@example.com>', noLfs: true }, () => undefined);
+  sh(join(game, '.holo'), 'config', 'user.name', 'Test Writer');
+  sh(join(game, '.holo'), 'config', 'user.email', 'test@example.com');
+  creationId = readManifest(game).id as string;
+  mkdirSync(open, { recursive: true });
+  await init(REPO, open, { public: true }, () => undefined);
+  // the studio, with nothing of the game's on its own disk
+  const { buildApp } = await import('../../../apps/server/src/app.ts');
+  const { runnerKey } = await import('../../../apps/server/src/agent/keys.ts');
+  const dataDir = join(work, 'studio', 'data');
+  const built = await buildApp({
+    port: 0,
+    host: '127.0.0.1',
+    dataDir,
+    creationsDir: join(work, 'studio', 'creations'),
+    webDir: join(work, 'studio', 'no-web'),
+    install: 'checkout' as const,
+    repoDir: REPO,
+    networkMidi: null,
+  });
+  await built.app.listen({ port: 0, host: '127.0.0.1' });
+  const at = built.app.server.address();
+  base = `http://127.0.0.1:${typeof at === 'object' && at ? at.port : 0}`;
+  server = { close: () => built.app.close(), services: built.services };
+  const started = await api<{ code: string }>('POST', '/api/agent/pairing', undefined, {
+    'x-holo-runner-key': runnerKey(dataDir),
+  });
+  device = (await api<{ token: string }>('POST', '/api/agent/pair', { code: started.body.code, name: 'Desk' })).body
+    .token;
+}, 120_000);
+
+afterAll(async () => {
+  link?.stop();
+  await server?.close();
+  process.env = savedEnv;
+  rmSync(work, { recursive: true, force: true });
+});
+
+describe('holo link', () => {
+  it('is approved once, keeps its token outside the project, and shows the game in the studio', async () => {
+    link = await linkUp();
+    const held = readLinks(linksJson)[base];
+    expect(held?.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(statSync(linksJson).mode & 0o777).toBe(0o600);
+    // the token is nowhere in the game (grep finds nothing: its exit is 1)
+    expect(() => execFileSync('grep', ['-r', '-l', '-F', held?.token ?? 'x', game], { stdio: 'ignore' })).toThrow(
+      expect.objectContaining({ status: 1 }),
+    );
+    const list = await api<{ id: string; on?: string; connected?: boolean; layout: string }[]>('GET', '/api/creations');
+    // the public one was set up before ids: it was given one as it was linked
+    const openId = readManifest(open).id;
+    expect(openId).toMatch(/^exp_/);
+    expect(list.body).toEqual([
+      expect.objectContaining({ id: creationId, on: 'game-laptop', connected: true, layout: 'private' }),
+      expect.objectContaining({ id: openId, on: 'game-laptop', connected: true, layout: 'public' }),
+    ]);
+  }, 60_000);
+
+  it('writes a public game’s song into its sessions folder, as the studio would on its own disk', async () => {
+    const m = readManifest(open);
+    const made = await api<{ path: string }>('POST', `/api/creations/${m.name}/songs`, { title: 'Swell', id: m.id });
+    expect(made.status).toBe(201);
+    expect(made.body.path).toBe('music/sessions/swell.holo.json');
+    // a public game's file says when it was sent (its history isn't HO[LO]'s)
+    expect(JSON.parse(readFileSync(join(open, 'music/sessions/swell.holo.json'), 'utf8')).origin.sentAt).toBeTruthy();
+  }, 60_000);
+
+  it('writes a new song, its recordings and a Send into the game’s .holo/, committed there', async () => {
+    const name = readManifest(game).name;
+    const made = await api<{ project: Project; path: string }>('POST', `/api/creations/${name}/songs`, {
+      title: 'Theme',
+      id: creationId,
+    });
+    expect(made.status).toBe(201);
+    expect(made.body.path).toBe('.holo/sessions/theme.holo.json');
+    const holo = join(game, '.holo');
+    expect(sh(holo, 'log', '-1', '--format=%s')).toBe(`HO[LO]: send theme, from ${hostname()}`);
+    const id = made.body.project.id;
+    // a take recorded in the studio
+    const up = await fetch(`${base}/api/projects/${id}/files?name=take.wav`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-holo-audio' },
+      body: take,
+    });
+    const file = ((await up.json()) as { id: string }).id;
+    const track = newAudioTrack('Take');
+    const region = newRegion(0, PPQ * 2, 'take');
+    region.audio = { file, offset: 0, gain: 0, fadeIn: 0, fadeOut: 0, stretch: 1 };
+    const ops = [
+      { op: 'addFile', file: { id: file, name: 'take.wav', seconds: 0.1, rate: 48000, channels: 1 } },
+      { op: 'addTrack', track },
+      { op: 'addRegion', track: track.id, region },
+    ];
+    expect((await api('POST', `/api/projects/${id}/ops`, { ops, author: 'test', label: 'a take' })).status).toBe(200);
+    const sent = await api<{ ok: boolean; commit: string; on: string }>('POST', `/api/projects/${id}/send`);
+    expect(sent.body).toMatchObject({ ok: true, on: 'game-laptop' });
+    expect(sent.body.commit).toBe(sh(holo, 'rev-parse', 'HEAD'));
+    expect(readFileSync(join(holo, 'sessions/theme.audio', `${file}.wav`))).toEqual(take);
+    // the game's own repository sees none of it
+    expect(sh(game, 'status', '--porcelain')).not.toMatch(/\.holo/);
+    // the same song again: nothing new to commit
+    const again = await api<{ ok: boolean; commit?: string }>('POST', `/api/projects/${id}/send`);
+    expect(again.body.ok).toBe(true);
+    expect(again.body.commit).toBeUndefined();
+    expect(sh(holo, 'rev-parse', 'HEAD')).toBe(sent.body.commit);
+
+    // opened in the studio again, as a new song: its recording keeps its id
+    const opened = await api<Project>('POST', `/api/creations/${name}/pieces/theme/open`, {
+      id: creationId,
+      mode: 'new',
+    });
+    expect(opened.status).toBe(200);
+    expect(opened.body.id).not.toBe(id);
+    expect(opened.body.files?.map((f) => f.id)).toEqual([file]);
+    const got = await fetch(`${base}/api/projects/${opened.body.id}/files/${file}`);
+    expect(Buffer.from(await got.arrayBuffer())).toEqual(take);
+
+    // changed in the game meanwhile (its coding agent, say): the studio's Send asks which to keep
+    const piece = join(holo, 'sessions/theme.holo.json');
+    writeFileSync(piece, readFileSync(piece, 'utf8').replace('"Theme"', '"Theme (the game’s)"'));
+    const stale = await api<{ changed?: boolean }>('POST', `/api/projects/${id}/send`);
+    expect(stale.status).toBe(409);
+    expect(stale.body.changed).toBe(true);
+    expect(readFileSync(piece, 'utf8')).toContain('the game’s');
+    // "Keep this one"
+    expect((await api('POST', `/api/projects/${id}/send`, { force: true })).status).toBe(200);
+    expect(readFileSync(piece, 'utf8')).not.toContain('the game’s');
+    // the game's git would take .holo/ in: the link refuses to write, and says why
+    const ignore = join(game, '.gitignore');
+    const kept = readFileSync(ignore, 'utf8');
+    writeFileSync(ignore, '');
+    const leak = await api<{ reason: string; error: string }>('POST', `/api/projects/${id}/send`, { force: true });
+    expect(leak.body.reason).toBe('leak');
+    writeFileSync(ignore, kept);
+  }, 120_000);
+
+  it('renders the song with the game’s own engine, on the game’s computer', async () => {
+    const rows = await api<{ id: string; title: string }[]>('GET', '/api/projects');
+    const id = rows.body.find((r) => r.title === 'Theme')?.id as string;
+    const r = await api<{ id: string }>('POST', `/api/projects/${id}/render`);
+    expect(r.status).toBe(200);
+    const job = await until(
+      async () => {
+        const j = (await api<{ state: string; error: string | null }>('GET', `/api/renders/${r.body.id}`)).body;
+        return j.state === 'done' || j.state === 'failed' ? j : undefined;
+      },
+      'render',
+      90_000,
+    );
+    expect(job).toMatchObject({ state: 'done' });
+    const song = (await api<Project>('GET', `/api/projects/${id}`)).body;
+    expect(song.tracks[0]?.name).toMatch(/render$/);
+  }, 120_000);
+
+  it('waits while the link is away, and delivers when it is back', async () => {
+    const name = readManifest(game).name;
+    link?.stop();
+    const linkId = readLinks(linksJson)[base]?.link as string;
+    await until(() => (server?.services.live.linkConnected(linkId) ? undefined : true), 'link gone');
+    const made = await api<{ waiting: boolean; note: string }>('POST', `/api/creations/${name}/songs`, {
+      title: 'Away',
+      id: creationId,
+    });
+    expect(made.status).toBe(202);
+    expect(made.body.note).toMatch(/game-laptop, which isn't connected/);
+    link = await linkUp();
+    await until(() => {
+      try {
+        return readFileSync(join(game, '.holo/sessions/away.holo.json'), 'utf8');
+      } catch {
+        return undefined;
+      }
+    }, 'the waiting song');
+    expect(sh(join(game, '.holo'), 'log', '-1', '--format=%s')).toBe(`HO[LO]: send away, from ${hostname()}`);
+  }, 60_000);
+
+  it('is unlinked from the game’s computer: the studio forgets it, and so does this one', async () => {
+    expect(await unlink(linksJson, base, () => undefined)).toBe(0);
+    expect(readLinks(linksJson)[base]).toBeUndefined();
+    await link?.done;
+    const list = await api<{ links: unknown[] }>('GET', '/api/links');
+    expect(list.body.links).toEqual([]);
+  }, 30_000);
+});
+
+describe('a game pinned for the studio it is made in', () => {
+  it('pins the commit the studio says its engine is at (holo init --for-studio), from a checkout that has it', async () => {
+    const health = (await api<{ engine: { commit: string | null } }>('GET', '/api/health')).body;
+    if (health.engine.commit) expect((await studioRef(REPO, base)).ref).toBe(health.engine.commit);
+    // a studio on a commit this checkout hasn't got, or one that doesn't say: the fix is said
+    const say = (engine: Record<string, unknown>) =>
+      createServer((_req, res) => res.writeHead(200).end(JSON.stringify({ version: '9.9.9', engine })));
+    for (const [engine, error] of [
+      [{ commit: 'e'.repeat(40), label: '9.9.9+eeeeeee' }, /hasn't got the studio's engine.*git fetch/],
+      [{ commit: null, label: '9.9.9+abcdef0' }, /doesn't say which commit.*--ref/],
+    ] as const) {
+      const stand = say(engine);
+      await new Promise<void>((done) => stand.listen(0, '127.0.0.1', done));
+      const at = stand.address();
+      const url = `http://127.0.0.1:${typeof at === 'object' && at ? at.port : 0}`;
+      await expect(studioRef(REPO, url)).rejects.toThrow(error);
+      await new Promise((done) => stand.close(done));
+    }
+  });
+
+  it('pins from an installed copy only when its release’s engine is the studio’s', async () => {
+    // an installed copy: no git, this checkout's engine files, and the engine its release shipped
+    const copy = join(work, 'installed-copy');
+    for (const p of [...CODE_PATHS, 'packs.lock.json']) cpSync(join(REPO, p), join(copy, p), { recursive: true });
+    const shipped = join(copy, 'packages/music/shipped');
+    mkdirSync(shipped, { recursive: true });
+    writeFileSync(join(shipped, 'holo-music.mjs'), '// the renderer\n');
+    const source = engineSource(copy);
+    writeFileSync(
+      join(shipped, 'engine.json'),
+      JSON.stringify({
+        format: 'holo-shipped-engine',
+        version: 1,
+        engine: { version: '0.1.0', source, commit: 'c'.repeat(40), date: null },
+        catalog: {},
+        packsAt: { repo: 'https://example.com/packs', commit: 'd'.repeat(40) },
+        sha256: sha256(readFileSync(join(shipped, 'holo-music.mjs'))),
+        commit: 'c'.repeat(40),
+        node: process.versions.node,
+      }),
+    );
+    for (const [studio, ok] of [
+      [source, true],
+      ['f'.repeat(64), false],
+    ] as const) {
+      const stand = createServer((_req, res) =>
+        res
+          .writeHead(200)
+          .end(JSON.stringify({ version: '9.9.9', engine: { source: studio, commit: null, label: '9.9.9' } })),
+      );
+      await new Promise<void>((done) => stand.listen(0, '127.0.0.1', done));
+      const at = stand.address();
+      const url = `http://127.0.0.1:${typeof at === 'object' && at ? at.port : 0}`;
+      if (ok) expect((await studioRef(copy, url)).ref).toBeNull();
+      else await expect(studioRef(copy, url)).rejects.toThrow(/another engine.*install HO\[LO\] 9\.9\.9 here/);
+      await new Promise((done) => stand.close(done));
+    }
+  });
+
+  it('says, when linking, how to pin a game newer than the studio to the studio’s release', () => {
+    const lines = engineFix(
+      {
+        creation: 'harbour',
+        title: 'Harbour',
+        engine: '0.22.0+1234567',
+        studio: '0.21.8+abcdef0',
+        version: '0.21.8',
+        commit: 'a'.repeat(40),
+      },
+      'http://studio.example:47800',
+      '/games/harbour',
+    );
+    expect(lines.join('\n')).toContain('newer than the studio');
+    expect(lines.join('\n')).toContain(
+      'holo update-engine /games/harbour --for-studio http://studio.example:47800 --older',
+    );
+    expect(lines.join('\n')).toContain(`--ref ${'a'.repeat(12)}`);
+    expect(lines.join('\n')).toContain('installed HO[LO] 0.21.8');
+  });
+});

@@ -66,10 +66,11 @@ import { isRecording, laneValueNow, trackMode } from './auto-record.ts';
 import { captured, heardBy, playsLive } from './capture.ts';
 import { deviceLabel } from './device-name.ts';
 import { followFreeze, hintFrozen } from './freeze-actions.ts';
+import { linksChanged, titles } from './links.ts';
 import { PlayedMemory } from './played.ts';
 import { atDevice } from './presence.ts';
 import { remoteAutomation, remoteChannel } from './remote-channel.ts';
-import { CYCLE_FROM, type CycleFrom, openBar, store, toast } from './store.ts';
+import { CYCLE_FROM, type CycleFrom, openBar, openSettings, store, toast } from './store.ts';
 import { recordForTerminal } from './voice.ts';
 
 // the modules that answer more of the agent's requests (each registers its own in agent-studio.ts),
@@ -579,11 +580,42 @@ async function onMessage(msg: Record<string, unknown>): Promise<void> {
       if (r.effects) jobEffects([r.effects]);
       return;
     }
+    case 'links':
+      // a computer linked, unlinked, connected or gone (Settings › Other devices › Linked music)
+      linksChanged();
+      break;
+    case 'link-asks': {
+      // a computer asks to link a game's music here: an allowed device approves it, in Settings
+      const games = Array.isArray(msg.creations) ? msg.creations.map(String) : [];
+      toast(
+        `${String(msg.name ?? 'A computer')} wants to share the music of ${titles(games) || 'a game'} here`,
+        'info',
+        20000,
+        { label: 'Review', run: () => openSettings('devices') },
+      );
+      linksChanged();
+      break;
+    }
+    case 'link-engine': {
+      // a linked game pinned to an engine newer than this studio's: its Sends from here would be refused
+      const list = Array.isArray(msg.warnings) ? (msg.warnings as { title?: string; commit?: string | null }[]) : [];
+      for (const w of list)
+        toast(
+          `${String(w.title ?? 'A linked game')} on ${String(msg.name ?? 'a linked computer')} builds with a newer engine than this HO[LO]: Send can't write into it until it's pinned to this release there (holo update-engine --for-studio ${location.origin} --older), or HO[LO] is updated here`,
+          'error',
+          20000,
+        );
+      break;
+    }
     case 'creation-sent': {
       // a send into a private creation that its runner wrote after the studio was answered
       if (msg.project !== store.get().project?.id) break;
       if (msg.ok)
-        toast(`Sent into the game (${String(msg.path ?? '')})${msg.note ? `. ${String(msg.note)}` : ''}`, 'info', 8000);
+        toast(
+          `Sent into the game${msg.on ? ` on ${String(msg.on)}` : ''} (${String(msg.path ?? '')})${msg.note ? `. ${String(msg.note)}` : ''}`,
+          'info',
+          8000,
+        );
       else if (msg.changed) void sendToCreation();
       else toast(String(msg.error ?? 'The send into the game failed'), 'error', 10000);
       break;

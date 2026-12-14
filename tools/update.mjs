@@ -550,6 +550,14 @@ async function update(channel) {
 
 async function source() {
   execFileSync(process.execPath, [join(root, 'tools/engine-stamp.mjs')], { cwd: root, stdio: 'inherit' });
+  // the engine pinned for experiences, which `holo init` in the image copies (it has no git to pin one)
+  try {
+    execFileSync(process.execPath, [join(root, 'tools/engine-ship.mjs')], { cwd: root, stdio: 'inherit' });
+  } catch {
+    console.log(
+      "The engine isn't pinned for experiences (above): `holo init` won't work in this image (pnpm install first)",
+    );
+  }
   // (a build of your own is a new version too; a server that isn't answering is left running meanwhile)
   await copyFirst(false);
   setEnv('HOLO_IMAGE', LOCAL);

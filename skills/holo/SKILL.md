@@ -95,6 +95,9 @@ holo automate --track Piano distance 9=0.3 25=0.6 --smooth      # back on its st
 holo finish --lufs -16 --ceiling -1                             # master every bounce and render
 holo looping 1 57 --tail 4                                      # a game's loop: renders loop it forever
 holo tempo 92 · holo key "A lydian" · holo marker 17 "Chorus" · holo marker 17 --rename "Chorus 2" · holo marker 17 --remove
+holo tempo 72 --from 31 --at 33 --text "rit."                   # a gradual change: from bar 31, arriving at 72 at bar 33
+holo tempo 96 --at 17 --text "a tempo" --mark                   # a tempo change there, its words and ♩ = 96 on the score
+holo tempo --at 17 --remove · holo meter 7/8 --at 9 --groups 2+2+3 · holo meter --at 9 --remove
 ```
 
 Make each musical idea one command (one undo step for the user). Prefer adding a new track for a new

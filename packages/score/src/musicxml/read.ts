@@ -5,6 +5,7 @@
  * hints; dynamics, hairpins, slurs and words are marks, and the markings set velocities and lengths.
  */
 import {
+  barToTick,
   type ChordMark,
   type FormMark,
   type KeyMode,
@@ -21,6 +22,7 @@ import {
   type ScoreSettings,
   type TempoPoint,
   type Track,
+  tickToBarBeat,
 } from '@holo/session';
 import { techniqueKind } from '../articulate.ts';
 import { gateFor, isDynamic, levelAt, slurredAt, velocityFor } from '../bake.ts';
@@ -502,14 +504,17 @@ export function readMusicXml(source: string, fallbackTitle = 'Imported'): Import
       const pizz = sound?.attrs.pizzicato;
       if ((pizz === 'yes' || pizz === 'no') && !techniqueKind(words))
         words = `${pizz === 'yes' ? 'pizz.' : 'arco'}${words ? ` ${words}` : ''}`;
+      // (a metronome mark written; words with only a <sound> of their own play at it, and show no mark)
+      const marked = metronome !== null;
       if (sound?.attrs.tempo && global) metronome = metronome ?? Number(sound.attrs.tempo);
       if (sound) jumps(sound, at, words);
+      const said = words && !isJump(words) ? words : '';
       if (metronome && global) {
         tempo.push({
           tick: at,
           bpm: Math.round(metronome * 100) / 100,
-          mm: true,
-          ...(words && !isJump(words) ? { text: words } : {}),
+          ...(marked || !said ? { mm: true } : {}),
+          ...(said ? { text: said } : {}),
         });
         words = '';
       } else if (words && global && /\b(rit|rall|accel|a tempo|tempo primo|allarg)/i.test(words)) {
@@ -624,6 +629,7 @@ export function readMusicXml(source: string, fallbackTitle = 'Imported'): Import
   project.key = null;
   if (tempo.length) {
     tempo.sort((a, b) => a.tick - b.tick);
+    rampsFromWords(tempo, meter);
     project.tempo = tempo[0]?.tick === 0 ? tempo : [{ tick: 0, bpm: tempo[0]?.bpm ?? 120 }, ...tempo];
   }
   if (form.length) project.form = form.sort((a, b) => a.tick - b.tick);
@@ -635,6 +641,27 @@ export function readMusicXml(source: string, fallbackTitle = 'Imported'): Import
     project.key = `${keyName(k.fifths, k.mode)}`;
   }
   return { project, warnings };
+}
+
+/** Words that ease the tempo to where it's going. */
+const GRADUAL = /\b(rit|rall|accel|allarg|string)/i;
+/** How far a metronome mark after such words may be and still be where they arrive. */
+const RAMP_BARS = 8;
+
+/**
+ * "rit." (or "accel.") followed by a metronome mark within a few bars: a gradual change arriving at
+ * that mark (the score's way of writing one). Without a mark, the words stay words.
+ */
+function rampsFromWords(tempo: TempoPoint[], meter: readonly MeterPoint[]): void {
+  tempo.forEach((p, i) => {
+    if (!p.text || p.mm || p.ramp !== undefined || !GRADUAL.test(p.text)) return;
+    const next = tempo[i + 1];
+    if (!next?.mm || next.tick <= p.tick) return;
+    const bar = tickToBarBeat(meter, p.tick).bar;
+    if (next.tick > barToTick(meter, bar + RAMP_BARS)) return;
+    p.ramp = next.tick;
+    p.to = next.bpm;
+  });
 }
 
 /** A written key brought to concert pitch for a transposing part (a B♭ part's D major is C major). */

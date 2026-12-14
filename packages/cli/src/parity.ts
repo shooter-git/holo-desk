@@ -27,8 +27,8 @@ export const TOOL_PARITY: Readonly<Record<string, Parity>> = {
   song_status: { commands: ['status'] },
   song_show: { commands: ['show'] },
   song_set: {
-    commands: ['details', 'tempo', 'key', 'warmth'],
-    rest: 'a meter, and a tempo, key or meter change later in the song (--at)',
+    commands: ['details', 'tempo', 'meter', 'key', 'warmth'],
+    rest: 'a key change later in the song (--at)',
   },
   marker: { commands: ['marker'] },
   chords: { commands: ['chords'] },

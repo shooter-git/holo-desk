@@ -4,7 +4,7 @@
  * sent, opened back, heard as the game and sent while the link is away, all through the link.
  */
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { hostname, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -138,10 +138,13 @@ describe('holo link', () => {
     const held = readLinks(linksJson)[base];
     expect(held?.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(statSync(linksJson).mode & 0o777).toBe(0o600);
-    // the token is nowhere in the game (grep finds nothing: its exit is 1)
-    expect(() => execFileSync('grep', ['-r', '-l', '-F', held?.token ?? 'x', game], { stdio: 'ignore' })).toThrow(
-      expect.objectContaining({ status: 1 }),
-    );
+    // the token is nowhere in the game: no file under it has it
+    const token = held?.token ?? 'x';
+    const holding = readdirSync(game, { recursive: true, withFileTypes: true })
+      .filter((e) => e.isFile())
+      .map((e) => join(e.parentPath, e.name))
+      .filter((f) => readFileSync(f).includes(token));
+    expect(holding).toEqual([]);
     const list = await api<{ id: string; on?: string; connected?: boolean; layout: string }[]>('GET', '/api/creations');
     // the public one was set up before ids: it was given one as it was linked
     const openId = readManifest(open).id;

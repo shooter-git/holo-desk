@@ -210,7 +210,7 @@ describe('the engine a release ships for experiences', () => {
       const root = join(work, `from-${from}`, 'game');
       mkdirSync(join(root, 'music/sessions'), { recursive: true });
       writeFileSync(join(root, 'music/sessions/beat.holo.json'), beat);
-      await init(holo, root, { title: 'Game' }, silent);
+      await init(holo, root, { title: 'Game', public: true }, silent);
       made[from] = tree(root);
     }
     expect(Object.keys(made.installed ?? {})).toContain('music/holo/holo-music.mjs');
@@ -220,12 +220,35 @@ describe('the engine a release ships for experiences', () => {
     expect(engine.node).toBe(process.versions.node);
   }, 60_000);
 
+  it('pins the same engine into a private project from an installed copy as from a checkout', async () => {
+    const copy = installed(repo, 'installed-private');
+    const engines: Record<string, Record<string, string>> = {};
+    for (const [from, holo] of [
+      ['checkout', repo],
+      ['installed', copy],
+    ] as const) {
+      const root = join(work, `private-from-${from}`, 'game');
+      mkdirSync(root, { recursive: true });
+      git(root, 'init', '-q');
+      await init(holo, root, { title: 'Game', author: 'Test Writer <test@example.com>', noLfs: true }, silent);
+      expect(existsSync(join(root, 'music'))).toBe(false);
+      engines[from] = tree(join(root, '.holo/engine'));
+    }
+    expect(Object.keys(engines.installed ?? {})).toContain('holo-music.mjs');
+    expect(engines.installed).toEqual(engines.checkout);
+    const manifest = JSON.parse(
+      readFileSync(join(work, 'private-from-installed/game/.holo/holo.creation.json'), 'utf8'),
+    );
+    expect(manifest.layout).toBe('private');
+    expect(manifest.engine.file).toBe('.holo/engine/holo-music.mjs');
+  }, 60_000);
+
   it('moves a project to the installed release’s engine, and says how far each song moved', async () => {
     const older = engineRepo('older');
     const game = join(work, 'older-game');
     mkdirSync(join(game, 'music/sessions'), { recursive: true });
     writeFileSync(join(game, 'music/sessions/one-bar.holo.json'), JSON.stringify(synthSong()));
-    await init(older, game, {}, silent);
+    await init(older, game, { public: true }, silent);
     // a newer engine, released and installed
     writeFileSync(join(older, 'packages/music/src/zz-newer.ts'), 'export const newer = true;\n');
     git(older, 'add', '-A');

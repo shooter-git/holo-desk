@@ -72,26 +72,78 @@ the pinned Node.js, makes the same files, sample for sample.
 ### Setting one up
 
 ```bash
-holo init ../my-experience --title "My Experience"
+holo init ../my-experience --title "My Experience" --remote <a private repository's URL>
 ```
+
+By default the music's **sources stay private**: the songs, their recordings and the pinned engine go in
+a `.holo/` folder that the project's own git ignores and that is a git repository of its own. The
+project's repository gets only what the build makes. That's the layout for a project whose code is
+public and whose music isn't, and it suits any other project as well.
 
 ```
 my-experience/
-  holo.creation.json     its name, title and songs folder, the engine it builds with (version, commit,
-                         date, fingerprint, the exact Node.js) and the build's settings
-  music/holo/            HO[LO]'s engine, pinned (don't edit it: holo update-engine replaces it)
-    holo-music.mjs       the renderer and the build, one file (MIT)
-    packs.json           the sample packs its songs play, and no others: instrument maps, where each
-                         file comes from (a git commit, published downloads and how they're cut or
-                         mixed, or an archive and what's decoded from it) and its sha256
-    LICENSE, NOTICE.md, README.md
-  music/sessions/        its songs, <piece>.holo.json, and <piece>.audio/ for a song's own recordings
+  .holo/                   ignored by the project's git; a repository of its own (HO[LO] commits to it)
+    holo.creation.json     its id, name, title, the engine it builds with and the build's settings
+    engine/                HO[LO]'s engine, pinned (don't edit it: holo update-engine replaces it)
+      holo-music.mjs       the renderer and the build, one file (MIT)
+      packs.json           the sample packs its songs play, and no others (where each file comes from,
+                           and its sha256)
+    sessions/              its songs, <piece>.holo.json, and <piece>.audio/ for a song's own recordings
+    package.json           "music": "node engine/holo-music.mjs build"
+  assets/music/            what the project commits: each song's WAV and cues, and a README
+  .gitignore               /.holo/
+```
+
+- **The ignore comes first.** `holo init` writes `/.holo/` into the project's `.gitignore`, and checks
+  that git ignores it, before anything goes into `.holo/`. With `--no-trace` it goes into
+  `.git/info/exclude` instead, so nothing in the project names `.holo/` at all (each clone of the
+  project then sets it again: `holo experience clone` does).
+- **It commits as you.** git's `user.name` and `user.email`, or `--author "Name <email>"`; without
+  either, `holo init` stops before writing anything. Recordings go in Git LFS when it's installed
+  (`--no-lfs` turns that off; a hosted remote's LFS has a storage allowance). `--remote` is where
+  `holo experience push` sends its history; HO[LO] never pushes by itself unless `"autoPush": true`.
+- **The project gets the music, not its sources:** each song as a 24-bit WAV (`--format wav` for 32-bit
+  float), its cues (where its tempo, bars, sections and loop are), and a README whose credits (the
+  sample libraries the songs play, and their licences) the build keeps current. The README names no
+  tool, and its other lines are yours: say there how the music may be used.
+
+`--name`, `--out` and `--format` change the defaults. Put the project in the folder the studio reads
+creations from (`HOLO_CREATIONS_DIR`) so its songs show in the studio, and keep `holo runner` running on
+that computer: the studio sends into a private project only through it (the server writes nothing there).
+
+`holo init --public` sets a project up with its music in its own repository instead, for music meant to
+be open (anyone can rebuild or remix it from a clone):
+
+```
+my-experience/
+  holo.creation.json     its name, title and songs folder, the engine and the build's settings
+  music/holo/            HO[LO]'s engine, pinned
+  music/sessions/        its songs and their recordings
   package.json           "music": "node music/holo/holo-music.mjs build"
   .gitignore             /music/build/ (the built songs are made, not written)
 ```
 
-`--name`, `--sessions`, `--out` and `--format` change the defaults. Put the project in the folder the
-studio reads creations from (`HOLO_CREATIONS_DIR`) so its songs show in the studio.
+`--sessions` changes where its songs go.
+
+### The music's history (private projects)
+
+HO[LO] commits to `.holo/` as the music changes (each Send, new song, rename, removal and engine
+update is a commit), with git's hooks, file-system monitor and signing left out, and never commits,
+stages or pushes anything in the project's own repository. `"autoCommit": false` in the manifest stops it.
+
+- `holo experience check`: what would let its sources out (`.holo/` not ignored, or tracked; a file of
+  the project naming it; a Dockerfile without `.holo` in `.dockerignore`; an `.npmignore`, which npm
+  reads instead of `.gitignore`), what isn't pushed, what's behind its remote, and built music older
+  than its song. Run it before pushing the project.
+- `holo experience log | push | pull`: `pull` only moves forward; when both sides have new music it
+  stops and changes nothing, for you to merge in `.holo/` with git.
+- `holo experience restore PIECE --at COMMIT` brings a song back as it was, as a new commit.
+- `holo experience rename PIECE NEW` and `holo experience remove PIECE --confirm`.
+- `holo experience clone URL`, in a fresh copy of the project: its music, from the private repository.
+- `holo experience private`: a project set up the public way, made private. It renders each song with
+  its old engine first, pins a newer one (the layout needs it), builds them all again and says how far
+  each moved. It prints the `git rm -r --cached …` for the project: what was committed stays in the
+  project's history, in every clone and fork, until its owner rewrites that history.
 
 ### Writing its songs
 
@@ -99,7 +151,13 @@ studio reads creations from (`HOLO_CREATIONS_DIR`) so its songs show in the stud
   `music/sessions/` at once and opens it in the studio; so does **New song** beside the experience in
   *Songs*. `holo send --to my-experience` gives it one of your own songs.
 - Edit it in the studio, or with `holo write`, `holo fx` and the rest. **Send** (or `holo send`) writes
-  the song's file: that file is the score the project builds. Edited the file itself (by hand, or an
+  the song's file: that file is the score the project builds.
+- **A private project's songs are written by `holo runner`** on its computer, never by the server: a
+  Send with no runner connected waits, and goes in as soon as one is. Each Send is checked against the
+  piece's file as the song last had it: if it changed there since (another studio, the terminal, a
+  pull), the studio asks which to keep (this one, the game's, or both, the game's opened as a new
+  song); `holo send --force` keeps this one. A studio older than the project's engine can't send into
+  it (it would leave out what it doesn't know): update HO[LO] there first. Edited the file itself (by hand, or an
   agent)? `holo pull my-experience theme` brings it into the studio.
 - *Hear it as My Experience* (or `holo render`, with `pnpm runner` on the host) has the project render
   the open song with its own pinned engine, edits and all, onto a soloed track beside the studio's mix.

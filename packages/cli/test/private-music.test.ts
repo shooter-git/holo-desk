@@ -103,7 +103,7 @@ describe('holo init: a private project', () => {
     expect(existsSync(join(dir, '.gitignore'))).toBe(false);
   });
 
-  it('keeps the old layout with --public, and when neither is said (for now)', async () => {
+  it('keeps the old layout with --public, and is private when neither is said', async () => {
     const dir = game('open-music');
     await init(REPO, dir, { public: true }, log);
     expect(existsSync(join(dir, 'holo.creation.json'))).toBe(true);
@@ -112,10 +112,11 @@ describe('holo init: a private project', () => {
     expect(JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).scripts.music).toBe(
       'node music/holo/holo-music.mjs build',
     );
+    // without either, private
     const plain = game('plain-music');
-    await init(REPO, plain, {}, log);
-    expect(existsSync(join(plain, 'holo.creation.json'))).toBe(true);
-    expect(existsSync(join(plain, '.holo'))).toBe(false);
+    await init(REPO, plain, { author: AUTHOR, noLfs: true }, log);
+    expect(existsSync(join(plain, '.holo/holo.creation.json'))).toBe(true);
+    expect(existsSync(join(plain, 'holo.creation.json'))).toBe(false);
     await expect(init(REPO, game('both'), { private: true, public: true }, log)).rejects.toThrow(/not both/);
   }, 60_000);
 });

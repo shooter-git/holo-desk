@@ -426,7 +426,7 @@ Files and creations
                                       instead (without the song's finish), into a folder or a ZIP
 
 Experiences (a new project whose music is made here and built by the project itself)
-  holo init --private [DIR] [--name N] [--title T] [--out assets/music] [--format wav24|wav] [--ref REF]
+  holo init [--private] [DIR] [--name N] [--title T] [--out assets/music] [--format wav24|wav] [--ref REF]
             [--remote URL] [--author "Name <email>"] [--no-lfs] [--no-trace]
                                       set a project up with its music private: its songs, recordings and
                                       HO[LO]'s engine (as commit REF has it, HEAD by default) in .holo/, which
@@ -434,7 +434,7 @@ Experiences (a new project whose music is made here and built by the project its
                                       commits to it; --remote is where it pushes); the project gets only the
                                       built music, its cues and a README in --out. --no-trace keeps even the
                                       ignore line out of the project (.git/info/exclude)
-  holo init [--public] [DIR] [--name N] [--title T] [--sessions S] [--out music/build] [--format wav|wav24]
+  holo init --public [DIR] [--name N] [--title T] [--sessions S] [--out music/build] [--format wav|wav24]
                                       its music kept in the project's own repository: its holo.creation.json,
                                       music/sessions, music/holo (the engine) and npm run music
   holo build [PIECE…] [--force] [--any-node]
@@ -443,7 +443,7 @@ Experiences (a new project whose music is made here and built by the project its
                                       a private project's music and its history (holo experience help)
   holo new "Title" --for EXPERIENCE [--piece P]
                                       a song for an experience: written into it, and open in the studio
-  holo send --to EXPERIENCE [--piece P]
+  holo send --to EXPERIENCE [--piece P] [--force]
                                       the open song into an experience (it belongs to it from then on); the
                                       packs it plays are pinned there, those no song plays let go
   holo update-engine [DIR] [--ref REF]
@@ -1291,14 +1291,19 @@ async function main(): Promise<void> {
 
     case 'new': {
       if (flag('for')) {
-        const r = await call<{ project: Project; path: string }>(`/api/creations/${flag('for')}/songs`, {
-          method: 'POST',
-          body: JSON.stringify({
-            title: words.join(' ') || 'Untitled',
-            ...(flag('piece') ? { piece: flag('piece') } : {}),
-          }),
-        });
-        console.log(`Made "${r.project.title}" [${r.project.id}] for ${flag('for')}: ${r.path}`);
+        const r = await call<{ project: Project; path?: string; waiting?: boolean; note?: string }>(
+          `/api/creations/${flag('for')}/songs`,
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              title: words.join(' ') || 'Untitled',
+              ...(flag('piece') ? { piece: flag('piece') } : {}),
+            }),
+          },
+        );
+        console.log(
+          `Made "${r.project.title}" [${r.project.id}] for ${flag('for')}: ${r.waiting ? (r.note ?? 'waiting for its runner to write it') : r.path}`,
+        );
         await call('/api/live/open', { method: 'POST', body: JSON.stringify({ project: r.project.id }) }).catch(
           () => undefined,
         );
@@ -1741,11 +1746,21 @@ async function main(): Promise<void> {
     case 'send': {
       const id = await songId();
       const to = flag('to');
-      const r = await call<{ path: string; edited: string[]; note?: string }>(`/api/projects/${id}/send`, {
-        method: 'POST',
-        ...(to ? { body: JSON.stringify({ creation: to, ...(flag('piece') ? { piece: flag('piece') } : {}) }) } : {}),
-      });
-      console.log(`Sent to ${r.path}${r.edited.length ? `; edited tracks: ${r.edited.join(', ')}` : ''}`);
+      const body = {
+        ...(to ? { creation: to, ...(flag('piece') ? { piece: flag('piece') } : {}) } : {}),
+        // over the game's own newer copy, chosen
+        ...(has('force') ? { force: true } : {}),
+      };
+      const r = await call<{ path?: string; edited?: string[]; note?: string; waiting?: boolean }>(
+        `/api/projects/${id}/send`,
+        { method: 'POST', ...(Object.keys(body).length ? { body: JSON.stringify(body) } : {}) },
+      );
+      // a private game's runner writes it: none connected yet, or still at it
+      if (r.waiting) {
+        console.log(r.note ?? 'Waiting for the runner on the game’s computer to write it.');
+        return;
+      }
+      console.log(`Sent to ${r.path}${r.edited?.length ? `; edited tracks: ${r.edited.join(', ')}` : ''}`);
       if (r.note) console.log(r.note);
       return;
     }

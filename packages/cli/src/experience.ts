@@ -126,7 +126,7 @@ export interface InitOptions {
 }
 
 /** Whether a project is set up private when neither `--private` nor `--public` is said. */
-export const PRIVATE_BY_DEFAULT = false;
+export const PRIVATE_BY_DEFAULT = true;
 
 /**
  * Sets a project up. With `private`, its music's sources go in .holo/, a repository of its own that

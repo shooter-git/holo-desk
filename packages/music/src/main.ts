@@ -15,6 +15,7 @@ import {
   findRoot,
   listSongs,
   openExperience,
+  privateLeak,
   renderSong,
   writeAtomic,
 } from './build.ts';
@@ -164,6 +165,8 @@ async function main(): Promise<void> {
       const differently: string[] = [];
       if (process.versions.node !== exp.engine.node)
         problems.push(`Node.js is ${process.versions.node}; the music builds with ${exp.engine.node}`);
+      const leak = privateLeak(exp);
+      if (leak) problems.push(leak);
       const need = new Map<string, NeededFile>();
       const songs = listSongs(exp);
       for (const s of songs) {

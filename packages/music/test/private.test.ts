@@ -236,6 +236,21 @@ describe("a private project's music", () => {
     expect(decodeWav(bytes).channels[0]).toEqual(decodeWav(plain).channels[0]);
   }, 60_000);
 
+  it("won't build while the project's own git would take .holo/ in", async () => {
+    const { root, cache } = privateGame('leaky', { theme: song('Theme', 1) });
+    const git = (...args: string[]) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim();
+    git('init', '-q', '-b', 'main');
+    const exp = openExperience(root);
+    const opts = { fetch: { cache }, log: () => undefined };
+    await expect(buildMusic(exp, opts)).rejects.toThrow(/isn't ignored by this project's git/);
+    expect(existsSync(join(root, 'assets/music'))).toBe(false);
+    writeFileSync(join(root, '.gitignore'), '/.holo/\n');
+    expect((await buildMusic(exp, opts)).built).toHaveLength(1);
+    // a file force-added under .holo/ is tracked all the same
+    git('add', '-f', '.holo/holo.creation.json');
+    await expect(buildMusic(exp, { ...opts, force: true } as never)).rejects.toThrow(/tracked by this project's git/);
+  }, 60_000);
+
   it('records the commit its sources were at', () => {
     const dir = join(work, 'repo');
     mkdirSync(join(dir, 'sessions'), { recursive: true });

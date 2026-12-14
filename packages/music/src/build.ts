@@ -4,6 +4,7 @@
  * into lossless files. A song is built again only when something it is made of changed: its file,
  * its audio files, the engine, the Node.js that runs it or the build's settings.
  */
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, normalize, relative, resolve, sep } from 'node:path';
@@ -119,6 +120,48 @@ export function openExperience(root: string, self?: PinnedSelf | null): Experien
     packs,
     ...(catalog ? { catalog } : {}),
   };
+}
+
+/**
+ * What would let a private project's sources into its own repository, or null when nothing would:
+ * its git must ignore .holo/ and track nothing in it. A project that isn't in a git repository (or a
+ * computer without git) has nothing to leak into. Asked before anything is written.
+ */
+export function privateLeak(exp: Pick<Experience, 'root' | 'manifest'>): string | null {
+  if (exp.manifest.layout !== 'private') return null;
+  // git only reads here: no hooks, no file-system monitor, no locks taken
+  const git = (args: string[]) =>
+    execFileSync('git', ['-c', 'core.fsmonitor=', '-C', exp.root, ...args], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
+    });
+  try {
+    git(['rev-parse', '--is-inside-work-tree']);
+  } catch {
+    return null;
+  }
+  const tracked = (() => {
+    try {
+      return git(['ls-files', '--', PRIVATE_DIR]).trim();
+    } catch {
+      return '';
+    }
+  })();
+  if (tracked)
+    return (
+      `files in ${PRIVATE_DIR}/ are tracked by this project's git, so its music's sources would be published with it: ` +
+      `run \`git rm -r --cached ${PRIVATE_DIR}\`, keep /${PRIVATE_DIR}/ in .gitignore, and commit that`
+    );
+  try {
+    git(['check-ignore', '-q', `${PRIVATE_DIR}/${MANIFEST}`]);
+  } catch {
+    return (
+      `${PRIVATE_DIR}/ isn't ignored by this project's git, so its music's sources would be committed with it: ` +
+      `add /${PRIVATE_DIR}/ to .gitignore (or to .git/info/exclude)`
+    );
+  }
+  return null;
 }
 
 /** The Node.js the music builds with: exactly the pinned one, unless told otherwise. */
@@ -283,6 +326,8 @@ export async function buildMusic(exp: Experience, opts: BuildOptions): Promise<B
     const unknown = [...only].filter((p) => !songs.some((s) => s.piece === p));
     if (unknown.length) throw new Error(`No song ${unknown.join(', ')} in ${relative(exp.root, exp.sessions) || '.'}`);
   }
+  const leak = privateLeak(exp);
+  if (leak) throw new Error(`Not building: ${leak}.`);
   mkdirSync(exp.out, { recursive: true });
   const state = readState(exp.state);
   const commit = exp.build.cues ? headCommit(exp.sessions, exp.root) : null;

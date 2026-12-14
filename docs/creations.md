@@ -176,7 +176,9 @@ project from before them has none, and builds exactly as it always did.
 
 A private project keeps its manifest, engine and songs in a `.holo/` folder out of the game's
 repository (`.holo/holo.creation.json`); the build finds it from the project or from inside `.holo/`,
-and every path in it is relative to the project.
+and every path in it is relative to the project. It won't build while the project's own git would
+take `.holo/` in: `.holo/` must be ignored (`/.holo/` in `.gitignore`, or `.git/info/exclude`) and
+nothing in it tracked. `check` says so too.
 
 `check` also says what this engine plays differently from the HO[LO] that wrote a song: settings it
 doesn't read (a newer HO[LO] wrote them), plugins or synths it doesn't have, and a gradual tempo change

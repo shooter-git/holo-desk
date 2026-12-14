@@ -27,6 +27,7 @@ export const COMMANDS = [
   'finish',
   'looping',
   'tempo',
+  'meter',
   'warmth',
   'key',
   'marker',

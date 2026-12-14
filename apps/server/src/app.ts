@@ -23,7 +23,7 @@ import { constants as zlib } from 'node:zlib';
 import fastifyCompress from '@fastify/compress';
 import fastifyStatic from '@fastify/static';
 import fastifyWebsocket from '@fastify/websocket';
-import { isStemsBy, stemSongs } from '@holo/agent/edits';
+import { describeSong, isStemsBy, stemSongs, tempoUpToDate } from '@holo/agent/edits';
 import { noCreationRunner } from '@holo/host/words';
 import {
   describePackChange,
@@ -38,7 +38,6 @@ import { notate, readMusicXml, scoreFileText, toMusicXml } from '@holo/score';
 import {
   applyOps,
   describeNotes,
-  describeProject,
   findTrack,
   freezeKey,
   freezeRefusal,
@@ -501,7 +500,7 @@ export async function buildApp(
       if (!project) return reply.code(404).send({ error: 'No such project' });
       reply.type('text/plain; charset=utf-8');
       const middleC = (req.query.middleC ?? store.setting('middleC') ?? 'C3') === 'C4' ? 'C4' : 'C3';
-      if (!req.query.track) return describeProject(project) + stagesText(project);
+      if (!req.query.track) return describeSong(project) + stagesText(project);
       const track = findTrack(project, req.query.track);
       if (!track) return reply.code(404).send(`No track "${req.query.track}"`);
       const from = req.query.from ? parsePosition(project.meter, req.query.from) : 0;
@@ -532,6 +531,9 @@ export async function buildApp(
     let next: Project;
     try {
       next = applyOps(project, ops);
+      // (the steps of a ramp or a fermata they leave out of date made afresh, as the studio does)
+      const tempo = tempoUpToDate(next);
+      if (tempo) next = applyOps(next, [tempo]);
     } catch (err) {
       return { error: err instanceof Error ? err.message : String(err), code: 400 };
     }

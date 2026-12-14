@@ -1,11 +1,23 @@
 /** The control bar: views, the transport, the display (position, time, tempo, signature, key) and status. */
 import {
+  BPM_MAX,
+  BPM_MIN,
+  meterOps,
+  rampAt,
+  tempoOps,
+  tempoPointAt,
+  withMeterAt,
+  withTempoAt,
+} from '@holo/agent/edits';
+import {
+  bpmAt,
   formatBarBeat,
   KEYS,
-  type MeterPoint,
+  meterAt,
   type Project,
   performed,
   TYPING_PORT,
+  tickToBarBeat,
   tickToSeconds,
 } from '@holo/session';
 import {
@@ -86,6 +98,12 @@ function formatTime(seconds: number): string {
   return `${String(m).padStart(2, '0')}:${rest.toFixed(1).padStart(4, '0')}`;
 }
 
+/** What the display shows of the tempo and time signature at a tick: when it changes, it's read again. */
+function tempoReading(p: Project, tick: number): string {
+  const ramp = rampAt(p, tick);
+  return `${bpmAt(p.tempo, tick)} ${ramp ? ramp.slower : ''} ${tempoPointAt(p, tick).point.tick} ${meterAt(p.meter, tick).tick}`;
+}
+
 const SIGNATURES: [number, number, number[]?][] = [
   [4, 4],
   [4, 4, [3, 3, 2]],
@@ -136,6 +154,10 @@ export function Lcd({ compact = false, keyCell = !compact }: { compact?: boolean
   useEffect(() => {
     shown.current.tick = Number.NaN;
   });
+  // where the tempo and the time signature are read (the playhead): read again once either changes there
+  const [here, setHere] = useState(() => Math.max(0, engine.positionTick()));
+  const hereRef = useRef(here);
+  hereRef.current = here;
   useFrame((now) => {
     const p = store.get().project;
     if (!p) return;
@@ -146,6 +168,8 @@ export function Lcd({ compact = false, keyCell = !compact }: { compact?: boolean
     const timeShown = compact && store.get().positionTime;
     if (tick === was.tick && playedAt === was.played && p === was.project && timeShown === was.asTime) return;
     shown.current = { at: now, tick, played: playedAt, project: p, asTime: timeShown };
+    const at = Math.max(0, tick);
+    if (tempoReading(p, at) !== tempoReading(p, hereRef.current)) setHere(at);
     // (the time it's been playing: where the song repeats, the second time through is later)
     const played = () => formatTime(tickToSeconds(performed(p).tempo, Math.max(0, playedAt)));
     if (pos.current) {
@@ -160,13 +184,15 @@ export function Lcd({ compact = false, keyCell = !compact }: { compact?: boolean
     }
   });
   if (!project) return <div className="lcd" />;
-  const bpm = project.tempo[0]?.bpm ?? 120;
-  const m = project.meter[0] as MeterPoint;
-  const setBpm = (v: number) => {
-    const tempo = project.tempo.map((t, i) =>
-      i === 0 ? { ...t, bpm: Math.round(Math.max(20, Math.min(400, v)) * 100) / 100 } : t,
-    );
-    return [{ op: 'setProject' as const, patch: { tempo } }];
+  // the tempo playing at the playhead (a step of a rit. or accel. inside one), and the change in force
+  // there, which dragging, typing and tapping edit (the song's first, in a song with one tempo)
+  const bpm = bpmAt(project.tempo, here);
+  const ramp = rampAt(project, here);
+  const inForce = tempoPointAt(project, here).point;
+  const m = meterAt(project.meter, here);
+  const setBpm = (v: number, at = inForce.tick) => {
+    const now = store.get().project ?? project;
+    return tempoOps(now, withTempoAt(now, at, { bpm: Math.max(BPM_MIN, Math.min(BPM_MAX, v)) }));
   };
   return (
     <section className={`lcd${compact ? ' compact' : ''}`} aria-label="Song position and tempo">
@@ -241,14 +267,15 @@ export function Lcd({ compact = false, keyCell = !compact }: { compact?: boolean
             gestureChange(setBpm(tapped));
             const input = tempoInput.current;
             if (input) {
-              input.value = String(Math.max(20, Math.min(400, tapped)));
+              input.value = String(Math.max(BPM_MIN, Math.min(BPM_MAX, tapped)));
               input.select();
             }
             return;
           }
           taps.current.reset();
           taps.current.tap(e.timeStamp);
-          let v = store.get().project?.tempo[0]?.bpm ?? 120;
+          let v = inForce.bpm;
+          const at = inForce.tick;
           let tx = 0;
           let ty = 0;
           let moved = false;
@@ -260,7 +287,7 @@ export function Lcd({ compact = false, keyCell = !compact }: { compact?: boolean
               if (!moved && Math.hypot(tx, ty) < TAP) return;
               moved = true;
               v += (dx - dy) * (ev.shiftKey ? 0.05 : 0.5);
-              gestureChange(setBpm(v));
+              gestureChange(setBpm(v, at));
             },
             onEnd: (wasCanceled) => {
               endGesture();
@@ -279,7 +306,7 @@ export function Lcd({ compact = false, keyCell = !compact }: { compact?: boolean
             ref={tempoInput}
             // biome-ignore lint/a11y/noAutofocus: the field appears because it was clicked
             autoFocus
-            defaultValue={String(bpm)}
+            defaultValue={String(inForce.bpm)}
             onFocus={(e) => e.currentTarget.select()}
             inputMode="decimal"
             aria-label="Tempo"
@@ -297,7 +324,7 @@ export function Lcd({ compact = false, keyCell = !compact }: { compact?: boolean
             onBlur={(e) => {
               if (!canceled.current) {
                 const v = Number(e.currentTarget.value);
-                const typed = v > 0 && v !== bpm;
+                const typed = v > 0 && v !== inForce.bpm;
                 if (tapping.current) {
                   // what was typed over the tapped tempo is the same change: one undo step
                   if (typed) gestureChange(setBpm(v));
@@ -311,13 +338,16 @@ export function Lcd({ compact = false, keyCell = !compact }: { compact?: boolean
         ) : (
           <span className="value tempo">{bpm % 1 ? bpm.toFixed(2) : bpm}</span>
         )}
-        <span className="caption">tempo</span>
+        {/* (inside a gradual change, which way it's going) */}
+        <span className="caption">{ramp ? (ramp.slower ? 'rit.' : 'accel.') : 'tempo'}</span>
       </div>
       {showSig && (
         <button
           type="button"
           className="btn bare cell"
-          title="Time signature"
+          title={
+            m.tick > 0 ? `Time signature (from bar ${tickToBarBeat(project.meter, m.tick).bar})` : 'Time signature'
+          }
           aria-haspopup="menu"
           onClick={(e) =>
             openMenuAt(e.currentTarget, [
@@ -325,18 +355,14 @@ export function Lcd({ compact = false, keyCell = !compact }: { compact?: boolean
               ...SIGNATURES.map(([num, den, groups]) => ({
                 label: `${num}/${den}${groups ? ` (${groups.join('+')})` : ''}`,
                 checked: m.num === num && m.den === den && String(m.groups ?? '') === String(groups ?? ''),
-                onSelect: () =>
+                // the time signature in force at the playhead's bar (its pickup kept)
+                onSelect: () => {
+                  const now = store.get().project ?? project;
                   apply(
-                    [
-                      {
-                        op: 'setProject',
-                        patch: {
-                          meter: [{ tick: 0, num, den, ...(groups ? { groups } : {}) }, ...project.meter.slice(1)],
-                        },
-                      },
-                    ],
+                    meterOps(withMeterAt(now, m.tick, { num, den, ...(groups ? { groups } : {}) })),
                     'Time Signature',
-                  ),
+                  );
+                },
               })),
             ])
           }

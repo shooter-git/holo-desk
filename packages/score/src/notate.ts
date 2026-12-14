@@ -16,10 +16,12 @@ import {
   type Project,
   projectEnd,
   type Region,
+  type TempoPoint,
   type Track,
   type TrackScore,
   ticksPerBar,
 } from '@holo/session';
+import { rampOf, writtenTempo } from './bake.ts';
 import { drumPlace, FEET, partDefaults } from './instruments.ts';
 import { type Beats, beatsOf, groupStarts } from './meter.ts';
 import type {
@@ -114,8 +116,26 @@ export function barIndexAt(bars: readonly Bar[], tick: number): number {
   return lo;
 }
 
+/**
+ * The tempo marks a score shows: the written points (never the steps made for ramps and fermatas), a
+ * gradual change with no words of its own as "rit." or "accel.", and where one arrives with no mark
+ * written there, its metronome mark.
+ */
+export function shownTempos(tempo: readonly TempoPoint[]): TempoPoint[] {
+  const written = writtenTempo(tempo);
+  const out: TempoPoint[] = [];
+  written.forEach((p, i) => {
+    const ramp = rampOf(written, i);
+    out.push(ramp && !p.text ? { ...p, text: ramp.to < p.bpm ? 'rit.' : 'accel.' } : p);
+    if (ramp && !written.some((q) => q.tick === ramp.end))
+      out.push({ tick: ramp.end, bpm: Math.round(ramp.to * 100) / 100, mm: true });
+  });
+  return out.sort((a, b) => a.tick - b.tick);
+}
+
 function buildBars(project: Project, keys: KeyPoint[]): Bar[] {
   const end = projectEnd(project);
+  const shownTempo = shownTempos(project.tempo);
   const meter = project.meter.length ? project.meter : [{ tick: 0, num: 4, den: 4 }];
   const form = project.form ?? [];
   const splits = new Set<number>();
@@ -162,9 +182,7 @@ function buildBars(project: Project, keys: KeyPoint[]): Bar[] {
         left: 'single',
         right: 'single',
         jumps: [],
-        tempos: project.tempo.filter(
-          (p) => !p.gen && p.tick >= start && p.tick < start + length && (p.text || p.mm || p.tick > 0),
-        ),
+        tempos: shownTempo.filter((p) => p.tick >= start && p.tick < start + length && (p.text || p.mm || p.tick > 0)),
         chords: project.chords.filter((c) => c.tick >= start && c.tick < start + length),
         controls: [],
       });

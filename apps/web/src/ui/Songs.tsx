@@ -378,7 +378,7 @@ export function SongGroups({
       type="button"
       className="list-item song-row"
       title="In its folder: pressed, it opens in the studio"
-      onClick={() => void openPiece(g.key, p.piece)}
+      onClick={() => void openPiece(g.creation?.name ?? g.key, p.piece, g.creation?.id)}
     >
       <FolderOpen size={16} className="muted" />
       <span className="song-name">
@@ -394,15 +394,21 @@ export function SongGroups({
     const folded = isFolded(g, folds);
     const badge = engineBadge(g.title, g.creation?.engine ?? null);
     const count = groupCount(g);
-    // beside its name: how many albums an artist has; an experience's folder, when its title isn't that
+    // beside its name: how many albums an artist has; an experience's folder, when its title isn't that,
+    // or the computer it's on (linked here), and whether that's connected
+    const made = g.creation;
     const about =
       g.kind === 'artist' && g.albums.length
         ? g.albums.length === 1
           ? '1 album'
           : `${g.albums.length} albums`
-        : g.kind === 'creation' && g.key !== g.title
-          ? g.key
-          : '';
+        : g.kind !== 'creation'
+          ? ''
+          : made?.on
+            ? `on ${made.on}${made.connected ? '' : ', not connected'}`
+            : made && made.name !== g.title
+              ? made.name
+              : '';
     return (
       <section className="song-group" aria-label={g.title}>
         <button type="button" className="song-group-head" aria-expanded={!folded} onClick={() => fold(g)}>
@@ -419,7 +425,14 @@ export function SongGroups({
               </span>
             )}
             {g.kind === 'creation' && !g.creation && (
-              <div className="muted song-group-note">Not in the studio's creations folder (HOLO_CREATIONS_DIR).</div>
+              <div className="muted song-group-note">
+                Not in the studio's creations folder (HOLO_CREATIONS_DIR), nor on a linked computer.
+              </div>
+            )}
+            {made?.on && !made.connected && (
+              <div className="muted song-group-note">
+                {made.on} isn’t connected: its songs open, and Sends go in, while holo link runs there.
+              </div>
             )}
             <div className="list boxed">
               {count === 0 && (
@@ -825,7 +838,13 @@ export function newSongPlaces(groups: readonly SongGroup[]): SongPlace[] {
       places.push({ key: g.key, name: g.album, artist: null, album: g.album, creation: null });
     // (an experience takes new songs into its folder only when it builds its own music)
     else if (g.kind === 'creation' && g.creation?.engine)
-      places.push({ key: g.key, name: g.title, artist: null, album: null, creation: g.creation });
+      places.push({
+        key: g.key,
+        name: g.creation.on ? `${g.title} (on ${g.creation.on})` : g.title,
+        artist: null,
+        album: null,
+        creation: g.creation,
+      });
   }
   return places;
 }
@@ -857,8 +876,13 @@ export function NewSongSheet({
     const title = name.trim() || 'Untitled';
     try {
       if (place.creation) {
-        const r = await api.newSongFor(place.creation.name, title);
-        toast(`"${r.project.title}" is ${place.creation.title}'s now (${r.path})`);
+        const r = await api.newSongFor(place.creation.name, title, place.creation.id);
+        // (a game on a linked computer that isn't connected, or a private one with no runner: it waits, and says so)
+        toast(
+          `"${r.project.title}" is ${place.creation.title}'s now (${r.waiting ? (r.note ?? 'waiting to be written') : r.path})`,
+          'info',
+          r.waiting ? 10000 : 3500,
+        );
         await openProject(r.project.id);
         return r.project.id;
       }

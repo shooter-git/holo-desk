@@ -59,7 +59,7 @@ import {
   startHoloRepo,
   writeHoloFiles,
 } from './private-music.ts';
-import { pinnerFor } from './shipped.ts';
+import { isCheckout, pinnerFor, readShipped } from './shipped.ts';
 
 /** Where the pinned engine lives in a project. */
 const PIN_DIR = 'music/holo';
@@ -104,6 +104,50 @@ const renderSpec = (dir = PIN_DIR) => ({
   output: '{out}/{piece}.wav',
 });
 const RENDER = renderSpec();
+
+/**
+ * The commit a studio's engine is at (its /api/health says), to pin a project to the engine that studio
+ * plays: so a game whose music is made in that studio, from another computer, is never newer than it
+ * (its Sends would be refused). A HO[LO] checkout pins it from that commit (`ref`); an installed copy
+ * pins the engine its release shipped (`ref` null), when that's the studio's.
+ */
+export async function studioRef(
+  repo: string,
+  url: string,
+): Promise<{ ref: string | null; version: string; label: string }> {
+  const at = url.replace(/\/+$/, '');
+  let health: { version?: string; engine?: { commit?: string | null; label?: string; source?: string } };
+  try {
+    const res = await fetch(`${at}/api/health`);
+    if (!res.ok) throw new Error(String(res.status));
+    health = (await res.json()) as typeof health;
+  } catch {
+    throw new Error(`The studio at ${at} isn't answering: is that HO[LO]'s address?`);
+  }
+  const version = health.version ?? 'unknown';
+  if (!isCheckout(repo)) {
+    // an installed copy has the one engine its release shipped: the studio's, or not
+    const shipped = readShipped(repo);
+    if (!health.engine?.source || shipped.engine.source !== health.engine.source)
+      throw new Error(
+        `The studio at ${at} plays another engine (HO[LO] ${version}, ${health.engine?.label ?? 'unknown'}) than this installed HO[LO] has: install HO[LO] ${version} here, or update the studio`,
+      );
+    return { ref: null, version, label: health.engine.label ?? health.engine.source.slice(0, 7) };
+  }
+  const commit = health.engine?.commit;
+  if (!commit || !/^[0-9a-f]{7,64}$/.test(commit))
+    throw new Error(
+      `The studio at ${at} doesn't say which commit its engine is at (${health.engine?.label ?? 'no label'}): pin with --ref instead`,
+    );
+  try {
+    execFileSync('git', ['-C', repo, 'cat-file', '-e', `${commit}^{commit}`], { stdio: 'ignore' });
+  } catch {
+    throw new Error(
+      `This HO[LO] checkout hasn't got the studio's engine (HO[LO] ${version}, commit ${commit.slice(0, 12)}): run git fetch in it (${repo}), then this again`,
+    );
+  }
+  return { ref: commit, version, label: health.engine?.label ?? commit.slice(0, 7) };
+}
 
 /** Where the studio looks for experiences, if this computer says. */
 function creationsDir(repo: string): string | null {

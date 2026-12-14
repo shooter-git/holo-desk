@@ -102,6 +102,41 @@ const renderSpec = (dir = PIN_DIR) => ({
 });
 const RENDER = renderSpec();
 
+/**
+ * The commit a studio's engine is at (its /api/health says), to pin a project to the engine that studio
+ * plays: so a game whose music is made in that studio, from another computer, is never newer than it
+ * (its Sends would be refused). Pinning takes a HO[LO] checkout that has that commit.
+ */
+export async function studioRef(repo: string, url: string): Promise<{ ref: string; version: string; label: string }> {
+  const at = url.replace(/\/+$/, '');
+  let health: { version?: string; engine?: { commit?: string | null; label?: string } };
+  try {
+    const res = await fetch(`${at}/api/health`);
+    if (!res.ok) throw new Error(String(res.status));
+    health = (await res.json()) as typeof health;
+  } catch {
+    throw new Error(`The studio at ${at} isn't answering: is that HO[LO]'s address?`);
+  }
+  const version = health.version ?? 'unknown';
+  const commit = health.engine?.commit;
+  if (!commit || !/^[0-9a-f]{7,64}$/.test(commit))
+    throw new Error(
+      `The studio at ${at} doesn't say which commit its engine is at (${health.engine?.label ?? 'no label'}): pin with --ref instead`,
+    );
+  if (!existsSync(join(repo, '.git')))
+    throw new Error(
+      `--for-studio pins from a HO[LO] checkout (git), and this HO[LO] is an installed copy: install HO[LO] ${version} here, or update the studio`,
+    );
+  try {
+    execFileSync('git', ['-C', repo, 'cat-file', '-e', `${commit}^{commit}`], { stdio: 'ignore' });
+  } catch {
+    throw new Error(
+      `This HO[LO] checkout hasn't got the studio's engine (HO[LO] ${version}, commit ${commit.slice(0, 12)}): run git fetch in it (${repo}), then this again`,
+    );
+  }
+  return { ref: commit, version, label: health.engine?.label ?? commit.slice(0, 7) };
+}
+
 /** Where the studio looks for experiences, if this computer says. */
 function creationsDir(repo: string): string | null {
   const dir = process.env.HOLO_CREATIONS_DIR;

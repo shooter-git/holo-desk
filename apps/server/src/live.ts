@@ -7,6 +7,7 @@
  */
 import type { WebSocket } from 'ws';
 import { sameKey } from './agent/keys.ts';
+import type { EngineWarning, OfferedCreation } from './links.ts';
 
 export interface EditorState {
   project: string | null;
@@ -40,9 +41,10 @@ export interface PlayedNote {
 }
 
 /**
- * A song sent into a private creation: written by a runner on the creation's own computer (the
- * server writes nothing into a private project), checked there against the piece's file as the song
- * last had it (`base`; null: write regardless), and committed in its .holo/.
+ * A song sent into a creation the server doesn't write itself: a private one, written by the runner on
+ * its computer (the server writes nothing into a private project), or one on another computer, written
+ * by the link that offers it. Checked there against the piece's file as the song last had it (`base`;
+ * null: write regardless), and committed in its .holo/ when its music is private.
  */
 export interface MusicJob {
   id: string;
@@ -51,10 +53,30 @@ export interface MusicJob {
   creationId: string | null;
   piece: string;
   base: string | null;
+  /** The link it goes to (by id), or null: the runner on this computer. */
+  link: string | null;
+  /** The studio's computer, for the commit's message ("from …"). */
+  from?: string;
   /** The packs the studio pins, and where its packs' maps are, for the runner to pin the ones the song plays. */
   studioPacks?: Record<string, string>;
   mapsDir?: string | null;
 }
+
+/** A piece brought into the studio through the link that offers its creation: its file, and its recordings uploaded. */
+export interface PieceJob {
+  id: string;
+  creation: string;
+  creationId: string;
+  piece: string;
+  /** The song it becomes (new, or the one it replaces): where its recordings are uploaded to. */
+  project: string;
+  /** The recordings that song has already, by id: their sha256 (those the link needn't upload). */
+  have: Record<string, string>;
+}
+
+export type PieceResult =
+  | { ok: true; text: string; sha: string; renamed: Record<string, string> }
+  | { ok: false; error: string };
 
 export type MusicResult =
   | { ok: true; path: string; sha: string; commit: string | null; note?: string; packs?: unknown }
@@ -68,6 +90,8 @@ export interface RenderJob {
   id: string;
   project: string;
   creation: string;
+  /** The creation's id, when it has one: the runner or link that offers it renders it. */
+  creationId?: string | null;
   piece: string;
   title: string;
   state: 'waiting' | 'running' | 'done' | 'failed';
@@ -110,8 +134,14 @@ export interface RunnerCaps {
 
 export interface LiveClient {
   ws: WebSocket;
-  role: 'editor' | 'remote' | 'agent' | 'runner';
+  role: 'editor' | 'remote' | 'agent' | 'runner' | 'link';
   caps?: RunnerCaps;
+  /** A link's id (its token said in its hello). */
+  link?: string;
+  /** The creations a runner or a link offers: by id (and name, for a creation from before ids). */
+  offers?: { id: string | null; name: string }[];
+  /** When it said hello (the newest connection of a link is the one used). */
+  since?: number;
   /** A runner that said the runner key: the only kind handed the agent's jobs. */
   keyed?: boolean;
   /** A runner's key as its hello said it: the key, none, or another. */
@@ -199,6 +229,36 @@ interface Listener {
   heard: ((held: number, notes: number) => void) | null;
 }
 
+/** The links' part of the live channel (links.ts): who a link is, and what it offers. */
+export interface LinkHooks {
+  /** A link's hello: its token checked and its offer kept; or why it's refused. */
+  hello(
+    token: unknown,
+    offer: unknown,
+  ):
+    | { ok: true; id: string; name: string; offer: OfferedCreation[]; warnings: EngineWarning[] }
+    | { ok: false; error: string };
+  /** It offers anew (its pieces changed). */
+  offer(id: string, offer: unknown): OfferedCreation[];
+  /** A link connected or went (`warnings`: its creations pinned to an engine newer than the studio's). */
+  presence(id: string, connected: boolean, name: string, warnings: EngineWarning[]): void;
+}
+
+/** What a link may say once it's linked: the answers to the jobs handed to it, and its offer. */
+const LINK_MESSAGES = new Set([
+  'offer',
+  'music-done',
+  'music-failed',
+  'piece',
+  'piece-failed',
+  'render-progress',
+  'render-done',
+  'render-failed',
+]);
+
+/** How long a piece may take to come through a link (its recordings are uploaded first). */
+const PIECE_MS = 10 * 60 * 1000;
+
 export interface LiveOptions {
   /** The runner key (agent/keys.ts); with none, no runner is handed the agent's jobs. */
   key?: string | null;
@@ -216,9 +276,19 @@ export class Live {
   /** Notices already given (each once). */
   private told = new Set<string>();
   readonly renders = new Map<string, RenderJob>();
-  /** Sends into private creations a runner is writing, and those waiting for one to connect. */
-  private music = new Map<string, { job: MusicJob; done: (r: MusicResult) => void }>();
+  /** The runner or link each render was handed to: only it may say how it goes. */
+  private renderTo = new Map<string, Client>();
+  /**
+   * Sends a runner or a link is writing (`to`), and those waiting for theirs to connect (`to` null): a
+   * link's wait for that link, the rest for a runner on this computer.
+   */
+  private music = new Map<string, { job: MusicJob; done: (r: MusicResult) => void; to: Client | null }>();
   private musicWaiting: MusicJob[] = [];
+  /** Pieces asked of links, until they come. */
+  private pieces = new Map<
+    string,
+    { job: PieceJob; to: Client; done: (r: PieceResult) => void; timer: NodeJS.Timeout }
+  >();
   /**
    * What a studio missed while it wasn't connected (a newer save of its song): asked when it joins or
    * opens another song, so a dropped connection never leaves it showing an old version.
@@ -228,6 +298,8 @@ export class Live {
   agent: AgentHooks | null = null;
   /** What a keyed runner said of Tailscale on its computer (host-devices.ts), once that's set up. */
   hostTailnet: ((client: LiveClient, msg: Record<string, unknown>) => void) | null = null;
+  /** The links (links.ts), once they're set up: until then a link's hello is refused. */
+  links: LinkHooks | null = null;
   /** What a runner says of speech to text (speech.ts), and that one went. */
   speech: {
     message(client: LiveClient, msg: Record<string, unknown>): void;
@@ -263,22 +335,32 @@ export class Live {
       if (client.role === 'editor') this.toRemotes({ type: 'studio-gone', name: client.name });
       this.agent?.gone(client);
       this.speech?.gone(client);
+      this.lost(client);
       this.broadcastPeers();
     });
   }
 
   private onMessage(client: Client, msg: Record<string, unknown>): void {
+    // a link says only what its token allows: its offer, and the answers to its own jobs
+    if (client.role === 'link' && !LINK_MESSAGES.has(String(msg.type))) return;
     switch (msg.type) {
       case 'hello':
+        // a link is who its token says, or nothing: refused, and its connection closed
+        if (msg.role === 'link') {
+          this.linkHello(client, msg);
+          break;
+        }
         client.role =
           msg.role === 'editor' || msg.role === 'agent' || msg.role === 'runner'
             ? (msg.role as Client['role'])
             : 'remote';
         client.name = typeof msg.name === 'string' ? msg.name.slice(0, 80) : client.role;
+        client.since = Date.now();
         if (client.role === 'runner') {
           client.caps = runnerCaps(msg.caps);
           client.key = this.keyed(msg.key);
           client.keyed = client.key === 'ok';
+          client.offers = offers(msg.creations);
         } else client.keyed = false;
         // a studio on a device allowed to use the agent (each hello says it again, or it's no longer one)
         client.device =
@@ -364,12 +446,30 @@ export class Live {
         }
         break;
       }
+      case 'offer': {
+        if (client.role !== 'link' || !client.link) break;
+        const offer = this.links?.offer(client.link, msg.creations) ?? [];
+        client.offers = offer.map((c) => ({ id: c.id, name: c.name }));
+        break;
+      }
+      case 'piece':
+      case 'piece-failed': {
+        const id = String(msg.id);
+        const p = this.pieces.get(id);
+        if (!p || p.to !== client) break;
+        this.pieces.delete(id);
+        clearTimeout(p.timer);
+        if (msg.type === 'piece-failed' || typeof msg.text !== 'string' || typeof msg.sha !== 'string')
+          p.done({ ok: false, error: String(msg.error ?? 'The piece couldn’t be read there') });
+        else p.done({ ok: true, text: msg.text, sha: msg.sha, renamed: renames(msg.renamed) });
+        break;
+      }
       case 'music-done':
       case 'music-failed': {
-        if (client.role !== 'runner' || !client.keyed) break;
         const id = String(msg.id);
         const m = this.music.get(id);
-        if (!m) break;
+        // only the runner or link it was handed to answers it
+        if (!m || m.to !== client) break;
         this.music.delete(id);
         if (msg.type === 'music-done')
           m.done({
@@ -396,9 +496,9 @@ export class Live {
       case 'render-progress':
       case 'render-done':
       case 'render-failed': {
-        if (client.role !== 'runner') break;
         const job = this.renders.get(String(msg.id));
-        if (!job) break;
+        // only the runner or link it was handed to says how it goes
+        if (!job || this.renderTo.get(job.id) !== client) break;
         if (msg.type === 'render-progress') {
           job.state = 'running';
           job.lines = [...job.lines, String(msg.line ?? '')].slice(-12);
@@ -543,7 +643,8 @@ export class Live {
 
   private broadcastPeers(): void {
     const peers = [...this.clients].map((c) => ({ role: c.role, name: c.name }));
-    for (const c of this.clients) if (c.role !== 'agent') this.send(c, { type: 'peers', peers });
+    // (a link hears only what's for its own jobs)
+    for (const c of this.clients) if (c.role !== 'agent' && c.role !== 'link') this.send(c, { type: 'peers', peers });
   }
 
   private toRemotes(msg: Record<string, unknown>): void {
@@ -652,50 +753,193 @@ export class Live {
     return [...this.clients].some((c) => c.role === 'runner');
   }
 
-  /** A keyed runner that writes private creations, if one is connected. */
-  private musicRunner(): Client | null {
-    return this.keyedRunners().find((c) => c.caps?.music) ?? null;
+  /** The newest connection of a link, if it's connected. */
+  linkClient(id: string): Client | null {
+    let best: Client | null = null;
+    for (const c of this.clients)
+      if (c.role === 'link' && c.link === id && (!best || (c.since ?? 0) > (best.since ?? 0))) best = c;
+    return best;
+  }
+
+  /** Whether a link is connected. */
+  linkConnected(id: string): boolean {
+    return this.linkClient(id) !== null;
   }
 
   /**
-   * Hands a send into a private creation to the runner on its computer. `done` is told the result
-   * whenever it comes; the answer is 'sent' (the runner has it) or 'waiting' (none is connected: it
-   * goes to the next one that connects).
+   * The runner on this computer for a creation on its disk (of those `ok` allows): one that says it has
+   * the creation (by id, else by name), else the first (a runner from before runners said which they have).
+   */
+  private runnerFor(creation: { id: string | null; name: string }, ok: (c: Client) => boolean): Client | null {
+    const all = [...this.clients].filter((c) => c.role === 'runner' && ok(c));
+    const has = (c: Client) =>
+      c.offers?.some((o) => (creation.id && o.id ? o.id === creation.id : o.name === creation.name)) ?? false;
+    return all.find(has) ?? all.find((c) => !c.offers?.length) ?? all[0] ?? null;
+  }
+
+  /** Where a send goes: the link it names, else a keyed runner here that writes creations. */
+  private musicTarget(job: MusicJob): Client | null {
+    if (job.link) return this.linkClient(job.link);
+    return this.runnerFor({ id: job.creationId, name: job.creation }, (c) => !!c.keyed && !!c.caps?.music);
+  }
+
+  /**
+   * Hands a send to the link that offers its creation, or (on this computer's disk) to the runner here.
+   * `done` is told the result whenever it comes; the answer is 'sent' (it has it) or 'waiting' (it isn't
+   * connected: the send goes to it as soon as it is).
    */
   musicSend(job: MusicJob, done: (r: MusicResult) => void): 'sent' | 'waiting' {
     // a newer send of the same piece takes the place of one still waiting
-    this.musicWaiting = this.musicWaiting.filter((w) => !(w.project === job.project && w.piece === job.piece));
-    this.music.set(job.id, { job, done });
-    const runner = this.musicRunner();
-    if (!runner) {
+    const replaced = this.musicWaiting.filter((w) => w.project === job.project && w.piece === job.piece);
+    this.musicWaiting = this.musicWaiting.filter((w) => !replaced.includes(w));
+    for (const w of replaced) this.music.delete(w.id);
+    const to = this.musicTarget(job);
+    this.music.set(job.id, { job, done, to });
+    if (!to) {
       this.musicWaiting.push(job);
       return 'waiting';
     }
-    this.send(runner, { type: 'music-send', ...job });
+    this.send(to, { type: 'music-send', ...job });
     return 'sent';
   }
 
-  /** How many sends wait for a runner. */
-  musicWaitingCount(): number {
-    return this.musicWaiting.length;
+  /** How many sends wait for a runner or a link (`link`: for that link only). */
+  musicWaitingCount(link?: string): number {
+    return link === undefined ? this.musicWaiting.length : this.musicWaiting.filter((j) => j.link === link).length;
   }
 
-  private flushMusic(runner: Client): void {
-    const waiting = this.musicWaiting;
-    this.musicWaiting = [];
-    for (const job of waiting) if (this.music.has(job.id)) this.send(runner, { type: 'music-send', ...job });
+  /** What waited for this runner or link goes to it now, oldest first. */
+  private flushMusic(to: Client): void {
+    const mine = (job: MusicJob) => (to.role === 'link' ? job.link === to.link : job.link === null);
+    const waiting = this.musicWaiting.filter(mine);
+    this.musicWaiting = this.musicWaiting.filter((j) => !mine(j));
+    for (const job of waiting) {
+      const m = this.music.get(job.id);
+      if (!m) continue;
+      m.to = to;
+      this.send(to, { type: 'music-send', ...job });
+    }
   }
 
-  /** Hand a render to the runner; the studio hears how it goes. */
-  render(job: RenderJob): boolean {
-    const runner = [...this.clients].find((c) => c.role === 'runner');
-    if (!runner) return false;
+  /**
+   * Hand a render to the link that offers its creation (`link`), or to a runner here; the studio hears
+   * how it goes. False when neither is connected.
+   */
+  render(job: RenderJob, link: string | null = null): boolean {
+    const to = link
+      ? this.linkClient(link)
+      : this.runnerFor({ id: job.creationId ?? null, name: job.creation }, () => true);
+    if (!to) return false;
     this.renders.set(job.id, job);
+    this.renderTo.set(job.id, to);
     // keep the last few
-    for (const id of [...this.renders.keys()].slice(0, -20)) this.renders.delete(id);
-    this.send(runner, { type: 'render', id: job.id, creation: job.creation, piece: job.piece, project: job.project });
+    for (const id of [...this.renders.keys()].slice(0, -20)) {
+      this.renders.delete(id);
+      this.renderTo.delete(id);
+    }
+    this.send(to, {
+      type: 'render',
+      id: job.id,
+      creation: job.creation,
+      ...(job.creationId ? { creationId: job.creationId } : {}),
+      piece: job.piece,
+      project: job.project,
+    });
     this.tell({ type: 'render-status', job }, job.project);
     return true;
+  }
+
+  /**
+   * Ask the link that offers a creation for one of its pieces: its file, once its recordings are
+   * uploaded into the song it becomes. Answered when they come, or with why not (the link isn't
+   * connected, went away, or took too long).
+   */
+  pieceGet(job: PieceJob, link: string): Promise<PieceResult> {
+    const to = this.linkClient(link);
+    if (!to) return Promise.resolve({ ok: false, error: 'not connected' });
+    return new Promise((done) => {
+      const timer = setTimeout(() => {
+        this.pieces.delete(job.id);
+        done({ ok: false, error: 'It took too long to come' });
+      }, PIECE_MS);
+      this.pieces.set(job.id, { job, to, done, timer });
+      this.send(to, { type: 'piece-get', ...job });
+    });
+  }
+
+  /** Whether a link is bringing a piece into this song now (its recordings may be uploaded before the song is). */
+  receiving(project: string): boolean {
+    for (const p of this.pieces.values()) if (p.job.project === project) return true;
+    return false;
+  }
+
+  /** A link was unlinked: its connections are told and closed, and what waited for it fails. */
+  dropLink(id: string): void {
+    // what waited for it, or was handed to it, fails (and isn't waited for again when it closes)
+    this.musicWaiting = this.musicWaiting.filter((j) => j.link !== id);
+    for (const [jobId, m] of this.music) {
+      if (m.job.link !== id) continue;
+      this.music.delete(jobId);
+      m.done({ ok: false, reason: 'missing', error: 'Its link was removed, so the song wasn’t sent' });
+    }
+    for (const c of [...this.clients]) {
+      if (c.role !== 'link' || c.link !== id) continue;
+      this.send(c, { type: 'link-removed' });
+      c.ws.close(4403, 'Unlinked');
+    }
+  }
+
+  /** A link's hello: refused (and closed) unless its token is one this HO[LO] gave. */
+  private linkHello(client: Client, msg: Record<string, unknown>): void {
+    const r = this.links?.hello(msg.token, msg.creations) ?? { ok: false as const, error: 'Links aren’t set up here' };
+    if (!r.ok) {
+      this.send(client, { type: 'link-refused', error: r.error });
+      client.ws.close(4401, 'Not linked');
+      return;
+    }
+    client.role = 'link';
+    client.link = r.id;
+    client.name = r.name;
+    client.keyed = false;
+    client.since = Date.now();
+    client.offers = r.offer.map((c) => ({ id: c.id, name: c.name }));
+    this.send(client, { type: 'link-ok', link: r.id, name: r.name, warnings: r.warnings });
+    this.links?.presence(r.id, true, r.name, r.warnings);
+    this.broadcastPeers();
+    // what waited for it goes to it now
+    this.flushMusic(client);
+  }
+
+  /** A runner or link went: what it was writing waits for it again; a piece or render it had fails. */
+  private lost(client: Client): void {
+    if (client.role !== 'runner' && client.role !== 'link') return;
+    for (const m of this.music.values()) {
+      if (m.to !== client) continue;
+      m.to = null;
+      this.musicWaiting.push(m.job);
+    }
+    // (another connection of it, or another runner here, may be there already: it has them now)
+    const other =
+      client.role === 'link' && client.link
+        ? this.linkClient(client.link)
+        : (this.keyedRunners().find((c) => c.caps?.music) ?? null);
+    if (other) this.flushMusic(other);
+    for (const [id, p] of this.pieces) {
+      if (p.to !== client) continue;
+      this.pieces.delete(id);
+      clearTimeout(p.timer);
+      p.done({ ok: false, error: 'It went away before the piece came' });
+    }
+    for (const [id, to] of this.renderTo) {
+      const job = this.renders.get(id);
+      if (to !== client || !job || job.finished !== null) continue;
+      job.state = 'failed';
+      job.finished = Date.now();
+      job.error = 'The computer rendering it went away';
+      this.tell({ type: 'render-status', job }, job.project);
+    }
+    if (client.role === 'link' && client.link && !this.linkConnected(client.link))
+      this.links?.presence(client.link, false, client.name, []);
   }
 
   /**
@@ -721,6 +965,28 @@ export class Live {
     this.listeners.delete(l);
     return l.notes;
   }
+}
+
+/** The creations a runner says it has: their ids and names (at most 200). */
+function offers(v: unknown): { id: string | null; name: string }[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out: { id: string | null; name: string }[] = [];
+  for (const c of v.slice(0, 200)) {
+    if (typeof c !== 'object' || c === null) continue;
+    const { id, name } = c as Record<string, unknown>;
+    if (typeof name !== 'string' || name.length > 64) continue;
+    out.push({ id: typeof id === 'string' && id.length <= 64 ? id : null, name });
+  }
+  return out;
+}
+
+/** The recordings a link had to give new ids (theirs were taken here by others): old id to new. */
+function renames(v: unknown): Record<string, string> {
+  if (typeof v !== 'object' || v === null) return {};
+  const out: Record<string, string> = {};
+  for (const [from, to] of Object.entries(v as Record<string, unknown>))
+    if (/^aud_[a-z0-9]+$/.test(from) && typeof to === 'string' && /^aud_[a-z0-9]+$/.test(to)) out[from] = to;
+  return out;
 }
 
 /** A runner's word on what it can do, checked (anything else it says, an old runner's `ai`, is left out). */

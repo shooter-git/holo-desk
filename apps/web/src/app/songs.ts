@@ -22,7 +22,7 @@ export interface SongAlbum {
 export interface SongGroup {
   /**
    * '' for your own songs, `artist:<name>` for an artist, `album:<name>` for an album by no one said,
-   * the creation's name for one.
+   * the creation's id for one (its name, for one from before ids).
    */
   key: string;
   /** Your songs with neither artist nor album; an artist's; an album by no one said; an experience's. */
@@ -67,19 +67,25 @@ export function groupSongs(rows: ProjectRow[], creations: Creation[]): SongGroup
   const artists = new Map<string, SongGroup>();
   const albums = new Map<string, SongGroup>();
   const groups = new Map<string, SongGroup>();
+  // (by id: two creations of one name, one here and one on a linked computer, say, are two groups)
   for (const c of creations) {
-    groups.set(c.name, {
-      ...group(c.name, 'creation', c.title),
+    const key = c.id ?? c.name;
+    groups.set(key, {
+      ...group(key, 'creation', c.title),
       creation: c,
       pieces: c.pieces.filter((p) => !p.project || !rows.some((r) => r.id === p.project)),
     });
   }
   for (const r of rows) {
     if (r.creation) {
-      let g = groups.get(r.creation);
+      const key = r.creationId ?? r.creation;
+      // a song from before ids goes with the creation of its name
+      let g =
+        groups.get(key) ??
+        (r.creationId ? undefined : [...groups.values()].find((x) => x.creation?.name === r.creation));
       if (!g) {
-        g = group(r.creation, 'creation', r.creation);
-        groups.set(r.creation, g);
+        g = group(key, 'creation', r.creation);
+        groups.set(key, g);
       }
       g.songs.push(r);
     } else if (r.artist) {
@@ -127,6 +133,19 @@ export const groupCount = (g: SongGroup): number => groupRows(g).length + g.piec
  */
 export const isFolded = (g: SongGroup, folds: Readonly<Record<string, boolean>>): boolean =>
   folds[g.key] ?? g.kind === 'creation';
+
+/**
+ * The creation a song belongs to, as listed: by the id it knows it by, else (a song from before ids) by
+ * its name.
+ */
+export function songCreation(
+  creations: readonly Creation[],
+  name: string | undefined,
+  id: string | null | undefined,
+): Creation | undefined {
+  if (!name) return undefined;
+  return id ? creations.find((c) => c.id === id) : creations.find((c) => c.name === name);
+}
 
 /** Where a song is filed, in words: "Your songs", its artist (and album), its album, its experience. */
 export function songPlace(row: ProjectRow, g: SongGroup): string {

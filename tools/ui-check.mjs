@@ -869,6 +869,32 @@ function keptFits() {
 }
 
 /**
+ * Settings › Other devices › Linked music: a computer asking (its words, Approve and Deny) and the links
+ * (each one's words and its Unlink), whole and inside the dialog.
+ */
+function linkedFits() {
+  const section = document.querySelector('.linked-music');
+  if (!section) return ['Linked music isn’t in Settings › Other devices'];
+  const box = (section.closest('.content') ?? document.documentElement).getBoundingClientRect();
+  const out = [];
+  const asks = section.querySelectorAll('.agent-ask');
+  const links = section.querySelectorAll('.linked-item');
+  if (asks.length !== 1) out.push(`it shows ${asks.length} computers asking, not 1`);
+  if (links.length !== 2) out.push(`it lists ${links.length} links, not 2`);
+  const buttons = (row) => [...row.querySelectorAll('button')].map((b) => b.textContent.trim());
+  for (const row of asks)
+    if (buttons(row).join() !== 'Approve,Deny') out.push(`an ask has ${buttons(row).join(', ') || 'no buttons'}`);
+  for (const row of links) if (buttons(row).join() !== 'Unlink') out.push('a link has no Unlink');
+  for (const el of [...asks, ...links, ...section.querySelectorAll('button, kbd, .linked-about > span')]) {
+    const r = el.getBoundingClientRect();
+    const what = el.textContent.trim().slice(0, 30);
+    if (el.matches('button') && el.scrollWidth > el.clientWidth + 1) out.push(`“${what}” is cut off`);
+    if (r.left < box.left - 1 || r.right > box.right + 1) out.push(`“${what}” runs past the dialog`);
+  }
+  return out;
+}
+
+/**
  * Settings › Agent's Tell me outside HO[LO]: its three choices whole and side by side, and what's said
  * under them, inside the dialog.
  */
@@ -1632,6 +1658,7 @@ const BAR_FITS = () => {
 };
 
 const CHECKS = {
+  linkedFits,
   runsFit,
   queueFits,
   waitOffered,
@@ -2771,6 +2798,67 @@ function windowViews(page, layout, press) {
   ];
 }
 
+/** Settings › Other devices › Linked music, as an allowed device is told it: a computer asking, two links. */
+const LINKS = {
+  canApprove: true,
+  requests: [
+    {
+      id: 'lkr_1',
+      name: 'the-composers-long-laptop-name',
+      code: 'K7QM',
+      created: Date.now(),
+      creations: ['Moon Garden', 'The Lighthouse Keeper’s Daughter'],
+    },
+  ],
+  links: [
+    {
+      id: 'lnk_1',
+      name: 'game-laptop',
+      added: Date.now() - 86_400_000,
+      seen: Date.now(),
+      connected: true,
+      creations: [{ id: 'exp_1', name: 'moon-garden', title: 'Moon Garden', layout: 'private' }],
+      lastSend: { piece: 'title-theme', creation: 'Moon Garden', at: Date.now() - 3_600_000, commit: 'a'.repeat(40) },
+    },
+    {
+      id: 'lnk_2',
+      name: 'an-older-desktop-in-the-other-room',
+      added: Date.now() - 7 * 86_400_000,
+      seen: Date.now() - 2 * 86_400_000,
+      connected: false,
+      creations: [
+        { id: 'exp_2', name: 'lighthouse', title: 'The Lighthouse Keeper’s Daughter', layout: 'public' },
+        { id: 'exp_3', name: 'tide', title: 'Tide Pools', layout: 'private' },
+      ],
+      lastSend: null,
+    },
+  ],
+};
+
+/** A game on a linked computer that isn't connected, as the host lists it in Songs. */
+const LINKED_GAME = {
+  id: 'exp_ui_check',
+  layout: 'private',
+  name: 'lighthouse',
+  title: 'The Lighthouse Keeper’s Daughter',
+  exportHelp: null,
+  renderHelp: null,
+  canRender: true,
+  on: 'an-older-desktop-in-the-other-room',
+  connected: false,
+  engine: null,
+  pieces: [
+    {
+      piece: 'storm-at-the-lamp-room',
+      title: 'Storm at the Lamp Room',
+      modified: new Date().toISOString(),
+      tracks: 12,
+      edited: 3,
+      project: null,
+    },
+  ],
+};
+
 function views(page, layout, finger) {
   const phone = layout.startsWith('phone');
   const press = (loc) => (finger ? loc.tap() : loc.click());
@@ -2837,6 +2925,43 @@ function views(page, layout, finger) {
       },
     ],
     ['Settings', () => press(control(page, 'Settings')), () => page.keyboard.press('Escape')],
+    // Settings › Other devices › Linked music: a computer asking, and two links (one away), as an allowed device sees them
+    [
+      'Settings › Other devices, linked music',
+      async () => {
+        await page.route('**/api/links', (route) => route.fulfill({ json: LINKS }));
+        await press(control(page, 'Settings'));
+        await press(page.getByRole('tab', { name: 'Other devices' }));
+        await page.locator('.linked-music .linked-item').first().waitFor();
+        await page.locator('.linked-music').scrollIntoViewIfNeeded();
+      },
+      async () => {
+        await press(page.getByRole('tab', { name: 'General' }));
+        await page.keyboard.press('Escape');
+        await page.unroute('**/api/links');
+      },
+      ['linkedFits'],
+    ],
+    // Songs, with a game on a linked computer that isn't connected, opened: its computer said beside it
+    [
+      'Songs, a game on a linked computer',
+      async () => {
+        await page.route('**/api/creations', async (route) => {
+          const here = await (await route.fetch()).json();
+          await route.fulfill({ json: [...here, LINKED_GAME] });
+        });
+        await press(control(page, 'Songs'));
+        const head = page.locator('.song-group-head', { hasText: LINKED_GAME.title });
+        await head.waitFor();
+        await head.scrollIntoViewIfNeeded();
+        await press(head);
+        await page.locator('.song-group-note', { hasText: 'isn’t connected' }).waitFor();
+      },
+      async () => {
+        await page.keyboard.press('Escape');
+        await page.unroute('**/api/creations');
+      },
+    ],
     // the Arrangement and Chords lanes, switched on in Settings › View: the tracks with both under the ruler
     ['Tracks, with the Arrangement and Chords lanes', () => lanes(true), () => lanes(false)],
     // Settings › Audio: the rate, where bounces are made, the devices

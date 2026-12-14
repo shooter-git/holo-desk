@@ -165,6 +165,66 @@ stages or pushes anything in the project's own repository. `"autoCommit": false`
 The *Songs* dialog groups songs by the experience they belong to, your own songs on their own, so moving
 between several experiences' music in one studio stays clear.
 
+### Making a game's music on another computer
+
+The game is often on one computer (a laptop, the computer you code on) and the best place to record, mix
+and master is another: the one with the audio interface, the big screen and the speakers, or the HO[LO]
+you reach from your phone. **Link** the game's folder to that HO[LO], from the game's computer:
+
+```bash
+holo link http://<the studio's address> --creation ~/games/moon-garden   # several --creation, one each
+```
+
+Keep it running (it connects out to the studio, so nothing has to reach into the game's computer: a
+laptop behind a home router works). From then on the game's folder is the real copy, and the studio
+holds working copies:
+
+1. **Approve it, once.** The first time, the link asks the studio, and shows a code. A device allowed in
+   *Settings › Agent* sees "*laptop* wants to share the music of Moon Garden here", with the same code,
+   in a notice and in **Settings › Other devices › Linked music**: **Approve** (or **Deny**). The link
+   then holds a token of its own, kept on the game's computer in HO[LO]'s data folder (`links.json`),
+   never in the project. Linking never needs the studio's `runner.key` copied anywhere.
+2. **Open.** The game's songs show in *Songs* under the game, "on *laptop*" (and whether it's connected
+   now). Opening one asks the link for it: its file, and the recordings it plays, which keep their ids
+   (those the song has already aren't sent again). It becomes a song in the studio, which remembers the
+   game by its id (two games of the same name, on two computers, never mix) and the file it came from.
+3. **Record, mix and master** it as any song.
+4. **Send** hands the song to the link, which writes it into the game's folder with the same writer as
+   any Send (a private game's `.holo/`, committed there, "send theme, from *studio*"; a public game's
+   sessions folder), fetching only the recordings the piece hasn't got yet, and pins the packs it plays.
+   - If the game's copy changed since the song was opened (its coding agent sent a new version, or a
+     teammate's change was pulled), the studio asks which to keep, as for any game.
+   - A studio older than the game's pinned engine can't send into it (it would leave out what it doesn't
+     know of a newer song).
+   - **If the link isn't connected**, the Send waits on the studio, "waiting for *laptop*", and goes
+     in as soon as it's back. Several Sends of one song while it's away go in as the newest.
+5. ***Hear it as Moon Garden*** renders on the game's computer, with the game's own pinned engine,
+   through the same link, and comes back as a soloed track.
+
+**Pin the game to the studio's engine.** A game pinned from a HO[LO] checkout that follows the newest
+code is often newer than a studio on a release, and then every Send from that studio would be refused.
+`holo link` says so as it connects, and so does the studio, with the fix: on the game's computer,
+
+```bash
+holo update-engine ~/games/moon-garden --for-studio http://<the studio's address> --older
+```
+
+pins the engine that studio plays (it asks the studio which commit that is; from a HO[LO] checkout that
+has it: `git fetch` first if it says it hasn't). It's older than the game's, so `--older` says it's on
+purpose: the songs were made in that studio, and its Sends can't keep what only a newer engine knows.
+Or update the studio. A new game can start pinned that way: `holo init --for-studio URL`.
+
+- `holo link status` says how each link this computer holds stands; `holo unlink [URL]` removes it.
+  In the studio, **Unlink** (Settings › Other devices › Linked music) revokes its token at once.
+- `holo links`, on any computer, lists the links of the studio `HOLO_URL` names; `holo creations` lists
+  their games beside those on the studio's disk; `holo pull`, `holo send` and `holo render` work the same
+  for a linked game (`--id` picks one of two games of one name).
+- The link acts only on the folders it was given, by their id: it writes only what a Send writes (a
+  song's file, its recordings and the packs it plays), with every check a Send has, reads a piece for the
+  studio, and runs the game's own render command. See [SECURITY.md](../SECURITY.md) for what its token
+  allows. A project set up before ids is given one the first
+  time it's linked, in its `holo.creation.json` (commit that with the project).
+
 ### Building it
 
 ```bash

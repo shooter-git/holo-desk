@@ -139,7 +139,9 @@ If you work in a terminal, the `holo` command and a Claude Code skill do all of 
 If you're building a game or an app whose music is code, HO[LO] can be its studio. A piece goes from the
 project into HO[LO] and your edits go back, and `holo init` gives a new project its songs folder and a
 pinned copy of HO[LO]'s engine, so the project builds its own music, sample for sample as the studio
-plays it, with or without HO[LO] Desk installed ([how](docs/creations.md)).
+plays it, with or without HO[LO] Desk installed ([how](docs/creations.md)). The project can be on another
+computer than the studio: `holo link` there offers its songs to the studio, and Send writes them back into
+it ([how](docs/creations.md#making-a-games-music-on-another-computer)).
 
 ## Is it for you?
 

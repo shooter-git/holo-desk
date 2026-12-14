@@ -81,16 +81,24 @@ export function writePiece(o: {
   return createHash('sha256').update(text).digest('hex');
 }
 
-/** The song's audio files into <piece>.audio/: those it plays, and no others. */
+/**
+ * The song's audio files into <piece>.audio/: those it plays, and no others. One it plays that's there
+ * already and isn't in `audioDir` stays (a recording never changes under its id, so a link needn't
+ * fetch it again).
+ */
 export function writePieceAudio(sessions: string, piece: string, project: Project, audioDir: string): void {
   const ids = new Set((project.files ?? []).map((f) => f.id));
+  const idOf = (f: string) => f.replace(/\..*$/, '');
   const dest = audioFolder(sessions, piece);
-  const have = existsSync(audioDir) ? readdirSync(audioDir).filter((f) => ids.has(f.replace(/\..*$/, ''))) : [];
+  const have = existsSync(audioDir) ? readdirSync(audioDir).filter((f) => ids.has(idOf(f))) : [];
   if (!have.length && !existsSync(dest)) return;
   mkdirSync(dest, { recursive: true });
   for (const f of have) {
     const to = join(dest, f);
     if (!existsSync(to) || statSync(to).size !== statSync(join(audioDir, f)).size) copyFileSync(join(audioDir, f), to);
   }
-  for (const f of readdirSync(dest)) if (/^aud_[a-z0-9]+\./.test(f) && !have.includes(f)) rmSync(join(dest, f));
+  const given = new Set(have.map(idOf));
+  for (const f of readdirSync(dest))
+    if (/^aud_[a-z0-9]+\./.test(f) && !have.includes(f) && (!ids.has(idOf(f)) || given.has(idOf(f))))
+      rmSync(join(dest, f));
 }

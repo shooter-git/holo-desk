@@ -160,15 +160,17 @@ function listed(url: URL, allowedHosts: readonly string[]): boolean {
   return false;
 }
 
-/** The paths the guard covers: the live channel and everything of the agent's. */
+/** The paths the guard covers: the live channel, everything of the agent's, and the links'. */
 export function guardedPath(url: string): boolean {
   const path = url.split('?')[0] ?? '';
   return (
     path === '/api/live' ||
     path === '/api/agent' ||
     path.startsWith('/api/agent/') ||
-    // Settings › Other devices (host-devices.ts)
-    path.startsWith('/api/host/')
+    // Settings › Other devices (host-devices.ts), and its Linked music (links.ts)
+    path.startsWith('/api/host/') ||
+    path === '/api/links' ||
+    path.startsWith('/api/links/')
   );
 }
 

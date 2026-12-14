@@ -9,7 +9,7 @@ import { readManifest, ZipWriter } from '@holo/music';
 import { newProject, newRegion, newTrack, PPQ, type Project } from '@holo/session';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { init } from '../src/experience.ts';
-import { type MusicJob, musicSend } from '../src/music-send.ts';
+import { type MusicJob, musicSend, readCreation } from '../src/music-send.ts';
 
 const REPO = resolve(import.meta.dirname, '../../..');
 const work = mkdtempSync(join(tmpdir(), 'holo-music-send-'));
@@ -225,5 +225,38 @@ describe("the runner's send into a private game", () => {
     // in .holo's history, never the game's
     expect(sh(join(dir, '.holo'), 'show', '--stat', '--format=', 'HEAD~1')).toMatch(/packs\/mine-bells/);
     expect(sh(dir, 'status', '--porcelain')).not.toMatch(/\.holo/);
+  }, 60_000);
+});
+
+describe("a link's send (holo link, for a game on its computer)", () => {
+  it('goes by id only, writes a public game’s sessions folder too, and never carries packs of your own into one', async () => {
+    const dir = join(work, 'linked', 'shore');
+    mkdirSync(dir, { recursive: true });
+    await init(REPO, dir, { public: true }, () => undefined);
+    const found = readCreation(dir);
+    const linked = (id: string | null) => (id === 'exp_shore' ? found : null);
+    const p = song('prj_6', 'shore', 'theme');
+    (p.tracks[0] as { instrument: unknown }).instrument = { type: 'sampler', pack: 'mine-shells', name: 'shell' };
+    packFiles.set('prj_6', ownPackZip('mine-shells', 'My Shells', 'shell'));
+    // a creation it wasn't given (another id, or none) isn't written
+    expect(
+      await musicSend(job({ id: 'snd_6', project: 'prj_6', creation: 'shore', creationId: 'exp_other' }), {
+        base,
+        linked,
+        log: () => undefined,
+      }),
+    ).toMatchObject({ type: 'music-failed', reason: 'missing' });
+    const done = await musicSend(job({ id: 'snd_7', project: 'prj_6', creation: 'shore', creationId: 'exp_shore' }), {
+      base,
+      linked,
+      log: () => undefined,
+    });
+    expect(done).toMatchObject({ type: 'music-done', path: 'music/sessions/theme.holo.json', commit: null });
+    // as the studio writes a public game on its own disk: the time it was sent, and its recordings
+    expect(JSON.parse(readFileSync(join(dir, 'music/sessions/theme.holo.json'), 'utf8')).origin.sentAt).toBeTruthy();
+    expect(readFileSync(join(dir, 'music/sessions/theme.audio/aud_take1.wav'))).toEqual(Buffer.from(take));
+    // its own pack would be published with it: not copied
+    expect(existsSync(join(dir, 'music/packs'))).toBe(false);
+    expect(existsSync(join(dir, '.holo'))).toBe(false);
   }, 60_000);
 });

@@ -4248,6 +4248,16 @@ button.list-item {
   flex: none;
 }
 
+/* Settings › Other devices › Linked music: games' folders on other computers (their asks, as a device's) */
+.linked-music p {
+  margin: 0;
+}
+
+.linked-about {
+  gap: 2px;
+  min-width: 0;
+}
+
 /* a line for a terminal: it takes the room and wraps anywhere; its Copy keeps beside it (under it on a phone) */
 .device-line {
   align-items: flex-start;

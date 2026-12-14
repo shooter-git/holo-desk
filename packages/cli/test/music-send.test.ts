@@ -1,0 +1,164 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileSha } from '@holo/agent/creation-files';
+import { encodeWav } from '@holo/engine';
+import { readManifest } from '@holo/music';
+import { newProject, newRegion, newTrack, PPQ, type Project } from '@holo/session';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { init } from '../src/experience.ts';
+import { type MusicJob, musicSend } from '../src/music-send.ts';
+
+const REPO = resolve(import.meta.dirname, '../../..');
+const work = mkdtempSync(join(tmpdir(), 'holo-music-send-'));
+const creations = join(work, 'creations');
+const AUTHOR = 'Test Writer <test@example.com>';
+const savedEnv = { ...process.env };
+let host: Server;
+let base = '';
+/** The songs the stand-in host has, by id. */
+const songs = new Map<string, Project>();
+const take = encodeWav([new Float32Array(4800).fill(0.25)], 48000, 'pcm24');
+
+const sh = (dir: string, ...args: string[]) =>
+  execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
+    encoding: 'utf8',
+  }).trim();
+
+beforeAll(async () => {
+  const empty = join(work, 'gitconfig');
+  writeFileSync(empty, '');
+  process.env.GIT_CONFIG_GLOBAL = empty;
+  process.env.GIT_CONFIG_NOSYSTEM = '1';
+  // a host that has the songs, and one recording
+  host = createServer((req, res) => {
+    const m = /^\/api\/projects\/([^/]+)(?:\/files\/([^/]+))?$/.exec(req.url ?? '');
+    const song = m?.[1] ? songs.get(m[1]) : undefined;
+    if (!song) return res.writeHead(404).end('{}');
+    if (m?.[2]) return res.writeHead(200, { 'content-type': 'audio/wav' }).end(Buffer.from(take));
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(song));
+  });
+  await new Promise<void>((done) => host.listen(0, '127.0.0.1', done));
+  const at = host.address();
+  base = `http://127.0.0.1:${typeof at === 'object' && at ? at.port : 0}`;
+});
+afterAll(async () => {
+  process.env = savedEnv;
+  await new Promise((done) => host.close(done));
+  rmSync(work, { recursive: true, force: true });
+});
+
+/** A game in the creations folder, its music private, its .holo/ knowing who commits. */
+async function game(name: string): Promise<string> {
+  const dir = join(creations, name);
+  mkdirSync(dir, { recursive: true });
+  sh(dir, 'init', '-q', '-b', 'main');
+  await init(REPO, dir, { private: true, author: AUTHOR, noLfs: true }, () => undefined);
+  sh(join(dir, '.holo'), 'config', 'user.name', 'Test Writer');
+  sh(join(dir, '.holo'), 'config', 'user.email', 'test@example.com');
+  return dir;
+}
+
+/** A song of the game's, with a recording on an audio track. */
+function song(id: string, creation: string, piece: string): Project {
+  const p = { ...newProject(piece), id };
+  p.origin = { creation, piece, exportedAt: '2026-12-14T00:00:00.000Z' };
+  const pad = newTrack('Pad', { type: 'synth', preset: 'Warm Pad' }, '#fff');
+  pad.regions = [{ ...newRegion(0, PPQ * 4, ''), notes: [{ t: 0, d: PPQ, p: 60, v: 90 }] }];
+  const audio = newTrack('Take', { type: 'none' }, '#fff');
+  audio.kind = 'audio';
+  const r = newRegion(0, PPQ * 2, 'take');
+  r.audio = { file: 'aud_take1', offset: 0, gain: 0, fadeIn: 0, fadeOut: 0, stretch: 1 };
+  audio.regions = [r];
+  p.tracks = [pad, audio];
+  p.files = [{ id: 'aud_take1', name: 'take.wav', seconds: 0.1, rate: 48000, channels: 1 }];
+  songs.set(id, p);
+  return p;
+}
+
+const job = (over: Partial<MusicJob>): MusicJob => ({
+  id: 'snd_1',
+  project: 'prj_1',
+  creation: 'harbour',
+  creationId: null,
+  piece: 'theme',
+  base: null,
+  mapsDir: null,
+  ...over,
+});
+
+describe("the runner's send into a private game", () => {
+  it('writes the song and its recordings into .holo/, commits them, and says the file it wrote', async () => {
+    const dir = await game('harbour');
+    const id = readManifest(dir).id ?? null;
+    song('prj_1', 'harbour', 'theme');
+    const done = await musicSend(job({ creationId: id }), { base, creationsDir: creations, log: () => undefined });
+    expect(done).toMatchObject({ type: 'music-done', id: 'snd_1', path: '.holo/sessions/theme.holo.json' });
+    const file = join(dir, '.holo/sessions/theme.holo.json');
+    expect(fileSha(file)).toBe(done.sha);
+    // no time of sending in a private project's file: its history says when
+    expect(JSON.parse(readFileSync(file, 'utf8')).origin.sentAt).toBeUndefined();
+    expect(readFileSync(join(dir, '.holo/sessions/theme.audio/aud_take1.wav'))).toEqual(Buffer.from(take));
+    expect(sh(join(dir, '.holo'), 'log', '-1', '--format=%s')).toBe('HO[LO]: send theme');
+    expect(done.commit).toBe(sh(join(dir, '.holo'), 'rev-parse', 'HEAD'));
+    // the game's own repository sees none of it
+    expect(sh(dir, 'status', '--porcelain')).not.toMatch(/\.holo/);
+    // the same song again: the same file, no new commit
+    const again = await musicSend(job({ creationId: id, base: String(done.sha) }), {
+      base,
+      creationsDir: creations,
+      log: () => undefined,
+    });
+    expect(again).toMatchObject({ type: 'music-done', sha: done.sha, commit: null });
+  }, 60_000);
+
+  it("won't write over a file that changed since the song had it", async () => {
+    const dir = await game('lagoon');
+    song('prj_2', 'lagoon', 'theme');
+    const first = await musicSend(job({ project: 'prj_2', creation: 'lagoon' }), {
+      base,
+      creationsDir: creations,
+      log: () => undefined,
+    });
+    // someone else's version goes in meanwhile
+    const file = join(dir, '.holo/sessions/theme.holo.json');
+    writeFileSync(file, readFileSync(file, 'utf8').replace('"theme"', '"theme (another studio)"'));
+    const stale = await musicSend(job({ project: 'prj_2', creation: 'lagoon', base: String(first.sha) }), {
+      base,
+      creationsDir: creations,
+      log: () => undefined,
+    });
+    expect(stale).toMatchObject({ type: 'music-failed', reason: 'changed', current: fileSha(file) });
+    expect(readFileSync(file, 'utf8')).toContain('another studio');
+  }, 60_000);
+
+  it('refuses while the game’s git would take .holo/ in, a public game, and a game it hasn’t got', async () => {
+    const dir = await game('estuary');
+    song('prj_3', 'estuary', 'theme');
+    writeFileSync(join(dir, '.gitignore'), '');
+    const leak = await musicSend(job({ project: 'prj_3', creation: 'estuary' }), {
+      base,
+      creationsDir: creations,
+      log: () => undefined,
+    });
+    expect(leak).toMatchObject({ type: 'music-failed', reason: 'leak' });
+    expect(existsSync(join(dir, '.holo/sessions/theme.holo.json'))).toBe(false);
+    const open = join(creations, 'open-sea');
+    mkdirSync(open, { recursive: true });
+    await init(REPO, open, { public: true }, () => undefined);
+    expect(
+      await musicSend(job({ creation: 'open-sea' }), { base, creationsDir: creations, log: () => undefined }),
+    ).toMatchObject({
+      type: 'music-failed',
+      reason: 'failed',
+    });
+    expect(
+      await musicSend(job({ creation: 'nowhere' }), { base, creationsDir: creations, log: () => undefined }),
+    ).toMatchObject({
+      type: 'music-failed',
+      reason: 'missing',
+    });
+  }, 60_000);
+});

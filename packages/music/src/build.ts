@@ -6,17 +6,20 @@
  */
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join, normalize, relative, resolve, sep } from 'node:path';
+import { basename, join, normalize, relative, resolve, sep } from 'node:path';
 import { encodeWav, renderSession } from '@holo/engine';
 import { type Project, parseProject } from '@holo/session';
+import { headCommit, songCues, withLoopPoints } from './cues.ts';
 import { type FetchOptions, fetchFiles, sha256 } from './fetch.ts';
 import {
   type BuildSettings,
   DEFAULT_BUILD,
   type ExperienceManifest,
   MANIFEST,
+  manifestFile,
   NAME,
   type PinnedEngine,
+  PRIVATE_DIR,
   readManifest,
 } from './manifest.ts';
 import { packSha256 } from './pack-lock.ts';
@@ -32,6 +35,8 @@ export interface Experience {
   /** Absolute folders. */
   sessions: string;
   out: string;
+  /** The file the build keeps what it has built in. */
+  state: string;
   packs: PinnedPacks;
   /** Every pack the engine knows (absent for engines pinned before the lock). */
   catalog?: Record<string, string>;
@@ -43,13 +48,22 @@ const inside = (root: string, rel: string, what: string) => {
   return path;
 };
 
-/** The project around a folder: the nearest holo.creation.json at or above it. */
+/**
+ * The project around a folder: the nearest folder at or above it with a holo.creation.json, or a
+ * private project's .holo/holo.creation.json (the project is the folder holding .holo/, so a build
+ * run from inside .holo/ finds it too).
+ */
 export function findRoot(from: string): string {
   let dir = resolve(from);
   for (;;) {
-    if (existsSync(join(dir, MANIFEST))) return dir;
+    // inside a private project's .holo/: the project is the folder holding it
+    if (basename(dir) === PRIVATE_DIR && existsSync(join(dir, MANIFEST))) return resolve(dir, '..');
+    if (manifestFile(dir)) return dir;
     const up = resolve(dir, '..');
-    if (up === dir) throw new Error(`No ${MANIFEST} here or above (${from}): set the project up with \`holo init\``);
+    if (up === dir)
+      throw new Error(
+        `No ${MANIFEST} (or ${PRIVATE_DIR}/${MANIFEST}) here or above (${from}): set the project up with \`holo init\``,
+      );
     dir = up;
   }
 }
@@ -93,13 +107,15 @@ export function openExperience(root: string, self?: PinnedSelf | null): Experien
   const build = { ...DEFAULT_BUILD, ...manifest.build };
   if (build.format !== 'wav' && build.format !== 'wav24')
     throw new Error(`build.format is "wav" (32-bit float) or "wav24" (24-bit PCM), not "${build.format}"`);
+  const out = inside(root, build.out, 'The build folder');
   return {
     root,
     manifest,
     engine,
     build,
     sessions: inside(root, manifest.sessions, 'The sessions folder'),
-    out: inside(root, build.out, 'The build folder'),
+    out,
+    state: build.state ? inside(root, build.state, 'The build state') : join(out, STATE_FILE),
     packs,
     ...(catalog ? { catalog } : {}),
   };
@@ -156,9 +172,10 @@ export interface BuildState {
 
 export const STATE_FILE = '.holo-build.json';
 
-export function readState(out: string): BuildState {
+/** What the build has built, from its state file (none yet: nothing). */
+export function readState(file: string): BuildState {
   try {
-    const s = JSON.parse(readFileSync(join(out, STATE_FILE), 'utf8')) as BuildState;
+    const s = JSON.parse(readFileSync(file, 'utf8')) as BuildState;
     if (s.format === 'holo-build' && s.songs) return s;
   } catch {
     // none yet
@@ -166,9 +183,10 @@ export function readState(out: string): BuildState {
   return { format: 'holo-build', version: 1, songs: {} };
 }
 
-function writeState(out: string, state: BuildState): void {
+function writeState(file: string, state: BuildState): void {
   const sorted = Object.fromEntries(Object.entries(state.songs).sort(([a], [b]) => a.localeCompare(b)));
-  writeFileSync(join(out, STATE_FILE), `${JSON.stringify({ ...state, songs: sorted }, null, 2)}\n`);
+  mkdirSync(resolve(file, '..'), { recursive: true });
+  writeFileSync(file, `${JSON.stringify({ ...state, songs: sorted }, null, 2)}\n`);
 }
 
 /** The rate a song is built at. */
@@ -191,6 +209,9 @@ export function songInput(
       format: exp.build.format,
       rate: songRate(exp, project),
       tail: exp.build.tail,
+      // (only when set: a project from before them builds as it always did)
+      ...(exp.build.cues ? { cues: true } : {}),
+      ...(exp.build.loopPoints ? { loopPoints: true } : {}),
     }),
   );
   h.update(bytes);
@@ -263,7 +284,8 @@ export async function buildMusic(exp: Experience, opts: BuildOptions): Promise<B
     if (unknown.length) throw new Error(`No song ${unknown.join(', ')} in ${relative(exp.root, exp.sessions) || '.'}`);
   }
   mkdirSync(exp.out, { recursive: true });
-  const state = readState(exp.out);
+  const state = readState(exp.state);
+  const commit = exp.build.cues ? headCommit(exp.sessions, exp.root) : null;
   const report: BuildReport = { built: [], fresh: [], removed: [] };
   for (const song of songs) {
     if (only && !only.has(song.piece)) continue;
@@ -281,9 +303,24 @@ export async function buildMusic(exp: Experience, opts: BuildOptions): Promise<B
     opts.log(`${song.piece}: building "${project.title}"…`);
     const started = Date.now();
     const rendered = await renderSong(exp, project, audioDir, opts.fetch, opts.progress);
-    const wav = encodeSong(exp, rendered);
+    const frames = rendered.channels[0]?.length ?? 0;
+    const cues =
+      exp.build.cues || exp.build.loopPoints
+        ? songCues(song.piece, project, {
+            rate: rendered.rate,
+            tail: exp.build.tail,
+            frames,
+            session: sha256(bytes),
+            engine: exp.engine,
+            commit,
+          })
+        : null;
+    let wav = encodeSong(exp, rendered);
+    if (exp.build.loopPoints && cues?.loop) wav = withLoopPoints(wav, rendered.rate, 0, cues.loop.frames);
     writeAtomic(file, wav);
-    const seconds = (rendered.channels[0]?.length ?? 0) / rendered.rate;
+    if (exp.build.cues && cues)
+      writeAtomic(join(exp.out, `${song.piece}.cues.json`), Buffer.from(`${JSON.stringify(cues, null, 2)}\n`));
+    const seconds = frames / rendered.rate;
     state.songs[song.piece] = {
       input,
       output,
@@ -295,18 +332,21 @@ export async function buildMusic(exp: Experience, opts: BuildOptions): Promise<B
       rate: rendered.rate,
       built: new Date().toISOString(),
     };
-    writeState(exp.out, state);
+    writeState(exp.state, state);
     report.built.push({ piece: song.piece, seconds, took: (Date.now() - started) / 1000 });
   }
   // a song that's gone takes its build with it
   if (!only) {
     for (const piece of Object.keys(state.songs)) {
       if (songs.some((s) => s.piece === piece)) continue;
-      if (NAME.test(piece)) rmSync(join(exp.out, `${piece}.wav`), { force: true });
+      if (NAME.test(piece)) {
+        rmSync(join(exp.out, `${piece}.wav`), { force: true });
+        rmSync(join(exp.out, `${piece}.cues.json`), { force: true });
+      }
       delete state.songs[piece];
       report.removed.push(piece);
     }
-    writeState(exp.out, state);
+    writeState(exp.state, state);
   }
   return report;
 }

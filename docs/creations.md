@@ -152,6 +152,36 @@ builds them all). A song whose file is gone takes its build with it.
 `node music/holo/holo-music.mjs help` lists the rest: `render PIECE` (one song, anywhere), `fetch`,
 `check`, `version` and `compare A.wav B.wav`.
 
+### What a game needs beside the music
+
+Three build settings in `holo.creation.json`'s `"build"` help a game play its music on the beat. A
+project from before them has none, and builds exactly as it always did.
+
+- **`"cues": true`** writes `<piece>.cues.json` beside each song. It says, in seconds and in sample
+  frames from the file's start, as the engine renders the song (its repeats played out):
+  - the tempo at the start and each change after it (a gradual change as the steps it plays);
+  - each time signature, from its bar;
+  - each marker, to the next one: the song's sections, by the names in the Arrangement lane;
+  - for a loop, its turn (the file starts at the loop's start, so the turn is the file's first
+    frames; anything after it is the loop's start again, for a player to cross into);
+  - otherwise, the tail after the music's end;
+  - the loudness and ceiling a song's finish masters it to;
+  - what it was made from: the session file's sha256, the engine, and the commit its sources were at.
+- **`"loopPoints": true`** marks a loop's turn in its WAV, as a `smpl` chunk: one forward loop,
+  forever. Game engines and sound middleware that loop a file by its own points then loop it exactly.
+  For one that loops a whole file instead, set the song's loop tail to 0: the file is then just the turn.
+- **`"state"`** says where the build keeps track of what it built (a file, relative to the project),
+  instead of `.holo-build.json` in the build folder. That keeps the folder a game commits to the music
+  and its cues alone.
+
+A private project keeps its manifest, engine and songs in a `.holo/` folder out of the game's
+repository (`.holo/holo.creation.json`); the build finds it from the project or from inside `.holo/`,
+and every path in it is relative to the project.
+
+`check` also says what this engine plays differently from the HO[LO] that wrote a song: settings it
+doesn't read (a newer HO[LO] wrote them), plugins or synths it doesn't have, and a gradual tempo change
+written by hand without the steps it's played by. `holo update-engine` pins a newer engine.
+
 ### A song's own recordings
 
 Send copies a song's audio files into `<piece>.audio/` beside it (and removes those it no longer plays);

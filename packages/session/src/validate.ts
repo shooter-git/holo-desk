@@ -10,6 +10,8 @@ import { KEY_MODES, textForKeys } from './keysig.ts';
 import { type SampleInstrument, sampleParam, sampleSlices } from './sample.ts';
 import { healStacks, stackVolume } from './stacks.ts';
 import {
+  AUTOMATION_MODES,
+  type AutomationMode,
   type Bus,
   type Channel,
   COMMENT_MAX,
@@ -113,7 +115,8 @@ function channel(v: unknown, where: string, output = 'master'): Channel {
                   return [num(pt[0], 'automation tick'), num(pt[1], 'automation value')];
                 })
                 .sort((x, y) => x[0] - y[0]),
-              mode: a.mode === 'off' ? ('off' as const) : ('read' as const),
+              // (a mode this HO[LO] doesn't know plays: read)
+              mode: AUTOMATION_MODES.includes(a.mode as AutomationMode) ? (a.mode as AutomationMode) : 'read',
               ...(a.curve === 'smooth' ? { curve: 'smooth' as const } : {}),
             };
           }),

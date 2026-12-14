@@ -391,9 +391,18 @@ wetter. Post-fader sends of a staged channel hear that sound too. `updateChannel
 
 ### Automation lanes
 
-Lanes (`"automation"`) are `{ "param", "points": [[tick, value]…], "mode": "read"|"off", "curve" }`.
+Lanes (`"automation"`) are `{ "param", "points": [[tick, value]…], "mode", "curve" }`.
 `curve: "smooth"` eases between points (a cosine: `v0 + (v1 − v0)·(½ − ½·cos(π·u))`) instead of a
 straight line. Volume, pan, sends and distance move every sample; plugin parameters once a block.
+
+`mode` is `"off"` (kept, not played), `"read"` (played), or `"touch"`, `"latch"` or `"write"`. Those
+three play as `"read"` does, in the studio and in every render (a bounce, a freeze, stems, a game's
+build); they say how the studio records over the lane while the song plays. Touch records from a
+hand on the control until it's let go, then the lane comes back over 100 ms; Latch records on to Stop,
+holding the last value; Write records every control of the track from Play to Stop, moved or not
+(`packages/agent/src/edits/automation.ts` thins a pass and writes it over its stretch of the lane).
+Optional in version 1: an older HO[LO] reads a mode it doesn't know as `"read"` and plays the song the
+same. A mode this HO[LO] doesn't know is read as `"read"` too.
 
 ## Console Warmth
 

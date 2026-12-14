@@ -292,7 +292,8 @@ function channelSpec(
     sends: c.sends.map((s) => ({ bus: s.bus, level: s.level, pre: s.pre })),
     output: c.output,
     automation: (c.automation ?? [])
-      .filter((a) => a.mode === 'read' && a.points.length)
+      // (Touch, Latch and Write play as Read: they only say how the studio records over a lane)
+      .filter((a) => a.mode !== 'off' && a.points.length)
       .map((a) => ({
         param: a.param,
         // frames as they fall (not rounded), so a curve lands where it's drawn to the sample
@@ -431,8 +432,9 @@ export function songImpulses(project: Project, rate: number): { key: string; sou
 function withoutSettings(c: ChannelSpec | TrackSpec): string {
   let text = restOf.get(c);
   if (text === undefined) {
-    // (a trim is a setting wherever it falls among the spec's keys: there or not, the rest is the same)
-    const { trim: _trim, ...rest } = c;
+    // (a trim is a setting wherever it falls among the spec's keys: there or not, the rest is the
+    // same; so are the lanes, which a `mix` carries whole)
+    const { trim: _trim, automation: _automation, ...rest } = c;
     text = JSON.stringify({
       ...rest,
       volume: 0,
@@ -447,6 +449,17 @@ function withoutSettings(c: ChannelSpec | TrackSpec): string {
 }
 const restOf = new WeakMap<ChannelSpec, string>();
 
+/** A strip's lanes as text (kept for each spec, as withoutSettings is). */
+function lanesOf(c: ChannelSpec): string {
+  let text = lanesText.get(c);
+  if (text === undefined) {
+    text = JSON.stringify(c.automation);
+    lanesText.set(c, text);
+  }
+  return text;
+}
+const lanesText = new WeakMap<ChannelSpec, string>();
+
 const sameParams = (a: Record<string, number>, b: Record<string, number>): boolean => {
   if (a === b) return true;
   const keys = Object.keys(a);
@@ -457,9 +470,9 @@ const sameParams = (a: Record<string, number>, b: Record<string, number>): boole
 
 /**
  * What moved between two graphs when only the mixer's settings did (faders, balances, mutes, solos,
- * sends' levels, plugins' knobs): the `mix` message that says it, with no changes when nothing
- * moved. Null when anything else differs (a strip, a plugin, the routing, a lane, an instrument):
- * that takes the whole graph.
+ * sends' levels, plugins' knobs, a strip's lanes): the `mix` message that says it, with no changes
+ * when nothing moved. Null when anything else differs (a strip, a plugin, the routing, an
+ * instrument): that takes the whole graph.
  */
 export function mixChanges(
   prev: GraphSpec,
@@ -500,6 +513,10 @@ export function mixChanges(
     );
     if (params.length) {
       change.params = params;
+      moved = true;
+    }
+    if (a.automation !== b.automation && lanesOf(a) !== lanesOf(b)) {
+      change.automation = b.automation;
       moved = true;
     }
     if (moved) changes.push(change);

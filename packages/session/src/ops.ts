@@ -12,6 +12,7 @@ import { busLoop } from './routing.ts';
 import { settle, stackBlocks, stackVolume } from './stacks.ts';
 import type {
   AudioFile,
+  AutomationMode,
   Bus,
   CCPoint,
   Channel,
@@ -130,7 +131,7 @@ export type Op =
       target: string;
       param: string;
       points: [number, number][];
-      mode?: 'read' | 'off';
+      mode?: AutomationMode;
       curve?: 'linear' | 'smooth';
     }
   | { op: 'addFile'; file: AudioFile }

@@ -80,6 +80,28 @@ a `.holo/` folder that the project's own git ignores and that is a git repositor
 project's repository gets only what the build makes. That's the layout for a project whose code is
 public and whose music isn't, and it suits any other project as well.
 
+It works wherever HO[LO] runs, and pins the engine that HO[LO] plays:
+
+- **From an installed HO[LO]** (the one-line installer), the engine is its release's. Each release pins
+  it at its own commit, as a checkout pins it, and ships it ready: the installed copy needs no
+  development tools to pin it (a private project needs git, for `.holo/`'s own repository). Before a release is published, CI checks that a project set up from it and one set
+  up from a checkout of the same commit hold the same files, byte for byte.
+- **In Docker**, the engine is the image's own (CI pins it before building the image, and so does
+  `pnpm run up`). Run `holo` in the container, on a folder the container can reach. The studio's
+  creations folder is mounted there as `/creations` (`HOLO_CREATIONS_DIR` on your computer,
+  `./data/creations` by default), so a project made in it is on your computer too, written as you:
+
+  ```bash
+  docker compose --project-directory . -f deploy/compose.yml --env-file .env exec holo pnpm holo init /creations/my-experience --author "Your Name <you@example.com>"
+  ```
+
+  (git in the container doesn't know who you are: `--author` says who `.holo/`'s commits are by.)
+
+  For projects kept elsewhere, point `HOLO_CREATIONS_DIR` in `.env` at the folder that holds them.
+- **From a checkout** of HO[LO], the engine is taken out of git as the checkout's last commit has it (work
+  in progress never goes into a pin), or as another commit or tag has it with `--ref`. `--ref` needs a
+  checkout: an installed HO[LO] pins its own release.
+
 ```
 my-experience/
   .holo/                   ignored by the project's git; a repository of its own (HO[LO] commits to it)
@@ -211,7 +233,8 @@ builds them all). A song whose file is gone takes its build with it.
 - **Recordings in Git LFS** (a private project's, by default when it's installed) come with
   `git lfs pull`. A build that meets one still a pointer stops and says so, rather than playing it.
 - **Node.js is pinned too**, to the exact version that ran `holo init` (or `holo update-engine`): the
-  build refuses another, so a rebuild is the same on any computer. Install that version (nvm, fnm,
+  installed copy's own Node.js, the image's in Docker, or yours in a checkout. The build refuses another,
+  so a rebuild is the same on any computer. Install that version (nvm, fnm,
   volta…), or pass `--any-node` to build with yours (the build records it).
 
 `node music/holo/holo-music.mjs help` lists the rest: `render PIECE` (one song, anywhere), `fetch`,
@@ -284,9 +307,10 @@ the experience build with what the studio plays.
 holo update-engine ../my-experience
 ```
 
-pins this HO[LO]'s engine (as its last commit has it: work in progress never goes into a pin; `--ref`
-pins another commit or tag) with the packs its songs play, rebuilds every song with it and says how far
-each one moved. When the engine is the same and only the packs its songs play changed, it pins those
+pins this HO[LO]'s engine with the packs its songs play (an installed copy's or the image's: its release's,
+so after `holo host update` it moves the project to the new release; a checkout's: as its last commit has
+it, work in progress never going into a pin, or another commit or tag with `--ref`), rebuilds every song
+with it and says how far each one moved. When the engine is the same and only the packs its songs play changed, it pins those
 and builds what changed, nothing more:
 
 ```

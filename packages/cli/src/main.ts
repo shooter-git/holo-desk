@@ -114,8 +114,13 @@ const SWITCHES = new Set([
   'analyze',
   'available',
   'remove',
+  // (holo tempo's)
   'mark',
   'no-mark',
+  // (holo mcp's)
+  'all-songs',
+  'read-only',
+  'shared',
 ]);
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i] as string;
@@ -430,6 +435,14 @@ Files and creations
   holo agent [key set|remove HARNESS | uses HARNESS plan|key]
                                       the agent's API keys, kept on this computer, and what each harness's
                                       requests are billed to (its plan or its key): holo agent help
+  holo mcp [--creation DIR [--all-songs]] [--song ID] [--tools all|compose|mix|score|creation] [--read-only]
+                                      HO[LO]'s tools for Codex, Claude Code, Cursor or any MCP app, over stdio
+                                      (the app starts it): the agent's tools and songs_list, song_use, song_open,
+                                      song_new and stems. --creation: only that experience's songs, and files
+                                      only in its folder; --tools a group, for an app that takes only so many
+  holo mcp --print-config claude|codex|cursor|desktop [--creation .] [--shared]
+                                      what to add to that app, in its private scope (--shared: a project file
+                                      that names no address); HO[LO] writes no app's config itself
   holo speech [install|remove|key set|remove SERVICE|use ENGINE|words FILE]
                                       speech to text for the agent's voice requests: HO[LO]'s own engine set
                                       up here (about 700 MB) or removed, a key for OpenAI or ElevenLabs, which
@@ -452,11 +465,12 @@ Experiences (a new project whose music is made here and built by the project its
   holo init [--private] [DIR] [--name N] [--title T] [--out assets/music] [--format wav24|wav] [--ref REF]
             [--remote URL] [--author "Name <email>"] [--no-lfs] [--no-trace]
                                       set a project up with its music private: its songs, recordings and
-                                      HO[LO]'s engine (as commit REF has it, HEAD by default) in .holo/, which
-                                      the project's git ignores and which is a repository of its own (HO[LO]
-                                      commits to it; --remote is where it pushes); the project gets only the
-                                      built music, its cues and a README in --out. --no-trace keeps even the
-                                      ignore line out of the project (.git/info/exclude)
+                                      HO[LO]'s engine (this release's; in a checkout, as commit REF has it,
+                                      HEAD by default) in .holo/, which the project's git ignores and which is
+                                      a repository of its own (HO[LO] commits to it; --remote is where it
+                                      pushes); the project gets only the built music, its cues and a README
+                                      in --out. --no-trace keeps even the ignore line out of the project
+                                      (.git/info/exclude)
   holo init --public [DIR] [--name N] [--title T] [--sessions S] [--out music/build] [--format wav|wav24]
                                       its music kept in the project's own repository: its holo.creation.json,
                                       music/sessions, music/holo (the engine) and npm run music
@@ -470,8 +484,8 @@ Experiences (a new project whose music is made here and built by the project its
                                       the open song into an experience (it belongs to it from then on); the
                                       packs it plays are pinned there, those no song plays let go
   holo update-engine [DIR] [--ref REF] [--older]
-                                      pin this HO[LO]'s engine and the packs the songs play, rebuild every
-                                      song, say how far each moved
+                                      pin this HO[LO]'s engine (in a checkout, as commit REF has it) and the
+                                      packs the songs play, rebuild every song, say how far each moved
 
 ${TOOL_HELP}
 
@@ -1615,6 +1629,13 @@ async function main(): Promise<void> {
         base: BASE,
         repo: resolve(dirname(fileURLToPath(import.meta.url)), '../../..'),
       });
+      return;
+    }
+
+    case 'mcp': {
+      // HO[LO]'s tools for any MCP app, over stdio (mcp.ts); or what to add to one (--print-config)
+      const { mcpCommand } = await import('./mcp.ts');
+      await mcpCommand({ flags, words, middleC: names() });
       return;
     }
 

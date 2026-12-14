@@ -206,3 +206,12 @@ describe('the Piano Roll’s note tools and articulations: the studio, the agent
     expect(TOOL_HELP).toMatch(/holo articulations \[KIND\]/);
   });
 });
+
+describe('Turn into notes: the studio, the agent and holo', () => {
+  it('is the fx tool’s to_notes, and holo fx to-notes', () => {
+    const fx = toolNamed('fx');
+    expect(fx?.args.find((a) => a.name === 'action')?.values).toContain('to_notes');
+    expect(main).toContain("'to-notes'");
+    expect(main).toMatch(/holo fx to-notes T/);
+  });
+});

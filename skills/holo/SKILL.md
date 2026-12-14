@@ -79,6 +79,7 @@ holo fx sidechain Pad autofilter Drums                           # …on a plugi
 holo fx preset Vocal deesser "Female Vocal"                      # a plugin's preset by name (holo plugins --type deesser lists them)
 holo tool fx --action add --target Vox --plugin space --settings '{"ir": "pack/name"}'   # a recorded hall (holo plugins --type space lists them)
 holo fx hits "Drum Take"                                        # a Drum Replacer's Hits to MIDI: its hits as notes on a new track playing its kit
+holo fx to-notes Drums drummer                                  # what a MIDI effect plays (drummer, arpeggio…) as notes; the effect bypassed
 holo warmth -2 --tone 1                                          # Console Warmth on every track: -5…-1 tape, 1…5 valves (holo warmth shows it)
 holo warmth off                                                  # switched off, its drive and tone kept (holo warmth on brings them back)
 holo warmth tracks before                                        # every track takes it before its plugins (after, the default; off)

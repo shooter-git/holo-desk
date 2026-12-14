@@ -137,6 +137,9 @@ importers:
 
   packages/agent:
     dependencies:
+      '@holo/engine':
+        specifier: workspace:*
+        version: link:../engine
       '@holo/host':
         specifier: workspace:*
         version: link:../host

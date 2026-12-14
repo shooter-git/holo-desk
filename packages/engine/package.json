@@ -12,6 +12,7 @@
     "./analysis": "./src/analysis/index.ts",
     "./analysis/pitch": "./src/analysis/pitch.ts",
     "./dsp": "./src/dsp.ts",
+    "./midifx": "./src/midifx.ts",
     "./fft": "./src/fft.ts",
     "./notes": "./src/notes/index.ts"
   },

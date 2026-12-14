@@ -20,6 +20,7 @@
     "typecheck": "tsc -p ."
   },
   "dependencies": {
+    "@holo/engine": "workspace:*",
     "@holo/host": "workspace:*",
     "@holo/music": "workspace:*",
     "@holo/score": "workspace:*",

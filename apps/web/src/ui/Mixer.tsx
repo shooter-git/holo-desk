@@ -48,6 +48,7 @@ import {
   ChevronRight,
   Headphones,
   Info,
+  ListMusic,
   Power,
   RotateCcw,
   SlidersHorizontal,
@@ -96,6 +97,7 @@ import { isPhone, useLayout } from '../app/layout.ts';
 import { measureMatch, setMatch } from '../app/match-eq.ts';
 import { beginLevel, endLevel, level, muteStack, renameStack, soloStack, stackState } from '../app/stack-actions.ts';
 import { store, useApp } from '../app/store.ts';
+import { turnIntoNotes, turnsIntoNotes } from '../app/to-notes.ts';
 import { trackRows } from '../app/track-rows.ts';
 import { selectedTracks, selectTrackRange, toggleTrack } from '../app/track-selection.ts';
 import { engine } from '../audio/engine.ts';
@@ -211,6 +213,9 @@ function PluginSlot({ target, plugin }: { target: string; plugin: Plugin }) {
         onSelect: () =>
           apply([{ op: 'updatePlugin', target, plugin: plugin.id, patch: { bypass: !plugin.bypass } }], 'Bypass'),
       },
+      ...(turnsIntoNotes(target, plugin)
+        ? [{ label: 'Turn into notes', onSelect: () => turnIntoNotes(target, plugin.id) }]
+        : []),
       { label: 'Move up', disabled: !at || at.index === 0, onSelect: () => movePlugin(target, plugin.id, -1) },
       {
         label: 'Move down',
@@ -2320,6 +2325,17 @@ export function PluginWindow() {
             {def.name}
             <small>{look.family}</small>
           </span>
+          {turnsIntoNotes(target, plugin) && (
+            <button
+              type="button"
+              className="btn ghost icon"
+              title="Turn into notes: what it plays, written as notes (over the cycle, else the track's regions), and it bypassed"
+              aria-label="Turn into notes"
+              onClick={() => turnIntoNotes(target, id)}
+            >
+              <ListMusic />
+            </button>
+          )}
           <button
             type="button"
             className={`btn ghost icon about-btn${about === id ? ' on' : ''}`}

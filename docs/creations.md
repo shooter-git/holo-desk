@@ -201,8 +201,15 @@ builds them all). A song whose file is gone takes its build with it.
   Every file is checked against its sha256 before it is used. Files are kept in a cache shared by every
   project (`~/.cache/holo-music`, or `HOLO_MUSIC_CACHE`), with the downloads they were made from beside
   them. `--from DIR` points a build at a folder that already has a pack (a HO[LO] data folder's
-  `packs`, say), checked all the same. Generated spaces need no files. Packs you imported yourself
-  aren't pinned: a song that plays one says so when it's built.
+  `packs`, say), checked all the same. Generated spaces need no files.
+- **Packs you imported yourself** can't be fetched anywhere. In a private project they travel with its
+  sources: each Send copies the ones the song plays into `.holo/packs/<id>/`, trimmed to what the
+  project's songs play (as a song file carries them), and the build reads them from there. The first
+  time a pack is copied, Send says so once: check its licence lets you keep it in the remote you push
+  `.holo/` to. A public project never takes them (they'd be published with it): a song that plays one
+  says so when it's built.
+- **Recordings in Git LFS** (a private project's, by default when it's installed) come with
+  `git lfs pull`. A build that meets one still a pointer stops and says so, rather than playing it.
 - **Node.js is pinned too**, to the exact version that ran `holo init` (or `holo update-engine`): the
   build refuses another, so a rebuild is the same on any computer. Install that version (nvm, fnm,
   volta…), or pass `--any-node` to build with yours (the build records it).
@@ -251,7 +258,9 @@ checksum as the sample libraries are; neither is built yet.
 
 ### Engine versions
 
-An experience stays on the engine it pinned until you move it. When the studio's engine is newer, the
+An experience stays on the engine it pinned until you move it, and `holo update-engine` only moves it
+forward: pinning an older engine than it has (from an older HO[LO]) is refused unless you pass `--older`,
+since what the newer one wrote could be lost. When the studio's engine is newer, the
 experience's group in *Songs* says so: **Builds with engine 0.1.0+4ba9e85 · holo update-engine**
 (hover it for the dates), so a difference between what you hear and what the project builds is never a
 mystery. (The studio knows its own engine's commit from git, or, in Docker, from the stamp its image

@@ -109,6 +109,7 @@ function privateGame(name: string, songs: Record<string, Project>) {
       state: '.holo/build-state.json',
       cues: true,
       loopPoints: true,
+      readme: true,
     },
   };
   writeManifest(root, manifest);
@@ -142,6 +143,7 @@ describe("a private project's music", () => {
     const first = await buildMusic(exp, opts);
     expect(first.built.map((b) => b.piece)).toEqual(['ending', 'theme']);
     expect(readdirSync(join(root, 'assets/music')).sort()).toEqual([
+      'README.md',
       'ending.cues.json',
       'ending.wav',
       'theme.cues.json',
@@ -157,6 +159,7 @@ describe("a private project's music", () => {
     rmSync(join(root, '.holo/sessions/ending.holo.json'));
     expect((await buildMusic(exp, opts)).removed).toEqual(['ending']);
     expect(readdirSync(join(root, 'assets/music')).sort()).toEqual([
+      'README.md',
       'theme.cues.json',
       'theme.wav',
       'theme.wav.import',
@@ -249,6 +252,103 @@ describe("a private project's music", () => {
     // a file force-added under .holo/ is tracked all the same
     git('add', '-f', '.holo/holo.creation.json');
     await expect(buildMusic(exp, { ...opts, force: true } as never)).rejects.toThrow(/tracked by this project's git/);
+  }, 60_000);
+
+  it('plays a pack of your own carried in .holo/packs, never fetching it, and credits it', async () => {
+    const p = song('Own', 1);
+    p.tracks = [p.tracks[0] as Project['tracks'][number]];
+    (p.tracks[0] as { instrument: unknown }).instrument = { type: 'sampler', pack: 'mine-bells', name: 'bell' };
+    const { root } = privateGame('own-pack', { own: p });
+    const tone = toneWav(0.5, 44100, 660);
+    mkdirSync(join(root, '.holo/packs/mine-bells/files'), { recursive: true });
+    writeFileSync(join(root, '.holo/packs/mine-bells/files/bell.wav'), tone);
+    writeFileSync(
+      join(root, '.holo/packs/mine-bells/holo-pack.json'),
+      JSON.stringify({
+        format: 'holo-pack',
+        version: 1,
+        id: 'mine-bells',
+        name: 'My Bells',
+        license: 'Your own license',
+        credit: 'recorded at home',
+        source: { kind: 'imported' },
+        instruments: [
+          {
+            name: 'bell',
+            release: 0.2,
+            attack: 0,
+            oneShot: false,
+            velocityRange: 12,
+            zones: [
+              {
+                file: 'bell.wav',
+                root: 69,
+                lo: 0,
+                hi: 127,
+                lovel: 1,
+                hivel: 127,
+                gain: 0,
+                start: 0,
+                end: 0,
+                loopStart: 0,
+                loopEnd: 0,
+                rate: 44100,
+                rr: 1,
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    // an empty cache: nothing can be fetched, and nothing need be
+    const exp = openExperience(root);
+    const built = await buildMusic(exp, {
+      fetch: { cache: new SampleCache(join(work, 'own-pack-empty-cache')) },
+      log: () => undefined,
+    });
+    expect(built.built).toHaveLength(1);
+    expect(readFileSync(join(root, 'assets/music/README.md'), 'utf8')).toMatch(
+      /\*\*My Bells\*\* \(Your own license\): recorded at home/,
+    );
+    // carried again (its file changed): built again
+    expect(
+      (
+        await buildMusic(exp, {
+          fetch: { cache: new SampleCache(join(work, 'own-pack-empty-cache')) },
+          log: () => undefined,
+        })
+      ).fresh,
+    ).toEqual(['own']);
+    writeFileSync(join(root, '.holo/packs/mine-bells/files/bell.wav'), toneWav(0.6, 44100, 660));
+    const again = openExperience(root);
+    expect(
+      (
+        await buildMusic(again, {
+          fetch: { cache: new SampleCache(join(work, 'own-pack-empty-cache')) },
+          log: () => undefined,
+        })
+      ).built,
+    ).toHaveLength(1);
+  }, 60_000);
+
+  it("stops on a recording that's still a Git LFS pointer, saying how to bring it", async () => {
+    const p = song('Take', 1);
+    p.files = [{ id: 'aud_lfs1', name: 'take.wav', seconds: 0.5, rate: 44100, channels: 1 }];
+    const audio = newTrack('Take', { type: 'none' }, '#fff');
+    audio.kind = 'audio';
+    const region = newRegion(0, PPQ * 2, 'take');
+    region.audio = { file: 'aud_lfs1', offset: 0, gain: 0, fadeIn: 0, fadeOut: 0, stretch: 1 };
+    audio.regions = [region];
+    p.tracks.push(audio);
+    const { root, cache } = privateGame('lfs-pointer', { take: p });
+    mkdirSync(join(root, '.holo/sessions/take.audio'), { recursive: true });
+    writeFileSync(
+      join(root, '.holo/sessions/take.audio/aud_lfs1.wav'),
+      `version https://git-lfs.github.com/spec/v1\noid sha256:${'a'.repeat(64)}\nsize 123456\n`,
+    );
+    await expect(buildMusic(openExperience(root), { fetch: { cache }, log: () => undefined })).rejects.toThrow(
+      /Git LFS pointer.*git lfs pull/,
+    );
   }, 60_000);
 
   it('records the commit its sources were at', () => {

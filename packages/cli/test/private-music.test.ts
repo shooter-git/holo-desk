@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { type ExperienceManifest, manifestFile, readManifest } from '@holo/music';
 import { newProject, newRegion, newTrack, PPQ } from '@holo/session';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { init, makePrivate } from '../src/experience.ts';
+import { init, makePrivate, updateEngine } from '../src/experience.ts';
 import { commitMusic, experienceCommand, git, privateProblems } from '../src/private-music.ts';
 
 const REPO = resolve(import.meta.dirname, '../../..');
@@ -118,6 +118,19 @@ describe('holo init: a private project', () => {
     expect(existsSync(join(plain, '.holo/holo.creation.json'))).toBe(true);
     expect(existsSync(join(plain, 'holo.creation.json'))).toBe(false);
     await expect(init(REPO, game('both'), { private: true, public: true }, log)).rejects.toThrow(/not both/);
+  }, 60_000);
+});
+
+describe('holo update-engine', () => {
+  it('refuses to go back to an older engine unless told', async () => {
+    const dir = game('ahead');
+    await init(REPO, dir, { private: true, author: AUTHOR, noLfs: true }, log);
+    const file = join(dir, '.holo/holo.creation.json');
+    const m = JSON.parse(readFileSync(file, 'utf8'));
+    m.engine.date = '2099-01-01T00:00:00.000Z';
+    writeFileSync(file, JSON.stringify(m));
+    await expect(updateEngine(REPO, dir, {}, log)).rejects.toThrow(/pinned to a newer engine.*--older/);
+    await expect(updateEngine(REPO, dir, { older: true }, log)).resolves.toBeUndefined();
   }, 60_000);
 });
 

@@ -47,6 +47,11 @@ export interface BuildSettings {
   loopPoints?: boolean;
   /** Keep a README in the build folder: what the files are, and the credits of the libraries they play. */
   readme?: boolean;
+  /**
+   * Where a private project keeps the packs of your own its songs play (`.holo/packs` when it isn't
+   * said): read from there by the build, never fetched.
+   */
+  ownPacks?: string;
 }
 
 export interface ExperienceManifest {

@@ -5,7 +5,7 @@
  * Run `holo help` for the commands.
  */
 import { createReadStream, createWriteStream, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
@@ -426,10 +426,21 @@ Files and creations
                                       instead (without the song's finish), into a folder or a ZIP
 
 Experiences (a new project whose music is made here and built by the project itself)
-  holo init [DIR] [--name N] [--title T] [--out music/build] [--format wav|wav24] [--ref REF]
-                                      set a project up: its holo.creation.json, music/sessions for its songs,
-                                      HO[LO]'s engine pinned in music/holo (as commit REF has it, HEAD by
-                                      default) with the packs its songs play, and npm run music to build them
+  holo init --private [DIR] [--name N] [--title T] [--out assets/music] [--format wav24|wav] [--ref REF]
+            [--remote URL] [--author "Name <email>"] [--no-lfs] [--no-trace]
+                                      set a project up with its music private: its songs, recordings and
+                                      HO[LO]'s engine (as commit REF has it, HEAD by default) in .holo/, which
+                                      the project's git ignores and which is a repository of its own (HO[LO]
+                                      commits to it; --remote is where it pushes); the project gets only the
+                                      built music, its cues and a README in --out. --no-trace keeps even the
+                                      ignore line out of the project (.git/info/exclude)
+  holo init [--public] [DIR] [--name N] [--title T] [--sessions S] [--out music/build] [--format wav|wav24]
+                                      its music kept in the project's own repository: its holo.creation.json,
+                                      music/sessions, music/holo (the engine) and npm run music
+  holo build [PIECE…] [--force] [--any-node]
+                                      build the project's songs with its own pinned engine
+  holo experience check|log|push|pull|restore|rename|remove|clone|private
+                                      a private project's music and its history (holo experience help)
   holo new "Title" --for EXPERIENCE [--piece P]
                                       a song for an experience: written into it, and open in the studio
   holo send --to EXPERIENCE [--piece P]
@@ -1422,13 +1433,46 @@ async function main(): Promise<void> {
       const ref = flag('ref');
       if (command === 'update-engine') await updateEngine(repo, dir, ref ? { ref } : {}, console.log);
       else {
-        const opts: Record<string, string> = {};
-        for (const k of ['name', 'title', 'sessions', 'out', 'format', 'ref'] as const) {
+        const opts: Record<string, string | boolean> = {};
+        for (const k of ['name', 'title', 'sessions', 'out', 'format', 'ref', 'remote', 'author'] as const) {
           const v = flag(k);
           if (v) opts[k] = v;
         }
+        if (has('public')) opts.public = true;
+        if (has('private')) opts.private = true;
+        if (has('no-lfs')) opts.noLfs = true;
+        if (has('no-trace')) opts.noTrace = true;
         await init(repo, dir, opts, console.log);
       }
+      return;
+    }
+
+    case 'build': {
+      // the project's songs, built by its own pinned engine (as npm run music does)
+      const { findRoot, readManifest } = await import('@holo/music');
+      const root = findRoot(flag('root') ?? '.');
+      const m = readManifest(root);
+      if (!m.engine) throw new Error(`${root} pins no engine: \`holo init\` sets it up`);
+      const args = [join(root, m.engine.file), 'build', ...words, '--root', root];
+      if (has('force')) args.push('--force');
+      if (has('any-node')) args.push('--any-node');
+      const { execFileSync } = await import('node:child_process');
+      try {
+        execFileSync(process.execPath, args, { stdio: 'inherit' });
+      } catch {
+        process.exitCode = 1;
+      }
+      return;
+    }
+
+    case 'experience': {
+      const { experienceCommand } = await import('./private-music.ts');
+      const { makePrivate } = await import('./experience.ts');
+      const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
+      const [sub, ...rest] = words;
+      process.exitCode = await experienceCommand(sub, rest, flag, has, console.log, {
+        makePrivate: (dir, o) => makePrivate(repo, dir, o, console.log),
+      });
       return;
     }
 

@@ -239,7 +239,7 @@ export async function updateEngine(repo: string, dir: string, opts: { ref?: stri
     } catch {
       // its libraries file changed: render instead
     }
-    const state = old ? readState(old.out) : null;
+    const state = old ? readState(old.state) : null;
     for (const s of songs) {
       const out = join(scratch, 'before', `${s.piece}.wav`);
       mkdirSync(join(scratch, 'before'), { recursive: true });

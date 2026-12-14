@@ -2,8 +2,8 @@
  * An experience's holo.creation.json: the creation manifest HO[LO] already reads (its name, title
  * and sessions folder), with the engine it builds its music with and how.
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import type { EngineIdentity } from './identity.ts';
 
 /** The engine an experience carries, as its manifest records it. */
@@ -35,11 +35,28 @@ export interface BuildSettings {
   rate?: number;
   /** Seconds after a song's end for its reverb and ringing notes (a loop has its own tail). */
   tail: number;
+  /**
+   * Where the build keeps what it has built, relative to the root (`<out>/.holo-build.json` when it
+   * isn't said): a private project keeps it with its sources, so the folder the game commits holds
+   * only the music.
+   */
+  state?: string;
+  /** Write `<piece>.cues.json` beside each song: where its bars, markers and loop are, in seconds and samples. */
+  cues?: boolean;
+  /** Mark a loop's turn in its WAV (a `smpl` chunk), for game engines that loop a file by its own points. */
+  loopPoints?: boolean;
 }
 
 export interface ExperienceManifest {
   format: 'holo-creation';
   version: 1;
+  /** Made once when the project is set up: what tells two projects of the same name apart. */
+  id?: string;
+  /**
+   * "private": the music's sources are in the project's `.holo/` folder, out of its repository (the
+   * manifest is there too); "public" (or none): they're kept with the project.
+   */
+  layout?: 'public' | 'private';
   name: string;
   title: string;
   /** Folder of the songs (<piece>.holo.json), relative to the root. */
@@ -53,18 +70,40 @@ export interface ExperienceManifest {
 
 export const MANIFEST = 'holo.creation.json';
 
+/** The folder a private project keeps its music's sources in, out of its own repository. */
+export const PRIVATE_DIR = '.holo';
+
+/**
+ * Where a project's manifest is: `.holo/holo.creation.json` for a private project, else
+ * `holo.creation.json` at its root; null when there's neither. Both at once is a mistake to say.
+ */
+export function manifestFile(root: string): string | null {
+  const open = join(root, MANIFEST);
+  const kept = join(root, PRIVATE_DIR, MANIFEST);
+  const isOpen = existsSync(open);
+  const isKept = existsSync(kept);
+  if (isOpen && isKept)
+    throw new Error(
+      `${root} has two manifests, ${MANIFEST} and ${PRIVATE_DIR}/${MANIFEST}: keep the one for its layout`,
+    );
+  return isKept ? kept : isOpen ? open : null;
+}
+
 export const DEFAULT_BUILD: BuildSettings = { out: 'music/build', format: 'wav', tail: 4 };
 
 export function readManifest(root: string): ExperienceManifest {
-  const file = join(root, MANIFEST);
-  if (!existsSync(file)) throw new Error(`No ${MANIFEST} in ${root}: set the project up with \`holo init\``);
+  const file = manifestFile(root);
+  if (!file) throw new Error(`No ${MANIFEST} in ${root}: set the project up with \`holo init\``);
   const m = JSON.parse(readFileSync(file, 'utf8')) as ExperienceManifest;
   if (m.format !== 'holo-creation') throw new Error(`${file} isn't a HO[LO] creation manifest`);
   return m;
 }
 
+/** Writes the manifest where its layout keeps it. */
 export function writeManifest(root: string, m: ExperienceManifest): void {
-  writeFileSync(join(root, MANIFEST), `${JSON.stringify(m, null, 2)}\n`);
+  const file = m.layout === 'private' ? join(root, PRIVATE_DIR, MANIFEST) : join(root, MANIFEST);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, `${JSON.stringify(m, null, 2)}\n`);
 }
 
 /** A creation's name: lower case, digits, - and _ (what the studio accepts). */

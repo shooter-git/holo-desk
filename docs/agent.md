@@ -40,9 +40,73 @@ test fails when a tool has neither. The agent gets nothing of this: its tools re
 the job routes.
 
 The in-app agent lives in `packages/agent` (`@holo/agent`): the runner's side (`src/runner.ts`,
-`src/harness/`), the MCP server (`src/mcp.ts`) and its tools (`src/tools/`). The server's side is
-`apps/server/src/agent/`. It never reads or writes the user's own harness configuration (`~/.claude`,
-`~/.codex`, `~/.cursor`, `~/.gemini`).
+`src/harness/`), the MCP server (`src/mcp.ts`, its protocol in `src/mcp-protocol.ts`) and its tools
+(`src/tools/`). The server's side is `apps/server/src/agent/`. It never reads or writes the user's own
+harness configuration (`~/.claude`, `~/.codex`, `~/.cursor`, `~/.gemini`).
+
+## From other apps: `holo mcp`
+
+`holo mcp` serves HO[LO]'s tools to any app that speaks the Model Context Protocol: Codex, Claude Code,
+Cursor, Claude Desktop, or a chat app that runs a local model. The app starts it and talks to it over
+stdio; it opens no port. It is the terminal's, like every `holo` command: the in-app agent never has it.
+
+```
+holo mcp [--creation DIR [--all-songs]] [--song ID] [--tools all|compose|mix|score|creation] [--read-only] [--names c3]
+holo mcp --print-config claude|codex|cursor|desktop [--creation .] [--shared]
+```
+
+- **The same protocol and tools.** Its protocol is the in-app agent's (`packages/agent/src/mcp-protocol.ts`:
+  JSON-RPC 2.0 a line at a time, protocol versions up to 2025-11-25, changes one at a time and reading
+  alongside, bad arguments as tool errors). The tools come from the same registry, with their schemas and
+  descriptions, and run through the terminal's `JobApi` as `holo tool NAME` runs them
+  (`packages/cli/src/mcp.ts`). The sealed runner's server (`src/mcp.ts`) is unchanged: its environment,
+  files, job binding and answers are as before.
+- **Which tools.** The agent's tools, less those that belong to a request in the bar or that the terminal
+  answers 501 to (`compare`, `listen`, `scan_show`, `attachment_get`, `look`, `ask_permission`,
+  `hand_off`, `version`, `finish`), plus the terminal's own: `songs_list`, `song_use` (the song the tools
+  work on), `song_open` (open it in the studio for the user to hear), `song_new` and `stems` (what
+  `holo stems` does). `song_set` has no new song from a request there: `song_new` makes one. Where a tool
+  takes an attachment (`import`, `measure`, `analyze_played`), it takes a file's path on the computer
+  `holo mcp` runs on. `packages/cli/src/mcp-tools.ts` puts each tool in its groups, or says why it's
+  left out; its test fails when one of the agent's tools has no line there.
+- **`--tools`.** `all` (the default) is every tool, more than some apps take from all their servers
+  together. `compose` (notes, tracks, chords, the timeline, steps, stacks, the loop), `mix` (plugins,
+  automation, the finish, measuring, stems), `score` (the score and its parts, scans) and `creation` each
+  have fewer than 40, the song tools in every one.
+- **`--read-only`.** Only the tools that change nothing (those that only read, and `song_use`).
+- **Which song.** `--song`, else the one open in the studio, else the newest, as `holo` chooses; once
+  `song_use`, `song_open` or `song_new` chooses one, every call after is on it. `transport` and
+  `audition` play the open studio's song, so they ask for `song_open` first when it has another.
+- **`--creation DIR`.** An experience's folder (its `holo.creation.json`, or `.holo/holo.creation.json`).
+  Every tool then reaches only that experience's songs (those the host files under its name), the song
+  tools and resources included, and files only inside the folder: a path outside it, `..` or a link
+  leading out is refused. Without `--creation`, `holo mcp` writes no file at all. A coding agent that
+  also reads the web can't reach the user's other songs or files through it. `--all-songs` opts out of
+  the songs' part, on purpose. `song_new` makes the experience's songs, as `holo new --for` does.
+- **Long calls.** When the app sends a `progressToken`, a measurement still under way, a freeze still
+  rendering and `stems` are waited for (up to 3 minutes a call), with `notifications/progress` as they go.
+  Without one, a call answers as the tool does ("still measuring: call again"), within about 40 s: some
+  apps end a call at 60 s. The same call again joins the same job.
+- **Resources.** `holo://song/<id>/summary` (the song described, as `song_show` says it) and
+  `holo://song/<id>/score` (its score text, as `score_show` prints it), read-only: a creation's songs,
+  or the tools' song, and any song the tools reach by its id.
+- **Who changed it.** Each change is one undo step in the open studio, or saved to the song, by the app's
+  name from `initialize` (`clientInfo`: "Claude Code", "Codex", "Cursor", or its own) in place of "AI",
+  so the song's history says who did what. `HOLO_AUTHOR`, when set, is the name whatever the app.
+- **Setting it up.** `holo mcp --print-config` prints what to add to an app; HO[LO] writes no app's
+  configuration. By default it's the app's private scope: Claude Code's local scope
+  (`claude mcp add --scope local holo -- holo mcp --creation /path`), your own `~/.codex/config.toml`
+  (with `tool_timeout_sec = 240`, for the long calls), a Cursor `.cursor/mcp.json` kept out of the
+  commits by `.git/info/exclude` (with `--tools compose`: Cursor takes about 40 tools in all), or Claude
+  Desktop's config (no `--creation`; `holo` by its full path, with the Node.js it runs on). `HOLO_URL`,
+  when set, goes in that private config. `--shared` prints a project file to commit instead (`.mcp.json`,
+  `.codex/config.toml`, `.cursor/mcp.json`) that names no address or path: each person's `HOLO_URL`
+  comes from their own environment.
+
+Next (#547): the creation's own tools (`creation_status`, `creation_check`, `piece_new`, `piece_send`,
+`piece_pull`, `piece_rename`, `piece_remove`, `creation_build`, `creation_pull`) join the `creation`
+group, working in the `--creation` folder on the computer `holo mcp` runs on, with #548's layout and rules,
+and a `holo://creation/manifest` resource.
 
 ## Rules
 

@@ -1,0 +1,96 @@
+/**
+ * A song written into its creation's sessions folder: one file, <piece>.holo.json, written whole (a
+ * renderer never reads half of one), and the song's own recordings beside it in <piece>.audio/ (those
+ * it plays, and no others). The one way every route writes a piece: the server for a creation on its
+ * disk, the runner for a private one (the server writes nothing into those), and the terminal. Node
+ * only; outside HO[LO] Engine's code (nothing here plays).
+ */
+import { createHash } from 'node:crypto';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { join } from 'node:path';
+import { audioFolder } from '@holo/music';
+import { formatJson, type Project, thawed } from '@holo/session';
+
+/** The song with its frozen tracks played live, and the files only their renders were (no longer listed). */
+export function withoutFrozen(project: Project): Project {
+  const renders = new Set(project.tracks.flatMap((t) => (t.frozen ? [t.frozen.file] : [])));
+  if (!renders.size) return project;
+  const live = thawed(project);
+  // (a file a region or an instrument plays too stays: songAudioIds-like, the places a file is named)
+  const named = new Set<string>();
+  for (const t of live.tracks) {
+    for (const r of t.regions) if (r.audio) named.add(r.audio.file);
+    for (const i of [t.instrument, ...t.articulations.map((a) => a.instrument)])
+      if (i.type === 'sample') named.add(i.file);
+  }
+  for (const c of [live.master, ...live.buses.map((b) => b.channel), ...live.tracks.map((t) => t.channel)])
+    for (const p of c.inserts) if (p.settings?.curve) named.add(p.settings.curve);
+  return { ...live, files: (live.files ?? []).filter((f) => !renders.has(f.id) || named.has(f.id)) };
+}
+
+/**
+ * A song as its creation's session file (what Send writes, and what a render reads). `stamp`: the time
+ * of the send in its origin (`sentAt`). A private project's files go without it: its history says when,
+ * and a send that changed nothing then changes no file.
+ */
+export function sessionText(project: Project, stamp = true): string {
+  const origin = project.origin;
+  if (!origin) return formatJson(project);
+  if (stamp) return formatJson({ ...project, origin: { ...origin, sentAt: new Date().toISOString() } });
+  const { sentAt: _, ...rest } = origin as typeof origin & { sentAt?: string };
+  return formatJson({ ...project, origin: rest });
+}
+
+/** A piece's session file in a sessions folder. */
+export const pieceFile = (sessions: string, piece: string) => join(sessions, `${piece}.holo.json`);
+
+/** sha256 of a file as hex, or null when there's no such file. */
+export function fileSha(file: string): string | null {
+  return existsSync(file) ? createHash('sha256').update(readFileSync(file)).digest('hex') : null;
+}
+
+/**
+ * Writes a song into a sessions folder as `piece` (frozen tracks played live), and the recordings it
+ * plays from `audioDir` beside it. Returns the file's sha256.
+ */
+export function writePiece(o: {
+  sessions: string;
+  piece: string;
+  project: Project;
+  audioDir?: string;
+  stamp?: boolean;
+}): string {
+  const project = withoutFrozen(o.project);
+  mkdirSync(o.sessions, { recursive: true });
+  const file = pieceFile(o.sessions, o.piece);
+  const tmp = `${file}.tmp`;
+  const text = sessionText(project, o.stamp !== false);
+  writeFileSync(tmp, text);
+  renameSync(tmp, file);
+  if (o.audioDir) writePieceAudio(o.sessions, o.piece, project, o.audioDir);
+  return createHash('sha256').update(text).digest('hex');
+}
+
+/** The song's audio files into <piece>.audio/: those it plays, and no others. */
+export function writePieceAudio(sessions: string, piece: string, project: Project, audioDir: string): void {
+  const ids = new Set((project.files ?? []).map((f) => f.id));
+  const dest = audioFolder(sessions, piece);
+  const have = existsSync(audioDir) ? readdirSync(audioDir).filter((f) => ids.has(f.replace(/\..*$/, ''))) : [];
+  if (!have.length && !existsSync(dest)) return;
+  mkdirSync(dest, { recursive: true });
+  for (const f of have) {
+    const to = join(dest, f);
+    if (!existsSync(to) || statSync(to).size !== statSync(join(audioDir, f)).size) copyFileSync(join(audioDir, f), to);
+  }
+  for (const f of readdirSync(dest)) if (/^aud_[a-z0-9]+\./.test(f) && !have.includes(f)) rmSync(join(dest, f));
+}

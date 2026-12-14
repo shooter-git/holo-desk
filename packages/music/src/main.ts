@@ -15,6 +15,7 @@ import {
   findRoot,
   listSongs,
   openExperience,
+  privateLeak,
   renderSong,
   writeAtomic,
 } from './build.ts';
@@ -23,6 +24,7 @@ import { defaultCacheDir, type FetchOptions, fetchFiles, SampleCache } from './f
 import { engineLabel } from './identity.ts';
 import { type NeededFile, packPaths, songFiles } from './packs.ts';
 import { PINNED } from './pinned.ts';
+import { wontPlay } from './playable.ts';
 import { audioFolder } from './source.ts';
 
 const argv = process.argv.slice(2);
@@ -59,10 +61,12 @@ const HELP = `holo-music: an experience's music, built with a pinned copy of HO[
                                  one song to a file, wherever you like (the studio's "Hear it as…" runs this)
   fetch [--all]                  fetch and check the samples the songs play (--all: every pinned library)
   check                          the engine, Node.js, the songs and their samples, without building
+                                 (and what this engine plays differently from the HO[LO] that wrote them)
   version [--json]               the engine this is
   compare A.wav B.wav            how far two renders are apart
 
-  --root DIR      the project (else the nearest holo.creation.json at or above this folder)
+  --root DIR      the project (else the nearest holo.creation.json, or .holo/holo.creation.json, at or
+                  above this folder)
   --from DIR      a folder that already has some libraries' files (a HO[LO] data folder, a download)
   --any-node      build with this Node.js even if it isn't the pinned one (the build records it)
 
@@ -157,15 +161,21 @@ async function main(): Promise<void> {
     case 'check': {
       const { exp, fetch } = open();
       const problems: string[] = [];
+      /** What this engine plays differently from the HO[LO] that wrote a song: said, not a failure. */
+      const differently: string[] = [];
       if (process.versions.node !== exp.engine.node)
         problems.push(`Node.js is ${process.versions.node}; the music builds with ${exp.engine.node}`);
+      const leak = privateLeak(exp);
+      if (leak) problems.push(leak);
       const need = new Map<string, NeededFile>();
       const songs = listSongs(exp);
       for (const s of songs) {
         try {
-          const project = parseProject(JSON.parse(readFileSync(s.file, 'utf8')));
+          const raw = JSON.parse(readFileSync(s.file, 'utf8'));
+          const project = parseProject(raw);
+          differently.push(...wontPlay(raw, project).map((line) => `${s.piece}: ${line}`));
           const found = songFiles(project, exp.packs, exp.catalog);
-          for (const f of found.files) need.set(f.sha256, f);
+          for (const f of found.files) if (!f.pack.carried) need.set(f.sha256, f);
           problems.push(...found.problems.map((p) => `${s.piece}: ${p}`));
           for (const a of project.files ?? []) {
             const dir = audioFolder(exp.sessions, s.piece);
@@ -197,6 +207,10 @@ async function main(): Promise<void> {
         say(`  ${files.length} sample file(s), ${missing.length} not fetched yet (\`fetch\` brings them)`);
       }
       for (const p of problems) warn(`  ${p}`);
+      if (differently.length) {
+        warn(`  This engine plays some of it differently (\`holo update-engine\` pins a newer one):`);
+        for (const d of differently) warn(`    ${d}`);
+      }
       if (problems.length && command === 'check') process.exitCode = 1;
       return;
     }

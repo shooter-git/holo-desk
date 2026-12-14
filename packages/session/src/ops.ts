@@ -8,10 +8,12 @@ import { splitRegionAt } from './audio-region.ts';
 import { shownBuses, tidyBusOrder, withBusOrder } from './bus-order.ts';
 import { freezeKey as frozenKeyOf } from './freeze.ts';
 import { keysForText, textForKeys } from './keysig.ts';
+import { MIDI_MAP_MAX, readMidiMapping } from './midi-map.ts';
 import { busLoop } from './routing.ts';
 import { settle, stackBlocks, stackVolume } from './stacks.ts';
 import type {
   AudioFile,
+  AutomationMode,
   Bus,
   CCPoint,
   Channel,
@@ -20,6 +22,7 @@ import type {
   KeyPoint,
   Loop,
   Mark,
+  MidiMapping,
   Note,
   Plugin,
   Project,
@@ -47,6 +50,8 @@ export type ProjectPatch = Partial<
   score?: ScoreSettings | null;
   /** Console Warmth's settings; `null` takes them away (never switched on). */
   warmth?: Warmth | null;
+  /** This song's MIDI controls, all of them; `null` or none takes them away. */
+  midiMap?: MidiMapping[] | null;
 };
 /** A track's settings to change. Which stack it's in isn't one: `moveTrack` puts it in a stack or takes it out. */
 export type TrackPatch = Partial<Omit<Track, 'id' | 'kind' | 'regions' | 'channel' | 'stack' | 'frozen'>>;
@@ -130,7 +135,7 @@ export type Op =
       target: string;
       param: string;
       points: [number, number][];
-      mode?: 'read' | 'off';
+      mode?: AutomationMode;
       curve?: 'linear' | 'smooth';
     }
   | { op: 'addFile'; file: AudioFile }
@@ -175,6 +180,7 @@ const PATCH_FIELDS: { readonly [K in PatchOp['op']]: ReadonlySet<string> } = {
     'form',
     'score',
     'warmth',
+    'midiMap',
   ]),
   updateTrack: fields<TrackPatch>()([
     'name',
@@ -334,8 +340,18 @@ export function applyOp(project: Project, op: Op): Project {
   if ('patch' in op && op.op in PATCH_FIELDS) checkPatch(op);
   switch (op.op) {
     case 'setProject': {
-      const { finish, loop, keys, form, score, warmth, ...rest } = op.patch;
+      const { finish, loop, keys, form, score, warmth, midiMap, ...rest } = op.patch;
       const next: Project = { ...project, ...rest };
+      if (midiMap === null || midiMap?.length === 0) delete next.midiMap;
+      else if (midiMap)
+        next.midiMap = midiMap.slice(0, MIDI_MAP_MAX).map((m) => {
+          const read = readMidiMapping(m);
+          if (!read)
+            throw new OpError(
+              'midiMap entries are {port, channel, message: "cc"|"note"|"pb", number, target, param} (see MidiMapping)',
+            );
+          return read;
+        });
       if (warmth === null) delete next.warmth;
       else if (warmth) next.warmth = warmth;
       if (finish === null) delete next.finish;

@@ -44,6 +44,11 @@ export interface SongCues {
   tail?: number;
   /** The loudness and ceiling the song is mastered to, when it has a finish. */
   finish?: { lufs: number; ceiling: number };
+  /**
+   * Its layers, when the build makes them (`build.stems`): each stack's file, and each loose track's,
+   * the same length as the song's, without its finish (together they're the mix before it).
+   */
+  layers?: { name: string; file: string }[];
   /** What it was made from: the session file, the engine, and the commit its sources were at. */
   from: {
     session: string;

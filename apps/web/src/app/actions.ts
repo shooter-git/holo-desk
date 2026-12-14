@@ -91,6 +91,7 @@ import { holdDuringDrags } from '../ui/gesture.ts';
 import { NOTE_EFFECTS, playsHits } from '../ui/pads.ts';
 import { AgentError, agent, awayChanges, helloFields, isLive, jobLabels } from './agent.ts';
 import { ApiError, api } from './api.ts';
+import { forgetPasses, letGo as letGoTakes, passEnds, passStarts, recordingNow, recordMoves } from './auto-record.ts';
 import { bounceShelf, holdFile, letFileGo, type SaveWay, saveFile, thisSaveWay } from './bounce-save.ts';
 // (live.ts imports this module too: neither uses the other while loading, so the cycle is harmless)
 import { type CapturePlan, captured, planCapture, playsLive, takeRegions } from './capture.ts';
@@ -138,6 +139,12 @@ export function apply(ops: Op[], label: string, own = true): Project | null {
   } catch (err) {
     toast(err instanceof Error ? err.message : String(err), 'error');
     return null;
+  }
+  // (a switch pressed as the song plays on a track that records, Mute: the pass's, its step at Stop)
+  if (s.playing && recordMoves(s.project, next, ops, true)) {
+    store.set({ project: next, saveState: 'dirty' });
+    changed(next);
+    return next;
   }
   store.set({ project: next, ...history.push(s, { project: s.project, label, at: Date.now() }), saveState: 'dirty' });
   changed(next);
@@ -1946,6 +1953,16 @@ export function play(record: boolean, at?: number): void {
   engine.play(from, record, record ? s.countIn : 0);
   store.set({ playing: true, recording: record });
   if (record) startRecording();
+  // tracks in Write: every lane they have records from here, its control where its lane has it
+  const writes = passStarts();
+  if (writes.length) {
+    const cur = store.get().project;
+    if (cur) {
+      const next = applyOps(cur, writes);
+      store.set({ project: next });
+      engine.syncSoon(next);
+    }
+  }
 }
 
 export function stop(): void {
@@ -1963,11 +1980,49 @@ export function stop(): void {
     return;
   }
   const end = engine.positionTick();
+  // the passes under way are written where the song was heard last, before it stops
+  const heard = engine.heardTick(performance.now());
+  endPasses(heard);
   engine.stop();
   store.set({ playing: false, recording: false });
   if (s.recording) finishRecording();
   engine.locate(Math.max(0, end));
 }
+
+/** The automation passes under way written, as one step (auto-record.ts). */
+function endPasses(tick: number | null): void {
+  if (!recordingNow()) return;
+  const s = store.get();
+  const pass = passEnds(s.project, tick === null ? null : Math.max(0, tick));
+  if (!pass || !s.project) return;
+  // (a gesture still under way starts from the song as written)
+  if (gesture) gesture.before = pass.project;
+  store.set({
+    project: pass.project,
+    ...history.push(s, { project: pass.before, label: pass.label, at: Date.now() }),
+    saveState: 'dirty',
+  });
+  changed(pass.project);
+  userStep(pass.label);
+}
+
+// A stop from anywhere else (a comparison's end, a remote's that went another way) writes the passes
+// too, at the last place heard; another song opened forgets them.
+let heardLast: number | null = null;
+let songOpen: string | null = null;
+store.subscribe(() => {
+  const s = store.get();
+  const id = s.project?.id ?? null;
+  if (id !== songOpen) {
+    songOpen = id;
+    if (recordingNow()) forgetPasses();
+  }
+  if (!recordingNow()) return;
+  if (s.playing) {
+    const t = engine.heardTick(performance.now());
+    if (t !== null) heardLast = t;
+  } else endPasses(heardLast);
+});
 
 export async function toggleRecord(): Promise<void> {
   // (takes not yet sent are kept on this device: asked, once, that a browser short of room not clear them)
@@ -2921,7 +2976,16 @@ export function updateChannel(target: string, patch: ChannelPatch, label = 'Mixe
  * Mixer moves while dragging: applied live, one undo step per gesture. A gesture holds the agent's
  * changes back until it ends (`release`), so they don't land in the middle of its step.
  */
-let gesture: { label: string; before: Project; last?: Project; release: () => void } | null = null;
+let gesture: {
+  label: string;
+  before: Project;
+  last?: Project;
+  release: () => void;
+  /** Every setting it has moved records automation (auto-record.ts): its step is the pass's. */
+  recorded?: boolean;
+} | null = null;
+/** Whether a gesture is under way (a fader held, a knob turned). */
+export const gestureActive = (): boolean => gesture !== null;
 export function beginGesture(label: string): void {
   const p = store.get().project;
   if (!p) return;
@@ -2936,6 +3000,9 @@ export function gestureChange(ops: Op[]): void {
   try {
     const next = applyWithTempo(s.project, ops);
     if (gesture) gesture.last = next;
+    // (a control moved as the song plays, on a track that records: noted, the engine told the hand has it)
+    const recorded = s.playing && recordMoves(s.project, next, ops);
+    if (gesture) gesture.recorded = recorded && gesture.recorded !== false;
     store.set({ project: next, saveState: 'dirty' });
     // (the pointer moves far more often than frames are drawn: the audio thread follows once a frame)
     engine.syncSoon(next);
@@ -2947,7 +3014,20 @@ export function endGesture(): void {
   const s = store.get();
   const g = gesture;
   gesture = null;
-  if (g && s.project && g.before !== s.project) {
+  // what a hand let go of records: a Touch pass written now (one step, with whatever else the
+  // gesture changed); a Latch or Write one goes on, its step at Stop
+  const pass = letGoTakes(s.project);
+  if (g && pass) {
+    store.set({
+      project: pass.project,
+      ...history.push(s, { project: g.before, label: pass.label, at: Date.now() }),
+      saveState: 'dirty',
+    });
+    changed(pass.project);
+    userStep(pass.label);
+  } else if (g?.recorded && recordingNow()) {
+    scheduleSave();
+  } else if (g && s.project && g.before !== s.project) {
     store.set(history.push(s, { project: g.before, label: g.label, at: Date.now() }));
     changed(s.project);
     userStep(g.label);

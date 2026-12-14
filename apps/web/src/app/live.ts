@@ -5,17 +5,7 @@
  * also remembers the last minute of what was played here, for the agent to ask about after the fact.
  */
 import { MONITOR_MODES, type MonitorMode } from '@holo/engine';
-import {
-  bpmAt,
-  type ChannelPatch,
-  formatBarBeat,
-  frozenState,
-  meterAt,
-  newId,
-  type Op,
-  type Project,
-  tickToSeconds,
-} from '@holo/session';
+import { bpmAt, formatBarBeat, frozenState, meterAt, newId, type Op, type Project, tickToSeconds } from '@holo/session';
 import { engine } from '../audio/engine.ts';
 import { midi } from '../audio/midi.ts';
 import { library, type PackSummary } from '../audio/samples.ts';
@@ -23,14 +13,11 @@ import { inputLabel, instrumentLabel } from '../ui/Tracks.tsx';
 import {
   apply,
   applyJob,
-  beginGesture,
   bounceSong,
   captureRecent,
   compareJob,
-  endGesture,
   ensureAudio,
   forgetPlayed,
-  gestureChange,
   keepNow,
   locate,
   moveBars,
@@ -75,12 +62,14 @@ import {
 import { answerAgentRequest } from './agent-studio.ts';
 import { goTo } from './agent-view.ts';
 import { encodeWav } from './attach.ts';
+import { isRecording, laneValueNow, trackMode } from './auto-record.ts';
 import { captured, heardBy, playsLive } from './capture.ts';
 import { deviceLabel } from './device-name.ts';
 import { followFreeze, hintFrozen } from './freeze-actions.ts';
 import { linksChanged, titles } from './links.ts';
 import { PlayedMemory } from './played.ts';
 import { atDevice } from './presence.ts';
+import { remoteAutomation, remoteChannel } from './remote-channel.ts';
 import { CYCLE_FROM, type CycleFrom, openBar, openSettings, store, toast } from './store.ts';
 import { recordForTerminal } from './voice.ts';
 
@@ -169,6 +158,35 @@ function songShape(p: Project | null): { markers: unknown[]; tracks: unknown[]; 
   return shape;
 }
 
+/**
+ * The tracks as reported, with what moves as the song plays: a volume or a pan that has a lane, where
+ * the lane has it now (rounded as a remote shows it: a tenth of a dB, a step of the pan), the hand's
+ * while it's being recorded; and a track's automation mode where it isn't Read. The same list while
+ * nothing of it moves.
+ */
+function liveTracks(p: Project | null, tracks: unknown[], playing: boolean): unknown[] {
+  if (!p) return tracks;
+  let changed = false;
+  const out = tracks.map((reported, i) => {
+    const t = p.tracks[i];
+    if (!t) return reported;
+    const mode = trackMode(p, t);
+    const heard = (param: 'volume' | 'pan') =>
+      playing && !isRecording(t.id, param) ? laneValueNow(t.channel, param, false) : null;
+    const volume = heard('volume');
+    const pan = heard('pan');
+    if (mode === 'read' && volume === null && pan === null) return reported;
+    changed = true;
+    return {
+      ...(reported as object),
+      ...(mode === 'read' ? {} : { mode }),
+      ...(volume === null ? {} : { volume: Math.round(volume * 10) / 10 }),
+      ...(pan === null ? {} : { pan: Math.round(pan * 64) / 64 }),
+    };
+  });
+  return changed ? out : tracks;
+}
+
 /** The time signature at a tick, as the control bar shows it ("7/8"). */
 function sigAt(p: Project, tick: number): string {
   const m = meterAt(p.meter, tick);
@@ -218,9 +236,11 @@ function report(): boolean {
     canRedo: s.redo.length > 0,
     saveState: s.saveState,
     markers,
-    tracks,
+    // (as the song plays, the faders and pans where their lanes have them; and each track's
+    // automation mode where it records)
+    tracks: liveTracks(p, tracks, s.playing),
     stacks,
-    master: p ? { volume: p.master.volume } : null,
+    master: p ? { volume: (s.playing ? laneValueNow(p.master, 'volume', false) : null) ?? p.master.volume } : null,
     tempo: p?.tempo ?? [],
     meter: p?.meter ?? [],
     // what the agent's request is about: the view, and the scan open in it
@@ -734,17 +754,12 @@ async function command(msg: Record<string, unknown>): Promise<void> {
         updateChannel(t.id, { [msg.action]: !t.channel[msg.action] }, msg.action === 'mute' ? 'Mute' : 'Solo');
       return;
     }
-    case 'channel': {
-      // faders and pan from a remote: one undo step per touch, as here
-      const target = String(msg.target ?? '');
-      const patch: ChannelPatch = {};
-      if (typeof msg.volume === 'number') patch.volume = Math.max(-144, Math.min(6, msg.volume));
-      if (typeof msg.pan === 'number') patch.pan = Math.max(-1, Math.min(1, msg.pan));
-      if (msg.phase === 'begin') beginGesture(typeof msg.pan === 'number' ? 'Pan' : 'Volume');
-      if (Object.keys(patch).length) gestureChange([{ op: 'updateChannel', target, patch }]);
-      if (msg.phase === 'end') endGesture();
+    case 'automation':
+      remoteAutomation(track, msg.mode);
       return;
-    }
+    case 'channel':
+      remoteChannel(msg);
+      return;
     case 'marker': {
       if (!p) return;
       const tick = Math.max(0, Math.round(engine.positionTick()));

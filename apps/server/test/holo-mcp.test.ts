@@ -1,12 +1,12 @@
 /**
- * `holo mcp` end to end: the program an MCP app starts, over stdio, against a real HO[LO] with an
- * experience in its creations folder. A scripted client does what a coding agent in a game's
- * repository would: makes a piece for the game, writes it, loops it, reads it back, and can't reach
- * a song that isn't the game's. The history says the app made the changes; nothing is written in the
- * home folder.
+ * `holo mcp` end to end: the program an MCP app starts, over stdio, in a game's folder that the HO[LO] it
+ * talks to has nothing of on its own disk. A scripted client does what a coding agent in the game's
+ * repository would: makes a piece for the game (its file written into the game's folder by holo mcp
+ * itself), writes it, loops it, reads it back, sends it, and can't reach a song that isn't the game's.
+ * The history says the app made the changes; nothing is written in the home folder.
  */
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -16,8 +16,9 @@ import { buildApp } from '../src/app.ts';
 
 const REPO = resolve(import.meta.dirname, '../../..');
 const work = mkdtempSync(join(tmpdir(), 'holo-mcp-e2e-'));
+/** The studio's own creations folder: the game isn't in it. */
 const creations = join(work, 'creations');
-const game = join(creations, 'game');
+const game = join(work, 'laptop', 'game');
 const home = join(work, 'home');
 
 type Msg = Record<string, unknown>;
@@ -52,17 +53,10 @@ describe('holo mcp, started by an app', () => {
   };
 
   beforeAll(async () => {
-    mkdirSync(join(game, 'music/sessions'), { recursive: true });
-    writeFileSync(
-      join(game, 'holo.creation.json'),
-      JSON.stringify({
-        format: 'holo-creation',
-        version: 1,
-        name: 'game',
-        title: 'The Game',
-        sessions: 'music/sessions',
-      }),
-    );
+    // the game, its music kept with it, set up as holo init does
+    mkdirSync(game, { recursive: true });
+    const { init } = await import('../../../packages/cli/src/experience.ts');
+    await init(REPO, game, { public: true, title: 'The Game' }, () => undefined);
     mkdirSync(home, { recursive: true });
     const { app } = await buildApp({
       port: 0,
@@ -120,21 +114,30 @@ describe('holo mcp, started by an app', () => {
     expect(init.result.instructions).toContain('Only the songs of The Game are reachable here');
     child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
     const listed = ((await request('tools/list')).result as { tools: { name: string }[] }).tools.map((t) => t.name);
-    expect(listed).toEqual(expect.arrayContaining(['songs_list', 'song_new', 'notes_write', 'looping', 'measure']));
+    expect(listed).toEqual(
+      expect.arrayContaining(['songs_list', 'piece_new', 'piece_send', 'notes_write', 'looping', 'measure']),
+    );
 
-    expect(await say('songs_list')).toBe('The Game has no songs yet: song_new makes one.');
-    const made = await say('song_new', { title: 'Forest Explore', piece: 'forest_explore' });
+    expect(await say('songs_list')).toBe('The Game has no songs yet: piece_new makes one.');
+    const made = await say('piece_new', { title: 'Forest Explore', piece: 'forest_explore' });
     expect(made).toMatch(
-      /^Made "Forest Explore" \[prj_\w+\] for The Game, its piece "forest_explore"; the tools work on it\./,
+      /^Made "Forest Explore" \[prj_\w+\] for The Game: music\/sessions\/forest_explore\.holo\.json\. The tools work on it\./,
     );
     const id = /\[(prj_\w+)\]/.exec(made)?.[1] as string;
-    expect(existsSync(join(game, 'music/sessions/forest_explore.holo.json'))).toBe(true);
+    const file = join(game, 'music/sessions/forest_explore.holo.json');
+    expect(existsSync(file)).toBe(true);
+    const name = (JSON.parse(readFileSync(join(game, 'holo.creation.json'), 'utf8')) as { name: string }).name;
 
     expect(await say('track_add', { name: 'Harp', instrument: 'synth:Soft Keys' })).toContain('Harp');
     expect(await say('notes_write', { track: 'Harp', at: '1', notes: 'D4:1 F4:1 A4:2 C5:4' })).toMatch(
       /^Wrote 4 notes on Harp, bar 1\. Saved, revision \d+\.$/,
     );
     expect(await say('looping', { start: '1', end: '3', tail: 2 })).toContain('Saved');
+    // into the game's folder, by holo mcp on its computer
+    expect(await say('piece_send')).toContain(
+      'Sent "Forest Explore" into The Game: music/sessions/forest_explore.holo.json',
+    );
+    expect(readFileSync(file, 'utf8')).toContain('"Harp"');
     const shown = await say('song_show');
     expect(shown).toContain('"Forest Explore"');
     expect(shown).toContain('Harp');
@@ -144,7 +147,7 @@ describe('holo mcp, started by an app', () => {
     };
     expect(score.contents[0]?.text).toContain('bar 1');
     const songs = await say('songs_list');
-    expect(songs).toContain(`${id}  "Forest Explore"  (game/forest_explore)`);
+    expect(songs).toContain(`${id}  "Forest Explore"  (${name}/forest_explore)`);
     expect(songs).not.toContain('Mine');
     const mine = await tool('song_use', { song: 'Mine' });
     expect(mine).toEqual({

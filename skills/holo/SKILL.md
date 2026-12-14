@@ -75,6 +75,8 @@ holo warmth stereo-out before                                    # Stereo Out ta
 holo automate --track Strings volume 9=-24 13=-6 17=-6 21=-30  # a swell and a fade (dB)
 holo automate --track Keys reverb.mix 1=10 17=45                # a plugin moving (on its first reverb)
 holo automate --bus Hall volume 33=0 41=-60                     # a bus; --track master for the master
+holo automate --track Vocal --mode touch                        # every lane on it in Touch: the user's hand records over them as the song plays
+holo automate --track Vocal volume t:15360=-9 t:15400=-8.6 … --thin --replace   # a shape thinned and written over its stretch only
 holo tool track_set --track Drums --sends '[{"bus": "Hall", "level": -12}]' --output "Stereo Out"   # a bus's mix as a track's ("pre": true before its fader)
 holo tool track_set --track Drums --index 1                     # a bus's place among the mixer's buses (only where it's shown: nothing heard changes)
 holo tool track_set --track Piano --stage '{"distance": 0.3, "near": {"depth": 0.1, "sends": [{"bus": "Room", "level": -10}]}, "far": {"sends": [{"bus": "Hall", "level": -6}]}}'
@@ -416,7 +418,8 @@ Apps without this skill (Codex, Cursor, Claude Desktop, a chat app on a local mo
 through `holo mcp`, a Model Context Protocol server the app starts. `holo mcp --print-config
 codex|claude|cursor|desktop [--creation .]` prints what to add to the app, in its own private scope; tell
 the user to add it themselves (HO[LO] never writes an app's configuration, and neither do you). With
-`--creation`, its tools reach only that experience's songs and folder.
+`--creation`, its tools reach only that experience's songs and folder, and make, send, pull and build its
+pieces there (`piece_new`, `piece_send`, `creation_build`…): docs/games-with-mcp.md walks through it.
 
 ## Safe by default
 

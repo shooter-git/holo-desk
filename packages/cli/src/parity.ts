@@ -122,3 +122,14 @@ export const TOOL_PARITY: Readonly<Record<string, Parity>> = {
       "ends a request's turn with the undo step's label, the reply under the bar and what it shows under it; a command has no turn",
   },
 };
+
+/**
+ * What the studio does that neither the agent nor `holo` does, and why: a person's performance, or a
+ * device's own settings rather than the song's. (The parity test checks each says why.)
+ */
+export const STUDIO_ONLY: Readonly<Record<string, string>> = {
+  'recording automation':
+    "a pass is a person's hand on a control as the song plays; the agent and holo automate write the same shapes (a lane's mode, a thinned pass written over its stretch)",
+  "MIDI learn's studio controls":
+    "kept on each device (the selected track's, the open plugin's, the transport's), not in the song; a song's own MIDI controls are its midiMap, which song_show shows and ops sets",
+};

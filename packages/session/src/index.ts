@@ -31,6 +31,7 @@ export * from './kit-pads.ts';
 export * from './looks.ts';
 export * from './merge.ts';
 export * from './midi-file.ts';
+export * from './midi-map.ts';
 export * from './notation.ts';
 export * from './note-edits.ts';
 export * from './note-link.ts';

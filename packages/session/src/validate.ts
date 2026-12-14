@@ -7,9 +7,12 @@ import { parseAudioNotes } from './audio-notes.ts';
 import { tidyBusOrder } from './bus-order.ts';
 import { newChannel, TRACK_COLORS, TYPING_PORT } from './defaults.ts';
 import { KEY_MODES, textForKeys } from './keysig.ts';
+import { MIDI_MAP_MAX, readMidiMapping } from './midi-map.ts';
 import { type SampleInstrument, sampleParam, sampleSlices } from './sample.ts';
 import { healStacks, stackVolume } from './stacks.ts';
 import {
+  AUTOMATION_MODES,
+  type AutomationMode,
   type Bus,
   type Channel,
   COMMENT_MAX,
@@ -18,6 +21,7 @@ import {
   type KeyPoint,
   type Mark,
   type MarkKind,
+  type MidiMapping,
   type Note,
   type NoteNotation,
   type PerformancePlay,
@@ -39,6 +43,16 @@ import {
 } from './types.ts';
 
 export class SessionError extends Error {}
+
+/** A song's MIDI controls as read: those that are mappings, or no list where none are. */
+function midiMapOf(v: unknown): { midiMap?: MidiMapping[] } {
+  if (!Array.isArray(v)) return {};
+  const read = v
+    .slice(0, MIDI_MAP_MAX)
+    .map(readMidiMapping)
+    .filter((m): m is MidiMapping => m !== null);
+  return read.length ? { midiMap: read } : {};
+}
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -113,7 +127,8 @@ function channel(v: unknown, where: string, output = 'master'): Channel {
                   return [num(pt[0], 'automation tick'), num(pt[1], 'automation value')];
                 })
                 .sort((x, y) => x[0] - y[0]),
-              mode: a.mode === 'off' ? ('off' as const) : ('read' as const),
+              // (a mode this HO[LO] doesn't know plays: read)
+              mode: AUTOMATION_MODES.includes(a.mode as AutomationMode) ? (a.mode as AutomationMode) : 'read',
               ...(a.curve === 'smooth' ? { curve: 'smooth' as const } : {}),
             };
           }),
@@ -639,6 +654,8 @@ export function parseProject(value: unknown): Project {
     ...(Array.isArray(value.busOrder) && value.busOrder.length
       ? { busOrder: value.busOrder.filter((id): id is string => typeof id === 'string') }
       : {}),
+    // (a mapping that isn't one is left out, and with none left there's no list: the rest of the song reads)
+    ...midiMapOf(value.midiMap),
     master: channel(value.master, 'master', ''),
     cycle: {
       on: cycle.on === true,

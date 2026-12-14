@@ -3,6 +3,7 @@
  * control and the agent's tool both call it. Plain functions of the song (they import @holo/session,
  * and the score's tempo steps), so they run in the browser, on the host and in the `holo` command alike.
  */
+export * from './automation.ts';
 export * from './chords.ts';
 export * from './drum-hits.ts';
 export * from './freeze.ts';

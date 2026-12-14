@@ -8,8 +8,8 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, normalize, sep } from 'node:path';
-import { fileSha, pieceFile, writePiece } from '@holo/agent/creation-files';
-import { audioFolder, manifestFile, type PinnedEngine, slug } from '@holo/music';
+import { fileSha, freePiece, pieceFile, writePiece } from '@holo/agent/creation-files';
+import { audioFolder, manifestFile, type PinnedEngine } from '@holo/music';
 import { type Project, parseProject } from '@holo/session';
 
 export { sessionText, withoutFrozen } from '@holo/agent/creation-files';
@@ -56,22 +56,8 @@ interface Found {
 
 const NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
-/**
- * A name for a new piece in a creation (`taken` says which it has): the one asked for, or one from the
- * title not yet taken.
- */
-export function freePiece(title: string, taken: (piece: string) => boolean, songTitle: string, asked?: string): string {
-  const fail = (status: number, message: string) => Object.assign(new Error(message), { statusCode: status });
-  if (asked) {
-    if (!NAME.test(asked)) throw fail(400, `"${asked}" can't be a piece's name: lower case letters, digits, - and _`);
-    if (taken(asked)) throw fail(409, `${title} has a song "${asked}" already`);
-    return asked;
-  }
-  const base = slug(songTitle);
-  let piece = base;
-  for (let n = 2; taken(piece); n++) piece = `${base.slice(0, 60)}-${n}`;
-  return piece;
-}
+// (a new piece's name is worked out where every route writes pieces: creation-files.ts)
+export { freePiece };
 
 export class Creations {
   private readonly dir: string | null;

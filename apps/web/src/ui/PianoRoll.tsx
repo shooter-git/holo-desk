@@ -21,9 +21,6 @@ import {
   quantize,
   type Region,
   scaleAt,
-  ticksPerBar,
-  ticksPerBeat,
-  tickToBarBeat,
 } from '@holo/session';
 import { Eraser, MousePointer2, Pencil, ZoomIn, ZoomOut } from 'lucide-react';
 import {
@@ -60,6 +57,7 @@ import {
 import { store, useApp } from '../app/store.ts';
 import { engine } from '../audio/engine.ts';
 import { midi } from '../audio/midi.ts';
+import { barAt, barsIn, gridLines, snapTick, zoomSnap } from './bars.ts';
 import { cycleRgb } from './cycle-colors.ts';
 import { alpha, movePlayhead, prepare, roundRect, useFrame, useMedia, useSize, velocityColor } from './frame.ts';
 import {
@@ -76,10 +74,11 @@ import { keyShort } from './key-short.ts';
 import { drawKeys, drawLanes } from './keys.ts';
 import { type MenuEntry, openMenu, openMenuAt } from './menu.tsx';
 import { QuantizeButton, QuantizePanel, quantizeHint } from './Quantize.tsx';
+import { drawRulerMarks } from './ruler.ts';
 import { useLibraryPacks } from './track-icons.tsx';
 import { UndoRedo } from './UndoRedo.tsx';
 import { TrackChip, UprightBar } from './UprightBar.tsx';
-import { DOUBLE_TAP_MS, gridStep, TouchPan, Viewport, WHEEL_ZOOM, ZOOM } from './view.ts';
+import { DOUBLE_TAP_MS, TouchPan, Viewport, WHEEL_ZOOM, ZOOM } from './view.ts';
 
 export const rollView = new Viewport(store.get().pianoZoom);
 
@@ -374,9 +373,6 @@ export function PianoRoll() {
     const w = size.w;
     const h = size.h;
     const v = rollView;
-    const m = p.meter[0] ?? { tick: 0, num: 4, den: 4 };
-    const beat = ticksPerBeat(m);
-    const bar = ticksPerBar(m);
     const pv = preview.current;
 
     const ctx = prepare(notesCanvas.current, w, h, true);
@@ -414,13 +410,13 @@ export function PianoRoll() {
         ctx.fillRect(x0, 0, 1, h);
         ctx.fillRect(x1 - 1, 0, 1, h);
       }
-      const step = Math.max(gridTicks, gridStep(v.pxPerTick, 9, beat, bar));
-      for (let t = Math.floor(v.x / step) * step; t < v.xToTick(w); t += step) {
-        const x = Math.round(v.tickToX(t)) + 0.5;
+      // (each bar in its own time signature)
+      for (const line of gridLines(p.meter, v.x, v.xToTick(w), v.pxPerTick, 9, gridTicks)) {
+        const x = Math.round(v.tickToX(line.tick)) + 0.5;
         ctx.fillStyle =
-          t % bar === 0
+          line.kind === 'bar'
             ? 'rgba(255,255,255,0.12)'
-            : t % beat === 0
+            : line.kind === 'beat'
               ? 'rgba(255,255,255,0.055)'
               : 'rgba(255,255,255,0.025)';
         ctx.fillRect(x, 0, 1, h);
@@ -580,20 +576,7 @@ export function PianoRoll() {
       rctx.fillStyle = '#1b1e23';
       rctx.fillRect(0, 0, rulerSize.w, rulerSize.h);
       rctx.font = '600 10.5px Inter Variable, system-ui, sans-serif';
-      const step = gridStep(v.pxPerTick, 7, beat, bar);
-      // labels on beats at the finest (a label between beats would repeat its beat's number)
-      const labels = Math.max(beat, gridStep(v.pxPerTick, 40, beat, bar));
-      for (let t = Math.floor(v.x / step) * step; t < v.xToTick(rulerSize.w); t += step) {
-        const x = Math.round(v.tickToX(t)) + 0.5;
-        const isBar = t % bar === 0;
-        rctx.fillStyle = isBar ? '#7d8796' : '#454c57';
-        rctx.fillRect(x, isBar ? rulerSize.h - 11 : rulerSize.h - 5, 1, isBar ? 11 : 5);
-        if (t % labels === 0) {
-          const bb = tickToBarBeat(p.meter, t);
-          rctx.fillStyle = isBar ? '#c3cad4' : '#7d8796';
-          rctx.fillText(isBar ? String(bb.bar) : `${bb.bar}.${bb.beat}`, x + 3, rulerSize.h - 4);
-        }
-      }
+      drawRulerMarks(rctx, p.meter, v, rulerSize.w, rulerSize.h);
       rctx.fillStyle = '#0b0d10';
       rctx.fillRect(0, rulerSize.h - 1, rulerSize.w, 1);
     }
@@ -601,7 +584,6 @@ export function PianoRoll() {
 
   const drawLane = (p: Project) => {
     const v = rollView;
-    const bar = ticksPerBar(p.meter[0] ?? { tick: 0, num: 4, den: 4 });
     const pv = preview.current;
     const lctx = prepare(laneCanvas.current, laneSize.w, laneSize.h, true);
     if (!lctx || !track) return;
@@ -715,9 +697,7 @@ export function PianoRoll() {
     }
     // grid in the lane
     lctx.fillStyle = 'rgba(255,255,255,0.07)';
-    for (let t = Math.floor(v.x / bar) * bar; t < v.xToTick(lw); t += bar) {
-      lctx.fillRect(Math.round(v.tickToX(t)) + 0.5, 0, 1, lh);
-    }
+    for (const b of barsIn(p.meter, v.x, v.xToTick(lw))) lctx.fillRect(Math.round(v.tickToX(b.tick)) + 0.5, 0, 1, lh);
   };
 
   // the zoom is kept for the next launch, once the wheel or the fingers settle
@@ -855,10 +835,9 @@ export function PianoRoll() {
   const regionFor = (tick: number): { region: Region; created: boolean } => {
     const inside = track.regions.find((r) => tick >= r.start && tick < r.start + r.length);
     if (inside) return { region: inside, created: false };
-    const m = project.meter[0] ?? { tick: 0, num: 4, den: 4 };
-    const bar = ticksPerBar(m);
-    const start = Math.floor(tick / bar) * bar;
-    return { region: newRegion(start, bar, ''), created: true };
+    // (the bar it's in, in its own time signature)
+    const bar = barAt(project.meter, Math.max(0, tick));
+    return { region: newRegion(bar.tick, bar.length, ''), created: true };
   };
 
   /** The menu for a note (and the selection it belongs to): what the keyboard does, by name. */
@@ -1370,9 +1349,10 @@ export function PianoRoll() {
         onPointerDown={(e) => {
           if (e.button !== 0) return;
           const rect = e.currentTarget.getBoundingClientRect();
-          const m = project.meter[0] ?? { tick: 0, num: 4, den: 4 };
-          const playheadAt = (px: number) =>
-            locate(quantize(rollView.xToTick(px), gridStep(rollView.pxPerTick, 14, ticksPerBeat(m), ticksPerBar(m))));
+          const playheadAt = (px: number) => {
+            const tick = rollView.xToTick(px);
+            locate(snapTick(project.meter, tick, zoomSnap(project.meter, tick, rollView.pxPerTick, 14)));
+          };
           menuAt.current = null;
           playheadAt(e.clientX - rect.left);
           start(e, { threshold: 0, onMove: (ev) => playheadAt(ev.clientX - rect.left) });

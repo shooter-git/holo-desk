@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { createServer, type Message, PROTOCOL_VERSIONS } from '@holo/agent';
 import { applyOps, describeProject, newProject, newRegion, newTrack, type Op, type Project } from '@holo/session';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { type Creation, holoMcp, type McpOptions, readCreation } from '../src/mcp.ts';
+import { type Creation, creationAt, holoMcp, type McpOptions } from '../src/mcp.ts';
 
 const BAR = 3840;
 
@@ -20,6 +20,8 @@ const BAR = 3840;
 interface Song {
   project: Project;
   creation: string | null;
+  /** The creation's id, as the host knows it (none: a song from before ids). */
+  creationId?: string | null;
   piece: string | null;
   modified: string;
 }
@@ -36,21 +38,31 @@ let http: HttpServer;
 let base = '';
 const work = mkdtempSync(join(tmpdir(), 'holo-mcp-cli-'));
 
-function song(id: string, title: string, creation: string | null, piece: string | null, modified: string): Song {
+function song(
+  id: string,
+  title: string,
+  creation: string | null,
+  piece: string | null,
+  modified: string,
+  creationId: string | null = null,
+): Song {
   const p = { ...newProject(title), id };
   const keys = { ...newTrack('Keys', { type: 'synth', preset: 'Soft Keys' }), id: `trk_${id}` };
   keys.regions = [{ ...newRegion(0, BAR, 'A'), id: `rgn_${id}`, notes: [{ t: 0, d: 960, p: 60, v: 90 }] }];
   p.tracks = [keys];
-  return { project: p, creation, piece, modified };
+  return { project: p, creation, piece, modified, creationId };
 }
 
 function reset() {
   songs.clear();
   for (const s of [
     song('prj_mine', 'My Song', null, null, '2026-12-14T10:00:00Z'),
-    song('prj_forest', 'Forest', 'game', 'forest', '2026-12-13T10:00:00Z'),
-    song('prj_desert', 'Desert', 'other', 'desert', '2026-12-12T10:00:00Z'),
+    song('prj_forest', 'Forest', 'game', 'forest', '2026-12-13T10:00:00Z', 'exp_game'),
+    song('prj_desert', 'Desert', 'other', 'desert', '2026-12-12T10:00:00Z', 'exp_other'),
+    // (a song of the game from before ids: the host knows its creation by name alone)
     song('prj_combat', 'Combat', 'game', 'combat', '2026-12-11T10:00:00Z'),
+    // (another game of the same name, on another computer)
+    song('prj_twin', 'Twin', 'game', 'twin', '2026-12-10T10:00:00Z', 'exp_twin'),
   ])
     songs.set(s.project.id, s);
   seen.length = 0;
@@ -66,6 +78,7 @@ const row = (s: Song) => ({
   modified: s.modified,
   creation: s.creation,
   piece: s.piece,
+  creationId: s.creationId ?? null,
 });
 
 const mix = {
@@ -227,9 +240,16 @@ function experience(dir: string, name = 'game', inHolo = false): Creation {
   mkdirSync(inHolo ? join(root, '.holo') : root, { recursive: true });
   writeFileSync(
     join(root, inHolo ? '.holo/holo.creation.json' : 'holo.creation.json'),
-    JSON.stringify({ format: 'holo-creation', version: 1, name, title: 'The Game', sessions: 'music/sessions' }),
+    JSON.stringify({
+      format: 'holo-creation',
+      version: 1,
+      id: `exp_${name}`,
+      name,
+      title: 'The Game',
+      sessions: 'music/sessions',
+    }),
   );
-  return readCreation(root);
+  return creationAt(root);
 }
 
 // ---- the protocol ----
@@ -351,9 +371,9 @@ describe('holo mcp: which song the tools are on', () => {
     expect(open).toBe('prj_combat');
     expect(await c.say('song_show')).toContain('"Combat"');
     const made = await c.say('song_new', { title: 'Rain' });
-    expect(made).toMatch(/^Made "Rain" \[prj_new4\]; the tools work on it\. It is open in the studio\.$/);
+    expect(made).toMatch(/^Made "Rain" \[prj_new5\]; the tools work on it\. It is open in the studio\.$/);
     expect(await c.say('song_show')).toContain('"Rain"');
-    expect(open).toBe('prj_new4');
+    expect(open).toBe('prj_new5');
     // two songs a title could be: it asks which
     expect((await c.tool('song_use', { song: 'Nope' })).isError).toBe(true);
   });
@@ -384,14 +404,15 @@ describe('holo mcp --creation: only the creation’s songs and folder', () => {
   let game: Creation;
   beforeAll(() => {
     game = experience('game-folder');
+    experience('old-game');
   });
 
   it('reads the creation from its manifest, at the root or in .holo/', () => {
     expect(game).toMatchObject({ name: 'game', title: 'The Game' });
     expect(experience('private-folder', 'quiet', true)).toMatchObject({ name: 'quiet' });
-    expect(() => readCreation(join(work, 'nowhere'))).toThrow(/no folder/);
+    expect(() => creationAt(join(work, 'nowhere'))).toThrow(/no folder/);
     mkdirSync(join(work, 'empty'), { recursive: true });
-    expect(() => readCreation(join(work, 'empty'))).toThrow(/has no holo\.creation\.json/);
+    expect(() => creationAt(join(work, 'empty'))).toThrow(/has no holo\.creation\.json/);
   });
 
   it('lists only its songs, and starts on the newest of them, whatever the studio has open', async () => {
@@ -410,7 +431,7 @@ describe('holo mcp --creation: only the creation’s songs and folder', () => {
 
   it("can't use, open, read or change a song of another creation, or one of your own", async () => {
     const c = client({ creation: game });
-    for (const song of ['prj_mine', 'My Song', 'prj_desert', 'Desert']) {
+    for (const song of ['prj_mine', 'My Song', 'prj_desert', 'Desert', 'prj_twin', 'Twin']) {
       const used = await c.tool('song_use', { song });
       expect(used.isError, song).toBe(true);
       expect(used.content[0]?.text).toBe(`No song "${song}" among The Game's songs: songs_list lists them`);
@@ -436,6 +457,7 @@ describe('holo mcp --creation: only the creation’s songs and folder', () => {
     });
     const listed = (await c.ask('resources/list')).result as { resources: { uri: string }[] };
     expect(listed.resources.map((r) => r.uri)).toEqual([
+      'holo://creation/manifest',
       'holo://song/prj_forest/summary',
       'holo://song/prj_forest/score',
       'holo://song/prj_combat/summary',
@@ -443,16 +465,23 @@ describe('holo mcp --creation: only the creation’s songs and folder', () => {
     ]);
   });
 
-  it('makes its new songs for the creation', async () => {
-    const c = client({ creation: game });
-    expect(await c.say('song_new', { title: 'Forest Combat', piece: 'forest_combat' })).toContain(
-      'for The Game, its piece "forest_combat"',
-    );
-    expect(seen.find((s) => s.path === '/api/creations/game/songs')?.body).toEqual({
-      title: 'Forest Combat',
-      piece: 'forest_combat',
-    });
-    expect(await c.say('songs_list')).toContain('"Forest Combat"  (game/forest_combat)');
+  it("knows the game's songs by its id, or by its name for a song from before ids", async () => {
+    const list = await client({ creation: game }).say('songs_list');
+    expect(list).toContain('prj_forest');
+    expect(list).toContain('prj_combat');
+    // another game of the same name isn't this one
+    expect(list).not.toContain('prj_twin');
+    // a game set up before ids is known by its name, as the host knew it then
+    const old = creationAt(join(work, 'old-game'));
+    const names = await client({ creation: { ...old, id: null } }).say('songs_list');
+    expect(names).toContain('prj_twin');
+  });
+
+  it("makes the creation's songs with piece_new, in song_new's place", async () => {
+    const names = (await client({ creation: game }).ask('tools/list')).result as { tools: { name: string }[] };
+    const listed = names.tools.map((t) => t.name);
+    expect(listed).not.toContain('song_new');
+    expect(listed).toEqual(expect.arrayContaining(['piece_new', 'piece_send', 'creation_build']));
   });
 
   it('reaches every song with --all-songs', async () => {

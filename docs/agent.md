@@ -65,31 +65,36 @@ holo mcp --print-config claude|codex|cursor|desktop [--creation .] [--shared]
   answers 501 to (`compare`, `listen`, `scan_show`, `attachment_get`, `look`, `ask_permission`,
   `hand_off`, `version`, `finish`), plus the terminal's own: `songs_list`, `song_use` (the song the tools
   work on), `song_open` (open it in the studio for the user to hear), `song_new` and `stems` (what
-  `holo stems` does). `song_set` has no new song from a request there: `song_new` makes one. Where a tool
+  `holo stems` does); with `--creation`, the creation's own (below), `piece_new` in `song_new`'s place.
+  `song_set` has no new song from a request there: `song_new` makes one. Where a tool
   takes an attachment (`import`, `measure`, `analyze_played`), it takes a file's path on the computer
   `holo mcp` runs on. `packages/cli/src/mcp-tools.ts` puts each tool in its groups, or says why it's
   left out; its test fails when one of the agent's tools has no line there.
 - **`--tools`.** `all` (the default) is every tool, more than some apps take from all their servers
   together. `compose` (notes, tracks, chords, the timeline, steps, stacks, the loop), `mix` (plugins,
-  automation, the finish, measuring, stems), `score` (the score and its parts, scans) and `creation` each
-  have fewer than 40, the song tools in every one.
+  automation, the finish, measuring, stems), `score` (the score and its parts, scans) and `creation` (the
+  creation's own) each have fewer than 40, the song tools in every one. With `--creation`, `compose` has
+  `piece_new`, `piece_send`, `piece_pull`, `creation_build` and `creation_status` too, and every group
+  `piece_send` and `creation_status`.
 - **`--read-only`.** Only the tools that change nothing (those that only read, and `song_use`).
 - **Which song.** `--song`, else the one open in the studio, else the newest, as `holo` chooses; once
   `song_use`, `song_open` or `song_new` chooses one, every call after is on it. `transport` and
   `audition` play the open studio's song, so they ask for `song_open` first when it has another.
 - **`--creation DIR`.** An experience's folder (its `holo.creation.json`, or `.holo/holo.creation.json`).
-  Every tool then reaches only that experience's songs (those the host files under its name), the song
-  tools and resources included, and files only inside the folder: a path outside it, `..` or a link
-  leading out is refused. Without `--creation`, `holo mcp` writes no file at all. A coding agent that
-  also reads the web can't reach the user's other songs or files through it. `--all-songs` opts out of
-  the songs' part, on purpose. `song_new` makes the experience's songs, as `holo new --for` does.
+  Every tool then reaches only that experience's songs (those the host knows by its id; a song from
+  before ids, by its name), the song tools and resources included, and files only inside the folder: a
+  path outside it, `..` or a link leading out is refused. Without `--creation`, `holo mcp` writes no file
+  at all. A coding agent that also reads the web can't reach the user's other songs or files through it.
+  `--all-songs` opts out of the songs' part, on purpose.
 - **Long calls.** When the app sends a `progressToken`, a measurement still under way, a freeze still
-  rendering and `stems` are waited for (up to 3 minutes a call), with `notifications/progress` as they go.
+  rendering, `stems` and `creation_build` are waited for (up to 3 minutes a call), with
+  `notifications/progress` as they go.
   Without one, a call answers as the tool does ("still measuring: call again"), within about 40 s: some
   apps end a call at 60 s. The same call again joins the same job.
 - **Resources.** `holo://song/<id>/summary` (the song described, as `song_show` says it) and
   `holo://song/<id>/score` (its score text, as `score_show` prints it), read-only: a creation's songs,
-  or the tools' song, and any song the tools reach by its id.
+  or the tools' song, and any song the tools reach by its id. With `--creation`, `holo://creation/manifest`
+  too (its `holo.creation.json`).
 - **Who changed it.** Each change is one undo step in the open studio, or saved to the song, by the app's
   name from `initialize` (`clientInfo`: "Claude Code", "Codex", "Cursor", or its own) in place of "AI",
   so the song's history says who did what. `HOLO_AUTHOR`, when set, is the name whatever the app.
@@ -103,10 +108,42 @@ holo mcp --print-config claude|codex|cursor|desktop [--creation .] [--shared]
   `.codex/config.toml`, `.cursor/mcp.json`) that names no address or path: each person's `HOLO_URL`
   comes from their own environment.
 
-Next (#547): the creation's own tools (`creation_status`, `creation_check`, `piece_new`, `piece_send`,
-`piece_pull`, `piece_rename`, `piece_remove`, `creation_build`, `creation_pull`) join the `creation`
-group, working in the `--creation` folder on the computer `holo mcp` runs on, with #548's layout and rules,
-and a `holo://creation/manifest` resource.
+### A creation's own tools
+
+With `--creation DIR`, `holo mcp` works on the experience's music in its folder, on the computer it runs
+on, whichever HO[LO] the songs are in: the HO[LO] can be on another computer, with nothing of the game on
+its disk (`packages/cli/src/mcp-creation.ts`). [A game's music, made with a coding agent](games-with-mcp.md)
+walks through it.
+
+- **`piece_new`, `piece_send`, `piece_pull`, `piece_rename`, `piece_remove`.** They write and read the
+  folder here with the code every route uses: `musicSend` (`packages/cli/src/music-send.ts`, as `holo
+  runner` and `holo link` run it, writing with `@holo/agent/creation-files`), so the guards (a private
+  project's sources never let out), the check against the piece's file as the song last had it ("which to
+  keep"), the version guard (a studio older than the game's engine can't send into it), recordings by
+  their ids and one commit per action in `.holo/` hold as on every route. A commit says who: "send
+  forest_explore, from Codex". `piece_pull` uploads a piece's recordings keeping their ids
+  (`POST /api/projects/:id/files?id=&sha256=`, as a link does), those the song has already not again, also
+  into another HO[LO]. `piece_new` makes the song in the studio (the studio's own new song, given its
+  origin), then its file at once. Removing needs `"confirm": true`.
+- **The studio's record stays in step.** After each, `PUT /api/projects/:id/creation` records the
+  creation's id and the sha256 of the piece's file as the song now has it (what a Send is checked against;
+  `GET` reads it, with the song's recordings by hash). So a Send from a studio afterwards, or through a
+  link, finds the file as the song left it, and says "changed" only when it did.
+- **With a link running for the same game.** `holo mcp` writes the folder itself all the same: it is on
+  the game's computer, where the link would write it with the same code, so the files and commits are the
+  same, and it needs no link connected or approved. The link sees the new version at its next look (every
+  15 s) and offers it to the studio.
+- **`creation_status`** (the engine and how it stands to the studio's, the Node.js it builds with and
+  whether it's here, each piece and whether its song in HO[LO] is in step, what isn't built), **`creation_check`**
+  (`holo experience check`), **`creation_pull`** (`holo experience pull`: forward only, and which pieces
+  changed) and **`creation_build`**.
+- **`creation_build`** runs only the project's pinned engine's own build, `node <engine.file> build`,
+  after checking that file is the one the manifest pins (its sha256). It runs with exactly the Node.js the
+  engine pins: this one, or one nvm, fnm or volta installed (`packages/cli/src/pinned-node.ts`); without
+  it, it says how to install it, and builds with this computer's only with `"any_node": true`. A call again
+  while it builds waits for the same build.
+- Nothing is written outside the folder (the build's sample cache aside, which is the pinned engine's own,
+  as `npm run music` keeps it).
 
 ## Rules
 
@@ -1901,7 +1938,7 @@ change may also post a line under the bar (`…/progress`).
 | `chords` | change | The song's chord symbols (the Chords lane's and the Score's: written, not played): list them, set or remove one at a bar and beat, or write several. |
 | `cycle` | change | Set the cycle, or turn it off. |
 | `looping` | change | Make the song a loop (a game's or an app's music), or an ordinary song again. |
-| `ops_apply` | change | Raw session ops for what no other tool covers; removals, and `arrange` deletes and moves, only with `confirm`. An op whose patch names a field it doesn't take is refused with the one that does (a bus's sends are `updateChannel`'s, not `updateBus`'s). `moveBus` and `orderBuses` set where the mixer shows the buses (`song_show` lists them in that order, each a group or a return). |
+| `ops_apply` | change | Raw session ops for what no other tool covers; removals, and `arrange` deletes and moves, only with `confirm`. An op whose patch names a field it doesn't take is refused with the one that does (a bus's sends are `updateChannel`'s, not `updateBus`'s). `moveBus` and `orderBuses` set where the mixer shows the buses (`song_show` lists them in that order, each a group or a return). `setProject`'s `midiMap` is the song's MIDI controls, all of them (`song_show` lists them); the studio's own mappings are each device's settings, which neither the agent nor `holo` reaches. |
 | `timeline` | change | Insert, delete, copy, move or repeat whole bars across every track (one `arrange` op); delete and move only with `confirm`. `sections` lists the song's sections (each from a marker to the next, as the Arrangement lane shows them), and delete, copy, move and repeat take one by name (`section`), with `at` a bar or `before`/`after` another section. |
 | `notes_show` | see | A track's notes, bar by bar, and after them which are outside the song's key. |
 | `notes_write` | change | Write notes from a position, in the compact notation (`[pizz]` … `[arco]` put the notes between on the track's articulation of that kind; `notes_show` prints a note's as `art=`). |
@@ -1917,7 +1954,7 @@ change may also post a line under the bar (`…/progress`).
 | `instruments` | see | What can play a track: the synths and the installed packs' instruments. |
 | `plugins` | see | The stock plugins (which can take a side chain, which have presets, which show readings in their windows: all but the Tuner and the Analyzer change the sound), and one's parameters, presets and text settings; for a Convolution Reverb or a Shimmer, the installed packs' impulse responses (its "From a file…" list: `fx` checks an `ir` against it and puts Space on "From a file" with one). Parameters kept off a plugin's face and its lanes (`hidden`: an exact sound's values, such as a Studio EQ cut's own sections) are listed as such; `fx` shows one only where a song gives it something other than its default. |
 | `fx` | change | Show, add, set, move (reorder) or remove plugins on a track, a bus or the master; `hits` is a Drum Replacer's Hits to MIDI (its hits, found on the host from the track's recordings, as its piece's notes on a new track that plays its kit, made by the studio's own code in `@holo/agent/edits`); a plugin with a key and scale is added in the song's key (an audio effect's automation follows its key changes). `preset` applies one of a plugin's presets by name, `sidechain` names the track or bus it listens to (or `none`), `settings` its text settings (an impulse response file, a Drum Replacer's kit). |
-| `automate` | change | List what can move on a channel, show a lane, write, clear, turn off or read (back on) a lane; a plugin's parameter by type (`eq.hsGain`), position (`eq#2.hsGain`) or id (`fx_….hsGain`) (not a hidden one: those have no lane). |
+| `automate` | change | List what can move on a channel, show a lane, write, clear, turn off or read (back on) a lane; a plugin's parameter by type (`eq.hsGain`), position (`eq#2.hsGain`) or id (`fx_….hsGain`) (not a hidden one: those have no lane). `mode` sets a lane's mode (off, read, touch, latch, write), or every lane's on the target without `param`; `thin` keeps only the points that hold the shape (the studio's own thinning of a recorded pass), and action `replace` writes the points over their stretch only, joining the lane at each edge. Recording itself is a person's performance in the studio, so the agent has none. |
 | `finish_master` | change | How bounces and renders are mastered. |
 | `score_show` | see | The song as score text; with `check`, what a player would stumble on. |
 | `score_parts` | see | The parts' staves, clefs and transpositions. |

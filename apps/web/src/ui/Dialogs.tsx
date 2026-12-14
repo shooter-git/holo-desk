@@ -40,6 +40,7 @@ import { HeavySongDialog } from './HeavySong.tsx';
 import { LinkedMusic } from './LinkedMusic.tsx';
 import { LookPicker } from './LookPicker.tsx';
 import { MetronomeSettings } from './Metronome.tsx';
+import { MidiControls } from './MidiControls.tsx';
 import { OtherDevices } from './OtherDevices.tsx';
 import { QrCode } from './QrCode.tsx';
 import { SendConflictDialog } from './SendConflict.tsx';
@@ -1097,6 +1098,7 @@ function MidiSettings() {
           and channel in the Inspector.
         </span>
       </section>
+      <MidiControls />
       <NetworkMidiPanel />
     </>
   );

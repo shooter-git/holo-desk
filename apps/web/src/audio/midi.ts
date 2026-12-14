@@ -49,6 +49,13 @@ export class MidiHub {
   private extra = new Map<string, PortInfo>();
   private delays = new Float32Array(64).fill(Number.NaN);
   private delayAt = 0;
+  /**
+   * MIDI learn (app/midi-learn.ts): handed every message first, it moves what a control is mapped to;
+   * true when the message is used up (not played, not recorded).
+   */
+  private mapper: ((port: string, status: number, d1: number, d2: number) => boolean) | null = null;
+  /** The messages the mapped controls use up, for HO[LO] Engine to leave unplayed too. */
+  private taken: LiveRoutes['taken'] = [];
 
   /** How long USB MIDI waited for the page, over the last notes (ms). */
   handling(): { median: number; worst: number; count: number } | null {
@@ -136,7 +143,17 @@ export class MidiHub {
   setRoutes(routes: LiveRoutes): void {
     this.routes = routes;
     this.routeCache.clear();
-    companion.setRoutes(routes);
+    companion.setRoutes(this.taken?.length ? { ...routes, taken: this.taken } : routes);
+  }
+
+  /** MIDI learn's handler, and the messages its controls use up. */
+  setMapper(fn: ((port: string, status: number, d1: number, d2: number) => boolean) | null): void {
+    this.mapper = fn;
+  }
+  setTaken(taken: NonNullable<LiveRoutes['taken']>): void {
+    if (JSON.stringify(taken) === JSON.stringify(this.taken)) return;
+    this.taken = taken;
+    this.setRoutes(this.routes);
   }
 
   /**
@@ -185,6 +202,8 @@ export class MidiHub {
       const port = this.nativePorts.find((p) => p.slot === slot)?.name;
       if (port === undefined) continue;
       this.lastActivity.set(port, now);
+      // (a mapped control's message moves what it's mapped to; HO[LO] Engine left it unplayed)
+      if (this.mapper?.(port, events[i + 1] as number, events[i + 2] as number, events[i + 3] as number)) continue;
       if (!this.eventListeners.size) continue;
       const e: MidiEvent = {
         time: now,
@@ -203,6 +222,12 @@ export class MidiHub {
     if (status >= 0xf0 || status < 0x80) return; // clock, sensing, sysex: not for us
     const d1 = data[1] ?? 0;
     const d2 = data[2] ?? 0;
+    // a mapped control's message moves what it's mapped to (MIDI learn), and is used up unless it's
+    // also to be played
+    if (this.mapper?.(port, status, d1, d2)) {
+      this.lastActivity.set(port, time);
+      return;
+    }
     const channel = (status & 0x0f) + 1;
     const key = `${port}\u0000${channel}`;
     let targets = this.routeCache.get(key);

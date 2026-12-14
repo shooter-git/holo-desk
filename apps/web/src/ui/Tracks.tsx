@@ -80,6 +80,7 @@ import {
   updateChannel,
   updateTrack,
 } from '../app/actions.ts';
+import { MODE_LETTER, MODE_WORDS, setTrackMode, TRACK_MODES, trackMode } from '../app/auto-record.ts';
 import {
   FROZEN_INPUT,
   type FreezeLook,
@@ -144,6 +145,7 @@ import {
   pointAt,
   targetOf,
 } from './automation.ts';
+import { AutoChip, useShown, useTrackMode } from './automation-controls.tsx';
 import { barNumberEvery, evenBars, gridLines, type Snap, snapLength, snapMove, snapSpan, snapTick } from './bars.ts';
 import { CommentMark, commentLine, openTrackComments } from './Comments.tsx';
 import { Fader, formatDb, PanKnob } from './controls.tsx';
@@ -292,17 +294,19 @@ function LaneSelect({ track }: { track: Track }) {
           </option>
         ))}
       </select>
+      <AutoChip track={track} />
       {lane && (
         <button
           type="button"
-          className={`chip${lane.mode === 'read' ? ' on' : ''}`}
-          style={lane.mode === 'read' ? { background: '#ffd166', color: '#1c1505' } : undefined}
+          className={`chip${lane.mode !== 'off' ? ' on' : ''}`}
+          style={lane.mode !== 'off' ? { background: '#ffd166', color: '#1c1505' } : undefined}
           title={
-            lane.mode === 'read'
-              ? 'Read: the automation plays (click to turn it off)'
-              : 'Off: the automation is kept but not played'
+            lane.mode !== 'off'
+              ? 'On: this lane plays (click to turn it off)'
+              : 'Off: this lane is kept but not played (click to turn it on)'
           }
-          aria-pressed={lane.mode === 'read'}
+          aria-label={`${track.name}'s lane on`}
+          aria-pressed={lane.mode !== 'off'}
           onClick={() =>
             apply(
               [
@@ -311,18 +315,25 @@ function LaneSelect({ track }: { track: Track }) {
                   target: track.id,
                   param,
                   points: lane.points,
-                  mode: lane.mode === 'read' ? 'off' : 'read',
+                  // (on again: as the track records, Read where it doesn't)
+                  mode: lane.mode !== 'off' ? 'off' : trackMode(project, track),
                 },
               ],
               'Automation Mode',
             )
           }
         >
-          {lane.mode === 'read' ? 'R' : 'off'}
+          {lane.mode !== 'off' ? 'On' : 'Off'}
         </button>
       )}
     </div>
   );
+}
+
+/** A track's A button on its header, while it records (Touch, Latch, Write): Read needs no reminder. */
+function RecordingChip({ track }: { track: Track }) {
+  const mode = useTrackMode(track);
+  return mode === 'read' ? null : <AutoChip track={track} />;
 }
 
 /** Room under the last track, for the New track button: the list scrolls this far past it, and a fitted top keeps it. */
@@ -518,6 +529,24 @@ export function openTrackMenu(
       // (an inactive track records nothing, nor does a frozen one: it plays its render)
       disabled: !!track.inactive || freeze.kind === 'fresh',
       onSelect: () => updateTrack(track.id, { armed: !track.armed }, 'Arm'),
+    },
+    {
+      label: 'Automation…',
+      hint: s.project ? MODE_LETTER[trackMode(s.project, track)] : undefined,
+      disabled: !!track.inactive,
+      onSelect: () => {
+        const mode = s.project ? trackMode(s.project, track) : 'read';
+        openMenu(
+          x,
+          y,
+          TRACK_MODES.map((m) => ({
+            label: MODE_WORDS[m].split(':')[0] as string,
+            hint: MODE_LETTER[m],
+            checked: m === mode,
+            onSelect: () => setTrackMode(track.id, m, apply),
+          })),
+        );
+      },
     },
     {
       label: track.inactive ? 'Make active' : 'Make inactive',
@@ -1093,6 +1122,7 @@ function StackLevel({ stack }: { stack: Stack }) {
           onBegin={beginLevel}
           onEnd={endLevel}
           onChange={(volume) => level(stack.id, volume)}
+          learn={{ target: `stack:${stack.id}`, param: 'level' }}
         />
       )}
     </div>
@@ -1163,6 +1193,9 @@ function TrackMix({ track }: { track: Track }) {
   const box = useRef<HTMLDivElement>(null);
   const size = useSize(box);
   const set = (patch: Partial<Track['channel']>) => gestureChange([{ op: 'updateChannel', target: track.id, patch }]);
+  // (as the song plays, where their lanes have them; a red ring while they record)
+  const vol = useShown(track.id, track.channel, 'volume', track.channel.volume);
+  const pan = useShown(track.id, track.channel, 'pan', track.channel.pan);
   return (
     <>
       <div className="track-vol" ref={box}>
@@ -1171,7 +1204,9 @@ function TrackMix({ track }: { track: Track }) {
             mini
             meter={track.id}
             length={Math.floor(size.w)}
-            db={track.channel.volume}
+            db={vol.value}
+            ring={vol.recording}
+            learn={{ target: track.id, param: 'volume' }}
             label={`${track.name} volume`}
             onBegin={() => beginGesture('Volume')}
             onEnd={endGesture}
@@ -1182,7 +1217,9 @@ function TrackMix({ track }: { track: Track }) {
       <PanKnob
         bare
         size={20}
-        value={track.channel.pan}
+        value={pan.value}
+        ring={pan.recording}
+        learn={{ target: track.id, param: 'pan' }}
         onBegin={() => beginGesture('Pan')}
         onEnd={endGesture}
         onChange={(pan) => set({ pan })}
@@ -1203,6 +1240,7 @@ function TrackButtons({ track, power = true }: { track: Track; power?: boolean }
     <div className="chips" onPointerDown={(e) => e.stopPropagation()}>
       {power && <PowerChip id={track.id} name={track.name} inactive={off} />}
       <FreezeChip track={track} />
+      <RecordingChip track={track} />
       <button
         type="button"
         className={`chip mute${track.channel.mute ? ' on' : ''}`}

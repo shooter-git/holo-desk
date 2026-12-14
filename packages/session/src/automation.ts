@@ -4,7 +4,7 @@
  * means the same thing everywhere.
  */
 import { pluginDef } from './plugins.ts';
-import type { AutomationLane, Channel, Project } from './types.ts';
+import type { AutomationLane, AutomationMode, Channel, Project } from './types.ts';
 
 export interface AutomationTarget {
   param: string;
@@ -96,3 +96,14 @@ export function automationAt(
 export function findLane(channel: Channel, param: string): AutomationLane | undefined {
   return channel.automation?.find((a) => a.param === param);
 }
+
+/** A mode's name, as the studio shows it: "Off", "Read", "Touch", "Latch", "Write". */
+export function automationModeName(mode: AutomationMode): string {
+  return mode.charAt(0).toUpperCase() + mode.slice(1);
+}
+
+/** Whether a lane in this mode plays (all but Off: Touch, Latch and Write play as Read). */
+export const lanePlays = (mode: AutomationMode): boolean => mode !== 'off';
+
+/** Whether a hand on the control records over a lane in this mode, as the song plays in the studio. */
+export const laneRecords = (mode: AutomationMode): boolean => mode === 'touch' || mode === 'latch' || mode === 'write';

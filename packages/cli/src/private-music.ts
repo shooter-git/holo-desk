@@ -475,7 +475,9 @@ export function privateProblems(root: string): { problems: string[]; notes: stri
   if (existsSync(exp.out)) {
     for (const f of readdirSync(exp.out)) {
       const piece = f.replace(/\.(wav|cues\.json)$/, '');
-      const ours = (f.endsWith('.wav') || f.endsWith('.cues.json')) && NAME.test(piece);
+      // (a song's WAV and cues, and its layers: <piece>.<layer>.wav)
+      const layer = /^([a-z0-9][a-z0-9_-]{0,63})\.[a-z0-9][a-z0-9-]*\.wav$/.exec(f);
+      const ours = ((f.endsWith('.wav') || f.endsWith('.cues.json')) && NAME.test(piece)) || !!layer;
       const sidecar = /\.(import|meta)$/.test(f);
       if (!ours && !sidecar && f !== README && !f.startsWith('.'))
         notes.push(`${relative(root, exp.out)}/${f} isn't the build's: check it belongs there`);
@@ -493,6 +495,79 @@ export function privateProblems(root: string): { problems: string[]; notes: stri
     }
   }
   return { problems, notes };
+}
+
+/**
+ * `holo experience pull`: the remote's new music in .holo/, moving forward only (when both sides have
+ * new music it stops and changes nothing), and which songs changed. 0 when it's up to date after.
+ */
+export function pullMusic(root: string, log: Log): number {
+  const holo = holoRepo(root);
+  if (!holo) throw new Error(`${root} has no ${PRIVATE_DIR}/ history`);
+  if (git(holo, ['status', '--porcelain']).out)
+    throw new Error(`${PRIVATE_DIR}/ has changes not committed: commit them (or send again) before pulling`);
+  const before = git(holo, ['rev-parse', 'HEAD']).out;
+  const f = git(holo, ['fetch', '-q']);
+  if (!f.ok) throw new Error(`Couldn't fetch: ${f.err}`);
+  const m = git(holo, ['merge', '--ff-only', '-q', '@{u}']);
+  if (!m.ok) {
+    log(
+      "Both this computer and the remote have new music, so it can't simply move forward: merge them in " +
+        `${holo} with git (git merge @{u}, then resolve each song), or keep one side. Nothing was changed.`,
+    );
+    return 1;
+  }
+  const manifest = readManifest(root);
+  if (manifest.lfs) git(holo, ['lfs', 'pull']);
+  const after = git(holo, ['rev-parse', 'HEAD']).out;
+  if (after === before) {
+    log('Already up to date.');
+    return 0;
+  }
+  // a push that waited for this pull can go on
+  rmSync(pausedFile(holo), { force: true });
+  const pieces = changedPieces(holo, before, after);
+  log(`Brought in ${git(holo, ['rev-list', '--count', `${before}..${after}`]).out} commit(s).`);
+  if (pieces.length)
+    log(`Songs that changed: ${pieces.join(', ')}. Open them again in the studio: holo pull ${manifest.name} PIECE`);
+  return 0;
+}
+
+/** A piece's song file, its recordings and its built music, where a project keeps them. */
+function pieceFiles(root: string, piece: string) {
+  const exp = openExperience(root);
+  const src = join(exp.sessions, `${piece}.holo.json`);
+  if (!existsSync(src)) throw new Error(`No song ${piece} in ${relative(root, exp.sessions)}`);
+  return {
+    exp,
+    src,
+    audio: join(exp.sessions, `${piece}.audio`),
+    built: [join(exp.out, `${piece}.wav`), join(exp.out, `${piece}.cues.json`)],
+  };
+}
+
+/** A piece renamed in its project (its song, recordings and built music), as one commit. */
+export function renamePiece(root: string, piece: string, to: string | undefined, log: Log): string | null {
+  const { exp, src, audio, built } = pieceFiles(root, piece);
+  if (!to || !NAME.test(to)) throw new Error('A piece is named with lower case letters, digits, - and _');
+  if (existsSync(join(exp.sessions, `${to}.holo.json`))) throw new Error(`There's a song ${to} already`);
+  renameSync(src, join(exp.sessions, `${to}.holo.json`));
+  if (existsSync(audio)) renameSync(audio, join(exp.sessions, `${to}.audio`));
+  for (const f of built) if (existsSync(f)) renameSync(f, f.replace(`${sep}${piece}.`, `${sep}${to}.`));
+  const sha = commitMusic(root, `rename ${piece} to ${to}`, log);
+  log(`Renamed ${piece} to ${to}${sha ? ` (${sha.slice(0, 7)})` : ''}.`);
+  return sha;
+}
+
+/** A piece removed from its project (its song, recordings and built music), as one commit. */
+export function removePiece(root: string, piece: string, log: Log): string | null {
+  const { src, audio, built } = pieceFiles(root, piece);
+  rmSync(src);
+  rmSync(audio, { recursive: true, force: true });
+  for (const f of built) rmSync(f, { force: true });
+  const sha = commitMusic(root, `remove ${piece}`, log);
+  log(`Removed ${piece}${sha ? ` (${sha.slice(0, 7)})` : ''}.`);
+  return sha;
 }
 
 /** `holo experience …`: a private project's music and its history. */
@@ -539,40 +614,8 @@ export async function experienceCommand(
       const root = findRoot(at);
       return push(root, log) ? 0 : 1;
     }
-    case 'pull': {
-      const root = findRoot(at);
-      const holo = holoRepo(root);
-      if (!holo) throw new Error(`${root} has no ${PRIVATE_DIR}/ history`);
-      if (git(holo, ['status', '--porcelain']).out)
-        throw new Error(`${PRIVATE_DIR}/ has changes not committed: commit them (or send again) before pulling`);
-      const before = git(holo, ['rev-parse', 'HEAD']).out;
-      const f = git(holo, ['fetch', '-q']);
-      if (!f.ok) throw new Error(`Couldn't fetch: ${f.err}`);
-      const m = git(holo, ['merge', '--ff-only', '-q', '@{u}']);
-      if (!m.ok) {
-        log(
-          "Both this computer and the remote have new music, so it can't simply move forward: merge them in " +
-            `${holo} with git (git merge @{u}, then resolve each song), or keep one side. Nothing was changed.`,
-        );
-        return 1;
-      }
-      const manifest = readManifest(root);
-      if (manifest.lfs) git(holo, ['lfs', 'pull']);
-      const after = git(holo, ['rev-parse', 'HEAD']).out;
-      if (after === before) {
-        log('Already up to date.');
-        return 0;
-      }
-      // a push that waited for this pull can go on
-      rmSync(pausedFile(holo), { force: true });
-      const pieces = changedPieces(holo, before, after);
-      log(`Brought in ${git(holo, ['rev-list', '--count', `${before}..${after}`]).out} commit(s).`);
-      if (pieces.length)
-        log(
-          `Songs that changed: ${pieces.join(', ')}. Open them again in the studio: holo pull ${manifest.name} PIECE`,
-        );
-      return 0;
-    }
+    case 'pull':
+      return pullMusic(findRoot(at), log);
     case 'restore': {
       const root = findRoot(at);
       const [piece] = words;
@@ -596,30 +639,18 @@ export async function experienceCommand(
     case 'rename':
     case 'remove': {
       const root = findRoot(at);
-      const exp = openExperience(root);
+      // (in the order it always said them: a project it can't read, then how to ask, then a missing song)
+      openExperience(root);
       const [piece, to] = words;
       if (!piece || !NAME.test(piece)) throw new Error(`holo experience ${sub} PIECE${sub === 'rename' ? ' NEW' : ''}`);
-      const src = join(exp.sessions, `${piece}.holo.json`);
-      if (!existsSync(src)) throw new Error(`No song ${piece} in ${relative(root, exp.sessions)}`);
-      const audio = join(exp.sessions, `${piece}.audio`);
-      const built = [join(exp.out, `${piece}.wav`), join(exp.out, `${piece}.cues.json`)];
+      pieceFiles(root, piece);
       if (sub === 'remove') {
         if (!has('confirm')) throw new Error(`This removes ${piece}'s song, recordings and built music: add --confirm`);
-        rmSync(src);
-        rmSync(audio, { recursive: true, force: true });
-        for (const f of built) rmSync(f, { force: true });
+        removePiece(root, piece, log);
       } else {
-        if (!to || !NAME.test(to)) throw new Error('A piece is named with lower case letters, digits, - and _');
-        if (existsSync(join(exp.sessions, `${to}.holo.json`))) throw new Error(`There's a song ${to} already`);
-        renameSync(src, join(exp.sessions, `${to}.holo.json`));
-        if (existsSync(audio)) renameSync(audio, join(exp.sessions, `${to}.audio`));
-        for (const f of built) if (existsSync(f)) renameSync(f, f.replace(`${sep}${piece}.`, `${sep}${to}.`));
+        renamePiece(root, piece, to, log);
+        log('A song open in the studio still says its old name: open it again with holo pull.');
       }
-      const sha = commitMusic(root, sub === 'remove' ? `remove ${piece}` : `rename ${piece} to ${to}`, log);
-      log(
-        `${sub === 'remove' ? `Removed ${piece}` : `Renamed ${piece} to ${to}`}${sha ? ` (${sha.slice(0, 7)})` : ''}.`,
-      );
-      if (sub === 'rename') log('A song open in the studio still says its old name: open it again with holo pull.');
       return 0;
     }
     case 'clone': {

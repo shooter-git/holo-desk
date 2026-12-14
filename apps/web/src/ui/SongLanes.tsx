@@ -18,6 +18,7 @@ import { Plus } from 'lucide-react';
 import { type PointerEvent as ReactPointerEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { addSectionAt, addSectionAtPlayhead, apply, locate, playheadTick, setCycle } from '../app/actions.ts';
 import { store, useApp } from '../app/store.ts';
+import { barsIn } from './bars.ts';
 import { alpha, movePlayhead, prepare, roundRect, useFrame, useSize } from './frame.ts';
 import { isMenuPress, LONG_PRESS_MS, useWheel } from './gesture.ts';
 import {
@@ -232,12 +233,12 @@ export function SongLanes({
       const row = rows.row;
       const from = view.xToTick(0);
       const to = view.xToTick(w);
-      // a faint line at each bar, where there's room for them
-      const bar = ticksPerBar(p.meter[0] ?? { tick: 0, num: 4, den: 4 });
+      // a faint line at each bar (each in its own time signature), where there's room for them
+      const bar = ticksPerBar(meterAt(p.meter, Math.max(0, from)));
       if (bar * view.pxPerTick >= 14) {
         ctx.fillStyle = 'rgba(255,255,255,0.05)';
-        for (let t = Math.max(0, Math.floor(from / bar) * bar); t < to; t += bar)
-          ctx.fillRect(Math.round(view.tickToX(t)), top + 3, 1, row - 7);
+        for (const b of barsIn(p.meter, Math.max(0, from), to))
+          ctx.fillRect(Math.round(view.tickToX(b.tick)), top + 3, 1, row - 7);
       }
       for (const c of chordsShown(p.chords, view.pxPerTick)) {
         if (c.tick > to || (c.tick - from) * view.pxPerTick < -chordWidth(c.symbol)) continue;

@@ -469,7 +469,9 @@ Files and creations
                                       HO[LO]'s tools for Codex, Claude Code, Cursor or any MCP app, over stdio
                                       (the app starts it): the agent's tools and songs_list, song_use, song_open,
                                       song_new and stems. --creation: only that experience's songs, and files
-                                      only in its folder; --tools a group, for an app that takes only so many
+                                      only in its folder, with its own tools (piece_new, piece_send, piece_pull,
+                                      creation_build…) working in it here; --tools a group, for an app that
+                                      takes only so many
   holo mcp --print-config claude|codex|cursor|desktop [--creation .] [--shared]
                                       what to add to that app, in its private scope (--shared: a project file
                                       that names no address); HO[LO] writes no app's config itself

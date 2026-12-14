@@ -174,6 +174,10 @@ stages or pushes anything in the project's own repository. `"autoCommit": false`
   *Songs*. `holo send --to my-experience` gives it one of your own songs.
 - Edit it in the studio, or with `holo write`, `holo fx` and the rest. **Send** (or `holo send`) writes
   the song's file: that file is the score the project builds.
+- A coding agent in the project (Claude Code, Codex, Cursor) does the same through `holo mcp --creation .`:
+  it makes, sends, pulls and builds the project's pieces in its folder, on the computer it runs on,
+  whichever HO[LO] the songs are in. [A game's music, made with a coding agent](games-with-mcp.md) walks
+  through it.
 - **A private project's songs are written by `holo runner`** on its computer, never by the server: a
   Send with no runner connected waits, and goes in as soon as one is. Each Send is checked against the
   piece's file as the song last had it: if it changed there since (another studio, the terminal, a

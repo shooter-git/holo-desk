@@ -94,15 +94,27 @@ export const AGENT_TOOL_GROUPS: Readonly<Record<string, readonly McpGroup[] | { 
   finish: { left: "ends a request's turn in the bar" },
 };
 
-/** The terminal's own tools (mcp.ts), which the in-app agent never has: their groups. */
+/**
+ * The terminal's own tools (mcp.ts, mcp-creation.ts), which the in-app agent never has: their groups.
+ * The creation's (creation_… and piece_…) are served only with `--creation`, where piece_new takes
+ * song_new's place.
+ */
 export const TERMINAL_TOOL_GROUPS: Readonly<Record<string, readonly McpGroup[]>> = {
   songs_list: EVERY,
   song_use: EVERY,
   song_open: EVERY,
   song_new: EVERY,
   stems: ['mix'],
-  // (the creation's own tools join the creation group: piece_new, piece_send, piece_pull,
-  // creation_build and the rest, #547's next part)
+  // ---- the creation's ----
+  creation_status: EVERY,
+  creation_check: ['creation'],
+  creation_build: ['compose', 'mix', 'creation'],
+  creation_pull: ['creation'],
+  piece_new: ['compose', 'creation'],
+  piece_send: EVERY,
+  piece_pull: ['compose', 'creation'],
+  piece_rename: ['creation'],
+  piece_remove: ['creation'],
 };
 
 /** Whether `holo mcp` serves one of the agent's tools at all. */

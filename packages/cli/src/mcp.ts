@@ -17,8 +17,8 @@
  * configuration least of all: `--print-config` prints what to add, mcp-config.ts). The in-app agent
  * never has any of this: its server is packages/agent/src/mcp.ts, sealed to its job.
  */
-import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import {
   ApiError,
   type ArgDef,
@@ -37,53 +37,23 @@ import {
   ToolError,
   type ToolResult,
 } from '@holo/agent';
-import { MANIFEST, NAME } from '@holo/music';
 import type { MiddleC, Project } from '@holo/session';
 import { CLIENTS, type Client, holoOnPath, printConfig } from './mcp-config.ts';
+import {
+  belongsTo,
+  type Creation,
+  creationAt,
+  creationTools,
+  type OwnTool,
+  own,
+  type SongRow,
+} from './mcp-creation.ts';
 import { chosen, groupsOf, TOOL_CHOICES, type ToolChoice } from './mcp-tools.ts';
 import { announce, followStems, startStems } from './stems.ts';
 import { type TerminalApi, terminalApi } from './terminal-api.ts';
 
-/** An experience `--creation` names: its folder and its manifest's name (what the host files its songs under). */
-export interface Creation {
-  /** The folder given, as it really is (links followed): files are read and written only inside it. */
-  root: string;
-  /** Its holo.creation.json. */
-  manifest: string;
-  name: string;
-  title: string;
-}
-
-/** The places an experience keeps its manifest: at its root, or in its private `.holo/` (#548). */
-const MANIFEST_PLACES = [MANIFEST, join('.holo', MANIFEST)];
-
-/** The experience in a folder, from its manifest; or why it isn't one. */
-export function readCreation(dir: string): Creation {
-  const given = resolve(dir);
-  if (!existsSync(given) || !statSync(given).isDirectory()) throw new Error(`--creation: no folder ${dir}`);
-  const root = realpathSync(given);
-  const manifest = MANIFEST_PLACES.map((p) => join(root, p)).find((f) => existsSync(f));
-  if (!manifest)
-    throw new Error(`--creation: ${dir} has no ${MANIFEST} (nor .holo/${MANIFEST}): set it up with holo init`);
-  let m: { format?: unknown; name?: unknown; title?: unknown };
-  try {
-    m = JSON.parse(readFileSync(manifest, 'utf8')) as typeof m;
-  } catch (err) {
-    throw new Error(`--creation: ${manifest} isn't JSON (${err instanceof Error ? err.message : String(err)})`);
-  }
-  if (m.format !== 'holo-creation' || typeof m.name !== 'string' || !NAME.test(m.name))
-    throw new Error(`--creation: ${manifest} isn't a HO[LO] creation manifest`);
-  return { root, manifest, name: m.name, title: typeof m.title === 'string' && m.title ? m.title : m.name };
-}
-
-/** A song as the host lists it. */
-export interface SongRow {
-  id: string;
-  title: string;
-  modified: string;
-  creation: string | null;
-  piece: string | null;
-}
+// (an experience's folder, and the songs the host lists: mcp-creation.ts)
+export { type Creation, creationAt, type SongRow };
 
 export interface McpOptions {
   /** Where HO[LO] answers (HOLO_URL). */
@@ -110,8 +80,11 @@ export interface McpOptions {
   every?: number;
 }
 
-/** A long call followed for up to 15 minutes when the client is told its progress. */
-const LONG_WAIT_MS = 15 * 60_000;
+/**
+ * A long call followed for up to 3 minutes when the client is told its progress: within the 240 s that
+ * `--print-config` gives Codex (a call again joins the same job).
+ */
+const LONG_WAIT_MS = 3 * 60_000;
 /** Without progress, as long as a measuring call waits: some apps end a call at 60 s. */
 const SHORT_WAIT_MS = 40_000;
 
@@ -199,16 +172,6 @@ function forHere(t: Tool): Tool {
   };
 }
 
-/** A tool of the terminal's own: listed as any tool, run with the call (its progress, its context). */
-interface OwnTool extends Tool {
-  call(call: ToolCall): Promise<ToolResult>;
-}
-
-const own = (t: Omit<OwnTool, 'run'>): OwnTool => ({
-  ...t,
-  run: () => Promise.reject(new Error(`${t.name} runs only in holo mcp`)),
-});
-
 /** Whether `holo mcp --read-only` serves a tool: those that only read, and switching which song they read. */
 export const readsOnly = (t: Pick<Tool, 'name' | 'kind'>) => t.kind === 'see' || t.name === 'song_use';
 
@@ -239,7 +202,7 @@ export function holoMcp(o: McpOptions): HoloMcp {
     try {
       res = await fetch(`${base}${path}`, {
         ...init,
-        headers: init?.body ? { 'content-type': 'application/json' } : {},
+        headers: init?.headers ?? (init?.body ? { 'content-type': 'application/json' } : {}),
       });
     } catch {
       throw new ApiError(503, `HO[LO] isn't answering at ${base}`);
@@ -258,7 +221,8 @@ export function holoMcp(o: McpOptions): HoloMcp {
   }
 
   const whose = creation ? `${creation.title}'s songs` : 'the songs';
-  const reaches = (r: SongRow) => !creation || r.creation === creation.name;
+  // (a creation's songs by its id; one from before ids, the host knowing none for it, by its name)
+  const reaches = (r: SongRow) => !creation || belongsTo(creation, r);
   /** The songs the tools reach, newest first. */
   const rows = async () => (await get<SongRow[]>('/api/projects')).filter(reaches);
   const openSong = async (): Promise<string | null> =>
@@ -290,7 +254,7 @@ export function holoMcp(o: McpOptions): HoloMcp {
     if (!row)
       throw new ToolError(
         creation
-          ? `${creation.title} has no songs yet: song_new makes one`
+          ? `${creation.title} has no songs yet: piece_new makes one`
           : 'There are no songs yet: song_new makes one',
       );
     return row;
@@ -432,7 +396,7 @@ export function holoMcp(o: McpOptions): HoloMcp {
           text: search
             ? `No song's title has "${args.search}" in it.`
             : creation
-              ? `${creation.title} has no songs yet: song_new makes one.`
+              ? `${creation.title} has no songs yet: piece_new makes one.`
               : 'There are no songs yet: song_new makes one.',
         };
       const most = 100;
@@ -489,43 +453,24 @@ export function holoMcp(o: McpOptions): HoloMcp {
     },
   });
 
+  // (a plain song: with --creation, piece_new makes the creation's)
   const songNew = own({
     name: 'song_new',
     kind: 'change',
-    summary: creation
-      ? `Make a new song for ${creation.title} (title, and "piece": the name its file takes in the creation, from the title when left out), open it in the studio, and work on it with the tools from then on. It starts empty: 120 bpm, 4/4.`
-      : 'Make a new song (its title), open it in the studio, and work on it with the tools from then on. It starts empty: 120 bpm, 4/4.',
+    summary:
+      'Make a new song (its title), open it in the studio, and work on it with the tools from then on. It starts empty: 120 bpm, 4/4.',
     args: [
       { name: 'title', type: 'string', describe: 'Its title, e.g. "Forest at night"', required: true, maxLength: 200 },
-      ...(creation
-        ? [
-            {
-              name: 'piece',
-              type: 'string' as const,
-              describe: 'Its name in the creation: lower case letters, digits, - and _ (from the title when left out)',
-              maxLength: 64,
-            },
-          ]
-        : []),
     ],
     async call({ args }) {
       const title = String(args.title).trim() || 'Untitled';
-      let made: Project;
-      let piece: string | null = null;
-      if (creation) {
-        const r = await get<{ project: Project }>(`/api/creations/${encodeURIComponent(creation.name)}/songs`, {
-          method: 'POST',
-          body: JSON.stringify({ title, ...(typeof args.piece === 'string' ? { piece: args.piece } : {}) }),
-        });
-        made = r.project;
-        piece = made.origin?.piece ?? null;
-      } else made = await get<Project>('/api/projects', { method: 'POST', body: JSON.stringify({ title }) });
+      const made = await get<Project>('/api/projects', { method: 'POST', body: JSON.stringify({ title }) });
       pinned = made.id;
       const shown = await opened({ id: made.id, title: made.title, modified: '', creation: null, piece: null }).catch(
         () => false,
       );
       return {
-        text: `Made "${made.title}" [${made.id}]${creation && piece ? ` for ${creation.title}, its piece "${piece}"` : ''}; the tools work on it. ${shown ? 'It is open in the studio.' : 'No studio is open to show it: song_open opens it once one is.'}`,
+        text: `Made "${made.title}" [${made.id}]; the tools work on it. ${shown ? 'It is open in the studio.' : 'No studio is open to show it: song_open opens it once one is.'}`,
       };
     },
   });
@@ -600,7 +545,33 @@ export function holoMcp(o: McpOptions): HoloMcp {
     },
   });
 
-  const terminal: OwnTool[] = [songsList, songUse, songOpen, songNew, stems];
+  // the creation's own tools, with --creation (even with --all-songs: they work on its songs alone)
+  const made = o.creation
+    ? creationTools({
+        base,
+        creation: o.creation,
+        get,
+        all: () => get<SongRow[]>('/api/projects'),
+        current,
+        find,
+        pin: (id) => {
+          pinned = id;
+        },
+        open: async (id) => {
+          try {
+            await get('/api/live/open', { method: 'POST', body: JSON.stringify({ project: id }) });
+            return true;
+          } catch {
+            return false;
+          }
+        },
+        author,
+        ticker,
+        waitMs: (call) => (call.progress ? (o.waitMs ?? LONG_WAIT_MS) : (o.shortWaitMs ?? SHORT_WAIT_MS)),
+        log,
+      })
+    : null;
+  const terminal: OwnTool[] = [songsList, songUse, songOpen, ...(made ? made.tools : [songNew]), stems];
   const choice = o.tools ?? 'all';
   const tools: Tool[] = [...TOOLS.filter((t) => groupsOf(t.name) !== null).map(forHere), ...terminal].filter(
     (t) => chosen(t.name, choice) && (!o.readOnly || readsOnly(t)),
@@ -610,6 +581,7 @@ export function holoMcp(o: McpOptions): HoloMcp {
   // ---- resources: what a song is, read without a tool call ----
 
   const RESOURCE = /^holo:\/\/song\/([^/]+)\/(summary|score)$/;
+  const MANIFEST_URI = 'holo://creation/manifest';
   const resources: Resources = {
     templates: [
       {
@@ -630,12 +602,19 @@ export function holoMcp(o: McpOptions): HoloMcp {
     async list() {
       // a creation's songs, all of them; otherwise the tools' song (the rest: by their ids, the templates)
       const list = creation ? await rows() : [await current().catch(() => null)].filter((r) => r !== null);
-      return list.flatMap((r) => [
-        { uri: `holo://song/${r.id}/summary`, name: `${r.title}: summary`, mimeType: 'text/plain' },
-        { uri: `holo://song/${r.id}/score`, name: `${r.title}: score`, mimeType: 'text/plain' },
-      ]);
+      return [
+        ...(o.creation
+          ? [{ uri: MANIFEST_URI, name: `${o.creation.title}: its manifest`, mimeType: 'application/json' }]
+          : []),
+        ...list.flatMap((r) => [
+          { uri: `holo://song/${r.id}/summary`, name: `${r.title}: summary`, mimeType: 'text/plain' },
+          { uri: `holo://song/${r.id}/score`, name: `${r.title}: score`, mimeType: 'text/plain' },
+        ]),
+      ];
     },
     async read(uri) {
+      // the creation's holo.creation.json: its id, its engine, its build's settings
+      if (uri === MANIFEST_URI) return made ? { text: made.manifest(), mimeType: 'application/json' } : null;
       const m = RESOURCE.exec(uri);
       if (!m) return null;
       const id = decodeURIComponent(m[1] as string);
@@ -651,9 +630,12 @@ export function holoMcp(o: McpOptions): HoloMcp {
 
   const instructions = [
     "HO[LO] Desk's tools, for its songs: write, arrange, score, mix and measure them.",
-    'The tools work on one song: the one song_use, song_open or song_new chose, else the one open in the studio, else the newest (songs_list lists them; song_status says which). Each change is one undo step in the open studio, or saved to the song when no studio has it open.',
+    `The tools work on one song: the one song_use, song_open or ${o.creation ? 'piece_new' : 'song_new'} chose, else the one open in the studio, else the newest (songs_list lists them; song_status says which). Each change is one undo step in the open studio, or saved to the song when no studio has it open.`,
     "You can't hear: measure what you made, then song_open it for the user to listen, on their screen or phone.",
     creation ? `Only the songs of ${creation.title} are reachable here, and files only in its folder.` : '',
+    o.creation
+      ? `${o.creation.title}'s folder here is the real copy of its music: piece_new makes its songs, piece_send writes a song into the folder when the user is happy with it, creation_build builds what the game ships, and creation_status says how each piece stands.`
+      : '',
     `In the tools' note names, middle C (MIDI 60) is ${middleC}.`,
   ]
     .filter(Boolean)
@@ -721,7 +703,7 @@ export async function mcpCommand(c: McpCommand): Promise<void> {
     if (!client || !(CLIENTS as readonly string[]).includes(client))
       throw new Error(`--print-config takes ${CLIENTS.join(', ')}`);
     // (the folder must be an experience: the config would start a server that refuses it)
-    if (creationDir !== undefined) readCreation(creationDir);
+    if (creationDir !== undefined) creationAt(creationDir);
     console.log(
       printConfig({
         client: client as Client,
@@ -739,7 +721,7 @@ export async function mcpCommand(c: McpCommand): Promise<void> {
   }
   if (c.flags.has('shared')) throw new Error('--shared goes with --print-config');
 
-  const creation = creationDir !== undefined ? readCreation(creationDir) : null;
+  const creation = creationDir !== undefined ? creationAt(creationDir) : null;
   // (an app's config may hand on an empty HOLO_URL: HO[LO] on this computer, as with none)
   const base = env.HOLO_URL || `http://127.0.0.1:${env.HOLO_PORT || 47800}`;
   const err = (line: string) => process.stderr.write(`[holo mcp] ${line}\n`);

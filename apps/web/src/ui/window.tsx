@@ -5,9 +5,11 @@
 import type { ParamDef } from '@holo/session';
 import { ChevronDown } from 'lucide-react';
 import { type CSSProperties, type ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { LearnTarget } from '../app/midi-learn.ts';
 import { windowLeft } from '../app/page-layout.ts';
 import { Knob, startDrag } from './controls.tsx';
 import { PanelContext } from './knob-faces.tsx';
+import { openLearnMenu } from './learn-menu.ts';
 import { openMenuAt } from './menu.tsx';
 import { useFitName } from './name-fit.ts';
 import { PanelChoice } from './skin-choices.tsx';
@@ -164,6 +166,8 @@ export interface SettingProps {
   label?: string;
   /** It's recording automation now: a red ring. */
   ring?: boolean;
+  /** What MIDI learn maps to it (its menu: a right-click, or a finger held). */
+  learn?: LearnTarget;
 }
 
 /**
@@ -171,7 +175,7 @@ export interface SettingProps {
  * with two or three it goes round them, with more it opens a menu of them, since a knob swept
  * through names shows one at a time and none of the others.
  */
-export function Setting({ def, value, onBegin, onEnd, onChange, color, size, label, ring }: SettingProps) {
+export function Setting({ def, value, onBegin, onEnd, onChange, color, size, label, ring, learn }: SettingProps) {
   const options = def.options;
   const panel = useContext(PanelContext);
   if (options && panel)
@@ -198,6 +202,7 @@ export function Setting({ def, value, onBegin, onEnd, onChange, color, size, lab
         size={size}
         label={label}
         ring={ring}
+        learn={learn}
       />
     );
   const at = Math.round(value);
@@ -211,7 +216,18 @@ export function Setting({ def, value, onBegin, onEnd, onChange, color, size, lab
   // (names too long for a knob's width, an organ's drawbars, have two)
   const wide = !few && options.some((o) => o.length > 8);
   return (
-    <div className={`knob choice${wide ? ' wide' : ''}`}>
+    <div
+      className={`knob choice${wide ? ' wide' : ''}`}
+      onContextMenu={
+        learn
+          ? (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              openLearnMenu(e.clientX, e.clientY, learn);
+            }
+          : undefined
+      }
+    >
       <button
         type="button"
         className={`btn${few ? (value >= 0.5 ? ' on' : '') : ' choice-menu'}`}

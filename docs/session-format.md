@@ -394,6 +394,42 @@ holding the last value; Write records every control of the track from Play to St
 Optional in version 1: an older HO[LO] reads a mode it doesn't know as `"read"` and plays the song the
 same. A mode this HO[LO] doesn't know is read as `"read"` too.
 
+### MIDI controls
+
+```jsonc
+"midiMap": [
+  { "port": "nanoKONTROL2", "channel": 1, "message": "cc", "number": 21,
+    "target": "trk_…", "param": "volume", "pickup": true },
+  { "port": "*", "channel": 0, "message": "cc", "number": 74, "fine": true,
+    "target": "trk_…", "param": "fx:fx_…:cutoff", "min": 0.2, "max": 0.8 },
+  { "port": "*", "channel": 10, "message": "note", "number": 36,
+    "target": "trk_…", "param": "mute", "button": "toggle", "through": true },
+  { "port": "*", "channel": 0, "message": "cc", "number": 16,
+    "target": "stack:stk_…", "param": "level", "relative": "twos" }
+]
+```
+
+This song's MIDI learn: a controller's knob, fader or button that moves one of its settings (the
+studio's own mappings, which work in every song, are kept on each device, not in the song).
+
+- `port` is a device's name or `"*"` for any, and `channel` is 1–16 or 0 for any. `message` is
+  `"cc"` (its `number`; with `fine`, a 14-bit pair, this number and the one 32 above it, for 0–31),
+  `"note"` (its key) or `"pb"` (the pitch bend, `number` 0).
+- `target` and `param` name the setting as its automation lane does: a track's, a bus's or Stereo
+  Out's (`"master"`) `"volume"`, `"pan"`, `"mute"`, `"send:<bus id>"` or
+  `"fx:<plugin id>:<parameter id>"`. A track stack's level is `"stack:<id>"` and `"level"`.
+- `min` and `max` (0–1) are the stretch of the setting's travel it covers (a fader's on the fader
+  law, a plugin parameter's along its knob), and `invert` turns it round.
+- `pickup` moves it only once the control has passed where the setting is.
+- `relative` is an endless encoder's steps: `"twos"` (1 up, 127 down) or `"offset"` (65 up, 63 down).
+- `button` is a button's way: `"toggle"` (each press) or `"momentary"` (on while held). A note is a
+  toggle unless it says otherwise.
+- A mapped message moves the setting and isn't played, unless `through` is set.
+
+`setProject` takes the whole list (`null` or `[]` removes it). Reading a song leaves out an entry that
+isn't a mapping. Optional in version 1: an older HO[LO] opens the song as before and drops the field
+when it saves it.
+
 ## Console Warmth
 
 ```jsonc

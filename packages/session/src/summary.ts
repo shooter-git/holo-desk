@@ -7,6 +7,7 @@ import { automationTargets } from './automation.ts';
 import { busRoles, shownBuses } from './bus-order.ts';
 import { frozenState } from './freeze.ts';
 import { keyText } from './keysig.ts';
+import { midiMessageWords, midiTargetWords } from './midi-map.ts';
 import { type MiddleC, noteName } from './notation.ts';
 import { pluginDef } from './plugins.ts';
 import { SAMPLE_MODES, sampleValue } from './sample.ts';
@@ -189,6 +190,25 @@ export function describeProject(project: Project): string {
       lines.push(
         `  ${s.name} [${s.id}]: ${members.join(', ')}; ${bus ? `its header controls the bus ${bus.name} [${bus.id}]` : 'a folder (no bus)'}` +
           (s.volume ? `; level ${db(s.volume)} (added to its tracks' faders)` : ''),
+      );
+    }
+  }
+  if (project.midiMap?.length) {
+    // (MIDI learn's, kept with the song; the studio's own on each device aren't the song's)
+    lines.push("This song's MIDI controls (a controller's knob, fader or button moving a setting):");
+    for (const m of project.midiMap) {
+      const how = [
+        m.min !== undefined || m.max !== undefined
+          ? `${Math.round((m.min ?? 0) * 100)}–${Math.round((m.max ?? 1) * 100)}%`
+          : '',
+        m.invert ? 'inverted' : '',
+        m.pickup ? 'pickup' : '',
+        m.relative ? `relative (${m.relative === 'twos' ? "two's complement" : 'binary offset'})` : '',
+        m.button ?? '',
+        m.through ? 'also played' : '',
+      ].filter(Boolean);
+      lines.push(
+        `  ${midiMessageWords(m)} → ${midiTargetWords(project, m) ?? `${m.target} ${m.param} (not in the song now)`}${how.length ? ` (${how.join(', ')})` : ''}`,
       );
     }
   }

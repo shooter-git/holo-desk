@@ -1121,6 +1121,7 @@ function StackLevel({ stack }: { stack: Stack }) {
           onBegin={beginLevel}
           onEnd={endLevel}
           onChange={(volume) => level(stack.id, volume)}
+          learn={{ target: `stack:${stack.id}`, param: 'level' }}
         />
       )}
     </div>
@@ -1204,6 +1205,7 @@ function TrackMix({ track }: { track: Track }) {
             length={Math.floor(size.w)}
             db={vol.value}
             ring={vol.recording}
+            learn={{ target: track.id, param: 'volume' }}
             label={`${track.name} volume`}
             onBegin={() => beginGesture('Volume')}
             onEnd={endGesture}
@@ -1216,6 +1218,7 @@ function TrackMix({ track }: { track: Track }) {
         size={20}
         value={pan.value}
         ring={pan.recording}
+        learn={{ target: track.id, param: 'pan' }}
         onBegin={() => beginGesture('Pan')}
         onEnd={endGesture}
         onChange={(pan) => set({ pan })}

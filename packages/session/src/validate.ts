@@ -7,6 +7,7 @@ import { parseAudioNotes } from './audio-notes.ts';
 import { tidyBusOrder } from './bus-order.ts';
 import { newChannel, TRACK_COLORS, TYPING_PORT } from './defaults.ts';
 import { KEY_MODES, textForKeys } from './keysig.ts';
+import { MIDI_MAP_MAX, readMidiMapping } from './midi-map.ts';
 import { type SampleInstrument, sampleParam, sampleSlices } from './sample.ts';
 import { healStacks, stackVolume } from './stacks.ts';
 import {
@@ -20,6 +21,7 @@ import {
   type KeyPoint,
   type Mark,
   type MarkKind,
+  type MidiMapping,
   type Note,
   type NoteNotation,
   type PerformancePlay,
@@ -638,6 +640,15 @@ export function parseProject(value: unknown): Project {
     buses,
     ...(Array.isArray(value.busOrder) && value.busOrder.length
       ? { busOrder: value.busOrder.filter((id): id is string => typeof id === 'string') }
+      : {}),
+    // (a mapping that isn't one is left out: the rest of the song reads)
+    ...(Array.isArray(value.midiMap) && value.midiMap.length
+      ? {
+          midiMap: value.midiMap
+            .slice(0, MIDI_MAP_MAX)
+            .map(readMidiMapping)
+            .filter((m): m is MidiMapping => m !== null),
+        }
       : {}),
     master: channel(value.master, 'master', ''),
     cycle: {

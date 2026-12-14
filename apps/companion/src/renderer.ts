@@ -32,6 +32,7 @@ import {
   type LiveRoutes,
   routeLive,
   type ToCompanion,
+  takenBy,
 } from '@holo/engine/companion';
 import type { DeviceMemory } from './memory.ts';
 import type { Native, OpenedDevice } from './native.ts';
@@ -258,7 +259,10 @@ export class Renderer {
       if (status < 0x80 || status >= 0xf0) continue;
       const d1 = (word >> 8) & 0x7f;
       const d2 = (word >> 16) & 0x7f;
-      const targets = this.targets(slot, (status & 0x0f) + 1);
+      // (a control mapped in the studio uses it up: it isn't played, and goes to the studio to move it)
+      const name = this.routes.taken ? this.names.get(slot) : undefined;
+      const targets =
+        name !== undefined && takenBy(this.routes, name, status, d1) ? [] : this.targets(slot, (status & 0x0f) + 1);
       for (const num of targets) live.push(status, d1, d2, num);
       if ((status & 0xf0) === 0x90 && d2 > 0 && targets.length)
         this.native.noteMark(this.rendered - this.ringBase, arrived);

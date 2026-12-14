@@ -178,6 +178,19 @@ function song() {
       ],
     },
   ];
+  // MIDI learn's controls, one with a long name for its target
+  p.midiMap = [
+    {
+      port: 'A controller with a long name',
+      channel: 1,
+      message: 'cc',
+      number: 21,
+      target: p.tracks[1].id,
+      param: 'volume',
+      pickup: true,
+    },
+    { port: '*', channel: 10, message: 'note', number: 36, target: p.tracks[0].id, param: 'mute', button: 'toggle' },
+  ];
   p.markers = [
     { id: 'mrk_intro', tick: 0, name: 'Intro' },
     { id: 'mrk_verse', tick: BAR * 4, name: 'A marker with a long name' },
@@ -2804,8 +2817,26 @@ function views(page, layout, finger) {
     },
     () => page.keyboard.press('Escape'),
   ];
+  // a fader's menu (in the Mixer): Learn MIDI control and Forget MIDI control
+  const learnMenu = [
+    'A fader’s menu, MIDI learn',
+    async () => {
+      if (phone) await page.locator('.tabbar button', { hasText: 'Mixer' }).first().tap();
+      else await page.keyboard.press('x');
+      const fader = page.locator('.strip .fader').first();
+      await fader.waitFor();
+      await fader.click({ button: 'right', position: { x: 6, y: 6 } });
+      await page.getByRole('menuitem', { name: 'Learn MIDI control' }).waitFor();
+    },
+    async () => {
+      await page.keyboard.press('Escape');
+      if (phone) await page.locator('.tabbar button', { hasText: 'Tracks' }).first().tap();
+      else await page.keyboard.press('x');
+    },
+  ];
   const dialogs = [
     trackMenu,
+    learnMenu,
     ['Songs', () => press(control(page, 'Songs')), () => page.keyboard.press('Escape')],
     // a song's ⋯ menu: Rename, Artist and album, Move to the bin, its dates
     [
@@ -2865,6 +2896,19 @@ function views(page, layout, finger) {
       },
       async () => {
         // (left on its first tab, as the views after this one find it)
+        await press(page.getByRole('tab', { name: 'General' }));
+        await page.keyboard.press('Escape');
+      },
+    ],
+    // Settings › MIDI › Controls: MIDI learn's, each with its range, pickup, encoder and button
+    [
+      'Settings › MIDI, its controls',
+      async () => {
+        await press(control(page, 'Settings'));
+        await press(page.getByRole('tab', { name: 'MIDI' }));
+        await page.locator('.midi-controls .mapping').first().scrollIntoViewIfNeeded();
+      },
+      async () => {
         await press(page.getByRole('tab', { name: 'General' }));
         await page.keyboard.press('Escape');
       },

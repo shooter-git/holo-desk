@@ -3315,7 +3315,8 @@ a.btn {
    and a level's place says the same on each. A row's FX button opens its slots under it. */
 .mixer.rows {
   --row-name: 100px;
-  --row-chips: 66px;
+  /* (M, S, A and R) */
+  --row-chips: 89px;
   --row-more: 54px;
   display: flex;
   flex-direction: column;
@@ -3327,7 +3328,7 @@ a.btn {
 
 @media (pointer: coarse) {
   .mixer.rows {
-    --row-chips: 108px;
+    --row-chips: 145px;
     --row-more: 64px;
   }
 }

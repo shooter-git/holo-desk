@@ -164,6 +164,7 @@ describe('runners and the runner key', () => {
       speechKeys: false,
       keys: false,
       keyRuns: false,
+      music: false,
     });
 
     const before = studio.sent.length;

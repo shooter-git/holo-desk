@@ -2794,9 +2794,11 @@ function views(page, layout, finger) {
   const trackMenu = [
     'A track’s menu, its automation modes',
     async () => {
-      const row = page.locator('.track-row').first();
-      const box = await row.boundingBox();
-      await row.dispatchEvent('contextmenu', { clientX: box.x + 20, clientY: box.y + 10, button: 2 });
+      // (a right-click: what a finger held raises too, where the browser does)
+      await page
+        .locator('.track-row')
+        .first()
+        .click({ button: 'right', position: { x: 20, y: 10 } });
       await press(page.getByRole('menuitem', { name: 'Automation…' }));
       await page.getByRole('menuitemradio', { name: 'Touch' }).waitFor();
     },

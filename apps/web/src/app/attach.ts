@@ -162,6 +162,9 @@ export function midiMeta(file: MidiFile): Record<string, unknown> {
     ppq: PPQ,
     bpm: file.tempo[0]?.bpm ?? 120,
     meter: meter ? `${meter.num}/${meter.den}` : '4/4',
+    // (where the file changes them: [tick, bpm] and [tick, "3/4"] each)
+    ...(file.tempo.length > 1 ? { tempos: file.tempo.map((t) => [t.tick, t.bpm]) } : {}),
+    ...(file.meter.length > 1 ? { meters: file.meter.map((m) => [m.tick, `${m.num}/${m.den}`]) } : {}),
     tracks: file.tracks.map((t) => t.name || `Channel ${t.channel + 1}`),
     notes,
   };

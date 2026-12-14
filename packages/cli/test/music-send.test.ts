@@ -4,6 +4,7 @@ import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileSha } from '@holo/agent/creation-files';
+import { withTempoAt } from '@holo/agent/edits';
 import { encodeWav } from '@holo/engine';
 import { readManifest, ZipWriter } from '@holo/music';
 import { newProject, newRegion, newTrack, PPQ, type Project } from '@holo/session';
@@ -146,6 +147,23 @@ describe("the runner's send into a private game", () => {
       log: () => undefined,
     });
     expect(again).toMatchObject({ type: 'music-done', sha: done.sha, commit: null });
+  }, 60_000);
+
+  it('writes a gradual change with the steps it plays as, from a song file that had none', async () => {
+    const dir = await game('reef');
+    const p = song('prj_ramp', 'reef', 'theme');
+    const bar = PPQ * 4;
+    // a rit. written by hand: its points, none of its steps
+    p.tempo = [...withTempoAt(p, bar, { ramp: { end: bar * 3, to: 60 }, text: 'rit.' }), { tick: bar * 3, bpm: 60 }];
+    expect(p.tempo.some((t) => t.gen)).toBe(false);
+    const done = await musicSend(job({ project: 'prj_ramp', creation: 'reef' }), {
+      base,
+      creationsDir: creations,
+      log: () => undefined,
+    });
+    expect(done.type).toBe('music-done');
+    const written = JSON.parse(readFileSync(join(dir, '.holo/sessions/theme.holo.json'), 'utf8')) as Project;
+    expect(written.tempo.filter((t) => t.gen).length).toBeGreaterThan(1);
   }, 60_000);
 
   it("won't write over a file that changed since the song had it", async () => {

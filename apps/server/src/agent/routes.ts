@@ -16,11 +16,12 @@
  */
 import { createReadStream } from 'node:fs';
 import { join } from 'node:path';
+import { describeSong } from '@holo/agent/edits';
 import { checkDock, checkGo, checkView, DOCK_NEEDS_VIEW } from '@holo/agent/view';
 import { installKind } from '@holo/host/install-kind';
 import { pairCommand } from '@holo/host/words';
 import { SCAN_ID, type Scan } from '@holo/score';
-import { describeProject, type Op } from '@holo/session';
+import type { Op } from '@holo/session';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Store } from '../db.ts';
 import { secureOrigin } from '../guard.ts';
@@ -913,7 +914,7 @@ export function agentRoutes(
     forJob(async (_req, _reply, job) => {
       // the song as text, after who it's by, its album and its creation (the library's, beside the song)
       const song = await theJobs.song(job);
-      const text = describeProject(song) + stagesText(song);
+      const text = describeSong(song) + stagesText(song);
       const about = theJobs.about(job.view.project);
       return { text: about.length ? `${about.join('\n')}\n${text}` : text };
     }),

@@ -705,9 +705,15 @@ export function setKey(project: Project, tick: number, key: Pick<KeyPoint, 'fift
   return [{ op: 'setProject', patch: { keys: list } }];
 }
 
-/** A time signature from a bar's start on. */
-export function setMeter(project: Project, tick: number, num: number, den: number): Op[] {
+/**
+ * A time signature from a bar's start on. The grouping there (7/8 as 2+2+3) is kept while it still adds
+ * up to the bar, unless another is given.
+ */
+export function setMeter(project: Project, tick: number, num: number, den: number, groups?: number[]): Op[] {
   const point: MeterPoint = { tick, num, den };
+  const was = project.meter.find((m) => m.tick === tick);
+  const grouping = groups ?? was?.groups;
+  if (grouping?.length && grouping.reduce((a, b) => a + b, 0) === (num * 8) / den) point.groups = [...grouping];
   const first = project.meter[0];
   if (tick === 0 && first?.pickup) point.pickup = first.pickup;
   const meter = [...project.meter.filter((m) => m.tick !== tick), point].sort((a, b) => a.tick - b.tick);

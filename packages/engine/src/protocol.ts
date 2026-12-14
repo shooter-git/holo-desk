@@ -407,6 +407,8 @@ export type ToWorklet =
    */
   | { type: 'audition'; num: number; clips: ClipSpec[]; follow?: boolean }
   | { type: 'inputs'; tracks: InputSpec[] }
+  /** The articulation a track's live notes play on (its index: 0 the instrument's own, 1 its first articulation…). */
+  | { type: 'liveArt'; num: number; art: number }
   /** Punching in and out while playing. */
   | { type: 'record'; on: boolean }
   /**

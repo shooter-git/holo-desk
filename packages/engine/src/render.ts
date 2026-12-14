@@ -45,7 +45,16 @@ import { EngineCore } from './core.ts';
 import { finish } from './master.ts';
 import { renderNotePatch } from './notes/patch.ts';
 import { songPatches } from './notes/plan.ts';
-import { isPlanned, type PerformanceManifest, partReach, partSamples, planTrack, wrapPlans } from './parts.ts';
+import {
+  isPlanned,
+  type PerformanceManifest,
+  partArticulations,
+  partInstruments,
+  partReach,
+  partSamples,
+  planTrack,
+  wrapPlans,
+} from './parts.ts';
 import { playedKeys, playedZones } from './played.ts';
 import { readPartials } from './prism-sources.ts';
 import {
@@ -735,28 +744,46 @@ export async function renderSession(given: Project, source: RenderSource, opts: 
     opts.onProgress?.(`Planning parts (${++pp}/${planned.length})`);
     const inst = t.instrument;
     let perf: PerformanceManifest | undefined;
+    /** Each Performance instrument it plays ("pack/name"), and the articulations' data by their id. */
+    const perfs = new Map<string, { pack: string; perf: PerformanceManifest }>();
+    const arts = new Map<string, PerformanceManifest>();
     if (inst.type === 'performance') {
       perf = (await source.instrument(inst.pack, inst.name)).performance;
       if (!perf) {
         errors.push(`${inst.pack}/${inst.name} has no Performance data: ${t.name} is silent`);
         continue;
       }
+      perfs.set(`${inst.pack}/${inst.name}`, { pack: inst.pack, perf });
+      // (an articulation without it plays on the track's own instrument)
+      for (const a of partArticulations(t)) {
+        if (a.instrument.type !== 'performance') continue;
+        const { pack, name } = a.instrument;
+        const data = (await source.instrument(pack, name)).performance;
+        if (!data) {
+          errors.push(`${pack}/${name} has no Performance data: ${t.name}'s ${a.name} notes play on ${inst.name}`);
+          continue;
+        }
+        arts.set(a.id, data);
+        perfs.set(`${pack}/${name}`, { pack, perf: data });
+      }
     }
-    let plans = planTrack(t, project, segments, sr, perf);
+    let plans = planTrack(t, project, segments, sr, perf, arts);
     if (!plans) continue;
     if (loop) {
       plans = wrapPlans(plans, start, stop);
       reach = Math.max(reach, partReach(plans) - start);
     }
-    if (plans.kind === 'performance' && perf && inst.type === 'performance') {
+    for (const key of partInstruments(plans)) {
+      const from = perfs.get(key);
+      if (!from) continue;
       const samples: { index: number; left: Float32Array; right: Float32Array }[] = [];
-      for (const index of partSamples(plans)) {
-        const decoded = decodeWav(await source.sample(inst.pack, perf.files[index] as string));
+      for (const index of partSamples(plans, key)) {
+        const decoded = decodeWav(await source.sample(from.pack, from.perf.files[index] as string));
         const conv = (c: Float32Array) => (decoded.rate === sr ? c : resample(c, decoded.rate, sr));
         const left = conv(decoded.channels[0] as Float32Array);
         samples.push({ index, left, right: decoded.channels[1] ? conv(decoded.channels[1]) : left });
       }
-      send({ type: 'performance', key: plans.key, samples });
+      send({ type: 'performance', key, samples });
     }
     if (split) parts.set(numOf(t.id), aheadPartGuess(plans, songFrames));
     send({ type: 'plans', num: numOf(t.id), plans });

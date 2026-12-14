@@ -10,6 +10,7 @@
  * repeats aren't taken again unless the jump says to (`repeats`). A song that would never end stops
  * after a few hundred passes.
  */
+import { tremoloArticulations } from './articulations.ts';
 import { pruneNotes } from './audio-notes-edit.ts';
 import { automationAt } from './automation.ts';
 import { newId } from './defaults.ts';
@@ -19,6 +20,7 @@ import type { Op } from './ops.ts';
 import { realize } from './realize.ts';
 import { bpmAt, meterAt, secondsToTick, ticksPerBar, tickToSeconds } from './time.ts';
 import type {
+  Articulation,
   AutomationLane,
   Bus,
   CCPoint,
@@ -418,12 +420,15 @@ function playedRegions(
   map: PlayMap | null,
   tempo: readonly TempoPoint[],
   keys: readonly KeyPoint[],
+  arts: readonly Articulation[],
 ): Region[] {
-  return memo(regionsCache, regions, [map, tempo, keys], () => {
+  return memo(regionsCache, regions, [map, tempo, keys, arts], () => {
+    // (a tremolo on a note on a tremolo articulation is that one note: its sample plays the tremolo)
+    const tremolo = arts.length ? tremoloArticulations(arts) : undefined;
     const sounding = sameOr(
       regions,
       regions.map((r) => {
-        const notes = realize(r.notes, { start: r.start, tempo, keys });
+        const notes = realize(r.notes, { start: r.start, tempo, keys, ...(tremolo?.size ? { tremolo } : {}) });
         return notes === r.notes ? r : { ...r, notes };
       }),
     );
@@ -535,7 +540,7 @@ export function performed(project: Project): Project {
       project.tracks,
       heardTracks(project.tracks).map((t) =>
         memo(trackCache, t, [map, project.tempo, project.keys, project.key], () => {
-          const regions = playedRegions(t.regions, map, project.tempo, keys);
+          const regions = playedRegions(t.regions, map, project.tempo, keys, t.articulations);
           const channel = playedChannel(t.channel, map);
           return regions === t.regions && channel === t.channel ? t : { ...t, regions, channel };
         }),

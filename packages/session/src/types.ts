@@ -395,6 +395,11 @@ export interface TrackScore {
   grid?: number;
   /** Left out of the full score (still printed as a part). */
   hidden?: boolean;
+  /**
+   * What the score's short marks (staccato, staccatissimo) play, where the track is offered it: an
+   * articulation's kind ("spic" Spiccato, "stac" Staccato). Unset: the same sound, shortened.
+   */
+  short?: string;
 }
 
 export interface AudioInput {

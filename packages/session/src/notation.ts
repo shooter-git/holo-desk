@@ -8,10 +8,13 @@
  *  - durations count a unit you choose (an eighth, a sixteenth…) and may be 1/2 or 1.5
  *  - a velocity can be given per note: E4:2@96
  *  - a sharp or flat is kept as written on the score (Bb4 stays B♭, A#4 stays A♯)
+ *  - [pizz] puts the notes after it on Pizzicato, until another: [arco] (the instrument's own),
+ *    [pizz], [spic], [trem], [stac] (articulations.ts; their names work too, [pizzicato])
  *
  * Note names are scientific pitch (middle C, MIDI 60, is C4) unless you ask for middle C to be
  * named C3.
  */
+import { ARTICULATIONS, findArticulationKind } from './articulations.ts';
 import type { Note } from './types.ts';
 
 const SHARPS = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
@@ -71,14 +74,27 @@ export interface ParseOptions {
   gate?: number;
 }
 
+/**
+ * Notes from the notation. A note after an articulation marker ([pizz]) carries that articulation's
+ * kind as its `art` ("pizz"): the writer puts it on the track's own articulation of that kind.
+ */
 export function parseNotation(text: string, options: ParseOptions): Note[] {
   const { unit, start = 0, velocity = 90, middleC = 'C4', gate = 1 } = options;
   const notes: Note[] = [];
   const open = new Map<number, Note>();
   let t = start;
+  let art: string | undefined;
   const tokens = text.match(/\([^)]*\)\S*|\S+/g) ?? [];
   for (const raw of tokens) {
     if (raw === '|') continue;
+    const marker = /^\[([^\]]*)\]$/.exec(raw);
+    if (marker) {
+      const kind = findArticulationKind(marker[1] ?? '');
+      if (!kind)
+        throw new Error(`"${raw}" isn't an articulation: ${ARTICULATIONS.map((a) => `[${a.kind}]`).join(', ')}`);
+      art = kind.suffix ? kind.kind : undefined;
+      continue;
+    }
     let token = raw;
     let accent = 0;
     let tie = false;
@@ -111,7 +127,7 @@ export function parseNotation(text: string, options: ParseOptions): Note[] {
           if (!tie) open.delete(p);
           continue;
         }
-        const note: Note = { t, d, p, v };
+        const note: Note = art ? { t, d, p, v, art } : { t, d, p, v };
         // a sharp or a flat is kept as written; a plain letter is spelled by the key on the score
         if (sp && sp[1] !== 0) note.n = { sp };
         notes.push(note);
@@ -124,11 +140,21 @@ export function parseNotation(text: string, options: ParseOptions): Note[] {
   return notes;
 }
 
-/** Notes back to the notation (chords grouped, rests filled), in a unit of `unit` ticks. */
-export function formatNotation(notes: readonly Note[], unit: number, start = 0, middleC: MiddleC = 'C4'): string {
+/**
+ * Notes back to the notation (chords grouped, rests filled), in a unit of `unit` ticks. With `kindOf`
+ * (a note's articulation's kind, "arco" for none), a marker goes before each change of articulation.
+ */
+export function formatNotation(
+  notes: readonly Note[],
+  unit: number,
+  start = 0,
+  middleC: MiddleC = 'C4',
+  kindOf?: (n: Note) => string,
+): string {
   const sorted = notes.slice().sort((a, b) => a.t - b.t || a.p - b.p);
   const out: string[] = [];
   let t = start;
+  let art = 'arco';
   const fmt = (ticks: number) => {
     const n = ticks / unit;
     return Number.isInteger(n) ? String(n) : String(Math.round(n * 1000) / 1000);
@@ -138,6 +164,11 @@ export function formatNotation(notes: readonly Note[], unit: number, start = 0, 
     const group: Note[] = [];
     while (i < sorted.length && (sorted[i] as Note).t === first.t) group.push(sorted[i++] as Note);
     if (first.t > t) out.push(`r:${fmt(first.t - t)}`);
+    if (kindOf) {
+      const kind = kindOf(first);
+      if (kind !== art) out.push(`[${kind}]`);
+      art = kind;
+    }
     const d = Math.min(...group.map((n) => n.d));
     const names = group.map((n) => noteName(n.p, middleC));
     out.push(group.length > 1 ? `(${names.join(' ')}):${fmt(d)}` : `${names[0]}:${fmt(d)}`);

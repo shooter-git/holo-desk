@@ -873,6 +873,8 @@ interface Sounding {
 /** A track's planned part: what starts when, the next to start, and what's sounding. */
 interface PartRuntime {
   plans: PartPlans;
+  /** The Performance instruments whose samples it plays ("pack/name"). */
+  keys: Set<string>;
   /** Each plan's start and length (frames), in start order, and a voice for it. */
   entries: { at: number; length: number; make: () => Sounding | null }[];
   next: number;
@@ -957,6 +959,12 @@ class TrackNode extends Strip {
    * instrument, so a note's end goes where it started): ended on stop, locate or a cycle jump.
    */
   readonly seqHeld: Set<number>[] = [];
+  /**
+   * The articulation live notes play on (0: the instrument's own), and the one each key held now
+   * started on, so its end goes where it started when the choice changes under it.
+   */
+  liveArt = 0;
+  readonly liveArtOf = new Uint8Array(128);
   readonly events = new EventList();
   readonly work = new EventList();
   spec: TrackSpec | null = null;
@@ -1392,8 +1400,13 @@ export class EngineCore implements Host {
         }
         for (const x of msg.samples) files.set(x.index, [x.left, x.right]);
         for (const t of this.trackOrder)
-          if (t.part && t.part.plans.kind === 'performance' && t.part.plans.key === msg.key && this.playsSong(t))
-            this.prepareLengthened(t.part.plans);
+          if (t.part?.keys.has(msg.key) && this.playsSong(t)) this.prepareLengthened(t.part.plans);
+        break;
+      }
+      case 'liveArt': {
+        // (from the next note on: a key held now ends where it started)
+        const t = this.tracks.get(msg.num);
+        if (t) t.liveArt = Math.max(0, Math.min(255, Math.round(msg.art)));
         break;
       }
       case 'inputs':
@@ -1844,7 +1857,7 @@ export class EngineCore implements Host {
           at: p.at,
           length: p.length,
           make: () => {
-            const data = this.perfData.get(plans.key)?.get(p.row.sample);
+            const data = this.perfData.get(p.key ?? plans.key)?.get(p.row.sample);
             return data ? new PlanVoice(p, data, sr) : null;
           },
         });
@@ -1854,7 +1867,12 @@ export class EngineCore implements Host {
       for (const p of plans.lines) entries.push({ at: p.at, length: p.n, make: () => new GlassLineVoice(p, sr) });
     }
     entries.sort((a, b) => a.at - b.at);
-    return { plans, entries, next: 0, voices: [], until: 0 };
+    const keys = new Set<string>();
+    if (plans.kind === 'performance') {
+      keys.add(plans.key);
+      for (const p of plans.notes) if (p.key) keys.add(p.key);
+    }
+    return { plans, keys, entries, next: 0, voices: [], until: 0 };
   }
 
   /**
@@ -1863,8 +1881,7 @@ export class EngineCore implements Host {
    */
   private prepareLengthened(plans: PartPlans): void {
     if (plans.kind !== 'performance') return;
-    const files = this.perfData.get(plans.key);
-    if (files) prepareLengthened(plans.notes, (sample) => files.get(sample), this.sr);
+    prepareLengthened(plans.notes, (sample, key) => this.perfData.get(key ?? plans.key)?.get(sample), this.sr);
   }
 
   /** From a frame: what's due next, and (playing) what should already be sounding, joined late. */
@@ -1984,8 +2001,10 @@ export class EngineCore implements Host {
     const d1 = (word >> 8) & 0x7f;
     const d2 = (word >> 16) & 0x7f;
     const kind = status & 0xf0;
-    if (kind === 0x90 && d2 > 0) t.events.push(0, EV_ON, d1, d2);
-    else if (kind === 0x80 || kind === 0x90) t.events.push(0, EV_OFF, d1, 0);
+    if (kind === 0x90 && d2 > 0) {
+      t.liveArtOf[d1] = t.liveArt;
+      t.events.push(0, EV_ON, d1, d2, t.liveArt);
+    } else if (kind === 0x80 || kind === 0x90) t.events.push(0, EV_OFF, d1, 0, t.liveArtOf[d1] as number);
     else if (kind === 0xb0) t.events.push(0, EV_CC, d1, d2);
     else if (kind === 0xe0) t.events.push(0, EV_BEND, ((d2 << 7) | d1) - 8192, 0);
     else if (kind === 0xd0) t.events.push(0, EV_PRESSURE, d1, 0);

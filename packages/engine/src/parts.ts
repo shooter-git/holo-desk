@@ -2,7 +2,7 @@
  * Planned parts: tracks whose instrument plays a whole part at once (a Performance instrument, Glass),
  * planned where the song is compiled and handed to the audio thread as voices to start at their frames.
  */
-import type { Note, Project, Track } from '@holo/session';
+import type { Articulation, Note, PerformancePlay, Project, Track } from '@holo/session';
 import { type GlassLinePlan, type GlassPlan, planGlass, planGlassLine } from './glass.ts';
 import { type NotePlan, type PerfCurve, type PerfInstrument, type PerfNote, planPart } from './performance.ts';
 import type { TempoSegment } from './protocol.ts';
@@ -47,8 +47,13 @@ function performed(n: Note, tick: number): Performed | null {
 
 /** The part's notes in seconds, as performed where a creation says, in the creation's order. */
 export function partNotes(track: Track, segments: readonly TempoSegment[], sr: number): PerfNote[] {
+  return partItems(track, segments, sr).map((o) => o.n);
+}
+
+/** The part's notes (partNotes), each with the articulation it names. */
+function partItems(track: Track, segments: readonly TempoSegment[], sr: number): { n: PerfNote; art?: string }[] {
   const sec = (tick: number) => tickToFrameOf(segments, tick) / sr;
-  const out: { n: PerfNote; i: number }[] = [];
+  const out: { n: PerfNote; i: number; art?: string }[] = [];
   let k = 0;
   for (const r of track.regions) {
     if (r.muted) continue;
@@ -67,12 +72,63 @@ export function partNotes(track: Track, segments: readonly TempoSegment[], sr: n
             v: Math.min(1, Math.max(0, n.v / 127)),
             x: extras,
           };
-      out.push({ n: note, i: perf?.i ?? 1e9 + k });
+      out.push(n.art ? { n: note, i: perf?.i ?? 1e9 + k, art: n.art } : { n: note, i: perf?.i ?? 1e9 + k });
       k++;
     }
   }
-  return out.sort((a, b) => a.i - b.i).map((o) => o.n);
+  return out.sort((a, b) => a.i - b.i);
 }
+
+/**
+ * The articulations a Performance part's notes play on: those of the track's list that a note names
+ * (in a region that plays) and that are Performance instruments themselves. A note on any other
+ * plays on the track's own instrument, as on any track.
+ */
+export function partArticulations(track: Track): Articulation[] {
+  if (track.instrument.type !== 'performance' || !track.articulations.length) return [];
+  const named = new Set<string>();
+  for (const r of track.regions) if (!r.muted) for (const n of r.notes) if (n.art) named.add(n.art);
+  return track.articulations.filter((a) => named.has(a.id) && a.instrument.type === 'performance');
+}
+
+/**
+ * Notes split by articulation, each played as a part of its own: where the articulation changes, the
+ * note after it starts with a fresh attack (legato is never handed over across a change). A note
+ * whose articulation follows notes on another since its own articulation's last note is that one.
+ */
+function freshAfterChanges(groups: PerfNote[][]): PerfNote[][] {
+  const onsets: { t: number; g: number; i: number }[] = [];
+  groups.forEach((notes, g) => {
+    notes.forEach((n, i) => {
+      onsets.push({ t: round3(n.t), g, i });
+    });
+  });
+  onsets.sort((a, b) => a.t - b.t);
+  const last = groups.map(() => Number.NEGATIVE_INFINITY);
+  const fresh = groups.map((notes) => new Array<boolean>(notes.length).fill(false));
+  for (let k = 0; k < onsets.length; ) {
+    // notes that start together are a chord: none of them is a change for another
+    let end = k;
+    while (end < onsets.length && (onsets[end] as { t: number }).t === (onsets[k] as { t: number }).t) end++;
+    for (let j = k; j < end; j++) {
+      const o = onsets[j] as { t: number; g: number; i: number };
+      const mine = last[o.g] as number;
+      let other = Number.NEGATIVE_INFINITY;
+      for (let h = 0; h < last.length; h++) if (h !== o.g) other = Math.max(other, last[h] as number);
+      if (mine > Number.NEGATIVE_INFINITY && other > mine) (fresh[o.g] as boolean[])[o.i] = true;
+    }
+    for (let j = k; j < end; j++) {
+      const o = onsets[j] as { t: number; g: number };
+      last[o.g] = o.t;
+    }
+    k = end;
+  }
+  return groups.map((notes, g) =>
+    notes.map((n, i) => ((fresh[g] as boolean[])[i] ? { ...n, x: { ...(n.x ?? {}), legato: false } } : n)),
+  );
+}
+
+const round3 = (t: number) => Math.round(t * 1000) / 1000;
 
 function tickToFrameOf(segments: readonly TempoSegment[], tick: number): number {
   let seg = segments[0] as TempoSegment;
@@ -83,16 +139,23 @@ function tickToFrameOf(segments: readonly TempoSegment[], tick: number): number 
   return seg.frame + (tick - seg.tick) * seg.framesPerTick;
 }
 
-/** Plan a track's part, or null when its instrument isn't planned (or its data isn't at hand). */
+/**
+ * Plan a track's part, or null when its instrument isn't planned (or its data isn't at hand). A
+ * Performance part's notes on its articulations (partArticulations) play as parts of their own, on
+ * each articulation's instrument, when `arts` has its data (by articulation id); without, on the
+ * track's own.
+ */
 export function planTrack(
   track: Track,
   project: Project,
   segments: readonly TempoSegment[],
   sr: number,
   perf?: PerformanceManifest,
+  arts?: ReadonlyMap<string, PerformanceManifest>,
 ): PartPlans | null {
   const inst = track.instrument;
-  const notes = partNotes(track, segments, sr);
+  const items = partItems(track, segments, sr);
+  const notes = items.map((o) => o.n);
   if (inst.type === 'glass') {
     const o = inst.options ?? {};
     return inst.line
@@ -105,17 +168,36 @@ export function planTrack(
   const dyn: PerfCurve | undefined = play.dyn?.length
     ? { t: play.dyn.map(([t]) => sec(t)), v: play.dyn.map(([, v]) => v) }
     : undefined;
-  // unpitched instruments take no pitch (the creation plays them as pitch 0)
-  const pitched = perf.rows.some((r) => r.midi !== null);
-  const part = pitched ? notes : notes.map((n) => ({ ...n, p: 0 }));
-  const plans = planPart(
-    { ...perf, name: inst.name },
-    part,
-    { ...play, seed: play.seed ?? 0, dyn },
-    sr,
-    project.performance?.kernelCuts,
-  );
-  return { kind: 'performance', key: `${inst.pack}/${inst.name}`, notes: plans };
+  const key = `${inst.pack}/${inst.name}`;
+  const plan = (data: PerformanceManifest, name: string, part: PerfNote[], extra?: PerformancePlay): NotePlan[] => {
+    // unpitched instruments take no pitch (the creation plays them as pitch 0)
+    const pitched = data.rows.some((r) => r.midi !== null);
+    return planPart(
+      { ...data, name },
+      pitched ? part : part.map((n) => ({ ...n, p: 0 })),
+      { ...play, ...extra, seed: extra?.seed ?? play.seed ?? 0, dyn },
+      sr,
+      project.performance?.kernelCuts,
+    );
+  };
+  // the articulations its notes play on, with their data at hand
+  const playing = partArticulations(track).filter((a) => arts?.has(a.id));
+  const index = new Map(playing.map((a, i) => [a.id, i + 1]));
+  const groups: PerfNote[][] = [[], ...playing.map(() => [])];
+  for (const o of items) (groups[(o.art && index.get(o.art)) || 0] as PerfNote[]).push(o.n);
+  if (groups.every((g, i) => i === 0 || !g.length))
+    return { kind: 'performance', key, notes: plan(perf, inst.name, notes) };
+  const parts = freshAfterChanges(groups);
+  const out = plan(perf, inst.name, parts[0] as PerfNote[]);
+  playing.forEach((a, i) => {
+    const part = parts[i + 1] as PerfNote[];
+    const ai = a.instrument;
+    const data = arts?.get(a.id);
+    if (!part.length || !data || ai.type !== 'performance') return;
+    const artKey = `${ai.pack}/${ai.name}`;
+    for (const p of plan(data, ai.name, part, ai.play)) out.push(artKey === key ? p : { ...p, key: artKey });
+  });
+  return { kind: 'performance', key, notes: out };
 }
 
 /** A loop's plans: anything that starts before the loop (an early attack) comes around at its end. */
@@ -171,8 +253,15 @@ export function partVoices(plans: PartPlans, length: number, share = 0.25): numb
   return 0;
 }
 
-/** The sample files a performance part's plans play. */
-export function partSamples(plans: PartPlans): number[] {
+/** The sample files a performance part's plans play of an instrument ("pack/name": the part's own by default). */
+export function partSamples(plans: PartPlans, key?: string): number[] {
   if (plans.kind !== 'performance') return [];
-  return [...new Set(plans.notes.map((p) => p.row.sample))];
+  const of = key ?? plans.key;
+  return [...new Set(plans.notes.filter((p) => (p.key ?? plans.key) === of).map((p) => p.row.sample))];
+}
+
+/** The instruments a performance part's plans play ("pack/name"): its own first, then its articulations'. */
+export function partInstruments(plans: PartPlans): string[] {
+  if (plans.kind !== 'performance') return [];
+  return [...new Set([plans.key, ...plans.notes.map((p) => p.key ?? plans.key)])];
 }

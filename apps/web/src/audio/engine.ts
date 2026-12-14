@@ -38,6 +38,8 @@ import {
   type PatchJob,
   type PerformanceManifest,
   type PreparedImpulse,
+  partArticulations,
+  partInstruments,
   partSamples,
   planTrack,
   pluginClips,
@@ -920,7 +922,12 @@ export class AudioEngine {
   private prunePerformances(project: Project): void {
     const playing = new Set<string>();
     for (const t of project.tracks)
-      if (t.instrument.type === 'performance' && isPlanned(t)) playing.add(`${t.instrument.pack}/${t.instrument.name}`);
+      if (t.instrument.type === 'performance' && isPlanned(t)) {
+        playing.add(`${t.instrument.pack}/${t.instrument.name}`);
+        // (and the articulations its notes play on)
+        for (const a of partArticulations(t))
+          if (a.instrument.type === 'performance') playing.add(`${a.instrument.pack}/${a.instrument.name}`);
+      }
     for (const key of this.perfSent.keys()) {
       if (playing.has(key)) this.unused.delete(PERFORMANCE + key);
       else this.markUnused(PERFORMANCE + key);
@@ -953,43 +960,59 @@ export class AudioEngine {
     try {
       const inst = t.instrument;
       let perf: PerformanceManifest | undefined;
-      let map: InstrumentMap | undefined;
+      /** Each Performance instrument it plays ("pack/name"): its data, and the map it's from. */
+      const perfs = new Map<string, { pack: string; perf: PerformanceManifest; map: InstrumentMap }>();
+      const arts = new Map<string, PerformanceManifest>();
       if (inst.type === 'performance') {
-        map = await instrumentManifest(inst.pack, inst.name);
+        const map = await instrumentManifest(inst.pack, inst.name);
         perf = map.performance;
         if (!perf) throw new Error(`${inst.pack}/${inst.name} has no Performance data`);
         perf = atRate(perf, ctx.sampleRate);
+        perfs.set(`${inst.pack}/${inst.name}`, { pack: inst.pack, perf, map });
+        // the articulations its notes play on (one without the data plays on the track's own instrument)
+        for (const a of partArticulations(t)) {
+          if (a.instrument.type !== 'performance') continue;
+          const { pack, name } = a.instrument;
+          const artMap = await instrumentManifest(pack, name).catch(() => null);
+          if (!artMap?.performance) continue;
+          const data = atRate(artMap.performance, ctx.sampleRate);
+          arts.set(a.id, data);
+          perfs.set(`${pack}/${name}`, { pack, perf: data, map: artMap });
+        }
       }
       if (!current()) return;
-      const plans = planTrack(t, project, this.segments, ctx.sampleRate, perf);
-      if (plans?.kind === 'performance' && perf && inst.type === 'performance') {
-        const sent = this.perfSent.get(plans.key) ?? new Set<number>();
-        this.perfSent.set(plans.key, sent);
-        const wanted = partSamples(plans).filter((i) => !sent.has(i));
+      const plans = planTrack(t, project, this.segments, ctx.sampleRate, perf, arts);
+      if (plans?.kind === 'performance') {
         this.partsComing++;
         this.pendingChanged();
-        const samples = await Promise.all(
-          wanted.map(async (index) => {
-            const file = perf?.files[index] as string;
-            const files = this.perfFiles.get(plans.key) ?? { pack: inst.pack, files: new Set<string>() };
-            this.perfFiles.set(plans.key, files);
-            files.files.add(file);
-            // (as the install its map is of)
-            const [left, right] = await sampleFile(inst.pack, file, ctx, map);
-            const l = this.share(left);
-            return { index, left: l, right: right === left ? l : this.share(right) };
-          }),
-        ).finally(() => {
+        try {
+          for (const key of partInstruments(plans)) {
+            const from = perfs.get(key);
+            if (!from) continue;
+            const sent = this.perfSent.get(key) ?? new Set<number>();
+            this.perfSent.set(key, sent);
+            const wanted = partSamples(plans, key).filter((i) => !sent.has(i));
+            const samples = await Promise.all(
+              wanted.map(async (index) => {
+                const file = from.perf.files[index] as string;
+                const files = this.perfFiles.get(key) ?? { pack: from.pack, files: new Set<string>() };
+                this.perfFiles.set(key, files);
+                files.files.add(file);
+                // (as the install its map is of)
+                const [left, right] = await sampleFile(from.pack, file, ctx, from.map);
+                const l = this.share(left);
+                return { index, left: l, right: right === left ? l : this.share(right) };
+              }),
+            );
+            if (!current()) return;
+            for (const x of samples) sent.add(x.index);
+            if (samples.length)
+              this.post({ type: 'performance', key, samples }, transferable(samples.flatMap((x) => [x.left, x.right])));
+          }
+        } finally {
           this.partsComing--;
           this.pendingChanged();
-        });
-        if (!current()) return;
-        for (const x of samples) sent.add(x.index);
-        if (samples.length)
-          this.post(
-            { type: 'performance', key: plans.key, samples },
-            transferable(samples.flatMap((x) => [x.left, x.right])),
-          );
+        }
       }
       if (!current()) return;
       this.post({ type: 'plans', num: this.numOf(t.id), plans });
@@ -2600,7 +2623,7 @@ export class AudioEngine {
 
 /** What a planned part is planned from: its notes, its instrument, the song's tempo and shared settings. */
 function partFrom(t: Track, project: Project): readonly unknown[] {
-  return [t.instrument, t.regions, project.tempo, project.performance ?? null];
+  return [t.instrument, t.regions, project.tempo, project.performance ?? null, t.articulations];
 }
 
 function partKey(t: Track, project: Project): string {

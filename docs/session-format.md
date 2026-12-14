@@ -73,6 +73,20 @@ in what's missing.
 - A note's `t` is ticks from its region's start, `d` its length, `p` its MIDI pitch (fractional
   allowed), `v` its velocity 1–127, `art` an articulation id, and `x` anything a creation attached.
   `x` is kept as it is.
+- **Articulations.** A note with `art` plays on that articulation's instrument instead of the
+  track's own (a Performance track's too: its notes on each articulation are planned as a part of
+  their own, and legato is never handed over across a change of articulation). A track is *offered*
+  its instrument's siblings in its pack, named `<name>_pizz`, `_spic`, `_trem` and `_stac`
+  (Pizzicato, Spiccato, Tremolo, Staccato; the instrument itself is Arco), by the table in
+  `packages/session/src/articulations.ts`. The list `articulations` holds only those its notes are
+  on, because every instrument in it is loaded by the studio and fetched by a game's build: the
+  studio, the agent and `holo` add one the first time a note is put on it (its id the kind, "pizz",
+  where that's free) and drop it when no note is on it any more. Songs made before keep their lists
+  as they are. A tremolo written on a note on a tremolo articulation plays as that one held note.
+- `x.legato` (a Performance instrument's hand-over): `true` slurs the note in from the one before it
+  in the same voice, `false` starts it with a fresh bow even when the two touch. Unset, a note slurs
+  in when it starts within the instrument's legato gap (0.06 s) of the one before ending, as it always
+  has. The Piano Roll's Legato tools and the score's slurs set it; nothing else does.
 - Controller lanes are keyed by CC number, `pb` (pitch bend, −8192…8191) or `at` (channel pressure),
   as `[tick from the region's start, value]`.
 - `origin.edited` becomes true the moment anyone changes the track's music in HO[LO].
@@ -274,7 +288,8 @@ and an older HO[LO] still plays it.
 "score": { "abbr": "Pno.", "staves": 2, "split": 60, "clefs": [[0, 1, "G"], [0, 2, "F"]],
            "tr": [2, 1],                                  // written a major second above (B♭ clarinet)
            "drums": { "36": [-3, "normal"], "42": [5, "x"] },
-           "tab": { "tuning": [64, 59, 55, 50, 45, 40], "capo": 2 }, "grid": 240, "hidden": false }
+           "tab": { "tuning": [64, 59, 55, 50, 45, 40], "capo": 2 }, "grid": 240, "hidden": false,
+           "short": "spic" }                              // short marks play its Spiccato (or "stac")
 // on the song
 "keys": [{ "tick": 0, "fifths": -1, "mode": "minor" }, { "tick": 30720, "fifths": 2, "mode": "major" }],
 "form": [{ "tick": 3840, "k": "start" }, { "tick": 11520, "k": "end", "times": 3 },

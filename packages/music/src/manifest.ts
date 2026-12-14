@@ -45,6 +45,8 @@ export interface BuildSettings {
   cues?: boolean;
   /** Mark a loop's turn in its WAV (a `smpl` chunk), for game engines that loop a file by its own points. */
   loopPoints?: boolean;
+  /** Keep a README in the build folder: what the files are, and the credits of the libraries they play. */
+  readme?: boolean;
 }
 
 export interface ExperienceManifest {
@@ -57,6 +59,14 @@ export interface ExperienceManifest {
    * manifest is there too); "public" (or none): they're kept with the project.
    */
   layout?: 'public' | 'private';
+  /** A private project's .holo/ keeps its recordings in Git LFS. */
+  lfs?: boolean;
+  /** false: nothing in the project's own repository names .holo/ (it's ignored by .git/info/exclude). */
+  trace?: boolean;
+  /** false: HO[LO] doesn't commit to .holo/ by itself. */
+  autoCommit?: boolean;
+  /** true: HO[LO] pushes .holo/ to its remote after each commit. */
+  autoPush?: boolean;
   name: string;
   title: string;
   /** Folder of the songs (<piece>.holo.json), relative to the root. */

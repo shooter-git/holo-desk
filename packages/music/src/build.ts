@@ -24,8 +24,9 @@ import {
   readManifest,
 } from './manifest.ts';
 import { packSha256 } from './pack-lock.ts';
-import { type PinnedPacks, parsePinnedPacks, songFiles } from './packs.ts';
+import { type PinnedPacks, parsePinnedPacks, songFiles, songPacks } from './packs.ts';
 import type { PinnedSelf } from './pinned.ts';
+import { musicReadme, README } from './readme.ts';
 import { audioFolder, experienceSource } from './source.ts';
 
 export interface Experience {
@@ -393,5 +394,26 @@ export async function buildMusic(exp: Experience, opts: BuildOptions): Promise<B
     }
     writeState(exp.state, state);
   }
+  if (exp.build.readme) keepReadme(exp, songs);
   return report;
+}
+
+/** The build folder's README, its credits those of the libraries the songs play now. */
+function keepReadme(exp: Experience, songs: Song[]): void {
+  const ids = new Set<string>();
+  for (const s of songs) {
+    try {
+      for (const id of songPacks(parseProject(JSON.parse(readFileSync(s.file, 'utf8'))))) ids.add(id);
+    } catch {
+      // a song that doesn't read says so when it's built
+    }
+  }
+  const file = join(exp.out, README);
+  const was = existsSync(file) ? readFileSync(file, 'utf8') : null;
+  const next = musicReadme(
+    exp.manifest.title,
+    was,
+    exp.packs.packs.filter((p) => ids.has(p.id)),
+  );
+  if (next !== was) writeAtomic(file, Buffer.from(next));
 }

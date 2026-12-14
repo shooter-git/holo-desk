@@ -15,6 +15,7 @@ export * from './mix.ts';
 export * from './pack-lock.ts';
 export * from './packs.ts';
 export * from './playable.ts';
+export * from './readme.ts';
 export * from './sevenzip.ts';
 export * from './source.ts';
 export * from './sync.ts';

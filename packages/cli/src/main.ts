@@ -98,6 +98,10 @@ const SWITCHES = new Set([
   'analyze',
   'available',
   'remove',
+  // (holo mcp's)
+  'all-songs',
+  'read-only',
+  'shared',
 ]);
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i] as string;
@@ -407,6 +411,14 @@ Files and creations
   holo agent [key set|remove HARNESS | uses HARNESS plan|key]
                                       the agent's API keys, kept on this computer, and what each harness's
                                       requests are billed to (its plan or its key): holo agent help
+  holo mcp [--creation DIR [--all-songs]] [--song ID] [--tools all|compose|mix|score|creation] [--read-only]
+                                      HO[LO]'s tools for Codex, Claude Code, Cursor or any MCP app, over stdio
+                                      (the app starts it): the agent's tools and songs_list, song_use, song_open,
+                                      song_new and stems. --creation: only that experience's songs, and files
+                                      only in its folder; --tools a group, for an app that takes only so many
+  holo mcp --print-config claude|codex|cursor|desktop [--creation .] [--shared]
+                                      what to add to that app, in its private scope (--shared: a project file
+                                      that names no address); HO[LO] writes no app's config itself
   holo speech [install|remove|key set|remove SERVICE|use ENGINE|words FILE]
                                       speech to text for the agent's voice requests: HO[LO]'s own engine set
                                       up here (about 700 MB) or removed, a key for OpenAI or ElevenLabs, which
@@ -1470,6 +1482,13 @@ async function main(): Promise<void> {
         base: BASE,
         repo: resolve(dirname(fileURLToPath(import.meta.url)), '../../..'),
       });
+      return;
+    }
+
+    case 'mcp': {
+      // HO[LO]'s tools for any MCP app, over stdio (mcp.ts); or what to add to one (--print-config)
+      const { mcpCommand } = await import('./mcp.ts');
+      await mcpCommand({ flags, words, middleC: names() });
       return;
     }
 

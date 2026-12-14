@@ -1,0 +1,762 @@
+/**
+ * `holo mcp`: HO[LO]'s tools for any app that speaks the Model Context Protocol (a coding agent, a chat
+ * app), over stdio, started by that app. The protocol is the in-app agent's own (@holo/agent's
+ * mcp-protocol.ts) and so are the tools, from the same registry, run through the terminal's `JobApi`
+ * (terminal-api.ts) as `holo tool NAME` runs them, plus the terminal's own: songs_list, song_use,
+ * song_open, song_new and stems. Which tools (mcp-tools.ts):
+ *
+ * - `--tools compose|mix|score|creation` serves a group, for an app that takes only so many;
+ * - `--read-only` serves only the tools that change nothing.
+ *
+ * Which song: `--song`, else the one open in the studio, else the newest, as `holo` chooses; song_use,
+ * song_open and song_new choose another, for every call after. With `--creation DIR` (an experience's
+ * folder), every tool reaches only that experience's songs, and files only inside DIR: a coding agent
+ * that also reads the web can't reach your other songs or files through HO[LO]. `--all-songs` lets it.
+ *
+ * It adds no network listener, and writes no file outside the creation's folder (a client's own
+ * configuration least of all: `--print-config` prints what to add, mcp-config.ts). The in-app agent
+ * never has any of this: its server is packages/agent/src/mcp.ts, sealed to its job.
+ */
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import {
+  ApiError,
+  type ArgDef,
+  type Args,
+  type ClientHello,
+  claimStdout,
+  describeTool,
+  newMemory,
+  type Resources,
+  type ServerOptions,
+  serveStdio,
+  TOOLS,
+  type Tool,
+  type ToolCall,
+  type ToolContext,
+  ToolError,
+  type ToolResult,
+} from '@holo/agent';
+import { MANIFEST, NAME } from '@holo/music';
+import type { MiddleC, Project } from '@holo/session';
+import { CLIENTS, type Client, holoOnPath, printConfig } from './mcp-config.ts';
+import { chosen, groupsOf, TOOL_CHOICES, type ToolChoice } from './mcp-tools.ts';
+import { announce, followStems, startStems } from './stems.ts';
+import { type TerminalApi, terminalApi } from './terminal-api.ts';
+
+/** An experience `--creation` names: its folder and its manifest's name (what the host files its songs under). */
+export interface Creation {
+  /** The folder given, as it really is (links followed): files are read and written only inside it. */
+  root: string;
+  /** Its holo.creation.json. */
+  manifest: string;
+  name: string;
+  title: string;
+}
+
+/** The places an experience keeps its manifest: at its root, or in its private `.holo/` (#548). */
+const MANIFEST_PLACES = [MANIFEST, join('.holo', MANIFEST)];
+
+/** The experience in a folder, from its manifest; or why it isn't one. */
+export function readCreation(dir: string): Creation {
+  const given = resolve(dir);
+  if (!existsSync(given) || !statSync(given).isDirectory()) throw new Error(`--creation: no folder ${dir}`);
+  const root = realpathSync(given);
+  const manifest = MANIFEST_PLACES.map((p) => join(root, p)).find((f) => existsSync(f));
+  if (!manifest)
+    throw new Error(`--creation: ${dir} has no ${MANIFEST} (nor .holo/${MANIFEST}): set it up with holo init`);
+  let m: { format?: unknown; name?: unknown; title?: unknown };
+  try {
+    m = JSON.parse(readFileSync(manifest, 'utf8')) as typeof m;
+  } catch (err) {
+    throw new Error(`--creation: ${manifest} isn't JSON (${err instanceof Error ? err.message : String(err)})`);
+  }
+  if (m.format !== 'holo-creation' || typeof m.name !== 'string' || !NAME.test(m.name))
+    throw new Error(`--creation: ${manifest} isn't a HO[LO] creation manifest`);
+  return { root, manifest, name: m.name, title: typeof m.title === 'string' && m.title ? m.title : m.name };
+}
+
+/** A song as the host lists it. */
+export interface SongRow {
+  id: string;
+  title: string;
+  modified: string;
+  creation: string | null;
+  piece: string | null;
+}
+
+export interface McpOptions {
+  /** Where HO[LO] answers (HOLO_URL). */
+  base: string;
+  /** `--song`: the song the tools start on. */
+  song?: string;
+  /** `--creation`: the experience whose songs (and folder) are all the tools reach. */
+  creation?: Creation | null;
+  /** `--all-songs`: every song, even with a creation. */
+  allSongs?: boolean;
+  tools?: ToolChoice;
+  readOnly?: boolean;
+  middleC?: MiddleC;
+  /** HOLO_AUTHOR, when it's set: who the changes are by, whatever the client is. */
+  author?: string;
+  /** Where a file's path is from when it's relative (the creation's folder when there is one). */
+  cwd?: string;
+  log?: (line: string) => void;
+  /** How long a call whose client follows its progress waits for a long job (ms). */
+  waitMs?: number;
+  /** How long one whose client doesn't waits, before saying how to wait on (ms). */
+  shortWaitMs?: number;
+  /** How often a job is asked how it's going (ms; a test asks at once). */
+  every?: number;
+}
+
+/** A long call followed for up to 15 minutes when the client is told its progress. */
+const LONG_WAIT_MS = 15 * 60_000;
+/** Without progress, as long as a measuring call waits: some apps end a call at 60 s. */
+const SHORT_WAIT_MS = 40_000;
+
+/** Tools that play the open studio's song: the studio must have the tools' song open. */
+const STUDIO_TOOLS = new Set(['transport', 'audition']);
+/** Tools that read no song (what's installed, the plugins, the mixing guide): they answer with none. */
+const SONG_FREE = new Set(['instruments', 'plugins', 'packs']);
+
+/** Who made a change, from what the client says of itself: its title, else a name it's known by. */
+export function clientName(hello: ClientHello | undefined): string | null {
+  const info = hello?.clientInfo;
+  // (a label: no control characters, one line, short)
+  const clean = (v: unknown) =>
+    typeof v === 'string'
+      ? [...v]
+          .map((c) => (c < ' ' || c === '\u007f' ? ' ' : c))
+          .join('')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 40)
+      : '';
+  const title = clean(info?.title);
+  if (title) return title;
+  const name = clean(info?.name);
+  if (!name) return null;
+  if (name === 'claude-code') return 'Claude Code';
+  if (/^codex/i.test(name)) return 'Codex';
+  if (/^cursor/i.test(name)) return 'Cursor';
+  if (name === 'claude-ai') return 'Claude';
+  return name;
+}
+
+/**
+ * The agent's words, as an app outside the bar reads them: what it would ask the user's click for in the
+ * bar is done here by a tool of its own, or by the user in the studio, and an attachment is a file.
+ */
+export function mcpWords(text: string): string {
+  return text
+    .replace(/\(ask_permission "bounce"\)/g, '(holo bounce, with the studio open)')
+    .replace(/ask_permission "bounce"/g, 'holo bounce (with the studio open)')
+    .replace(/ask_permission "stems-stacks"/g, 'the stems tool with "by": "stacks"')
+    .replace(/ask_permission "stems"/g, 'the stems tool')
+    .replace(/\(ask_permission with kind "install-pack"\)/g, "(they install it from the studio's Library)")
+    .replace(/ask_permission \{kind: "install-pack"\}/g, "ask the user to install it from the studio's Library")
+    .replace(/ask_permission with "microphone" lets them record it/g, 'they can record it in the studio')
+    .replace(
+      /Bring an attachment into the song \(its id is in the request's list\)/g,
+      'Bring a file on this computer into the song ("attachment": its path)',
+    )
+    .replace(/ \(every part when left out; attachment_get lists them\)/g, ' (every part when left out)')
+    .replace(
+      / A recording only a browser can decode \(MP3, Ogg, M4A\) is converted by the studio: if this answers that it's still converting, call it again with the same arguments\./g,
+      ' Only a browser decodes MP3, Ogg and M4A: here a recording is a WAV, FLAC or AIFF file.',
+    )
+    .replace(/a dropped file or a microphone take/g, 'a mix, a stem or a take')
+    .replace(/a recording the user attached \("attachment"/g, 'a recording ("attachment", its path')
+    .replace(/an attached recording, by id \(att_…\)/g, 'a recording on this computer, by its path')
+    .replace(/A recording the user attached \(its id, att_…\)/g, 'A recording on this computer, by its path')
+    .replace(/The attachment's id \(att_…\)/g, 'A file on this computer, by its path')
+    .replace(/an attached recording/g, 'a recording on this computer')
+    .replace(/\bscan_show\b/g, 'holo scan show');
+}
+
+/** A song tool's `song_set` has no new song from a request: song_new makes one. */
+const NOT_HERE: Readonly<Record<string, readonly string[]>> = { song_set: ['new', 'request'] };
+
+/** One of the agent's tools as `holo mcp` lists it: its words for here, a file's path for an attachment. */
+function forHere(t: Tool): Tool {
+  const dropped = NOT_HERE[t.name] ?? [];
+  const args: ArgDef[] = t.args
+    .filter((a) => !dropped.includes(a.name))
+    .map((a) => ({ ...a, describe: mcpWords(a.describe), ...(a.name === 'attachment' ? { maxLength: 1024 } : {}) }));
+  return {
+    ...t,
+    args,
+    summary: ({ middleC }) => {
+      let text = mcpWords(describeTool(t, middleC));
+      if (t.name === 'song_set')
+        text = text.replace(
+          / Asked to start a new song: [\s\S]*?opens in their studio\./,
+          ' song_new makes a new song.',
+        );
+      return text;
+    },
+  };
+}
+
+/** A tool of the terminal's own: listed as any tool, run with the call (its progress, its context). */
+interface OwnTool extends Tool {
+  call(call: ToolCall): Promise<ToolResult>;
+}
+
+const own = (t: Omit<OwnTool, 'run'>): OwnTool => ({
+  ...t,
+  run: () => Promise.reject(new Error(`${t.name} runs only in holo mcp`)),
+});
+
+/** Whether `holo mcp --read-only` serves a tool: those that only read, and switching which song they read. */
+export const readsOnly = (t: Pick<Tool, 'name' | 'kind'>) => t.kind === 'see' || t.name === 'song_use';
+
+/** What `holo mcp` gives the protocol: its tools, how a call runs, its resources, what it says of itself. */
+export interface HoloMcp extends ServerOptions {
+  /** Who the changes are by now. */
+  author(): string;
+  /** The song the tools are on now (its row), or why there's none. */
+  current(): Promise<SongRow>;
+}
+
+export function holoMcp(o: McpOptions): HoloMcp {
+  const base = o.base.replace(/\/$/, '');
+  const creation = o.allSongs ? null : (o.creation ?? null);
+  const middleC: MiddleC = o.middleC ?? 'C4';
+  const cwd = o.creation?.root ?? o.cwd ?? process.cwd();
+  const log = o.log ?? (() => undefined);
+  const memory = newMemory();
+  let who: string | null = null;
+  const author = () => o.author ?? who ?? 'AI';
+  /** The song song_use, song_open or song_new chose (or --song): null follows the studio. */
+  let pinned: string | null = o.song ?? null;
+  /** Stems under way on the host, by song and asking: a call again waits for the same ZIP. */
+  const stemJobs = new Map<string, string>();
+
+  async function get<T>(path: string, init?: RequestInit): Promise<T> {
+    let res: Response;
+    try {
+      res = await fetch(`${base}${path}`, {
+        ...init,
+        headers: init?.body ? { 'content-type': 'application/json' } : {},
+      });
+    } catch {
+      throw new ApiError(503, `HO[LO] isn't answering at ${base}`);
+    }
+    const text = await res.text();
+    if (!res.ok) {
+      let msg = text;
+      try {
+        msg = (JSON.parse(text) as { error?: string }).error ?? text;
+      } catch {
+        // plain text
+      }
+      throw new ApiError(res.status, msg || `${res.status} ${res.statusText}`);
+    }
+    return JSON.parse(text) as T;
+  }
+
+  const whose = creation ? `${creation.title}'s songs` : 'the songs';
+  const reaches = (r: SongRow) => !creation || r.creation === creation.name;
+  /** The songs the tools reach, newest first. */
+  const rows = async () => (await get<SongRow[]>('/api/projects')).filter(reaches);
+  const openSong = async (): Promise<string | null> =>
+    (await get<{ state: { project: string | null } | null }>('/api/live/state').catch(() => null))?.state?.project ??
+    null;
+
+  /** A song the tools reach, by id or title (a title's start, when only one song's starts so). */
+  async function find(ref: string): Promise<SongRow> {
+    const list = await rows();
+    const text = ref.trim();
+    const lower = text.toLowerCase();
+    const byId = list.find((r) => r.id === text);
+    if (byId) return byId;
+    const named = list.filter((r) => r.title.toLowerCase() === lower);
+    const starts = named.length ? named : list.filter((r) => r.title.toLowerCase().startsWith(lower));
+    if (starts.length === 1) return starts[0] as SongRow;
+    if (starts.length > 1)
+      throw new ToolError(
+        `"${text}" could be ${starts.map((r) => `"${r.title}" [${r.id}]`).join(' or ')}: say which by its id`,
+      );
+    throw new ToolError(`No song "${text}" among ${whose}: songs_list lists them`);
+  }
+
+  async function current(): Promise<SongRow> {
+    if (pinned) return find(pinned);
+    const list = await rows();
+    const open = await openSong();
+    const row = list.find((r) => r.id === open) ?? list[0];
+    if (!row)
+      throw new ToolError(
+        creation
+          ? `${creation.title} has no songs yet: song_new makes one`
+          : 'There are no songs yet: song_new makes one',
+      );
+    return row;
+  }
+
+  const apiFor = (song: string): TerminalApi => terminalApi({ base, song, author: author() });
+
+  /** A file's path as given, where it really is; refused outside the creation's folder, when there is one. */
+  function filePath(path: string, writing = false): string {
+    const file = resolve(cwd, path);
+    if (!o.creation) return file;
+    const root = o.creation.root;
+    const outside = (p: string) => {
+      const rel = relative(root, p);
+      return rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel);
+    };
+    const refuse = () =>
+      new ToolError(`${path} is outside ${o.creation?.title}'s folder: holo mcp reads and writes files only in it`);
+    if (outside(file)) throw refuse();
+    // a link inside the folder may lead out of it: where it really goes must be inside too
+    if (writing) {
+      if (existsSync(file) && lstatSync(file).isSymbolicLink()) throw refuse();
+      const folder = dirname(file);
+      if (!existsSync(folder)) throw new ToolError(`No folder ${relative(root, folder) || '.'} in ${o.creation.title}`);
+      if (outside(realpathSync(folder))) throw refuse();
+      return file;
+    }
+    if (!existsSync(file)) throw new ToolError(`No file ${path}`);
+    if (outside(realpathSync(file))) throw refuse();
+    return file;
+  }
+
+  /** A change's reply ends with where it went, as `holo tool` says it. */
+  function withChanges(text: string, api: TerminalApi): string {
+    const last = api.changes.at(-1);
+    if (!last) return text;
+    const where = `${last.via === 'studio' ? 'In the open studio' : 'Saved'}${last.revision ? `, revision ${last.revision}` : ''}.`;
+    if (text.includes('\n')) return `${text}\n${where}`;
+    return `${text}${/[.!?)]$/.test(text) ? '' : '.'} ${where}`;
+  }
+
+  /** How far a long job has got, when the last call left one going on in HO[LO]; null when none is. */
+  function pending(api: TerminalApi): { done: number | null; line: string } | null {
+    const m = api.measured;
+    if (m && !m.done) return { done: m.progress, line: m.stage };
+    const going = api.froze?.freezes.filter((f) => f.state === 'waiting' || f.state === 'rendering') ?? [];
+    if (going.length) {
+      const all = api.froze?.freezes.length ?? going.length;
+      return { done: (all - going.length) / all, line: going.map((f) => f.line || f.state).join(', ') };
+    }
+    return null;
+  }
+
+  /**
+   * Progress as the app is told it: a share of 100 when how far it got is known (growing a little with
+   * each look while it waits), else a count of the looks.
+   */
+  function ticker(call: ToolCall) {
+    let at = 0;
+    return (done: number | null, line: string) => {
+      if (!call.progress) return;
+      if (done === null) {
+        at += 1;
+        call.progress(at, undefined, line);
+        return;
+      }
+      at = Math.min(Math.max(Math.round(done * 1000) / 10, Math.round((at + 0.1) * 10) / 10), 99.9);
+      call.progress(at, 100, line);
+    };
+  }
+
+  /** One of the agent's tools on the tools' song: its files read here, a long job waited out. */
+  async function agentCall(call: ToolCall): Promise<ToolResult> {
+    const { tool } = call;
+    const free = SONG_FREE.has(tool.name) || (tool.name === 'measure' && call.args.what === 'guide');
+    const row = await current().catch((err: unknown) => {
+      if (free) return null;
+      throw err;
+    });
+    const api = apiFor(row?.id ?? '');
+    if (row && STUDIO_TOOLS.has(tool.name)) {
+      const open = await openSong();
+      if (open && open !== row.id)
+        throw new ToolError(
+          `The studio has another song open, and ${tool.name} plays the one it has: song_open opens "${row.title}" there first`,
+        );
+    }
+    const args: Args = { ...call.args };
+    if (typeof args.attachment === 'string') {
+      const file = filePath(args.attachment);
+      if (!existsSync(file) || !statSync(file).isFile()) throw new ToolError(`No file ${args.attachment}`);
+      args.attachment = api.attach(file);
+    }
+    const ctx: ToolContext = { ...call.ctx, api };
+    const say = ticker(call);
+    const until = Date.now() + (call.progress ? (o.waitMs ?? LONG_WAIT_MS) : 0);
+    const once = async () => {
+      api.measured = null;
+      api.froze = null;
+      try {
+        return await tool.run(ctx, args);
+      } catch (err) {
+        if (err instanceof ToolError) throw new ToolError(mcpWords(err.message));
+        throw err;
+      }
+    };
+    let result = await once();
+    // still going on in HO[LO]: the same call again joins it, as the tool says, until it's done
+    for (let p = pending(api); p && Date.now() < until; p = pending(api)) {
+      say(p.done, `${tool.name}: ${p.line}`);
+      result = await once();
+    }
+    return { ...result, text: withChanges(mcpWords(result.text), api) };
+  }
+
+  // ---- the terminal's own tools ----
+
+  const songArg: ArgDef = {
+    name: 'song',
+    type: 'string',
+    describe: 'The song: its id (prj_…) or its title, as songs_list lists them',
+    maxLength: 200,
+  };
+
+  const songsList = own({
+    name: 'songs_list',
+    kind: 'see',
+    summary: `The songs these tools reach, newest first: each one's id, title, its creation and piece if it belongs to one, and when it last changed; which one the tools work on, and which is open in the studio. "search" narrows the list by words in the title.`,
+    args: [{ name: 'search', type: 'string', describe: 'Words in the title, e.g. "forest"', maxLength: 100 }],
+    async call({ args }) {
+      const search = typeof args.search === 'string' ? args.search.trim().toLowerCase() : '';
+      const [list, open, on] = await Promise.all([rows(), openSong(), current().catch(() => null)]);
+      const found = search ? list.filter((r) => r.title.toLowerCase().includes(search)) : list;
+      const head = creation
+        ? `The songs of ${creation.title}, the only ones these tools reach (newest first):`
+        : 'The songs (newest first):';
+      if (!found.length)
+        return {
+          text: search
+            ? `No song's title has "${args.search}" in it.`
+            : creation
+              ? `${creation.title} has no songs yet: song_new makes one.`
+              : 'There are no songs yet: song_new makes one.',
+        };
+      const most = 100;
+      const lines = found.slice(0, most).map((r) => {
+        const marks = [r.id === on?.id ? "the tools' song" : '', r.id === open ? 'open in the studio' : ''].filter(
+          Boolean,
+        );
+        return `  ${r.id}  "${r.title}"${r.creation ? `  (${r.creation}/${r.piece})` : ''}  ${r.modified}${marks.length ? `  ← ${marks.join(', ')}` : ''}`;
+      });
+      if (found.length > most) lines.push(`  … and ${found.length - most} more: "search" narrows the list`);
+      return { text: [head, ...lines].join('\n') };
+    },
+  });
+
+  const songUse = own({
+    name: 'song_use',
+    kind: 'change',
+    summary:
+      "Work on another song: every tool's call after this one is on it (until song_use, song_open or song_new chooses another). It doesn't open it in the studio: song_open does, for the user to hear it.",
+    args: [{ ...songArg, required: true }],
+    async call({ args }) {
+      const row = await find(String(args.song));
+      pinned = row.id;
+      const open = await openSong();
+      return {
+        text: `The tools work on "${row.title}" [${row.id}] now.${open === row.id ? ' It is open in the studio.' : ' It is not open in the studio: song_open opens it there.'}`,
+      };
+    },
+  });
+
+  /** A song opened in the studio, and the tools on it. */
+  async function opened(row: SongRow): Promise<boolean> {
+    await get('/api/live/open', { method: 'POST', body: JSON.stringify({ project: row.id }) });
+    pinned = row.id;
+    return true;
+  }
+
+  const songOpen = own({
+    name: 'song_open',
+    kind: 'play',
+    summary:
+      "Open a song in the studio, for the user to hear and see it on their screen or phone (you can't hear it: measure, then open it and ask them to listen). The tools' song when \"song\" is left out; another song is the tools' song from then on.",
+    args: [songArg],
+    async call({ args }) {
+      const row = typeof args.song === 'string' && args.song.trim() ? await find(args.song) : await current();
+      try {
+        await opened(row);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 409)
+          throw new ToolError(`No studio is open in a browser: ask the user to open HO[LO] (${base}), then try again`);
+        throw err;
+      }
+      return { text: `Opened "${row.title}" [${row.id}] in the studio; the tools work on it.` };
+    },
+  });
+
+  const songNew = own({
+    name: 'song_new',
+    kind: 'change',
+    summary: creation
+      ? `Make a new song for ${creation.title} (title, and "piece": the name its file takes in the creation, from the title when left out), open it in the studio, and work on it with the tools from then on. It starts empty: 120 bpm, 4/4.`
+      : 'Make a new song (its title), open it in the studio, and work on it with the tools from then on. It starts empty: 120 bpm, 4/4.',
+    args: [
+      { name: 'title', type: 'string', describe: 'Its title, e.g. "Forest at night"', required: true, maxLength: 200 },
+      ...(creation
+        ? [
+            {
+              name: 'piece',
+              type: 'string' as const,
+              describe: 'Its name in the creation: lower case letters, digits, - and _ (from the title when left out)',
+              maxLength: 64,
+            },
+          ]
+        : []),
+    ],
+    async call({ args }) {
+      const title = String(args.title).trim() || 'Untitled';
+      let made: Project;
+      let piece: string | null = null;
+      if (creation) {
+        const r = await get<{ project: Project }>(`/api/creations/${encodeURIComponent(creation.name)}/songs`, {
+          method: 'POST',
+          body: JSON.stringify({ title, ...(typeof args.piece === 'string' ? { piece: args.piece } : {}) }),
+        });
+        made = r.project;
+        piece = made.origin?.piece ?? null;
+      } else made = await get<Project>('/api/projects', { method: 'POST', body: JSON.stringify({ title }) });
+      pinned = made.id;
+      const shown = await opened({ id: made.id, title: made.title, modified: '', creation: null, piece: null }).catch(
+        () => false,
+      );
+      return {
+        text: `Made "${made.title}" [${made.id}]${creation && piece ? ` for ${creation.title}, its piece "${piece}"` : ''}; the tools work on it. ${shown ? 'It is open in the studio.' : 'No studio is open to show it: song_open opens it once one is.'}`,
+      };
+    },
+  });
+
+  const stems = own({
+    name: 'stems',
+    kind: 'play',
+    summary: `The song's stems: a 24-bit WAV for each track the mix is made of ("by": "stacks": one for each stack, its tracks together, and each track in none), in one ZIP the host makes and keeps with the song's bounces (the cycle when it's on, unless "whole"). Rendered on the host, without the song's finish; no studio need be open.${o.creation ? ` "out" saves the ZIP in ${o.creation.title}'s folder too (a path ending .zip, inside it).` : ''} It takes a while: when it answers that it's still going, call it again with the same arguments.`,
+    args: [
+      {
+        name: 'by',
+        type: 'enum',
+        values: ['tracks', 'stacks'],
+        describe: 'A file a track, or a stack',
+        default: 'tracks',
+      },
+      { name: 'whole', type: 'boolean', describe: 'The whole song, even while the cycle is on', default: false },
+      ...(o.creation
+        ? [{ name: 'out', type: 'string' as const, describe: 'Where to save the ZIP too, e.g. "music/stems.zip"' }]
+        : []),
+    ],
+    async call(call) {
+      const { args } = call;
+      const by = args.by === 'stacks' ? 'stacks' : 'tracks';
+      let out: string | undefined;
+      if (typeof args.out === 'string' && args.out.trim()) {
+        if (!/\.zip$/i.test(args.out)) throw new ToolError('"out" is a file ending .zip');
+        out = filePath(args.out.trim(), true);
+      }
+      const row = await current();
+      const project = await apiFor(row.id).song();
+      const lines: string[] = [];
+      const say = ticker(call);
+      const asked = {
+        base,
+        call: get,
+        project,
+        whole: args.whole === true,
+        by: by as 'tracks' | 'stacks',
+        ...(out !== undefined ? { out } : {}),
+        log: (line: string) => lines.push(line),
+        progress: (line: string) => {
+          if (line) say(null, `stems: ${line}`);
+        },
+        ...(o.every !== undefined ? { every: o.every } : {}),
+      };
+      try {
+        announce(project, (line) => lines.push(line), by);
+      } catch (err) {
+        throw new ToolError(err instanceof Error ? err.message : String(err));
+      }
+      const key = JSON.stringify([row.id, project.revision, by, asked.whole]);
+      let job = stemJobs.get(key);
+      if (!job) {
+        job = await startStems(asked);
+        stemJobs.set(key, job);
+      }
+      const wait = call.progress ? (o.waitMs ?? LONG_WAIT_MS) : (o.shortWaitMs ?? SHORT_WAIT_MS);
+      let done: Awaited<ReturnType<typeof followStems>>;
+      try {
+        done = await followStems(asked, job, Date.now() + wait);
+      } catch (err) {
+        stemJobs.delete(key);
+        throw new ToolError(err instanceof Error ? err.message : String(err));
+      }
+      if (!done)
+        return {
+          text: `${lines.join('\n')}\nStill making them on the host: call stems again with the same arguments to wait for them (the host carries on).`,
+        };
+      stemJobs.delete(key);
+      return { text: lines.join('\n') };
+    },
+  });
+
+  const terminal: OwnTool[] = [songsList, songUse, songOpen, songNew, stems];
+  const choice = o.tools ?? 'all';
+  const tools: Tool[] = [...TOOLS.filter((t) => groupsOf(t.name) !== null).map(forHere), ...terminal].filter(
+    (t) => chosen(t.name, choice) && (!o.readOnly || readsOnly(t)),
+  );
+  const ownByName = new Map<string, OwnTool>(terminal.map((t) => [t.name, t]));
+
+  // ---- resources: what a song is, read without a tool call ----
+
+  const RESOURCE = /^holo:\/\/song\/([^/]+)\/(summary|score)$/;
+  const resources: Resources = {
+    templates: [
+      {
+        uriTemplate: 'holo://song/{id}/summary',
+        name: 'song-summary',
+        title: 'A song, summarized',
+        description: 'Its tempo, key and meter, markers, tracks and their instruments and plugins, and the mix',
+        mimeType: 'text/plain',
+      },
+      {
+        uriTemplate: 'holo://song/{id}/score',
+        name: 'song-score',
+        title: 'A song as a score',
+        description: 'Every part bar by bar, in the score text score_write takes',
+        mimeType: 'text/plain',
+      },
+    ],
+    async list() {
+      // a creation's songs, all of them; otherwise the tools' song (the rest: by their ids, the templates)
+      const list = creation ? await rows() : [await current().catch(() => null)].filter((r) => r !== null);
+      return list.flatMap((r) => [
+        { uri: `holo://song/${r.id}/summary`, name: `${r.title}: summary`, mimeType: 'text/plain' },
+        { uri: `holo://song/${r.id}/score`, name: `${r.title}: score`, mimeType: 'text/plain' },
+      ]);
+    },
+    async read(uri) {
+      const m = RESOURCE.exec(uri);
+      if (!m) return null;
+      const id = decodeURIComponent(m[1] as string);
+      const row = (await rows()).find((r) => r.id === id);
+      if (!row) return null;
+      const api = apiFor(row.id);
+      if (m[2] === 'summary') return { text: (await api.describe()).text, mimeType: 'text/plain' };
+      const score = TOOLS.find((t) => t.name === 'score_show') as Tool;
+      const r = await score.run({ api, middleC, memory: newMemory() }, {});
+      return { text: r.text, mimeType: 'text/plain' };
+    },
+  };
+
+  const instructions = [
+    "HO[LO] Desk's tools, for its songs: write, arrange, score, mix and measure them.",
+    'The tools work on one song: the one song_use, song_open or song_new chose, else the one open in the studio, else the newest (songs_list lists them; song_status says which). Each change is one undo step in the open studio, or saved to the song when no studio has it open.',
+    "You can't hear: measure what you made, then song_open it for the user to listen, on their screen or phone.",
+    creation ? `Only the songs of ${creation.title} are reachable here, and files only in its folder.` : '',
+    `In the tools' note names, middle C (MIDI 60) is ${middleC}.`,
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  return {
+    tools,
+    ctx: {
+      // (each call is given its song's api: this one only hears what a change says it did, as the terminal's does)
+      api: apiFor(''),
+      middleC,
+      memory,
+    },
+    log,
+    resources,
+    instructions,
+    onInitialize(hello) {
+      who = clientName(hello);
+    },
+    run(call) {
+      const mine = ownByName.get(call.tool.name);
+      return mine ? mine.call(call) : agentCall(call);
+    },
+    author,
+    current,
+  };
+}
+
+// ---- the command ----
+
+/** What `holo mcp` takes. */
+const FLAGS = ['song', 'creation', 'all-songs', 'tools', 'read-only', 'names', 'print-config', 'shared'];
+
+export interface McpCommand {
+  flags: Map<string, string | true>;
+  words: string[];
+  middleC: MiddleC;
+  env?: NodeJS.ProcessEnv;
+}
+
+/** `holo mcp …`: the server, until the app that started it closes its input; or `--print-config`. */
+export async function mcpCommand(c: McpCommand): Promise<void> {
+  const env = c.env ?? process.env;
+  const flag = (k: string) => {
+    const v = c.flags.get(k);
+    return v === true ? '' : v;
+  };
+  for (const k of c.flags.keys())
+    if (!FLAGS.includes(k))
+      throw new Error(
+        `holo mcp has no --${k}. It takes ${FLAGS.filter((f) => f !== 'shared' && f !== 'print-config')
+          .map((f) => `--${f}`)
+          .join(', ')}, or --print-config CLIENT [--shared]`,
+      );
+  if (c.words.length) throw new Error(`holo mcp takes flags only, not "${c.words.join(' ')}"`);
+  const tools = flag('tools');
+  if (tools !== undefined && !(TOOL_CHOICES as readonly string[]).includes(tools))
+    throw new Error(`--tools takes ${TOOL_CHOICES.join(', ')}`);
+  const creationDir = flag('creation');
+  if (creationDir === '') throw new Error('--creation takes the experience’s folder, e.g. --creation .');
+  const song = flag('song') || undefined;
+
+  if (c.flags.has('print-config')) {
+    const client = flag('print-config');
+    if (!client || !(CLIENTS as readonly string[]).includes(client))
+      throw new Error(`--print-config takes ${CLIENTS.join(', ')}`);
+    // (the folder must be an experience: the config would start a server that refuses it)
+    if (creationDir !== undefined) readCreation(creationDir);
+    console.log(
+      printConfig({
+        client: client as Client,
+        ...(creationDir !== undefined ? { creation: creationDir } : {}),
+        shared: c.flags.has('shared'),
+        ...(tools ? { tools: tools as ToolChoice } : {}),
+        readOnly: c.flags.has('read-only'),
+        allSongs: c.flags.has('all-songs'),
+        ...(song ? { song } : {}),
+        ...(env.HOLO_URL ? { url: env.HOLO_URL } : {}),
+        holo: holoOnPath(env),
+      }),
+    );
+    return;
+  }
+  if (c.flags.has('shared')) throw new Error('--shared goes with --print-config');
+
+  const creation = creationDir !== undefined ? readCreation(creationDir) : null;
+  // (an app's config may hand on an empty HOLO_URL: HO[LO] on this computer, as with none)
+  const base = env.HOLO_URL || `http://127.0.0.1:${env.HOLO_PORT || 47800}`;
+  const err = (line: string) => process.stderr.write(`[holo mcp] ${line}\n`);
+  // stdout is the protocol: whatever else is printed goes to stderr, where the app keeps it as a log
+  const protocol = claimStdout();
+  process.on('unhandledRejection', (e) => err(`unhandled: ${e instanceof Error ? e.message : String(e)}`));
+  const server = holoMcp({
+    base,
+    ...(song ? { song } : {}),
+    creation,
+    allSongs: c.flags.has('all-songs'),
+    tools: (tools as ToolChoice | undefined) ?? 'all',
+    readOnly: c.flags.has('read-only'),
+    middleC: c.middleC,
+    ...(env.HOLO_AUTHOR ? { author: env.HOLO_AUTHOR } : {}),
+    log: err,
+  });
+  await serveStdio({ ...server, log: err, write: (t) => void protocol(t) });
+  protocol('', () => process.exit(0));
+}

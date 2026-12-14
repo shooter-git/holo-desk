@@ -51,6 +51,7 @@ export const COMMANDS = [
   'runner',
   'pair',
   'agent',
+  'mcp',
   'speech',
   'voice',
   'render',

@@ -371,6 +371,14 @@ the creation's repository; if no runner is running, say so and leave starting it
 Ask before `holo send` and before rendering in the creation's own folder (`render.py` without a runner):
 both write files in the creation's repository.
 
+## Other apps: `holo mcp`
+
+Apps without this skill (Codex, Cursor, Claude Desktop, a chat app on a local model) reach the same tools
+through `holo mcp`, a Model Context Protocol server the app starts. `holo mcp --print-config
+codex|claude|cursor|desktop [--creation .]` prints what to add to the app, in its own private scope; tell
+the user to add it themselves (HO[LO] never writes an app's configuration, and neither do you). With
+`--creation`, its tools reach only that experience's songs and folder.
+
 ## Safe by default
 
 - Every change is undoable in the studio (Ctrl Z); songs keep their history on the server.

@@ -17,6 +17,8 @@ coverage/
 
 # The engine's commit and date, left for the studio's image by pnpm up (it has no git)
 packages/music/engine-stamp.json
+# The engine pinned for experiences, for an installed copy or the studio's image (tools/engine-ship.mjs)
+packages/music/shipped/
 
 # Your own tools for your own creations (importers, builders): kept on your machine, never shipped
 /local/

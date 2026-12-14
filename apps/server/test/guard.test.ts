@@ -119,6 +119,10 @@ describe('which origins may use the live channel and the agent', () => {
     expect(guardedPath('/api/agent')).toBe(true);
     expect(guardedPath('/api/agent/jobs/job_1/ops')).toBe(true);
     expect(guardedPath('/api/agents')).toBe(false);
+    // the links' (Settings › Other devices › Linked music, and holo link's asking)
+    expect(guardedPath('/api/links')).toBe(true);
+    expect(guardedPath('/api/links/requests/lkr_1/approve')).toBe(true);
+    expect(guardedPath('/api/linksx')).toBe(false);
     expect(guardedPath('/api/live/state')).toBe(false);
     expect(guardedPath('/api/projects/prj_1/ops')).toBe(false);
   });

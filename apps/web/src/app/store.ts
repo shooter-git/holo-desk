@@ -240,7 +240,7 @@ export interface AppState {
   /** A song too big for this device, asked about before it loads (heavy-songs.ts). */
   heavy: HeavyAsk | null;
   /** A song sent into a private creation whose piece changed there since it was opened: which to keep. */
-  sendConflict: { project: string; creation: string; piece: string; title: string } | null;
+  sendConflict: { project: string; creation: string; creationId: string | null; piece: string; title: string } | null;
   /** A bounce in progress: what it's doing now. */
   bouncing: string | null;
   /**

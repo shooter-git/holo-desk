@@ -1,14 +1,17 @@
 /**
- * What the runner does for a private creation on its computer: a song sent into it, checked against
- * the piece's file as the song last had it, written with its recordings (the server writes nothing into
- * a private project), its packs pinned, and committed in the project's .holo/. Answers with the
- * message to send back.
+ * What the runner does for a private creation on its computer, and a link (`holo link`) for a creation
+ * it offers: a song sent into it, checked against the piece's file as the song last had it, written
+ * with its recordings (the server writes nothing into a private project, nor into anything on another
+ * computer), its packs pinned, and committed in the project's .holo/ when its music is private.
+ * Answers with the message to send back.
  */
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, normalize, relative, sep } from 'node:path';
-import { fileSha, pieceFile, writePiece } from '@holo/agent/creation-files';
+import { fileSha, pieceFile, sessionText, withoutFrozen, writePiece } from '@holo/agent/creation-files';
 import {
+  audioFolder,
   bytesAccess,
   describePackChange,
   manifestFile,
@@ -23,43 +26,58 @@ import {
 import type { Project } from '@holo/session';
 import { commitMusic } from './private-music.ts';
 
-interface Manifest {
+export interface Manifest {
   format: string;
   id?: string;
   layout?: 'public' | 'private';
   name: string;
   title: string;
+  sessions?: string;
   render?: { command: string[]; env?: Record<string, string>; output: string };
 }
 
+export interface Found {
+  root: string;
+  manifest: Manifest;
+}
+
 const NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+
+/** A creation's manifest, read from its folder (its .holo/ for a private one), or null. */
+export function readCreation(root: string): Found | null {
+  try {
+    const file = manifestFile(root);
+    if (!file) return null;
+    const manifest = JSON.parse(readFileSync(file, 'utf8')) as Manifest;
+    return manifest.format === 'holo-creation' ? { root, manifest } : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * A creation in the folder, by its id when one is given (two of the same name never cross), else by
  * its name. A private one keeps its manifest in its .holo/.
  */
-export function findCreation(
-  dir: string,
-  name: string,
-  id?: string | null,
-): { root: string; manifest: Manifest } | null {
+export function findCreation(dir: string, name: string, id?: string | null): Found | null {
   if (!existsSync(dir)) return null;
-  let byName: { root: string; manifest: Manifest } | null = null;
+  let byName: Found | null = null;
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
-    const root = join(dir, entry.name);
-    try {
-      const file = manifestFile(root);
-      if (!file) continue;
-      const manifest = JSON.parse(readFileSync(file, 'utf8')) as Manifest;
-      if (manifest.format !== 'holo-creation') continue;
-      if (id && manifest.id === id) return { root, manifest };
-      if (manifest.name === name && (!id || !manifest.id) && !byName) byName = { root, manifest };
-    } catch {
-      // not readable
-    }
+    const found = readCreation(join(dir, entry.name));
+    if (!found) continue;
+    if (id && found.manifest.id === id) return found;
+    if (found.manifest.name === name && (!id || !found.manifest.id) && !byName) byName = found;
   }
   return byName;
+}
+
+/** The creations in a folder, one level down (what a runner says it has). */
+export function creationsIn(dir: string): Found[] {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && !e.name.startsWith('.'))
+    .flatMap((e) => readCreation(join(dir, e.name)) ?? []);
 }
 
 /** The extension a recording keeps, from the type the host serves it as. */
@@ -82,52 +100,87 @@ export interface MusicJob {
   creationId: string | null;
   piece: string;
   base: string | null;
+  /** The studio's computer, said in the commit. */
+  from?: string;
   studioPacks?: Record<string, string>;
   mapsDir?: string | null;
 }
 
-/** A song sent into a private creation here. Returns the message to answer the host with. */
-export async function musicSend(
-  job: MusicJob,
-  ctx: { base: string; creationsDir: string; log?: (line: string) => void },
-): Promise<Record<string, unknown>> {
+export interface MusicContext {
+  base: string;
+  /** Where the runner finds creations: its `--creations` folder, one level down. */
+  creationsDir?: string;
+  /**
+   * A link's creations, by id, and nothing else: it writes into either layout (a public one's sessions
+   * folder, or a private one's .holo/), since the studio can't reach this computer's disk.
+   */
+  linked?: (id: string | null) => Found | null;
+  log?: (line: string) => void;
+}
+
+/** A song sent into a creation here. Returns the message to answer the host with. */
+export async function musicSend(job: MusicJob, ctx: MusicContext): Promise<Record<string, unknown>> {
   const log = ctx.log ?? ((line: string) => console.log(`[send ${job.piece}] ${line}`));
   const fail = (reason: 'changed' | 'leak' | 'missing' | 'failed', error: string, current?: string | null) => {
     log(error);
     return { type: 'music-failed', id: job.id, reason, error, ...(current ? { current } : {}) };
   };
-  const found = findCreation(ctx.creationsDir, job.creation, job.creationId);
-  if (!found || !NAME.test(job.piece)) return fail('missing', `No creation "${job.creation}" in ${ctx.creationsDir}`);
+  const found = ctx.linked
+    ? ctx.linked(job.creationId)
+    : ctx.creationsDir
+      ? findCreation(ctx.creationsDir, job.creation, job.creationId)
+      : null;
+  if (!found || !NAME.test(job.piece))
+    return fail(
+      'missing',
+      ctx.linked
+        ? `No creation "${job.creation}" is linked here`
+        : `No creation "${job.creation}" in ${ctx.creationsDir}`,
+    );
   let scratch: string | null = null;
   try {
     const exp = openExperience(found.root);
-    if (exp.manifest.layout !== 'private')
+    const kept = exp.manifest.layout === 'private';
+    // the runner writes private projects only; a link writes whichever it offers
+    if (!kept && !ctx.linked)
       return fail('failed', `${exp.manifest.title}'s music isn't private: the studio writes it`);
     const leak = privateLeak(exp);
     if (leak) return fail('leak', `Not sending into ${exp.manifest.title}: ${leak}`);
+    // the song, from the host
+    const res = await fetch(`${ctx.base}/api/projects/${job.project}`);
+    if (!res.ok) return fail('failed', `The host didn't give the song (${res.status})`);
+    const project = (await res.json()) as Project;
     const file = pieceFile(exp.sessions, job.piece);
     const current = fileSha(file);
+    const path = relative(found.root, file).split(sep).join('/');
+    // in already (sent before, its answer lost on the way): nothing to write
+    const text = sessionText(withoutFrozen(project), !kept);
+    const sha = createHash('sha256').update(text).digest('hex');
+    if (current === sha) return { type: 'music-done', id: job.id, path, sha, commit: null };
     if (job.base !== null && current !== null && current !== job.base)
       return fail(
         'changed',
         `${job.piece} changed in ${exp.manifest.title} since this song was opened (by another studio, the terminal or a pull): choose which to keep`,
         current,
       );
-    // the song, and the recordings it plays, from the host
-    const res = await fetch(`${ctx.base}/api/projects/${job.project}`);
-    if (!res.ok) return fail('failed', `The host didn't give the song (${res.status})`);
-    const project = (await res.json()) as Project;
+    // the recordings it plays that the piece hasn't yet (one never changes under its id)
     scratch = mkdtempSync(join(tmpdir(), 'holo-send-'));
-    for (const f of project.files ?? []) {
-      if (!/^aud_[a-z0-9]+$/.test(f.id)) continue;
+    const there = existsSync(audioFolder(exp.sessions, job.piece))
+      ? new Set(readdirSync(audioFolder(exp.sessions, job.piece)).map((f) => f.replace(/\..*$/, '')))
+      : new Set<string>();
+    for (const f of withoutFrozen(project).files ?? []) {
+      if (!/^aud_[a-z0-9]+$/.test(f.id) || there.has(f.id)) continue;
       const got = await fetch(`${ctx.base}/api/projects/${job.project}/files/${f.id}`);
       if (!got.ok) continue;
       const type = (got.headers.get('content-type') ?? '').split(';')[0]?.trim() ?? '';
       writeFileSync(join(scratch, `${f.id}.${AUDIO_EXT[type] ?? 'wav'}`), new Uint8Array(await got.arrayBuffer()));
     }
-    const sha = writePiece({ sessions: exp.sessions, piece: job.piece, project, audioDir: scratch, stamp: false });
-    // the packs of your own it plays, carried with the project's private sources
-    const carried = await carryOwnPacks(ctx.base, job.project, found.root, project, exp.manifest.engine?.catalog);
+    const written = writePiece({ sessions: exp.sessions, piece: job.piece, project, audioDir: scratch, stamp: !kept });
+    // the packs of your own it plays, carried with a private project's sources (a public one never takes
+    // them: they'd be published with it, and its build says so)
+    const carried = kept
+      ? await carryOwnPacks(ctx.base, job.project, found.root, project, exp.manifest.engine?.catalog)
+      : { ids: [], added: [] };
     // the packs its songs play, pinned beside its engine
     let note: string | undefined;
     let packs: unknown;
@@ -144,13 +197,13 @@ export async function musicSend(
     } catch (err) {
       note = `${exp.manifest.title}'s packs couldn't be brought up to date: ${err instanceof Error ? err.message : String(err)}`;
     }
-    const commit = commitMusic(found.root, `send ${job.piece}`, log);
+    const commit = commitMusic(found.root, `send ${job.piece}${job.from ? `, from ${job.from}` : ''}`, log);
     log(`written into ${exp.manifest.title}${commit ? ` (${commit.slice(0, 7)})` : ''}`);
     return {
       type: 'music-done',
       id: job.id,
-      path: relative(found.root, file).split(sep).join('/'),
-      sha,
+      path,
+      sha: written,
       commit,
       ...(note ? { note } : {}),
       ...(packs ? { packs } : {}),

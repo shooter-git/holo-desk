@@ -349,7 +349,7 @@ try {
   // an experience's music, from the installed copy: set up with the engine its release pinned, a one-bar
   // song built as `npm run music` builds it (with the copy's own Node, the one the project is pinned with)
   const game = join(projects, 'smoke-game');
-  check((await holo('init', game, '--title', 'Smoke Game')).code === 0, 'holo init');
+  check((await holo('init', game, '--public', '--title', 'Smoke Game')).code === 0, 'holo init --public');
   const pkg = existsSync(join(game, 'package.json'))
     ? JSON.parse(readFileSync(join(game, 'package.json'), 'utf8'))
     : {};

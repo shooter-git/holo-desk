@@ -26,21 +26,9 @@ import { startAgentRunner } from '@holo/agent/runner';
 import { speechRunner } from '@holo/agent/speech';
 import { tailnetRunner } from '@holo/host/tailnet-runner';
 import { newAudioTrack, newRegion, type Op, type Project, secondsToTick } from '@holo/session';
+import { findCreation, type MusicJob, musicSend } from './music-send.ts';
 import { readRunnerKey, runnerKeyFile } from './runner-key.ts';
 import { stopOnSignal } from './stop-on-signal.ts';
-
-interface RenderSpec {
-  command: string[];
-  env?: Record<string, string>;
-  output: string;
-}
-
-interface Manifest {
-  format: string;
-  name: string;
-  title: string;
-  render?: RenderSpec;
-}
 
 interface Job {
   id: string;
@@ -51,23 +39,6 @@ interface Job {
 
 const NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const LIMIT_MS = 45 * 60 * 1000;
-
-function findCreation(dir: string, name: string): { root: string; manifest: Manifest } | null {
-  if (!existsSync(dir)) return null;
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
-    const file = join(dir, entry.name, 'holo.creation.json');
-    if (!existsSync(file)) continue;
-    try {
-      const manifest = JSON.parse(readFileSync(file, 'utf8')) as Manifest;
-      if (manifest.format === 'holo-creation' && manifest.name === name)
-        return { root: join(dir, entry.name), manifest };
-    } catch {
-      // not readable
-    }
-  }
-  return null;
-}
 
 /** The file a render wrote: the output path, whose last part may be a pattern ("*.wav"). */
 function outputFile(path: string): string | null {
@@ -271,7 +242,7 @@ export async function runner(base: string, creationsDir: string): Promise<void> 
     const socket = new WebSocket(`${base.replace(/^http/, 'ws')}/api/live`);
     ws = socket;
     socket.onopen = () => {
-      const caps = { render: true, ...agent.caps, ...tailnet.caps, ...speech.caps };
+      const caps = { render: true, music: true, ...agent.caps, ...tailnet.caps, ...speech.caps };
       const key = readRunnerKey(repo);
       socket.send(JSON.stringify({ type: 'hello', role: 'runner', name, caps, ...(key ? { key } : {}) }));
       // the agent's harnesses are looked for without holding up the socket (only a keyed runner gets its jobs)
@@ -293,6 +264,10 @@ export async function runner(base: string, creationsDir: string): Promise<void> 
         if (agent.handle(msg)) return;
         if (tailnet.handle(msg)) return;
         if (speech.handle(msg)) return;
+        if (msg.type === 'music-send') {
+          void musicSend(msg as unknown as MusicJob, { base, creationsDir }).then(send);
+          return;
+        }
         if (msg.type !== 'render') return;
         queue.push({
           id: String(msg.id),

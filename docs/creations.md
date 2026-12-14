@@ -72,14 +72,19 @@ the pinned Node.js, makes the same files, sample for sample.
 ### Setting one up
 
 ```bash
-holo init ../my-experience --title "My Experience"
+holo init ../my-experience --title "My Experience" --remote <a private repository's URL>
 ```
+
+By default the music's **sources stay private**: the songs, their recordings and the pinned engine go in
+a `.holo/` folder that the project's own git ignores and that is a git repository of its own. The
+project's repository gets only what the build makes. That's the layout for a project whose code is
+public and whose music isn't, and it suits any other project as well.
 
 It works wherever HO[LO] runs, and pins the engine that HO[LO] plays:
 
 - **From an installed HO[LO]** (the one-line installer), the engine is its release's. Each release pins
-  it at its own commit, as a checkout pins it, and ships it ready: the installed copy needs no git and no
-  development tools. Before a release is published, CI checks that a project set up from it and one set
+  it at its own commit, as a checkout pins it, and ships it ready: the installed copy needs no
+  development tools to pin it (a private project needs git, for `.holo/`'s own repository). Before a release is published, CI checks that a project set up from it and one set
   up from a checkout of the same commit hold the same files, byte for byte.
 - **In Docker**, the engine is the image's own (CI pins it before building the image, and so does
   `pnpm run up`). Run `holo` in the container, on a folder the container can reach. The studio's
@@ -87,8 +92,10 @@ It works wherever HO[LO] runs, and pins the engine that HO[LO] plays:
   `./data/creations` by default), so a project made in it is on your computer too, written as you:
 
   ```bash
-  docker compose --project-directory . -f deploy/compose.yml --env-file .env exec holo pnpm holo init /creations/my-experience
+  docker compose --project-directory . -f deploy/compose.yml --env-file .env exec holo pnpm holo init /creations/my-experience --author "Your Name <you@example.com>"
   ```
+
+  (git in the container doesn't know who you are: `--author` says who `.holo/`'s commits are by.)
 
   For projects kept elsewhere, point `HOLO_CREATIONS_DIR` in `.env` at the folder that holds them.
 - **From a checkout** of HO[LO], the engine is taken out of git as the checkout's last commit has it (work
@@ -97,21 +104,68 @@ It works wherever HO[LO] runs, and pins the engine that HO[LO] plays:
 
 ```
 my-experience/
-  holo.creation.json     its name, title and songs folder, the engine it builds with (version, commit,
-                         date, fingerprint, the exact Node.js) and the build's settings
-  music/holo/            HO[LO]'s engine, pinned (don't edit it: holo update-engine replaces it)
-    holo-music.mjs       the renderer and the build, one file (MIT)
-    packs.json           the sample packs its songs play, and no others: instrument maps, where each
-                         file comes from (a git commit, published downloads and how they're cut or
-                         mixed, or an archive and what's decoded from it) and its sha256
-    LICENSE, NOTICE.md, README.md
-  music/sessions/        its songs, <piece>.holo.json, and <piece>.audio/ for a song's own recordings
+  .holo/                   ignored by the project's git; a repository of its own (HO[LO] commits to it)
+    holo.creation.json     its id, name, title, the engine it builds with and the build's settings
+    engine/                HO[LO]'s engine, pinned (don't edit it: holo update-engine replaces it)
+      holo-music.mjs       the renderer and the build, one file (MIT)
+      packs.json           the sample packs its songs play, and no others (where each file comes from,
+                           and its sha256)
+    sessions/              its songs, <piece>.holo.json, and <piece>.audio/ for a song's own recordings
+    package.json           "music": "node engine/holo-music.mjs build"
+  assets/music/            what the project commits: each song's WAV and cues, and a README
+  .gitignore               /.holo/
+```
+
+- **The ignore comes first.** `holo init` writes `/.holo/` into the project's `.gitignore`, and checks
+  that git ignores it, before anything goes into `.holo/`. With `--no-trace` it goes into
+  `.git/info/exclude` instead, so nothing in the project names `.holo/` at all (each clone of the
+  project then sets it again: `holo experience clone` does).
+- **It commits as you.** git's `user.name` and `user.email`, or `--author "Name <email>"`; without
+  either, `holo init` stops before writing anything. Recordings go in Git LFS when it's installed
+  (`--no-lfs` turns that off; a hosted remote's LFS has a storage allowance). `--remote` is where
+  `holo experience push` sends its history; HO[LO] never pushes by itself unless `"autoPush": true`.
+- **The project gets the music, not its sources:** each song as a 24-bit WAV (`--format wav` for 32-bit
+  float), its cues (where its tempo, bars, sections and loop are), and a README whose credits (the
+  sample libraries the songs play, and their licences) the build keeps current. The README names no
+  tool, and its other lines are yours: say there how the music may be used.
+
+`--name`, `--out` and `--format` change the defaults. Put the project in the folder the studio reads
+creations from (`HOLO_CREATIONS_DIR`) so its songs show in the studio, and keep `holo runner` running on
+that computer: the studio sends into a private project only through it (the server writes nothing there).
+
+`holo init --public` sets a project up with its music in its own repository instead, for music meant to
+be open (anyone can rebuild or remix it from a clone):
+
+```
+my-experience/
+  holo.creation.json     its name, title and songs folder, the engine and the build's settings
+  music/holo/            HO[LO]'s engine, pinned
+  music/sessions/        its songs and their recordings
   package.json           "music": "node music/holo/holo-music.mjs build"
   .gitignore             /music/build/ (the built songs are made, not written)
 ```
 
-`--name`, `--sessions`, `--out` and `--format` change the defaults. Put the project in the folder the
-studio reads creations from (`HOLO_CREATIONS_DIR`) so its songs show in the studio.
+`--sessions` changes where its songs go.
+
+### The music's history (private projects)
+
+HO[LO] commits to `.holo/` as the music changes (each Send, new song, rename, removal and engine
+update is a commit), with git's hooks, file-system monitor and signing left out, and never commits,
+stages or pushes anything in the project's own repository. `"autoCommit": false` in the manifest stops it.
+
+- `holo experience check`: what would let its sources out (`.holo/` not ignored, or tracked; a file of
+  the project naming it; a Dockerfile without `.holo` in `.dockerignore`; an `.npmignore`, which npm
+  reads instead of `.gitignore`), what isn't pushed, what's behind its remote, and built music older
+  than its song. Run it before pushing the project.
+- `holo experience log | push | pull`: `pull` only moves forward; when both sides have new music it
+  stops and changes nothing, for you to merge in `.holo/` with git.
+- `holo experience restore PIECE --at COMMIT` brings a song back as it was, as a new commit.
+- `holo experience rename PIECE NEW` and `holo experience remove PIECE --confirm`.
+- `holo experience clone URL`, in a fresh copy of the project: its music, from the private repository.
+- `holo experience private`: a project set up the public way, made private. It renders each song with
+  its old engine first, pins a newer one (the layout needs it), builds them all again and says how far
+  each moved. It prints the `git rm -r --cached …` for the project: what was committed stays in the
+  project's history, in every clone and fork, until its owner rewrites that history.
 
 ### Writing its songs
 
@@ -119,7 +173,13 @@ studio reads creations from (`HOLO_CREATIONS_DIR`) so its songs show in the stud
   `music/sessions/` at once and opens it in the studio; so does **New song** beside the experience in
   *Songs*. `holo send --to my-experience` gives it one of your own songs.
 - Edit it in the studio, or with `holo write`, `holo fx` and the rest. **Send** (or `holo send`) writes
-  the song's file: that file is the score the project builds. Edited the file itself (by hand, or an
+  the song's file: that file is the score the project builds.
+- **A private project's songs are written by `holo runner`** on its computer, never by the server: a
+  Send with no runner connected waits, and goes in as soon as one is. Each Send is checked against the
+  piece's file as the song last had it: if it changed there since (another studio, the terminal, a
+  pull), the studio asks which to keep (this one, the game's, or both, the game's opened as a new
+  song); `holo send --force` keeps this one. A studio older than the project's engine can't send into
+  it (it would leave out what it doesn't know): update HO[LO] there first. Edited the file itself (by hand, or an
   agent)? `holo pull my-experience theme` brings it into the studio.
 - *Hear it as My Experience* (or `holo render`, with `pnpm runner` on the host) has the project render
   the open song with its own pinned engine, edits and all, onto a soloed track beside the studio's mix.
@@ -163,8 +223,15 @@ builds them all). A song whose file is gone takes its build with it.
   Every file is checked against its sha256 before it is used. Files are kept in a cache shared by every
   project (`~/.cache/holo-music`, or `HOLO_MUSIC_CACHE`), with the downloads they were made from beside
   them. `--from DIR` points a build at a folder that already has a pack (a HO[LO] data folder's
-  `packs`, say), checked all the same. Generated spaces need no files. Packs you imported yourself
-  aren't pinned: a song that plays one says so when it's built.
+  `packs`, say), checked all the same. Generated spaces need no files.
+- **Packs you imported yourself** can't be fetched anywhere. In a private project they travel with its
+  sources: each Send copies the ones the song plays into `.holo/packs/<id>/`, trimmed to what the
+  project's songs play (as a song file carries them), and the build reads them from there. The first
+  time a pack is copied, Send says so once: check its licence lets you keep it in the remote you push
+  `.holo/` to. A public project never takes them (they'd be published with it): a song that plays one
+  says so when it's built.
+- **Recordings in Git LFS** (a private project's, by default when it's installed) come with
+  `git lfs pull`. A build that meets one still a pointer stops and says so, rather than playing it.
 - **Node.js is pinned too**, to the exact version that ran `holo init` (or `holo update-engine`): the
   installed copy's own Node.js, the image's in Docker, or yours in a checkout. The build refuses another,
   so a rebuild is the same on any computer. Install that version (nvm, fnm,
@@ -172,6 +239,38 @@ builds them all). A song whose file is gone takes its build with it.
 
 `node music/holo/holo-music.mjs help` lists the rest: `render PIECE` (one song, anywhere), `fetch`,
 `check`, `version` and `compare A.wav B.wav`.
+
+### What a game needs beside the music
+
+Three build settings in `holo.creation.json`'s `"build"` help a game play its music on the beat. A
+project from before them has none, and builds exactly as it always did.
+
+- **`"cues": true`** writes `<piece>.cues.json` beside each song. It says, in seconds and in sample
+  frames from the file's start, as the engine renders the song (its repeats played out):
+  - the tempo at the start and each change after it (a gradual change as the steps it plays);
+  - each time signature, from its bar;
+  - each marker, to the next one: the song's sections, by the names in the Arrangement lane;
+  - for a loop, its turn (the file starts at the loop's start, so the turn is the file's first
+    frames; anything after it is the loop's start again, for a player to cross into);
+  - otherwise, the tail after the music's end;
+  - the loudness and ceiling a song's finish masters it to;
+  - what it was made from: the session file's sha256, the engine, and the commit its sources were at.
+- **`"loopPoints": true`** marks a loop's turn in its WAV, as a `smpl` chunk: one forward loop,
+  forever. Game engines and sound middleware that loop a file by its own points then loop it exactly.
+  For one that loops a whole file instead, set the song's loop tail to 0: the file is then just the turn.
+- **`"state"`** says where the build keeps track of what it built (a file, relative to the project),
+  instead of `.holo-build.json` in the build folder. That keeps the folder a game commits to the music
+  and its cues alone.
+
+A private project keeps its manifest, engine and songs in a `.holo/` folder out of the game's
+repository (`.holo/holo.creation.json`); the build finds it from the project or from inside `.holo/`,
+and every path in it is relative to the project. It won't build while the project's own git would
+take `.holo/` in: `.holo/` must be ignored (`/.holo/` in `.gitignore`, or `.git/info/exclude`) and
+nothing in it tracked. `check` says so too.
+
+`check` also says what this engine plays differently from the HO[LO] that wrote a song: settings it
+doesn't read (a newer HO[LO] wrote them), plugins or synths it doesn't have, and a gradual tempo change
+written by hand without the steps it's played by. `holo update-engine` pins a newer engine.
 
 ### A song's own recordings
 
@@ -182,7 +281,9 @@ checksum as the sample libraries are; neither is built yet.
 
 ### Engine versions
 
-An experience stays on the engine it pinned until you move it. When the studio's engine is newer, the
+An experience stays on the engine it pinned until you move it, and `holo update-engine` only moves it
+forward: pinning an older engine than it has (from an older HO[LO]) is refused unless you pass `--older`,
+since what the newer one wrote could be lost. When the studio's engine is newer, the
 experience's group in *Songs* says so: **Builds with engine 0.1.0+4ba9e85 · holo update-engine**
 (hover it for the dates), so a difference between what you hear and what the project builds is never a
 mystery. (The studio knows its own engine's commit from git, or, in Docker, from the stamp its image

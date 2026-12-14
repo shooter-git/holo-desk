@@ -13,6 +13,7 @@
     "./view": "./src/view.ts",
     "./limits": "./src/limits.ts",
     "./edits": "./src/edits/index.ts",
+    "./creation-files": "./src/creation-files.ts",
     "./speech": "./src/speech/index.ts"
   },
   "scripts": {

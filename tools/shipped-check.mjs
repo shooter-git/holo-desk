@@ -3,7 +3,9 @@
 // set up by the bundle's own `holo init`, run as an installed copy runs it (this Node and the bundle's
 // loader: no git, no pnpm, no rolldown), and one set up by this checkout's are compared file for file,
 // byte for byte: one with no songs yet, and one whose song plays a pack (its map fetched from HO[LO] Packs,
-// as `holo init` fetches it). And from the bundle: `holo update-engine` finds the project on its engine,
+// as `holo init` fetches it); those are set up --public, whose files are all the project's. A private one
+// (the default) has its engine compared, in .holo/engine (its own repository's commits and its id differ
+// from one setup to the next). And from the bundle: `holo update-engine` finds the project on its engine,
 // and --ref is refused (it needs a checkout).
 //
 // The release workflow runs it before a release's files are attached; CI on each pull request. Run it from
@@ -79,8 +81,8 @@ function same(name, what, songs = {}) {
     mkdirSync(join(dir, 'music', 'sessions'), { recursive: true });
     for (const [piece, song] of Object.entries(songs))
       writeFileSync(join(dir, 'music', 'sessions', `${piece}.holo.json`), JSON.stringify(song));
-    const r = holo(from, 'init', dir, '--title', 'Shipped Check');
-    if (!check(r.code === 0, `holo init from the ${from}: ${what}`, r.out)) return null;
+    const r = holo(from, 'init', dir, '--public', '--title', 'Shipped Check');
+    if (!check(r.code === 0, `holo init --public from the ${from}: ${what}`, r.out)) return null;
     dirs[from] = dir;
   }
   const { count, out } = differences(dirs.checkout, dirs.bundle);
@@ -112,6 +114,32 @@ try {
   if (played) {
     const engine = JSON.parse(readFileSync(join(played, 'holo.creation.json'), 'utf8')).engine;
     check(engine.pinned?.includes(pack), `${pack} is pinned (${engine.pinned?.join(', ') || 'nothing'})`);
+  }
+
+  // a private project, as `holo init` sets one up by default: the engine pinned in its .holo/
+  const engines = {};
+  for (const from of ['checkout', 'bundle']) {
+    const dir = join(work, from, 'hidden-game');
+    const r = holo(
+      from,
+      'init',
+      dir,
+      '--title',
+      'Shipped Check',
+      '--author',
+      'Shipped Check <check@example.com>',
+      '--no-lfs',
+    );
+    if (check(r.code === 0, `holo init from the ${from}: a private project (the default)`, r.out))
+      engines[from] = join(dir, '.holo', 'engine');
+  }
+  if (engines.checkout && engines.bundle) {
+    const { count, out } = differences(engines.checkout, engines.bundle);
+    check(
+      out.length === 0,
+      `the same ${count} files in .holo/engine, byte for byte: a private project`,
+      out.join('\n'),
+    );
   }
 
   // from the bundle: the project is on its engine already, and --ref needs a checkout

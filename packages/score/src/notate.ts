@@ -10,9 +10,11 @@ import {
   type KeyPoint,
   keyAt,
   keysOf,
+  MAIN_ARTICULATION,
   type Mark,
   type MeterPoint,
   type Note,
+  noteArticulation,
   type Project,
   projectEnd,
   type Region,
@@ -20,6 +22,7 @@ import {
   type TrackScore,
   ticksPerBar,
 } from '@holo/session';
+import { TECHNIQUE_WORDS, techniqueKind } from './articulate.ts';
 import { drumPlace, FEET, partDefaults } from './instruments.ts';
 import { type Beats, beatsOf, groupStarts } from './meter.ts';
 import type {
@@ -340,7 +343,7 @@ function notatePart(
   const octaves = octaveSpans(regions, staves);
   spell(staves, bars, tr, drums, track, octaves);
   const tab = settings.tab && !drums ? tabulate(staves, settings.tab, track.name, firstStaff, ids, refs) : undefined;
-  const controls = markings(regions, staves);
+  const controls = markings(regions, staves, track);
   for (const c of controls) {
     const at = 'tick' in c ? c.tick : eventTick(staves, c.start);
     (bars[barIndexAt(bars, at)] as Bar).controls.push(c);
@@ -824,6 +827,57 @@ function eventTick(staves: Staff[], id: string): number {
   return 0;
 }
 
+/**
+ * The word at the first note of each run of notes on an articulation (pizz., arco…), as the Piano
+ * Roll sets them, so the score and the roll agree: none where a mark there says it already, and none
+ * for a note its own marks put there (a tremolo, a short mark played on a short articulation).
+ */
+function techniqueWords(regions: Region[], staves: Staff[], track: Track): Control[] {
+  const out: Control[] = [];
+  if (!track.articulations.length) return out;
+  for (const staff of staves) {
+    // the words written on this staff, by tick
+    const written: { tick: number; kind: string }[] = [];
+    for (const r of regions)
+      for (const m of r.marks ?? []) {
+        if (m.k !== 'text' || staves[Math.min(staves.length, m.st ?? 1) - 1] !== staff) continue;
+        const kind = techniqueKind(m.v);
+        if (kind) written.push({ tick: r.start + m.t, kind });
+      }
+    written.sort((a, b) => a.tick - b.tick);
+    const notes: { tick: number; kind: string }[] = [];
+    for (const b of staff.bars)
+      for (const v of b.voices)
+        for (const e of v.events) {
+          if (e.kind !== 'chord' || e.grace || !e.heads[0]) continue;
+          const n = e.heads[0].ref.note;
+          const kind = noteArticulation(track, n.art).kind;
+          const a = n.n?.a ?? [];
+          const own =
+            (kind === 'trem' && a.some((x) => x.startsWith('trem'))) ||
+            (kind === track.score?.short && (a.includes('stacc') || a.includes('staccis')));
+          if (!own) notes.push({ tick: e.tick, kind });
+        }
+    notes.sort((a, b) => a.tick - b.tick);
+    let shown: string = MAIN_ARTICULATION.kind;
+    let w = 0;
+    for (const n of notes) {
+      while (w < written.length && (written[w] as { tick: number }).tick <= n.tick)
+        shown = (written[w++] as { kind: string }).kind;
+      if (n.kind === shown) continue;
+      out.push({
+        kind: 'words',
+        staff: staff.n,
+        tick: n.tick,
+        text: TECHNIQUE_WORDS[n.kind] ?? n.kind,
+        place: 'above',
+      });
+      shown = n.kind;
+    }
+  }
+  return out;
+}
+
 /** The chord a marking at a tick belongs to, on a staff (and voice): the one there, else the next. */
 function chordAt(staff: Staff, tick: number, vo: number | undefined, last = false): ChordEvent | null {
   const all: ChordEvent[] = [];
@@ -840,9 +894,12 @@ function chordAt(staff: Staff, tick: number, vo: number | undefined, last = fals
   return found;
 }
 
-/** The markings: the regions' marks, the notes' ornaments and fermatas, the sustain pedal. */
-function markings(regions: Region[], staves: Staff[]): Control[] {
-  const out: Control[] = [];
+/**
+ * The markings: the regions' marks, the notes' ornaments and fermatas, the sustain pedal, and the word
+ * where a run of notes on an articulation starts (techniqueWords).
+ */
+function markings(regions: Region[], staves: Staff[], track: Track): Control[] {
+  const out: Control[] = techniqueWords(regions, staves, track);
   const staffOf = (m: Pick<Mark, 'st'>) => staves[Math.min(staves.length, m.st ?? 1) - 1] as Staff;
   for (const r of regions) {
     for (const m of r.marks ?? []) {

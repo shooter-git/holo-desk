@@ -35,9 +35,10 @@ import {
   writtenKeyAt,
 } from '@holo/score';
 import { type Note, type Op, PPQ, type Project, type TrackScore } from '@holo/session';
-import { apply, ensureAudio } from '../app/actions.ts';
+import { ensureAudio } from '../app/actions.ts';
 import { store, toast } from '../app/store.ts';
 import { engine } from '../audio/engine.ts';
+import { applyScore } from './sound.ts';
 
 const WHOLE = PPQ * 4;
 
@@ -167,8 +168,10 @@ export class Entry {
 
   private commit(ops: Op[], label: string, notes: Note[] = []): boolean {
     if (!ops.length) return false;
-    if (!apply(ops, label)) return false;
-    if (notes.length) store.set({ selectedNotes: notes, selectedTrack: this.state?.track ?? null });
+    // (and what its marks make the notes play: their articulations and bows)
+    const done = applyScore(ops, label, notes);
+    if (!done) return false;
+    if (done.length) store.set({ selectedNotes: done, selectedTrack: this.state?.track ?? null });
     return true;
   }
 
@@ -300,6 +303,27 @@ export class Entry {
     if (!c) return;
     const at = this.startTick(c.project, this.targets());
     this.commit(addMark(c.project, c.doc, c.s.track, c.s.staff, { t: at, k: 'dyn', v: value }).ops, `Score: ${value}`);
+  }
+
+  /**
+   * A technique word above the staff from the selected notes (else the caret): pizz., arco, trem.,
+   * spicc. The notes after it, until another, play that articulation where the track is offered it.
+   */
+  technique(word: string): void {
+    const c = this.ctx();
+    if (!c) return;
+    const at = this.startTick(c.project, this.targets());
+    this.commit(addMark(c.project, c.doc, c.s.track, c.s.staff, { t: at, k: 'text', v: word }).ops, `Score: ${word}`);
+  }
+
+  /** What the part's short marks (staccato) play: an articulation's kind ("spic", "stac"), or null for the sound shortened. */
+  shortMarks(kind: string | null): void {
+    const c = this.ctx();
+    const track = c?.project.tracks.find((t) => t.id === c.s.track);
+    if (!c || !track) return;
+    const { short: _, ...rest } = track.score ?? {};
+    const score = kind ? { ...rest, short: kind } : rest;
+    this.commit([{ op: 'updateTrack', track: track.id, patch: { score } }], 'Score: short marks');
   }
 
   /** A hairpin or slur over the selected notes (from the first to the last). */

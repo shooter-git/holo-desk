@@ -3,7 +3,17 @@
  * reads and writes notation with (and anyone who'd rather type music than click it).
  */
 import { readFileSync } from 'node:fs';
-import { checkScore, notate, partsLine, type ScoreDoc, scoreText, withTab, writeScoreText } from '@holo/score';
+import { notOffered, type PackInstruments, trackOffers } from '@holo/agent/edits';
+import {
+  bakeArticulations,
+  checkScore,
+  notate,
+  partsLine,
+  type ScoreDoc,
+  scoreText,
+  withTab,
+  writeScoreText,
+} from '@holo/score';
 import { meterAt, type Op, PPQ, type Project, type TrackScore, unrollOps } from '@holo/session';
 
 export interface ScoreContext {
@@ -22,6 +32,7 @@ export const SCORE_HELP = `holo score: the song as a score (parts P1, P2… in t
   holo score parts                     the parts: staves, clefs, transposition
   holo score part P1 [--staves 2] [--clefs G,F] [--transpose 2,1|none] [--name N] [--abbr A] [--hidden on|off]
       [--tab on|only|off] [--tuning guitar|drop-d|dadgad|open-g|bass|bass-5|ukulele|mandolin|banjo|64,59,…] [--capo 2]
+      [--short spic|stac|shortened]   what its staccatos play, where its pack offers it
   holo score meta [--composer C] [--lyricist L] [--arranger A] [--subtitle S] [--copyright C]
   holo score pickup BEATS              the song starts with an upbeat of BEATS beats (0: none)
   holo score unroll                    write the repeats and jumps out as they play (no repeat signs after)
@@ -71,6 +82,12 @@ async function readText(arg: string | undefined): Promise<string> {
   return readFileSync(arg, 'utf8');
 }
 
+/** What a score edit's marks make the notes play (bakeArticulations), with the host's packs. */
+async function sounding(ctx: ScoreContext, project: Project, ops: readonly Op[]): Promise<Op[]> {
+  const packs = await ctx.call<PackInstruments[]>('/api/packs');
+  return bakeArticulations(project, ops, (t) => trackOffers(t, packs));
+}
+
 export async function scoreCommand(ctx: ScoreContext): Promise<void> {
   const [sub = 'help', ...rest] = ctx.words;
   if (sub === 'help') {
@@ -91,6 +108,8 @@ export async function scoreCommand(ctx: ScoreContext): Promise<void> {
     case 'write': {
       const text = await readText(rest[0]);
       const result = writeScoreText(project, text);
+      // (and what its marks make the notes play: the tracks' articulations and bows)
+      if (result.ops.length) result.ops.push(...(await sounding(ctx, project, result.ops)));
       for (const w of result.warnings) console.log(`note: ${w}`);
       if (result.ops.length) {
         const bars = result.written;
@@ -169,7 +188,17 @@ export async function scoreCommand(ctx: ScoreContext): Promise<void> {
         );
         if (mode === 'off') delete score.tab;
       }
-      await ctx.ops(project, [{ op: 'updateTrack', track: part.track, patch: { score } }], `Score: ${part.name}`);
+      const short = ctx.flag('short');
+      if (short === 'shortened') delete score.short;
+      else if (short) {
+        const offers = track ? trackOffers(track, await ctx.call<PackInstruments[]>('/api/packs')) : [];
+        if (!track || !offers.some((o) => o.kind === short))
+          throw new Error(track ? notOffered(track, offers, short) : 'No such part');
+        score.short = short;
+      }
+      const ops: Op[] = [{ op: 'updateTrack', track: part.track, patch: { score } }];
+      ops.push(...(await sounding(ctx, project, ops)));
+      await ctx.ops(project, ops, `Score: ${part.name}`);
       return;
     }
     case 'meta': {

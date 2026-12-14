@@ -26,6 +26,7 @@ import { engine } from '../audio/engine.ts';
 import type { MenuEntry } from '../ui/menu.tsx';
 import { entry, notesIn, scoreNow } from './doc.ts';
 import { DIGIT_VALUES, lengthOf } from './entry.ts';
+import { applyScore } from './sound.ts';
 
 // ---- what's copied, and whether a tap adds to the selection ----
 
@@ -108,8 +109,9 @@ function edit(label: string, make: (p: Project, doc: ScoreDoc, notes: Note[]) =>
   const notes = selectionIn(doc);
   if (!notes.length) return false;
   const r = make(p, doc, notes);
-  if (!r.ops.length || !apply(r.ops, label)) return false;
-  store.set({ selectedNotes: r.notes });
+  const done = r.ops.length ? applyScore(r.ops, label, r.notes) : null;
+  if (!done) return false;
+  store.set({ selectedNotes: done });
   if (hear) audition(r.notes);
   return true;
 }
@@ -157,8 +159,10 @@ export function moveNotes(notes: readonly Note[], steps: number): void {
   const doc = scoreNow();
   if (!p || !doc || !steps) return;
   const r = moveOnStaff(p, doc, notes, steps);
-  if (r.ops.length && apply(r.ops, notes.length > 1 ? 'Score: move notes' : 'Score: move note'))
-    store.set({ selectedNotes: r.notes });
+  const moved = r.ops.length
+    ? applyScore(r.ops, notes.length > 1 ? 'Score: move notes' : 'Score: move note', r.notes)
+    : null;
+  if (moved) store.set({ selectedNotes: moved });
 }
 
 // ---- copy and paste ----
@@ -236,8 +240,9 @@ export function paste(at?: { track: string; staff: number; tick: number }): bool
   const caret = at ? { ...at, voice: 1, tick: nearestEvent(doc, at.track, at.tick) } : pasteCaret(doc, p);
   if (!caret) return false;
   const r = pasteClip(p, doc, clip, caret);
-  if (!r.ops.length || !apply(r.ops, 'Score: paste')) return true;
-  store.set({ selectedNotes: r.notes, selectedTrack: caret.track });
+  const pasted = r.ops.length ? applyScore(r.ops, 'Score: paste', r.notes) : null;
+  if (!pasted) return true;
+  store.set({ selectedNotes: pasted, selectedTrack: caret.track });
   // writing goes on after what was pasted
   if (entry.state) entry.place({ ...caret, tick: caret.tick + clip.length });
   return true;

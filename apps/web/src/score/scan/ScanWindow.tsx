@@ -11,11 +11,12 @@ import { omrOff, omrQuiet } from '@holo/host/words';
 import { notate, type Scan, type ScanSystem, toMEI } from '@holo/score';
 import { Check, Play, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { apply, locate, saveSoon, togglePlay } from '../../app/actions.ts';
+import { locate, saveSoon, togglePlay } from '../../app/actions.ts';
 import { store, toast, useApp } from '../../app/store.ts';
 import { studioInstall } from '../../app/version.ts';
 import { BarButton } from '../../ui/ControlBar.tsx';
 import { useFocusInside } from '../../ui/focus-inside.ts';
+import { applyScore } from '../sound.ts';
 import { renderEach } from '../verovio.ts';
 import { compareEngines, getScan, type OmrStatus, omrStatus, readWithEngines, setSystem } from './client.ts';
 import { NewScan } from './NewScan.tsx';
@@ -208,7 +209,7 @@ function Review({ id }: { id: string }) {
         toast('The song changed while the engines read it: read it in again', 'error', 8000);
         return;
       }
-      if (!apply(r.ops, r.label)) return;
+      if (!applyScore(r.ops, r.label)) return;
       for (const sys of r.systems) {
         await setSystem(scan.id, sys.page, sys.system, {
           state: sys.state,

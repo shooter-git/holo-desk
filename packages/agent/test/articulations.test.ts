@@ -234,3 +234,23 @@ describe('the Legato tools', () => {
     expect(MAIN_ARTICULATION.kind).toBe('arco');
   });
 });
+
+describe('the score’s technique words from the agent', () => {
+  it('score_write’s pizz. and arco put the notes on Pizzicato and back', async () => {
+    const api = setup();
+    await call(api, 'score_write', { text: 'bar 1\n  P3: "pizz." c3:q d3:q "arco" e3:q f3:q' });
+    const c = track(api.project, 'trk_vc');
+    expect(c.regions[0]?.notes.map((n) => n.art ?? '-')).toEqual(['pizz', 'pizz', '-', '-']);
+    expect(c.articulations.map((a) => a.id)).toEqual(['pizz']);
+    // (one undo step with the bars)
+    expect(api.batches).toHaveLength(1);
+  });
+
+  it('score_part says what short marks play, where the pack offers it', async () => {
+    const api = setup();
+    await call(api, 'score_write', { text: 'bar 1\n  P3: c3:q+stacc d3:q+stacc e3:h' });
+    await call(api, 'score_part', { part: 'P3', short: 'stac' });
+    expect(track(api.project, 'trk_vc').regions[0]?.notes.map((n) => n.art ?? '-')).toEqual(['stac', 'stac', '-']);
+    expect(await refused(api, 'score_part', { part: 'P2', short: 'stac' })).toMatch(/isn't offered Staccato/);
+  });
+});

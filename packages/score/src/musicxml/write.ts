@@ -4,6 +4,7 @@
  * or another HO[LO]. Durations are in ticks (960 to a quarter), as the song keeps them.
  */
 import { PPQ } from '@holo/session';
+import { techniqueKind } from '../articulate.ts';
 import type { Bar, ChordEvent, Control, Head, Part, ScoreDoc, ScoreEvent } from '../model.ts';
 import { clefAt } from '../notate.ts';
 import { fifthsShift, letterOf, normalFifths } from '../spell.ts';
@@ -351,8 +352,11 @@ function directionsAt(
         `<direction placement="below"><direction-type><wedge type="stop" number="1"/></direction-type>${st}</direction>`,
       );
     } else if (c.kind === 'words' && c.tick === e.tick) {
+      // (pizz. and arco say so to a player that plays it, too)
+      const kind = techniqueKind(c.text);
+      const sound = kind === 'pizz' ? '<sound pizzicato="yes"/>' : kind === 'arco' ? '<sound pizzicato="no"/>' : '';
       out.push(
-        `<direction placement="${c.place}"><direction-type><words${c.place === 'below' ? ' font-style="italic"' : ''}>${esc(c.text)}</words></direction-type>${st}</direction>`,
+        `<direction placement="${c.place}"><direction-type><words${c.place === 'below' ? ' font-style="italic"' : ''}>${esc(c.text)}</words></direction-type>${st}${sound}</direction>`,
       );
     } else if (c.kind === 'octave' && ids.includes(c.start)) {
       out.push(

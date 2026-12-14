@@ -4,9 +4,28 @@
  * settings. Pitches in the score text are as written on the page, in scientific names (c4 is middle
  * C), whatever the studio's own naming.
  */
-import { checkScore, notate, partsLine, type ScoreDoc, scoreText, withTab, writeScoreText } from '@holo/score';
-import { meterAt, PPQ, type ScoreSettings, type TrackScore } from '@holo/session';
-import { bool, change, need, num, plural, str, type Tool, ToolError } from './common.ts';
+import {
+  bakeArticulations,
+  checkScore,
+  notate,
+  partsLine,
+  type ScoreDoc,
+  scoreText,
+  withTab,
+  writeScoreText,
+} from '@holo/score';
+import { meterAt, type Op, PPQ, type Project, type ScoreSettings, type TrackScore } from '@holo/session';
+import { notOffered, trackOffers } from '../edits/articulations.ts';
+import { bool, change, need, num, plural, str, type Tool, type ToolContext, ToolError } from './common.ts';
+
+/**
+ * The ops that make a score edit's marks sound on the tracks' articulations and bows (bakeArticulations),
+ * with what each track is offered by the host's packs: to go after the edit's, in its step.
+ */
+async function soundOps(ctx: ToolContext, project: Project, ops: readonly Op[]): Promise<Op[]> {
+  const packs = await ctx.api.packs();
+  return bakeArticulations(project, ops, (t) => trackOffers(t, packs));
+}
 
 /** A part named by its id (P2) or its name (or the start of it), as its index. */
 function partIndex(doc: ScoreDoc, ref: string): number {
@@ -32,7 +51,7 @@ function barRange(doc: ScoreDoc, text: string | undefined): { from?: number; to?
   return { from, to };
 }
 
-const SCORE_TEXT = `The score text: a header line "bar 5  time 3/4  key D minor  tempo 96 \\"Andante\\"  |:", then a line per staff and voice: "P1: mf ( d5:q. e5:e f5:q ) a5:q", "P2 s2: [d3 a3]:w", "P2 s1 v2: r:h c4:h". Values w h q e s t x (whole … 64th) with dots (q.); [c4 e4]:q a chord; r:q a rest; R a whole-bar rest; ~ after the value ties on; 3:2{c4:e d4:e e4:e} a triplet; +stacc +staccis +ten +acc +marc +ferm +tr +mord +turn +arp +trem3 after the value; +grace before the note it leads to. Before a note: dynamics (p mf ff sfz fp), < or > starts a hairpin and ! ends it, ( and ) a slur, "pizz." above and _"dolce" below, 8va … loco. Lines "lyrics P1 1: Hal- le- lu- jah" (* for none) and "chords: Dm@1 A7@3" (@beat). Headers: time, key, tempo [BPM] ["words"], |:, :| (:|x3), ending 1,2, segno, coda, to coda, fine, D.S. al Coda, D.C. al Fine. Pitches are as written on the page (a B♭ clarinet a tone up), in scientific names: c4 is middle C.`;
+const SCORE_TEXT = `The score text: a header line "bar 5  time 3/4  key D minor  tempo 96 \\"Andante\\"  |:", then a line per staff and voice: "P1: mf ( d5:q. e5:e f5:q ) a5:q", "P2 s2: [d3 a3]:w", "P2 s1 v2: r:h c4:h". Values w h q e s t x (whole … 64th) with dots (q.); [c4 e4]:q a chord; r:q a rest; R a whole-bar rest; ~ after the value ties on; 3:2{c4:e d4:e e4:e} a triplet; +stacc +staccis +ten +acc +marc +ferm +tr +mord +turn +arp +trem3 after the value; +grace before the note it leads to. Before a note: dynamics (p mf ff sfz fp), < or > starts a hairpin and ! ends it, ( and ) a slur, "pizz." above and _"dolce" below, 8va … loco. "pizz." … "arco" (and "trem.", "spicc.", "stacc.") put the notes between on the track's articulation where its pack offers it, and +trem3 on a track offered Tremolo plays its tremolo samples (score_part "short" says what +stacc plays); a slur makes a Performance part's notes one bow. Lines "lyrics P1 1: Hal- le- lu- jah" (* for none) and "chords: Dm@1 A7@3" (@beat). Headers: time, key, tempo [BPM] ["words"], |:, :| (:|x3), ending 1,2, segno, coda, to coda, fine, D.S. al Coda, D.C. al Fine. Pitches are as written on the page (a B♭ clarinet a tone up), in scientific names: c4 is middle C.`;
 
 export const scoreShow: Tool = {
   name: 'score_show',
@@ -101,6 +120,8 @@ export const scoreWrite: Tool = {
     if (!/^\s*bar\s+-?\d/m.test(text))
       throw new ToolError('Start with a bar line, e.g. "bar 9", then a line per staff');
     const result = writeScoreText(project, text);
+    // (the technique words, tremolos, short marks and slurs, as they sound: the track's articulations)
+    if (result.ops.length) result.ops.push(...(await soundOps(ctx, project, result.ops)));
     const bars = result.written;
     const label = bars.length === 1 ? `Score: bar ${bars[0]}` : `Score: bars ${bars[0]}–${bars.at(-1)}`;
     if (result.ops.length) await change(ctx, project, result.ops, label);
@@ -147,6 +168,13 @@ export const scorePart: Tool = {
     { name: 'tab', type: 'enum', values: ['on', 'only', 'off'], describe: 'Tablature under the staff, alone, or none' },
     { name: 'tuning', type: 'string', describe: 'guitar, drop-d, bass… or "64,59,55,50,45,40"', maxLength: 60 },
     { name: 'capo', type: 'integer', describe: "The capo's fret", min: 0, max: 12 },
+    {
+      name: 'short',
+      type: 'enum',
+      values: ['spic', 'stac', 'shortened'],
+      describe:
+        'What its short marks (staccato) play where its pack offers them: its Spiccato, its Staccato, or the same sound shortened',
+    },
   ],
   async run(ctx, args) {
     const project = await ctx.api.song();
@@ -203,10 +231,23 @@ export const scorePart: Tool = {
       if (mode === 'off') delete score.tab;
       done.push(`tab ${mode}`);
     }
+    const shortMarks = str(args, 'short');
+    if (shortMarks) {
+      if (shortMarks === 'shortened') delete score.short;
+      else {
+        const offers = track ? trackOffers(track, await ctx.api.packs()) : [];
+        const offer = offers.find((o) => o.kind === shortMarks);
+        if (!offer || !track) throw new ToolError(track ? notOffered(track, offers, shortMarks) : 'No such part');
+        score.short = shortMarks;
+      }
+      done.push(`short marks play ${shortMarks === 'shortened' ? 'the same sound, shortened' : shortMarks}`);
+    }
     if (!done.length)
-      throw new ToolError('Say what to set: staves, clefs, transpose, name, abbr, hidden, tab, tuning or capo');
+      throw new ToolError('Say what to set: staves, clefs, transpose, name, abbr, hidden, tab, tuning, capo or short');
     const label = `Score: ${part.name}, ${done.join(', ')}`;
-    await change(ctx, project, [{ op: 'updateTrack', track: part.track, patch: { score } }], label);
+    const ops: Op[] = [{ op: 'updateTrack', track: part.track, patch: { score } }];
+    ops.push(...(await soundOps(ctx, project, ops)));
+    await change(ctx, project, ops, label);
     return { text: `${label}.`, progress: label };
   },
 };

@@ -1922,7 +1922,7 @@ change may also post a line under the bar (`…/progress`).
 | `score_show` | see | The song as score text; with `check`, what a player would stumble on. |
 | `score_parts` | see | The parts' staves, clefs and transpositions. |
 | `score_write` | change | Write bars from score text (from a scan's system, marking it read). |
-| `score_part` | change | How a part is written: staves, clefs, transposition, names, tablature. |
+| `score_part` | change | How a part is written: staves, clefs, transposition, names, tablature; and what its short marks play (`short`: its Spiccato, its Staccato, or the same sound shortened). |
 | `score_meta` | change | The score's credits, and a pickup. |
 | `packs` | see | The installed packs (with their sounds and impulse responses), or the catalog. |
 | `transport` | play | Play, stop, or move the playhead in the studio. |

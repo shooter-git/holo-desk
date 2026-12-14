@@ -22,6 +22,7 @@ import { diskSize } from '../app/disk-size.ts';
 import { useHostDevices } from '../app/host-devices.ts';
 import { KEY_COMMANDS } from '../app/keys.ts';
 import { device, renameDevice } from '../app/live.ts';
+import { songCreation } from '../app/songs.ts';
 import { openSettings, type SettingsTab, store, toast, useApp } from '../app/store.ts';
 import { useInstall, useVersion } from '../app/version.ts';
 import type { BounceOn } from '../audio/bounce-on.ts';
@@ -36,6 +37,7 @@ import { Wordmark } from './controls.tsx';
 import { useFocusInside } from './focus-inside.ts';
 import { useFrame } from './frame.ts';
 import { HeavySongDialog } from './HeavySong.tsx';
+import { LinkedMusic } from './LinkedMusic.tsx';
 import { LookPicker } from './LookPicker.tsx';
 import { MetronomeSettings } from './Metronome.tsx';
 import { MidiControls } from './MidiControls.tsx';
@@ -135,6 +137,8 @@ function ProjectsDialog() {
   };
   useEffect(load, []);
   const close = () => setSheet(null);
+  // the open song's creation, by the id it knows it by (another of its name may be on a linked computer)
+  const mine = songCreation(creations, current?.origin?.creation, rows?.find((r) => r.id === current?.id)?.creationId);
   return (
     <Dialog
       title="Songs"
@@ -163,10 +167,10 @@ function ProjectsDialog() {
       {current?.origin && (
         <div className="banner song-origin">
           <Send size={16} />
-          {creations.find((c) => c.name === current.origin?.creation)?.engine ? (
+          {mine?.engine ? (
             <span className="grow">
-              This song is <b>{creations.find((c) => c.name === current.origin?.creation)?.title}</b>’s (
-              {current.origin.piece}). Send writes it into the project, whose own build makes it (npm run music).
+              This song is <b>{mine.title}</b>’s ({current.origin.piece}). Send writes it into the project
+              {mine.on ? `, on ${mine.on},` : ''} whose own build makes it.
             </span>
           ) : (
             <span className="grow">
@@ -174,18 +178,18 @@ function ProjectsDialog() {
               happy with it: the creation plays the tracks you edited.
             </span>
           )}
-          {creations?.find((c) => c.name === current.origin?.creation)?.canRender && (
+          {mine?.canRender && (
             <button
               type="button"
               className="btn"
               title="The creation renders this song itself, with your edits, on the host; its own sound comes back as an audio track to compare"
               onClick={() => void renderInCreation()}
             >
-              <AudioLines size={14} /> Hear it as {creations.find((c) => c.name === current.origin?.creation)?.title}
+              <AudioLines size={14} /> Hear it as {mine.title}
             </button>
           )}
           <button type="button" className="btn primary" onClick={() => void sendToCreation()}>
-            Send to {creations.find((c) => c.name === current.origin?.creation)?.title ?? current.origin.creation}
+            Send to {mine?.title ?? current.origin.creation}
           </button>
         </div>
       )}
@@ -1176,7 +1180,10 @@ function SettingsDialog() {
         ) : tab === 'view' ? (
           <ViewOptions />
         ) : tab === 'devices' ? (
-          <OtherDevices />
+          <>
+            <OtherDevices />
+            <LinkedMusic />
+          </>
         ) : (
           <AgentSettings />
         )}

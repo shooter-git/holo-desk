@@ -15,6 +15,8 @@ export interface ProjectRow {
   /** Who the song is by and the album it's on; null when not said. */
   artist: string | null;
   album: string | null;
+  /** The id of the creation it belongs to, when it knows it (two creations of one name never mix). */
+  creationId?: string | null;
 }
 
 export interface CreationPiece {
@@ -41,8 +43,15 @@ export interface CreationEngine {
 }
 
 export interface Creation {
+  /** Its manifest's id, when it has one: what tells it from another of the same name. */
+  id?: string;
+  /** "private": its music's sources are in its .holo/, written only on its own computer. */
+  layout?: 'public' | 'private';
   name: string;
   title: string;
+  /** On another computer, linked here (`holo link`): that computer's name, and whether it's connected now. */
+  on?: string;
+  connected?: boolean;
   exportHelp: string | null;
   renderHelp: string | null;
   /** It says how to render a piece itself (and so can be heard as it plays it). */
@@ -250,15 +259,16 @@ export const api = {
   songFileCheck: (id: string) =>
     call<{ bytes: number; missing: number; packs: number }>(`/api/projects/${id}/song/check`),
   creations: () => call<Creation[]>('/api/creations'),
-  openPiece: (creation: string, piece: string, mode: 'new' | 'replace' = 'replace') =>
+  /** A piece brought in from its creation (`id`: the creation's, when it has one). */
+  openPiece: (creation: string, piece: string, mode: 'new' | 'replace' = 'replace', id?: string | null) =>
     call<Project>(`/api/creations/${creation}/pieces/${piece}/open`, {
       method: 'POST',
-      body: JSON.stringify({ mode }),
+      body: JSON.stringify({ mode, ...(id ? { id } : {}) }),
     }),
-  newSongFor: (creation: string, title: string) =>
-    call<{ project: Project; path: string }>(`/api/creations/${creation}/songs`, {
+  newSongFor: (creation: string, title: string, id?: string | null) =>
+    call<{ project: Project; path: string; waiting?: boolean; note?: string }>(`/api/creations/${creation}/songs`, {
       method: 'POST',
-      body: JSON.stringify({ title }),
+      body: JSON.stringify({ title, ...(id ? { id } : {}) }),
     }),
   send: (id: string, force = false) =>
     call<{

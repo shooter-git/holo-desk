@@ -141,7 +141,12 @@ If you work in a terminal, the `holo` command and a Claude Code skill do all of 
 If you're building a game or an app whose music is code, HO[LO] can be its studio. A piece goes from the
 project into HO[LO] and your edits go back, and `holo init` gives a new project its songs folder and a
 pinned copy of HO[LO]'s engine, so the project builds its own music, sample for sample as the studio
-plays it, with or without HO[LO] Desk installed ([how](docs/creations.md)).
+plays it, with or without HO[LO] Desk installed. `holo init` works from an installed HO[LO], in Docker
+and from a checkout alike ([how](docs/creations.md)). The project can be on another computer than the
+studio: `holo link` there offers its songs to the studio, and Send writes them back into it
+([how](docs/creations.md#making-a-games-music-on-another-computer)).
+
+Use HO[LO] from Codex, Claude Code, Cursor or any MCP app: `holo mcp` ([how](docs/agent.md#from-other-apps-holo-mcp)).
 
 ## Is it for you?
 
@@ -472,6 +477,10 @@ or *"put a live harmonizer on my keys in A lydian, thirds and fifths"*. Each cha
 open studio as one step you can undo. See [skills/holo/SKILL.md](skills/holo/SKILL.md).
 
 Claude reads and writes notation too (`holo score show`, `holo score write`).
+
+Use HO[LO] from Codex, Claude Code, Cursor or any MCP app: `holo mcp` serves the agent's tools over the
+Model Context Protocol, and `holo mcp --print-config codex` (or `claude`, `cursor`, `desktop`) prints
+what to add to that app; HO[LO] never writes its config ([more](docs/agent.md#from-other-apps-holo-mcp)).
 
 The `holo` command and the skill work as they always have, with the agent on or off.
 

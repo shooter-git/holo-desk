@@ -51,6 +51,8 @@ export interface TerminalApi extends JobApi {
   readonly changes: { via: string; revision?: number }[];
   /** The last measuring call's answer, as HO[LO] gave it (`holo measure --json` prints it). */
   measured: MeasureAnswer | null;
+  /** The last freeze's answer (`holo mcp` waits on one still rendering). */
+  froze: FreezeAnswer | null;
   /** A file on this computer as the attachment id the tools take (import, measure, analyze_played). */
   attach(path: string): string;
 }
@@ -197,9 +199,10 @@ export function terminalApi(o: TerminalApiOptions): TerminalApi {
       new ApiError(501, `${what} belongs to a request in the studio's bar; from the terminal, ${instead}`),
     );
 
-  const impl: Partial<TerminalApi> & Pick<TerminalApi, 'changes' | 'attach'> = {
+  const impl: Partial<TerminalApi> & Pick<TerminalApi, 'changes' | 'attach' | 'froze'> = {
     changes,
     measured: null,
+    froze: null,
     attach(path) {
       const id = `att_${(files.size + 1).toString(16).padStart(12, '0')}`;
       files.set(id, path);
@@ -299,7 +302,8 @@ export function terminalApi(o: TerminalApiOptions): TerminalApi {
         `/api/projects/${song}/freeze`,
         { json: body },
       );
-      return { freezes: await followFreezes(started.jobs ?? []), refused: started.refused ?? [] };
+      impl.froze = { freezes: await followFreezes(started.jobs ?? []), refused: started.refused ?? [] };
+      return impl.froze;
     },
     async freezeJobs(jobs) {
       const list = await Promise.all(
@@ -311,7 +315,8 @@ export function terminalApi(o: TerminalApiOptions): TerminalApi {
           return { track: job?.freeze?.track ?? '', id };
         }),
       );
-      return { freezes: await followFreezes(list), refused: [] };
+      impl.froze = { freezes: await followFreezes(list), refused: [] };
+      return impl.froze;
     },
 
     async measure(body: MeasureBody) {

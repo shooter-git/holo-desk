@@ -101,9 +101,10 @@ import { trackRows } from '../app/track-rows.ts';
 import { selectedTracks, selectTrackRange, toggleTrack } from '../app/track-selection.ts';
 import { engine } from '../audio/engine.ts';
 import { library, libraryLookup, type PackSummary, samplerKnobDefs } from '../audio/samples.ts';
+import { AutoChip, useShown } from './automation-controls.tsx';
 import { commentLine } from './Comments.tsx';
 import { WarmthSlot } from './ConsoleWarmth.tsx';
-import { Fader, formatDb, InputLevel, Knob, Meter, PanKnob, startDrag, TAP } from './controls.tsx';
+import { Fader, type FaderProps, formatDb, InputLevel, Knob, Meter, PanKnob, startDrag, TAP } from './controls.tsx';
 import { Fm6Window } from './Fm6Window.tsx';
 import {
   DelayView,
@@ -301,6 +302,33 @@ function useShownBuses(): Bus[] {
  * objects as they were, so only the strip that changed is drawn again.
  */
 const NO_TRACKS: Project['tracks'] = [];
+
+/** A strip's fader, showing its lane's value as the song plays (and a red ring while it records). */
+function ShownFader({ owner, channel, ...props }: FaderProps & { owner: string; channel: Channel }) {
+  const shown = useShown(owner, channel, 'volume', props.db);
+  return <Fader {...props} db={shown.value} ring={shown.recording} />;
+}
+
+/** A strip's pan, the same. */
+function ShownPan({ owner, channel, ...props }: Parameters<typeof PanKnob>[0] & { owner: string; channel: Channel }) {
+  const shown = useShown(owner, channel, 'pan', props.value);
+  return <PanKnob {...props} value={shown.value} ring={shown.recording} />;
+}
+
+/** What each send shows now, by strip and bus: a drag starts from there. */
+const shownLevels = new Map<string, number>();
+
+/** A send's level, its lane's as the song plays (red while it records). */
+function SendLevel({ owner, channel, bus, level }: { owner: string; channel: Channel; bus: string; level: number }) {
+  const shown = useShown(owner, channel, `send:${bus}`, level);
+  if (shown.value === level) shownLevels.delete(`${owner}|${bus}`);
+  else shownLevels.set(`${owner}|${bus}`, shown.value);
+  return (
+    <span className="mono" style={shown.recording ? { color: 'var(--rec)' } : undefined}>
+      {formatDb(shown.value)}
+    </span>
+  );
+}
 
 export const Strip = memo(function Strip({
   id,
@@ -547,7 +575,8 @@ export const Strip = memo(function Strip({
                   hold.down(e, menu);
                   if (e.button !== 0) return;
                   e.stopPropagation();
-                  let level = s.level;
+                  // (as the song plays, from where its lane has it: what's heard and shown)
+                  let level = shownLevels.get(`${id}|${s.bus}`) ?? s.level;
                   // (a finger's sideways swipe scrolls the strips: the level follows it up and down;
                   // in a row, up and down scrolls the rows, and it follows the finger sideways: slop.ts)
                   const upDown = upDownOnly(e);
@@ -578,7 +607,7 @@ export const Strip = memo(function Strip({
                 onContextMenu={(e) => hold.context(e, menu)}
               >
                 <span className="grow">{bus?.name ?? 'No bus'}</span>
-                <span className="mono">{formatDb(s.level)}</span>
+                <SendLevel owner={id} channel={channel} bus={s.bus} level={s.level} />
               </div>
             );
           })}
@@ -750,7 +779,9 @@ export const Strip = memo(function Strip({
   );
   const pan = (
     <div className={`strip-pan${show.stripPan ? '' : ' off'}`}>
-      <PanKnob
+      <ShownPan
+        owner={id}
+        channel={channel}
         value={channel.pan}
         onBegin={() => beginGesture('Pan')}
         onEnd={endGesture}
@@ -761,7 +792,9 @@ export const Strip = memo(function Strip({
   );
   const fader = (
     <div className="strip-fader" ref={faderBox}>
-      <Fader
+      <ShownFader
+        owner={id}
+        channel={channel}
         db={channel.volume}
         length={faderLength}
         label={`${name} volume`}
@@ -844,6 +877,7 @@ export const Strip = memo(function Strip({
           )}
         </>
       )}
+      {track && <AutoChip track={track} label={name} />}
       {track && (
         <button
           type="button"
@@ -1671,19 +1705,30 @@ const PluginSetting = memo(function PluginSetting({
       gestureChange([{ op: 'updatePlugin', target, plugin, patch: { params: { [def.id]: v } } } satisfies Op]),
     [target, plugin, def.id],
   );
+  // (as the song plays, where its lane has it; a red ring while it records)
+  const channel = useApp((s) => channelOf(s.project, target));
+  const shown = useShown(target, channel, `fx:${plugin}:${def.id}`, value);
   return (
     <Setting
       def={def}
-      value={value}
+      value={shown.value}
       onBegin={begin}
       onEnd={endGesture}
       onChange={change}
       color={color}
       size={size}
       label={label}
+      ring={shown.recording}
     />
   );
 });
+
+/** A track's, a bus's or Stereo Out's channel, by its id ("master"). */
+function channelOf(p: Project | null, id: string): Channel | undefined {
+  if (!p) return undefined;
+  if (id === 'master') return p.master;
+  return p.tracks.find((t) => t.id === id)?.channel ?? p.buses.find((b) => b.id === id)?.channel;
+}
 
 /** Channel EQ's bands, low to high: each one's switch, frequency, gain and Q, as it has them. */
 const EQ_BANDS: { name: string; on?: string; f: string; g?: string; q?: string }[] = [

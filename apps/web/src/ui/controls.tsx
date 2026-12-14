@@ -166,6 +166,8 @@ interface KnobProps {
   detent?: number;
   /** The wheel is left to what the knob sits in (a list it scrolls). */
   noWheel?: boolean;
+  /** It's recording automation now: a red ring. */
+  ring?: boolean;
 }
 
 export function Knob({
@@ -180,6 +182,7 @@ export function Knob({
   compact,
   detent,
   noWheel,
+  ring,
 }: KnobProps) {
   const root = useRef<HTMLDivElement>(null);
   const panel = useContext(PanelContext);
@@ -240,7 +243,7 @@ export function Knob({
   return (
     <div
       ref={root}
-      className="knob"
+      className={`knob${ring ? ' recording' : ''}`}
       role="slider"
       tabIndex={0}
       aria-label={name}
@@ -402,6 +405,7 @@ export function PanKnob({
   onEnd,
   size = 34,
   bare = false,
+  ring,
 }: {
   value: number;
   onChange: (v: number) => void;
@@ -410,6 +414,8 @@ export function PanKnob({
   size?: number;
   /** The knob alone (a track's header): its tip says where it is, and the wheel is the list's. */
   bare?: boolean;
+  /** It's recording automation now: a red ring. */
+  ring?: boolean;
 }) {
   const steps = Math.round(value * 64);
   const knob = (
@@ -424,6 +430,7 @@ export function PanKnob({
       detent={2}
       label="Pan"
       noWheel={bare}
+      ring={ring}
     />
   );
   if (bare) return knob;
@@ -568,7 +575,7 @@ export function Meter({
 
 // ---- fader ----
 
-interface FaderProps {
+export interface FaderProps {
   db: number;
   onChange: (db: number) => void;
   onBegin?: () => void;
@@ -586,6 +593,8 @@ interface FaderProps {
   meter?: string;
   /** The wheel left to what it's in (a list that scrolls up and down past it). */
   noWheel?: boolean;
+  /** It's recording automation now: a red ring around its cap. */
+  ring?: boolean;
 }
 
 const SCALE = [6, 0, -6, -12, -24, -48];
@@ -730,6 +739,7 @@ export function Fader({
   mini = false,
   meter,
   noWheel = false,
+  ring = false,
 }: FaderProps) {
   const root = useRef<HTMLDivElement>(null);
   const horizontal = side || mini;
@@ -744,7 +754,7 @@ export function Fader({
   return (
     <div
       ref={root}
-      className={`fader${horizontal ? ' horizontal' : ''}${mini ? ' mini' : ''}`}
+      className={`fader${horizontal ? ' horizontal' : ''}${mini ? ' mini' : ''}${ring ? ' recording' : ''}`}
       role="slider"
       tabIndex={0}
       aria-label={label}

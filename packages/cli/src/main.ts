@@ -91,6 +91,14 @@ const SWITCHES = new Set([
   'all-samples',
   'stems',
   'whole',
+  // (experiences: holo init, build, send, update-engine and experience)
+  'private',
+  'public',
+  'no-lfs',
+  'no-trace',
+  'force',
+  'older',
+  'any-node',
   // (the commands that do what the agent's tools do)
   'confirm',
   'clear',

@@ -175,6 +175,44 @@ describe('the tempo, in a file for another program', () => {
   });
 });
 
+describe('gradual changes of tempo', () => {
+  /** A bar of 4/4 a measure: "rit." over the first, a metronome mark over the one `markAt`. */
+  const ritThenMark = (bars: number, markAt: number) => {
+    const measure = (n: number) =>
+      `<measure number="${n}">${n === 1 ? '<attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes><direction><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>96</per-minute></metronome></direction-type></direction>' : ''}${n === 2 ? '<direction><direction-type><words>rit.</words></direction-type></direction>' : ''}${n === markAt ? '<direction><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>72</per-minute></metronome></direction-type></direction>' : ''}<note><pitch><step>C</step><octave>5</octave></pitch><duration>4</duration><type>whole</type></note></measure>`;
+    return `<?xml version="1.0"?><score-partwise version="3.1"><part-list><score-part id="P1"><part-name>Flute</part-name></score-part></part-list><part id="P1">${Array.from({ length: bars }, (_, i) => measure(i + 1)).join('')}</part></score-partwise>`;
+  };
+
+  it('reads "rit." then a metronome mark within 8 bars as a rit. arriving at the mark', () => {
+    const { project } = readMusicXml(ritThenMark(6, 4));
+    expect(project.tempo).toEqual([
+      { tick: 0, bpm: 96, mm: true },
+      { tick: q * 4, bpm: 96, text: 'rit.', ramp: q * 12, to: 72 },
+      { tick: q * 12, bpm: 72, mm: true },
+    ]);
+  });
+
+  it('leaves the words as words with no mark close enough', () => {
+    const { project } = readMusicXml(ritThenMark(14, 13));
+    expect(project.tempo[1]).toEqual({ tick: q * 4, bpm: 96, text: 'rit.' });
+  });
+
+  it('writes a ramp as its words and the mark it arrives at, and reads it back', () => {
+    const p = song('Rit.', parseNotation('C5:8 C5:8 C5:8 C5:8', { unit: q / 2 }), (x) => {
+      x.tempo = [
+        { tick: 0, bpm: 120 },
+        { tick: q * 4, bpm: 120, ramp: q * 12, to: 80 },
+      ];
+      (x.tracks[0]?.regions[0] as { length: number }).length = q * 16;
+    });
+    const xml = toMusicXml(notate(p));
+    expect(xml).toContain('<words>rit.</words>');
+    expect(xml).toContain('<per-minute>80</per-minute>');
+    const back = readMusicXml(xml).project;
+    expect(back.tempo.find((t) => t.tick === q * 4)).toMatchObject({ bpm: 120, text: 'rit.', ramp: q * 12, to: 80 });
+  });
+});
+
 describe('MusicXML from elsewhere', () => {
   it('reads a score as another program writes it', () => {
     const xml = `<?xml version="1.0" encoding="UTF-8"?>

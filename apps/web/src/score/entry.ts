@@ -5,6 +5,8 @@
  * edit is one undo step, and the notes just written are selected, so ↑ ↓ move them and Delete takes
  * them away as anywhere else.
  */
+
+import { tempoOps, withATempo, withRampWords, withTempoAt } from '@holo/agent/edits';
 import {
   addMark,
   addToChord,
@@ -35,6 +37,13 @@ import {
   writtenKeyAt,
 } from '@holo/score';
 import { type Note, type Op, PPQ, type Project, type TrackScore } from '@holo/session';
+
+/** A tempo mark the palette writes. */
+export type TempoMark =
+  | { kind: 'mm' }
+  | { kind: 'words'; words: string; bpm: number }
+  | { kind: 'rit.' | 'accel.' | 'a tempo' };
+
 import { ensureAudio } from '../app/actions.ts';
 import { store, toast } from '../app/store.ts';
 import { engine } from '../audio/engine.ts';
@@ -391,6 +400,27 @@ export class Entry {
   time(num: number, den: number): void {
     const c = this.ctx();
     if (c) this.commit(setMeter(c.project, this.barStart(c.doc), num, den), `Score: ${num}/${den}`);
+  }
+
+  /**
+   * A tempo mark at the selected note (or the caret): its metronome mark (♩ = the tempo there), tempo
+   * words at their usual tempo, rit., accel. or a tempo. They're the Tempo lane's changes, made the same
+   * way (recordings keeping their time).
+   */
+  tempoMark(mark: TempoMark): void {
+    const c = this.ctx();
+    if (!c) return;
+    const at = this.startTick(c.project, this.targets());
+    const written =
+      mark.kind === 'mm'
+        ? withTempoAt(c.project, at, { mm: true })
+        : mark.kind === 'words'
+          ? withTempoAt(c.project, at, { bpm: mark.bpm, text: mark.words, ramp: null })
+          : mark.kind === 'a tempo'
+            ? withATempo(c.project, at)
+            : withRampWords(c.project, at, mark.kind);
+    const label = mark.kind === 'mm' ? 'metronome mark' : mark.kind === 'words' ? mark.words : mark.kind;
+    this.commit(tempoOps(c.project, written, { recordings: 'keep' }), `Score: ${label}`);
   }
 
   /** A new system or page from the caret's bar on (null: wherever the layout puts them). */

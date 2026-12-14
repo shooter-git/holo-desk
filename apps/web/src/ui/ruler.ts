@@ -1,5 +1,5 @@
-import { type Project, ticksPerBar, ticksPerBeat, tickToBarBeat } from '@holo/session';
-import { gridStep } from './view.ts';
+import { type MeterPoint, type Project, tickToBarBeat } from '@holo/session';
+import { gridLines } from './bars.ts';
 
 /** What a press on the tracks' ruler takes hold of: the playhead, or the cycle (an edge, all of it, a new one). */
 export type RulerHold = 'playhead' | 'start' | 'end' | 'move' | 'new';
@@ -71,26 +71,42 @@ export function drawRuler(
   w: number,
   h: number,
 ): void {
-  const m = project.meter[0] ?? { tick: 0, num: 4, den: 4 };
-  const beat = ticksPerBeat(m);
-  const bar = ticksPerBar(m);
   ctx.fillStyle = '#1b1e23';
   ctx.fillRect(0, 0, w, h);
   ctx.font = '600 10.5px Inter Variable, system-ui, sans-serif';
-  const step = gridStep(view.pxPerTick, 7, beat, bar);
+  drawRulerMarks(ctx, project.meter, view, w, h);
+  ctx.fillStyle = '#0b0d10';
+  ctx.fillRect(0, h - 1, w, 1);
+}
+
+/**
+ * An editor's ruler's marks: a tick on each beat (or finer, zoomed in), longer on bars, each bar in
+ * its own time signature, numbered as far apart as fits ("9", or "9.3" on a beat).
+ */
+export function drawRulerMarks(
+  ctx: CanvasRenderingContext2D,
+  meter: readonly MeterPoint[],
+  view: RulerView,
+  w: number,
+  h: number,
+): void {
+  const end = view.xToTick(w);
   // labels on beats at the finest (a label between beats would repeat its beat's number)
-  const labels = Math.max(beat, gridStep(view.pxPerTick, 40, beat, bar));
-  for (let t = Math.floor(view.x / step) * step; t < view.xToTick(w); t += step) {
+  const labelled = new Set(
+    gridLines(meter, view.x, end, view.pxPerTick, 40)
+      .filter((l) => l.kind !== 'sub')
+      .map((l) => l.tick),
+  );
+  for (const line of gridLines(meter, view.x, end, view.pxPerTick, 7)) {
+    const t = line.tick;
     const x = Math.round(view.tickToX(t)) + 0.5;
-    const isBar = t % bar === 0;
+    const isBar = line.kind === 'bar';
     ctx.fillStyle = isBar ? '#7d8796' : '#454c57';
     ctx.fillRect(x, isBar ? h - 11 : h - 5, 1, isBar ? 11 : 5);
-    if (t % labels === 0) {
-      const bb = tickToBarBeat(project.meter, t);
+    if (labelled.has(t)) {
+      const bb = tickToBarBeat(meter, t);
       ctx.fillStyle = isBar ? '#c3cad4' : '#7d8796';
       ctx.fillText(isBar ? String(bb.bar) : `${bb.bar}.${bb.beat}`, x + 3, h - 4);
     }
   }
-  ctx.fillStyle = '#0b0d10';
-  ctx.fillRect(0, h - 1, w, 1);
 }

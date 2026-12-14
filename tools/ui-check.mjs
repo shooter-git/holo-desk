@@ -45,8 +45,8 @@
 //     row of its own (or × leaves it there); a tablet or a desktop shows one;
 //   - Songs' menu of a song, its New, or its open song's Export (with the bounces kept on the host, one's
 //     delete asked) isn't whole, or Keep doesn't bring the bounce back;
-//   - the Arrangement and Chords lanes, switched on in Settings › View, cut a control off or don't go when
-//     switched off again;
+//   - the Arrangement, Chords and Tempo lanes, switched on in Settings › View, cut a control off or don't go
+//     when switched off again;
 //   - the Mixer, the Piano Roll or the Score on its own (F, or the button at the end of its bar) doesn't
 //     have the studio's middle to itself (the tracks or the splitter still there, or room left under
 //     it), or F again doesn't bring the tracks back;
@@ -197,6 +197,18 @@ function song() {
   p.markers = [
     { id: 'mrk_intro', tick: 0, name: 'Intro' },
     { id: 'mrk_verse', tick: BAR * 4, name: 'A marker with a long name' },
+  ];
+  // tempo changes (a rit. among them) and a 2/4 bar, for the Tempo lane and every editor's grid
+  p.tempo = [
+    { tick: 0, bpm: 96, text: 'Moderato', mm: true },
+    { tick: BAR * 4, bpm: 96, text: 'rit.', ramp: BAR * 6, to: 72 },
+    { tick: BAR * 6, bpm: 72, mm: true },
+    { tick: BAR * 8, bpm: 96, text: 'a tempo' },
+  ];
+  p.meter = [
+    { tick: 0, num: 4, den: 4 },
+    { tick: BAR * 8, num: 2, den: 4 },
+    { tick: BAR * 8 + PPQ * 2, num: 4, den: 4 },
   ];
   return p;
 }
@@ -822,6 +834,46 @@ async function inkOnFace({ png, box, ink, scale }) {
     face: lightness,
     ink: ratios[Math.min(ratios.length - 1, Math.max(3, Math.floor(ratios.length * 0.0015)))] ?? 1,
   };
+}
+
+/**
+ * The Tempo lane's first change taken hold of and dragged up (a finger held on it first, then moved; a
+ * mouse pressed and moved): its tempo goes up, as one step Undo names and takes back. Fails where the
+ * drag changes nothing.
+ */
+async function tempoDrag(page, finger) {
+  const box = await page.locator('.song-lanes').boundingBox();
+  if (!box) return ['the Tempo lane isn’t there'];
+  // (the lanes' third row; the line in its upper part, the song's first change at its left edge)
+  const row = box.height / 3;
+  const x = box.x + 2;
+  const y = box.y + row * 2 + row * 0.3;
+  if (finger) {
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type, py) =>
+      cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: py }] });
+    await touch('touchStart', y);
+    await page.waitForTimeout(700);
+    for (let i = 1; i <= 8; i++) {
+      await touch('touchMove', y - i * 5);
+      await page.waitForTimeout(30);
+    }
+    await touch('touchEnd', y);
+    await cdp.detach();
+  } else {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    for (let i = 1; i <= 8; i++) await page.mouse.move(x, y - i * 5);
+    await page.mouse.up();
+  }
+  await page.waitForTimeout(250);
+  const undo = page.locator('button[aria-label="Undo"]').first();
+  const said = (await undo.getAttribute('title')) ?? '';
+  if (!said.includes('Tempo Change'))
+    return [`dragging the Tempo lane’s first change up didn’t make a tempo change (Undo says “${said}”)`];
+  await page.keyboard.press('Control+z');
+  await page.waitForTimeout(150);
+  return [];
 }
 
 /**
@@ -3142,7 +3194,7 @@ function views(page, layout, finger) {
   const lanes = async (on) => {
     await press(control(page, 'Settings'));
     await press(page.getByRole('tab', { name: 'View' }));
-    for (const name of ['Arrangement lane', 'Chords lane']) {
+    for (const name of ['Arrangement lane', 'Chords lane', 'Tempo lane']) {
       const box = page.locator('.view-item', { hasText: name }).locator('input');
       await box.scrollIntoViewIfNeeded();
       if ((await box.isChecked()) !== on) await press(box);
@@ -3152,7 +3204,7 @@ function views(page, layout, finger) {
     await page.keyboard.press('Escape');
     if (on) await page.locator('.song-lanes').waitFor();
     else if (await page.locator('.song-lanes').count())
-      throw new Error('the lanes are still there with View’s two off');
+      throw new Error('the lanes are still there with View’s three off');
   };
   const dialogs = [
     ['Songs', () => press(control(page, 'Songs')), () => page.keyboard.press('Escape')],
@@ -3239,8 +3291,14 @@ function views(page, layout, finger) {
         await page.unroute('**/api/creations');
       },
     ],
-    // the Arrangement and Chords lanes, switched on in Settings › View: the tracks with both under the ruler
-    ['Tracks, with the Arrangement and Chords lanes', () => lanes(true), () => lanes(false)],
+    // the Arrangement, Chords and Tempo lanes, switched on in Settings › View: the tracks with all three
+    // under the ruler
+    [
+      'Tracks, with the Arrangement, Chords and Tempo lanes',
+      () => lanes(true),
+      () => lanes(false),
+      [() => tempoDrag(page, finger)],
+    ],
     // Settings › Audio: the rate, where bounces are made, the devices
     [
       'Settings › Audio',

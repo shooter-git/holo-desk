@@ -347,6 +347,14 @@ export function commandTable(s: BarState, act: Actions): Command[] {
       run: () => act.set({ show: { ...s.show, chordLane: !s.show.chordLane } }),
     },
     {
+      id: 'lane-tempo',
+      title: s.show.tempoLane ? 'Hide the Tempo lane' : 'Show the Tempo lane',
+      group: 'Windows',
+      also: 'tempo changes rit accel ritardando accelerando time signature meter bpm global tracks',
+      available: song,
+      run: () => act.set({ show: { ...s.show, tempoLane: !s.show.tempoLane } }),
+    },
+    {
       id: 'cycle',
       title: 'Cycle on or off',
       group: 'Transport',

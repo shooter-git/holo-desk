@@ -10,8 +10,6 @@ import {
   type Region,
   secondsToTick,
   type Track,
-  ticksPerBar,
-  ticksPerBeat,
   tickToSeconds,
 } from '@holo/session';
 import { Upload, ZoomIn, ZoomOut } from 'lucide-react';
@@ -29,6 +27,7 @@ import { isPhone, useLayout } from '../app/layout.ts';
 import { store, useApp } from '../app/store.ts';
 import { engine } from '../audio/engine.ts';
 import { audioFiles } from '../audio/files.ts';
+import { gridLines, snapTick, zoomSnap } from './bars.ts';
 import { Knob } from './controls.tsx';
 import { alpha, movePlayhead, prepare, useFrame, useSize } from './frame.ts';
 import { capture, edgeScroll, type Gesture, Pinch, screenDpr, useWheel } from './gesture.ts';
@@ -36,7 +35,7 @@ import { drawRuler } from './ruler.ts';
 import { chooseAudioFiles, inputLabel } from './Tracks.tsx';
 import { UndoRedo } from './UndoRedo.tsx';
 import { TrackChip, UprightBar } from './UprightBar.tsx';
-import { gridStep, Viewport, WHEEL_ZOOM, ZOOM } from './view.ts';
+import { Viewport, WHEEL_ZOOM, ZOOM } from './view.ts';
 import { drawClipWave, drawFades, fadeTo, fileSpan, setStretch, trimEnd, trimStart } from './wave.ts';
 
 export const audioView = new Viewport(120);
@@ -159,12 +158,9 @@ export function AudioEditor() {
   if (!project || !track) return <div className="audio-ed empty">Select a track.</div>;
   if (!region?.audio) return <NoRecordings track={track} />;
   const clip = region.audio;
-  const m = project.meter[0] ?? { tick: 0, num: 4, den: 4 };
-  const snapTo = (tick: number, free: boolean) => {
-    if (free) return Math.round(tick);
-    const step = gridStep(audioView.pxPerTick, 14, ticksPerBeat(m), ticksPerBar(m));
-    return Math.round(tick / step) * step;
-  };
+  // (to the grid as it's drawn at this zoom, each bar in its own time signature)
+  const snapTo = (tick: number, free: boolean) =>
+    free ? Math.round(tick) : snapTick(project.meter, tick, zoomSnap(project.meter, tick, audioView.pxPerTick, 14));
 
   const grabAt = (x: number, y: number, touch = false): Grab | null => {
     const shown = preview.current ?? { start: region.start, length: region.length, audio: clip };
@@ -345,15 +341,11 @@ function draw(
   w: number,
   h: number,
 ): void {
-  const m = project.meter[0] ?? { tick: 0, num: 4, den: 4 };
-  const beat = ticksPerBeat(m);
-  const bar = ticksPerBar(m);
   ctx.fillStyle = '#101216';
   ctx.fillRect(0, 0, w, h);
-  const step = gridStep(audioView.pxPerTick, 14, beat, bar);
-  for (let t = Math.floor(audioView.x / step) * step; t < audioView.xToTick(w); t += step) {
-    const x = Math.round(audioView.tickToX(t)) + 0.5;
-    ctx.fillStyle = t % bar === 0 ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.03)';
+  for (const line of gridLines(project.meter, audioView.x, audioView.xToTick(w), audioView.pxPerTick, 14)) {
+    const x = Math.round(audioView.tickToX(line.tick)) + 0.5;
+    ctx.fillStyle = line.kind === 'bar' ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.03)';
     ctx.fillRect(x, 0, 1, h);
   }
   const clip0 = region?.audio;

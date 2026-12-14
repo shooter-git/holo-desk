@@ -59,7 +59,10 @@ function sounding(t: Track): unknown {
     articulations: n.articulations.map((a) => ({ id: a.id, instrument: a.instrument })),
     midiFx: n.midiFx,
     inserts: n.channel.inserts,
-    fx: (n.channel.automation ?? []).filter((lane) => lane.param.startsWith('fx:')),
+    // (Touch, Latch and Write play as Read: only how the studio records over a lane, not its sound)
+    fx: (n.channel.automation ?? [])
+      .filter((lane) => lane.param.startsWith('fx:'))
+      .map((lane) => (lane.mode === 'off' || lane.mode === 'read' ? lane : { ...lane, mode: 'read' })),
     regions: n.regions.map((r) => ({
       start: r.start,
       length: r.length,

@@ -261,6 +261,59 @@ describe('automation', () => {
     // (and each, at its default, gives the slope's own section)
     expect(hidden.filter((p) => p.id.endsWith('F')).every((p) => p.default === 0)).toBe(true);
   });
+
+  it('keeps Touch, Latch and Write through a save, reads a mode it does not know as Read, and says a change of one', async () => {
+    const { applyOp, freezeKey, newPlugin, describeChanges } = await import('../src/index.ts');
+    let project = newProject('Modes');
+    const track = project.tracks[0];
+    if (!track) throw new Error('no track');
+    const gain = newPlugin('gain');
+    project = applyOp(project, { op: 'addPlugin', target: track.id, slot: 'inserts', plugin: gain });
+    const lanes = ['touch', 'latch', 'write', 'off', 'read', 'trim'].map((mode, i) => ({
+      param: i === 0 ? 'volume' : i === 1 ? `fx:${gain.id}:gain` : i === 2 ? 'pan' : `fx:${gain.id}:p${i}`,
+      mode,
+      points: [
+        [0, -3],
+        [PPQ, -6],
+      ],
+    }));
+    const json = JSON.parse(JSON.stringify(project));
+    json.tracks[0].channel.automation = lanes;
+    const read = parseProject(json);
+    expect(read.tracks[0]?.channel.automation?.map((a) => a.mode)).toEqual([
+      'touch',
+      'latch',
+      'write',
+      'off',
+      'read',
+      'read',
+    ]);
+    // a frozen track's render doesn't change with how its lanes record: they play as Read
+    const asRead = parseProject({
+      ...json,
+      tracks: [
+        {
+          ...json.tracks[0],
+          channel: {
+            ...json.tracks[0].channel,
+            automation: lanes.map((l) => ({ ...l, mode: l.mode === 'off' ? 'off' : 'read' })),
+          },
+        },
+      ],
+    });
+    expect(freezeKey(read, track.id)).toBe(freezeKey(asRead, track.id));
+    // (and the op keeps a lane's mode when only its points are written)
+    const again = applyOp(read, { op: 'setAutomation', target: track.id, param: 'volume', points: [[0, -1]] });
+    expect(again.tracks[0]?.channel.automation?.find((a) => a.param === 'volume')?.mode).toBe('touch');
+    const latched = applyOp(read, {
+      op: 'setAutomation',
+      target: track.id,
+      param: 'pan',
+      points: [[0, 0.5]],
+      mode: 'latch',
+    });
+    expect(describeChanges(read, latched).join('\n')).toMatch(/Pan changed.*Pan set to Latch/s);
+  });
 });
 
 describe('audio tracks', () => {

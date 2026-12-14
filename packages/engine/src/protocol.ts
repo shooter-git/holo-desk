@@ -140,6 +140,8 @@ export interface MixChange {
   mute?: boolean;
   sends?: { index: number; level: number }[];
   params?: { id: string; params: Record<string, number> }[];
+  /** Its lanes, all of them, when they've changed (a recorded pass written as the song plays). */
+  automation?: ChannelSpec['automation'];
 }
 
 export interface GraphSpec {
@@ -364,6 +366,14 @@ export type ToWorklet =
    * knows the engine takes it (an engine from before it takes the graph).
    */
   | { type: 'mix'; changes: MixChange[]; soloed?: string[] | null }
+  /**
+   * A hand takes a control (`on`) or lets it go: a strip's setting by its lane's param ("volume",
+   * "pan", "mute", "distance", "send:<bus id>", "fx:<plugin id>:<parameter id>"). While it's held
+   * the setting as set is heard in place of its lane, from where the lane had it; let go as the song
+   * plays, the lane takes over again in 100 ms. Kept through graphs and `mix` messages. Only sent to
+   * an engine that takes it (one from before lets it go by).
+   */
+  | { type: 'touch'; num: number; param: string; on: boolean }
   | { type: 'sequence'; num: number; events: Float64Array }
   /** `meters`: where each meter starts (older engines click the first meter's beat throughout). */
   | { type: 'tempo'; segments: TempoSegment[]; ppq: number; beatTicks: number; barTicks: number; meters?: MeterSpan[] }

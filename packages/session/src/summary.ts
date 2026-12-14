@@ -176,7 +176,7 @@ export function describeProject(project: Project): string {
       const targets = automationTargets(project, t.channel);
       const lanes = t.channel.automation.map(
         (a) =>
-          `${targets.find((x) => x.param === a.param)?.name ?? a.param} (${a.points.length} points${a.curve === 'smooth' ? ', smooth' : ''}${a.mode === 'off' ? ', off' : ''})`,
+          `${targets.find((x) => x.param === a.param)?.name ?? a.param} (${a.points.length} points${a.curve === 'smooth' ? ', smooth' : ''}${a.mode === 'read' ? '' : `, ${a.mode}`})`,
       );
       lines.push(`     automation: ${lanes.join('; ')}`);
     }

@@ -624,6 +624,16 @@ export interface Seat {
   sends: { bus: string; level: number }[];
 }
 
+/**
+ * How a lane plays and records. Off and Read as their names say. The other three play as Read; while
+ * the song plays in the studio, a hand on the control records over the lane: Touch from the touch
+ * until it's let go (then the lane takes over again, gliding back in 100 ms), Latch on to Stop
+ * (keeping the last value), and Write every control from Play to Stop, moved or not. Every render
+ * (a bounce, a freeze, stems, a game's build) plays them as Read; so does an older HO[LO].
+ */
+export type AutomationMode = 'off' | 'read' | 'touch' | 'latch' | 'write';
+export const AUTOMATION_MODES: readonly AutomationMode[] = ['off', 'read', 'touch', 'latch', 'write'];
+
 export interface AutomationLane {
   /** "volume", "pan", "mute", "distance", "send:<bus id>" or "fx:<plugin id>:<parameter id>". */
   param: string;
@@ -633,8 +643,11 @@ export interface AutomationLane {
    * in a straight line (mute steps); before the first and after the last it holds.
    */
   points: [number, number][];
-  /** "read" plays it; "off" keeps it but leaves the setting where it is. */
-  mode: 'read' | 'off';
+  /**
+   * "read" plays it; "off" keeps it but leaves the setting where it is. "touch", "latch" and "write"
+   * play it as "read" does and say how the studio records over it as the song plays (AutomationMode).
+   */
+  mode: AutomationMode;
   /** "smooth" eases between points (a cosine: slow out of one, slow into the next) instead of a straight line. */
   curve?: 'linear' | 'smooth';
 }

@@ -317,6 +317,34 @@ describe('holo mcp --creation: the game’s pieces, on the game’s computer', (
     );
   });
 
+  it('asks a pinned engine for no layers it would leave out, and names holo update-engine', async () => {
+    const file = join(open, 'holo.creation.json');
+    const was = readFileSync(file, 'utf8');
+    const m = JSON.parse(was) as { engine: { file: string; sha256: string }; build: Record<string, unknown> };
+    const pin = join(open, m.engine.file);
+    const pinned = readFileSync(pin);
+    // an engine pinned before layers: it says no "reads", and writes no cues
+    const old = Buffer.from('if (process.argv[2] === \'version\') console.log(\'{"version": "0.1.0"}\');\n');
+    writeFileSync(pin, old);
+    writeFileSync(
+      file,
+      JSON.stringify({
+        ...m,
+        engine: { ...m.engine, sha256: createHash('sha256').update(old).digest('hex') },
+        build: { ...m.build, stems: 'stacks' },
+      }),
+    );
+    try {
+      const c = await client(open);
+      expect(await c.refused('creation_build')).toBe(
+        "Open Sea's build asks for layers (\"stems\"), which its pinned engine doesn't make (it's older than they are). holo update-engine pins one that does: it changes what the project builds, so it's the user's choice.",
+      );
+    } finally {
+      writeFileSync(pin, pinned);
+      writeFileSync(file, was);
+    }
+  });
+
   it('refuses to send into a game whose engine is newer than the studio plays', async () => {
     const file = join(open, 'holo.creation.json');
     const was = readFileSync(file, 'utf8');

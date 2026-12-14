@@ -362,6 +362,9 @@ Then compose and edit through the song files and `holo` commands:
   [HO[LO] Packs](https://github.com/shooter-git/holo-packs).
 - Don't use `holo init` on a project that already has a `holo.creation.json` or `.holo/` (it refuses), and never on a
   creation whose music is its own code: that one keeps its own round trip (next section).
+- An installed HO[LO] (or its Docker image) pins its own release's engine; `--ref` (another commit's
+  engine) needs a checkout of HO[LO]. In Docker, run `holo` in the container on a folder it can reach
+  (`/creations` is the studio's creations folder).
 
 ## Creations whose music is code
 
@@ -390,6 +393,14 @@ the creation's repository; if no runner is running, say so and leave starting it
 
 Ask before `holo send` and before rendering in the creation's own folder (`render.py` without a runner):
 both write files in the creation's repository.
+
+## Other apps: `holo mcp`
+
+Apps without this skill (Codex, Cursor, Claude Desktop, a chat app on a local model) reach the same tools
+through `holo mcp`, a Model Context Protocol server the app starts. `holo mcp --print-config
+codex|claude|cursor|desktop [--creation .]` prints what to add to the app, in its own private scope; tell
+the user to add it themselves (HO[LO] never writes an app's configuration, and neither do you). With
+`--creation`, its tools reach only that experience's songs and folder.
 
 ## Safe by default
 

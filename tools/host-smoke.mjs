@@ -5,7 +5,9 @@
 //   1. installed by the one-line installer itself (--installer: install.ps1 on Windows, install.sh on
 //      Linux), or as it does: Node downloaded from nodejs.org and checked, the bundle unpacked, bin/holo
 //      and bin/holo-host written from the bundle's own wrappers;
-//   2. `holo host start`: the server answers as an installed copy, the runner connects;
+//   2. `holo host start`: the server answers as an installed copy, the runner connects; `holo init` sets up an
+//      experience with the engine the release pinned (an installed copy has no git), its one-bar song builds
+//      as `npm run music` builds it, `holo update-engine` finds it on that engine, and --ref is refused;
 //   3. `holo host update` to a copy of the bundle marked as a newer version: it switches;
 //   4. `holo host update` to a copy whose server ends at once: it goes back, and says so;
 //   5. `holo host rollback`: back to the release's version;
@@ -42,6 +44,7 @@ import { parseManifest } from '../packages/host/src/manifest.ts';
 import { cmdLine, entryStarts, hostProcesses } from '../packages/host/src/os.ts';
 import { windowsPowerShellEnv } from '../packages/host/src/powershell.ts';
 import { prepare, readState } from '../packages/host/src/update.ts';
+import { newProject, newRegion, newTrack, PPQ } from '../packages/session/src/index.ts';
 
 const { values } = parseArgs({
   options: { release: { type: 'string' }, keep: { type: 'boolean' }, installer: { type: 'boolean' } },
@@ -100,6 +103,8 @@ const port = await new Promise((r) => {
 // letter outside ASCII (cmd's code page), as a person's user folder can be)
 const home = mkdtempSync(join(tmpdir(), values.installer ? 'holo smoke #1 & Zo\u00eb ' : 'holo smoke '));
 const L = layout(home);
+// an experience's project, outside the copy (as a game's repository is)
+const projects = mkdtempSync(join(tmpdir(), 'holo smoke game '));
 /**
  * A `holo` command, run as a person would (not blocking this process: it serves the release too), with
  * `env` added to this one's.
@@ -341,6 +346,37 @@ try {
   check(!!runner, 'the runner connects', JSON.stringify(runner));
   check((await holo('host', 'status')).code === 0, 'holo host status');
 
+  // an experience's music, from the installed copy: set up with the engine its release pinned, a one-bar
+  // song built as `npm run music` builds it (with the copy's own Node, the one the project is pinned with)
+  const game = join(projects, 'smoke-game');
+  check((await holo('init', game, '--public', '--title', 'Smoke Game')).code === 0, 'holo init --public');
+  const pkg = existsSync(join(game, 'package.json'))
+    ? JSON.parse(readFileSync(join(game, 'package.json'), 'utf8'))
+    : {};
+  const music = 'node music/holo/holo-music.mjs build';
+  check(pkg.scripts?.music === music, 'npm run music builds with the pinned engine', pkg.scripts?.music);
+  const song = newProject('One bar');
+  const pad = newTrack('Pad', { type: 'synth', preset: 'Warm Pad' }, '#fff');
+  pad.regions = [{ ...newRegion(0, PPQ * 4, ''), notes: [{ t: 0, d: PPQ * 2, p: 57, v: 90 }] }];
+  song.tracks = [pad];
+  mkdirSync(join(game, 'music', 'sessions'), { recursive: true });
+  writeFileSync(join(game, 'music', 'sessions', 'one-bar.holo.json'), JSON.stringify(song));
+  const node = L.node(readPointer(L.current)?.node ?? '');
+  const built = spawnSync(node, music.split(' ').slice(1), {
+    cwd: game,
+    encoding: 'utf8',
+    env: { ...process.env, HOLO_MUSIC_CACHE: join(projects, 'cache') },
+  });
+  console.log(`${built.stdout ?? ''}${built.stderr ?? ''}`.trim().replace(/^/gm, '     | '));
+  check(
+    built.status === 0 && existsSync(join(game, 'music', 'build', 'one-bar.wav')),
+    'its one-bar song builds (music/build/one-bar.wav)',
+  );
+  const same = await holo('update-engine', game);
+  check(same.code === 0 && /nothing to do/.test(same.out), 'holo update-engine: on this engine already');
+  const ref = await holo('init', join(projects, 'ref-game'), '--ref', 'HEAD');
+  check(ref.code !== 0 && /--ref needs a checkout/.test(ref.out), 'holo init --ref is refused (it needs a checkout)');
+
   // 3. an update
   const next = `${first.version}-smoke.1`;
   copyAs(next);
@@ -412,6 +448,7 @@ try {
   }
   if (!values.keep) {
     rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+    rmSync(projects, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
     rmSync(served, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
   }
 }

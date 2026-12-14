@@ -7,6 +7,7 @@ import { automationAt, newPlugin, newProject, PPQ, type Project } from '@holo/se
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as ActionsModule from '../src/app/actions.ts';
 import type * as RecordModule from '../src/app/auto-record.ts';
+import type * as RemoteModule from '../src/app/remote-channel.ts';
 import type * as StoreModule from '../src/app/store.ts';
 import type * as EngineModule from '../src/audio/engine.ts';
 
@@ -27,6 +28,7 @@ let S: typeof StoreModule;
 let A: typeof ActionsModule;
 let R: typeof RecordModule;
 let E: typeof EngineModule;
+let RC: typeof RemoteModule;
 
 /** The song position heard and the time now, as the test moves them (120 bpm: 1920 ticks a second). */
 const clock = { tick: 0, ms: 0 };
@@ -55,6 +57,7 @@ beforeAll(async () => {
   A = await import('../src/app/actions.ts');
   R = await import('../src/app/auto-record.ts');
   E = await import('../src/audio/engine.ts');
+  RC = await import('../src/app/remote-channel.ts');
   vi.spyOn(performance, 'now').mockImplementation(() => clock.ms);
   vi.spyOn(E.engine, 'heardTick').mockImplementation(() => (S.store.get().playing ? clock.tick : null));
   vi.spyOn(E.engine, 'positionTick').mockImplementation(() => clock.tick);
@@ -300,5 +303,37 @@ describe('a switch', () => {
     expect(automationAt(l, PPQ * 2 * 2.5, true)).toBe(0);
     expect(channel()?.mute).toBe(false);
     expect(S.store.get().undo.length).toBe(steps + 1);
+  });
+});
+
+describe('HO[LO] Remote', () => {
+  it("switches a track to Touch from its strip, and its fader's gesture records as the Mixer's does", () => {
+    RC.remoteAutomation(vocal, 'touch');
+    expect(R.trackMode(S.store.get().project as Project, S.store.get().project?.tracks[0] as never)).toBe('touch');
+    const steps = S.store.get().undo.length;
+    play(0);
+    // as a remote sends a fader: begin, moves (35 ms apart at most), a last value as the finger lifts, end
+    at(1);
+    RC.remoteChannel({ target: vocal, phase: 'begin', volume: -12 });
+    for (const [s, v] of [
+      [1.1, -10],
+      [1.2, -8],
+      [1.3, -6],
+    ] as const) {
+      at(s);
+      RC.remoteChannel({ target: vocal, phase: 'move', volume: v });
+    }
+    at(1.3);
+    RC.remoteChannel({ target: vocal, phase: 'end', volume: -6 });
+    expect(touches.map((t) => t.on)).toEqual([true, false]);
+    const l = lane();
+    if (!l) throw new Error('no lane');
+    expect(automationAt(l, PPQ * 2 * 1.15)).toBeCloseTo(-9);
+    expect(channel()?.volume).toBe(-3);
+    expect(S.store.get().undo.length).toBe(steps + 1);
+    expect(S.store.get().undo.at(-1)?.label).toBe('Record automation: Vocal volume');
+    // and back to Read from the strip
+    RC.remoteAutomation(vocal, 'read');
+    expect(lane()?.mode).toBe('read');
   });
 });

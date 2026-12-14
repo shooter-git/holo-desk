@@ -40,6 +40,27 @@ export interface PlayedNote {
 }
 
 /**
+ * A song sent into a private creation: written by a runner on the creation's own computer (the
+ * server writes nothing into a private project), checked there against the piece's file as the song
+ * last had it (`base`; null: write regardless), and committed in its .holo/.
+ */
+export interface MusicJob {
+  id: string;
+  project: string;
+  creation: string;
+  creationId: string | null;
+  piece: string;
+  base: string | null;
+  /** The packs the studio pins, and where its packs' maps are, for the runner to pin the ones the song plays. */
+  studioPacks?: Record<string, string>;
+  mapsDir?: string | null;
+}
+
+export type MusicResult =
+  | { ok: true; path: string; sha: string; commit: string | null; note?: string; packs?: unknown }
+  | { ok: false; reason: 'changed' | 'leak' | 'missing' | 'failed'; error: string; current?: string | null };
+
+/**
  * A creation rendering a piece itself, on the host, through the creation runner (`pnpm runner`): the
  * game's own sound of the song as it is in the studio, brought back as an audio track.
  */
@@ -83,6 +104,8 @@ export interface RunnerCaps {
   speech: boolean;
   /** It takes keys for speech-to-text services (`speech-key`): it reaches the server where one can't be read on the way. */
   speechKeys: boolean;
+  /** It writes songs into private creations on its computer, and commits them there (`music-send`). */
+  music: boolean;
 }
 
 export interface LiveClient {
@@ -193,6 +216,9 @@ export class Live {
   /** Notices already given (each once). */
   private told = new Set<string>();
   readonly renders = new Map<string, RenderJob>();
+  /** Sends into private creations a runner is writing, and those waiting for one to connect. */
+  private music = new Map<string, { job: MusicJob; done: (r: MusicResult) => void }>();
+  private musicWaiting: MusicJob[] = [];
   /**
    * What a studio missed while it wasn't connected (a newer save of its song): asked when it joins or
    * opens another song, so a dropped connection never leaves it showing an old version.
@@ -261,6 +287,8 @@ export class Live {
             : null;
         this.broadcastPeers();
         if (client.role === 'runner' && client.keyed && client.caps?.agent) this.agent?.runner(client);
+        // sends that waited for a runner that writes private creations go to it now
+        if (client.role === 'runner' && client.keyed && client.caps?.music) this.flushMusic(client);
         if (client.device) this.agent?.hello(client);
         // a remote arriving sees every open studio at once
         if (client.role === 'remote') {
@@ -334,6 +362,35 @@ export class Live {
             this.send(c, { type: 'midi', port: `${client.name}`, data: msg.data, sent: msg.sent });
           }
         }
+        break;
+      }
+      case 'music-done':
+      case 'music-failed': {
+        if (client.role !== 'runner' || !client.keyed) break;
+        const id = String(msg.id);
+        const m = this.music.get(id);
+        if (!m) break;
+        this.music.delete(id);
+        if (msg.type === 'music-done')
+          m.done({
+            ok: true,
+            path: String(msg.path ?? ''),
+            sha: String(msg.sha ?? ''),
+            commit: typeof msg.commit === 'string' ? msg.commit : null,
+            ...(typeof msg.note === 'string' ? { note: msg.note } : {}),
+            ...(msg.packs ? { packs: msg.packs } : {}),
+          });
+        else
+          m.done({
+            ok: false,
+            reason: (['changed', 'leak', 'missing'].includes(String(msg.reason)) ? msg.reason : 'failed') as
+              | 'changed'
+              | 'leak'
+              | 'missing'
+              | 'failed',
+            error: String(msg.error ?? 'The send failed'),
+            current: typeof msg.current === 'string' ? msg.current : null,
+          });
         break;
       }
       case 'render-progress':
@@ -595,6 +652,40 @@ export class Live {
     return [...this.clients].some((c) => c.role === 'runner');
   }
 
+  /** A keyed runner that writes private creations, if one is connected. */
+  private musicRunner(): Client | null {
+    return this.keyedRunners().find((c) => c.caps?.music) ?? null;
+  }
+
+  /**
+   * Hands a send into a private creation to the runner on its computer. `done` is told the result
+   * whenever it comes; the answer is 'sent' (the runner has it) or 'waiting' (none is connected: it
+   * goes to the next one that connects).
+   */
+  musicSend(job: MusicJob, done: (r: MusicResult) => void): 'sent' | 'waiting' {
+    // a newer send of the same piece takes the place of one still waiting
+    this.musicWaiting = this.musicWaiting.filter((w) => !(w.project === job.project && w.piece === job.piece));
+    this.music.set(job.id, { job, done });
+    const runner = this.musicRunner();
+    if (!runner) {
+      this.musicWaiting.push(job);
+      return 'waiting';
+    }
+    this.send(runner, { type: 'music-send', ...job });
+    return 'sent';
+  }
+
+  /** How many sends wait for a runner. */
+  musicWaitingCount(): number {
+    return this.musicWaiting.length;
+  }
+
+  private flushMusic(runner: Client): void {
+    const waiting = this.musicWaiting;
+    this.musicWaiting = [];
+    for (const job of waiting) if (this.music.has(job.id)) this.send(runner, { type: 'music-send', ...job });
+  }
+
   /** Hand a render to the runner; the studio hears how it goes. */
   render(job: RenderJob): boolean {
     const runner = [...this.clients].find((c) => c.role === 'runner');
@@ -644,5 +735,6 @@ function runnerCaps(v: unknown): RunnerCaps {
     keyRuns: caps.agent === true && caps.keys === true && caps.keyRuns === true,
     speech: caps.speech === true,
     speechKeys: caps.speech === true && caps.speechKeys === true,
+    music: caps.music === true,
   };
 }

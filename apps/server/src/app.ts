@@ -76,7 +76,7 @@ import {
 } from './host-bounce.ts';
 import { hostDevicesRoutes } from './host-devices.ts';
 import { sweepRenders } from './host-renders.ts';
-import { GONE, Live, NO_ANSWER, type RenderJob } from './live.ts';
+import { GONE, Live, type MusicJob, type MusicResult, NO_ANSWER, type RenderJob } from './live.ts';
 import { liveVoiceRoutes } from './live-voice.ts';
 import { NetworkMidi } from './network-midi.ts';
 import { omrRoutes } from './omr.ts';
@@ -933,6 +933,8 @@ export async function buildApp(
     creation: string,
     opts: { extra?: Project[]; addOnly?: boolean } = {},
   ): Promise<{ packs: PackChange; note: string } | null> => {
+    // a private project's packs are pinned by the runner that writes into it (the server writes nothing there)
+    if (creations.isPrivate(creation)) return null;
     const root = creations.experienceRoot(creation);
     if (!root) return null;
     const title = creations.list().find((c) => c.name === creation)?.title ?? creation;
@@ -954,6 +956,95 @@ export async function buildApp(
   };
 
   /** A new song for an experience: in the studio, and its file in the experience at once. */
+  /**
+   * A song sent into a private creation: handed to the runner on its computer, which checks it against
+   * the piece's file as the song last had it (`base`; null when it's new, or told to write anyway),
+   * writes it and commits it there. Answers with what happened, or (no runner, or one slow to answer)
+   * that it's waiting: the studio is told when it's done.
+   */
+  const sendPrivate = (
+    project: Project,
+    base: string | null,
+  ): Promise<{ status: number; body: Record<string, unknown> }> => {
+    const origin = project.origin;
+    if (!origin) return Promise.resolve({ status: 400, body: { error: 'This song did not come from a creation' } });
+    const link = store.creationLink(project.id);
+    const info = creations.info(origin.creation, link.creationId);
+    if (!info) return Promise.resolve({ status: 404, body: { error: `No creation "${origin.creation}" here` } });
+    // a studio older than the creation's engine would drop what it doesn't know of a newer song
+    if (info.manifest.engine && engineRelation(info.manifest.engine, studio) === 'newer')
+      return Promise.resolve({
+        status: 409,
+        body: {
+          error: `${info.manifest.title}'s engine is newer than this HO[LO]: update HO[LO] here before sending into it (an older one would leave out what it doesn't know)`,
+          older: true,
+        },
+      });
+    const creationId = info.manifest.id ?? null;
+    const job: MusicJob = {
+      id: newId('snd'),
+      project: project.id,
+      creation: origin.creation,
+      creationId,
+      piece: origin.piece,
+      base,
+      studioPacks: studio.packs,
+      mapsDir: join(config.dataDir, 'pack-maps'),
+    };
+    const edited = project.tracks.filter((t) => t.origin?.edited).map((t) => t.name);
+    const answer = (r: MusicResult): { status: number; body: Record<string, unknown> } =>
+      r.ok
+        ? {
+            status: 200,
+            body: {
+              ok: true,
+              path: r.path,
+              edited,
+              ...(r.note ? { note: r.note } : {}),
+              ...(r.packs ? { packs: r.packs } : {}),
+              ...(r.commit ? { commit: r.commit } : {}),
+            },
+          }
+        : {
+            status: r.reason === 'changed' ? 409 : r.reason === 'missing' ? 404 : 500,
+            body: { error: r.error, ...(r.reason === 'changed' ? { changed: true } : {}), reason: r.reason },
+          };
+    return new Promise((resolve) => {
+      let answered = false;
+      const timer = setTimeout(() => {
+        if (answered) return;
+        answered = true;
+        resolve({
+          status: 202,
+          body: { ok: false, waiting: true, note: "The runner is still writing it: you'll be told when it's in." },
+        });
+      }, 30_000);
+      const state = live.musicSend(job, (r) => {
+        if (r.ok) store.linkCreation(project.id, { creationId, base: r.sha });
+        if (answered) {
+          // done after the answer: the studio hears it
+          live.tell({ type: 'creation-sent', project: project.id, ...answer(r).body }, project.id);
+          return;
+        }
+        answered = true;
+        clearTimeout(timer);
+        resolve(answer(r));
+      });
+      if (state === 'waiting' && !answered) {
+        answered = true;
+        clearTimeout(timer);
+        resolve({
+          status: 202,
+          body: {
+            ok: false,
+            waiting: true,
+            note: `${info.manifest.title}'s music is private: it's written by a runner on its computer, and none is connected. It goes in as soon as one is (start it with holo runner).`,
+          },
+        });
+      }
+    });
+  };
+
   app.post<{ Params: { name: string }; Body: { title?: string; piece?: string } }>(
     '/api/creations/:name/songs',
     async (req, reply) => {
@@ -963,7 +1054,14 @@ export async function buildApp(
       project.origin = { creation: req.params.name, piece, exportedAt: new Date().toISOString() };
       const saved = store.save({ ...project, revision: 0 }, null, 'studio');
       if (!saved) return reply.code(500).send({ error: 'The song could not be saved' });
-      const path = creations.write(saved);
+      const info = creations.info(req.params.name);
+      store.linkCreation(saved.id, { creationId: info?.manifest.id ?? null });
+      if (creations.isPrivate(req.params.name)) {
+        const r = await sendPrivate(saved, null);
+        return reply.code(r.status === 200 ? 201 : r.status).send({ project: saved, ...r.body });
+      }
+      const { path, sha } = creations.write(saved);
+      store.linkCreation(saved.id, { base: sha });
       const pinned = await repin(req.params.name);
       return reply.code(201).send({ project: saved, path, ...(pinned ?? {}) });
     },
@@ -974,7 +1072,13 @@ export async function buildApp(
     '/api/creations/:name/pieces/:piece/open',
     async (req) => {
       const incoming = creations.read(req.params.name, req.params.piece);
-      const existing = store.findByOrigin(req.params.name, req.params.piece);
+      const info = creations.info(req.params.name);
+      const existing = store.findByOrigin(req.params.name, req.params.piece, info?.manifest.id);
+      // the song from now on knows its creation by id, and the piece's file as it opened it
+      const link = {
+        creationId: info?.manifest.id ?? null,
+        base: creations.pieceSha(req.params.name, req.params.piece),
+      };
       // the piece's own audio files come in with it
       const bringAudio = (id: string) => {
         for (const file of creations.audioFiles(req.params.name, req.params.piece)) {
@@ -988,12 +1092,14 @@ export async function buildApp(
         const current = store.get(existing.id) as Project;
         bringAudio(existing.id);
         const saved = store.save({ ...incoming, id: existing.id, created: current.created }, null, req.params.name);
+        if (saved) store.linkCreation(saved.id, link);
         live.tell({ type: 'saved', project: existing.id, revision: saved?.revision ?? 0 });
         return saved;
       }
       const id = newId('prj');
       bringAudio(id);
       const saved = store.save({ ...incoming, id, revision: 0 }, null, req.params.name);
+      if (saved) store.linkCreation(saved.id, link);
       return saved;
     },
   );
@@ -1002,7 +1108,7 @@ export async function buildApp(
    * Send a song back to the creation it came from; or, given an experience (`creation`), make one of
    * your songs its own and send it there.
    */
-  app.post<{ Params: { id: string }; Body: { creation?: string; piece?: string } | null }>(
+  app.post<{ Params: { id: string }; Body: { creation?: string; piece?: string; force?: boolean } | null }>(
     '/api/projects/:id/send',
     async (req, reply) => {
       let project = store.get(req.params.id);
@@ -1020,8 +1126,16 @@ export async function buildApp(
         if (!adopted) return reply.code(409).send({ error: 'Changed elsewhere: try again' });
         live.tell({ type: 'saved', project: adopted.id, revision: adopted.revision });
         project = adopted;
+        store.linkCreation(project.id, { creationId: creations.info(to)?.manifest.id ?? null, base: null });
       }
-      const path = creations.write(project, audioDir(project.id));
+      if (project.origin && creations.isPrivate(project.origin.creation)) {
+        // `force`: the person chose this song over the game's newer copy
+        const base = req.body?.force ? null : store.creationLink(project.id).base;
+        const r = await sendPrivate(project, base);
+        return reply.code(r.status).send(r.body);
+      }
+      const { path, sha } = creations.write(project, audioDir(project.id));
+      store.linkCreation(project.id, { base: sha });
       // the packs it plays, pinned in the experience (and those no song plays any more, let go)
       const pinned = project.origin ? await repin(project.origin.creation) : null;
       return {

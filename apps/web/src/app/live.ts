@@ -5,7 +5,16 @@
  * also remembers the last minute of what was played here, for the agent to ask about after the fact.
  */
 import { MONITOR_MODES, type MonitorMode } from '@holo/engine';
-import { formatBarBeat, frozenState, newId, type Op, type Project, tickToSeconds } from '@holo/session';
+import {
+  bpmAt,
+  formatBarBeat,
+  frozenState,
+  meterAt,
+  newId,
+  type Op,
+  type Project,
+  tickToSeconds,
+} from '@holo/session';
 import { engine } from '../audio/engine.ts';
 import { midi } from '../audio/midi.ts';
 import { library, type PackSummary } from '../audio/samples.ts';
@@ -187,6 +196,12 @@ function liveTracks(p: Project | null, tracks: unknown[], playing: boolean): unk
   return changed ? out : tracks;
 }
 
+/** The time signature at a tick, as the control bar shows it ("7/8"). */
+function sigAt(p: Project, tick: number): string {
+  const m = meterAt(p.meter, tick);
+  return `${m.num}/${m.den}`;
+}
+
 /** Sends the studio's state if it changed since the last report: whether it sent one. */
 function report(): boolean {
   if (socket?.readyState !== WebSocket.OPEN) return false;
@@ -203,7 +218,8 @@ function report(): boolean {
     recording: s.recording,
     tick: Math.round(tick),
     position: p ? formatBarBeat(p.meter, Math.max(0, tick), true) : '',
-    bpm: p?.tempo[0]?.bpm ?? 120,
+    // (the tempo and time signature where the playhead is)
+    bpm: p ? bpmAt(p.tempo, Math.max(0, tick)) : 120,
     selection: {
       track: s.selectedTrack,
       regions: s.selectedRegions,
@@ -221,7 +237,7 @@ function report(): boolean {
     // for remotes: what a phone by the instruments shows and controls
     audio: engine.started,
     seconds: p ? Math.round(tickToSeconds(p.tempo, Math.max(0, tick)) * 10) / 10 : 0,
-    sig: p ? `${p.meter[0]?.num ?? 4}/${p.meter[0]?.den ?? 4}` : '4/4',
+    sig: p ? sigAt(p, Math.max(0, tick)) : '4/4',
     key: p?.key ?? null,
     metronome: s.metronome,
     countIn: s.countIn,

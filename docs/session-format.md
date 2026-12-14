@@ -308,8 +308,18 @@ and an older HO[LO] still plays it.
 - **A pickup**: the first meter point's `pickup` is how many ticks of the first bar are written (an
   upbeat). The bar stays a full bar on the timeline; it is bar 0, and the next is bar 1.
 - **Tempo marks**: a tempo point may carry `text` ("Allegro", "rit."), `mm` (show ♩ = 120), and a
-  gradual change `ramp` (until this tick) `to` (bpm). Points with `gen` were made by the score from a
-  ramp or a fermata, and are made again when that changes.
+  gradual change `ramp` (until this tick) `to` (bpm). Words alone change nothing heard: "rit." with no
+  `ramp` is what the score shows.
+- **Gradual changes and fermatas play as steps**: points with `gen` are the steps a ramp plays as (one
+  every half beat, easing from its tempo to `to`, then held at `to` until the next written point) and
+  the holds of fermatas (the tempo halved for the held note). They're made by `bakeTempo`
+  (`packages/score`) whenever the song's tempo or its fermatas change: the studio, the agent, the `holo`
+  command and the host's changes all make them in the same change (`packages/agent/src/edits/tempo.ts`),
+  and the studio makes them as it opens a song saved without them (saved with its next change). The
+  engines read only steps, so every engine plays them, a creation's pinned copy too; they are never
+  drawn, edited or listed. A song with no ramps and no fermatas has none, and plays as it always did.
+- **Order**: tempo and meter points are kept in order of their ticks, one per tick, tick 0 first; a
+  meter point sits on a bar line.
 
 ## Channels and plugins
 

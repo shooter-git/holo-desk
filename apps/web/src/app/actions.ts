@@ -4,7 +4,16 @@
  * and the AI all call these.
  */
 
-import { drumHitsTrack, notesIntoKey, type StemsBy, stepInKey, swings, swungAt } from '@holo/agent/edits';
+import {
+  drumHitsTrack,
+  notesIntoKey,
+  type StemsBy,
+  stepInKey,
+  swings,
+  swungAt,
+  tempoUpToDate,
+  withTempoUpToDate,
+} from '@holo/agent/edits';
 import {
   type ClickSound,
   clipKey,
@@ -126,7 +135,7 @@ export function apply(ops: Op[], label: string, own = true): Project | null {
   if (!s.project || ops.length === 0) return null;
   let next: Project;
   try {
-    next = applyOps(s.project, ops);
+    next = applyWithTempo(s.project, ops);
   } catch (err) {
     toast(err instanceof Error ? err.message : String(err), 'error');
     return null;
@@ -141,6 +150,16 @@ export function apply(ops: Op[], label: string, own = true): Project | null {
   changed(next);
   if (own) userStep(label);
   return next;
+}
+
+/**
+ * The song after some changes, its tempo brought up to date where they left it out of date (a ramp,
+ * or notes given a fermata, without their steps: tempo.ts), in the same step.
+ */
+function applyWithTempo(project: Project, ops: Op[]): Project {
+  const next = applyOps(project, ops);
+  const tempo = tempoUpToDate(next);
+  return tempo ? applyOps(next, [tempo]) : next;
 }
 
 /**
@@ -279,7 +298,7 @@ function runJob(b: JobBatch): history.JobResult {
   if (!b.ops.length) return { ok: true };
   let next: Project;
   try {
-    next = applyOps(s.project, b.ops);
+    next = applyWithTempo(s.project, b.ops);
     // what the agent makes must be a song the studio could open again
     parseProject(next);
   } catch (err) {
@@ -715,14 +734,16 @@ export function replaceSong(version: Project, label: string): Project | null {
   if (!cur) return null;
   let next: Project;
   try {
-    next = parseProject({
-      ...version,
-      id: cur.id,
-      revision: cur.revision,
-      created: cur.created,
-      modified: cur.modified,
-      origin: cur.origin,
-    });
+    next = withTempoUpToDate(
+      parseProject({
+        ...version,
+        id: cur.id,
+        revision: cur.revision,
+        created: cur.created,
+        modified: cur.modified,
+        origin: cur.origin,
+      }),
+    );
   } catch (err) {
     toast(err instanceof Error ? err.message : String(err), 'error');
     return null;
@@ -1091,7 +1112,10 @@ async function openSong(next: Project): Promise<boolean> {
  * Open a song as the host has it (`discard`: this device's changes to it that the host doesn't have
  * go, the other version chosen).
  */
-export function load(project: Project, { discard = false }: { discard?: boolean } = {}): void {
+export function load(given: Project, { discard = false }: { discard?: boolean } = {}): void {
+  // a ramp or a fermata saved without its steps (from before they played) plays as written from now
+  // on: its steps made quietly, saved with the song's next change (none for a song without them)
+  const project = withTempoUpToDate(given);
   const left = store.get();
   // what was kept of the song is read first (the state changing to it would let that go)
   const kept = keeper.open(project, { discard });
@@ -2974,7 +2998,7 @@ export function gestureChange(ops: Op[]): void {
   const s = store.get();
   if (!s.project) return;
   try {
-    const next = applyOps(s.project, ops);
+    const next = applyWithTempo(s.project, ops);
     if (gesture) gesture.last = next;
     // (a control moved as the song plays, on a track that records: noted, the engine told the hand has it)
     const recorded = s.playing && recordMoves(s.project, next, ops);
@@ -3781,6 +3805,6 @@ async function bounceOnDevice(
 
 /** How long the song runs, in ticks, plus a few empty bars to write into. */
 export function songLength(project: Project): number {
-  const m = project.meter[0] ?? { tick: 0, num: 4, den: 4 };
-  return projectEnd(project) + ticksPerBar(m) * 8;
+  const end = projectEnd(project);
+  return end + ticksPerBar(meterAt(project.meter, end)) * 8;
 }

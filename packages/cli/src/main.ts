@@ -9,7 +9,25 @@ import { dirname, join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
-import { laneTolerance, outOfDateBy, outOfDateLine, spliceLane, thinPoints } from '@holo/agent/edits';
+import {
+  BPM_MAX,
+  BPM_MIN,
+  laneTolerance,
+  meterOps,
+  meterText,
+  outOfDateBy,
+  outOfDateLine,
+  parseMeter,
+  spliceLane,
+  tempoOps,
+  thinPoints,
+  withMeterAt,
+  withoutMeterAt,
+  withoutTempoAt,
+  withTempoAt,
+  withTempoUpToDate,
+  writtenTempo,
+} from '@holo/agent/edits';
 import { MONITOR_MODES, MONITOR_NAMES, type MonitorMode } from '@holo/engine';
 import { installKind } from '@holo/host/install-kind';
 import { ownPacksText, songFileSizeProblem } from '@holo/host/song-file';
@@ -58,6 +76,7 @@ import {
   samplerKnobValue,
   secondsToTick,
   synthParam,
+  type TempoPoint,
   TRACK_ICONS,
   type Track,
   ticksPerBar,
@@ -111,6 +130,9 @@ const SWITCHES = new Set([
   'analyze',
   'available',
   'remove',
+  // (holo tempo's)
+  'mark',
+  'no-mark',
   // (holo mcp's)
   'all-songs',
   'read-only',
@@ -373,6 +395,11 @@ Writing (positions are bar.beat.sixteenth: 14, 14.3, 14.3.2; notes as "D5:1 B5:2
   holo automate --track T PARAM 9=-12 … [--thin] [--replace] [--mode M]   --thin keeps only the points
                                       that hold the shape; --replace writes over their stretch only
   holo tempo BPM | holo key "A lydian" | holo marker 9 "Chorus"
+  holo tempo BPM --at BAR [--text "Allegro"] [--mark]    a tempo change there (words over it, its ♩ = mark shown)
+  holo tempo BPM --from BAR --at BAR [--text "rit."]    a gradual change (rit., accel.), arriving at BPM at --at
+  holo tempo --at BAR --remove                         recordings keep their time in seconds (--recordings move:
+                                      with the bars, as holo tempo BPM alone does); notes keep their bars
+  holo meter 3/4 [--at BAR] [--groups 2+2+3] | holo meter --at BAR --remove    a time signature (on a bar line)
   holo marker 9 --rename "Verse 2" | holo marker 9 --remove | holo marker "Chorus" --remove
   holo finish --lufs -16 --ceiling -1 [--glue on|off] [--lowcut 28] [--tilt 0] | holo finish off
                                       master every bounce and render: loudness, a true-peak ceiling, glue
@@ -1082,13 +1109,79 @@ async function main(): Promise<void> {
 
     case 'tempo': {
       const project = await song();
-      const bpm = Number(words[0]);
-      if (!(bpm > 0)) throw new Error('holo tempo 96');
-      await ops(
-        project,
-        [{ op: 'setProject', patch: { tempo: [{ tick: 0, bpm }, ...project.tempo.slice(1)] } }],
-        `Tempo ${bpm}`,
-      );
+      const usage =
+        'holo tempo 96 [--at BAR] [--from BAR] [--text "rit."] [--mark] [--recordings keep|move] | holo tempo --at BAR --remove';
+      const said = words[0];
+      const bpm = said === undefined ? undefined : Number(said);
+      if (bpm !== undefined && !(bpm >= BPM_MIN && bpm <= BPM_MAX))
+        throw new Error(`A tempo of ${BPM_MIN} to ${BPM_MAX}: ${usage}`);
+      const atText = flag('at');
+      const fromText = flag('from');
+      const text = has('text') ? (flag('text') ?? '') : undefined;
+      const mm = has('mark') ? true : has('no-mark') ? false : undefined;
+      if (atText === undefined && fromText === undefined && text === undefined && mm === undefined) {
+        // as it always was: the song's first tempo (its words and mark kept), the recordings moving with the bars
+        if (bpm === undefined || has('remove')) throw new Error(usage);
+        await ops(project, tempoOps(project, withTempoAt(project, 0, { bpm })), `Tempo ${bpm}`);
+        return;
+      }
+      const tick = position(project, atText, 0);
+      const where = tick > 0 ? ` at ${formatBarBeat(project.meter, tick)}` : '';
+      const follow = flag('recordings') === 'move' ? 'move' : 'keep';
+      if (has('recordings') && !['keep', 'move'].includes(flag('recordings') ?? ''))
+        throw new Error('--recordings keep (they keep their time, the default) or move (with the bars)');
+      let written: TempoPoint[];
+      let label: string;
+      if (has('remove')) {
+        if (tick === 0) throw new Error("The song's first tempo can't be taken away: set it instead");
+        if (!writtenTempo(project.tempo).some((p) => p.tick === tick))
+          throw new Error(`No tempo change at ${formatBarBeat(project.meter, tick)}`);
+        written = withoutTempoAt(project, tick);
+        label = `No tempo change${where}`;
+      } else if (fromText !== undefined) {
+        // a gradual change from --from, arriving at BPM at --at
+        if (bpm === undefined || atText === undefined)
+          throw new Error('holo tempo 72 --from 31 --at 33 [--text "rit."]');
+        const from = position(project, fromText);
+        if (from >= tick) throw new Error('--from is where the change starts: before --at, where it arrives');
+        const between = { tempo: project.tempo.filter((p) => p.gen || p.tick <= from || p.tick >= tick) };
+        const start = withTempoAt(between, from, {
+          ramp: { end: tick, to: bpm },
+          ...(text !== undefined ? { text } : {}),
+        });
+        written = withTempoAt({ tempo: start }, tick, { bpm, ...(mm !== undefined ? { mm } : {}) });
+        const was = start.find((p) => p.tick === from)?.bpm ?? bpm;
+        label = `${text?.trim() || (bpm < was ? 'rit.' : 'accel.')} from ${formatBarBeat(project.meter, from)} to ${formatBarBeat(project.meter, tick)}, ${was} → ${bpm}`;
+      } else {
+        written = withTempoAt(project, tick, {
+          ...(bpm !== undefined ? { bpm } : {}),
+          ...(text !== undefined ? { text } : {}),
+          ...(mm !== undefined ? { mm } : {}),
+        });
+        const point = written.find((p) => p.tick === tick);
+        label = `Tempo ${point?.bpm ?? bpm}${point?.text ? ` "${point.text}"` : ''}${point?.mm ? ', its metronome mark shown,' : ''}${where}`;
+      }
+      await ops(project, tempoOps(project, written, { recordings: follow }), label);
+      return;
+    }
+
+    case 'meter': {
+      const project = await song();
+      const usage = 'holo meter 3/4 [--at BAR] [--groups 2+2+3] | holo meter --at BAR --remove';
+      const atText = flag('at');
+      const tick = position(project, atText, 0);
+      const where = tick > 0 ? ` at ${formatBarBeat(project.meter, tick)}` : '';
+      if (has('remove')) {
+        if (tick === 0) throw new Error("The song's first time signature can't be taken away: set another instead");
+        if (!project.meter.some((m) => m.tick === tick))
+          throw new Error(`No time signature change at ${formatBarBeat(project.meter, tick)}`);
+        await ops(project, meterOps(withoutMeterAt(project, tick)), `No time signature change${where}`);
+        return;
+      }
+      if (!words[0]) throw new Error(usage);
+      const groups = flag('groups');
+      const m = parseMeter(groups ? `${words.join(' ')} ${groups}` : words.join(' '));
+      await ops(project, meterOps(withMeterAt(project, tick, m)), `Time signature ${meterText(m)}${where}`);
       return;
     }
 
@@ -1459,9 +1552,10 @@ async function main(): Promise<void> {
       const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
       const dataDir = resolve(repo, process.env.HOLO_DATA_DIR ?? './data');
       const sessionFile = flag('session');
-      const project = sessionFile
-        ? parseProject(JSON.parse(readFileSync(resolve(String(sessionFile)), 'utf8')))
-        : await song();
+      // (a ramp or a fermata written without its steps played as written, as the studio plays it)
+      const project = withTempoUpToDate(
+        sessionFile ? parseProject(JSON.parse(readFileSync(resolve(String(sessionFile)), 'utf8'))) : await song(),
+      );
       const rate = Number(flag('rate') ?? project.sampleRate ?? 48000);
       const range = {
         from: flag('from') ? position(project, String(flag('from'))) : undefined,

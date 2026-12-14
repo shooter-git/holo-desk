@@ -35,7 +35,16 @@ import {
 import { installKind } from '@holo/host/install-kind';
 import { runnerGone, startRunner } from '@holo/host/words';
 import { SCAN_ID, type Scan } from '@holo/score';
-import { applyOps, barToTick, type MiddleC, type Op, type Project, parseProject, type Region } from '@holo/session';
+import {
+  applyOps,
+  barToTick,
+  bpmAt,
+  type MiddleC,
+  type Op,
+  type Project,
+  parseProject,
+  type Region,
+} from '@holo/session';
 import type { Store } from '../db.ts';
 import {
   type AgentHooks,
@@ -2730,7 +2739,7 @@ export class Jobs implements AgentHooks {
         // (the cycle as saved, and where Play started in it in that studio)
         ...(song
           ? {
-              bpm: song.tempo[0]?.bpm ?? 120,
+              bpm: bpmAt(song.tempo, typeof last?.tick === 'number' ? Math.max(0, last.tick) : 0),
               cycle: { ...song.cycle, ...(last?.cycle?.from ? { from: last.cycle.from } : {}) },
             }
           : {}),

@@ -7,6 +7,7 @@ import {
   type FormMark,
   findLane,
   type Instrument,
+  meterAt,
   type Op,
   PPQ,
   type Project,
@@ -16,7 +17,6 @@ import {
   SYNTH_FAMILIES,
   type Track,
   ticksPerBar,
-  ticksPerBeat,
   tickToBarBeat,
 } from '@holo/session';
 import {
@@ -146,6 +146,7 @@ import {
   targetOf,
 } from './automation.ts';
 import { AutoChip, useShown, useTrackMode } from './automation-controls.tsx';
+import { barNumberEvery, evenBars, gridLines, type Snap, snapLength, snapMove, snapSpan, snapTick } from './bars.ts';
 import { CommentMark, commentLine, openTrackComments } from './Comments.tsx';
 import { Fader, formatDb, PanKnob } from './controls.tsx';
 import { cycleInk, cycleRgb } from './cycle-colors.ts';
@@ -170,7 +171,7 @@ import { pressToReorder, type ReorderList } from './reorder.ts';
 import { drawnCycle, rulerHold } from './ruler.ts';
 import { SongLaneHeads, SongLanes } from './SongLanes.tsx';
 import { TrackGlyph } from './track-icons.tsx';
-import { DOUBLE_TAP_MS, gridStep, revealBy, TouchPan, Viewport, WHEEL_ZOOM, ZOOM } from './view.ts';
+import { DOUBLE_TAP_MS, revealBy, TouchPan, Viewport, WHEEL_ZOOM, ZOOM } from './view.ts';
 import { drawClipWave, drawFades, fadeTo, trimEnd, trimStart } from './wave.ts';
 
 export const tracksView = new Viewport(store.get().zoom);
@@ -1565,9 +1566,6 @@ export function drawnOf(project: Project, lanes: boolean): unknown[] {
 function drawTimeline(ctx: CanvasRenderingContext2D, d: Draw): void {
   const { project, w, h, trackHeight, show } = d;
   const v = tracksView;
-  const m = project.meter[0] ?? { tick: 0, num: 4, den: 4 };
-  const beat = ticksPerBeat(m);
-  const bar = ticksPerBar(m);
   ctx.fillStyle = '#121418';
   ctx.fillRect(0, 0, w, h);
 
@@ -1596,11 +1594,10 @@ function drawTimeline(ctx: CanvasRenderingContext2D, d: Draw): void {
 
   // grid
   if (show.gridLines) {
-    const step = gridStep(v.pxPerTick, 14, beat, bar);
-    const first = Math.floor(v.x / step) * step;
-    for (let t = first; t < v.xToTick(w); t += step) {
-      const x = Math.round(v.tickToX(t)) + 0.5;
-      ctx.fillStyle = t % bar === 0 ? 'rgba(255,255,255,0.075)' : 'rgba(255,255,255,0.03)';
+    // (each bar in its own time signature)
+    for (const line of gridLines(project.meter, v.x, v.xToTick(w), v.pxPerTick, 14)) {
+      const x = Math.round(v.tickToX(line.tick)) + 0.5;
+      ctx.fillStyle = line.kind === 'bar' ? 'rgba(255,255,255,0.075)' : 'rgba(255,255,255,0.03)';
       ctx.fillRect(x, 0, 1, h);
     }
   }
@@ -1906,9 +1903,6 @@ function drawRuler(
   h: number,
 ): void {
   const v = tracksView;
-  const m = project.meter[0] ?? { tick: 0, num: 4, den: 4 };
-  const beat = ticksPerBeat(m);
-  const bar = ticksPerBar(m);
   const g = ctx.createLinearGradient(0, 0, 0, h);
   g.addColorStop(0, '#20242a');
   g.addColorStop(1, '#191c21');
@@ -1933,24 +1927,24 @@ function drawRuler(
     roundRect(ctx, x0 + 0.5, 2.5, Math.max(1, cw - 1), h / 2 - 5, 3);
     ctx.stroke();
   }
-  // bar numbers and ticks
-  const step = gridStep(v.pxPerTick, 7, beat, bar);
-  const labelEvery = gridStep(v.pxPerTick, 34, bar, bar);
+  // bar numbers and ticks (each bar in its own time signature)
+  const lines = gridLines(project.meter, v.x, v.xToTick(w), v.pxPerTick, 7);
+  const labelEvery = barNumberEvery(project.meter, v.x, v.pxPerTick, 34);
+  const numbered = new Set(lines.filter((l) => l.kind === 'bar' && l.index % labelEvery === 0).map((l) => l.tick));
   ctx.font = REGION_FONT;
   ctx.textBaseline = 'alphabetic';
   // (a repeat sign at a bar line moves its number along)
   const starts = new Set((project.form ?? []).filter((f) => f.k === 'start').map((f) => f.tick));
   const labelX = (t: number) => v.tickToX(t) + 3 + (starts.has(t) ? 10 : 0);
   const labelEnd = (t: number) =>
-    t % labelEvery === 0 && t % bar === 0
-      ? labelX(t) + ctx.measureText(String(tickToBarBeat(project.meter, t).bar)).width
-      : labelX(t);
-  for (let t = Math.floor(v.x / step) * step; t < v.xToTick(w); t += step) {
+    numbered.has(t) ? labelX(t) + ctx.measureText(String(tickToBarBeat(project.meter, t).bar)).width : labelX(t);
+  for (const line of lines) {
+    const t = line.tick;
     const x = Math.round(v.tickToX(t)) + 0.5;
-    const isBar = t % bar === 0;
+    const isBar = line.kind === 'bar';
     ctx.fillStyle = isBar ? '#7d8796' : '#454c57';
     ctx.fillRect(x, isBar ? h - 12 : h - 5, 1, isBar ? 12 : 5);
-    if (isBar && t % labelEvery === 0) {
+    if (numbered.has(t)) {
       ctx.fillStyle = '#b4bcc8';
       ctx.fillText(String(tickToBarBeat(project.meter, t).bar), labelX(t), h - 3);
     }
@@ -2121,7 +2115,7 @@ export function TracksArea() {
     const at = takeLinkedTick();
     const back = takeSightBack();
     if (at !== null) {
-      tracksView.x = Math.max(0, at - ticksPerBar(project.meter[0] ?? { num: 4, den: 4 }));
+      tracksView.x = Math.max(0, at - ticksPerBar(meterAt(project.meter, Math.max(0, at - 1))));
       tracksView.emit();
     } else if (back) {
       tracksView.x = back.x;
@@ -2245,9 +2239,9 @@ export function TracksArea() {
   };
   const lanesTall = lanesHeight(laneRows);
   if (!project || !song) return <div className="tracks" />;
-  const m = project.meter[0] ?? { tick: 0, num: 4, den: 4 };
-  const bar = ticksPerBar(m);
-  const snapTicks = () => (tracksView.pxPerTick * bar > 160 ? ticksPerBeat(m) : bar);
+  // what a drag snaps to: beats once a bar (where the view starts) is wide, else bar lines; each bar in its own time signature
+  const snapTicks = (): Snap =>
+    tracksView.pxPerTick * ticksPerBar(meterAt(project.meter, tracksView.x)) > 160 ? 'beat' : 'bar';
 
   /**
    * What's under the pointer. Region edges resize; an audio region's left edge trims its start, and
@@ -2625,7 +2619,7 @@ export function TracksArea() {
         if (!g.moved) return;
         const dx = ev.clientX - startX;
         const dy = ev.clientY - startY;
-        const dTick = quantize(dx / tracksView.pxPerTick, snap);
+        const dTick = snapMove(project.meter, originals[0]?.region.start ?? 0, dx / tracksView.pxPerTick, snap);
         const dRow = Math.round(dy / trackHeight);
         const preview = new Map<string, { start: number; length: number; trackIndex: number }>();
         for (const { track, region } of originals) {
@@ -2673,7 +2667,12 @@ export function TracksArea() {
     start(e, {
       edgeScroll: 'x',
       onMove: (ev) => {
-        const length = Math.max(snap, quantize(region.length + (ev.clientX - startX) / tracksView.pxPerTick, snap));
+        const length = snapSpan(
+          project.meter,
+          region.start,
+          region.length + (ev.clientX - startX) / tracksView.pxPerTick,
+          snap,
+        );
         const next: RegionPreview = clip
           ? { start: region.start, trackIndex, ...trimEnd(project, region, clip, length, stretch) }
           : { start: region.start, length, trackIndex };
@@ -2712,7 +2711,7 @@ export function TracksArea() {
     start(e, {
       edgeScroll: 'x',
       onMove: (ev) => {
-        const start = quantize(region.start + (ev.clientX - startX) / tracksView.pxPerTick, snap);
+        const start = snapTick(project.meter, region.start + (ev.clientX - startX) / tracksView.pxPerTick, snap);
         drag.current = { regions: new Map([[region.id, { trackIndex, ...trimStart(project, region, clip, start) }]]) };
         redraw();
       },
@@ -2772,7 +2771,7 @@ export function TracksArea() {
     const tick = tracksView.xToTick(x);
     const snap = snapTicks();
     const finger = phone && e.pointerType === 'touch';
-    const playheadAt = (px: number) => locate(quantize(tracksView.xToTick(px), ticksPerBeat(m)));
+    const playheadAt = (px: number) => locate(snapTick(project.meter, tracksView.xToTick(px), 'beat'));
     menuAt.current = null;
     const c = project.cycle;
     const edges = { x0: tracksView.tickToX(c.start), x1: tracksView.tickToX(c.end) };
@@ -2793,10 +2792,10 @@ export function TracksArea() {
             playheadAt(ev.clientX - rect.left);
             return;
           }
-          const t = quantize(tracksView.xToTick(ev.clientX - rect.left), snap);
+          const t = snapTick(project.meter, tracksView.xToTick(ev.clientX - rect.left), snap);
           // (a finger that only trembles where it held hasn't drawn anything)
           if (!drawn && t === from) return;
-          drawn = drawnCycle(from, t, snap);
+          drawn = drawnCycle(from, t, snapLength(project.meter, from, snap));
           cyclePreview.current = { on: true, ...drawn };
           redraw();
         },
@@ -2812,29 +2811,33 @@ export function TracksArea() {
       if (finger)
         hold = window.setTimeout(() => {
           if (g.moved) return;
-          from = quantize(tracksView.xToTick(g.last.clientX - rect.left), snap);
+          from = snapTick(project.meter, tracksView.xToTick(g.last.clientX - rect.left), snap);
           g.edgeScroll = 'x';
           navigator.vibrate?.(10);
           // the cycle begins under the finger, a grid step long, so the hold is seen to have taken
-          cyclePreview.current = { on: true, ...drawnCycle(from, from, snap) };
+          cyclePreview.current = { on: true, ...drawnCycle(from, from, snapLength(project.meter, from, snap)) };
           redraw();
         }, LONG_PRESS_MS);
       return;
     }
-    const anchor = quantize(tick, snap);
+    const meter = project.meter;
+    const anchor = snapTick(meter, tick, snap);
+    // (a step of the grid where each end is: a bar or a beat of its own bar)
+    const len = (at: number) => snapLength(meter, at, snap);
     let next = { start: c.start, end: c.end };
     start(e, {
       // a finger's edge is a drag only once it travels: a tap there moves the playhead (onUp)
       threshold: finger ? undefined : 0,
       onMove: (ev, g) => {
         if (!g.moved) return;
-        const t = quantize(tracksView.xToTick(ev.clientX - rect.left), snap);
-        if (mode === 'start') next = { start: Math.min(t, c.end - snap), end: c.end };
-        else if (mode === 'end') next = { start: c.start, end: Math.max(t, c.start + snap) };
+        const raw = tracksView.xToTick(ev.clientX - rect.left);
+        const t = snapTick(meter, raw, snap);
+        if (mode === 'start') next = { start: Math.min(t, c.end - len(c.end - 1)), end: c.end };
+        else if (mode === 'end') next = { start: c.start, end: Math.max(t, c.start + len(c.start)) };
         else if (mode === 'move') {
-          const d = t - anchor;
-          next = { start: Math.max(0, c.start + d), end: Math.max(snap, c.end + d) };
-        } else next = drawnCycle(anchor, t, snap);
+          const d = evenBars(meter) ? t - anchor : snapMove(meter, c.start, raw - tick, snap);
+          next = { start: Math.max(0, c.start + d), end: Math.max(len(0), c.end + d) };
+        } else next = drawnCycle(anchor, t, len(anchor));
         // drawn in place of the song's cycle until release: one undo step, no store writes per pixel
         cyclePreview.current = { on: true, ...next };
         redraw();
@@ -3114,7 +3117,7 @@ export function TracksArea() {
           e.preventDefault();
           const rect = e.currentTarget.getBoundingClientRect();
           const h = hit(e.clientX - rect.left, e.clientY - rect.top);
-          const tick = Math.max(0, quantize(tracksView.xToTick(e.clientX - rect.left), snapTicks()));
+          const tick = Math.max(0, snapTick(project.meter, tracksView.xToTick(e.clientX - rect.left), snapTicks()));
           void importAudio(files, h?.track.kind === 'audio' ? h.track.id : null, tick);
         }}
       >

@@ -16,6 +16,7 @@ import {
   setAccidental,
   setForm,
   setLength,
+  setMeter,
   staffPlace,
   toggleArticulation,
   writeScoreText,
@@ -230,6 +231,18 @@ describe('changing notes already written', () => {
     expect(r.notes.map((n) => n.p)).toEqual([74, 76]);
     // (the song's notes aren't the clip's: pasting twice makes two of each)
     expect(r.notes[0]).not.toBe(clip.notes[0]?.note);
+  });
+});
+
+describe('time signatures', () => {
+  it('keep their grouping and the pickup while they still fit', () => {
+    const p = flute();
+    p.meter = [{ tick: 0, num: 7, den: 8, groups: [2, 2, 3], pickup: q }];
+    const same = applyOps(p, setMeter(p, 0, 7, 8));
+    expect(same.meter).toEqual([{ tick: 0, num: 7, den: 8, groups: [2, 2, 3], pickup: q }]);
+    const other = applyOps(p, setMeter(p, 0, 4, 4));
+    expect(other.meter).toEqual([{ tick: 0, num: 4, den: 4, pickup: q }]);
+    expect(applyOps(p, setMeter(p, 0, 7, 8, [3, 2, 2])).meter[0]?.groups).toEqual([3, 2, 2]);
   });
 });
 

@@ -11,6 +11,7 @@ import {
 } from '@holo/engine';
 import {
   type Bus,
+  bpmAt,
   type Channel,
   DRUM_PIECES,
   DRUM_PRESETS,
@@ -2305,7 +2306,8 @@ export function PluginWindow() {
         // (on a screen too narrow for it, as wide as the screen: its rows and sections then take more lines)
         Math.max(320, vp.w - 16),
       );
-  const bpm = project.tempo[0]?.bpm ?? 120;
+  // (a synced delay's display at the tempo where the playhead is)
+  const bpm = bpmAt(project.tempo, Math.max(0, engine.positionTick()));
   // (a display's width: what its column leaves it, inside a panel's display margins and border)
   const shown = mainSize.w ? Math.max(120, mainSize.w - 38) : width - 30;
   const close = () => store.set({ plugin: null });

@@ -6,7 +6,8 @@
   "type": "module",
   "description": "HO[LO]'s scores: a song's notes laid out as notation (bars, voices, rhythms, spellings), drawn through MEI, and written as text the AI reads and writes.",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./bake": "./src/bake.ts"
   },
   "scripts": {
     "typecheck": "tsc -p ."

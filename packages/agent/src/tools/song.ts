@@ -5,6 +5,7 @@
  */
 import {
   barToTick,
+  bpmAt,
   COMMENT_MAX,
   type KeyPoint,
   keysOf,
@@ -28,7 +29,19 @@ import {
   warmthText,
 } from '@holo/session';
 import { ApiError, type CycleFrom } from '../api.ts';
+import type { Args } from '../args.ts';
 import { withChord } from '../edits/chords.ts';
+import {
+  parseMeter,
+  type RecordingsFollow,
+  rampAt,
+  tempoOps,
+  withMeterAt,
+  withoutMeterAt,
+  withoutTempoAt,
+  withTempoAt,
+  writtenTempo,
+} from '../edits/tempo.ts';
 import { barOf, barsText, bool, change, need, num, plural, position, str, type Tool, ToolError } from './common.ts';
 
 const at = (project: Project, tick: number): string => {
@@ -53,9 +66,18 @@ export const songStatus: Tool = {
       ),
     ]);
     const bars = barOf(project, projectEnd(project) - 1);
-    const m = project.meter[0];
+    // the tempo and meter where the playhead is, and how many changes the song has
+    const here = typeof state.playhead === 'number' ? Math.max(0, state.playhead) : 0;
+    const m = meterAt(project.meter, here);
+    const ramp = rampAt(project, here);
+    const tempos = writtenTempo(project.tempo).filter((p) => p.tick > 0).length;
+    const meters = project.meter.filter((p) => p.tick > 0).length;
+    const changes = [
+      tempos ? plural(tempos, 'tempo change') : '',
+      meters ? plural(meters, 'time signature change') : '',
+    ].filter(Boolean);
     const lines = [
-      `"${project.title}": ${project.tempo[0]?.bpm ?? 120} bpm, ${m ? `${m.num}/${m.den}` : '4/4'}, ${project.key ?? 'no key set'}, ${plural(bars, 'bar')}`,
+      `"${project.title}": ${bpmAt(project.tempo, here)} bpm${ramp ? ` (${ramp.slower ? 'rit.' : 'accel.'} to ${ramp.to} by ${at(project, ramp.end)})` : ''}, ${m.num}/${m.den}, ${project.key ?? 'no key set'}, ${plural(bars, 'bar')}${changes.length ? ` (the tempo and meter at the playhead; the song has ${changes.join(' and ')}: song_show lists them)` : ''}`,
       ...(Array.isArray(state.about) ? state.about.filter((l): l is string => typeof l === 'string') : []),
       `Tracks: ${
         project.tracks
@@ -120,26 +142,70 @@ export const songShow: Tool = {
   },
 };
 
-/** "3/4", "6/8", "7/8 2+2+3" or "7/8 (2+2+3)". */
-function parseMeter(text: string): Pick<MeterPoint, 'num' | 'den' | 'groups'> {
-  const m = /^\s*(\d{1,2})\s*\/\s*(\d{1,2})\s*(?:\(?\s*(\d+(?:\s*\+\s*\d+)+)\s*\)?)?\s*$/.exec(text);
-  const n = Number(m?.[1]);
-  const d = Number(m?.[2]);
-  if (!m || n < 1 || n > 32 || ![1, 2, 4, 8, 16, 32].includes(d))
-    throw new ToolError(`"${text}" isn't a meter: use e.g. "3/4", "6/8" or "7/8 2+2+3"`);
-  if (!m[3]) return { num: n, den: d };
-  const groups = m[3].split('+').map((g) => Number(g.trim()));
-  const eighths = (n * 8) / d;
-  if (groups.reduce((a, b) => a + b, 0) !== eighths)
-    throw new ToolError(`The groups of ${n}/${d} are eighth notes and add up to ${eighths}`);
-  return { num: n, den: d, groups };
+/** Where a song's tempo or meter changes are (after its first), for a refusal that names them. */
+function changesAt(project: Project, what: 'tempo' | 'meter'): string {
+  const ticks = (what === 'tempo' ? writtenTempo(project.tempo) : project.meter)
+    .map((p) => p.tick)
+    .filter((t) => t > 0);
+  return ticks.length ? `they're at ${ticks.map((t) => at(project, t)).join(', ')}` : `the song has none`;
 }
+
+/**
+ * song_set's tempo: a step at "at" (the first point without it), a gradual change from "ramp_from"
+ * arriving there, words and a metronome mark, or a change taken away; as the shared edit makes them.
+ */
+function setTempo(project: Project, tick: number, args: Args, where: string, done: string[]): Op[] {
+  const bpm = num(args, 'tempo');
+  const rampText = str(args, 'ramp_from');
+  const words = str(args, 'text');
+  const mm = bool(args, 'mm');
+  const follow: RecordingsFollow = str(args, 'recordings') === 'move' ? 'move' : 'keep';
+  const marks = { ...(words !== undefined ? { text: words } : {}), ...(mm !== undefined ? { mm } : {}) };
+  const said = (p: { text?: string; mm?: boolean }) =>
+    [p.text ? ` "${p.text}"` : '', p.mm ? ' with its metronome mark' : ''].join('');
+  let written: TempoPoint[] | null = null;
+  if (str(args, 'remove') === 'tempo') {
+    if (tick === 0) throw new ToolError("The song's first tempo can't be taken away: set it instead");
+    if (!writtenTempo(project.tempo).some((p) => p.tick === tick))
+      throw new ToolError(`No tempo change at ${at(project, tick)}: ${changesAt(project, 'tempo')}`);
+    written = withoutTempoAt(project, tick);
+    done.push(`no tempo change${where}`);
+  } else if (rampText !== undefined) {
+    if (bpm === undefined || !str(args, 'at'))
+      throw new ToolError(
+        'A gradual change needs "tempo" (what it arrives at) and "at" (where), e.g. {"tempo": 72, "at": "33", "ramp_from": "31"}',
+      );
+    const from = position(project, rampText, 'start of the gradual change');
+    if (from >= tick) throw new ToolError('"ramp_from" is where the change starts: before "at", where it arrives');
+    // (it runs from one to the other: a change between them goes)
+    const between = { tempo: project.tempo.filter((p) => p.gen || p.tick <= from || p.tick >= tick) };
+    const start = withTempoAt(between, from, {
+      ramp: { end: tick, to: bpm },
+      ...(words !== undefined ? { text: words } : {}),
+    });
+    written = withTempoAt({ tempo: start }, tick, { bpm, ...(mm !== undefined ? { mm } : {}) });
+    const was = start.find((p) => p.tick === from)?.bpm ?? bpm;
+    done.push(
+      `${words?.trim() || (bpm < was ? 'rit.' : 'accel.')} from ${at(project, from)} to ${at(project, tick)}, ${was} → ${bpm}`,
+    );
+  } else if (bpm !== undefined || words !== undefined || mm !== undefined) {
+    written = withTempoAt(project, tick, { ...(bpm !== undefined ? { bpm } : {}), ...marks });
+    const point = written.find((p) => p.tick === tick);
+    done.push(
+      bpm !== undefined ? `tempo ${bpm}${said(marks)}${where}` : `tempo${point ? said(point) : ''}${where}`.trim(),
+    );
+  }
+  return written ? tempoOps(project, written, { recordings: follow }) : [];
+}
+
+const meterName = (m: Pick<MeterPoint, 'num' | 'den' | 'groups'>) =>
+  `${m.num}/${m.den}${m.groups ? ` (${m.groups.join('+')})` : ''}`;
 
 export const songSet: Tool = {
   name: 'song_set',
   kind: 'change',
   summary:
-    'Change the song\'s settings: title, tempo (bpm), key ("D minor", "Bb major", "A lydian"; "none" clears it) and meter ("3/4", "6/8", "7/8 2+2+3" with the grouping in eighths). Without "at" they change from the start of the song; with "at" (a position, e.g. "17") a tempo, key or meter change is added there (a meter change only on a bar line). "comment" replaces the song\'s comments: plain words people keep with it (where it was recorded, what\'s still to do), never heard; song_show shows them, and "" clears them. Console Warmth ("warmth") is analog color on every track at once, after its plugins: -1…-5 tape (odd harmonics, the highs rounder, the lows fuller), 1…5 valves (even harmonics too, more forward), 0 none, two steps the usual start; "warmth_tone" -3 darker … 3 brighter changes the harmonics, not the EQ; it keeps the level; "warmth_power" "off" switches it off keeping both ("on" again brings them back); "warmth_tracks" sets where every track takes it at once, "warmth_stereo_out" where Stereo Out does (off unless set; "before" its plugins is the usual place, ahead of its limiter: the whole mix through it once more, on top of what the tracks take); track_set "warmth" says where a track or bus takes it. Also who it\'s by ("artist") and its "album" ("none" clears one): the library keeps those beside the song, so undo doesn\'t take them back, and a creation\'s song has its creation\'s. Example: {"tempo": 92, "key": "E minor"}; {"artist": "Example Artist"}. Asked to start a new song: {"new": true, "title": "Rain", "request": "…"}, the rest of their request in their words; it starts there, with the request\'s attachments, and opens in their studio.',
+    'Change the song\'s settings: title, tempo (bpm), key ("D minor", "Bb major", "A lydian"; "none" clears it) and meter ("3/4", "6/8", "7/8 2+2+3" with the grouping in eighths). Without "at" they change from the start of the song; with "at" (a position, e.g. "17") a tempo, key or meter change is added there (a meter change only on a bar line). "comment" replaces the song\'s comments: plain words people keep with it (where it was recorded, what\'s still to do), never heard; song_show shows them, and "" clears them. Console Warmth ("warmth") is analog color on every track at once, after its plugins: -1…-5 tape (odd harmonics, the highs rounder, the lows fuller), 1…5 valves (even harmonics too, more forward), 0 none, two steps the usual start; "warmth_tone" -3 darker … 3 brighter changes the harmonics, not the EQ; it keeps the level; "warmth_power" "off" switches it off keeping both ("on" again brings them back); "warmth_tracks" sets where every track takes it at once, "warmth_stereo_out" where Stereo Out does (off unless set; "before" its plugins is the usual place, ahead of its limiter: the whole mix through it once more, on top of what the tracks take); track_set "warmth" says where a track or bus takes it. Also who it\'s by ("artist") and its "album" ("none" clears one): the library keeps those beside the song, so undo doesn\'t take them back, and a creation\'s song has its creation\'s. A gradual change (rit., accel.): "ramp_from" where it starts (from the tempo there), "at" where it arrives at "tempo", e.g. {"tempo": 72, "at": "33", "ramp_from": "31", "text": "rit."}. "text" puts words over a tempo change ("Allegro", "a tempo"; "" takes them away) and "mm" shows its metronome mark (♩ = 72) on the score; a gradual change\'s words go where it starts, its mark where it arrives. "remove": "tempo" or "meter" takes away the change at "at". When the tempo changes before a recording, the recording (audio at its own speed) keeps its time in seconds and its region\'s bars are worked out again ("recordings": "move" moves it with the bars instead); notes keep their bars. Example: {"tempo": 92, "key": "E minor"}; {"artist": "Example Artist"}. Asked to start a new song: {"new": true, "title": "Rain", "request": "…"}, the rest of their request in their words; it starts there, with the request\'s attachments, and opens in their studio.',
   args: [
     { name: 'title', type: 'string', describe: "The song's title", maxLength: 200 },
     { name: 'tempo', type: 'number', describe: 'Quarter notes per minute, e.g. 96', min: 20, max: 400 },
@@ -194,7 +260,33 @@ export const songSet: Tool = {
     {
       name: 'at',
       type: 'string',
-      describe: 'Where a tempo, key or meter change starts, as bar.beat.sixteenth (e.g. "17"); leave out for the start',
+      describe:
+        'Where a tempo, key or meter change starts (a gradual change: where it arrives), as bar.beat.sixteenth (e.g. "17"); leave out for the start',
+    },
+    {
+      name: 'ramp_from',
+      type: 'string',
+      describe: 'With tempo and at: a gradual change (rit., accel.) from here, arriving at "tempo" at "at" (e.g. "31")',
+    },
+    {
+      name: 'text',
+      type: 'string',
+      describe: 'Words over the tempo change: "Allegro", "rit.", "a tempo"; "" takes them away',
+      maxLength: 60,
+    },
+    { name: 'mm', type: 'boolean', describe: 'Show the tempo change’s metronome mark (♩ = 72) on the score' },
+    {
+      name: 'remove',
+      type: 'enum',
+      values: ['tempo', 'meter'],
+      describe: 'Take away the tempo or meter change at "at"',
+    },
+    {
+      name: 'recordings',
+      type: 'enum',
+      values: ['keep', 'move'],
+      describe:
+        'When the tempo changes before a recording: it keeps its time in seconds (keep, the default) or moves with the bars (move)',
     },
     { name: 'new', type: 'boolean', describe: 'Start a new song (with title and request)', default: false },
     {
@@ -217,31 +309,29 @@ export const songSet: Tool = {
       patch.title = title;
       done.push(`title "${title}"`);
     }
-    const bpm = num(args, 'tempo');
-    if (bpm !== undefined) {
-      const first = project.tempo[0] ?? { tick: 0, bpm: 120 };
-      patch.tempo =
-        tick === 0
-          ? [{ ...first, tick: 0, bpm }, ...project.tempo.slice(1)]
-          : [...project.tempo.filter((p) => p.tick !== tick), { tick, bpm } satisfies TempoPoint].sort(
-              (a, b) => a.tick - b.tick,
-            );
-      done.push(`tempo ${bpm}${where}`);
-    }
+    const remove = str(args, 'remove');
+    if (remove && !atText) throw new ToolError(`Say "at": where the ${remove} change to take away is`);
+    // the tempo: through the shared edit, so a gradual change plays and recordings stay where they sound
+    const tempoChange = setTempo(project, tick, args, where, done);
     const meterText = str(args, 'meter');
+    if (remove === 'meter') {
+      if (tick === 0) throw new ToolError("The song's first time signature can't be taken away: set another instead");
+      if (!project.meter.some((m) => m.tick === tick))
+        throw new ToolError(`No meter change at ${at(project, tick)}: ${changesAt(project, 'meter')}`);
+      patch.meter = withoutMeterAt(project, tick);
+      done.push(`no meter change${where}`);
+    }
     if (meterText) {
-      const next = parseMeter(meterText);
-      if (tick === 0) {
-        const { groups: _, ...first } = project.meter[0] ?? { tick: 0, num: 4, den: 4 };
-        patch.meter = [{ ...first, ...next, tick: 0 }, ...project.meter.slice(1)];
-      } else {
-        if (barToTick(project.meter, barOf(project, tick)) !== tick)
-          throw new ToolError(`A meter changes on a bar line: say a bar, e.g. "${barOf(project, tick) + 1}"`);
-        patch.meter = [...project.meter.filter((p) => p.tick !== tick), { tick, ...next }].sort(
-          (a, b) => a.tick - b.tick,
-        );
+      let next: ReturnType<typeof parseMeter>;
+      try {
+        next = parseMeter(meterText);
+      } catch (err) {
+        throw new ToolError(err instanceof Error ? err.message : String(err));
       }
-      done.push(`meter ${next.num}/${next.den}${next.groups ? ` (${next.groups.join('+')})` : ''}${where}`);
+      if (tick !== 0 && barToTick(project.meter, barOf(project, tick)) !== tick)
+        throw new ToolError(`A meter changes on a bar line: say a bar, e.g. "${barOf(project, tick) + 1}"`);
+      patch.meter = withMeterAt(project, tick, next);
+      done.push(`meter ${meterName(next)}${where}`);
     }
     const keyText = str(args, 'key')?.trim();
     if (keyText !== undefined) {
@@ -327,7 +417,7 @@ export const songSet: Tool = {
       throw new ToolError(
         comment !== undefined
           ? `The song has ${comment.trim() ? 'those comments' : 'no comments'} already`
-          : 'Say what to set: title, tempo, key, meter, comment, warmth (warmth_tone, warmth_power, warmth_tracks, warmth_stereo_out), artist or album',
+          : 'Say what to set: title, tempo (ramp_from, text, mm), key, meter, comment, warmth (warmth_tone, warmth_power, warmth_tracks, warmth_stereo_out), artist or album; or what to remove',
       );
     const label = done.join('; ');
     // (asked first: a creation's song refuses them, and then nothing else changes either)
@@ -340,7 +430,14 @@ export const songSet: Tool = {
         throw err;
       }
     }
-    const ops: Op[] = [...(Object.keys(patch).length ? [{ op: 'setProject', patch } as Op] : []), ...channelOps];
+    // (the tempo in the same patch as the rest, the recordings it keeps in place after it)
+    const [tempoSet, ...refits] = tempoChange;
+    if (tempoSet?.op === 'setProject') Object.assign(patch, tempoSet.patch);
+    const ops: Op[] = [
+      ...(Object.keys(patch).length ? [{ op: 'setProject', patch } as Op] : []),
+      ...refits,
+      ...channelOps,
+    ];
     if (ops.length) await change(ctx, project, ops, label[0]?.toUpperCase() + label.slice(1));
     if (!outside) return { text: `Set ${label}.`, progress: `Set ${label}` };
     const said = (['artist', 'album'] as const)

@@ -5,6 +5,7 @@ import {
   FAMILY_COLORS,
   newBus,
   newRegion,
+  newTrack,
   PLUGINS,
   PPQ,
   parseNoteName,
@@ -702,6 +703,74 @@ describe("the song's settings", () => {
     expect(await refused(api, 'song_set', {})).toContain('Say what to set');
   });
 
+  it('makes gradual changes that play, with words and a metronome mark, and takes changes away', async () => {
+    const api = setup();
+    const r = await call(api, 'song_set', { tempo: 72, at: '7', ramp_from: '5', text: 'rit.', mm: true });
+    expect(r.progress).toBe('Set rit. from 5.1.1 to 7.1.1, 120 → 72');
+    const written = api.project.tempo.filter((p) => !p.gen);
+    expect(written).toEqual([
+      { tick: 0, bpm: 120 },
+      { tick: BAR * 4, bpm: 120, text: 'rit.', ramp: BAR * 6, to: 72 },
+      { tick: BAR * 6, bpm: 72, mm: true },
+    ]);
+    // its steps, every half beat, in the same change
+    expect(api.project.tempo.filter((p) => p.gen).length).toBe(15);
+    expect((await call(api, 'song_show')).text).toContain('rit. from bar 5 to 7, 120 → 72');
+    // words over a change already there, and taking one away (its steps go with it)
+    await call(api, 'song_set', { text: 'a tempo', at: '7' });
+    expect(api.project.tempo.find((p) => p.tick === BAR * 6)).toEqual({
+      tick: BAR * 6,
+      bpm: 72,
+      text: 'a tempo',
+      mm: true,
+    });
+    await call(api, 'song_set', { remove: 'tempo', at: '5' });
+    expect(api.project.tempo).toEqual([
+      { tick: 0, bpm: 120 },
+      { tick: BAR * 6, bpm: 72, text: 'a tempo', mm: true },
+    ]);
+    expect(await refused(api, 'song_set', { remove: 'tempo', at: '3' })).toContain(
+      "No tempo change at 3.1.1: they're at 7.1.1",
+    );
+    expect(await refused(api, 'song_set', { tempo: 60, ramp_from: '9', at: '7' })).toContain('before "at"');
+    expect(await refused(api, 'song_set', { tempo: 60, ramp_from: '9' })).toContain('needs "tempo"');
+  });
+
+  it('keeps recordings where they sound when the tempo changes before them', async () => {
+    const api = setup();
+    const voice = { ...newTrack('Voice', { type: 'none' }), id: 'trk_voice', kind: 'audio' as const };
+    voice.regions = [
+      {
+        ...newRegion(BAR * 6, BAR * 2),
+        id: 'rgn_voice',
+        audio: { file: 'f1', offset: 0, gain: 0, fadeIn: 0, fadeOut: 0, stretch: 1 },
+      },
+    ];
+    api.project.tracks.push(voice);
+    await call(api, 'song_set', { tempo: 60, at: '3' });
+    const moved = api.project.tracks.find((t) => t.id === 'trk_voice')?.regions[0];
+    // 12 s in at 120 (6 bars of 2 s): 2 bars at 120, then 2 bars at 60 (4 s each)
+    expect(moved?.start).toBe(BAR * 4);
+    expect(moved?.length).toBe(BAR);
+    expect(api.project.tracks.find((t) => t.id === 'trk_strings')?.regions[1]?.start).toBe(BAR * 6);
+    // or moving with the bars, when asked
+    await call(api, 'song_set', { tempo: 90, at: '2', recordings: 'move' });
+    expect(api.project.tracks.find((t) => t.id === 'trk_voice')?.regions[0]?.start).toBe(BAR * 4);
+  });
+
+  it('changes the first time signature keeping its pickup, and takes a change away', async () => {
+    const api = setup();
+    api.project.meter = [{ tick: 0, num: 4, den: 4, pickup: PPQ }];
+    await call(api, 'song_set', { meter: '3/4' });
+    expect(api.project.meter).toEqual([{ tick: 0, num: 3, den: 4, pickup: PPQ }]);
+    // (bar 3 of the 3/4, the pickup's bar being bar 0)
+    await call(api, 'song_set', { meter: '6/8', at: '3' });
+    expect(api.project.meter[1]).toEqual({ tick: PPQ * 9, num: 6, den: 8 });
+    expect((await call(api, 'song_show')).text).toContain('time signature changes: 6/8 at bar 3');
+    await call(api, 'song_set', { remove: 'meter', at: '3' });
+    expect(api.project.meter).toEqual([{ tick: 0, num: 3, den: 4, pickup: PPQ }]);
+  });
+
   it('starts a new song with the rest of the request, changing nothing in this one', async () => {
     const api = setup();
     const r = await call(api, 'song_set', {
@@ -1253,6 +1322,19 @@ describe('reading', () => {
     expect(r.text).toContain('Selected: track Strings, 1 region, 2 notes');
     expect(r.text).toContain('middle C (MIDI 60) is C3');
     expect(r.text).not.toContain('background');
+  });
+
+  it('says the tempo and meter at the playhead, inside a rit. too, and how many changes the song has', async () => {
+    const api = setup({ state: { playhead: BAR * 5 } });
+    expect((await call(api, 'song_status', {}, 'C3')).text.split('\n')[0]).toBe(
+      '"Test song": 120 bpm, 4/4, no key set, 8 bars',
+    );
+    // (bars of 3/4 from bar 5: the playhead is two thirds of the way through bars 5 and 6)
+    await call(api, 'song_set', { meter: '3/4', at: '5' });
+    await call(api, 'song_set', { tempo: 60, at: '7', ramp_from: '5' });
+    expect((await call(api, 'song_status', {}, 'C3')).text.split('\n')[0]).toBe(
+      '"Test song": 80 bpm (rit. to 60 by 7.1.1), 3/4, no key set, 10 bars (the tempo and meter at the playhead; the song has 2 tempo changes and 1 time signature change: song_show lists them)',
+    );
   });
 
   it('says where Play starts in the cycle, as the studio has it', async () => {

@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join, normalize, relative, sep } from 'node:path';
 import { fileSha, pieceFile, sessionText, withoutFrozen, writePiece } from '@holo/agent/creation-files';
+import { withTempoUpToDate } from '@holo/agent/edits';
 import {
   audioFolder,
   bytesAccess,
@@ -149,7 +150,8 @@ export async function musicSend(job: MusicJob, ctx: MusicContext): Promise<Recor
     // the song, from the host
     const res = await fetch(`${ctx.base}/api/projects/${job.project}`);
     if (!res.ok) return fail('failed', `The host didn't give the song (${res.status})`);
-    const project = (await res.json()) as Project;
+    // (its ramps' and fermatas' steps made, as the studio's Send makes them: the pinned engine plays steps)
+    const project = withTempoUpToDate((await res.json()) as Project);
     const file = pieceFile(exp.sessions, job.piece);
     const current = fileSha(file);
     const path = relative(found.root, file).split(sep).join('/');

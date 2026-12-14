@@ -43,6 +43,7 @@ import {
   saveNow,
   saveSoon,
   selectTrack,
+  sendToCreation,
   setCycle,
   setCycleFrom,
   setJobRunning,
@@ -558,6 +559,15 @@ async function onMessage(msg: Record<string, unknown>): Promise<void> {
       const r = agentMessage(msg);
       if (r.effects) jobEffects([r.effects]);
       return;
+    }
+    case 'creation-sent': {
+      // a send into a private creation that its runner wrote after the studio was answered
+      if (msg.project !== store.get().project?.id) break;
+      if (msg.ok)
+        toast(`Sent into the game (${String(msg.path ?? '')})${msg.note ? `. ${String(msg.note)}` : ''}`, 'info', 8000);
+      else if (msg.changed) void sendToCreation();
+      else toast(String(msg.error ?? 'The send into the game failed'), 'error', 10000);
+      break;
     }
     case 'render-status': {
       // a creation rendering this song on the host (its result arrives as operations, an undo step)

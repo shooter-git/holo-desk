@@ -40,6 +40,7 @@ import { LookPicker } from './LookPicker.tsx';
 import { MetronomeSettings } from './Metronome.tsx';
 import { OtherDevices } from './OtherDevices.tsx';
 import { QrCode } from './QrCode.tsx';
+import { SendConflictDialog } from './SendConflict.tsx';
 import { ExportSheet, NewSongSheet, SongCommentsSheet, SongGroups, useSongBounces } from './Songs.tsx';
 import { StemsDialog } from './Stems.tsx';
 import { SETTINGS_TABS, tabForKey } from './settings-tabs.ts';
@@ -1376,9 +1377,12 @@ export function Dialogs() {
   // (a song too big for this device is asked about before anything else: nothing of it loads meanwhile)
   const heavy = useApp((s) => s.heavy !== null);
   const look = useApp((s) => s.look !== null);
+  const sendConflict = useApp((s) => s.sendConflict !== null);
   // (and only while its track is there: one taken away meanwhile, by another device, leaves nothing open)
   const comments = useApp((s) => !!s.comments && !!s.project?.tracks.some((t) => t.id === s.comments?.track));
   if (heavy) return <HeavySongDialog />;
+  // (a send into a game whose copy changed meanwhile: which to keep)
+  if (sendConflict) return <SendConflictDialog />;
   // (a track's or a stack's look, chosen from its menu or the Inspector)
   if (look) return <LookPicker />;
   // (a track's comments, from its menu, its mark or the Inspector)

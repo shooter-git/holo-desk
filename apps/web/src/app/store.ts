@@ -241,6 +241,8 @@ export interface AppState {
   leftOut: string[];
   /** A song too big for this device, asked about before it loads (heavy-songs.ts). */
   heavy: HeavyAsk | null;
+  /** A song sent into a private creation whose piece changed there since it was opened: which to keep. */
+  sendConflict: { project: string; creation: string; piece: string; title: string } | null;
   /** A bounce in progress: what it's doing now. */
   bouncing: string | null;
   /**
@@ -415,6 +417,7 @@ const initial: AppState = {
   freezing: {},
   leftOut: [],
   heavy: null,
+  sendConflict: null,
   bounced: null,
   bar: false,
   barPeek: false,

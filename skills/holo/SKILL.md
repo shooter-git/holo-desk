@@ -39,7 +39,15 @@ a unit you choose (`--unit 1/8` by default; `1/4`, `1/16`, `1/8T`…):
 "D5:1 | B5:2 A5:1 F#5:1 A5:2 | r:3 (D4 F#4 A4):3"
  NOTE:DUR   r:DUR is a rest   (A B C):DUR a chord   | is only for reading
  suffixes: ! accent, ? ghost, ~ tie to the next same pitch, @96 an exact velocity
+ [pizz] … [arco]: the notes between play the track's Pizzicato ([spic], [trem], [stac] the same)
 ```
+
+A string section (or any instrument whose pack has `_pizz`, `_spic`, `_trem` or `_stac` siblings) is
+offered those articulations: `holo articulations --track Violins` lists them and which notes are on each;
+`holo articulations pizz --track Violins --bars 9-12` puts notes on one (`arco`: back on the instrument
+itself). A track only lists (and loads) the articulations its notes are on. `holo shape slur --track
+Violins --bars 9-12` slurs a phrase (a Performance part hands each note over legato); `holo shape
+separate …` gives each note a bow of its own.
 
 ```bash
 holo write --track Strings --at 9 --unit 1/8 "A4:2 C#5:2 E5:4"   # adds into the region there (or makes one)

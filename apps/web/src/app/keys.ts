@@ -31,6 +31,7 @@ import {
 } from './actions.ts';
 import { spaceIsTransport } from './fields.ts';
 import { isPhone, layoutNow } from './layout.ts';
+import { offersFor, setArticulation } from './note-shaping.ts';
 import { shownNoteView } from './note-view.ts';
 import { agentOnNow, pageCovers, pageDocks, usesPage } from './page-layout.ts';
 import { stackSelected } from './stack-actions.ts';
@@ -352,6 +353,13 @@ function onKeyDown(e: KeyboardEvent): void {
         key === 'm' ? { mute: !t.channel.mute } : { solo: !t.channel.solo },
         key === 'm' ? 'Mute' : 'Solo',
       );
+  } else if (/^[1-5]$/.test(key) && !e.shiftKey && !e.altKey && s.selectedNotes.length && rollShown(s)) {
+    // the selected notes onto the track's articulations, in the order its menus list them (the Step
+    // Grid's own 1 to 4 are its, while it has the keys)
+    const t = s.project?.tracks.find((x) => x.id === s.selectedTrack);
+    const offer = offersFor(t)[Number(key) - 1];
+    if (offer) setArticulation(offer.kind);
+    else handled = false;
   } else if (key === 'ArrowUp' || key === 'ArrowDown') {
     const up = key === 'ArrowUp';
     if (s.selectedNotes.length) transposeSelection((up ? 1 : -1) * (e.shiftKey ? 12 : 1));
@@ -359,6 +367,9 @@ function onKeyDown(e: KeyboardEvent): void {
   } else handled = false;
   if (handled) e.preventDefault();
 }
+
+/** The Piano Roll is the note view in front. */
+const rollShown = (s: ReturnType<typeof store.get>): boolean => s.editor === 'piano' && shownNoteView(s) === 'roll';
 
 function onKeyUp(e: KeyboardEvent): void {
   // a button or a box acts as Space comes up: it was the transport's, so they don't

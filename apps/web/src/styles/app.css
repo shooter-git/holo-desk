@@ -2303,6 +2303,9 @@ a.btn {
   justify-content: center;
   gap: 4px;
   padding: 4px;
+  /* (its picker kept to the column: wider, it lay over the lane's start and took the finger there) */
+  min-width: 0;
+  overflow: hidden;
   border-right: 1px solid var(--line);
   border-top: 1px solid var(--line);
   background: var(--bg-3);
@@ -9669,6 +9672,13 @@ html[data-layout^="phone"] .view-item kbd {
 .key-chip.snap {
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+
+/* the Piano Roll's articulation: its name in its colour (the instrument's own in the usual one) */
+.art-chip {
+  flex: none;
+  white-space: nowrap;
+  font-weight: 600;
 }
 
 .quant-dot {

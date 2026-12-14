@@ -80,7 +80,7 @@
 // Chromium already on the machine. UI_CHECK_SHOTS=<folder> saves a picture of each view looked at;
 // with UI_CHECK_VIEWS=<words>, only the views whose name has them are looked at (and pictured).
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -165,6 +165,23 @@ function song() {
       t.channel.output = group.id;
     }
   }
+  // a string section on a pack of the check's own (stringsPack), offered its articulations: some of its
+  // notes on pizzicato and tremolo
+  const violins = newTrack('Violins', { type: 'sampler', pack: 'ui-strings', name: 'strings' }, '#59c3a1');
+  const phrase = newRegion(0, 4 * BAR);
+  phrase.notes = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((i) => ({
+    t: (i * BAR) / 4,
+    d: BAR / 4 - 40,
+    p: 67 + (i % 5),
+    v: 90,
+    ...(i >= 4 && i < 8 ? { art: 'pizz' } : i >= 8 ? { art: 'trem' } : {}),
+  }));
+  violins.regions = [phrase];
+  violins.articulations = [
+    { id: 'pizz', name: 'Pizzicato', instrument: { type: 'sampler', pack: 'ui-strings', name: 'strings_pizz' } },
+    { id: 'trem', name: 'Tremolo', instrument: { type: 'sampler', pack: 'ui-strings', name: 'strings_trem' } },
+  ];
+  p.tracks.push(violins);
   p.tracks[0].armed = true;
   p.tracks[0].channel.automation = [
     {
@@ -195,6 +212,74 @@ const port = await new Promise((ok, fail) => {
   });
 });
 const data = mkdtempSync(join(tmpdir(), 'holo-ui-check-'));
+stringsPack(join(data, 'packs', 'ui-strings'));
+
+/**
+ * A pack of the check's own: a string section and its articulations (pizzicato, spiccato, tremolo,
+ * staccato), each a short tone, so the Piano Roll's articulations are looked at with nothing fetched.
+ */
+function stringsPack(dir) {
+  mkdirSync(join(dir, 'samples'), { recursive: true });
+  const rate = 22050;
+  const frames = Math.floor(rate / 4);
+  const wav = Buffer.alloc(44 + frames * 2);
+  wav.write('RIFF', 0);
+  wav.writeUInt32LE(36 + frames * 2, 4);
+  wav.write('WAVEfmt ', 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(rate, 24);
+  wav.writeUInt32LE(rate * 2, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write('data', 36);
+  wav.writeUInt32LE(frames * 2, 40);
+  for (let i = 0; i < frames; i++)
+    wav.writeInt16LE(Math.round(Math.sin((2 * Math.PI * 261.63 * i) / rate) * 8000 * (1 - i / frames)), 44 + i * 2);
+  writeFileSync(join(dir, 'samples', 'tone.wav'), wav);
+  const zone = {
+    file: 'tone.wav',
+    root: 60,
+    lo: 0,
+    hi: 127,
+    lovel: 0,
+    hivel: 127,
+    gain: 0,
+    start: 0,
+    end: frames,
+    loopStart: 0,
+    loopEnd: 0,
+    rate,
+    rr: 0,
+  };
+  const inst = (name, title) => ({
+    name,
+    title,
+    category: 'Strings',
+    release: 0.3,
+    attack: 0.002,
+    oneShot: false,
+    velocityRange: 12,
+    zones: [zone],
+  });
+  const pack = {
+    id: 'ui-strings',
+    name: 'UI check strings',
+    license: 'CC0',
+    credit: 'Made by the check',
+    source: { kind: 'local' },
+    root: 'samples',
+    instruments: [
+      inst('strings', 'Strings'),
+      inst('strings_pizz', 'Strings Pizzicato'),
+      inst('strings_spic', 'Strings Spiccato'),
+      inst('strings_trem', 'Strings Tremolo'),
+      inst('strings_stac', 'Strings Staccato'),
+    ],
+  };
+  writeFileSync(join(dir, 'holo-pack.json'), JSON.stringify(pack, null, 2));
+}
 const base = `http://127.0.0.1:${port}`;
 const server = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'apps/server/src/main.ts'], {
   cwd: root,
@@ -2710,6 +2795,117 @@ function stepGrid(page, layout, press) {
 }
 
 /**
+ * The Piano Roll's articulations, on the Violins (the check's own pack offers them all): the
+ * Articulation lane, a row for each, dragged along with the pointer (a finger on a touch screen) to put
+ * the notes it crosses on Spiccato, which the song then has; and the articulation menu, from the bar's
+ * chip (on a phone held upright, from its ⋯).
+ */
+function articulationViews(page, layout, press, finger) {
+  const phone = layout.startsWith('phone');
+  const sheet = layout !== 'desktop';
+  const command = async (typed) => {
+    await (sheet ? press(control(page, 'Commands')) : page.keyboard.press('Control+/'));
+    const field = page.locator('.talk-page .field textarea, .bar .field input').first();
+    await field.fill(typed);
+    await page.keyboard.press('Enter');
+    if (sheet && (await field.isVisible().catch(() => false))) await press(control(page, 'Commands'));
+  };
+  const roll = async () => {
+    await command('Select track: Violins');
+    if (phone) await press(page.locator('.tabbar button', { hasText: 'Piano Roll' }).first());
+    else if (!(await page.locator('.roll').count())) await page.keyboard.press('p');
+    await page.locator('.roll').waitFor();
+  };
+  const back = async () => {
+    await page.locator('.roll .lane-label select').selectOption('velocity');
+    if (phone) await press(page.locator('.tabbar button', { hasText: 'Tracks' }).first());
+    else await page.keyboard.press('p');
+  };
+  /** The song's Violins notes, as the host has them once the studio has saved. */
+  const arts = async () => {
+    const songId = new URL(page.url()).searchParams.get('project');
+    const res = await fetch(`${base}/api/projects/${songId}`);
+    const p = await res.json();
+    const doc = p.doc ?? p;
+    return doc.tracks.find((t) => t.name === 'Violins').regions.flatMap((r) => r.notes.map((n) => n.art ?? '-'));
+  };
+  /** Drag along the lane, at a height (its share of the lane from the top), from one share of its width to another. */
+  const drag = async (y, x0, x1) => {
+    const box = await page.locator('.roll > .cell').last().boundingBox();
+    const at = (x) => ({ x: box.x + box.width * x, y: box.y + box.height * y });
+    const [a, b] = [at(x0), at(x1)];
+    if (finger) {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: a.x, y: a.y }] });
+      for (let i = 1; i <= 10; i++)
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchMove',
+          touchPoints: [{ x: a.x + ((b.x - a.x) * i) / 10, y: a.y }],
+        });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await cdp.detach();
+    } else {
+      await page.mouse.move(a.x, a.y);
+      await page.mouse.down();
+      await page.mouse.move(b.x, b.y, { steps: 10 });
+      await page.mouse.up();
+    }
+  };
+  return [
+    [
+      'Articulation lane',
+      async () => {
+        await roll();
+        await page.locator('.roll .lane-label select').selectOption('art');
+        await page.waitForTimeout(200);
+      },
+      back,
+      [
+        async () => {
+          // the lane's five rows, Arco at the bottom and Spiccato in the middle: dragged along the first
+          // fifth of a row, the first note goes onto its articulation, and the song has it so
+          const wrong = [];
+          for (const [kind, y] of [
+            ['-', 0.92],
+            ['spic', 0.5],
+          ]) {
+            // (from a finger's width in: nearer the picker, a phone's browser gives the touch to it)
+            await drag(y, 0.04, 0.2);
+            let now = [];
+            for (let i = 0; i < 40; i++) {
+              now = await arts();
+              if (now[0] === kind) break;
+              await page.waitForTimeout(250);
+            }
+            if (now[0] !== kind)
+              wrong.push(
+                `dragging the Articulation lane's ${kind === '-' ? 'Arco' : 'Spiccato'} row left the notes ${now.join(' ')}`,
+              );
+          }
+          return wrong;
+        },
+      ],
+    ],
+    [
+      'Articulation menu',
+      async () => {
+        await roll();
+        if (layout === 'phone-portrait') {
+          await press(control(page, 'More'));
+          await press(page.getByRole('menuitem', { name: /^Articulation/ }));
+        } else await press(page.locator('.art-chip'));
+        await page.getByRole('menuitemradio', { name: /Pizzicato/ }).waitFor();
+      },
+      async () => {
+        await page.keyboard.press('Escape');
+        if (phone) await press(page.locator('.tabbar button', { hasText: 'Tracks' }).first());
+        else await page.keyboard.press('p');
+      },
+    ],
+  ];
+}
+
+/**
  * Windows opened from the Mixer: on a phone looked at whole, synths' windows (their picture under a named
  * header, their knobs in groups) and the plugins laid out as hardware or with a picture; everywhere, their
  * buttons in every state they can be in (a synth's light page and a plugin's dark panel on a desktop, a
@@ -2888,6 +3084,7 @@ function views(page, layout, finger) {
       ...commands(page, layout, press),
       ...scanViews(page, layout, press, false),
       stepGrid(page, layout, press),
+      ...articulationViews(page, layout, press, finger),
       ...windowViews(page, layout, press),
     ];
   }
@@ -2961,6 +3158,7 @@ function views(page, layout, finger) {
     ...commands(page, layout, press),
     ...scanViews(page, layout, press, false),
     stepGrid(page, layout, press),
+    ...articulationViews(page, layout, press, finger),
     ...windowViews(page, layout, press),
   ];
 }

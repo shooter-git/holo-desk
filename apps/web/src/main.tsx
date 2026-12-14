@@ -8,6 +8,7 @@ import { pairHere } from './app/agent.ts';
 import { installEdgeGuard } from './app/edge-swipe.ts';
 import { installKeys } from './app/keys.ts';
 import { connectLive, device } from './app/live.ts';
+import { followLiveArts } from './app/note-shaping.ts';
 import { installNotices } from './app/notify.ts';
 import { readHereTicket, readPairLink } from './app/pair-link.ts';
 import { installPresence } from './app/presence.ts';
@@ -37,6 +38,8 @@ if (isRemote) {
   connectRemote(`Remote (${device().replace(/ on (an? )?/, ', ')})`);
 } else {
   installKeys();
+  // a track's live notes on the articulation chosen for it
+  followLiveArts();
   // whether you're at this device: a reply is read here, and notices held back, only while you are
   installPresence();
   // an iPhone's swipe from the side of the screen doesn't take the studio away

@@ -177,6 +177,12 @@ function namedFiles(pack: Pack): { instruments: Map<string, string[]>; spaces: M
   return { instruments, spaces };
 }
 
+/** An instrument's Performance kind ("sus", "short"…) where its pack measured it, for the list. */
+function performanceKind(i: PackInstrument): { performance?: string } {
+  const kind = (i as { performance?: { kind?: unknown } }).performance?.kind;
+  return typeof kind === 'string' ? { performance: kind } : {};
+}
+
 export class Packs {
   private packs = new Map<string, Loaded>();
   /** The same, by folder name. */
@@ -370,6 +376,8 @@ export class Packs {
         ...(i.mics?.length ? { mics: i.mics } : {}),
         // it plays through a synth: that synth's window
         ...(i.synth ? { synth: i.synth } : {}),
+        // it plays a Performance part too (its kind: "sus" for a sustain): what a Performance track is offered
+        ...performanceKind(i),
       })),
       impulses: (pack.impulses ?? []).map((i) => {
         const h = hashes?.[i.file] ?? known.get(i.file);

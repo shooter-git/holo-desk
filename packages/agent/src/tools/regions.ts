@@ -41,6 +41,7 @@ import {
   UNITS,
   unitTicks,
 } from './common.ts';
+import { NOTE_ACTIONS, NOTE_ACTIONS_HELP, type NoteAction, noteAction, SHAPES } from './note-actions.ts';
 
 /** A position as the tools take it back: "9", "9.3", "9.3.2" or "9.3.2.120". */
 export function posText(project: Project, tick: number): string {
@@ -207,6 +208,7 @@ const ACTIONS = [
   'transpose',
   'into_key',
   'cc',
+  ...NOTE_ACTIONS,
 ] as const;
 
 /** Seconds of the song between two ticks. */
@@ -244,7 +246,9 @@ export const regions: Tool = {
   name: 'regions',
   kind: 'change',
   summary:
-    'Edit regions (the blocks on the tracks), audio or MIDI. "region" is its id, its name, or "selected" (what\'s selected in the studio); with only "track", the region there ("at" for split) or its only one. Actions: show (a track\'s regions, or one in detail with its lanes); split at "at" (one position or several, e.g. "17 21 25", to chop); delete (with "confirm": true); copy or move to "at" and/or "to_track"; repeat it "times" after itself; trim its "start" and/or "end" (positions); gain "db" (audio: the region\'s gain, 0 as recorded; MIDI: scales velocities, −6 about halves them); fade "fade_in"/"fade_out" in seconds (MIDI: a velocity ramp); stretch by "ratio" (2 twice as long; audio keeps its pitch) or to an "end"; mute, unmute; rename to "name"; quantize (MIDI) to "unit" at "strength" %, its off-steps late by "swing" % (straight grids only: 1/8, 1/16…; about 67 is a triplet feel); transpose (MIDI) by "semitones"; into_key (MIDI): its notes outside the song\'s key move to the nearest note of the key (the one in force where each starts); cc (MIDI): a controller or pitch-bend "lane" ("1" mod, "7", "11" expression, "64" sustain, "pb", "at") written as "points" (position=value, replacing the lane from the first point to the last), or "clear", or shown. Examples: {"action": "split", "track": "Vocal", "at": "17"}; {"action": "fade", "region": "selected", "fade_out": 1.5}; {"action": "cc", "region": "rgn_…", "lane": "pb", "points": "9=0 9.3=4096 10=0"}.',
+    'Edit regions (the blocks on the tracks), audio or MIDI. "region" is its id, its name, or "selected" (what\'s selected in the studio); with only "track", the region there ("at" for split) or its only one. Actions: show (a track\'s regions, or one in detail with its lanes); split at "at" (one position or several, e.g. "17 21 25", to chop); delete (with "confirm": true); copy or move to "at" and/or "to_track"; repeat it "times" after itself; trim its "start" and/or "end" (positions); gain "db" (audio: the region\'s gain, 0 as recorded; MIDI: scales velocities, −6 about halves them); fade "fade_in"/"fade_out" in seconds (MIDI: a velocity ramp); stretch by "ratio" (2 twice as long; audio keeps its pitch) or to an "end"; mute, unmute; rename to "name"; quantize (MIDI) to "unit" at "strength" %, its off-steps late by "swing" % (straight grids only: 1/8, 1/16…; about 67 is a triplet feel); transpose (MIDI) by "semitones"; into_key (MIDI): its notes outside the song\'s key move to the nearest note of the key (the one in force where each starts); cc (MIDI): a controller or pitch-bend "lane" ("1" mod, "7", "11" expression, "64" sustain, "pb", "at") written as "points" (position=value, replacing the lane from the first point to the last), or "clear", or shown. Examples: {"action": "split", "track": "Vocal", "at": "17"}; {"action": "fade", "region": "selected", "fade_out": 1.5}; {"action": "cc", "region": "rgn_…", "lane": "pb", "points": "9=0 9.3=4096 10=0"}. ' +
+    NOTE_ACTIONS_HELP +
+    ' Examples: {"action": "articulation", "track": "Violins", "start": "9", "end": "13", "articulation": "pizz"}; {"action": "shape", "region": "selected", "shape": "slur"}.',
   args: [
     { name: 'action', type: 'enum', values: ACTIONS, describe: 'What to do', required: true },
     { name: 'region', type: 'string', describe: 'The region: its id (rgn_…), its name, or "selected"', maxLength: 120 },
@@ -296,6 +300,16 @@ export const regions: Tool = {
       maxLength: 8000,
     },
     { name: 'clear', type: 'boolean', describe: 'cc: remove the lane' },
+    {
+      name: 'articulation',
+      type: 'string',
+      describe: 'articulation: pizz, spic, trem, stac, or arco (the instrument itself)',
+      maxLength: 40,
+    },
+    { name: 'shape', type: 'enum', values: SHAPES, describe: 'shape: which tool' },
+    { name: 'amount', type: 'number', describe: "shape: the tool's amount (what it is depends on the tool)" },
+    { name: 'seed', type: 'integer', describe: 'shape: another seed, for another take of a random one', min: 0 },
+    { name: 'refresh', type: 'boolean', describe: 'articulations: drop those no note is on any more' },
     { name: 'confirm', type: 'boolean', describe: 'delete: true, once the user wants it gone', default: false },
   ],
   async run(ctx, args) {
@@ -309,6 +323,8 @@ export const regions: Tool = {
             .filter(Boolean)
             .map((w) => position(project, w))
         : undefined;
+    if ((NOTE_ACTIONS as readonly string[]).includes(action))
+      return noteAction(ctx, project, action as NoteAction, args);
     if (action === 'show' && !str(args, 'region') && str(args, 'track')) {
       const track = trackRef(project, str(args, 'track'));
       if (!track.regions.length) return { text: `${track.name} has no regions.` };

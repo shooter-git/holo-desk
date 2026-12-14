@@ -21,6 +21,7 @@ import {
   ticksPerBar,
   tickToBarBeat,
 } from '@holo/session';
+import { articulationListOp, notesOnArticulations, trackOffers } from '../edits/articulations.ts';
 import { outsideKey } from '../edits/pitch.ts';
 import {
   barsText,
@@ -105,7 +106,7 @@ export const notesShow: Tool = {
 export function notationLength(text: string, unit: number): number {
   let total = 0;
   for (const raw of text.match(/\([^)]*\)\S*|\S+/g) ?? []) {
-    if (raw === '|') continue;
+    if (raw === '|' || /^\[[^\]]*\]$/.test(raw)) continue;
     const token = raw.replace(/@\d+$/, '').replace(/[!?~]+$/, '');
     const value = token.slice(token.lastIndexOf(':') + 1);
     const [a = '0', b = '1'] = value.split('/');
@@ -197,7 +198,7 @@ export function placeNotes(
 }
 
 const notationHelp = (middleC: MiddleC) =>
-  `The notation: NOTE:DUR is a note (C4:2, F#5:1, Bb3:1/2), r:DUR a rest, (D4 F#4 A4):4 a chord; DUR counts "unit"s (an eighth by default; 1.5 and 1/2 work); | is only for reading. After a note: ! accents it, ? makes it a ghost note, ~ ties it into the next note of the same pitch, @96 sets its velocity. Middle C (MIDI 60) is ${middleC}; a sharp or flat is kept as written on the score.`;
+  `The notation: NOTE:DUR is a note (C4:2, F#5:1, Bb3:1/2), r:DUR a rest, (D4 F#4 A4):4 a chord; DUR counts "unit"s (an eighth by default; 1.5 and 1/2 work); | is only for reading. After a note: ! accents it, ? makes it a ghost note, ~ ties it into the next note of the same pitch, @96 sets its velocity. [pizz] puts the notes after it on the track's Pizzicato until another marker: [arco] (the instrument itself), [pizz], [spic], [trem], [stac], those its pack offers (regions {"action": "articulations"} lists them; notes_show prints a note's as art=). Middle C (MIDI 60) is ${middleC}; a sharp or flat is kept as written on the score.`;
 
 export const notesWrite: Tool = {
   name: 'notes_write',
@@ -273,7 +274,16 @@ export const notesWrite: Tool = {
     if (!notes.length && !replace)
       throw new ToolError('Those are all rests: nothing to write (use "replace" to clear)');
     if (notes.some((n) => n.p < 0 || n.p > 127)) throw new ToolError('A note is outside MIDI 0–127');
-    const ops = placeNotes(project, track, start, end, notes, replace);
+    // notes after a marker go on the track's own articulation of that kind (its list takes it)
+    let list = track.articulations;
+    if (notes.some((n) => n.art) || (replace && track.articulations.length)) {
+      const on = notesOnArticulations(track, trackOffers(track, await ctx.api.packs()), notes);
+      if (typeof on === 'string') throw new ToolError(on);
+      notes = on.notes;
+      list = [...on.list];
+    }
+    const placed = placeNotes(project, track, start, end, notes, replace);
+    const ops = placed.length ? [...articulationListOp(project, track, list, placed), ...placed] : placed;
     const span = barsText(project, start, end);
     if (!ops.length) return { text: `Nothing on ${track.name} there to replace.` };
     const what = notes.length ? `${plural(notes.length, 'note')} on ${track.name}, ${span}` : `${track.name}, ${span}`;

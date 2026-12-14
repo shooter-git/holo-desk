@@ -145,6 +145,7 @@ studio: `holo link` there offers its songs to the studio, and Send writes them b
 ([how](docs/creations.md#making-a-games-music-on-another-computer)).
 
 Use HO[LO] from Codex, Claude Code, Cursor or any MCP app: `holo mcp` ([how](docs/agent.md#from-other-apps-holo-mcp)).
+A coding agent in a game's repository can then make, send and build its music: [a game's music, start to finish](docs/games-with-mcp.md).
 
 ## Is it for you?
 

@@ -201,15 +201,39 @@ describe('the sound of the markings', () => {
     const p = song();
     p.tempo = [
       { tick: 0, bpm: 120 },
-      { tick: 4 * q, bpm: 120, text: 'rit.' },
+      { tick: 4 * q, bpm: 120, text: 'rit.', ramp: 8 * q, to: 90 },
       { tick: 8 * q, bpm: 90, text: 'a tempo' },
     ];
     const f = p.tracks[0]?.regions[0]?.notes.at(-1);
     if (f) f.n = { a: ['ferm'] };
     const tempo = bakeTempo(p);
-    expect(tempo.filter((t) => t.gen).length).toBeGreaterThan(3);
-    expect(tempo.find((t) => t.tick === 5 * q)?.bpm).toBeLessThan(120);
+    // a step every half beat, easing from 120 towards 90
+    expect(tempo.filter((t) => t.gen && t.tick > 4 * q && t.tick < 8 * q).map((t) => t.bpm)).toEqual([
+      116.25, 112.5, 108.75, 105, 101.25, 97.5, 93.75,
+    ]);
     expect(tempo.find((t) => t.tick === 8 * q)?.bpm).toBe(45);
+  });
+
+  it('leaves words alone and a song without ramps or fermatas as it is', () => {
+    const p = song();
+    p.tempo = [
+      { tick: 0, bpm: 120 },
+      { tick: 4 * q, bpm: 120, text: 'rit.' },
+      { tick: 8 * q, bpm: 90, text: 'a tempo' },
+    ];
+    expect(bakeTempo(p)).toEqual(p.tempo);
+  });
+
+  it('stops a ramp at the next written point, and makes its points afresh', () => {
+    const p = song();
+    p.tempo = [
+      { tick: 0, bpm: 120, ramp: 8 * q, to: 60 },
+      { tick: 4 * q, bpm: 100 },
+      { tick: 2 * q, bpm: 30, gen: true },
+    ];
+    const tempo = bakeTempo(p);
+    expect(tempo.filter((t) => t.gen).every((t) => t.tick < 4 * q && t.bpm > 60 && t.bpm < 120)).toBe(true);
+    expect(tempo.find((t) => t.tick === 4 * q)).toEqual({ tick: 4 * q, bpm: 100 });
   });
 });
 

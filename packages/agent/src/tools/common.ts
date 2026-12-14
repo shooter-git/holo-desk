@@ -23,6 +23,7 @@ import {
 import { ApiError, type Attachment, type Image, type JobApi, type PlayedNote } from '../api.ts';
 import type { ArgDef, Args } from '../args.ts';
 import { outOfDateBy, outOfDateLine } from '../edits/freeze.ts';
+import { tempoUpToDate } from '../edits/tempo.ts';
 
 export type ToolKind = 'see' | 'change' | 'play' | 'ask';
 
@@ -288,19 +289,26 @@ function wholeCharacters(text: string, max: number): string {
 /**
  * Send changes to the requester's studio as one batch (a fresh id, so a retry can't apply it twice).
  * They're tried on this copy of the song first, so a change the studio would refuse is refused here,
- * with the reason, before anything is sent.
+ * with the reason, before anything is sent. One that leaves the song's tempo out of date (a ramp or a
+ * fermata without its steps) brings it up to date in the same batch.
  */
 export async function change(
   ctx: ToolContext,
   project: Project,
-  ops: Op[],
+  given: Op[],
   label: string,
 ): Promise<number | undefined> {
-  if (!ops.length) throw new ToolError('Nothing to change');
+  if (!given.length) throw new ToolError('Nothing to change');
+  let ops = given;
   let after: Project;
   try {
     // the studio checks the result the same way before it takes the change
     after = applyOps(project, ops);
+    const tempo = tempoUpToDate(after);
+    if (tempo) {
+      ops = [...ops, tempo];
+      after = applyOps(after, [tempo]);
+    }
     parseProject(after);
   } catch (err) {
     throw new ToolError(`That change can't be made: ${err instanceof Error ? err.message : String(err)}`);

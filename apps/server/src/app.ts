@@ -25,7 +25,7 @@ import { constants as zlib } from 'node:zlib';
 import fastifyCompress from '@fastify/compress';
 import fastifyStatic from '@fastify/static';
 import fastifyWebsocket from '@fastify/websocket';
-import { isStemsBy, stemSongs } from '@holo/agent/edits';
+import { describeSong, isStemsBy, stemSongs, tempoUpToDate, withTempoUpToDate } from '@holo/agent/edits';
 import { noCreationRunner } from '@holo/host/words';
 import {
   describePackChange,
@@ -42,7 +42,6 @@ import { notate, readMusicXml, scoreFileText, toMusicXml } from '@holo/score';
 import {
   applyOps,
   describeNotes,
-  describeProject,
   findTrack,
   freezeKey,
   freezeRefusal,
@@ -553,7 +552,7 @@ export async function buildApp(
       if (!project) return reply.code(404).send({ error: 'No such project' });
       reply.type('text/plain; charset=utf-8');
       const middleC = (req.query.middleC ?? store.setting('middleC') ?? 'C3') === 'C4' ? 'C4' : 'C3';
-      if (!req.query.track) return describeProject(project) + stagesText(project);
+      if (!req.query.track) return describeSong(project) + stagesText(project);
       const track = findTrack(project, req.query.track);
       if (!track) return reply.code(404).send(`No track "${req.query.track}"`);
       const from = req.query.from ? parsePosition(project.meter, req.query.from) : 0;
@@ -584,6 +583,9 @@ export async function buildApp(
     let next: Project;
     try {
       next = applyOps(project, ops);
+      // (the steps of a ramp or a fermata they leave out of date made afresh, as the studio does)
+      const tempo = tempoUpToDate(next);
+      if (tempo) next = applyOps(next, [tempo]);
     } catch (err) {
       return { error: err instanceof Error ? err.message : String(err), code: 400 };
     }
@@ -1373,6 +1375,9 @@ export async function buildApp(
       project = adopted;
       store.linkCreation(project.id, { creationId: into.id, base: null });
     }
+    // (a gradual change or a fermata without its steps, from a song file edited by hand: made now, so
+    // the game's pinned engine, which only plays steps, plays it as written)
+    project = withTempoUpToDate(project);
     if (!project.origin) return reply.code(400).send({ error: 'This song did not come from a creation' });
     const where = placeOfSong(project);
     if (!where) return nowhere(reply, project.origin.creation);
@@ -1452,7 +1457,8 @@ export async function buildApp(
     const job = live.renders.get(req.params.id);
     const project = job ? store.get(job.project) : null;
     if (!job || !project) return reply.code(404).send({ error: 'No such render' });
-    return reply.type('application/json').send(sessionText(project));
+    // (its ramps' and fermatas' steps made, as a send makes them)
+    return reply.type('application/json').send(sessionText(withTempoUpToDate(project)));
   });
 
   // ---- audio files: recordings and imported audio, kept with their song ----

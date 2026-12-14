@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileSha } from '@holo/agent/creation-files';
 import { encodeWav } from '@holo/engine';
-import { readManifest } from '@holo/music';
+import { readManifest, ZipWriter } from '@holo/music';
 import { newProject, newRegion, newTrack, PPQ, type Project } from '@holo/session';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { init } from '../src/experience.ts';
@@ -20,6 +20,8 @@ let host: Server;
 let base = '';
 /** The songs the stand-in host has, by id. */
 const songs = new Map<string, Project>();
+/** The packs-only song file the stand-in host gives for a song, by id. */
+const packFiles = new Map<string, Uint8Array>();
 const take = encodeWav([new Float32Array(4800).fill(0.25)], 48000, 'pcm24');
 
 const sh = (dir: string, ...args: string[]) =>
@@ -34,6 +36,13 @@ beforeAll(async () => {
   process.env.GIT_CONFIG_NOSYSTEM = '1';
   // a host that has the songs, and one recording
   host = createServer((req, res) => {
+    const packs = /^\/api\/projects\/([^/]+)\/song\?packs=only$/.exec(req.url ?? '');
+    if (packs?.[1]) {
+      const zip = packFiles.get(packs[1]);
+      return zip
+        ? res.writeHead(200, { 'content-type': 'application/x-holo-song' }).end(Buffer.from(zip))
+        : res.writeHead(404).end('{}');
+    }
     const m = /^\/api\/projects\/([^/]+)(?:\/files\/([^/]+))?$/.exec(req.url ?? '');
     const song = m?.[1] ? songs.get(m[1]) : undefined;
     if (!song) return res.writeHead(404).end('{}');
@@ -88,6 +97,31 @@ const job = (over: Partial<MusicJob>): MusicJob => ({
   mapsDir: null,
   ...over,
 });
+
+/** A packs-only song file carrying one pack of your own: its map and its one file. */
+function ownPackZip(id: string, name: string, instrument: string): Uint8Array {
+  const file = join(work, `${id}-${instrument}.zip`);
+  const zip = new ZipWriter(file);
+  zip.add('song.json', Buffer.from('{}'));
+  zip.add(
+    `packs/${id}/holo-pack.json`,
+    Buffer.from(
+      JSON.stringify({
+        format: 'holo-pack',
+        version: 1,
+        id,
+        name,
+        license: 'Your own license',
+        credit: '',
+        source: { kind: 'imported' },
+        instruments: [{ name: instrument, release: 0.2, attack: 0, oneShot: false, velocityRange: 12, zones: [] }],
+      }),
+    ),
+  );
+  zip.add(`packs/${id}/files/${instrument}.wav`, take);
+  zip.close();
+  return new Uint8Array(readFileSync(file));
+}
 
 describe("the runner's send into a private game", () => {
   it('writes the song and its recordings into .holo/, commits them, and says the file it wrote', async () => {
@@ -160,5 +194,36 @@ describe("the runner's send into a private game", () => {
       type: 'music-failed',
       reason: 'missing',
     });
+  }, 60_000);
+
+  it('carries the packs of your own a song plays into .holo/packs, adding to what other songs play', async () => {
+    const dir = await game('cove');
+    const p = song('prj_4', 'cove', 'theme');
+    (p.tracks[0] as { instrument: unknown }).instrument = { type: 'sampler', pack: 'mine-bells', name: 'bell' };
+    packFiles.set('prj_4', ownPackZip('mine-bells', 'My Bells', 'bell'));
+    const done = await musicSend(job({ project: 'prj_4', creation: 'cove' }), {
+      base,
+      creationsDir: creations,
+      log: () => undefined,
+    });
+    expect(done.type).toBe('music-done');
+    expect(String(done.note)).toMatch(/"My Bells" is copied into the game's private music folder: check its licence/);
+    expect(readFileSync(join(dir, '.holo/packs/mine-bells/files/bell.wav'))).toEqual(Buffer.from(take));
+    // another song plays another of its instruments: both are kept, and the licence isn't pointed at again
+    const q = song('prj_5', 'cove', 'storm');
+    (q.tracks[0] as { instrument: unknown }).instrument = { type: 'sampler', pack: 'mine-bells', name: 'gong' };
+    packFiles.set('prj_5', ownPackZip('mine-bells', 'My Bells', 'gong'));
+    const second = await musicSend(job({ id: 'snd_2', project: 'prj_5', creation: 'cove', piece: 'storm' }), {
+      base,
+      creationsDir: creations,
+      log: () => undefined,
+    });
+    expect(String(second.note ?? '')).not.toMatch(/copied into/);
+    const map = JSON.parse(readFileSync(join(dir, '.holo/packs/mine-bells/holo-pack.json'), 'utf8'));
+    expect(map.instruments.map((i: { name: string }) => i.name).sort()).toEqual(['bell', 'gong']);
+    expect(existsSync(join(dir, '.holo/packs/mine-bells/files/gong.wav'))).toBe(true);
+    // in .holo's history, never the game's
+    expect(sh(join(dir, '.holo'), 'show', '--stat', '--format=', 'HEAD~1')).toMatch(/packs\/mine-bells/);
+    expect(sh(dir, 'status', '--porcelain')).not.toMatch(/\.holo/);
   }, 60_000);
 });

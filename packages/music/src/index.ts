@@ -2,6 +2,7 @@ export * from './archives.ts';
 export * from './build.ts';
 export * from './bytes.ts';
 export * from './bzip2.ts';
+export * from './carried.ts';
 export * from './compare.ts';
 export * from './cues.ts';
 export * from './cut.ts';

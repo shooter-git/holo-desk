@@ -246,7 +246,12 @@ function renderWith(file: string, root: string, piece: string, out: string): str
   }
 }
 
-export async function updateEngine(repo: string, dir: string, opts: { ref?: string }, log: Log): Promise<void> {
+export async function updateEngine(
+  repo: string,
+  dir: string,
+  opts: { ref?: string; older?: boolean },
+  log: Log,
+): Promise<void> {
   const root = findRoot(dir);
   const manifest = readManifest(root);
   const was = manifest.engine;
@@ -259,6 +264,12 @@ export async function updateEngine(repo: string, dir: string, opts: { ref?: stri
     // the engine stays in the folder the project keeps it in (.holo/engine for a private one)
     const pinDir = dirname(was.file).split(sep).join('/');
     const next = pinned(pin, pinDir);
+    // never back to an older engine without being told: what a newer one wrote would be lost
+    if (!opts.older && was.date && next.date && Date.parse(next.date) < Date.parse(was.date))
+      throw new Error(
+        `${manifest.title} is pinned to a newer engine (${engineLabel(was)}) than this HO[LO]'s (${engineLabel(next)}): ` +
+          'update HO[LO] instead, or pass --older to go back to it on purpose',
+      );
     const oldFile = join(root, was.file);
     const intact = existsSync(oldFile) && sha256(readFileSync(oldFile)) === was.sha256;
     const into = join(root, pinDir);

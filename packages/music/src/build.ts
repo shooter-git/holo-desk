@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, s
 import { basename, join, normalize, relative, resolve, sep } from 'node:path';
 import { encodeWav, renderSession } from '@holo/engine';
 import { type Project, parseProject } from '@holo/session';
+import { carriedPacks, carriedPrint, OWN_PACKS } from './carried.ts';
 import { headCommit, songCues, withLoopPoints } from './cues.ts';
 import { type FetchOptions, fetchFiles, sha256 } from './fetch.ts';
 import {
@@ -105,6 +106,12 @@ export function openExperience(root: string, self?: PinnedSelf | null): Experien
         );
       }
     }
+  }
+  // a private project's packs of your own, carried with it (none of them is pinned: they're its own)
+  if (manifest.layout === 'private') {
+    const own = carriedPacks(inside(root, manifest.build?.ownPacks ?? OWN_PACKS, 'The carried packs'));
+    const pinnedIds = new Set(packs.packs.map((p) => p.id));
+    packs.packs.push(...own.filter((p) => !pinnedIds.has(p.id)));
   }
   const build = { ...DEFAULT_BUILD, ...manifest.build };
   if (build.format !== 'wav' && build.format !== 'wav24')
@@ -259,6 +266,8 @@ export function songInput(
     }),
   );
   h.update(bytes);
+  // the packs of your own it plays, carried with the project
+  if (exp.packs.packs.some((p) => p.carried)) h.update(carriedPrint(exp.packs.packs, new Set(songPacks(project))));
   const present = existsSync(audioDir) ? readdirSync(audioDir) : [];
   for (const f of [...(project.files ?? [])].sort((a, b) => a.id.localeCompare(b.id))) {
     const found = present.find((name) => name.startsWith(`${f.id}.`));
@@ -282,7 +291,11 @@ export async function renderSong(
 ): Promise<RenderedSong> {
   const { files, problems } = songFiles(project, exp.packs, exp.catalog);
   if (problems.length) throw new Error(`"${project.title}" can't be built:\n  ${problems.join('\n  ')}`);
-  await fetchFiles(files, fetch);
+  // (a carried pack's files are with the project: nothing to fetch)
+  await fetchFiles(
+    files.filter((f) => !f.pack.carried),
+    fetch,
+  );
   const rate = songRate(exp, project);
   const out = await renderSession(project, experienceSource(exp.packs, audioDir, fetch), {
     sampleRate: rate,

@@ -175,7 +175,7 @@ async function main(): Promise<void> {
           const project = parseProject(raw);
           differently.push(...wontPlay(raw, project).map((line) => `${s.piece}: ${line}`));
           const found = songFiles(project, exp.packs, exp.catalog);
-          for (const f of found.files) need.set(f.sha256, f);
+          for (const f of found.files) if (!f.pack.carried) need.set(f.sha256, f);
           problems.push(...found.problems.map((p) => `${s.piece}: ${p}`));
           for (const a of project.files ?? []) {
             const dir = audioFolder(exp.sessions, s.piece);

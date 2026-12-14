@@ -446,7 +446,7 @@ Experiences (a new project whose music is made here and built by the project its
   holo send --to EXPERIENCE [--piece P] [--force]
                                       the open song into an experience (it belongs to it from then on); the
                                       packs it plays are pinned there, those no song plays let go
-  holo update-engine [DIR] [--ref REF]
+  holo update-engine [DIR] [--ref REF] [--older]
                                       pin this HO[LO]'s engine and the packs the songs play, rebuild every
                                       song, say how far each moved
 
@@ -1436,7 +1436,13 @@ async function main(): Promise<void> {
       const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
       const dir = words[0] ?? '.';
       const ref = flag('ref');
-      if (command === 'update-engine') await updateEngine(repo, dir, ref ? { ref } : {}, console.log);
+      if (command === 'update-engine')
+        await updateEngine(
+          repo,
+          dir,
+          { ...(ref ? { ref } : {}), ...(has('older') ? { older: true } : {}) },
+          console.log,
+        );
       else {
         const opts: Record<string, string | boolean> = {};
         for (const k of ['name', 'title', 'sessions', 'out', 'format', 'ref', 'remote', 'author'] as const) {

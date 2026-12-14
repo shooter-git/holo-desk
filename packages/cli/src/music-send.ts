@@ -4,11 +4,22 @@
  * a private project), its packs pinned, and committed in the project's .holo/. Answers with the
  * message to send back.
  */
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, relative, sep } from 'node:path';
+import { dirname, join, normalize, relative, sep } from 'node:path';
 import { fileSha, pieceFile, writePiece } from '@holo/agent/creation-files';
-import { describePackChange, manifestFile, openExperience, privateLeak, syncPinnedPacks } from '@holo/music';
+import {
+  bytesAccess,
+  describePackChange,
+  manifestFile,
+  OWN_PACKS,
+  openExperience,
+  type PackManifest,
+  privateLeak,
+  songPacks,
+  syncPinnedPacks,
+  ZipFile,
+} from '@holo/music';
 import type { Project } from '@holo/session';
 import { commitMusic } from './private-music.ts';
 
@@ -115,6 +126,8 @@ export async function musicSend(
       writeFileSync(join(scratch, `${f.id}.${AUDIO_EXT[type] ?? 'wav'}`), new Uint8Array(await got.arrayBuffer()));
     }
     const sha = writePiece({ sessions: exp.sessions, piece: job.piece, project, audioDir: scratch, stamp: false });
+    // the packs of your own it plays, carried with the project's private sources
+    const carried = await carryOwnPacks(ctx.base, job.project, found.root, project, exp.manifest.engine?.catalog);
     // the packs its songs play, pinned beside its engine
     let note: string | undefined;
     let packs: unknown;
@@ -125,6 +138,9 @@ export async function musicSend(
       });
       packs = changed;
       note = describePackChange(exp.manifest.title, changed, (id) => id);
+      // (packs of your own aren't missing any more once they're carried: their lines go)
+      if (carried.ids.length)
+        note = `${note.replace(/\s+$/, '')}${carried.added.length ? ` ${carried.added.map((n) => `"${n}"`).join(', ')} ${carried.added.length === 1 ? 'is' : 'are'} copied into the game's private music folder: check ${carried.added.length === 1 ? 'its licence lets' : 'their licences let'} you keep ${carried.added.length === 1 ? 'it' : 'them'} in that repository's remote.` : ''}`;
     } catch (err) {
       note = `${exp.manifest.title}'s packs couldn't be brought up to date: ${err instanceof Error ? err.message : String(err)}`;
     }
@@ -144,4 +160,64 @@ export async function musicSend(
   } finally {
     if (scratch) rmSync(scratch, { recursive: true, force: true });
   }
+}
+
+/**
+ * The packs of your own a song plays (none of HO[LO]'s), carried into the project's `.holo/packs/` from
+ * the host's song file, trimmed to what the song plays and added to what the project's other songs
+ * play of them (nothing carried is taken away here). Says which it carried, and those carried for the
+ * first time (so their licences are pointed at once).
+ */
+async function carryOwnPacks(
+  base: string,
+  project: string,
+  root: string,
+  song: Project,
+  catalog: Record<string, string> | undefined,
+): Promise<{ ids: string[]; added: string[] }> {
+  const own = songPacks(song).filter((id) => !catalog?.[id]);
+  if (!own.length) return { ids: [], added: [] };
+  const res = await fetch(`${base}/api/projects/${project}/song?packs=only`);
+  if (!res.ok) throw new Error(`The host didn't give the song's packs (${res.status})`);
+  const zip = new ZipFile(bytesAccess(new Uint8Array(await res.arrayBuffer())));
+  const added: string[] = [];
+  try {
+    const dir = join(root, OWN_PACKS);
+    for (const id of own) {
+      const mapName = `packs/${id}/holo-pack.json`;
+      if (!zip.has(mapName)) continue;
+      const folder = join(dir, id);
+      const fresh = !existsSync(join(folder, 'holo-pack.json'));
+      const incoming = JSON.parse(Buffer.from(zip.read(mapName)).toString('utf8')) as PackManifest;
+      // what the project's other songs play of it stays: instruments and spaces are added by name
+      const was = fresh ? null : (JSON.parse(readFileSync(join(folder, 'holo-pack.json'), 'utf8')) as PackManifest);
+      const merged: PackManifest = was
+        ? {
+            ...incoming,
+            instruments: [
+              ...was.instruments.filter((i) => !incoming.instruments.some((n) => n.name === i.name)),
+              ...incoming.instruments,
+            ],
+            impulses: [
+              ...(was.impulses ?? []).filter((r) => !(incoming.impulses ?? []).some((n) => n.name === r.name)),
+              ...(incoming.impulses ?? []),
+            ],
+          }
+        : incoming;
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, 'holo-pack.json'), `${JSON.stringify(merged, null, 2)}\n`);
+      const prefix = `packs/${id}/files/`;
+      for (const name of zip.names()) {
+        if (!name.startsWith(prefix)) continue;
+        const to = normalize(join(folder, 'files', name.slice(prefix.length)));
+        if (!to.startsWith(join(folder, 'files') + sep)) continue;
+        mkdirSync(dirname(to), { recursive: true });
+        writeFileSync(to, zip.read(name));
+      }
+      if (fresh) added.push(incoming.name || id);
+    }
+  } finally {
+    zip.close();
+  }
+  return { ids: own, added };
 }

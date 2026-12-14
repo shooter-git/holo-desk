@@ -198,6 +198,60 @@ function enemyNear(near: boolean) {
 }
 ```
 
+### One piece in layers
+
+Instead of two pieces, one piece can come apart: its stacks (drums, harmony, melody) built as files of
+their own, which the game brings in and out. Ask for it:
+
+> Put the forest loop's parts in three stacks, Drums, Harmony and Melody, and build its layers.
+
+The agent stacks the tracks (`stack`), sets `"stems": "stacks"` under `"build"` in the game's
+`.holo/holo.creation.json`, sends the piece and builds it. Beside `forest_explore.wav`, the build writes
+`forest_explore.drums.wav`, `forest_explore.harmony.wav` and `forest_explore.melody.wav`, each the piece's
+length with its loop, and lists them in the cues:
+
+```json
+"layers": [
+  { "name": "Drums", "file": "forest_explore.drums.wav" },
+  { "name": "Harmony", "file": "forest_explore.harmony.wav" },
+  { "name": "Melody", "file": "forest_explore.melody.wav" }
+]
+```
+
+The layers are the piece before its finish: together they're its mix before mastering, a little
+quieter than `forest_explore.wav`. Put a limiter on the game's music bus (a `DynamicsCompressorNode`
+in the Web Audio API), and play the layers, not the finished file, when the game layers them:
+
+```ts
+const cues = await fetch('assets/music/forest_explore.cues.json').then((r) => r.json());
+const layers = new Map<string, GainNode>();
+const bus = audio.createDynamicsCompressor();
+bus.connect(audio.destination);
+const at = audio.currentTime + 0.1;
+for (const layer of cues.layers) {
+  const wav = await fetch(`assets/music/${layer.file}`)
+    .then((r) => r.arrayBuffer())
+    .then((b) => audio.decodeAudioData(b));
+  const source = audio.createBufferSource();
+  source.buffer = wav;
+  source.loop = true;
+  source.loopEnd = cues.loop.seconds;
+  const gain = audio.createGain();
+  gain.gain.value = layer.name === 'Drums' ? 0 : 1;
+  source.connect(gain).connect(bus);
+  source.start(at);
+  layers.set(layer.name, gain);
+}
+
+// the drums come in with a fight, on a bar line
+function fight(on: boolean) {
+  layers.get('Drums')?.gain.setTargetAtTime(on ? 1 : 0, nextBar(), 0.3);
+}
+```
+
+A game pinned to an engine from before layers builds none: `creation_build` says so, and `holo
+update-engine` (the user's choice) pins one that makes them.
+
 ## 6. Later
 
 - The music's sources are diffs in `.holo/`'s history, reviewable like code. The game's repository sees

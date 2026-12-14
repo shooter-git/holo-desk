@@ -1659,6 +1659,10 @@ async function main(): Promise<void> {
       const root = findRoot(flag('root') ?? '.');
       const m = readManifest(root);
       if (!m.engine) throw new Error(`${root} pins no engine: \`holo init\` sets it up`);
+      // (a pin older than what the project asks of its build would leave it out without a word)
+      const { pinReads, unmade, unmadeLine } = await import('./pin-reads.ts');
+      const missing = unmade(m.build, pinReads(join(root, m.engine.file)));
+      if (missing.length) throw new Error(unmadeLine(m.title, missing));
       const args = [join(root, m.engine.file), 'build', ...words, '--root', root];
       if (has('force')) args.push('--force');
       if (has('any-node')) args.push('--any-node');

@@ -19,6 +19,7 @@ export * from './playable.ts';
 export * from './readme.ts';
 export * from './sevenzip.ts';
 export * from './source.ts';
+export * from './stems.ts';
 export * from './sync.ts';
 export * from './tar.ts';
 export * from './xz.ts';

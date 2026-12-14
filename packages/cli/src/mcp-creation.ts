@@ -35,6 +35,7 @@ import {
 } from '@holo/music';
 import { type Project, parseProject } from '@holo/session';
 import { musicSend, readCreation as readFound } from './music-send.ts';
+import { pinReads, unmade, unmadeLine } from './pin-reads.ts';
 import { installNode, pinnedNode } from './pinned-node.ts';
 import { privateProblems, pullMusic, removePiece, renamePiece } from './private-music.ts';
 
@@ -370,6 +371,8 @@ export function creationTools(c: CreationContext): { tools: OwnTool[]; manifest:
       for (const p of problems) out.push(`  ✗ ${p}`);
       // what its own engine says of its songs (the engine's own check, with any Node.js: it only reads)
       const file = engineFile(exp);
+      const missing = unmade(exp.build, pinReads(file));
+      if (missing.length) out.push(`  ✗ ${unmadeLine(title, missing)}`);
       const said = await new Promise<string>((done) =>
         execFile(
           process.execPath,
@@ -407,6 +410,9 @@ export function creationTools(c: CreationContext): { tools: OwnTool[]; manifest:
       if (!building) {
         const exp = experience();
         const file = engineFile(exp);
+        // (a pin older than what the project asks of its build would leave it out without a word)
+        const missing = unmade(exp.build, pinReads(file));
+        if (missing.length) throw new ToolError(unmadeLine(title, missing));
         const pieces = Array.isArray(args.pieces) ? (args.pieces as unknown[]).map(String) : [];
         for (const p of pieces) checkPiece(p);
         let node = pinnedNode(exp.engine.node);

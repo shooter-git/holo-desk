@@ -475,7 +475,9 @@ export function privateProblems(root: string): { problems: string[]; notes: stri
   if (existsSync(exp.out)) {
     for (const f of readdirSync(exp.out)) {
       const piece = f.replace(/\.(wav|cues\.json)$/, '');
-      const ours = (f.endsWith('.wav') || f.endsWith('.cues.json')) && NAME.test(piece);
+      // (a song's WAV and cues, and its layers: <piece>.<layer>.wav)
+      const layer = /^([a-z0-9][a-z0-9_-]{0,63})\.[a-z0-9][a-z0-9-]*\.wav$/.exec(f);
+      const ours = ((f.endsWith('.wav') || f.endsWith('.cues.json')) && NAME.test(piece)) || !!layer;
       const sidecar = /\.(import|meta)$/.test(f);
       if (!ours && !sidecar && f !== README && !f.startsWith('.'))
         notes.push(`${relative(root, exp.out)}/${f} isn't the build's: check it belongs there`);

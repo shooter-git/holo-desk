@@ -19,9 +19,12 @@ import {
   tempoOps,
   tempoPointAt,
   tempoUpToDate,
+  withATempo,
   withMeterAt,
   withoutMeterAt,
   withoutTempoAt,
+  withRampTo,
+  withRampWords,
   withTempoAt,
   withTempoMoved,
   withTempoUpToDate,
@@ -253,5 +256,32 @@ describe('recordings', () => {
         { tick: BAR * 9, bpm: 60 },
       ]),
     ).toEqual([]);
+  });
+});
+
+describe('the handle at a change’s right end', () => {
+  it('makes a step gradual from the tempo before it, and a step again back at its point', () => {
+    const p = song();
+    p.tempo = [
+      { tick: 0, bpm: 96 },
+      { tick: BAR * 4, bpm: 72 },
+    ];
+    const ramp = withRampTo(p, BAR * 4, BAR * 6);
+    expect(ramp[1]).toEqual({ tick: BAR * 4, bpm: 96, ramp: BAR * 6, to: 72 });
+    expect(withRampTo({ tempo: ramp }, BAR * 4, BAR * 4)[1]).toEqual({ tick: BAR * 4, bpm: 72 });
+    // never past the next change
+    const cut = withRampTo({ tempo: [...p.tempo, { tick: BAR * 5, bpm: 60 }] }, BAR * 4, BAR * 8);
+    expect(cut[1]?.ramp).toBe(BAR * 5);
+  });
+});
+
+describe('the Score’s tempo marks', () => {
+  it('write a rit. to three quarters of the tempo over two bars, an accel. faster, and a tempo back', () => {
+    const p = song();
+    p.tempo = [{ tick: 0, bpm: 120 }];
+    const rit = withRampWords(p, BAR * 2, 'rit.');
+    expect(rit[1]).toEqual({ tick: BAR * 2, bpm: 120, text: 'rit.', ramp: BAR * 4, to: 90 });
+    expect(withRampWords(p, BAR * 2, 'accel.')[1]).toMatchObject({ text: 'accel.', to: 150 });
+    expect(withATempo({ tempo: rit }, BAR * 5)[2]).toEqual({ tick: BAR * 5, bpm: 120, text: 'a tempo' });
   });
 });

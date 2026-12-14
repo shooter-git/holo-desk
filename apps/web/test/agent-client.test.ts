@@ -478,7 +478,15 @@ describe('what a request carries', () => {
     const ctx = A.requestContext({ ...S.store.get(), ...s, scanView: null, printView: null }, 3840.4, false);
     expect(ctx).toEqual({
       view: 'tracks and piano roll',
-      selection: { track: s.selectedTrack, regions: [], notes: 2, from: 4 * 4 * PPQ, to: 4 * 4 * PPQ + 4 * PPQ + PPQ },
+      selection: {
+        track: s.selectedTrack,
+        regions: [],
+        notes: 2,
+        from: 4 * 4 * PPQ,
+        to: 4 * 4 * PPQ + 4 * PPQ + PPQ,
+        // (the selected notes themselves, by region and place: what "selected" picks for a tool on notes)
+        noteRefs: [{ region: expect.any(String), notes: [0, 1] }],
+      },
       playhead: 3840,
       // (the cycle's top: where Play starts in it unless this device chose the playhead)
       cycle: { on: false, start: s.project?.cycle.start, end: s.project?.cycle.end, from: 'top' },

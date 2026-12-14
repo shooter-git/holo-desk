@@ -1068,7 +1068,7 @@ async function main(): Promise<void> {
           ...(mm !== undefined ? { mm } : {}),
         });
         const point = written.find((p) => p.tick === tick);
-        label = `Tempo ${point?.bpm ?? bpm}${point?.text ? ` "${point.text}"` : ''}${point?.mm ? ' (♩ =)' : ''}${where}`;
+        label = `Tempo ${point?.bpm ?? bpm}${point?.text ? ` "${point.text}"` : ''}${point?.mm ? ', its metronome mark shown,' : ''}${where}`;
       }
       await ops(project, tempoOps(project, written, { recordings: follow }), label);
       return;

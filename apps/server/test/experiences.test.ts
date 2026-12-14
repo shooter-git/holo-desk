@@ -192,6 +192,20 @@ describe('experiences in the studio', () => {
   });
 });
 
+describe('a gradual change of tempo sent to a game', () => {
+  it('goes with the steps its pinned engine plays it by, made where a file edited by hand left them out', async () => {
+    const made = await json<Project>('POST', '/api/projects', { title: 'Slowing Down' });
+    // a rit. typed into the song by hand: no steps
+    const doc = { ...made.body, tempo: [{ tick: 0, bpm: 120, ramp: 960 * 8, to: 80 }] };
+    await json('PUT', `/api/projects/${made.body.id}`, { doc, baseRevision: made.body.revision });
+    const sent = await json<{ path: string }>('POST', `/api/projects/${made.body.id}/send`, { creation: 'current' });
+    expect(sent.status).toBe(200);
+    const written = JSON.parse(readFileSync(join(creations, 'current', sent.body.path), 'utf8')) as Project;
+    expect(written.tempo[0]).toEqual({ tick: 0, bpm: 120, ramp: 960 * 8, to: 80 });
+    expect(written.tempo.filter((t) => t.gen).length).toBe(16);
+  });
+});
+
 describe("an experience's pinned packs", () => {
   it('follow what its songs play when one is sent: added as its engine knows them, let go when none plays them', async () => {
     const root = join(creations, 'pinned');

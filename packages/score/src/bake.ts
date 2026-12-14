@@ -5,7 +5,7 @@
  * A note keeps the velocity the dynamics gave it (`n.dv`), so changing a dynamic later moves only the
  * notes nobody has shaped by hand.
  */
-import type { Mark, Project, TempoPoint, Track } from '@holo/session';
+import type { Mark, Project, Region, TempoPoint, Track } from '@holo/session';
 
 /** Velocities of the dynamics. */
 export const DYNAMICS: Record<string, number> = {
@@ -105,43 +105,54 @@ export function slurredAt(marks: readonly Mark[], tick: number): boolean {
   return marks.some((m) => m.k === 'slur' && m.t <= tick && (m.e ?? m.t) > tick);
 }
 
-const RAMP = /rit|rall|allarg|accel|stringendo/i;
+/** How far apart a gradual change's steps are: half a beat, so a slow rit. over a few bars sounds smooth. */
+export const RAMP_STEP = 480;
+
+/** The song's written tempo points (not the ones the score made), in order. */
+export const writtenTempo = (tempo: readonly TempoPoint[]): TempoPoint[] =>
+  tempo.filter((p) => !p.gen).sort((a, b) => a.tick - b.tick);
 
 /**
- * The song's tempo with what the score adds: a rit. or accel. eases to where it's going, beat by
- * beat; a fermata holds its note about twice as long. Points the score made before (`gen`) are made
- * afresh; the written ones stay as they are.
+ * A written point's gradual change: where it ends (at the next written point at the latest) and the
+ * tempo it reaches there. Null for a step.
  */
-export function bakeTempo(project: Project): TempoPoint[] {
-  const written = project.tempo.filter((p) => !p.gen);
+export function rampOf(written: readonly TempoPoint[], i: number): { end: number; to: number } | null {
+  const p = written[i];
+  if (!p || p.ramp === undefined || p.ramp <= p.tick) return null;
+  const next = written[i + 1];
+  const to = p.to ?? p.bpm;
+  if (!next || next.tick >= p.ramp) return { end: p.ramp, to };
+  // (cut short by the next point: as far as it got)
+  return { end: next.tick, to: p.bpm + ((to - p.bpm) * (next.tick - p.tick)) / (p.ramp - p.tick) };
+}
+
+/**
+ * The song's tempo with what the score adds: a gradual change (rit., accel.: a point's `ramp`) eases
+ * to where it's going in steps half a beat apart; a fermata holds its note about twice as long. Points
+ * the score made before (`gen`) are made afresh; the written ones stay as they are. Words alone ("rit."
+ * with no ramp) change nothing: they're what the score shows.
+ */
+export function bakeTempo(project: Pick<Project, 'tempo' | 'tracks'>): TempoPoint[] {
+  const written = writtenTempo(project.tempo);
   const out: TempoPoint[] = [...written];
-  const beat = 960;
   written.forEach((p, i) => {
-    const next = written[i + 1];
-    const end = p.ramp ?? (p.text && RAMP.test(p.text) ? next?.tick : undefined);
-    if (end === undefined || end <= p.tick) return;
-    const slower = /accel|stringendo/i.test(p.text ?? '') ? 1.25 : 0.75;
-    const to = p.to ?? (p.ramp ? p.bpm : p.bpm * slower);
-    const steps = Math.max(1, Math.round((end - p.tick) / beat));
+    const ramp = rampOf(written, i);
+    if (!ramp) return;
+    const to = p.to ?? p.bpm;
+    const span = (p.ramp as number) - p.tick;
+    const steps = Math.max(1, Math.round(span / RAMP_STEP));
     for (let k = 1; k < steps; k++) {
+      const tick = p.tick + Math.round((span * k) / steps);
+      if (tick >= ramp.end) break;
       const bpm = p.bpm + ((to - p.bpm) * k) / steps;
-      out.push({ tick: p.tick + k * beat, bpm: Math.round(bpm * 100) / 100, gen: true });
+      out.push({ tick, bpm: Math.round(bpm * 100) / 100, gen: true });
     }
-    // after the ramp, back to the next written tempo (or held at the end of the ramp)
-    if (!next || next.tick > end) out.push({ tick: end, bpm: Math.round(to * 100) / 100, gen: true });
+    // after the ramp, held where it arrived until the next written tempo
+    const next = written[i + 1];
+    if (!next || next.tick > ramp.end) out.push({ tick: ramp.end, bpm: Math.round(to * 100) / 100, gen: true });
   });
   // fermatas, once per tick across the song's tracks
-  const holds = new Map<number, number>();
-  for (const t of project.tracks) {
-    for (const r of t.regions) {
-      if (r.muted) continue;
-      for (const n of r.notes) {
-        if (!n.n?.a?.includes('ferm')) continue;
-        const at = r.start + n.t;
-        holds.set(at, Math.max(holds.get(at) ?? 0, n.n.w?.[0] ?? n.d));
-      }
-    }
-  }
+  const holds = fermatas(project.tracks);
   const held = new Set<number>();
   for (const [at, len] of holds) {
     const bpm = bpmAtList(out, at);
@@ -158,6 +169,34 @@ export function bakeTempo(project: Project): TempoPoint[] {
     seen.add(p.tick);
     return true;
   });
+}
+
+/** A region's fermatas: where each note with one starts (from the region's start) and how long it's held. */
+const regionHolds = new WeakMap<Region, [number, number][]>();
+
+function holdsIn(r: Region): [number, number][] {
+  let list = regionHolds.get(r);
+  if (!list) {
+    list = [];
+    for (const n of r.notes) if (n.n?.a?.includes('ferm')) list.push([n.t, n.n.w?.[0] ?? n.d]);
+    regionHolds.set(r, list);
+  }
+  return list;
+}
+
+/** The song's fermatas: the tick each is on, and the longest note held there. */
+export function fermatas(tracks: readonly Track[]): Map<number, number> {
+  const holds = new Map<number, number>();
+  for (const t of tracks) {
+    for (const r of t.regions) {
+      if (r.muted) continue;
+      for (const [t0, len] of holdsIn(r)) {
+        const at = r.start + t0;
+        holds.set(at, Math.max(holds.get(at) ?? 0, len));
+      }
+    }
+  }
+  return holds;
 }
 
 function bpmAtList(points: readonly TempoPoint[], tick: number): number {

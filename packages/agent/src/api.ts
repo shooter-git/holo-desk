@@ -10,7 +10,6 @@ import {
   type AudioNotes,
   type AudioNotesMode,
   applyOps,
-  describeProject,
   freezeKey,
   freezeRefusal,
   type Op,
@@ -18,6 +17,7 @@ import {
   type SampleMic,
 } from '@holo/session';
 import type { DrumKit } from './edits/drum-hits.ts';
+import { describeSong } from './edits/tempo.ts';
 import type { Block, Go } from './view.ts';
 
 /** Where Play starts while the cycle is on: from the playhead (inside it), or always the cycle's start (its top). */
@@ -598,7 +598,7 @@ export interface SongDetails {
 export interface JobApi {
   /** GET …/song: the song, as the studio last saved or sent it. */
   song(): Promise<Project>;
-  /** GET …/describe: the song as text (describeProject). */
+  /** GET …/describe: the song as text (describeSong). */
   describe(): Promise<{ text: string }>;
   /** GET …/state */
   state(): Promise<StudioState>;
@@ -933,7 +933,7 @@ export function fakeJobApi(project: Project, options: FakeJobApiOptions = {}): F
     },
     async describe() {
       log('describe');
-      return { text: describeProject(fake.project) };
+      return { text: describeSong(fake.project) };
     },
     async state() {
       log('state');

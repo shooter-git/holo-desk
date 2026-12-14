@@ -91,6 +91,14 @@ const SWITCHES = new Set([
   'all-samples',
   'stems',
   'whole',
+  // (experiences: holo init, build, send, update-engine and experience)
+  'private',
+  'public',
+  'no-lfs',
+  'no-trace',
+  'force',
+  'older',
+  'any-node',
   // (the commands that do what the agent's tools do)
   'confirm',
   'clear',
@@ -397,12 +405,21 @@ Files and creations
   holo import-score FILE.musicxml|.mxl | holo export-score [FILE.musicxml]   scores, for and from notation programs
   holo audio FILE.wav|.flac [--track T] [--at 9] [--name N]   a recording or stem on an audio track
                                       (a new audio track unless --track names one)
-  holo creations                      creations and their pieces
-  holo pull CREATION PIECE            bring a piece in from its creation (and open it)
+  holo creations                      creations and their pieces (those on linked computers too)
+  holo pull CREATION PIECE [--id ID]  bring a piece in from its creation (and open it); --id says which, when
+                                      several linked computers offer creations of that name
   holo send                           send the open song back to its creation
   holo render [--no-wait]             the creation renders the song itself (edits and all): its own sound
                                       comes back as a soloed audio track ${renderNeeds(installKind())}
   holo runner [--creations DIR]       run creations' renderers for the studio (keep it running on the host)
+  holo link URL [--creation DIR]…     link a game's music folder here (the current folder, or each DIR) to the
+                                      HO[LO] at URL on another computer: its songs open there, Send writes them
+                                      here (committed in a private game's .holo/), Hear it as renders here. The
+                                      first time, a device allowed there approves it (Settings › Other devices).
+                                      Keep it running
+  holo link status | holo unlink [URL]   the links this computer holds, as each studio sees them; unlinked
+  holo links                          the computers linked to the studio, their games, connected or not, and
+                                      their last Send (approving and unlinking are an allowed device's, in Settings)
   holo host status|start|stop|restart|logs
                                       HO[LO] installed on this computer by its installer (holo host help)
   holo tailnet on|off|status          HO[LO] on your tailnet for your other devices, over HTTPS (Tailscale)
@@ -439,14 +456,16 @@ Files and creations
 
 Experiences (a new project whose music is made here and built by the project itself)
   holo init [--private] [DIR] [--name N] [--title T] [--out assets/music] [--format wav24|wav] [--ref REF]
-            [--remote URL] [--author "Name <email>"] [--no-lfs] [--no-trace]
+            [--for-studio URL] [--remote URL] [--author "Name <email>"] [--no-lfs] [--no-trace]
                                       set a project up with its music private: its songs, recordings and
                                       HO[LO]'s engine (this release's; in a checkout, as commit REF has it,
                                       HEAD by default) in .holo/, which the project's git ignores and which is
                                       a repository of its own (HO[LO] commits to it; --remote is where it
                                       pushes); the project gets only the built music, its cues and a README
                                       in --out. --no-trace keeps even the ignore line out of the project
-                                      (.git/info/exclude)
+                                      (.git/info/exclude). --for-studio pins the engine the HO[LO] at URL
+                                      plays, for a project whose music is made in that studio from another
+                                      computer
   holo init --public [DIR] [--name N] [--title T] [--sessions S] [--out music/build] [--format wav|wav24]
                                       its music kept in the project's own repository: its holo.creation.json,
                                       music/sessions, music/holo (the engine) and npm run music
@@ -454,14 +473,16 @@ Experiences (a new project whose music is made here and built by the project its
                                       build the project's songs with its own pinned engine
   holo experience check|log|push|pull|restore|rename|remove|clone|private
                                       a private project's music and its history (holo experience help)
-  holo new "Title" --for EXPERIENCE [--piece P]
+  holo new "Title" --for EXPERIENCE [--piece P] [--id ID]
                                       a song for an experience: written into it, and open in the studio
-  holo send --to EXPERIENCE [--piece P] [--force]
+  holo send --to EXPERIENCE [--piece P] [--id ID] [--force]
                                       the open song into an experience (it belongs to it from then on); the
                                       packs it plays are pinned there, those no song plays let go
-  holo update-engine [DIR] [--ref REF] [--older]
-                                      pin this HO[LO]'s engine (in a checkout, as commit REF has it) and the
-                                      packs the songs play, rebuild every song, say how far each moved
+  holo update-engine [DIR] [--ref REF | --for-studio URL] [--older]
+                                      pin this HO[LO]'s engine (in a checkout, as commit REF has it; or the
+                                      one the studio at URL plays) and the packs the songs play, rebuild
+                                      every song, say how far each moved; --older to go back to an older
+                                      engine on purpose
 
 ${TOOL_HELP}
 
@@ -1311,6 +1332,7 @@ async function main(): Promise<void> {
             body: JSON.stringify({
               title: words.join(' ') || 'Untitled',
               ...(flag('piece') ? { piece: flag('piece') } : {}),
+              ...(flag('id') ? { id: flag('id') } : {}),
             }),
           },
         );
@@ -1448,7 +1470,17 @@ async function main(): Promise<void> {
       const { init, updateEngine } = await import('./experience.ts');
       const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
       const dir = words[0] ?? '.';
-      const ref = flag('ref');
+      let ref = flag('ref');
+      // the engine a studio plays: so a game made in that studio from another computer is never newer than it
+      const studioUrl = flag('for-studio');
+      if (studioUrl !== undefined) {
+        if (ref) throw new Error('--ref or --for-studio, not both');
+        if (!studioUrl) throw new Error('--for-studio URL: the address of the HO[LO] the music is made in');
+        const { studioRef } = await import('./experience.ts');
+        const at = await studioRef(repo, studioUrl);
+        console.log(`Pinning the engine HO[LO] ${at.version} plays at ${studioUrl} (${at.label}).`);
+        ref = at.ref ?? undefined;
+      }
       if (command === 'update-engine')
         await updateEngine(
           repo,
@@ -1458,10 +1490,11 @@ async function main(): Promise<void> {
         );
       else {
         const opts: Record<string, string | boolean> = {};
-        for (const k of ['name', 'title', 'sessions', 'out', 'format', 'ref', 'remote', 'author'] as const) {
+        for (const k of ['name', 'title', 'sessions', 'out', 'format', 'remote', 'author'] as const) {
           const v = flag(k);
           if (v) opts[k] = v;
         }
+        if (ref) opts.ref = ref;
         if (has('public')) opts.public = true;
         if (has('private')) opts.private = true;
         if (has('no-lfs')) opts.noLfs = true;
@@ -1522,6 +1555,66 @@ async function main(): Promise<void> {
       const fallback = process.env.HOLO_IMAGE ? 'data/creations' : '..';
       const dir = resolve(repo, String(flag('creations') ?? (process.env.HOLO_CREATIONS_DIR || fallback)));
       await runner(BASE, dir);
+      return;
+    }
+
+    case 'link':
+    case 'unlink': {
+      const { linksFile, linkStatus, startLink, unlink } = await import('./link.ts');
+      const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
+      const file = linksFile(repo);
+      if (command === 'unlink') {
+        process.exitCode = await unlink(file, words[0], console.log);
+        return;
+      }
+      if (words[0] === 'status') {
+        process.exitCode = await linkStatus(file, console.log);
+        return;
+      }
+      const url = words[0];
+      if (!url || !/^https?:\/\//.test(url))
+        throw new Error("holo link URL [--creation DIR]…: URL is the studio's address (http://… or https://…)");
+      // (each --creation, as many as are given)
+      const roots = argv.flatMap((a, i) =>
+        a === '--creation' ? [argv[i + 1] ?? ''] : a.startsWith('--creation=') ? [a.slice('--creation='.length)] : [],
+      );
+      if (roots.some((r) => !r || r.startsWith('--'))) throw new Error('--creation DIR: a game’s folder');
+      const link = await startLink({ base: url, roots: roots.length ? roots : ['.'], file });
+      process.on('SIGINT', () => {
+        link.stop();
+        process.exit(0);
+      });
+      try {
+        await link.ready;
+      } catch {
+        process.exitCode = 1;
+        return;
+      }
+      console.log('Waiting for the studio (Ctrl C stops the link; holo unlink removes it).');
+      await link.done;
+      process.exitCode = 1;
+      return;
+    }
+
+    case 'links': {
+      const r = await call<{
+        links: {
+          name: string;
+          connected: boolean;
+          creations: { title: string; id: string }[];
+          lastSend: { piece: string; creation: string; at: number; commit: string | null } | null;
+        }[];
+      }>('/api/links');
+      if (!r.links.length)
+        console.log('No computer is linked here. On a game’s computer: holo link URL --creation DIR');
+      for (const l of r.links) {
+        console.log(`${l.name}: ${l.connected ? 'connected' : 'not connected'}`);
+        for (const c of l.creations) console.log(`  ${c.title} (${c.id})`);
+        if (l.lastSend)
+          console.log(
+            `  last Send: ${l.lastSend.piece} into ${l.lastSend.creation}, ${new Date(l.lastSend.at).toLocaleString()}`,
+          );
+      }
       return;
     }
 
@@ -1725,9 +1818,13 @@ async function main(): Promise<void> {
       const list =
         await call<
           {
+            id?: string;
             name: string;
             title: string;
             exportHelp: string | null;
+            /** On a linked computer: its name, and whether it's connected. */
+            on?: string;
+            connected?: boolean;
             engine: { label: string; date: string | null; node: string; relation: string; studio: string } | null;
             pieces: { piece: string; title: string; edited: number; project: string | null }[];
           }[]
@@ -1735,7 +1832,10 @@ async function main(): Promise<void> {
       if (!list.length)
         console.log('No creations found. Set HOLO_CREATIONS_DIR and give each creation a holo.creation.json.');
       for (const c of list) {
-        console.log(`${c.title} (${c.name})`);
+        const on = c.on ? `, on ${c.on}${c.connected ? '' : ' (not connected)'}` : '';
+        // (the id, when two creations share a name: --id picks one)
+        const twin = c.id && list.some((o) => o !== c && o.name === c.name) ? `, id ${c.id}` : '';
+        console.log(`${c.title} (${c.name}${on}${twin})`);
         if (c.engine) {
           const e = c.engine;
           const how =
@@ -1762,7 +1862,7 @@ async function main(): Promise<void> {
       if (!creation || !piece) throw new Error('holo pull CREATION PIECE');
       const p = await call<Project>(`/api/creations/${creation}/pieces/${piece}/open`, {
         method: 'POST',
-        body: JSON.stringify({ mode: has('new') ? 'new' : 'replace' }),
+        body: JSON.stringify({ mode: has('new') ? 'new' : 'replace', ...(flag('id') ? { id: flag('id') } : {}) }),
       });
       console.log(`"${p.title}" [${p.id}] from ${creation}/${piece}`);
       await call('/api/live/open', { method: 'POST', body: JSON.stringify({ project: p.id }) }).catch(() => undefined);
@@ -1773,11 +1873,17 @@ async function main(): Promise<void> {
       const id = await songId();
       const to = flag('to');
       const body = {
-        ...(to ? { creation: to, ...(flag('piece') ? { piece: flag('piece') } : {}) } : {}),
+        ...(to
+          ? {
+              creation: to,
+              ...(flag('piece') ? { piece: flag('piece') } : {}),
+              ...(flag('id') ? { creationId: flag('id') } : {}),
+            }
+          : {}),
         // over the game's own newer copy, chosen
         ...(has('force') ? { force: true } : {}),
       };
-      const r = await call<{ path?: string; edited?: string[]; note?: string; waiting?: boolean }>(
+      const r = await call<{ path?: string; edited?: string[]; note?: string; waiting?: boolean; on?: string }>(
         `/api/projects/${id}/send`,
         { method: 'POST', ...(Object.keys(body).length ? { body: JSON.stringify(body) } : {}) },
       );
@@ -1786,7 +1892,9 @@ async function main(): Promise<void> {
         console.log(r.note ?? 'Waiting for the runner on the game’s computer to write it.');
         return;
       }
-      console.log(`Sent to ${r.path}${r.edited?.length ? `; edited tracks: ${r.edited.join(', ')}` : ''}`);
+      console.log(
+        `Sent to ${r.path}${r.on ? ` on ${r.on}` : ''}${r.edited?.length ? `; edited tracks: ${r.edited.join(', ')}` : ''}`,
+      );
       if (r.note) console.log(r.note);
       return;
     }

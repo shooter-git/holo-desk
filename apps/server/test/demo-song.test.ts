@@ -5,7 +5,10 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { songPacks } from '@holo/music';
+import { encodeWav, renderSession } from '@holo/engine';
+import { dataFolderSource } from '@holo/engine/node';
+import { decodeFlac, songPacks } from '@holo/music';
+import { encodeFlac } from '@holo/music/flac-encode';
 import { parseProject } from '@holo/session';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
@@ -67,4 +70,38 @@ describe('the demo song', () => {
     expect(await start('installer')).toEqual(['Night Window']);
     expect(await start('checkout')).toEqual([]);
   });
+
+  it('as a FLAC, decodes to exactly its 24-bit WAV, in well under the room', async () => {
+    // (its packs played by built-in synths: no pack is installed for the tests)
+    const song = parseProject(demoSong());
+    const synths: Record<string, string> = {
+      Piano: 'Soft Keys',
+      Cellos: 'Strings Ensemble',
+      'Upright Bass': 'Analog Bass',
+      Vibes: 'Glass Bells',
+      Harp: 'Pluck',
+      Clarinet: 'Bright Lead',
+    };
+    for (const t of song.tracks)
+      if (t.instrument.type === 'sampler') t.instrument = { type: 'synth', preset: synths[t.name] ?? 'Soft Keys' };
+    const out = await renderSession(song, dataFolderSource(join(scratch(), 'data'), song.id), {
+      sampleRate: 48000,
+      tail: 3,
+    });
+    expect(out.errors).toEqual([]);
+    const wav = encodeWav(out.channels, 48000, 'pcm24');
+    const flac = encodeFlac(out.channels, 48000, { tags: { title: song.title } });
+    const decoded = decodeFlac(flac);
+    const data = Buffer.from(wav.subarray(44));
+    const again = Buffer.alloc(data.length);
+    for (let i = 0, p = 0; i < (decoded.channels[0]?.length ?? 0); i++)
+      for (const ch of decoded.channels) {
+        again.writeIntLE(ch[i] as number, p, 3);
+        p += 3;
+      }
+    expect(again.equals(data)).toBe(true);
+    const ratio = flac.length / wav.length;
+    expect(ratio).toBeGreaterThan(0.5);
+    expect(ratio).toBeLessThan(0.75);
+  }, 120_000);
 });

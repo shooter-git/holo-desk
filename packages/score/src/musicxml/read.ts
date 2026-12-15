@@ -24,6 +24,7 @@ import {
   type Track,
   tickToBarBeat,
 } from '@holo/session';
+import { techniqueKind } from '../articulate.ts';
 import { gateFor, isDynamic, levelAt, slurredAt, velocityFor } from '../bake.ts';
 import { transposeSpelling } from '../spell.ts';
 import { child, children, numberOf, parseXml, textOf, type XmlNode } from './xml.ts';
@@ -499,6 +500,10 @@ export function readMusicXml(source: string, fallbackTitle = 'Imported'): Import
         }
       }
       const sound = child(e, 'sound');
+      // (pizzicato said to a player that plays it, with no words of its own: the words it means)
+      const pizz = sound?.attrs.pizzicato;
+      if ((pizz === 'yes' || pizz === 'no') && !techniqueKind(words))
+        words = `${pizz === 'yes' ? 'pizz.' : 'arco'}${words ? ` ${words}` : ''}`;
       // (a metronome mark written; words with only a <sound> of their own play at it, and show no mark)
       const marked = metronome !== null;
       if (sound?.attrs.tempo && global) metronome = metronome ?? Number(sound.attrs.tempo);

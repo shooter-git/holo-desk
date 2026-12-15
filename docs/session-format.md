@@ -305,6 +305,13 @@ and an older HO[LO] still plays it.
 - **Ties and tuplets** come from the timing: one long note across a bar line is drawn as tied notes.
 - **Marks**: `dyn`, `cresc`, `dim`, `slur`, `text` (above: "pizz."), `expr` (below: "dolce"), `oct`
   (8, 15, −8), `breath`, `caesura`, `gliss`. Pedal is the sustain lane (CC 64).
+- **Technique words sound** where the track's pack offers them: a `text` mark "pizz." puts the notes
+  after it on its staff onto the track's Pizzicato until "arco" ("trem.", "spicc.", "stacc." the
+  same), a tremolo (`trem1`–`trem4`) on a track offered Tremolo puts that note on it (one held note),
+  and short marks play the part's `short` articulation. Slurs set a Performance part's `x.legato`:
+  `true` under one after its first note, `false` on the note after its end. They're written into the
+  notes' `art` and `x` when the marks are edited (as dynamics into velocities), so every engine plays
+  them; the score shows the word where a run of notes on an articulation starts.
 - **Clefs**: `G`, `F`, `C1`–`C5`, `G8vb`, `G8va`, `G15ma`, `F8vb`, `F8va`, `perc`, `tab`.
 - **Keys**: `fifths` −7…7, `mode` major, minor, dorian, phrygian, lydian, mixolydian or locrian. The
   first point is the song's `key`: setting one sets the other.

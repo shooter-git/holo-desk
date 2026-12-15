@@ -2999,6 +2999,22 @@ function articulationViews(page, layout, press, finger) {
     ...(layout === 'desktop'
       ? [
           [
+            'Score technique menu',
+            async () => {
+              await command('Select track: Violins');
+              await page.keyboard.press('Shift+N');
+              await page.locator('.score-palette').waitFor({ timeout: 30_000 });
+              await press(page.locator('.score-palette button[title^="Clef, time"]'));
+              await page.getByRole('menuitem', { name: /pizz\./ }).waitFor();
+              await page.getByRole('menuitemradio', { name: /Spiccato/ }).waitFor();
+            },
+            async () => {
+              await page.keyboard.press('Escape');
+              await page.keyboard.press('Escape');
+              if (await page.locator('.score-page').count()) await page.keyboard.press('n');
+            },
+          ],
+          [
             'Piano Roll keys: nudge, copy and paste',
             async () => {
               await roll();

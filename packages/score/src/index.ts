@@ -1,3 +1,4 @@
+export * from './articulate.ts';
 export * from './bake.ts';
 export * from './check.ts';
 export * from './edit.ts';

@@ -8,7 +8,9 @@ import type { FormKind } from '@holo/score';
 import { keyText } from '@holo/session';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { unrollRepeats } from '../app/actions.ts';
-import { openMenuAt } from '../ui/menu.tsx';
+import { offersFor } from '../app/note-shaping.ts';
+import { store } from '../app/store.ts';
+import { type MenuEntry, openMenuAt } from '../ui/menu.tsx';
 import type { Entry, TextTarget } from './entry.ts';
 
 const VALUES: [number, string, string][] = [
@@ -60,6 +62,29 @@ const ARTICULATIONS: [string, string, string][] = [
 ];
 
 const DYNAMICS = ['pp', 'p', 'mp', 'mf', 'f', 'ff', 'fp', 'sfz'];
+
+/** Technique words: the notes after one play that articulation where the track's pack offers it. */
+const TECHNIQUES: [string, string][] = [
+  ['pizz.', 'Pizzicato'],
+  ['arco', 'Arco (bowed)'],
+  ['trem.', 'Tremolo'],
+  ['spicc.', 'Spiccato'],
+];
+
+/** What the part's short marks play, where its pack offers a short articulation: a heading and the choices. */
+function shortChoices(trackId: string, entry: Entry): MenuEntry[] {
+  const track = store.get().project?.tracks.find((t) => t.id === trackId);
+  const offers = offersFor(track).filter((o) => o.kind === 'spic' || o.kind === 'stac');
+  if (!track || !offers.length) return [];
+  const now = track.score?.short;
+  return [
+    { heading: 'Short marks (staccato) play' },
+    ...offers.map(
+      (o): MenuEntry => ({ label: o.name, checked: now === o.kind, onSelect: () => entry.shortMarks(o.kind) }),
+    ),
+    { label: 'The same sound, shortened', checked: !now, onSelect: () => entry.shortMarks(null) },
+  ];
+}
 const CLEFS: [string, string][] = [
   ['G', 'Treble'],
   ['F', 'Bass'],
@@ -108,6 +133,9 @@ export function Palette({ entry }: { entry: Entry }) {
       { label: 'Chord symbols from here', hint: '⇧Q', onSelect: () => entry.chordSymbols() },
       { label: 'Respell (F♯ ↔ G♭)', hint: 'J', onSelect: () => entry.respell() },
       { label: 'Tidy rhythms: write played-in notes as shown', onSelect: () => entry.tidy() },
+      { heading: 'Technique, from the selected note' },
+      ...TECHNIQUES.map(([word, name]) => ({ label: `${word}  ${name}`, onSelect: () => entry.technique(word) })),
+      ...shortChoices(s.track, entry),
       { heading: 'Clef from this bar' },
       ...CLEFS.map(([c, name]) => ({ label: name, onSelect: () => entry.clef(c) })),
       { heading: 'Time from this bar' },

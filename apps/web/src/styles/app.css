@@ -8541,6 +8541,11 @@ html[data-layout="phone-landscape"] .toasts {
   flex: none;
 }
 
+/* its ×, closer to the edge than its button is to the words */
+.toast.with-action .toast-close {
+  margin: 0 -6px 0 -4px;
+}
+
 /* a finished bounce, waiting to be saved: its name gives way to its buttons on a narrow screen */
 .toast.bounced .bounced-text {
   min-width: 0;

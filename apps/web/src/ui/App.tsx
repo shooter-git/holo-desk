@@ -363,6 +363,7 @@ function Banners() {
 
 function Toasts() {
   const toasts = useApp((s) => s.toasts);
+  const away = (id: number) => store.set((s) => ({ toasts: s.toasts.filter((x) => x.id !== id) }));
   return (
     <div className="toasts" aria-live="polite">
       {toasts.map((t) => (
@@ -378,10 +379,17 @@ function Toasts() {
               className="btn"
               onClick={() => {
                 t.action?.run();
-                store.set((s) => ({ toasts: s.toasts.filter((x) => x.id !== t.id) }));
+                away(t.id);
               }}
             >
               {t.action.label}
+            </button>
+          )}
+          {/* (one with a button takes the pointer over what's beneath: a press puts it away, the
+              controls it covers back at once, without waiting for it to go) */}
+          {t.action && (
+            <button type="button" className="btn ghost icon toast-close" aria-label="Close" onClick={() => away(t.id)}>
+              <X />
             </button>
           )}
         </div>

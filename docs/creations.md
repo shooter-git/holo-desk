@@ -188,6 +188,17 @@ stages or pushes anything in the project's own repository. `"autoCommit": false`
   agent)? `holo pull my-experience theme` brings it into the studio.
 - *Hear it as My Experience* (or `holo render`, with `pnpm runner` on the host) has the project render
   the open song with its own pinned engine, edits and all, onto a soloed track beside the studio's mix.
+- **Moving an experience's song to the bin** (*Songs* › ⋯ › *Move to the bin*) asks whether its piece
+  leaves the project too; it stays unless you tick *Remove it from the game too*. Taken out, the piece
+  goes the way the project's songs are written: the server deletes its file, recordings and built music
+  from a public project on its own disk; the runner on the project's computer (or the link that offers
+  it) takes them out of a private one and commits that in `.holo/` (`HO[LO]: remove theme`, so its
+  history keeps it). As for a Send, nothing is taken out that changed in the project since the song had
+  it, nor while `.holo/` would leak into the project's own repository: the song then stays, and says
+  why. Away, it waits for the runner or the link, and the studio says when it's done. `holo bin SONG
+  --confirm --from-game` does the same from a terminal; the agent asks for it with a button
+  (`ask_permission` `remove-piece`), and the song stays. On the project's own computer, `holo experience
+  remove` takes a piece out directly.
 
 The *Songs* dialog groups songs by the experience they belong to, your own songs on their own, so moving
 between several experiences' music in one studio stays clear.

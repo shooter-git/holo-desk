@@ -60,6 +60,7 @@ import {
   type SongGroup,
   searchSongs,
   shortWhen,
+  songCreation,
   songDetailNames,
   songPlace,
 } from '../app/songs.ts';
@@ -195,6 +196,20 @@ export function SongGroups({
     if (!name || name === r.title) return;
     if (await renameSong(r.id, name)) reload();
   };
+  /** A creation's song to the bin: asked, in a dialog, whether its piece leaves the game too. */
+  const askBin = (r: ProjectRow) => {
+    const c = songCreation(creations, r.creation ?? undefined, r.creationId);
+    store.set({
+      binAsk: {
+        id: r.id,
+        title: r.title,
+        piece: r.piece ?? '',
+        game: c?.title ?? r.creation ?? '',
+        private: c?.layout === 'private',
+        on: c?.on ?? null,
+      },
+    });
+  };
   // a song's ⋯: rename, its artist and album, the bin; its dates at the foot
   const entries = (r: ProjectRow): MenuEntry[] => [
     { heading: r.title },
@@ -232,7 +247,13 @@ export function SongGroups({
       onSelect: () => onComments({ id: r.id, title: r.title }),
     },
     'sep',
-    { label: 'Move to the bin', icon: <Trash2 size={14} />, danger: true, onSelect: () => setBinning(r.id) },
+    {
+      label: 'Move to the bin',
+      icon: <Trash2 size={14} />,
+      danger: true,
+      // (a game's song asks too whether its piece leaves the game; another, on its row)
+      onSelect: () => (r.creation && r.piece ? askBin(r) : setBinning(r.id)),
+    },
     { note: `Saved ${when(r.modified)} · made ${when(r.created)}` },
   ];
   const fieldKeys = (save: () => void, cancel: () => void) => (e: KeyboardEvent<HTMLInputElement>) => {

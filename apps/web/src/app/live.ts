@@ -22,6 +22,7 @@ import {
   locate,
   moveBars,
   openProject,
+  pieceRemovedText,
   planCaptured,
   play,
   redo,
@@ -61,6 +62,7 @@ import {
 } from './agent.ts';
 import { answerAgentRequest } from './agent-studio.ts';
 import { goTo } from './agent-view.ts';
+import type { PieceRemoved } from './api.ts';
 import { encodeWav } from './attach.ts';
 import { isRecording, laneValueNow, trackMode } from './auto-record.ts';
 import { captured, heardBy, playsLive } from './capture.ts';
@@ -628,6 +630,15 @@ async function onMessage(msg: Record<string, unknown>): Promise<void> {
         );
       else if (msg.changed) void sendToCreation();
       else toast(String(msg.error ?? 'The send into the game failed'), 'error', 10000);
+      break;
+    }
+    case 'piece-removed': {
+      // a piece taken out of its game by its runner or link after the studio was answered (its song may be
+      // in the bin by now: every studio hears it)
+      const piece = String(msg.piece ?? 'The piece');
+      const game = String(msg.creation ?? 'the game');
+      if (msg.ok) toast(pieceRemovedText(msg as unknown as PieceRemoved, piece, game), 'info', 8000);
+      else toast(String(msg.error ?? `${piece} couldn’t be taken out of ${game}`), 'error', 10000);
       break;
     }
     case 'render-status': {

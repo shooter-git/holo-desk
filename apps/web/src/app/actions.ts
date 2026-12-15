@@ -90,7 +90,7 @@ import { takes as keptTakes, type TakePlan, uploadTake } from '../audio/takes.ts
 import { holdDuringDrags } from '../ui/gesture.ts';
 import { NOTE_EFFECTS, playsHits } from '../ui/pads.ts';
 import { AgentError, agent, awayChanges, helloFields, isLive, jobLabels } from './agent.ts';
-import { ApiError, api } from './api.ts';
+import { ApiError, api, type PieceRemoved } from './api.ts';
 import { forgetPasses, letGo as letGoTakes, passEnds, passStarts, recordingNow, recordMoves } from './auto-record.ts';
 import { bounceShelf, holdFile, letFileGo, type SaveWay, saveFile, thisSaveWay } from './bounce-save.ts';
 // (live.ts imports this module too: neither uses the other while loading, so the cycle is harmless)
@@ -1222,14 +1222,41 @@ const binningHere = new Set<string>();
 /** A song being put in the place of the open one, gone to the bin (one at a time). */
 let replacing = false;
 
-/** A song moved to the bin (Songs' ⋯ › Move to the bin); the open one, an empty song takes its place. */
-export async function binSong(id: string): Promise<void> {
+/**
+ * A song moved to the bin (Songs' ⋯ › Move to the bin); the open one, an empty song takes its place.
+ * `fromGame`: a creation's song takes its piece out of the creation too, first (when that's refused, the
+ * song stays, and this throws with why). How the piece's removal went, in words (null: it wasn't asked).
+ */
+export async function binSong(id: string, fromGame?: { piece: string; game: string }): Promise<string | null> {
   binningHere.add(id);
   try {
-    await api.remove(id);
+    const r = await api.remove(id, !!fromGame);
     await songBinned(id);
+    return fromGame && r.removed ? pieceRemovedText(r.removed, fromGame.piece, fromGame.game) : null;
   } finally {
     binningHere.delete(id);
+  }
+}
+
+/** How taking a piece out of its game went, in words. */
+export function pieceRemovedText(r: PieceRemoved, piece: string, game: string): string {
+  if (r.waiting) return r.note ?? `${piece} is taken out of ${game} once its computer’s runner or link is connected`;
+  if (r.removed === false) return `${piece} wasn’t in ${game} any more`;
+  return `Removed ${piece} from ${game}${r.on ? ` on ${r.on}` : ''}${r.commit ? ' (kept in its music’s history)' : ''}`;
+}
+
+/**
+ * The open song's piece taken out of its creation, the song staying as it is (the agent's user allowed
+ * it): whether it went, and what to say of it (null when the song has no creation).
+ */
+export async function removeFromGame(): Promise<{ ok: boolean; text: string } | null> {
+  const p = store.get().project;
+  if (!p?.origin) return null;
+  try {
+    const r = await api.removePiece(p.id);
+    return { ok: !r.waiting, text: pieceRemovedText(r, p.origin.piece, p.origin.creation) };
+  } catch (err) {
+    return { ok: false, text: err instanceof Error ? err.message : String(err) };
   }
 }
 

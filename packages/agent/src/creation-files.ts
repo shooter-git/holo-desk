@@ -2,8 +2,8 @@
  * A song written into its creation's sessions folder: one file, <piece>.holo.json, written whole (a
  * renderer never reads half of one), and the song's own recordings beside it in <piece>.audio/ (those
  * it plays, and no others). The one way every route writes a piece: the server for a creation on its
- * disk, the runner for a private one (the server writes nothing into those), and the terminal. Node
- * only; outside HO[LO] Engine's code (nothing here plays).
+ * disk, the runner for a private one (the server writes nothing into those), and the terminal; and the
+ * one way they take a piece out again. Node only; outside HO[LO] Engine's code (nothing here plays).
  */
 import { createHash } from 'node:crypto';
 import {
@@ -96,6 +96,19 @@ export function writePiece(o: {
   renameSync(tmp, file);
   if (o.audioDir) writePieceAudio(o.sessions, o.piece, project, o.audioDir);
   return createHash('sha256').update(text).digest('hex');
+}
+
+/**
+ * A piece taken out of its creation: its song file, its recordings (<piece>.audio/) and, when the
+ * creation builds its music into `out`, the files built from it there. Whether it had a song file.
+ */
+export function removePieceFiles(o: { sessions: string; piece: string; out?: string | null }): boolean {
+  const file = pieceFile(o.sessions, o.piece);
+  const had = existsSync(file);
+  rmSync(file, { force: true });
+  rmSync(audioFolder(o.sessions, o.piece), { recursive: true, force: true });
+  if (o.out) for (const f of [`${o.piece}.wav`, `${o.piece}.cues.json`]) rmSync(join(o.out, f), { force: true });
+  return had;
 }
 
 /**

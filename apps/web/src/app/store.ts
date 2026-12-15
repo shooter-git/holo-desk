@@ -25,6 +25,19 @@ export interface Step {
   at: number;
 }
 
+/**
+ * A creation's song on its way to the bin, asked about first: the song, and its piece in the game (its
+ * title, whether its music is private, and the linked computer it's on).
+ */
+export interface BinAsk {
+  id: string;
+  title: string;
+  piece: string;
+  game: string;
+  private: boolean;
+  on: string | null;
+}
+
 export type SaveState = 'saved' | 'dirty' | 'saving' | 'offline' | 'conflict' | 'error';
 export type Tool = 'pointer' | 'pencil' | 'eraser';
 export type EditorPane = 'piano' | 'mixer' | null;
@@ -243,6 +256,8 @@ export interface AppState {
   heavy: HeavyAsk | null;
   /** A song sent into a private creation whose piece changed there since it was opened: which to keep. */
   sendConflict: { project: string; creation: string; creationId: string | null; piece: string; title: string } | null;
+  /** A creation's song whose Move to the bin was picked: asked whether its piece leaves the game too. */
+  binAsk: BinAsk | null;
   /** A bounce in progress: what it's doing now. */
   bouncing: string | null;
   /**
@@ -419,6 +434,7 @@ const initial: AppState = {
   leftOut: [],
   heavy: null,
   sendConflict: null,
+  binAsk: null,
   bounced: null,
   bar: false,
   barPeek: false,

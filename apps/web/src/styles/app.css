@@ -11747,6 +11747,26 @@ html:not([data-layout="desktop"]) .scan-tools {
   font-size: 13px;
 }
 
+/* ---------- A game's song to the bin: whether its piece leaves the game too ---------- */
+
+.dialog.bin-song {
+  width: min(520px, 100%);
+}
+.bin-song .bin-from-game {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 4px 0 10px;
+}
+.bin-song .bin-from-game input {
+  flex: none;
+  margin-top: 3px;
+}
+.bin-song .hint {
+  color: var(--text-2);
+  font-size: 13px;
+}
+
 /* ---------- A track's look: its icon and colour (a stack's colour, its tracks shades of it) ---------- */
 
 .dialog.look-picker {

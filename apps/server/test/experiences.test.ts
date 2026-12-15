@@ -192,6 +192,50 @@ describe('experiences in the studio', () => {
   });
 });
 
+describe('an experience’s song moved to the bin', () => {
+  it('takes its piece out of the experience on the host’s disk only when asked, and never one changed there', async () => {
+    const made = await json<{ project: Project; path: string }>('POST', '/api/creations/current/songs', {
+      title: 'Lighthouse',
+    });
+    const id = made.body.project.id;
+    const sessions = join(creations, 'current/music/sessions');
+    const file = join(sessions, 'lighthouse.holo.json');
+    // a recording of its own, and the music built from it, beside it in the experience
+    mkdirSync(join(sessions, 'lighthouse.audio'), { recursive: true });
+    writeFileSync(join(sessions, 'lighthouse.audio/aud_take1.wav'), 'RIFF-take-1');
+    mkdirSync(join(creations, 'current/music/build'), { recursive: true });
+    writeFileSync(join(creations, 'current/music/build/lighthouse.wav'), 'RIFF-built');
+    // changed in the experience since the song had it: refused, and the song and its piece stay
+    const sent = readFileSync(file, 'utf8');
+    writeFileSync(file, sent.replace('"Lighthouse"', '"Lighthouse (the game’s)"'));
+    const refused = await json<{ changed?: boolean; error: string }>('DELETE', `/api/projects/${id}?piece=remove`);
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toMatch(/lighthouse changed in CURRENT since this song had it/);
+    expect(existsSync(file)).toBe(true);
+    expect((await json('GET', `/api/projects/${id}`)).status).toBe(200);
+    // as the song had it: the piece, its recordings and its built music go, then the song
+    writeFileSync(file, sent);
+    const done = await json<{ ok: boolean; removed: { removed: boolean; path: string } }>(
+      'DELETE',
+      `/api/projects/${id}?piece=remove`,
+    );
+    expect(done.status).toBe(200);
+    expect(done.body.removed).toMatchObject({ ok: true, removed: true, path: 'music/sessions/lighthouse.holo.json' });
+    expect(existsSync(file)).toBe(false);
+    expect(existsSync(join(sessions, 'lighthouse.audio'))).toBe(false);
+    expect(existsSync(join(creations, 'current/music/build/lighthouse.wav'))).toBe(false);
+    expect((await json('GET', `/api/projects/${id}`)).status).toBe(404);
+    // not asked: the song goes to the bin, its piece stays in the experience
+    const kept = await json<{ project: Project }>('POST', '/api/creations/current/songs', { title: 'Harbour Bell' });
+    expect((await json('DELETE', `/api/projects/${kept.body.project.id}`)).status).toBe(200);
+    expect(existsSync(join(sessions, 'harbour-bell.holo.json'))).toBe(true);
+    // a song of no creation has no piece to take out: it stays
+    const own = await json<Project>('POST', '/api/projects', { title: 'Mine' });
+    expect((await json('DELETE', `/api/projects/${own.body.id}?piece=remove`)).status).toBe(400);
+    expect((await json('GET', `/api/projects/${own.body.id}`)).status).toBe(200);
+  });
+});
+
 describe('a gradual change of tempo sent to a game', () => {
   it('goes with the steps its pinned engine plays it by, made where a file edited by hand left them out', async () => {
     const made = await json<Project>('POST', '/api/projects', { title: 'Slowing Down' });

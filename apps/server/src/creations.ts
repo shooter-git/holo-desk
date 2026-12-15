@@ -8,8 +8,8 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, normalize, sep } from 'node:path';
-import { fileSha, freePiece, pieceFile, writePiece } from '@holo/agent/creation-files';
-import { audioFolder, manifestFile, type PinnedEngine } from '@holo/music';
+import { fileSha, freePiece, pieceFile, removePieceFiles, writePiece } from '@holo/agent/creation-files';
+import { audioFolder, manifestFile, openExperience, type PinnedEngine } from '@holo/music';
 import { type Project, parseProject } from '@holo/session';
 
 export { sessionText, withoutFrozen } from '@holo/agent/creation-files';
@@ -205,6 +205,30 @@ export class Creations {
       ...(audioDir ? { audioDir } : {}),
     });
     return { path: `${c.manifest.sessions}/${origin.piece}.holo.json`, sha };
+  }
+
+  /**
+   * A piece taken out of its creation here: its session, its audio files and (an experience's) the files
+   * built from it. Never a private project's: a runner on its computer takes those out. Whether it had one.
+   */
+  remove(name: string, piece: string, id?: string | null): { path: string; removed: boolean } {
+    const c = this.find(name, id);
+    if (!c || !NAME.test(piece)) throw Object.assign(new Error(`No creation "${name}" here`), { statusCode: 404 });
+    if (c.manifest.layout === 'private')
+      throw Object.assign(
+        new Error(`${c.manifest.title}'s music is private: a runner on its computer takes its pieces out`),
+        { statusCode: 409 },
+      );
+    // (an experience's built music goes with it, as `holo experience remove` takes it)
+    let out: string | null = null;
+    if (c.manifest.engine)
+      try {
+        out = openExperience(c.root).out;
+      } catch {
+        // its build can't be read: only its sources go
+      }
+    const removed = removePieceFiles({ sessions: c.sessions, piece, out });
+    return { path: `${c.manifest.sessions}/${piece}.holo.json`, removed };
   }
 
   /** A piece's audio files in its creation (to bring in with it). */

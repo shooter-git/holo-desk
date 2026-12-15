@@ -32,6 +32,7 @@ import type { RateChoice } from '../audio/engine-rate.ts';
 import { midi } from '../audio/midi.ts';
 import { isStreamChoice, type StreamChoice } from '../audio/stream-policy.ts';
 import { AgentSettings } from './AgentSettings.tsx';
+import { BinSongDialog } from './BinSong.tsx';
 import { CommentsDialog } from './Comments.tsx';
 import { Wordmark } from './controls.tsx';
 import { useFocusInside } from './focus-inside.ts';
@@ -1387,11 +1388,14 @@ export function Dialogs() {
   const heavy = useApp((s) => s.heavy !== null);
   const look = useApp((s) => s.look !== null);
   const sendConflict = useApp((s) => s.sendConflict !== null);
+  const binAsk = useApp((s) => s.binAsk !== null);
   // (and only while its track is there: one taken away meanwhile, by another device, leaves nothing open)
   const comments = useApp((s) => !!s.comments && !!s.project?.tracks.some((t) => t.id === s.comments?.track));
   if (heavy) return <HeavySongDialog />;
   // (a send into a game whose copy changed meanwhile: which to keep)
   if (sendConflict) return <SendConflictDialog />;
+  // (a game's song to the bin: whether its piece leaves the game too)
+  if (binAsk) return <BinSongDialog />;
   // (a track's or a stack's look, chosen from its menu or the Inspector)
   if (look) return <LookPicker />;
   // (a track's comments, from its menu, its mark or the Inspector)

@@ -667,6 +667,7 @@ describe('the bar’s permission and brief', () => {
     expect(A.allowLabel(p, { name: 'Iowa Flute', bytes: 131_400_000, installed: true })).toBe('Install Iowa Flute');
     expect(A.allowLabel(p)).toBe('Install iowa-flute');
     expect(A.allowLabel({ kind: 'send-creation' })).toBe('Send it');
+    expect(A.allowLabel({ kind: 'remove-piece' })).toBe('Remove it from the game');
     expect(A.allowLabel({ kind: 'microphone' })).toBe('Record');
   });
 

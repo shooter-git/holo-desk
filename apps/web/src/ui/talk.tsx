@@ -5,7 +5,7 @@
  * it leaves), and a brief for the user's own harness with the lines to read twice marked.
  */
 import { useEffect, useRef, useState } from 'react';
-import { bounceSong, exportStems, renderForAgent, sendToCreation } from '../app/actions.ts';
+import { bounceSong, exportStems, removeFromGame, renderForAgent, sendToCreation } from '../app/actions.ts';
 import {
   afterFailure,
   allowLabel,
@@ -114,6 +114,16 @@ export function PermissionButton({
           job,
           true,
           sent ? sent.text : 'This song didn’t come from a creation, so there’s none to send it to',
+        );
+      });
+    if (kind === 'remove-piece')
+      return attempt('Removing…', async () => {
+        // (taken out of the game by the route that writes it there; the song stays here)
+        const done = await removeFromGame();
+        await permit(
+          job,
+          true,
+          done ? done.text : 'This song didn’t come from a creation, so it has no piece to take out',
         );
       });
     if (kind === 'bounce')

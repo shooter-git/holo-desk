@@ -599,7 +599,7 @@ describe('asking for a bounce or the creation’s render', () => {
     const wrong = await ask({ kind: 'mixdown', detail: 'x' });
     expect(wrong.json()).toEqual({
       error:
-        'kind is one of install-pack, send-creation, bounce, stems, stems-stacks, render, screen, photo, microphone',
+        'kind is one of install-pack, send-creation, remove-piece, bounce, stems, stems-stacks, render, screen, photo, microphone',
     });
     const render = await ask({ kind: 'render', detail: 'To hear the game’s own sound' });
     expect(render.statusCode).toBe(400);

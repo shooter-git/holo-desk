@@ -2,14 +2,21 @@
  * What the runner does for a private creation on its computer, and a link (`holo link`) for a creation
  * it offers: a song sent into it, checked against the piece's file as the song last had it, written
  * with its recordings (the server writes nothing into a private project, nor into anything on another
- * computer), its packs pinned, and committed in the project's .holo/ when its music is private.
- * Answers with the message to send back.
+ * computer), its packs pinned, and committed in the project's .holo/ when its music is private; or a
+ * piece taken out of it, with the same checks. Answers with the message to send back.
  */
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, normalize, relative, sep } from 'node:path';
-import { fileSha, pieceFile, sessionText, withoutFrozen, writePiece } from '@holo/agent/creation-files';
+import {
+  fileSha,
+  pieceFile,
+  removePieceFiles,
+  sessionText,
+  withoutFrozen,
+  writePiece,
+} from '@holo/agent/creation-files';
 import { withTempoUpToDate } from '@holo/agent/edits';
 import {
   audioFolder,
@@ -119,10 +126,23 @@ export interface MusicContext {
   log?: (line: string) => void;
 }
 
-/** A song sent into a creation here. Returns the message to answer the host with. */
-export async function musicSend(job: MusicJob, ctx: MusicContext): Promise<Record<string, unknown>> {
-  const log = ctx.log ?? ((line: string) => console.log(`[send ${job.piece}] ${line}`));
-  const fail = (reason: 'changed' | 'leak' | 'missing' | 'failed', error: string, current?: string | null) => {
+type Failure = (
+  reason: 'changed' | 'leak' | 'missing' | 'failed',
+  error: string,
+  current?: string | null,
+) => Record<string, unknown>;
+
+/**
+ * The creation a job is for, as this runner or link has it (a link, only those it offers, by id), and
+ * how to say the job failed; or the answer when it has none.
+ */
+function jobCreation(
+  job: MusicJob,
+  ctx: MusicContext,
+  what: string,
+): { found: Found; fail: Failure; log: (line: string) => void } | { answer: Record<string, unknown> } {
+  const log = ctx.log ?? ((line: string) => console.log(`[${what} ${job.piece}] ${line}`));
+  const fail: Failure = (reason, error, current) => {
     log(error);
     return { type: 'music-failed', id: job.id, reason, error, ...(current ? { current } : {}) };
   };
@@ -132,12 +152,22 @@ export async function musicSend(job: MusicJob, ctx: MusicContext): Promise<Recor
       ? findCreation(ctx.creationsDir, job.creation, job.creationId)
       : null;
   if (!found || !NAME.test(job.piece))
-    return fail(
-      'missing',
-      ctx.linked
-        ? `No creation "${job.creation}" is linked here`
-        : `No creation "${job.creation}" in ${ctx.creationsDir}`,
-    );
+    return {
+      answer: fail(
+        'missing',
+        ctx.linked
+          ? `No creation "${job.creation}" is linked here`
+          : `No creation "${job.creation}" in ${ctx.creationsDir}`,
+      ),
+    };
+  return { found, fail, log };
+}
+
+/** A song sent into a creation here. Returns the message to answer the host with. */
+export async function musicSend(job: MusicJob, ctx: MusicContext): Promise<Record<string, unknown>> {
+  const at = jobCreation(job, ctx, 'send');
+  if ('answer' in at) return at.answer;
+  const { found, fail, log } = at;
   let scratch: string | null = null;
   try {
     const exp = openExperience(found.root);
@@ -214,6 +244,45 @@ export async function musicSend(job: MusicJob, ctx: MusicContext): Promise<Recor
     return fail('failed', err instanceof Error ? err.message : String(err));
   } finally {
     if (scratch) rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+/**
+ * A piece taken out of a creation here, as the studio asked (its song moved to the bin there, with
+ * "remove it from the game too"): its song file, recordings and built music, committed in the project's
+ * .holo/ when its music is private ("HO[LO]: remove <piece>", as `holo experience remove` commits it).
+ * With the checks a Send has: the leak guard, and the piece's file as the song last had it (`base`), so a
+ * piece changed since (by another studio, the terminal, a pull) is never taken out unseen. A piece that
+ * isn't there any more is done already. Returns the message to answer the host with.
+ */
+export async function musicRemove(job: MusicJob, ctx: MusicContext): Promise<Record<string, unknown>> {
+  const at = jobCreation(job, ctx, 'remove');
+  if ('answer' in at) return at.answer;
+  const { found, fail, log } = at;
+  try {
+    const exp = openExperience(found.root);
+    const kept = exp.manifest.layout === 'private';
+    // (as for a send: the runner takes pieces out of private projects only, a link out of whichever it offers)
+    if (!kept && !ctx.linked)
+      return fail('failed', `${exp.manifest.title}'s music isn't private: the studio takes its pieces out`);
+    const leak = privateLeak(exp);
+    if (leak) return fail('leak', `Not removing ${job.piece} from ${exp.manifest.title}: ${leak}`);
+    const file = pieceFile(exp.sessions, job.piece);
+    const path = relative(found.root, file).split(sep).join('/');
+    const current = fileSha(file);
+    if (current === null) return { type: 'music-done', id: job.id, path, sha: '', commit: null, removed: false };
+    if (job.base !== null && current !== job.base)
+      return fail(
+        'changed',
+        `${job.piece} changed in ${exp.manifest.title} since this song had it (by another studio, the terminal or a pull): it wasn't removed`,
+        current,
+      );
+    removePieceFiles({ sessions: exp.sessions, piece: job.piece, out: exp.out });
+    const commit = commitMusic(found.root, `remove ${job.piece}`, log);
+    log(`removed from ${exp.manifest.title}${commit ? ` (${commit.slice(0, 7)})` : ''}`);
+    return { type: 'music-done', id: job.id, path, sha: '', commit, removed: true };
+  } catch (err) {
+    return fail('failed', err instanceof Error ? err.message : String(err));
   }
 }
 

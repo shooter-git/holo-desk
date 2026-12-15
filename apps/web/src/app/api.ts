@@ -61,6 +61,21 @@ export interface Creation {
   pieces: CreationPiece[];
 }
 
+/**
+ * A creation's piece taken out of it, as the host says: done (`removed`: whether there was one to take,
+ * `commit` in its private history, `on` the linked computer), or waiting for the runner or the link that
+ * takes it out (`waiting`, with why in `note`; the studio is told when it's done).
+ */
+export interface PieceRemoved {
+  ok: boolean;
+  path?: string;
+  removed?: boolean;
+  commit?: string;
+  on?: string;
+  waiting?: boolean;
+  note?: string;
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -204,7 +219,16 @@ export const api = {
       )
       .finally(() => clearTimeout(timer));
   },
-  remove: (id: string) => call<{ ok: boolean }>(`/api/projects/${id}`, { method: 'DELETE' }),
+  /**
+   * A song to the bin; `fromGame`: a creation's song takes its piece out of the creation too (refused,
+   * with why, when that can't be done: the song stays). `removed`: how that went.
+   */
+  remove: (id: string, fromGame = false) =>
+    call<{ ok: boolean; removed?: PieceRemoved }>(`/api/projects/${id}${fromGame ? '?piece=remove' : ''}`, {
+      method: 'DELETE',
+    }),
+  /** A creation's song's piece taken out of the creation (the song stays as it is). */
+  removePiece: (id: string) => call<PieceRemoved>(`/api/projects/${id}/creation/remove`, { method: 'POST' }),
   /**
    * Changes to a song this studio doesn't have open (its comments, from Songs): a studio that has it
    * open makes them, as a step it can undo, and saves; otherwise the host does.

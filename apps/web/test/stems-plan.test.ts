@@ -41,6 +41,15 @@ describe('the plan of a song’s stems', () => {
     expect(plan.bytes).toBeLessThan(audio + 1000);
   });
 
+  it('as FLACs, names their files so and says about how big, and at most the WAVs’ size', () => {
+    const wavs = stemsPlan(song(), 'song', 3);
+    const flacs = stemsPlan(song(), 'song', 3, 'tracks', 'flac');
+    expect(flacs.stems.map((s) => s.file)).toEqual(['01 Keys.flac', '02 Bass.flac']);
+    expect(wavs.most).toBeNull();
+    expect(flacs.most).toBe(wavs.bytes);
+    expect(flacs.bytes).toBe(Math.round(wavs.bytes * 0.6));
+  });
+
   it('covers the cycle when that’s asked and the cycle has a length, in bars', () => {
     const p = song();
     // (a new song's cycle is its first four bars)

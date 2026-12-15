@@ -470,6 +470,20 @@ never holding it. The host renders as the studio's worker does, with the same op
 recordings read from the data folder, so the file is the one that studio would have made (a test
 compares them to the byte).
 
+**In either format.** A bounce (and each stem) is a 24-bit WAV, or a 24-bit FLAC (Settings › Audio ›
+Bounce as, kept on each device; `format: "flac"` on the request). The FLAC is written by one encoder,
+`packages/music/src/flac-encode.ts` (RFC 9639: fixed predictors, partitioned Rice residuals, the
+smallest of four stereo pairs, no LPC yet), from the same floats the WAV is written from and quantized
+exactly as `encodeWav`'s `pcm24`, so it decodes to the WAV's very integers. It imports nothing (its MD5,
+RFC 1321, is its own), so the studio's render worker (as `@holo/music/flac-encode`, the only part of
+`@holo/music` the page takes) and the host's bounce process run the same code: still one file to the
+byte, its tags too (title, the song's artist and album, `ENCODER` HO[LO] Desk and its version), which a
+device bouncing itself asks the host for (`GET /api/projects/:id/bounce-tags`). It encodes a block at a
+time from the render into pages of a megabyte, so a phone holds the floats and the FLAC, never a WAV of
+them besides. The encoder is outside HO[LO] Engine's code (`liveSource`): it plays nothing. A FLAC
+is kept, listed (its length from STREAMINFO), saved, deleted and measured as a WAV is; the device names
+the file it uploads (`<title>.flac`), and the host never tells the kind from the bytes.
+
 **A song's stems are made the same way, by the host only** (`stems: true` on the same request; a
 device has no path of its own for them, so a small host is slower and nothing falls back). What a
 stem is is worked out in one place, `packages/agent/src/edits/stems.ts`, which the studio's dialog,

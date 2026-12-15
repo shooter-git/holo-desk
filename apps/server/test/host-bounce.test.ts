@@ -13,6 +13,8 @@ import { join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { encodeWav, renderSession } from '@holo/engine';
 import { dataFolderSource, renderWorkersFor } from '@holo/engine/node';
+import { decodeFlac } from '@holo/music';
+import { encodeFlacParts, type FlacTags } from '@holo/music/flac-encode';
 import { newProject, newRegion, type Project, type Track } from '@holo/session';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.ts';
@@ -66,6 +68,8 @@ describe('a bounce’s file name', () => {
     expect(bounceFileName('../../etc/passwd: "x"', at)).toBe('2026-03-04 05.06.07 ....etcpasswd x.wav');
     expect(bounceFileName('  ', at)).toBe('2026-03-04 05.06.07 Bounce.wav');
     expect(bounceFileName('é'.repeat(4) + 'a'.repeat(120), at)).toHaveLength(20 + 80 + 4);
+    expect(bounceFileName('Lantern Sketch', at, 'flac')).toBe('2026-03-04 05.06.07 Lantern Sketch.flac');
+    expect(bounceFileName('Lantern Sketch (stems)', at, 'zip')).toBe('2026-03-04 05.06.07 Lantern Sketch (stems).zip');
   });
 });
 
@@ -304,6 +308,7 @@ describe('a bounce asked of the host', () => {
       expect((await ask({ ...whole, from: undefined })).statusCode).toBe(400);
       expect((await ask({ ...whole, from: BAR * 4, to: BAR * 4 })).statusCode).toBe(400);
       expect((await ask({ ...whole, tail: 600 })).statusCode).toBe(400);
+      expect((await ask({ ...whole, format: 'mp3' })).statusCode).toBe(400);
       expect(children).toHaveLength(0);
       expect((await app.inject({ method: 'GET', url: '/api/health' })).json().busy).toBe(false);
 
@@ -432,10 +437,71 @@ describe('a bounce asked of the host', () => {
         delete process.env.HOLO_BOUNCE_THREADS;
       }
       expect(existsSync(kept) ? readdirSync(kept).map((f) => readFileSync(join(kept, f), 'utf8')) : []).toEqual(before);
+
+      // as a FLAC: the host's file is the one the studio's worker makes, tags and all, to the byte
+      await app.inject({
+        method: 'PUT',
+        url: `/api/projects/${song.id}/details`,
+        payload: { artist: 'Ünder Glass', album: 'Rooms' },
+      });
+      const flac = await bounced({
+        doc: song,
+        from: BAR,
+        to: BAR * 3,
+        tail: 3,
+        name: 'Measured (cycle)',
+        format: 'flac',
+      });
+      expect(flac?.file).toMatch(/ Measured \(cycle\)\.flac$/);
+      const served = await app.inject({ method: 'GET', url: flac?.url ?? '' });
+      expect(served.headers['content-type']).toBe('audio/flac');
+      expect(
+        (await app.inject({ method: 'GET', url: `${flac?.url}?as=${encodeURIComponent('Measured.flac')}` })).headers[
+          'content-disposition'
+        ],
+      ).toBe('attachment; filename="Measured.flac"');
+      // the tags a device asks for before it makes its own
+      const tags = (
+        await app.inject({
+          method: 'GET',
+          url: `/api/projects/${song.id}/bounce-tags?name=${encodeURIComponent('Measured (cycle)')}`,
+        })
+      ).json() as FlacTags;
+      expect(tags).toEqual({
+        title: 'Measured (cycle)',
+        artist: 'Ünder Glass',
+        album: 'Rooms',
+        encoder: `HO[LO] Desk ${(await app.inject({ method: 'GET', url: '/api/health' })).json().version}`,
+      });
+      const studioFlac = async (p: Project, from: number, to: number) => {
+        const out = await renderSession(p, dataFolderSource(dataDir, p.id), {
+          sampleRate: p.sampleRate ?? 48000,
+          from,
+          to,
+          tail: 3,
+        });
+        return Buffer.concat(encodeFlacParts(out.channels, out.sampleRate, { tags }));
+      };
+      expect(served.rawPayload.equals(await studioFlac(song, BAR, BAR * 3))).toBe(true);
+      // and its samples are the WAV's of the same stretch, exactly
+      const samples = decodeFlac(new Uint8Array(served.rawPayload));
+      const again = Buffer.alloc((samples.channels[0]?.length ?? 0) * 6);
+      for (let i = 0, p = 0; i < (samples.channels[0]?.length ?? 0); i++)
+        for (const ch of samples.channels) {
+          again.writeIntLE(ch[i] as number, p, 3);
+          p += 3;
+        }
+      expect(again.equals((await studio(song, BAR, BAR * 3)).subarray(44))).toBe(true);
+      // listed with its length, as a WAV is
+      const rows = (await app.inject({ method: 'GET', url: `/api/projects/${song.id}/bounces` })).json() as {
+        file: string;
+        seconds?: number;
+      }[];
+      expect(rows.find((r) => r.file === flac?.file)?.seconds).toBeCloseTo(flac?.seconds ?? 0, 3);
     } finally {
       await app.close();
     }
-  }, 180_000);
+  }, 240_000);
 });
 
 describe('how many threads the host may bounce on', () => {
@@ -556,6 +622,48 @@ describe('a song’s bounces, listed and deleted', () => {
       await upload('Next');
       expect(existsSync(old)).toBe(false);
       expect(existsSync(fresh)).toBe(true);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('takes a FLAC the device made, named as the device says, and lists, serves and deletes it as a WAV', async () => {
+    const { app, id, list, dir } = await studio();
+    try {
+      const c = Float32Array.from({ length: 48000 }, (_, i) => Math.sin(i / 20) / 2);
+      const flac = Buffer.concat(encodeFlacParts([c, c], 48000, { tags: { title: 'Listed' } }));
+      const sent = await app.inject({
+        method: 'POST',
+        url: `/api/projects/${id}/bounces?name=${encodeURIComponent('Listed.flac')}`,
+        headers: { 'content-type': 'audio/flac' },
+        payload: flac,
+      });
+      expect(sent.statusCode).toBe(201);
+      const kept = sent.json() as { file: string; url: string };
+      expect(kept.file).toMatch(/^\d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d Listed\.flac$/);
+      expect(readFileSync(join(dir, kept.file)).equals(flac)).toBe(true);
+      // a page from before FLAC sends the title alone: a WAV, as ever (never told by the bytes)
+      const old = await app.inject({
+        method: 'POST',
+        url: `/api/projects/${id}/bounces?name=${encodeURIComponent('Old')}`,
+        headers: { 'content-type': 'audio/wav' },
+        payload: tone(),
+      });
+      expect(old.json().file).toMatch(/ Old\.wav$/);
+      const rows = await list();
+      const row = rows.find((b) => b.file === kept.file);
+      expect(row).toMatchObject({ bytes: flac.length, url: kept.url });
+      expect(row?.seconds).toBeCloseTo(1, 6);
+      const served = await app.inject({ method: 'GET', url: kept.url });
+      expect(served.headers['content-type']).toBe('audio/flac');
+      expect(served.rawPayload.equals(flac)).toBe(true);
+      expect(
+        (await app.inject({ method: 'GET', url: `${kept.url}?as=${encodeURIComponent('Listed')}` })).headers[
+          'content-disposition'
+        ],
+      ).toBe('attachment; filename="Listed.flac"');
+      expect((await app.inject({ method: 'DELETE', url: kept.url })).statusCode).toBe(200);
+      expect(existsSync(join(dir, kept.file))).toBe(false);
     } finally {
       await app.close();
     }

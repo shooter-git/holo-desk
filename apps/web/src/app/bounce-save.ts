@@ -7,7 +7,7 @@
  * The share sheet opens only straight from a tap, so the file is fetched beforehand (while the
  * page is in front) and held here until it's saved or let go.
  */
-import { isStems } from './host-bounce.ts';
+import { fileKind } from './host-bounce.ts';
 import { isIosLike } from './notify.ts';
 
 /** How a device saves a bounce: 'auto', by itself when it's done; 'tap', from a button; 'share', the button opens the share sheet. */
@@ -32,6 +32,15 @@ export interface SaveFacts {
 export function saveWay(f: SaveFacts): SaveWay {
   if (f.iosLike && f.standalone) return f.canShareFiles ? 'share' : 'tap';
   return f.iosLike || f.touch ? 'tap' : 'auto';
+}
+
+/** A file's type, by its kind. */
+const TYPES = { wav: 'audio/wav', flac: 'audio/flac', zip: 'application/zip' } as const;
+
+/** A file's kind: by its link on the host, or (a bounce made here) by its type. */
+function kindOf(source: Blob | string | null): 'wav' | 'flac' | 'zip' {
+  if (typeof source === 'string' || source === null) return fileKind(source);
+  return source.type === 'audio/flac' ? 'flac' : source.type === 'application/zip' ? 'zip' : 'wav';
 }
 
 /** This device's way. */
@@ -82,10 +91,9 @@ export function letFileGo(): void {
  */
 export function holdFile(name: string, source: Blob | string, ready: () => void): void {
   letFileGo();
-  // (a bounce is a WAV; a song's stems, fetched from the host, a ZIP)
-  const zip = typeof source === 'string' && isStems(source);
-  const file = (blob: Blob) =>
-    new File([blob], `${name}.${zip ? 'zip' : 'wav'}`, { type: zip ? 'application/zip' : 'audio/wav' });
+  // (a bounce is a WAV or a FLAC; a song's stems, fetched from the host, a ZIP)
+  const kind = kindOf(source);
+  const file = (blob: Blob) => new File([blob], `${name}.${kind}`, { type: TYPES[kind] });
   if (typeof source !== 'string') {
     held = file(source);
     ready();
@@ -137,8 +145,8 @@ function follow(href: string, name: string, ext = 'wav'): void {
  */
 export async function saveFile(name: string, url: string | null): Promise<boolean> {
   const file = held;
-  const ext = isStems(url) || file?.name.endsWith('.zip') ? 'zip' : 'wav';
-  // (a device may share a recording and not an archive: then its link is followed, as for a file too big to hold)
+  const ext = file ? kindOf(file) : kindOf(url);
+  // (a device may share a WAV and not an archive, or a FLAC: then its link is followed, as for a file too big to hold)
   const shares =
     file !== null &&
     typeof navigator.share === 'function' &&

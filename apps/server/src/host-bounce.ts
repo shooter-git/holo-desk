@@ -24,12 +24,36 @@ import { setPriority } from 'node:os';
 import { join } from 'node:path';
 import { type StemsBy, stemSongs } from '@holo/agent/edits';
 import { loaderFlags } from '@holo/host/node-flags';
+import type { FlacTags } from '@holo/music/flac-encode';
 import { type AudioFile, newId, type Project } from '@holo/session';
 import type { ChildLike } from './agent/measure/runner.ts';
 import { noteRender } from './host-renders.ts';
 
+/** What a bounce is written as: a 24-bit WAV, or a 24-bit FLAC (the same samples, about half the size). */
+export type BounceFormat = 'wav' | 'flac';
+export const isBounceFormat = (v: unknown): v is BounceFormat => v === 'wav' || v === 'flac';
+
+/**
+ * What a FLAC bounce is tagged with: what it's of (the song's title, "(cycle)" when it's the cycle;
+ * a stem's, its track's or stack's name), the song's artist and album where they're set, and the
+ * HO[LO] that made it. The host works them out for a bounce made here and for one a device makes
+ * (GET /api/projects/:id/bounce-tags), so the two files are the same.
+ */
+export function bounceTags(
+  title: string,
+  details: { artist?: string | null; album?: string | null } | null,
+  version: string,
+): FlacTags {
+  return {
+    title,
+    ...(details?.artist ? { artist: details.artist } : {}),
+    ...(details?.album ? { album: details.album } : {}),
+    encoder: `HO[LO] Desk ${version}`,
+  };
+}
+
 /** A bounce's file, named for when it was made and what it's of (as the studio's upload is). */
-export function bounceFileName(name: string, now = new Date(), ext: 'wav' | 'zip' = 'wav'): string {
+export function bounceFileName(name: string, now = new Date(), ext: BounceFormat | 'zip' = 'wav'): string {
   const stamp = now.toISOString().replace('T', ' ').replace(/:/g, '.').slice(0, 19);
   const title =
     name
@@ -73,6 +97,8 @@ export interface BounceJob {
   lost: boolean;
   /** Its stems (a ZIP of a WAV for each track) rather than the mix. */
   stems?: boolean;
+  /** FLAC files rather than WAVs: the bounce, or each stem in its ZIP. */
+  format?: 'flac';
   /**
    * A track's freeze rather than a bounce: the track, the key of what was rendered (freezeKey), and,
    * done, the song's audio file it is (to be listed with the song as the track's render); `landed` once
@@ -100,6 +126,9 @@ export interface BounceAsk {
   stems?: boolean;
   /** With `stems`: a file for each stack, its tracks together, and each track in no stack (else one a track). */
   stemsBy?: StemsBy;
+  /** FLAC rather than WAV (the same 24-bit samples), tagged with these. */
+  format?: BounceFormat;
+  tags?: FlacTags;
   /** A track's freeze instead (freezeCopy decides what's rendered, and how long): the track, and its key. */
   freeze?: { track: string; key: string };
 }
@@ -180,6 +209,7 @@ export class HostBounces {
       error: null,
       lost: false,
       ...(ask.stems ? { stems: true } : {}),
+      ...(ask.format === 'flac' && !ask.freeze ? { format: 'flac' as const } : {}),
       ...(ask.freeze ? { freeze: { track: ask.freeze.track, key: ask.freeze.key, file: null } } : {}),
       file: null,
       url: null,
@@ -298,6 +328,7 @@ export class HostBounces {
         tail: ask.tail,
         part,
         ...(ask.stems ? { stems: true, ...(ask.stemsBy === 'stacks' ? { stemsBy: 'stacks' } : {}) } : {}),
+        ...(ask.format === 'flac' && !ask.freeze ? { format: 'flac', ...(ask.tags ? { tags: ask.tags } : {}) } : {}),
         ...(ask.freeze ? { freeze: { track: ask.freeze.track } } : {}),
       },
     });
@@ -344,7 +375,7 @@ export class HostBounces {
       return;
     }
     if (msg.type === 'done' && existsSync(now.part)) {
-      const file = bounceFileName(job.name, new Date(), job.stems ? 'zip' : 'wav');
+      const file = bounceFileName(job.name, new Date(), job.stems ? 'zip' : (job.format ?? 'wav'));
       try {
         renameSync(now.part, join(bounceDir(this.dataDir, job.project), file));
         job.file = file;

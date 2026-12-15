@@ -669,6 +669,8 @@ describe('the bar’s permission and brief', () => {
     expect(A.allowLabel({ kind: 'send-creation' })).toBe('Send it');
     expect(A.allowLabel({ kind: 'remove-piece' })).toBe('Remove its piece');
     expect(A.allowLabel({ kind: 'microphone' })).toBe('Record');
+    expect(A.allowLabel({ kind: 'bounce', format: 'flac' })).toBe('Bounce the song as FLAC');
+    expect(A.allowLabel({ kind: 'stems-stacks', format: 'wav' })).toBe('Export the stems, by stack, as WAV');
   });
 
   it('says what a bounce or a creation’s render does', () => {

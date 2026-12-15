@@ -16,10 +16,16 @@ export interface HostBounceAsk {
   token?: string;
   /** The song's stems (a WAV for each track, in one ZIP) instead of its mix; `"stacks"`: a WAV for each stack and each track in none. */
   stems?: boolean | 'stacks';
+  /** FLAC instead of WAV: the bounce, or each stem in the ZIP. */
+  format?: 'wav' | 'flac';
 }
 
-/** Whether a bounce's file (its name, or the link to it) is a song's stems: a ZIP, where a bounce is a WAV. */
+/** Whether a bounce's file (its name, or the link to it) is a song's stems: a ZIP, where a bounce is a WAV or a FLAC. */
 export const isStems = (file: string | null | undefined): boolean => /\.zip(\?|$)/i.test(file ?? '');
+
+/** What a bounce's file (its name, or the link to it) is, by its name: a WAV, a FLAC, or stems' ZIP. */
+export const fileKind = (file: string | null | undefined): 'wav' | 'flac' | 'zip' =>
+  isStems(file) ? 'zip' : /\.flac(\?|$)/i.test(file ?? '') ? 'flac' : 'wav';
 
 /** A bounce the host took: its job, and when the host began it (by the host's clock, ms). */
 export interface HostBounceStarted {
@@ -63,6 +69,8 @@ export async function askHostBounce(
         tail: ask.tail,
         name: ask.name,
         ...(ask.stems ? { stems: ask.stems } : {}),
+        // (said only for FLAC: a host from before FLAC makes the WAV it always did)
+        ...(ask.format === 'flac' ? { format: 'flac' } : {}),
       }),
     });
     if (res.status !== 202) {
@@ -145,8 +153,8 @@ export async function findBounce(
   name: string,
   started: number,
   fetcher: Fetch = fetch,
-  /** A bounce's file is a WAV; a song's stems, a ZIP. */
-  ext: 'wav' | 'zip' = 'wav',
+  /** A bounce's file is a WAV or a FLAC; a song's stems, a ZIP. */
+  ext: 'wav' | 'flac' | 'zip' = 'wav',
 ): Promise<{ file: string; url: string; path: string } | null> {
   try {
     const res = await fetcher(`/api/projects/${encodeURIComponent(project)}/bounces`);
@@ -185,10 +193,12 @@ export interface ListedBounce {
   seconds: number | null;
   /** The song's stems (a ZIP of a WAV for each track), not a bounce of its mix. */
   stems: boolean;
+  /** A FLAC bounce, not a WAV (a ZIP of stems doesn't say which its files are). */
+  flac: boolean;
 }
 
 /** A bounce's file name: "YYYY-MM-DD HH.MM.SS " (UTC) and then what it's of. */
-const STAMPED = /^(\d{4})-(\d\d)-(\d\d) (\d\d)\.(\d\d)\.(\d\d) (.+)\.(?:wav|zip)$/i;
+const STAMPED = /^(\d{4})-(\d\d)-(\d\d) (\d\d)\.(\d\d)\.(\d\d) (.+)\.(?:wav|flac|zip)$/i;
 
 /**
  * One of the host's list of a song's bounces, as the studio shows it. Null for what isn't one. A
@@ -205,8 +215,9 @@ export function bounceRow(entry: unknown): ListedBounce | null {
   return {
     file: e.file,
     url: e.url,
-    title: stamped?.[7] ?? e.file.replace(/\.(wav|zip)$/i, ''),
+    title: stamped?.[7] ?? e.file.replace(/\.(wav|flac|zip)$/i, ''),
     stems: isStems(e.file),
+    flac: fileKind(e.file) === 'flac',
     bytes: num(e.bytes) ?? 0,
     made: num(e.made) ?? (Number.isFinite(named) ? named : 0),
     seconds: num(e.seconds),
@@ -244,6 +255,8 @@ export interface KeptBounce {
   started: number;
   /** The song's stems, not its mix (its file is a ZIP). */
   stems?: boolean;
+  /** A FLAC (of stems, a ZIP of FLACs), not a WAV. */
+  flac?: boolean;
   done?: { url: string; file: string; seconds: number | null };
 }
 
@@ -276,6 +289,7 @@ function read(storage: Pick<Shelf, 'getItem'>, now: number): KeptBounce | null {
       at,
       started: typeof kept.started === 'number' ? kept.started : at,
       ...(kept.stems === true ? { stems: true } : {}),
+      ...(kept.flac === true ? { flac: true } : {}),
       ...(done && typeof done.url === 'string' && typeof done.file === 'string'
         ? { done: { url: done.url, file: done.file, seconds: typeof done.seconds === 'number' ? done.seconds : null } }
         : {}),

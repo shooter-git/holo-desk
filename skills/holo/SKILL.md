@@ -181,13 +181,16 @@ You think in seconds; music happens in milliseconds. So:
   `holo play --from 7` inside the cycle still plays from bar 7. `holo loop --play-from playhead` has Play
   start at the playhead instead (yellow); `--play-from top` goes back. It's that device's setting, not
   the song's, and `holo status` says which.
-- **Bounce**: `holo bounce` renders the song (or the cycle) to a WAV in the studio and keeps it with the
-  song on the host; the command prints where.
-- **Stems**: `holo stems` has the host make a 24-bit WAV for each track the mix is made of, in one ZIP
+- **Bounce**: `holo bounce` renders the song (or the cycle) to a 24-bit WAV or FLAC in the studio (as its
+  Settings › Audio › Bounce as says; `--format wav|flac` only when the user asks for one) and keeps it
+  with the song on the host; the command prints where. A FLAC is the very same samples in about half the
+  room; some programs read only WAV.
+- **Stems**: `holo stems` has the host make a 24-bit WAV (`--format flac`: FLAC) for each track the mix is made of, in one ZIP
   kept with the song's bounces (the cycle when it's on, unless `--whole`; `--out FILE.zip` saves it here
   too; `--by stacks` makes a file for each track stack and each track in none; no studio need be open). It says first which files there will be, and what would stop them adding
   up to the mix (the song's finish, a limiter or compressor several tracks share): pass that on.
-  `holo render-audio --stems --out DIR|FILE.zip` renders the same files here, headless.
+  `holo render-audio --stems --out DIR|FILE.zip` renders the same files here, headless (`--format flac`
+  for FLACs; `holo render-audio --format flac` makes the mix a FLAC).
 - **Freeze**: `holo freeze "Strings"` has the host render a track through its instrument and effects, and it
   plays that render: light on the processor, what keeps a big song playing on a phone or tablet (fader,
   pan, sends and mute stay live; one undo step). `holo freeze --stack Strings` does a stack's tracks;

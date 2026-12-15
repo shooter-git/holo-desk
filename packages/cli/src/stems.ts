@@ -5,7 +5,7 @@
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { type Stem, type StemsBy, stemSongs, stemWarnings } from '@holo/agent/edits';
+import { type Stem, type StemFormat, type StemsBy, stemSongs, stemWarnings } from '@holo/agent/edits';
 import { type Project, projectEnd } from '@holo/session';
 
 type Call = <T>(path: string, init?: RequestInit) => Promise<T>;
@@ -20,8 +20,13 @@ interface Job {
 }
 
 /** The stems a song has, or why it has none, and what to know about them, said before any is made. */
-export function announce(project: Project, log: (text: string) => void, by: StemsBy = 'tracks'): Stem[] {
-  const stems = stemSongs(project, by);
+export function announce(
+  project: Project,
+  log: (text: string) => void,
+  by: StemsBy = 'tracks',
+  format: StemFormat = 'wav',
+): Stem[] {
+  const stems = stemSongs(project, by, format);
   if (!stems.length) throw new Error('Nothing in the song would be heard: no track has anything to play');
   log(
     `${stems.length === 1 ? '1 stem' : `${stems.length} stems`} of "${project.title}": ${stems.map((s) => s.file).join(', ')}`,
@@ -38,6 +43,8 @@ export interface HostStems {
   whole: boolean;
   /** A file for each stack (its tracks together) and each track in none, instead of one a track. */
   by?: StemsBy;
+  /** FLACs rather than WAVs. */
+  format?: StemFormat;
   /** Where to save the ZIP here as well (it's kept on the host either way). */
   out?: string;
   log: (text: string) => void;
@@ -48,12 +55,12 @@ export interface HostStems {
 
 /** `holo stems`: the host makes the ZIP and keeps it with the song's bounces. */
 export async function hostStems(o: HostStems): Promise<{ path: string; url: string }> {
-  announce(o.project, o.log, o.by);
+  announce(o.project, o.log, o.by, o.format);
   return (await followStems(o, await startStems(o))) as { path: string; url: string };
 }
 
 /** The stems asked of the host: its job's id (`followStems` waits for it). */
-export async function startStems(o: Pick<HostStems, 'call' | 'project' | 'whole' | 'by'>): Promise<string> {
+export async function startStems(o: Pick<HostStems, 'call' | 'project' | 'whole' | 'by' | 'format'>): Promise<string> {
   const p = o.project;
   const cycle = !o.whole && p.cycle.on && p.cycle.end > p.cycle.start;
   const started = await o.call<{ id: string }>(`/api/projects/${p.id}/bounces/host`, {
@@ -64,6 +71,7 @@ export async function startStems(o: Pick<HostStems, 'call' | 'project' | 'whole'
       to: cycle ? p.cycle.end : projectEnd(p),
       tail: 3,
       stems: o.by === 'stacks' ? 'stacks' : true,
+      ...(o.format === 'flac' ? { format: 'flac' } : {}),
       name: `${p.title}${cycle ? ' (cycle)' : ''} (stems)`,
     }),
   });
@@ -108,6 +116,8 @@ export interface RenderedStems {
   /** A folder (made if it isn't there) or a file ending .zip. */
   out: string;
   by?: StemsBy;
+  /** Each a FLAC (`render` makes one) rather than a WAV. */
+  format?: StemFormat;
   /** The stretch to render, in ticks, where it was said (else the whole song). */
   from?: number;
   to?: number;
@@ -118,7 +128,7 @@ export interface RenderedStems {
 
 /** `holo render-audio --stems`: each stem rendered here, into a folder or a ZIP. */
 export async function renderStems(o: RenderedStems): Promise<string[]> {
-  const stems = announce(o.project, o.log, o.by);
+  const stems = announce(o.project, o.log, o.by, o.format);
   // every stem covers the same stretch, the whole song's unless told: left to itself a render ends
   // with what it plays, and a part that stops early would be a shorter file than the others
   const stretch = { from: o.from ?? 0, to: o.to ?? projectEnd(o.project) };

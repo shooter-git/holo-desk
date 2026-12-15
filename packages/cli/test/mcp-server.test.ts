@@ -521,7 +521,7 @@ describe('holo mcp --creation: only the creation’s songs and folder', () => {
     const schema = (
       (await free.ask('tools/list')).result as { tools: { name: string; inputSchema: { properties: object } }[] }
     ).tools.find((t) => t.name === 'stems');
-    expect(Object.keys(schema?.inputSchema.properties ?? {})).toEqual(['by', 'whole']);
+    expect(Object.keys(schema?.inputSchema.properties ?? {})).toEqual(['by', 'whole', 'format']);
   });
 });
 
@@ -639,6 +639,11 @@ describe('holo mcp: a long call', () => {
       'stems: Rendering 2',
     ]);
     expect(seen.filter((s) => s.path.endsWith('/bounces/host')).at(-1)?.body).toMatchObject({ stems: 'stacks' });
+    // as FLACs when asked: named so, and asked of the host as another set
+    stemPolls = 0;
+    const flacs = await client({ song: 'prj_mine' }).tool('stems', { format: 'flac' }, { progressToken: 10 });
+    expect(flacs.content[0]?.text).toMatch(/1 stem of "My Song": 01 .+\.flac/);
+    expect(seen.filter((s) => s.path.endsWith('/bounces/host')).at(-1)?.body).toMatchObject({ format: 'flac' });
   });
 });
 

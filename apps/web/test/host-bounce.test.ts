@@ -6,6 +6,7 @@ import {
   bounceRow,
   bounceTitle,
   dropBounce,
+  fileKind,
   findBounce,
   isStems,
   type KeptBounce,
@@ -74,6 +75,11 @@ describe('a bounce asked of the host', () => {
     await askHostBounce(ask(), host);
     expect(bodies[0]?.stems).toBe(true);
     expect(bodies[1]).not.toHaveProperty('stems');
+    // FLAC is asked for; a WAV is what a host gives unasked (one from before FLAC too)
+    await askHostBounce({ ...ask(), format: 'flac' }, host);
+    await askHostBounce({ ...ask(), format: 'wav' }, host);
+    expect(bodies[2]?.format).toBe('flac');
+    expect(bodies[3]).not.toHaveProperty('format');
   });
 
   it('says why the host won’t start, in its words where it has any', async () => {
@@ -246,6 +252,8 @@ describe('a bounce kept: under way through a reload, finished until it’s saved
     expect(keptBounce(s, 2000)?.stems).toBe(true);
     keepBounce(one, s);
     expect(keptBounce(s, 2000)).not.toHaveProperty('stems');
+    keepBounce({ ...one, flac: true }, s);
+    expect(keptBounce(s, 2000)?.flac).toBe(true);
   });
 
   it('is marked done with where its file is, and waits there for a week and no longer', () => {
@@ -363,6 +371,9 @@ describe('a bounce the host forgot, found among the song’s bounces', () => {
       '2026-01-02 03.12.40 Song (stems).wav',
     );
     expect(await findBounce('prj_one', 'Song', started, listed('2026-01-02 03.12.40 Song.wav'), 'zip')).toBeNull();
+    // a FLAC by its own name, never the WAV beside it
+    const both = listed('2026-01-02 03.12.40 Song.wav', '2026-01-02 03.12.41 Song.flac');
+    expect((await findBounce('prj_one', 'Song', started, both, 'flac'))?.file).toBe('2026-01-02 03.12.41 Song.flac');
   });
 
   it('is nothing when the host has no such file, or can’t be asked', async () => {
@@ -411,6 +422,7 @@ describe('a song’s bounces, as the host lists them', () => {
       url: url('2026-01-02 03.04.05 Song.wav'),
       title: 'Song',
       stems: false,
+      flac: false,
       bytes: 71_000_000,
       made,
       seconds: 247.3,
@@ -445,6 +457,17 @@ describe('a song’s bounces, as the host lists them', () => {
       false,
       false,
       false,
+    ]);
+  });
+
+  it('lists a FLAC as a bounce, and says it’s one', () => {
+    const row = bounceRow(entry('2026-01-02 03.04.05 Song (cycle).flac', { seconds: 30 }));
+    expect(row).toMatchObject({ title: 'Song (cycle)', stems: false, flac: true, seconds: 30 });
+    expect([fileKind('a.flac'), fileKind('/b/a.FLAC?as=x'), fileKind('a.wav'), fileKind('a.zip')]).toEqual([
+      'flac',
+      'flac',
+      'wav',
+      'zip',
     ]);
   });
 

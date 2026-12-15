@@ -47,7 +47,7 @@ const AUDIO_ID = /^aud_[a-z0-9]{1,40}$/;
 /** Seconds a byte of a recording lasts, about: 16-bit mono at 48 kHz (a mic take), for an estimate. */
 const SECONDS_A_BYTE = 1 / 96_000;
 /** A bounce file, as the server names them. */
-const BOUNCE_FILE = /^[\w .()'-]+\.wav$/;
+const BOUNCE_FILE = /^[\w .()'-]+\.(wav|flac)$/;
 
 /** What one measurement asks to have done, as the child is handed it: its lane, cache key and estimate. */
 export interface Planned {

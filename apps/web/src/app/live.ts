@@ -450,7 +450,8 @@ async function onMessage(msg: Record<string, unknown>): Promise<void> {
       return;
     }
     case 'bounce': {
-      const r = await bounceSong(false);
+      // (holo bounce --format: else as this device bounces)
+      const r = await bounceSong(false, msg.format === 'flac' || msg.format === 'wav' ? msg.format : undefined);
       ack(r !== null, r ?? { error: 'The bounce failed in the studio' });
       return;
     }

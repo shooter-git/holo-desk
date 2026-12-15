@@ -69,6 +69,10 @@
 //     lit, its panel's words and its Close), on every screen, a synth's light page and a plugin's dark panel
 //     among them: an icon or words fading into their face, a face turning from light to dark or back under a
 //     pointer or a press (a phone keeps a tapped button's hover), About's words too faint to read;
+//   - Settings › Audio's Bounce as (WAV, FLAC) or the Stems dialog's Format row (WAV, FLAC) isn't whole: a
+//     choice cut off, wrapped onto two lines, or past the dialog, the two not side by side, or the words
+//     under the Bounce as row cut off; or, with FLAC chosen, the stems' size isn't said with how big it
+//     could be;
 //   - the page throws.
 //
 // It starts a studio of its own (a server on a free port, a data folder that's removed after) with a
@@ -1025,6 +1029,56 @@ function keptFits() {
 }
 
 /**
+ * Settings › Audio's Bounce as and the Stems dialog's Format: each a row of choices whole (each button's
+ * words on one line, the buttons side by side and inside the dialog), and what's said under Bounce as
+ * not cut off; the Stems dialog with FLAC chosen saying the ZIP's size with how big it could be, and its
+ * files named .flac. (Self-contained: a check runs in the page by its source.)
+ */
+function bounceFormatsFit() {
+  const whole = (group, names) => {
+    if (!group) return [`there's no ${names.join(' / ')} row`];
+    const box = (group.closest('.content, .dialog') ?? document.documentElement).getBoundingClientRect();
+    const buttons = [...group.querySelectorAll('button')];
+    const out = [];
+    const words = buttons.map((b) => b.textContent.trim());
+    if (words.join('|') !== names.join('|')) out.push(`its choices are “${words.join(' / ')}”`);
+    const tops = new Set();
+    for (const b of buttons) {
+      const r = b.getBoundingClientRect();
+      const what = b.textContent.trim();
+      tops.add(Math.round(r.top));
+      if (b.scrollWidth > b.clientWidth + 1) out.push(`“${what}” is cut off`);
+      // (its words on one line: every piece of them at one height)
+      const range = document.createRange();
+      range.selectNodeContents(b);
+      const lines = new Set([...range.getClientRects()].filter((q) => q.width > 0).map((q) => Math.round(q.bottom)));
+      if (lines.size > 1) out.push(`“${what}” wraps onto ${lines.size} lines`);
+      if (r.left < box.left - 1 || r.right > box.right + 1) out.push(`“${what}” runs past the dialog`);
+    }
+    if (tops.size > 1) out.push('its choices aren’t side by side');
+    return out;
+  };
+  const stems = document.querySelector('.dialog.stems');
+  if (!stems) {
+    const group = document.querySelector('[role="group"][aria-label="Bounce as"]');
+    const out = whole(group, ['WAV', 'FLAC']);
+    const said = group?.nextElementSibling;
+    if (said && said.scrollWidth > said.clientWidth + 1) out.push('what’s said under it is cut off');
+    return out;
+  }
+  const out = whole(stems.querySelector('[role="group"][aria-label="Format"]'), ['WAV', 'FLAC, about half the size']);
+  const count = stems.querySelector('.stems-count');
+  if (!count) out.push('it says nothing of the stems');
+  else {
+    if (!/about .+, up to /.test(count.textContent)) out.push(`it says “${count.textContent}”`);
+    if (count.scrollWidth > count.clientWidth + 1) out.push('their count and size are cut off');
+  }
+  const file = stems.querySelector('.stem-file');
+  if (file && !file.textContent.endsWith('.flac')) out.push(`a stem's file is “${file.textContent}”`);
+  return out;
+}
+
+/**
  * Settings › Other devices › Linked music: a computer asking (its words, Approve and Deny) and the links
  * (each one's words and its Unlink), whole and inside the dialog.
  */
@@ -1815,6 +1869,7 @@ const BAR_FITS = () => {
 
 const CHECKS = {
   linkedFits,
+  bounceFormatsFit,
   runsFit,
   queueFits,
   waitOffered,
@@ -3497,6 +3552,36 @@ function views(page, layout, finger) {
         await press(page.getByRole('tab', { name: 'General' }));
         await page.keyboard.press('Escape');
       },
+    ],
+    // Settings › Audio › Bounce as: WAV or FLAC, kept on this device
+    [
+      'Settings › Audio, Bounce as',
+      async () => {
+        await press(control(page, 'Settings'));
+        await press(page.getByRole('tab', { name: 'Audio' }));
+        await page.getByText('Bounce as', { exact: true }).scrollIntoViewIfNeeded();
+      },
+      async () => {
+        await press(page.getByRole('tab', { name: 'General' }));
+        await page.keyboard.press('Escape');
+      },
+      ['bounceFormatsFit'],
+    ],
+    // Export stems with FLAC chosen: its Format row, and the size said with how big it could be
+    [
+      'Export stems, as FLAC',
+      async () => {
+        await press(control(page, 'Songs'));
+        await press(page.locator('.song-open').getByRole('button', { name: 'Export' }));
+        await press(page.locator('.songs-sheet').getByRole('button', { name: /^Stems/ }));
+        const format = page.locator('.dialog.stems [role="group"][aria-label="Format"]');
+        await press(format.getByRole('button', { name: /^FLAC/ }));
+        await format.scrollIntoViewIfNeeded();
+      },
+      async () => {
+        await press(page.locator('.dialog.stems').getByRole('button', { name: 'Cancel' }));
+      },
+      ['bounceFormatsFit'],
     ],
     // Settings › Audio: what this device keeps for HO[LO], and Clear
     [

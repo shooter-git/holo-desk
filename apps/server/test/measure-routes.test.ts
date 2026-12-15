@@ -1,6 +1,7 @@
 import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { encodeWav } from '@holo/engine';
+import { encodeFlac } from '@holo/music/flac-encode';
 import { newRegion, newTrack, type Project, type Track } from '@holo/session';
 import Fastify from 'fastify';
 import { afterAll, describe, expect, it, vi } from 'vitest';
@@ -305,6 +306,17 @@ describe('measuring through the job’s routes', () => {
       });
       expect(a.result.loudness.integrated).toBeCloseTo(-20, 0);
       expect(a.result.made).toBe('2026-11-02T09:00:00.000Z');
+      // a newer one as FLAC: the mix measured from it all the same
+      const t = tone(69 + 12 * Math.log2(1000 / 440), 6, 10 ** (-14 / 20));
+      const flac = join(dir, '2026-11-03 09.00.00 Newer.flac');
+      writeFileSync(flac, encodeFlac([t, t], SR));
+      utimesSync(flac, new Date('2026-11-03T09:00:00Z'), new Date('2026-11-03T09:00:00Z'));
+      const b = (await s.post({ what: 'mix', source: 'bounce' })).json();
+      expect(b).toMatchObject({
+        done: true,
+        result: { kind: 'mix', source: 'bounce', name: '2026-11-03 09.00.00 Newer.flac' },
+      });
+      expect(b.result.loudness.integrated).toBeCloseTo(-14, 0);
     } finally {
       await s.close();
     }

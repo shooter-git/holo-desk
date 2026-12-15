@@ -604,6 +604,13 @@ describe('asking for a bounce or the creation’s render', () => {
     const render = await ask({ kind: 'render', detail: 'To hear the app’s own sound' });
     expect(render.statusCode).toBe(400);
     expect(render.json()).toEqual({ error: 'This song didn’t come from a creation, so there’s none to render it' });
+    // (a bounce's files as asked for: FLAC or WAV, and only for a bounce or the stems)
+    expect((await ask({ kind: 'bounce', detail: 'x', format: 'mp3' })).json()).toEqual({
+      error: 'format is wav or flac',
+    });
+    expect((await ask({ kind: 'screen', detail: 'x', format: 'flac' })).json()).toEqual({
+      error: 'format goes only with bounce, stems and stems-stacks',
+    });
     expect((await ask({ kind: 'bounce', detail: 'To measure the mix' })).json()).toEqual({ ok: true });
     w.run.say({ type: 'agent-done', job });
     await waitFor(() => w.status(w.desk, job)?.state === 'awaiting');
@@ -632,5 +639,8 @@ describe('asking for a bounce or the creation’s render', () => {
     expect(permissionFollowUp({ kind: 'render', detail: 'To hear it' }, 'Rendered', 'Hear it')).toContain(
       'You asked to hear the song as its creation renders it: To hear it',
     );
+    expect(
+      permissionFollowUp({ kind: 'stems', detail: 'As you asked', format: 'flac' }, 'Exported', 'Stems as FLAC'),
+    ).toContain('You asked to export the song’s stems (as FLAC): As you asked');
   });
 });

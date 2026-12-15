@@ -75,8 +75,10 @@ import {
   type BounceJob,
   bounceFileName,
   bounceDir as bounceFolder,
+  bounceTags,
   HostBounces,
   type HostBouncesOptions,
+  isBounceFormat,
 } from './host-bounce.ts';
 import { hostDevicesRoutes } from './host-devices.ts';
 import { sweepRenders } from './host-renders.ts';
@@ -1903,13 +1905,19 @@ export async function buildApp(
     return { lufs: lufs === null ? null : Math.round(lufs * 100) / 100, peak };
   });
 
-  // ---- bounces: songs rendered to WAV by the studio (or here, for a device that asks), kept with the song ----
+  // ---- bounces: songs rendered to WAV or FLAC by the studio (or here, for a device that asks), kept with the song ----
 
-  app.addContentTypeParser(['audio/wav', 'audio/x-wav'], (_req, payload, done) => done(null, payload));
+  app.addContentTypeParser(['audio/wav', 'audio/x-wav', 'audio/flac', 'audio/x-flac'], (_req, payload, done) =>
+    done(null, payload),
+  );
   const bounceDir = (id: string) => bounceFolder(config.dataDir, id);
-  // (a bounce is a WAV; a song's stems are a ZIP of them, kept and listed with its bounces)
-  const SAFE_FILE = /^[\w .()'-]+\.(wav|zip)$/;
+  // (a bounce is a WAV or a FLAC; a song's stems are a ZIP of them, kept and listed with its bounces)
+  const SAFE_FILE = /^[\w .()'-]+\.(wav|flac|zip)$/;
   const isZip = (file: string) => /\.zip$/i.test(file);
+  /** A kept file's kind, by its name alone. */
+  const kindOf = (file: string): 'wav' | 'flac' | 'zip' =>
+    isZip(file) ? 'zip' : /\.flac$/i.test(file) ? 'flac' : 'wav';
+  const TYPES = { wav: 'audio/wav', flac: 'audio/flac', zip: 'application/zip' } as const;
 
   /** An upload on its way: a name no list of bounces matches, the file's own once it's whole. */
   const UPLOADING = /^\.up_[a-z0-9]+\.part$/;
@@ -1920,7 +1928,11 @@ export async function buildApp(
     async (req, reply) => {
       const project = store.get(req.params.id);
       if (!project) return reply.code(404).send({ error: 'No such project' });
-      const file = bounceFileName(req.query.name ?? project.title);
+      // a FLAC is named so by the device that made it ("<title>.flac"); a name without its kind is a WAV's
+      // (as a page from before FLAC sends it). Never told by the bytes.
+      const asked = req.query.name ?? project.title;
+      const ext = /\.flac$/i.test(asked) ? 'flac' : 'wav';
+      const file = bounceFileName(asked.replace(/\.(wav|flac)$/i, ''), new Date(), ext);
       const dir = bounceDir(project.id);
       // (what an upload broken off by the host stopping left behind)
       if (existsSync(dir))
@@ -1988,16 +2000,16 @@ export async function buildApp(
       const path = join(bounceDir(req.params.id), file);
       if (!SAFE_FILE.test(file) || !existsSync(path)) return reply.code(404).send({ error: 'No such bounce' });
       // `as`: the name it's saved under on the device (a studio's own bounce is saved under the song's)
-      const ext = isZip(file) ? 'zip' : 'wav';
+      const ext = kindOf(file);
       const as = `${(req.query.as ?? '')
-        .replace(/\.(wav|zip)$/i, '')
+        .replace(/\.(wav|flac|zip)$/i, '')
         .trim()
         .slice(0, 80)}.${ext}`;
       reply.header(
         'content-disposition',
         `attachment; filename="${SAFE_FILE.test(as) && as !== `.${ext}` ? as : file}"`,
       );
-      return sendFile(reply, path, ext === 'zip' ? 'application/zip' : 'audio/wav', 'no-cache');
+      return sendFile(reply, path, TYPES[ext], 'no-cache');
     },
   );
 
@@ -2011,17 +2023,43 @@ export async function buildApp(
   });
 
   /**
+   * What a FLAC bounce of the song is tagged with (host-bounce.ts, bounceTags): `name`, what it's of
+   * (the song's title, or with "(cycle)"), the song's artist and album, this HO[LO]'s version. A
+   * device bouncing a FLAC itself asks for them, so its file is the one the host would make.
+   */
+  app.get<{ Params: { id: string }; Querystring: { name?: string } }>(
+    '/api/projects/:id/bounce-tags',
+    async (req, reply) => {
+      const row = store.row(req.params.id);
+      if (!row) return reply.code(404).send({ error: 'No such project' });
+      return bounceTags((req.query.name ?? '').slice(0, 300) || row.title, row, version);
+    },
+  );
+
+  /**
    * A bounce made here, for a device that asks (host-bounce.ts): a phone's browser can't hold a big
    * song's samples to render it. The page sends the song as it has it (as its own bounce renders
    * what it has, saved or not), the stretch to bounce in ticks and the tail in seconds; the answer
-   * is a job to ask about. 503 when too many wait already: the device bounces it itself.
+   * is a job to ask about. 503 when too many wait already: the device bounces it itself. `format`:
+   * "flac" for a FLAC (the stems' files FLACs), else a WAV.
    */
   app.post<{
     Params: { id: string };
-    Body: { doc?: unknown; from?: unknown; to?: unknown; tail?: unknown; name?: unknown; stems?: unknown };
+    Body: {
+      doc?: unknown;
+      from?: unknown;
+      to?: unknown;
+      tail?: unknown;
+      name?: unknown;
+      stems?: unknown;
+      format?: unknown;
+    };
   }>('/api/projects/:id/bounces/host', async (req, reply) => {
-    if (!store.row(req.params.id)) return reply.code(404).send({ error: 'No such project' });
+    const row = store.row(req.params.id);
+    if (!row) return reply.code(404).send({ error: 'No such project' });
     const { from, to, tail = 3, name } = req.body ?? {};
+    const format = req.body?.format ?? 'wav';
+    if (!isBounceFormat(format)) return reply.code(400).send({ error: 'format is "wav" or "flac"' });
     // `stems: true`: the song's stems (a WAV for each track, in a ZIP) instead of its mix; `"stacks"`:
     // a WAV for each stack, its tracks together, and each track in no stack
     const stemsBy = isStemsBy(req.body?.stems) ? req.body.stems : 'tracks';
@@ -2042,14 +2080,17 @@ export async function buildApp(
     const device = agent.auth.device(req.headers.authorization)?.id ?? null;
     if (stems && !stemSongs(song, stemsBy).length)
       return reply.code(400).send({ error: 'Nothing in the song would be heard: no track has anything to play' });
+    const named = typeof name === 'string' && name ? name : stems ? `${song.title} (stems)` : song.title;
     const job = bounces.start(
       {
         song,
         from,
         to,
         tail,
-        name: typeof name === 'string' && name ? name : stems ? `${song.title} (stems)` : song.title,
+        name: named,
         ...(stems ? { stems: true, ...(stemsBy === 'stacks' ? { stemsBy } : {}) } : {}),
+        // (a FLAC's tags: what it's of, as a device's own would be; each stem is titled by its name)
+        ...(format === 'flac' ? { format, tags: bounceTags(named, row, version) } : {}),
       },
       device,
     );
@@ -2147,10 +2188,14 @@ export async function buildApp(
 
   // ---- the live channel, from the command line ----
 
-  app.post('/api/live/bounce', async (_req, reply) => {
+  // `format`: "wav" or "flac"; none, the studio's own choice (Settings › Audio › Bounce as)
+  app.post<{ Body: { format?: unknown } | null }>('/api/live/bounce', async (req, reply) => {
+    const format = req.body?.format;
+    if (format !== undefined && !isBounceFormat(format))
+      return reply.code(400).send({ error: 'format is "wav" or "flac"' });
     const editor = live.editor();
     if (!editor) return reply.code(409).send({ error: 'No studio is open: bouncing happens in the studio' });
-    return live.request(editor, { type: 'bounce' }, 20 * 60 * 1000);
+    return live.request(editor, { type: 'bounce', ...(format ? { format } : {}) }, 20 * 60 * 1000);
   });
 
   app.get('/api/live/state', async () => live.state());

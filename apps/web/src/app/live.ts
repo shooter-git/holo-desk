@@ -30,6 +30,7 @@ import {
   referenceReady,
   relabelJob,
   savedElsewhere,
+  savedGamesCopy,
   saveNow,
   saveSoon,
   selectTrack,
@@ -504,7 +505,9 @@ async function onMessage(msg: Record<string, unknown>): Promise<void> {
       // saved somewhere else: the agent's changes saved there while this studio was away come in as
       // its job's step; anyone else's open as the song now is (or this studio's own unsaved changes
       // are saved now, on top of the agent's, or asking which version to keep)
-      await savedElsewhere(String(msg.project), Number(msg.revision));
+      // (the game's copy of its piece, brought in: one undo step on the song as it is here)
+      if (msg.copy === true) await savedGamesCopy(String(msg.project), Number(msg.revision));
+      else await savedElsewhere(String(msg.project), Number(msg.revision));
       return;
     case 'peers': {
       // a session the host hasn't yet seen go (a reload's) would show a device twice

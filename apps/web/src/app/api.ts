@@ -26,6 +26,8 @@ export interface CreationPiece {
   tracks: number;
   edited: number;
   project: string | null;
+  /** Its file in the game changed since the song it's open as last had it (Get the game's copy brings it in). */
+  changed?: boolean;
 }
 
 /**
@@ -289,6 +291,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ mode, ...(id ? { id } : {}) }),
     }),
+  /**
+   * The game's copy of a song's piece, in place of the song (a new revision, its recordings brought in): a
+   * studio with the song open takes it as one undo step.
+   */
+  gamesCopy: (id: string) => call<Project>(`/api/projects/${id}/creation/copy`, { method: 'POST' }),
   newSongFor: (creation: string, title: string, id?: string | null) =>
     call<{ project: Project; path: string; waiting?: boolean; note?: string }>(`/api/creations/${creation}/songs`, {
       method: 'POST',

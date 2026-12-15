@@ -350,7 +350,7 @@ Then compose and edit through the song files and `holo` commands:
   computer: if `holo send` says it's waiting, the runner isn't running. If it says the piece changed in
   the game since the song was opened, ask the user which to keep (`holo send --force` keeps this one).
 - You may also edit a song's file directly (docs/session-format.md); then `holo pull moon-garden title-theme`
-  brings it into the studio, so the user hears it.
+  brings it into the studio, so the user hears it (with the song open there, as one step they can undo).
 - A piece the user no longer wants in the game: `holo bin SONG --confirm --from-game` moves its song to the
   bin and takes the piece out of the project (committed in `.holo/`); without `--from-game` the piece
   stays. Only when the user asked for it: the song's recordings go with it. A piece changed in the project

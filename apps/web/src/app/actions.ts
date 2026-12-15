@@ -3480,14 +3480,93 @@ export async function sendToCreation(quiet = false, force = false): Promise<{ ok
   }
 }
 
-/** "Keep the game's": the song becomes the piece's copy in the game (its own changes stay in its history). */
+/**
+ * "Keep the game's": the song becomes the piece's copy in the game, as one undo step (what was changed
+ * here comes back with Undo).
+ */
 export async function keepGamesCopy(ask: {
+  project: string;
   creation: string;
   creationId: string | null;
   piece: string;
 }): Promise<void> {
   store.set({ sendConflict: null });
-  await openPiece(ask.creation, ask.piece, ask.creationId);
+  if (store.get().project?.id === ask.project) await getGamesCopy();
+  else await openPiece(ask.creation, ask.piece, ask.creationId);
+}
+
+/** What the undo step that brings in the game's copy is called. */
+export const GAMES_COPY = 'The game’s copy';
+
+/**
+ * Get the game's copy: the open song becomes its piece as it is in its creation now (on the host's disk
+ * or through its link, its recordings brought in), as one undo step, so Undo brings back what it was.
+ * Saved first, so the game's copy goes on top of the song as it is. Whether it came.
+ */
+export async function getGamesCopy(): Promise<boolean> {
+  const p = store.get().project;
+  if (!p?.origin) return false;
+  const { piece, creation } = p.origin;
+  await saveNow();
+  const s = store.get();
+  if (s.project?.id !== p.id) return false;
+  if (s.saveState !== 'saved') {
+    toast('This song couldn’t be saved first, so the game’s copy wasn’t brought in: try again', 'error', 8000);
+    return false;
+  }
+  try {
+    tookGamesCopy(await api.gamesCopy(p.id));
+    toast(`“${p.title}” is ${piece} as it is in ${creation}: Undo brings back what you had`, 'info', 8000);
+    return true;
+  } catch (err) {
+    toast(err instanceof Error ? err.message : String(err), 'error', 8000);
+    return false;
+  }
+}
+
+/**
+ * The host saved the open song as the game's copy of its piece (Get the game's copy, Keep the game's, holo
+ * pull or a coding agent's pull, here or on another device): taken here as one undo step, the song's
+ * history kept. With changes of its own the host doesn't have yet, it goes as a save from elsewhere does
+ * (saved on top, or asking which version to keep).
+ */
+export async function savedGamesCopy(project: string, revision: number): Promise<void> {
+  const s = store.get();
+  if (s.project?.id !== project || revision <= s.serverRevision) return;
+  if (s.saveState !== 'saved') return savedElsewhere(project, revision);
+  let song: Project;
+  try {
+    song = await api.project(project);
+  } catch {
+    return savedElsewhere(project, revision);
+  }
+  if (!tookGamesCopy(song)) await savedElsewhere(project, revision);
+}
+
+/**
+ * The game's copy, as the host saved it, in place of the open song as one undo step (its Undo goes back
+ * to the song as it was). False when it isn't for the song as it is here: another song, one it has
+ * already, or one with changes of this studio's not saved.
+ */
+function tookGamesCopy(song: Project): boolean {
+  const s = store.get();
+  const cur = s.project;
+  if (!cur || cur.id !== song.id || song.revision <= s.serverRevision || s.saveState !== 'saved') return false;
+  // (a ramp saved without its steps plays as written: its steps made quietly, saved with its next change)
+  const next = withTempoUpToDate(song);
+  savedAs(song.revision, song);
+  store.set({
+    project: next,
+    serverRevision: song.revision,
+    ...history.push(s, { project: cur, label: GAMES_COPY, at: Date.now() }),
+    saveState: 'saved',
+    selectedTrack: next.tracks.some((t) => t.id === s.selectedTrack) ? s.selectedTrack : (next.tracks[0]?.id ?? null),
+    selectedRegions: [],
+    selectedNotes: [],
+  });
+  changed(next);
+  userStep(GAMES_COPY);
+  return true;
 }
 
 /** "Keep both": the game's copy opens as a new song; this one stays as it is, not sent. */

@@ -3207,7 +3207,10 @@ const LINKED_GAME = {
   ],
 };
 
-/** A private game's song, and the game it's in (linked here, connected), for its Move to the bin. */
+/**
+ * A private game's song, and the game it's in (linked here, connected), for its Move to the bin: its piece
+ * changed in the game since the song had it (said under its name).
+ */
 const BIN_GAME = {
   id: 'exp_ui_bin',
   layout: 'private',
@@ -3227,6 +3230,7 @@ const BIN_GAME = {
       tracks: 12,
       edited: 3,
       project: 'prj_uicheckbin',
+      changed: true,
     },
   ],
 };
@@ -3400,6 +3404,8 @@ function views(page, layout, finger) {
         await press(head);
         const row = page.locator('.dialog.songs .song-row', { hasText: BIN_SONG.title });
         await row.scrollIntoViewIfNeeded();
+        if (!(await row.textContent())?.includes('changed in the game'))
+          throw new Error('a song whose piece changed in its game doesn’t say so');
         await press(row.locator('.song-more'));
         await press(page.getByRole('menuitem', { name: 'Move to the bin' }));
         await page.locator('.dialog.bin-song').waitFor();

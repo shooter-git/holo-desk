@@ -226,6 +226,10 @@ holds working copies:
    now). Opening one asks the link for it: its file, and the recordings it plays, which keep their ids
    (those the song has already aren't sent again). It becomes a song in the studio, which remembers the
    game by its id (two games of the same name, on two computers, never mix) and the file it came from.
+   A song already open in the studio opens as it is; when the game's file changed since the song had it,
+   *Songs* says "changed in the game" under it, and **Get the game's copy** (its ⋯, on the open song) brings
+   the game's version in its place as one undo step: **Undo** brings back what you had. **Keep the game's**,
+   when a Send asks which to keep, and `holo pull` with the song open are that same step.
 3. **Record, mix and master** it as any song.
 4. **Send** hands the song to the link, which writes it into the game's folder with the same writer as
    any Send (a private game's `.holo/`, committed there, "send theme, from *studio*"; a public game's
@@ -256,7 +260,8 @@ Or update the studio. A new game can start pinned that way: `holo init --for-stu
 
 - `holo link status` says how each link this computer holds stands; `holo unlink [URL]` removes it.
   In the studio, **Unlink** (Settings › Other devices › Linked music) revokes its token at once.
-- `holo links`, on any computer, lists the links of the studio `HOLO_URL` names; `holo creations` lists
+- `holo links`, on any computer, lists the links of the studio `HOLO_URL` names (the in-app agent sees
+  them too, with `song_status` `"links": true`, but can't approve or unlink one); `holo creations` lists
   their games beside those on the studio's disk; `holo pull`, `holo send` and `holo render` work the same
   for a linked game (`--id` picks one of two games of one name).
 - The link acts only on the folders it was given, by their id: it writes only what a Send writes (a

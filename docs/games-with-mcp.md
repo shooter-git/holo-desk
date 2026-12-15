@@ -130,7 +130,8 @@ creation_build   {}
   piece has recordings), pins the sample packs it plays, and commits it in `.holo/`: "send
   forest_explore, from Claude Code". If the game's copy changed since the song last had it (another
   studio sent a version, or a teammate's was pulled), it refuses and says so: `piece_pull` brings the
-  game's version into the studio, or `"force": true` keeps the studio's.
+  game's version into the studio (in a studio that has the song open, as one step its Undo takes back), or
+  `"force": true` keeps the studio's.
 - **`creation_build`** runs the game's own pinned engine, with the exact Node.js it pins, and writes
   `assets/music/forest_explore.wav` and `forest_explore.cues.json`: the same samples on any computer that
   has `.holo/`. If that Node.js isn't installed, it says how to install it; it builds with another only

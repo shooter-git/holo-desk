@@ -24,7 +24,7 @@ export type Parity =
 
 export const TOOL_PARITY: Readonly<Record<string, Parity>> = {
   // ---- the song ----
-  song_status: { commands: ['status'] },
+  song_status: { commands: ['status', 'links', 'creations'] },
   song_show: { commands: ['show'] },
   song_set: {
     commands: ['details', 'tempo', 'meter', 'key', 'warmth'],

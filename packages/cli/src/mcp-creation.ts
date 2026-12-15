@@ -657,10 +657,16 @@ export function creationTools(c: CreationContext): { tools: OwnTool[]; manifest:
       let text = bytes.toString('utf8');
       for (const [from, to] of Object.entries(renamed)) text = text.replaceAll(`"${from}"`, `"${to}"`);
       const song = { ...read(text), id, created };
+      // (the song it was open as becomes the game's copy: a studio with it open takes that as one undo step)
       if (existing || Object.keys(renamed).length)
         await c.get(`/api/projects/${id}`, {
           method: 'PUT',
-          body: JSON.stringify({ doc: song, baseRevision: existing ? null : revision, author: c.author() }),
+          body: JSON.stringify({
+            doc: song,
+            baseRevision: existing ? null : revision,
+            author: c.author(),
+            ...(existing ? { copy: true } : {}),
+          }),
         });
       await setLink(id, { creationId: creation.id, base: sha });
       c.pin(id);

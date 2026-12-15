@@ -346,21 +346,22 @@ export async function buildApp(
     return project ?? reply.code(404).send({ error: 'No such project' });
   });
 
-  app.put<{ Params: { id: string }; Body: { doc: unknown; baseRevision: number | null; author?: string } }>(
-    '/api/projects/:id',
-    async (req, reply) => {
-      const project = parseProject(req.body.doc);
-      if (project.id !== req.params.id) return reply.code(400).send({ error: 'The id does not match' });
-      // (a song in the bin stays there: a studio still on it would bring it back without its recordings)
-      if (store.binned(project.id))
-        return reply.code(410).send({ error: 'This song was moved to the bin', reason: 'binned' });
-      const saved = store.save(project, req.body.baseRevision ?? null, req.body.author ?? 'studio');
-      if (!saved) return reply.code(409).send({ error: 'Changed elsewhere', current: store.get(project.id) });
-      // other open studios with this song learn it changed
-      live.tell({ type: 'saved', project: saved.id, revision: saved.revision });
-      return { revision: saved.revision, modified: saved.modified };
-    },
-  );
+  app.put<{
+    Params: { id: string };
+    Body: { doc: unknown; baseRevision: number | null; author?: string; copy?: boolean };
+  }>('/api/projects/:id', async (req, reply) => {
+    const project = parseProject(req.body.doc);
+    if (project.id !== req.params.id) return reply.code(400).send({ error: 'The id does not match' });
+    // (a song in the bin stays there: a studio still on it would bring it back without its recordings)
+    if (store.binned(project.id))
+      return reply.code(410).send({ error: 'This song was moved to the bin', reason: 'binned' });
+    const saved = store.save(project, req.body.baseRevision ?? null, req.body.author ?? 'studio');
+    if (!saved) return reply.code(409).send({ error: 'Changed elsewhere', current: store.get(project.id) });
+    // other open studios with this song learn it changed (`copy`: to the game's copy of its piece, which
+    // one with it open takes as one undo step: holo mcp's piece_pull)
+    live.tell({ type: 'saved', project: saved.id, revision: saved.revision, ...(req.body.copy ? { copy: true } : {}) });
+    return { revision: saved.revision, modified: saved.modified };
+  });
 
   // sheet music on its way into songs: photographed or scanned pages, and their systems
   const scans = scanRoutes(app, {
@@ -1050,6 +1051,21 @@ export async function buildApp(
         }
       : null;
 
+  /**
+   * A piece as Songs lists it: the song it's open as (or null), and whether its file in the game changed
+   * since that song last had it (sent, or opened): Get the game's copy brings that in.
+   */
+  const listedPiece = <P extends { piece: string }>(
+    c: { name: string; id?: string | null },
+    p: P,
+    sha: () => string | null,
+  ) => {
+    const song = store.findByOrigin(c.name, p.piece, c.id);
+    const base = song ? store.creationLink(song.id).base : null;
+    const now = base ? sha() : null;
+    return { ...p, project: song?.id ?? null, ...(base && now && now !== base ? { changed: true } : {}) };
+  };
+
   app.get('/api/creations', async () => {
     const list = creations.list();
     const here = new Set(list.flatMap((c) => (c.id ? [c.id] : [])));
@@ -1058,7 +1074,7 @@ export async function buildApp(
         ...c,
         // an experience's songs build with its pinned engine: how that stands to the studio's
         engine: engineView(c.engine),
-        pieces: c.pieces.map((p) => ({ ...p, project: store.findByOrigin(c.name, p.piece, c.id)?.id ?? null })),
+        pieces: c.pieces.map((p) => listedPiece(c, p, () => creations.pieceSha(c.name, p.piece, c.id))),
       })),
       // and those linked computers offer (connected now or not), listed under their computer
       ...linked()
@@ -1075,10 +1091,7 @@ export async function buildApp(
           link: link.id,
           connected: live.linkConnected(link.id),
           engine: engineView(c.engine),
-          pieces: c.pieces.map(({ sha: _, ...p }) => ({
-            ...p,
-            project: store.findByOrigin(c.name, p.piece, c.id)?.id ?? null,
-          })),
+          pieces: c.pieces.map(({ sha, ...p }) => listedPiece(c, p, () => sha)),
         })),
     ];
   });
@@ -1362,39 +1375,62 @@ export async function buildApp(
   };
 
   /**
+   * The piece as it came from its creation, saved as a new song (`into` null) or in place of the song
+   * `into`, which from then on knows the piece's file as it came (`link`: what a Send checks the game's
+   * against). A song replaced so is told to the studios as the game's copy: one that has it open, with
+   * nothing of its own unsaved, takes it as one undo step, its history kept.
+   */
+  const keepPiece = (
+    incoming: Project,
+    into: string | null,
+    id: string,
+    author: string,
+    link: { creationId: string | null; base: string | null },
+  ): Project | null => {
+    if (into) {
+      const current = store.get(into) as Project;
+      const saved = store.save({ ...incoming, id: into, created: current.created }, null, author);
+      if (saved) store.linkCreation(saved.id, link);
+      live.tell({ type: 'saved', project: into, revision: saved?.revision ?? 0, copy: true });
+      return saved;
+    }
+    const saved = store.save({ ...incoming, id, revision: 0 }, null, author);
+    if (saved) store.linkCreation(saved.id, link);
+    return saved;
+  };
+
+  /**
    * A piece brought in from a linked computer: its link reads the file there and uploads the recordings
    * this song doesn't have (keeping their ids), and the song becomes the piece as it is in the game.
    */
-  const openLinked = async (
+  const bringLinked = async (
     where: Place & { kind: 'link' },
     piece: string,
-    mode: 'new' | 'replace' | undefined,
-    reply: FastifyReply,
-  ) => {
-    if (!NAME.test(piece)) return reply.code(400).send({ error: `"${piece}" isn't a piece's name` });
+    into: string | null,
+  ): Promise<{ status: number; body: unknown }> => {
+    if (!NAME.test(piece)) return { status: 400, body: { error: `"${piece}" isn't a piece's name` } };
     if (!live.linkConnected(where.link.id))
-      return reply
-        .code(409)
-        .send({ error: `${where.link.name} isn't connected: start holo link there to open ${where.title}'s songs` });
-    const existing = store.findByOrigin(where.name, piece, where.id);
-    const replace = !!existing && mode !== 'new';
-    const id = existing && replace ? existing.id : newId('prj');
+      return {
+        status: 409,
+        body: { error: `${where.link.name} isn't connected: start holo link there to open ${where.title}'s songs` },
+      };
+    const id = into ?? newId('prj');
     const job: PieceJob = {
       id: newId('get'),
       creation: where.name,
       creationId: where.id,
       piece,
       project: id,
-      have: replace ? await recordingShas(id) : {},
+      have: into ? await recordingShas(id) : {},
     };
     const r = await live.pieceGet(job, where.link.id);
     // (a new song's recordings that came, with nothing to keep them)
     const dropNew = () => {
-      if (!replace && !store.get(id)) rmSync(audioDir(id), { recursive: true, force: true });
+      if (!into && !store.get(id)) rmSync(audioDir(id), { recursive: true, force: true });
     };
     if (!r.ok) {
       dropNew();
-      return reply.code(502).send({ error: `${piece} couldn't be brought from ${where.link.name}: ${r.error}` });
+      return { status: 502, body: { error: `${piece} couldn't be brought from ${where.link.name}: ${r.error}` } };
     }
     let text = r.text;
     for (const [from, to] of Object.entries(r.renamed)) text = text.replaceAll(`"${from}"`, `"${to}"`);
@@ -1403,9 +1439,12 @@ export async function buildApp(
       incoming = parseProject(JSON.parse(text));
     } catch (err) {
       dropNew();
-      return reply.code(502).send({
-        error: `${piece} in ${where.title} isn't a song HO[LO] reads (${err instanceof Error ? err.message : String(err)})`,
-      });
+      return {
+        status: 502,
+        body: {
+          error: `${piece} in ${where.title} isn't a song HO[LO] reads (${err instanceof Error ? err.message : String(err)})`,
+        },
+      };
     }
     // marked with the game and the piece (the file says so, or it's said here)
     incoming.origin = {
@@ -1413,17 +1452,31 @@ export async function buildApp(
       creation: where.name,
       piece,
     };
-    const link = { creationId: where.id, base: r.sha };
-    if (existing && replace) {
-      const current = store.get(existing.id) as Project;
-      const saved = store.save({ ...incoming, id: existing.id, created: current.created }, null, where.name);
-      if (saved) store.linkCreation(saved.id, link);
-      live.tell({ type: 'saved', project: existing.id, revision: saved?.revision ?? 0 });
-      return saved;
+    return { status: 200, body: keepPiece(incoming, into, id, where.name, { creationId: where.id, base: r.sha }) };
+  };
+
+  /**
+   * A piece of a creation brought into the studio as it is there, its recordings with it: as a new song,
+   * or in place of the song `into` (a song of that piece's), wherever the creation is.
+   */
+  const bringPiece = async (
+    where: Place,
+    piece: string,
+    into: string | null,
+  ): Promise<{ status: number; body: unknown }> => {
+    if (where.kind === 'link') return bringLinked(where, piece, into);
+    const incoming = creations.read(where.name, piece, where.id);
+    const id = into ?? newId('prj');
+    // the piece's own audio files come in with it
+    for (const file of creations.audioFiles(where.name, piece, where.id)) {
+      const to = join(audioDir(id), basename(file));
+      if (existsSync(to)) continue;
+      mkdirSync(audioDir(id), { recursive: true });
+      copyFileSync(file, to);
     }
-    const saved = store.save({ ...incoming, id, revision: 0 }, null, where.name);
-    if (saved) store.linkCreation(saved.id, link);
-    return saved;
+    // the song from now on knows its creation by id, and the piece's file as it opened it
+    const link = { creationId: where.id, base: creations.pieceSha(where.name, piece, where.id) };
+    return { status: 200, body: keepPiece(incoming, into, id, where.name, link) };
   };
 
   /** Bring a piece in from its creation: a new project, or the linked one brought up to date. */
@@ -1432,38 +1485,27 @@ export async function buildApp(
     async (req, reply) => {
       const where = place(req.params.name, req.body?.id);
       if (!where) return nowhere(reply, req.params.name);
-      if (where.kind === 'link') return openLinked(where, req.params.piece, req.body?.mode, reply);
-      const incoming = creations.read(where.name, req.params.piece, where.id);
       const existing = store.findByOrigin(where.name, req.params.piece, where.id);
-      // the song from now on knows its creation by id, and the piece's file as it opened it
-      const link = {
-        creationId: where.id,
-        base: creations.pieceSha(where.name, req.params.piece, where.id),
-      };
-      // the piece's own audio files come in with it
-      const bringAudio = (id: string) => {
-        for (const file of creations.audioFiles(where.name, req.params.piece, where.id)) {
-          const to = join(audioDir(id), basename(file));
-          if (existsSync(to)) continue;
-          mkdirSync(audioDir(id), { recursive: true });
-          copyFileSync(file, to);
-        }
-      };
-      if (existing && req.body?.mode !== 'new') {
-        const current = store.get(existing.id) as Project;
-        bringAudio(existing.id);
-        const saved = store.save({ ...incoming, id: existing.id, created: current.created }, null, req.params.name);
-        if (saved) store.linkCreation(saved.id, link);
-        live.tell({ type: 'saved', project: existing.id, revision: saved?.revision ?? 0 });
-        return saved;
-      }
-      const id = newId('prj');
-      bringAudio(id);
-      const saved = store.save({ ...incoming, id, revision: 0 }, null, req.params.name);
-      if (saved) store.linkCreation(saved.id, link);
-      return saved;
+      const into = existing && req.body?.mode !== 'new' ? existing.id : null;
+      const r = await bringPiece(where, req.params.piece, into);
+      return reply.code(r.status).send(r.body);
     },
   );
+
+  /**
+   * The game's copy of a song's piece, in place of the song: the piece as it is in its creation now (on
+   * this computer's disk, or through its link), its recordings brought in (Get the game's copy, and Keep
+   * the game's). A studio with the song open takes it as one undo step.
+   */
+  app.post<{ Params: { id: string } }>('/api/projects/:id/creation/copy', async (req, reply) => {
+    const project = store.get(req.params.id);
+    if (!project) return reply.code(404).send({ error: 'No such project' });
+    if (!project.origin) return reply.code(400).send({ error: 'This song did not come from a creation' });
+    const where = placeOfSong(project);
+    if (!where) return nowhere(reply, project.origin.creation);
+    const r = await bringPiece(where, project.origin.piece, project.id);
+    return reply.code(r.status).send(r.body);
+  });
 
   /**
    * Send a song back to the creation it came from; or, given an experience (`creation`, and its `id`

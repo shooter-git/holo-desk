@@ -1324,6 +1324,51 @@ describe('the conversation', () => {
 });
 
 describe('reading', () => {
+  it('lists the computers linked to the studio when asked, read only', async () => {
+    // not asked: not looked up
+    const plain = setup();
+    await call(plain, 'song_status', {});
+    expect(plain.calls.some((c) => c.method === 'links')).toBe(false);
+    const none = await call(setup(), 'song_status', { links: true });
+    expect(none.text).toContain('No computer is linked to this studio');
+    const api = setup({
+      links: [
+        {
+          id: 'lnk_1',
+          name: 'game-laptop',
+          connected: true,
+          seen: 1,
+          creations: [
+            {
+              id: 'exp_1',
+              name: 'moon-garden',
+              title: 'Moon Garden',
+              layout: 'private',
+              pieces: ['title-theme', 'storm'],
+            },
+          ],
+          lastSend: { piece: 'storm', creation: 'Moon Garden', at: 1, commit: null },
+        },
+        {
+          id: 'lnk_2',
+          name: 'old-desktop',
+          connected: false,
+          seen: null,
+          creations: [{ id: 'exp_2', name: 'tide', title: 'Tide Pools', layout: 'public', pieces: [] }],
+          lastSend: null,
+        },
+      ],
+    });
+    const r = await call(api, 'song_status', { links: true });
+    expect(r.text).toContain('approving and unlinking them are the user’s, in Settings › Other devices');
+    expect(r.text).toContain(
+      '- game-laptop, connected: "Moon Garden" (moon-garden, private music; 2 pieces: title-theme, storm); last Send: storm into "Moon Garden"',
+    );
+    expect(r.text).toMatch(/- old-desktop, not connected \(.*\): "Tide Pools" \(tide, public music; no pieces yet\)/);
+    // the agent can only look: nothing it could call approves or removes one
+    expect(TOOLS.flatMap((t) => t.args.map((a) => a.name))).not.toContain('unlink');
+  });
+
   it('shows where the user is', async () => {
     const api = setup({
       state: {

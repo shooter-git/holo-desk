@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { formatPinnedPacks, sha256, studioEngine } from '@holo/music';
@@ -282,5 +282,67 @@ describe('a private experience’s song moved to the bin', () => {
     expect(old.got('music-remove')).toEqual([]);
     expect((await json('GET', `/api/projects/${id}`)).status).toBe(200);
     old.close();
+  });
+});
+
+describe('the game’s copy of a song’s piece, on the host’s disk', () => {
+  it('comes in place of the song (Get the game’s copy, holo pull), told to studios as the game’s copy', async () => {
+    const sessions = join(creations, 'harbour/.holo/sessions');
+    const file = join(sessions, 'swell.holo.json');
+    const piece = (title: string) =>
+      JSON.stringify({
+        ...newProject(title),
+        origin: { creation: 'harbour', piece: 'swell', exportedAt: '2026-12-15T00:00:00.000Z' },
+      });
+    writeFileSync(file, piece('Swell'));
+    // a recording of the piece's, beside it
+    mkdirSync(join(sessions, 'swell.audio'), { recursive: true });
+    writeFileSync(join(sessions, 'swell.audio/aud_swell1.wav'), 'RIFF-swell');
+    const opened = await json<{ id: string; revision: number }>('POST', '/api/creations/harbour/pieces/swell/open', {
+      mode: 'new',
+    });
+    const id = opened.body.id;
+    const listed = async () =>
+      (
+        await json<{ id?: string; pieces: { piece: string; project: string | null; changed?: boolean }[] }[]>(
+          'GET',
+          '/api/creations',
+        )
+      ).body
+        .find((c) => c.id === 'exp_harbour')
+        ?.pieces.find((p) => p.piece === 'swell');
+    expect(await listed()).toMatchObject({ project: id });
+    expect((await listed())?.changed).toBeUndefined();
+    // changed in the game since (its coding agent, a pull): Songs says so
+    writeFileSync(file, piece('Swell, as the game has it'));
+    expect(await listed()).toMatchObject({ project: id, changed: true });
+    // a studio with the song open hears the game's copy came in its place (and takes it as one undo step)
+    const studioWs = new FakeSocket();
+    built.services.live.attach(studioWs as unknown as Parameters<typeof built.services.live.attach>[0]);
+    studioWs.say({ type: 'hello', role: 'editor', name: 'studio' });
+    studioWs.say({
+      type: 'state',
+      state: { project: id, revision: 0, selection: { track: null, regions: [], notes: 0 } },
+    });
+    const got = await json<{ id: string; title: string; revision: number }>(
+      'POST',
+      `/api/projects/${id}/creation/copy`,
+    );
+    expect(got.status).toBe(200);
+    expect(got.body).toMatchObject({ id, title: 'Swell, as the game has it' });
+    expect(got.body.revision).toBeGreaterThan(opened.body.revision);
+    expect(studioWs.got('saved').at(-1)).toMatchObject({ project: id, revision: got.body.revision, copy: true });
+    expect(built.services.store.creationLink(id).base).toBe(sha256(readFileSync(file)));
+    expect((await listed())?.changed).toBeUndefined();
+    expect(readFileSync(join(work, 'data/audio', id, 'aud_swell1.wav'), 'utf8')).toBe('RIFF-swell');
+    // holo pull (the piece opened again, in place of its song): the same
+    writeFileSync(file, piece('Swell, pulled'));
+    const pulled = await json<{ id: string; revision: number }>('POST', '/api/creations/harbour/pieces/swell/open', {});
+    expect(pulled.body.id).toBe(id);
+    expect(studioWs.got('saved').at(-1)).toMatchObject({ project: id, revision: pulled.body.revision, copy: true });
+    // a song of no creation has none
+    const own = await json<{ id: string }>('POST', '/api/projects', { title: 'Mine' });
+    expect((await json('POST', `/api/projects/${own.body.id}/creation/copy`)).status).toBe(400);
+    studioWs.close();
   });
 });

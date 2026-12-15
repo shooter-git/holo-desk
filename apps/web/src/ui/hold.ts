@@ -32,12 +32,21 @@ export interface Hold {
   context(e: MenuAsk, menu: OpenAt): void;
   /** Whether the press last begun opened the menu: what ends it (a click, a drag's end) isn't the control's. */
   readonly opened: boolean;
+  /**
+   * The finger now down is the control's (a fader or a knob it has moved, or one held as the song
+   * plays: riding it): no menu for it, from the timer or from the browser's contextmenu.
+   */
+  keep(): void;
   /** Stop waiting on a finger: the control has gone. */
   cancel(): void;
 }
 
 export function createHold(): Hold {
   let opened = false;
+  /** The finger now down was kept by the control (keep()); a press after it starts afresh. */
+  let kept = false;
+  /** Whether the press last begun is a finger's. */
+  let finger = false;
   /** Ends the wait on the finger now down, if there is one. */
   let letGo: (() => void) | null = null;
   return {
@@ -47,7 +56,9 @@ export function createHold(): Hold {
     down(e, menu) {
       letGo?.();
       opened = false;
-      if (e.pointerType !== 'touch') return;
+      kept = false;
+      finger = e.pointerType === 'touch';
+      if (!finger) return;
       const { pointerId: id, clientX: x, clientY: y } = e;
       const timer = window.setTimeout(() => {
         letGo?.();
@@ -73,8 +84,23 @@ export function createHold(): Hold {
       window.addEventListener('pointerup', end);
       window.addEventListener('pointercancel', end);
     },
+    keep() {
+      if (!finger || opened || kept) return;
+      letGo?.();
+      kept = true;
+      // (until the finger lifts: a menu asked for after that, a key's or a click's, is a menu)
+      const lift = () => {
+        kept = false;
+        window.removeEventListener('pointerup', lift);
+        window.removeEventListener('pointercancel', lift);
+      };
+      window.addEventListener('pointerup', lift);
+      window.addEventListener('pointercancel', lift);
+    },
     context(e, menu) {
       e.preventDefault();
+      // a finger the control kept (a fader being ridden): the browser's held-finger menu isn't wanted
+      if (kept) return;
       // the timer got there first: the menu is open already
       if (opened) return;
       // raised for a finger still down: this is its menu, and the timer has nothing left to open

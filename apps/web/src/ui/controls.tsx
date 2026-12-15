@@ -13,6 +13,7 @@ import {
   useState,
 } from 'react';
 import type { LearnTarget } from '../app/midi-learn.ts';
+import { store } from '../app/store.ts';
 import { engine } from '../audio/engine.ts';
 import { dbToFader, faderToDb } from './fader-law.ts';
 import { prepare, useFrame, useSize } from './frame.ts';
@@ -271,6 +272,8 @@ export function Knob({
       }
       onPointerDown={(e) => {
         if (menu) hold.down(e, menu);
+        // (a finger on a knob as the song plays is riding it: no menu)
+        if (menu && store.get().playing) hold.keep();
         if (e.button !== 0) return;
         burst.flush();
         unit.current = toUnit(def, value);
@@ -288,6 +291,8 @@ export function Knob({
             const by = upDown ? -rise(dy) : side ? rise(dx) : dx - dy;
             if (by === 0) return;
             const speed = ev.shiftKey ? 0.0015 : 0.006;
+            // (moved, it's the knob's: a pause later in the same touch opens nothing)
+            hold.keep();
             unit.current = clamp01(unit.current + by * speed);
             let v = fromUnit(def, unit.current);
             if (detent !== undefined && Math.abs(v - def.default) <= detent) v = def.default;
@@ -805,6 +810,8 @@ export function Fader({
       }
       onPointerDown={(e) => {
         if (menu) hold.down(e, menu);
+        // (a finger on a fader as the song plays is riding it: no menu)
+        if (menu && store.get().playing) hold.keep();
         if (e.button !== 0) return;
         burst.flush();
         p.current = dbToFader(db);
@@ -821,6 +828,8 @@ export function Fader({
             // (on its side, a move to the right is a move up)
             const by = horizontal ? (side ? -rise(dx) : -dx) : upDown ? rise(dy) : dy;
             if (by === 0) return;
+            // (moved, it's the fader's: a pause later in the same touch opens nothing)
+            hold.keep();
             p.current = Math.max(0, Math.min(1, p.current - by / travel / (ev.shiftKey ? 6 : 1)));
             const v = faderToDb(p.current);
             onChange(v > -0.25 && v < 0.25 ? 0 : Math.round(v * 10) / 10);

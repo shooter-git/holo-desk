@@ -11,8 +11,8 @@ import {
   laneValueNow,
   MODE_LETTER,
   MODE_WORDS,
-  nextMode,
-  setTrackMode,
+  pressedMode,
+  pressTrackMode,
   type TrackMode,
   trackMode,
   useAutoVersion,
@@ -34,7 +34,8 @@ export function useTrackMode(track: Track | undefined): TrackMode {
  */
 export function AutoChip({ track, label }: { track: Track; label?: string }) {
   const mode = useTrackMode(track);
-  const title = `Automation, ${MODE_WORDS[mode]}. Press for ${MODE_WORDS[nextMode(mode)].split(':')[0]}`;
+  const song = useApp((s) => s.project?.id ?? '');
+  const title = `Automation, ${MODE_WORDS[mode]}. Press for ${MODE_WORDS[pressedMode(song, mode)].split(':')[0]}`;
   return (
     <button
       type="button"
@@ -42,7 +43,7 @@ export function AutoChip({ track, label }: { track: Track; label?: string }) {
       title={title}
       aria-label={`${label ?? track.name} automation: ${MODE_WORDS[mode].split(':')[0]}`}
       disabled={!!track.inactive}
-      onClick={() => setTrackMode(track.id, nextMode(mode), apply)}
+      onClick={() => pressTrackMode(track.id, mode, apply)}
     >
       {/* (Read is the A of automation: an R beside the record-arm's would read as that) */}
       {mode === 'read' ? 'A' : MODE_LETTER[mode]}

@@ -41,5 +41,9 @@ describe('a switch before the folder', () => {
     const r = holo('update-engine', '--older', empty);
     expect(r.code, r.out).toBe(1);
     expect(r.out).toContain(empty);
+    // a song's id after --from-game is the song, not the switch's value (no studio answers here)
+    const bin = holo('bin', '--from-game', 'prj_nosuchsong', '--confirm');
+    expect(bin.code, bin.out).toBe(1);
+    expect(bin.out).not.toContain('holo bin SONG');
   }, 60_000);
 });

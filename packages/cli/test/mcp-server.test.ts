@@ -11,7 +11,9 @@ import { join } from 'node:path';
 import { createServer, type Message, PROTOCOL_VERSIONS } from '@holo/agent';
 import { applyOps, describeProject, newProject, newRegion, newTrack, type Op, type Project } from '@holo/session';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { type Creation, creationAt, holoMcp, type McpOptions } from '../src/mcp.ts';
+import { TERMINAL_WORDS } from '../../../apps/server/src/agent/measure/terminal.ts';
+import { type Creation, creationAt, holoMcp, type McpOptions, mcpWords } from '../src/mcp.ts';
+import { newSongWords } from '../src/mcp-creation.ts';
 
 const BAR = 3840;
 
@@ -30,7 +32,7 @@ const songs = new Map<string, Song>();
 const seen: { method: string; path: string; body: unknown }[] = [];
 let studio = true;
 let open: string | null = null;
-/** What measuring answers, a call at a time (the last one again after). */
+/** What measuring answers, a call at a time (the last one again after); a string is a refusal. */
 let measuring: unknown[] = [];
 /** How many times a stems job is asked about before it's done. */
 let stemPolls = 0;
@@ -156,6 +158,8 @@ beforeAll(async () => {
         }
         if (rest === '/measure' || rest.startsWith('/measure/')) {
           const answer = measuring.length > 1 ? measuring.shift() : measuring[0];
+          // (a refusal, as HO[LO] words it for the command line)
+          if (typeof answer === 'string') return send(400, { error: answer });
           return send(200, answer);
         }
         if (method === 'POST' && rest === '/bounces/host') return send(200, { id: 'bnc_1' });
@@ -574,6 +578,46 @@ describe('holo mcp: a long call', () => {
     expect((await c.tool('measure', { what: 'mix' })).content[0]?.text).toContain('Integrated -14.2 LUFS');
   });
 
+  it('gives a call the app cancelled no answer, while its work carries on', async () => {
+    measuring = [still(0.2), still(0.4), still(0.6), { done: true, task: 'msr_1', result: mix }];
+    const c = client({ song: 'prj_mine' });
+    const call = c.server.handle(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 'c1',
+        method: 'tools/call',
+        params: { name: 'measure', arguments: { what: 'mix' }, _meta: { progressToken: 'p9' } },
+      }),
+    );
+    // (Codex sends this when its own timeout ends the call)
+    expect(
+      await c.server.handle(
+        JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 'c1' } }),
+      ),
+    ).toBeNull();
+    expect(await call).toBeNull();
+    expect(c.notes).toEqual([]);
+    expect(seen.filter((s) => s.path.includes('/measure')).length).toBe(4);
+    // a call after it is answered as ever
+    measuring = [{ done: true, task: 'msr_1', result: mix }];
+    expect((await c.tool('measure', { what: 'mix' })).content[0]?.text).toContain('Integrated -14.2 LUFS');
+  });
+
+  it("says measuring's refusals in the tools' words, not the command line's", async () => {
+    for (const words of Object.values(TERMINAL_WORDS)) {
+      const said = mcpWords(words);
+      expect(said, words).not.toMatch(/--[a-z]/);
+      expect(said, words).not.toContain('holo finish');
+    }
+    measuring = [TERMINAL_WORDS.noFinish];
+    const c = client({ song: 'prj_mine' });
+    const r = await c.tool('measure', { what: 'mix', source: 'finished' });
+    expect(r.isError).toBe(true);
+    expect(r.content[0]?.text).toBe(
+      'The song has no finish, so its bounces are the mix as it plays: leave "source" out, or set a finish first (finish_master)',
+    );
+  });
+
   it('makes the stems on the host, following them, and a call again waits for the same ones', async () => {
     const c = client({ song: 'prj_mine', shortWaitMs: 0 });
     const first = await c.say('stems');
@@ -598,6 +642,23 @@ describe('holo mcp: a long call', () => {
 });
 
 // ---- resources ----
+
+describe('holo mcp: a new song', () => {
+  it("says what a new song has, as the studio's New makes it", async () => {
+    const tools = ((await client().ask('tools/list')).result as { tools: { name: string; description: string }[] })
+      .tools;
+    const said = tools.find((t) => t.name === 'song_new')?.description ?? '';
+    expect(said).toContain(`It starts as the studio's New makes one: ${newSongWords()}.`);
+    const fresh = newProject('');
+    expect(newSongWords()).toContain(`${fresh.tracks[0]?.name} (synth:`);
+    expect(said).not.toContain('starts empty');
+    const game = client({ creation: experience('fresh-song') });
+    const theirs = ((await game.ask('tools/list')).result as { tools: { name: string; description: string }[] }).tools;
+    expect(theirs.find((t) => t.name === 'piece_new')?.description).toContain(
+      `It starts as the studio's New makes one: ${newSongWords()}.`,
+    );
+  });
+});
 
 describe('holo mcp: resources', () => {
   it('lists the templates, and reads a song’s summary and score', async () => {
@@ -643,6 +704,8 @@ describe('holo mcp: who a change is by', () => {
     expect(await change({}, { name: 'claude-code', version: '2.1.0' })).toBe('Claude Code');
     expect(await change({}, { name: 'codex-mcp-client', version: '0.60.0' })).toBe('Codex');
     expect(await change({}, { name: 'cursor-vscode', version: '1.0.0' })).toBe('Cursor');
+    // (as Antigravity 1.5.30 says it: no title)
+    expect(await change({}, { name: 'antigravity-client', version: 'v1.0.0' })).toBe('Antigravity');
     expect(await change({}, { name: 'my-app', title: 'My\nApp', version: '1' })).toBe('My App');
     expect(await change({}, { name: 'local-model-chat' })).toBe('local-model-chat');
     expect(await change({})).toBe('AI');

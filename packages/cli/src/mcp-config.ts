@@ -1,5 +1,5 @@
 /**
- * `holo mcp --print-config claude|codex|cursor|desktop`: what to add to an app for it to start
+ * `holo mcp --print-config claude|codex|cursor|antigravity|desktop`: what to add to an app for it to start
  * `holo mcp`. HO[LO] prints it and never writes it: no file of Claude Code's, Codex's, Cursor's or
  * Claude Desktop's is touched (the rule the in-app agent's harnesses follow too).
  *
@@ -14,7 +14,7 @@ import { homedir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { GROUP_MOST, type ToolChoice } from './mcp-tools.ts';
 
-export const CLIENTS = ['claude', 'codex', 'cursor', 'desktop'] as const;
+export const CLIENTS = ['claude', 'codex', 'cursor', 'antigravity', 'desktop'] as const;
 export type Client = (typeof CLIENTS)[number];
 
 export interface ConfigOptions {
@@ -52,6 +52,20 @@ export const FROM_ENV = {
 
 /** How long Codex waits for a tool, in seconds: a long call waits up to 3 minutes for its job (mcp.ts). */
 const CODEX_TOOL_TIMEOUT = 240;
+/**
+ * Codex's approval for the server's tools: "approve" runs them without asking each time, as HO[LO]'s own
+ * Codex harness does. Without it `codex exec`, which has no one to ask, refuses every call ("requires
+ * approval, but approval policy is never"). Codex takes auto, prompt, writes or approve.
+ */
+const CODEX_APPROVAL = 'approve';
+/** How long Antigravity waits for a tool (its `timeoutSeconds`), as Codex's. */
+const AGY_TIMEOUT = CODEX_TOOL_TIMEOUT;
+/**
+ * The permission that lets Antigravity call the server's tools without asking (its settings'
+ * permissions.allow), as HO[LO]'s own Antigravity harness gives a run. Without it, `agy -p` refuses every
+ * call ("headless mode cannot prompt").
+ */
+const AGY_ALLOW = 'mcp(holo/*)';
 
 /** The `holo` command on this PATH, or null. */
 export function holoOnPath(env: NodeJS.ProcessEnv = process.env, platform = process.platform): string | null {
@@ -112,6 +126,11 @@ export function printConfig(o: ConfigOptions): string {
   };
   // a private config names the address you use now; a shared one names none
   const url = !shared && o.url ? o.url : undefined;
+  // (what letting an app call the tools unasked means, said where it's set)
+  const reach =
+    o.creation !== undefined && !o.allSongs
+      ? "they reach only this project's songs, and files only in its folder"
+      : 'they reach your songs in HO[LO]';
   const lines: string[] = [];
   const capLine = () => {
     if (!cap) return;
@@ -162,6 +181,9 @@ export function printConfig(o: ConfigOptions): string {
         `args = ${tomlArray(args())}`,
         ...(shared ? ['env_vars = ["HOLO_URL"]'] : url ? [`env = { HOLO_URL = ${tomlString(url)} }`] : []),
         `tool_timeout_sec = ${CODEX_TOOL_TIMEOUT}`,
+        `# Codex calls holo's tools without asking before each one (${reach}).`,
+        "# Without this line it asks each time, and codex exec, which can't ask, refuses them.",
+        `default_tools_approval_mode = ${tomlString(CODEX_APPROVAL)}`,
       ].join('\n');
       if (shared) {
         lines.push(
@@ -186,7 +208,7 @@ export function printConfig(o: ConfigOptions): string {
         '',
         server,
         '',
-        `Or run \`${command.map((w) => shellWord(w, platform)).join(' ')}\`, then add tool_timeout_sec = ${CODEX_TOOL_TIMEOUT} under [mcp_servers.holo]: a long call (stems, a freeze, measuring) waits for its result.`,
+        `Or run \`${command.map((w) => shellWord(w, platform)).join(' ')}\`, then add tool_timeout_sec = ${CODEX_TOOL_TIMEOUT} and default_tools_approval_mode = ${tomlString(CODEX_APPROVAL)} under [mcp_servers.holo]: a long call (stems, a freeze, measuring) waits for its result, and Codex calls holo's tools without asking before each one.`,
       );
       if (o.creation !== undefined)
         lines.push('', 'Codex starts it in every folder you work in: name it holo-<project> for a second project.');
@@ -225,6 +247,50 @@ export function printConfig(o: ConfigOptions): string {
           server,
         );
       capLine();
+      break;
+    }
+
+    case 'antigravity': {
+      // (a shared file's folder is "." : Antigravity starts holo in the project's folder)
+      const server = (env?: Record<string, string>) =>
+        json({
+          mcpServers: { holo: { command: 'holo', args: args(), ...(env ? { env } : {}), timeoutSeconds: AGY_TIMEOUT } },
+        });
+      const allow = [
+        '',
+        `To let it call holo's tools without asking before each one (${reach}), add "${AGY_ALLOW}" to "permissions" › "allow" in your own ~/.gemini/antigravity-cli/settings.json:`,
+        '',
+        json({ permissions: { allow: [AGY_ALLOW] } }),
+        '',
+        "Without it, it asks each time, and agy -p, which can't ask, refuses them.",
+      ];
+      if (shared) {
+        lines.push(
+          "Antigravity, shared with the project: .agents/mcp_config.json, committed with it. It names no address: holo is started with each person's own environment, their HOLO_URL with it (HO[LO] on their own computer when it isn't set).",
+          '',
+          server(),
+          ...allow,
+        );
+        break;
+      }
+      const command = [
+        'agy',
+        'mcp',
+        'add',
+        ...(url ? ['--env', `HOLO_URL=${url}`] : []),
+        'holo',
+        '--',
+        'holo',
+        ...args(),
+      ];
+      lines.push(
+        'Antigravity (agy), in your own ~/.gemini/config/mcp_config.json (for you only; nothing is written into the project):',
+        '',
+        server(url ? { HOLO_URL: url } : undefined),
+        '',
+        `Or run \`${command.map((w) => shellWord(w, platform)).join(' ')}\`, then add "timeoutSeconds": ${AGY_TIMEOUT} to its entry there: a long call (stems, a freeze, measuring) waits for its result.`,
+        ...allow,
+      );
       break;
     }
 

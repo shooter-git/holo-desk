@@ -27,7 +27,7 @@ describe('holo mcp --print-config', () => {
     expect(there).toContain(`claude mcp add --env HOLO_URL=${URL} --scope local holo -- holo mcp --creation`);
   });
 
-  it('gives Codex its own config, with time for a long call', () => {
+  it('gives Codex its own config, with time for a long call, its calls approved and what that means', () => {
     const text = printConfig({ ...common, client: 'codex', creation: 'my game', url: URL, platform: 'linux' });
     expect(text).toContain(
       [
@@ -36,10 +36,18 @@ describe('holo mcp --print-config', () => {
         `args = ["mcp", "--creation", ${JSON.stringify(game)}]`,
         `env = { HOLO_URL = "${URL}" }`,
         'tool_timeout_sec = 240',
+        "# Codex calls holo's tools without asking before each one (they reach only this project's songs, and files only in its folder).",
+        "# Without this line it asks each time, and codex exec, which can't ask, refuses them.",
+        'default_tools_approval_mode = "approve"',
       ].join('\n'),
     );
     expect(text).toContain('your own ~/.codex/config.toml');
     expect(text).toContain(`codex mcp add holo --env HOLO_URL=${URL} -- holo mcp --creation '${game}'`);
+    expect(text).toContain('then add tool_timeout_sec = 240 and default_tools_approval_mode = "approve"');
+    // without a creation, the comment says they reach your songs
+    const songs = printConfig({ ...common, client: 'codex', platform: 'linux' });
+    expect(songs).toContain('(they reach your songs in HO[LO]).\n');
+    expect(songs).toContain('default_tools_approval_mode = "approve"');
   });
 
   it('gives Cursor a file kept out of the commits, with a group of tools under its cap', () => {
@@ -53,6 +61,28 @@ describe('holo mcp --print-config', () => {
     const mix = printConfig({ ...common, client: 'cursor', tools: 'mix', platform: 'linux' });
     expect(mix).toContain('/h/me/.cursor/mcp.json');
     expect(mix).toContain('"mix"');
+  });
+
+  it('gives Antigravity its own MCP config, with time for a long call, and the permission its calls need', () => {
+    const text = printConfig({ ...common, client: 'antigravity', creation: 'my game', url: URL, platform: 'linux' });
+    expect(text).toContain('your own ~/.gemini/config/mcp_config.json');
+    const configs = text
+      .split('\n\n')
+      .filter((b) => b.startsWith('{'))
+      .map((b) => JSON.parse(b));
+    expect(configs[0]).toEqual({
+      mcpServers: {
+        holo: { command: 'holo', args: ['mcp', '--creation', game], env: { HOLO_URL: URL }, timeoutSeconds: 240 },
+      },
+    });
+    expect(text).toContain(`agy mcp add --env HOLO_URL=${URL} holo -- holo mcp --creation '${game}'`);
+    expect(text).toContain('then add "timeoutSeconds": 240 to its entry there');
+    // its calls allowed, in its settings, and what that means
+    expect(configs[1]).toEqual({ permissions: { allow: ['mcp(holo/*)'] } });
+    expect(text).toContain(
+      `To let it call holo's tools without asking before each one (they reach only this project's songs, and files only in its folder), add "mcp(holo/*)" to "permissions" › "allow" in your own ~/.gemini/antigravity-cli/settings.json:`,
+    );
+    expect(text).toContain("agy -p, which can't ask, refuses them");
   });
 
   it('gives Claude Desktop its config file, with holo by its full path and its Node.js', () => {
@@ -97,11 +127,18 @@ describe('holo mcp --print-config', () => {
     expect(claude).toContain('.mcp.json');
     const codex = printConfig({ ...common, client: 'codex', creation: 'my game', url: URL, shared: true });
     expect(codex).toContain('args = ["mcp", "--creation", "."]\nenv_vars = ["HOLO_URL"]');
+    expect(codex).toContain('default_tools_approval_mode = "approve"');
     expect(codex).toContain('.codex/config.toml');
     const cursor = printConfig({ ...common, client: 'cursor', creation: 'my game', url: URL, shared: true });
     expect(cursor).toContain(`"${FROM_ENV.cursorFolder}"`);
     expect(cursor).toContain(`"HOLO_URL": "${FROM_ENV.cursor}"`);
-    for (const text of [claude, codex, cursor]) {
+    // Antigravity starts holo in the project's folder, with each person's own environment
+    const agy = printConfig({ ...common, client: 'antigravity', creation: 'my game', url: URL, shared: true });
+    expect(agy).toContain('.agents/mcp_config.json');
+    expect(JSON.parse(agy.slice(agy.indexOf('{'), agy.indexOf('\n}\n') + 2))).toEqual({
+      mcpServers: { holo: { command: 'holo', args: ['mcp', '--creation', '.'], timeoutSeconds: 240 } },
+    });
+    for (const text of [claude, codex, cursor, agy]) {
       expect(text).not.toContain(URL);
       expect(text).not.toContain(work);
       expect(text).not.toContain('/h/me');
@@ -148,7 +185,7 @@ describe('holo mcp writes no app’s config', () => {
     // what it refuses, it says why
     const none = await run(['mcp', '--print-config', 'emacs'], env, game);
     expect(none.code).toBe(1);
-    expect(none.err).toContain('--print-config takes claude, codex, cursor, desktop');
+    expect(none.err).toContain('--print-config takes claude, codex, cursor, antigravity, desktop');
     const notOne = await run(['mcp', '--print-config', 'claude', '--creation', work], env, game);
     expect(notOne.err).toContain('has no holo.creation.json');
     expect(readdirSync(home)).toEqual([]);

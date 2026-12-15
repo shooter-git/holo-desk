@@ -1,6 +1,6 @@
 # A game's music, made with a coding agent and HO[LO]
 
-You're making a game in its own repository with a coding agent: Claude Code, Codex or Cursor. Its music
+You're making a game in its own repository with a coding agent: Claude Code, Codex, Cursor or Antigravity. Its music
 is made in HO[LO]. Through `holo mcp`, the coding agent can do all of this without leaving the game's
 repository:
 
@@ -71,14 +71,49 @@ Codex, `holo mcp --print-config codex --creation .` prints the lines for your ow
 command = "holo"
 args = ["mcp", "--creation", "/path/to/lantern-run"]
 tool_timeout_sec = 240
+# Codex calls holo's tools without asking before each one (they reach only this project's songs, and files only in its folder).
+# Without this line it asks each time, and codex exec, which can't ask, refuses them.
+default_tools_approval_mode = "approve"
 ```
+
+`tool_timeout_sec` gives a long call (a build, a measurement) time to finish. `default_tools_approval_mode`
+lets Codex call HO[LO]'s tools without asking you before each one, as HO[LO]'s own Codex harness does:
+with `--creation`, they reach only the game's songs and files in its folder. Leave the line out to be
+asked each time; `codex exec`, which has no one to ask, then refuses every call.
+
+For Antigravity, `holo mcp --print-config antigravity --creation .` prints the server for your own
+`~/.gemini/config/mcp_config.json` (or an `agy mcp add` command), with `"timeoutSeconds": 240` for the
+long calls:
+
+```json
+{
+  "mcpServers": {
+    "holo": {
+      "command": "holo",
+      "args": ["mcp", "--creation", "/path/to/lantern-run"],
+      "timeoutSeconds": 240
+    }
+  }
+}
+```
+
+and the permission that lets it call HO[LO]'s tools without asking you before each one, for your own
+`~/.gemini/antigravity-cli/settings.json`: `{"permissions": {"allow": ["mcp(holo/*)"]}}`. With
+`--creation`, they reach only the game's songs and files in its folder. Without it, Antigravity asks each
+time, and `agy -p`, which can't ask, refuses every call. Antigravity reads each tool's description when
+it first needs the tool, so HO[LO]'s whole list costs it little up front. In `agy -p`, a built-in tool
+it would have to ask about (a shell command, a file written) ends the run without an answer: deny those
+in the same settings (`"deny": ["command(*)", "write_file(*)"]`) and it carries on with HO[LO]'s.
 
 For HO[LO] on another computer, set `HOLO_URL` before printing: it goes in that private configuration,
 never in the game. A team that wants a shared project file uses `--shared`: the file refers to each
 person's own `HOLO_URL` and names no address.
 
 From then on, the agent's HO[LO] tools reach only Lantern Run's songs, and files only in its folder. Your
-other songs, and other games', stay out of reach of an agent that also reads the web.
+other songs, and other games', stay out of reach of an agent that also reads the web. That limit is on
+HO[LO]'s tools only: the app's own tools (reading files, running commands) reach whatever that app allows
+them, so set those in the app itself. Antigravity, for one, reads HO[LO]'s tool descriptions with its own
+file reading, which then has to stay on.
 
 ## 2. Ask for music
 
@@ -134,7 +169,7 @@ creation_build   {}
   `"force": true` keeps the studio's.
 - **`creation_build`** runs the game's own pinned engine, with the exact Node.js it pins, and writes
   `assets/music/forest_explore.wav` and `forest_explore.cues.json`: the same samples on any computer that
-  has `.holo/`. If that Node.js isn't installed, it says how to install it; it builds with another only
+  has `.holo/`. Its answer lists the files it wrote. If that Node.js isn't installed, it says how to install it; it builds with another only
   when asked to (`"any_node": true`).
 - **`creation_check`** says what would let the private sources out (and what the pinned engine plays
   differently from the studio). Run it before pushing the game.

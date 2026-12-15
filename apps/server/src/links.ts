@@ -309,14 +309,17 @@ function readLast(json: string | null): LastSend | null {
   }
 }
 
-/** A link as Settings lists it. */
+/**
+ * A link as Settings lists it (and the agent, and `holo links`): its computer, whether it's connected, the
+ * games it offers (as it last offered them: the pieces each has), and its last Send.
+ */
 export interface LinkView {
   id: string;
   name: string;
   added: number;
   seen: number | null;
   connected: boolean;
-  creations: { id: string; name: string; title: string; layout: 'public' | 'private' }[];
+  creations: { id: string; name: string; title: string; layout: 'public' | 'private'; pieces: string[] }[];
   lastSend: LastSend | null;
 }
 
@@ -463,7 +466,13 @@ export class Links {
       added: l.added,
       seen: l.seen,
       connected: this.connected(l.id),
-      creations: readOffer(l.offer).map((c) => ({ id: c.id, name: c.name, title: c.title, layout: c.layout })),
+      creations: readOffer(l.offer).map((c) => ({
+        id: c.id,
+        name: c.name,
+        title: c.title,
+        layout: c.layout,
+        pieces: c.pieces.map((p) => p.piece),
+      })),
       lastSend: readLast(l.last_send),
     }));
     if (!withRequests) return { links };

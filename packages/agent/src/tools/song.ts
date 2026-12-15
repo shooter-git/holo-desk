@@ -28,7 +28,7 @@ import {
   warmthPlace,
   warmthText,
 } from '@holo/session';
-import { ApiError, type CycleFrom } from '../api.ts';
+import { ApiError, type CycleFrom, type LinkedComputer } from '../api.ts';
 import type { Args } from '../args.ts';
 import { withChord } from '../edits/chords.ts';
 import {
@@ -53,9 +53,16 @@ export const songStatus: Tool = {
   name: 'song_status',
   kind: 'see',
   summary: ({ middleC }) =>
-    `Where the user is now: the song's title, who it's by, its album and creation, tempo, meter, key and length; its tracks; the playhead (bar.beat.sixteenth) and whether it's playing; what's selected; the cycle; the editor in front; how note names are written here (middle C, MIDI 60, is ${middleC}); and the studio's commands a button in your reply can run. Cheap: call it first, and again after the user may have moved.`,
-  args: [],
-  async run(ctx) {
+    `Where the user is now: the song's title, who it's by, its album and creation, tempo, meter, key and length; its tracks; the playhead (bar.beat.sixteenth) and whether it's playing; what's selected; the cycle; the editor in front; how note names are written here (middle C, MIDI 60, is ${middleC}); and the studio's commands a button in your reply can run. Cheap: call it first, and again after the user may have moved. "links": true also lists the computers linked to this studio (holo link: a game's music folder on another computer), connected or not, and the games each offers with their pieces; read only: approving and unlinking a computer are the user's, in Settings › Other devices.`,
+  args: [
+    {
+      name: 'links',
+      type: 'boolean',
+      describe: 'Also list the computers linked here and the games each offers',
+      default: false,
+    },
+  ],
+  async run(ctx, args) {
     const [state, project, commands] = await Promise.all([
       ctx.api.state(),
       ctx.api.song(),
@@ -127,9 +134,31 @@ export const songStatus: Tool = {
     lines.push(`Note names: middle C (MIDI 60) is ${ctx.middleC}.`);
     if (commands.length)
       lines.push(`Commands a button can run: ${commands.map((c) => `${c.id} (${c.title})`).join(', ')}`);
+    if (args.links === true) lines.push(...linkLines((await ctx.api.links()).links));
     return { text: lines.join('\n') };
   },
 };
+
+/** The computers linked to the studio, in words: a line each, with the games it offers. */
+export function linkLines(links: readonly LinkedComputer[]): string[] {
+  if (!links.length)
+    return ["No computer is linked to this studio (holo link, on a game's computer, offers its music here)."];
+  const game = (c: LinkedComputer['creations'][number]) => {
+    const pieces = c.pieces ?? [];
+    const has = pieces.length
+      ? `${plural(pieces.length, 'piece')}: ${pieces.slice(0, 12).join(', ')}${pieces.length > 12 ? ', …' : ''}`
+      : 'no pieces yet';
+    return `"${c.title}" (${c.name}, ${c.layout === 'private' ? 'private music' : 'public music'}; ${has})`;
+  };
+  return [
+    'Computers linked to this studio (approving and unlinking them are the user’s, in Settings › Other devices):',
+    ...links.map((l) => {
+      const games = l.creations.length ? l.creations.map(game).join('; ') : 'no games';
+      const last = l.lastSend ? `; last Send: ${l.lastSend.piece} into "${l.lastSend.creation}"` : '';
+      return `- ${l.name}, ${l.connected ? 'connected' : 'not connected (its songs open and Sends go in while holo link runs there)'}: ${games}${last}`;
+    }),
+  ];
+}
 
 export const songShow: Tool = {
   name: 'song_show',

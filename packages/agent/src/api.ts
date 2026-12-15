@@ -600,6 +600,20 @@ export interface SongDetails {
   album: string | null;
 }
 
+/**
+ * A computer linked to the studio (`holo link` there, approved in Settings › Other devices): whether it's
+ * connected, the games it offers (as it last offered them, the pieces each has), and its last Send.
+ */
+export interface LinkedComputer {
+  id: string;
+  name: string;
+  connected: boolean;
+  /** When it was last seen (ms since the epoch), or null. */
+  seen: number | null;
+  creations: { id: string; name: string; title: string; layout: 'public' | 'private'; pieces?: string[] }[];
+  lastSend: { piece: string; creation: string; at: number; commit: string | null } | null;
+}
+
 export interface JobApi {
   /** GET …/song: the song, as the studio last saved or sent it. */
   song(): Promise<Project>;
@@ -639,6 +653,8 @@ export interface JobApi {
   packs(): Promise<PackSummary[]>;
   /** GET …/packs/available */
   packsAvailable(): Promise<PacksAvailable>;
+  /** GET …/links: the computers linked to the studio, as anyone may see them (read only). */
+  links(): Promise<{ links: LinkedComputer[] }>;
   /** GET …/instruments/:pack/:name */
   instrument(pack: string, name: string): Promise<InstrumentInfo>;
   /**
@@ -800,6 +816,7 @@ export function httpJobApi(base: string, job: string, tokenFile: string): JobApi
     compare: (body) => json('POST', '/compare', body),
     packs: () => json('GET', '/packs'),
     packsAvailable: () => json('GET', '/packs/available'),
+    links: () => json('GET', '/links'),
     instrument: (pack, name) => json('GET', `/instruments/${seg(pack)}/${seg(name)}`),
     hits: (file, opts = {}) => json('GET', `/files/${seg(file)}/hits${hitsQuery(opts)}`),
     drumHits: (track, plugin) =>
@@ -854,6 +871,8 @@ export interface FakeJobApiOptions {
   packs?: PackSummary[];
   available?: PacksAvailable;
   instruments?: Record<string, InstrumentInfo>;
+  /** The computers linked to the studio (none when left out). */
+  links?: LinkedComputer[];
   /** Where each recording's hits are, by file id. */
   hits?: Record<string, { seconds: number; hits: number[] }>;
   /** Where a Drum Replacer hears hits, by "track id/plugin id". */
@@ -990,6 +1009,10 @@ export function fakeJobApi(project: Project, options: FakeJobApiOptions = {}): F
     async packsAvailable() {
       log('packsAvailable');
       return options.available ?? { packs: [] };
+    },
+    async links() {
+      log('links');
+      return { links: options.links ?? [] };
     },
     async instrument(pack, name) {
       log('instrument', pack, name);

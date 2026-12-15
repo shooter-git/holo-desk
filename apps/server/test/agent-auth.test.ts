@@ -281,6 +281,7 @@ describe('allowed devices', () => {
       ['POST', `${J}/compare`],
       ['GET', `${J}/packs`],
       ['GET', `${J}/packs/available`],
+      ['GET', `${J}/links`],
       ['GET', `${J}/instruments/pack/piano`],
       ['GET', `${J}/scans/scn_000000`],
       ['GET', `${J}/scans/scn_000000/strip/0/0`],

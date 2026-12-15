@@ -2071,7 +2071,12 @@ async function main(): Promise<void> {
         body: JSON.stringify({ mode: has('new') ? 'new' : 'replace', ...(flag('id') ? { id: flag('id') } : {}) }),
       });
       console.log(`"${p.title}" [${p.id}] from ${creation}/${piece}`);
-      await call('/api/live/open', { method: 'POST', body: JSON.stringify({ project: p.id }) }).catch(() => undefined);
+      // (open in the studio already: it took the game's copy as one undo step, which opening it again
+      // would lose with the rest of its history)
+      if ((await live().catch(() => null))?.state?.project !== p.id)
+        await call('/api/live/open', { method: 'POST', body: JSON.stringify({ project: p.id }) }).catch(
+          () => undefined,
+        );
       return;
     }
 

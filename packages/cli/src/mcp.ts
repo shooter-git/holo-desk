@@ -559,6 +559,9 @@ export function holoMcp(o: McpOptions): HoloMcp {
         },
         open: async (id) => {
           try {
+            // (open there already: opening it again would cost the studio its undo history, the game's
+            // copy a pull just brought in as one step of it included)
+            if ((await openSong()) === id) return true;
             await get('/api/live/open', { method: 'POST', body: JSON.stringify({ project: id }) });
             return true;
           } catch {

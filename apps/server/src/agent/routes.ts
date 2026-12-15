@@ -1030,6 +1030,12 @@ export function agentRoutes(
     `${J}/packs/available`,
     forJob(async (_req, reply) => relayJson(reply, 'GET', '/api/packs/available')),
   );
+  // the computers linked here (holo link) and what they offer, as anyone may see them: read only (no
+  // request asking, nothing to approve or remove)
+  app.get(
+    `${J}/links`,
+    forJob(async (_req, reply) => relayJson(reply, 'GET', '/api/links')),
+  );
   app.get(
     `${J}/instruments/:pack/:name`,
     forJob(async (req, reply) => {

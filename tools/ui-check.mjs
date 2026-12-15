@@ -45,7 +45,8 @@
 //     row of its own (or × leaves it there); a tablet or a desktop shows one;
 //   - Songs' menu of a song, its New, or its open song's Export (with the bounces kept on the host, one's
 //     delete asked) isn't whole, or Keep doesn't bring the bounce back; or a game's song's Move to the bin
-//     (whether its piece leaves the game too) isn't whole, or Keep doesn't bring Songs back;
+//     (whether its piece leaves the game too) isn't whole, or Keep doesn't bring Songs back; or the open song,
+//     a game's whose piece changed there, doesn't say so, or its menu lacks Get the game's copy;
 //   - the Arrangement, Chords and Tempo lanes, switched on in Settings › View, cut a control off or don't go
 //     when switched off again;
 //   - the Mixer, the Piano Roll or the Score on its own (F, or the button at the end of its bar) doesn't
@@ -3207,7 +3208,10 @@ const LINKED_GAME = {
   ],
 };
 
-/** A private game's song, and the game it's in (linked here, connected), for its Move to the bin. */
+/**
+ * A private game's song, and the game it's in (linked here, connected), for its Move to the bin: its piece
+ * changed in the game since the song had it (said under its name).
+ */
 const BIN_GAME = {
   id: 'exp_ui_bin',
   layout: 'private',
@@ -3227,6 +3231,7 @@ const BIN_GAME = {
       tracks: 12,
       edited: 3,
       project: 'prj_uicheckbin',
+      changed: true,
     },
   ],
 };
@@ -3397,9 +3402,12 @@ function views(page, layout, finger) {
         const head = page.locator('.song-group-head', { hasText: BIN_GAME.title });
         await head.waitFor();
         await head.scrollIntoViewIfNeeded();
-        await press(head);
+        // (unfolded, as a view before may have left it)
+        if ((await head.getAttribute('aria-expanded')) !== 'true') await press(head);
         const row = page.locator('.dialog.songs .song-row', { hasText: BIN_SONG.title });
         await row.scrollIntoViewIfNeeded();
+        if (!(await row.textContent())?.includes('changed in the game'))
+          throw new Error('a song whose piece changed in its game doesn’t say so');
         await press(row.locator('.song-more'));
         await press(page.getByRole('menuitem', { name: 'Move to the bin' }));
         await page.locator('.dialog.bin-song').waitFor();
@@ -3409,6 +3417,45 @@ function views(page, layout, finger) {
       async () => {
         await press(page.locator('.dialog.bin-song').getByRole('button', { name: 'Keep' }));
         await page.locator('.dialog.songs').waitFor();
+        await page.keyboard.press('Escape');
+        await page.unroute('**/api/creations');
+        await page.unroute('**/api/projects');
+      },
+    ],
+    // the open song, a game's whose piece changed there: Songs says so under it, and its menu has Get the
+    // game's copy (one undo step)
+    [
+      'Songs, the open song a game’s, changed in the game: its menu',
+      async () => {
+        const open = new URL(page.url()).searchParams.get('project');
+        const piece = { ...BIN_GAME.pieces[0], piece: 'the-open-song', title: 'The open song', project: open };
+        await page.route('**/api/creations', async (route) => {
+          const here = await (await route.fetch()).json();
+          await route.fulfill({ json: [...here, { ...BIN_GAME, pieces: [piece] }] });
+        });
+        await page.route('**/api/projects', async (route) => {
+          if (route.request().method() !== 'GET') return route.fallback();
+          const here = await (await route.fetch()).json();
+          await route.fulfill({
+            json: here.map((r) =>
+              r.id === open ? { ...r, creation: BIN_GAME.name, piece: piece.piece, creationId: BIN_GAME.id } : r,
+            ),
+          });
+        });
+        await press(control(page, 'Songs'));
+        const head = page.locator('.song-group-head', { hasText: BIN_GAME.title });
+        await head.waitFor();
+        await head.scrollIntoViewIfNeeded();
+        if ((await head.getAttribute('aria-expanded')) !== 'true') await press(head);
+        const row = page.locator('.dialog.songs .song-row.active');
+        await row.scrollIntoViewIfNeeded();
+        if (!(await row.textContent())?.includes('changed in the game'))
+          throw new Error('the open song whose piece changed in its game doesn’t say so');
+        await press(row.locator('.song-more'));
+        await page.getByRole('menuitem', { name: /Get the game’s copy/ }).waitFor();
+      },
+      async () => {
+        await page.keyboard.press('Escape');
         await page.keyboard.press('Escape');
         await page.unroute('**/api/creations');
         await page.unroute('**/api/projects');

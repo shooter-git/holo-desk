@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { encodeWav } from '@holo/engine';
 import { formatPinnedPacks, sha256, studioEngine } from '@holo/music';
-import { newProject } from '@holo/session';
+import { newProject, type Project } from '@holo/session';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { WebSocket } from 'ws';
 import { runnerKey } from '../src/agent/keys.ts';
@@ -64,16 +64,20 @@ beforeAll(async () => {
       engine: { ...engineOf(studio.date), commit: studio.commit },
     }),
   );
-  built = await buildApp({
-    port: 0,
-    host: '127.0.0.1',
-    dataDir: join(work, 'data'),
-    creationsDir: creations,
-    webDir: join(work, 'no-web'),
-    install: 'checkout' as const,
-    repoDir: repo,
-    networkMidi: null,
-  });
+  built = await buildApp(
+    {
+      port: 0,
+      host: '127.0.0.1',
+      dataDir: join(work, 'data'),
+      creationsDir: creations,
+      webDir: join(work, 'no-web'),
+      install: 'checkout' as const,
+      repoDir: repo,
+      networkMidi: null,
+    },
+    // the studio in a container, whose computer's name is its id (made up)
+    { computerName: '0f1e2d3c4b5a' },
+  );
   // the first device, paired with a code the runner key asked for (as `holo pair` does)
   const started = await built.app.inject({
     method: 'POST',
@@ -420,6 +424,60 @@ describe('a linked game in the studio', () => {
     expect(away.body.error).toMatch(/laptop-rec isn't connected/);
   });
 
+  it('brings the game’s copy in place of a song open in the studio, told as the game’s copy, and lists each link’s pieces', async () => {
+    const c = await linked('laptop-copy', [offer('exp_copy', 'kelp')]);
+    const ws = linkSocket(c.token, [
+      offer('exp_copy', 'kelp', { pieces: [{ piece: 'theme', title: 'Theme', sha: 'a'.repeat(64) }] }),
+    ]);
+    // what anyone (the agent, holo links) sees of it: its computer, connected, its games and their pieces
+    const listed = await call<{ links: { name: string; connected: boolean; creations: { pieces: string[] }[] }[] }>(
+      'GET',
+      '/api/links',
+    );
+    expect(listed.body.links.find((l) => l.name === 'laptop-copy')).toMatchObject({
+      connected: true,
+      creations: [{ id: 'exp_copy', name: 'kelp', layout: 'private', pieces: ['theme'] }],
+    });
+    // a song of its piece, as the studio last had it ('a'…), open in a studio
+    const doc = {
+      ...newProject('Kelp'),
+      origin: { creation: 'kelp', piece: 'theme', exportedAt: '2026-12-15T00:00:00.000Z' },
+    };
+    const id = (await call<{ id: string }>('POST', '/api/projects', { doc })).body.id;
+    built.services.store.linkCreation(id, { creationId: 'exp_copy', base: 'a'.repeat(64) });
+    const studioWs = connect({ role: 'editor', name: 'studio' });
+    studioWs.say({
+      type: 'state',
+      state: { project: id, revision: 0, selection: { track: null, regions: [], notes: 0 } },
+    });
+    const piece = () =>
+      call<{ id: string; pieces: { piece: string; project: string | null; changed?: boolean }[] }[]>(
+        'GET',
+        '/api/creations',
+      ).then((r) => r.body.find((x) => x.id === 'exp_copy')?.pieces.find((p) => p.piece === 'theme'));
+    expect(await piece()).toMatchObject({ project: id });
+    expect((await piece())?.changed).toBeUndefined();
+    // the game's file moves on: Songs says so
+    ws.say({
+      type: 'offer',
+      creations: [offer('exp_copy', 'kelp', { pieces: [{ piece: 'theme', title: 'Theme', sha: 'b'.repeat(64) }] })],
+    });
+    expect(await piece()).toMatchObject({ project: id, changed: true });
+    // Get the game's copy: the link brings it in place of this song, which studios are told is the game's copy
+    const getting = call<Project>('POST', `/api/projects/${id}/creation/copy`);
+    const get = await nextJob(ws, 'piece-get', 1);
+    expect(get).toMatchObject({ project: id, creationId: 'exp_copy', piece: 'theme' });
+    const text = JSON.stringify({ ...doc, title: 'Kelp, as the game has it' });
+    ws.say({ type: 'piece', id: get.id, text, sha: 'b'.repeat(64), renamed: {} });
+    const got = await getting;
+    expect(got.status).toBe(200);
+    expect(got.body).toMatchObject({ id, title: 'Kelp, as the game has it', revision: 1 });
+    expect(studioWs.got('saved').at(-1)).toMatchObject({ project: id, revision: 1, copy: true });
+    expect(built.services.store.creationLink(id).base).toBe('b'.repeat(64));
+    expect((await piece())?.changed).toBeUndefined();
+    for (const w of [ws, studioWs]) w.close();
+  });
+
   it('waits for that link while it is away, and gives it only the newest send of each piece when it is back', async () => {
     const c = await linked('laptop-away', [offer('exp_away', 'tide')]);
     const other = await linked('laptop-other', [offer('exp_other', 'tide')]);
@@ -527,6 +585,50 @@ describe('a linked game in the studio', () => {
     expect(refused.body.error).toMatch(/holo link on laptop-rm is from an older HO\[LO\]/);
     expect(jobs(old, 'music-remove')).toEqual([]);
     for (const w of [old, studioWs]) w.close();
+  });
+
+  it('names the studio in the game’s history by the name it was reached by, its computer’s name being a container’s id', async () => {
+    const c = await linked('laptop-name', [offer('exp_name', 'shoal')]);
+    const ws = linkSocket(c.token, [offer('exp_name', 'shoal')]);
+    const doc = {
+      ...newProject('Shoal'),
+      origin: { creation: 'shoal', piece: 'theme', exportedAt: '2026-12-15T00:00:00.000Z' },
+    };
+    const id = (await call<{ id: string }>('POST', '/api/projects', { doc })).body.id;
+    built.services.store.linkCreation(id, { creationId: 'exp_name' });
+    const send = (host: string) =>
+      built.app.inject({ method: 'POST', url: `/api/projects/${id}/send`, headers: { host } });
+    // reached by a tailnet's name (made up): its first part
+    const named = send('studio-pc.example-tailnet.ts.net');
+    const first = await nextJob(ws, 'music-send', 1);
+    expect(first.from).toBe('studio-pc');
+    ws.say({
+      type: 'music-done',
+      id: first.id,
+      path: '.holo/sessions/theme.holo.json',
+      sha: 'a'.repeat(64),
+      commit: null,
+    });
+    await named;
+    // by an address alone, or this computer's own: HO[LO]
+    for (const [host, n] of [
+      ['127.0.0.1:47800', 2],
+      ['[::1]:47800', 3],
+      ['localhost:47800', 4],
+    ] as const) {
+      const sending = send(host);
+      const job = await nextJob(ws, 'music-send', n);
+      expect(job.from, host).toBe('HO[LO]');
+      ws.say({
+        type: 'music-done',
+        id: job.id,
+        path: '.holo/sessions/theme.holo.json',
+        sha: 'a'.repeat(64),
+        commit: null,
+      });
+      await sending;
+    }
+    ws.close();
   });
 
   it('hands what an old connection had to the new one, when the link connects again before the old one closes', async () => {

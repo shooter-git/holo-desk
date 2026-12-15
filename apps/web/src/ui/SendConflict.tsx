@@ -44,8 +44,8 @@ export function SendConflictDialog() {
       </p>
       <p className="hint">
         <b>Keep this one</b>: this song goes in, over the game’s. <b>Keep the game’s</b>: this song becomes the game’s
-        copy (what you changed here stays in the song’s history). <b>Keep both</b>: the game’s copy opens as a new song,
-        and this one stays as it is, not sent.
+        copy, as one step that Undo takes back. <b>Keep both</b>: the game’s copy opens as a new song, and this one
+        stays as it is, not sent.
       </p>
     </Dialog>
   );

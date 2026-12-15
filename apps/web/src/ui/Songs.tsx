@@ -41,6 +41,7 @@ import {
   exportMidi,
   exportScore,
   exportSong,
+  getGamesCopy,
   IMPORT_ACCEPT,
   importMidiFile,
   openPiece,
@@ -168,6 +169,10 @@ export function SongGroups({
   const folds = useApp((s) => s.songFolds);
   // the requests to the agent, by song, whichever device asked: at work, or replied to and not read
   const signs = songSigns(useAgent((a) => a));
+  // the songs whose piece changed in its game since they last had it (sent, or opened)
+  const changedSongs = new Set(
+    creations.flatMap((c) => c.pieces.flatMap((p) => (p.changed && p.project ? [p.project] : []))),
+  );
   if (rows === null) return <div className="list-item muted">Loading…</div>;
   const groups = groupSongs(rows, creations);
   const hits = searchSongs(groups, query);
@@ -246,6 +251,20 @@ export function SongGroups({
       hint: r.id === current ? commentLine(songComment, 18) || undefined : undefined,
       onSelect: () => onComments({ id: r.id, title: r.title }),
     },
+    // the open song, a game's: its piece as it is in the game now, in its place as one undo step
+    ...(r.id === current && r.creation
+      ? [
+          {
+            label: 'Get the game’s copy',
+            icon: <Download size={14} />,
+            hint: changedSongs.has(r.id) ? 'changed there' : undefined,
+            onSelect: () =>
+              void getGamesCopy().then((got) => {
+                if (got) store.set({ dialog: null });
+              }),
+          },
+        ]
+      : []),
     'sep',
     {
       label: 'Move to the bin',
@@ -343,7 +362,11 @@ export function SongGroups({
         <SongIcon sign={signs.get(r.id)} />
         <span className="song-name">
           <span className="strong">{r.title}</span>
-          {under && <span className="muted">{under}</span>}
+          {(under || changedSongs.has(r.id)) && (
+            <span className="muted">
+              {[under, changedSongs.has(r.id) ? 'changed in the game' : ''].filter(Boolean).join(' · ')}
+            </span>
+          )}
         </span>
         {binning === r.id ? (
           <span className="hstack song-asking" onClick={(e) => e.stopPropagation()}>

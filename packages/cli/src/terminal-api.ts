@@ -264,6 +264,7 @@ export function terminalApi(o: TerminalApiOptions): TerminalApi {
     capture: () => json('POST', `/api/live/capture?project=${song}`, { json: {} }),
     packs: () => json('GET', '/api/packs'),
     packsAvailable: () => json('GET', '/api/packs/available'),
+    links: () => json('GET', '/api/links'),
     instrument: (pack, name) =>
       json('GET', `/api/packs/${encodeURIComponent(pack)}/instruments/${encodeURIComponent(name)}`),
     hits: (file, opts = {}) =>

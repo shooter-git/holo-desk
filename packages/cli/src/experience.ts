@@ -1,6 +1,6 @@
 /**
- * Music for an experience: a new project (a game, an app, an installation) whose music is composed in
- * HO[LO]. `holo init` sets one up to build its songs itself with a pinned copy of HO[LO]'s engine;
+ * Music for an experience: a new project (a game, an app, a film, an installation) whose music is
+ * composed in HO[LO]. `holo init` sets one up to build its songs itself with a pinned copy of HO[LO]'s engine;
  * `holo update-engine` moves it to this HO[LO]'s engine, and says how far each song moved. A checkout
  * pins its engine from git; an installed copy or the studio's image, the one its release pinned
  * (shipped.ts).
@@ -107,7 +107,7 @@ const RENDER = renderSpec();
 
 /**
  * The commit a studio's engine is at (its /api/health says), to pin a project to the engine that studio
- * plays: so a game whose music is made in that studio, from another computer, is never newer than it
+ * plays: so an experience whose music is made in that studio, from another computer, is never newer than it
  * (its Sends would be refused). A HO[LO] checkout pins it from that commit (`ref`); an installed copy
  * pins the engine its release shipped (`ref` null), when that's the studio's.
  */

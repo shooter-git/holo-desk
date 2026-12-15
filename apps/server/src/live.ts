@@ -96,7 +96,7 @@ export type MusicResult =
 
 /**
  * A creation rendering a piece itself, on the host, through the creation runner (`pnpm runner`): the
- * game's own sound of the song as it is in the studio, brought back as an audio track.
+ * creation's own sound of the song as it is in the studio, brought back as an audio track.
  */
 export interface RenderJob {
   id: string;

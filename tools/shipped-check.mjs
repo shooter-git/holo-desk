@@ -102,7 +102,7 @@ try {
   );
 
   // a project with no songs yet
-  const empty = same('quiet-game', 'a project with no songs yet');
+  const empty = same('quiet-app', 'a project with no songs yet');
   // a project whose song plays a pack: its map fetched and pinned, as the checkout pins it
   const lock = JSON.parse(readFileSync(join(root, 'packs.lock.json'), 'utf8'));
   const pack = Object.keys(lock.packs).sort()[0];
@@ -110,7 +110,7 @@ try {
   const track = newTrack('Keys', { type: 'sampler', pack, name: 'any' }, '#fff');
   track.regions = [{ ...newRegion(0, PPQ * 4, ''), notes: [{ t: 0, d: PPQ, p: 60, v: 90 }] }];
   song.tracks = [track];
-  const played = same('loud-game', `a project whose song plays a pack (${pack})`, { 'one-bar': song });
+  const played = same('loud-film', `a project whose song plays a pack (${pack})`, { 'one-bar': song });
   if (played) {
     const engine = JSON.parse(readFileSync(join(played, 'holo.creation.json'), 'utf8')).engine;
     check(engine.pinned?.includes(pack), `${pack} is pinned (${engine.pinned?.join(', ') || 'nothing'})`);
@@ -119,7 +119,7 @@ try {
   // a private project, as `holo init` sets one up by default: the engine pinned in its .holo/
   const engines = {};
   for (const from of ['checkout', 'bundle']) {
-    const dir = join(work, from, 'hidden-game');
+    const dir = join(work, from, 'hidden-app');
     const r = holo(
       from,
       'init',
@@ -151,7 +151,7 @@ try {
       r.out,
     );
   }
-  const elsewhere = join(work, 'bundle', 'ref-game');
+  const elsewhere = join(work, 'bundle', 'ref-app');
   const r = holo('bundle', 'init', elsewhere, '--ref', 'HEAD');
   check(
     r.code !== 0 && /--ref needs a checkout/.test(r.out) && !existsSync(elsewhere),

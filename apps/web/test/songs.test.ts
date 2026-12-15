@@ -6,6 +6,7 @@ import {
   groupSongs,
   isFolded,
   searchSongs,
+  shortTitle,
   shortWhen,
   songDetailNames,
   songPlace,
@@ -220,5 +221,12 @@ describe('the Songs dialog', () => {
     expect(older?.detail).toMatch(/the studio plays a newer one, 0\.1\.0\+2222222/);
     expect(engineBadge('X', engine('newer'))?.detail).toMatch(/Rebuild the studio \(pnpm up\)/);
     expect(engineBadge('X', engine('different'))?.text).toBe('Builds with engine 0.1.0+1111111');
+  });
+
+  it('names an experience in a button or a menu item only when its title fits whole', () => {
+    expect(shortTitle('Lantern Run')).toBe('Lantern Run');
+    expect(shortTitle('Harbour Lights, the Second Winter')).toBeNull();
+    expect(shortTitle('')).toBeNull();
+    expect(shortTitle(undefined)).toBeNull();
   });
 });

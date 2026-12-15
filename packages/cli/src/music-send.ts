@@ -227,7 +227,7 @@ export async function musicSend(job: MusicJob, ctx: MusicContext): Promise<Recor
       note = describePackChange(exp.manifest.title, changed, (id) => id);
       // (packs of your own aren't missing any more once they're carried: their lines go)
       if (carried.ids.length)
-        note = `${note.replace(/\s+$/, '')}${carried.added.length ? ` ${carried.added.map((n) => `"${n}"`).join(', ')} ${carried.added.length === 1 ? 'is' : 'are'} copied into the game's private music folder: check ${carried.added.length === 1 ? 'its licence lets' : 'their licences let'} you keep ${carried.added.length === 1 ? 'it' : 'them'} in that repository's remote.` : ''}`;
+        note = `${note.replace(/\s+$/, '')}${carried.added.length ? ` ${carried.added.map((n) => `"${n}"`).join(', ')} ${carried.added.length === 1 ? 'is' : 'are'} copied into ${exp.manifest.title}'s private music folder: check ${carried.added.length === 1 ? 'its licence lets' : 'their licences let'} you keep ${carried.added.length === 1 ? 'it' : 'them'} in that repository's remote.` : ''}`;
     } catch (err) {
       note = `${exp.manifest.title}'s packs couldn't be brought up to date: ${err instanceof Error ? err.message : String(err)}`;
     }
@@ -255,7 +255,7 @@ export async function musicSend(job: MusicJob, ctx: MusicContext): Promise<Recor
 
 /**
  * A piece taken out of a creation here, as the studio asked (its song moved to the bin there, with
- * "remove it from the game too"): its song file, recordings and built music, committed in the project's
+ * "remove it from Lantern Run too"): its song file, recordings and built music, committed in the project's
  * .holo/ when its music is private ("HO[LO]: remove <piece>", as `holo experience remove` commits it).
  * With the checks a Send has: the leak guard, and the piece's file as the song last had it (`base`), so a
  * piece changed since (by another studio, the terminal, a pull) is never taken out unseen. A piece that

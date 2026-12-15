@@ -1,12 +1,12 @@
 /**
- * Linked music: a game's music folder on another computer, offered to this HO[LO] by `holo link` there
- * (packages/cli/src/link.ts). The link connects out to the live channel, so nothing has to reach into
- * the game's computer; the studio opens the game's songs through it, and Send, New song and *Hear it as*
- * go back through it, to be written and committed on the game's computer.
+ * Linked music: an experience's music folder on another computer, offered to this HO[LO] by `holo link`
+ * there (packages/cli/src/link.ts). The link connects out to the live channel, so nothing has to reach
+ * into the creation's computer; the studio opens its songs through it, and Send, New song and *Hear it
+ * as* go back through it, to be written and committed on the creation's computer.
  *
  * The first time, the link asks to be linked, as a device asks to join, and an allowed device approves
  * it (Settings › Other devices › Linked music). Approval gives the link a token of its own: 32 random
- * bytes, kept on the game's computer in its HO[LO] data folder; the server keeps only its sha256 and
+ * bytes, kept on the creation's computer in its HO[LO] data folder; the server keeps only its sha256 and
  * compares hashes in constant time. The token is narrow: with it, a link can offer its creations and
  * answer the jobs handed to it for them (a song to write, a piece to bring in, a render), nothing else.
  * It is not the runner key, it is never a device's token, and it never needs the runner key. Unlinking
@@ -137,10 +137,10 @@ export function parseOffer(v: unknown): OfferedCreation[] {
 export interface EngineWarning {
   creation: string;
   title: string;
-  /** The game's engine and the studio's, as labels. */
+  /** The creation's engine and the studio's, as labels. */
   engine: string;
   studio: string;
-  /** The studio's version, and the commit its engine is at (what to pin the game to), when known. */
+  /** The studio's version, and the commit its engine is at (what to pin the creation to), when known. */
   version: string;
   commit: string | null;
 }
@@ -311,7 +311,7 @@ function readLast(json: string | null): LastSend | null {
 
 /**
  * A link as Settings lists it (and the agent, and `holo links`): its computer, whether it's connected, the
- * games it offers (as it last offered them: the pieces each has), and its last Send.
+ * creations it offers (as it last offered them: the pieces each has), and its last Send.
  */
 export interface LinkView {
   id: string;
@@ -390,7 +390,7 @@ export class Links {
     if (!r || !TOKEN.test(secret) || !sameHash(hashToken(secret), r.secret_hash)) return null;
     if (r.state !== 'approved') return { state: r.state };
     if (r.link) return { state: 'approved' };
-    // made now, so it's never kept anywhere but on the game's computer
+    // made now, so it's never kept anywhere but on the creation's computer
     const token = newToken();
     const link: LinkRow = {
       id: `lnk_${randomBytes(6).toString('hex')}`,
@@ -426,7 +426,7 @@ export class Links {
     return found;
   }
 
-  /** What a link offers now, kept (so its games are listed while it's away), and when it was seen. */
+  /** What a link offers now, kept (so its creations are listed while it's away), and when it was seen. */
   offered(id: string, offer: OfferedCreation[]): void {
     this.store.setOffer(id, JSON.stringify(offer), this.now());
   }
@@ -503,7 +503,7 @@ export interface LinkRoutesOptions {
   links: Links;
   /** The allowed device a request's `Authorization` names (null: none). */
   device: (header: string | undefined) => string | null;
-  /** A link asked: the studios on allowed devices hear who, and which games (a notice). */
+  /** A link asked: the studios on allowed devices hear who, and which creations (a notice). */
   asked?: (name: string, titles: string[]) => void;
 }
 
@@ -535,7 +535,7 @@ export function linkRoutes(app: FastifyInstance, o: LinkRoutesOptions): void {
     return { ...links.list(allowed), canApprove: allowed };
   });
 
-  // `holo link` on the game's computer, the first time: it asks
+  // `holo link` on the creation's computer, the first time: it asks
   app.post('/api/links/requests', async (req, reply) => {
     const b = body(req);
     const name = computerName(b.name);

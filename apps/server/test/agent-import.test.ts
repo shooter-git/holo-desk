@@ -601,7 +601,7 @@ describe('asking for a bounce or the creation’s render', () => {
       error:
         'kind is one of install-pack, send-creation, remove-piece, bounce, stems, stems-stacks, render, screen, photo, microphone',
     });
-    const render = await ask({ kind: 'render', detail: 'To hear the game’s own sound' });
+    const render = await ask({ kind: 'render', detail: 'To hear the app’s own sound' });
     expect(render.statusCode).toBe(400);
     expect(render.json()).toEqual({ error: 'This song didn’t come from a creation, so there’s none to render it' });
     expect((await ask({ kind: 'bounce', detail: 'To measure the mix' })).json()).toEqual({ ok: true });
@@ -623,9 +623,9 @@ describe('asking for a bounce or the creation’s render', () => {
 
     // a creation's song may ask for its render
     const theirs = { ...(w.services.store.get(w.s.id) as Project) };
-    theirs.origin = { creation: 'my-game', piece: 'theme', exportedAt: new Date().toISOString() };
+    theirs.origin = { creation: 'my-app', piece: 'theme', exportedAt: new Date().toISOString() };
     await w.save(theirs);
-    const again = await w.start({ project: w.s.id, text: 'Hear it in the game' });
+    const again = await w.start({ project: w.s.id, text: 'Hear it in the app' });
     expect(
       (await w.tool(again.job, again.token, 'POST', '/permission', { kind: 'render', detail: 'To hear it' })).json(),
     ).toEqual({ ok: true });

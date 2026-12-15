@@ -147,6 +147,14 @@ export function songCreation(
   return id ? creations.find((c) => c.id === id) : creations.find((c) => c.name === name);
 }
 
+/**
+ * An experience's title where a button or a menu item can say it whole ("Keep Lantern Run’s"), or null
+ * where it's too long to: the control then says it without the name.
+ */
+export function shortTitle(title: string | null | undefined): string | null {
+  return title && title.length <= 16 ? title : null;
+}
+
 /** Where a song is filed, in words: "Your songs", its artist (and album), its album, its experience. */
 export function songPlace(row: ProjectRow, g: SongGroup): string {
   if (g.kind === 'creation') return g.title;

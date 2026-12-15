@@ -53,12 +53,12 @@ export const songStatus: Tool = {
   name: 'song_status',
   kind: 'see',
   summary: ({ middleC }) =>
-    `Where the user is now: the song's title, who it's by, its album and creation, tempo, meter, key and length; its tracks; the playhead (bar.beat.sixteenth) and whether it's playing; what's selected; the cycle; the editor in front; how note names are written here (middle C, MIDI 60, is ${middleC}); and the studio's commands a button in your reply can run. Cheap: call it first, and again after the user may have moved. "links": true also lists the computers linked to this studio (holo link: a game's music folder on another computer), connected or not, and the games each offers with their pieces; read only: approving and unlinking a computer are the user's, in Settings › Other devices.`,
+    `Where the user is now: the song's title, who it's by, its album and creation, tempo, meter, key and length; its tracks; the playhead (bar.beat.sixteenth) and whether it's playing; what's selected; the cycle; the editor in front; how note names are written here (middle C, MIDI 60, is ${middleC}); and the studio's commands a button in your reply can run. Cheap: call it first, and again after the user may have moved. "links": true also lists the computers linked to this studio (holo link: an experience's music folder on another computer), connected or not, and the experiences each offers with their pieces; read only: approving and unlinking a computer are the user's, in Settings › Other devices.`,
   args: [
     {
       name: 'links',
       type: 'boolean',
-      describe: 'Also list the computers linked here and the games each offers',
+      describe: 'Also list the computers linked here and the experiences each offers',
       default: false,
     },
   ],
@@ -139,11 +139,13 @@ export const songStatus: Tool = {
   },
 };
 
-/** The computers linked to the studio, in words: a line each, with the games it offers. */
+/** The computers linked to the studio, in words: a line each, with the experiences it offers. */
 export function linkLines(links: readonly LinkedComputer[]): string[] {
   if (!links.length)
-    return ["No computer is linked to this studio (holo link, on a game's computer, offers its music here)."];
-  const game = (c: LinkedComputer['creations'][number]) => {
+    return [
+      "No computer is linked to this studio (holo link, on the computer with an experience's folder, offers its music here).",
+    ];
+  const offer = (c: LinkedComputer['creations'][number]) => {
     const pieces = c.pieces ?? [];
     const has = pieces.length
       ? `${plural(pieces.length, 'piece')}: ${pieces.slice(0, 12).join(', ')}${pieces.length > 12 ? ', …' : ''}`
@@ -153,9 +155,9 @@ export function linkLines(links: readonly LinkedComputer[]): string[] {
   return [
     'Computers linked to this studio (approving and unlinking them are the user’s, in Settings › Other devices):',
     ...links.map((l) => {
-      const games = l.creations.length ? l.creations.map(game).join('; ') : 'no games';
+      const offered = l.creations.length ? l.creations.map(offer).join('; ') : 'no experiences';
       const last = l.lastSend ? `; last Send: ${l.lastSend.piece} into "${l.lastSend.creation}"` : '';
-      return `- ${l.name}, ${l.connected ? 'connected' : 'not connected (its songs open and Sends go in while holo link runs there)'}: ${games}${last}`;
+      return `- ${l.name}, ${l.connected ? 'connected' : 'not connected (its songs open and Sends go in while holo link runs there)'}: ${offered}${last}`;
     }),
   ];
 }
@@ -660,7 +662,7 @@ export const looping: Tool = {
   name: 'looping',
   kind: 'change',
   summary:
-    'Make the song a loop (a game\'s or an app\'s music): bounces and renders play it as it loops forever, its end ringing into its start, then "tail" seconds of its start again. {"start": "1", "end": "57", "tail": 4}; {"off": true} makes it an ordinary song again.',
+    'Make the song a loop (a game\'s, an app\'s or a website\'s music): bounces and renders play it as it loops forever, its end ringing into its start, then "tail" seconds of its start again. {"start": "1", "end": "57", "tail": 4}; {"off": true} makes it an ordinary song again.',
   args: [
     { name: 'start', type: 'string', describe: 'Where the loop starts, e.g. "1"' },
     { name: 'end', type: 'string', describe: 'Where it ends and goes back to the start, e.g. "57"' },

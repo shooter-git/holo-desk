@@ -60,8 +60,8 @@ afterAll(async () => {
   rmSync(work, { recursive: true, force: true });
 });
 
-/** A game in the creations folder, its music private, its .holo/ knowing who commits. */
-async function game(name: string): Promise<string> {
+/** An experience in the creations folder, its music private, its .holo/ knowing who commits. */
+async function experience(name: string): Promise<string> {
   const dir = join(creations, name);
   mkdirSync(dir, { recursive: true });
   sh(dir, 'init', '-q', '-b', 'main');
@@ -71,7 +71,7 @@ async function game(name: string): Promise<string> {
   return dir;
 }
 
-/** A song of the game's, with a recording on an audio track. */
+/** A song of the experience's, with a recording on an audio track. */
 function song(id: string, creation: string, piece: string): Project {
   const p = { ...newProject(piece), id };
   p.origin = { creation, piece, exportedAt: '2026-12-14T00:00:00.000Z' };
@@ -124,9 +124,9 @@ function ownPackZip(id: string, name: string, instrument: string): Uint8Array {
   return new Uint8Array(readFileSync(file));
 }
 
-describe("the runner's send into a private game", () => {
+describe("the runner's send into a private experience", () => {
   it('writes the song and its recordings into .holo/, commits them, and says the file it wrote', async () => {
-    const dir = await game('harbour');
+    const dir = await experience('harbour');
     const id = readManifest(dir).id ?? null;
     song('prj_1', 'harbour', 'theme');
     const done = await musicSend(job({ creationId: id }), { base, creationsDir: creations, log: () => undefined });
@@ -138,7 +138,7 @@ describe("the runner's send into a private game", () => {
     expect(readFileSync(join(dir, '.holo/sessions/theme.audio/aud_take1.wav'))).toEqual(Buffer.from(take));
     expect(sh(join(dir, '.holo'), 'log', '-1', '--format=%s')).toBe('HO[LO]: send theme');
     expect(done.commit).toBe(sh(join(dir, '.holo'), 'rev-parse', 'HEAD'));
-    // the game's own repository sees none of it
+    // the experience's own repository sees none of it
     expect(sh(dir, 'status', '--porcelain')).not.toMatch(/\.holo/);
     // the same song again: the same file, no new commit
     const again = await musicSend(job({ creationId: id, base: String(done.sha) }), {
@@ -150,7 +150,7 @@ describe("the runner's send into a private game", () => {
   }, 60_000);
 
   it('writes a gradual change with the steps it plays as, from a song file that had none', async () => {
-    const dir = await game('reef');
+    const dir = await experience('reef');
     const p = song('prj_ramp', 'reef', 'theme');
     const bar = PPQ * 4;
     // a rit. written by hand: its points, none of its steps
@@ -167,7 +167,7 @@ describe("the runner's send into a private game", () => {
   }, 60_000);
 
   it("won't write over a file that changed since the song had it", async () => {
-    const dir = await game('lagoon');
+    const dir = await experience('lagoon');
     song('prj_2', 'lagoon', 'theme');
     const first = await musicSend(job({ project: 'prj_2', creation: 'lagoon' }), {
       base,
@@ -186,8 +186,8 @@ describe("the runner's send into a private game", () => {
     expect(readFileSync(file, 'utf8')).toContain('another studio');
   }, 60_000);
 
-  it('refuses while the game’s git would take .holo/ in, a public game, and a game it hasn’t got', async () => {
-    const dir = await game('estuary');
+  it('refuses while the experience’s git would take .holo/ in, a public experience, and an experience it hasn’t got', async () => {
+    const dir = await experience('estuary');
     song('prj_3', 'estuary', 'theme');
     writeFileSync(join(dir, '.gitignore'), '');
     const leak = await musicSend(job({ project: 'prj_3', creation: 'estuary' }), {
@@ -215,7 +215,7 @@ describe("the runner's send into a private game", () => {
   }, 60_000);
 
   it('carries the packs of your own a song plays into .holo/packs, adding to what other songs play', async () => {
-    const dir = await game('cove');
+    const dir = await experience('cove');
     const p = song('prj_4', 'cove', 'theme');
     (p.tracks[0] as { instrument: unknown }).instrument = { type: 'sampler', pack: 'mine-bells', name: 'bell' };
     packFiles.set('prj_4', ownPackZip('mine-bells', 'My Bells', 'bell'));
@@ -225,7 +225,7 @@ describe("the runner's send into a private game", () => {
       log: () => undefined,
     });
     expect(done.type).toBe('music-done');
-    expect(String(done.note)).toMatch(/"My Bells" is copied into the game's private music folder: check its licence/);
+    expect(String(done.note)).toMatch(/"My Bells" is copied into Cove's private music folder: check its licence/);
     expect(readFileSync(join(dir, '.holo/packs/mine-bells/files/bell.wav'))).toEqual(Buffer.from(take));
     // another song plays another of its instruments: both are kept, and the licence isn't pointed at again
     const q = song('prj_5', 'cove', 'storm');
@@ -240,14 +240,14 @@ describe("the runner's send into a private game", () => {
     const map = JSON.parse(readFileSync(join(dir, '.holo/packs/mine-bells/holo-pack.json'), 'utf8'));
     expect(map.instruments.map((i: { name: string }) => i.name).sort()).toEqual(['bell', 'gong']);
     expect(existsSync(join(dir, '.holo/packs/mine-bells/files/gong.wav'))).toBe(true);
-    // in .holo's history, never the game's
+    // in .holo's history, never the experience's
     expect(sh(join(dir, '.holo'), 'show', '--stat', '--format=', 'HEAD~1')).toMatch(/packs\/mine-bells/);
     expect(sh(dir, 'status', '--porcelain')).not.toMatch(/\.holo/);
   }, 60_000);
 });
 
-describe("a link's send (holo link, for a game on its computer)", () => {
-  it('goes by id only, writes a public game’s sessions folder too, and never carries packs of your own into one', async () => {
+describe("a link's send (holo link, for an experience on its computer)", () => {
+  it('goes by id only, writes a public experience’s sessions folder too, and never carries packs of your own into one', async () => {
     const dir = join(work, 'linked', 'shore');
     mkdirSync(dir, { recursive: true });
     await init(REPO, dir, { public: true }, () => undefined);
@@ -270,7 +270,7 @@ describe("a link's send (holo link, for a game on its computer)", () => {
       log: () => undefined,
     });
     expect(done).toMatchObject({ type: 'music-done', path: 'music/sessions/theme.holo.json', commit: null });
-    // as the studio writes a public game on its own disk: the time it was sent, and its recordings
+    // as the studio writes a public experience on its own disk: the time it was sent, and its recordings
     expect(JSON.parse(readFileSync(join(dir, 'music/sessions/theme.holo.json'), 'utf8')).origin.sentAt).toBeTruthy();
     expect(readFileSync(join(dir, 'music/sessions/theme.audio/aud_take1.wav'))).toEqual(Buffer.from(take));
     // its own pack would be published with it: not copied
@@ -279,17 +279,17 @@ describe("a link's send (holo link, for a game on its computer)", () => {
   }, 60_000);
 });
 
-describe('a piece taken out of a game (its song moved to the bin in the studio)', () => {
+describe('a piece taken out of an experience (its song moved to the bin in the studio)', () => {
   it('goes from .holo/ with its recordings, as one commit, and only as the song last had it', async () => {
-    const dir = await game('bay');
+    const dir = await experience('bay');
     const id = readManifest(dir).id ?? null;
     song('prj_rm', 'bay', 'theme');
     const quiet = { base, creationsDir: creations, log: () => undefined };
     const sent = await musicSend(job({ id: 'snd_rm', project: 'prj_rm', creation: 'bay', creationId: id }), quiet);
     const holo = join(dir, '.holo');
     const file = join(holo, 'sessions/theme.holo.json');
-    // changed in the game since the song had it: not taken out unseen
-    writeFileSync(file, readFileSync(file, 'utf8').replace('"theme"', '"theme (the game’s)"'));
+    // changed in the experience since the song had it: not taken out unseen
+    writeFileSync(file, readFileSync(file, 'utf8').replace('"theme"', '"theme (the film’s)"'));
     const stale = await musicRemove(
       job({ id: 'rmv_1', project: 'prj_rm', creation: 'bay', creationId: id, base: String(sent.sha) }),
       quiet,
@@ -319,8 +319,8 @@ describe('a piece taken out of a game (its song moved to the bin in the studio)'
     expect(again).toMatchObject({ type: 'music-done', removed: false, commit: null });
   }, 60_000);
 
-  it('refuses while the game’s git would take .holo/ in, a public game (the studio’s), and a game it hasn’t got', async () => {
-    const dir = await game('fjord');
+  it('refuses while the experience’s git would take .holo/ in, a public experience (the studio’s), and an experience it hasn’t got', async () => {
+    const dir = await experience('fjord');
     song('prj_rm2', 'fjord', 'theme');
     const quiet = { base, creationsDir: creations, log: () => undefined };
     await musicSend(job({ id: 'snd_rm2', project: 'prj_rm2', creation: 'fjord' }), quiet);
@@ -335,7 +335,7 @@ describe('a piece taken out of a game (its song moved to the bin in the studio)'
     expect(await musicRemove(job({ creation: 'nowhere' }), quiet)).toMatchObject({ reason: 'missing' });
   }, 60_000);
 
-  it('through a link, takes a public game’s piece out of its sessions folder, by id only', async () => {
+  it('through a link, takes a public experience’s piece out of its sessions folder, by id only', async () => {
     const dir = join(work, 'linked', 'dunes');
     mkdirSync(dir, { recursive: true });
     await init(REPO, dir, { public: true }, () => undefined);

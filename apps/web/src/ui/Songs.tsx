@@ -41,7 +41,7 @@ import {
   exportMidi,
   exportScore,
   exportSong,
-  getGamesCopy,
+  getCreationsCopy,
   IMPORT_ACCEPT,
   importMidiFile,
   openPiece,
@@ -60,6 +60,7 @@ import {
   isFolded,
   type SongGroup,
   searchSongs,
+  shortTitle,
   shortWhen,
   songCreation,
   songDetailNames,
@@ -70,6 +71,9 @@ import { CommentsText, commentLine } from './Comments.tsx';
 import { speakOnOpen } from './command-field.tsx';
 import { useFocusInside } from './focus-inside.ts';
 import { type MenuEntry, openMenuAt } from './menu.tsx';
+
+/** Songs' menu item that brings in the open song's copy from its experience: by its title when that fits. */
+const getCopyLabel = (title: string | null) => (title ? `Get its copy from ${title}` : 'Get the copy from its folder');
 
 /** Enter or Space on a row that isn't a button (it holds one of its own) acts as a click. */
 function pressable(open: () => void) {
@@ -169,7 +173,7 @@ export function SongGroups({
   const folds = useApp((s) => s.songFolds);
   // the requests to the agent, by song, whichever device asked: at work, or replied to and not read
   const signs = songSigns(useAgent((a) => a));
-  // the songs whose piece changed in its game since they last had it (sent, or opened)
+  // the songs whose piece changed in its experience since they last had it (sent, or opened)
   const changedSongs = new Set(
     creations.flatMap((c) => c.pieces.flatMap((p) => (p.changed && p.project ? [p.project] : []))),
   );
@@ -201,7 +205,7 @@ export function SongGroups({
     if (!name || name === r.title) return;
     if (await renameSong(r.id, name)) reload();
   };
-  /** A creation's song to the bin: asked, in a dialog, whether its piece leaves the game too. */
+  /** A creation's song to the bin: asked, in a dialog, whether its piece leaves the creation too. */
   const askBin = (r: ProjectRow) => {
     const c = songCreation(creations, r.creation ?? undefined, r.creationId);
     store.set({
@@ -209,7 +213,7 @@ export function SongGroups({
         id: r.id,
         title: r.title,
         piece: r.piece ?? '',
-        game: c?.title ?? r.creation ?? '',
+        creation: c?.title ?? r.creation ?? '',
         private: c?.layout === 'private',
         on: c?.on ?? null,
       },
@@ -251,15 +255,16 @@ export function SongGroups({
       hint: r.id === current ? commentLine(songComment, 18) || undefined : undefined,
       onSelect: () => onComments({ id: r.id, title: r.title }),
     },
-    // the open song, a game's: its piece as it is in the game now, in its place as one undo step
+    // the open song, an experience's: its piece as it is there now, in its place as one undo step (the
+    // experience named when its title fits)
     ...(r.id === current && r.creation
       ? [
           {
-            label: 'Get the game’s copy',
+            label: getCopyLabel(shortTitle(songCreation(creations, r.creation, r.creationId)?.title)),
             icon: <Download size={14} />,
             hint: changedSongs.has(r.id) ? 'changed there' : undefined,
             onSelect: () =>
-              void getGamesCopy().then((got) => {
+              void getCreationsCopy().then((got) => {
                 if (got) store.set({ dialog: null });
               }),
           },
@@ -270,7 +275,7 @@ export function SongGroups({
       label: 'Move to the bin',
       icon: <Trash2 size={14} />,
       danger: true,
-      // (a game's song asks too whether its piece leaves the game; another, on its row)
+      // (an experience's song asks too whether its piece leaves it; another, on its row)
       onSelect: () => (r.creation && r.piece ? askBin(r) : setBinning(r.id)),
     },
     { note: `Saved ${when(r.modified)} · made ${when(r.created)}` },
@@ -364,7 +369,7 @@ export function SongGroups({
           <span className="strong">{r.title}</span>
           {(under || changedSongs.has(r.id)) && (
             <span className="muted">
-              {[under, changedSongs.has(r.id) ? 'changed in the game' : ''].filter(Boolean).join(' · ')}
+              {[under, changedSongs.has(r.id) ? 'changed there' : ''].filter(Boolean).join(' · ')}
             </span>
           )}
         </span>
@@ -921,7 +926,7 @@ export function NewSongSheet({
     try {
       if (place.creation) {
         const r = await api.newSongFor(place.creation.name, title, place.creation.id);
-        // (a game on a linked computer that isn't connected, or a private one with no runner: it waits, and says so)
+        // (an experience on a linked computer that isn't connected, or a private one with no runner: it waits, and says so)
         toast(
           `"${r.project.title}" is ${place.creation.title}'s now (${r.waiting ? (r.note ?? 'waiting to be written') : r.path})`,
           'info',

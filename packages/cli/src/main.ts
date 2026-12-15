@@ -127,7 +127,7 @@ const SWITCHES = new Set([
   'force',
   'older',
   'any-node',
-  'from-game',
+  'from-experience',
   // (the commands that do what the agent's tools do)
   'confirm',
   'clear',
@@ -421,8 +421,9 @@ Writing (positions are bar.beat.sixteenth: 14, 14.3, 14.3.2; notes as "D5:1 B5:2
                                       Stereo Out (off unless set; before its plugins, ahead of a limiter,
                                       is the usual place)
   holo looping 1 57 [--tail 4] | holo looping off
-                                      the song is a loop (a game's music): renders play it as it loops
-                                      forever, its end ringing into its start, then its first --tail seconds again
+                                      the song is a loop (a game's, an app's or a website's music): renders play
+                                      it as it loops forever, its end ringing into its start, then its first
+                                      --tail seconds again
   holo ops FILE.json|-                raw operations (see docs/session-format.md)
 
 In the studio, live
@@ -456,20 +457,20 @@ Files and creations
   holo pull CREATION PIECE [--id ID]  bring a piece in from its creation (and open it); --id says which, when
                                       several linked computers offer creations of that name
   holo send                           send the open song back to its creation
-  holo bin SONG --confirm [--from-game]
-                                      move a song to the bin (its recordings go); --from-game takes a creation's
-                                      song's piece out of the creation too, as Send writes it there (not when
+  holo bin SONG --confirm [--from-experience]
+                                      move a song to the bin (its recordings go); --from-experience takes an
+                                      experience's song's piece out of it too, as Send writes it there (not when
                                       it changed there since the song had it: then the song stays)
   holo render [--no-wait]             the creation renders the song itself (edits and all): its own sound
                                       comes back as a soloed audio track ${renderNeeds(installKind())}
   holo runner [--creations DIR]       run creations' renderers for the studio (keep it running on the host)
-  holo link URL [--creation DIR]…     link a game's music folder here (the current folder, or each DIR) to the
-                                      HO[LO] at URL on another computer: its songs open there, Send writes them
-                                      here (committed in a private game's .holo/), Hear it as renders here. The
+  holo link URL [--creation DIR]…     link an experience's music folder here (the current folder, or each DIR)
+                                      to the HO[LO] at URL on another computer: its songs open there, Send writes
+                                      them here (committed in a private one's .holo/), Hear it as renders here. The
                                       first time, a device allowed there approves it (Settings › Other devices).
                                       Keep it running
   holo link status | holo unlink [URL]   the links this computer holds, as each studio sees them; unlinked
-  holo links                          the computers linked to the studio, their games, connected or not, and
+  holo links                          the computers linked to the studio, their experiences, connected or not, and
                                       their last Send (approving and unlinking are an allowed device's, in Settings)
   holo host status|start|stop|restart|logs
                                       HO[LO] installed on this computer by its installer (holo host help)
@@ -590,15 +591,15 @@ async function main(): Promise<void> {
     case 'bin': {
       // a song by its id only (never "the open one" or "the latest" by default): its recordings go with it
       const [id] = words;
-      if (!id) throw new Error('holo bin SONG --confirm [--from-game]   (holo songs lists them)');
+      if (!id) throw new Error('holo bin SONG --confirm [--from-experience]   (holo songs lists them)');
       const p = await call<Project>(`/api/projects/${id}`);
       if (!has('confirm')) throw new Error(`This moves "${p.title}" to the bin, and its recordings go: add --confirm`);
-      const fromGame = has('from-game');
-      if (fromGame && !p.origin)
+      const withPiece = has('from-experience');
+      if (withPiece && !p.origin)
         throw new Error(`"${p.title}" didn't come from a creation: it has no piece to take out`);
       const r = await call<{
         removed?: { removed?: boolean; commit?: string; on?: string; waiting?: boolean; note?: string };
-      }>(`/api/projects/${id}${fromGame ? '?piece=remove' : ''}`, { method: 'DELETE' });
+      }>(`/api/projects/${id}${withPiece ? '?piece=remove' : ''}`, { method: 'DELETE' });
       console.log(`Moved "${p.title}" to the bin.`);
       const o = p.origin;
       if (o && r.removed) {
@@ -1673,7 +1674,7 @@ async function main(): Promise<void> {
       const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
       const dir = words[0] ?? '.';
       let ref = flag('ref');
-      // the engine a studio plays: so a game made in that studio from another computer is never newer than it
+      // the engine a studio plays: so an experience made in that studio from another computer is never newer than it
       const studioUrl = flag('for-studio');
       if (studioUrl !== undefined) {
         if (ref) throw new Error('--ref or --for-studio, not both');
@@ -1784,7 +1785,7 @@ async function main(): Promise<void> {
       const roots = argv.flatMap((a, i) =>
         a === '--creation' ? [argv[i + 1] ?? ''] : a.startsWith('--creation=') ? [a.slice('--creation='.length)] : [],
       );
-      if (roots.some((r) => !r || r.startsWith('--'))) throw new Error('--creation DIR: a game’s folder');
+      if (roots.some((r) => !r || r.startsWith('--'))) throw new Error('--creation DIR: an experience’s folder');
       const link = await startLink({ base: url, roots: roots.length ? roots : ['.'], file });
       process.on('SIGINT', () => {
         link.stop();
@@ -1812,7 +1813,9 @@ async function main(): Promise<void> {
         }[];
       }>('/api/links');
       if (!r.links.length)
-        console.log('No computer is linked here. On a game’s computer: holo link URL --creation DIR');
+        console.log(
+          'No computer is linked here. On the computer with an experience’s folder: holo link URL --creation DIR',
+        );
       for (const l of r.links) {
         console.log(`${l.name}: ${l.connected ? 'connected' : 'not connected'}`);
         for (const c of l.creations) console.log(`  ${c.title} (${c.id})`);
@@ -2071,7 +2074,7 @@ async function main(): Promise<void> {
         body: JSON.stringify({ mode: has('new') ? 'new' : 'replace', ...(flag('id') ? { id: flag('id') } : {}) }),
       });
       console.log(`"${p.title}" [${p.id}] from ${creation}/${piece}`);
-      // (open in the studio already: it took the game's copy as one undo step, which opening it again
+      // (open in the studio already: it took the creation's copy as one undo step, which opening it again
       // would lose with the rest of its history)
       if ((await live().catch(() => null))?.state?.project !== p.id)
         await call('/api/live/open', { method: 'POST', body: JSON.stringify({ project: p.id }) }).catch(
@@ -2091,16 +2094,16 @@ async function main(): Promise<void> {
               ...(flag('id') ? { creationId: flag('id') } : {}),
             }
           : {}),
-        // over the game's own newer copy, chosen
+        // over the creation's own newer copy, chosen
         ...(has('force') ? { force: true } : {}),
       };
       const r = await call<{ path?: string; edited?: string[]; note?: string; waiting?: boolean; on?: string }>(
         `/api/projects/${id}/send`,
         { method: 'POST', ...(Object.keys(body).length ? { body: JSON.stringify(body) } : {}) },
       );
-      // a private game's runner writes it: none connected yet, or still at it
+      // a private creation's runner writes it: none connected yet, or still at it
       if (r.waiting) {
-        console.log(r.note ?? 'Waiting for the runner on the game’s computer to write it.');
+        console.log(r.note ?? 'Waiting for the runner on its computer to write it.');
         return;
       }
       console.log(

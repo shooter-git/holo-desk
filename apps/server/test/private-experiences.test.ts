@@ -141,7 +141,7 @@ describe('a private experience in the studio', () => {
     const sending = json<{ ok?: boolean; changed?: boolean; error?: string }>('POST', `/api/projects/${id}/send`);
     const second = await jobFor(ws, 2);
     expect(second.base).toBe('a'.repeat(64));
-    // the game's copy changed meanwhile: which to keep
+    // the experience's copy changed meanwhile: which to keep
     ws.say({ type: 'music-failed', id: second.id, reason: 'changed', error: 'theme changed', current: 'c'.repeat(64) });
     const refused = await sending;
     expect(refused.status).toBe(409);
@@ -211,13 +211,13 @@ describe('a private experience’s song moved to the bin', () => {
     return made.body.id;
   }
 
-  it('takes its piece out of the game through the runner, as the song last had it, only when asked', async () => {
+  it('takes its piece out of the experience through the runner, as the song last had it, only when asked', async () => {
     const ws = runner({
       caps: { musicRemove: true },
       creations: [{ id: 'exp_harbour', name: 'harbour' }],
       name: 'remover',
     });
-    // changed in the game since the song had it: refused, and the song stays
+    // changed in the experience since the song had it: refused, and the song stays
     const id = await songOf('gull');
     const asking = json<{ changed?: boolean; error: string }>('DELETE', `/api/projects/${id}?piece=remove`);
     const first = await jobFor(ws, 1, 'music-remove');
@@ -252,7 +252,7 @@ describe('a private experience’s song moved to the bin', () => {
     expect(done.body.removed).toMatchObject({ ok: true, removed: true, commit: 'f'.repeat(40) });
     expect((await json('GET', `/api/projects/${id}`)).status).toBe(404);
     expect(built.services.store.creationLink(id).base).toBeNull();
-    // without asking, a game's song goes to the bin alone: nothing reaches the runner
+    // without asking, an experience's song goes to the bin alone: nothing reaches the runner
     const other = await songOf('tern');
     expect((await json('DELETE', `/api/projects/${other}`)).status).toBe(200);
     expect(ws.got('music-remove')).toHaveLength(2);
@@ -285,8 +285,8 @@ describe('a private experience’s song moved to the bin', () => {
   });
 });
 
-describe('the game’s copy of a song’s piece, on the host’s disk', () => {
-  it('comes in place of the song (Get the game’s copy, holo pull), told to studios as the game’s copy', async () => {
+describe('the experience’s copy of a song’s piece, on the host’s disk', () => {
+  it('comes in place of the song (Get its copy, holo pull), told to studios as the experience’s copy', async () => {
     const sessions = join(creations, 'harbour/.holo/sessions');
     const file = join(sessions, 'swell.holo.json');
     const piece = (title: string) =>
@@ -313,10 +313,10 @@ describe('the game’s copy of a song’s piece, on the host’s disk', () => {
         ?.pieces.find((p) => p.piece === 'swell');
     expect(await listed()).toMatchObject({ project: id });
     expect((await listed())?.changed).toBeUndefined();
-    // changed in the game since (its coding agent, a pull): Songs says so
-    writeFileSync(file, piece('Swell, as the game has it'));
+    // changed in the experience since (its coding agent, a pull): Songs says so
+    writeFileSync(file, piece('Swell, as the app has it'));
     expect(await listed()).toMatchObject({ project: id, changed: true });
-    // a studio with the song open hears the game's copy came in its place (and takes it as one undo step)
+    // a studio with the song open hears the experience's copy came in its place (and takes it as one undo step)
     const studioWs = new FakeSocket();
     built.services.live.attach(studioWs as unknown as Parameters<typeof built.services.live.attach>[0]);
     studioWs.say({ type: 'hello', role: 'editor', name: 'studio' });
@@ -329,7 +329,7 @@ describe('the game’s copy of a song’s piece, on the host’s disk', () => {
       `/api/projects/${id}/creation/copy`,
     );
     expect(got.status).toBe(200);
-    expect(got.body).toMatchObject({ id, title: 'Swell, as the game has it' });
+    expect(got.body).toMatchObject({ id, title: 'Swell, as the app has it' });
     expect(got.body.revision).toBeGreaterThan(opened.body.revision);
     expect(studioWs.got('saved').at(-1)).toMatchObject({ project: id, revision: got.body.revision, copy: true });
     expect(built.services.store.creationLink(id).base).toBe(sha256(readFileSync(file)));
@@ -340,7 +340,7 @@ describe('the game’s copy of a song’s piece, on the host’s disk', () => {
     const pulled = await json<{ id: string; revision: number }>('POST', '/api/creations/harbour/pieces/swell/open', {});
     expect(pulled.body.id).toBe(id);
     expect(studioWs.got('saved').at(-1)).toMatchObject({ project: id, revision: pulled.body.revision, copy: true });
-    // holo mcp's piece_pull (it brings the piece in itself, and says the save is the game's copy): the same
+    // holo mcp's piece_pull (it brings the piece in itself, and says the save is the experience's copy): the same
     const now = (await json<Record<string, unknown>>('GET', `/api/projects/${id}`)).body;
     const put = await built.app.inject({
       method: 'PUT',

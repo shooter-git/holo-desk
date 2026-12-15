@@ -938,7 +938,7 @@ export function songSigns(a: AgentState): Map<string, 'busy' | 'done'> {
 const ALLOW: Record<PermissionKind, string> = {
   'install-pack': 'Install it',
   'send-creation': 'Send it',
-  'remove-piece': 'Remove it from the game',
+  'remove-piece': 'Remove its piece',
   bounce: 'Bounce the song',
   stems: 'Export the stems',
   'stems-stacks': 'Export the stems, by stack',
@@ -951,7 +951,7 @@ const ALLOW: Record<PermissionKind, string> = {
 /**
  * The permission's button: a pack's says what it downloads ("Install it (131 MB)"), or, when the
  * catalog doesn't say, which pack it is ("Install Iowa Flute"); a creation's render, which creation
- * ("Hear it as my-game").
+ * ("Hear it as lantern-run").
  */
 export function allowLabel(
   p: Pick<Permission, 'kind' | 'pack'>,

@@ -44,9 +44,10 @@
 //   - with a reply that has a dock read and the page closed, a phone shows no tray, or one that isn't a
 //     row of its own (or × leaves it there); a tablet or a desktop shows one;
 //   - Songs' menu of a song, its New, or its open song's Export (with the bounces kept on the host, one's
-//     delete asked) isn't whole, or Keep doesn't bring the bounce back; or a game's song's Move to the bin
-//     (whether its piece leaves the game too) isn't whole, or Keep doesn't bring Songs back; or the open song,
-//     a game's whose piece changed there, doesn't say so, or its menu lacks Get the game's copy;
+//     delete asked) isn't whole, or Keep doesn't bring the bounce back; or an experience's song's Move to the
+//     bin (whether its piece leaves the experience too) isn't whole, or Keep doesn't bring Songs back; or the
+//     open song, an experience's whose piece changed there, doesn't say so, or its menu lacks Get its copy
+//     from it (named, its title being as long as a menu item names);
 //   - the Arrangement, Chords and Tempo lanes, switched on in Settings › View, cut a control off or don't go
 //     when switched off again;
 //   - the Mixer, the Piano Roll or the Score on its own (F, or the button at the end of its bar) doesn't
@@ -3162,7 +3163,7 @@ const LINKS = {
   links: [
     {
       id: 'lnk_1',
-      name: 'game-laptop',
+      name: 'work-laptop',
       added: Date.now() - 86_400_000,
       seen: Date.now(),
       connected: true,
@@ -3184,8 +3185,8 @@ const LINKS = {
   ],
 };
 
-/** A game on a linked computer that isn't connected, as the host lists it in Songs. */
-const LINKED_GAME = {
+/** An experience on a linked computer that isn't connected, as the host lists it in Songs. */
+const LINKED_EXPERIENCE = {
   id: 'exp_ui_check',
   layout: 'private',
   name: 'lighthouse',
@@ -3209,10 +3210,10 @@ const LINKED_GAME = {
 };
 
 /**
- * A private game's song, and the game it's in (linked here, connected), for its Move to the bin: its piece
- * changed in the game since the song had it (said under its name).
+ * A private experience's song, and the experience it's in (linked here, connected), for its Move to the
+ * bin: its piece changed there since the song had it (said under its name).
  */
-const BIN_GAME = {
+const BIN_EXPERIENCE = {
   id: 'exp_ui_bin',
   layout: 'private',
   name: 'harbour-lights',
@@ -3364,16 +3365,16 @@ function views(page, layout, finger) {
       },
       ['linkedFits'],
     ],
-    // Songs, with a game on a linked computer that isn't connected, opened: its computer said beside it
+    // Songs, with an experience on a linked computer that isn't connected, opened: its computer said beside it
     [
-      'Songs, a game on a linked computer',
+      'Songs, an experience on a linked computer',
       async () => {
         await page.route('**/api/creations', async (route) => {
           const here = await (await route.fetch()).json();
-          await route.fulfill({ json: [...here, LINKED_GAME] });
+          await route.fulfill({ json: [...here, LINKED_EXPERIENCE] });
         });
         await press(control(page, 'Songs'));
-        const head = page.locator('.song-group-head', { hasText: LINKED_GAME.title });
+        const head = page.locator('.song-group-head', { hasText: LINKED_EXPERIENCE.title });
         await head.waitFor();
         await head.scrollIntoViewIfNeeded();
         await press(head);
@@ -3384,14 +3385,14 @@ function views(page, layout, finger) {
         await page.unroute('**/api/creations');
       },
     ],
-    // a game's song to the bin: whether its piece leaves the game too, in a dialog of its own (ticked, so
-    // its button is the one that removes)
+    // an experience's song to the bin: whether its piece leaves the experience too, in a dialog of its own
+    // (ticked, so its button is the one that removes)
     [
-      'Songs, a game’s song to the bin',
+      'Songs, an experience’s song to the bin',
       async () => {
         await page.route('**/api/creations', async (route) => {
           const here = await (await route.fetch()).json();
-          await route.fulfill({ json: [...here, BIN_GAME] });
+          await route.fulfill({ json: [...here, BIN_EXPERIENCE] });
         });
         await page.route('**/api/projects', async (route) => {
           if (route.request().method() !== 'GET') return route.fallback();
@@ -3399,19 +3400,19 @@ function views(page, layout, finger) {
           await route.fulfill({ json: [...here, BIN_SONG] });
         });
         await press(control(page, 'Songs'));
-        const head = page.locator('.song-group-head', { hasText: BIN_GAME.title });
+        const head = page.locator('.song-group-head', { hasText: BIN_EXPERIENCE.title });
         await head.waitFor();
         await head.scrollIntoViewIfNeeded();
         // (unfolded, as a view before may have left it)
         if ((await head.getAttribute('aria-expanded')) !== 'true') await press(head);
         const row = page.locator('.dialog.songs .song-row', { hasText: BIN_SONG.title });
         await row.scrollIntoViewIfNeeded();
-        if (!(await row.textContent())?.includes('changed in the game'))
-          throw new Error('a song whose piece changed in its game doesn’t say so');
+        if (!(await row.textContent())?.includes('changed there'))
+          throw new Error('a song whose piece changed in its experience doesn’t say so');
         await press(row.locator('.song-more'));
         await press(page.getByRole('menuitem', { name: 'Move to the bin' }));
         await page.locator('.dialog.bin-song').waitFor();
-        await press(page.locator('.bin-song .bin-from-game input'));
+        await press(page.locator('.bin-song .bin-with-piece input'));
         await page.locator('.bin-song .btn.danger').waitFor();
       },
       async () => {
@@ -3422,37 +3423,38 @@ function views(page, layout, finger) {
         await page.unroute('**/api/projects');
       },
     ],
-    // the open song, a game's whose piece changed there: Songs says so under it, and its menu has Get the
-    // game's copy (one undo step)
+    // the open song, an experience's whose piece changed there: Songs says so under it, and its menu has Get
+    // its copy from it (one undo step), named: its title as long as a menu item names
     [
-      'Songs, the open song a game’s, changed in the game: its menu',
+      'Songs, the open song an experience’s, changed there: its menu',
       async () => {
         const open = new URL(page.url()).searchParams.get('project');
-        const piece = { ...BIN_GAME.pieces[0], piece: 'the-open-song', title: 'The open song', project: open };
+        const piece = { ...BIN_EXPERIENCE.pieces[0], piece: 'the-open-song', title: 'The open song', project: open };
+        const named = { ...BIN_EXPERIENCE, title: 'Harbour Lights 2', pieces: [piece] };
         await page.route('**/api/creations', async (route) => {
           const here = await (await route.fetch()).json();
-          await route.fulfill({ json: [...here, { ...BIN_GAME, pieces: [piece] }] });
+          await route.fulfill({ json: [...here, named] });
         });
         await page.route('**/api/projects', async (route) => {
           if (route.request().method() !== 'GET') return route.fallback();
           const here = await (await route.fetch()).json();
           await route.fulfill({
             json: here.map((r) =>
-              r.id === open ? { ...r, creation: BIN_GAME.name, piece: piece.piece, creationId: BIN_GAME.id } : r,
+              r.id === open ? { ...r, creation: named.name, piece: piece.piece, creationId: named.id } : r,
             ),
           });
         });
         await press(control(page, 'Songs'));
-        const head = page.locator('.song-group-head', { hasText: BIN_GAME.title });
+        const head = page.locator('.song-group-head', { hasText: named.title });
         await head.waitFor();
         await head.scrollIntoViewIfNeeded();
         if ((await head.getAttribute('aria-expanded')) !== 'true') await press(head);
         const row = page.locator('.dialog.songs .song-row.active');
         await row.scrollIntoViewIfNeeded();
-        if (!(await row.textContent())?.includes('changed in the game'))
-          throw new Error('the open song whose piece changed in its game doesn’t say so');
+        if (!(await row.textContent())?.includes('changed there'))
+          throw new Error('the open song whose piece changed in its experience doesn’t say so');
         await press(row.locator('.song-more'));
-        await page.getByRole('menuitem', { name: /Get the game’s copy/ }).waitFor();
+        await page.getByRole('menuitem', { name: /Get its copy from Harbour Lights 2/ }).waitFor();
       },
       async () => {
         await page.keyboard.press('Escape');

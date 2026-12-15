@@ -5,7 +5,7 @@
  * it leaves), and a brief for the user's own harness with the lines to read twice marked.
  */
 import { useEffect, useRef, useState } from 'react';
-import { bounceSong, exportStems, removeFromGame, renderForAgent, sendToCreation } from '../app/actions.ts';
+import { bounceSong, exportStems, removeFromCreation, renderForAgent, sendToCreation } from '../app/actions.ts';
 import {
   afterFailure,
   allowLabel,
@@ -66,7 +66,7 @@ export function PermissionButton({
     if (packId && !installs.state.packs) void installs.load();
   }, [packId]);
   const pack = packId ? install.packs?.find((p) => p.id === packId) : undefined;
-  // the creation that renders the song ("Hear it as my-game")
+  // the creation that renders the song ("Hear it as lantern-run")
   const creation = useApp((s) => s.project?.origin?.creation);
 
   useEffect(() => {
@@ -118,8 +118,8 @@ export function PermissionButton({
       });
     if (kind === 'remove-piece')
       return attempt('Removing…', async () => {
-        // (taken out of the game by the route that writes it there; the song stays here)
-        const done = await removeFromGame();
+        // (taken out of its creation by the route that writes it there; the song stays here)
+        const done = await removeFromCreation();
         await permit(
           job,
           true,

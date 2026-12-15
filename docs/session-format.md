@@ -20,7 +20,7 @@ in what's missing.
   "busOrder": ["bus_…", "bus_…"],                // where the mixer shows the buses, once one is moved; absent: as listed
   "master": { /* a channel */ },
   "cycle": { "on": false, "start": 0, "end": 15360 },
-  "origin": { "creation": "your-game", "piece": "theme", "exportedAt": "…", "extra": {} },
+  "origin": { "creation": "your-experience", "piece": "theme", "exportedAt": "…", "extra": {} },
   "notes": "free text",
   "stacks": [{ "id": "stk_…", "name": "Strings", "color": "#e25d6c", "bus": "bus_…" }]   // track stacks; absent when none
 }
@@ -79,7 +79,7 @@ in what's missing.
   its instrument's siblings in its pack, named `<name>_pizz`, `_spic`, `_trem` and `_stac`
   (Pizzicato, Spiccato, Tremolo, Staccato; the instrument itself is Arco), by the table in
   `packages/session/src/articulations.ts`. The list `articulations` holds only those its notes are
-  on, because every instrument in it is loaded by the studio and fetched by a game's build: the
+  on, because every instrument in it is loaded by the studio and fetched by an experience's build: the
   studio, the agent and `holo` add one the first time a note is put on it (its id the kind, "pizz",
   where that's free) and drop it when no note is on it any more. Songs made before keep their lists
   as they are. A tremolo written on a note on a tremolo articulation plays as that one held note.
@@ -173,13 +173,13 @@ depends on the next one), the way Hallowed Lanterns' own code plays it:
 { "type": "glass", "line": true, "options": { "seed": 22, "glide": 0.25 } }   // a singing line that slides
 ```
 
-- **Performance**: a pack instrument played as the game's sampler plays it: dynamic layers, round
-  robins, a start a little before the beat so a slow attack lands on it, legato hand-overs and
-  re-bowing, looped sustains, its random choices (numpy's generator, named as the game names it) from
-  `seed`. Its `play` takes the game's `play()` arguments. The pack must carry its `performance` data
+- **Performance**: a pack instrument played as Hallowed Lanterns' sampler plays it: dynamic layers,
+  round robins, a start a little before the beat so a slow attack lands on it, legato hand-overs and
+  re-bowing, looped sustains, its random choices (numpy's generator, named as Hallowed Lanterns names
+  it) from `seed`. Its `play` takes that sampler's `play()` arguments. The pack must carry its `performance` data
   (a creation that measures its samples can write it into the pack's manifest); live playing goes to
   the pack's plain sampler.
-- **Glass**: the game's bowed-glass voices; `options` take `glass()`'s and `glass_line()`'s arguments.
+- **Glass**: Hallowed Lanterns' bowed-glass voices; `options` take `glass()`'s and `glass_line()`'s arguments.
 - A note can keep how its creation performed it, `x.perf`: `{ t, d }` in seconds, `v` 0–1, `p` the
   creation's pitch, `i` its place in the creation's list, and `tick`, `len`, `vel`: where the note
   was. While the note stays there, it plays as performed; move it, lengthen it or change its
@@ -418,8 +418,8 @@ Lanes (`"automation"`) are `{ "param", "points": [[tick, value]…], "mode", "cu
 straight line. Volume, pan, sends and distance move every sample; plugin parameters once a block.
 
 `mode` is `"off"` (kept, not played), `"read"` (played), or `"touch"`, `"latch"` or `"write"`. Those
-three play as `"read"` does, in the studio and in every render (a bounce, a freeze, stems, a game's
-build); they say how the studio records over the lane while the song plays. Touch records from a
+three play as `"read"` does, in the studio and in every render (a bounce, a freeze, stems, an
+experience's build); they say how the studio records over the lane while the song plays. Touch records from a
 hand on the control until it's let go, then the lane comes back over 100 ms; Latch records on to Stop,
 holding the last value; Write records every control of the track from Play to Stop, moved or not
 (`packages/agent/src/edits/automation.ts` thins a pass and writes it over its stretch of the lane).
@@ -494,8 +494,8 @@ after turn until everything that rings past the end has come around into the sta
 note, even one longer than the loop, and its halls after it), keep the last turn (finished as a
 loop: its filters and dynamics see its end before its start), and add `tail` seconds of its start
 after it. Notes still sounding at the end carry on into the start. In a loop render Shimmer's
-octave low-passes each turn on its own, its ends padded as scipy's `sosfiltfilt` pads them, as the
-game it came from does.
+octave low-passes each turn on its own, its ends padded as scipy's `sosfiltfilt` pads them, as
+Hallowed Lanterns, where it came from, does.
 
 ## Operations
 

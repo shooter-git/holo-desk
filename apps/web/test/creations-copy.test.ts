@@ -1,7 +1,7 @@
 /**
- * The game's copy of a game's song's piece (Get the game's copy, Keep the game's, holo pull): taken by the
- * studio that has the song open as one undo step on the song as it is, never a replace that loses its
- * history.
+ * An experience's copy of its song's piece (Get its copy from Harbour, Keep Harbour's, holo pull): taken
+ * by the studio that has the song open as one undo step on the song as it is, never a replace that loses
+ * its history.
  */
 import { applyOps, newProject, type Project } from '@holo/session';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
@@ -45,14 +45,14 @@ beforeAll(async () => {
   A = await import('../src/app/actions.ts');
 });
 
-/** A game's song, open and saved at revision 3, with a step of its own to undo. */
+/** An experience's song (an app's), open and saved at revision 3, with a step of its own to undo. */
 function openSong(): { song: Project; copy: Project } {
   const first = { ...newProject('Theme'), revision: 2 };
   first.origin = { creation: 'harbour', piece: 'theme', exportedAt: '2026-12-15T00:00:00.000Z' };
   const song = { ...applyOps(first, [{ op: 'setProject', patch: { title: 'Theme, mixed here' } }]), revision: 3 };
-  // the game's copy, as the host saved it in the song's place
+  // the experience's copy, as the host saved it in the song's place
   const copy = {
-    ...applyOps(first, [{ op: 'setProject', patch: { title: 'Theme, as the game has it' } }]),
+    ...applyOps(first, [{ op: 'setProject', patch: { title: 'Theme, as the app has it' } }]),
     revision: 4,
   };
   S.store.set({
@@ -66,7 +66,7 @@ function openSong(): { song: Project; copy: Project } {
   return { song, copy };
 }
 
-/** A host answering the song's routes with the game's copy. */
+/** A host answering the song's routes with the experience's copy. */
 function host(copy: Project, calls: string[]): void {
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     calls.push(`${init?.method ?? 'GET'} ${url}`);
@@ -76,36 +76,36 @@ function host(copy: Project, calls: string[]): void {
   });
 }
 
-describe("the game's copy, in the open song", () => {
+describe("an experience's copy, in the open song", () => {
   it('comes in as one undo step when the host saves it in the song’s place, and Undo brings the song back', async () => {
     const { song, copy } = openSong();
     host(copy, []);
-    await A.savedGamesCopy(song.id, 4);
+    await A.savedCreationsCopy(song.id, 4);
     let s = S.store.get();
-    expect(s.project?.title).toBe('Theme, as the game has it');
+    expect(s.project?.title).toBe('Theme, as the app has it');
     expect(s.serverRevision).toBe(4);
     expect(s.saveState).toBe('saved');
-    // the history kept, the game's copy a step on top of it
-    expect(s.undo.map((x) => x.label)).toEqual(['Title', A.GAMES_COPY]);
+    // the history kept, the experience's copy a step on top of it
+    expect(s.undo.map((x) => x.label)).toEqual(['Title', A.FOLDER_COPY]);
     expect(s.undo.at(-1)?.project).toBe(song);
     A.undo();
     s = S.store.get();
     expect(s.project?.title).toBe('Theme, mixed here');
     expect(s.undo.map((x) => x.label)).toEqual(['Title']);
     // a word of it again (another device's, or the live channel's after the answer) changes nothing
-    await A.savedGamesCopy(song.id, 4);
+    await A.savedCreationsCopy(song.id, 4);
     expect(S.store.get().project?.title).toBe('Theme, mixed here');
   });
 
-  it('is got from the host by Get the game’s copy (Keep the game’s too), as one step', async () => {
+  it('is got from the host by Get its copy (Keep Harbour’s too), as one step', async () => {
     const { song, copy } = openSong();
     const calls: string[] = [];
     host(copy, calls);
-    expect(await A.getGamesCopy()).toBe(true);
+    expect(await A.getCreationsCopy()).toBe(true);
     expect(calls).toEqual([`POST /api/projects/${song.id}/creation/copy`]);
     const s = S.store.get();
-    expect(s.project?.title).toBe('Theme, as the game has it');
-    expect(s.undo.map((x) => x.label)).toEqual(['Title', A.GAMES_COPY]);
+    expect(s.project?.title).toBe('Theme, as the app has it');
+    expect(s.undo.map((x) => x.label)).toEqual(['Title', A.FOLDER_COPY]);
     expect(s.toasts.at(-1)?.text).toMatch(/Undo brings back what you had/);
   });
 
@@ -116,7 +116,7 @@ describe("the game's copy, in the open song", () => {
     vi.stubGlobal('fetch', async () => {
       throw new Error('offline');
     });
-    await A.savedGamesCopy(song.id, copy.revision);
+    await A.savedCreationsCopy(song.id, copy.revision);
     const s = S.store.get();
     expect(s.project).toBe(song);
     expect(s.undo.map((x) => x.label)).toEqual(['Title']);

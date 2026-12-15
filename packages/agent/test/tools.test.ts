@@ -1292,7 +1292,7 @@ describe('the conversation', () => {
   it("asks to take a creation's song's piece out of the creation, and refuses for a song of no creation", async () => {
     const own = setup();
     expect(
-      await refused(own, 'ask_permission', { kind: 'remove-piece', detail: 'It was cut from the game' }),
+      await refused(own, 'ask_permission', { kind: 'remove-piece', detail: 'It was cut from the film' }),
     ).toContain('didn’t come from a creation');
     expect(own.calls.some((c) => c.method === 'permission')).toBe(false);
     const api = setup();
@@ -1300,9 +1300,9 @@ describe('the conversation', () => {
       ...api.project,
       origin: { creation: 'harbour', piece: 'storm', exportedAt: '2026-12-15T00:00:00Z' },
     };
-    const r = await call(api, 'ask_permission', { kind: 'remove-piece', detail: 'It was cut from the game' });
+    const r = await call(api, 'ask_permission', { kind: 'remove-piece', detail: 'It was cut from the film' });
     expect(api.calls.find((c) => c.method === 'permission')?.args).toEqual([
-      { kind: 'remove-piece', detail: 'It was cut from the game' },
+      { kind: 'remove-piece', detail: 'It was cut from the film' },
     ]);
     expect(r.text).toContain('storm is taken out of harbour');
     expect(r.text).toContain('call finish');
@@ -1335,7 +1335,7 @@ describe('reading', () => {
       links: [
         {
           id: 'lnk_1',
-          name: 'game-laptop',
+          name: 'work-laptop',
           connected: true,
           seen: 1,
           creations: [
@@ -1362,7 +1362,7 @@ describe('reading', () => {
     const r = await call(api, 'song_status', { links: true });
     expect(r.text).toContain('approving and unlinking them are the user’s, in Settings › Other devices');
     expect(r.text).toContain(
-      '- game-laptop, connected: "Moon Garden" (moon-garden, private music; 2 pieces: title-theme, storm); last Send: storm into "Moon Garden"',
+      '- work-laptop, connected: "Moon Garden" (moon-garden, private music; 2 pieces: title-theme, storm); last Send: storm into "Moon Garden"',
     );
     expect(r.text).toMatch(/- old-desktop, not connected \(.*\): "Tide Pools" \(tide, public music; no pieces yet\)/);
     // the agent can only look: nothing it could call approves or removes one

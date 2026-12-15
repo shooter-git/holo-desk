@@ -1,6 +1,6 @@
 /**
  * Touch, Latch and Write say how the studio records over a lane; every render plays them as Read:
- * a bounce (and a host's render), a frozen track's render, stems and a game's build each give the
+ * a bounce (and a host's render), a frozen track's render, stems and an experience's build each give the
  * very samples the same song with Read lanes gives.
  */
 import { freezeCopy, stemSongs } from '@holo/agent/edits';
@@ -126,7 +126,7 @@ describe('Touch, Latch and Write lanes in every render', () => {
     }
   });
 
-  it("a game's build plays them as Read", async () => {
+  it("an experience's build plays them as Read", async () => {
     // (synths alone: no pack is fetched)
     const exp = {
       packs: { format: 'holo-packs', version: 1, packs: [] },

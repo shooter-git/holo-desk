@@ -128,8 +128,8 @@ function referenceSeconds(song: Project, trackId: string): number {
 
 /**
  * About how hard rendering is, as a share of real time on one thread (docs/architecture.md's numbers:
- * 16 tracks with a hall about 2.4×, a 29-track game loop with five about 1.8×), halls the heaviest. The
- * runner scales it by how the song's last render went.
+ * 16 tracks with a hall about 2.4×, an experience's 29-track loop with five about 1.8×), halls the
+ * heaviest. The runner scales it by how the song's last render went.
  */
 const inserts = (list: readonly { type: string }[]) =>
   list.reduce(

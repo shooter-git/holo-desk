@@ -1,7 +1,7 @@
 /**
- * `holo mcp --creation`'s own tools, on the game's computer, against a real HO[LO] that has nothing of
- * the game on its own disk (#547, section 1b): pieces made, sent, pulled into another HO[LO] (their
- * recordings keeping their ids), renamed and removed in the game's folder, with the guards, the
+ * `holo mcp --creation`'s own tools, on the experience's computer, against a real HO[LO] that has nothing of
+ * the experience on its own disk (#547, section 1b): pieces made, sent, pulled into another HO[LO] (their
+ * recordings keeping their ids), renamed and removed in the experience's folder, with the guards, the
  * base-hash check, the version guard and one commit each; the studio's record of each piece kept in step,
  * so a Send through a link afterwards finds the file as the song left it; the build with the pinned
  * Node.js; the private history pulled.
@@ -25,9 +25,9 @@ import { nodePlaces, pinnedNode } from '../src/pinned-node.ts';
 
 const REPO = resolve(import.meta.dirname, '../../..');
 const work = mkdtempSync(join(tmpdir(), 'holo-mcp-creation-'));
-/** The game, on "the laptop": its music private, in .holo/. */
-const game = join(work, 'laptop', 'harbour');
-/** A second game, its music public (kept with the project). */
+/** The experience (a game), on "the laptop": its music private, in .holo/. */
+const harbour = join(work, 'laptop', 'harbour');
+/** A second experience (a film), its music public (kept with the project). */
 const open = join(work, 'laptop', 'open-sea');
 const savedEnv = { ...process.env };
 const take = Buffer.from(encodeWav([new Float32Array(4800).fill(0.25)], 48000, 'pcm24'));
@@ -51,7 +51,7 @@ async function startStudio(name: string): Promise<Studio> {
     port: 0,
     host: '127.0.0.1',
     dataDir: join(work, name, 'data'),
-    // its own creations folder, without the games: they're on the laptop
+    // its own creations folder, without the experiences: they're on the laptop
     creationsDir: join(work, name, 'creations'),
     webDir: join(work, name, 'no-web'),
     install: 'checkout' as const,
@@ -78,10 +78,10 @@ beforeAll(async () => {
   writeFileSync(empty, '');
   process.env.GIT_CONFIG_GLOBAL = empty;
   process.env.GIT_CONFIG_NOSYSTEM = '1';
-  mkdirSync(game, { recursive: true });
-  sh(game, 'init', '-q', '-b', 'main');
-  // (git here knows no one: the game's commits are by the --author it was set up with)
-  await init(REPO, game, { private: true, author: 'Test Writer <test@example.com>', noLfs: true }, () => undefined);
+  mkdirSync(harbour, { recursive: true });
+  sh(harbour, 'init', '-q', '-b', 'main');
+  // (git here knows no one: the experience's commits are by the --author it was set up with)
+  await init(REPO, harbour, { private: true, author: 'Test Writer <test@example.com>', noLfs: true }, () => undefined);
   mkdirSync(open, { recursive: true });
   await init(REPO, open, { public: true }, () => undefined);
   studio = await startStudio('studio');
@@ -130,21 +130,21 @@ const sessions = (dir: string) =>
 const log = (dir: string) => sh(join(dir, '.holo'), 'log', '--format=%s');
 const idOf = (text: string) => /\[(prj_\w+)\]/.exec(text)?.[1] as string;
 
-describe('holo mcp --creation: the game’s pieces, on the game’s computer', () => {
+describe('holo mcp --creation: the experience’s pieces, on the experience’s computer', () => {
   let song = '';
 
-  it('makes a piece: a song in the studio, its file in the game’s folder, one commit, the studio’s record in step', async () => {
-    const c = await client(game);
+  it('makes a piece: a song in the studio, its file in the experience’s folder, one commit, the studio’s record in step', async () => {
+    const c = await client(harbour);
     const made = await c.say('piece_new', { title: 'Forest Explore', piece: 'forest' });
     expect(made).toMatch(
       /^Made "Forest Explore" \[prj_\w+\] for Harbour: \.holo\/sessions\/forest\.holo\.json \([0-9a-f]{7}\)\./,
     );
     song = idOf(made);
-    const file = join(sessions(game), 'forest.holo.json');
+    const file = join(sessions(harbour), 'forest.holo.json');
     expect(existsSync(file)).toBe(true);
-    expect(log(game).split('\n')[0]).toBe('HO[LO]: new forest, from Codex');
-    // the studio knows it as the game's, by its id, and the file as it has it
-    const id = readManifest(game).id;
+    expect(log(harbour).split('\n')[0]).toBe('HO[LO]: new forest, from Codex');
+    // the studio knows it as the experience's, by its id, and the file as it has it
+    const id = readManifest(harbour).id;
     const link = await api<{ creationId: string; base: string }>(studio.base, 'GET', `/api/projects/${song}/creation`);
     expect(link).toMatchObject({ creationId: id, base: fileSha(file) });
     const rows = await api<{ id: string; creation: string; piece: string; creationId: string }[]>(
@@ -179,20 +179,20 @@ describe('holo mcp --creation: the game’s pieces, on the game’s computer', (
   });
 
   it('sends a song as the server’s own writer writes it, its recordings by id, and keeps the base in step', async () => {
-    const c = await client(game);
+    const c = await client(harbour);
     await c.say('song_use', { song });
     await c.say('track_add', { name: 'Harp', instrument: 'synth:Soft Keys' });
     await c.say('notes_write', { track: 'Harp', at: '1', notes: 'D4:1 F4:1 A4:2' });
-    // a recording brought in from a file in the game's folder: an audio track, kept by the studio under its id
-    writeFileSync(join(game, 'take.wav'), take);
+    // a recording brought in from a file in the experience's folder: an audio track, kept by the studio under its id
+    writeFileSync(join(harbour, 'take.wav'), take);
     expect(await c.say('import', { attachment: 'take.wav' })).toContain('take.wav');
-    rmSync(join(game, 'take.wav'));
+    rmSync(join(harbour, 'take.wav'));
     const rec = (await api<Project>(studio.base, 'GET', `/api/projects/${song}`)).files?.[0] as { id: string };
     const sent = await c.say('piece_send');
     expect(sent).toMatch(/^Sent "Forest Explore" into Harbour: \.holo\/sessions\/forest\.holo\.json \([0-9a-f]{7}\)\./);
-    expect(log(game).split('\n')[0]).toBe('HO[LO]: send forest, from Codex');
-    const file = join(sessions(game), 'forest.holo.json');
-    expect(readdirSync(join(sessions(game), 'forest.audio'))).toEqual([`${rec.id}.wav`]);
+    expect(log(harbour).split('\n')[0]).toBe('HO[LO]: send forest, from Codex');
+    const file = join(sessions(harbour), 'forest.holo.json');
+    expect(readdirSync(join(sessions(harbour), 'forest.audio'))).toEqual([`${rec.id}.wav`]);
     // byte for byte what the server's own writer (writePiece) makes of the song
     const now = await api<Project>(studio.base, 'GET', `/api/projects/${song}`);
     const scratch = join(work, 'scratch');
@@ -202,18 +202,18 @@ describe('holo mcp --creation: the game’s pieces, on the game’s computer', (
       fileSha(file),
     );
     // sent again unchanged: nothing written, nothing committed
-    const before = log(game);
+    const before = log(harbour);
     await c.say('piece_send');
-    expect(log(game)).toBe(before);
+    expect(log(harbour)).toBe(before);
   });
 
   it('lets a Send through a link afterwards go in, as the song left the file (no wrong "changed")', async () => {
     const link = await api<{ creationId: string; base: string }>(studio.base, 'GET', `/api/projects/${song}/creation`);
     // changed in the studio since
-    const c = await client(game);
+    const c = await client(harbour);
     await c.say('song_use', { song });
     await c.say('song_set', { tempo: 96 });
-    const found = readCreation(game);
+    const found = readCreation(harbour);
     if (!found) throw new Error('no creation');
     const r = await musicSend(
       {
@@ -230,12 +230,12 @@ describe('holo mcp --creation: the game’s pieces, on the game’s computer', (
   });
 
   it('refuses to write over a file that changed since the song last had it, unless told to keep this one', async () => {
-    const c = await client(game);
-    const file = join(sessions(game), 'forest.holo.json');
+    const c = await client(harbour);
+    const file = join(sessions(harbour), 'forest.holo.json');
     // another studio's Send, by hand here
     const text = readFileSync(file, 'utf8').replace('"Forest Explore"', '"Forest Explore (theirs)"');
     writeFileSync(file, text);
-    sh(join(game, '.holo'), 'commit', '-qam', 'theirs');
+    sh(join(harbour, '.holo'), 'commit', '-qam', 'theirs');
     await c.say('song_use', { song });
     expect(await c.refused('piece_send')).toMatch(/^forest changed in Harbour since this song last had it/);
     expect(readFileSync(file, 'utf8')).toBe(text);
@@ -244,20 +244,20 @@ describe('holo mcp --creation: the game’s pieces, on the game’s computer', (
   });
 
   it('pulls a piece into another HO[LO]: its recordings keep their ids, and are sent once', async () => {
-    const c = await client(game, { base: other.base });
+    const c = await client(harbour, { base: other.base });
     const pulled = await c.say('piece_pull', { piece: 'forest' });
     expect(pulled).toMatch(/^Brought forest in from Harbour as "Forest Explore" \[prj_\w+\], with 1 recording sent\./);
     const there = idOf(pulled);
     const p = await api<Project>(other.base, 'GET', `/api/projects/${there}`);
-    const file = join(sessions(game), 'forest.holo.json');
-    const rec = readdirSync(join(sessions(game), 'forest.audio'))[0]?.replace(/\..*$/, '') as string;
+    const file = join(sessions(harbour), 'forest.holo.json');
+    const rec = readdirSync(join(sessions(harbour), 'forest.audio'))[0]?.replace(/\..*$/, '') as string;
     expect(p.files?.map((f) => f.id)).toEqual([rec]);
     const audio = await fetch(`${other.base}/api/projects/${there}/files/${rec}`);
     expect(Buffer.from(await audio.arrayBuffer())).toEqual(
-      readFileSync(join(sessions(game), 'forest.audio', `${rec}.wav`)),
+      readFileSync(join(sessions(harbour), 'forest.audio', `${rec}.wav`)),
     );
     expect(await api(other.base, 'GET', `/api/projects/${there}/creation`)).toMatchObject({
-      creationId: readManifest(game).id,
+      creationId: readManifest(harbour).id,
       base: fileSha(file),
     });
     // again: the same song, its recording there already
@@ -267,22 +267,22 @@ describe('holo mcp --creation: the game’s pieces, on the game’s computer', (
   });
 
   it('renames and removes a piece, a commit each, the studio’s song following the new name', async () => {
-    const c = await client(game);
+    const c = await client(harbour);
     const renamed = await c.say('piece_rename', { piece: 'forest', to: 'forest_explore' });
     expect(renamed).toMatch(
       /^Renamed forest to forest_explore \([0-9a-f]{7}\)\.\nThe song in HO\[LO\] \[prj_\w+\] is forest_explore too\.$/,
     );
-    expect(existsSync(join(sessions(game), 'forest_explore.holo.json'))).toBe(true);
-    expect(existsSync(join(sessions(game), 'forest_explore.audio'))).toBe(true);
+    expect(existsSync(join(sessions(harbour), 'forest_explore.holo.json'))).toBe(true);
+    expect(existsSync(join(sessions(harbour), 'forest_explore.audio'))).toBe(true);
     expect((await api<Project>(studio.base, 'GET', `/api/projects/${song}`)).origin?.piece).toBe('forest_explore');
-    expect(log(game).split('\n')[0]).toBe('HO[LO]: rename forest to forest_explore');
+    expect(log(harbour).split('\n')[0]).toBe('HO[LO]: rename forest to forest_explore');
     expect(await c.refused('piece_remove', { piece: 'forest-explore' })).toContain('needs "confirm": true');
     expect(await c.say('piece_remove', { piece: 'forest-explore', confirm: true })).toMatch(/^Removed forest-explore/);
-    expect(log(game).split('\n')[0]).toBe('HO[LO]: remove forest-explore');
+    expect(log(harbour).split('\n')[0]).toBe('HO[LO]: remove forest-explore');
   });
 
-  it('says how the game stands, and what would let its sources out', async () => {
-    const c = await client(game);
+  it('says how the experience stands, and what would let its sources out', async () => {
+    const c = await client(harbour);
     const status = await c.say('creation_status');
     expect(status).toContain('Harbour (harbour, id exp_');
     expect(status).toContain('private music, its sources in .holo/');
@@ -298,16 +298,16 @@ describe('holo mcp --creation: the game’s pieces, on the game’s computer', (
     expect(JSON.parse(m.contents[0]?.text ?? '{}')).toMatchObject({ name: 'harbour', layout: 'private' });
   });
 
-  it('builds the game’s music with its pinned engine and Node.js, waiting with progress', async () => {
-    const c = await client(game);
+  it('builds the experience’s music with its pinned engine and Node.js, waiting with progress', async () => {
+    const c = await client(harbour);
     const building = c.tool('creation_build', {}, { progressToken: 'b1' });
-    // while it builds, the game's status says so, not "built"
+    // while it builds, the experience's status says so, not "built"
     const status = await c.say('creation_status');
     expect(status).toContain('forest_explore: "Forest Explore", ');
     expect(status).toContain('a build is under way (creation_build waits for it)');
     const r = await building;
     expect(r.isError, r.content[0]?.text).toBeUndefined();
-    expect(existsSync(join(game, 'assets', 'music', 'forest_explore.wav'))).toBe(true);
+    expect(existsSync(join(harbour, 'assets', 'music', 'forest_explore.wav'))).toBe(true);
     expect(c.notes.length).toBeGreaterThan(0);
     expect((c.notes[0]?.params as { message: string } | undefined)?.message).toMatch(/^build: /);
     // its answer says what it wrote
@@ -372,7 +372,7 @@ describe('holo mcp --creation: the game’s pieces, on the game’s computer', (
     }
   });
 
-  it('refuses to send into a game whose engine is newer than the studio plays', async () => {
+  it('refuses to send into an experience whose engine is newer than the studio plays', async () => {
     const file = join(open, 'holo.creation.json');
     const was = readFileSync(file, 'utf8');
     const m = JSON.parse(was) as { engine: Record<string, unknown> };
@@ -394,7 +394,7 @@ describe('holo mcp --creation: the game’s pieces, on the game’s computer', (
     }
   });
 
-  it('writes a public game’s pieces with the send stamp, as the server does at the same moment', async () => {
+  it('writes a public experience’s pieces with the send stamp, as the server does at the same moment', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-12-14T12:00:00.000Z'));
     try {
@@ -416,7 +416,7 @@ describe('holo mcp --creation: the game’s pieces, on the game’s computer', (
     // a remote, and a teammate's clone that sends a new version of a piece
     const remote = join(work, 'remote.git');
     execFileSync('git', ['init', '-q', '--bare', remote]);
-    const holo = join(game, '.holo');
+    const holo = join(harbour, '.holo');
     sh(holo, 'remote', 'add', 'origin', remote);
     sh(holo, 'push', '-q', '-u', 'origin', 'HEAD');
     const mate = join(work, 'mate');
@@ -428,7 +428,7 @@ describe('holo mcp --creation: the game’s pieces, on the game’s computer', (
     );
     sh(mate, 'commit', '-qam', 'faster');
     sh(mate, 'push', '-q');
-    const c = await client(game);
+    const c = await client(harbour);
     const said = await c.say('creation_pull');
     expect(said).toContain('Brought in 1 commit(s).');
     expect(said).toContain(
@@ -436,7 +436,7 @@ describe('holo mcp --creation: the game’s pieces, on the game’s computer', (
     );
     expect(
       createHash('sha256')
-        .update(readFileSync(join(sessions(game), piece)))
+        .update(readFileSync(join(sessions(harbour), piece)))
         .digest('hex'),
     ).toBe(
       createHash('sha256')

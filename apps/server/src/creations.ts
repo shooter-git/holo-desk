@@ -1,5 +1,5 @@
 /**
- * Creations: projects of yours (a game, an app) whose music HO[LO] edits. A creation opts in with a
+ * Creations: projects of yours (a game, an app, a film) whose music HO[LO] edits. A creation opts in with a
  * holo.creation.json at its root naming the folder where its sessions live. A piece's session is
  * one file, <piece>.holo.json, that both sides read and write:
  *

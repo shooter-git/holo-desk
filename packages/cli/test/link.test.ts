@@ -1,7 +1,7 @@
 /**
- * `holo link` end to end: a private game's folder linked to a real HO[LO] server (on this computer,
+ * `holo link` end to end: a private experience's folder linked to a real HO[LO] server (on this computer,
  * standing in for one on another), approved by an allowed device, then a song made, recorded into,
- * sent, opened back, heard as the game and sent while the link is away, all through the link.
+ * sent, opened back, heard as the experience and sent while the link is away, all through the link.
  */
 import { execFileSync, spawn } from 'node:child_process';
 import {
@@ -28,8 +28,8 @@ import { engineFix, type LinkHandle, readLinks, startLink, unlink } from '../src
 const REPO = resolve(import.meta.dirname, '../../..');
 const MAIN = resolve(import.meta.dirname, '../src/main.ts');
 const work = mkdtempSync(join(tmpdir(), 'holo-link-'));
-const game = join(work, 'laptop', 'harbour');
-/** A second game, its music public (in its own repository), set up before ids. */
+const harbour = join(work, 'laptop', 'harbour');
+/** A second experience (an app), its music public (in its own repository), set up before ids. */
 const open = join(work, 'laptop', 'open-sea');
 const linksJson = join(work, 'laptop', 'data', 'links.json');
 const savedEnv = { ...process.env };
@@ -91,9 +91,9 @@ function holo(...args: string[]): Promise<{ code: number | null; out: string }> 
 async function linkUp(): Promise<LinkHandle> {
   const starting = startLink({
     base,
-    roots: [game, open],
+    roots: [harbour, open],
     file: linksJson,
-    name: 'game-laptop',
+    name: 'work-laptop',
     log: () => undefined,
     askEvery: 50,
     lookEvery: 200,
@@ -119,16 +119,16 @@ beforeAll(async () => {
   writeFileSync(empty, '');
   process.env.GIT_CONFIG_GLOBAL = empty;
   process.env.GIT_CONFIG_NOSYSTEM = '1';
-  // the game, on "the laptop": its music private, in .holo/
-  mkdirSync(game, { recursive: true });
-  sh(game, 'init', '-q', '-b', 'main');
-  await init(REPO, game, { private: true, author: 'Test Writer <test@example.com>', noLfs: true }, () => undefined);
-  sh(join(game, '.holo'), 'config', 'user.name', 'Test Writer');
-  sh(join(game, '.holo'), 'config', 'user.email', 'test@example.com');
-  creationId = readManifest(game).id as string;
+  // the experience (a game), on "the laptop": its music private, in .holo/
+  mkdirSync(harbour, { recursive: true });
+  sh(harbour, 'init', '-q', '-b', 'main');
+  await init(REPO, harbour, { private: true, author: 'Test Writer <test@example.com>', noLfs: true }, () => undefined);
+  sh(join(harbour, '.holo'), 'config', 'user.name', 'Test Writer');
+  sh(join(harbour, '.holo'), 'config', 'user.email', 'test@example.com');
+  creationId = readManifest(harbour).id as string;
   mkdirSync(open, { recursive: true });
   await init(REPO, open, { public: true }, () => undefined);
-  // the studio, with nothing of the game's on its own disk
+  // the studio, with nothing of the experience's on its own disk
   const { buildApp } = await import('../../../apps/server/src/app.ts');
   const { runnerKey } = await import('../../../apps/server/src/agent/keys.ts');
   const dataDir = join(work, 'studio', 'data');
@@ -161,14 +161,14 @@ afterAll(async () => {
 });
 
 describe('holo link', () => {
-  it('is approved once, keeps its token outside the project, and shows the game in the studio', async () => {
+  it('is approved once, keeps its token outside the project, and shows the experience in the studio', async () => {
     link = await linkUp();
     const held = readLinks(linksJson)[base];
     expect(held?.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(statSync(linksJson).mode & 0o777).toBe(0o600);
-    // the token is nowhere in the game: no file under it has it
+    // the token is nowhere in the experience: no file under it has it
     const token = held?.token ?? 'x';
-    const holding = readdirSync(game, { recursive: true, withFileTypes: true })
+    const holding = readdirSync(harbour, { recursive: true, withFileTypes: true })
       .filter((e) => e.isFile())
       .map((e) => join(e.parentPath, e.name))
       .filter((f) => readFileSync(f).includes(token));
@@ -178,29 +178,29 @@ describe('holo link', () => {
     const openId = readManifest(open).id;
     expect(openId).toMatch(/^exp_/);
     expect(list.body).toEqual([
-      expect.objectContaining({ id: creationId, on: 'game-laptop', connected: true, layout: 'private' }),
-      expect.objectContaining({ id: openId, on: 'game-laptop', connected: true, layout: 'public' }),
+      expect.objectContaining({ id: creationId, on: 'work-laptop', connected: true, layout: 'private' }),
+      expect.objectContaining({ id: openId, on: 'work-laptop', connected: true, layout: 'public' }),
     ]);
   }, 60_000);
 
-  it('writes a public game’s song into its sessions folder, as the studio would on its own disk', async () => {
+  it('writes a public experience’s song into its sessions folder, as the studio would on its own disk', async () => {
     const m = readManifest(open);
     const made = await api<{ path: string }>('POST', `/api/creations/${m.name}/songs`, { title: 'Swell', id: m.id });
     expect(made.status).toBe(201);
     expect(made.body.path).toBe('music/sessions/swell.holo.json');
-    // a public game's file says when it was sent (its history isn't HO[LO]'s)
+    // a public experience's file says when it was sent (its history isn't HO[LO]'s)
     expect(JSON.parse(readFileSync(join(open, 'music/sessions/swell.holo.json'), 'utf8')).origin.sentAt).toBeTruthy();
   }, 60_000);
 
-  it('writes a new song, its recordings and a Send into the game’s .holo/, committed there', async () => {
-    const name = readManifest(game).name;
+  it('writes a new song, its recordings and a Send into the experience’s .holo/, committed there', async () => {
+    const name = readManifest(harbour).name;
     const made = await api<{ project: Project; path: string }>('POST', `/api/creations/${name}/songs`, {
       title: 'Theme',
       id: creationId,
     });
     expect(made.status).toBe(201);
     expect(made.body.path).toBe('.holo/sessions/theme.holo.json');
-    const holo = join(game, '.holo');
+    const holo = join(harbour, '.holo');
     expect(sh(holo, 'log', '-1', '--format=%s')).toBe(`HO[LO]: send theme, from ${hostname()}`);
     const id = made.body.project.id;
     // a take recorded in the studio
@@ -220,11 +220,11 @@ describe('holo link', () => {
     ];
     expect((await api('POST', `/api/projects/${id}/ops`, { ops, author: 'test', label: 'a take' })).status).toBe(200);
     const sent = await api<{ ok: boolean; commit: string; on: string }>('POST', `/api/projects/${id}/send`);
-    expect(sent.body).toMatchObject({ ok: true, on: 'game-laptop' });
+    expect(sent.body).toMatchObject({ ok: true, on: 'work-laptop' });
     expect(sent.body.commit).toBe(sh(holo, 'rev-parse', 'HEAD'));
     expect(readFileSync(join(holo, 'sessions/theme.audio', `${file}.wav`))).toEqual(take);
-    // the game's own repository sees none of it
-    expect(sh(game, 'status', '--porcelain')).not.toMatch(/\.holo/);
+    // the experience's own repository sees none of it
+    expect(sh(harbour, 'status', '--porcelain')).not.toMatch(/\.holo/);
     // the same song again: nothing new to commit
     const again = await api<{ ok: boolean; commit?: string }>('POST', `/api/projects/${id}/send`);
     expect(again.body.ok).toBe(true);
@@ -242,18 +242,18 @@ describe('holo link', () => {
     const got = await fetch(`${base}/api/projects/${opened.body.id}/files/${file}`);
     expect(Buffer.from(await got.arrayBuffer())).toEqual(take);
 
-    // changed in the game meanwhile (its coding agent, say): the studio's Send asks which to keep
+    // changed in the experience meanwhile (its coding agent, say): the studio's Send asks which to keep
     const piece = join(holo, 'sessions/theme.holo.json');
-    writeFileSync(piece, readFileSync(piece, 'utf8').replace('"Theme"', '"Theme (the game’s)"'));
+    writeFileSync(piece, readFileSync(piece, 'utf8').replace('"Theme"', '"Theme (the app’s)"'));
     const stale = await api<{ changed?: boolean }>('POST', `/api/projects/${id}/send`);
     expect(stale.status).toBe(409);
     expect(stale.body.changed).toBe(true);
-    expect(readFileSync(piece, 'utf8')).toContain('the game’s');
+    expect(readFileSync(piece, 'utf8')).toContain('the app’s');
     // "Keep this one"
     expect((await api('POST', `/api/projects/${id}/send`, { force: true })).status).toBe(200);
-    expect(readFileSync(piece, 'utf8')).not.toContain('the game’s');
-    // the game's git would take .holo/ in: the link refuses to write, and says why
-    const ignore = join(game, '.gitignore');
+    expect(readFileSync(piece, 'utf8')).not.toContain('the app’s');
+    // the experience's git would take .holo/ in: the link refuses to write, and says why
+    const ignore = join(harbour, '.gitignore');
     const kept = readFileSync(ignore, 'utf8');
     writeFileSync(ignore, '');
     const leak = await api<{ reason: string; error: string }>('POST', `/api/projects/${id}/send`, { force: true });
@@ -261,7 +261,7 @@ describe('holo link', () => {
     writeFileSync(ignore, kept);
   }, 120_000);
 
-  it('renders the song with the game’s own engine, on the game’s computer', async () => {
+  it('renders the song with the experience’s own engine, on the experience’s computer', async () => {
     const rows = await api<{ id: string; title: string }[]>('GET', '/api/projects');
     const id = rows.body.find((r) => r.title === 'Theme')?.id as string;
     const r = await api<{ id: string }>('POST', `/api/projects/${id}/render`);
@@ -280,7 +280,7 @@ describe('holo link', () => {
   }, 120_000);
 
   it('waits while the link is away, and delivers when it is back', async () => {
-    const name = readManifest(game).name;
+    const name = readManifest(harbour).name;
     link?.stop();
     const linkId = readLinks(linksJson)[base]?.link as string;
     await until(() => (server?.services.live.linkConnected(linkId) ? undefined : true), 'link gone');
@@ -289,38 +289,38 @@ describe('holo link', () => {
       id: creationId,
     });
     expect(made.status).toBe(202);
-    expect(made.body.note).toMatch(/game-laptop, which isn't connected/);
+    expect(made.body.note).toMatch(/work-laptop, which isn't connected/);
     link = await linkUp();
     await until(() => {
       try {
-        return readFileSync(join(game, '.holo/sessions/away.holo.json'), 'utf8');
+        return readFileSync(join(harbour, '.holo/sessions/away.holo.json'), 'utf8');
       } catch {
         return undefined;
       }
     }, 'the waiting song');
-    expect(sh(join(game, '.holo'), 'log', '-1', '--format=%s')).toBe(`HO[LO]: send away, from ${hostname()}`);
+    expect(sh(join(harbour, '.holo'), 'log', '-1', '--format=%s')).toBe(`HO[LO]: send away, from ${hostname()}`);
   }, 60_000);
 
-  it('takes a piece out of the game as its song goes to the bin (holo bin --from-game), committed there', async () => {
+  it('takes a piece out of the experience as its song goes to the bin (holo bin --from-experience), committed there', async () => {
     const rows = await api<{ id: string; title: string }[]>('GET', '/api/projects');
     const away = rows.body.find((r) => r.title === 'Away')?.id as string;
-    const holoDir = join(game, '.holo');
+    const holoDir = join(harbour, '.holo');
     expect(existsSync(join(holoDir, 'sessions/away.holo.json'))).toBe(true);
     // not confirmed: nothing moves
-    const unsure = await holo('bin', away, '--from-game');
+    const unsure = await holo('bin', away, '--from-experience');
     expect(unsure.code).not.toBe(0);
     expect(unsure.out).toMatch(/add --confirm/);
-    const r = await holo('bin', away, '--confirm', '--from-game');
+    const r = await holo('bin', away, '--confirm', '--from-experience');
     expect(r.out).toContain('Moved "Away" to the bin.');
-    expect(r.out).toMatch(/Removed away from harbour on game-laptop \([0-9a-f]{7} in its music's history\)/);
+    expect(r.out).toMatch(/Removed away from harbour on work-laptop \([0-9a-f]{7} in its music's history\)/);
     expect(r.code).toBe(0);
     expect(existsSync(join(holoDir, 'sessions/away.holo.json'))).toBe(false);
     expect(sh(holoDir, 'log', '-1', '--format=%s')).toBe('HO[LO]: remove away');
-    expect(sh(game, 'status', '--porcelain')).not.toMatch(/\.holo/);
+    expect(sh(harbour, 'status', '--porcelain')).not.toMatch(/\.holo/);
     expect((await api('GET', `/api/projects/${away}`)).status).toBe(404);
   }, 60_000);
 
-  it('is unlinked from the game’s computer: the studio forgets it, and so does this one', async () => {
+  it('is unlinked from the experience’s computer: the studio forgets it, and so does this one', async () => {
     expect(await unlink(linksJson, base, () => undefined)).toBe(0);
     expect(readLinks(linksJson)[base]).toBeUndefined();
     await link?.done;
@@ -329,7 +329,7 @@ describe('holo link', () => {
   }, 30_000);
 });
 
-describe('a game pinned for the studio it is made in', () => {
+describe('an experience pinned for the studio it is made in', () => {
   it('pins the commit the studio says its engine is at (holo init --for-studio), from a checkout that has it', async () => {
     const health = (await api<{ engine: { commit: string | null } }>('GET', '/api/health')).body;
     if (health.engine.commit) expect((await studioRef(REPO, base)).ref).toBe(health.engine.commit);
@@ -388,7 +388,7 @@ describe('a game pinned for the studio it is made in', () => {
     }
   });
 
-  it('says, when linking, how to pin a game newer than the studio to the studio’s release', () => {
+  it('says, when linking, how to pin an experience newer than the studio to the studio’s release', () => {
     const lines = engineFix(
       {
         creation: 'harbour',
@@ -399,11 +399,11 @@ describe('a game pinned for the studio it is made in', () => {
         commit: 'a'.repeat(40),
       },
       'http://studio.example:47800',
-      '/games/harbour',
+      '/work/harbour',
     );
     expect(lines.join('\n')).toContain('newer than the studio');
     expect(lines.join('\n')).toContain(
-      'holo update-engine /games/harbour --for-studio http://studio.example:47800 --older',
+      'holo update-engine /work/harbour --for-studio http://studio.example:47800 --older',
     );
     expect(lines.join('\n')).toContain(`--ref ${'a'.repeat(12)}`);
     expect(lines.join('\n')).toContain('installed HO[LO] 0.21.8');

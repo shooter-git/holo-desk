@@ -152,7 +152,7 @@ describe('Stereo Width', () => {
       lo,
       lo.map((v) => -v),
     );
-    // the game's way: each side less the low pass of the difference, so the side falls away below it
+    // Hallowed Lanterns' way: each side less the low pass of the difference, so the side falls away below it
     expect(rms(a, SR / 2) / rms(lo, SR / 2)).toBeLessThan(0.35);
     expect(rms(b, SR / 2) / rms(lo, SR / 2)).toBeLessThan(0.35);
     const [c, d] = through(

@@ -103,8 +103,8 @@ const port = await new Promise((r) => {
 // letter outside ASCII (cmd's code page), as a person's user folder can be)
 const home = mkdtempSync(join(tmpdir(), values.installer ? 'holo smoke #1 & Zo\u00eb ' : 'holo smoke '));
 const L = layout(home);
-// an experience's project, outside the copy (as a game's repository is)
-const projects = mkdtempSync(join(tmpdir(), 'holo smoke game '));
+// an experience's project, outside the copy (as its own repository is)
+const projects = mkdtempSync(join(tmpdir(), 'holo smoke experience '));
 /**
  * A `holo` command, run as a person would (not blocking this process: it serves the release too), with
  * `env` added to this one's.
@@ -348,10 +348,10 @@ try {
 
   // an experience's music, from the installed copy: set up with the engine its release pinned, a one-bar
   // song built as `npm run music` builds it (with the copy's own Node, the one the project is pinned with)
-  const game = join(projects, 'smoke-game');
-  check((await holo('init', game, '--public', '--title', 'Smoke Game')).code === 0, 'holo init --public');
-  const pkg = existsSync(join(game, 'package.json'))
-    ? JSON.parse(readFileSync(join(game, 'package.json'), 'utf8'))
+  const film = join(projects, 'smoke-film');
+  check((await holo('init', film, '--public', '--title', 'Smoke Film')).code === 0, 'holo init --public');
+  const pkg = existsSync(join(film, 'package.json'))
+    ? JSON.parse(readFileSync(join(film, 'package.json'), 'utf8'))
     : {};
   const music = 'node music/holo/holo-music.mjs build';
   check(pkg.scripts?.music === music, 'npm run music builds with the pinned engine', pkg.scripts?.music);
@@ -359,22 +359,22 @@ try {
   const pad = newTrack('Pad', { type: 'synth', preset: 'Warm Pad' }, '#fff');
   pad.regions = [{ ...newRegion(0, PPQ * 4, ''), notes: [{ t: 0, d: PPQ * 2, p: 57, v: 90 }] }];
   song.tracks = [pad];
-  mkdirSync(join(game, 'music', 'sessions'), { recursive: true });
-  writeFileSync(join(game, 'music', 'sessions', 'one-bar.holo.json'), JSON.stringify(song));
+  mkdirSync(join(film, 'music', 'sessions'), { recursive: true });
+  writeFileSync(join(film, 'music', 'sessions', 'one-bar.holo.json'), JSON.stringify(song));
   const node = L.node(readPointer(L.current)?.node ?? '');
   const built = spawnSync(node, music.split(' ').slice(1), {
-    cwd: game,
+    cwd: film,
     encoding: 'utf8',
     env: { ...process.env, HOLO_MUSIC_CACHE: join(projects, 'cache') },
   });
   console.log(`${built.stdout ?? ''}${built.stderr ?? ''}`.trim().replace(/^/gm, '     | '));
   check(
-    built.status === 0 && existsSync(join(game, 'music', 'build', 'one-bar.wav')),
+    built.status === 0 && existsSync(join(film, 'music', 'build', 'one-bar.wav')),
     'its one-bar song builds (music/build/one-bar.wav)',
   );
-  const same = await holo('update-engine', game);
+  const same = await holo('update-engine', film);
   check(same.code === 0 && /nothing to do/.test(same.out), 'holo update-engine: on this engine already');
-  const ref = await holo('init', join(projects, 'ref-game'), '--ref', 'HEAD');
+  const ref = await holo('init', join(projects, 'ref-app'), '--ref', 'HEAD');
   check(ref.code !== 0 && /--ref needs a checkout/.test(ref.out), 'holo init --ref is refused (it needs a checkout)');
 
   // 3. an update

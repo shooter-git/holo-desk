@@ -26,14 +26,14 @@ export interface Step {
 }
 
 /**
- * A creation's song on its way to the bin, asked about first: the song, and its piece in the game (its
- * title, whether its music is private, and the linked computer it's on).
+ * A creation's song on its way to the bin, asked about first: the song, and its piece in the creation
+ * (the creation's title, whether its music is private, and the linked computer it's on).
  */
 export interface BinAsk {
   id: string;
   title: string;
   piece: string;
-  game: string;
+  creation: string;
   private: boolean;
   on: string | null;
 }
@@ -256,7 +256,7 @@ export interface AppState {
   heavy: HeavyAsk | null;
   /** A song sent into a private creation whose piece changed there since it was opened: which to keep. */
   sendConflict: { project: string; creation: string; creationId: string | null; piece: string; title: string } | null;
-  /** A creation's song whose Move to the bin was picked: asked whether its piece leaves the game too. */
+  /** A creation's song whose Move to the bin was picked: asked whether its piece leaves the creation too. */
   binAsk: BinAsk | null;
   /** A bounce in progress: what it's doing now. */
   bouncing: string | null;

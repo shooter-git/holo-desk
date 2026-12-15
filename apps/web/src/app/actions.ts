@@ -1224,32 +1224,33 @@ let replacing = false;
 
 /**
  * A song moved to the bin (Songs' ⋯ › Move to the bin); the open one, an empty song takes its place.
- * `fromGame`: a creation's song takes its piece out of the creation too, first (when that's refused, the
+ * `withPiece`: a creation's song takes its piece out of the creation too, first (when that's refused, the
  * song stays, and this throws with why). How the piece's removal went, in words (null: it wasn't asked).
  */
-export async function binSong(id: string, fromGame?: { piece: string; game: string }): Promise<string | null> {
+export async function binSong(id: string, withPiece?: { piece: string; creation: string }): Promise<string | null> {
   binningHere.add(id);
   try {
-    const r = await api.remove(id, !!fromGame);
+    const r = await api.remove(id, !!withPiece);
     await songBinned(id);
-    return fromGame && r.removed ? pieceRemovedText(r.removed, fromGame.piece, fromGame.game) : null;
+    return withPiece && r.removed ? pieceRemovedText(r.removed, withPiece.piece, withPiece.creation) : null;
   } finally {
     binningHere.delete(id);
   }
 }
 
-/** How taking a piece out of its game went, in words. */
-export function pieceRemovedText(r: PieceRemoved, piece: string, game: string): string {
-  if (r.waiting) return r.note ?? `${piece} is taken out of ${game} once its computer’s runner or link is connected`;
-  if (r.removed === false) return `${piece} wasn’t in ${game} any more`;
-  return `Removed ${piece} from ${game}${r.on ? ` on ${r.on}` : ''}${r.commit ? ' (kept in its music’s history)' : ''}`;
+/** How taking a piece out of its creation (`creation`: as it's named in words) went, in words. */
+export function pieceRemovedText(r: PieceRemoved, piece: string, creation: string): string {
+  if (r.waiting)
+    return r.note ?? `${piece} is taken out of ${creation} once its computer’s runner or link is connected`;
+  if (r.removed === false) return `${piece} wasn’t in ${creation} any more`;
+  return `Removed ${piece} from ${creation}${r.on ? ` on ${r.on}` : ''}${r.commit ? ' (kept in its music’s history)' : ''}`;
 }
 
 /**
  * The open song's piece taken out of its creation, the song staying as it is (the agent's user allowed
  * it): whether it went, and what to say of it (null when the song has no creation).
  */
-export async function removeFromGame(): Promise<{ ok: boolean; text: string } | null> {
+export async function removeFromCreation(): Promise<{ ok: boolean; text: string } | null> {
   const p = store.get().project;
   if (!p?.origin) return null;
   try {
@@ -3446,7 +3447,7 @@ export async function sendToCreation(quiet = false, force = false): Promise<{ ok
     const r = await api.send(p.id, force);
     // a private creation's runner writes it: none connected yet, or still at it (it says when it's done)
     if (r.waiting) {
-      const text = r.note ?? 'Waiting for the runner on the game’s computer to write it';
+      const text = r.note ?? 'Waiting for the runner on its computer to write it';
       if (!quiet) toast(text, 'info', 12000);
       return { ok: false, text };
     }
@@ -3460,10 +3461,11 @@ export async function sendToCreation(quiet = false, force = false): Promise<{ ok
     return { ok: true, text };
   } catch (err) {
     const text = err instanceof Error ? err.message : String(err);
-    // the game's copy changed since this song was opened: which to keep, never written over unseen
-    const body = err instanceof ApiError ? (err.body as { changed?: boolean; creationId?: string } | null) : null;
+    // the creation's copy changed since this song was opened: which to keep, never written over unseen
+    const body =
+      err instanceof ApiError ? (err.body as { changed?: boolean; creationId?: string; title?: string } | null) : null;
     if (body?.changed && !quiet && p.origin) {
-      const title = p.origin.creation;
+      const title = body.title ?? p.origin.creation;
       store.set({
         sendConflict: {
           project: p.id,
@@ -3481,29 +3483,29 @@ export async function sendToCreation(quiet = false, force = false): Promise<{ ok
 }
 
 /**
- * "Keep the game's": the song becomes the piece's copy in the game, as one undo step (what was changed
- * here comes back with Undo).
+ * "Keep Lantern Run's": the song becomes the piece's copy in its creation, as one undo step (what was
+ * changed here comes back with Undo).
  */
-export async function keepGamesCopy(ask: {
+export async function keepCreationsCopy(ask: {
   project: string;
   creation: string;
   creationId: string | null;
   piece: string;
 }): Promise<void> {
   store.set({ sendConflict: null });
-  if (store.get().project?.id === ask.project) await getGamesCopy();
+  if (store.get().project?.id === ask.project) await getCreationsCopy();
   else await openPiece(ask.creation, ask.piece, ask.creationId);
 }
 
-/** What the undo step that brings in the game's copy is called. */
-export const GAMES_COPY = 'The game’s copy';
+/** What the undo step that brings in the creation's copy is called. */
+export const FOLDER_COPY = 'Copy from its folder';
 
 /**
- * Get the game's copy: the open song becomes its piece as it is in its creation now (on the host's disk
- * or through its link, its recordings brought in), as one undo step, so Undo brings back what it was.
- * Saved first, so the game's copy goes on top of the song as it is. Whether it came.
+ * Get the creation's copy: the open song becomes its piece as it is in its creation now (on the host's
+ * disk or through its link, its recordings brought in), as one undo step, so Undo brings back what it
+ * was. Saved first, so the creation's copy goes on top of the song as it is. Whether it came.
  */
-export async function getGamesCopy(): Promise<boolean> {
+export async function getCreationsCopy(): Promise<boolean> {
   const p = store.get().project;
   if (!p?.origin) return false;
   const { piece, creation } = p.origin;
@@ -3511,11 +3513,11 @@ export async function getGamesCopy(): Promise<boolean> {
   const s = store.get();
   if (s.project?.id !== p.id) return false;
   if (s.saveState !== 'saved') {
-    toast('This song couldn’t be saved first, so the game’s copy wasn’t brought in: try again', 'error', 8000);
+    toast('This song couldn’t be saved first, so its copy wasn’t brought in: try again', 'error', 8000);
     return false;
   }
   try {
-    tookGamesCopy(await api.gamesCopy(p.id));
+    tookCreationsCopy(await api.creationCopy(p.id));
     toast(`“${p.title}” is ${piece} as it is in ${creation}: Undo brings back what you had`, 'info', 8000);
     return true;
   } catch (err) {
@@ -3525,12 +3527,12 @@ export async function getGamesCopy(): Promise<boolean> {
 }
 
 /**
- * The host saved the open song as the game's copy of its piece (Get the game's copy, Keep the game's, holo
- * pull or a coding agent's pull, here or on another device): taken here as one undo step, the song's
+ * The host saved the open song as the creation's copy of its piece (Get its copy, Keep Lantern Run's,
+ * holo pull or a coding agent's pull, here or on another device): taken here as one undo step, the song's
  * history kept. With changes of its own the host doesn't have yet, it goes as a save from elsewhere does
  * (saved on top, or asking which version to keep).
  */
-export async function savedGamesCopy(project: string, revision: number): Promise<void> {
+export async function savedCreationsCopy(project: string, revision: number): Promise<void> {
   const s = store.get();
   if (s.project?.id !== project || revision <= s.serverRevision) return;
   if (s.saveState !== 'saved') return savedElsewhere(project, revision);
@@ -3540,15 +3542,15 @@ export async function savedGamesCopy(project: string, revision: number): Promise
   } catch {
     return savedElsewhere(project, revision);
   }
-  if (!tookGamesCopy(song)) await savedElsewhere(project, revision);
+  if (!tookCreationsCopy(song)) await savedElsewhere(project, revision);
 }
 
 /**
- * The game's copy, as the host saved it, in place of the open song as one undo step (its Undo goes back
- * to the song as it was). False when it isn't for the song as it is here: another song, one it has
+ * The creation's copy, as the host saved it, in place of the open song as one undo step (its Undo goes
+ * back to the song as it was). False when it isn't for the song as it is here: another song, one it has
  * already, or one with changes of this studio's not saved.
  */
-function tookGamesCopy(song: Project): boolean {
+function tookCreationsCopy(song: Project): boolean {
   const s = store.get();
   const cur = s.project;
   if (!cur || cur.id !== song.id || song.revision <= s.serverRevision || s.saveState !== 'saved') return false;
@@ -3558,23 +3560,32 @@ function tookGamesCopy(song: Project): boolean {
   store.set({
     project: next,
     serverRevision: song.revision,
-    ...history.push(s, { project: cur, label: GAMES_COPY, at: Date.now() }),
+    ...history.push(s, { project: cur, label: FOLDER_COPY, at: Date.now() }),
     saveState: 'saved',
     selectedTrack: next.tracks.some((t) => t.id === s.selectedTrack) ? s.selectedTrack : (next.tracks[0]?.id ?? null),
     selectedRegions: [],
     selectedNotes: [],
   });
   changed(next);
-  userStep(GAMES_COPY);
+  userStep(FOLDER_COPY);
   return true;
 }
 
-/** "Keep both": the game's copy opens as a new song; this one stays as it is, not sent. */
-export async function keepBoth(ask: { creation: string; creationId: string | null; piece: string }): Promise<void> {
+/** "Keep both": the creation's copy opens as a new song; this one stays as it is, not sent. */
+export async function keepBoth(ask: {
+  creation: string;
+  creationId: string | null;
+  piece: string;
+  title?: string;
+}): Promise<void> {
   store.set({ sendConflict: null });
   try {
     if (await openSong(await api.openPiece(ask.creation, ask.piece, 'new', ask.creationId)))
-      toast('The game’s copy is open as a new song; the one you were in is as you left it, not sent', 'info', 10000);
+      toast(
+        `${ask.title ? `${ask.title}’s copy` : 'Its copy'} is open as a new song; the one you were in is as you left it, not sent`,
+        'info',
+        10000,
+      );
   } catch (err) {
     toast(err instanceof Error ? err.message : String(err), 'error', 8000);
   }

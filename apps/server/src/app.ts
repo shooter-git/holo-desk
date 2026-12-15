@@ -154,7 +154,7 @@ export interface AppOptions {
   hashAfterMs?: number;
   /** The clock the packs' files are read by (a test's). */
   hashClock?: () => number;
-  /** This computer's name (a test's: os.hostname() otherwise), as a game's history names the studio. */
+  /** This computer's name (a test's: os.hostname() otherwise), as a creation's music history names the studio. */
   computerName?: string;
 }
 
@@ -360,7 +360,7 @@ export async function buildApp(
       return reply.code(410).send({ error: 'This song was moved to the bin', reason: 'binned' });
     const saved = store.save(project, req.body.baseRevision ?? null, req.body.author ?? 'studio');
     if (!saved) return reply.code(409).send({ error: 'Changed elsewhere', current: store.get(project.id) });
-    // other open studios with this song learn it changed (`copy`: to the game's copy of its piece, which
+    // other open studios with this song learn it changed (`copy`: to the creation's copy of its piece, which
     // one with it open takes as one undo step: holo mcp's piece_pull)
     live.tell({ type: 'saved', project: saved.id, revision: saved.revision, ...(req.body.copy ? { copy: true } : {}) });
     return { revision: saved.revision, modified: saved.modified };
@@ -402,7 +402,7 @@ export async function buildApp(
       return `http://127.0.0.1:${address && typeof address === 'object' ? address.port : config.port}`;
     },
   });
-  // a game's music on another computer, linked here by `holo link` there (links.ts)
+  // an experience's music on another computer, linked here by `holo link` there (links.ts)
   const links = new Links({
     db: store.database,
     changed: () => live.toDevices({ type: 'links' }),
@@ -428,7 +428,7 @@ export async function buildApp(
     },
     presence: (_id, _connected, name, warnings) => {
       live.toDevices({ type: 'links' });
-      // a game pinned to a newer engine than this studio's: every Send from here would be refused, so said at once
+      // a creation pinned to a newer engine than this studio's: every Send from here would be refused, so said at once
       if (warnings.length) live.tell({ type: 'link-engine', name, warnings });
     },
   };
@@ -1055,8 +1055,8 @@ export async function buildApp(
       : null;
 
   /**
-   * A piece as Songs lists it: the song it's open as (or null), and whether its file in the game changed
-   * since that song last had it (sent, or opened): Get the game's copy brings that in.
+   * A piece as Songs lists it: the song it's open as (or null), and whether its file in the creation
+   * changed since that song last had it (sent, or opened): Get its copy brings that in.
    */
   const listedPiece = <P extends { piece: string }>(
     c: { name: string; id?: string | null },
@@ -1202,7 +1202,7 @@ export async function buildApp(
       piece: origin.piece,
       base,
       link: where.kind === 'link' ? where.link.id : null,
-      // (the studio's name in the game's history: this computer's, or in a container the name it was reached by)
+      // (the studio's name in the creation's history: this computer's, or in a container the name it was reached by)
       from: studioName(options.computerName ?? hostname(), host),
       studioPacks: studio.packs,
       mapsDir: join(config.dataDir, 'pack-maps'),
@@ -1226,8 +1226,10 @@ export async function buildApp(
             status: r.reason === 'changed' ? 409 : r.reason === 'missing' ? 404 : 500,
             body: {
               error: r.error,
-              // (which game's copy to open, for "keep the game's" or "both")
-              ...(r.reason === 'changed' ? { changed: true, ...(where.id ? { creationId: where.id } : {}) } : {}),
+              // (which creation's copy to open, for "keep Lantern Run's" or "both", and its title to say)
+              ...(r.reason === 'changed'
+                ? { changed: true, title: where.title, ...(where.id ? { creationId: where.id } : {}) }
+                : {}),
               reason: r.reason,
             },
           };
@@ -1240,7 +1242,8 @@ export async function buildApp(
           links.sent(where.link.id, { piece: origin.piece, creation: where.title, commit: r.commit });
       },
       // done after the answer: the studio hears it
-      late: (body) => live.tell({ type: 'creation-sent', project: project.id, ...body }, project.id),
+      late: (body) =>
+        live.tell({ type: 'creation-sent', project: project.id, creation: where.title, ...body }, project.id),
       waiting:
         where.kind === 'link'
           ? `${where.title} is on ${where.link.name}, which isn't connected: the song goes in as soon as it is (holo link, there).`
@@ -1252,7 +1255,7 @@ export async function buildApp(
   /**
    * A song's piece taken out of a creation the server doesn't write itself: a private one on this
    * computer, by the runner here, or one on another computer, by the link that offers it. Either checks
-   * first, as for a Send, that the game's sources would stay out of its own repository and that the
+   * first, as for a Send, that the creation's sources would stay out of its own repository and that the
    * piece's file is as the song last had it (`base`), so a piece changed since is never taken out unseen;
    * then commits it when its music is private. Answers as a Send does; the studios are told when it's
    * done after that.
@@ -1288,7 +1291,7 @@ export async function buildApp(
           };
     return handOver(job, {
       answer,
-      // (gone from the game: a Send of the song writes it anew)
+      // (gone from the creation: a Send of the song writes it anew)
       done: (r) => (r.ok ? store.linkCreation(project.id, { base: null }) : undefined),
       // (to every studio: the song itself may be in the bin by then)
       late: (body) => live.tell({ type: 'piece-removed', project: project.id, piece, creation: where.title, ...body }),
@@ -1301,7 +1304,7 @@ export async function buildApp(
   };
 
   /**
-   * A song's piece taken out of its creation (its song moved to the bin, with "remove it from the game
+   * A song's piece taken out of its creation (its song moved to the bin, with "remove it from Lantern Run
    * too"; or the agent's user allowing it): its song file, recordings and built music. The server takes it
    * out of a public creation on its own disk itself, as it writes those; a private one's is the runner's
    * here, and a linked one's its link's. Never one changed since the song last had it.
@@ -1380,9 +1383,9 @@ export async function buildApp(
 
   /**
    * The piece as it came from its creation, saved as a new song (`into` null) or in place of the song
-   * `into`, which from then on knows the piece's file as it came (`link`: what a Send checks the game's
-   * against). A song replaced so is told to the studios as the game's copy: one that has it open, with
-   * nothing of its own unsaved, takes it as one undo step, its history kept.
+   * `into`, which from then on knows the piece's file as it came (`link`: what a Send checks the
+   * creation's against). A song replaced so is told to the studios as the creation's copy: one that has
+   * it open, with nothing of its own unsaved, takes it as one undo step, its history kept.
    */
   const keepPiece = (
     incoming: Project,
@@ -1405,7 +1408,7 @@ export async function buildApp(
 
   /**
    * A piece brought in from a linked computer: its link reads the file there and uploads the recordings
-   * this song doesn't have (keeping their ids), and the song becomes the piece as it is in the game.
+   * this song doesn't have (keeping their ids), and the song becomes the piece as it is in the creation.
    */
   const bringLinked = async (
     where: Place & { kind: 'link' },
@@ -1450,7 +1453,7 @@ export async function buildApp(
         },
       };
     }
-    // marked with the game and the piece (the file says so, or it's said here)
+    // marked with the creation and the piece (the file says so, or it's said here)
     incoming.origin = {
       ...(incoming.origin ?? { exportedAt: new Date().toISOString() }),
       creation: where.name,
@@ -1497,9 +1500,9 @@ export async function buildApp(
   );
 
   /**
-   * The game's copy of a song's piece, in place of the song: the piece as it is in its creation now (on
-   * this computer's disk, or through its link), its recordings brought in (Get the game's copy, and Keep
-   * the game's). A studio with the song open takes it as one undo step.
+   * The creation's copy of a song's piece, in place of the song: the piece as it is in its creation now
+   * (on this computer's disk, or through its link), its recordings brought in (Get its copy, and Keep
+   * Lantern Run's). A studio with the song open takes it as one undo step.
    */
   app.post<{ Params: { id: string } }>('/api/projects/:id/creation/copy', async (req, reply) => {
     const project = store.get(req.params.id);
@@ -1539,13 +1542,13 @@ export async function buildApp(
       store.linkCreation(project.id, { creationId: into.id, base: null });
     }
     // (a gradual change or a fermata without its steps, from a song file edited by hand: made now, so
-    // the game's pinned engine, which only plays steps, plays it as written)
+    // the creation's pinned engine, which only plays steps, plays it as written)
     project = withTempoUpToDate(project);
     if (!project.origin) return reply.code(400).send({ error: 'This song did not come from a creation' });
     const where = placeOfSong(project);
     if (!where) return nowhere(reply, project.origin.creation);
     if (where.kind === 'link' || where.layout === 'private') {
-      // `force`: the person chose this song over the game's newer copy
+      // `force`: the person chose this song over the creation's newer copy
       const base = req.body?.force ? null : store.creationLink(project.id).base;
       const r = await sendVia(project, base, where, req.headers.host);
       return reply.code(r.status).send(r.body);
@@ -1564,7 +1567,7 @@ export async function buildApp(
 
   /**
    * The creation a song belongs to (by its id) and the sha256 of its piece's file as the song last had it,
-   * opened or sent: what a Send checks the game's file against. `holo mcp`, on the game's own computer,
+   * opened or sent: what a Send checks the creation's file against. `holo mcp`, on its own computer,
    * writes and reads its pieces there itself, and keeps these in step, so a Send from a studio (or through
    * a link) afterwards finds the file as the song last had it. With the recordings the song has here, by
    * hash (what needn't be uploaded again).
@@ -1591,7 +1594,7 @@ export async function buildApp(
   );
 
   /**
-   * The creation renders the song itself (the game's own sound of it, edits and all), on the computer
+   * The creation renders the song itself (its own sound of it, edits and all), on the computer
    * that has it: through the creation runner here, or the link that offers it; the result comes back as
    * an audio track.
    */
@@ -1668,7 +1671,7 @@ export async function buildApp(
   };
 
   /**
-   * An audio file into a song. Given its `id` (a recording another HO[LO] or a game's folder has) and
+   * An audio file into a song. Given its `id` (a recording another HO[LO] or a creation's folder has) and
    * its `sha256`, it keeps that id when the song has no file of that id and the bytes are those; a file
    * of that id with those bytes is there already (nothing is written again); one with other bytes gets
    * a new id, which the answer says. A link bringing a piece in uploads into the song it is becoming,

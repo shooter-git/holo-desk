@@ -2543,6 +2543,22 @@ export class AudioEngine {
     }
   }
 
+  /** Where each track's live notes play, as the audio thread was last told (by track id), and the port it was told on. */
+  private liveArts = new Map<string, number>();
+  private liveArtsPort: unknown = null;
+
+  /** The articulation a track's live notes play on: an index into its list, 1 its first (0: its own instrument). */
+  setLiveArt(trackId: string, art: number): void {
+    if (!this.port) return;
+    if (this.liveArtsPort !== this.port) {
+      this.liveArts.clear();
+      this.liveArtsPort = this.port;
+    }
+    if ((this.liveArts.get(trackId) ?? 0) === art) return;
+    this.liveArts.set(trackId, art);
+    this.post({ type: 'liveArt', num: this.numOf(trackId), art });
+  }
+
   /** Play a note on a track for a moment (clicking a key or drawing a note). */
   audition(trackId: string, pitch: number, velocity = 96, ms = 300): void {
     if (!this.started) return;

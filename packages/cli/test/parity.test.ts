@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { TOOLS, toolNamed } from '@holo/agent';
+import { MIDI_NOTE_EDITS } from '@holo/agent/edits';
 import { missingNoteEdits, missingNoteExtras, NOTE_EDITS, NOTE_EXTRAS } from '@holo/session';
 import { describe, expect, it } from 'vitest';
 import { COMMANDS, TOOL_HELP } from '../src/commands.ts';
@@ -189,5 +190,24 @@ describe('the agent’s tools, said in the command line’s words', () => {
     expect(toolArgs(imp, new Map([['parts', 'Violin I, Cello,3']]), { command: 'holo import' })).toEqual({
       parts: ['Violin I', 'Cello', 3],
     });
+  });
+});
+
+describe('the Piano Roll’s note tools and articulations: the studio, the agent and holo', () => {
+  const regions = toolNamed('regions');
+  if (!regions) throw new Error('the agent lacks its regions tool');
+
+  it('runs every note tool as the regions tool’s shape, and as holo shape', () => {
+    const shapes = regions.args.find((a) => a.name === 'shape')?.values ?? [];
+    expect(shapes).toEqual(MIDI_NOTE_EDITS.map((s) => s.id));
+    expect(TOOL_PARITY.regions).toEqual({ commands: ['regions', 'articulations', 'shape'] });
+    for (const s of MIDI_NOTE_EDITS) expect(TOOL_HELP, s.id).toContain(s.id);
+  });
+
+  it('has the articulations as actions, and as holo articulations', () => {
+    const actions = regions.args.find((a) => a.name === 'action')?.values ?? [];
+    for (const a of ['articulations', 'articulation', 'shape']) expect(actions).toContain(a);
+    expect(COMMANDS).toContain('articulations');
+    expect(TOOL_HELP).toMatch(/holo articulations \[KIND\]/);
   });
 });

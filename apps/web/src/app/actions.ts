@@ -118,6 +118,7 @@ import { keepPlace, keptPlace, type Place, placeIn, type Scrolled, samePlace } f
 import { isTouch } from './layout.ts';
 import { reconnectSoon, reportHistory } from './live.ts';
 import { mergeSongs } from './merge-songs.ts';
+import { drawnOn } from './note-shaping.ts';
 import { playStart, stopAgain } from './play-start.ts';
 import { nearestShown, type Show, type Sight, selectionInSight, songIndex, stepShown } from './shown-tracks.ts';
 import { type AppState, type CycleFrom, openBar, type Step, store, toast } from './store.ts';
@@ -2345,6 +2346,13 @@ function finishRecording(): void {
   for (const take of takes.values()) {
     for (const n of take.held.values()) n.d = Math.max(1, Math.round(end) - n.t);
     if (!take.notes.length && !take.cc.size) continue;
+    // (on the articulation chosen for the track's new notes: its list takes it in the same step)
+    const into = p.tracks.find((t) => t.id === take.track);
+    if (into) {
+      const on = drawnOn(into, take.notes);
+      take.notes = on.notes;
+      ops.push(...on.ops);
+    }
     // each time through the music it was played over, a region where that music is written; where a
     // later pass goes over the same bars, it plays and the earlier ones are kept, muted (as takes are)
     const regions = takeRegions(p, map, take, 'Recording', () => newId('rgn'));

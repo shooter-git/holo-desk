@@ -10,17 +10,21 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import {
+  articulationListOp,
   BPM_MAX,
   BPM_MIN,
   laneTolerance,
   meterOps,
   meterText,
+  notesOnArticulations,
   outOfDateBy,
   outOfDateLine,
+  type PackInstruments,
   parseMeter,
   spliceLane,
   tempoOps,
   thinPoints,
+  trackOffers,
   withMeterAt,
   withoutMeterAt,
   withoutTempoAt,
@@ -130,6 +134,8 @@ const SWITCHES = new Set([
   'analyze',
   'available',
   'remove',
+  // (holo articulations: drop those no note is on)
+  'refresh',
   // (holo tempo's)
   'mark',
   'no-mark',
@@ -354,7 +360,8 @@ Seeing
   holo instruments                    built-in presets and every sample-pack instrument
   holo plugins [TYPE|--type TYPE]     the stock plugins: each one's parameters, ranges and presets (or one's)
 
-Writing (positions are bar.beat.sixteenth: 14, 14.3, 14.3.2; notes as "D5:1 B5:2 (D4 F#4 A4):2 r:1")
+Writing (positions are bar.beat.sixteenth: 14, 14.3, 14.3.2; notes as "D5:1 B5:2 (D4 F#4 A4):2 r:1";
+  [pizz] … [arco] puts the notes between on the track's Pizzicato: holo articulations lists what it's offered)
   holo write --track T --at 14 [--unit 1/8] [--velocity 90] [--replace] "NOTES"
   holo score write FILE|-|"bar 5 …"   bars of a score from text, as \`holo score show\` prints them
   holo scan list | show SCAN | status   sheet music scanned in the studio, read a system at a time
@@ -616,7 +623,7 @@ async function main(): Promise<void> {
       const text = words.join(' ');
       if (!text) throw new Error('Give the notes, e.g. holo write --track Keys --at 9 "C4:2 E4:2 G4:4"');
       const start = position(project, flag('at'), 0);
-      const notes = parseNotation(text, {
+      let notes = parseNotation(text, {
         unit: unitTicks(),
         start,
         velocity: Number(flag('velocity') ?? 90),
@@ -624,7 +631,16 @@ async function main(): Promise<void> {
         ...(flag('gate') ? { gate: Number(flag('gate')) } : {}),
       });
       const track = trackOf(project, flag('track'));
-      const { ops: list } = writeOps(project, track.name, start, notes, has('replace'));
+      // notes after a [pizz] marker go on the track's own articulation of that kind (its list takes it)
+      let arts = track.articulations;
+      if (notes.some((n) => n.art) || (has('replace') && track.articulations.length)) {
+        const on = notesOnArticulations(track, trackOffers(track, await call<PackInstruments[]>('/api/packs')), notes);
+        if (typeof on === 'string') throw new Error(on);
+        notes = on.notes;
+        arts = [...on.list];
+      }
+      const { ops: written } = writeOps(project, track.name, start, notes, has('replace'));
+      const list = [...articulationListOp(project, track, arts, written), ...written];
       await ops(
         project,
         list,
@@ -2055,6 +2071,8 @@ async function main(): Promise<void> {
     // what the in-app agent's tools do: each runs the agent's own tool (tool-commands.ts)
     case 'sampler':
     case 'regions':
+    case 'articulations':
+    case 'shape':
     case 'notes':
     case 'timeline':
     case 'measure':

@@ -65,6 +65,8 @@ export interface InstrumentSummary {
   mics?: SampleMic[];
   /** It plays through a built-in synth (Prism): that synth's window, not the sampler's. */
   synth?: string;
+  /** It plays a Performance part too, and how ("sus" a sustain, "short"…): a Performance track is offered it. */
+  performance?: string;
 }
 
 export interface PackSummary {

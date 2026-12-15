@@ -40,6 +40,8 @@ export interface StudioState {
     to?: number;
     /** The notes selected in the Audio Editor's Notes: the region, and each note's place in its notes (from 0). */
     audioNotes?: { region: string; notes: number[] };
+    /** The notes selected in the Piano Roll (or the score): each region, and its notes' places in its notes (from 0). */
+    noteRefs?: { region: string; notes: number[] }[];
   };
   /** `from`: where Play starts while it's on, in that studio ("top": the cycle's start every time; a device's setting). */
   cycle?: { on: boolean; start: number; end: number; from?: CycleFrom };
@@ -82,6 +84,8 @@ export interface PackInstrument {
   size?: number;
   kit?: boolean;
   mics?: SampleMic[];
+  /** It plays a Performance part too, and how ("sus" a sustain): a Performance track is offered it as an articulation. */
+  performance?: string;
 }
 
 /** A palette's ready-made sound, as a pack lists it (PackSound in @holo/session). */

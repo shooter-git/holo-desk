@@ -753,6 +753,33 @@ export function selectionSpan(
   return tracks.size ? { tracks: [...tracks], start, end } : null;
 }
 
+/**
+ * The selected notes as the agent and `holo` name them ("region": "selected"): each region's, by their
+ * places in its notes (from 0). None when no note is selected; at most `max` notes.
+ */
+export function selectedNoteRefs(
+  p: Project,
+  notes: readonly Note[],
+  max = 4000,
+): { region: string; notes: number[] }[] | undefined {
+  if (!notes.length) return undefined;
+  const wanted = new Set(notes);
+  const out: { region: string; notes: number[] }[] = [];
+  let n = 0;
+  for (const t of p.tracks)
+    for (const r of t.regions) {
+      const idx: number[] = [];
+      r.notes.forEach((x, i) => {
+        if (wanted.has(x) && n < max) {
+          idx.push(i);
+          n++;
+        }
+      });
+      if (idx.length) out.push({ region: r.id, notes: idx });
+    }
+  return out.length ? out : undefined;
+}
+
 const fields = (c: Command): Field[] => [
   { text: c.title, weight: 1 },
   { text: c.group, weight: GROUP_WEIGHT },

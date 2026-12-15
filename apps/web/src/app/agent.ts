@@ -14,7 +14,7 @@ import { type Project, parseProject } from '@holo/session';
 import { useSyncExternalStore } from 'react';
 import { IDLE_MS, patiently } from './api.ts';
 import type { Ready } from './attach.ts';
-import { type Command, selectionSpan } from './commands.ts';
+import { type Command, selectedNoteRefs, selectionSpan } from './commands.ts';
 import { diskSize } from './disk-size.ts';
 import { forgetWords, type Held, heard, keepSending, neverArrived, type Sending, unanswered } from './kept-words.ts';
 import { shownNoteView } from './note-view.ts';
@@ -990,7 +990,15 @@ export function viewName(
 /** What a request carries of the studio: the view, the selection, the playhead, the cycle, the open scan. */
 export interface RequestContext {
   view: string;
-  selection: { track: string | null; regions: string[]; notes: number; from?: number; to?: number };
+  selection: {
+    track: string | null;
+    regions: string[];
+    notes: number;
+    from?: number;
+    to?: number;
+    /** The selected notes, by region and place (what "selected" picks for a tool on notes). */
+    noteRefs?: { region: string; notes: number[] }[];
+  };
   playhead: number;
   /** The cycle, and where Play starts while it's on, on this device. */
   cycle: { on: boolean; start: number; end: number; from: CycleFrom };
@@ -1024,6 +1032,7 @@ export function requestContext(
       regions: s.selectedRegions.slice(0, 1000),
       notes: s.selectedNotes.length,
       ...(span ? { from: span.start, to: span.end } : {}),
+      ...(p && s.selectedNotes.length ? { noteRefs: selectedNoteRefs(p, s.selectedNotes) } : {}),
     },
     playhead: Math.max(0, Math.round(playhead)),
     cycle: p

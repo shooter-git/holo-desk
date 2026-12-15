@@ -190,6 +190,13 @@ scales velocities); `fade [--fade-in 0.01] [--fade-out 1.5]` (seconds; MIDI: a v
 [--points "9=0 9.3=64"] [--clear]` (MIDI: points replace the lane from the first to the last; CC 0–127,
 pb −8192–8191; no points: the lane as it is).
 
+On notes rather than regions (MIDI; the region's, `selected`, the studio's selected notes else its
+selected regions, or the track's, from `--start` to `--end`): `articulations [--refresh]` lists what the
+track's pack offers it and which notes are on each (`--refresh` drops one no note is on);
+`articulation --articulation pizz|spic|trem|stac|arco` puts the notes on one; `shape --shape ID
+[--amount N] [--seed N]` runs a Piano Roll note tool (`slur`, `separate`). The same from
+`holo articulations [KIND] --track T [--bars 9-12]` and `holo shape ID --track T [--bars 9-12]`.
+
 ## A recording's notes (holo notes ACTION …)
 
 `holo notes [ACTION] [--track T] [--region R] [--notes SELECT] [--ARG value…]` edits an audio region's

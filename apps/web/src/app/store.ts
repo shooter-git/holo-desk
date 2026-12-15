@@ -161,8 +161,10 @@ export interface AppState {
   /** Automation lanes over the tracks (the A key), and the setting each track shows. */
   automationView: boolean;
   autoParam: Record<string, string>;
-  /** The CC lane shown under the piano roll ("velocity", a CC number, "pb", "at"). */
+  /** The CC lane shown under the piano roll ("velocity", "art" the articulations, a CC number, "pb", "at"). */
   lane: string;
+  /** The articulation each track's new notes are drawn and recorded with, by track id (its kind: "pizz"). */
+  drawArt: Record<string, string>;
 
   audioReady: boolean;
   playing: boolean;
@@ -377,6 +379,7 @@ const initial: AppState = {
   keyHeight: 14,
   follow: true,
   lane: 'velocity',
+  drawArt: {},
   automationView: false,
   autoParam: {},
   audioReady: false,

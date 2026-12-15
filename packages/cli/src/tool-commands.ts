@@ -183,6 +183,27 @@ export function toolArgs(
   return args;
 }
 
+/** The ids of the Piano Roll's note tools, as `holo shape` takes them. */
+const SHAPE_IDS = (toolNamed('regions')?.args.find((d) => d.name === 'shape')?.values ?? []) as readonly string[];
+
+/**
+ * The regions tool's fields for an action on notes, from flags: --track, --region, --bars 9-12 (or
+ * --start and --end), and the tool's own (--amount, --seed, --refresh…).
+ */
+function noteArgs(tool: Tool, flags: Map<string, string | true>, how: Wording): Args {
+  const rest = new Map(flags);
+  const bars = rest.get('bars');
+  rest.delete('bars');
+  const args = toolArgs(tool, rest, how);
+  if (typeof bars === 'string') {
+    const m = /^(\d+)(?:\s*[-–]\s*(\d+))?$/.exec(bars.trim());
+    if (!m) throw new Error('--bars takes a bar or bars: --bars 9 or --bars 9-12');
+    args.start = m[1] as string;
+    args.end = String(Number(m[2] ?? m[1]) + 1);
+  }
+  return args;
+}
+
 /** Runs one of the agent's tools, its fields checked as the agent's are, its mistakes said in flags. */
 export async function runTool(env: ToolEnv, name: string, given: Args, how: Wording): Promise<ToolResult> {
   const tool = toolNamed(name);
@@ -407,6 +428,27 @@ export async function toolCommand(ctx: ToolCommandContext): Promise<void> {
       const region = words.join(' ').trim();
       if (region && args.region === undefined) args.region = region;
       say(await runTool(env, 'regions', { ...args, action }, how));
+      return;
+    }
+
+    case 'articulations': {
+      // a track's articulations (what its pack offers, what its notes are on), or notes put on one:
+      // holo articulations --track Violins; holo articulations pizz --track Violins --bars 9-12
+      const how: Wording = { command: 'holo articulations', positional: { field: 'articulation', say: 'KIND' } };
+      const args = noteArgs(toolNamed('regions') as Tool, flags, how);
+      const kind = words.join(' ').trim();
+      if (kind) args.articulation = kind;
+      say(await runTool(env, 'regions', { ...args, action: kind ? 'articulation' : 'articulations' }, how));
+      return;
+    }
+
+    case 'shape': {
+      // a Piano Roll tool on notes: holo shape slur --track Violins --bars 9-12; holo shape slur --region selected
+      const how: Wording = { command: 'holo shape', positional: { field: 'shape', say: 'ACTION' } };
+      const args = noteArgs(toolNamed('regions') as Tool, flags, how);
+      const shape = words.join(' ').trim();
+      if (!shape) throw new Error(`Say what to do: holo shape ACTION, one of ${SHAPE_IDS.join(', ')}`);
+      say(await runTool(env, 'regions', { ...args, shape, action: 'shape' }, how));
       return;
     }
 

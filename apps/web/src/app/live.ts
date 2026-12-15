@@ -84,6 +84,7 @@ import './agent-import.ts';
 
 // ---- the reply's view ----
 import './agent-commands.ts';
+import { selectedNoteRefs } from './commands.ts';
 
 /** Scans this studio has heard of (so a phone's new one is offered once). */
 const seenScans = new Set<string>();
@@ -218,6 +219,8 @@ function report(): boolean {
       // the notes selected in the Audio Editor's Notes view, while it shows them: the agent's and
       // `holo notes`' "selected" (indices into the region's notes as it keeps them)
       ...(s.audioMode === 'notes' && s.selectedAudioNotes?.notes.length ? { audioNotes: s.selectedAudioNotes } : {}),
+      // the notes selected in the Piano Roll or the score: the agent's and `holo shape`'s "selected"
+      ...(p && s.selectedNotes.length ? { noteRefs: selectedNoteRefs(p, s.selectedNotes) } : {}),
     },
     // (and where Play starts while it's on, on this device: from the playhead, or its top)
     cycle: { ...(p?.cycle ?? { on: false, start: 0, end: 0 }), from: s.cycleFrom },

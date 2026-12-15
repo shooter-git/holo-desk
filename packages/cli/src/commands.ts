@@ -4,6 +4,7 @@
  * tests and tools can read the list, and the help for the commands that do what the in-app agent's
  * tools do (tool-commands.ts).
  */
+import { MIDI_NOTE_EDITS } from '@holo/agent/edits';
 import { NOTE_EDIT_NAMES, NOTE_EXTRAS } from '@holo/session';
 
 export const COMMANDS = [
@@ -73,6 +74,8 @@ export const COMMANDS = [
   // ---- what the in-app agent's tools do (tool-commands.ts) ----
   'sampler',
   'regions',
+  'articulations',
+  'shape',
   'notes',
   'timeline',
   'measure',
@@ -106,6 +109,9 @@ const noteActions = (indent: string, width = 104): string => {
   return [...lines, line.trimEnd()].join('\n');
 };
 
+/** The Piano Roll's note tools, as `holo shape` takes them. */
+const SHAPE_LIST = MIDI_NOTE_EDITS.map((s) => s.id).join(', ');
+
 /** Their lines in `holo help`. */
 export const TOOL_HELP = `What the in-app agent does, from here (each runs the agent's own tool, on the song)
   holo regions [ACTION] [REGION] [--track T] …   show, split, delete, copy, move, repeat, trim, gain, fade,
@@ -113,6 +119,12 @@ export const TOOL_HELP = `What the in-app agent does, from here (each runs the a
         e.g. holo regions show --track Vocal · holo regions split --track Vocal --at "17 21"
              holo regions fade selected --fade-out 1.5 · holo regions delete "Verse 2" --confirm
              holo regions cc rgn_… --lane pb --points "9=0 9.3=4096 10=0" · holo regions quantize --track Keys --unit 1/16 --swing 60
+  holo articulations [KIND] --track T [--region R|selected] [--bars 9-12] [--refresh]
+        a track's articulations (what its pack offers: pizz, spic, trem, stac; which its notes are on), or notes
+        put on one (arco: the instrument itself) · e.g. holo articulations pizz --track Violins --bars 9-12
+  holo shape ACTION --track T [--region R|selected] [--bars 9-12] [--amount N] [--seed N]
+        the Piano Roll's note tools: ${SHAPE_LIST}
+        e.g. holo shape slur --region selected · holo shape separate --track Cellos --bars 5-8
   holo notes [ACTION] [--track T] [--region R] [--notes all|selected|1-12,15|"bars 9-13"|"pitch E4"] [--ARG value…]
         a recording's notes, one by one, as the Audio Editor edits them (holo notes alone shows them):
 ${noteActions('        ')}

@@ -5,12 +5,16 @@
  * any CC number).
  */
 
-import { inKey, intoKey, keySpans, stepInKey } from '@holo/agent/edits';
+import { inKey, intoKey, keySpans, legatoGapOf, slursInto, stepInKey } from '@holo/agent/edits';
 import {
+  type ArticulationKind,
+  type ArticulationOffer,
   type CCPoint,
   DIVISIONS,
+  MAIN_ARTICULATION,
   type Note,
   newRegion,
+  noteArticulation,
   noteName,
   PPQ,
   type Project,
@@ -40,6 +44,16 @@ import {
 } from '../app/actions.ts';
 import { hintFrozen } from '../app/freeze-actions.ts';
 import { isPhone, useLayout } from '../app/layout.ts';
+import {
+  drawKind,
+  drawnOn,
+  legatoShapes,
+  offersFor,
+  runShape,
+  setArticulation,
+  setArticulations,
+  slurringKinds,
+} from '../app/note-shaping.ts';
 import { store, useApp } from '../app/store.ts';
 import { engine } from '../audio/engine.ts';
 import { midi } from '../audio/midi.ts';
@@ -61,6 +75,7 @@ import { drawKeys, drawLanes } from './keys.ts';
 import { type MenuEntry, openMenu, openMenuAt } from './menu.tsx';
 import { QuantizeButton, QuantizePanel, quantizeHint } from './Quantize.tsx';
 import { drawRulerMarks } from './ruler.ts';
+import { useLibraryPacks } from './track-icons.tsx';
 import { UndoRedo } from './UndoRedo.tsx';
 import { TrackChip, UprightBar } from './UprightBar.tsx';
 import { DOUBLE_TAP_MS, TouchPan, Viewport, WHEEL_ZOOM, ZOOM } from './view.ts';
@@ -86,6 +101,21 @@ function hatchOf(ctx: CanvasRenderingContext2D): CanvasPattern | null {
   t.stroke();
   hatch = ctx.createPattern(tile, 'repeat');
   return hatch;
+}
+
+/** The dots over a note on a short articulation (pizzicato, spiccato, staccato): made once. */
+let dots: CanvasPattern | null = null;
+function dotsOf(ctx: CanvasRenderingContext2D): CanvasPattern | null {
+  if (dots) return dots;
+  const tile = document.createElement('canvas');
+  tile.width = 5;
+  tile.height = 5;
+  const t = tile.getContext('2d');
+  if (!t) return null;
+  t.fillStyle = 'rgba(8,10,12,0.5)';
+  t.fillRect(1, 1, 2, 2);
+  dots = ctx.createPattern(tile, 'repeat');
+  return dots;
 }
 
 /** The lanes: id, the short name the narrow picker shows, the full name (for undo). */
@@ -126,6 +156,8 @@ interface Preview {
   marquee?: { x0: number; y0: number; x1: number; y1: number };
   /** Controller points being drawn. */
   points?: CCPoint[];
+  /** Notes being put on articulations along the Articulation lane, by kind. */
+  arts?: Map<Note, string>;
 }
 
 function lanePoints(regions: Region[], lane: string): { region: Region; at: number; value: number }[] {
@@ -135,6 +167,9 @@ function lanePoints(regions: Region[], lane: string): { region: Region; at: numb
 }
 
 const laneRange = (lane: string) => (lane === 'pb' ? { min: -8192, max: 8191 } : { min: 0, max: 127 });
+
+/** The Articulation lane's entry in the lane picker (only for a track that's offered articulations). */
+const ART_LANE: [string, string, string] = ['art', 'Art', 'Articulation'];
 
 const startOf = (r: NoteRef) => r.region.start + r.note.t;
 
@@ -161,6 +196,21 @@ export function PianoRoll() {
   const follow = useApp((s) => s.follow);
 
   const track = project?.tracks.find((t) => t.id === trackId) ?? null;
+  const packs = useLibraryPacks();
+  // what the track is offered from its pack, each of its articulations' way of playing, and those a
+  // Performance part slurs (a tie line between its notes that will)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: offersFor reads the track's instrument and the packs
+  const offers = useMemo(() => offersFor(track), [track?.instrument, track?.kind, packs]);
+  const arts = track?.articulations;
+  const kindOf = useMemo(() => {
+    const out = new Map<string, ArticulationKind>();
+    for (const a of arts ?? []) out.set(a.id, noteArticulation({ articulations: arts ?? [] }, a.id));
+    return out;
+  }, [arts]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: slurringKinds reads the track's instrument, its list and the packs
+  const slurring = useMemo(() => slurringKinds(track), [track?.instrument, arts, packs]);
+  /** The lane shown: the Articulation lane only for a track that's offered articulations. */
+  const laneId = lane === 'art' && !offers.length ? 'velocity' : lane;
   const notesBox = useRef<HTMLDivElement>(null);
   const keysBox = useRef<HTMLDivElement>(null);
   const laneBox = useRef<HTMLDivElement>(null);
@@ -212,7 +262,10 @@ export function PianoRoll() {
   }, [regions]);
   // the longest note: how far left of the view a note may start and still reach into it
   const longest = useMemo(() => refs.reduce((m, r) => Math.max(m, r.note.d), 0), [refs]);
-  const lanePts = useMemo(() => (regions && lane !== 'velocity' ? lanePoints(regions, lane) : []), [regions, lane]);
+  const lanePts = useMemo(
+    () => (regions && laneId !== 'velocity' && laneId !== 'art' ? lanePoints(regions, laneId) : []),
+    [regions, laneId],
+  );
 
   // Everything the surfaces read: a change to any of it redraws them all. Of the song that is its
   // meter, and the track's regions and color, not the song itself: every fader, knob and mute
@@ -234,7 +287,10 @@ export function PianoRoll() {
     project?.keys,
     project?.cycle,
     cycleFrom,
-    lane,
+    laneId,
+    kindOf,
+    slurring,
+    offers,
     middleC,
     size,
     laneSize,
@@ -373,7 +429,7 @@ export function PianoRoll() {
       // notes
       ctx.font = `600 ${Math.min(10.5, keyHeight - 3)}px Inter Variable, system-ui, sans-serif`;
       ctx.textBaseline = 'middle';
-      const drawNote = (n: Note, region: Region, isSel: boolean, ghost = false) => {
+      const drawNote = (n: Note, region: Region, isSel: boolean, ghost = false, kindNow?: string) => {
         const x = v.tickToX(region.start + n.t);
         const nw = Math.max(3, n.d * v.pxPerTick - 1);
         const y = yOf(n.p) + 1;
@@ -406,10 +462,39 @@ export function PianoRoll() {
           ctx.fillStyle = 'rgba(0,0,0,0.35)';
           ctx.fillRect(x + 2, y + nh / 2 - 0.5, Math.max(2, (nw - 4) * (n.v / 127)), 1);
         }
-        if (nw > 34 && nh >= 10) {
+        // its articulation (none on the instrument's own: a plain part looks as it did): dots over a
+        // short one, a dark notch at its start at any zoom, and its letter there where there's room
+        const k = kindNow
+          ? (offers.find((o) => o.kind === kindNow) ?? MAIN_ARTICULATION)
+          : n.art
+            ? kindOf.get(n.art)
+            : undefined;
+        let textX = x + 4;
+        if (k?.suffix) {
+          if (k.short) {
+            const pattern = dotsOf(ctx);
+            if (pattern) {
+              roundRect(ctx, x, y, nw, nh, Math.min(3, nh / 3));
+              ctx.fillStyle = pattern;
+              ctx.fill();
+            }
+          }
+          const room = nw >= 14 && nh >= 8;
+          const cw = room ? Math.min(nw - 2, k.letter.length > 1 ? 15 : 10) : Math.max(2, Math.min(3, nw - 1));
+          ctx.fillStyle = 'rgba(8,10,12,0.8)';
+          ctx.fillRect(x + 1, y + 1, cw, nh - 2);
+          if (room) {
+            ctx.fillStyle = k.color;
+            ctx.textAlign = 'center';
+            ctx.fillText(k.letter, x + 1 + cw / 2, y + nh / 2 + 0.5);
+            ctx.textAlign = 'start';
+          }
+          textX = x + cw + 4;
+        }
+        if (nw > 30 + textX - x && nh >= 10) {
           // dark text on bright notes, light text on dark (soft) ones
           ctx.fillStyle = isSel || n.v >= 64 ? 'rgba(8,10,12,0.85)' : 'rgba(235,241,255,0.92)';
-          ctx.fillText(noteName(n.p, middleC), x + 4, y + nh / 2 + 0.5);
+          ctx.fillText(noteName(n.p, middleC), textX, y + nh / 2 + 0.5);
         }
         ctx.globalAlpha = 1;
       };
@@ -419,11 +504,57 @@ export function PianoRoll() {
         const r = refs[i] as NoteRef;
         const changed = pv?.changed.get(r.note);
         if (changed) drawNote(r.note, r.region, false, true);
-        drawNote(changed ?? r.note, r.region, selected.has(r.note) || !!changed);
+        drawNote(changed ?? r.note, r.region, selected.has(r.note) || !!changed, false, pv?.arts?.get(r.note));
+      }
+      // a thin tie between the notes a Performance part will slur (as the notes alone say: its voices aside)
+      if (slurring.size && !pv?.changed.size && track) {
+        const gap = legatoGapOf(track);
+        const kindAt = (r: NoteRef) => (r.note.art && kindOf.get(r.note.art)?.kind) || MAIN_ARTICULATION.kind;
+        ctx.strokeStyle = 'rgba(235,241,255,0.6)';
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        for (let i = from; i < to; i++) {
+          const a = refs[i] as NoteRef;
+          const ka = kindAt(a);
+          if (!slurring.has(ka)) continue;
+          const aStart = startOf(a);
+          const aEnd = aStart + a.note.d;
+          let best: NoteRef | null = null;
+          /** Where a note on another articulation starts after this one: legato never crosses that change. */
+          let change = Number.POSITIVE_INFINITY;
+          for (let j = i + 1; j < refs.length; j++) {
+            const b = refs[j] as NoteRef;
+            const bStart = startOf(b);
+            if (bStart > aEnd + PPQ || bStart > change) break;
+            if (bStart <= aStart) continue;
+            if (kindAt(b) !== ka) {
+              change = Math.min(change, bStart);
+              continue;
+            }
+            if (bStart > change) break;
+            if (!slursInto({ ...a.note, t: aStart }, { ...b.note, t: bStart }, p.tempo, gap)) continue;
+            if (!best || Math.abs(b.note.p - a.note.p) < Math.abs(best.note.p - a.note.p)) best = b;
+          }
+          if (!best) continue;
+          const x0 = v.tickToX(aEnd) - 3;
+          const x1 = v.tickToX(startOf(best)) + 3;
+          if (x1 < 0 || x0 > w) continue;
+          const y0 = yOf(a.note.p) + keyHeight / 2;
+          const y1 = yOf(best.note.p) + keyHeight / 2;
+          ctx.moveTo(x0, y0);
+          ctx.quadraticCurveTo((x0 + x1) / 2, Math.max(y0, y1) + keyHeight * 0.6, x1, y1);
+        }
+        ctx.stroke();
       }
       if (pv?.drawing) {
         const d = pv.drawing;
-        drawNote({ t: d.start, d: d.length, p: d.pitch, v: lastVelocity.current }, { start: 0 } as Region, true);
+        drawNote(
+          { t: d.start, d: d.length, p: d.pitch, v: lastVelocity.current },
+          { start: 0 } as Region,
+          true,
+          false,
+          drawKind(track),
+        );
       }
       if (pv?.marquee) {
         const mq = pv.marquee;
@@ -461,8 +592,58 @@ export function PianoRoll() {
     lctx.fillStyle = '#101215';
     lctx.fillRect(0, 0, lw, lh);
     lctx.fillStyle = 'rgba(255,255,255,0.04)';
-    for (const f of [0.25, 0.5, 0.75]) lctx.fillRect(0, Math.round(lh * f) + 0.5, lw, 1);
-    if (lane === 'velocity') {
+    if (laneId !== 'art') for (const f of [0.25, 0.5, 0.75]) lctx.fillRect(0, Math.round(lh * f) + 0.5, lw, 1);
+    if (laneId === 'art') {
+      // a row for each articulation offered, the instrument's own at the bottom; a band for each note
+      // in the row of the one it's on, across its length
+      const rows = offers.length;
+      const rh = (lh - 4) / rows;
+      const rowTop = (kind: string) =>
+        2 +
+        (rows -
+          1 -
+          Math.max(
+            0,
+            offers.findIndex((o) => o.kind === kind),
+          )) *
+          rh;
+      lctx.font = `600 ${Math.max(8, Math.min(10.5, rh - 3))}px Inter Variable, system-ui, sans-serif`;
+      lctx.textBaseline = 'middle';
+      for (let i = 0; i < rows; i++) {
+        const top = 2 + (rows - 1 - i) * rh;
+        lctx.fillStyle = i % 2 ? 'rgba(255,255,255,0.025)' : 'rgba(255,255,255,0.045)';
+        lctx.fillRect(0, top, lw, rh);
+      }
+      const [from, to] = pv?.arts?.size ? [0, refs.length] : visibleRefs(v.x, v.xToTick(lw));
+      for (let i = from; i < to; i++) {
+        const r = refs[i] as NoteRef;
+        const kind = pv?.arts?.get(r.note) ?? (r.note.art && kindOf.get(r.note.art)?.kind) ?? MAIN_ARTICULATION.kind;
+        const offer = offers.find((o) => o.kind === kind) ?? (offers[0] as ArticulationOffer);
+        const x0 = v.tickToX(r.region.start + r.note.t);
+        const x1 = v.tickToX(r.region.start + r.note.t + r.note.d);
+        if (x1 < -2 || x0 > lw + 2) continue;
+        const top = rowTop(offer.kind);
+        lctx.fillStyle = offer.color;
+        lctx.globalAlpha = offer.suffix ? 0.9 : 0.55;
+        lctx.fillRect(x0, top + 1, Math.max(2, x1 - x0 - 1), Math.max(2, rh - 2));
+        lctx.globalAlpha = 1;
+        if (selected.has(r.note)) {
+          lctx.strokeStyle = '#ffffff';
+          lctx.lineWidth = 1;
+          lctx.strokeRect(x0 + 0.5, top + 1.5, Math.max(2, x1 - x0 - 2), Math.max(1, rh - 3));
+        }
+      }
+      // the rows' names, over what's under them at the lane's left
+      offers.forEach((o, i) => {
+        const top = 2 + (rows - 1 - i) * rh;
+        const label = rh >= 12 ? o.name : o.letter || 'A';
+        const tw = lctx.measureText(label).width;
+        lctx.fillStyle = 'rgba(16,18,21,0.78)';
+        lctx.fillRect(2, top + 1, tw + 6, Math.max(2, rh - 2));
+        lctx.fillStyle = o.suffix ? o.color : '#aeb6c2';
+        lctx.fillText(label, 5, top + rh / 2 + 0.5);
+      });
+    } else if (laneId === 'velocity') {
       const [from, to] = pv?.changed.size ? [0, refs.length] : visibleRefs(v.x, v.xToTick(lw));
       for (let i = from; i < to; i++) {
         const r = refs[i] as NoteRef;
@@ -478,7 +659,7 @@ export function PianoRoll() {
         lctx.fill();
       }
     } else {
-      const { min, max } = laneRange(lane);
+      const { min, max } = laneRange(laneId);
       const pts = pv?.points ? pv.points.map(([at, value]) => ({ at, value })) : lanePts;
       const yv = (val: number) => lh - 3 - ((val - min) / (max - min)) * (lh - 6);
       lctx.strokeStyle = track.color;
@@ -486,7 +667,7 @@ export function PianoRoll() {
       lctx.lineWidth = 1.5;
       if (pts.length) {
         lctx.beginPath();
-        const base = lane === 'pb' ? yv(0) : lh;
+        const base = laneId === 'pb' ? yv(0) : lh;
         lctx.moveTo(0, base);
         let lastY = base;
         for (const pt of pts) {
@@ -664,6 +845,23 @@ export function PianoRoll() {
     const group = selected.has(note) ? selectedNotes : [note];
     if (!selected.has(note)) store.set({ selectedNotes: [note] });
     const velocity = (v: number) => replaceNotes(new Map(group.map((n) => [n, { ...n, v }])), 'Velocity');
+    const kindOfNote = (n: Note) => (n.art && kindOf.get(n.art)?.kind) || MAIN_ARTICULATION.kind;
+    const articulation = (): MenuEntry[] => [
+      { heading: 'Articulation' },
+      ...offers.map(
+        (o, i): MenuEntry => ({
+          label: o.name,
+          hint: String(i + 1),
+          color: o.suffix ? o.color : undefined,
+          checked: group.every((n) => kindOfNote(n) === o.kind),
+          onSelect: () => setArticulation(o.kind, group),
+        }),
+      ),
+    ];
+    const legato = (): MenuEntry[] => [
+      { heading: 'Legato' },
+      ...legatoShapes().map((sh): MenuEntry => ({ label: sh.name, onSelect: () => runShape(sh) })),
+    ];
     openMenu(x, y, [
       { label: 'Quantize', hint: 'Q', onSelect: quantizeSelection },
       { label: 'Up an octave', hint: 'Shift ↑', onSelect: () => transposeSelection(12) },
@@ -671,6 +869,9 @@ export function PianoRoll() {
       { label: 'Up a semitone', hint: '↑', onSelect: () => transposeSelection(1) },
       { label: 'Down a semitone', hint: '↓', onSelect: () => transposeSelection(-1) },
       ...(project && scaleAt(project, 0) ? [{ label: 'Move into key', onSelect: moveIntoKey } as const] : []),
+      'sep',
+      ...(offers.length ? [{ label: 'Articulation', hint: '▸', onSelect: () => openMenu(x, y, articulation()) }] : []),
+      { label: 'Legato', hint: '▸', onSelect: () => openMenu(x, y, legato()) },
       'sep',
       { heading: 'Velocity' },
       { label: 'Soft', hint: '50', onSelect: () => velocity(50) },
@@ -816,15 +1017,18 @@ export function PianoRoll() {
         dirty.current = true;
         lastLength.current = length;
         const { region, created } = regionFor(start0);
-        const note: Note = { t: start0 - region.start, d: length, p: pitch, v: lastVelocity.current };
+        // (on the articulation new notes are drawn with: the track's list takes it in the same step)
+        const drawn = drawnOn(track, [{ t: start0 - region.start, d: length, p: pitch, v: lastVelocity.current }]);
+        const note = drawn.notes[0] as Note;
         if (created) {
           const bar = region.length;
           region.length = Math.max(bar, Math.ceil((note.t + length) / bar) * bar);
-          apply([{ op: 'addRegion', track: track.id, region: { ...region, notes: [note] } }], 'Add Note');
+          apply([...drawn.ops, { op: 'addRegion', track: track.id, region: { ...region, notes: [note] } }], 'Add Note');
         } else {
           if (note.t + note.d > region.length) {
             apply(
               [
+                ...drawn.ops,
                 {
                   op: 'updateRegion',
                   track: track.id,
@@ -835,7 +1039,8 @@ export function PianoRoll() {
               ],
               'Add Note',
             );
-          } else apply([{ op: 'addNotes', track: track.id, region: region.id, notes: [note] }], 'Add Note');
+          } else
+            apply([...drawn.ops, { op: 'addNotes', track: track.id, region: region.id, notes: [note] }], 'Add Note');
         }
         store.set({ selectedNotes: [note] });
       },
@@ -980,7 +1185,44 @@ export function PianoRoll() {
     const rect = e.currentTarget.getBoundingClientRect();
     const lh = rect.height;
     menuAt.current = null;
-    if (lane === 'velocity') {
+    if (laneId === 'art') {
+      // press or drag along a row: the notes it crosses go onto that row's articulation (a finger's
+      // tap on a note's band, too); the row is the one under the pointer as it crosses each
+      const rows = offers.length;
+      const kindAt = (y: number) => {
+        const row = Math.max(0, Math.min(rows - 1, Math.floor((y - 2) / ((lh - 4) / rows))));
+        return (offers[rows - 1 - row] as ArticulationOffer).kind;
+      };
+      const reach = e.pointerType === 'touch' ? 10 : 4;
+      const kinds = new Map<Note, string>();
+      let lastX = e.clientX - rect.left;
+      const visit = (ev: { clientX: number; clientY: number }) => {
+        const x = ev.clientX - rect.left;
+        const kind = kindAt(ev.clientY - rect.top);
+        const t0 = rollView.xToTick(Math.min(x, lastX) - reach);
+        const t1 = rollView.xToTick(Math.max(x, lastX) + reach);
+        lastX = x;
+        for (const r of refs) {
+          const s0 = startOf(r);
+          if (s0 > t1) break;
+          if (s0 + r.note.d >= t0) kinds.set(r.note, kind);
+        }
+        preview.current = { changed: new Map(), arts: new Map(kinds) };
+        dirty.current = true;
+      };
+      visit(e);
+      start(e, {
+        threshold: 0,
+        onMove: visit,
+        onUp: () => {
+          preview.current = null;
+          dirty.current = true;
+          setArticulations(kinds);
+        },
+      });
+      return;
+    }
+    if (laneId === 'velocity') {
       const pick = (x: number) => {
         let best: NoteRef | null = null;
         let dist = e.pointerType === 'touch' ? 14 : 8;
@@ -1032,6 +1274,7 @@ export function PianoRoll() {
       return;
     }
     // controller points: draw with any tool (the eraser clears what it crosses)
+    const lane = laneId;
     const { min, max } = laneRange(lane);
     const valueAt = (y: number) => Math.round(min + Math.max(0, Math.min(1, (lh - 3 - y) / (lh - 6))) * (max - min));
     const existing = lanePts.map(({ at, value }): CCPoint => [at, value]);
@@ -1189,16 +1432,18 @@ export function PianoRoll() {
       <div className="lane-label">
         <select
           className="select"
-          value={lane}
+          value={laneId}
           aria-label="Controller lane"
-          title={LANES.find(([id]) => id === lane)?.[2]}
+          title={[ART_LANE, ...LANES].find(([id]) => id === laneId)?.[2]}
           onChange={(e) => store.set({ lane: e.target.value })}
         >
-          {LANES.map(([id, short, name]) => (
-            <option key={id} value={id} title={name}>
-              {short}
-            </option>
-          ))}
+          {(offers.length ? [LANES[0] as (typeof LANES)[number], ART_LANE, ...LANES.slice(1)] : LANES).map(
+            ([id, short, name]) => (
+              <option key={id} value={id} title={name}>
+                {short}
+              </option>
+            ),
+          )}
         </select>
       </div>
       <div
@@ -1247,6 +1492,50 @@ export function PianoRollBar() {
     { label: 'Snap to key', checked: keySnap, onSelect: () => store.set({ rollSnap: !keySnap }) },
     { label: 'Move into key', onSelect: moveIntoKey },
   ];
+  // The articulation chip: the selected notes' articulation (set them by it), else the one new notes
+  // are drawn and recorded with. Only for a track its pack offers articulations to.
+  const track = useApp((s) => s.project?.tracks.find((t) => t.id === s.selectedTrack) ?? null);
+  const packs = useLibraryPacks();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: offersFor reads the track's instrument and the packs
+  const offers = useMemo(() => offersFor(track), [track?.instrument, track?.kind, packs]);
+  useApp((s) => s.drawArt);
+  const drawn = drawKind(track);
+  const selKinds = new Set(selectedNotes.map((n) => (track ? noteArticulation(track, n.art).kind : '')));
+  const shownKind = selectedNotes.length ? (selKinds.size === 1 ? [...selKinds][0] : null) : drawn;
+  const shownArt = offers.find((o) => o.kind === shownKind) ?? null;
+  const chooseArt = (kind: string) => {
+    if (!track) return;
+    store.set({ drawArt: { ...store.get().drawArt, [track.id]: kind } });
+    if (selectedNotes.length) setArticulation(kind, selectedNotes);
+  };
+  const artEntries = (): MenuEntry[] => [
+    { heading: selectedNotes.length ? 'Articulation' : 'New notes play' },
+    ...offers.map(
+      (o, i): MenuEntry => ({
+        label: o.name,
+        hint: selectedNotes.length ? String(i + 1) : undefined,
+        color: o.suffix ? o.color : undefined,
+        checked: o.kind === shownKind,
+        onSelect: () => chooseArt(o.kind),
+      }),
+    ),
+  ];
+  const legatoEntries = (): MenuEntry[] => [
+    { heading: selectedNotes.length ? 'Legato' : 'Legato: all the notes' },
+    ...legatoShapes().map((sh): MenuEntry => ({ label: sh.name, onSelect: () => runShape(sh) })),
+  ];
+  const artChip = offers.length ? (
+    <button
+      type="button"
+      className="btn art-chip"
+      title={`Articulation: ${shownArt?.name ?? 'several'}${selectedNotes.length ? ' (the selected notes)' : ' (new notes)'}`}
+      aria-haspopup="menu"
+      style={shownArt?.suffix ? { color: shownArt.color } : undefined}
+      onClick={(e) => openMenuAt(e.currentTarget, artEntries())}
+    >
+      {shownArt ? (narrow || phone ? shownArt.letter || 'Arco' : shownArt.name) : '…'}
+    </button>
+  ) : null;
   const tools = (
     <div className="seg">
       {(
@@ -1320,6 +1609,10 @@ export function PianoRollBar() {
           more={(at) => [
             { label: 'Quantize', hint: quantHint || 'Q', onSelect: quantizeSelection },
             { label: 'Strength and swing…', onSelect: () => setQuantOpen(true) },
+            ...(offers.length
+              ? [{ label: 'Articulation', hint: shownArt?.name ?? '…', onSelect: () => openMenuAt(at, artEntries()) }]
+              : []),
+            { label: 'Legato', hint: '▸', onSelect: () => openMenuAt(at, legatoEntries()) },
             ...(hasKey ? ['sep' as const, { heading: `Key: ${songKey}` }, ...keyEntries()] : []),
             ...(vel === null ? [] : [{ label: 'Grid', hint: grid, onSelect: () => openMenuAt(at, grids()) }]),
             'sep',
@@ -1362,6 +1655,7 @@ export function PianoRollBar() {
           {keyShort(songKey)}
         </button>
       )}
+      {artChip}
       {selectedNotes.length > 0 && (
         <>
           <span className="label">vel</span>

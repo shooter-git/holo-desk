@@ -303,7 +303,7 @@ export const regions: Tool = {
     {
       name: 'articulation',
       type: 'string',
-      describe: 'articulation: pizz, spic, trem, stac, or arco (the instrument itself)',
+      describe: 'articulation: pizz, spic, trem, stac, marc, fp, or arco (the instrument itself)',
       maxLength: 40,
     },
     { name: 'shape', type: 'enum', values: SHAPES, describe: 'shape: which tool' },

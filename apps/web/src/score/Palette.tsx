@@ -69,6 +69,7 @@ const TECHNIQUES: [string, string][] = [
   ['arco', 'Arco (bowed)'],
   ['trem.', 'Tremolo'],
   ['spicc.', 'Spiccato'],
+  ['marc.', 'Marcato'],
 ];
 
 /** What the part's short marks play, where its pack offers a short articulation: a heading and the choices. */

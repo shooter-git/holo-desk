@@ -76,10 +76,11 @@ in what's missing.
 - **Articulations.** A note with `art` plays on that articulation's instrument instead of the
   track's own (a Performance track's too: its notes on each articulation are planned as a part of
   their own, and legato is never handed over across a change of articulation). A track is *offered*
-  its instrument's siblings in its pack, named `<name>_pizz`, `_spic`, `_trem` and `_stac`
-  (Pizzicato, Spiccato, Tremolo, Staccato; the instrument itself is Arco), by the table in
-  `packages/session/src/articulations.ts`. The list `articulations` holds only those its notes are
-  on, because every instrument in it is loaded by the studio and fetched by an experience's build: the
+  its instrument's siblings in its pack, named `<name>_pizz`, `_spic`, `_trem`, `_stac`, `_marc` and
+  `_fp` (Pizzicato, Spiccato, Tremolo, Staccato, Marcato, Fortepiano; the instrument itself is Arco),
+  by the table in `packages/session/src/articulations.ts`. The list `articulations` holds only those
+  its notes are on, because every instrument in it is loaded by the studio and fetched by an
+  experience's build: the
   studio, the agent and `holo` add one the first time a note is put on it (its id the kind, "pizz",
   where that's free) and drop it when no note is on it any more. Songs made before keep their lists
   as they are. A tremolo written on a note on a tremolo articulation plays as that one held note.
@@ -306,8 +307,8 @@ and an older HO[LO] still plays it.
 - **Marks**: `dyn`, `cresc`, `dim`, `slur`, `text` (above: "pizz."), `expr` (below: "dolce"), `oct`
   (8, 15, −8), `breath`, `caesura`, `gliss`. Pedal is the sustain lane (CC 64).
 - **Technique words sound** where the track's pack offers them: a `text` mark "pizz." puts the notes
-  after it on its staff onto the track's Pizzicato until "arco" ("trem.", "spicc.", "stacc." the
-  same), a tremolo (`trem1`–`trem4`) on a track offered Tremolo puts that note on it (one held note),
+  after it on its staff onto the track's Pizzicato until "arco" ("trem.", "spicc.", "stacc.", "marc."
+  and the word "fp" the same), a tremolo (`trem1`–`trem4`) on a track offered Tremolo puts that note on it (one held note),
   and short marks play the part's `short` articulation. Slurs set a Performance part's `x.legato`:
   `true` under one after its first note, `false` on the note after its end. They're written into the
   notes' `art` and `x` when the marks are edited (as dynamics into velocities), so every engine plays

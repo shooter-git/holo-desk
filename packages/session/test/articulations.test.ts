@@ -67,7 +67,7 @@ describe('the articulations a track is offered', () => {
   });
 
   it('knows its ways of playing by name, kind and ending', () => {
-    expect(ARTICULATIONS.map((a) => a.kind)).toEqual(['arco', 'pizz', 'spic', 'trem', 'stac']);
+    expect(ARTICULATIONS.map((a) => a.kind)).toEqual(['arco', 'pizz', 'spic', 'trem', 'stac', 'marc', 'fp']);
     expect(articulationKind('cello_pizz')?.name).toBe('Pizzicato');
     expect(articulationKind('cello')).toBeUndefined();
     for (const [text, kind] of [
@@ -77,9 +77,38 @@ describe('the articulations a track is offered', () => {
       ['spicc.', 'spic'],
       ['trem.', 'trem'],
       ['stacc', 'stac'],
+      ['marc.', 'marc'],
+      ['Marcato', 'marc'],
+      ['fp', 'fp'],
+      ['Fortepiano', 'fp'],
     ])
       expect(findArticulationKind(text as string)?.kind).toBe(kind);
     expect(findArticulationKind('dolce')).toBeUndefined();
+    // a dynamic spelled out isn't Fortepiano
+    expect(findArticulationKind('forte')).toBeUndefined();
+    expect(findArticulationKind('fort.')).toBeUndefined();
+  });
+
+  it("offers a layered section all seven ways its pack plays it, in the table's order", () => {
+    const layered = [
+      'violins',
+      'violins_pizz',
+      'violins_spic',
+      'violins_trem',
+      'violins_marc',
+      'violins_fp',
+      'violins_stac',
+    ];
+    const offer = offeredArticulations({ type: 'sampler', pack: 'orchestral-sections', name: 'violins' }, layered);
+    expect(offer.map((o) => o.kind)).toEqual(['arco', 'pizz', 'spic', 'trem', 'stac', 'marc', 'fp']);
+    expect(offer.find((o) => o.kind === 'fp')?.instrument).toEqual({
+      type: 'sampler',
+      pack: 'orchestral-sections',
+      name: 'violins_fp',
+    });
+    expect(
+      offeredArticulations({ type: 'sampler', pack: 'orchestral-sections', name: 'violins_marc' }, layered),
+    ).toEqual([]);
   });
 });
 

@@ -27,13 +27,15 @@ export interface ArticulationKind {
   tremolo?: boolean;
 }
 
-/** The ways of playing HO[LO] knows, in the order they're offered (and numbered 1–5). */
+/** The ways of playing HO[LO] knows, in the order they're offered (and numbered 1–7). */
 export const ARTICULATIONS: readonly ArticulationKind[] = [
   { kind: 'arco', suffix: '', name: 'Arco', letter: '', color: '#8a94a6' },
   { kind: 'pizz', suffix: '_pizz', name: 'Pizzicato', letter: 'P', color: '#f2a33a', short: true },
   { kind: 'spic', suffix: '_spic', name: 'Spiccato', letter: 'S', color: '#3fbfa8', short: true },
   { kind: 'trem', suffix: '_trem', name: 'Tremolo', letter: 'T', color: '#a985f0', tremolo: true },
   { kind: 'stac', suffix: '_stac', name: 'Staccato', letter: 'St', color: '#ef6f8e', short: true },
+  { kind: 'marc', suffix: '_marc', name: 'Marcato', letter: 'M', color: '#e2c044' },
+  { kind: 'fp', suffix: '_fp', name: 'Fortepiano', letter: 'fp', color: '#5b9cf0' },
 ];
 
 /** The main instrument's entry: a note on no articulation. */
@@ -49,7 +51,11 @@ export function findArticulationKind(text: string): ArticulationKind | undefined
   const w = text.trim().toLowerCase().replace(/\.$/, '');
   if (!w) return undefined;
   return ARTICULATIONS.find(
-    (a) => a.kind === w || a.name.toLowerCase() === w || (w.length >= 3 && a.name.toLowerCase().startsWith(w)),
+    (a) =>
+      a.kind === w ||
+      a.name.toLowerCase() === w ||
+      // (the start of a name: "pizzicato", "spicc", "marc"; but "forte" is a dynamic, not Fortepiano)
+      (w.length >= 3 && a.name.toLowerCase().startsWith(w) && !(a.kind === 'fp' && 'forte'.startsWith(w))),
   );
 }
 

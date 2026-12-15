@@ -31,7 +31,17 @@ import {
 } from '../src/index.ts';
 
 const q = PPQ;
-const PACK = ['violins', 'violins_pizz', 'violins_spic', 'violins_trem', 'basses', 'basses_pizz', 'basses_spic'];
+const PACK = [
+  'violins',
+  'violins_pizz',
+  'violins_spic',
+  'violins_trem',
+  'violins_marc',
+  'violins_fp',
+  'basses',
+  'basses_pizz',
+  'basses_spic',
+];
 const offersOf: OffersOf = (t) => offeredArticulations(t.instrument, PACK);
 
 function strings(
@@ -82,6 +92,18 @@ describe('pizz. and arco', () => {
     let p = strings();
     p = edited(p, addMark(p, notate(p), (p.tracks[0] as Track).id, 1, { t: 6 * q, k: 'text', v: 'spicc.' }).ops);
     expect(kinds(p).slice(-2)).toEqual(['spic', 'spic']);
+  });
+
+  it('marc. finds Marcato and the word fp Fortepiano, but the dynamic fp is only a dynamic', () => {
+    let p = strings();
+    const id = (p.tracks[0] as Track).id;
+    p = edited(p, addMark(p, notate(p), id, 1, { t: 0, k: 'text', v: 'marc.' }).ops);
+    p = edited(p, addMark(p, notate(p), id, 1, { t: 4 * q, k: 'text', v: 'fp' }).ops);
+    p = edited(p, addMark(p, notate(p), id, 1, { t: 6 * q, k: 'text', v: 'arco' }).ops);
+    expect(kinds(p)).toEqual(['marc', 'marc', 'marc', 'marc', 'fp', 'fp', '-', '-']);
+    let d = strings();
+    d = edited(d, addMark(d, notate(d), (d.tracks[0] as Track).id, 1, { t: 0, k: 'dyn', v: 'fp' }).ops);
+    expect(kinds(d)).toEqual(['-', '-', '-', '-', '-', '-', '-', '-']);
   });
 });
 

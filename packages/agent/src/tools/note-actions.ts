@@ -49,7 +49,7 @@ export type NoteAction = (typeof NOTE_ACTIONS)[number];
 export const SHAPES = MIDI_NOTE_EDITS.map((s) => s.id);
 
 /** What these actions add to the regions tool's description. */
-export const NOTE_ACTIONS_HELP = `Notes (MIDI), the region's or "selected" (the studio's selected notes, else its selected regions) or a "track"'s, from "start" to "end" where given: articulations shows what the track's pack offers it (pizzicato, spiccato, tremolo, staccato: its instrument's siblings) and which its notes are on ("refresh": true drops articulations no note is on any more); articulation puts the notes on one ("articulation": "pizz", "spic", "trem", "stac", or "arco" for the instrument's own); shape runs a Piano Roll tool on them ("shape", with "amount" and "seed" where it takes them): ${MIDI_NOTE_EDITS.map((s) => `${s.id}${s.args.length ? ` (amount: ${s.args[0]?.describe})` : ''}`).join(', ')} (slur: one bow, each note to the next; separate: a bow each; the others as the Piano Roll's Shape menu names them). The notation writes articulations too: notes_write's [pizz] … [arco].`;
+export const NOTE_ACTIONS_HELP = `Notes (MIDI), the region's or "selected" (the studio's selected notes, else its selected regions) or a "track"'s, from "start" to "end" where given: articulations shows what the track's pack offers it (pizzicato, spiccato, tremolo, staccato, marcato, fortepiano: its instrument's siblings) and which its notes are on ("refresh": true drops articulations no note is on any more); articulation puts the notes on one ("articulation": "pizz", "spic", "trem", "stac", "marc", "fp", or "arco" for the instrument's own); shape runs a Piano Roll tool on them ("shape", with "amount" and "seed" where it takes them): ${MIDI_NOTE_EDITS.map((s) => `${s.id}${s.args.length ? ` (amount: ${s.args[0]?.describe})` : ''}`).join(', ')} (slur: one bow, each note to the next; separate: a bow each; the others as the Piano Roll's Shape menu names them). The notation writes articulations too: notes_write's [pizz] … [arco].`;
 
 interface Picked {
   track: Track;
@@ -131,7 +131,7 @@ async function pickNotes(ctx: ToolContext, project: Project, args: Args): Promis
 /** A track's articulations, in words: offered, on its list, and how many notes are on each. */
 function describeArticulations(track: Track, offers: readonly ArticulationOffer[]): string {
   if (!offers.length && !track.articulations.length)
-    return `${track.name} has no articulations: its instrument has no siblings in its pack (pizzicato, spiccato, tremolo or staccato samples).`;
+    return `${track.name} has no articulations: its instrument has no siblings in its pack (pizzicato, spiccato, tremolo, staccato, marcato or fortepiano samples).`;
   const counts = articulationCounts(track);
   const lines = [`${track.name}'s articulations (notes_write's [kind] … [arco] puts notes on one):`];
   for (const o of offers) {
@@ -185,7 +185,7 @@ export async function noteAction(
   if (track.kind === 'audio') throw new ToolError(`${track.name} is an audio track: these are for notes`);
   if (action === 'articulation') {
     const word = str(args, 'articulation')?.trim();
-    if (!word) throw new ToolError('Say the "articulation": pizz, spic, trem, stac, or arco');
+    if (!word) throw new ToolError('Say the "articulation": pizz, spic, trem, stac, marc, fp, or arco');
     const offers = trackOffers(track, await ctx.api.packs());
     const offer = offerNamed(offers, word);
     if (!offer) throw new ToolError(notOffered(track, offers, word));

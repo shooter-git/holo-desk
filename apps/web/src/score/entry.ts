@@ -316,7 +316,7 @@ export class Entry {
 
   /**
    * A technique word above the staff from the selected notes (else the caret): pizz., arco, trem.,
-   * spicc. The notes after it, until another, play that articulation where the track is offered it.
+   * spicc., marc. The notes after it, until another, play that articulation where the track is offered it.
    */
   technique(word: string): void {
     const c = this.ctx();

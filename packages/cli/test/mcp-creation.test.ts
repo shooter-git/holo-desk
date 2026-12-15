@@ -142,7 +142,7 @@ describe('holo mcp --creation: the game’s pieces, on the game’s computer', (
     song = idOf(made);
     const file = join(sessions(game), 'forest.holo.json');
     expect(existsSync(file)).toBe(true);
-    expect(log(game).split('\n')[0]).toBe('HO[LO]: send forest, from Codex');
+    expect(log(game).split('\n')[0]).toBe('HO[LO]: new forest, from Codex');
     // the studio knows it as the game's, by its id, and the file as it has it
     const id = readManifest(game).id;
     const link = await api<{ creationId: string; base: string }>(studio.base, 'GET', `/api/projects/${song}/creation`);
@@ -300,11 +300,23 @@ describe('holo mcp --creation: the game’s pieces, on the game’s computer', (
 
   it('builds the game’s music with its pinned engine and Node.js, waiting with progress', async () => {
     const c = await client(game);
-    const r = await c.tool('creation_build', {}, { progressToken: 'b1' });
+    const building = c.tool('creation_build', {}, { progressToken: 'b1' });
+    // while it builds, the game's status says so, not "built"
+    const status = await c.say('creation_status');
+    expect(status).toContain('forest_explore: "Forest Explore", ');
+    expect(status).toContain('a build is under way (creation_build waits for it)');
+    const r = await building;
     expect(r.isError, r.content[0]?.text).toBeUndefined();
     expect(existsSync(join(game, 'assets', 'music', 'forest_explore.wav'))).toBe(true);
     expect(c.notes.length).toBeGreaterThan(0);
     expect((c.notes[0]?.params as { message: string } | undefined)?.message).toMatch(/^build: /);
+    // its answer says what it wrote
+    expect(r.content[0]?.text).toMatch(
+      /\nWrote into assets\/music\/: (README\.md, )?forest_explore\.cues\.json, forest_explore\.wav\.$/,
+    );
+    expect(await c.say('creation_status')).toMatch(/forest_explore: "Forest Explore", [^\n]*; built\n/);
+    // nothing to build: nothing written, and none said
+    expect(await c.say('creation_build')).not.toContain('Wrote into');
   }, 120_000);
 
   it('never builds with another Node.js unasked, and says how to get the pinned one', async () => {

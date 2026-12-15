@@ -33,11 +33,40 @@ import {
   type PinnedEngine,
   readManifest,
 } from '@holo/music';
-import { type Project, parseProject } from '@holo/session';
+import { type Instrument, newProject, type Project, parseProject } from '@holo/session';
 import { musicSend, readCreation as readFound } from './music-send.ts';
 import { pinReads, unmade, unmadeLine } from './pin-reads.ts';
 import { installNode, pinnedNode } from './pinned-node.ts';
 import { privateProblems, pullMusic, removePiece, renamePiece } from './private-music.ts';
+
+/** An instrument as the tools name it ("synth:PRESET", "pack/name"). */
+function instrumentWords(i: Instrument): string {
+  if (i.type === 'synth') return `synth:${i.preset}`;
+  if (i.type === 'sampler' || i.type === 'performance') return `${i.pack}/${i.name}`;
+  return i.type === 'none' ? 'no instrument' : i.type;
+}
+
+/**
+ * What a new song has, as the studio's New makes it (HO[LO]'s new song, which song_new and piece_new
+ * make too): said from it, so the tools' words stay true.
+ */
+export function newSongWords(): string {
+  const p = newProject('');
+  const bpm = p.tempo[0]?.bpm ?? 120;
+  const meter = p.meter[0] ? `${p.meter[0].num}/${p.meter[0].den}` : '4/4';
+  if (!p.tracks.length) return `${bpm} bpm, ${meter}, and no tracks (track_add adds them)`;
+  const tracks = p.tracks.map((t) => {
+    const sends = t.channel.sends.map((s) => p.buses.find((b) => b.id === s.bus)?.name).filter(Boolean);
+    const about = [
+      instrumentWords(t.instrument),
+      t.armed ? 'armed' : '',
+      sends.length ? `sending to the ${sends.join(' and ')} bus` : '',
+    ].filter(Boolean);
+    return `${t.name} (${about.join(', ')})`;
+  });
+  const one = tracks.length === 1;
+  return `${bpm} bpm, ${meter}, and ${one ? 'one empty track' : `${tracks.length} empty tracks`}, ${tracks.join(', ')}: write on ${one ? 'it' : 'them'} (track_set changes a track's name and instrument) rather than leave ${one ? 'it' : 'them'} empty beside tracks of your own`;
+}
 
 /** A tool of the terminal's own: listed as any tool, run with the call (its progress, its context). */
 export interface OwnTool extends Tool {
@@ -205,7 +234,7 @@ export function creationTools(c: CreationContext): { tools: OwnTool[]; manifest:
    * check against `base`, the song and the recordings it hasn't got yet, its packs pinned, one commit),
    * then the studio's record of the piece brought up to date.
    */
-  async function send(project: string, piece: string, base: string | null) {
+  async function send(project: string, piece: string, base: string | null, verb: 'send' | 'new' = 'send') {
     const exp = experience();
     const engine = await studio();
     if (engine && exp.manifest.engine && engineRelation(exp.manifest.engine, engine) === 'newer')
@@ -227,7 +256,7 @@ export function creationTools(c: CreationContext): { tools: OwnTool[]; manifest:
         ...(engine?.packs ? { studioPacks: engine.packs } : {}),
         mapsDir: null,
       },
-      { base: c.base, linked: () => found, log: lines(said) },
+      { base: c.base, linked: () => found, log: lines(said), verb },
     )) as {
       type: string;
       reason?: string;
@@ -255,6 +284,28 @@ export function creationTools(c: CreationContext): { tools: OwnTool[]; manifest:
   }
 
   // ---- the creation ----
+
+  /**
+   * A build under way, by project: a call again waits for the same one. `before` is its folder's files as
+   * they were (each one's time and size), so its answer can say what it wrote.
+   */
+  let building: {
+    child: ChildProcess;
+    lines: string[];
+    done: Promise<number | null>;
+    out: string;
+    before: Map<string, string>;
+  } | null = null;
+
+  /** The files in a build's folder, each as it stands (its time and size): what changed is what a build wrote. */
+  const filesIn = (dir: string): Map<string, string> => {
+    const found = new Map<string, string>();
+    for (const f of existsSync(dir) ? readdirSync(dir) : []) {
+      const st = statSync(join(dir, f), { throwIfNoEntry: false });
+      if (st?.isFile()) found.set(f, `${st.mtimeMs}:${st.size}`);
+    }
+    return found;
+  };
 
   const status = own({
     name: 'creation_status',
@@ -322,9 +373,13 @@ export function creationTools(c: CreationContext): { tools: OwnTool[]; manifest:
                   : `${song.id} has no record of this file (piece_pull or piece_send sets it)`;
           }
           const wav = join(exp.out, `${piece}.wav`);
-          let built = existsSync(wav) ? 'built' : 'not built yet';
+          let built = building
+            ? 'a build is under way (creation_build waits for it)'
+            : existsSync(wav)
+              ? 'built'
+              : 'not built yet';
           const cues = join(exp.out, `${piece}.cues.json`);
-          if (existsSync(cues)) {
+          if (!building && existsSync(cues)) {
             try {
               const from = (JSON.parse(readFileSync(cues, 'utf8')) as { from?: { session?: string } }).from?.session;
               if (from && from !== sha) built = 'built from an older version: creation_build';
@@ -393,9 +448,6 @@ export function creationTools(c: CreationContext): { tools: OwnTool[]; manifest:
     },
   });
 
-  /** A build under way, by project: a call again waits for the same one. */
-  let building: { child: ChildProcess; lines: string[]; done: Promise<number | null> } | null = null;
-
   const build = own({
     name: 'creation_build',
     kind: 'play',
@@ -431,6 +483,7 @@ export function creationTools(c: CreationContext): { tools: OwnTool[]; manifest:
           node = process.execPath;
           extra.push('--any-node');
         }
+        const before = filesIn(exp.out);
         const child = spawn(
           node,
           [file, 'build', ...pieces, '--root', root, ...(args.force === true ? ['--force'] : []), ...extra],
@@ -455,7 +508,7 @@ export function creationTools(c: CreationContext): { tools: OwnTool[]; manifest:
           });
         });
         // (kept until a call has said how it ended)
-        building = { child, lines: out, done };
+        building = { child, lines: out, done, out: exp.out, before };
       }
       const job = building;
       const wait = c.waitMs(call);
@@ -467,7 +520,14 @@ export function creationTools(c: CreationContext): { tools: OwnTool[]; manifest:
       building = null;
       const said = job.lines.slice(-80).join('\n');
       if (code !== 0) throw new ToolError(`${title}'s build failed:\n${said || `it ended with ${code}`}`);
-      return { text: said || `${title}'s music is built.` };
+      // what it wrote (each piece's WAV, its cues, its layers), as the folder now has them
+      const wrote = [...filesIn(job.out)]
+        .filter(([f, as]) => job.before.get(f) !== as)
+        .map(([f]) => f)
+        .sort();
+      const where = relative(root, job.out).split(sep).join('/');
+      const files = wrote.length ? `\nWrote into ${where}/: ${wrote.join(', ')}.` : '';
+      return { text: `${said || `${title}'s music is built.`}${files}` };
     },
   });
 
@@ -506,7 +566,7 @@ export function creationTools(c: CreationContext): { tools: OwnTool[]; manifest:
   const pieceNew = own({
     name: 'piece_new',
     kind: 'change',
-    summary: `Make a new song for ${title}: empty (120 bpm, 4/4), its file written into the folder at once ("piece": its name there, from the title when left out), committed when the music is private, opened in the studio, and the tools on it from then on.`,
+    summary: `Make a new song for ${title}, its file written into the folder at once ("piece": its name there, from the title when left out), committed when the music is private, opened in the studio, and the tools on it from then on. It starts as the studio's New makes one: ${newSongWords()}.`,
     args: [
       { name: 'title', type: 'string', describe: 'Its title, e.g. "Forest at night"', required: true, maxLength: 200 },
       {
@@ -531,7 +591,7 @@ export function creationTools(c: CreationContext): { tools: OwnTool[]; manifest:
         body: JSON.stringify({ doc, baseRevision: made.revision, author: c.author() }),
       });
       await setLink(made.id, { creationId: creation.id, base: null });
-      const r = await send(made.id, piece, null);
+      const r = await send(made.id, piece, null, 'new');
       c.pin(made.id);
       const shown = await c.open(made.id);
       return {

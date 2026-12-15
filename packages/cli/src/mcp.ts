@@ -44,6 +44,7 @@ import {
   type Creation,
   creationAt,
   creationTools,
+  newSongWords,
   type OwnTool,
   own,
   type SongRow,
@@ -113,6 +114,7 @@ export function clientName(hello: ClientHello | undefined): string | null {
   if (name === 'claude-code') return 'Claude Code';
   if (/^codex/i.test(name)) return 'Codex';
   if (/^cursor/i.test(name)) return 'Cursor';
+  if (/^antigravity/i.test(name)) return 'Antigravity';
   if (name === 'claude-ai') return 'Claude';
   return name;
 }
@@ -120,6 +122,8 @@ export function clientName(hello: ClientHello | undefined): string | null {
 /**
  * The agent's words, as an app outside the bar reads them: what it would ask the user's click for in the
  * bar is done here by a tool of its own, or by the user in the studio, and an attachment is a file.
+ * Measuring's refusals, worded for the command line (the server's TERMINAL_WORDS), name the tool's
+ * arguments and tools rather than holo's flags and commands.
  */
 export function mcpWords(text: string): string {
   return text
@@ -145,7 +149,16 @@ export function mcpWords(text: string): string {
     .replace(/A recording the user attached \(its id, att_…\)/g, 'A recording on this computer, by its path')
     .replace(/The attachment's id \(att_…\)/g, 'A file on this computer, by its path')
     .replace(/an attached recording/g, 'a recording on this computer')
-    .replace(/\bscan_show\b/g, 'holo scan show');
+    .replace(/\bscan_show\b/g, 'holo scan show')
+    .replace(/\(--from and --to\)/g, '("from" and "to")')
+    .replace(/leave out --from and --to/g, 'leave out "from" and "to"')
+    .replace(/\(--track\)/g, '("track")')
+    .replace(/\(--source bounce\)/g, '("source": "bounce")')
+    .replace(/leave --source out/g, 'leave "source" out')
+    .replace(/--source finished/g, '"source": "finished"')
+    .replace(/--through effects/g, '"through": "effects"')
+    .replace(/\(holo finish\)/g, '(finish_master)')
+    .replace(/\(holo bounce\)/g, '(holo bounce, with the studio open)');
 }
 
 /** A song tool's `song_set` has no new song from a request: song_new makes one. */
@@ -358,6 +371,8 @@ export function holoMcp(o: McpOptions): HoloMcp {
         return await tool.run(ctx, args);
       } catch (err) {
         if (err instanceof ToolError) throw new ToolError(mcpWords(err.message));
+        // (HO[LO]'s refusal, worded for the command line: measuring's, say)
+        if (err instanceof ApiError) throw new ApiError(err.status, mcpWords(err.message));
         throw err;
       }
     };
@@ -457,8 +472,7 @@ export function holoMcp(o: McpOptions): HoloMcp {
   const songNew = own({
     name: 'song_new',
     kind: 'change',
-    summary:
-      'Make a new song (its title), open it in the studio, and work on it with the tools from then on. It starts empty: 120 bpm, 4/4.',
+    summary: `Make a new song (its title), open it in the studio, and work on it with the tools from then on. It starts as the studio's New makes one: ${newSongWords()}.`,
     args: [
       { name: 'title', type: 'string', describe: 'Its title, e.g. "Forest at night"', required: true, maxLength: 200 },
     ],

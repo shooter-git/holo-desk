@@ -340,6 +340,23 @@ describe('the game’s copy of a song’s piece, on the host’s disk', () => {
     const pulled = await json<{ id: string; revision: number }>('POST', '/api/creations/harbour/pieces/swell/open', {});
     expect(pulled.body.id).toBe(id);
     expect(studioWs.got('saved').at(-1)).toMatchObject({ project: id, revision: pulled.body.revision, copy: true });
+    // holo mcp's piece_pull (it brings the piece in itself, and says the save is the game's copy): the same
+    const now = (await json<Record<string, unknown>>('GET', `/api/projects/${id}`)).body;
+    const put = await built.app.inject({
+      method: 'PUT',
+      url: `/api/projects/${id}`,
+      payload: {
+        doc: { ...now, title: 'Swell, from the coding agent' },
+        baseRevision: null,
+        author: 'mcp',
+        copy: true,
+      },
+    });
+    expect(put.statusCode).toBe(200);
+    expect(studioWs.got('saved').at(-1)).toMatchObject({ project: id, copy: true });
+    // an ordinary save from elsewhere isn't
+    await built.app.inject({ method: 'PUT', url: `/api/projects/${id}`, payload: { doc: now, baseRevision: null } });
+    expect(studioWs.got('saved').at(-1)?.copy).toBeUndefined();
     // a song of no creation has none
     const own = await json<{ id: string }>('POST', '/api/projects', { title: 'Mine' });
     expect((await json('POST', `/api/projects/${own.body.id}/creation/copy`)).status).toBe(400);

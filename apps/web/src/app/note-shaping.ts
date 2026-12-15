@@ -20,6 +20,7 @@ import {
   articulationOps,
   DIVISIONS,
   MAIN_ARTICULATION,
+  meterAt,
   type Note,
   noteArticulation,
   type Op,
@@ -27,6 +28,7 @@ import {
   type Project,
   type Region,
   type Track,
+  ticksPerBar,
 } from '@holo/session';
 import { engine } from '../audio/engine.ts';
 import { library } from '../audio/samples.ts';
@@ -150,6 +152,22 @@ export function runShape(shape: NoteShape, given?: Record<string, number>): void
 }
 
 export const legatoShapes = (): NoteShape[] => MIDI_NOTE_EDITS.filter((s) => s.group === 'legato');
+export const shapeTools = (): NoteShape[] => MIDI_NOTE_EDITS.filter((s) => s.group === 'shape');
+
+/**
+ * ← and → in the Piano Roll: the selected notes later or earlier by the grid's step; `fine`, a
+ * quarter of it; `bar`, a bar. One undo step.
+ */
+export function nudgeSelection(dir: 1 | -1, how: { fine?: boolean; bar?: boolean } = {}): void {
+  const s = store.get();
+  const p = s.project;
+  const shape = MIDI_NOTE_EDITS.find((x) => x.id === 'nudge');
+  if (!p || !shape || !s.selectedNotes.length) return;
+  const grid = DIVISIONS[s.grid] ?? PPQ / 4;
+  const first = Math.min(...s.selectedNotes.map((n) => n.t));
+  const step = how.bar ? ticksPerBar(meterAt(p.meter, Math.max(0, first))) : how.fine ? Math.max(1, grid / 4) : grid;
+  runShape(shape, { ticks: dir * step });
+}
 
 /** The articulation new notes on a track are drawn and recorded with: its kind ("arco" when none is chosen or offered). */
 export function drawKind(track: Track | null | undefined): string {

@@ -11,8 +11,10 @@ import { describe, expect, it } from 'vitest';
 const SR = 48000;
 
 describe('the note tools in the studio', () => {
-  it('has each in the Legato or the Shape menu', () => {
-    for (const s of MIDI_NOTE_EDITS) expect(['legato', 'shape'], s.id).toContain(s.group);
+  it('has each in the Legato or the Shape menu, or on the keys', () => {
+    for (const s of MIDI_NOTE_EDITS) expect(['legato', 'shape', 'keys'], s.id).toContain(s.group);
+    // (the keys' own is the Piano Roll's ← and →)
+    expect(MIDI_NOTE_EDITS.filter((s) => s.group === 'keys').map((s) => s.id)).toEqual(['nudge']);
     expect(MIDI_NOTE_EDITS.filter((s) => s.group === 'legato').map((s) => s.name)).toEqual([
       'Slur these',
       'Separate bows',

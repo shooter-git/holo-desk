@@ -47,7 +47,10 @@ offered those articulations: `holo articulations --track Violins` lists them and
 `holo articulations pizz --track Violins --bars 9-12` puts notes on one (`arco`: back on the instrument
 itself). A track only lists (and loads) the articulations its notes are on. `holo shape slur --track
 Violins --bars 9-12` slurs a phrase (a Performance part hands each note over legato); `holo shape
-separate …` gives each note a bow of its own.
+separate …` gives each note a bow of its own. The other note tools work the same way: `length-to-next`,
+`staccato`, `set-length` (`--amount` ticks), `humanize-timing` (`--amount` ms, `--seed`),
+`humanize-velocity`, `strum-up`/`strum-down` (ms), `flam`, `swell`/`fade` (`--amount` % softer),
+`remove-overlaps`, `join`, `nudge` (`--amount` ticks).
 
 ```bash
 holo write --track Strings --at 9 --unit 1/8 "A4:2 C#5:2 E5:4"   # adds into the region there (or makes one)

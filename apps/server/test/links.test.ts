@@ -470,6 +470,65 @@ describe('a linked game in the studio', () => {
     for (const w of [wo, runner, back, studioWs]) w.close();
   });
 
+  it('takes a piece out through its link: waiting while it is away, and told of when it is done', async () => {
+    const c = await linked('laptop-rm', [offer('exp_rm', 'reef')]);
+    linkSocket(c.token, [offer('exp_rm', 'reef')]).close();
+    /** A song of the game's piece, as the studio has it after opening it. */
+    const songOf = async (piece: string) => {
+      const doc = { ...newProject(piece), origin: { creation: 'reef', piece, exportedAt: '2026-12-15T00:00:00.000Z' } };
+      const id = (await call<{ id: string }>('POST', '/api/projects', { doc })).body.id;
+      built.services.store.linkCreation(id, { creationId: 'exp_rm', base: 'a'.repeat(64) });
+      return id;
+    };
+    const id = await songOf('theme');
+    // away: the song goes to the bin, and its piece is taken out once the link is back
+    const binned = await call<{ removed: { waiting: boolean; note: string } }>(
+      'DELETE',
+      `/api/projects/${id}?piece=remove`,
+    );
+    expect(binned.status).toBe(200);
+    expect(binned.body.removed).toMatchObject({ waiting: true });
+    expect(binned.body.removed.note).toMatch(/on laptop-rm, which isn't connected: theme is taken out of it/);
+    expect((await call('GET', `/api/projects/${id}`)).status).toBe(404);
+    expect(built.services.live.musicWaitingCount(c.id)).toBe(1);
+    // every studio hears how it went (the song is in the bin)
+    const studioWs = connect({ role: 'editor', name: 'studio' });
+    const back = connect({
+      role: 'link',
+      name: 'laptop',
+      token: c.token,
+      creations: [offer('exp_rm', 'reef')],
+      caps: { musicRemove: true },
+    });
+    const job = await nextJob(back, 'music-remove', 1);
+    expect(job).toMatchObject({ project: id, creationId: 'exp_rm', piece: 'theme', base: 'a'.repeat(64) });
+    expect(jobs(back, 'music-send')).toEqual([]);
+    back.say({
+      type: 'music-done',
+      id: job.id,
+      path: '.holo/sessions/theme.holo.json',
+      sha: '',
+      commit: 'e'.repeat(40),
+      removed: true,
+    });
+    expect(studioWs.got('piece-removed').at(-1)).toMatchObject({
+      project: id,
+      piece: 'theme',
+      ok: true,
+      removed: true,
+      on: 'laptop-rm',
+    });
+    back.close();
+    // a link from before it could take pieces out is never handed one: the song stays, and says why
+    const old = linkSocket(c.token, [offer('exp_rm', 'reef')]);
+    const kept = await songOf('swell');
+    const refused = await call<{ error: string }>('POST', `/api/projects/${kept}/creation/remove`);
+    expect(refused.status).toBe(500);
+    expect(refused.body.error).toMatch(/holo link on laptop-rm is from an older HO\[LO\]/);
+    expect(jobs(old, 'music-remove')).toEqual([]);
+    for (const w of [old, studioWs]) w.close();
+  });
+
   it('hands what an old connection had to the new one, when the link connects again before the old one closes', async () => {
     const c = await linked('laptop-twice', [offer('exp_twice', 'swell')]);
     const first = linkSocket(c.token, [offer('exp_twice', 'swell')]);

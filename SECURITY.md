@@ -192,6 +192,9 @@ The server writes nothing into a creation whose music is private, nor into one o
   pinned packs, and a commit in `.holo/`, never in the project's own repository. git runs without a shell,
   with hooks, the file-system monitor and signing off. Before writing, it checks that the project's own
   git ignores `.holo/` and tracks nothing in it, and that the piece's file is the one the song last had.
+  It also takes a piece out of such a creation when asked (`music-remove`: a song moved to the bin with
+  "remove it from the game too"): the piece's file, its recordings and its built music, with the same two
+  checks, committed in `.holo/`. Nothing else is deleted.
 - **A link** (`holo link URL --creation DIR`, on another computer) offers a game's folder to a studio
   elsewhere. It connects out to the studio's live channel, so nothing reaches into its computer.
   - **Approval.** The first time, it asks (`POST /api/links/requests`, with its computer's name and its
@@ -204,7 +207,8 @@ The server writes nothing into a creation whose music is private, nor into one o
   - **What it allows.** Said in the link's hello, the token makes the connection a link (`role: 'link'`),
     and nothing else: it is handed only the jobs for the games it offers, by their id (a song to write, a
     piece to bring in, a render), and only its answers to its own jobs are heard; anything else it says is
-    dropped. It is never handed the agent's jobs, a pairing code, Tailscale or speech to text, and isn't
+    dropped (a piece to take out, too, once the studio asks: see *On its computer*). It is never handed the
+    agent's jobs, a pairing code, Tailscale or speech to text, and isn't
     told who else is connected. Its token opens no route but its own (`/api/links/self`, to see how it stands
     or to unlink itself).
   - **Unlinking.** **Unlink** in Settings (an allowed device), or `holo unlink` there, deletes its hash at
@@ -212,8 +216,9 @@ The server writes nothing into a creation whose music is private, nor into one o
   - **On its computer.** It acts only on the folders it was given, by their manifest id. It writes only
     what a Send writes: a song's file and its recordings, and the packs the songs play pinned beside the
     engine (in a private game's `.holo/`, committed there as the runner does, with the same checks; or in a
-    public game's sessions folder and pinned engine). It reads a piece and its recordings for the studio to
-    open, and runs the game's own render command, as the runner does. Started on a project from before ids,
+    public game's sessions folder and pinned engine). It takes a piece out (its file, recordings and built
+    music) only when the studio asks, with a Send's checks, as the runner does. It reads a piece and its
+    recordings for the studio to open, and runs the game's own render command, as the runner does. Started on a project from before ids,
     `holo link` gives it one, in its manifest, and says so.
 - **What a link can't keep out.** The studio's other routes stay as open as the rest of HO[LO] (see *How
   HO[LO] is meant to run*): the link uses them as any device on your network can (it reads the song it

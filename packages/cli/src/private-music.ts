@@ -22,6 +22,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { removePieceFiles } from '@holo/agent/creation-files';
 import {
   DEFAULT_BUILD,
   type ExperienceManifest,
@@ -561,10 +562,9 @@ export function renamePiece(root: string, piece: string, to: string | undefined,
 
 /** A piece removed from its project (its song, recordings and built music), as one commit. */
 export function removePiece(root: string, piece: string, log: Log): string | null {
-  const { src, audio, built } = pieceFiles(root, piece);
-  rmSync(src);
-  rmSync(audio, { recursive: true, force: true });
-  for (const f of built) rmSync(f, { force: true });
+  const { exp } = pieceFiles(root, piece);
+  // (as every route takes a piece out: the studio's, through a runner or a link, too)
+  removePieceFiles({ sessions: exp.sessions, piece, out: exp.out });
   const sha = commitMusic(root, `remove ${piece}`, log);
   log(`Removed ${piece}${sha ? ` (${sha.slice(0, 7)})` : ''}.`);
   return sha;

@@ -13,6 +13,7 @@ export const COMMANDS = [
   '-h',
   'status',
   'songs',
+  'bin',
   'score',
   'scan',
   'show',

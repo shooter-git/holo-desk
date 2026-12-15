@@ -10,7 +10,7 @@ import { readManifest, ZipWriter } from '@holo/music';
 import { newProject, newRegion, newTrack, PPQ, type Project } from '@holo/session';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { init } from '../src/experience.ts';
-import { type MusicJob, musicSend, readCreation } from '../src/music-send.ts';
+import { type MusicJob, musicRemove, musicSend, readCreation } from '../src/music-send.ts';
 
 const REPO = resolve(import.meta.dirname, '../../..');
 const work = mkdtempSync(join(tmpdir(), 'holo-music-send-'));
@@ -276,5 +276,100 @@ describe("a link's send (holo link, for a game on its computer)", () => {
     // its own pack would be published with it: not copied
     expect(existsSync(join(dir, 'music/packs'))).toBe(false);
     expect(existsSync(join(dir, '.holo'))).toBe(false);
+  }, 60_000);
+});
+
+describe('a piece taken out of a game (its song moved to the bin in the studio)', () => {
+  it('goes from .holo/ with its recordings, as one commit, and only as the song last had it', async () => {
+    const dir = await game('bay');
+    const id = readManifest(dir).id ?? null;
+    song('prj_rm', 'bay', 'theme');
+    const quiet = { base, creationsDir: creations, log: () => undefined };
+    const sent = await musicSend(job({ id: 'snd_rm', project: 'prj_rm', creation: 'bay', creationId: id }), quiet);
+    const holo = join(dir, '.holo');
+    const file = join(holo, 'sessions/theme.holo.json');
+    // changed in the game since the song had it: not taken out unseen
+    writeFileSync(file, readFileSync(file, 'utf8').replace('"theme"', '"theme (the game’s)"'));
+    const stale = await musicRemove(
+      job({ id: 'rmv_1', project: 'prj_rm', creation: 'bay', creationId: id, base: String(sent.sha) }),
+      quiet,
+    );
+    expect(stale).toMatchObject({ type: 'music-failed', reason: 'changed', current: fileSha(file) });
+    expect(existsSync(file)).toBe(true);
+    // as the song last had it: gone, with its recordings, as one commit in .holo/ only
+    const done = await musicRemove(
+      job({ id: 'rmv_2', project: 'prj_rm', creation: 'bay', creationId: id, base: fileSha(file) }),
+      quiet,
+    );
+    expect(done).toMatchObject({
+      type: 'music-done',
+      id: 'rmv_2',
+      path: '.holo/sessions/theme.holo.json',
+      removed: true,
+    });
+    expect(existsSync(file)).toBe(false);
+    expect(existsSync(join(holo, 'sessions/theme.audio'))).toBe(false);
+    expect(sh(holo, 'log', '-1', '--format=%s')).toBe('HO[LO]: remove theme');
+    expect(done.commit).toBe(sh(holo, 'rev-parse', 'HEAD'));
+    expect(sh(dir, 'status', '--porcelain')).not.toMatch(/\.holo/);
+    // its history still has it, as it was last committed
+    expect(sh(holo, 'show', 'HEAD~1:sessions/theme.holo.json')).toContain('"piece":"theme"');
+    // gone already: done, nothing to commit
+    const again = await musicRemove(job({ id: 'rmv_3', project: 'prj_rm', creation: 'bay', creationId: id }), quiet);
+    expect(again).toMatchObject({ type: 'music-done', removed: false, commit: null });
+  }, 60_000);
+
+  it('refuses while the game’s git would take .holo/ in, a public game (the studio’s), and a game it hasn’t got', async () => {
+    const dir = await game('fjord');
+    song('prj_rm2', 'fjord', 'theme');
+    const quiet = { base, creationsDir: creations, log: () => undefined };
+    await musicSend(job({ id: 'snd_rm2', project: 'prj_rm2', creation: 'fjord' }), quiet);
+    writeFileSync(join(dir, '.gitignore'), '');
+    const leak = await musicRemove(job({ id: 'rmv_4', project: 'prj_rm2', creation: 'fjord' }), quiet);
+    expect(leak).toMatchObject({ type: 'music-failed', reason: 'leak' });
+    expect(existsSync(join(dir, '.holo/sessions/theme.holo.json'))).toBe(true);
+    const open = join(creations, 'open-strait');
+    mkdirSync(open, { recursive: true });
+    await init(REPO, open, { public: true }, () => undefined);
+    expect(await musicRemove(job({ creation: 'open-strait' }), quiet)).toMatchObject({ reason: 'failed' });
+    expect(await musicRemove(job({ creation: 'nowhere' }), quiet)).toMatchObject({ reason: 'missing' });
+  }, 60_000);
+
+  it('through a link, takes a public game’s piece out of its sessions folder, by id only', async () => {
+    const dir = join(work, 'linked', 'dunes');
+    mkdirSync(dir, { recursive: true });
+    await init(REPO, dir, { public: true }, () => undefined);
+    const found = readCreation(dir);
+    const linked = (id: string | null) => (id === 'exp_dunes' ? found : null);
+    song('prj_rm3', 'dunes', 'theme');
+    await musicSend(job({ id: 'snd_rm3', project: 'prj_rm3', creation: 'dunes', creationId: 'exp_dunes' }), {
+      base,
+      linked,
+      log: () => undefined,
+    });
+    const file = join(dir, 'music/sessions/theme.holo.json');
+    expect(existsSync(file)).toBe(true);
+    const other = await musicRemove(job({ creation: 'dunes', creationId: 'exp_other' }), {
+      base,
+      linked,
+      log: () => undefined,
+    });
+    expect(other).toMatchObject({ reason: 'missing' });
+    const done = await musicRemove(
+      job({ id: 'rmv_5', creation: 'dunes', creationId: 'exp_dunes', base: fileSha(file) }),
+      {
+        base,
+        linked,
+        log: () => undefined,
+      },
+    );
+    expect(done).toMatchObject({
+      type: 'music-done',
+      path: 'music/sessions/theme.holo.json',
+      removed: true,
+      commit: null,
+    });
+    expect(existsSync(file)).toBe(false);
+    expect(existsSync(join(dir, 'music/sessions/theme.audio'))).toBe(false);
   }, 60_000);
 });

@@ -164,6 +164,7 @@ export interface Attachment {
 export type PermissionKind =
   | 'install-pack'
   | 'send-creation'
+  | 'remove-piece'
   | 'bounce'
   | 'stems'
   | 'stems-stacks'

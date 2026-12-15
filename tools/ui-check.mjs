@@ -44,7 +44,8 @@
 //   - with a reply that has a dock read and the page closed, a phone shows no tray, or one that isn't a
 //     row of its own (or × leaves it there); a tablet or a desktop shows one;
 //   - Songs' menu of a song, its New, or its open song's Export (with the bounces kept on the host, one's
-//     delete asked) isn't whole, or Keep doesn't bring the bounce back;
+//     delete asked) isn't whole, or Keep doesn't bring the bounce back; or a game's song's Move to the bin
+//     (whether its piece leaves the game too) isn't whole, or Keep doesn't bring Songs back;
 //   - the Arrangement, Chords and Tempo lanes, switched on in Settings › View, cut a control off or don't go
 //     when switched off again;
 //   - the Mixer, the Piano Roll or the Score on its own (F, or the button at the end of its bar) doesn't
@@ -3206,6 +3207,42 @@ const LINKED_GAME = {
   ],
 };
 
+/** A private game's song, and the game it's in (linked here, connected), for its Move to the bin. */
+const BIN_GAME = {
+  id: 'exp_ui_bin',
+  layout: 'private',
+  name: 'harbour-lights',
+  title: 'Harbour Lights, the Second Winter',
+  exportHelp: null,
+  renderHelp: null,
+  canRender: true,
+  on: 'an-older-desktop-in-the-other-room',
+  connected: true,
+  engine: null,
+  pieces: [
+    {
+      piece: 'storm-at-the-lamp-room-at-midnight',
+      title: 'Storm at the Lamp Room',
+      modified: new Date().toISOString(),
+      tracks: 12,
+      edited: 3,
+      project: 'prj_uicheckbin',
+    },
+  ],
+};
+const BIN_SONG = {
+  id: 'prj_uicheckbin',
+  title: 'Storm at the Lamp Room',
+  revision: 3,
+  created: new Date().toISOString(),
+  modified: new Date().toISOString(),
+  creation: 'harbour-lights',
+  piece: 'storm-at-the-lamp-room-at-midnight',
+  artist: null,
+  album: null,
+  creationId: 'exp_ui_bin',
+};
+
 function views(page, layout, finger) {
   const phone = layout.startsWith('phone');
   const press = (loc) => (finger ? loc.tap() : loc.click());
@@ -3340,6 +3377,41 @@ function views(page, layout, finger) {
       async () => {
         await page.keyboard.press('Escape');
         await page.unroute('**/api/creations');
+      },
+    ],
+    // a game's song to the bin: whether its piece leaves the game too, in a dialog of its own (ticked, so
+    // its button is the one that removes)
+    [
+      'Songs, a game’s song to the bin',
+      async () => {
+        await page.route('**/api/creations', async (route) => {
+          const here = await (await route.fetch()).json();
+          await route.fulfill({ json: [...here, BIN_GAME] });
+        });
+        await page.route('**/api/projects', async (route) => {
+          if (route.request().method() !== 'GET') return route.fallback();
+          const here = await (await route.fetch()).json();
+          await route.fulfill({ json: [...here, BIN_SONG] });
+        });
+        await press(control(page, 'Songs'));
+        const head = page.locator('.song-group-head', { hasText: BIN_GAME.title });
+        await head.waitFor();
+        await head.scrollIntoViewIfNeeded();
+        await press(head);
+        const row = page.locator('.dialog.songs .song-row', { hasText: BIN_SONG.title });
+        await row.scrollIntoViewIfNeeded();
+        await press(row.locator('.song-more'));
+        await press(page.getByRole('menuitem', { name: 'Move to the bin' }));
+        await page.locator('.dialog.bin-song').waitFor();
+        await press(page.locator('.bin-song .bin-from-game input'));
+        await page.locator('.bin-song .btn.danger').waitFor();
+      },
+      async () => {
+        await press(page.locator('.dialog.bin-song').getByRole('button', { name: 'Keep' }));
+        await page.locator('.dialog.songs').waitFor();
+        await page.keyboard.press('Escape');
+        await page.unroute('**/api/creations');
+        await page.unroute('**/api/projects');
       },
     ],
     // the Arrangement, Chords and Tempo lanes, switched on in Settings › View: the tracks with all three

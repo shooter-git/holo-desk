@@ -3,8 +3,18 @@
  * standing in for one on another), approved by an allowed device, then a song made, recorded into,
  * sent, opened back, heard as the game and sent while the link is away, all through the link.
  */
-import { execFileSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:http';
 import { hostname, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -16,6 +26,7 @@ import { init, studioRef } from '../src/experience.ts';
 import { engineFix, type LinkHandle, readLinks, startLink, unlink } from '../src/link.ts';
 
 const REPO = resolve(import.meta.dirname, '../../..');
+const MAIN = resolve(import.meta.dirname, '../src/main.ts');
 const work = mkdtempSync(join(tmpdir(), 'holo-link-'));
 const game = join(work, 'laptop', 'harbour');
 /** A second game, its music public (in its own repository), set up before ids. */
@@ -57,6 +68,23 @@ async function until<T>(get: () => Promise<T | undefined> | T | undefined, what:
     if (Date.now() > end) throw new Error(`no ${what}`);
     await new Promise((r) => setTimeout(r, 50));
   }
+}
+
+/** `holo …` against the studio, run as a terminal would (never blocking this process, which serves it). */
+function holo(...args: string[]): Promise<{ code: number | null; out: string }> {
+  return new Promise((done) => {
+    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', MAIN, ...args], {
+      env: { ...process.env, HOLO_URL: base },
+    });
+    let out = '';
+    child.stdout.on('data', (b: Buffer) => {
+      out += b.toString();
+    });
+    child.stderr.on('data', (b: Buffer) => {
+      out += b.toString();
+    });
+    child.on('close', (code) => done({ code, out }));
+  });
 }
 
 /** The link started, asked for, and approved by the allowed device as the studio's Settings would. */
@@ -271,6 +299,25 @@ describe('holo link', () => {
       }
     }, 'the waiting song');
     expect(sh(join(game, '.holo'), 'log', '-1', '--format=%s')).toBe(`HO[LO]: send away, from ${hostname()}`);
+  }, 60_000);
+
+  it('takes a piece out of the game as its song goes to the bin (holo bin --from-game), committed there', async () => {
+    const rows = await api<{ id: string; title: string }[]>('GET', '/api/projects');
+    const away = rows.body.find((r) => r.title === 'Away')?.id as string;
+    const holoDir = join(game, '.holo');
+    expect(existsSync(join(holoDir, 'sessions/away.holo.json'))).toBe(true);
+    // not confirmed: nothing moves
+    const unsure = await holo('bin', away, '--from-game');
+    expect(unsure.code).not.toBe(0);
+    expect(unsure.out).toMatch(/add --confirm/);
+    const r = await holo('bin', away, '--confirm', '--from-game');
+    expect(r.out).toContain('Moved "Away" to the bin.');
+    expect(r.out).toMatch(/Removed away from harbour on game-laptop \([0-9a-f]{7} in its music's history\)/);
+    expect(r.code).toBe(0);
+    expect(existsSync(join(holoDir, 'sessions/away.holo.json'))).toBe(false);
+    expect(sh(holoDir, 'log', '-1', '--format=%s')).toBe('HO[LO]: remove away');
+    expect(sh(game, 'status', '--porcelain')).not.toMatch(/\.holo/);
+    expect((await api('GET', `/api/projects/${away}`)).status).toBe(404);
   }, 60_000);
 
   it('is unlinked from the game’s computer: the studio forgets it, and so does this one', async () => {

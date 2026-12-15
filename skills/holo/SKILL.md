@@ -351,6 +351,10 @@ Then compose and edit through the song files and `holo` commands:
   the game since the song was opened, ask the user which to keep (`holo send --force` keeps this one).
 - You may also edit a song's file directly (docs/session-format.md); then `holo pull moon-garden title-theme`
   brings it into the studio, so the user hears it.
+- A piece the user no longer wants in the game: `holo bin SONG --confirm --from-game` moves its song to the
+  bin and takes the piece out of the project (committed in `.holo/`); without `--from-game` the piece
+  stays. Only when the user asked for it: the song's recordings go with it. A piece changed in the project
+  since the song had it isn't taken out (the song stays, and it says so).
 - `holo build` (or `npm run music --prefix .holo`) builds every song whose file changed (lossless WAV, with
   its cues), exactly as the studio renders it. In a private project the built files in `assets/music/`
   are what the project commits; in a public one never commit `music/build/`, and commit the song files,

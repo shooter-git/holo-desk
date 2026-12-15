@@ -1289,6 +1289,25 @@ describe('the conversation', () => {
     expect(await refused(api, 'attachment_get', { id: 'shot.png' })).toContain("isn't an attachment's id");
   });
 
+  it("asks to take a creation's song's piece out of the creation, and refuses for a song of no creation", async () => {
+    const own = setup();
+    expect(
+      await refused(own, 'ask_permission', { kind: 'remove-piece', detail: 'It was cut from the game' }),
+    ).toContain('didn’t come from a creation');
+    expect(own.calls.some((c) => c.method === 'permission')).toBe(false);
+    const api = setup();
+    api.project = {
+      ...api.project,
+      origin: { creation: 'harbour', piece: 'storm', exportedAt: '2026-12-15T00:00:00Z' },
+    };
+    const r = await call(api, 'ask_permission', { kind: 'remove-piece', detail: 'It was cut from the game' });
+    expect(api.calls.find((c) => c.method === 'permission')?.args).toEqual([
+      { kind: 'remove-piece', detail: 'It was cut from the game' },
+    ]);
+    expect(r.text).toContain('storm is taken out of harbour');
+    expect(r.text).toContain('call finish');
+  });
+
   it('asks for the microphone, and says the recording comes as an attachment', async () => {
     const api = setup();
     const r = await call(api, 'ask_permission', { kind: 'microphone', detail: 'To hear the tune you hum' });

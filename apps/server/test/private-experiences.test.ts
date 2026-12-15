@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { formatPinnedPacks, sha256, studioEngine } from '@holo/music';
+import { newProject } from '@holo/session';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runnerKey } from '../src/agent/keys.ts';
 import { buildApp } from '../src/app.ts';
@@ -71,29 +72,33 @@ afterAll(async () => {
   rmSync(work, { recursive: true, force: true });
 });
 
-const json = async <T>(method: 'GET' | 'POST', url: string, payload?: unknown) => {
+const json = async <T>(method: 'GET' | 'POST' | 'DELETE', url: string, payload?: unknown) => {
   const res = await built.app.inject({ method, url, ...(payload ? { payload: payload as object } : {}) });
   return { status: res.statusCode, body: res.json() as T };
 };
 
-/** A keyed runner that writes private creations, as `holo runner` connects. */
-function runner(): FakeSocket {
+/**
+ * A keyed runner that writes private creations, as `holo runner` connects (`more`: what else its hello
+ * says: that it takes pieces out too, the creations it has).
+ */
+function runner(more: { caps?: Record<string, boolean>; creations?: unknown[]; name?: string } = {}): FakeSocket {
   const ws = new FakeSocket();
   built.services.live.attach(ws as unknown as Parameters<typeof built.services.live.attach>[0]);
   ws.say({
     type: 'hello',
     role: 'runner',
-    name: 'runner',
+    name: more.name ?? 'runner',
     key: runnerKey(join(work, 'data')),
-    caps: { render: true, music: true },
+    caps: { render: true, music: true, ...more.caps },
+    ...(more.creations ? { creations: more.creations } : {}),
   });
   return ws;
 }
 
-/** Waits until the runner has been sent a job. */
-async function jobFor(ws: FakeSocket, n: number): Promise<Msg> {
+/** Waits until the runner has been sent a job (a send, or `type`). */
+async function jobFor(ws: FakeSocket, n: number, type = 'music-send'): Promise<Msg> {
   for (let i = 0; i < 200; i++) {
-    const jobs = ws.got('music-send');
+    const jobs = ws.got(type);
     if (jobs.length >= n) return jobs[n - 1] as Msg;
     await new Promise((r) => setTimeout(r, 10));
   }
@@ -191,5 +196,91 @@ describe('a private experience in the studio', () => {
     expect(sent.status).toBe(409);
     expect(sent.body.older).toBe(true);
     expect(sent.body.error).toMatch(/newer than this HO\[LO\]/);
+  });
+});
+
+describe('a private experience’s song moved to the bin', () => {
+  /** A song of harbour's piece, as the studio has it after opening the piece (its file's sha256 known). */
+  async function songOf(piece: string): Promise<string> {
+    const doc = {
+      ...newProject(piece),
+      origin: { creation: 'harbour', piece, exportedAt: '2026-12-15T00:00:00.000Z' },
+    };
+    const made = await json<{ id: string }>('POST', '/api/projects', { doc });
+    built.services.store.linkCreation(made.body.id, { creationId: 'exp_harbour', base: 'a'.repeat(64) });
+    return made.body.id;
+  }
+
+  it('takes its piece out of the game through the runner, as the song last had it, only when asked', async () => {
+    const ws = runner({
+      caps: { musicRemove: true },
+      creations: [{ id: 'exp_harbour', name: 'harbour' }],
+      name: 'remover',
+    });
+    // changed in the game since the song had it: refused, and the song stays
+    const id = await songOf('gull');
+    const asking = json<{ changed?: boolean; error: string }>('DELETE', `/api/projects/${id}?piece=remove`);
+    const first = await jobFor(ws, 1, 'music-remove');
+    expect(first).toMatchObject({
+      project: id,
+      creationId: 'exp_harbour',
+      piece: 'gull',
+      base: 'a'.repeat(64),
+      remove: true,
+    });
+    ws.say({ type: 'music-failed', id: first.id, reason: 'changed', error: 'gull changed', current: 'c'.repeat(64) });
+    const refused = await asking;
+    expect(refused.status).toBe(409);
+    expect(refused.body.changed).toBe(true);
+    expect((await json('GET', `/api/projects/${id}`)).status).toBe(200);
+    // as the song had it: taken out (and committed there), then the song goes to the bin
+    const again = json<{ ok: boolean; removed: { removed: boolean; commit: string } }>(
+      'DELETE',
+      `/api/projects/${id}?piece=remove`,
+    );
+    const second = await jobFor(ws, 2, 'music-remove');
+    ws.say({
+      type: 'music-done',
+      id: second.id,
+      path: '.holo/sessions/gull.holo.json',
+      sha: '',
+      commit: 'f'.repeat(40),
+      removed: true,
+    });
+    const done = await again;
+    expect(done.status).toBe(200);
+    expect(done.body.removed).toMatchObject({ ok: true, removed: true, commit: 'f'.repeat(40) });
+    expect((await json('GET', `/api/projects/${id}`)).status).toBe(404);
+    expect(built.services.store.creationLink(id).base).toBeNull();
+    // without asking, a game's song goes to the bin alone: nothing reaches the runner
+    const other = await songOf('tern');
+    expect((await json('DELETE', `/api/projects/${other}`)).status).toBe(200);
+    expect(ws.got('music-remove')).toHaveLength(2);
+    // the song stays as it is, its piece taken out (the agent's user allowing it)
+    const kept = await songOf('heron');
+    const out = json<{ ok: boolean }>('POST', `/api/projects/${kept}/creation/remove`);
+    const third = await jobFor(ws, 3, 'music-remove');
+    ws.say({
+      type: 'music-done',
+      id: third.id,
+      path: '.holo/sessions/heron.holo.json',
+      sha: '',
+      commit: null,
+      removed: false,
+    });
+    expect((await out).body).toMatchObject({ ok: true, removed: false });
+    expect((await json('GET', `/api/projects/${kept}`)).status).toBe(200);
+    ws.close();
+  });
+
+  it('says to update a runner from before it took pieces out, and keeps the song', async () => {
+    const old = runner({ creations: [{ id: 'exp_harbour', name: 'harbour' }], name: 'older' });
+    const id = await songOf('plover');
+    const r = await json<{ error: string }>('DELETE', `/api/projects/${id}?piece=remove`);
+    expect(r.status).toBe(500);
+    expect(r.body.error).toMatch(/older HO\[LO\].*update HO\[LO\] there.*holo experience remove plover --confirm/);
+    expect(old.got('music-remove')).toEqual([]);
+    expect((await json('GET', `/api/projects/${id}`)).status).toBe(200);
+    old.close();
   });
 });

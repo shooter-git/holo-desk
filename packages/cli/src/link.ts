@@ -9,8 +9,9 @@
  * computer. The first time, it asks to be linked, and a device allowed in the studio approves it; the
  * link's token is kept in this computer's HO[LO] data folder (links.json, 0600), never in the project.
  * It acts only on the creations given to it, by their manifest id: it writes a song into a private one's
- * .holo/ or a public one's sessions folder (music-send.ts, with every check a Send has), reads a piece
- * and its recordings for the studio to open, and runs a creation's own render command. Nothing else.
+ * .holo/ or a public one's sessions folder (music-send.ts, with every check a Send has), takes a piece out
+ * of one with the same checks, reads a piece and its recordings for the studio to open, and runs a
+ * creation's own render command. Nothing else.
  */
 import { createHash } from 'node:crypto';
 import {
@@ -27,7 +28,7 @@ import { hostname } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { pieceFile } from '@holo/agent/creation-files';
 import { audioFolder, type ExperienceManifest, openExperience, readManifest, writeManifest } from '@holo/music';
-import { type Found, type MusicJob, musicSend, readCreation } from './music-send.ts';
+import { type Found, type MusicJob, musicRemove, musicSend, readCreation } from './music-send.ts';
 import { newExperienceId } from './private-music.ts';
 import { renderJobOf, renderPiece, renderQueue } from './runner.ts';
 
@@ -294,7 +295,10 @@ export async function startLink(o: LinkOptions): Promise<LinkHandle> {
     socket.onopen = () => {
       const now = offer();
       looked = JSON.stringify(now.map((c) => [c.id, c.pieces.map((p) => [p.piece, p.sha])]));
-      socket.send(JSON.stringify({ type: 'hello', role: 'link', name, token, creations: now }));
+      // (`caps`: what it does besides writing songs, so the studio never hands it a job it doesn't know)
+      socket.send(
+        JSON.stringify({ type: 'hello', role: 'link', name, token, creations: now, caps: { musicRemove: true } }),
+      );
     };
     socket.onmessage = (e) => {
       let msg: Record<string, unknown>;
@@ -325,7 +329,11 @@ export async function startLink(o: LinkOptions): Promise<LinkHandle> {
           forget('This link was removed in the studio: run holo link again to ask anew.');
           break;
         case 'music-send':
-          void musicSend(msg as unknown as MusicJob, { base, linked: byId }).then((answer) => {
+        case 'music-remove':
+          void (msg.type === 'music-send' ? musicSend : musicRemove)(msg as unknown as MusicJob, {
+            base,
+            linked: byId,
+          }).then((answer) => {
             send(answer);
             offerAgain();
           });

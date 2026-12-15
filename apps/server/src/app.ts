@@ -500,7 +500,18 @@ export async function buildApp(
   app.post('/api/scans/:id/ai', moved);
   app.post('/api/ai/jobs/:id/cancel', moved);
 
-  app.delete<{ Params: { id: string } }>('/api/projects/:id', async (req, reply) => {
+  // a song to the bin; `piece=remove`: a creation's song takes its piece out of the creation too (first,
+  // through the route that writes it, removePieceOf below: refused, the song stays and says why; waiting
+  // for its runner or link, it goes and is said so)
+  app.delete<{ Params: { id: string }; Querystring: { piece?: string } }>('/api/projects/:id', async (req, reply) => {
+    let removed: Record<string, unknown> | null = null;
+    if (req.query?.piece === 'remove') {
+      const project = store.get(req.params.id);
+      if (!project) return reply.code(404).send({ error: 'No such project' });
+      const r = await removePieceOf(project);
+      if (r.status >= 300) return reply.code(r.status).send(r.body);
+      removed = r.body;
+    }
     const title = store.row(req.params.id)?.title ?? null;
     if (!store.remove(req.params.id)) return reply.code(404).send({ error: 'No such project' });
     // its recordings and its scans go with it
@@ -510,7 +521,7 @@ export async function buildApp(
     agent.jobs.seen(req.params.id);
     // the studios with it open open another (an empty one)
     live.tell({ type: 'binned', project: req.params.id, title }, req.params.id);
-    return { ok: true };
+    return { ok: true, ...(removed ? { removed } : {}) };
   });
 
   // who a song of yours is by and the album it's on (a creation's song is its creation's); each one
@@ -1103,6 +1114,46 @@ export async function buildApp(
     }
   };
 
+  type Answer = { status: number; body: Record<string, unknown> };
+  /**
+   * A job handed to the runner here or to the link that offers its creation: answered with what happened
+   * when that's done within 30 s, else (none connected, or slow) that it waits (`waiting`, `slow`), and
+   * `late` tells the studios once it's done. `done` hears the result whenever it comes.
+   */
+  const handOver = (
+    job: MusicJob,
+    o: {
+      answer: (r: MusicResult) => Answer;
+      done: (r: MusicResult) => void;
+      late: (body: Record<string, unknown>) => void;
+      waiting: string;
+      slow: string;
+    },
+  ): Promise<Answer> =>
+    new Promise((resolve) => {
+      let answered = false;
+      const timer = setTimeout(() => {
+        if (answered) return;
+        answered = true;
+        resolve({ status: 202, body: { ok: false, waiting: true, note: o.slow } });
+      }, 30_000);
+      const state = live.musicSend(job, (r) => {
+        o.done(r);
+        if (answered) {
+          o.late(o.answer(r).body);
+          return;
+        }
+        answered = true;
+        clearTimeout(timer);
+        resolve(o.answer(r));
+      });
+      if (state === 'waiting' && !answered) {
+        answered = true;
+        clearTimeout(timer);
+        resolve({ status: 202, body: { ok: false, waiting: true, note: o.waiting } });
+      }
+    });
+
   /**
    * A song sent into a creation the server doesn't write itself: a private one on this computer, handed
    * to the runner here, or one on another computer, handed to the link that offers it. Either checks it
@@ -1111,11 +1162,7 @@ export async function buildApp(
    * runner or link isn't connected, or is slow to answer) that it's waiting: the studio is told when
    * it's done.
    */
-  const sendVia = (
-    project: Project,
-    base: string | null,
-    where: Place,
-  ): Promise<{ status: number; body: Record<string, unknown> }> => {
+  const sendVia = (project: Project, base: string | null, where: Place): Promise<Answer> => {
     const origin = project.origin;
     if (!origin) return Promise.resolve({ status: 400, body: { error: 'This song did not come from a creation' } });
     // a studio older than the creation's engine would drop what it doesn't know of a newer song
@@ -1144,7 +1191,7 @@ export async function buildApp(
       mapsDir: join(config.dataDir, 'pack-maps'),
     };
     const edited = project.tracks.filter((t) => t.origin?.edited).map((t) => t.name);
-    const answer = (r: MusicResult): { status: number; body: Record<string, unknown> } =>
+    const answer = (r: MusicResult): Answer =>
       r.ok
         ? {
             status: 200,
@@ -1167,46 +1214,116 @@ export async function buildApp(
               reason: r.reason,
             },
           };
-    const waiting =
-      where.kind === 'link'
-        ? `${where.title} is on ${where.link.name}, which isn't connected: the song goes in as soon as it is (holo link, there).`
-        : `${where.title}'s music is private: it's written by a runner on its computer, and none is connected. It goes in as soon as one is (start it with holo runner).`;
-    return new Promise((resolve) => {
-      let answered = false;
-      const timer = setTimeout(() => {
-        if (answered) return;
-        answered = true;
-        resolve({
-          status: 202,
-          body: {
-            ok: false,
-            waiting: true,
-            note: `${where.kind === 'link' ? where.link.name : 'The runner'} is still writing it: you'll be told when it's in.`,
-          },
-        });
-      }, 30_000);
-      const state = live.musicSend(job, (r) => {
-        if (r.ok) {
-          store.linkCreation(project.id, { creationId: where.id, base: r.sha });
-          if (where.kind === 'link')
-            links.sent(where.link.id, { piece: origin.piece, creation: where.title, commit: r.commit });
-        }
-        if (answered) {
-          // done after the answer: the studio hears it
-          live.tell({ type: 'creation-sent', project: project.id, ...answer(r).body }, project.id);
-          return;
-        }
-        answered = true;
-        clearTimeout(timer);
-        resolve(answer(r));
-      });
-      if (state === 'waiting' && !answered) {
-        answered = true;
-        clearTimeout(timer);
-        resolve({ status: 202, body: { ok: false, waiting: true, note: waiting } });
-      }
+    return handOver(job, {
+      answer,
+      done: (r) => {
+        if (!r.ok) return;
+        store.linkCreation(project.id, { creationId: where.id, base: r.sha });
+        if (where.kind === 'link')
+          links.sent(where.link.id, { piece: origin.piece, creation: where.title, commit: r.commit });
+      },
+      // done after the answer: the studio hears it
+      late: (body) => live.tell({ type: 'creation-sent', project: project.id, ...body }, project.id),
+      waiting:
+        where.kind === 'link'
+          ? `${where.title} is on ${where.link.name}, which isn't connected: the song goes in as soon as it is (holo link, there).`
+          : `${where.title}'s music is private: it's written by a runner on its computer, and none is connected. It goes in as soon as one is (start it with holo runner).`,
+      slow: `${where.kind === 'link' ? where.link.name : 'The runner'} is still writing it: you'll be told when it's in.`,
     });
   };
+
+  /**
+   * A song's piece taken out of a creation the server doesn't write itself: a private one on this
+   * computer, by the runner here, or one on another computer, by the link that offers it. Either checks
+   * first, as for a Send, that the game's sources would stay out of its own repository and that the
+   * piece's file is as the song last had it (`base`), so a piece changed since is never taken out unseen;
+   * then commits it when its music is private. Answers as a Send does; the studios are told when it's
+   * done after that.
+   */
+  const removeVia = (project: Project, base: string | null, where: Place): Promise<Answer> => {
+    const piece = project.origin?.piece ?? '';
+    const job: MusicJob = {
+      id: newId('rmv'),
+      project: project.id,
+      creation: where.name,
+      creationId: where.id,
+      piece,
+      base,
+      link: where.kind === 'link' ? where.link.id : null,
+      remove: true,
+    };
+    const on = where.kind === 'link' ? { on: where.link.name } : {};
+    const answer = (r: MusicResult): Answer =>
+      r.ok
+        ? {
+            status: 200,
+            body: {
+              ok: true,
+              path: r.path,
+              removed: r.removed !== false,
+              ...(r.commit ? { commit: r.commit } : {}),
+              ...on,
+            },
+          }
+        : {
+            status: r.reason === 'changed' ? 409 : r.reason === 'missing' ? 404 : 500,
+            body: { error: r.error, reason: r.reason, ...(r.reason === 'changed' ? { changed: true } : {}) },
+          };
+    return handOver(job, {
+      answer,
+      // (gone from the game: a Send of the song writes it anew)
+      done: (r) => (r.ok ? store.linkCreation(project.id, { base: null }) : undefined),
+      // (to every studio: the song itself may be in the bin by then)
+      late: (body) => live.tell({ type: 'piece-removed', project: project.id, piece, creation: where.title, ...body }),
+      waiting:
+        where.kind === 'link'
+          ? `${where.title} is on ${where.link.name}, which isn't connected: ${piece} is taken out of it as soon as it is (holo link, there).`
+          : `${where.title}'s music is private: a runner on its computer takes ${piece} out, and none is connected. It's taken out as soon as one is (start it with holo runner).`,
+      slow: `${where.kind === 'link' ? where.link.name : 'The runner'} is still taking ${piece} out: you'll be told when it's done.`,
+    });
+  };
+
+  /**
+   * A song's piece taken out of its creation (its song moved to the bin, with "remove it from the game
+   * too"; or the agent's user allowing it): its song file, recordings and built music. The server takes it
+   * out of a public creation on its own disk itself, as it writes those; a private one's is the runner's
+   * here, and a linked one's its link's. Never one changed since the song last had it.
+   */
+  const removePieceOf = async (project: Project): Promise<Answer> => {
+    const origin = project.origin;
+    if (!origin) return { status: 400, body: { error: 'This song did not come from a creation' } };
+    const where = placeOfSong(project);
+    if (!where)
+      return {
+        status: 404,
+        body: {
+          error: `${origin.creation} isn't on this computer, nor on a linked one: take ${origin.piece} out on its own computer (holo experience remove ${origin.piece} --confirm)`,
+        },
+      };
+    const base = store.creationLink(project.id).base;
+    if (where.kind === 'link' || where.layout === 'private') return removeVia(project, base, where);
+    const current = creations.pieceSha(where.name, origin.piece, where.id);
+    if (current !== null && base !== null && current !== base)
+      return {
+        status: 409,
+        body: {
+          error: `${origin.piece} changed in ${where.title} since this song had it (by another studio, the terminal or a pull): it wasn't removed`,
+          reason: 'changed',
+          changed: true,
+        },
+      };
+    const { path, removed } = creations.remove(where.name, origin.piece, where.id);
+    store.linkCreation(project.id, { base: null });
+    return { status: 200, body: { ok: true, path, removed } };
+  };
+
+  /** A song's piece taken out of its creation, the song staying as it is (the agent's user allowed it). */
+  app.post<{ Params: { id: string } }>('/api/projects/:id/creation/remove', async (req, reply) => {
+    const project = store.get(req.params.id);
+    if (!project) return reply.code(404).send({ error: 'No such project' });
+    const r = await removePieceOf(project);
+    return reply.code(r.status).send(r.body);
+  });
 
   /** A new song for an experience: in the studio, and its file in the experience at once. */
   app.post<{ Params: { name: string }; Body: { title?: string; piece?: string; id?: string } }>(

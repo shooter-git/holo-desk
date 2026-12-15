@@ -240,7 +240,8 @@ an audio track, `listen-reference` switches between it and the mix at the same l
 ## Asking the person
 
 Some things only the person can allow, with a click: installing a HO[LO] Pack from the catalog
-(`ask_permission` with `install-pack`), sending the song back to its creation (`send-creation`),
+(`ask_permission` with `install-pack`), sending the song back to its creation (`send-creation`) or taking
+its piece out of that creation (`remove-piece`: the song stays, and a Send puts the piece back),
 bouncing the song (`bounce`), exporting its stems (`stems`: a WAV for each track in one ZIP, for mixing
 elsewhere or handing the song over; `stems-stacks`: a WAV for each track stack, its tracks together,
 and each track in none, where the song has stacks; the tool's answer says which files and what would stop them

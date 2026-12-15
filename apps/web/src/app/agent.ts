@@ -151,6 +151,7 @@ export type JobState = 'waiting' | 'running' | 'awaiting' | 'done' | 'failed' | 
 export type PermissionKind =
   | 'install-pack'
   | 'send-creation'
+  | 'remove-piece'
   | 'bounce'
   | 'stems'
   | 'stems-stacks'
@@ -937,6 +938,7 @@ export function songSigns(a: AgentState): Map<string, 'busy' | 'done'> {
 const ALLOW: Record<PermissionKind, string> = {
   'install-pack': 'Install it',
   'send-creation': 'Send it',
+  'remove-piece': 'Remove it from the game',
   bounce: 'Bounce the song',
   stems: 'Export the stems',
   'stems-stacks': 'Export the stems, by stack',

@@ -26,7 +26,7 @@ import { startAgentRunner } from '@holo/agent/runner';
 import { speechRunner } from '@holo/agent/speech';
 import { tailnetRunner } from '@holo/host/tailnet-runner';
 import { newAudioTrack, newRegion, type Op, type Project, secondsToTick } from '@holo/session';
-import { creationsIn, type Found, findCreation, type MusicJob, musicSend } from './music-send.ts';
+import { creationsIn, type Found, findCreation, type MusicJob, musicRemove, musicSend } from './music-send.ts';
 import { readRunnerKey, runnerKeyFile } from './runner-key.ts';
 import { stopOnSignal } from './stop-on-signal.ts';
 
@@ -280,7 +280,7 @@ export async function runner(base: string, creationsDir: string): Promise<void> 
     const socket = new WebSocket(`${base.replace(/^http/, 'ws')}/api/live`);
     ws = socket;
     socket.onopen = () => {
-      const caps = { render: true, music: true, ...agent.caps, ...tailnet.caps, ...speech.caps };
+      const caps = { render: true, music: true, musicRemove: true, ...agent.caps, ...tailnet.caps, ...speech.caps };
       const key = readRunnerKey(repo);
       // the creations it has (by id): the studio hands it only theirs when another runner has others
       const creations = creationsIn(creationsDir).map((c) => ({ id: c.manifest.id ?? null, name: c.manifest.name }));
@@ -306,6 +306,11 @@ export async function runner(base: string, creationsDir: string): Promise<void> 
         if (speech.handle(msg)) return;
         if (msg.type === 'music-send') {
           void musicSend(msg as unknown as MusicJob, { base, creationsDir }).then(send);
+          return;
+        }
+        // a piece taken out of a private creation here (its song moved to the bin in the studio, say)
+        if (msg.type === 'music-remove') {
+          void musicRemove(msg as unknown as MusicJob, { base, creationsDir }).then(send);
           return;
         }
         if (msg.type !== 'render') return;

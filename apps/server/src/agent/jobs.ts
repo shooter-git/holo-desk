@@ -3678,6 +3678,7 @@ export function parseHarnessEvent(msg: Record<string, unknown>): Record<string, 
 export const PERMISSION_KINDS: readonly PermissionKind[] = [
   'install-pack',
   'send-creation',
+  'remove-piece',
   'bounce',
   'stems',
   'stems-stacks',

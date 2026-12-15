@@ -455,6 +455,10 @@ Files and creations
   holo pull CREATION PIECE [--id ID]  bring a piece in from its creation (and open it); --id says which, when
                                       several linked computers offer creations of that name
   holo send                           send the open song back to its creation
+  holo bin SONG --confirm [--from-game]
+                                      move a song to the bin (its recordings go); --from-game takes a creation's
+                                      song's piece out of the creation too, as Send writes it there (not when
+                                      it changed there since the song had it: then the song stays)
   holo render [--no-wait]             the creation renders the song itself (edits and all): its own sound
                                       comes back as a soloed audio track ${renderNeeds(installKind())}
   holo runner [--creations DIR]       run creations' renderers for the studio (keep it running on the host)
@@ -579,6 +583,36 @@ async function main(): Promise<void> {
         );
       for (const r of rows)
         console.log(`${r.id}  ${r.title}${r.creation ? `  (${r.creation}/${r.piece})` : ''}  ${r.modified}`);
+      return;
+    }
+
+    case 'bin': {
+      // a song by its id only (never "the open one" or "the latest" by default): its recordings go with it
+      const [id] = words;
+      if (!id) throw new Error('holo bin SONG --confirm [--from-game]   (holo songs lists them)');
+      const p = await call<Project>(`/api/projects/${id}`);
+      if (!has('confirm')) throw new Error(`This moves "${p.title}" to the bin, and its recordings go: add --confirm`);
+      const fromGame = has('from-game');
+      if (fromGame && !p.origin)
+        throw new Error(`"${p.title}" didn't come from a creation: it has no piece to take out`);
+      const r = await call<{
+        removed?: { removed?: boolean; commit?: string; on?: string; waiting?: boolean; note?: string };
+      }>(`/api/projects/${id}${fromGame ? '?piece=remove' : ''}`, { method: 'DELETE' });
+      console.log(`Moved "${p.title}" to the bin.`);
+      const o = p.origin;
+      if (o && r.removed) {
+        const x = r.removed;
+        console.log(
+          x.waiting
+            ? (x.note ?? `${o.piece} is taken out of ${o.creation} once its runner or link is connected.`)
+            : x.removed === false
+              ? `${o.piece} wasn't in ${o.creation} any more.`
+              : `Removed ${o.piece} from ${o.creation}${x.on ? ` on ${x.on}` : ''}${x.commit ? ` (${x.commit.slice(0, 7)} in its music's history)` : ''}.`,
+        );
+      } else if (o)
+        console.log(
+          `Its piece ${o.piece} stays in ${o.creation} (holo experience remove ${o.piece} --confirm takes it out there).`,
+        );
       return;
     }
 

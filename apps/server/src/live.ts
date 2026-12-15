@@ -44,7 +44,8 @@ export interface PlayedNote {
  * A song sent into a creation the server doesn't write itself: a private one, written by the runner on
  * its computer (the server writes nothing into a private project), or one on another computer, written
  * by the link that offers it. Checked there against the piece's file as the song last had it (`base`;
- * null: write regardless), and committed in its .holo/ when its music is private.
+ * null: write regardless), and committed in its .holo/ when its music is private. Or (`remove`) the
+ * song's piece taken out of it there, with the same checks.
  */
 export interface MusicJob {
   id: string;
@@ -53,6 +54,8 @@ export interface MusicJob {
   creationId: string | null;
   piece: string;
   base: string | null;
+  /** The piece is taken out of the creation (`music-remove`), not written. */
+  remove?: true;
   /** The link it goes to (by id), or null: the runner on this computer. */
   link: string | null;
   /** The studio's computer, for the commit's message ("from …"). */
@@ -79,7 +82,16 @@ export type PieceResult =
   | { ok: false; error: string };
 
 export type MusicResult =
-  | { ok: true; path: string; sha: string; commit: string | null; note?: string; packs?: unknown }
+  | {
+      ok: true;
+      path: string;
+      sha: string;
+      commit: string | null;
+      note?: string;
+      packs?: unknown;
+      /** A piece taken out: whether there was one to take (false: it was gone already). */
+      removed?: boolean;
+    }
   | { ok: false; reason: 'changed' | 'leak' | 'missing' | 'failed'; error: string; current?: string | null };
 
 /**
@@ -130,6 +142,8 @@ export interface RunnerCaps {
   speechKeys: boolean;
   /** It writes songs into private creations on its computer, and commits them there (`music-send`). */
   music: boolean;
+  /** It takes pieces out of them too (`music-remove`): a runner before this only wrote them. */
+  musicRemove: boolean;
 }
 
 export interface LiveClient {
@@ -138,6 +152,8 @@ export interface LiveClient {
   caps?: RunnerCaps;
   /** A link's id (its token said in its hello). */
   link?: string;
+  /** A link that takes pieces out of the creations it offers (`music-remove`): one before this didn't. */
+  removes?: boolean;
   /** The creations a runner or a link offers: by id (and name, for a creation from before ids). */
   offers?: { id: string | null; name: string }[];
   /** When it said hello (the newest connection of a link is the one used). */
@@ -479,6 +495,7 @@ export class Live {
             commit: typeof msg.commit === 'string' ? msg.commit : null,
             ...(typeof msg.note === 'string' ? { note: msg.note } : {}),
             ...(msg.packs ? { packs: msg.packs } : {}),
+            ...(typeof msg.removed === 'boolean' ? { removed: msg.removed } : {}),
           });
         else
           m.done({
@@ -799,8 +816,26 @@ export class Live {
       this.musicWaiting.push(job);
       return 'waiting';
     }
-    this.send(to, { type: 'music-send', ...job });
+    this.handMusic(to, job);
     return 'sent';
+  }
+
+  /**
+   * A send (or a piece taken out) handed to the runner or link that does it; a piece to take out, to one
+   * from before that could, fails at once with why (it would never answer).
+   */
+  private handMusic(to: Client, job: MusicJob): void {
+    if (job.remove && !(to.role === 'link' ? to.removes : to.caps?.musicRemove)) {
+      const m = this.music.get(job.id);
+      this.music.delete(job.id);
+      m?.done({
+        ok: false,
+        reason: 'failed',
+        error: `The ${to.role === 'link' ? 'holo link' : 'holo runner'} on ${to.name} is from an older HO[LO], which can't take ${job.piece} out: update HO[LO] there, or take it out there with holo experience remove ${job.piece} --confirm`,
+      });
+      return;
+    }
+    this.send(to, { type: job.remove ? 'music-remove' : 'music-send', ...job });
   }
 
   /** How many sends wait for a runner or a link (`link`: for that link only). */
@@ -817,7 +852,7 @@ export class Live {
       const m = this.music.get(job.id);
       if (!m) continue;
       m.to = to;
-      this.send(to, { type: 'music-send', ...job });
+      this.handMusic(to, job);
     }
   }
 
@@ -901,6 +936,8 @@ export class Live {
     client.link = r.id;
     client.name = r.name;
     client.keyed = false;
+    client.removes =
+      typeof msg.caps === 'object' && msg.caps !== null && (msg.caps as Record<string, unknown>).musicRemove === true;
     client.since = Date.now();
     client.offers = r.offer.map((c) => ({ id: c.id, name: c.name }));
     this.send(client, { type: 'link-ok', link: r.id, name: r.name, warnings: r.warnings });
@@ -1002,5 +1039,6 @@ function runnerCaps(v: unknown): RunnerCaps {
     speech: caps.speech === true,
     speechKeys: caps.speech === true && caps.speechKeys === true,
     music: caps.music === true,
+    musicRemove: caps.music === true && caps.musicRemove === true,
   };
 }

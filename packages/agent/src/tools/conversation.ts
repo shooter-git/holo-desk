@@ -162,7 +162,7 @@ export const look: Tool = {
 export const askPermission: Tool = {
   name: 'ask_permission',
   kind: 'ask',
-  summary: `Ask the user to allow something only they can: "install-pack" (a HO[LO] Pack from the catalog, named in "pack"; the packs tool with available lists them), "send-creation" (send the open song back to the creation it came from), "bounce" (render the song, or the cycle when it's on, to a WAV kept with the song: what you then measure of the mix), "stems" (export the song, or the cycle when it's on, as a 24-bit WAV for each track the mix is made of, in one ZIP the host makes and keeps with the song's bounces: for mixing elsewhere or handing the song over; the answer here says which files it would hold and why they wouldn't add up to the mix), "stems-stacks" (the same, a file for each track stack, its tracks together, and one for each track in no stack: for a song that has stacks), "render" (the creation the song came from renders it with its own sound; it comes back as a soloed audio track, which can take minutes), "screen" or "photo" (as look), or ${MICROPHONE}. "detail" says what and why in a sentence; the studio shows it with one button. ${WAIT} A pack that isn't in the catalog can't be installed: hand_off a brief instead.`,
+  summary: `Ask the user to allow something only they can: "install-pack" (a HO[LO] Pack from the catalog, named in "pack"; the packs tool with available lists them), "send-creation" (send the open song back to the creation it came from), "remove-piece" (take the open song's piece out of that creation: its file, recordings and built music there, kept in its history when its music is private; the song stays here, and a Send puts it back), "bounce" (render the song, or the cycle when it's on, to a WAV kept with the song: what you then measure of the mix), "stems" (export the song, or the cycle when it's on, as a 24-bit WAV for each track the mix is made of, in one ZIP the host makes and keeps with the song's bounces: for mixing elsewhere or handing the song over; the answer here says which files it would hold and why they wouldn't add up to the mix), "stems-stacks" (the same, a file for each track stack, its tracks together, and one for each track in no stack: for a song that has stacks), "render" (the creation the song came from renders it with its own sound; it comes back as a soloed audio track, which can take minutes), "screen" or "photo" (as look), or ${MICROPHONE}. "detail" says what and why in a sentence; the studio shows it with one button. ${WAIT} A pack that isn't in the catalog can't be installed: hand_off a brief instead.`,
   args: [
     {
       name: 'kind',
@@ -170,6 +170,7 @@ export const askPermission: Tool = {
       values: [
         'install-pack',
         'send-creation',
+        'remove-piece',
         'bounce',
         'stems',
         'stems-stacks',
@@ -206,6 +207,11 @@ export const askPermission: Tool = {
         );
     } else if (pack) throw new ToolError('"pack" goes only with install-pack');
     let more = '';
+    if (kind === 'remove-piece') {
+      const origin = (await ctx.api.song()).origin;
+      if (!origin) throw new ToolError('The song didn’t come from a creation: it has no piece to take out of one');
+      more = ` If they allow it, ${origin.piece} is taken out of ${origin.creation} (not when it changed there since this song had it).`;
+    }
     if (kind === 'stems' || kind === 'stems-stacks') {
       // what the ZIP would hold, and why its files wouldn't add up to the mix: said before the user is asked
       const song = await ctx.api.song();

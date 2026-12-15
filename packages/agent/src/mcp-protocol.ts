@@ -149,9 +149,12 @@ export function createServer(opts: ServerOptions): Server {
   const log = opts.log ?? (() => undefined);
   const locked = serial();
   const byName = new Map(tools.map((t) => [t.name, t]));
+  /** Tool calls under way, by id; those the client has cancelled (notifications/cancelled) get no answer. */
+  const running = new Set<Id>();
+  const cancelled = new Set<Id>();
 
-  /** The progress of a call whose client asked for it, sent as notifications. */
-  function progressOf(params: Message): ToolCall['progress'] {
+  /** The progress of a call whose client asked for it, sent as notifications (none once it's cancelled). */
+  function progressOf(id: Id, params: Message): ToolCall['progress'] {
     const meta = params._meta;
     const token =
       typeof meta === 'object' && meta !== null ? (meta as { progressToken?: unknown }).progressToken : undefined;
@@ -159,7 +162,7 @@ export function createServer(opts: ServerOptions): Server {
     if (!isToken(token) || !notify) return undefined;
     let last = Number.NEGATIVE_INFINITY;
     return (progress, total, message) => {
-      if (!(progress > last)) return;
+      if (!(progress > last) || cancelled.has(id)) return;
       last = progress;
       notify({
         jsonrpc: '2.0',
@@ -195,7 +198,7 @@ export function createServer(opts: ServerOptions): Server {
     // (each call its own notes, said after its reply)
     const call: ToolContext = { ...ctx, notes: [] };
     const own = opts.run;
-    const progress = own ? progressOf(params) : undefined;
+    const progress = own ? progressOf(id, params) : undefined;
     const run = own
       ? () => own({ tool, args: checked.args, ctx: call, ...(progress ? { progress } : {}) })
       : () => tool.run(call, checked.args);
@@ -260,7 +263,15 @@ export function createServer(opts: ServerOptions): Server {
       return hasId ? failure(id, INVALID_REQUEST, 'Not JSON-RPC 2.0') : null;
     // an answer to something we never ask, or a notification: nothing to say
     if (typeof m.method !== 'string') return null;
-    if (!hasId) return null;
+    if (!hasId) {
+      // a call the client gave up on (its own timeout, say): its work carries on (a call again joins a long
+      // job), but it gets no answer, as the protocol asks
+      if (m.method === 'notifications/cancelled') {
+        const asked = (m.params as { requestId?: unknown } | undefined)?.requestId;
+        if (isToken(asked) && running.has(asked)) cancelled.add(asked);
+      }
+      return null;
+    }
     const params =
       typeof m.params === 'object' && m.params !== null && !Array.isArray(m.params) ? (m.params as Message) : {};
     const resources = opts.resources;
@@ -285,8 +296,16 @@ export function createServer(opts: ServerOptions): Server {
         return reply(id, {});
       case 'tools/list':
         return reply(id, { tools: listTools(tools, ctx.middleC, opts.toolBytes).listed });
-      case 'tools/call':
-        return call(id, params);
+      case 'tools/call': {
+        running.add(id);
+        try {
+          const answer = await call(id, params);
+          return cancelled.has(id) ? null : answer;
+        } finally {
+          running.delete(id);
+          cancelled.delete(id);
+        }
+      }
       case 'resources/list':
         if (!resources) break;
         try {

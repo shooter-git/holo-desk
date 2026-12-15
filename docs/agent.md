@@ -47,17 +47,17 @@ harness configuration (`~/.claude`, `~/.codex`, `~/.cursor`, `~/.gemini`).
 ## From other apps: `holo mcp`
 
 `holo mcp` serves HO[LO]'s tools to any app that speaks the Model Context Protocol: Codex, Claude Code,
-Cursor, Claude Desktop, or a chat app that runs a local model. The app starts it and talks to it over
+Cursor, Antigravity, Claude Desktop, or a chat app that runs a local model. The app starts it and talks to it over
 stdio; it opens no port. It is the terminal's, like every `holo` command: the in-app agent never has it.
 
 ```
 holo mcp [--creation DIR [--all-songs]] [--song ID] [--tools all|compose|mix|score|creation] [--read-only] [--names c3]
-holo mcp --print-config claude|codex|cursor|desktop [--creation .] [--shared]
+holo mcp --print-config claude|codex|cursor|antigravity|desktop [--creation .] [--shared]
 ```
 
 - **The same protocol and tools.** Its protocol is the in-app agent's (`packages/agent/src/mcp-protocol.ts`:
   JSON-RPC 2.0 a line at a time, protocol versions up to 2025-11-25, changes one at a time and reading
-  alongside, bad arguments as tool errors). The tools come from the same registry, with their schemas and
+  alongside, bad arguments as tool errors, no answer to a call the app cancelled, its work carrying on). The tools come from the same registry, with their schemas and
   descriptions, and run through the terminal's `JobApi` as `holo tool NAME` runs them
   (`packages/cli/src/mcp.ts`). The sealed runner's server (`src/mcp.ts`) is unchanged: its environment,
   files, job binding and answers are as before.
@@ -96,16 +96,20 @@ holo mcp --print-config claude|codex|cursor|desktop [--creation .] [--shared]
   or the tools' song, and any song the tools reach by its id. With `--creation`, `holo://creation/manifest`
   too (its `holo.creation.json`).
 - **Who changed it.** Each change is one undo step in the open studio, or saved to the song, by the app's
-  name from `initialize` (`clientInfo`: "Claude Code", "Codex", "Cursor", or its own) in place of "AI",
+  name from `initialize` (`clientInfo`: "Claude Code", "Codex", "Cursor", "Antigravity", or its own) in place of "AI",
   so the song's history says who did what. `HOLO_AUTHOR`, when set, is the name whatever the app.
 - **Setting it up.** `holo mcp --print-config` prints what to add to an app; HO[LO] writes no app's
   configuration. By default it's the app's private scope: Claude Code's local scope
   (`claude mcp add --scope local holo -- holo mcp --creation /path`), your own `~/.codex/config.toml`
-  (with `tool_timeout_sec = 240`, for the long calls), a Cursor `.cursor/mcp.json` kept out of the
-  commits by `.git/info/exclude` (with `--tools compose`: Cursor takes about 40 tools in all), or Claude
-  Desktop's config (no `--creation`; `holo` by its full path, with the Node.js it runs on). `HOLO_URL`,
+  (with `tool_timeout_sec = 240`, for the long calls, and `default_tools_approval_mode = "approve"`:
+  Codex calls holo's tools without asking before each one, and `codex exec`, which can't ask, refuses
+  them without it), a Cursor `.cursor/mcp.json` kept out of the commits by `.git/info/exclude` (with
+  `--tools compose`: Cursor takes about 40 tools in all), your own `~/.gemini/config/mcp_config.json` for
+  Antigravity (with `"timeoutSeconds": 240`, and `"mcp(holo/*)"` in `permissions.allow` of your
+  `~/.gemini/antigravity-cli/settings.json`, which `agy -p` needs as `codex exec` needs the approval mode),
+  or Claude Desktop's config (no `--creation`; `holo` by its full path, with the Node.js it runs on). `HOLO_URL`,
   when set, goes in that private config. `--shared` prints a project file to commit instead (`.mcp.json`,
-  `.codex/config.toml`, `.cursor/mcp.json`) that names no address or path: each person's `HOLO_URL`
+  `.codex/config.toml`, `.cursor/mcp.json`, Antigravity's `.agents/mcp_config.json`) that names no address or path: each person's `HOLO_URL`
   comes from their own environment.
 
 ### A creation's own tools
@@ -121,10 +125,11 @@ walks through it.
   project's sources never let out), the check against the piece's file as the song last had it ("which to
   keep"), the version guard (a studio older than the game's engine can't send into it), recordings by
   their ids and one commit per action in `.holo/` hold as on every route. A commit says who: "send
-  forest_explore, from Codex". `piece_pull` uploads a piece's recordings keeping their ids
+  forest_explore, from Codex" ("new forest_explore, …" for `piece_new`'s). `piece_pull` uploads a piece's recordings keeping their ids
   (`POST /api/projects/:id/files?id=&sha256=`, as a link does), those the song has already not again, also
   into another HO[LO]. `piece_new` makes the song in the studio (the studio's own new song, given its
-  origin), then its file at once. Removing needs `"confirm": true`.
+  origin), then its file at once; its description says what a new song has, from the studio's own new
+  song. Removing needs `"confirm": true`.
 - **The studio's record stays in step.** After each, `PUT /api/projects/:id/creation` records the
   creation's id and the sha256 of the piece's file as the song now has it (what a Send is checked against;
   `GET` reads it, with the song's recordings by hash). So a Send from a studio afterwards, or through a
@@ -134,14 +139,16 @@ walks through it.
   same, and it needs no link connected or approved. The link sees the new version at its next look (every
   15 s) and offers it to the studio.
 - **`creation_status`** (the engine and how it stands to the studio's, the Node.js it builds with and
-  whether it's here, each piece and whether its song in HO[LO] is in step, what isn't built), **`creation_check`**
+  whether it's here, each piece and whether its song in HO[LO] is in step, what isn't built, or that a
+  build is under way), **`creation_check`**
   (`holo experience check`), **`creation_pull`** (`holo experience pull`: forward only, and which pieces
   changed) and **`creation_build`**.
 - **`creation_build`** runs only the project's pinned engine's own build, `node <engine.file> build`,
   after checking that file is the one the manifest pins (its sha256). It runs with exactly the Node.js the
   engine pins: this one, or one nvm, fnm or volta installed (`packages/cli/src/pinned-node.ts`); without
   it, it says how to install it, and builds with this computer's only with `"any_node": true`. A call again
-  while it builds waits for the same build.
+  while it builds waits for the same build. Its answer ends with what it wrote: each piece's WAV, its cues
+  and its layers, as the folder has them.
 - Nothing is written outside the folder (the build's sample cache aside, which is the pinned engine's own,
   as `npm run music` keeps it).
 

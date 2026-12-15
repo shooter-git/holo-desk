@@ -479,9 +479,10 @@ open studio as one step you can undo. See [skills/holo/SKILL.md](skills/holo/SKI
 
 Claude reads and writes notation too (`holo score show`, `holo score write`).
 
-Use HO[LO] from Codex, Claude Code, Cursor or any MCP app: `holo mcp` serves the agent's tools over the
-Model Context Protocol, and `holo mcp --print-config codex` (or `claude`, `cursor`, `desktop`) prints
-what to add to that app; HO[LO] never writes its config ([more](docs/agent.md#from-other-apps-holo-mcp)).
+Use HO[LO] from Codex, Claude Code, Cursor, Antigravity or any MCP app: `holo mcp` serves the agent's tools
+over the Model Context Protocol, and `holo mcp --print-config codex` (or `claude`, `cursor`, `antigravity`,
+`desktop`) prints what to add to that app; HO[LO] never writes its config
+([more](docs/agent.md#from-other-apps-holo-mcp)).
 
 The `holo` command and the skill work as they always have, with the agent on or off.
 

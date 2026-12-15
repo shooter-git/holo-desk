@@ -124,6 +124,8 @@ export interface MusicContext {
    */
   linked?: (id: string | null) => Found | null;
   log?: (line: string) => void;
+  /** What the commit says was done: "send" unless told ("new", for a piece just made). */
+  verb?: 'send' | 'new';
 }
 
 type Failure = (
@@ -229,7 +231,11 @@ export async function musicSend(job: MusicJob, ctx: MusicContext): Promise<Recor
     } catch (err) {
       note = `${exp.manifest.title}'s packs couldn't be brought up to date: ${err instanceof Error ? err.message : String(err)}`;
     }
-    const commit = commitMusic(found.root, `send ${job.piece}${job.from ? `, from ${job.from}` : ''}`, log);
+    const commit = commitMusic(
+      found.root,
+      `${ctx.verb ?? 'send'} ${job.piece}${job.from ? `, from ${job.from}` : ''}`,
+      log,
+    );
     log(`written into ${exp.manifest.title}${commit ? ` (${commit.slice(0, 7)})` : ''}`);
     return {
       type: 'music-done',

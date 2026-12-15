@@ -575,10 +575,20 @@ export async function toolCommand(ctx: ToolCommandContext): Promise<void> {
       // chain, a plugin moved or bypassed (and add with a preset or a side chain)
       const how: Wording = { command: 'holo fx' };
       const action = words.shift() ?? '';
-      const target = words.shift() ?? '';
+      const target = words.shift() ?? flag('track') ?? '';
       if (!target) throw new Error('Which track, bus or "master"? holo fx show T');
       if (action === 'show') {
         say(await runTool(env, 'fx', { action: 'show', target }, how));
+        return;
+      }
+      if (action === 'to-notes') {
+        // (what a MIDI effect plays, as notes: holo fx to-notes Drums [drummer|ID] [--from 9 --to 17])
+        const plugin = words.shift() || flag('plugin') || '';
+        if (!plugin) throw new Error('Which MIDI effect? holo fx to-notes T TYPE|ID (e.g. drummer, arpeggiator)');
+        const span: Args = {};
+        if (flag('from')) span.from = flag('from');
+        if (flag('to')) span.to = flag('to');
+        say(await runTool(env, 'fx', { action: 'to_notes', target, plugin, ...span }, how));
         return;
       }
       if (action === 'hits') {

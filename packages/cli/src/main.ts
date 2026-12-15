@@ -390,6 +390,8 @@ Writing (positions are bar.beat.sixteenth: 14, 14.3, 14.3.2; notes as "D5:1 B5:2
   holo fx sidechain T TYPE|ID SOURCE|none   the track or bus a plugin listens to in place of its own sound
                                       (a compressor ducks to it, a gate opens to it; heard before its fader)
   holo fx bypass T TYPE|ID on|off
+  holo fx to-notes T [TYPE|ID] [--from 9 --to 17]   (or --track T --plugin P) what a MIDI effect plays (a drummer,
+                                       an arpeggio…) written as notes over the cycle or the regions, the effect bypassed
   holo fx move T TYPE|ID --before X | --after X | --index N
   holo automate --track T PARAM 9=-12 13=-3 17=-12 [--smooth]   a lane through those points (bar=value);
                                       --smooth eases between them instead of straight lines
@@ -899,7 +901,7 @@ async function main(): Promise<void> {
     case 'fx': {
       // (a chain shown, a preset, a side chain, a plugin moved or bypassed: the agent's fx tool does those)
       if (
-        ['show', 'preset', 'sidechain', 'bypass', 'move', 'hits'].includes(words[0] ?? '') ||
+        ['show', 'preset', 'sidechain', 'bypass', 'move', 'hits', 'to-notes'].includes(words[0] ?? '') ||
         (words[0] === 'add' && (flags.has('preset') || flags.has('sidechain')))
       ) {
         const { toolCommand } = await import('./tool-commands.ts');

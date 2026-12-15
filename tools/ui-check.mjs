@@ -177,6 +177,8 @@ function song() {
     ...(i >= 4 && i < 8 ? { art: 'pizz' } : i >= 8 ? { art: 'trem' } : {}),
   }));
   violins.regions = [phrase];
+  // (and an Arpeggiator: a MIDI effect's window, with its Turn into notes)
+  violins.midiFx = [newPlugin('arpeggiator')];
   violins.articulations = [
     { id: 'pizz', name: 'Pizzicato', instrument: { type: 'sampler', pack: 'ui-strings', name: 'strings_pizz' } },
     { id: 'trem', name: 'Tremolo', instrument: { type: 'sampler', pack: 'ui-strings', name: 'strings_trem' } },
@@ -3129,6 +3131,7 @@ function windowViews(page, layout, press) {
       // (keys wider than a knob: the window as wide as its sections are measured to want)
       view('Color Box’s window (its keys clear of its knobs)', 'Strings', 'Color Box'),
       view('Studio EQ’s window (its bands’ names whole)', 'Keys', 'Studio EQ'),
+      view('an Arpeggiator’s window (Turn into notes in its header)', 'Violins', 'Arp'),
     ];
   return [
     view('a synth’s window (its picture, its knobs in groups)', 'A pad with a name too long for its strip'),
@@ -3138,6 +3141,7 @@ function windowViews(page, layout, press) {
     view('the Bus Compressor’s window', 'Bass', 'Bus Comp'),
     view('Tape Color’s window (its reels)', 'Pluck', 'Tape Col.'),
     view('Vinyl Color’s window (its turntable)', 'Sub', 'Vinyl'),
+    view('an Arpeggiator’s window (Turn into notes in its header)', 'Violins', 'Arp'),
   ];
 }
 

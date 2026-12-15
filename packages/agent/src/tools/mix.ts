@@ -33,7 +33,9 @@ import {
 } from '@holo/session';
 import { laneTolerance, spliceLane, thinPoints } from '../edits/automation.ts';
 import { drumHitsTrack } from '../edits/drum-hits.ts';
+import { toNotesOps, toNotesRefusal, toNotesSpan } from '../edits/midi-to-notes.ts';
 import {
+  barsText,
   bool,
   type ChannelRef,
   change,
@@ -356,14 +358,14 @@ export const fx: Tool = {
   name: 'fx',
   kind: 'change',
   summary:
-    'Plugins on a track, a bus or the master ("target": a track or bus name, or "master"). action "show" lists what\'s there, in order, with every value, its preset if it is one, its side chain and its other settings; "add" puts a plugin of "plugin" type on it (audio effects in its inserts, MIDI effects before a track\'s instrument) with optional "preset", "params" (over the preset\'s), "sidechain", "settings" and "index" (1 first); a plugin with a key and scale (Harmonizer, Scale Quantizer, Chord Trigger, Pitch Correction) takes the song\'s key unless "params" say otherwise; "set" changes a plugin\'s "params", "preset", "sidechain", "settings" or "bypass"; "move" puts it at "index", or "before" or "after" another; "remove" takes it off. "hits" (a Drum Replacer on an audio track, as "plugin") is its Hits to MIDI: the hits it hears in the track\'s recordings, found on the host, become its piece\'s notes on a new track under it that plays its kit. "plugin" is a type ("reverb", the first one there), "eq#2" (the second), or a plugin id from show; params are numbers by parameter id (a choice may be given by its option name). "sidechain" is the track or bus a plugin listens to in place of its own sound, or "none" (these can: ' +
+    'Plugins on a track, a bus or the master ("target": a track or bus name, or "master"). action "show" lists what\'s there, in order, with every value, its preset if it is one, its side chain and its other settings; "add" puts a plugin of "plugin" type on it (audio effects in its inserts, MIDI effects before a track\'s instrument) with optional "preset", "params" (over the preset\'s), "sidechain", "settings" and "index" (1 first); a plugin with a key and scale (Harmonizer, Scale Quantizer, Chord Trigger, Pitch Correction) takes the song\'s key unless "params" say otherwise; "set" changes a plugin\'s "params", "preset", "sidechain", "settings" or "bypass"; "move" puts it at "index", or "before" or "after" another; "remove" takes it off. "hits" (a Drum Replacer on an audio track, as "plugin") is its Hits to MIDI: the hits it hears in the track\'s recordings, found on the host, become its piece\'s notes on a new track under it that plays its kit. "to_notes" (a MIDI effect on a track: the Session Drummer, an Arpeggiator, Note Repeat, Chord Trigger, Harmonizer, Scale Quantizer, Velocity) writes what it plays as notes, over the cycle while it\'s on, else the track\'s regions (or "from" to "to"), in place of the notes there, and bypasses it: the drummer\'s hits on its kit\'s keys, an arpeggio\'s every step. "plugin" is a type ("reverb", the first one there), "eq#2" (the second), or a plugin id from show; params are numbers by parameter id (a choice may be given by its option name). "sidechain" is the track or bus a plugin listens to in place of its own sound, or "none" (these can: ' +
     SIDECHAIN_NAMES +
     '; a compressor ducks to it, a Multiband Compressor\'s bands each hear their own band of it, a gate opens to it, an Auto Filter\'s envelope follows it, an EQ\'s dynamic bands hear it, a Vocoder speaks with it): the other track is heard before its fader, so it still works muted or turned down. Examples: {"action": "add", "target": "Keys", "plugin": "harmonizer", "params": {"voice1": 2}}; {"action": "add", "target": "Bass", "plugin": "compressor", "sidechain": "Kick", "params": {"threshold": -30, "ratio": 6, "attack": 2, "release": 120}}; {"action": "set", "target": "Vocal", "plugin": "deesser", "preset": "Female Vocal"}; {"action": "move", "target": "Vocal", "plugin": "reverb", "before": "delay"}; {"action": "set", "target": "master", "plugin": "limiter", "params": {"ceiling": -1}}.',
   args: [
     {
       name: 'action',
       type: 'enum',
-      values: ['show', 'add', 'set', 'move', 'remove', 'hits'],
+      values: ['show', 'add', 'set', 'move', 'remove', 'hits', 'to_notes'],
       describe: 'What to do',
       required: true,
     },
@@ -392,6 +394,12 @@ export const fx: Tool = {
     { name: 'index', type: 'integer', describe: 'With add or move: its place in the chain, 1 first', min: 1 },
     { name: 'before', type: 'string', describe: 'With move: the plugin it goes before' },
     { name: 'after', type: 'string', describe: 'With move: the plugin it goes after' },
+    {
+      name: 'from',
+      type: 'string',
+      describe: 'With to_notes: where to start (a position); the cycle or the regions’ span when left out',
+    },
+    { name: 'to', type: 'string', describe: 'With to_notes: where to stop, not included' },
   ],
   async run(ctx, args) {
     const project = await ctx.api.song();
@@ -517,6 +525,27 @@ export const fx: Tool = {
         `No "${ref}" on ${target.name}. It has: ${chain.map((p) => `${pluginLabel(chain, p)} (${p.id})`).join(', ') || 'nothing'}`,
       );
     const def = pluginDef(plugin.type);
+    if (action === 'to_notes') {
+      const track = target.track;
+      if (!track || !midi.includes(plugin)) throw new ToolError('to_notes is for a MIDI effect on a track');
+      const refusal = toNotesRefusal(track, plugin);
+      if (refusal) throw new ToolError(refusal);
+      const fromText = str(args, 'from');
+      const toText = str(args, 'to');
+      const span =
+        fromText || toText
+          ? {
+              from: fromText ? position(project, fromText, 'start') : 0,
+              to: toText ? position(project, toText, 'end') : (toNotesSpan(project, track)?.to ?? 0),
+            }
+          : toNotesSpan(project, track);
+      if (!span || span.to <= span.from)
+        throw new ToolError(`${track.name} has no regions to play over: say "from" and "to" (positions)`);
+      const { ops, notes } = toNotesOps(project, track, plugin, span);
+      const label = `${def?.name ?? plugin.type} into notes on ${track.name}, ${barsText(project, span.from, span.to)}: ${plural(notes, 'note')}`;
+      await change(ctx, project, ops, label);
+      return { text: `${label}; the effect is bypassed (Undo brings it back).`, progress: label };
+    }
     if (action === 'remove') {
       const label = `Removed ${def?.name ?? plugin.type} from ${target.name}`;
       await change(ctx, project, [{ op: 'removePlugin', target: target.id, plugin: plugin.id }], label);

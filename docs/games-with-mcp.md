@@ -110,7 +110,10 @@ never in the game. A team that wants a shared project file uses `--shared`: the 
 person's own `HOLO_URL` and names no address.
 
 From then on, the agent's HO[LO] tools reach only Lantern Run's songs, and files only in its folder. Your
-other songs, and other games', stay out of reach of an agent that also reads the web.
+other songs, and other games', stay out of reach of an agent that also reads the web. That limit is on
+HO[LO]'s tools only: the app's own tools (reading files, running commands) reach whatever that app allows
+them, so set those in the app itself. Antigravity, for one, reads HO[LO]'s tool descriptions with its own
+file reading, which then has to stay on.
 
 ## 2. Ask for music
 

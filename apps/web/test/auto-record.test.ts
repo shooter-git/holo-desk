@@ -253,6 +253,35 @@ describe('a track in Write', () => {
   });
 });
 
+describe('the A button', () => {
+  const press = () => {
+    const p = S.store.get().project;
+    const t = p?.tracks[0];
+    if (!p || !t) throw new Error('no track');
+    R.pressTrackMode(vocal, R.trackMode(p, t), A.apply);
+    return R.trackMode(S.store.get().project as Project, S.store.get().project?.tracks[0] as never);
+  };
+
+  it('goes from Latch round to Read while Write is still to be agreed to, the question beside it', () => {
+    expect([press(), press()]).toEqual(['touch', 'latch']);
+    expect(R.pressedMode(song.id, 'latch')).toBe('read');
+    // a question let go by (never answered) doesn't hold the track in Latch
+    expect(press()).toBe('read');
+    expect(S.store.get().toasts.at(-1)?.action?.label).toBe('Write');
+    expect(lane()?.mode).toBe('read');
+    // and the question's Write goes on to Write
+    S.store.get().toasts.at(-1)?.action?.run();
+    expect(lane()?.mode).toBe('write');
+  });
+
+  it('goes on through Write once it is agreed to in the song', () => {
+    R.setTrackMode(vocal, 'write', A.apply);
+    S.store.get().toasts.at(-1)?.action?.run();
+    expect(press()).toBe('read');
+    expect([press(), press(), press(), press()]).toEqual(['touch', 'latch', 'write', 'read']);
+  });
+});
+
 describe('Read and Off', () => {
   it("don't write: a fader moved as the song plays is the mixer's step, as before", () => {
     play(0);

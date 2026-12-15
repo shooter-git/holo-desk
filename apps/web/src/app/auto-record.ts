@@ -179,6 +179,27 @@ export function setTrackMode(
 export const nextMode = (m: TrackMode): TrackMode =>
   TRACK_MODES[(TRACK_MODES.indexOf(m) + 1) % TRACK_MODES.length] as TrackMode;
 
+/**
+ * Where a press of a track's A button goes in a song: the next mode, except Write before it's agreed
+ * to in that song, which the press goes round past to Read (a question can't hold the button on Latch).
+ */
+export const pressedMode = (song: string, m: TrackMode): TrackMode => {
+  const next = nextMode(m);
+  return next === 'write' && !asked(song) ? 'read' : next;
+};
+
+/**
+ * A press of a track's A button: on to the next mode. Past a Write not agreed to yet, the track goes
+ * to Read and the question is asked beside it, its Write button there for whoever wanted Write.
+ */
+export function pressTrackMode(trackId: string, mode: TrackMode, apply: (ops: Op[], label: string) => unknown): void {
+  const p = store.get().project;
+  if (!p) return;
+  const to = pressedMode(p.id, mode);
+  setTrackMode(trackId, to, apply);
+  if (to !== nextMode(mode)) setTrackMode(trackId, nextMode(mode), apply);
+}
+
 export const MODE_LETTER: Record<TrackMode, string> = { read: 'R', touch: 'T', latch: 'L', write: 'W' };
 
 export const MODE_WORDS: Record<TrackMode, string> = {

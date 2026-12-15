@@ -156,8 +156,8 @@ export function ignorePrivate(root: string, noTrace: boolean, log: Log): void {
     );
 }
 
-/** git is here and knows who commits (or `author` says): who that is. */
-export function prepareGit(root: string, author?: string): { name: string; email: string } {
+/** git is here and knows who commits (or `author` says): who that is, `given` when `author` said it. */
+export function prepareGit(root: string, author?: string): { name: string; email: string; given: boolean } {
   if (!hasGit())
     throw new Error(
       "Keeping a project's music private and versioned needs git, which isn't installed here: install it, " +
@@ -170,7 +170,7 @@ export function prepareGit(root: string, author?: string): { name: string; email
       "HO[LO] commits the music's sources as you, and git doesn't know who you are here: " +
         'set `git config --global user.name` and `user.email`, or pass --author "Name <email>"',
     );
-  return who;
+  return { ...who, given: !!author };
 }
 
 /** .holo/'s own files: its build script, what it ignores, and (with LFS) where its recordings go. */
@@ -193,16 +193,24 @@ export function writeHoloFiles(root: string, name: string, lfs: boolean): void {
   if (lfs) writeFileSync(join(holo, '.gitattributes'), 'sessions/*.audio/** filter=lfs diff=lfs merge=lfs -text\n');
 }
 
-/** .holo/ made a repository of its own, everything in it its first commit; with a remote if given. */
+/**
+ * .holo/ made a repository of its own, everything in it its first commit; with a remote if given. An
+ * identity `--author` gave is kept in its own git config (on this computer, never committed), so every
+ * commit after the first is by it too.
+ */
 export function startHoloRepo(
   root: string,
-  who: { name: string; email: string },
+  who: { name: string; email: string; given?: boolean },
   message: string,
   lfs: boolean,
   remote?: string,
 ): void {
   const holo = join(root, PRIVATE_DIR);
   must(git(holo, ['init', '-q', '-b', 'main']), `git init in ${PRIVATE_DIR}/`);
+  if (who.given) {
+    must(git(holo, ['config', 'user.name', who.name]), 'git config user.name');
+    must(git(holo, ['config', 'user.email', who.email]), 'git config user.email');
+  }
   if (lfs) must(git(holo, ['lfs', 'install', '--local']), 'git lfs install');
   must(git(holo, ['add', '-A']), 'git add');
   must(

@@ -152,6 +152,23 @@ describe("a private project's history", () => {
     expect(commitMusic(dir, 'again', log)).toBeNull();
   }, 60_000);
 
+  it("commits every later change as --author says, where git knows no one, without touching the project's git", async () => {
+    const dir = game('mudflats');
+    await init(REPO, dir, { private: true, author: AUTHOR, noLfs: true }, log);
+    const holo = join(dir, '.holo');
+    // (no user.name or user.email set by hand: git here knows no one)
+    writeFileSync(join(holo, 'sessions/theme.holo.json'), synthSong('Theme'));
+    lines.length = 0;
+    expect(commitMusic(dir, 'send theme', log)).toMatch(/^[0-9a-f]{40}$/);
+    expect(lines.join('\n')).not.toContain('not committed');
+    expect(git(holo, ['log', '--format=%an <%ae>|%s']).out.split('\n')).toEqual([
+      `${AUTHOR}|HO[LO]: send theme`,
+      `${AUTHOR}|HO[LO]: set up the music of Mudflats`,
+    ]);
+    // kept in .holo/'s own git config, never in the project's
+    expect(git(dir, ['config', '--local', '--get', 'user.email']).ok).toBe(false);
+  }, 60_000);
+
   it('renames, removes and restores songs as commits, and pulls only forward', async () => {
     const dir = game('reef');
     await init(REPO, dir, { private: true, author: AUTHOR, noLfs: true }, log);
@@ -257,6 +274,10 @@ describe('holo experience private', () => {
     execFileSync(process.execPath, [join(dir, m.engine?.file ?? ''), 'build', '--root', dir], { stdio: 'pipe' });
     lines.length = 0;
     await makePrivate(REPO, dir, { author: AUTHOR }, log);
+    // its later commits are by --author too
+    writeFileSync(join(dir, '.holo/sessions/beam.holo.json'), synthSong('Beam, longer'));
+    expect(commitMusic(dir, 'send beam', log)).toMatch(/^[0-9a-f]{40}$/);
+    expect(git(join(dir, '.holo'), ['log', '-1', '--format=%an <%ae>']).out).toBe(AUTHOR);
     const moved = readManifest(dir);
     expect(moved.layout).toBe('private');
     expect(moved.id).toMatch(/^exp_/);

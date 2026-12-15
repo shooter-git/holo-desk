@@ -1,9 +1,9 @@
 /**
  * A ZIP archive written to a file, one entry after another: what a song's stems and a song file are
- * handed over in. Entries are stored as they are (a WAV hardly packs, and nothing has to unpack it),
- * each written and let go before the next, so an archive of many long files costs the memory of one;
- * one taken from a file on disk (addFile) is streamed through, never held whole. ZIP64 where it's
- * needed: an archive past 4 GB, or more than 65,535 entries.
+ * handed over in. Entries are stored as they are (a WAV hardly packs, a FLAC is packed already, and
+ * nothing has to unpack it), each written and let go before the next, so an archive of many long files
+ * costs the memory of one; one taken from a file on disk (addFile) is streamed through, never held
+ * whole. ZIP64 where it's needed: an archive past 4 GB, or more than 65,535 entries.
  */
 import { closeSync, createReadStream, openSync, writeSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
@@ -47,6 +47,18 @@ export class ZipWriter {
   add(name: string, bytes: Uint8Array, when: Date = new Date()): void {
     this.begin(name, crc32(bytes), bytes.length, when);
     this.write(bytes);
+  }
+
+  /** A file given in parts (a FLAC as it was encoded), written one after another: never joined in memory. */
+  addParts(name: string, parts: readonly Uint8Array[], when: Date = new Date()): void {
+    let crc = 0;
+    let size = 0;
+    for (const p of parts) {
+      crc = crc32(p, crc);
+      size += p.length;
+    }
+    this.begin(name, crc >>> 0, size, when);
+    for (const p of parts) this.write(p);
   }
 
   /**

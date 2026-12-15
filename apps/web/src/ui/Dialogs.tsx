@@ -25,7 +25,7 @@ import { device, renameDevice } from '../app/live.ts';
 import { songCreation } from '../app/songs.ts';
 import { openSettings, type SettingsTab, store, toast, useApp } from '../app/store.ts';
 import { useInstall, useVersion } from '../app/version.ts';
-import type { BounceOn } from '../audio/bounce-on.ts';
+import { type BounceAs, type BounceOn, bounceFormat } from '../audio/bounce-on.ts';
 import { companion, STUDIO_ENGINE } from '../audio/companion.ts';
 import { engine } from '../audio/engine.ts';
 import type { RateChoice } from '../audio/engine-rate.ts';
@@ -910,6 +910,11 @@ const BOUNCE_CHOICES: readonly [BounceOn, string][] = [
   ['host', 'The host'],
 ];
 
+const BOUNCE_AS: readonly [BounceAs, string][] = [
+  ['wav', 'WAV'],
+  ['flac', 'FLAC'],
+];
+
 const STREAM_FROM: readonly [StreamChoice, string][] = [
   ['auto', 'Automatic'],
   ['memory', 'Memory'],
@@ -920,6 +925,7 @@ function AudioSettings() {
   const mode = useApp((s) => s.latencyMode);
   const rate = useApp((s) => s.rateChoice);
   const bounceOn = useApp((s) => s.bounceOn);
+  const bounceAs = bounceFormat(useApp((s) => s.bounceAs));
   const streamFrom = useApp((s) => s.streamFrom);
   const lowLatency = useApp((s) => s.lowLatency);
   return (
@@ -993,6 +999,26 @@ function AudioSettings() {
         A bounce made on the host is the same file, and this device loads nothing to make it. Automatic is the host on a
         phone or tablet, where a big song's sounds are more than the browser holds, and this device elsewhere. When the
         host can't take one, this device makes it.
+      </span>
+      <div className="label">Bounce as</div>
+      {/* biome-ignore lint/a11y/useSemanticElements: a pair of buttons, as the studio's other choices are */}
+      <div className="seg" role="group" aria-label="Bounce as" style={{ alignSelf: 'flex-start' }}>
+        {BOUNCE_AS.map(([c, label]) => (
+          <button
+            key={c}
+            type="button"
+            className={`btn${bounceAs === c ? ' on' : ''}`}
+            aria-pressed={bounceAs === c}
+            onClick={() => store.set({ bounceAs: c })}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <span className="muted">
+        Both are 24-bit and sound exactly the same: a FLAC holds the WAV's very samples in about half the room, a mostly
+        quiet stem in far less. Some programs read only WAV. Bounces from this device are made this way, and Export
+        stems starts with it.
       </span>
       <div className="label">Play recordings from</div>
       <div className="seg" style={{ alignSelf: 'flex-start' }}>

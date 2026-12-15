@@ -162,7 +162,7 @@ export const look: Tool = {
 export const askPermission: Tool = {
   name: 'ask_permission',
   kind: 'ask',
-  summary: `Ask the user to allow something only they can: "install-pack" (a HO[LO] Pack from the catalog, named in "pack"; the packs tool with available lists them), "send-creation" (send the open song back to the creation it came from), "remove-piece" (take the open song's piece out of that creation: its file, recordings and built music there, kept in its history when its music is private; the song stays here, and a Send puts it back), "bounce" (render the song, or the cycle when it's on, to a WAV kept with the song: what you then measure of the mix), "stems" (export the song, or the cycle when it's on, as a 24-bit WAV for each track the mix is made of, in one ZIP the host makes and keeps with the song's bounces: for mixing elsewhere or handing the song over; the answer here says which files it would hold and why they wouldn't add up to the mix), "stems-stacks" (the same, a file for each track stack, its tracks together, and one for each track in no stack: for a song that has stacks), "render" (the creation the song came from renders it with its own sound; it comes back as a soloed audio track, which can take minutes), "screen" or "photo" (as look), or ${MICROPHONE}. "detail" says what and why in a sentence; the studio shows it with one button. ${WAIT} A pack that isn't in the catalog can't be installed: hand_off a brief instead.`,
+  summary: `Ask the user to allow something only they can: "install-pack" (a HO[LO] Pack from the catalog, named in "pack"; the packs tool with available lists them), "send-creation" (send the open song back to the creation it came from), "remove-piece" (take the open song's piece out of that creation: its file, recordings and built music there, kept in its history when its music is private; the song stays here, and a Send puts it back), "bounce" (render the song, or the cycle when it's on, to a 24-bit WAV or FLAC kept with the song: what you then measure of the mix), "stems" (export the song, or the cycle when it's on, as a 24-bit WAV or FLAC for each track the mix is made of, in one ZIP the host makes and keeps with the song's bounces: for mixing elsewhere or handing the song over; the answer here says which files it would hold and why they wouldn't add up to the mix), "stems-stacks" (the same, a file for each track stack, its tracks together, and one for each track in no stack: for a song that has stacks), "render" (the creation the song came from renders it with its own sound; it comes back as a soloed audio track, which can take minutes), "screen" or "photo" (as look), or ${MICROPHONE}. "detail" says what and why in a sentence; the studio shows it with one button. A bounce's and the stems' files are WAV or FLAC (the same sound, about half the size) as the user chose in the studio: leave "format" out unless they asked for one. ${WAIT} A pack that isn't in the catalog can't be installed: hand_off a brief instead.`,
   args: [
     {
       name: 'kind',
@@ -190,11 +190,20 @@ export const askPermission: Tool = {
       maxLength: 300,
     },
     { name: 'pack', type: 'string', describe: 'With install-pack: the pack id from the catalog', maxLength: 80 },
+    {
+      name: 'format',
+      type: 'enum',
+      values: ['wav', 'flac'],
+      describe: "With bounce or stems: only when the user asked for one (else the studio's own choice)",
+    },
   ],
   async run(ctx, args) {
     const kind = str(args, 'kind') as PermissionKind;
     const detail = need(args, 'detail');
     const pack = str(args, 'pack')?.trim();
+    const format = str(args, 'format') as 'wav' | 'flac' | undefined;
+    if (format && kind !== 'bounce' && kind !== 'stems' && kind !== 'stems-stacks')
+      throw new ToolError('"format" goes only with bounce, stems and stems-stacks');
     if (kind === 'install-pack') {
       if (!pack) throw new ToolError('Say which "pack" to install (its id from the packs tool, with available: true)');
       const catalog = await ctx.api.packsAvailable();
@@ -218,13 +227,13 @@ export const askPermission: Tool = {
       const by = kind === 'stems-stacks' ? 'stacks' : 'tracks';
       if (by === 'stacks' && !song.stacks?.length)
         throw new ToolError('The song has no track stacks: "stems" exports a file for each track');
-      const stems = stemSongs(song, by);
+      const stems = stemSongs(song, by, format ?? 'wav');
       if (!stems.length)
         throw new ToolError('Nothing in the song would be heard (no track has anything to play): there are no stems');
       const warnings = stemWarnings(song, by);
-      more = ` It would hold ${stems.length === 1 ? '1 stem' : `${stems.length} stems`}: ${stems.map((s) => s.file).join(', ')}.${warnings.length ? ` Worth telling them: ${warnings.join(' ')}` : ' Added together they are the mix.'}`;
+      more = ` It would hold ${stems.length === 1 ? '1 stem' : `${stems.length} stems`}: ${stems.map((s) => (format ? s.file : s.file.replace(/\.wav$/, ''))).join(', ')}${format ? '' : ' (WAV or FLAC files, as the studio is set)'}.${warnings.length ? ` Worth telling them: ${warnings.join(' ')}` : ' Added together they are the mix.'}`;
     }
-    await ctx.api.permission({ kind, detail, ...(pack ? { pack } : {}) });
+    await ctx.api.permission({ kind, detail, ...(pack ? { pack } : {}), ...(format ? { format } : {}) });
     return { text: `Asked the user (${kind}).${more} ${WAIT}` };
   },
 };

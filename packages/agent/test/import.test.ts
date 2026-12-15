@@ -171,4 +171,18 @@ describe('asking for a bounce or the creation’s render', () => {
       expect(r.text).toContain(`Asked the user (${kind})`);
     }
   });
+
+  it('asks for FLAC only when told, and only for a bounce or the stems', async () => {
+    const api = setup();
+    await call(api, 'ask_permission', { kind: 'bounce', detail: 'As FLAC, as you asked', format: 'flac' });
+    expect(api.calls.find((c) => c.method === 'permission')?.args).toEqual([
+      { kind: 'bounce', detail: 'As FLAC, as you asked', format: 'flac' },
+    ]);
+    expect(await refused(setup(), 'ask_permission', { kind: 'render', detail: 'x', format: 'flac' })).toBe(
+      '"format" goes only with bounce, stems and stems-stacks',
+    );
+    await expect(call(setup(), 'ask_permission', { kind: 'bounce', detail: 'x', format: 'mp3' })).rejects.toThrow(
+      /format/,
+    );
+  });
 });

@@ -164,6 +164,8 @@ export interface Permission {
   kind: PermissionKind;
   detail: string;
   pack?: string;
+  /** A bounce's or the stems' files, when the agent was asked for one (else this device's Bounce as). */
+  format?: 'wav' | 'flac';
 }
 
 /** Why a line of a brief is flagged: it runs a command, holds a link, or asks for something secret (keys, `.env`…). */
@@ -951,14 +953,17 @@ const ALLOW: Record<PermissionKind, string> = {
 /**
  * The permission's button: a pack's says what it downloads ("Install it (131 MB)"), or, when the
  * catalog doesn't say, which pack it is ("Install Iowa Flute"); a creation's render, which creation
- * ("Hear it as lantern-run").
+ * ("Hear it as lantern-run"); a bounce asked for in a format, which ("Bounce the song as FLAC").
  */
 export function allowLabel(
-  p: Pick<Permission, 'kind' | 'pack'>,
+  p: Pick<Permission, 'kind' | 'pack' | 'format'>,
   pack?: { name: string; bytes: number | null; installed?: boolean },
   creation?: string,
 ): string {
   if (p.kind === 'render' && creation) return `Hear it as ${creation}`;
+  // (a bounce or stems asked for as FLAC or WAV: said, as it's not this device's own choice)
+  if (p.format)
+    return `${ALLOW[p.kind]}${p.kind === 'stems-stacks' ? ',' : ''} as ${p.format === 'flac' ? 'FLAC' : 'WAV'}`;
   if (p.kind !== 'install-pack') return ALLOW[p.kind];
   if (pack?.bytes && !pack.installed) return `${ALLOW['install-pack']} (${diskSize(pack.bytes)})`;
   const name = pack?.name ?? p.pack;

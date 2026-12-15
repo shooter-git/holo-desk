@@ -91,7 +91,11 @@ export const KEY_COMMANDS: KeyCommand[] = [
   { keys: 'Alt Ctrl N', what: 'New track', group: 'Tracks' },
   { keys: 'Ctrl Shift D', what: 'A new stack with the selected track', group: 'Tracks' },
   { keys: 'Ctrl S', what: 'Save now', group: 'Project' },
-  { keys: 'Ctrl B', what: 'Bounce to a WAV file (the cycle, when it’s on)', group: 'Project' },
+  {
+    keys: 'Ctrl B',
+    what: 'Bounce to a WAV or FLAC file, as Settings › Audio says (the cycle, when it’s on)',
+    group: 'Project',
+  },
   { keys: 'A S D F… / W E T…', what: 'Keyboard Piano: white and black keys', group: 'Keyboard Piano' },
   { keys: 'Z / X', what: 'Keyboard Piano: octave down / up', group: 'Keyboard Piano' },
   { keys: 'C / V', what: 'Keyboard Piano: softer / harder', group: 'Keyboard Piano' },

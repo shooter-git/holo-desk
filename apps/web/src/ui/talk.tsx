@@ -5,7 +5,14 @@
  * it leaves), and a brief for the user's own harness with the lines to read twice marked.
  */
 import { useEffect, useRef, useState } from 'react';
-import { bounceSong, exportStems, removeFromCreation, renderForAgent, sendToCreation } from '../app/actions.ts';
+import {
+  bounceSong,
+  deviceBounceAs,
+  exportStems,
+  removeFromCreation,
+  renderForAgent,
+  sendToCreation,
+} from '../app/actions.ts';
 import {
   afterFailure,
   allowLabel,
@@ -26,6 +33,7 @@ import {
 } from '../app/agent.ts';
 import { canCaptureScreen, grabScreen, type Ready, record, redraw } from '../app/attach.ts';
 import { useApp } from '../app/store.ts';
+import { formatWords } from '../audio/bounce-on.ts';
 import { installs, useInstalls } from '../audio/installs.ts';
 import { MoveButton } from './AgentChooser.tsx';
 import { AgentView } from './AgentView.tsx';
@@ -126,23 +134,29 @@ export function PermissionButton({
           done ? done.text : 'This song didn’t come from a creation, so it has no piece to take out',
         );
       });
+    // a bounce's and the stems' files: as the agent was asked for, else as this device bounces
+    const format = permission.format ?? deviceBounceAs();
     if (kind === 'bounce')
       return attempt('Bouncing…', async () => {
         // the song (or the cycle, when it's on), kept with it on the host, where the agent measures it
-        const r = await bounceSong(false);
+        const r = await bounceSong(false, format);
         if (!r) throw new Error('The bounce didn’t finish: try again');
-        await permit(job, true, `Bounced ${clock(r.seconds * 1000)} of the song, kept with it as ${r.path}`);
+        await permit(
+          job,
+          true,
+          `Bounced ${clock(r.seconds * 1000)} of the song (${formatWords(format)}), kept with it as ${r.path}`,
+        );
       });
     if (kind === 'stems' || kind === 'stems-stacks')
       return attempt('Exporting the stems…', async () => {
-        // a WAV for each track (or each stack), in a ZIP the host makes and keeps with the song's bounces
+        // a WAV or FLAC for each track (or each stack), in a ZIP the host makes and keeps with the song's bounces
         const stacks = kind === 'stems-stacks';
-        const r = await exportStems(undefined, false, stacks ? 'stacks' : 'tracks');
+        const r = await exportStems(undefined, false, stacks ? 'stacks' : 'tracks', format);
         if (!r) throw new Error('The stems weren’t made: try again');
         await permit(
           job,
           true,
-          `Exported the song’s stems (a 24-bit WAV for each ${stacks ? 'stack, and each track in none' : 'track'}), kept with it as ${r.path}`,
+          `Exported the song’s stems (a ${formatWords(format)} for each ${stacks ? 'stack, and each track in none' : 'track'}), kept with it as ${r.path}`,
         );
       });
     if (kind === 'render')

@@ -30,6 +30,7 @@ import {
 } from '@holo/engine';
 import type { LiveRoute } from '@holo/engine/companion';
 import { ownPacksText } from '@holo/host/song-file';
+import type { FlacTags } from '@holo/music/flac-encode';
 import {
   type AudioFile,
   applyOps,
@@ -73,7 +74,7 @@ import {
   writtenSpans,
 } from '@holo/session';
 import { bounce, bounceRange } from '../audio/bounce.ts';
-import { bouncesOnHost } from '../audio/bounce-on.ts';
+import { type BounceAs, bounceFormat, bouncesOnHost, formatWords } from '../audio/bounce-on.ts';
 import { companion, STUDIO_ENGINE } from '../audio/companion.ts';
 import { engine, type RecordedTake, warmEngine } from '../audio/engine.ts';
 import { chosenRate, type RateChoice } from '../audio/engine-rate.ts';
@@ -3618,23 +3619,27 @@ export const bounceClock = (seconds: number): string => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
 
-const bouncedToast = (seconds: number | null, name: string, kept: boolean, stems = false) =>
+const bouncedToast = (seconds: number | null, name: string, kept: boolean, stems = false, format: BounceAs = 'wav') =>
   toast(
     stems
-      ? `Exported “${name}” (a ZIP of 24-bit WAVs, kept with the song)`
-      : `Bounced ${seconds === null ? '' : `${bounceClock(seconds)} of `}“${name}” (24-bit WAV${kept ? ', kept with the song' : ''})`,
+      ? `Exported “${name}” (a ZIP of ${formatWords(format)}s, kept with the song)`
+      : `Bounced ${seconds === null ? '' : `${bounceClock(seconds)} of `}“${name}” (${formatWords(format)}${kept ? ', kept with the song' : ''})`,
   );
 
+/** What this device's bounces are written as (Settings › Audio › Bounce as). */
+export const deviceBounceAs = (): BounceAs => bounceFormat(store.get().bounceAs);
+
 /**
- * Render the song (or the cycle, when it's on) to a WAV file, keep a copy with the song on the host,
- * and save it on this device when asked. Made in this page, or by the host for a device that asks
- * it to (Settings › Audio: a phone or a tablet, unless told otherwise): the same file either way.
- * When the host can't take it, this page makes it.
+ * Render the song (or the cycle, when it's on) to a WAV or FLAC file (`format`, else as Settings ›
+ * Audio › Bounce as says), keep a copy with the song on the host, and save it on this device when
+ * asked. Made in this page, or by the host for a device that asks it to (Settings › Audio: a phone or
+ * a tablet, unless told otherwise): the same file either way. When the host can't take it, this page
+ * makes it.
  *
  * A computer downloads the file when it's done. A phone or a tablet is shown that it's done, and
  * saves it from there (bounce-save.ts).
  */
-export async function bounceSong(download = true): Promise<Bounced | null> {
+export async function bounceSong(download = true, format: BounceAs = deviceBounceAs()): Promise<Bounced | null> {
   const p = store.get().project;
   if (!p) return null;
   if (store.get().bouncing || bounceUnderWay) {
@@ -3657,16 +3662,20 @@ export async function bounceSong(download = true): Promise<Bounced | null> {
         to: range.to,
         tail: BOUNCE_TAIL,
         name,
+        format,
         // (a device the agent knows is told outside HO[LO] when it's done, as it has its notices set)
         ...tokenOf(helloFields()),
       });
       const made = job
-        ? await followHostBounce({ ...job, project: p.id, name, download, at: Date.now() }, way)
+        ? await followHostBounce(
+            { ...job, project: p.id, name, download, at: Date.now(), ...(format === 'flac' ? { flac: true } : {}) },
+            way,
+          )
         : 'lost';
       if (made !== 'lost') return made;
       toast('The host couldn’t take the bounce: this device is making it');
     }
-    return await bounceOnDevice(p, range, name, download, way);
+    return await bounceOnDevice(p, range, name, download, way, format);
   } finally {
     bounceUnderWay = false;
     store.set({ bouncing: null });
@@ -3677,16 +3686,19 @@ export async function bounceSong(download = true): Promise<Bounced | null> {
 export type StemsRange = 'cycle' | 'song';
 
 /**
- * Export the song's stems: a 24-bit WAV for each track the mix is made of, in one ZIP, made by the
- * host (always: a device has no way to make them, and a small host is only slower) and kept with
- * the song's bounces. A computer downloads the ZIP when it's done; a phone or a tablet is shown its
- * line, to save it from. Why the host won't start them is said, as there's nothing to fall back to.
+ * Export the song's stems: a 24-bit WAV (or FLAC) for each track the mix is made of, in one ZIP,
+ * made by the host (always: a device has no way to make them, and a small host is only slower) and
+ * kept with the song's bounces. A computer downloads the ZIP when it's done; a phone or a tablet is
+ * shown its line, to save it from. Why the host won't start them is said, as there's nothing to fall
+ * back to.
  */
 export async function exportStems(
   range: StemsRange = store.get().project?.cycle.on ? 'cycle' : 'song',
   download = true,
   /** A file for each track, or for each stack (its tracks together) and each track in none. */
   by: StemsBy = 'tracks',
+  /** Each stem a WAV or a FLAC (as Settings › Audio › Bounce as says, unless told). */
+  format: BounceAs = deviceBounceAs(),
 ): Promise<Bounced | null> {
   const p = store.get().project;
   if (!p) return null;
@@ -3710,13 +3722,25 @@ export async function exportStems(
       tail: BOUNCE_TAIL,
       name,
       stems: by === 'stacks' ? 'stacks' : true,
+      format,
       ...tokenOf(helloFields()),
     });
     if ('error' in job) {
       toast(`The stems weren’t started: ${job.error}`, 'error', 8000);
       return null;
     }
-    const made = await followHostBounce({ ...job, project: p.id, name, download, at: Date.now(), stems: true }, way);
+    const made = await followHostBounce(
+      {
+        ...job,
+        project: p.id,
+        name,
+        download,
+        at: Date.now(),
+        stems: true,
+        ...(format === 'flac' ? { flac: true } : {}),
+      },
+      way,
+    );
     if (made !== 'lost') return made;
     toast('The host didn’t finish the stems: export them again', 'error', 8000);
     return null;
@@ -3743,7 +3767,13 @@ async function followHostBounce(kept: KeptBounce, way: SaveWay): Promise<Bounced
   if (made.state === 'done') done = made;
   // a host started again forgets its bounces, not their files: one it finished is among the song's
   else if (made.lost && kept.download && kept.project) {
-    const found = await findBounce(kept.project, kept.name, kept.started, fetch, kept.stems ? 'zip' : 'wav');
+    const found = await findBounce(
+      kept.project,
+      kept.name,
+      kept.started,
+      fetch,
+      kept.stems ? 'zip' : kept.flac ? 'flac' : 'wav',
+    );
     if (found) done = { ...found, seconds: null };
   }
   if (!done) {
@@ -3759,7 +3789,7 @@ async function followHostBounce(kept: KeptBounce, way: SaveWay): Promise<Bounced
     dropBounce(kept.id, shelf);
     // (straight from the host to the device's files: the page never holds it)
     if (kept.download) void saveFile(kept.name, done.url);
-    bouncedToast(done.seconds, kept.name, true, kept.stems);
+    bouncedToast(done.seconds, kept.name, true, kept.stems, kept.flac ? 'flac' : 'wav');
     return result;
   }
   markBounced(kept.id, { url: done.url, file: done.file, seconds: done.seconds }, shelf);
@@ -3878,6 +3908,22 @@ export async function resumeHostBounce(): Promise<void> {
   }
 }
 
+/**
+ * A FLAC's tags as the host works them out (the song's artist and album, the HO[LO] that made it), so
+ * the file made here is the one the host would make. The host out of reach: what it's of, alone.
+ */
+async function bounceTags(project: string, name: string): Promise<FlacTags> {
+  try {
+    const res = await fetch(
+      `/api/projects/${encodeURIComponent(project)}/bounce-tags?name=${encodeURIComponent(name)}`,
+    );
+    if (res.ok) return (await res.json()) as FlacTags;
+  } catch {
+    // (out of reach: below)
+  }
+  return { title: name };
+}
+
 /** A bounce rendered in this page, uploaded to be kept with the song. */
 async function bounceOnDevice(
   p: Project,
@@ -3885,19 +3931,23 @@ async function bounceOnDevice(
   name: string,
   download: boolean,
   way: SaveWay,
+  format: BounceAs,
 ): Promise<Bounced | null> {
   store.set({ bouncing: 'Starting…' });
   try {
-    const { wav, seconds } = await bounce(p, {
+    const tags = format === 'flac' ? await bounceTags(p.id, name) : undefined;
+    const { file: made, seconds } = await bounce(p, {
       ...range,
       tail: BOUNCE_TAIL,
+      ...(format === 'flac' ? { format: 'flac' as const, tags } : {}),
       onProgress: (text) => store.set({ bouncing: text }),
     });
     store.set({ bouncing: 'Saving…' });
-    const res = await fetch(`/api/projects/${p.id}/bounces?name=${encodeURIComponent(name)}`, {
+    // (the name says what the file is: the host never guesses from what it's sent)
+    const res = await fetch(`/api/projects/${p.id}/bounces?name=${encodeURIComponent(`${name}.${format}`)}`, {
       method: 'POST',
-      headers: { 'content-type': 'audio/wav' },
-      body: wav,
+      headers: { 'content-type': format === 'flac' ? 'audio/flac' : 'audio/wav' },
+      body: made,
     });
     const saved = res.ok ? ((await res.json()) as { file: string; url: string; path: string }) : null;
     if (download && way !== 'auto') {
@@ -3906,21 +3956,30 @@ async function bounceOnDevice(
       if (saved && id) {
         const at = Date.now();
         keepBounce(
-          { id, project: p.id, name, download, at, started: at, done: { url: saved.url, file: saved.file, seconds } },
+          {
+            id,
+            project: p.id,
+            name,
+            download,
+            at,
+            started: at,
+            ...(format === 'flac' ? { flac: true } : {}),
+            done: { url: saved.url, file: saved.file, seconds },
+          },
           bounceShelf(way),
         );
       }
-      showBounced(id, name, seconds, saved?.url ?? null, way, wav);
+      showBounced(id, name, seconds, saved?.url ?? null, way, made);
       return saved ? { ...saved, seconds } : null;
     }
     if (download) {
       const a = document.createElement('a');
-      a.href = URL.createObjectURL(wav);
-      a.download = `${name}.wav`;
+      a.href = URL.createObjectURL(made);
+      a.download = `${name}.${format}`;
       a.click();
       window.setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
     }
-    bouncedToast(seconds, name, saved !== null);
+    bouncedToast(seconds, name, saved !== null, false, format);
     return saved ? { ...saved, seconds } : null;
   } catch (err) {
     toast(`The bounce failed: ${err instanceof Error ? err.message : String(err)}`, 'error', 8000);

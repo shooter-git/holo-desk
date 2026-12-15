@@ -10081,6 +10081,11 @@ html[data-layout^="phone"] .view-item kbd {
   gap: 12px;
 }
 
+/* (more than a short screen holds: the dialog scrolls, nothing in it is squeezed) */
+.dialog.stems .content > * {
+  flex-shrink: 0;
+}
+
 .dialog.stems p {
   margin: 0;
   line-height: 1.5;

@@ -2,8 +2,9 @@
  * The process a bounce on the host is rendered in (host-bounce.ts forks one per bounce, at the lowest
  * priority). It renders the song as the studio's own bounce does (apps/web/src/audio/render.worker.ts):
  * the same engine and the same options, its samples and recordings read from the data folder, the
- * result a 24-bit WAV. So the file is the one that studio would have made. On a host with cores to
- * spare the render is split over threads of this process (`threads`): the same file to the byte.
+ * result a 24-bit WAV, or a 24-bit FLAC of the same samples (the same encoder as the studio's,
+ * @holo/music/flac-encode). So the file is the one that studio would have made. On a host with cores
+ * to spare the render is split over threads of this process (`threads`): the same file to the byte.
  *
  * A track's freeze is rendered here too: the track alone through its plugins (@holo/agent/edits
  * freezeCopy), from the song's start to where its tail falls silent, a 32-bit float WAV (the render
@@ -13,13 +14,14 @@
  * seconds}` (the file written where it was told to; a freeze's with its rate and channels) or
  * `{type: 'failed', id, error}`.
  */
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync, writeSync } from 'node:fs';
 import { availableParallelism, setPriority } from 'node:os';
 import { dirname, join } from 'node:path';
 import { freezeCopy, type StemsBy, stemSongs, trimSilence } from '@holo/agent/edits';
 import { encodeWav, type RenderCosts, type RenderSplit, renderSession } from '@holo/engine';
 import { dataFolderSource, renderThreads, renderWorkersFor } from '@holo/engine/node';
 import { ZipWriter } from '@holo/music';
+import { encodeFlacParts, type FlacTags } from '@holo/music/flac-encode';
 import type { Project } from '@holo/session';
 import { writeWav } from './audio-files.ts';
 import { threadsAllowed } from './host-bounce.ts';
@@ -34,10 +36,13 @@ interface Input {
   tail: number;
   /** Where the file is written. */
   part: string;
-  /** The song's stems, a WAV for each track in one ZIP, instead of its mix. */
+  /** The song's stems, a WAV (or FLAC) for each track in one ZIP, instead of its mix. */
   stems?: boolean;
   /** A stem for each stack and each track in no stack, instead of one a track. */
   stemsBy?: StemsBy;
+  /** A FLAC (each stem a FLAC in the ZIP) instead of a WAV, the same 24-bit samples, tagged with these (a stem titled by its name). */
+  format?: 'flac';
+  tags?: FlacTags;
   /** A track's freeze instead: rendered alone through its plugins (freezeCopy), written to `part` as a float WAV. */
   freeze?: { track: string };
 }
@@ -122,10 +127,25 @@ async function bounce(input: Input, line: (text: string) => void): Promise<numbe
     onProgress: line,
   });
   if (out.errors.length) throw new Error(`The engine stopped: ${out.errors[0]}`);
-  const wav = encodeWav(out.channels, out.sampleRate, 'pcm24');
   mkdirSync(dirname(input.part), { recursive: true });
-  writeFileSync(input.part, wav);
+  if (input.format === 'flac')
+    writeParts(input.part, encodeFlacParts(out.channels, out.sampleRate, flacOptions(input)));
+  else writeFileSync(input.part, encodeWav(out.channels, out.sampleRate, 'pcm24'));
   return (out.channels[0]?.length ?? 0) / out.sampleRate;
+}
+
+/** A FLAC's tags: the bounce's, a stem's titled by its name. */
+const flacOptions = (input: Input, title?: string) =>
+  input.tags ? { tags: { ...input.tags, ...(title === undefined ? {} : { title }) } } : {};
+
+/** A file written from its parts, one after another (a FLAC as it was encoded: never joined in memory). */
+function writeParts(path: string, parts: readonly Uint8Array[]): void {
+  const fd = openSync(path, 'w');
+  try {
+    for (const p of parts) for (let done = 0; done < p.length; ) done += writeSync(fd, p, done, p.length - done);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /**
@@ -136,7 +156,7 @@ async function bounce(input: Input, line: (text: string) => void): Promise<numbe
  * not kept, so the next bounce of the whole song is laid out as it was.
  */
 async function stems(input: Input, line: (text: string) => void): Promise<number> {
-  const list = stemSongs(input.project, input.stemsBy);
+  const list = stemSongs(input.project, input.stemsBy, input.format === 'flac' ? 'flac' : 'wav');
   if (!list.length) throw new Error('Nothing in the song would be heard: no track has anything to play');
   let split: RenderSplit | null = null;
   try {
@@ -162,7 +182,9 @@ async function stems(input: Input, line: (text: string) => void): Promise<number
         onProgress: (text) => line(`${said}: ${text}`),
       });
       if (out.errors.length) throw new Error(`The engine stopped on ${stem.name}: ${out.errors[0]}`);
-      zip.add(stem.file, encodeWav(out.channels, out.sampleRate, 'pcm24'));
+      if (input.format === 'flac')
+        zip.addParts(stem.file, encodeFlacParts(out.channels, out.sampleRate, flacOptions(input, stem.name)));
+      else zip.add(stem.file, encodeWav(out.channels, out.sampleRate, 'pcm24'));
       seconds = Math.max(seconds, (out.channels[0]?.length ?? 0) / out.sampleRate);
     }
   } finally {

@@ -97,6 +97,9 @@ importers:
       '@holo/host':
         specifier: workspace:*
         version: link:../../packages/host
+      '@holo/music':
+        specifier: workspace:*
+        version: link:../../packages/music
       '@holo/score':
         specifier: workspace:*
         version: link:../../packages/score

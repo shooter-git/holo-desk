@@ -1,16 +1,17 @@
 /**
  * Export stems: what the host would make of the open song, shown before it's asked (a file for each
  * track the mix is made of, how long and how big, and why they wouldn't add up to the mix), for the
- * whole song or its cycle.
+ * whole song or its cycle, as WAVs or FLACs.
  */
 
 import type { StemsBy } from '@holo/agent/edits';
 import { Package, TriangleAlert } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { BOUNCE_TAIL, bounceClock, exportStems, type StemsRange } from '../app/actions.ts';
+import { BOUNCE_TAIL, bounceClock, deviceBounceAs, exportStems, type StemsRange } from '../app/actions.ts';
 import { diskSize } from '../app/disk-size.ts';
 import { stemsPlan } from '../app/stems.ts';
 import { store, useApp } from '../app/store.ts';
+import { type BounceAs, formatWords } from '../audio/bounce-on.ts';
 import { Dialog } from './Dialogs.tsx';
 
 export function StemsDialog() {
@@ -18,7 +19,12 @@ export function StemsDialog() {
   const busy = useApp((s) => s.bouncing !== null);
   const [range, setRange] = useState<StemsRange>(() => (store.get().project?.cycle.on ? 'cycle' : 'song'));
   const [by, setBy] = useState<StemsBy>('tracks');
-  const plan = useMemo(() => (project ? stemsPlan(project, range, BOUNCE_TAIL, by) : null), [project, range, by]);
+  // (as this device bounces, to begin with: Settings › Audio › Bounce as)
+  const [format, setFormat] = useState<BounceAs>(deviceBounceAs);
+  const plan = useMemo(
+    () => (project ? stemsPlan(project, range, BOUNCE_TAIL, by, format) : null),
+    [project, range, by, format],
+  );
   if (!project || !plan) return null;
   const n = plan.stems.length;
   const color = (id: string | undefined) => project.tracks.find((t) => t.id === id)?.color;
@@ -39,7 +45,7 @@ export function StemsDialog() {
             title={busy ? 'A bounce is under way: export the stems when it’s done' : undefined}
             onClick={() => {
               store.set({ dialog: null });
-              void exportStems(plan.ofCycle ? 'cycle' : 'song', true, by);
+              void exportStems(plan.ofCycle ? 'cycle' : 'song', true, by, format);
             }}
           >
             <Package /> {n ? `Export ${n === 1 ? '1 stem' : `${n} stems`}` : 'Export stems'}
@@ -48,8 +54,8 @@ export function StemsDialog() {
       }
     >
       <p className="stems-what">
-        A 24-bit WAV for each track, with its own effects and its share of the buses it’s sent to, in one ZIP. The host
-        makes it and keeps it with the song’s bounces.
+        A {formatWords(format)} for each track, with its own effects and its share of the buses it’s sent to, in one
+        ZIP. The host makes it and keeps it with the song’s bounces.
       </p>
       {plan.cycle && (
         // biome-ignore lint/a11y/useSemanticElements: a pair of buttons, as the studio's other choices of two are
@@ -94,11 +100,33 @@ export function StemsDialog() {
           </button>
         </div>
       )}
+      {/* biome-ignore lint/a11y/useSemanticElements: a pair of buttons, as the studio's other choices of two are */}
+      <div className="seg stems-range" role="group" aria-label="Format">
+        <button
+          type="button"
+          className={`btn${format === 'wav' ? ' on' : ''}`}
+          aria-pressed={format === 'wav'}
+          title="24-bit WAVs: what every program reads"
+          onClick={() => setFormat('wav')}
+        >
+          WAV
+        </button>
+        <button
+          type="button"
+          className={`btn${format === 'flac' ? ' on' : ''}`}
+          aria-pressed={format === 'flac'}
+          title="24-bit FLACs: the very same samples in about half the room, a quiet stem in far less"
+          onClick={() => setFormat('flac')}
+        >
+          FLAC, about half the size
+        </button>
+      </div>
       {n ? (
         <>
           <div className="label stems-count">
             {n === 1 ? '1 stem' : `${n} stems`} · {bounceClock(plan.seconds)}
             {n > 1 ? ' each' : ''} · about {diskSize(plan.bytes)}
+            {plan.most !== null ? `, up to ${diskSize(plan.most)}` : ''}
           </div>
           <ol className="stems-list" aria-label="The files in the ZIP">
             {plan.stems.map((s) => (

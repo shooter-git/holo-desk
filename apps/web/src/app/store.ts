@@ -6,7 +6,7 @@
 import type { ClickSound, MonitorMode } from '@holo/engine';
 import type { DIVISIONS, MiddleC, Note, PitchSnap, Project } from '@holo/session';
 import { useSyncExternalStore } from 'react';
-import type { BounceOn } from '../audio/bounce-on.ts';
+import type { BounceAs, BounceOn } from '../audio/bounce-on.ts';
 import type { LatencyMode } from '../audio/engine.ts';
 import type { RateChoice } from '../audio/engine-rate.ts';
 import type { MidiStatus, PortInfo } from '../audio/midi.ts';
@@ -214,6 +214,8 @@ export interface AppState {
   rateChoice: RateChoice;
   /** Where this device's bounces are made (Settings › Audio): Automatic is the host on a phone or a tablet. */
   bounceOn: BounceOn;
+  /** What this device's bounces are written as (Settings › Audio): a WAV unless it chose FLAC. */
+  bounceAs: BounceAs;
   /** Where this device plays recordings from (Settings › Audio): memory, or the device's storage (stream-policy.ts). */
   streamFrom: StreamChoice;
   /** Low Latency Mode: nothing that delays the sound while you play. */
@@ -412,6 +414,7 @@ const initial: AppState = {
   latencyMode: 'lowest',
   rateChoice: 'auto',
   bounceOn: 'auto',
+  bounceAs: 'wav',
   streamFrom: 'auto',
   lowLatency: true,
   outputDevice: '',
@@ -485,6 +488,7 @@ const REMEMBER: (keyof AppState)[] = [
   'latencyMode',
   'rateChoice',
   'bounceOn',
+  'bounceAs',
   'streamFrom',
   'lowLatency',
   'outputDevice',

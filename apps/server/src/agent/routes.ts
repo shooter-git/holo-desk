@@ -705,7 +705,12 @@ export function agentRoutes(
     }
     if (kind === 'install-pack' && !pack) throw bad('install-pack names its pack');
     if (kind !== 'install-pack' && pack) throw bad('pack goes only with install-pack');
-    theJobs.permission(job, { kind, detail, ...(pack ? { pack } : {}) });
+    // a bounce's or the stems' files, when the agent was asked for one
+    const format = b.format ?? undefined;
+    if (format !== undefined && format !== 'wav' && format !== 'flac') throw bad('format is wav or flac');
+    if (format && kind !== 'bounce' && kind !== 'stems' && kind !== 'stems-stacks')
+      throw bad('format goes only with bounce, stems and stems-stacks');
+    theJobs.permission(job, { kind, detail, ...(pack ? { pack } : {}), ...(format ? { format } : {}) });
     return { ok: true };
   };
 

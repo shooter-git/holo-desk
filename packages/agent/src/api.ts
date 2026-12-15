@@ -687,7 +687,9 @@ export interface JobApi {
   /** POST …/progress: a line (≤ 200 characters) under the bar while the agent works. */
   progress(line: string): Promise<{ ok: boolean }>;
   /** POST …/permission: the job waits for the user's click when the turn ends. */
-  permission(body: { kind: PermissionKind; detail: string; pack?: string }): Promise<{ ok: boolean }>;
+  permission(body: { kind: PermissionKind; detail: string; pack?: string; format?: 'wav' | 'flac' }): Promise<{
+    ok: boolean;
+  }>;
   /** POST …/handoff: a brief (≤ 4000 characters) for the user's own harness. */
   handoff(brief: string): Promise<{ ok: boolean }>;
   /**

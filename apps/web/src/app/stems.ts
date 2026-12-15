@@ -3,7 +3,7 @@
  * long each is and how big the ZIP, and why they wouldn't add up to the mix (the Stems dialog
  * shows it; the agent's offer and the terminal say the same from the same functions).
  */
-import { type Stem, type StemsBy, stemSongs, stemWarnings } from '@holo/agent/edits';
+import { type Stem, type StemFormat, type StemsBy, stemSongs, stemWarnings } from '@holo/agent/edits';
 import { type Project, projectEnd, tickToBarBeat, tickToSeconds } from '@holo/session';
 
 export interface StemsPlan {
@@ -15,8 +15,10 @@ export interface StemsPlan {
   from: number;
   to: number;
   seconds: number;
-  /** About how big the ZIP is. */
+  /** About how big the ZIP is (FLACs: as music usually packs). */
   bytes: number;
+  /** How big it is at most: FLACs never take more than the WAVs would (null for WAVs: `bytes` is it). */
+  most: number | null;
   /** The cycle's bars, when it has a length: "bars 5–8" (null: only the whole song can be exported). */
   cycle: string | null;
   /** Whether it's the cycle these are of. */
@@ -35,15 +37,28 @@ function cycleBars(project: Project): string | null {
   return first === last ? `bar ${first}` : `bars ${first}–${last}`;
 }
 
-export function stemsPlan(project: Project, range: 'cycle' | 'song', tail: number, by: StemsBy = 'tracks'): StemsPlan {
+/**
+ * A FLAC of mixed music against its WAV, about: what one measured (a song 0.6, a stem silent for
+ * much of it far less). Only ever said as "about", beside the WAVs' size as the most it could be.
+ */
+export const FLAC_RATIO = 0.6;
+
+export function stemsPlan(
+  project: Project,
+  range: 'cycle' | 'song',
+  tail: number,
+  by: StemsBy = 'tracks',
+  format: StemFormat = 'wav',
+): StemsPlan {
   const cycle = cycleBars(project);
   const ofCycle = range === 'cycle' && cycle !== null;
   const from = ofCycle ? project.cycle.start : 0;
   const to = ofCycle ? project.cycle.end : projectEnd(project);
-  const stems = stemSongs(project, by);
+  const stems = stemSongs(project, by, format);
   const seconds = Math.max(0, tickToSeconds(project.tempo, to) - tickToSeconds(project.tempo, from)) + tail;
   // 24 bits, two channels, and a WAV's header and a ZIP's two records for each
   const each = Math.round(seconds * (project.sampleRate ?? 48000)) * 6 + 44 + 120;
+  const wavs = stems.length * each;
   return {
     stems,
     left: project.tracks.length - new Set(stems.flatMap((s) => s.tracks)).size,
@@ -51,7 +66,8 @@ export function stemsPlan(project: Project, range: 'cycle' | 'song', tail: numbe
     from,
     to,
     seconds,
-    bytes: stems.length * each,
+    bytes: format === 'flac' ? Math.round(wavs * FLAC_RATIO) : wavs,
+    most: format === 'flac' ? wavs : null,
     cycle,
     ofCycle,
     stacks: (project.stacks?.length ?? 0) > 0,

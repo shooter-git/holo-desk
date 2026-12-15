@@ -79,19 +79,23 @@ function stemGroups(project: Project, by: StemsBy): { name: string; tracks: Trac
   return out;
 }
 
+/** The kind of file a stem is: a 24-bit WAV (or float, from the terminal), or a 24-bit FLAC. */
+export type StemFormat = 'wav' | 'flac';
+
 /**
  * The song's stems, in the song's order: one for each track the mix is made of, or (`by` stacks)
- * one for each stack, its tracks together, and one for each track in no stack.
+ * one for each stack, its tracks together, and one for each track in no stack. Their files end
+ * `.wav`, or `.flac` for FLAC.
  */
-export function stemSongs(project: Project, by: StemsBy = 'tracks'): Stem[] {
+export function stemSongs(project: Project, by: StemsBy = 'tracks', format: StemFormat = 'wav'): Stem[] {
   const groups = stemGroups(project, by);
   const width = Math.max(2, String(groups.length).length);
   const taken = new Set<string>();
   return groups.map((group, i) => {
-    let file = `${String(i + 1).padStart(width, '0')} ${fileName(group.name)}.wav`;
+    let file = `${String(i + 1).padStart(width, '0')} ${fileName(group.name)}.${format}`;
     // (two of one name: the number tells them apart already, but never two files of one name)
     for (let n = 2; taken.has(file.toLowerCase()); n++)
-      file = `${String(i + 1).padStart(width, '0')} ${fileName(group.name)} ${n}.wav`;
+      file = `${String(i + 1).padStart(width, '0')} ${fileName(group.name)} ${n}.${format}`;
     taken.add(file.toLowerCase());
     const mine = new Set(group.tracks.map((t) => t.id));
     const heard = listenedTo(project, group.tracks);

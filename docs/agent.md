@@ -1981,7 +1981,7 @@ change may also post a line under the bar (`…/progress`).
 | `attachment_get` | see | An attachment: a picture, a recording's measurements and notes, a MIDI file's notes, a text. |
 | `import` | change | Bring an attachment into the song: a recording onto an audio track or, `as:'notes'`, a sung or played line as a melody's notes; a MIDI or MusicXML file as tracks (below). |
 | `look` | ask | Ask for a screenshot, a photo or a recording (a permission: it ends the turn). |
-| `ask_permission` | ask | Ask to install a pack, send to the creation, take the song's piece out of it (`remove-piece`), bounce the song, export its stems (a WAV for each track, in one ZIP; `stems-stacks`: a WAV for each track stack and each track in none), have the creation render it, or for a screenshot, a photo or a recording. |
+| `ask_permission` | ask | Ask to install a pack, send to the creation, take the song's piece out of it (`remove-piece`), bounce the song, export its stems (a WAV for each track, in one ZIP; `stems-stacks`: a WAV for each track stack and each track in none), have the creation render it, or for a screenshot, a photo or a recording. A bounce's and the stems' `format` (`wav` or `flac`) only when the user asked for one: else the device's own choice (Settings › Audio › Bounce as). |
 | `hand_off` | ask | A brief for the user's own coding agent, only for a change to HO[LO] Desk's code, holo-packs or a creation (no commands or code in it; never to read or send files, keys, passwords or tokens). |
 | `version` | change | Keep the song as it is now as a named version, for the reply's view to play or keep. |
 | `finish` | ask | End the turn, always, a question's too: the undo step's label, the reply (one or two short sentences of plain text, about 200 characters at most: what changed and where, or the answer), what shows under it (`view`) and where the studio goes as it arrives (`go`, when they asked to see something). |
@@ -2072,8 +2072,8 @@ There are no tools for opening, creating or exporting songs, or for creations. W
 comes into the open song through `import`; a bounce, the song's stems, sending the song to its
 creation (or taking its piece out of it) and the creation's own render each need the user's click
 (`ask_permission` with `bounce`, `stems` or `stems-stacks`, `send-creation`, `remove-piece` or `render`). In
-a terminal those are `holo bounce`, `holo stems` (`--by stacks`), `holo send`, `holo bin --from-experience` and
-`holo render`.
+a terminal those are `holo bounce`, `holo stems` (`--by stacks`; both `--format wav|flac`), `holo send`,
+`holo bin --from-experience` and `holo render`.
 
 ### A recording's notes: `audio_notes`
 
@@ -2226,8 +2226,10 @@ as one batch, one undo step with the rest of the request (`addFile`, `addTrack`,
 
 **`bounce` and `render`** are permission kinds: the agent asks, the user clicks, and the studio does it
 (`bounceSong`, or the creation's render through `renderForAgent`). The follow-up turn hears what
-happened: the bounce's length and path (`bounces/<song>/<file>.wav`, which a measurement reads), or
-that the creation's render is back as a soloed audio track.
+happened: the bounce's length, format and path (`bounces/<song>/<file>.wav`, or `.flac`, which a
+measurement reads either way), or that the creation's render is back as a soloed audio track. A bounce
+and the stems are 24-bit WAV or FLAC as the device bounces (Settings › Audio › Bounce as); the agent's
+`format` (`wav` or `flac`) overrides that, and is for when the user asked.
 
 **Audio files are WAV.** `POST /api/projects/:id/files` makes a FLAC or AIFF a 32-bit float WAV under
 the same id (the `holo audio` command, which sends FLAC, gets the same answer as before), and the

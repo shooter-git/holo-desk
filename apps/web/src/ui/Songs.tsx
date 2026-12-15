@@ -607,7 +607,7 @@ function OpenSong({
       <button
         type="button"
         className="btn"
-        title="Bounce it to a WAV, make its stems, or save it as a song file, MIDI or a score; and the bounces it keeps on the host"
+        title="Bounce it to a WAV or FLAC, make its stems, or save it as a song file, MIDI or a score; and the bounces it keeps on the host"
         onClick={onExport}
       >
         <Share /> Export
@@ -711,15 +711,17 @@ export function ExportSheet({
   when: (iso: string) => string;
   onClose: () => void;
 }) {
+  // (as this device bounces: Settings › Audio › Bounce as)
+  const flac = useApp((s) => s.bounceAs) === 'flac';
   return (
     <SongsSheet label="Export" title={title} onClose={onClose}>
       <div className="label">Audio</div>
       <div className="list boxed">
         <SheetAction
           icon={<AudioLines aria-hidden="true" />}
-          name="Bounce to WAV"
-          line="24-bit: the whole song, or the cycle when it’s on"
-          title="Render the song (or the cycle) to a 24-bit WAV (Ctrl B)"
+          name={flac ? 'Bounce to FLAC' : 'Bounce to WAV'}
+          line={`24-bit${flac ? ' FLAC' : ''}: the whole song, or the cycle when it’s on`}
+          title={`Render the song (or the cycle) to a 24-bit ${flac ? 'FLAC' : 'WAV'} (Ctrl B)`}
           onClick={() => {
             store.set({ dialog: null });
             void bounceSong(true);
@@ -728,7 +730,7 @@ export function ExportSheet({
         <SheetAction
           icon={<Package aria-hidden="true" />}
           name="Stems"
-          line="A WAV for each track, in one ZIP, made on the host"
+          line={`A ${flac ? 'FLAC' : 'WAV'} for each track, in one ZIP, made on the host`}
           more
           onClick={() => store.set({ dialog: 'stems' })}
         />
@@ -799,7 +801,8 @@ function KeptBounces({
       <div className="list boxed" role="group" aria-label="Bounces kept on the host">
         {visible.map((b) => {
           const made = b.made ? when(new Date(b.made).toISOString()) : '';
-          const size = [b.seconds === null ? '' : bounceClock(b.seconds), diskSize(b.bytes)]
+          // (a FLAC is said: a WAV is what a bounce has always been)
+          const size = [b.seconds === null ? '' : bounceClock(b.seconds), diskSize(b.bytes), b.flac ? 'FLAC' : '']
             .filter(Boolean)
             .join(' · ');
           const details = [made, size].filter(Boolean).join(' · ');

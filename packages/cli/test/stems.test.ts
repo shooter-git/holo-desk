@@ -113,6 +113,18 @@ describe('holo stems', () => {
     expect(said[0]).toBe('1 stem of "Terminal": 01 Band.wav');
   });
 
+  it('asks for FLACs when told, and names them so; a WAV is asked for by saying nothing', async () => {
+    const said: string[] = [];
+    const flac = host([done]);
+    const quiet = { base: '', whole: true, progress: () => {}, every: 0 };
+    await hostStems({ ...quiet, call: flac.call, project: song(), format: 'flac', log: (t) => said.push(t) });
+    expect(flac.asked[0]?.body?.format).toBe('flac');
+    expect(said[0]).toBe('2 stems of "Terminal": 01 Keys.flac, 02 Bass.flac');
+    const wav = host([done]);
+    await hostStems({ ...quiet, call: wav.call, project: song(), format: 'wav', log: () => {} });
+    expect(wav.asked[0]?.body).not.toHaveProperty('format');
+  });
+
   it('says why when the host couldn’t make them, and asks for none of a song with nothing to hear', async () => {
     const quiet = { log: () => {}, progress: () => {}, every: 0, base: '', whole: false };
     const failed = host([{ state: 'failed', line: '', error: 'The host ran out of memory', file: null }]);
@@ -164,5 +176,12 @@ describe('holo render-audio --stems', () => {
     const zip = new ZipFile(bytesAccess(new Uint8Array(readFileSync(out))));
     expect(zip.names()).toEqual(['01 Keys.wav', '02 Bass.wav']);
     expect(new TextDecoder().decode(zip.read('01 Keys.wav'))).toBe('Keys:Keys');
+    // FLACs, named so (what each is, its render says)
+    const flacs = join(scratch(), 'Flacs.zip');
+    await renderStems({ project: song(), out: flacs, format: 'flac', render, log: () => {} });
+    expect(new ZipFile(bytesAccess(new Uint8Array(readFileSync(flacs)))).names()).toEqual([
+      '01 Keys.flac',
+      '02 Bass.flac',
+    ]);
   });
 });

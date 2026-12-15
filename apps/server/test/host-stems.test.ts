@@ -1,11 +1,12 @@
-/** A song's stems, made on the host: a ZIP of a WAV for each track, which add up to the mix. */
+/** A song's stems, made on the host: a ZIP of a WAV (or FLAC) for each track, which add up to the mix. */
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { stemSongs } from '@holo/agent/edits';
 import { decodeWav, encodeWav, renderSession } from '@holo/engine';
 import { dataFolderSource } from '@holo/engine/node';
-import { bytesAccess, ZipFile } from '@holo/music';
+import { bytesAccess, decodeFlac, ZipFile } from '@holo/music';
+import { encodeFlacParts, type FlacTags } from '@holo/music/flac-encode';
 import {
   newBus,
   newPlugin,
@@ -354,6 +355,67 @@ describe('stems asked of the host', () => {
       await app.close();
     }
   }, 60_000);
+
+  it('as FLACs, are each track’s render to the byte, titled by its track, and a song quiet in places takes under half the room', async () => {
+    const dataDir = scratch();
+    // eight bars, each part playing two of them: each stem silent for most of the song
+    const s = song();
+    s.tracks = s.tracks.slice(0, 3);
+    for (const [i, t] of s.tracks.entries())
+      for (const r of t.regions) {
+        r.start = i * 2 * BAR;
+        for (const n of r.notes) n.d = BAR / 4;
+      }
+    const { app, services } = await buildApp(config(dataDir));
+    try {
+      const made = await app.inject({ method: 'POST', url: '/api/projects', payload: { doc: s } });
+      const id = (made.json() as { id: string }).id;
+      const doc = { ...s, id };
+      await app.inject({ method: 'PUT', url: `/api/projects/${id}/details`, payload: { artist: 'Ünder Glass' } });
+      const make = async (format?: 'flac') => {
+        const res = await app.inject({
+          method: 'POST',
+          url: `/api/projects/${id}/bounces/host`,
+          payload: { doc, from: 0, to: BAR * 8, tail: 2, stems: true, ...(format ? { format } : {}) },
+        });
+        expect(res.statusCode).toBe(202);
+        const job = (res.json() as { id: string }).id;
+        await vi.waitFor(
+          async () => {
+            const j = (await app.inject({ method: 'GET', url: `/api/bounce-jobs/${job}` })).json();
+            expect(j.error).toBeNull();
+            expect(j.state).toBe('done');
+          },
+          { timeout: 120_000, interval: 100 },
+        );
+        const done = services.bounces.get(job);
+        expect(done?.file).toMatch(/ Stems \(stems\)\.zip$/);
+        return (await app.inject({ method: 'GET', url: done?.url ?? '' })).rawPayload;
+      };
+      const wavs = await make();
+      const flacs = await make('flac');
+      const zip = new ZipFile(bytesAccess(new Uint8Array(flacs)));
+      expect(zip.names()).toEqual(['01 Keys.flac', '02 Bass.flac', '03 Lead.flac']);
+      const version = (await app.inject({ method: 'GET', url: '/api/health' })).json().version;
+      for (const stem of stemSongs(doc as Project, 'tracks', 'flac')) {
+        const out = await renderSession(stem.song, dataFolderSource(dataDir, id), {
+          sampleRate: 48000,
+          from: 0,
+          to: BAR * 8,
+          tail: 2,
+          finish: false,
+        });
+        const tags: FlacTags = { title: stem.name, artist: 'Ünder Glass', encoder: `HO[LO] Desk ${version}` };
+        const own = Buffer.concat(encodeFlacParts(out.channels, 48000, { tags }));
+        expect(Buffer.from(zip.read(stem.file)).equals(own), stem.file).toBe(true);
+        expect(decodeFlac(zip.read(stem.file)).bits).toBe(24);
+      }
+      // the same stems as WAVs are more than twice the room
+      expect(flacs.length).toBeLessThan(wavs.length / 2);
+    } finally {
+      await app.close();
+    }
+  }, 180_000);
 
   it('are refused for a song with nothing to hear', async () => {
     const dataDir = scratch();

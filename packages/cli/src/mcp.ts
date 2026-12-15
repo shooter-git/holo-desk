@@ -492,7 +492,7 @@ export function holoMcp(o: McpOptions): HoloMcp {
   const stems = own({
     name: 'stems',
     kind: 'play',
-    summary: `The song's stems: a 24-bit WAV for each track the mix is made of ("by": "stacks": one for each stack, its tracks together, and each track in none), in one ZIP the host makes and keeps with the song's bounces (the cycle when it's on, unless "whole"). Rendered on the host, without the song's finish; no studio need be open.${o.creation ? ` "out" saves the ZIP in ${o.creation.title}'s folder too (a path ending .zip, inside it).` : ''} It takes a while: when it answers that it's still going, call it again with the same arguments.`,
+    summary: `The song's stems: a 24-bit WAV for each track the mix is made of ("by": "stacks": one for each stack, its tracks together, and each track in none; "format": "flac" for FLACs, the same samples in about half the room, only when the user asks), in one ZIP the host makes and keeps with the song's bounces (the cycle when it's on, unless "whole"). Rendered on the host, without the song's finish; no studio need be open.${o.creation ? ` "out" saves the ZIP in ${o.creation.title}'s folder too (a path ending .zip, inside it).` : ''} It takes a while: when it answers that it's still going, call it again with the same arguments.`,
     args: [
       {
         name: 'by',
@@ -502,6 +502,13 @@ export function holoMcp(o: McpOptions): HoloMcp {
         default: 'tracks',
       },
       { name: 'whole', type: 'boolean', describe: 'The whole song, even while the cycle is on', default: false },
+      {
+        name: 'format',
+        type: 'enum',
+        values: ['wav', 'flac'],
+        describe: 'Each stem a 24-bit WAV, or a FLAC of the same samples',
+        default: 'wav',
+      },
       ...(o.creation
         ? [{ name: 'out', type: 'string' as const, describe: 'Where to save the ZIP too, e.g. "music/stems.zip"' }]
         : []),
@@ -509,6 +516,7 @@ export function holoMcp(o: McpOptions): HoloMcp {
     async call(call) {
       const { args } = call;
       const by = args.by === 'stacks' ? 'stacks' : 'tracks';
+      const format = args.format === 'flac' ? 'flac' : 'wav';
       let out: string | undefined;
       if (typeof args.out === 'string' && args.out.trim()) {
         if (!/\.zip$/i.test(args.out)) throw new ToolError('"out" is a file ending .zip');
@@ -524,6 +532,7 @@ export function holoMcp(o: McpOptions): HoloMcp {
         project,
         whole: args.whole === true,
         by: by as 'tracks' | 'stacks',
+        format: format as 'wav' | 'flac',
         ...(out !== undefined ? { out } : {}),
         log: (line: string) => lines.push(line),
         progress: (line: string) => {
@@ -532,11 +541,11 @@ export function holoMcp(o: McpOptions): HoloMcp {
         ...(o.every !== undefined ? { every: o.every } : {}),
       };
       try {
-        announce(project, (line) => lines.push(line), by);
+        announce(project, (line) => lines.push(line), by, format);
       } catch (err) {
         throw new ToolError(err instanceof Error ? err.message : String(err));
       }
-      const key = JSON.stringify([row.id, project.revision, by, asked.whole]);
+      const key = JSON.stringify([row.id, project.revision, by, asked.whole, format]);
       let job = stemJobs.get(key);
       if (!job) {
         job = await startStems(asked);

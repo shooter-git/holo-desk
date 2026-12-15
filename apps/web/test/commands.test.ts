@@ -85,6 +85,12 @@ describe('the bar’s commands', () => {
     // a word it's also known by, and its group, find it as well, after what its title names
     expect(titles('export', s)).toContain('Bounce to a WAV file');
     expect(titles('save', s)[0]).toBe('Save now');
+    // as this device bounces (Settings › Audio › Bounce as)
+    const flac = studio({ project, selectedRegions: [region], bounceAs: 'flac' });
+    expect(titles('bounce', flac)[0]).toBe('Bounce to a FLAC file');
+    expect(titles('stems', flac)).toContain('Export stems (a FLAC for each track)');
+    project.cycle.on = true;
+    expect(titles('bounce', flac)[0]).toBe('Bounce the cycle to a FLAC file');
   });
 
   it('lists at most eight rows, and offers to find what was typed in the Library last', () => {

@@ -440,12 +440,13 @@ In the studio, live
   holo open SONG_ID | holo new "Title"
 
 Files and creations
-  holo bounce                         render the song (or the cycle) to a WAV, kept with the song on the host
-  holo stems [--whole] [--by stacks] [--out FILE.zip]
-                                      the song's stems: a 24-bit WAV for each track the mix is made of, in one
-                                      ZIP the host makes and keeps with the song's bounces (the cycle when it's
-                                      on, unless --whole; --out saves the ZIP here too; --by stacks: a file for each
-                                      stack, its tracks together, and each track in none). No studio need be open
+  holo bounce [--format wav|flac]     render the song (or the cycle) to a 24-bit WAV or FLAC, kept with the song
+                                      on the host (as the studio's Settings › Audio › Bounce as says, unless told)
+  holo stems [--whole] [--by stacks] [--format wav|flac] [--out FILE.zip]
+                                      the song's stems: a 24-bit WAV (or FLAC) for each track the mix is made of,
+                                      in one ZIP the host makes and keeps with the song's bounces (the cycle when
+                                      it's on, unless --whole; --out saves the ZIP here too; --by stacks: a file for
+                                      each stack, its tracks together, and each track in none). No studio need be open
   holo import-song FILE.holo | holo export-song [FILE.holo]   the song as one file, its recordings and what it
                                       plays of your own packs with it: to open on another computer (an import is
                                       always a new song; HO[LO]'s packs it plays are installed there as ever)
@@ -500,13 +501,14 @@ Files and creations
   holo voice --record [--seconds N] [the same]
                                       the take recorded in the open studio first (its bar records until Stop
                                       there, or N seconds), then split here
-  holo render-audio [--session FILE] [--out FILE.wav] [--rate 44100] [--format float|24] [--from 9 --to 17]
+  holo render-audio [--session FILE] [--out FILE.wav] [--rate 44100] [--format float|24|flac] [--from 9 --to 17]
                     [--no-finish] [--no-loop] [--all-samples] [--stems [--by stacks] --out DIR|FILE.zip]
                                       the song rendered headless by HO[LO]'s engine, exactly as the studio
-                                      bounces it (the open song, --song ID, or a session file); --all-samples
-                                      loads every sample of its instruments, not only those it can sound
-                                      (the same file, slower); --stems renders a 24-bit WAV for each track
-                                      instead (without the song's finish), into a folder or a ZIP
+                                      bounces it (the open song, --song ID, or a session file): a 32-bit float
+                                      WAV, a 24-bit one (24), or a 24-bit FLAC of the same samples (flac);
+                                      --all-samples loads every sample of its instruments, not only those it can
+                                      sound (the same file, slower); --stems renders a 24-bit WAV (or FLAC) for
+                                      each track instead (without the song's finish), into a folder or a ZIP
 
 Experiences (a new project whose music is made here and built by the project itself)
   holo init [--private] [DIR] [--name N] [--title T] [--out assets/music] [--format wav24|wav] [--ref REF]
@@ -1493,10 +1495,13 @@ async function main(): Promise<void> {
     }
 
     case 'bounce': {
+      // (as the studio bounces, Settings › Audio › Bounce as, unless told)
+      const format = flag('format');
+      if (format !== undefined && format !== 'wav' && format !== 'flac') throw new Error('--format is wav or flac');
       console.log('Bouncing in the studio…');
       const r = await call<{ ok: boolean; error?: string; path?: string; url?: string; seconds?: number }>(
         '/api/live/bounce',
-        { method: 'POST' },
+        { method: 'POST', ...(format ? { body: JSON.stringify({ format }) } : {}) },
       );
       if (!r.ok) throw new Error(r.error ?? 'The bounce failed');
       console.log(`Bounced ${r.seconds ? `${r.seconds.toFixed(1)} s` : ''} to ${r.path} on the host (${BASE}${r.url})`);
@@ -1506,12 +1511,15 @@ async function main(): Promise<void> {
     case 'stems': {
       const { hostStems } = await import('./stems.ts');
       const out = flag('out');
+      const format = flag('format');
+      if (format !== undefined && format !== 'wav' && format !== 'flac') throw new Error('--format is wav or flac');
       await hostStems({
         base: BASE,
         call,
         project: await song(),
         whole: has('whole'),
         ...(flag('by') === 'stacks' ? { by: 'stacks' as const } : {}),
+        ...(format === 'flac' ? { format: 'flac' as const } : {}),
         ...(out !== undefined ? { out } : {}),
         log: console.log,
         progress: (text) => process.stderr.write(text ? `\r${text.padEnd(60)}` : `\r${''.padEnd(60)}\r`),
@@ -1604,6 +1612,11 @@ async function main(): Promise<void> {
 
     case 'render-audio': {
       const { renderSession, encodeWav } = await import('@holo/engine');
+      // float (32-bit float WAV), 24 (24-bit WAV) or flac (24-bit FLAC: the same samples as 24)
+      const format = flag('format');
+      if (format !== undefined && format !== 'float' && format !== '24' && format !== 'flac')
+        throw new Error('--format is float, 24 or flac');
+      const { encodeFlac } = await import('@holo/music/flac-encode');
       const { dataFolderSource } = await import('@holo/engine/node');
       const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
       const dataDir = resolve(repo, process.env.HOLO_DATA_DIR ?? './data');
@@ -1627,6 +1640,7 @@ async function main(): Promise<void> {
           project,
           out: to,
           ...(flag('by') === 'stacks' ? { by: 'stacks' as const } : {}),
+          ...(format === 'flac' ? { format: 'flac' as const } : {}),
           ...(range.from !== undefined ? { from: range.from } : {}),
           ...(range.to !== undefined ? { to: range.to } : {}),
           log: console.log,
@@ -1642,7 +1656,8 @@ async function main(): Promise<void> {
             });
             process.stderr.write('\n');
             if (made.errors.length) throw new Error(`The engine stopped: ${made.errors[0]}`);
-            return encodeWav(made.channels, rate, flag('format') === 'float' ? 'float32' : 'pcm24');
+            if (format === 'flac') return encodeFlac(made.channels, rate, { tags: { title: name } });
+            return encodeWav(made.channels, rate, format === 'float' ? 'float32' : 'pcm24');
           },
         });
         console.log(`(${((Date.now() - started) / 1000).toFixed(1)} s)`);
@@ -1659,8 +1674,18 @@ async function main(): Promise<void> {
       });
       process.stderr.write('\n');
       if (out.errors.length) throw new Error(`The engine stopped: ${out.errors[0]}`);
-      const file = resolve(String(flag('out') ?? `${project.title.replace(/[^\w\- ]+/g, '').trim() || 'song'}.wav`));
-      writeFileSync(file, encodeWav(out.channels, rate, flag('format') === '24' ? 'pcm24' : 'float32'));
+      const file = resolve(
+        String(
+          flag('out') ??
+            `${project.title.replace(/[^\w\- ]+/g, '').trim() || 'song'}.${format === 'flac' ? 'flac' : 'wav'}`,
+        ),
+      );
+      writeFileSync(
+        file,
+        format === 'flac'
+          ? encodeFlac(out.channels, rate, { tags: { title: project.title } })
+          : encodeWav(out.channels, rate, format === '24' ? 'pcm24' : 'float32'),
+      );
       const seconds = (out.channels[0]?.length ?? 0) / rate;
       console.log(
         `Rendered ${seconds.toFixed(1)} s at ${rate} Hz in ${((Date.now() - started) / 1000).toFixed(1)} s: ${file}`,

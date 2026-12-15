@@ -64,6 +64,17 @@ describe('the terminal has what the in-app agent has', () => {
     expect(stale).toEqual([]);
   });
 
+  it('bounces and exports stems in the formats the agent can ask the studio for', () => {
+    const values = toolNamed('ask_permission')?.args.find((a) => a.name === 'format')?.values;
+    expect(values).toEqual(['wav', 'flac']);
+    expect(main).toContain('holo bounce [--format wav|flac]');
+    expect(main).toContain('holo stems [--whole] [--by stacks] [--format wav|flac]');
+    expect(main).toContain('[--format float|24|flac]');
+    // (--format takes a value: never one of the switches)
+    const switches = main.slice(main.indexOf('const SWITCHES'), main.indexOf(']);', main.indexOf('const SWITCHES')));
+    expect(switches).not.toContain("'format'");
+  });
+
   it('keeps the asking tools to the conversation', () => {
     for (const tool of TOOLS.filter((t) => t.kind === 'ask'))
       expect('conversation' in (TOOL_PARITY[tool.name] ?? {}), tool.name).toBe(true);

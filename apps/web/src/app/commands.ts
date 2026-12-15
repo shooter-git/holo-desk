@@ -76,6 +76,8 @@ export type BarState = Pick<
   moreTracks?: string[];
   /** Tracks being frozen on the host now, by id (a studio's bar passes it; nothing is, where it's left out). */
   freezing?: AppState['freezing'];
+  /** What this device's bounces are written as (a WAV, where it's left out). */
+  bounceAs?: AppState['bounceAs'];
 };
 
 /** What the commands do: the studio's own actions (actions.ts, and the store's toggles as keys.ts sets them). */
@@ -649,7 +651,7 @@ export function commandTable(s: BarState, act: Actions): Command[] {
     { id: 'save', title: 'Save now', group: 'Project', keys: 'Ctrl S', available: song, run: act.save },
     {
       id: 'bounce',
-      title: p?.cycle.on ? 'Bounce the cycle to a WAV file' : 'Bounce to a WAV file',
+      title: `Bounce ${p?.cycle.on ? 'the cycle ' : ''}to a ${s.bounceAs === 'flac' ? 'FLAC' : 'WAV'} file`,
       group: 'Project',
       keys: 'Ctrl B',
       also: 'export render mixdown audio',
@@ -658,7 +660,7 @@ export function commandTable(s: BarState, act: Actions): Command[] {
     },
     {
       id: 'stems',
-      title: 'Export stems (a WAV for each track)',
+      title: `Export stems (a ${s.bounceAs === 'flac' ? 'FLAC' : 'WAV'} for each track)`,
       group: 'Project',
       also: 'bounce render tracks zip multitrack',
       available: (x) => x.project !== null && !x.bouncing,

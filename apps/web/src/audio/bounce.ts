@@ -1,9 +1,10 @@
 /**
- * Bouncing: the song rendered to a WAV file by the same engine that plays it live, with the same
- * samples, instruments, plugins, automation and mix, as fast as the computer allows. It runs the
+ * Bouncing: the song rendered to a WAV or FLAC file by the same engine that plays it live, with the
+ * same samples, instruments, plugins, automation and mix, as fast as the computer allows. It runs the
  * shared renderer (@holo/engine) in a worker, so a bounce is exactly what a headless render of the
- * same song gives.
+ * same song gives; a FLAC is encoded there too, by the host's own encoder (@holo/music/flac-encode).
  */
+import type { FlacTags } from '@holo/music/flac-encode';
 import { type Project, tickToSeconds } from '@holo/session';
 import { packImpulses } from './pack-files.ts';
 import RenderWorker from './render.worker.ts?worker';
@@ -15,17 +16,21 @@ export interface BounceOptions {
   /** Seconds after the end for reverb and ringing notes. */
   tail: number;
   sampleRate?: number;
-  format?: 'pcm24' | 'float32';
+  /** A 24-bit WAV (the default), a 32-bit float one, or a 24-bit FLAC of the 24-bit WAV's samples. */
+  format?: 'pcm24' | 'float32' | 'flac';
+  /** A FLAC's tags. */
+  tags?: FlacTags;
   onProgress?: (text: string) => void;
 }
 
-export function bounce(project: Project, opts: BounceOptions): Promise<{ wav: Blob; seconds: number }> {
+/** The file a bounce makes (`file`, a WAV or a FLAC as asked), and how long it is. */
+export function bounce(project: Project, opts: BounceOptions): Promise<{ file: Blob; seconds: number }> {
   const worker = new RenderWorker();
   return new Promise((resolve, reject) => {
     worker.onmessage = (
       e: MessageEvent<
         | { type: 'progress'; text: string }
-        | { type: 'done'; wav: Uint8Array; seconds: number; errors: string[] }
+        | { type: 'done'; parts: Uint8Array[]; seconds: number; errors: string[] }
         | { type: 'failed'; message: string }
       >,
     ) => {
@@ -35,7 +40,11 @@ export function bounce(project: Project, opts: BounceOptions): Promise<{ wav: Bl
         worker.terminate();
         if (m.type === 'failed') reject(new Error(m.message));
         else if (m.errors.length) reject(new Error(`The engine stopped: ${m.errors[0]}`));
-        else resolve({ wav: new Blob([m.wav as BlobPart], { type: 'audio/wav' }), seconds: m.seconds });
+        else
+          resolve({
+            file: new Blob(m.parts as BlobPart[], { type: opts.format === 'flac' ? 'audio/flac' : 'audio/wav' }),
+            seconds: m.seconds,
+          });
       }
     };
     worker.onerror = (err) => {
@@ -49,6 +58,7 @@ export function bounce(project: Project, opts: BounceOptions): Promise<{ wav: Bl
       to: opts.to,
       tail: opts.tail,
       format: opts.format ?? 'pcm24',
+      ...(opts.tags ? { tags: opts.tags } : {}),
       // each pack's spaces' sha256, as the library lists them
       ...packImpulses(),
     });

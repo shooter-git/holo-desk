@@ -19,10 +19,11 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { decodeWav } from '@holo/engine';
 import {
   audioFolder,
+  BUILD_FORMATS,
   DEFAULT_BUILD,
+  decodeBuilt,
   describeDistance,
   distance,
   type Experience,
@@ -46,6 +47,7 @@ import {
 } from '@holo/music';
 import { PACKS, type Pin, RENDERER } from '@holo/music/pin';
 import { parseProject } from '@holo/session';
+import { pinReads } from './pin-reads.ts';
 import {
   commitMusic,
   ignorePrivate,
@@ -87,6 +89,11 @@ function unpinnedNote(pin: Pin, log: Log): void {
       `  not pinned: ${pin.unpinned.join(', ')} (packs of your own, or newer than this engine): ` +
         `a song that plays one says so when it's built`,
     );
+}
+
+/** A piece's built music in a build folder: its FLAC or its WAV (null: neither). */
+function builtFile(dir: string, piece: string): string | null {
+  return [`${piece}.flac`, `${piece}.wav`].map((f) => join(dir, f)).find((f) => existsSync(f)) ?? null;
 }
 
 /** The studio's "Hear it as…": the experience renders the song with its own pinned engine. */
@@ -211,8 +218,9 @@ export async function init(repo: string, dir: string, opts: InitOptions, log: Lo
   }
   const name = opts.name ?? slug(basename(root));
   if (!NAME.test(name)) throw new Error(`"${name}" can't be a name: lower case letters, digits, - and _ (--name)`);
-  const format = (opts.format ?? DEFAULT_BUILD.format) as 'wav' | 'wav24';
-  if (format !== 'wav' && format !== 'wav24') throw new Error('--format is wav (32-bit float) or wav24 (24-bit PCM)');
+  const format = (opts.format ?? DEFAULT_BUILD.format) as (typeof BUILD_FORMATS)[number];
+  if (!BUILD_FORMATS.includes(format))
+    throw new Error('--format is wav (32-bit float), wav24 (24-bit PCM) or flac24 (24-bit FLAC)');
   const pinWith = pinnerFor(repo, opts.ref);
   mkdirSync(root, { recursive: true });
   const sessions = opts.sessions ?? 'music/sessions';
@@ -315,6 +323,12 @@ export async function updateEngine(
         `${manifest.title} is pinned to a newer engine (${engineLabel(was)}) than this HO[LO]'s (${engineLabel(next)}): ` +
           'update HO[LO] instead, or pass --older to go back to it on purpose',
       );
+    // an engine from before FLAC builds would refuse the build once it's in place: said before anything moves
+    if (manifest.build?.format === 'flac24' && !pinReads(join(scratch, 'pin', RENDERER)).has('flac24'))
+      throw new Error(
+        `${manifest.title} builds FLAC ("flac24"), which engine ${engineLabel(next)} doesn't make (it's older than that): ` +
+          'pin a newer one, or set its build\'s "format" to "wav24" first',
+      );
     const oldFile = join(root, was.file);
     const intact = existsSync(oldFile) && sha256(readFileSync(oldFile)) === was.sha256;
     const into = join(root, pinDir);
@@ -362,7 +376,8 @@ export async function updateEngine(
       const out = join(scratch, 'before', `${s.piece}.wav`);
       mkdirSync(join(scratch, 'before'), { recursive: true });
       const built = state?.songs[s.piece];
-      const file = old ? join(old.out, `${s.piece}.wav`) : '';
+      // (as it was built: a WAV or a FLAC, either read by what it is)
+      const file = old ? join(old.out, built?.output ?? `${s.piece}.wav`) : '';
       if (old && built && built.engine === was.source && existsSync(file)) {
         const bytes = new Uint8Array(readFileSync(s.file));
         const project = parseProject(JSON.parse(Buffer.from(bytes).toString('utf8')));
@@ -387,13 +402,13 @@ export async function updateEngine(
     log('\nHow far each song moved:');
     for (const s of songs) {
       const old = before.get(s.piece);
-      const now = join(out, `${s.piece}.wav`);
-      if (!old || !existsSync(now)) {
+      const now = builtFile(out, s.piece);
+      if (!old || !now) {
         log(`  ${s.piece}: built with the new engine (nothing to compare it with)`);
         continue;
       }
-      const a = decodeWav(new Uint8Array(readFileSync(old)));
-      const b = decodeWav(new Uint8Array(readFileSync(now)));
+      const a = decodeBuilt(new Uint8Array(readFileSync(old)));
+      const b = decodeBuilt(new Uint8Array(readFileSync(now)));
       log(
         `  ${s.piece}: ${a.rate === b.rate ? describeDistance(distance(a.channels, b.channels), a.rate) : 'its rate changed'}`,
       );
@@ -446,7 +461,7 @@ export async function makePrivate(
     for (const s of songs) {
       const out = join(scratch, 'before', `${s.piece}.wav`);
       const built = state?.songs[s.piece];
-      const file = old ? join(old.out, `${s.piece}.wav`) : '';
+      const file = old ? join(old.out, built?.output ?? `${s.piece}.wav`) : '';
       if (old && built && built.engine === was.source && existsSync(file)) {
         const bytes = new Uint8Array(readFileSync(s.file));
         const project = parseProject(JSON.parse(Buffer.from(bytes).toString('utf8')));
@@ -522,13 +537,13 @@ export async function makePrivate(
     log('\nHow far each song moved:');
     for (const s of songs) {
       const a = before.get(s.piece);
-      const now = join(root, out, `${s.piece}.wav`);
-      if (!a || !existsSync(now)) {
+      const now = builtFile(join(root, out), s.piece);
+      if (!a || !now) {
         log(`  ${s.piece}: built with the new engine (nothing to compare it with)`);
         continue;
       }
-      const x = decodeWav(new Uint8Array(readFileSync(a)));
-      const y = decodeWav(new Uint8Array(readFileSync(now)));
+      const x = decodeBuilt(new Uint8Array(readFileSync(a)));
+      const y = decodeBuilt(new Uint8Array(readFileSync(now)));
       log(
         `  ${s.piece}: ${x.rate === y.rate ? describeDistance(distance(x.channels, y.channels), x.rate) : 'its rate changed'}`,
       );

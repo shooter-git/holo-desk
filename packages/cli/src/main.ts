@@ -511,7 +511,7 @@ Files and creations
                                       each track instead (without the song's finish), into a folder or a ZIP
 
 Experiences (a new project whose music is made here and built by the project itself)
-  holo init [--private] [DIR] [--name N] [--title T] [--out assets/music] [--format wav24|wav] [--ref REF]
+  holo init [--private] [DIR] [--name N] [--title T] [--out assets/music] [--format wav24|wav|flac24] [--ref REF]
             [--for-studio URL] [--remote URL] [--author "Name <email>"] [--no-lfs] [--no-trace]
                                       set a project up with its music private: its songs, recordings and
                                       HO[LO]'s engine (this release's; in a checkout, as commit REF has it,
@@ -522,7 +522,7 @@ Experiences (a new project whose music is made here and built by the project its
                                       (.git/info/exclude). --for-studio pins the engine the HO[LO] at URL
                                       plays, for a project whose music is made in that studio from another
                                       computer
-  holo init --public [DIR] [--name N] [--title T] [--sessions S] [--out music/build] [--format wav|wav24]
+  holo init --public [DIR] [--name N] [--title T] [--sessions S] [--out music/build] [--format wav|wav24|flac24]
                                       its music kept in the project's own repository: its holo.creation.json,
                                       music/sessions, music/holo (the engine) and npm run music
   holo build [PIECE…] [--force] [--any-node]

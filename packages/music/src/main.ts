@@ -5,7 +5,6 @@
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
-import { decodeWav } from '@holo/engine';
 import { parseProject } from '@holo/session';
 import {
   BUILD_READS,
@@ -20,7 +19,7 @@ import {
   renderSong,
   writeAtomic,
 } from './build.ts';
-import { describeDistance, distance } from './compare.ts';
+import { decodeBuilt, describeDistance, distance } from './compare.ts';
 import { defaultCacheDir, type FetchOptions, fetchFiles, SampleCache } from './fetch.ts';
 import { engineLabel } from './identity.ts';
 import { type NeededFile, packPaths, songFiles } from './packs.ts';
@@ -59,12 +58,13 @@ const HELP = `holo-music: an experience's music, built with a pinned copy of HO[
 
   build [PIECE…] [--force]       build the songs whose files changed (all of them with --force)
   render PIECE [--sessions DIR] [--out FILE.wav]
-                                 one song to a file, wherever you like (the studio's "Hear it as…" runs this)
+                                 one song to a file, wherever you like (the studio's "Hear it as…" runs this):
+                                 a WAV, or with "flac24" a FLAC when FILE ends .flac
   fetch [--all]                  fetch and check the samples the songs play (--all: every pinned library)
   check                          the engine, Node.js, the songs and their samples, without building
                                  (and what this engine plays differently from the HO[LO] that wrote them)
   version [--json]               the engine this is
-  compare A.wav B.wav            how far two renders are apart
+  compare A.wav B.wav            how far two renders are apart (WAV or FLAC)
 
   --root DIR      the project (else the nearest holo.creation.json, or .holo/holo.creation.json, at or
                   above this folder)
@@ -129,9 +129,9 @@ async function main(): Promise<void> {
       const where = here.startsWith('..') ? relative(exp.root, exp.out) : here || '.';
       for (const b of report.built)
         say(
-          `  ${b.piece}.wav: ${b.seconds.toFixed(1)} s of music${b.layers ? `, and ${b.layers} layer${b.layers === 1 ? '' : 's'}` : ''} in ${b.took.toFixed(1)} s`,
+          `  ${b.file}: ${b.seconds.toFixed(1)} s of music${b.layers ? `, and ${b.layers} layer${b.layers === 1 ? '' : 's'}` : ''} in ${b.took.toFixed(1)} s`,
         );
-      for (const r of report.removed) say(`  ${r}.wav: removed (its song is gone)`);
+      for (const r of report.removed) say(`  ${r}: removed (its song is gone)`);
       say(
         report.built.length
           ? `Built ${report.built.length} song${report.built.length === 1 ? '' : 's'} into ${where}${report.fresh.length ? `; ${report.fresh.length} already up to date` : ''}.`
@@ -153,7 +153,8 @@ async function main(): Promise<void> {
       const out = resolve(flag('out') ?? `${piece}.wav`);
       const started = Date.now();
       const rendered = await renderSong(exp, project, audioFolder(sessions, piece), fetch, progress);
-      writeAtomic(out, encodeSong(exp, rendered));
+      // (a WAV to listen to, as the studio reads one: a FLAC only when it's asked for by name)
+      writeAtomic(out, encodeSong(exp, rendered, project.title, !/\.flac$/i.test(out)));
       endProgress();
       say(
         `Rendered "${project.title}": ${((rendered.channels[0]?.length ?? 0) / rendered.rate).toFixed(1)} s at ${rendered.rate} Hz in ${((Date.now() - started) / 1000).toFixed(1)} s: ${out}`,
@@ -222,8 +223,8 @@ async function main(): Promise<void> {
     case 'compare': {
       const [a, b] = words;
       if (!a || !b) throw new Error('compare A.wav B.wav');
-      const x = decodeWav(new Uint8Array(readFileSync(a)));
-      const y = decodeWav(new Uint8Array(readFileSync(b)));
+      const x = decodeBuilt(new Uint8Array(readFileSync(a)));
+      const y = decodeBuilt(new Uint8Array(readFileSync(b)));
       if (x.rate !== y.rate) {
         say(`They're at different rates: ${x.rate} and ${y.rate} Hz`);
         process.exitCode = 1;

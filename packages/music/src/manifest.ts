@@ -29,8 +29,12 @@ export interface PinnedEngine extends EngineIdentity {
 export interface BuildSettings {
   /** Where the built songs go, relative to the root. */
   out: string;
-  /** "wav": 32-bit float, exactly the engine's numbers; "wav24": 24-bit PCM. */
-  format: 'wav' | 'wav24';
+  /**
+   * "wav": 32-bit float, exactly the engine's numbers; "wav24": 24-bit PCM; "flac24": a FLAC of the
+   * very same 24-bit samples (a `.flac` per song, about half the size: lossless, but not every engine
+   * or player reads it).
+   */
+  format: 'wav' | 'wav24' | 'flac24';
   /** Frames a second; each song's own rate (48000 when it has none) unless set. */
   rate?: number;
   /** Seconds after a song's end for its reverb and ringing notes (a loop has its own tail). */
@@ -43,7 +47,7 @@ export interface BuildSettings {
   state?: string;
   /** Write `<piece>.cues.json` beside each song: where its bars, markers and loop are, in seconds and samples. */
   cues?: boolean;
-  /** Mark a loop's turn in its WAV (a `smpl` chunk), for game engines that loop a file by its own points. */
+  /** Mark a loop's turn in its WAV (a `smpl` chunk), for game engines that loop a file by its own points (a WAV's alone: not with flac24). */
   loopPoints?: boolean;
   /** Keep a README in the build folder: what the files are, and the credits of the libraries they play. */
   readme?: boolean;
@@ -54,7 +58,7 @@ export interface BuildSettings {
   ownPacks?: string;
   /**
    * "stacks": beside each song, its layers: a file for each of its stacks (the stack's tracks together)
-   * and for each track in none, `<piece>.<layer>.wav`, each with the loop applied and without the
+   * and for each track in none, `<piece>.<layer>.wav` (or `.flac`), each with the loop applied and without the
    * song's finish, so together they're the mix before it. For a game to bring parts in and out.
    */
   stems?: 'stacks';

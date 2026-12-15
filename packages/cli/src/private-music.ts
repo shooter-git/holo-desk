@@ -24,6 +24,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { removePieceFiles } from '@holo/agent/creation-files';
 import {
+  BUILD_FORMATS,
   DEFAULT_BUILD,
   type ExperienceManifest,
   findRoot,
@@ -263,8 +264,9 @@ export async function initPrivate(
     throw new Error(`${root} is set up already: \`holo update-engine\` moves it to this HO[LO]'s engine`);
   const name = opts.name ?? slug(basename(root));
   if (!NAME.test(name)) throw new Error(`"${name}" can't be a name: lower case letters, digits, - and _ (--name)`);
-  const format = (opts.format ?? 'wav24') as 'wav' | 'wav24';
-  if (format !== 'wav' && format !== 'wav24') throw new Error('--format is wav (32-bit float) or wav24 (24-bit PCM)');
+  const format = (opts.format ?? 'wav24') as (typeof BUILD_FORMATS)[number];
+  if (!BUILD_FORMATS.includes(format))
+    throw new Error('--format is wav24 (24-bit PCM), wav (32-bit float) or flac24 (24-bit FLAC)');
   const out = opts.out ?? PRIVATE_OUT;
   if (out.split(/[\\/]/)[0] === PRIVATE_DIR)
     throw new Error(`--out is where the built music goes for the project to commit: not inside ${PRIVATE_DIR}/`);
@@ -290,7 +292,16 @@ export async function initPrivate(
     renderHelp: `npm run music --prefix ${PRIVATE_DIR} (or holo build) builds every song whose file changed into ${out}`,
     ...(pinned.render ? { render: pinned.render } : {}),
     ...(pinned.engine ? { engine: pinned.engine } : {}),
-    build: { ...DEFAULT_BUILD, out, format, state: PRIVATE_STATE, cues: true, loopPoints: true, readme: true },
+    // (a WAV's loop marked in it; a FLAC has no place for that, and its cues say where the loop is)
+    build: {
+      ...DEFAULT_BUILD,
+      out,
+      format,
+      state: PRIVATE_STATE,
+      cues: true,
+      loopPoints: format !== 'flac24',
+      readme: true,
+    },
   };
   writeManifest(root, manifest);
   writeHoloFiles(root, name, lfs);
@@ -483,10 +494,10 @@ export function privateProblems(root: string): { problems: string[]; notes: stri
   // the folder the project commits: the music, its cues, the README, and a game engine's own files
   if (existsSync(exp.out)) {
     for (const f of readdirSync(exp.out)) {
-      const piece = f.replace(/\.(wav|cues\.json)$/, '');
-      // (a song's WAV and cues, and its layers: <piece>.<layer>.wav)
-      const layer = /^([a-z0-9][a-z0-9_-]{0,63})\.[a-z0-9][a-z0-9-]*\.wav$/.exec(f);
-      const ours = ((f.endsWith('.wav') || f.endsWith('.cues.json')) && NAME.test(piece)) || !!layer;
+      const piece = f.replace(/\.(wav|flac|cues\.json)$/, '');
+      // (a song's WAV or FLAC and cues, and its layers: <piece>.<layer>.wav or .flac)
+      const layer = /^([a-z0-9][a-z0-9_-]{0,63})\.[a-z0-9][a-z0-9-]*\.(wav|flac)$/.exec(f);
+      const ours = (/\.(wav|flac|cues\.json)$/.test(f) && NAME.test(piece)) || !!layer;
       const sidecar = /\.(import|meta)$/.test(f);
       if (!ours && !sidecar && f !== README && !f.startsWith('.'))
         notes.push(`${relative(root, exp.out)}/${f} isn't the build's: check it belongs there`);
@@ -551,7 +562,7 @@ function pieceFiles(root: string, piece: string) {
     exp,
     src,
     audio: join(exp.sessions, `${piece}.audio`),
-    built: [join(exp.out, `${piece}.wav`), join(exp.out, `${piece}.cues.json`)],
+    built: [join(exp.out, `${piece}.wav`), join(exp.out, `${piece}.flac`), join(exp.out, `${piece}.cues.json`)],
   };
 }
 

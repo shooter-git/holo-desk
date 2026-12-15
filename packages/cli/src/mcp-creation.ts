@@ -372,10 +372,11 @@ export function creationTools(c: CreationContext): { tools: OwnTool[]; manifest:
                   ? `the file changed since ${song.id} last had it (piece_pull brings it in)`
                   : `${song.id} has no record of this file (piece_pull or piece_send sets it)`;
           }
-          const wav = join(exp.out, `${piece}.wav`);
+          // (its WAV, or its FLAC: "flac24")
+          const made = [`${piece}.wav`, `${piece}.flac`].some((f) => existsSync(join(exp.out, f)));
           let built = building
             ? 'a build is under way (creation_build waits for it)'
-            : existsSync(wav)
+            : made
               ? 'built'
               : 'not built yet';
           const cues = join(exp.out, `${piece}.cues.json`);

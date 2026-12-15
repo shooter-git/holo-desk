@@ -128,7 +128,8 @@ my-experience/
   (`--no-lfs` turns that off; a hosted remote's LFS has a storage allowance). `--remote` is where
   `holo experience push` sends its history; HO[LO] never pushes by itself unless `"autoPush": true`.
 - **The project gets the music, not its sources:** each song as a 24-bit WAV (`--format wav` for 32-bit
-  float), its cues (where its tempo, bars, sections and loop are), and a README whose credits (the
+  float, `--format flac24` for a FLAC of the same samples), its cues (where its tempo, bars, sections and
+  loop are), and a README whose credits (the
   sample libraries the songs play, and their licences) the build keeps current. The README names no
   tool, and its other lines are yours: say there how the music may be used.
 
@@ -288,8 +289,24 @@ the Node.js that runs it or the build's settings (`music/build/.holo-build.json`
 builds them all). A song whose file is gone takes its build with it.
 
 - **Lossless.** `"format": "wav"` (the default) is 32-bit float: exactly the engine's numbers.
-  `"wav24"` is 24-bit PCM. Anything smaller for delivery (Opus, AAC…) is the project's own step, made
-  from these masters. `"rate"` sets the rate (each song's own, 48 kHz when it has none) and `"tail"`
+  `"wav24"` is 24-bit PCM. `"flac24"` is a FLAC of the very same 24-bit samples, a `.flac` per song
+  (and per layer) in about half the room: FLAC is lossless, so it can be the build's own output. A
+  32-bit float build stays WAV, as FLAC holds integers only. Anything smaller for delivery (Opus,
+  AAC…) loses sound, and is the project's own step, made from these masters.
+  - **Check what reads it.** Many engines and players import WAV, Ogg or MP3 but not FLAC: for an
+    experience, `wav24` is the safe choice where its engine or player doesn't read FLAC. FLAC suits
+    archiving and delivery where it's read.
+  - **Its tags.** A FLAC carries the song's title, and in a public project the engine that made it
+    (`ENCODER`, HO[LO] Desk and its version, and HO[LO] Desk as the vendor). A private project's carries
+    its title alone: nothing in its music names the tool, as its README doesn't.
+  - **No loop points.** `"loopPoints"` marks a WAV's loop in a `smpl` chunk, which a FLAC has no place
+    for: a FLAC build with it set is refused, and its cues say where the loop is. A private project set
+    up with `--format flac24` has cues and no loop points.
+  - **A pin must know it.** An engine pinned before FLAC builds refuses `flac24`: `holo build` (and holo
+    mcp's `creation_build`) checks first and says so, naming `holo update-engine`, and `holo
+    update-engine` won't pin such an engine for a FLAC build.
+  - `render PIECE` (the studio's "Hear it as…") writes a 24-bit WAV of the same samples unless its
+    `--out` ends `.flac`, and `compare` reads either. `"rate"` sets the rate (each song's own, 48 kHz when it has none) and `"tail"`
   the seconds after a song's end (a loop has its own).
 - **Only the packs its songs play are pinned.** `packs.json` holds the maps of the packs the songs
   play, so a project commits a few hundred KB, not every pack HO[LO] has.
@@ -352,7 +369,7 @@ project from before them has none, and builds exactly as it always did.
   music in and out as it plays (in a game, the drums when a fight starts, the melody when the player
   finds something): a
   file for each of the song's stacks, its tracks together, and one for each track in none,
-  `<piece>.<layer>.wav` (`forest.drums.wav`), named after the stack or track. Each is the song's length,
+  `<piece>.<layer>.wav` (`forest.drums.wav`; `.flac` with `"flac24"`), named after the stack or track. Each is the song's length,
   with its loop, and marked as the song is (`"loopPoints"`); its cues list them (`"layers"`).
   - **Layers are without the finish.** They're the song's stems: together they're its mix before its
     finish masters it, so they're quieter than the finished song, and what reacts to the level of the

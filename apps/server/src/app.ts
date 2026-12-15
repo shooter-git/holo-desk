@@ -106,6 +106,7 @@ import { songFileRoutes } from './song-file.ts';
 import { packsTurn } from './song-file-shared.ts';
 import { speechRoutes } from './speech.ts';
 import { stagesText } from './stages-text.ts';
+import { studioName } from './studio-name.ts';
 
 const ISOLATION = {
   'cross-origin-opener-policy': 'same-origin',
@@ -153,6 +154,8 @@ export interface AppOptions {
   hashAfterMs?: number;
   /** The clock the packs' files are read by (a test's). */
   hashClock?: () => number;
+  /** This computer's name (a test's: os.hostname() otherwise), as a game's history names the studio. */
+  computerName?: string;
 }
 
 export async function buildApp(
@@ -1175,7 +1178,7 @@ export async function buildApp(
    * runner or link isn't connected, or is slow to answer) that it's waiting: the studio is told when
    * it's done.
    */
-  const sendVia = (project: Project, base: string | null, where: Place): Promise<Answer> => {
+  const sendVia = (project: Project, base: string | null, where: Place, host?: string): Promise<Answer> => {
     const origin = project.origin;
     if (!origin) return Promise.resolve({ status: 400, body: { error: 'This song did not come from a creation' } });
     // a studio older than the creation's engine would drop what it doesn't know of a newer song
@@ -1199,7 +1202,8 @@ export async function buildApp(
       piece: origin.piece,
       base,
       link: where.kind === 'link' ? where.link.id : null,
-      from: hostname(),
+      // (the studio's name in the game's history: this computer's, or in a container the name it was reached by)
+      from: studioName(options.computerName ?? hostname(), host),
       studioPacks: studio.packs,
       mapsDir: join(config.dataDir, 'pack-maps'),
     };
@@ -1352,7 +1356,7 @@ export async function buildApp(
       if (!saved) return reply.code(500).send({ error: 'The song could not be saved' });
       store.linkCreation(saved.id, { creationId: where.id });
       if (where.kind === 'link' || where.layout === 'private') {
-        const r = await sendVia(saved, null, where);
+        const r = await sendVia(saved, null, where, req.headers.host);
         return reply.code(r.status === 200 ? 201 : r.status).send({ project: saved, ...r.body });
       }
       const { path, sha } = creations.write(saved, undefined, where.id);
@@ -1543,7 +1547,7 @@ export async function buildApp(
     if (where.kind === 'link' || where.layout === 'private') {
       // `force`: the person chose this song over the game's newer copy
       const base = req.body?.force ? null : store.creationLink(project.id).base;
-      const r = await sendVia(project, base, where);
+      const r = await sendVia(project, base, where, req.headers.host);
       return reply.code(r.status).send(r.body);
     }
     const { path, sha } = creations.write(project, audioDir(project.id), where.id);

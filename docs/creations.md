@@ -234,6 +234,9 @@ holds working copies:
 4. **Send** hands the song to the link, which writes it into the game's folder with the same writer as
    any Send (a private game's `.holo/`, committed there, "send theme, from *studio*"; a public game's
    sessions folder), fetching only the recordings the piece hasn't got yet, and pins the packs it plays.
+   - *studio* is the studio's computer's name. HO[LO] in Docker, whose name there is the container's id,
+     says instead the name it was reached by for that Send (its tailnet name's first part, say), or
+     "HO[LO]" when it was reached by an address alone.
    - If the game's copy changed since the song was opened (its coding agent sent a new version, or a
      teammate's change was pulled), the studio asks which to keep, as for any game.
    - A studio older than the game's pinned engine can't send into it (it would leave out what it doesn't

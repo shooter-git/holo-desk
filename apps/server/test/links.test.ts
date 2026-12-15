@@ -64,16 +64,20 @@ beforeAll(async () => {
       engine: { ...engineOf(studio.date), commit: studio.commit },
     }),
   );
-  built = await buildApp({
-    port: 0,
-    host: '127.0.0.1',
-    dataDir: join(work, 'data'),
-    creationsDir: creations,
-    webDir: join(work, 'no-web'),
-    install: 'checkout' as const,
-    repoDir: repo,
-    networkMidi: null,
-  });
+  built = await buildApp(
+    {
+      port: 0,
+      host: '127.0.0.1',
+      dataDir: join(work, 'data'),
+      creationsDir: creations,
+      webDir: join(work, 'no-web'),
+      install: 'checkout' as const,
+      repoDir: repo,
+      networkMidi: null,
+    },
+    // the studio in a container, whose computer's name is its id (made up)
+    { computerName: '0f1e2d3c4b5a' },
+  );
   // the first device, paired with a code the runner key asked for (as `holo pair` does)
   const started = await built.app.inject({
     method: 'POST',
@@ -581,6 +585,50 @@ describe('a linked game in the studio', () => {
     expect(refused.body.error).toMatch(/holo link on laptop-rm is from an older HO\[LO\]/);
     expect(jobs(old, 'music-remove')).toEqual([]);
     for (const w of [old, studioWs]) w.close();
+  });
+
+  it('names the studio in the game’s history by the name it was reached by, its computer’s name being a container’s id', async () => {
+    const c = await linked('laptop-name', [offer('exp_name', 'shoal')]);
+    const ws = linkSocket(c.token, [offer('exp_name', 'shoal')]);
+    const doc = {
+      ...newProject('Shoal'),
+      origin: { creation: 'shoal', piece: 'theme', exportedAt: '2026-12-15T00:00:00.000Z' },
+    };
+    const id = (await call<{ id: string }>('POST', '/api/projects', { doc })).body.id;
+    built.services.store.linkCreation(id, { creationId: 'exp_name' });
+    const send = (host: string) =>
+      built.app.inject({ method: 'POST', url: `/api/projects/${id}/send`, headers: { host } });
+    // reached by a tailnet's name (made up): its first part
+    const named = send('studio-pc.example-tailnet.ts.net');
+    const first = await nextJob(ws, 'music-send', 1);
+    expect(first.from).toBe('studio-pc');
+    ws.say({
+      type: 'music-done',
+      id: first.id,
+      path: '.holo/sessions/theme.holo.json',
+      sha: 'a'.repeat(64),
+      commit: null,
+    });
+    await named;
+    // by an address alone, or this computer's own: HO[LO]
+    for (const [host, n] of [
+      ['127.0.0.1:47800', 2],
+      ['[::1]:47800', 3],
+      ['localhost:47800', 4],
+    ] as const) {
+      const sending = send(host);
+      const job = await nextJob(ws, 'music-send', n);
+      expect(job.from, host).toBe('HO[LO]');
+      ws.say({
+        type: 'music-done',
+        id: job.id,
+        path: '.holo/sessions/theme.holo.json',
+        sha: 'a'.repeat(64),
+        commit: null,
+      });
+      await sending;
+    }
+    ws.close();
   });
 
   it('hands what an old connection had to the new one, when the link connects again before the old one closes', async () => {

@@ -7,7 +7,8 @@
   "description": "Music for an experience: the build a project carries (a pinned copy of HO[LO]'s engine) to make its songs without HO[LO] Desk.",
   "exports": {
     ".": "./src/index.ts",
-    "./pin": "./src/pin.ts"
+    "./pin": "./src/pin.ts",
+    "./flac-encode": "./src/flac-encode.ts"
   },
   "scripts": {
     "typecheck": "tsc -p ."

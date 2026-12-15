@@ -127,6 +127,7 @@ const SWITCHES = new Set([
   'force',
   'older',
   'any-node',
+  'from-game',
   // (the commands that do what the agent's tools do)
   'confirm',
   'clear',

@@ -125,3 +125,53 @@ describe('a mouse on the same control', () => {
     expect(hold.opened).toBe(false);
   });
 });
+
+describe('a finger the control keeps (a fader or a knob being ridden)', () => {
+  it('opens nothing once the control has moved, however long it rests after', () => {
+    const hold = createHold();
+    const menu = vi.fn();
+    hold.down(finger, menu);
+    // (a nudge within the tremble the hold allows, that moved the fader)
+    vi.advanceTimersByTime(200);
+    send('pointermove', { clientX: 100, clientY: 206 });
+    hold.keep();
+    vi.advanceTimersByTime(LONG_PRESS_MS * 4);
+    // the browser's own held-finger menu (Android's) neither
+    const e = ask();
+    hold.context(e, menu);
+    expect(e.preventDefault).toHaveBeenCalled();
+    expect(menu).not.toHaveBeenCalled();
+    expect(hold.opened).toBe(false);
+  });
+
+  it('opens nothing for a finger resting on it from the start (the song playing)', () => {
+    const hold = createHold();
+    const menu = vi.fn();
+    hold.down(finger, menu);
+    hold.keep();
+    vi.advanceTimersByTime(LONG_PRESS_MS * 4);
+    expect(menu).not.toHaveBeenCalled();
+  });
+
+  it('holds for that touch only: the next one, or a menu asked for once it lifts, opens it', () => {
+    const hold = createHold();
+    const menu = vi.fn();
+    hold.down(finger, menu);
+    hold.keep();
+    send('pointerup');
+    hold.context(ask(), menu);
+    expect(menu).toHaveBeenCalledOnce();
+    hold.down(finger, menu);
+    vi.advanceTimersByTime(LONG_PRESS_MS);
+    expect(menu).toHaveBeenCalledTimes(2);
+  });
+
+  it('changes nothing for a mouse: its right-click is still the menu', () => {
+    const hold = createHold();
+    const menu = vi.fn();
+    hold.down(mouse, menu);
+    hold.keep();
+    hold.context(ask(), menu);
+    expect(menu).toHaveBeenCalledOnce();
+  });
+});

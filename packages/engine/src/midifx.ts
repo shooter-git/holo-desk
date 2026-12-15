@@ -231,6 +231,8 @@ class VelocityProcessor implements MidiEffect {
 }
 
 const ARP_BEATS = [1, 0.5, 1 / 3, 0.25, 1 / 6, 0.125];
+/** Where the random mode's choices start from: again on each start of the song, and on reset. */
+const ARP_SEED = 99;
 
 class Arpeggiator implements MidiEffect {
   private latch = false;
@@ -256,7 +258,7 @@ class Arpeggiator implements MidiEffect {
   /** The beat the last block ended on, by the clock it kept (NaN: none yet), and whether that was the song's. */
   private lastBeat = Number.NaN;
   private wasPlaying = false;
-  private seed = 99;
+  private seed = ARP_SEED;
   private readonly host: MidiHost;
   constructor(host: MidiHost) {
     this.host = host;
@@ -331,6 +333,9 @@ class Arpeggiator implements MidiEffect {
       this.sounding = [];
       this.offAt = -1;
       this.nextBeat = -1;
+      // (the song starting: the random mode makes the same choices from there each time, as notes made
+      // from it offline do; around a cycle it goes on)
+      if (playing && !this.wasPlaying) this.seed = ARP_SEED;
       if (this.wasPlaying && !playing && this.latched.length) {
         this.latched = [];
         this.stale = true;
@@ -393,6 +398,9 @@ class Arpeggiator implements MidiEffect {
     this.nextBeat = -1;
     this.lastBeat = Number.NaN;
     this.stale = true;
+    this.seed = ARP_SEED;
+    this.step = 0;
+    this.dir = 1;
   }
   busy(): boolean {
     return (this.latch ? this.latched : this.held).length > 0 || this.sounding.length > 0;

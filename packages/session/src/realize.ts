@@ -33,6 +33,11 @@ export interface RealizeContext {
   start: number;
   tempo: readonly TempoPoint[];
   keys: readonly KeyPoint[];
+  /**
+   * The track's articulations that play a tremolo themselves (tremoloArticulations): a tremolo written
+   * on a note on one is that one held note, not repeats.
+   */
+  tremolo?: ReadonlySet<string>;
 }
 
 /** Ticks that last `seconds` at the tempo at a tick. */
@@ -74,6 +79,10 @@ export function realize(notes: readonly Note[], ctx: RealizeContext): Note[] {
     const at = ctx.start + n.t;
     const key = scale(keyAt(ctx.keys, at)?.fifths ?? 0);
     const trem = a.find((x) => x.startsWith('trem'));
+    if (trem && n.art && ctx.tremolo?.has(n.art)) {
+      out.push(late ? { ...n, t, d } : n);
+      continue;
+    }
     if (trem) {
       // a tremolo: the note again and again, in eighths for one stroke, sixteenths for two…
       const step = Math.max(30, PPQ / 2 ** Number(trem.slice(4)));

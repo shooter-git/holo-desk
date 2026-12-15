@@ -150,6 +150,11 @@ export interface GlideSpec {
 export interface NotePlan {
   /** Output frame its first sample lands on. */
   at: number;
+  /**
+   * The instrument whose sample it plays ("pack/name"), where that isn't the part's own: a note on
+   * one of the track's articulations.
+   */
+  key?: string;
   row: PerfRow;
   semis: number;
   /** Where in the source its first sample reads (frames). */
@@ -1087,12 +1092,12 @@ export function lengthened(data: SampleData, e: PerfRow, x: Extension, sr: numbe
 /** Make every lengthened source a part's plans will need, ahead of their notes (their data at hand). */
 export function prepareLengthened(
   plans: NotePlan[],
-  dataFor: (sample: number) => SampleData | undefined,
+  dataFor: (sample: number, key: string | undefined) => SampleData | undefined,
   sr: number,
 ): void {
   for (const p of plans) {
     if (!p.extend) continue;
-    const data = dataFor(p.row.sample);
+    const data = dataFor(p.row.sample, p.key);
     if (data) lengthened(data, p.row, p.extend, sr);
   }
 }

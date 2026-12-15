@@ -235,6 +235,25 @@ describe('notes the song holds when it stops or goes around', () => {
   });
 });
 
+describe('live notes on an articulation', () => {
+  it('play on the articulation chosen, and end there when the choice changes while held', () => {
+    const s = studio(song(padTrack()));
+    s.send({ type: 'live', events: [0x90, 60, 100, 1] });
+    s.run(0.2);
+    expect(s.held()).toEqual([1, 0]);
+    s.send({ type: 'liveArt', num: 1, art: 1 });
+    s.send({ type: 'live', events: [0x90, 64, 100, 1] });
+    s.run(0.2);
+    expect(s.held()).toEqual([1, 1]);
+    // back on the instrument's own: the held keys still end where they started
+    s.send({ type: 'liveArt', num: 1, art: 0 });
+    s.send({ type: 'live', events: [0x80, 64, 0, 1, 0x80, 60, 0, 1] });
+    s.run(3);
+    expect(s.held()).toEqual([0, 0]);
+    expect(s.sounding()).toBe(0);
+  });
+});
+
 describe('a MIDI effect taken out of the way while its notes sound', () => {
   it('lets go of the notes it changed when it is bypassed', () => {
     const t = padTrack();

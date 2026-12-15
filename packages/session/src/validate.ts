@@ -273,6 +273,9 @@ function trackScore(v: unknown): TrackScore | undefined {
   }
   if (finite(v.grid) && v.grid > 0) s.grid = v.grid;
   if (v.hidden === true) s.hidden = true;
+  // (any short articulation the table knows: a later HO[LO]'s is kept, and plays as unset here)
+  const short = word(v.short, 16);
+  if (short) s.short = short;
   return Object.keys(s).length ? s : undefined;
 }
 

@@ -80,9 +80,8 @@ beforeAll(async () => {
   process.env.GIT_CONFIG_NOSYSTEM = '1';
   mkdirSync(game, { recursive: true });
   sh(game, 'init', '-q', '-b', 'main');
+  // (git here knows no one: the game's commits are by the --author it was set up with)
   await init(REPO, game, { private: true, author: 'Test Writer <test@example.com>', noLfs: true }, () => undefined);
-  sh(join(game, '.holo'), 'config', 'user.name', 'Test Writer');
-  sh(join(game, '.holo'), 'config', 'user.email', 'test@example.com');
   mkdirSync(open, { recursive: true });
   await init(REPO, open, { public: true }, () => undefined);
   studio = await startStudio('studio');
@@ -161,6 +160,22 @@ describe('holo mcp --creation: the game’s pieces, on the game’s computer', (
       'Harbour has a song "forest" already',
     );
     expect(await c.refused('piece_new', { title: 'Out', piece: '../out' })).toContain("can't be a piece's name");
+  });
+
+  it('says when a piece is written but git could not commit it', async () => {
+    const lost = join(work, 'laptop', 'lost-cove');
+    mkdirSync(lost, { recursive: true });
+    sh(lost, 'init', '-q', '-b', 'main');
+    await init(REPO, lost, { private: true, author: 'Test Writer <test@example.com>', noLfs: true }, () => undefined);
+    // a copy whose git knows no one (cloned here with no identity of its own, say)
+    sh(join(lost, '.holo'), 'config', '--unset', 'user.name');
+    const c = await client(lost);
+    const made = await c.say('piece_new', { title: 'Cove', piece: 'cove' });
+    expect(made).toMatch(/^Made "Cove" \[prj_\w+\] for Lost Cove: \.holo\/sessions\/cove\.holo\.json\. /);
+    expect(made).toContain(
+      "Not committed: git doesn't know who you are; set user.name and user.email, then commit .holo/.",
+    );
+    expect(log(lost)).toBe('HO[LO]: set up the music of Lost Cove');
   });
 
   it('sends a song as the server’s own writer writes it, its recordings by id, and keeps the base in step', async () => {

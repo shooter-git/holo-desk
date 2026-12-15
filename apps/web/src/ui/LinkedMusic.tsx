@@ -1,6 +1,7 @@
 /**
- * Settings › Other devices › Linked music: games' music folders on other computers, linked here by
- * `holo link` there. Their songs show in Songs under each game; Send writes them back on that computer.
+ * Settings › Other devices › Linked music: experiences' music folders on other computers, linked here
+ * by `holo link` there. Their songs show in Songs under each one's title; Send writes them back on that
+ * computer.
  * A device allowed in Settings › Agent approves a link the first time, and can unlink one at once.
  */
 import { useCallback, useEffect, useState } from 'react';
@@ -49,13 +50,13 @@ export function LinkedMusic() {
         linksChanged();
       },
     );
-  const line = `holo link ${location.origin} --creation <the game's folder>`;
+  const line = `holo link ${location.origin} --creation <the experience's folder>`;
   return (
     <section className="vstack linked-music">
       <div className="label">Linked music</div>
       <p className="muted">
-        A game’s music folder on another computer, made here: its songs show in Songs under the game, and Send writes
-        them back into it there. On that computer, run:
+        An experience’s music folder on another computer, made here: its songs show in Songs under its title, and Send
+        writes them back into it there. On that computer, run:
       </p>
       <div className="hstack device-line">
         <kbd className="wrap-any">{line}</kbd>
@@ -87,8 +88,8 @@ export function LinkedMusic() {
                 removing === l.id ? (
                   <div key={l.id} className="list-item agent-ask" style={{ cursor: 'default' }}>
                     <span className="grow">
-                      Unlink <b>{l.name}</b>? Its games leave Songs (your songs of them stay), and it can’t send or be
-                      sent anything until it’s linked again.
+                      Unlink <b>{l.name}</b>? Its experiences leave Songs (your songs of them stay), and it can’t send
+                      or be sent anything until it’s linked again.
                     </span>
                     <button
                       type="button"
@@ -114,7 +115,7 @@ export function LinkedMusic() {
                         </span>
                       </span>
                       <span className="muted">
-                        {titles(l.creations.map((c) => c.title)) || 'No games offered yet'}
+                        {titles(l.creations.map((c) => c.title)) || 'No experiences offered yet'}
                         {l.lastSend
                           ? ` · last Send: ${l.lastSend.piece} into ${l.lastSend.creation}, ${when(l.lastSend.at)}`
                           : ''}

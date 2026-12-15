@@ -667,16 +667,16 @@ describe('the bar’s permission and brief', () => {
     expect(A.allowLabel(p, { name: 'Iowa Flute', bytes: 131_400_000, installed: true })).toBe('Install Iowa Flute');
     expect(A.allowLabel(p)).toBe('Install iowa-flute');
     expect(A.allowLabel({ kind: 'send-creation' })).toBe('Send it');
-    expect(A.allowLabel({ kind: 'remove-piece' })).toBe('Remove it from the game');
+    expect(A.allowLabel({ kind: 'remove-piece' })).toBe('Remove its piece');
     expect(A.allowLabel({ kind: 'microphone' })).toBe('Record');
   });
 
   it('says what a bounce or a creation’s render does', () => {
     expect(A.allowLabel({ kind: 'bounce' })).toBe('Bounce the song');
-    expect(A.allowLabel({ kind: 'render' }, undefined, 'my-game')).toBe('Hear it as my-game');
+    expect(A.allowLabel({ kind: 'render' }, undefined, 'night-ferry')).toBe('Hear it as night-ferry');
     expect(A.allowLabel({ kind: 'render' })).toBe('Hear it as the creation plays it');
     // the creation's name is only for its render
-    expect(A.allowLabel({ kind: 'bounce' }, undefined, 'my-game')).toBe('Bounce the song');
+    expect(A.allowLabel({ kind: 'bounce' }, undefined, 'night-ferry')).toBe('Bounce the song');
   });
 
   it('flags a line that asks for something secret, as it does a command or a link', () => {

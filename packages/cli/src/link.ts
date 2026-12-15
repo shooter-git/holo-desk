@@ -1,9 +1,9 @@
 /**
- * `holo link URL --creation DIR…`: a game's music folder on this computer, linked to a HO[LO] on
- * another (the computer with the audio interface, the big screen and the speakers). The game's songs
- * show in that studio's Songs, grouped under the game; you open, record, mix and master them there; Send
- * puts them back here, into the game's own folder, and *Hear it as the game* renders here with the
- * game's own pinned engine. The game's folder stays the real copy.
+ * `holo link URL --creation DIR…`: an experience's music folder on this computer, linked to a HO[LO] on
+ * another (the computer with the audio interface, the big screen and the speakers). Its songs show in
+ * that studio's Songs, grouped under its title; you open, record, mix and master them there; Send puts
+ * them back here, into its own folder, and *Hear it as Lantern Run* renders here with its own pinned
+ * engine. The experience's folder stays the real copy.
  *
  * The link connects out to the studio's live channel (`role: 'link'`), so nothing has to reach into this
  * computer. The first time, it asks to be linked, and a device allowed in the studio approves it; the
@@ -364,7 +364,7 @@ export async function startLink(o: LinkOptions): Promise<LinkHandle> {
     socket.onerror = () => undefined;
   };
   connect();
-  // pieces the game's side adds or changes (its build, its coding agent, a pull) show in the studio
+  // pieces the creation's side adds or changes (its build, its coding agent, a pull) show in the studio
   timer = setInterval(() => offerAgain(), o.lookEvery ?? 15_000);
   timer.unref();
   return { ready, done, stop };
@@ -430,7 +430,7 @@ export async function pieceGet(
 export async function linkStatus(file: string, log: Log): Promise<number> {
   const all = readLinks(file);
   if (!Object.keys(all).length) {
-    log('This computer holds no links: holo link URL --creation DIR links a game here to a studio.');
+    log('This computer holds no links: holo link URL --creation DIR links an experience here to a studio.');
     return 0;
   }
   for (const [base, held] of Object.entries(all)) {

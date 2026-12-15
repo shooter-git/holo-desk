@@ -207,7 +207,7 @@ describe('an experience’s song moved to the bin', () => {
     writeFileSync(join(creations, 'current/music/build/lighthouse.wav'), 'RIFF-built');
     // changed in the experience since the song had it: refused, and the song and its piece stay
     const sent = readFileSync(file, 'utf8');
-    writeFileSync(file, sent.replace('"Lighthouse"', '"Lighthouse (the game’s)"'));
+    writeFileSync(file, sent.replace('"Lighthouse"', '"Lighthouse (the film’s)"'));
     const refused = await json<{ changed?: boolean; error: string }>('DELETE', `/api/projects/${id}?piece=remove`);
     expect(refused.status).toBe(409);
     expect(refused.body.error).toMatch(/lighthouse changed in CURRENT since this song had it/);
@@ -236,7 +236,7 @@ describe('an experience’s song moved to the bin', () => {
   });
 });
 
-describe('a gradual change of tempo sent to a game', () => {
+describe('a gradual change of tempo sent to an experience', () => {
   it('goes with the steps its pinned engine plays it by, made where a file edited by hand left them out', async () => {
     const made = await json<Project>('POST', '/api/projects', { title: 'Slowing Down' });
     // a rit. typed into the song by hand: no steps

@@ -1392,9 +1392,9 @@ export function Dialogs() {
   // (and only while its track is there: one taken away meanwhile, by another device, leaves nothing open)
   const comments = useApp((s) => !!s.comments && !!s.project?.tracks.some((t) => t.id === s.comments?.track));
   if (heavy) return <HeavySongDialog />;
-  // (a send into a game whose copy changed meanwhile: which to keep)
+  // (a send into an experience whose copy changed meanwhile: which to keep)
   if (sendConflict) return <SendConflictDialog />;
-  // (a game's song to the bin: whether its piece leaves the game too)
+  // (an experience's song to the bin: whether its piece leaves the experience too)
   if (binAsk) return <BinSongDialog />;
   // (a track's or a stack's look, chosen from its menu or the Inspector)
   if (look) return <LookPicker />;

@@ -4267,7 +4267,7 @@ button.list-item {
   flex: none;
 }
 
-/* Settings › Other devices › Linked music: games' folders on other computers (their asks, as a device's) */
+/* Settings › Other devices › Linked music: experiences' folders on other computers (their asks, as a device's) */
 .linked-music p {
   margin: 0;
 }
@@ -11747,18 +11747,18 @@ html:not([data-layout="desktop"]) .scan-tools {
   font-size: 13px;
 }
 
-/* ---------- A game's song to the bin: whether its piece leaves the game too ---------- */
+/* ---------- An experience's song to the bin: whether its piece leaves the experience too ---------- */
 
 .dialog.bin-song {
   width: min(520px, 100%);
 }
-.bin-song .bin-from-game {
+.bin-song .bin-with-piece {
   display: flex;
   align-items: flex-start;
   gap: 8px;
   margin: 4px 0 10px;
 }
-.bin-song .bin-from-game input {
+.bin-song .bin-with-piece input {
   flex: none;
   margin-top: 3px;
 }

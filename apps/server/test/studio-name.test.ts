@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { studioName } from '../src/studio-name.ts';
 
 // (every name here is made up)
-describe("the studio's name in a game's music history", () => {
+describe("the studio's name in an experience's music history", () => {
   it("is this computer's name, whatever the studio was reached by", () => {
     expect(studioName('studio-pc', '192.168.1.20:47800')).toBe('studio-pc');
     expect(studioName('Studio-PC.local', 'other.example.ts.net')).toBe('Studio-PC.local');

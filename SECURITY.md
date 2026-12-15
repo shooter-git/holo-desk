@@ -183,7 +183,7 @@ it does with every request to the agent.
 - **Network.** Notices need the host to reach the internet: those push services, over HTTPS. With
   notices off on every device, none is sent and no push service is ever contacted.
 
-## A game's music, written on its own computer (the runner and links)
+## An experience's music, written on its own computer (the runner and links)
 
 The server writes nothing into a creation whose music is private, nor into one on another computer:
 
@@ -192,20 +192,20 @@ The server writes nothing into a creation whose music is private, nor into one o
   pinned packs, and a commit in `.holo/`, never in the project's own repository. git runs without a shell,
   with hooks, the file-system monitor and signing off. Before writing, it checks that the project's own
   git ignores `.holo/` and tracks nothing in it, and that the piece's file is the one the song last had.
-  It also takes a piece out of such a creation when asked (`music-remove`: a song moved to the bin with
-  "remove it from the game too"): the piece's file, its recordings and its built music, with the same two
+  It also takes a piece out of such a creation when asked (`music-remove`: a song moved to the bin, its
+  piece taken out too): the piece's file, its recordings and its built music, with the same two
   checks, committed in `.holo/`. Nothing else is deleted.
-- **A link** (`holo link URL --creation DIR`, on another computer) offers a game's folder to a studio
+- **A link** (`holo link URL --creation DIR`, on another computer) offers an experience's folder to a studio
   elsewhere. It connects out to the studio's live channel, so nothing reaches into its computer.
   - **Approval.** The first time, it asks (`POST /api/links/requests`, with its computer's name and its
-    games), and both sides show a 4-character code. Only a device allowed in Settings › Agent (its token)
+    experiences), and both sides show a 4-character code. Only a device allowed in Settings › Agent (its token)
     sees who asks and approves or denies it, and only within 10 minutes; at most 5 ask at once.
   - **Its token.** Approval gives the link 32 random bytes, handed to it once (to the request's own
     secret) and kept on its computer in HO[LO]'s data folder (`links.json`, mode 0600), never in the
     project. The server keeps only its sha256, compared in constant time. It is not the runner key, not a
     device's token, and linking never needs the runner key copied anywhere.
   - **What it allows.** Said in the link's hello, the token makes the connection a link (`role: 'link'`),
-    and nothing else: it is handed only the jobs for the games it offers, by their id (a song to write, a
+    and nothing else: it is handed only the jobs for the experiences it offers, by their id (a song to write, a
     piece to bring in, a render), and only its answers to its own jobs are heard; anything else it says is
     dropped (a piece to take out, too, once the studio asks: see *On its computer*). It is never handed the
     agent's jobs, a pairing code, Tailscale or speech to text, and isn't
@@ -215,10 +215,10 @@ The server writes nothing into a creation whose music is private, nor into one o
     once: its connection is closed, and its next hello is refused. What waited for it fails.
   - **On its computer.** It acts only on the folders it was given, by their manifest id. It writes only
     what a Send writes: a song's file and its recordings, and the packs the songs play pinned beside the
-    engine (in a private game's `.holo/`, committed there as the runner does, with the same checks; or in a
-    public game's sessions folder and pinned engine). It takes a piece out (its file, recordings and built
+    engine (in a private experience's `.holo/`, committed there as the runner does, with the same checks; or
+    in a public one's sessions folder and pinned engine). It takes a piece out (its file, recordings and built
     music) only when the studio asks, with a Send's checks, as the runner does. It reads a piece and its
-    recordings for the studio to open, and runs the game's own render command, as the runner does. Started on a project from before ids,
+    recordings for the studio to open, and runs the experience's own render command, as the runner does. Started on a project from before ids,
     `holo link` gives it one, in its manifest, and says so.
 - **What a link can't keep out.** The studio's other routes stay as open as the rest of HO[LO] (see *How
   HO[LO] is meant to run*): the link uses them as any device on your network can (it reads the song it
@@ -250,6 +250,6 @@ The server writes nothing into a creation whose music is private, nor into one o
 - a notice that reaches a device other than the one that asked, says more than it should, or a way to
   make the host send a push to a host outside the allowlist;
 - a runner without the key being handed the agent's jobs or the pairing code;
-- a link's token that works beyond a link's jobs for its own games, or after it was unlinked; a link
-  approved without an allowed device; a Send or render handed to a computer that doesn't offer that game's
-  id; a link writing outside the folders it was given, or anything in them a Send doesn't write.
+- a link's token that works beyond a link's jobs for its own experiences, or after it was unlinked; a link
+  approved without an allowed device; a Send or render handed to a computer that doesn't offer that
+  experience's id; a link writing outside the folders it was given, or anything in them a Send doesn't write.

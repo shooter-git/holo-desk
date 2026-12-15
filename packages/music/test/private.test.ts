@@ -35,10 +35,10 @@ function song(title: string, bars = 4): Project {
 }
 
 /**
- * A game with its music private: the manifest, the pinned engine's packs and the songs in .holo/,
- * the build going to assets/music, its state kept in .holo/.
+ * An experience (a game, say) with its music private: the manifest, the pinned engine's packs and the
+ * songs in .holo/, the build going to assets/music, its state kept in .holo/.
  */
-function privateGame(name: string, songs: Record<string, Project>) {
+function privateExperience(name: string, songs: Record<string, Project>) {
   const root = join(work, name);
   const tone = toneWav();
   const pack = pinPack(
@@ -123,7 +123,7 @@ function privateGame(name: string, songs: Record<string, Project>) {
 
 describe("a private project's music", () => {
   it('keeps its manifest in .holo/, found from the project and from inside .holo/', () => {
-    const { root } = privateGame('salt-flats', {});
+    const { root } = privateExperience('salt-flats', {});
     expect(manifestFile(root)).toBe(join(root, '.holo/holo.creation.json'));
     expect(existsSync(join(root, 'holo.creation.json'))).toBe(false);
     expect(findRoot(root)).toBe(root);
@@ -135,8 +135,8 @@ describe("a private project's music", () => {
     rmSync(join(root, 'holo.creation.json'));
   });
 
-  it('builds into the folder the game commits: the music and its cues, nothing else', async () => {
-    const { root, cache } = privateGame('tide-pools', { theme: song('Theme'), ending: song('Ending', 2) });
+  it('builds into the folder the experience commits: the music and its cues, nothing else', async () => {
+    const { root, cache } = privateExperience('tide-pools', { theme: song('Theme'), ending: song('Ending', 2) });
     const exp = openExperience(root);
     expect(exp.state).toBe(join(root, '.holo/build-state.json'));
     const opts = { fetch: { cache }, log: () => undefined };
@@ -182,7 +182,7 @@ describe("a private project's music", () => {
       { id: 'm3', tick: PPQ * 16, name: 'Waltz' },
     ];
     p.finish = { lufs: -16, ceiling: -1, glue: false, lowcut: 0, tilt: 0 };
-    const { root, cache } = privateGame('waltz', { waltz: p });
+    const { root, cache } = privateExperience('waltz', { waltz: p });
     const exp = openExperience(root);
     await buildMusic(exp, { fetch: { cache }, log: () => undefined });
     const cues = JSON.parse(readFileSync(join(root, 'assets/music/waltz.cues.json'), 'utf8')) as SongCues;
@@ -216,7 +216,7 @@ describe("a private project's music", () => {
     const p = song('Loop', 4);
     p.loop = { start: PPQ * 4, end: PPQ * 12, tail: 0.5 };
     p.markers = [{ id: 'm1', tick: PPQ * 8, name: 'B' }];
-    const { root, cache } = privateGame('loops', { loop: p });
+    const { root, cache } = privateExperience('loops', { loop: p });
     const exp = openExperience(root);
     await buildMusic(exp, { fetch: { cache }, log: () => undefined });
     const bytes = new Uint8Array(readFileSync(join(root, 'assets/music/loop.wav')));
@@ -240,7 +240,7 @@ describe("a private project's music", () => {
   }, 60_000);
 
   it("won't build while the project's own git would take .holo/ in", async () => {
-    const { root, cache } = privateGame('leaky', { theme: song('Theme', 1) });
+    const { root, cache } = privateExperience('leaky', { theme: song('Theme', 1) });
     const git = (...args: string[]) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim();
     git('init', '-q', '-b', 'main');
     const exp = openExperience(root);
@@ -258,7 +258,7 @@ describe("a private project's music", () => {
     const p = song('Own', 1);
     p.tracks = [p.tracks[0] as Project['tracks'][number]];
     (p.tracks[0] as { instrument: unknown }).instrument = { type: 'sampler', pack: 'mine-bells', name: 'bell' };
-    const { root } = privateGame('own-pack', { own: p });
+    const { root } = privateExperience('own-pack', { own: p });
     const tone = toneWav(0.5, 44100, 660);
     mkdirSync(join(root, '.holo/packs/mine-bells/files'), { recursive: true });
     writeFileSync(join(root, '.holo/packs/mine-bells/files/bell.wav'), tone);
@@ -340,7 +340,7 @@ describe("a private project's music", () => {
     region.audio = { file: 'aud_lfs1', offset: 0, gain: 0, fadeIn: 0, fadeOut: 0, stretch: 1 };
     audio.regions = [region];
     p.tracks.push(audio);
-    const { root, cache } = privateGame('lfs-pointer', { take: p });
+    const { root, cache } = privateExperience('lfs-pointer', { take: p });
     mkdirSync(join(root, '.holo/sessions/take.audio'), { recursive: true });
     writeFileSync(
       join(root, '.holo/sessions/take.audio/aud_lfs1.wav'),

@@ -45,7 +45,7 @@ const offer = (id: string, name: string, over: Record<string, unknown> = {}) => 
 });
 
 beforeAll(async () => {
-  // a private game on this computer's own disk, named as the linked ones are
+  // a private experience on this computer's own disk, named as the linked ones are
   const root = join(creations, 'harbour');
   mkdirSync(join(root, '.holo/sessions'), { recursive: true });
   mkdirSync(join(root, '.holo/engine'), { recursive: true });
@@ -137,7 +137,7 @@ async function until<T>(get: () => T | undefined, what: string): Promise<T> {
 const jobs = (ws: FakeSocket, type: string) => ws.got(type);
 const nextJob = (ws: FakeSocket, type: string, n: number) => until(() => jobs(ws, type)[n - 1], type);
 
-describe('linking a game folder on another computer', () => {
+describe('linking an experience’s folder on another computer', () => {
   it('asks to be linked, is approved by an allowed device only, and gets a token of its own, once', async () => {
     expect((await call('POST', '/api/links/requests', { name: 'laptop', creations: [] })).status).toBe(400);
     const studioWs = connect({ role: 'editor', name: 'studio', agentToken: device });
@@ -180,7 +180,7 @@ describe('linking a game folder on another computer', () => {
       state: 'approved',
     });
     expect((await call('GET', `/api/links/requests/${asked.body.id}?secret=${'y'.repeat(43)}`)).status).toBe(404);
-    // the link and its games, listed (not connected yet)
+    // the link and its experiences, listed (not connected yet)
     const list = await call<{ links: { id: string; connected: boolean; creations: { id: string }[] }[] }>(
       'GET',
       '/api/links',
@@ -253,14 +253,14 @@ describe('linking a game folder on another computer', () => {
     expect(ws.readyState).toBe(3);
     expect(linkSocket(token, []).got('link-refused')).toHaveLength(1);
     expect((await call('GET', '/api/links/self', undefined, bearer(token))).status).toBe(401);
-    // its games are gone from the studio's list
+    // its experiences are gone from the studio's list
     const list = await call<{ id?: string }[]>('GET', '/api/creations');
     expect(list.body.some((c) => c.id === 'exp_gone')).toBe(false);
   });
 });
 
-describe('a linked game in the studio', () => {
-  it('goes by its id: two links offering games of one name, and the runner here, each get only their own', async () => {
+describe('a linked experience in the studio', () => {
+  it('goes by its id: two links offering experiences of one name, and the runner here, each get only their own', async () => {
     const a = await linked('laptop-a', [offer('exp_a', 'harbour')]);
     const b = await linked('laptop-b', [offer('exp_b', 'harbour')]);
     const wa = linkSocket(a.token, [offer('exp_a', 'harbour')]);
@@ -334,7 +334,7 @@ describe('a linked game in the studio', () => {
       '/api/links',
     );
     expect(links.body.links.find((l) => l.name === 'laptop-a')?.lastSend).toMatchObject({ commit: 'c'.repeat(40) });
-    // Hear it as the game: each render goes to the computer that has the game
+    // Hear it as the experience: each render goes to the computer that has the experience
     for (const id of ['exp_a', 'exp_b', 'exp_local'])
       expect((await call('POST', `/api/projects/${made[id]}/render`)).status).toBe(200);
     expect(wa.got('render').map((r) => r.creationId)).toEqual(['exp_a']);
@@ -346,7 +346,7 @@ describe('a linked game in the studio', () => {
     expect(built.services.live.renders.get(String(renderA.id))?.state).toBe('waiting');
     wa.say({ type: 'render-done', id: renderA.id });
     expect(built.services.live.renders.get(String(renderA.id))?.state).toBe('done');
-    // opening a piece asks the link that has the game, and no other
+    // opening a piece asks the link that has the experience, and no other
     const opening = call<{ id: string }>('POST', '/api/creations/harbour/pieces/theme/open', { id: 'exp_b' });
     const get = await nextJob(wb, 'piece-get', 1);
     expect(jobs(wa, 'piece-get')).toEqual([]);
@@ -424,12 +424,12 @@ describe('a linked game in the studio', () => {
     expect(away.body.error).toMatch(/laptop-rec isn't connected/);
   });
 
-  it('brings the game’s copy in place of a song open in the studio, told as the game’s copy, and lists each link’s pieces', async () => {
+  it('brings the experience’s copy in place of a song open in the studio, told as the experience’s copy, and lists each link’s pieces', async () => {
     const c = await linked('laptop-copy', [offer('exp_copy', 'kelp')]);
     const ws = linkSocket(c.token, [
       offer('exp_copy', 'kelp', { pieces: [{ piece: 'theme', title: 'Theme', sha: 'a'.repeat(64) }] }),
     ]);
-    // what anyone (the agent, holo links) sees of it: its computer, connected, its games and their pieces
+    // what anyone (the agent, holo links) sees of it: its computer, connected, its experiences and their pieces
     const listed = await call<{ links: { name: string; connected: boolean; creations: { pieces: string[] }[] }[] }>(
       'GET',
       '/api/links',
@@ -457,21 +457,21 @@ describe('a linked game in the studio', () => {
       ).then((r) => r.body.find((x) => x.id === 'exp_copy')?.pieces.find((p) => p.piece === 'theme'));
     expect(await piece()).toMatchObject({ project: id });
     expect((await piece())?.changed).toBeUndefined();
-    // the game's file moves on: Songs says so
+    // the experience's file moves on: Songs says so
     ws.say({
       type: 'offer',
       creations: [offer('exp_copy', 'kelp', { pieces: [{ piece: 'theme', title: 'Theme', sha: 'b'.repeat(64) }] })],
     });
     expect(await piece()).toMatchObject({ project: id, changed: true });
-    // Get the game's copy: the link brings it in place of this song, which studios are told is the game's copy
+    // Get its copy: the link brings it in place of this song, which studios are told is the experience's copy
     const getting = call<Project>('POST', `/api/projects/${id}/creation/copy`);
     const get = await nextJob(ws, 'piece-get', 1);
     expect(get).toMatchObject({ project: id, creationId: 'exp_copy', piece: 'theme' });
-    const text = JSON.stringify({ ...doc, title: 'Kelp, as the game has it' });
+    const text = JSON.stringify({ ...doc, title: 'Kelp, as the film has it' });
     ws.say({ type: 'piece', id: get.id, text, sha: 'b'.repeat(64), renamed: {} });
     const got = await getting;
     expect(got.status).toBe(200);
-    expect(got.body).toMatchObject({ id, title: 'Kelp, as the game has it', revision: 1 });
+    expect(got.body).toMatchObject({ id, title: 'Kelp, as the film has it', revision: 1 });
     expect(studioWs.got('saved').at(-1)).toMatchObject({ project: id, revision: 1, copy: true });
     expect(built.services.store.creationLink(id).base).toBe('b'.repeat(64));
     expect((await piece())?.changed).toBeUndefined();
@@ -531,7 +531,7 @@ describe('a linked game in the studio', () => {
   it('takes a piece out through its link: waiting while it is away, and told of when it is done', async () => {
     const c = await linked('laptop-rm', [offer('exp_rm', 'reef')]);
     linkSocket(c.token, [offer('exp_rm', 'reef')]).close();
-    /** A song of the game's piece, as the studio has it after opening it. */
+    /** A song of the experience's piece, as the studio has it after opening it. */
     const songOf = async (piece: string) => {
       const doc = { ...newProject(piece), origin: { creation: 'reef', piece, exportedAt: '2026-12-15T00:00:00.000Z' } };
       const id = (await call<{ id: string }>('POST', '/api/projects', { doc })).body.id;
@@ -587,7 +587,7 @@ describe('a linked game in the studio', () => {
     for (const w of [old, studioWs]) w.close();
   });
 
-  it('names the studio in the game’s history by the name it was reached by, its computer’s name being a container’s id', async () => {
+  it('names the studio in the experience’s history by the name it was reached by, its computer’s name being a container’s id', async () => {
     const c = await linked('laptop-name', [offer('exp_name', 'shoal')]);
     const ws = linkSocket(c.token, [offer('exp_name', 'shoal')]);
     const doc = {
@@ -652,7 +652,7 @@ describe('a linked game in the studio', () => {
     second.close();
   });
 
-  it('says at once when a linked game is pinned to an engine newer than the studio’s, with the fix', async () => {
+  it('says at once when a linked experience is pinned to an engine newer than the studio’s, with the fix', async () => {
     const future = offer('exp_future', 'future', { engine: engineOf('2099-01-01T00:00:00.000Z', 'f'.repeat(64)) });
     const c = await linked('laptop-new', [future]);
     const studioWs = connect({ role: 'editor', name: 'studio' });

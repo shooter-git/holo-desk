@@ -573,7 +573,7 @@ export function holoMcp(o: McpOptions): HoloMcp {
         },
         open: async (id) => {
           try {
-            // (open there already: opening it again would cost the studio its undo history, the game's
+            // (open there already: opening it again would cost the studio its undo history, the creation's
             // copy a pull just brought in as one step of it included)
             if ((await openSong()) === id) return true;
             await get('/api/live/open', { method: 'POST', body: JSON.stringify({ project: id }) });
@@ -651,7 +651,7 @@ export function holoMcp(o: McpOptions): HoloMcp {
     "You can't hear: measure what you made, then song_open it for the user to listen, on their screen or phone.",
     creation ? `Only the songs of ${creation.title} are reachable here, and files only in its folder.` : '',
     o.creation
-      ? `${o.creation.title}'s folder here is the real copy of its music: piece_new makes its songs, piece_send writes a song into the folder when the user is happy with it, creation_build builds what the game ships, and creation_status says how each piece stands.`
+      ? `${o.creation.title}'s folder here is the real copy of its music: piece_new makes its songs, piece_send writes a song into the folder when the user is happy with it, creation_build builds what it ships, and creation_status says how each piece stands.`
       : '',
     `In the tools' note names, middle C (MIDI 60) is ${middleC}.`,
   ]

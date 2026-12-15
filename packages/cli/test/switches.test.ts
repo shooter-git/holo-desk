@@ -20,10 +20,10 @@ const holo = (...args: string[]) => {
 describe('a switch before the folder', () => {
   it("doesn't take the folder as its value", () => {
     // folders set up already: holo init names the one it was given, and stops there
-    const open = join(work, 'open-game');
+    const open = join(work, 'open-app');
     mkdirSync(open, { recursive: true });
     writeFileSync(join(open, 'holo.creation.json'), '{}');
-    const hidden = join(work, 'hidden-game');
+    const hidden = join(work, 'hidden-film');
     mkdirSync(join(hidden, '.holo'), { recursive: true });
     writeFileSync(join(hidden, '.holo/holo.creation.json'), '{}');
     for (const [args, dir] of [
@@ -41,8 +41,8 @@ describe('a switch before the folder', () => {
     const r = holo('update-engine', '--older', empty);
     expect(r.code, r.out).toBe(1);
     expect(r.out).toContain(empty);
-    // a song's id after --from-game is the song, not the switch's value (no studio answers here)
-    const bin = holo('bin', '--from-game', 'prj_nosuchsong', '--confirm');
+    // a song's id after --from-experience is the song, not the switch's value (no studio answers here)
+    const bin = holo('bin', '--from-experience', 'prj_nosuchsong', '--confirm');
     expect(bin.code, bin.out).toBe(1);
     expect(bin.out).not.toContain('holo bin SONG');
   }, 60_000);

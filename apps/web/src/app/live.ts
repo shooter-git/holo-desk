@@ -29,8 +29,8 @@ import {
   referenceCandidates,
   referenceReady,
   relabelJob,
+  savedCreationsCopy,
   savedElsewhere,
-  savedGamesCopy,
   saveNow,
   saveSoon,
   selectTrack,
@@ -505,8 +505,8 @@ async function onMessage(msg: Record<string, unknown>): Promise<void> {
       // saved somewhere else: the agent's changes saved there while this studio was away come in as
       // its job's step; anyone else's open as the song now is (or this studio's own unsaved changes
       // are saved now, on top of the agent's, or asking which version to keep)
-      // (the game's copy of its piece, brought in: one undo step on the song as it is here)
-      if (msg.copy === true) await savedGamesCopy(String(msg.project), Number(msg.revision));
+      // (its creation's copy of its piece, brought in: one undo step on the song as it is here)
+      if (msg.copy === true) await savedCreationsCopy(String(msg.project), Number(msg.revision));
       else await savedElsewhere(String(msg.project), Number(msg.revision));
       return;
     case 'peers': {
@@ -600,10 +600,10 @@ async function onMessage(msg: Record<string, unknown>): Promise<void> {
       linksChanged();
       break;
     case 'link-asks': {
-      // a computer asks to link a game's music here: an allowed device approves it, in Settings
-      const games = Array.isArray(msg.creations) ? msg.creations.map(String) : [];
+      // a computer asks to link an experience's music here: an allowed device approves it, in Settings
+      const offered = Array.isArray(msg.creations) ? msg.creations.map(String) : [];
       toast(
-        `${String(msg.name ?? 'A computer')} wants to share the music of ${titles(games) || 'a game'} here`,
+        `${String(msg.name ?? 'A computer')} wants to share the music of ${titles(offered) || 'an experience'} here`,
         'info',
         20000,
         { label: 'Review', run: () => openSettings('devices') },
@@ -612,36 +612,38 @@ async function onMessage(msg: Record<string, unknown>): Promise<void> {
       break;
     }
     case 'link-engine': {
-      // a linked game pinned to an engine newer than this studio's: its Sends from here would be refused
+      // a linked creation pinned to an engine newer than this studio's: its Sends from here would be refused
       const list = Array.isArray(msg.warnings) ? (msg.warnings as { title?: string; commit?: string | null }[]) : [];
       for (const w of list)
         toast(
-          `${String(w.title ?? 'A linked game')} on ${String(msg.name ?? 'a linked computer')} builds with a newer engine than this HO[LO]: Send can't write into it until it's pinned to this release there (holo update-engine --for-studio ${location.origin} --older), or HO[LO] is updated here`,
+          `${String(w.title ?? 'A linked experience')} on ${String(msg.name ?? 'a linked computer')} builds with a newer engine than this HO[LO]: Send can't write into it until it's pinned to this release there (holo update-engine --for-studio ${location.origin} --older), or HO[LO] is updated here`,
           'error',
           20000,
         );
       break;
     }
     case 'creation-sent': {
-      // a send into a private creation that its runner wrote after the studio was answered
+      // a send into a private creation that its runner wrote after the studio was answered (`creation`:
+      // its title)
       if (msg.project !== store.get().project?.id) break;
+      const into = typeof msg.creation === 'string' ? msg.creation : null;
       if (msg.ok)
         toast(
-          `Sent into the game${msg.on ? ` on ${String(msg.on)}` : ''} (${String(msg.path ?? '')})${msg.note ? `. ${String(msg.note)}` : ''}`,
+          `Sent into ${into ?? 'its experience'}${msg.on ? ` on ${String(msg.on)}` : ''} (${String(msg.path ?? '')})${msg.note ? `. ${String(msg.note)}` : ''}`,
           'info',
           8000,
         );
       else if (msg.changed) void sendToCreation();
-      else toast(String(msg.error ?? 'The send into the game failed'), 'error', 10000);
+      else toast(String(msg.error ?? `The send into ${into ?? 'its experience'} failed`), 'error', 10000);
       break;
     }
     case 'piece-removed': {
-      // a piece taken out of its game by its runner or link after the studio was answered (its song may be
-      // in the bin by now: every studio hears it)
+      // a piece taken out of its creation (`creation`: its title) by its runner or link after the studio
+      // was answered (its song may be in the bin by now: every studio hears it)
       const piece = String(msg.piece ?? 'The piece');
-      const game = String(msg.creation ?? 'the game');
-      if (msg.ok) toast(pieceRemovedText(msg as unknown as PieceRemoved, piece, game), 'info', 8000);
-      else toast(String(msg.error ?? `${piece} couldn’t be taken out of ${game}`), 'error', 10000);
+      const from = String(msg.creation ?? 'its experience');
+      if (msg.ok) toast(pieceRemovedText(msg as unknown as PieceRemoved, piece, from), 'info', 8000);
+      else toast(String(msg.error ?? `${piece} couldn’t be taken out of ${from}`), 'error', 10000);
       break;
     }
     case 'render-status': {

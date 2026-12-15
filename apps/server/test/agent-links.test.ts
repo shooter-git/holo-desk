@@ -7,8 +7,8 @@ afterEach(async () => {
   close = null;
 });
 
-/** A game as a link offers it. */
-const game = {
+/** An experience as a link offers it. */
+const offered = {
   id: 'exp_moon',
   name: 'moon-garden',
   title: 'Moon Garden',
@@ -20,18 +20,18 @@ const game = {
 };
 
 describe('the agent listing the computers linked to the studio', () => {
-  it('sees each, connected or not, with its games and their pieces, and nothing it could approve', async () => {
+  it('sees each, connected or not, with its experiences and their pieces, and nothing it could approve', async () => {
     const w = await agentWorld();
     close = w.close;
     const { job, token } = await w.start({ project: w.s.id, text: 'Which computers are linked?' });
     const links = async () => (await w.tool(job, token, 'GET', '/links')).json() as Record<string, unknown>;
     expect(await links()).toMatchObject({ links: [], canApprove: false });
-    // a game's computer asks, and the user's device approves it
+    // an experience's computer asks, and the user's device approves it
     const asked = (
       await w.app.inject({
         method: 'POST',
         url: '/api/links/requests',
-        payload: { name: 'game-laptop', creations: [game] },
+        payload: { name: 'work-laptop', creations: [offered] },
       })
     ).json() as { id: string; secret: string };
     // (asking, it isn't one yet, and the agent isn't shown who asks)
@@ -49,7 +49,7 @@ describe('the agent listing the computers linked to the studio', () => {
       canApprove: false,
       links: [
         {
-          name: 'game-laptop',
+          name: 'work-laptop',
           connected: false,
           creations: [{ id: 'exp_moon', title: 'Moon Garden', layout: 'private', pieces: ['storm', 'title-theme'] }],
           lastSend: null,

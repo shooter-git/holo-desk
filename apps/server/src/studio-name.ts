@@ -1,6 +1,6 @@
 /**
- * The studio's name as a game's music history says it: "HO[LO]: send theme, from <name>", in the commit
- * a runner or a link makes in the game's .holo/ for a Send from this studio.
+ * The studio's name as an experience's music history says it: "HO[LO]: send theme, from <name>", in the
+ * commit a runner or a link makes in the experience's .holo/ for a Send from this studio.
  *
  * It's this computer's name. In a container, that's the container's id (a73c09e41b2f), which says nothing
  * to whoever reads the history, so it's the name the studio was reached by for that Send instead: the
@@ -28,7 +28,7 @@ function nameReachedBy(host: string | null | undefined): string | null {
 }
 
 /**
- * The studio's name for a game's history: `computer` (this computer's name) unless it's a container's
+ * The studio's name for an experience's history: `computer` (this computer's name) unless it's a container's
  * id; then the name `host` (the request's Host) reached it by, or "HO[LO]".
  */
 export function studioName(computer: string, host?: string | null): string {

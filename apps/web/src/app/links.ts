@@ -1,11 +1,11 @@
 /**
- * Linked music (Settings › Other devices): games' music folders on other computers, linked to this
+ * Linked music (Settings › Other devices): experiences' music folders on other computers, linked to this
  * HO[LO] by `holo link` there. Anyone sees the links; only a device allowed in Settings › Agent sees
  * who asks, approves them and unlinks them (its token goes with each call).
  */
 import { readToken } from './agent.ts';
 
-/** A link as the host lists it: the computer, its games, whether it's connected, its last Send. */
+/** A link as the host lists it: the computer, its creations, whether it's connected, its last Send. */
 export interface LinkView {
   id: string;
   name: string;
@@ -18,7 +18,7 @@ export interface LinkView {
 
 export interface LinksList {
   links: LinkView[];
-  /** Links asking (to an allowed device only): the computer, the code it shows, its games. */
+  /** Links asking (to an allowed device only): the computer, the code it shows, its creations' titles. */
   requests?: { id: string; name: string; code: string; created: number; creations: string[] }[];
   /** This device may approve and unlink. */
   canApprove: boolean;

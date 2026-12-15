@@ -72,7 +72,7 @@ describe('packs that require others', () => {
     const maps = join(work, 'maps');
     mkdirSync(maps, { recursive: true });
     for (const p of [kit, room, set]) writeFileSync(join(maps, `${packSha256(p)}.json`), JSON.stringify(p));
-    const root = join(work, 'game');
+    const root = join(work, 'app');
     mkdirSync(join(root, 'music/sessions'), { recursive: true });
     mkdirSync(join(root, 'music/holo'), { recursive: true });
     writeFileSync(join(root, 'music/holo/packs.json'), formatPinnedPacks([]));
@@ -81,8 +81,8 @@ describe('packs that require others', () => {
       JSON.stringify({
         format: 'holo-creation',
         version: 1,
-        name: 'game',
-        title: 'Game',
+        name: 'app',
+        title: 'App',
         sessions: 'music/sessions',
         engine: {
           version: '0.1.0',

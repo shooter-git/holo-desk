@@ -13,9 +13,9 @@ import {
 } from '../src/mcp-tools.ts';
 
 /** An experience's folder, as `--creation` reads it (listing its tools reads nothing more of it). */
-const game: Creation = {
-  root: '/games/forest',
-  manifest: '/games/forest/.holo/holo.creation.json',
+const forest: Creation = {
+  root: '/work/forest',
+  manifest: '/work/forest/.holo/holo.creation.json',
   id: 'exp_forest',
   name: 'forest',
   title: 'Forest',
@@ -58,11 +58,11 @@ describe('the tools holo mcp serves', () => {
     expect(all).toEqual([...agent, ...songs, 'song_new', 'stems']);
     expect(all.length).toBeGreaterThan(40);
     // with a creation: its own tools, and piece_new in song_new's place
-    expect(served('all', false, game)).toEqual([...agent, ...songs, ...CREATION_TOOLS, 'stems']);
+    expect(served('all', false, forest)).toEqual([...agent, ...songs, ...CREATION_TOOLS, 'stems']);
   });
 
   it(`keeps each group under 40 tools (at most ${GROUP_MOST}), each within all, with a creation or none`, () => {
-    for (const creation of [null, game]) {
+    for (const creation of [null, forest]) {
       const all = new Set(served('all', false, creation));
       for (const g of MCP_GROUPS) {
         const tools = served(g, false, creation);
@@ -75,10 +75,10 @@ describe('the tools holo mcp serves', () => {
           expect(tools, `${g}: ${name}`).toContain(name);
       }
     }
-    expect(served('creation', false, game)).toEqual(
+    expect(served('creation', false, forest)).toEqual(
       expect.arrayContaining([...CREATION_TOOLS, 'songs_list', 'song_use', 'song_open']),
     );
-    expect(served('compose', false, game)).toEqual(
+    expect(served('compose', false, forest)).toEqual(
       expect.arrayContaining(['piece_new', 'piece_send', 'piece_pull', 'creation_build', 'looping', 'measure']),
     );
     expect(served('compose')).toEqual(expect.arrayContaining(['notes_write', 'track_add', 'chords', 'timeline']));
@@ -98,10 +98,10 @@ describe('the tools holo mcp serves', () => {
     for (const name of ['notes_write', 'track_set', 'ops_apply', 'transport', 'song_open', 'song_new', 'stems'])
       expect(ro, name).not.toContain(name);
     // a creation's: what it is and how it stands, never what writes its folder or its history
-    const gameRo = served('all', true, game);
-    expect(gameRo).toEqual(expect.arrayContaining(['creation_status', 'creation_check']));
+    const forestRo = served('all', true, forest);
+    expect(forestRo).toEqual(expect.arrayContaining(['creation_status', 'creation_check']));
     for (const name of ['creation_build', 'creation_pull', 'piece_new', 'piece_send', 'piece_pull', 'piece_rename'])
-      expect(gameRo, name).not.toContain(name);
+      expect(forestRo, name).not.toContain(name);
   });
 
   it('says its tools in words for an app outside the bar: no attachment ids, no asking in the bar', () => {

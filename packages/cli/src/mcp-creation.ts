@@ -1,7 +1,7 @@
 /**
- * `holo mcp --creation DIR`'s own tools: an experience's music (a game's, an app's), worked on in its
- * folder on the computer `holo mcp` runs on, whichever HO[LO] the songs are in (#547, section 1b). The
- * folder is the real copy; the studio holds working copies.
+ * `holo mcp --creation DIR`'s own tools: an experience's music (a game's, an app's, a film's), worked on
+ * in its folder on the computer `holo mcp` runs on, whichever HO[LO] the songs are in (#547, section 1b).
+ * The folder is the real copy; the studio holds working copies.
  *
  * - piece_new, piece_send, piece_pull, piece_rename and piece_remove write and read the folder here, with
  *   the code every route uses (music-send.ts's `musicSend`, as a runner and a link run it: the guards, the
@@ -269,7 +269,7 @@ export function creationTools(c: CreationContext): { tools: OwnTool[]; manifest:
     if (r.type !== 'music-done') {
       if (r.reason === 'changed')
         throw new ToolError(
-          `${piece} changed in ${title} since this song last had it (sent from another studio, written by hand, or brought in by creation_pull). piece_pull brings the game's version into the studio (with "mode": "new", beside this one), or piece_send with "force": true keeps this one.`,
+          `${piece} changed in ${title} since this song last had it (sent from another studio, written by hand, or brought in by creation_pull). piece_pull brings ${title}'s version into the studio (with "mode": "new", beside this one), or piece_send with "force": true keeps this one.`,
         );
       throw new ToolError(r.error ?? `${piece} couldn't be written into ${title}`);
     }
@@ -451,7 +451,7 @@ export function creationTools(c: CreationContext): { tools: OwnTool[]; manifest:
   const build = own({
     name: 'creation_build',
     kind: 'play',
-    summary: `Build ${title}'s music: its own pinned engine renders each piece whose song changed (all of them with "force"; "pieces" for some) into the folder the game ships (a WAV each, and its cues when the project keeps them), sample for sample as the studio plays it. It runs with the exact Node.js the engine pins, found here (nvm, fnm or volta); without it, it says how to install it, and builds with this computer's only with "any_node": true (the build records it). The first build fetches the samples the songs play. It takes a while: when it answers that it's still building, call it again to wait for it.`,
+    summary: `Build ${title}'s music: its own pinned engine renders each piece whose song changed (all of them with "force"; "pieces" for some) into the folder ${title} ships (a WAV each, and its cues when the project keeps them), sample for sample as the studio plays it. It runs with the exact Node.js the engine pins, found here (nvm, fnm or volta); without it, it says how to install it, and builds with this computer's only with "any_node": true (the build records it). The first build fetches the samples the songs play. It takes a while: when it answers that it's still building, call it again to wait for it.`,
     args: [
       { name: 'pieces', type: 'array', items: 'string', describe: 'Only these pieces, e.g. ["forest_explore"]' },
       { name: 'force', type: 'boolean', describe: 'Build them even if nothing changed', default: false },
@@ -603,7 +603,7 @@ export function creationTools(c: CreationContext): { tools: OwnTool[]; manifest:
   const pieceSend = own({
     name: 'piece_send',
     kind: 'change',
-    summary: `Write the song into ${title}'s folder here (the tools' song, or "song"): its file and the recordings it plays, the packs it plays pinned, committed when the music is private. That file is what the game builds: send after each round of changes the user is happy with. If the game's file changed since the song last had it, it refuses and says so ("force": true keeps this one). A song not yet the game's (with --all-songs) becomes one of its pieces ("piece": its name).`,
+    summary: `Write the song into ${title}'s folder here (the tools' song, or "song"): its file and the recordings it plays, the packs it plays pinned, committed when the music is private. That file is what ${title} builds: send after each round of changes the user is happy with. If its file in ${title} changed since the song last had it, it refuses and says so ("force": true keeps this one). A song not yet ${title}'s (with --all-songs) becomes one of its pieces ("piece": its name).`,
     args: [
       {
         name: 'song',
@@ -611,8 +611,8 @@ export function creationTools(c: CreationContext): { tools: OwnTool[]; manifest:
         describe: "The song: its id or title (the tools' song when left out)",
         maxLength: 200,
       },
-      { ...pieceArg, describe: "A song not yet the game's: its piece's name (from the title when left out)" },
-      { name: 'force', type: 'boolean', describe: "Keep this song over a changed file of the game's", default: false },
+      { ...pieceArg, describe: `A song not yet ${title}'s: its piece's name (from the title when left out)` },
+      { name: 'force', type: 'boolean', describe: `Keep this song over a changed file in ${title}`, default: false },
     ],
     async call({ args }) {
       const row = str(args, 'song') ? await c.find(str(args, 'song')) : await c.current();
@@ -620,7 +620,7 @@ export function creationTools(c: CreationContext): { tools: OwnTool[]; manifest:
       if (project.origin && !belongsTo(creation, row))
         throw new ToolError(`"${project.title}" belongs to ${project.origin.creation}, not ${title}`);
       if (!project.origin) {
-        // one of your own songs, made the game's
+        // one of your own songs, made the creation's
         const piece = await newPieceName(project.title, str(args, 'piece'));
         const doc: Project = {
           ...project,
@@ -649,7 +649,7 @@ export function creationTools(c: CreationContext): { tools: OwnTool[]; manifest:
   const piecePull = own({
     name: 'piece_pull',
     kind: 'change',
-    summary: `Bring one of ${title}'s pieces from its folder into the studio, as it is in the game: its song made as the file says, its recordings sent with their ids (those the song has already aren't sent again). It replaces the song the piece was open as ("mode": "new" makes another beside it), opens it in the studio, and the tools work on it. Use it after the file changed here (by hand, a pull, another studio).`,
+    summary: `Bring one of ${title}'s pieces from its folder into the studio, as it is in ${title}: its song made as the file says, its recordings sent with their ids (those the song has already aren't sent again). It replaces the song the piece was open as ("mode": "new" makes another beside it), opens it in the studio, and the tools work on it. Use it after the file changed here (by hand, a pull, another studio).`,
     args: [
       { ...pieceArg, required: true },
       {
@@ -676,7 +676,7 @@ export function creationTools(c: CreationContext): { tools: OwnTool[]; manifest:
             `${piece} in ${title} isn't a song HO[LO] reads (${err instanceof Error ? err.message : String(err)})`,
           );
         }
-        // marked with the game and the piece, whatever the file says
+        // marked with the creation and the piece, whatever the file says
         p.origin = { ...(p.origin ?? { exportedAt: new Date().toISOString() }), creation: creation.name, piece };
         return p;
       };
@@ -717,7 +717,7 @@ export function creationTools(c: CreationContext): { tools: OwnTool[]; manifest:
       let text = bytes.toString('utf8');
       for (const [from, to] of Object.entries(renamed)) text = text.replaceAll(`"${from}"`, `"${to}"`);
       const song = { ...read(text), id, created };
-      // (the song it was open as becomes the game's copy: a studio with it open takes that as one undo step)
+      // (the song it was open as becomes the creation's copy: a studio with it open takes that as one undo step)
       if (existing || Object.keys(renamed).length)
         await c.get(`/api/projects/${id}`, {
           method: 'PUT',
@@ -741,7 +741,7 @@ export function creationTools(c: CreationContext): { tools: OwnTool[]; manifest:
   const pieceRename = own({
     name: 'piece_rename',
     kind: 'change',
-    summary: `Rename one of ${title}'s pieces in its folder (its file, recordings and built music, committed when the music is private), and the song it's open as in HO[LO] with it, so its next piece_send goes to the new name. The game's code that loads it by name changes too: say so.`,
+    summary: `Rename one of ${title}'s pieces in its folder (its file, recordings and built music, committed when the music is private), and the song it's open as in HO[LO] with it, so its next piece_send goes to the new name. ${title}'s code that loads it by name changes too: say so.`,
     args: [
       { ...pieceArg, required: true },
       {

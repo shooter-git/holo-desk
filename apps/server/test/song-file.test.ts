@@ -128,7 +128,7 @@ function song(files: { take: string; hit: string }): Project {
     { id: files.take, name: 'Vocal #01.wav', seconds: 1, rate: 48000, channels: 1 },
     { id: files.hit, name: 'Hit.wav', seconds: 0.25, rate: 48000, channels: 1 },
   ];
-  p.origin = { creation: 'some-game', piece: 'title', exportedAt: '2026-12-01T00:00:00.000Z' };
+  p.origin = { creation: 'some-film', piece: 'title', exportedAt: '2026-12-01T00:00:00.000Z' };
   // (its MIDI controls go with it)
   p.midiMap = [
     { port: '*', channel: 0, message: 'cc', number: 7, target: vox.id, param: 'volume', pickup: true },

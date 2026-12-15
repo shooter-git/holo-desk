@@ -29,14 +29,14 @@ const sh = (dir: string, ...args: string[]) =>
     encoding: 'utf8',
   }).trim();
 
-/** A game's folder: a git repository with one commit. */
-function game(name: string): string {
+/** An experience's folder: a git repository with one commit. */
+function experience(name: string): string {
   const dir = join(work, name);
   mkdirSync(dir, { recursive: true });
   sh(dir, 'init', '-q', '-b', 'main');
-  writeFileSync(join(dir, 'main.js'), 'console.log("a game")\n');
+  writeFileSync(join(dir, 'main.js'), 'console.log("an app")\n');
   sh(dir, 'add', '.');
-  sh(dir, 'commit', '-qm', 'the game');
+  sh(dir, 'commit', '-qm', 'the app');
   return dir;
 }
 
@@ -53,8 +53,8 @@ const lines: string[] = [];
 const log = (l: string) => lines.push(l);
 
 describe('holo init: a private project', () => {
-  it('ignores .holo/ first, keeps the sources in a repository of their own, and gives the game only the music', async () => {
-    const dir = game('salt-pans');
+  it('ignores .holo/ first, keeps the sources in a repository of their own, and gives the experience only the music', async () => {
+    const dir = experience('salt-pans');
     await init(REPO, dir, { private: true, author: AUTHOR, noLfs: true }, log);
     expect(readFileSync(join(dir, '.gitignore'), 'utf8')).toContain('/.holo/\n');
     expect(git(dir, ['check-ignore', '-q', '.holo/holo.creation.json']).ok).toBe(true);
@@ -81,14 +81,14 @@ describe('holo init: a private project', () => {
     // its own repository, one commit, by the author it was told
     expect(sh(join(dir, '.holo'), 'rev-list', '--count', 'HEAD')).toBe('1');
     expect(sh(join(dir, '.holo'), 'log', '-1', '--format=%an <%ae>')).toBe(AUTHOR);
-    // the game's repository sees none of it, and gets no music script
+    // the experience's repository sees none of it, and gets no music script
     expect(sh(dir, 'status', '--porcelain')).not.toMatch(/\.holo/);
     expect(existsSync(join(dir, 'package.json'))).toBe(false);
     expect(privateProblems(dir).problems).toEqual([]);
   }, 60_000);
 
   it('can leave no trace of .holo/ in the project at all', async () => {
-    const dir = game('hidden-cove');
+    const dir = experience('hidden-cove');
     await init(REPO, dir, { private: true, author: AUTHOR, noLfs: true, noTrace: true }, log);
     expect(existsSync(join(dir, '.gitignore'))).toBe(false);
     expect(readFileSync(join(dir, '.git/info/exclude'), 'utf8')).toContain('/.holo/');
@@ -97,14 +97,14 @@ describe('holo init: a private project', () => {
   }, 60_000);
 
   it("won't start without knowing who commits, and writes nothing then", async () => {
-    const dir = game('nobody');
+    const dir = experience('nobody');
     await expect(init(REPO, dir, { private: true, noLfs: true }, log)).rejects.toThrow(/doesn't know who you are/);
     expect(existsSync(join(dir, '.holo'))).toBe(false);
     expect(existsSync(join(dir, '.gitignore'))).toBe(false);
   });
 
   it('keeps the old layout with --public, and is private when neither is said', async () => {
-    const dir = game('open-music');
+    const dir = experience('open-music');
     await init(REPO, dir, { public: true }, log);
     expect(existsSync(join(dir, 'holo.creation.json'))).toBe(true);
     expect(existsSync(join(dir, '.holo'))).toBe(false);
@@ -113,17 +113,17 @@ describe('holo init: a private project', () => {
       'node music/holo/holo-music.mjs build',
     );
     // without either, private
-    const plain = game('plain-music');
+    const plain = experience('plain-music');
     await init(REPO, plain, { author: AUTHOR, noLfs: true }, log);
     expect(existsSync(join(plain, '.holo/holo.creation.json'))).toBe(true);
     expect(existsSync(join(plain, 'holo.creation.json'))).toBe(false);
-    await expect(init(REPO, game('both'), { private: true, public: true }, log)).rejects.toThrow(/not both/);
+    await expect(init(REPO, experience('both'), { private: true, public: true }, log)).rejects.toThrow(/not both/);
   }, 60_000);
 });
 
 describe('holo update-engine', () => {
   it('refuses to go back to an older engine unless told', async () => {
-    const dir = game('ahead');
+    const dir = experience('ahead');
     await init(REPO, dir, { private: true, author: AUTHOR, noLfs: true }, log);
     const file = join(dir, '.holo/holo.creation.json');
     const m = JSON.parse(readFileSync(file, 'utf8'));
@@ -136,7 +136,7 @@ describe('holo update-engine', () => {
 
 describe("a private project's history", () => {
   it('commits what changed, as one commit, with no hook of its own allowed to run', async () => {
-    const dir = game('tidal-flats');
+    const dir = experience('tidal-flats');
     await init(REPO, dir, { private: true, author: AUTHOR, noLfs: true }, log);
     const holo = join(dir, '.holo');
     // a hook that would refuse every commit: it never runs
@@ -153,7 +153,7 @@ describe("a private project's history", () => {
   }, 60_000);
 
   it("commits every later change as --author says, where git knows no one, without touching the project's git", async () => {
-    const dir = game('mudflats');
+    const dir = experience('mudflats');
     await init(REPO, dir, { private: true, author: AUTHOR, noLfs: true }, log);
     const holo = join(dir, '.holo');
     // (no user.name or user.email set by hand: git here knows no one)
@@ -170,7 +170,7 @@ describe("a private project's history", () => {
   }, 60_000);
 
   it('renames, removes and restores songs as commits, and pulls only forward', async () => {
-    const dir = game('reef');
+    const dir = experience('reef');
     await init(REPO, dir, { private: true, author: AUTHOR, noLfs: true }, log);
     const holo = join(dir, '.holo');
     sh(holo, 'config', 'user.name', 'Test Writer');
@@ -201,7 +201,7 @@ describe("a private project's history", () => {
     execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote]);
     sh(holo, 'remote', 'add', 'origin', remote);
     expect(await run('push', [])).toBe(0);
-    const other = game('reef-elsewhere');
+    const other = experience('reef-elsewhere');
     expect(
       await experienceCommand(
         'clone',
@@ -250,7 +250,7 @@ describe("a private project's history", () => {
 
 describe('holo experience check', () => {
   it('says what would let the sources out', async () => {
-    const dir = game('harbour');
+    const dir = experience('harbour');
     await init(REPO, dir, { private: true, author: AUTHOR, noLfs: true }, log);
     expect(privateProblems(dir).problems).toEqual([]);
     writeFileSync(join(dir, 'Dockerfile'), 'FROM scratch\nCOPY . .\n');
@@ -267,7 +267,7 @@ describe('holo experience check', () => {
 
 describe('holo experience private', () => {
   it('moves a public project into .holo/, builds it again and prints what to untrack', async () => {
-    const dir = game('lighthouse');
+    const dir = experience('lighthouse');
     await init(REPO, dir, { public: true }, log);
     writeFileSync(join(dir, 'music/sessions/beam.holo.json'), synthSong('Beam'));
     const m = readManifest(dir) as ExperienceManifest;

@@ -26,7 +26,7 @@ export interface CreationPiece {
   tracks: number;
   edited: number;
   project: string | null;
-  /** Its file in the game changed since the song it's open as last had it (Get the game's copy brings it in). */
+  /** Its file in the creation changed since the song it's open as last had it (Get its copy brings it in). */
   changed?: boolean;
 }
 
@@ -222,11 +222,11 @@ export const api = {
       .finally(() => clearTimeout(timer));
   },
   /**
-   * A song to the bin; `fromGame`: a creation's song takes its piece out of the creation too (refused,
+   * A song to the bin; `withPiece`: a creation's song takes its piece out of the creation too (refused,
    * with why, when that can't be done: the song stays). `removed`: how that went.
    */
-  remove: (id: string, fromGame = false) =>
-    call<{ ok: boolean; removed?: PieceRemoved }>(`/api/projects/${id}${fromGame ? '?piece=remove' : ''}`, {
+  remove: (id: string, withPiece = false) =>
+    call<{ ok: boolean; removed?: PieceRemoved }>(`/api/projects/${id}${withPiece ? '?piece=remove' : ''}`, {
       method: 'DELETE',
     }),
   /** A creation's song's piece taken out of the creation (the song stays as it is). */
@@ -292,10 +292,10 @@ export const api = {
       body: JSON.stringify({ mode, ...(id ? { id } : {}) }),
     }),
   /**
-   * The game's copy of a song's piece, in place of the song (a new revision, its recordings brought in): a
-   * studio with the song open takes it as one undo step.
+   * The creation's copy of a song's piece, in place of the song (a new revision, its recordings brought
+   * in): a studio with the song open takes it as one undo step.
    */
-  gamesCopy: (id: string) => call<Project>(`/api/projects/${id}/creation/copy`, { method: 'POST' }),
+  creationCopy: (id: string) => call<Project>(`/api/projects/${id}/creation/copy`, { method: 'POST' }),
   newSongFor: (creation: string, title: string, id?: string | null) =>
     call<{ project: Project; path: string; waiting?: boolean; note?: string }>(`/api/creations/${creation}/songs`, {
       method: 'POST',

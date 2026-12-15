@@ -207,15 +207,15 @@ describe('the engine a release ships for experiences', () => {
       ['checkout', repo],
       ['installed', copy],
     ] as const) {
-      const root = join(work, `from-${from}`, 'game');
+      const root = join(work, `from-${from}`, 'app');
       mkdirSync(join(root, 'music/sessions'), { recursive: true });
       writeFileSync(join(root, 'music/sessions/beat.holo.json'), beat);
-      await init(holo, root, { title: 'Game', public: true }, silent);
+      await init(holo, root, { title: 'App', public: true }, silent);
       made[from] = tree(root);
     }
     expect(Object.keys(made.installed ?? {})).toContain('music/holo/holo-music.mjs');
     expect(made.installed).toEqual(made.checkout);
-    const engine = JSON.parse(readFileSync(join(work, 'from-installed/game/holo.creation.json'), 'utf8')).engine;
+    const engine = JSON.parse(readFileSync(join(work, 'from-installed/app/holo.creation.json'), 'utf8')).engine;
     expect(engine.pinned).toEqual(['drums', 'tones']);
     expect(engine.node).toBe(process.versions.node);
   }, 60_000);
@@ -227,17 +227,17 @@ describe('the engine a release ships for experiences', () => {
       ['checkout', repo],
       ['installed', copy],
     ] as const) {
-      const root = join(work, `private-from-${from}`, 'game');
+      const root = join(work, `private-from-${from}`, 'app');
       mkdirSync(root, { recursive: true });
       git(root, 'init', '-q');
-      await init(holo, root, { title: 'Game', author: 'Test Writer <test@example.com>', noLfs: true }, silent);
+      await init(holo, root, { title: 'App', author: 'Test Writer <test@example.com>', noLfs: true }, silent);
       expect(existsSync(join(root, 'music'))).toBe(false);
       engines[from] = tree(join(root, '.holo/engine'));
     }
     expect(Object.keys(engines.installed ?? {})).toContain('holo-music.mjs');
     expect(engines.installed).toEqual(engines.checkout);
     const manifest = JSON.parse(
-      readFileSync(join(work, 'private-from-installed/game/.holo/holo.creation.json'), 'utf8'),
+      readFileSync(join(work, 'private-from-installed/app/.holo/holo.creation.json'), 'utf8'),
     );
     expect(manifest.layout).toBe('private');
     expect(manifest.engine.file).toBe('.holo/engine/holo-music.mjs');
@@ -245,10 +245,10 @@ describe('the engine a release ships for experiences', () => {
 
   it('moves a project to the installed release’s engine, and says how far each song moved', async () => {
     const older = engineRepo('older');
-    const game = join(work, 'older-game');
-    mkdirSync(join(game, 'music/sessions'), { recursive: true });
-    writeFileSync(join(game, 'music/sessions/one-bar.holo.json'), JSON.stringify(synthSong()));
-    await init(older, game, { public: true }, silent);
+    const film = join(work, 'older-film');
+    mkdirSync(join(film, 'music/sessions'), { recursive: true });
+    writeFileSync(join(film, 'music/sessions/one-bar.holo.json'), JSON.stringify(synthSong()));
+    await init(older, film, { public: true }, silent);
     // a newer engine, released and installed
     writeFileSync(join(older, 'packages/music/src/zz-newer.ts'), 'export const newer = true;\n');
     git(older, 'add', '-A');
@@ -256,13 +256,13 @@ describe('the engine a release ships for experiences', () => {
     await shipEngine({ repo: older, dir: join(older, SHIPPED_DIR) });
     const copy = installed(older, 'installed-newer');
     const lines: string[] = [];
-    await updateEngine(copy, game, {}, (l) => lines.push(l));
+    await updateEngine(copy, film, {}, (l) => lines.push(l));
     const said = lines.join('\n');
     expect(said).toMatch(/engine 0\.\d+\.\d+\+\w{7} → 0\.\d+\.\d+\+\w{7}; 1 song/);
     expect(said).toMatch(/one-bar: identical, sample for sample/);
-    const engine = JSON.parse(readFileSync(join(game, 'holo.creation.json'), 'utf8')).engine;
+    const engine = JSON.parse(readFileSync(join(film, 'holo.creation.json'), 'utf8')).engine;
     expect(engine.commit).toBe(git(older, 'rev-parse', 'HEAD'));
-    expect(readFileSync(join(game, 'music/holo/holo-music.mjs'))).toEqual(
+    expect(readFileSync(join(film, 'music/holo/holo-music.mjs'))).toEqual(
       readFileSync(join(copy, SHIPPED_DIR, 'holo-music.mjs')),
     );
   }, 120_000);
@@ -270,7 +270,7 @@ describe('the engine a release ships for experiences', () => {
   it('is the only engine an installed copy pins, and only if it is its own', async () => {
     const copy = installed(repo, 'installed-strict');
     expect(() => pinnerFor(copy, 'HEAD')).toThrow(/An installed HO\[LO\] pins its own release: --ref needs a checkout/);
-    const nowhere = join(work, 'ref-game');
+    const nowhere = join(work, 'ref-app');
     await expect(init(copy, nowhere, { ref: 'v0.1.0' }, silent)).rejects.toThrow(/--ref needs a checkout/);
     expect(existsSync(nowhere)).toBe(false);
     expect(readShipped(copy).commit).toBe(git(repo, 'rev-parse', 'HEAD'));

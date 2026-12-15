@@ -1,6 +1,6 @@
 ---
 name: holo
-description: Work in HO[LO] Desk, the user's browser studio, live while it is open - compose, score, harmonize, write melodies, bass lines, counter-melodies and drum parts, re-orchestrate, set up live MIDI effects (a harmonizer or arpeggiator that follows what the user plays), mix, listen to what the user plays and answer it, set up the music of a new project (an "experience": a game, an app) so it builds its own songs with a pinned copy of HO[LO]'s engine, and move a creation's music into HO[LO] and back. Use whenever the user mentions HO[LO], the studio or the DAW, starts the music for a new project or experience, or asks for any music to be written, changed, played or harmonized "in the studio", "live" or "as I play".
+description: Work in HO[LO] Desk, the user's browser studio, live while it is open - compose, score, harmonize, write melodies, bass lines, counter-melodies and drum parts, re-orchestrate, set up live MIDI effects (a harmonizer or arpeggiator that follows what the user plays), mix, listen to what the user plays and answer it, set up the music of a new project (an "experience": a game, an app, a film) so it builds its own songs with a pinned copy of HO[LO]'s engine, and move a creation's music into HO[LO] and back. Use whenever the user mentions HO[LO], the studio or the DAW, starts the music for a new project or experience, or asks for any music to be written, changed, played or harmonized "in the studio", "live" or "as I play".
 ---
 
 # HO[LO] Desk
@@ -95,7 +95,7 @@ holo tool track_set --track Piano --stage '{"distance": 0.3, "near": {"depth": 0
                                                                 # on a stage: two seats, each sending to its rooms ({"off": true}: off it)
 holo automate --track Piano distance 9=0.3 25=0.6 --smooth      # back on its stage, eased (on a stage)
 holo finish --lufs -16 --ceiling -1                             # master every bounce and render
-holo looping 1 57 --tail 4                                      # a game's loop: renders loop it forever
+holo looping 1 57 --tail 4                                      # a game's or an app's loop: renders loop it forever
 holo tempo 92 · holo key "A lydian" · holo marker 17 "Chorus" · holo marker 17 --rename "Chorus 2" · holo marker 17 --remove
 holo tempo 72 --from 31 --at 33 --text "rit."                   # a gradual change: from bar 31, arriving at 72 at bar 33
 holo tempo 96 --at 17 --text "a tempo" --mark                   # a tempo change there, its words and ♩ = 96 on the score
@@ -325,8 +325,9 @@ shows a tool's fields, and `holo tool fx --action move --target Keys --plugin eq
 
 ## Music for a new project (an experience)
 
-The user composes the music of new projects ("experiences": games, apps, anything interactive) in HO[LO],
-and the project builds its songs itself with a pinned copy of HO[LO]'s engine (no HO[LO] Desk needed).
+The user composes the music of new projects in HO[LO] ("experiences": anything whose music is made in
+HO[LO], such as a game, an app, a film, a podcast, an installation or a website), and the project builds
+its songs itself with a pinned copy of HO[LO]'s engine (no HO[LO] Desk needed).
 **Whenever the user starts music for a new project, set it up first** (in the project's folder, or a new
 one beside their other projects; HO[LO] only shows it from the creations folder, `HOLO_CREATIONS_DIR`):
 
@@ -348,12 +349,12 @@ Then compose and edit through the song files and `holo` commands:
   `music/sessions/` in a public project): that file is the score the project builds, so send after each
   round of changes the user is happy with. A private project's songs are written by `holo runner` on its
   computer: if `holo send` says it's waiting, the runner isn't running. If it says the piece changed in
-  the game since the song was opened, ask the user which to keep (`holo send --force` keeps this one).
+  the experience since the song was opened, ask the user which to keep (`holo send --force` keeps this one).
 - You may also edit a song's file directly (docs/session-format.md); then `holo pull moon-garden title-theme`
   brings it into the studio, so the user hears it (with the song open there, as one step they can undo).
-- A piece the user no longer wants in the game: `holo bin SONG --confirm --from-game` moves its song to the
-  bin and takes the piece out of the project (committed in `.holo/`); without `--from-game` the piece
-  stays. Only when the user asked for it: the song's recordings go with it. A piece changed in the project
+- A piece the user no longer wants in the experience: `holo bin SONG --confirm --from-experience` moves its
+  song to the bin and takes the piece out of the project (committed in `.holo/`); without
+  `--from-experience` the piece stays. Only when the user asked for it: the song's recordings go with it. A piece changed in the project
   since the song had it isn't taken out (the song stays, and it says so).
 - `holo build` (or `npm run music --prefix .holo`) builds every song whose file changed (lossless WAV, with
   its cues), exactly as the studio renders it. In a private project the built files in `assets/music/`
@@ -384,10 +385,10 @@ folder is **linked** to that studio from the project's computer:
 ```bash
 holo link http://studio-address:47800 --creation ../moon-garden   # keep it running; the first time it's approved in the studio
 holo link status                                                   # how each link stands; holo unlink removes one
-holo init ../new-game --for-studio http://studio-address:47800     # a new project pinned to the engine that studio plays
+holo init ../new-app --for-studio http://studio-address:47800      # a new project pinned to the engine that studio plays
 ```
 
-- The game's songs then show in that studio's *Songs*, grouped under the game ("on <computer>"); `holo pull`,
+- The experience's songs then show in that studio's *Songs*, grouped under its title ("on <computer>"); `holo pull`,
   `holo send` and `holo render` against that studio go through the link, which writes and commits on the
   project's computer. If a send says it's waiting for the computer, `holo link` isn't running there: say so
   and leave starting it to the user.
@@ -397,7 +398,7 @@ holo init ../new-game --for-studio http://studio-address:47800     # a new proje
 - If linking says the project's engine is newer than the studio's, the studio would refuse its sends:
   tell the user the fix it prints (`holo update-engine DIR --for-studio URL --older`, or updating the studio)
   and run it only with their go-ahead.
-- `holo creations` lists linked games too; when two share a name, `--id` (shown there) says which one to
+- `holo creations` lists linked experiences too; when two share a name, `--id` (shown there) says which one to
   `holo pull` or `holo new --for`.
 
 ## Creations whose music is code
@@ -407,7 +408,7 @@ back through its own renderer. The round trip:
 
 ```bash
 holo creations                          # creations HO[LO] can see, and their exported pieces
-holo pull my-game theme                # open a piece in the studio
+holo pull my-creation theme            # open a piece in the studio
 #   … edit in the studio, or with holo write / fx …
 holo send                               # write it back into the creation (its sessions folder)
 ```
@@ -435,7 +436,7 @@ through `holo mcp`, a Model Context Protocol server the app starts. `holo mcp --
 codex|claude|cursor|antigravity|desktop [--creation .]` prints what to add to the app, in its own private scope; tell
 the user to add it themselves (HO[LO] never writes an app's configuration, and neither do you). With
 `--creation`, its tools reach only that experience's songs and folder, and make, send, pull and build its
-pieces there (`piece_new`, `piece_send`, `creation_build`…): docs/games-with-mcp.md walks through it.
+pieces there (`piece_new`, `piece_send`, `creation_build`…): docs/experiences-with-mcp.md walks through it.
 
 ## Safe by default
 

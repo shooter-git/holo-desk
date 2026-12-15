@@ -115,15 +115,15 @@ holo mcp --print-config claude|codex|cursor|antigravity|desktop [--creation .] [
 ### A creation's own tools
 
 With `--creation DIR`, `holo mcp` works on the experience's music in its folder, on the computer it runs
-on, whichever HO[LO] the songs are in: the HO[LO] can be on another computer, with nothing of the game on
-its disk (`packages/cli/src/mcp-creation.ts`). [A game's music, made with a coding agent](games-with-mcp.md)
-walks through it.
+on, whichever HO[LO] the songs are in: the HO[LO] can be on another computer, with nothing of the
+experience on its disk (`packages/cli/src/mcp-creation.ts`). [An experience's music, made with a coding
+agent](experiences-with-mcp.md) walks through it.
 
 - **`piece_new`, `piece_send`, `piece_pull`, `piece_rename`, `piece_remove`.** They write and read the
   folder here with the code every route uses: `musicSend` (`packages/cli/src/music-send.ts`, as `holo
   runner` and `holo link` run it, writing with `@holo/agent/creation-files`), so the guards (a private
   project's sources never let out), the check against the piece's file as the song last had it ("which to
-  keep"), the version guard (a studio older than the game's engine can't send into it), recordings by
+  keep"), the version guard (a studio older than the experience's engine can't send into it), recordings by
   their ids and one commit per action in `.holo/` hold as on every route. A commit says who: "send
   forest_explore, from Codex" ("new forest_explore, …" for `piece_new`'s). `piece_pull` uploads a piece's recordings keeping their ids
   (`POST /api/projects/:id/files?id=&sha256=`, as a link does), those the song has already not again, also
@@ -134,8 +134,8 @@ walks through it.
   creation's id and the sha256 of the piece's file as the song now has it (what a Send is checked against;
   `GET` reads it, with the song's recordings by hash). So a Send from a studio afterwards, or through a
   link, finds the file as the song left it, and says "changed" only when it did.
-- **With a link running for the same game.** `holo mcp` writes the folder itself all the same: it is on
-  the game's computer, where the link would write it with the same code, so the files and commits are the
+- **With a link running for the same experience.** `holo mcp` writes the folder itself all the same: it
+  is on the experience's computer, where the link would write it with the same code, so the files and commits are the
   same, and it needs no link connected or approved. The link sees the new version at its next look (every
   15 s) and offers it to the studio.
 - **`creation_status`** (the engine and how it stands to the studio's, the Node.js it builds with and
@@ -1200,7 +1200,7 @@ take is then split here as a file is, and with `--out` kept as `DIR/Take.wav` be
    - `bounce` ("Bounce the song"): `bounceSong`, kept with the song on the host and not downloaded (made in that
      studio's page, or by the host where its device has its bounces made there: Settings › Audio);
      the result says its length and its path under `bounces/`;
-   - `render` ("Hear it as my-game"): the creation renders the song (`POST /api/projects/:id/render`),
+   - `render` ("Hear it as lantern-run"): the creation renders the song (`POST /api/projects/:id/render`),
      and the studio waits (up to 30 minutes) until it's back as a soloed audio track, or failed;
    - `screen`: one frame of what the user picks to share (a phone, which can't, takes a photo instead),
      shown before Send;
@@ -1938,13 +1938,13 @@ change may also post a line under the bar (`…/progress`).
 
 | Tool | Kind | What it does |
 |---|---|---|
-| `song_status` | see | Where the user is: the song's settings and tracks (the tempo and meter at the playhead, a rit. or accel. it's inside, and how many changes of each the song has), the playhead, the selection, the cycle, the view, how notes are named. `links: true` adds the computers linked to the studio (`holo link`), connected or not, and the games each offers with their pieces: read only (approving and unlinking are the user's, in Settings). |
+| `song_status` | see | Where the user is: the song's settings and tracks (the tempo and meter at the playhead, a rit. or accel. it's inside, and how many changes of each the song has), the playhead, the selection, the cycle, the view, how notes are named. `links: true` adds the computers linked to the studio (`holo link`), connected or not, and the experiences each offers with their pieces: read only (approving and unlinking are the user's, in Settings). |
 | `song_show` | see | The whole song as text: tempo and meter changes (gradual ones as "rit. from bar 31 to 33, 96 → 72", time signature changes with their bars; never a ramp's steps), markers, mastering, every track and bus. |
 | `song_set` | change | Title, tempo, key and meter, from the start or as a change at a position (a tempo change with words, `text`, and its metronome mark, `mm`; a gradual change, rit. or accel., from `ramp_from` arriving at `tempo` at `at`; `remove` takes a tempo or meter change away). Tempo changes go through the shared edit (`edits/tempo.ts`): a ramp's steps are made in the same change, and recordings (audio at its own speed) keep their time in seconds unless `recordings` is `move`; Console Warmth (`warmth` its drive, `warmth_tone`, `warmth_power` off and on again with both kept, `warmth_tracks` where every track takes it, `warmth_stereo_out` where Stereo Out does); who it's by and its album (beside the song, outside undo; a creation's song keeps its creation's). With `new`, a new song started instead (`title`, and `request`: the rest of the request, which runs there with this one's attachments; `POST …/new-song`); the terminal says to use `holo new`. |
 | `marker` | change | Add, rename or remove a marker (a marker starts a section of the Arrangement lane). |
 | `chords` | change | The song's chord symbols (the Chords lane's and the Score's: written, not played): list them, set or remove one at a bar and beat, or write several. |
 | `cycle` | change | Set the cycle, or turn it off. |
-| `looping` | change | Make the song a loop (a game's or an app's music), or an ordinary song again. |
+| `looping` | change | Make the song a loop (a game's, an app's or a website's music), or an ordinary song again. |
 | `ops_apply` | change | Raw session ops for what no other tool covers; removals, and `arrange` deletes and moves, only with `confirm`. An op whose patch names a field it doesn't take is refused with the one that does (a bus's sends are `updateChannel`'s, not `updateBus`'s). `moveBus` and `orderBuses` set where the mixer shows the buses (`song_show` lists them in that order, each a group or a return). `setProject`'s `midiMap` is the song's MIDI controls, all of them (`song_show` lists them); the studio's own mappings are each device's settings, which neither the agent nor `holo` reaches. |
 | `timeline` | change | Insert, delete, copy, move or repeat whole bars across every track (one `arrange` op); delete and move only with `confirm`. `sections` lists the song's sections (each from a marker to the next, as the Arrangement lane shows them), and delete, copy, move and repeat take one by name (`section`), with `at` a bar or `before`/`after` another section. |
 | `notes_show` | see | A track's notes, bar by bar, and after them which are outside the song's key. |
@@ -2072,7 +2072,7 @@ There are no tools for opening, creating or exporting songs, or for creations. W
 comes into the open song through `import`; a bounce, the song's stems, sending the song to its
 creation (or taking its piece out of it) and the creation's own render each need the user's click
 (`ask_permission` with `bounce`, `stems` or `stems-stacks`, `send-creation`, `remove-piece` or `render`). In
-a terminal those are `holo bounce`, `holo stems` (`--by stacks`), `holo send`, `holo bin --from-game` and
+a terminal those are `holo bounce`, `holo stems` (`--by stacks`), `holo send`, `holo bin --from-experience` and
 `holo render`.
 
 ### A recording's notes: `audio_notes`

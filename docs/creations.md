@@ -1,7 +1,9 @@
 # Creations: music that lives in another project
 
-A game, an app or an installation can keep its music as code and still have it edited by ear in HO[LO].
-The two meet in one file per piece, a [session](session-format.md), inside the creation:
+An **experience** is anything whose music is made in HO[LO]: a game, an app, a film, a podcast, an
+installation, a website. It can keep its music as code and still have it edited by ear in HO[LO]. HO[LO]'s
+files, commands and tools call it a *creation* (`holo.creation.json`, `holo creations`, the `creation_*`
+tools). The two meet in one file per piece, a [session](session-format.md), inside the creation:
 
 ```
 your-creation/
@@ -62,8 +64,8 @@ harness, sealed, when the agent is on: see [agent.md](agent.md).)
 
 ## Music for a new project (an experience)
 
-HO[LO] can also be where a new project's music is written from the start: a game, an app, an
-installation, anything you play with (an *experience*). Its songs are HO[LO] sessions kept in the
+HO[LO] can also be where a new experience's music is written from the start: a game, an app, a film,
+an installation, a website. Its songs are HO[LO] sessions kept in the
 project, and the project builds them itself, exactly as the studio renders them (the mix, the plugins,
 the stage, the halls, the finish, the loop: all of it), with a copy of HO[LO]'s engine pinned in its
 repository. HO[LO] Desk doesn't have to be there: a fresh clone of the project, on any computer with
@@ -177,99 +179,101 @@ stages or pushes anything in the project's own repository. `"autoCommit": false`
   the song's file: that file is the score the project builds.
 - A coding agent in the project (Claude Code, Codex, Cursor) does the same through `holo mcp --creation .`:
   it makes, sends, pulls and builds the project's pieces in its folder, on the computer it runs on,
-  whichever HO[LO] the songs are in. [A game's music, made with a coding agent](games-with-mcp.md) walks
-  through it.
+  whichever HO[LO] the songs are in. [An experience's music, made with a coding agent](experiences-with-mcp.md)
+  walks through it.
 - **A private project's songs are written by `holo runner`** on its computer, never by the server: a
   Send with no runner connected waits, and goes in as soon as one is. Each Send is checked against the
   piece's file as the song last had it: if it changed there since (another studio, the terminal, a
-  pull), the studio asks which to keep (this one, the game's, or both, the game's opened as a new
-  song); `holo send --force` keeps this one. A studio older than the project's engine can't send into
-  it (it would leave out what it doesn't know): update HO[LO] there first. Edited the file itself (by hand, or an
+  pull), the studio asks which to keep (*Keep this one*, *Keep My Experience's*, or *Keep both*, its copy
+  opened as a new song); `holo send --force` keeps this one. A studio older than the project's engine
+  can't send into it (it would leave out what it doesn't know): update HO[LO] there first. Edited the file itself (by hand, or an
   agent)? `holo pull my-experience theme` brings it into the studio.
 - *Hear it as My Experience* (or `holo render`, with `pnpm runner` on the host) has the project render
   the open song with its own pinned engine, edits and all, onto a soloed track beside the studio's mix.
 - **Moving an experience's song to the bin** (*Songs* › ⋯ › *Move to the bin*) asks whether its piece
-  leaves the project too; it stays unless you tick *Remove it from the game too*. Taken out, the piece
+  leaves the project too; it stays unless you tick *Remove theme from My Experience too*. Taken out, the piece
   goes the way the project's songs are written: the server deletes its file, recordings and built music
   from a public project on its own disk; the runner on the project's computer (or the link that offers
   it) takes them out of a private one and commits that in `.holo/` (`HO[LO]: remove theme`, so its
   history keeps it). As for a Send, nothing is taken out that changed in the project since the song had
   it, nor while `.holo/` would leak into the project's own repository: the song then stays, and says
   why. Away, it waits for the runner or the link, and the studio says when it's done. `holo bin SONG
-  --confirm --from-game` does the same from a terminal; the agent asks for it with a button
+  --confirm --from-experience` does the same from a terminal; the agent asks for it with a button
   (`ask_permission` `remove-piece`), and the song stays. On the project's own computer, `holo experience
   remove` takes a piece out directly.
 
 The *Songs* dialog groups songs by the experience they belong to, your own songs on their own, so moving
 between several experiences' music in one studio stays clear.
 
-### Making a game's music on another computer
+### Making an experience's music on another computer
 
-The game is often on one computer (a laptop, the computer you code on) and the best place to record, mix
-and master is another: the one with the audio interface, the big screen and the speakers, or the HO[LO]
-you reach from your phone. **Link** the game's folder to that HO[LO], from the game's computer:
+An experience is often on one computer (a laptop, the computer you code on) and the best place to record,
+mix and master is another: the one with the audio interface, the big screen and the speakers, or the
+HO[LO] you reach from your phone. **Link** its folder to that HO[LO], from its computer. Here the
+experience is Moon Garden:
 
 ```bash
-holo link http://<the studio's address> --creation ~/games/moon-garden   # several --creation, one each
+holo link http://<the studio's address> --creation ~/code/moon-garden   # several --creation, one each
 ```
 
-Keep it running (it connects out to the studio, so nothing has to reach into the game's computer: a
-laptop behind a home router works). From then on the game's folder is the real copy, and the studio
+Keep it running (it connects out to the studio, so nothing has to reach into Moon Garden's computer: a
+laptop behind a home router works). From then on Moon Garden's folder is the real copy, and the studio
 holds working copies:
 
 1. **Approve it, once.** The first time, the link asks the studio, and shows a code. A device allowed in
    *Settings › Agent* sees "*laptop* wants to share the music of Moon Garden here", with the same code,
    in a notice and in **Settings › Other devices › Linked music**: **Approve** (or **Deny**). The link
-   then holds a token of its own, kept on the game's computer in HO[LO]'s data folder (`links.json`),
+   then holds a token of its own, kept on Moon Garden's computer in HO[LO]'s data folder (`links.json`),
    never in the project. Linking never needs the studio's `runner.key` copied anywhere.
-2. **Open.** The game's songs show in *Songs* under the game, "on *laptop*" (and whether it's connected
-   now). Opening one asks the link for it: its file, and the recordings it plays, which keep their ids
+2. **Open.** Moon Garden's songs show in *Songs* under its title, "on *laptop*" (and whether it's
+   connected now). Opening one asks the link for it: its file, and the recordings it plays, which keep their ids
    (those the song has already aren't sent again). It becomes a song in the studio, which remembers the
-   game by its id (two games of the same name, on two computers, never mix) and the file it came from.
-   A song already open in the studio opens as it is; when the game's file changed since the song had it,
-   *Songs* says "changed in the game" under it, and **Get the game's copy** (its ⋯, on the open song) brings
-   the game's version in its place as one undo step: **Undo** brings back what you had. **Keep the game's**,
-   when a Send asks which to keep, and `holo pull` with the song open are that same step.
+   experience by its id (two experiences of the same name, on two computers, never mix) and the file it
+   came from. A song already open in the studio opens as it is; when Moon Garden's file changed since the
+   song had it, *Songs* says "changed there" under it, and **Get its copy from Moon Garden** (its ⋯, on the
+   open song) brings that version in its place as one undo step: **Undo** brings back what you had. **Keep
+   Moon Garden's**, when a Send asks which to keep, and `holo pull` with the song open are that same step.
+   (A title too long for a button or a menu says *Keep its copy* and *Get the copy from its folder*.)
 3. **Record, mix and master** it as any song.
-4. **Send** hands the song to the link, which writes it into the game's folder with the same writer as
-   any Send (a private game's `.holo/`, committed there, "send theme, from *studio*"; a public game's
+4. **Send** hands the song to the link, which writes it into Moon Garden's folder with the same writer as
+   any Send (a private experience's `.holo/`, committed there, "send theme, from *studio*"; a public one's
    sessions folder), fetching only the recordings the piece hasn't got yet, and pins the packs it plays.
    - *studio* is the studio's computer's name. HO[LO] in Docker, whose name there is the container's id,
      says instead the name it was reached by for that Send (its tailnet name's first part, say), or
      "HO[LO]" when it was reached by an address alone.
-   - If the game's copy changed since the song was opened (its coding agent sent a new version, or a
-     teammate's change was pulled), the studio asks which to keep, as for any game.
-   - A studio older than the game's pinned engine can't send into it (it would leave out what it doesn't
+   - If Moon Garden's copy changed since the song was opened (its coding agent sent a new version, or a
+     teammate's change was pulled), the studio asks which to keep, as for any experience.
+   - A studio older than Moon Garden's pinned engine can't send into it (it would leave out what it doesn't
      know of a newer song).
    - **If the link isn't connected**, the Send waits on the studio, "waiting for *laptop*", and goes
      in as soon as it's back. Several Sends of one song while it's away go in as the newest.
-5. ***Hear it as Moon Garden*** renders on the game's computer, with the game's own pinned engine,
-   through the same link, and comes back as a soloed track.
+5. ***Hear it as Moon Garden*** renders on Moon Garden's computer, with its own pinned engine, through
+   the same link, and comes back as a soloed track.
 
-**Pin the game to the studio's engine.** A game pinned from a HO[LO] checkout that follows the newest
-code is often newer than a studio on a release, and then every Send from that studio would be refused.
-`holo link` says so as it connects, and so does the studio, with the fix: on the game's computer,
+**Pin the experience to the studio's engine.** An experience pinned from a HO[LO] checkout that follows
+the newest code is often newer than a studio on a release, and then every Send from that studio would be
+refused. `holo link` says so as it connects, and so does the studio, with the fix: on its computer,
 
 ```bash
-holo update-engine ~/games/moon-garden --for-studio http://<the studio's address> --older
+holo update-engine ~/code/moon-garden --for-studio http://<the studio's address> --older
 ```
 
 pins the engine that studio plays. It asks the studio which commit that is, and a HO[LO] checkout pins
 it from that commit (`git fetch` first if it says it hasn't got it). An installed HO[LO] has only its
 own release's engine, so it pins that if it's the studio's, and otherwise says which release to install.
-It's older than the game's, so `--older` says it's on
-purpose: the songs were made in that studio, and its Sends can't keep what only a newer engine knows.
-Or update the studio. A new game can start pinned that way: `holo init --for-studio URL`.
+It's older than the experience's, so `--older` says it's
+on purpose: the songs were made in that studio, and its Sends can't keep what only a newer engine knows.
+Or update the studio. A new experience can start pinned that way: `holo init --for-studio URL`.
 
 - `holo link status` says how each link this computer holds stands; `holo unlink [URL]` removes it.
   In the studio, **Unlink** (Settings › Other devices › Linked music) revokes its token at once.
 - `holo links`, on any computer, lists the links of the studio `HOLO_URL` names (the in-app agent sees
   them too, with `song_status` `"links": true`, but can't approve or unlink one); `holo creations` lists
-  their games beside those on the studio's disk; `holo pull`, `holo send` and `holo render` work the same
-  for a linked game (`--id` picks one of two games of one name).
+  their experiences beside those on the studio's disk; `holo pull`, `holo send` and `holo render` work the
+  same for a linked one (`--id` picks one of two experiences of one name).
 - The link acts only on the folders it was given, by their id: it writes only what a Send writes (a
   song's file, its recordings and the packs it plays), with every check a Send has, reads a piece for the
-  studio, and runs the game's own render command. See [SECURITY.md](../SECURITY.md) for what its token
+  studio, and runs the experience's own render command. See [SECURITY.md](../SECURITY.md) for what its token
   allows. A project set up before ids is given one the first
   time it's linked, in its `holo.creation.json` (commit that with the project).
 
@@ -326,9 +330,9 @@ builds them all). A song whose file is gone takes its build with it.
 `node music/holo/holo-music.mjs help` lists the rest: `render PIECE` (one song, anywhere), `fetch`,
 `check`, `version` and `compare A.wav B.wav`.
 
-### What a game needs beside the music
+### What an experience needs beside the music
 
-Four build settings in `holo.creation.json`'s `"build"` help a game play its music on the beat. A
+Four build settings in `holo.creation.json`'s `"build"` help an experience play its music on the beat. A
 project from before them has none, and builds exactly as it always did.
 
 - **`"cues": true`** writes `<piece>.cues.json` beside each song. It says, in seconds and in sample
@@ -344,24 +348,25 @@ project from before them has none, and builds exactly as it always did.
 - **`"loopPoints": true`** marks a loop's turn in its WAV, as a `smpl` chunk: one forward loop,
   forever. Game engines and sound middleware that loop a file by its own points then loop it exactly.
   For one that loops a whole file instead, set the song's loop tail to 0: the file is then just the turn.
-- **`"stems": "stacks"`** builds each song's layers beside it, for a game to bring parts of the music in
-  and out as it plays (the drums when a fight starts, the melody when the player finds something): a
+- **`"stems": "stacks"`** builds each song's layers beside it, for an experience to bring parts of the
+  music in and out as it plays (in a game, the drums when a fight starts, the melody when the player
+  finds something): a
   file for each of the song's stacks, its tracks together, and one for each track in none,
   `<piece>.<layer>.wav` (`forest.drums.wav`), named after the stack or track. Each is the song's length,
   with its loop, and marked as the song is (`"loopPoints"`); its cues list them (`"layers"`).
   - **Layers are without the finish.** They're the song's stems: together they're its mix before its
     finish masters it, so they're quieter than the finished song, and what reacts to the level of the
     whole mix (a limiter on Stereo Out, a compressor on a bus several layers reach) works on each alone.
-    Put a limiter on the game's music bus, and set the layers' levels from the finish's loudness in the
+    Put a limiter on the experience's music bus, and set the layers' levels from the finish's loudness in the
     cues. In the studio, `holo stems --by stacks` splits a song the same way, to listen to the parts.
   - Layers came after cues. A project pinned before them builds none: `holo build` (and holo mcp's
     `creation_build`) says so rather than build without them, and `holo update-engine` pins an engine
     that makes them.
 - **`"state"`** says where the build keeps track of what it built (a file, relative to the project),
-  instead of `.holo-build.json` in the build folder. That keeps the folder a game commits to the music
+  instead of `.holo-build.json` in the build folder. That keeps the folder an experience commits to the music
   and its cues alone.
 
-A private project keeps its manifest, engine and songs in a `.holo/` folder out of the game's
+A private project keeps its manifest, engine and songs in a `.holo/` folder out of its own
 repository (`.holo/holo.creation.json`); the build finds it from the project or from inside `.holo/`,
 and every path in it is relative to the project. It won't build while the project's own git would
 take `.holo/` in: `.holo/` must be ignored (`/.holo/` in `.gitignore`, or `.git/info/exclude`) and

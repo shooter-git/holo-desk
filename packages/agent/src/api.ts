@@ -602,7 +602,7 @@ export interface SongDetails {
 
 /**
  * A computer linked to the studio (`holo link` there, approved in Settings › Other devices): whether it's
- * connected, the games it offers (as it last offered them, the pieces each has), and its last Send.
+ * connected, the experiences it offers (as it last offered them, the pieces each has), and its last Send.
  */
 export interface LinkedComputer {
   id: string;

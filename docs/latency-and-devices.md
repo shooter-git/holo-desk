@@ -96,7 +96,7 @@ through a USB soundbar, the same song both ways:
 | Key to ear | about 49 ms | 8.8 ms median, 11.1 ms worst, measured over 64 pad hits (about 10 ms with USB and the sound chip) |
 | DSP load | | 5% average, 18% peak, no overloads |
 
-Then a heavy one (a game's 32-track orchestral loop playing while the pads were hit), on the same laptop:
+Then a heavy one (an experience's 32-track orchestral loop playing while the pads were hit), on the same laptop:
 
 | Where the sound went | Key to ear | What happened |
 |---|---|---|

@@ -365,7 +365,7 @@ Elsewhere:
   -24 LKFS, -2 dBTP.
 - Downloads and CDs aren't normalised: loudness is the artist's choice, but keep the -1 dBTP ceiling.
 - Clubs: often louder (-9 to -6 LUFS), with the low end kept clean and mono.
-- A game or an app: its own target, often quieter than music releases.
+- A game, an app or a website: its own target, often quieter than music releases.
 
 An album: keep the songs' loudness as they should feel next to each other (a ballad quieter than the
 loudest song), not all at one number.

@@ -54,9 +54,9 @@ below those floats' place (`METER_STRIPS`).
 
 The effects Hallowed Lanterns' music is made with are ported from its own code and checked against it:
 Parametric EQ, Transient Softener, Stereo Width, the compressor's linear detector and Convolution Reverb
-(with the game's halls) agree with the game's output to within 140 dB; Shimmer too, with Look-ahead
-on; Tape Warmth exactly but for a constant offset any low cut takes out; and Wow & Flutter plays the
-game's own drift when the creation hands it over as a curve.
+(with Hallowed Lanterns' halls) agree with its code's output to within 140 dB; Shimmer too, with
+Look-ahead on; Tape Warmth exactly but for a constant offset any low cut takes out; and Wow & Flutter
+plays Hallowed Lanterns' own drift when the creation hands it over as a curve.
 
 ## The audio thread
 
@@ -314,9 +314,9 @@ desktop and other work running (a load of 5 to 10 threads besides):
 | 16 tracks, 6 voices, 3 plugins, 1 hall | 236% | 4% | 64% | 1.5× |
 | 32 tracks, 8 voices, 4 plugins, 2 halls | 643% | 10% | 150% | 0.6× |
 | 128 tracks, 16 voices, 6 plugins, 6 halls | 4692% | 37% | 1040% | 0.1× |
-| A game's orchestral loop: 29 sampled and Glass tracks, 5 halls and a Shimmer, at 44.1 kHz | 182% | 4% | 50% | in time |
+| An experience's orchestral loop: 29 sampled and Glass tracks, 5 halls and a Shimmer, at 44.1 kHz | 182% | 4% | 50% | in time |
 
-Speed is how much faster than real time the workers play (above 1× they keep up). The game's loop,
+Speed is how much faster than real time the workers play (above 1× they keep up). The orchestral loop,
 played in real time for a minute (`--paced`), kept the audio thread waiting for 5 blocks, all in its
 first second. A song keeps up when its work spreads: the made-up songs put the same few synths on
 every track, so the bigger ones outgrow six threads, while the loop's work is a dozen strips of 10 to

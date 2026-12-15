@@ -50,7 +50,7 @@ let n = 0;
 const renderJob = (): RenderJob => ({
   id: `rnd_${++n}`,
   project: 'prj_song',
-  creation: 'game',
+  creation: 'lantern-run',
   piece: 'theme',
   title: 'Theme',
   state: 'waiting',
@@ -71,7 +71,7 @@ describe('runners and the runner key', () => {
     const render = renderJob();
     expect(live.render(render)).toBe(true);
     expect(old.got('render')).toEqual([
-      { type: 'render', id: render.id, creation: 'game', piece: 'theme', project: 'prj_song' },
+      { type: 'render', id: render.id, creation: 'lantern-run', piece: 'theme', project: 'prj_song' },
     ]);
     old.say({ type: 'render-progress', id: render.id, line: 'rendering' });
     expect(render.state).toBe('running');

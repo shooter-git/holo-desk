@@ -31,6 +31,15 @@ describe('what a pinned engine builds', () => {
     const older = engine('older', { version: '0.1.0' });
     expect(unmade(asked, pinReads(older))).toEqual(['layers ("stems")', 'cues', 'loop points']);
     expect(unmade({ out: 'x', format: 'wav', tail: 4 }, pinReads(older))).toEqual([]);
+    // a FLAC build: refused by any engine that doesn't say it writes them
+    const flac = { out: 'x', format: 'flac24' as const, tail: 4 };
+    expect(unmade(flac, pinReads(older))).toEqual(['FLAC ("flac24")']);
+    expect(unmade(flac, pinReads(cued))).toEqual(['FLAC ("flac24")']);
+    const now = engine('flac', { version: '0.1.0', reads: ['out', 'format', 'stems', 'flac24'] });
+    expect(unmade(flac, pinReads(now))).toEqual([]);
+    expect(
+      unmade(flac, pinReads(engine('stems-only', { version: '0.1.0', reads: ['out', 'format', 'stems'] }))),
+    ).toEqual(['FLAC ("flac24")']);
     expect(unmadeLine('Lantern Run', ['layers ("stems")'])).toBe(
       "Lantern Run's build asks for layers (\"stems\"), which its pinned engine doesn't make (it's older than they are). holo update-engine pins one that does: it changes what the project builds, so it's the user's choice.",
     );

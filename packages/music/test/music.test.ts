@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -7,7 +7,7 @@ import { decodeWav, encodeWav, renderSession } from '@holo/engine';
 import { newProject, newRegion, newTrack, PPQ, type Project, parseProject } from '@holo/session';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { buildMusic, checkNode, listSongs, openExperience } from '../src/build.ts';
-import { distance } from '../src/compare.ts';
+import { decodeBuilt, distance } from '../src/compare.ts';
 import { cutNote, decodeAiff, floatWav } from '../src/cut.ts';
 import { fetchFiles, SampleCache, sha256 } from '../src/fetch.ts';
 import {
@@ -578,6 +578,53 @@ describe("building an experience's music", () => {
     expect(() => statSync(join(out, 'forest.pad.wav'))).toThrow();
   }, 60_000);
 
+  it('builds FLACs of the 24-bit WAVs’ very samples with "flac24", tagged by its layout, the WAVs let go', async () => {
+    const p = song('Lantern Theme');
+    p.stacks = [{ id: 'stk_tone', name: 'Tones' }];
+    (p.tracks[0] as Project['tracks'][number]).stack = 'stk_tone';
+    const { root, cache } = experience('flac-garden', { theme: p });
+    const out = join(root, 'music/build');
+    const m = readManifest(root);
+    const set = (build: Partial<NonNullable<typeof m.build>>, layout?: 'private') => {
+      // (a private project's manifest is in its .holo/: the other one goes)
+      if (layout) rmSync(join(root, 'holo.creation.json'), { force: true });
+      writeManifest(root, {
+        ...m,
+        ...(layout ? { layout } : {}),
+        build: { ...(m.build as NonNullable<typeof m.build>), stems: 'stacks', ...build },
+      });
+    };
+    set({ format: 'wav24' });
+    await buildMusic(openExperience(root), { fetch: { cache }, log: () => undefined });
+    const wav = decodeWav(new Uint8Array(readFileSync(join(out, 'theme.wav'))));
+    set({ format: 'flac24' });
+    const built = await buildMusic(openExperience(root), { fetch: { cache }, log: () => undefined });
+    expect(built.built).toEqual([expect.objectContaining({ piece: 'theme', file: 'theme.flac', layers: 2 })]);
+    // the WAVs it built before go; the FLACs are the same samples, layers and all
+    expect(readdirSync(out).sort()).toEqual(['.holo-build.json', 'theme.flac', 'theme.pad.flac', 'theme.tones.flac']);
+    const flac = readFileSync(join(out, 'theme.flac'));
+    expect(distance(decodeBuilt(new Uint8Array(flac)).channels, wav.channels).identical).toBe(true);
+    const tags = (bytes: Buffer) => {
+      const at = 46;
+      const vendor = bytes.toString('utf8', at + 4, at + 4 + bytes.readUInt32LE(at));
+      const list: string[] = [];
+      for (let q = at + 4 + vendor.length, n = bytes.readUInt32LE(q), i = 0, r = q + 4; i < n; i++) {
+        list.push(bytes.toString('utf8', r + 4, r + 4 + bytes.readUInt32LE(r)));
+        r += 4 + bytes.readUInt32LE(r);
+      }
+      return { vendor, list };
+    };
+    expect(tags(flac)).toEqual({ vendor: 'HO[LO] Desk', list: ['TITLE=Lantern Theme', 'ENCODER=HO[LO] Desk 0.1.0'] });
+    expect(tags(readFileSync(join(out, 'theme.pad.flac'))).list[0]).toBe('TITLE=Lantern Theme (Pad)');
+    // a private project's names no tool: its title alone
+    set({ format: 'flac24' }, 'private');
+    await buildMusic(openExperience(root), { force: true, fetch: { cache }, log: () => undefined });
+    expect(tags(readFileSync(join(out, 'theme.flac')))).toEqual({ vendor: '', list: ['TITLE=Lantern Theme'] });
+    // loop points are a WAV's: refused with a FLAC build, saying why
+    set({ format: 'flac24', loopPoints: true }, 'private');
+    expect(() => openExperience(root)).toThrow(/smpl chunk/);
+  }, 60_000);
+
   it('builds a loop’s layers with its loop, the same turn as the song’s, marked in each file', async () => {
     const p = song('Looped');
     p.stacks = [{ id: 'stk_all', name: 'Tones' }];
@@ -757,6 +804,8 @@ describe('a pinned engine', () => {
     expect(sha256(readFileSync(file))).toBe(a.sha256);
     const said = JSON.parse(execFileSync(process.execPath, [file, 'version', '--json'], { encoding: 'utf8' }));
     expect(said.source).toBe(a.identity.source);
+    // (what it builds, said for HO[LO] to ask of it: FLAC among them)
+    expect(said.reads).toContain('flac24');
     // a commit with a lock: the renderer knows every pack it pins, and plays only those maps (none
     // asked for here); one from before the lock plays the one libraries file it was pinned with
     const lock = headLock();

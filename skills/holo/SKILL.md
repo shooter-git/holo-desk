@@ -347,6 +347,10 @@ Then compose and edit through the song files and `holo` commands:
   project's own repository, never commit or push in `.holo/` yourself unless asked (HO[LO] does it), and
   run `holo experience check` before pushing the project. `holo init --public` keeps the songs in the
   project instead (`music/sessions`, `music/holo`), only when the user wants the music open.
+- The built files are 24-bit WAVs unless the user asks otherwise. `--format flac24` builds FLACs of the
+  same samples in about half the room, but many engines and players don't read FLAC: suggest it only where
+  the experience's does. A FLAC build has no loop points (its cues say where the loop is), and a project
+  pinned to an engine older than FLAC builds refuses it (`holo update-engine` pins a newer one).
 - Write with `holo write`, `holo track`, `holo fx`, `holo automate`… as for any song; they go into the open
   studio as undoable steps. `holo send` writes the song's file (`.holo/sessions/<piece>.holo.json`, or
   `music/sessions/` in a public project): that file is the score the project builds, so send after each

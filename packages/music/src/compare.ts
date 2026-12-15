@@ -1,4 +1,19 @@
 /** How far two renders of a song are apart: what `holo update-engine` reports for each song. */
+import { decodeWav } from '@holo/engine';
+import { decodeFlac } from './flac.ts';
+
+/**
+ * A built song's samples, whatever it was built as: a WAV, or a FLAC (its 24-bit integers read as a
+ * 24-bit WAV's are), told by what the file is, not its name.
+ */
+export function decodeBuilt(bytes: Uint8Array): { rate: number; channels: Float32Array[] } {
+  if (bytes.length >= 4 && bytes[0] === 0x66 && bytes[1] === 0x4c && bytes[2] === 0x61 && bytes[3] === 0x43) {
+    const pcm = decodeFlac(bytes);
+    const scale = 2 ** (pcm.bits - 1);
+    return { rate: pcm.rate, channels: pcm.channels.map((c) => Float32Array.from(c, (v) => v / scale)) };
+  }
+  return decodeWav(bytes);
+}
 
 export interface Distance {
   /** Every sample the same, and the same length. */

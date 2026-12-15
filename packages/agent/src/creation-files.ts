@@ -107,7 +107,9 @@ export function removePieceFiles(o: { sessions: string; piece: string; out?: str
   const had = existsSync(file);
   rmSync(file, { force: true });
   rmSync(audioFolder(o.sessions, o.piece), { recursive: true, force: true });
-  if (o.out) for (const f of [`${o.piece}.wav`, `${o.piece}.cues.json`]) rmSync(join(o.out, f), { force: true });
+  if (o.out)
+    for (const f of [`${o.piece}.wav`, `${o.piece}.flac`, `${o.piece}.cues.json`])
+      rmSync(join(o.out, f), { force: true });
   return had;
 }
 

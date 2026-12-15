@@ -34,6 +34,8 @@ export function unmade(build: BuildSettings | undefined, reads: ReadonlySet<stri
   if (build?.stems && !reads.has('stems')) out.push('layers ("stems")');
   if (build?.cues && !reads.has('cues')) out.push('cues');
   if (build?.loopPoints && !reads.has('loopPoints')) out.push('loop points');
+  // (an engine from before FLAC builds refuses one: said here first, with what to do)
+  if (build?.format === 'flac24' && !reads.has('flac24')) out.push('FLAC ("flac24")');
   return out;
 }
 

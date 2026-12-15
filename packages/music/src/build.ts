@@ -13,6 +13,7 @@ import { type Project, parseProject, projectEnd, thawed } from '@holo/session';
 import { carriedPacks, carriedPrint, OWN_PACKS } from './carried.ts';
 import { headCommit, songCues, withLoopPoints } from './cues.ts';
 import { type FetchOptions, fetchFiles, sha256 } from './fetch.ts';
+import { encodeFlac, type FlacOptions } from './flac-encode.ts';
 import {
   type BuildSettings,
   DEFAULT_BUILD,
@@ -116,8 +117,15 @@ export function openExperience(root: string, self?: PinnedSelf | null): Experien
     packs.packs.push(...own.filter((p) => !pinnedIds.has(p.id)));
   }
   const build = { ...DEFAULT_BUILD, ...manifest.build };
-  if (build.format !== 'wav' && build.format !== 'wav24')
-    throw new Error(`build.format is "wav" (32-bit float) or "wav24" (24-bit PCM), not "${build.format}"`);
+  if (!isBuildFormat(build.format))
+    throw new Error(
+      `build.format is "wav" (32-bit float), "wav24" (24-bit PCM) or "flac24" (24-bit FLAC), not "${build.format}"`,
+    );
+  // (a FLAC has no smpl chunk: its loop is in its cues)
+  if (build.format === 'flac24' && build.loopPoints)
+    throw new Error(
+      'build.loopPoints marks a WAV\'s loop (its smpl chunk), which a FLAC has no place for: use "wav24" for loop points, or "cues" for where the loop is',
+    );
   const out = inside(root, build.out, 'The build folder');
   return {
     root,
@@ -203,10 +211,18 @@ export function listSongs(exp: Pick<Experience, 'sessions'>): Song[] {
     .map((f) => ({ piece: f.slice(0, -'.holo.json'.length), file: join(exp.sessions, f) }));
 }
 
+/** The formats a build writes. */
+export const BUILD_FORMATS = ['wav', 'wav24', 'flac24'] as const;
+export const isBuildFormat = (v: unknown): v is BuildSettings['format'] =>
+  (BUILD_FORMATS as readonly unknown[]).includes(v);
+
+/** A built song's file: `<name>.flac` for FLAC, `<name>.wav` for the rest. */
+export const builtExt = (build: Pick<BuildSettings, 'format'>) => (build.format === 'flac24' ? 'flac' : 'wav');
+
 /**
  * The build settings this engine reads. A pinned engine says them (`version --json`), so HO[LO] asks
  * one for nothing it would leave out without a word (an engine from before this list read those it had
- * then: not `stems`).
+ * then: not `stems`). "flac24" is a format it writes: an engine from before it refuses a FLAC build.
  */
 export const BUILD_READS = [
   'out',
@@ -219,6 +235,7 @@ export const BUILD_READS = [
   'readme',
   'ownPacks',
   'stems',
+  'flac24',
 ] as const;
 
 export interface BuildState {
@@ -331,8 +348,30 @@ export async function renderSong(
   return { channels: out.channels, rate };
 }
 
-export const encodeSong = (exp: Pick<Experience, 'build'>, song: RenderedSong) =>
-  encodeWav(song.channels, song.rate, exp.build.format === 'wav24' ? 'pcm24' : 'float32');
+/**
+ * A FLAC build's tags: its title, and the engine that made it; a private project's carries its title
+ * alone (no tag or vendor string names the tool, as its README doesn't).
+ */
+export function buildTags(exp: Pick<Experience, 'manifest' | 'engine'>, title: string): FlacOptions {
+  return exp.manifest.layout === 'private'
+    ? { tags: { title }, vendor: '' }
+    : { tags: { title, encoder: `HO[LO] Desk ${exp.engine.version}` } };
+}
+
+/**
+ * A song as the build writes it: a WAV (32-bit float, or 24-bit), or with "flac24" a FLAC of the
+ * 24-bit WAV's very samples titled `title`. `wav`: a WAV whatever the build's format (the same samples
+ * as its FLAC), for a render to listen to or compare.
+ */
+export function encodeSong(
+  exp: Pick<Experience, 'build' | 'manifest' | 'engine'>,
+  song: RenderedSong,
+  title = '',
+  wav = false,
+): Uint8Array {
+  if (exp.build.format === 'flac24' && !wav) return encodeFlac(song.channels, song.rate, buildTags(exp, title));
+  return encodeWav(song.channels, song.rate, exp.build.format === 'wav' ? 'float32' : 'pcm24');
+}
 
 export function writeAtomic(file: string, bytes: Uint8Array): void {
   mkdirSync(resolve(file, '..'), { recursive: true });
@@ -343,16 +382,21 @@ export function writeAtomic(file: string, bytes: Uint8Array): void {
 
 /**
  * A song's layers (`build.stems`), as files beside it: each stack's (its tracks together) and each loose
- * track's, in the song's order, named `<piece>.<layer>.wav`, a layer's name made of its stack's or track's.
+ * track's, in the song's order, named `<piece>.<layer>.wav` (`.flac` for FLAC), a layer's name made of
+ * its stack's or track's.
  */
-export function songLayers(piece: string, project: Project): { name: string; file: string; song: Project }[] {
+export function songLayers(
+  piece: string,
+  project: Project,
+  ext: 'wav' | 'flac' = 'wav',
+): { name: string; file: string; song: Project }[] {
   const taken = new Set<string>();
   return stemSongs(project, 'stacks').map((stem) => {
     const base = slug(stem.name);
     let layer = base;
     for (let n = 2; taken.has(layer); n++) layer = `${base.slice(0, 60)}-${n}`;
     taken.add(layer);
-    return { name: stem.name, file: `${piece}.${layer}.wav`, song: stem.song };
+    return { name: stem.name, file: `${piece}.${layer}.${ext}`, song: stem.song };
   });
 }
 
@@ -367,7 +411,7 @@ function fitTo(channels: Float32Array[], frames: number): Float32Array[] {
 }
 
 export interface BuildReport {
-  built: { piece: string; seconds: number; took: number; layers?: number }[];
+  built: { piece: string; file: string; seconds: number; took: number; layers?: number }[];
   fresh: string[];
   removed: string[];
 }
@@ -402,7 +446,7 @@ export async function buildMusic(exp: Experience, opts: BuildOptions): Promise<B
     const project = parseProject(JSON.parse(Buffer.from(bytes).toString('utf8')));
     const audioDir = audioFolder(exp.sessions, song.piece);
     const input = songInput(exp, bytes, project, audioDir);
-    const output = `${song.piece}.wav`;
+    const output = `${song.piece}.${builtExt(exp.build)}`;
     const file = join(exp.out, output);
     const was = state.songs[song.piece];
     const there = (f: string, bytes: number) =>
@@ -431,9 +475,12 @@ export async function buildMusic(exp: Experience, opts: BuildOptions): Promise<B
             commit,
           })
         : null;
-    let wav = encodeSong(exp, rendered);
+    let wav = encodeSong(exp, rendered, project.title);
     if (exp.build.loopPoints && cues?.loop) wav = withLoopPoints(wav, rendered.rate, 0, cues.loop.frames);
     writeAtomic(file, wav);
+    // (built before in another format: that file goes)
+    if (was?.output && was.output !== output && /^[a-z0-9][a-z0-9_-]*\.(wav|flac)$/.test(was.output))
+      rmSync(join(exp.out, was.output), { force: true });
     // its layers: each rendered over the song's own stretch (a loop's, or the song's to the end of what
     // the song plays), and made the song's length, so they line up with it and with its cues
     const layers: { name: string; file: string; bytes: number; sha256: string }[] = [];
@@ -442,9 +489,13 @@ export async function buildMusic(exp: Experience, opts: BuildOptions): Promise<B
       const stretch = project.loop
         ? undefined
         : { from: 0, to: projectEnd({ ...live, tracks: live.tracks.filter((t) => !t.inactive) }) };
-      for (const layer of songLayers(song.piece, project)) {
+      for (const layer of songLayers(song.piece, project, builtExt(exp.build))) {
         const r = await renderSong(exp, layer.song, audioDir, opts.fetch, opts.progress, stretch);
-        let lw = encodeSong(exp, { channels: fitTo(r.channels, frames), rate: r.rate });
+        let lw = encodeSong(
+          exp,
+          { channels: fitTo(r.channels, frames), rate: r.rate },
+          `${project.title} (${layer.name})`,
+        );
         if (exp.build.loopPoints && cues?.loop) lw = withLoopPoints(lw, r.rate, 0, cues.loop.frames);
         writeAtomic(join(exp.out, layer.file), lw);
         layers.push({ name: layer.name, file: layer.file, bytes: lw.length, sha256: sha256(lw) });
@@ -453,7 +504,7 @@ export async function buildMusic(exp: Experience, opts: BuildOptions): Promise<B
     }
     // a layer it no longer has (a stack gone or renamed, or layers no longer made) goes
     for (const l of was?.layers ?? [])
-      if (!layers.some((n) => n.file === l.file) && /^[a-z0-9][a-z0-9_.-]*\.wav$/.test(l.file))
+      if (!layers.some((n) => n.file === l.file) && /^[a-z0-9][a-z0-9_.-]*\.(wav|flac)$/.test(l.file))
         rmSync(join(exp.out, l.file), { force: true });
     if (exp.build.cues && cues)
       writeAtomic(join(exp.out, `${song.piece}.cues.json`), Buffer.from(`${JSON.stringify(cues, null, 2)}\n`));
@@ -473,6 +524,7 @@ export async function buildMusic(exp: Experience, opts: BuildOptions): Promise<B
     writeState(exp.state, state);
     report.built.push({
       piece: song.piece,
+      file: output,
       seconds,
       took: (Date.now() - started) / 1000,
       ...(layers.length ? { layers: layers.length } : {}),
@@ -484,6 +536,7 @@ export async function buildMusic(exp: Experience, opts: BuildOptions): Promise<B
       if (songs.some((s) => s.piece === piece)) continue;
       if (NAME.test(piece)) {
         rmSync(join(exp.out, `${piece}.wav`), { force: true });
+        rmSync(join(exp.out, `${piece}.flac`), { force: true });
         rmSync(join(exp.out, `${piece}.cues.json`), { force: true });
         for (const l of state.songs[piece]?.layers ?? [])
           if (l.file.startsWith(`${piece}.`)) rmSync(join(exp.out, l.file), { force: true });

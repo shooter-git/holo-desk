@@ -87,6 +87,16 @@ describe('holo init: a private project', () => {
     expect(privateProblems(dir).problems).toEqual([]);
   }, 60_000);
 
+  it('builds FLACs when set up so: its cues say where a loop is, as a FLAC has no loop points', async () => {
+    const dir = experience('flac-flats');
+    await expect(init(REPO, dir, { private: true, author: AUTHOR, noLfs: true, format: 'mp3' }, log)).rejects.toThrow(
+      /--format is wav24 \(24-bit PCM\), wav \(32-bit float\) or flac24 \(24-bit FLAC\)/,
+    );
+    expect(existsSync(join(dir, '.holo'))).toBe(false);
+    await init(REPO, dir, { private: true, author: AUTHOR, noLfs: true, format: 'flac24' }, log);
+    expect(readManifest(dir).build).toMatchObject({ format: 'flac24', cues: true, loopPoints: false });
+  }, 60_000);
+
   it('can leave no trace of .holo/ in the project at all', async () => {
     const dir = experience('hidden-cove');
     await init(REPO, dir, { private: true, author: AUTHOR, noLfs: true, noTrace: true }, log);

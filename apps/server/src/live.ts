@@ -915,7 +915,13 @@ export class Live {
     for (const [jobId, m] of this.music) {
       if (m.job.link !== id) continue;
       this.music.delete(jobId);
-      m.done({ ok: false, reason: 'missing', error: 'Its link was removed, so the song wasn’t sent' });
+      m.done({
+        ok: false,
+        reason: 'missing',
+        error: m.job.remove
+          ? `Its link was removed, so ${m.job.piece} wasn’t taken out`
+          : 'Its link was removed, so the song wasn’t sent',
+      });
     }
     for (const c of [...this.clients]) {
       if (c.role !== 'link' || c.link !== id) continue;

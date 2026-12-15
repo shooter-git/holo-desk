@@ -245,6 +245,12 @@ export function creationTools(c: CreationContext): { tools: OwnTool[]; manifest:
       throw new ToolError(r.error ?? `${piece} couldn't be written into ${title}`);
     }
     await setLink(project, { creationId: creation.id, base: r.sha ?? null });
+    // a commit git couldn't make is said, as the terminal says it: the file is written, not committed
+    const unsaved = said.map((l) => /^\s*\(not committed: (.*)\)$/.exec(l)?.[1]).find(Boolean);
+    if (unsaved) {
+      const line = `Not committed: ${unsaved}.`;
+      return { ...r, note: r.note ? `${r.note.trimEnd()}\n${line}` : line };
+    }
     return r;
   }
 

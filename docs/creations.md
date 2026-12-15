@@ -121,7 +121,8 @@ my-experience/
   `.git/info/exclude` instead, so nothing in the project names `.holo/` at all (each clone of the
   project then sets it again: `holo experience clone` does).
 - **It commits as you.** git's `user.name` and `user.email`, or `--author "Name <email>"`; without
-  either, `holo init` stops before writing anything. Recordings go in Git LFS when it's installed
+  either, `holo init` stops before writing anything. `--author` is kept in `.holo/`'s own git config
+  (on this computer, never committed), so every later commit there is by it too. Recordings go in Git LFS when it's installed
   (`--no-lfs` turns that off; a hosted remote's LFS has a storage allowance). `--remote` is where
   `holo experience push` sends its history; HO[LO] never pushes by itself unless `"autoPush": true`.
 - **The project gets the music, not its sources:** each song as a 24-bit WAV (`--format wav` for 32-bit

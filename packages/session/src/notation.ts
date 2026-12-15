@@ -9,7 +9,7 @@
  *  - a velocity can be given per note: E4:2@96
  *  - a sharp or flat is kept as written on the score (Bb4 stays B♭, A#4 stays A♯)
  *  - [pizz] puts the notes after it on Pizzicato, until another: [arco] (the instrument's own),
- *    [pizz], [spic], [trem], [stac] (articulations.ts; their names work too, [pizzicato])
+ *    [pizz], [spic], [trem], [stac], [marc], [fp] (articulations.ts; their names work too, [pizzicato])
  *
  * Note names are scientific pitch (middle C, MIDI 60, is C4) unless you ask for middle C to be
  * named C3.

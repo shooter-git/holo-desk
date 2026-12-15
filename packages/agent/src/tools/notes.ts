@@ -198,7 +198,7 @@ export function placeNotes(
 }
 
 const notationHelp = (middleC: MiddleC) =>
-  `The notation: NOTE:DUR is a note (C4:2, F#5:1, Bb3:1/2), r:DUR a rest, (D4 F#4 A4):4 a chord; DUR counts "unit"s (an eighth by default; 1.5 and 1/2 work); | is only for reading. After a note: ! accents it, ? makes it a ghost note, ~ ties it into the next note of the same pitch, @96 sets its velocity. [pizz] puts the notes after it on the track's Pizzicato until another marker: [arco] (the instrument itself), [pizz], [spic], [trem], [stac], those its pack offers (regions {"action": "articulations"} lists them; notes_show prints a note's as art=). Middle C (MIDI 60) is ${middleC}; a sharp or flat is kept as written on the score.`;
+  `The notation: NOTE:DUR is a note (C4:2, F#5:1, Bb3:1/2), r:DUR a rest, (D4 F#4 A4):4 a chord; DUR counts "unit"s (an eighth by default; 1.5 and 1/2 work); | is only for reading. After a note: ! accents it, ? makes it a ghost note, ~ ties it into the next note of the same pitch, @96 sets its velocity. [pizz] puts the notes after it on the track's Pizzicato until another marker: [arco] (the instrument itself), [pizz], [spic], [trem], [stac], [marc], [fp], those its pack offers (regions {"action": "articulations"} lists them; notes_show prints a note's as art=). Middle C (MIDI 60) is ${middleC}; a sharp or flat is kept as written on the score.`;
 
 export const notesWrite: Tool = {
   name: 'notes_write',

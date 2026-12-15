@@ -1,7 +1,8 @@
 /**
  * How a score's technique marks sound, written into the notes as their articulations (as bake.ts
  * writes dynamics into velocities): "pizz." puts the notes after it on the staff onto the track's
- * Pizzicato, until "arco"; "trem." onto Tremolo, "spicc." onto Spiccato, "stacc." onto Staccato. A
+ * Pizzicato, until "arco"; "trem." onto Tremolo, "spicc." onto Spiccato, "stacc." onto Staccato,
+ * "marc." onto Marcato, "fp" (a word, not the dynamic) onto Fortepiano. A
  * tremolo written on a note plays its Tremolo (one held note: realize.ts), and the short marks
  * (staccato, staccatissimo) play what the part's "short marks play" says (TrackScore.short), where
  * the track is offered them. Slurs give a Performance part its bows: the notes under one are legato,
@@ -42,6 +43,8 @@ export const TECHNIQUE_WORDS: Readonly<Record<string, string>> = {
   spic: 'spicc.',
   trem: 'trem.',
   stac: 'stacc.',
+  marc: 'marc.',
+  fp: 'fp',
 };
 
 /** The way of playing a technique mark's words name ("pizz.", "pizzicato", "arco"…, its first word): its kind, or none. */

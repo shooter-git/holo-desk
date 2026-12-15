@@ -357,7 +357,7 @@ function onKeyDown(e: KeyboardEvent): void {
         key === 'm' ? { mute: !t.channel.mute } : { solo: !t.channel.solo },
         key === 'm' ? 'Mute' : 'Solo',
       );
-  } else if (/^[1-5]$/.test(key) && !e.shiftKey && !e.altKey && s.selectedNotes.length && rollShown(s)) {
+  } else if (/^[1-7]$/.test(key) && !e.shiftKey && !e.altKey && s.selectedNotes.length && rollShown(s)) {
     // the selected notes onto the track's articulations, in the order its menus list them (the Step
     // Grid's own 1 to 4 are its, while it has the keys)
     const t = s.project?.tracks.find((x) => x.id === s.selectedTrack);

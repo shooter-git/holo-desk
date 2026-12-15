@@ -56,7 +56,7 @@ export function notOffered(track: Track, offers: readonly ArticulationOffer[], t
     return `${what} isn't an articulation: ${ARTICULATIONS.map((a) => a.kind).join(', ')}`;
   return offers.length
     ? `${track.name} isn't offered ${what}: its pack has ${offers.map((o) => o.name).join(', ')}`
-    : `${track.name} has no articulations: its instrument has no siblings in its pack (pizzicato, spiccato, tremolo or staccato samples)`;
+    : `${track.name} has no articulations: its instrument has no siblings in its pack (pizzicato, spiccato, tremolo, staccato, marcato or fortepiano samples)`;
 }
 
 /**

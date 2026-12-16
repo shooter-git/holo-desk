@@ -9,11 +9,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EV_BEND, EV_OFF, EV_ON } from '@holo/engine';
+import type { FromCompanion } from '@holo/engine/companion';
 import { EventList } from '@holo/engine/midifx';
 import { afterAll, describe, expect, it } from 'vitest';
 import { loadNative, nativeName } from '../src/native.ts';
 import { PluginBridge } from '../src/plugins/bridge.ts';
+import { PluginCatalog } from '../src/plugins/catalog.ts';
 import { Helper } from '../src/plugins/helper.ts';
+import { PluginHub, type ToBridge } from '../src/plugins/hub.ts';
 import { LAYOUT } from '../src/plugins/layout.ts';
 
 const here = fileURLToPath(new URL('..', import.meta.url));
@@ -306,6 +309,133 @@ describe.skipIf(!built)('installed plugins (native)', () => {
       bridge.detach('k');
     },
   );
+
+  /** A hub with the test plugins in its catalog, a bridge it places them through, and what it posts. */
+  async function hubWith(env: NodeJS.ProcessEnv = {}) {
+    const catalog = new PluginCatalog({
+      exe: helperExe,
+      file: null,
+      formats: () => [{ format: 'clap', ext: '.clap', dirs: [plugins] }],
+    });
+    await catalog.scan();
+    const posted: FromCompanion[] = [];
+    let bridge: PluginBridge | null = null;
+    const toBridge = (m: ToBridge) => {
+      if (!bridge) return;
+      if (m.type === 'hostedAttach') bridge.attach(m);
+      else if (m.type === 'hostedDetach') bridge.detach(m.key);
+      else if (m.type === 'hostedHelperGone') bridge.helperGone(m.shm);
+      else bridge.setLatency(m.key, m.latency);
+    };
+    const hub = new PluginHub({
+      exe: helperExe,
+      catalog,
+      host: { id: 'hst_test', name: 'Test', platform: process.platform },
+      post: (m) => posted.push(m),
+      toBridge,
+      log: () => {},
+      saveAfterMs: 100,
+      env: { ...process.env, ...env },
+    });
+    bridge = new PluginBridge(native, (m) => hub.fromBridge(m));
+    const until = async (pred: () => boolean, ms = 15000) => {
+      const end = Date.now() + ms;
+      while (!pred()) {
+        if (Date.now() > end) throw new Error('waited too long');
+        await new Promise((r) => setTimeout(r, 25));
+      }
+    };
+    const statuses = (key: string) =>
+      posted.filter(
+        (m): m is Extract<FromCompanion, { type: 'hostedStatus' }> => m.type === 'hostedStatus' && m.key === key,
+      );
+    const last = (key: string) => statuses(key).at(-1);
+    const blocks = async (key: string, n: number) => {
+      const l = new Float32Array(BLOCK);
+      const r = new Float32Array(BLOCK);
+      const ev = new EventList();
+      for (let i = 0; i < n; i++) {
+        bridge?.setTransport({ ...TRANSPORT, frame: i * BLOCK });
+        if (bridge?.start(key, BLOCK, ev, 0, null, null, false)) bridge.finish(key, [l, r], BLOCK, true);
+        await new Promise((res) => setTimeout(res, 2));
+      }
+    };
+    /** Blocks played all along, as HO[LO] Engine plays them while a studio is open. */
+    const playing = (key: string) => {
+      const l = new Float32Array(BLOCK);
+      const r = new Float32Array(BLOCK);
+      const ev = new EventList();
+      const timer = setInterval(() => {
+        const b = bridge;
+        if (b?.start(key, BLOCK, ev, 0, null, null, false)) b.finish(key, [l, r], BLOCK, true);
+      }, 3);
+      return () => clearInterval(timer);
+    };
+    return { hub, posted, until, last, statuses, blocks, playing, bridge: () => bridge as PluginBridge };
+  }
+
+  const SYNTH = {
+    key: 't:trk_a',
+    format: 'clap',
+    uid: 'org.holo-desk.test.synth',
+    name: 'HO[LO] Test Synth',
+    vendor: 'HO[LO] Desk',
+    kind: 'instrument',
+  };
+
+  it("the hub keeps a plugin's sound with the song, and an undo gives it back the sound before", async () => {
+    const { hub, posted, until, last, playing } = await hubWith();
+    let stop = () => {};
+    try {
+      hub.sync([SYNTH]);
+      await until(() => last(SYNTH.key)?.status === 'ready');
+      stop = playing(SYNTH.key);
+      const params = last(SYNTH.key)?.params ?? [];
+      const preset = params.find((p) => p.name === 'Preset');
+      expect(preset).toBeTruthy();
+      // a hand moves Preset: the plugin's state changes, and is sent to be kept
+      await hub.command(1, SYNTH.key, 'set', { index: preset?.index, value: 2 / 3 });
+      await until(() => posted.some((m) => m.type === 'hostedState'));
+      const kept = posted.find((m) => m.type === 'hostedState') as Extract<FromCompanion, { type: 'hostedState' }>;
+      expect(kept.state.length).toBeGreaterThan(0);
+      // then the song's state is that one, and a later edit's: undone, the plugin takes the one before
+      const first = new Uint8Array(kept.state);
+      await hub.command(2, SYNTH.key, 'set', { index: preset?.index, value: 0 });
+      await until(() => posted.filter((m) => m.type === 'hostedState').length >= 2);
+      hub.sync([{ ...SYNTH, state: first, sha256: kept.sha256 }]);
+      await until(() => {
+        const p = last(SYNTH.key)?.params?.find((x) => x.name === 'Preset');
+        return !!p && Math.abs(p.value - 2 / 3) < 1e-6;
+      });
+    } finally {
+      stop();
+      await hub.close();
+    }
+  }, 30000);
+
+  it('the hub brings a plugin that crashed back once, by itself, and waits for Restart after a second', async () => {
+    const crash = { ...SYNTH, key: 't:crash', uid: 'org.holo-desk.test.crash', name: 'HO[LO] Test Crash' };
+    const { hub, until, last, statuses, blocks } = await hubWith({
+      HOLO_TEST_CRASH: 'process',
+      HOLO_TEST_CRASH_AFTER: '20',
+    });
+    try {
+      hub.sync([crash]);
+      await until(() => last(crash.key)?.status === 'ready');
+      await blocks(crash.key, 40);
+      await until(() => statuses(crash.key).some((m) => m.status === 'crashed'));
+      await until(() => statuses(crash.key).some((m) => m.restarted));
+      expect(last(crash.key)?.status).toBe('ready');
+      // again within the minute: it stays down until Restart
+      await blocks(crash.key, 40);
+      await until(() => statuses(crash.key).filter((m) => m.status === 'crashed').length >= 2);
+      await new Promise((r) => setTimeout(r, 500));
+      expect(last(crash.key)?.status).toBe('crashed');
+      expect(last(crash.key)?.error).toMatch(/Restart/);
+    } finally {
+      await hub.close();
+    }
+  }, 30000);
 
   it('times the round trip of a block', async () => {
     const h = await start();

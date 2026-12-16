@@ -348,6 +348,7 @@ export class PluginHub {
         inst.latency = Number(loaded.latency) || 0;
         if (inst.state) await this.setState(inst, inst.state);
         inst.status = 'ready';
+        this.o.log(`${spec.name} (${entry.format}) is playing${inst.state ? ', its sound as the song keeps it' : ''}`);
         this.attach(inst);
         const params = await this.params(inst);
         this.post(inst, { editor: loaded.editor === true, params });
@@ -412,6 +413,7 @@ export class PluginHub {
       if (!inst.helper || !inst.state) return;
       try {
         await this.setState(inst, inst.state);
+        this.o.log(`${inst.spec.name}: its sound set as the song has it`);
         this.post(inst, { params: await this.params(inst) });
       } catch (err) {
         this.post(inst, { error: `Its state couldn’t be set: ${err instanceof Error ? err.message : String(err)}` });
@@ -509,8 +511,12 @@ export class PluginHub {
       const r = await h.call('state-get', { slot: inst.slot });
       const bytes = new Uint8Array(Buffer.from(String(r.state), 'base64'));
       const sha = sha256(bytes);
-      const params = (await this.params(inst)).flatMap((p) => [p.index, p.value]);
+      const list = await this.params(inst);
+      const params = list.flatMap((p) => [p.index, p.value]);
       if (sha !== inst.sha) {
+        // (what the plugin moved itself, a preset's settings, shows in HO[LO]'s window too)
+        this.post(inst, { params: list });
+        this.o.log(`${inst.spec.name}: its sound changed, kept with the song`);
         inst.sha = sha;
         inst.state = bytes;
         this.o.post({ type: 'hostedState', key: inst.spec.key, state: bytes, sha256: sha, params }, [

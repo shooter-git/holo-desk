@@ -31,8 +31,19 @@ Format *lv2Format();
 Format *auFormat();
 #endif
 
+#if defined(HOLO_EXTRA_FORMATS)
+/*
+ * A format module built from this helper (its sources and a format of its own, compiled with
+ * HOLO_EXTRA_FORMATS: build.mjs's HOLO_HELPER_EXTRA): the formats it adds.
+ */
+std::vector<Format *> extraFormats();
+#endif
+
 std::vector<Format *> formats() {
   std::vector<Format *> out{vst3Format(), clapFormat()};
+#if defined(HOLO_EXTRA_FORMATS)
+  for (auto *f : extraFormats()) out.push_back(f);
+#endif
 #if defined(__APPLE__)
   out.push_back(auFormat());
 #endif

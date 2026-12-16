@@ -23,7 +23,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -281,12 +281,28 @@ const HELPER_LIBS = {
 /** The plugin helper for one target: native/build/holo-plugins-<target>[.exe] (a universal binary on macOS). */
 async function buildHelper(target, deps) {
   const [os] = target.split('-');
-  const file = join(out, `holo-plugins-${target}${os === 'win32' ? '.exe' : ''}`);
-  const argv = ['-std=c++17', '-O2', '-g0', '-fvisibility=hidden', ...includes(deps)];
+  // (a format module built from this helper: its own name, and its format's sources and flags)
+  const name = process.env.HOLO_HELPER_NAME || 'holo-plugins';
+  const file = join(process.env.HOLO_HELPER_OUT || out, `${name}-${target}${os === 'win32' ? '.exe' : ''}`);
+  const extra = (process.env.HOLO_HELPER_EXTRA || '').split(delimiter).filter(Boolean);
+  const flags = (process.env.HOLO_HELPER_FLAGS || '').split(' ').filter(Boolean);
+  // (its headers' folders, paths with spaces in them too)
+  for (const dir of (process.env.HOLO_HELPER_INCLUDE || '').split(delimiter).filter(Boolean)) flags.push('-I', dir);
+  const argv = [
+    '-std=c++17',
+    '-O2',
+    '-g0',
+    '-fvisibility=hidden',
+    ...includes(deps),
+    '-I',
+    join(here, 'plugins'),
+    ...(extra.length ? ['-DHOLO_EXTRA_FORMATS', ...flags] : []),
+  ];
   if (os === 'linux') argv.push('-isystem', x11Headers());
   if (os === 'darwin') argv.push('-arch', 'arm64', '-arch', 'x86_64', '-fobjc-arc');
   if (os === 'win32') argv.push('-DUNICODE', '-D_UNICODE', '-DNOMINMAX', '-DWIN32_LEAN_AND_MEAN');
-  argv.push('-o', file, ...helperSources(os, deps), ...HELPER_LIBS[os]);
+  mkdirSync(dirname(file), { recursive: true });
+  argv.push('-o', file, ...helperSources(os, deps), ...extra, ...HELPER_LIBS[os]);
   compile(target, 'c++', argv);
   return file;
 }
@@ -498,6 +514,13 @@ async function single(target, native, plugins) {
   console.log(`built ${exe}`);
 }
 
+// (--helper-only: the plugin helper alone, as a format module built from it asks)
+const helperOnly = args.includes('--helper-only');
+if (helperOnly) {
+  const d = await helperDeps();
+  for (const t of targets) console.log(`built ${await buildHelper(t, d)}`);
+  process.exit(0);
+}
 const header = await miniaudio();
 const natives = new Map(targets.map((t) => [t, buildNative(t, header)]));
 const deps = await helperDeps();

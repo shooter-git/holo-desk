@@ -23,6 +23,38 @@ namespace {
 HANDLE wakeEvent = nullptr;
 std::atomic<bool> quitting{false};
 DWORD mainThread = 0;
+/*
+ * A message-only window the helper is woken through too: a plugin that runs a loop of its own (a
+ * progress dialog, a menu, its library loading on a click) dispatches messages to it, so the helper's
+ * work (the Engine's requests, its timers) goes on inside that loop as well as in its own.
+ */
+HWND wakeWindow = nullptr;
+std::atomic<bool> wakePosted{false};
+std::function<void()> tickFn;
+int tickEvery = 20;
+/** Work under way (never run inside itself). */
+int depth = 0;
+const UINT WM_HOLO_WAKE = WM_APP + 1;
+
+void runTick() {
+  if (depth > 0 || !tickFn) return;
+  depth++;
+  tickFn();
+  depth--;
+}
+
+LRESULT CALLBACK wakeProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+  if (msg == WM_HOLO_WAKE) {
+    wakePosted = false;
+    runTick();
+    return 0;
+  }
+  if (msg == WM_TIMER) {
+    runTick();
+    return 0;
+  }
+  return DefWindowProcW(h, msg, wp, lp);
+}
 
 struct Timer {
   uint32_t every;
@@ -151,8 +183,32 @@ class WinWindow final : public Window {
     void *bits = nullptr;
     HBITMAP bmp = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
     HGDIOBJ old = SelectObject(mem, bmp);
-    // the window as it draws itself, covered or not (GPU-drawn content too)
-    BOOL ok = PrintWindow(hwnd, mem, PW_CLIENTONLY | PW_RENDERFULLCONTENT);
+    // the window as it draws itself, covered or not (GPU-drawn content too): whole, then its inside
+    // taken out of it (a plugin's own child windows are only all there in the whole window's picture)
+    RECT wr;
+    GetWindowRect(hwnd, &wr);
+    POINT origin{0, 0};
+    ClientToScreen(hwnd, &origin);
+    int ww = wr.right - wr.left, wh = wr.bottom - wr.top;
+    // (in front and all on its screen: the screen's own pixels, which have what any plugin drew, its
+    // windows of other kinds too; else the window's picture of itself)
+    MONITORINFO mi{sizeof mi};
+    HMONITOR mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL);
+    bool shown = GetForegroundWindow() == hwnd && mon && GetMonitorInfoW(mon, &mi) && origin.x >= mi.rcMonitor.left &&
+                 origin.y >= mi.rcMonitor.top && origin.x + w <= mi.rcMonitor.right && origin.y + h <= mi.rcMonitor.bottom;
+    BOOL ok = FALSE;
+    if (shown) ok = BitBlt(mem, 0, 0, w, h, screen, origin.x, origin.y, SRCCOPY | CAPTUREBLT);
+    if (!ok) {
+      HDC whole = CreateCompatibleDC(screen);
+      HBITMAP wbmp = CreateCompatibleBitmap(screen, ww, wh);
+      HGDIOBJ wold = SelectObject(whole, wbmp);
+      ok = PrintWindow(hwnd, whole, PW_RENDERFULLCONTENT);
+      if (ok) BitBlt(mem, 0, 0, w, h, whole, origin.x - wr.left, origin.y - wr.top, SRCCOPY);
+      else ok = PrintWindow(hwnd, mem, PW_CLIENTONLY | PW_RENDERFULLCONTENT);
+      SelectObject(whole, wold);
+      DeleteObject(wbmp);
+      DeleteDC(whole);
+    }
     if (ok && bits) {
       rgba.resize((size_t)w * (size_t)h * 4);
       const uint8_t *src = (const uint8_t *)bits;
@@ -182,8 +238,77 @@ class WinWindow final : public Window {
     local = p;
     return at;
   }
+  /**
+   * Real input, as a hand gives it: many plugins read the mouse and keyboard as they are (their
+   * frameworks ask Windows where the pointer is and what's held), not the messages they're sent. Its
+   * window comes to the front, the pointer goes there for the click and comes back. False when the
+   * point isn't its window's (another covers it): then messages are posted instead.
+   */
+  bool realInput(const std::string &kind, int x, int y, int button, double dx, double dy, const std::string &key) {
+    if (kind == "move") return false;
+    POINT screen{x, y};
+    ClientToScreen(hwnd, &screen);
+    if (GetForegroundWindow() != hwnd) front();
+    HWND under = WindowFromPoint(screen);
+    bool ours = kind == "text" || kind == "key-down" || kind == "key-up" ? GetForegroundWindow() == hwnd
+                                                                          : under == hwnd || IsChild(hwnd, under);
+    if (!ours) return false;
+    std::vector<INPUT> in;
+    auto mouse = [&](DWORD flags, DWORD data = 0) {
+      INPUT i{};
+      i.type = INPUT_MOUSE;
+      i.mi.dwFlags = flags;
+      i.mi.mouseData = data;
+      in.push_back(i);
+    };
+    auto keyIn = [&](WORD vk, WORD scan, DWORD flags) {
+      INPUT i{};
+      i.type = INPUT_KEYBOARD;
+      i.ki.wVk = vk;
+      i.ki.wScan = scan;
+      i.ki.dwFlags = flags;
+      in.push_back(i);
+    };
+    if (kind == "down" || kind == "up" || kind == "wheel") {
+      // (the pointer there, and back where it was once the button's up or the wheel turned)
+      if (kind != "up" || !held) GetCursorPos(&before);
+      SetCursorPos(screen.x, screen.y);
+      if (kind == "wheel") {
+        int delta = (int)(-(dy != 0 ? dy : dx) * WHEEL_DELTA);
+        if (delta == 0) delta = dy < 0 ? WHEEL_DELTA : -WHEEL_DELTA;
+        mouse(dy != 0 ? MOUSEEVENTF_WHEEL : MOUSEEVENTF_HWHEEL, (DWORD)delta);
+      } else {
+        bool down = kind == "down";
+        DWORD f = button == 2 ? (down ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_RIGHTUP)
+                  : button == 1 ? (down ? MOUSEEVENTF_MIDDLEDOWN : MOUSEEVENTF_MIDDLEUP)
+                                : (down ? MOUSEEVENTF_LEFTDOWN : MOUSEEVENTF_LEFTUP);
+        mouse(f);
+        held = down;
+      }
+      SendInput((UINT)in.size(), in.data(), sizeof(INPUT));
+      if (kind != "down") {
+        Sleep(15);
+        SetCursorPos(before.x, before.y);
+      }
+      return true;
+    }
+    if (kind == "text") {
+      for (wchar_t c : wide(key)) {
+        keyIn(0, c, KEYEVENTF_UNICODE);
+        keyIn(0, c, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP);
+      }
+      SendInput((UINT)in.size(), in.data(), sizeof(INPUT));
+      return true;
+    }
+    return false;
+  }
+  POINT before{};
+  bool held = false;
+
   bool input(const std::string &kind, int x, int y, int button, double dx, double dy, const std::string &key,
              int mods) override {
+    // (as a hand would, where it can: else, messages)
+    if (realInput(kind, x, y, button, dx, dy, key)) return true;
     POINT local;
     HWND to = target(x, y, local);
     WPARAM keys = 0;
@@ -283,12 +408,19 @@ void init() {
   wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
   wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
   RegisterClassW(&wc);
+  WNDCLASSW wk{};
+  wk.lpfnWndProc = wakeProc;
+  wk.hInstance = GetModuleHandleW(nullptr);
+  wk.lpszClassName = L"HoloPluginsWake";
+  RegisterClassW(&wk);
+  wakeWindow = CreateWindowExW(0, wk.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, wk.hInstance, nullptr);
   // a COM apartment on the main thread: plugins' windows use OLE (drag and drop, some file dialogs)
   OleInitialize(nullptr);
 }
 
 void wake() {
   if (wakeEvent) SetEvent(wakeEvent);
+  if (wakeWindow && !wakePosted.exchange(true)) PostMessageW(wakeWindow, WM_HOLO_WAKE, 0, 0);
 }
 
 void quit() {
@@ -297,6 +429,10 @@ void quit() {
 }
 
 void run(const std::function<void()> &tick, int everyMs) {
+  tickFn = tick;
+  tickEvery = everyMs;
+  // (now and then inside a plugin's own loop too)
+  if (wakeWindow) SetTimer(wakeWindow, 1, (UINT)std::max(10, everyMs), nullptr);
   ULONGLONG nextTick = GetTickCount64();
   while (!quitting) {
     ULONGLONG now = GetTickCount64();
@@ -322,7 +458,7 @@ void run(const std::function<void()> &tick, int everyMs) {
     }
     if (r == WAIT_OBJECT_0 || now >= nextTick) {
       nextTick = now + (ULONGLONG)everyMs;
-      tick();
+      runTick();
     }
   }
 }

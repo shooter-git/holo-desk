@@ -195,6 +195,7 @@ The round trip, timed over 2,000 blocks of HO[LO]'s test synth (the hosting test
 |---|---|---|
 | Linux, a virtual machine | 18 µs | 73–112 µs |
 | macOS, Apple silicon (CI) | 3.5 µs | 59 µs |
+| Windows (CI) | 17.5 µs | 62 µs |
 
 against 2,667 µs of sound in a block at 48 kHz. What the plugin itself takes is on top: a heavy one is
 heavy here as in any host, and the DSP meter counts the time the render thread waits for it.

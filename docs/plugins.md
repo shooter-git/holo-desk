@@ -1,0 +1,216 @@
+# Installed plugins
+
+HO[LO] Engine plays the plugins installed on its computer: VST3, CLAP, Audio Units (macOS) and LV2
+(Linux), instruments and effects, each with every parameter and its own window. A track can play one
+as its instrument; a track, a bus or Stereo Out can have them as inserts, and a track as MIDI
+effects. In the studio, the agent and the `holo` command they're called **installed plugins**, to tell
+them from HO[LO]'s own (in the code: _hosted_).
+
+- [Getting them into the studio](#getting-them-into-the-studio)
+- [Their windows](#their-windows)
+- [Their sound, kept with the song](#their-sound-kept-with-the-song)
+- [Where they play](#where-they-play)
+- [Freezing, bouncing and creations](#freezing-bouncing-and-creations)
+- [The agent and `holo`](#the-agent-and-holo)
+- [How it works](#how-it-works)
+- [For format module authors: the helper protocol](#for-format-module-authors-the-helper-protocol)
+- [Troubleshooting](#troubleshooting)
+
+## Getting them into the studio
+
+Run [HO[LO] Engine](../README.md#play-it-in-a-few-milliseconds-holo-engine) on the computer the
+plugins are installed on, and open the studio there. The Engine looks for plugins as it starts, in each
+format's usual folders:
+
+| Format | Windows | macOS | Linux |
+|---|---|---|---|
+| VST3 | `%COMMONPROGRAMFILES%\VST3`, `%LOCALAPPDATA%\Programs\Common\VST3` | `/Library/Audio/Plug-Ins/VST3`, `~/Library/Audio/Plug-Ins/VST3` | `~/.vst3`, `/usr/lib/vst3`, `/usr/local/lib/vst3`, `/usr/lib64/vst3` |
+| CLAP | `%COMMONPROGRAMFILES%\CLAP`, `%LOCALAPPDATA%\Programs\Common\CLAP` | `/Library/Audio/Plug-Ins/CLAP`, `~/Library/Audio/Plug-Ins/CLAP` | `~/.clap`, `/usr/lib/clap` |
+| Audio Unit | | the system's list of components | |
+| LV2 | | | `~/.lv2`, `/usr/lib/lv2`, `/usr/local/lib/lv2` |
+
+`CLAP_PATH` adds folders and `LV2_PATH` takes the place of LV2's, as other hosts read them; **Settings ›
+Plugins** adds more for each format. Each plugin file is looked at once, by a process of its own: one that crashes or takes
+more than a minute is set aside, with why, and **Try again** is beside it. What was found is kept
+(`plugins.json` in the Engine's settings folder) and looked at again only when a file changes;
+**Look for new ones** and **Look at every plugin again** are in Settings › Plugins.
+
+The instrument picker (a track's instrument slot) and the plugin menu of a Mixer strip list them first,
+under **Installed plugins on _this computer_**, with each one's maker and format. A plugin in several
+formats is listed in each.
+
+A track or a slot says which computer its plugin plays on, and how it's doing: loading, playing, its
+latency, crashed (with **Restart**), or not on this computer.
+
+## Their windows
+
+Double-click an installed plugin's slot (or choose **Open its own window**) and the Engine opens its
+window on this computer's screen, in front. The window follows the plugin when it resizes itself (a
+plugin that loads something bigger), takes your resizing where the plugin allows it, and has the
+screen's scale. Its place and whether it's kept on top are remembered for that plugin. Closing it keeps
+its sound with the song.
+
+The knobs button beside a slot opens HO[LO]'s own window for it instead: every parameter by name, with
+the plugin's own value text, searchable, each a slider. It works wherever the plugin plays, and is what
+lanes, MIDI learn and the agent use.
+
+## Their sound, kept with the song
+
+When a plugin's state changes (a knob in its window, a sound picked in its browser), the Engine reads
+it two seconds after the last change and the studio keeps it as a file of the song's (`pst_…`, beside
+its recordings), the song pointing at it: one step you can undo, called "_Plugin_'s sound". Undo sends
+the earlier state back to the plugin. A state file is never changed once written, travels with the
+song (a `.holo` file, a copy), and is let go of thirty days after nothing names it.
+
+When a song opens, each plugin takes its state, then plays one silent block, and any parameter that
+isn't what the song saved is set again (some plugins leave a page of their sound out of their state).
+
+## Where they play
+
+Every HO[LO] Engine is a **plugin host**: a computer with a stable id and its name (`--name` changes
+it). A song's installed plugin names the host it plays on. Where that host isn't the computer you're
+at, or isn't running:
+
+- a track whose instrument is an installed plugin plays its frozen render, the newest it has (current
+  or not), and is silent without one; its header says so;
+- an installed insert is left out, and its strip plays on without it.
+
+When the Engine here has the same plugin installed, the slot offers **Play it on this computer**,
+one step you can undo. It never moves by itself: plugins whose licenses allow one computer at a time
+stay where you put them.
+
+One studio at a time has an Engine's sound, and its plugins: another takes them over, as it takes the
+sound device. A page reloaded within two minutes finds its plugins still loaded.
+
+## Freezing, bouncing and creations
+
+Only a plugin host loads a plugin. Every other render plays frozen renders.
+
+- **Freezing** a track that plays through installed plugins on this computer renders it in HO[LO]
+  Engine, offline (faster than real time where the plugin can be), with fresh instances of its
+  plugins loaded from the song's states, on a thread of its own: what you're playing goes on. The
+  render comes back to the studio, goes to the song's files, and the track is frozen to it, as
+  freezes on the host are. A track whose plugins play on another computer is frozen from the studio
+  there; the host's own freezes and the agent's say which computer.
+- **A bounce** of a song with installed plugins on this computer is made by the Engine the same way.
+- **Creations** (`holo build`, at any engine version) load no plugins: a song written into a creation
+  has each plugin track as the audio track that plays its render. Sending is refused, naming the
+  tracks, while a render is missing or out of date: freeze them first. Plugins on buses and Stereo Out
+  are left out. A song that repeats or jumps can't carry renders yet (they're the song as played).
+
+Tracks that share one plugin (another track playing it on its own MIDI channel) can't be frozen yet.
+
+## The agent and `holo`
+
+The studio tells the host which computer its Engine is and what's installed there, so the agent and
+`holo` reach those plugins through it:
+
+| To | Tool | `holo` |
+|---|---|---|
+| See what's installed, by computer | `instruments`, `plugins` | `holo instruments`, `holo plugins` |
+| Play one on a track | `track_add` / `track_set` `instrument: "plugin:NAME"` | `holo track add NAME --instrument "plugin:NAME"` |
+| Put one on a track, a bus or Stereo Out | `fx` `add` `plugin: "plugin:NAME"` | `holo fx add T "plugin:NAME"` |
+| Read its parameters by name | `fx` `params` | `holo fx params T instrument` |
+| Set them by name (0 to 1) | `fx` `set` `params` | `holo fx set T instrument "Cutoff=0.4"` |
+| See its window, click, scroll and type in it | `fx` `window` | `holo fx window T instrument look --out w.jpg`, `click --x 120 --y 40` |
+| Open or close its window on its computer | `fx` `window: open/close` | `holo fx window T instrument open` |
+| Freeze it | `track_set` `freeze` | `holo freeze T` |
+
+"plugin:NAME@COMPUTER" picks a computer, and "plugin:FORMAT:UID" an exact plugin; with several
+formats, VST3 comes first, then CLAP, Audio Unit and LV2. `"instrument"` is a track's plugin
+instrument, else a plugin is named by its name or its id (`fx show` lists them).
+
+**Choosing a sound in a plugin's own browser** works the same for every plugin: `window: "look"` gives
+the agent a picture of the window, and `click`, `scroll`, `type` and `key` go to that window only, at
+x, y in the picture's pixels, then it looks again. What it picks is kept with the song as a sound picked
+by hand is. The agent never reaches anything else on the computer. On macOS, seeing a window needs
+HO[LO] Engine to have **Screen Recording** in System Settings › Privacy & Security (once); Windows and
+Linux need nothing.
+
+## How it works
+
+- **A helper process, not the Engine.** Plugins load in `holo-plugins`, a native program that travels
+  inside HO[LO] Engine. By default each plugin runs in a helper of its own (`--isolation each`): a
+  crash takes one plugin with it. `--isolation vendor` puts a maker's together; `--isolation together`
+  all of them in one (the least memory). None adds a buffer of latency.
+- **A block at a time, in step.** For each 128-frame block the Engine's render thread writes the
+  block's notes, parameter changes, the transport and any input into the helper's shared memory and
+  wakes it (a futex on Linux, `__ulock` on macOS, an event on Windows); the helper's audio thread runs
+  the plugin and wakes it back; the render thread reads the sound in the same block. Every plugin
+  instrument is started first and rendered while HO[LO]'s own strips are, so they run side by side on
+  their own cores. One round trip, measured in CI: a few microseconds at the median, under 120 µs at the
+  99th percentile.
+- **Audio priority.** The helpers' audio threads run as the Engine's do: MMCSS "Pro Audio" on Windows,
+  a time-constraint thread on macOS, `SCHED_FIFO` on Linux where allowed.
+- **One instance.** A strip with an installed plugin is rendered on the Engine's render thread, never
+  ahead on another, so what you play and the song reach the same instance.
+- **Latency.** A plugin's own latency is compensated like HO[LO]'s look-ahead effects; a change is
+  taken at the next block.
+- **Crashes and hangs.** A helper that ends, or that doesn't answer for two seconds, leaves its plugins
+  silent; they come back once by themselves, with their newest state. A second time within a minute,
+  **Restart** brings them back.
+- **On Apple silicon,** a plugin built only for Intel runs in the helper under Rosetta.
+
+## For format module authors: the helper protocol
+
+A format the helper doesn't host itself can be added by a **format module**: any program that speaks
+the helper protocol, version 1. Nothing in the song, the studio, the agent or `holo` depends on which
+formats there are: `format` is an open string everywhere, shown by the module's own name.
+
+**Modes.** `PROGRAM scan FILE [FORMAT]` writes one JSON line per plugin in the file
+(`{"format","uid","name","vendor","version","kind","category","caps"}`, `caps` as
+`packages/engine/src/companion.ts`' `CatalogEntry` has them) and exits. `PROGRAM host NAME SLOTS`
+creates the shared memory and events named `NAME` (see below), says
+`{"ready":true,"major":1,"minor":N}` on stdout, and takes one JSON request per line on stdin:
+`{"id":N,"op":…}`, answered `{"id":N,"ok":true,…}` or `{"id":N,"ok":false,"error":"…"}`. Unasked, it
+says events as `{"ev":…,"slot":N,…}`.
+
+| op | what | answer |
+|---|---|---|
+| `load` | `slot, format, path, uid, rate, block, offline?` | `plugin, latency, editor` |
+| `unload` | `slot` | |
+| `activate` | `slot, rate?, offline?` | |
+| `state-get` / `state-set` | `slot` / `slot, state` (base64) | `state` |
+| `params` | `slot` | `params: [{index, id, name, value, text, automatable}]` |
+| `param-get` / `param-set` / `param-text` | `slot, index[, value]` | `value` / / `text` |
+| `latency` | `slot` | `latency` |
+| `editor-open` / `-close` / `-front` / `-pin` / `-frame` | `slot, title?, pin?, x?, y?` | `x, y, width, height` |
+| `look` | `slot, quality?` | `width, height, jpeg` (base64) |
+| `input` | `slot, kind (move, down, up, wheel, text, key-down, key-up), x, y, button, dx, dy, key` | |
+| `quit` | | |
+
+Events: `dirty` (its state changed), `latency`, `params-changed`, `param` (a parameter moved in its
+window: `index, value`), `editor-closed`, `editor-resized`, `restarted`.
+
+**Shared memory** (`apps/companion/native/plugin_ipc.h`, all little-endian, 64-byte cache lines):
+a header (`magic` `0x504C4F48`, `major`, `minor`, `slots`, `block` = 128, then `go`, `done` and `beat`
+counters on lines of their own, and a list of slots to run), then one slot per plugin: its control
+(state, frames, flags, the block's transport), status and latency, up to 512 events of 32 bytes
+(note on/off with a note id, controllers, pitch bend, pressure, program, expression, raw MIDI, all
+notes off), up to 512 parameter changes, events and parameter changes the plugin made, then 8 input
+channels and 64 output channels of 128 floats. `holo-plugins layout` prints every offset. To run a
+block the Engine increments `go` and wakes the helper; the helper runs every listed slot, writes
+their status, increments `done` and wakes the Engine. Names: shared memory `/NAME` (POSIX) or
+`Local\NAME` (Windows), and on Windows the auto-reset events `Local\NAME-go` and `Local\NAME-done`.
+
+**Versioning.** A change that an older Engine or module can't read raises `major`; the Engine
+refuses a module whose major it doesn't know, and says so. New fields are optional and raise `minor`.
+
+**A module** lives in the Engine's add-ons folder with a `module.json`:
+`{"format":"vst2","name":"VST2","protocol":1,"os":"win32","arch":"x64","exe":"holo-vst2.exe",
+"ext":[".dll"],"folders":["%PROGRAMFILES%\\VSTPlugins"]}`.
+
+## Troubleshooting
+
+- **A plugin isn't listed.** Settings › Plugins: is it set aside (with why)? Is its folder one the
+  Engine looks in? Add the folder, then **Look for new ones**.
+- **It says "not on this computer".** The song's plugin plays on another computer (its name is on
+  the slot): **Play it on this computer** where it's installed here too.
+- **It crashed.** **Restart** on its slot. If it crashes again, try `--isolation each` (the default),
+  and tell the plugin's maker; the song keeps its last state.
+- **Its window doesn't open.** A computer without a desktop (a server, a locked remote session) can't
+  draw plugin windows: HO[LO]'s own window for it still works.
+- **Its window can't be seen by the agent on a Mac.** Give HO[LO] Engine Screen Recording in System
+  Settings › Privacy & Security, then start it again.
+- **Copy protection.** Some plugins check their license against the computer they run on, and some
+  refuse virtual machines; HO[LO] can't change either.

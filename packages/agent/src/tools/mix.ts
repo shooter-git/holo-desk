@@ -764,7 +764,7 @@ async function hostedLane(
   project: Project,
   target: ChannelRef,
   spec: string,
-): Promise<string | null> {
+): Promise<{ param: string; name: Op | null } | null> {
   const dot = spec.indexOf('.');
   if (dot <= 0) return null;
   const ref = spec.slice(0, dot);
@@ -780,7 +780,35 @@ async function hostedLane(
     params.find((p) => p.name.toLowerCase() === name.toLowerCase()) ??
     (/^\d+$/.test(name) ? params.find((p) => p.index === Number(name)) : undefined);
   if (!found) throw new ToolError(`${h.name} has no parameter "${name}" (fx params lists them)`);
-  return isInstrument ? `inst:${found.index}` : `fx:${h.key}:${found.index}`;
+  const index = String(found.index);
+  if (isInstrument) {
+    const t = project.tracks.find((x) => x.id === target.id);
+    const inst = t?.instrument.type === 'plugin' ? t.instrument : null;
+    return {
+      param: `inst:${index}`,
+      name:
+        inst && !inst.params?.[index]
+          ? {
+              op: 'updateTrack',
+              track: target.id,
+              patch: { instrument: { ...inst, params: { ...inst.params, [index]: found.name } } },
+            }
+          : null,
+    };
+  }
+  const hp = (plugin as Plugin).hosted;
+  return {
+    param: `fx:${h.key}:${index}`,
+    name:
+      hp && !hp.params?.[index]
+        ? {
+            op: 'updatePlugin',
+            target: target.id,
+            plugin: h.key,
+            patch: { hosted: { ...hp, params: { ...hp.params, [index]: found.name } } },
+          }
+        : null,
+  };
 }
 
 /** A lane's param in the model's words, the way back. */
@@ -884,7 +912,8 @@ export const automate: Tool = {
     }
     const spec = need(args, 'param');
     // (an installed plugin's parameter by name: its lane is by its place in the plugin's list)
-    const param = (await hostedLane(ctx, project, target, spec)) ?? laneParam(project, target, spec);
+    const hostedAt = await hostedLane(ctx, project, target, spec);
+    const param = hostedAt?.param ?? laneParam(project, target, spec);
     const known = targets.find((t) => t.param === param);
     const name = known?.name ?? spec;
     const lane = target.channel.automation?.find((a) => a.param === param);
@@ -938,7 +967,11 @@ export const automate: Tool = {
     await change(
       ctx,
       project,
-      [{ op: 'setAutomation', target: target.id, param, points, mode, ...(curve ? { curve } : {}) }],
+      [
+        // (an installed plugin's parameter: named in the song, so its lane is listed with its name)
+        ...(hostedAt?.name ? [hostedAt.name] : []),
+        { op: 'setAutomation', target: target.id, param, points, mode, ...(curve ? { curve } : {}) },
+      ],
       label,
     );
     return { text: `${label}.`, progress: label };

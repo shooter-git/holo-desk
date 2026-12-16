@@ -171,6 +171,8 @@ describe('installed plugins from the agent', () => {
     const lead = (a.project as Project).tracks.find((x) => x.name === 'Lead') as Track;
     const lane = lead.channel.automation?.find((l) => l.param === 'inst:0');
     expect(lane?.points.map((p) => p[1])).toEqual([0.2, 0.8]);
+    // (named in the song, so the studio lists its lane by name)
+    expect(lead.instrument.type === 'plugin' && lead.instrument.params?.['0']).toBe('Cutoff');
     expect(await refused(a, 'automate', { target: 'Lead', param: 'instrument.Resonance', points: '1=0.2' })).toMatch(
       /has no parameter "Resonance"/,
     );

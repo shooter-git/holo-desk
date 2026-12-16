@@ -366,3 +366,47 @@ describe('HO[LO] Remote', () => {
     expect(lane()?.mode).toBe('read');
   });
 });
+
+describe('moves in an installed plugin’s own window', () => {
+  it('record into the plugin’s lane, named for its parameter, and a rest lets the hand go', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const p = S.store.get().project as Project;
+      const t = p.tracks[0] as Project['tracks'][number];
+      const synth = {
+        ...t,
+        instrument: {
+          type: 'plugin' as const,
+          plugin: { format: 'clap', uid: 'x', name: 'A Synth', vendor: 'V', version: '1', kind: 'instrument' },
+          host: 'hst_0123456789abcdef',
+          hostName: 'Here',
+        },
+      };
+      S.store.set({ project: { ...p, tracks: [synth] } });
+      R.setTrackMode(vocal, 'touch', A.apply);
+      play(0);
+      const writes: string[] = [];
+      const done = (w: { project: Project; label: string }) => {
+        writes.push(w.label);
+        S.store.set({ project: w.project });
+      };
+      const name = (i: number) => (i === 3 ? 'Cutoff' : null);
+      [0.2, 0.4, 0.6].forEach((v, i) => {
+        at(1 + i * 0.1);
+        R.recordHosted(`t:${vocal}`, [3, v], name, done);
+      });
+      expect(touches.at(-1)).toEqual({ id: vocal, param: 'inst:3', on: true });
+      at(1.3);
+      vi.advanceTimersByTime(700);
+      expect(writes).toEqual(['Record automation: Vocal A Synth: Cutoff']);
+      const track = S.store.get().project?.tracks[0];
+      expect(track?.instrument.type === 'plugin' && track.instrument.params?.['3']).toBe('Cutoff');
+      const l = lane('inst:3');
+      expect(automationAt(l as NonNullable<typeof l>, Math.round(1.2 * PPQ * 2))).toBeCloseTo(0.6, 1);
+      expect(touches.at(-1)).toEqual({ id: vocal, param: 'inst:3', on: false });
+      A.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

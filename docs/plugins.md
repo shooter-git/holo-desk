@@ -30,6 +30,11 @@ format's usual folders:
 | Audio Unit | | the system's list of components | |
 | LV2 | | | `~/.lv2`, `/usr/lib/lv2`, `/usr/local/lib/lv2` |
 
+**VST 2 plugins** play through an add-on of their own,
+[holo-vst2](https://github.com/shooter-git/holo-vst2): a format module (below) kept apart from HO[LO]
+Desk, since Steinberg no longer licenses VST 2's interface. Put it in HO[LO] Engine's add-ons folder and
+start the Engine again; its plugins are listed as VST2 (a plugin with a VST3 too is played as VST3).
+
 `CLAP_PATH` adds folders and `LV2_PATH` takes the place of LV2's, as other hosts read them; **Settings ›
 Plugins** adds more for each format. Each plugin file is looked at once, by a process of its own: one that crashes or takes
 more than a minute is set aside, with why, and **Try again** is beside it. What was found is kept
@@ -184,7 +189,9 @@ instrument, else a plugin is named by its name or its id (`fx show` lists them).
 **Choosing a sound in a plugin's own browser** works the same for every plugin: `window: "look"` gives
 the agent a picture of the window, and `click`, `scroll`, `type` and `key` go to that window only, at
 x, y in the picture's pixels, then it looks again. What it picks is kept with the song as a sound picked
-by hand is. The agent never reaches anything else on the computer. On macOS, seeing a window needs
+by hand is. The agent never reaches anything else on the computer. On Windows, many plugins only take
+real input (they ask Windows where the pointer is): a click, the wheel or typing brings the plugin's
+window to the front and moves the pointer there for the moment it takes, then back. On macOS, seeing a window needs
 HO[LO] Engine to have **Screen Recording** in System Settings › Privacy & Security (once); Windows and
 Linux need nothing.
 

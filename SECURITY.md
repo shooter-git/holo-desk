@@ -203,7 +203,9 @@ code: it runs with your rights, as it does in any other host.
   tailnet, or an origin named with `--origin`) sends it plugin commands; the agent and `holo` reach a
   plugin through that studio, by the open song's plugins only, with the Engine's own operations
   (parameters, its window, its state), never anything else on the computer. Input the agent sends to a
-  plugin's window goes to that window alone.
+  plugin's window goes to that window alone (on Windows as real input, the window brought to the front
+  and the pointer moved there and back, since many plugins take no other; never where another window
+  covers it).
 - **Seeing windows** on macOS needs Screen Recording for HO[LO] Engine, which you grant yourself.
 - **Format modules** (`module.json` in the Engine's add-ons folders) are programs you put there: the
   Engine runs them as it runs its own helper.

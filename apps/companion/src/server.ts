@@ -28,7 +28,7 @@ import { serve } from './plugins/serve.ts';
 import type { RenderData } from './render.ts';
 import type { ToRenderer } from './renderer.ts';
 
-export const VERSION = '0.22.3';
+export const VERSION = '0.23.0';
 
 export interface Options {
   port: number;

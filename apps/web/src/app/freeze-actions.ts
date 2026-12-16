@@ -9,7 +9,7 @@
  * instead (only a plugin host loads a plugin): the render comes back here, goes to the song's files,
  * and the track is frozen to it, one step, as the host's own freezes are.
  */
-import { freezeCopy, trimSilence } from '@holo/agent/edits';
+import { freezeCopy, PLUGIN_SILENCE, trimSilence } from '@holo/agent/edits';
 import { encodeWav } from '@holo/engine';
 import {
   type AudioFile,
@@ -58,7 +58,7 @@ export async function freezeTracks(what: { tracks: string[] } | { stack: string 
   if (!project) return;
   // (those playing through installed plugins on this computer: rendered by its HO[LO] Engine)
   const ids = 'stack' in what ? project.tracks.filter((t) => t.stack === what.stack).map((t) => t.id) : what.tracks;
-  const here = ids.filter((id) => freezeHosted(project, id).some((h) => hosted.plays(h)));
+  const here = ids.filter((id) => freezeHosted(project, id).some((h) => hosted.isLocal(h)));
   if (!here.length) return askHost(what);
   const rest = ids.filter((id) => !here.includes(id));
   await Promise.all([...here.map((id) => freezeHere(id)), ...(rest.length ? [askHost({ tracks: rest })] : [])]);
@@ -99,7 +99,7 @@ async function freezeHere(track: string): Promise<void> {
   const project = store.get().project;
   const t = project?.tracks.find((x) => x.id === track);
   if (!project || !t) return;
-  const why = freezeRefusal(project, track, hosted.plays);
+  const why = freezeRefusal(project, track, (h) => hosted.isLocal(h));
   if (why) {
     toast(why, 'error', 8000);
     return;
@@ -109,7 +109,7 @@ async function freezeHere(track: string): Promise<void> {
   const mine = () => store.get().freezing[track]?.job === job;
   setFreezing(track, { job, line: '' });
   try {
-    const copy = freezeCopy(project, track, hosted.plays);
+    const copy = freezeCopy(project, track, (h) => hosted.isLocal(h));
     const r = engineRender(copy.song, {
       from: 0,
       to: copy.to,
@@ -124,7 +124,8 @@ async function freezeHere(track: string): Promise<void> {
     const { channels, sampleRate } = await r.done;
     if (!mine()) return;
     setFreezing(track, { job, line: 'freezing' });
-    const kept = trimSilence(channels);
+    // (rendered by installed plugins: their residue under any recording format's step is silence)
+    const kept = trimSilence(channels, PLUGIN_SILENCE);
     const name = `${t.name} (frozen).wav`;
     const res = await fetch(`/api/projects/${project.id}/files?name=${encodeURIComponent(name)}`, {
       method: 'POST',
@@ -303,7 +304,8 @@ export function freezeLook(
   const state = frozenState(project, track.id);
   if (state === 'fresh') return { kind: 'fresh' };
   if (state === 'stale' || state === 'missing') return { kind: 'stale' };
-  return { kind: 'live', refusal: freezeRefusal(project, track.id, hosted.plays) };
+  // (plugins on this computer freeze here, those on a plugin host linked to this HO[LO] there)
+  return { kind: 'live', refusal: freezeRefusal(project, track.id, (h) => hosted.reachable(h)) };
 }
 
 /**

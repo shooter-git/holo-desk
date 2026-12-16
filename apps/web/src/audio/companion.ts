@@ -81,6 +81,8 @@ class Companion {
   onmidi: ((events: number[]) => void) | null = null;
   /** What it says of installed plugins: the ones on this computer, and how each one the song plays is doing. */
   onhosted: ((msg: HostedFromEngine) => void) | null = null;
+  /** How a networked plugin host stands, as HO[LO] Engine reaches it (live playing). */
+  onnet: ((msg: Extract<FromCompanion, { type: 'netStatus' }>) => void) | null = null;
   private asked = new Map<number, { resolve: (r: Record<string, unknown>) => void; reject: (e: Error) => void }>();
   private nextAsk = 1;
   /**
@@ -301,6 +303,11 @@ class Companion {
     );
   }
 
+  /** Play plugins on a networked plugin host live: where to reach it, and the ticket its HO[LO] gave out. */
+  netHost(host: string, urls: string[], ticket: string): void {
+    this.send({ type: 'netHost', host, urls, ticket });
+  }
+
   /** Look for plugins again (`all`: every file; `retry`: files set aside, by name). */
   scanPlugins(opts: { all?: boolean; retry?: string[] } = {}): void {
     this.send({ type: 'pluginScan', ...opts });
@@ -367,6 +374,9 @@ class Companion {
         return;
       case 'renderAsk':
         this.renderAsk(msg);
+        return;
+      case 'netStatus':
+        this.onnet?.(msg);
         return;
       case 'renderProgress':
         this.renders.get(msg.id)?.progress(msg.line);

@@ -465,10 +465,27 @@ void handle(const Json &req) {
     return ok(req, r);
   }
   if (op == "input") {
-    bool good = slot->window->input(req.str("kind"), (int)req.num("x"), (int)req.num("y"), (int)req.num("button"),
-                                    req.num("dx"), req.num("dy"), req.str("key"), (int)req.num("mods"));
+    std::string kind = req.str("kind");
+    int x = (int)req.num("x"), y = (int)req.num("y"), button = (int)req.num("button"), mods = (int)req.num("mods");
+    bool good;
+    if (kind == "click") {
+      // a click (a double click: twice, quick enough to be one), here rather than one request a press
+      int clicks = std::max(1, std::min(3, (int)req.num("clicks", 1)));
+      good = slot->window->input("click", x, y, button, clicks, 0, "", mods);
+      if (!good) {
+        good = slot->window->input("move", x, y, button, 0, 0, "", mods);
+        for (int i = 0; i < clicks && good; i++)
+          good = slot->window->input("down", x, y, button, 0, 0, "", mods) &&
+                 slot->window->input("up", x, y, button, 0, 0, "", mods);
+      }
+    } else
+      good = slot->window->input(kind, x, y, button, req.num("dx"), req.num("dy"), req.str("key"), mods);
     if (!good) return err(req, "the window didn't take it");
-    return ok(req);
+    Json r = Json::object();
+    // (not in front: the computer's own dialog may hold the screen, and a plugin may take a click
+    // as only bringing it forward)
+    r.set("front", slot->window->inFront());
+    return ok(req, r);
   }
   err(req, "unknown op " + op);
 }

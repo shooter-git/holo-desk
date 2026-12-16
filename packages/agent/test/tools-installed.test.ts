@@ -3,7 +3,7 @@
  * instrument (track_add "plugin:NAME") or an insert (fx add), their parameters by name, one set, and
  * their own window looked at and clicked in, each asked of HO[LO] Engine where it plays (the job API).
  */
-import type { Project, Track } from '@holo/session';
+import { PPQ, type Project, type Track } from '@holo/session';
 import { describe, expect, it } from 'vitest';
 import {
   type FakeJobApi,
@@ -13,6 +13,7 @@ import {
   type PluginCommand,
 } from '../src/api.ts';
 import { check } from '../src/args.ts';
+import { freezeCopy, PLUGIN_SILENCE, trimSilence } from '../src/edits/freeze.ts';
 import { toolNamed } from '../src/tools/index.ts';
 import { memoryOf, refused, song } from './helpers.ts';
 
@@ -144,11 +145,55 @@ describe('installed plugins from the agent', () => {
     });
     expect(look.images?.[0]?.mime).toBe('image/jpeg');
     expect(look.text).toMatch(/320×200/);
+    expect(look.text).not.toMatch(/front/);
+    // a click asked whole (a double click quick enough to be one)
+    expect(commands(a).filter((c) => c.op === 'input')).toEqual([
+      { key: fx?.id, op: 'input', args: { kind: 'click', x: 40, y: 30, button: 0, clicks: 1 } },
+    ]);
+  });
+
+  it("double-clicks in a plugin's window, and says when its window can't come to the front", async () => {
+    const a = api({
+      pluginAnswers: { look: { width: 320, height: 200, jpeg: 'AAAA' }, input: { front: false } },
+    });
+    await say(a, 'fx', { action: 'add', target: 'Strings', plugin: 'plugin:Example Verb' });
+    const twice = await say(a, 'fx', {
+      action: 'window',
+      target: 'Strings',
+      plugin: 'Example Verb',
+      window: 'click',
+      x: 10,
+      y: 20,
+      clicks: 2,
+    });
+    expect(commands(a).find((c) => c.op === 'input')?.args).toEqual({
+      kind: 'click',
+      x: 10,
+      y: 20,
+      button: 0,
+      clicks: 2,
+    });
+    expect(twice.text).toMatch(/couldn’t come to the front/);
+  });
+
+  it('clicks press by press for a format module from before whole clicks', async () => {
+    const a = api({
+      pluginAnswers: { look: { width: 320, height: 200, jpeg: 'AAAA' }, input: new Error('the window didn’t take it') },
+    });
+    await say(a, 'fx', { action: 'add', target: 'Strings', plugin: 'plugin:Example Verb' });
+    await say(a, 'fx', {
+      action: 'window',
+      target: 'Strings',
+      plugin: 'Example Verb',
+      window: 'click',
+      x: 1,
+      y: 2,
+    }).catch(() => {});
     expect(
       commands(a)
         .filter((c) => c.op === 'input')
         .map((c) => c.args?.kind),
-    ).toEqual(['move', 'down', 'up']);
+    ).toEqual(['click', 'move']);
   });
 
   it('reaches a track’s plugin instrument as "instrument", and says when it has none', async () => {
@@ -171,8 +216,107 @@ describe('installed plugins from the agent', () => {
     const lead = (a.project as Project).tracks.find((x) => x.name === 'Lead') as Track;
     const lane = lead.channel.automation?.find((l) => l.param === 'inst:0');
     expect(lane?.points.map((p) => p[1])).toEqual([0.2, 0.8]);
+    // (named in the song, so the studio lists its lane by name)
+    expect(lead.instrument.type === 'plugin' && lead.instrument.params?.['0']).toBe('Cutoff');
     expect(await refused(a, 'automate', { target: 'Lead', param: 'instrument.Resonance', points: '1=0.2' })).toMatch(
       /has no parameter "Resonance"/,
     );
+  });
+
+  it('keeps a plugin’s sound under a name, lists them, and uses one in the song', async () => {
+    const synth = { format: 'vst3', uid: 'ABCDEF0123456789ABCDEF0123456789' };
+    const a = api({
+      soundOf: synth,
+      sounds: [
+        {
+          id: 'snd_7',
+          name: 'Glass Pad',
+          ...synth,
+          plugin: 'Example Synth',
+          saved: '2026-12-16T00:00:00.000Z',
+          bytes: 9,
+        },
+      ],
+    });
+    await say(a, 'track_add', { name: 'Lead', instrument: 'plugin:Example Synth' });
+    expect((await say(a, 'fx', { action: 'sound', target: 'Lead', plugin: 'instrument', sound: 'list' })).text).toMatch(
+      /"Glass Pad"/,
+    );
+    const used = await say(a, 'fx', {
+      action: 'sound',
+      target: 'Lead',
+      plugin: 'instrument',
+      sound: 'use',
+      name: 'glass pad',
+    });
+    expect(used.text).toMatch(/the sound "Glass Pad"/);
+    const lead = (a.project as Project).tracks.find((x) => x.name === 'Lead') as Track;
+    expect(lead.instrument.type === 'plugin' && lead.instrument.state?.file).toBe('pst_7');
+    // (now the song keeps a state: it's kept as a sound of its own, under a new name)
+    const kept = await say(a, 'fx', {
+      action: 'sound',
+      target: 'Lead',
+      plugin: 'instrument',
+      sound: 'save',
+      name: 'Mine',
+    });
+    expect(kept.text).toMatch(/kept as "Mine"/);
+    expect(a.calls.find((c) => c.method === 'keepSound')?.args[0]).toEqual({ file: 'pst_7', name: 'Mine' });
+    expect(
+      await refused(a, 'fx', { action: 'sound', target: 'Lead', plugin: 'instrument', sound: 'use', name: 'Nope' }),
+    ).toMatch(/has no sound "Nope"/);
+  });
+
+  it('writes a plugin’s profile and shows its macros by name', async () => {
+    const a = api();
+    const wrote = await say(a, 'plugins', {
+      installed: 'Example Synth',
+      profile: { macros: { '0': 'Brightness' }, notes: 'Bright pads' },
+    });
+    expect(wrote.text).toMatch(/Its profile is written/);
+    expect(wrote.text).toMatch(/macros: Brightness \(parameter 0\)/);
+    await say(a, 'track_add', { name: 'Lead', instrument: 'plugin:Example Synth' });
+    expect((await say(a, 'fx', { action: 'params', target: 'Lead', plugin: 'instrument' })).text).toMatch(
+      /Cutoff \[macro: Brightness\] = 0\.500/,
+    );
+  });
+});
+
+describe('a render of installed plugins', () => {
+  it('runs to the end of their music, wherever it is measured, and is trimmed of what no format can hold', () => {
+    // a song only an installed plugin plays, its last note in bar 4: the freeze runs that far, measured
+    // where no plugin plays (the server, handing it to the plugin's computer)
+    const p = song();
+    const t = p.tracks[0] as Track;
+    t.instrument = {
+      type: 'plugin',
+      plugin: {
+        format: 'vst3',
+        uid: 'ABCDEF0123456789ABCDEF0123456789',
+        name: 'Example Synth',
+        vendor: 'Example',
+        version: '1',
+        kind: 'instrument',
+      },
+      host: 'hst_0123456789abcdef',
+      hostName: 'Studio PC',
+    };
+    p.tracks = [t];
+    t.armed = false;
+    t.audioInput = undefined;
+    t.regions = [
+      {
+        ...(t.regions[0] as Track['regions'][number]),
+        start: 0,
+        length: PPQ * 16,
+        notes: [{ t: PPQ * 12, d: PPQ, p: 60, v: 90 }],
+      },
+    ];
+    expect(freezeCopy(p, t.id, () => true).to).toBe(PPQ * 16);
+    // a plugin's residue after its notes, far under a recording format's step, is silence; HO[LO]'s own
+    // renders are trimmed of exact zeros only (they play back to the number)
+    const c = new Float32Array([0.5, 0.25, 1e-12, 3e-36, 0, 0]);
+    expect(trimSilence([c], PLUGIN_SILENCE)[0]?.length).toBe(2);
+    expect(trimSilence([c])[0]?.length).toBe(4);
   });
 });

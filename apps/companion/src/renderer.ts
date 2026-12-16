@@ -38,6 +38,7 @@ import type { DeviceMemory } from './memory.ts';
 import type { Native, OpenedDevice } from './native.ts';
 import type { PluginBridge } from './plugins/bridge.ts';
 import type { ToBridge } from './plugins/hub.ts';
+import { type NetBridge, SplitBridge } from './plugins/net.ts';
 
 const BLOCK = 128;
 /**
@@ -60,7 +61,12 @@ export type Post = (msg: FromCompanion, transfer?: ArrayBuffer[]) => void;
 const PAUSE = new Int32Array(new SharedArrayBuffer(4));
 
 /** Internal: the studio that had the companion has gone; installed plugins placed or let go (hub.ts). */
-export type ToRenderer = ToCompanion | { type: 'close' } | ToBridge;
+export type ToRenderer =
+  | ToCompanion
+  | { type: 'close' }
+  | ToBridge
+  | { type: 'netAttach'; key: string; sab: SharedArrayBuffer }
+  | { type: 'netDetach'; key: string };
 
 export interface RendererOptions {
   /** The null backend (no sound device): for tests and for computers without one. */
@@ -72,6 +78,8 @@ export interface RendererOptions {
   log?: (line: string) => void;
   /** Installed plugins' bridge to their helpers (none: they're silent). */
   bridge?: PluginBridge;
+  /** Plugins on networked hosts (net.ts): their channels to the main thread. */
+  net?: NetBridge;
 }
 
 /** The next depth up: twice the shortest period, then four times. */
@@ -173,11 +181,18 @@ export class Renderer {
       case 'hostedLatency':
         this.opts.bridge?.setLatency(msg.key, msg.latency);
         return;
+      case 'netAttach':
+        this.opts.net?.attach(msg.key, msg.sab);
+        return;
+      case 'netDetach':
+        this.opts.net?.detach(msg.key);
+        return;
       // (the main thread's: never sent here)
       case 'hosted':
       case 'hostedCmd':
       case 'pluginScan':
       case 'pluginFolders':
+      case 'netHost':
       case 'render':
       case 'renderAnswer':
       case 'renderStop':
@@ -652,7 +667,12 @@ export class Renderer {
     });
     core.clock = () => performance.now();
     core.fineClock = true;
-    core.hosted = this.opts.bridge ?? null;
+    // (plugins here, and on networked hosts, each through its own bridge)
+    core.hosted = this.opts.bridge
+      ? this.opts.net
+        ? new SplitBridge(this.opts.bridge, this.opts.net)
+        : this.opts.bridge
+      : null;
     // (playing live: a strip with nothing to play rests, and the song fades where it stops or jumps)
     core.rest = true;
     core.transportFades = true;

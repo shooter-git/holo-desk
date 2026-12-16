@@ -18,6 +18,7 @@ import {
   type Project,
   parseProject,
   performed,
+  playedEnd,
   stateFiles,
   type Track,
   withRenders,
@@ -159,6 +160,15 @@ describe('a song where its plugins can’t play', () => {
     const heard = performed(edited).tracks.find((t) => t.id === 'trk_lead') as Track;
     expect(heard.kind).toBe('audio');
     expect(heard.regions[0]?.audio?.file).toBe('aud_r');
+  });
+
+  it('is as long there as anywhere: its plugin tracks count, wherever they play', () => {
+    // (the lead's notes run four bars, the keys' one: measured where nothing plays the lead, as the
+    // server measures a freeze it hands to the lead's plugin host)
+    const p = song();
+    const lead = p.tracks[0] as Track;
+    lead.regions = [{ ...newRegion(0, BAR * 4), notes: [{ t: BAR * 3, d: PPQ, p: 60, v: 90 }] }];
+    expect(playedEnd(p)).toBe(BAR * 4);
   });
 
   it('plays it live where this computer plays it, its other plugins left out where they can’t', () => {

@@ -291,9 +291,10 @@ describe.skipIf(!built)('installed plugins (native)', () => {
       preset = params.find((p: { name: string }) => p.name === 'Preset').value;
     }
     expect(preset).toBeCloseTo(1 / 3, 5);
-    // "Load": the plugin asks for a bigger window (as an instrument does when a patch opens), and gets it
-    await h.call('input', { slot: 0, kind: 'down', x: 60, y: 110, button: 0 });
-    await h.call('input', { slot: 0, kind: 'up', x: 60, y: 110, button: 0 });
+    // "Load", clicked whole (as the agent's clicks go): the plugin asks for a bigger window (as an
+    // instrument does when a patch opens), and gets it
+    const clicked = await h.call('input', { slot: 0, kind: 'click', x: 60, y: 110, button: 0, clicks: 1 });
+    expect(typeof clicked.front).toBe('boolean');
     let size = [0, 0];
     for (let i = 0; i < 40 && size[0] !== 480; i++) {
       await settle();
@@ -425,6 +426,25 @@ describe.skipIf(!built)('installed plugins (native)', () => {
       });
     } finally {
       stop();
+      await hub.close();
+    }
+  }, 30000);
+
+  it('the hub tells a studio that comes back how the plugins it kept are', async () => {
+    const { hub, posted, until, last } = await hubWith();
+    try {
+      hub.sync([SYNTH]);
+      await until(() => last(SYNTH.key)?.status === 'ready');
+      // the studio reloads: its plugins are kept, and the song's are asked for again
+      hub.studioGone();
+      hub.studioBack();
+      posted.length = 0;
+      hub.sync([SYNTH]);
+      // all of it, as when it loaded: its parameters, and that it has a window of its own
+      await until(() => last(SYNTH.key)?.status === 'ready');
+      expect(last(SYNTH.key)?.params?.some((p) => p.name === 'Preset')).toBe(true);
+      expect(last(SYNTH.key)?.editor).toBe(true);
+    } finally {
       await hub.close();
     }
   }, 30000);

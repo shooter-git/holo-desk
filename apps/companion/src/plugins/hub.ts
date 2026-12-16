@@ -56,6 +56,9 @@ interface Instance {
   /** A load or restart under way (the next waits for it). */
   busy: Promise<void> | null;
   gone: boolean;
+  /** Whether it has a window of its own, and whether that's open (told again to a studio that comes back). */
+  editor?: boolean;
+  window?: boolean;
 }
 
 export interface HubOptions {
@@ -245,6 +248,19 @@ export class PluginHub {
         void this.applyState(inst);
       } else if (outsChanged && inst.status === 'ready') this.attach(inst);
       void prev;
+      // (a studio back after a reload, or a new one on a plugin host: how a plugin kept for it is,
+      // all of it, as when it loaded)
+      if (samePlugin && inst.status === 'ready')
+        void this.params(inst)
+          .catch(() => undefined)
+          .then((params) =>
+            this.post(inst, {
+              ...(inst.editor !== undefined ? { editor: inst.editor } : {}),
+              ...(inst.window !== undefined ? { window: inst.window } : {}),
+              ...(params ? { params } : {}),
+            }),
+          );
+      else if (samePlugin) this.post(inst);
     }
   }
 
@@ -363,7 +379,7 @@ export class PluginHub {
             uid: entry.uid,
             rate: this.rate,
             block: HP.BLOCK,
-            ...(this.o.offline && !entry.caps.realtimeOnly ? { offline: true } : {}),
+            ...(this.o.offline && !entry.caps.realtimeOnly && !spec.realtime ? { offline: true } : {}),
           },
           120000,
         );
@@ -377,7 +393,9 @@ export class PluginHub {
         this.o.log(`${spec.name} (${entry.format}) is playing${inst.state ? ', its sound as the song keeps it' : ''}`);
         this.attach(inst);
         const params = await this.params(inst);
-        this.post(inst, { editor: loaded.editor === true, params });
+        inst.editor = loaded.editor === true;
+        inst.window = false;
+        this.post(inst, { editor: inst.editor, params });
       } catch (err) {
         inst.status = 'error';
         this.post(inst, { error: err instanceof Error ? err.message : String(err) });
@@ -484,6 +502,7 @@ export class PluginHub {
         break;
       case 'editor-closed':
         void this.save(inst);
+        inst.window = false;
         this.post(inst, { window: false });
         break;
       case 'editor-resized':
@@ -624,6 +643,7 @@ export class PluginHub {
             ...(place ? { x: place.x, y: place.y } : {}),
             pin: typeof args.pin === 'boolean' ? args.pin : (place?.pin ?? false),
           });
+          inst.window = true;
           this.post(inst, { window: true });
           return reply(true, { x: r.x, y: r.y, width: r.width, height: r.height });
         }
@@ -632,6 +652,7 @@ export class PluginHub {
           if (f) this.remember(where, { x: f.x, y: f.y, pin: this.frames.get(where)?.pin });
           await h.call('editor-close', { slot });
           void this.save(inst);
+          inst.window = false;
           this.post(inst, { window: false });
           return reply(true);
         }
@@ -677,8 +698,8 @@ export class PluginHub {
           return reply(true, { width: r.width, height: r.height, jpeg: r.jpeg });
         }
         case 'input': {
-          await h.call('input', { slot, ...args });
-          return reply(true);
+          const r = await h.call('input', { slot, ...args });
+          return reply(true, r.front === false ? { front: false } : undefined);
         }
         default:
           return reply(false, undefined, `Unknown: ${op}`);

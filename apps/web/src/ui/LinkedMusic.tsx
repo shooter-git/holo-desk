@@ -73,8 +73,11 @@ export function LinkedMusic() {
               {list.requests?.map((r) => (
                 <div key={r.id} className="list-item agent-ask" style={{ cursor: 'default' }}>
                   <span className="grow">
-                    <b>{r.name}</b> wants to share the music of {titles(r.creations)} here, showing{' '}
-                    <b className="mono">{r.code}</b>
+                    <b>{r.name}</b>{' '}
+                    {r.creations.length
+                      ? `wants to share the music of ${titles(r.creations)} here`
+                      : 'wants to offer its installed plugins to every studio here (HO[LO] Engine)'}
+                    , showing <b className="mono">{r.code}</b>
                   </span>
                   <button type="button" className="btn primary" onClick={() => void act(answerLink(r.id, true))}>
                     Approve
@@ -115,7 +118,9 @@ export function LinkedMusic() {
                         </span>
                       </span>
                       <span className="muted">
-                        {titles(l.creations.map((c) => c.title)) || 'No experiences offered yet'}
+                        {l.plugins !== undefined
+                          ? `${l.plugins} installed plugin${l.plugins === 1 ? '' : 's'}, for every studio here`
+                          : titles(l.creations.map((c) => c.title)) || 'No experiences offered yet'}
                         {l.lastSend
                           ? ` · last Send: ${l.lastSend.piece} into ${l.lastSend.creation}, ${when(l.lastSend.at)}`
                           : ''}

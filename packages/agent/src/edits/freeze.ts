@@ -99,12 +99,22 @@ export function freezeCopy(written: Project, trackId: string, plays?: PlaysHoste
   return { song, to: playedEnd(written), tail: FREEZE_TAIL };
 }
 
-/** A render's channels with the silence at their end taken off (exact zeros only: what's left is the render to the number). */
-export function trimSilence(channels: readonly Float32Array[]): Float32Array[] {
+/**
+ * Silence, in a render of installed plugins: under the smallest step of any recording format (32-bit
+ * integer's, about -187 dB). Some plugins never quite reach zero once their notes are let go of (a
+ * residue far under it, for good); HO[LO]'s own renders do, and are trimmed of exact zeros only.
+ */
+export const PLUGIN_SILENCE = 2 ** -31;
+
+/**
+ * A render's channels with the silence at their end taken off: exact zeros (what's left is the render
+ * to the number), or what's under `floor` (PLUGIN_SILENCE, for a render of installed plugins).
+ */
+export function trimSilence(channels: readonly Float32Array[], floor = 0): Float32Array[] {
   let end = 0;
   for (const c of channels)
     for (let i = c.length - 1; i >= end; i--)
-      if (c[i] !== 0) {
+      if (Math.abs(c[i] as number) > floor) {
         end = i + 1;
         break;
       }

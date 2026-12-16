@@ -398,6 +398,7 @@ Writing (positions are bar.beat.sixteenth: 14, 14.3, 14.3.2; notes as "D5:1 B5:2
                                        track add NAME --instrument "plugin:NAME" plays one), played by HO[LO] Engine
   holo fx params T instrument|NAME|ID [--search WORDS]   an installed plugin's parameters by name, its own text
   holo fx set T instrument|NAME|ID "Cutoff=0.4"…        set them by name, 0 to 1
+  holo fx sound T instrument|NAME|ID list | save NAME | use NAME   its sounds kept under names, for any song
   holo fx window T instrument|NAME|ID look|open|close|click|scroll|type|key [--x N --y N] [--text T]
                  [--amount N] [--clicks 2] [--out picture.jpg]   its own window, seen and worked as a hand would
   holo automate --track T PARAM 9=-12 13=-3 17=-12 [--smooth]   a lane through those points (bar=value);
@@ -946,7 +947,7 @@ async function main(): Promise<void> {
       // (a chain shown, a preset, a side chain, a plugin moved or bypassed: the agent's fx tool does those)
       // (and installed plugins: added, their parameters by name, their windows)
       if (
-        ['show', 'preset', 'sidechain', 'bypass', 'move', 'hits', 'to-notes', 'params', 'window'].includes(
+        ['show', 'preset', 'sidechain', 'bypass', 'move', 'hits', 'to-notes', 'params', 'window', 'sound'].includes(
           words[0] ?? '',
         ) ||
         (words[0] === 'add' && (flags.has('preset') || flags.has('sidechain') || /^plugin:/i.test(words[2] ?? ''))) ||

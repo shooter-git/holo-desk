@@ -93,7 +93,15 @@ import { holdDuringDrags } from '../ui/gesture.ts';
 import { NOTE_EFFECTS, playsHits } from '../ui/pads.ts';
 import { AgentError, agent, awayChanges, helloFields, isLive, jobLabels } from './agent.ts';
 import { ApiError, api, type PieceRemoved } from './api.ts';
-import { forgetPasses, letGo as letGoTakes, passEnds, passStarts, recordingNow, recordMoves } from './auto-record.ts';
+import {
+  forgetPasses,
+  letGo as letGoTakes,
+  passEnds,
+  passStarts,
+  recordHosted,
+  recordingNow,
+  recordMoves,
+} from './auto-record.ts';
 import { bounceShelf, holdFile, letFileGo, type SaveWay, saveFile, thisSaveWay } from './bounce-save.ts';
 // (live.ts imports this module too: neither uses the other while loading, so the cycle is harmless)
 import { type CapturePlan, captured, planCapture, playsLive, takeRegions } from './capture.ts';
@@ -1785,6 +1793,24 @@ export function findCompanion(): void {
     const p = store.get().project;
     if (p) engine.sync(p);
   };
+  // moves in a plugin's own window, as the song plays: recorded into its lanes as a hand's are
+  hosted.onEdits = (key, edits) =>
+    recordHosted(
+      key,
+      edits,
+      (index) => hosted.status(key)?.params?.find((x) => x.index === index)?.name ?? null,
+      (pass) => {
+        const s = store.get();
+        if (gesture) gesture.before = pass.project;
+        store.set({
+          project: pass.project,
+          ...history.push(s, { project: pass.before, label: pass.label, at: Date.now() }),
+          saveState: 'dirty',
+        });
+        changed(pass.project);
+        userStep(pass.label);
+      },
+    );
   void companion.find(!store.get().shareDevice);
 }
 

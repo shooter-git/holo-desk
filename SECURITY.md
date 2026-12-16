@@ -203,10 +203,24 @@ code: it runs with your rights, as it does in any other host.
   tailnet, or an origin named with `--origin`) sends it plugin commands; the agent and `holo` reach a
   plugin through that studio, by the open song's plugins only, with the Engine's own operations
   (parameters, its window, its state), never anything else on the computer. Input the agent sends to a
-  plugin's window goes to that window alone.
+  plugin's window goes to that window alone (on Windows as real input, the window brought to the front
+  and the pointer moved there and back, since many plugins take no other; never where another window
+  covers it).
 - **Seeing windows** on macOS needs Screen Recording for HO[LO] Engine, which you grant yourself.
 - **Format modules** (`module.json` in the Engine's add-ons folders) are programs you put there: the
   Engine runs them as it runs its own helper.
+- **Plugin hosts** (`holo-engine --serve URL`) are linked as `holo link` links are: asked for with a
+  4-character code, approved only by a device allowed in Settings › Agent, given a token of their own
+  (32 random bytes, kept in the Engine's settings folder, mode 0600; the server keeps its sha256), and
+  unlinked at once in Settings. The token lets the host say what's installed on it, answer what's asked
+  of its plugins, and upload the renders it was asked for, each with a single-use ticket; it opens no
+  other route. A plugin host renders a song's freeze copy, which it fetches from the server as any
+  studio does, so link only computers you trust with your songs.
+- **Played live** (a studio's HO[LO] Engine playing a plugin host's plugins): the plugin host listens on
+  port 47831 (`--serve-port`) while it serves, takes connections only from local-network and tailnet
+  addresses, and only with a ticket its HO[LO] gave out for it (random, good once, for a minute). What
+  crosses is the blocks' notes and sound, unencrypted, on your own network: don't forward that port to
+  the internet.
 
 ## An experience's music, written on its own computer (the runner and links)
 

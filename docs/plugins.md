@@ -10,6 +10,7 @@ them from HO[LO]'s own (in the code: _hosted_).
 - [Their windows](#their-windows)
 - [Their sound, kept with the song](#their-sound-kept-with-the-song)
 - [Where they play](#where-they-play)
+- [Plugin hosts on other computers](#plugin-hosts-on-other-computers)
 - [Freezing, bouncing and creations](#freezing-bouncing-and-creations)
 - [The agent and `holo`](#the-agent-and-holo)
 - [How it works](#how-it-works)
@@ -28,6 +29,11 @@ format's usual folders:
 | CLAP | `%COMMONPROGRAMFILES%\CLAP`, `%LOCALAPPDATA%\Programs\Common\CLAP` | `/Library/Audio/Plug-Ins/CLAP`, `~/Library/Audio/Plug-Ins/CLAP` | `~/.clap`, `/usr/lib/clap` |
 | Audio Unit | | the system's list of components | |
 | LV2 | | | `~/.lv2`, `/usr/lib/lv2`, `/usr/local/lib/lv2` |
+
+**VST 2 plugins** play through an add-on of their own,
+[holo-vst2](https://github.com/shooter-git/holo-vst2): a format module (below) kept apart from HO[LO]
+Desk, since Steinberg no longer licenses VST 2's interface. Put it in HO[LO] Engine's add-ons folder and
+start the Engine again; its plugins are listed as VST2 (a plugin with a VST3 too is played as VST3).
 
 `CLAP_PATH` adds folders and `LV2_PATH` takes the place of LV2's, as other hosts read them; **Settings ›
 Plugins** adds more for each format. Each plugin file is looked at once, by a process of its own: one that crashes or takes
@@ -65,6 +71,20 @@ song (a `.holo` file, a copy), and is let go of thirty days after nothing names 
 When a song opens, each plugin takes its state, then plays one silent block, and any parameter that
 isn't what the song saved is set again (some plugins leave a page of their sound out of their state).
 
+**Sounds of your own.** HO[LO]'s window for a plugin has **Keep this sound…**: the sound it has now,
+kept under a name on the host (`data/plugin-sounds`), for any song; **Use a kept sound…** puts one on
+it, one step you can undo. The agent's `fx sound` does the same (`list`, `save`, `use`).
+
+**Recording its moves.** As the song plays, a parameter moved in a plugin's own window records into its
+lane on a track in Touch, Latch or Write, as a hand on a fader does: a Touch pass is written once the
+parameter rests a moment. Its lane is named for the parameter.
+
+**Profiles.** What's known of one plugin can be written down, by you or the agent (`plugins` with
+`installed` and `profile`), and is kept on the host (`data/plugin-profiles`), never shipped: names for
+its macros (shown first in HO[LO]'s window, and in the agent's `fx params`), names for its outputs
+(used for the buses its outputs go into), whether it renders in real time only (freezes then play it in
+real time), and notes.
+
 ## Where they play
 
 Every HO[LO] Engine is a **plugin host**: a computer with a stable id and its name (`--name` changes
@@ -82,6 +102,57 @@ stay where you put them.
 One studio at a time has an Engine's sound, and its plugins: another takes them over, as it takes the
 sound device. A page reloaded within two minutes finds its plugins still loaded.
 
+## Plugin hosts on other computers
+
+A computer with plugins installed (a studio PC, a virtual machine) can offer them to every studio of a
+HO[LO] running elsewhere, the studios on computers that don't have them included:
+
+```bash
+holo-engine --serve https://studio.example:47800
+```
+
+The first time, it asks to be linked, as `holo link` does: a 4-character code shows there and in the
+studio's **Settings › Other devices › Linked music**, where a device allowed in Settings › Agent
+approves it. Its token is kept in HO[LO] Engine's settings folder (`plugin-hosts.json`, readable by its
+owner only); the server keeps only its hash, and **Unlink** there disconnects it at once. It connects
+out to the server, so nothing has to reach into the plugin host.
+
+Then, from any studio of that HO[LO]:
+
+- its plugins are in the agent's and `holo`'s lists (`plugin:NAME@COMPUTER`), and a track or a slot can
+  name it as the computer they play on;
+- the song's plugins that play there are loaded there, so their parameters, their state and their own
+  windows can be reached: HO[LO]'s window for a plugin lists its parameters, **Open its window on
+  _computer_** opens it on that computer's screen, and **See its window here** shows it in the studio,
+  where a click, a drag, the wheel or a key (while the picture has focus) goes to it there; the agent's
+  `fx window` works the same;
+- what you change in them is kept with the song, as for a plugin on this computer;
+- **Freeze** renders the track there, offline, by fresh instances of its plugins: the host fetches what
+  the render needs from the server (packs, the song's recordings and plugin states), renders it and
+  uploads the WAV with a ticket of its own; the track is frozen to it, one step you can undo.
+
+**Playing them live.** A studio with HO[LO] Engine running on its own computer plays a plugin host's
+plugins live, when the two computers share a local network or a tailnet: the studio asks its HO[LO] for
+a ticket (good once, for a minute; the plugin host is told of it), and its Engine connects straight to
+the plugin host (port 47831, `--serve-port` changes it). Each block goes there and comes back; its sound
+comes back a lead late, at first twice the measured round trip and two blocks, so the song's notes go
+to it that far ahead and the song stays in time, while what you play on it live is heard that late (the
+track's header says how much: a few milliseconds on a wired network, more over Wi-Fi or a long way). A
+block that doesn't come back in time is silence there, never a wait; the lead then deepens, and eases
+back after a calm minute. Its plugins' windows, parameters and state are reached as above. Where it
+can't be reached live (no Engine here, another network, its HO[LO] Engine gone), the track plays its
+frozen render: freeze it after changing its sound to hear the change there.
+
+**On Windows**, the first time a plugin host starts, Windows Firewall asks whether *HO[LO] Engine* may
+take connections. Allow it on private networks for studios on your network or tailnet to play its
+plugins live; everything else (its plugins' windows, parameters, freezes) goes through HO[LO]'s server
+and needs nothing. While that question, or any of Windows' own dialogs, is on its screen, a plugin's
+window can't come to the front there: some plugins then take a click as only bringing their window
+forward, and the agent says so.
+
+Played live, a plugin host plays a track's plugin instrument; an installed insert on another computer
+is left out (its strip plays on without it), and a track's MIDI effects play here, before it.
+
 ## Freezing, bouncing and creations
 
 Only a plugin host loads a plugin. Every other render plays frozen renders.
@@ -90,8 +161,9 @@ Only a plugin host loads a plugin. Every other render plays frozen renders.
   Engine, offline (faster than real time where the plugin can be), with fresh instances of its
   plugins loaded from the song's states, on a thread of its own: what you're playing goes on. The
   render comes back to the studio, goes to the song's files, and the track is frozen to it, as
-  freezes on the host are. A track whose plugins play on another computer is frozen from the studio
-  there; the host's own freezes and the agent's say which computer.
+  freezes on the host are. A track whose plugins play on a plugin host linked to this HO[LO] is frozen
+  there (above); one whose plugins play on another computer that isn't is frozen from the studio
+  there, and the host's own freezes and the agent's say which computer.
 - **A bounce** of a song with installed plugins on this computer is made by the Engine the same way.
 - **Creations** (`holo build`, at any engine version) load no plugins: a song written into a creation
   has each plugin track as the audio track that plays its render. Sending is refused, naming the
@@ -114,6 +186,8 @@ The studio tells the host which computer its Engine is and what's installed ther
 | Set them by name (0 to 1) | `fx` `set` `params` | `holo fx set T instrument "Cutoff=0.4"` |
 | See its window, click, scroll and type in it | `fx` `window` | `holo fx window T instrument look --out w.jpg`, `click --x 120 --y 40` |
 | Open or close its window on its computer | `fx` `window: open/close` | `holo fx window T instrument open` |
+| Keep its sound under a name, use one | `fx` `sound: save/use/list` | `holo fx sound T instrument save NAME` |
+| Write what's known of it (macros, outputs) | `plugins` `installed`, `profile` | `holo tool plugins --installed NAME` |
 | Freeze it | `track_set` `freeze` | `holo freeze T` |
 
 "plugin:NAME@COMPUTER" picks a computer, and "plugin:FORMAT:UID" an exact plugin; with several
@@ -123,7 +197,9 @@ instrument, else a plugin is named by its name or its id (`fx show` lists them).
 **Choosing a sound in a plugin's own browser** works the same for every plugin: `window: "look"` gives
 the agent a picture of the window, and `click`, `scroll`, `type` and `key` go to that window only, at
 x, y in the picture's pixels, then it looks again. What it picks is kept with the song as a sound picked
-by hand is. The agent never reaches anything else on the computer. On macOS, seeing a window needs
+by hand is. The agent never reaches anything else on the computer. On Windows, many plugins only take
+real input (they ask Windows where the pointer is): a click, the wheel or typing brings the plugin's
+window to the front and moves the pointer there for the moment it takes, then back. On macOS, seeing a window needs
 HO[LO] Engine to have **Screen Recording** in System Settings › Privacy & Security (once); Windows and
 Linux need nothing.
 

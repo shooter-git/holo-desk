@@ -52,9 +52,13 @@ class Window {
   /**
    * A pointer, wheel or key event in content coordinates, delivered to the plugin's own window
    * (kind: down, up, move, wheel, key-down, key-up, text). button: 0 left, 1 middle, 2 right.
+   * kind click: a press and release at x, y, dx times (2: a double click), all at once, where the
+   * platform gives it so; false otherwise (the helper then sends downs and ups).
    */
   virtual bool input(const std::string &kind, int x, int y, int button, double dx, double dy,
                      const std::string &key, int modifiers) = 0;
+  /** Whether it's the window in front, taking the keyboard (a system dialog can keep it from that). */
+  virtual bool inFront() { return true; }
   /** The display's scale for this window (2 on a Retina display or a 200% Windows screen). */
   virtual double scale() = 0;
 };

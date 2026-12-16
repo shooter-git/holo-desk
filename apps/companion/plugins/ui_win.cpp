@@ -1,6 +1,7 @@
 // holo-plugins on Windows: the main thread's message loop (control messages, plugins' timers, their
 // windows) and top-level windows for plugin editors, per-monitor DPI aware.
 #include <windows.h>
+#include <dwmapi.h>
 #include <ole2.h>
 
 #include <algorithm>
@@ -23,6 +24,38 @@ namespace {
 HANDLE wakeEvent = nullptr;
 std::atomic<bool> quitting{false};
 DWORD mainThread = 0;
+/*
+ * A message-only window the helper is woken through too: a plugin that runs a loop of its own (a
+ * progress dialog, a menu, its library loading on a click) dispatches messages to it, so the helper's
+ * work (the Engine's requests, its timers) goes on inside that loop as well as in its own.
+ */
+HWND wakeWindow = nullptr;
+std::atomic<bool> wakePosted{false};
+std::function<void()> tickFn;
+int tickEvery = 20;
+/** Work under way (never run inside itself). */
+int depth = 0;
+const UINT WM_HOLO_WAKE = WM_APP + 1;
+
+void runTick() {
+  if (depth > 0 || !tickFn) return;
+  depth++;
+  tickFn();
+  depth--;
+}
+
+LRESULT CALLBACK wakeProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+  if (msg == WM_HOLO_WAKE) {
+    wakePosted = false;
+    runTick();
+    return 0;
+  }
+  if (msg == WM_TIMER) {
+    runTick();
+    return 0;
+  }
+  return DefWindowProcW(h, msg, wp, lp);
+}
 
 struct Timer {
   uint32_t every;
@@ -114,6 +147,7 @@ class WinWindow final : public Window {
       FlashWindowEx(&fi);
     }
   }
+  bool inFront() override { return GetForegroundWindow() == hwnd; }
   void setPinned(bool on) override {
     SetWindowPos(hwnd, on ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
   }
@@ -151,8 +185,34 @@ class WinWindow final : public Window {
     void *bits = nullptr;
     HBITMAP bmp = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
     HGDIOBJ old = SelectObject(mem, bmp);
-    // the window as it draws itself, covered or not (GPU-drawn content too)
-    BOOL ok = PrintWindow(hwnd, mem, PW_CLIENTONLY | PW_RENDERFULLCONTENT);
+    // the window as it draws itself, covered or not (GPU-drawn content too): whole, then its inside
+    // taken out of it (a plugin's own child windows are only all there in the whole window's picture)
+    RECT wr;
+    GetWindowRect(hwnd, &wr);
+    POINT origin{0, 0};
+    ClientToScreen(hwnd, &origin);
+    int ww = wr.right - wr.left, wh = wr.bottom - wr.top;
+    // (in front, all on its screen and nothing over it: the screen's own pixels, which have what any
+    // plugin drew, its windows of other kinds too; else the window's picture of itself. Never another
+    // window's pixels in it)
+    MONITORINFO mi{sizeof mi};
+    HMONITOR mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL);
+    bool shown = GetForegroundWindow() == hwnd && mon && GetMonitorInfoW(mon, &mi) && origin.x >= mi.rcMonitor.left &&
+                 origin.y >= mi.rcMonitor.top && origin.x + w <= mi.rcMonitor.right && origin.y + h <= mi.rcMonitor.bottom &&
+                 !covered(RECT{origin.x, origin.y, origin.x + w, origin.y + h});
+    BOOL ok = FALSE;
+    if (shown) ok = BitBlt(mem, 0, 0, w, h, screen, origin.x, origin.y, SRCCOPY | CAPTUREBLT);
+    if (!ok) {
+      HDC whole = CreateCompatibleDC(screen);
+      HBITMAP wbmp = CreateCompatibleBitmap(screen, ww, wh);
+      HGDIOBJ wold = SelectObject(whole, wbmp);
+      ok = PrintWindow(hwnd, whole, PW_RENDERFULLCONTENT);
+      if (ok) BitBlt(mem, 0, 0, w, h, whole, origin.x - wr.left, origin.y - wr.top, SRCCOPY);
+      else ok = PrintWindow(hwnd, mem, PW_CLIENTONLY | PW_RENDERFULLCONTENT);
+      SelectObject(whole, wold);
+      DeleteObject(wbmp);
+      DeleteDC(whole);
+    }
     if (ok && bits) {
       rgba.resize((size_t)w * (size_t)h * 4);
       const uint8_t *src = (const uint8_t *)bits;
@@ -170,6 +230,29 @@ class WinWindow final : public Window {
     return ok != 0;
   }
   /** The deepest child window at a point of the content, and the point in its coordinates. */
+  /**
+   * Whether anything else shows over any of `r` (on the screen): a window above this one (its own
+   * popups aside), or one of the system's above every app (its dialogs, the on-screen keyboard), which
+   * z-order doesn't list. Each point of a grid over it is asked what window it is.
+   */
+  bool covered(const RECT &r) {
+    for (HWND above = GetWindow(hwnd, GW_HWNDPREV); above; above = GetWindow(above, GW_HWNDPREV)) {
+      if (!IsWindowVisible(above) || IsIconic(above) || GetAncestor(above, GA_ROOTOWNER) == hwnd) continue;
+      DWORD cloaked = 0;
+      DwmGetWindowAttribute(above, DWMWA_CLOAKED, &cloaked, sizeof cloaked);
+      if (cloaked) continue;
+      RECT ar, both;
+      if (FAILED(DwmGetWindowAttribute(above, DWMWA_EXTENDED_FRAME_BOUNDS, &ar, sizeof ar))) GetWindowRect(above, &ar);
+      if (IntersectRect(&both, &ar, &r)) return true;
+    }
+    const int step = 16;
+    for (int y = r.top; y < r.bottom; y += step)
+      for (int x = r.left; x < r.right; x += step) {
+        HWND at = WindowFromPoint(POINT{x, y});
+        if (at && at != hwnd && GetAncestor(at, GA_ROOTOWNER) != hwnd) return true;
+      }
+    return false;
+  }
   HWND target(int x, int y, POINT &local) {
     HWND at = hwnd;
     POINT p{x, y};
@@ -182,8 +265,136 @@ class WinWindow final : public Window {
     local = p;
     return at;
   }
+  /**
+   * Real input, as a hand gives it: many plugins read the mouse and keyboard as they are (their
+   * frameworks ask Windows where the pointer is and what's held), not the messages they're sent. Its
+   * window comes to the front, the pointer goes there for the click and comes back. False when the
+   * point isn't its window's (another covers it): then messages are posted instead.
+   */
+  bool realInput(const std::string &kind, int x, int y, int button, double dx, double dy, const std::string &key) {
+    // (a move is real only while a button's held: a drag)
+    if (kind == "move" && !held) return false;
+    // (no desktop taking input, as on a service's or a locked computer: messages it is)
+    HDESK desk = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
+    if (!desk) return false;
+    CloseDesktop(desk);
+    POINT screen{x, y};
+    ClientToScreen(hwnd, &screen);
+    if (GetForegroundWindow() != hwnd) front();
+    HWND under = WindowFromPoint(screen);
+    bool ours = kind == "text" || kind == "key-down" || kind == "key-up" ? GetForegroundWindow() == hwnd
+                                                                          : under == hwnd || IsChild(hwnd, under);
+    if (!ours) return false;
+    if (kind == "move") return SetCursorPos(screen.x, screen.y) != 0;
+    std::vector<INPUT> in;
+    auto mouse = [&](DWORD flags, DWORD data = 0) {
+      INPUT i{};
+      i.type = INPUT_MOUSE;
+      i.mi.dwFlags = flags;
+      i.mi.mouseData = data;
+      in.push_back(i);
+    };
+    auto keyIn = [&](WORD vk, WORD scan, DWORD flags) {
+      INPUT i{};
+      i.type = INPUT_KEYBOARD;
+      i.ki.wVk = vk;
+      i.ki.wScan = scan;
+      i.ki.dwFlags = flags;
+      in.push_back(i);
+    };
+    if (kind == "down" || kind == "up" || kind == "wheel" || kind == "click") {
+      // (the pointer there, and back where it was once the button's up or the wheel turned)
+      if (kind != "up" || !held) GetCursorPos(&before);
+      SetCursorPos(screen.x, screen.y);
+      if (kind == "click") {
+        // (each press and release seen by the plugin before the next, all well inside the double-click
+        // time: a double click is one to the plugin)
+        DWORD dn = button == 2 ? MOUSEEVENTF_RIGHTDOWN : button == 1 ? MOUSEEVENTF_MIDDLEDOWN : MOUSEEVENTF_LEFTDOWN;
+        DWORD up = button == 2 ? MOUSEEVENTF_RIGHTUP : button == 1 ? MOUSEEVENTF_MIDDLEUP : MOUSEEVENTF_LEFTUP;
+        int clicks = std::max(1, std::min(3, (int)dx));
+        for (int i = 0; i < clicks; i++) {
+          for (DWORD f : {dn, up}) {
+            in.clear();
+            mouse(f);
+            if (!SendInput(1, in.data(), sizeof(INPUT))) {
+              SetCursorPos(before.x, before.y);
+              return false;
+            }
+            pump(f == dn ? 25 : 50);
+          }
+        }
+        held = false;
+        SetCursorPos(before.x, before.y);
+        return true;
+      } else if (kind == "wheel") {
+        int delta = (int)(-(dy != 0 ? dy : dx) * WHEEL_DELTA);
+        if (delta == 0) delta = dy < 0 ? WHEEL_DELTA : -WHEEL_DELTA;
+        mouse(dy != 0 ? MOUSEEVENTF_WHEEL : MOUSEEVENTF_HWHEEL, (DWORD)delta);
+      } else {
+        bool down = kind == "down";
+        DWORD f = button == 2 ? (down ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_RIGHTUP)
+                  : button == 1 ? (down ? MOUSEEVENTF_MIDDLEDOWN : MOUSEEVENTF_MIDDLEUP)
+                                : (down ? MOUSEEVENTF_LEFTDOWN : MOUSEEVENTF_LEFTUP);
+        mouse(f);
+        held = down;
+      }
+      if (!SendInput((UINT)in.size(), in.data(), sizeof(INPUT))) {
+        held = false;
+        SetCursorPos(before.x, before.y);
+        return false;
+      }
+      if (kind != "down") {
+        Sleep(15);
+        SetCursorPos(before.x, before.y);
+      }
+      return true;
+    }
+    if (kind == "key-down" || kind == "key-up") {
+      UINT vk = keyOf(key);
+      if (!vk) return false;
+      keyIn((WORD)vk, (WORD)MapVirtualKeyW(vk, MAPVK_VK_TO_VSC), kind == "key-up" ? KEYEVENTF_KEYUP : 0);
+      return SendInput((UINT)in.size(), in.data(), sizeof(INPUT)) != 0;
+    }
+    if (kind == "text") {
+      for (wchar_t c : wide(key)) {
+        keyIn(0, c, KEYEVENTF_UNICODE);
+        keyIn(0, c, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP);
+      }
+      return SendInput((UINT)in.size(), in.data(), sizeof(INPUT)) != 0;
+    }
+    return false;
+  }
+  POINT before{};
+  bool held = false;
+  /** The plugin's messages handled for a moment (what it's given, it sees before what comes next). */
+  static void pump(int ms) {
+    ULONGLONG end = GetTickCount64() + (ULONGLONG)ms;
+    MSG m;
+    while (GetTickCount64() < end) {
+      while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
+        TranslateMessage(&m);
+        DispatchMessageW(&m);
+      }
+      Sleep(1);
+    }
+  }
+  /** A key by the name a browser gives it ("Enter", "ArrowDown", "a"): its virtual-key code, or 0. */
+  static UINT keyOf(const std::string &key) {
+    static const std::map<std::string, UINT> named = {
+        {"Enter", VK_RETURN}, {"Escape", VK_ESCAPE}, {"Backspace", VK_BACK}, {"Tab", VK_TAB},
+        {"Delete", VK_DELETE}, {"ArrowLeft", VK_LEFT}, {"ArrowRight", VK_RIGHT}, {"ArrowUp", VK_UP},
+        {"ArrowDown", VK_DOWN}, {"Home", VK_HOME}, {"End", VK_END}, {"PageUp", VK_PRIOR},
+        {"PageDown", VK_NEXT}, {" ", VK_SPACE}};
+    auto it = named.find(key);
+    if (it != named.end()) return it->second;
+    if (key.size() == 1) return (UINT)(VkKeyScanW((wchar_t)key[0]) & 0xFF);
+    return 0;
+  }
+
   bool input(const std::string &kind, int x, int y, int button, double dx, double dy, const std::string &key,
              int mods) override {
+    // (as a hand would, where it can: else, messages)
+    if (realInput(kind, x, y, button, dx, dy, key)) return true;
     POINT local;
     HWND to = target(x, y, local);
     WPARAM keys = 0;
@@ -214,15 +425,7 @@ class WinWindow final : public Window {
       return true;
     }
     if (kind == "key-down" || kind == "key-up") {
-      static const std::map<std::string, UINT> named = {
-          {"Enter", VK_RETURN}, {"Escape", VK_ESCAPE}, {"Backspace", VK_BACK}, {"Tab", VK_TAB},
-          {"Delete", VK_DELETE}, {"ArrowLeft", VK_LEFT}, {"ArrowRight", VK_RIGHT}, {"ArrowUp", VK_UP},
-          {"ArrowDown", VK_DOWN}, {"Home", VK_HOME}, {"End", VK_END}, {"PageUp", VK_PRIOR},
-          {"PageDown", VK_NEXT}, {" ", VK_SPACE}};
-      UINT vk = 0;
-      auto it = named.find(key);
-      if (it != named.end()) vk = it->second;
-      else if (key.size() == 1) vk = (UINT)(VkKeyScanW((wchar_t)key[0]) & 0xFF);
+      UINT vk = keyOf(key);
       if (!vk) return false;
       bool down = kind == "key-down";
       return PostMessageW(to, down ? WM_KEYDOWN : WM_KEYUP, vk, down ? 1 : (LPARAM)0xC0000001) != 0;
@@ -283,12 +486,19 @@ void init() {
   wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
   wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
   RegisterClassW(&wc);
+  WNDCLASSW wk{};
+  wk.lpfnWndProc = wakeProc;
+  wk.hInstance = GetModuleHandleW(nullptr);
+  wk.lpszClassName = L"HoloPluginsWake";
+  RegisterClassW(&wk);
+  wakeWindow = CreateWindowExW(0, wk.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, wk.hInstance, nullptr);
   // a COM apartment on the main thread: plugins' windows use OLE (drag and drop, some file dialogs)
   OleInitialize(nullptr);
 }
 
 void wake() {
   if (wakeEvent) SetEvent(wakeEvent);
+  if (wakeWindow && !wakePosted.exchange(true)) PostMessageW(wakeWindow, WM_HOLO_WAKE, 0, 0);
 }
 
 void quit() {
@@ -297,6 +507,10 @@ void quit() {
 }
 
 void run(const std::function<void()> &tick, int everyMs) {
+  tickFn = tick;
+  tickEvery = everyMs;
+  // (now and then inside a plugin's own loop too)
+  if (wakeWindow) SetTimer(wakeWindow, 1, (UINT)std::max(10, everyMs), nullptr);
   ULONGLONG nextTick = GetTickCount64();
   while (!quitting) {
     ULONGLONG now = GetTickCount64();
@@ -322,7 +536,7 @@ void run(const std::function<void()> &tick, int everyMs) {
     }
     if (r == WAIT_OBJECT_0 || now >= nextTick) {
       nextTick = now + (ULONGLONG)everyMs;
-      tick();
+      runTick();
     }
   }
 }

@@ -23,7 +23,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, delimiter, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -92,7 +92,10 @@ async function fetchChecked(name) {
     mkdirSync(dest, { recursive: true });
     const tgz = join(cache, `${name}.tar.gz`);
     writeFileSync(tgz, bytes);
-    execFileSync('tar', ['-xzf', tgz, '-C', dest, '--strip-components=1']);
+    // (paths relative to where tar runs: a Windows drive letter is a remote host to GNU tar, Git Bash's)
+    execFileSync('tar', ['-xzf', `${name}.tar.gz`, '-C', relative(cache, dest), '--strip-components=1'], {
+      cwd: cache,
+    });
     rmSync(tgz);
   } else writeFileSync(dest, bytes);
   writeFileSync(mark, `${dep.sha256}\n`);
@@ -281,12 +284,28 @@ const HELPER_LIBS = {
 /** The plugin helper for one target: native/build/holo-plugins-<target>[.exe] (a universal binary on macOS). */
 async function buildHelper(target, deps) {
   const [os] = target.split('-');
-  const file = join(out, `holo-plugins-${target}${os === 'win32' ? '.exe' : ''}`);
-  const argv = ['-std=c++17', '-O2', '-g0', '-fvisibility=hidden', ...includes(deps)];
+  // (a format module built from this helper: its own name, and its format's sources and flags)
+  const name = process.env.HOLO_HELPER_NAME || 'holo-plugins';
+  const file = join(process.env.HOLO_HELPER_OUT || out, `${name}-${target}${os === 'win32' ? '.exe' : ''}`);
+  const extra = (process.env.HOLO_HELPER_EXTRA || '').split(delimiter).filter(Boolean);
+  const flags = (process.env.HOLO_HELPER_FLAGS || '').split(' ').filter(Boolean);
+  // (its headers' folders, paths with spaces in them too)
+  for (const dir of (process.env.HOLO_HELPER_INCLUDE || '').split(delimiter).filter(Boolean)) flags.push('-I', dir);
+  const argv = [
+    '-std=c++17',
+    '-O2',
+    '-g0',
+    '-fvisibility=hidden',
+    ...includes(deps),
+    '-I',
+    join(here, 'plugins'),
+    ...(extra.length ? ['-DHOLO_EXTRA_FORMATS', ...flags] : []),
+  ];
   if (os === 'linux') argv.push('-isystem', x11Headers());
   if (os === 'darwin') argv.push('-arch', 'arm64', '-arch', 'x86_64', '-fobjc-arc');
   if (os === 'win32') argv.push('-DUNICODE', '-D_UNICODE', '-DNOMINMAX', '-DWIN32_LEAN_AND_MEAN');
-  argv.push('-o', file, ...helperSources(os, deps), ...HELPER_LIBS[os]);
+  mkdirSync(dirname(file), { recursive: true });
+  argv.push('-o', file, ...helperSources(os, deps), ...extra, ...HELPER_LIBS[os]);
   compile(target, 'c++', argv);
   return file;
 }
@@ -383,6 +402,49 @@ async function buildTestPlugins(target, deps) {
   return dir;
 }
 
+/**
+ * The Windows Engine's own name, version and icon, in place of Node's: Windows shows them where it names
+ * the program (its firewall's question when a plugin host serves, Task Manager, a file's properties).
+ * Node's signature goes with the change (the app put in it would break it anyway).
+ */
+async function nameForWindows(exe) {
+  const { Data, NtExecutable, NtExecutableResource, Resource } = await import('resedit');
+  const { version } = JSON.parse(readFileSync(join(here, 'package.json'), 'utf8'));
+  const [major = 0, minor = 0, patch = 0] = String(version)
+    .split('.')
+    .map((n) => Number.parseInt(n, 10) || 0);
+  const pe = NtExecutable.from(readFileSync(exe), { ignoreCert: true });
+  const res = NtExecutableResource.from(pe);
+  const info = Resource.VersionInfo.fromEntries(res.entries)[0] ?? Resource.VersionInfo.createEmpty();
+  const langs = info.getAllLanguagesForStringValues();
+  for (const lang of langs.length ? langs : [{ lang: 1033, codepage: 1200 }]) {
+    info.setFileVersion(major, minor, patch, 0, lang.lang);
+    info.setProductVersion(major, minor, patch, 0, lang.lang);
+    info.setStringValues(lang, {
+      FileDescription: 'HO[LO] Engine',
+      ProductName: 'HO[LO] Engine',
+      CompanyName: 'HO[LO] Desk',
+      InternalName: 'holo-engine',
+      OriginalFilename: basename(exe),
+      FileVersion: String(version),
+      ProductVersion: String(version),
+      LegalCopyright: 'The HO[LO] Desk authors (MIT); Node.js contributors (MIT)',
+    });
+  }
+  info.outputToResourceEntries(res.entries);
+  // (HO[LO]'s icon, from the studio's own: apps/companion/assets/holo-engine.ico)
+  const icon = Data.IconFile.from(readFileSync(join(here, 'assets', 'holo-engine.ico')));
+  const group = Resource.IconGroupEntry.fromEntries(res.entries)[0];
+  Resource.IconGroupEntry.replaceIconsForResource(
+    res.entries,
+    group?.id ?? 1,
+    group?.lang ?? 1033,
+    icon.icons.map((i) => i.data),
+  );
+  res.outputResource(pe);
+  writeFileSync(exe, Buffer.from(pe.generate()));
+}
+
 function plist(name, id) {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -427,7 +489,9 @@ async function nodeBinary(target) {
   else {
     const tgz = join(dir, 'node.tar.gz');
     writeFileSync(tgz, bytes);
-    execFileSync('tar', ['-xzf', tgz, '-C', dir, '--strip-components=2', `node-${v}-${os}-${arch}/bin/node`]);
+    execFileSync('tar', ['-xzf', 'node.tar.gz', '--strip-components=2', `node-${v}-${os}-${arch}/bin/node`], {
+      cwd: dir,
+    });
     rmSync(tgz);
   }
   return bin;
@@ -485,6 +549,7 @@ async function single(target, native, plugins) {
   execFileSync(process.execPath, ['--experimental-sea-config', config], { stdio: 'inherit' });
   copyFileSync(await nodeBinary(target), exe);
   chmodSync(exe, 0o755);
+  if (os === 'win32') await nameForWindows(exe);
   if (os === 'darwin') execFileSync('codesign', ['--remove-signature', exe]);
   const { inject } = await import('postject');
   await inject(exe, 'NODE_SEA_BLOB', readFileSync(blob), {
@@ -498,6 +563,13 @@ async function single(target, native, plugins) {
   console.log(`built ${exe}`);
 }
 
+// (--helper-only: the plugin helper alone, as a format module built from it asks)
+const helperOnly = args.includes('--helper-only');
+if (helperOnly) {
+  const d = await helperDeps();
+  for (const t of targets) console.log(`built ${await buildHelper(t, d)}`);
+  process.exit(0);
+}
 const header = await miniaudio();
 const natives = new Map(targets.map((t) => [t, buildNative(t, header)]));
 const deps = await helperDeps();

@@ -189,6 +189,8 @@ export interface StudioPlugins {
   host: { id: string; name: string; platform: string };
   windows: boolean;
   plugins: InstalledPlugin[];
+  /** A plugin host's: where a studio's HO[LO] Engine plays its plugins live (its port, its addresses). */
+  net?: { port: number; addresses: string[] };
 }
 
 function studioPlugins(v: unknown): StudioPlugins | undefined {
@@ -198,9 +200,17 @@ function studioPlugins(v: unknown): StudioPlugins | undefined {
   if (!host || typeof host.id !== 'string' || !/^hst_[a-z0-9]{8,40}$/.test(host.id)) return undefined;
   const text = (x: unknown, n: number) => (typeof x === 'string' ? x.slice(0, n) : '');
   const list = Array.isArray(o.plugins) ? (o.plugins as Record<string, unknown>[]).slice(0, 5000) : [];
+  const net = o.net as { port?: unknown; addresses?: unknown } | undefined;
+  const port = Number(net?.port);
+  const addresses = Array.isArray(net?.addresses)
+    ? (net.addresses as unknown[])
+        .filter((a): a is string => typeof a === 'string' && /^[0-9.]{7,15}$|^[0-9a-f:]{2,39}$/i.test(a))
+        .slice(0, 8)
+    : [];
   return {
     host: { id: host.id, name: text(host.name, 80) || 'A computer', platform: text(host.platform, 20) },
     windows: o.windows === true,
+    ...(Number.isInteger(port) && port > 0 && port < 65536 && addresses.length ? { net: { port, addresses } } : {}),
     plugins: list
       .filter((p) => p && typeof p.format === 'string' && typeof p.uid === 'string' && typeof p.name === 'string')
       .map((p) => ({
@@ -307,6 +317,10 @@ export interface LinkHooks {
 /** What a link may say once it's linked: the answers to the jobs handed to it, and its offer. */
 const LINK_MESSAGES = new Set([
   'offer',
+  // (a plugin host's: what's installed on its computer, what its plugins say, its answers)
+  'plugins',
+  'plugin-event',
+  'ack',
   'music-done',
   'music-failed',
   'piece',
@@ -396,6 +410,8 @@ export class Live {
       this.agent?.gone(client);
       this.speech?.gone(client);
       this.lost(client);
+      // (a plugin host gone: its plugins play their renders in every studio)
+      if (client.role === 'link' && client.plugins) this.toEditors({ type: 'plugin-hosts', hosts: this.linkedHosts() });
       this.broadcastPeers();
     });
   }
@@ -432,6 +448,8 @@ export class Live {
         // sends that waited for a runner that writes private creations go to it now
         if (client.role === 'runner' && client.keyed && client.caps?.music) this.flushMusic(client);
         if (client.device) this.agent?.hello(client);
+        // a studio arriving hears which plugin hosts are linked here
+        if (client.role === 'editor') this.send(client, { type: 'plugin-hosts', hosts: this.linkedHosts() });
         // a remote arriving sees every open studio at once
         if (client.role === 'remote') {
           for (const c of this.clients) {
@@ -465,9 +483,32 @@ export class Live {
         if (client.role === 'editor') this.toRemotes({ type: 'meters', name: client.name, levels: msg.levels });
         break;
       case 'plugins':
-        // (a studio's HO[LO] Engine and what's installed on its computer: the agent and holo reach them through it)
-        if (client.role === 'editor') client.plugins = studioPlugins(msg.plugins);
+        // (a studio's HO[LO] Engine and what's installed on its computer: the agent and holo reach them
+        // through it; or a plugin host's, linked here, which plays its plugins for every studio)
+        if (client.role === 'editor' || client.role === 'link') {
+          client.plugins = studioPlugins(msg.plugins);
+          if (client.role === 'link') this.toEditors({ type: 'plugin-hosts', hosts: this.linkedHosts() });
+        }
         break;
+      case 'plugin-event': {
+        // what a plugin host's plugin says (how it's doing, a new state to keep): the studio whose song it
+        // plays hears it (one studio keeps a new state, not every one open)
+        if (client.role !== 'link' || !client.plugins) break;
+        const event = { type: 'plugin-event', host: client.plugins.host.id, event: msg.event };
+        const to = this.syncedBy.get(client.plugins.host.id);
+        if (to && this.clients.has(to)) this.send(to, event);
+        else this.toEditors(event);
+        break;
+      }
+      case 'plugin-sync': {
+        // a studio's song's plugins that a plugin host plays: it loads and lets go of them to match
+        const host = typeof msg.host === 'string' ? this.pluginHostLink(msg.host) : null;
+        if (client.role === 'editor' && host) {
+          this.syncedBy.set(String(msg.host), client);
+          this.send(host, { type: 'plugin-sync', project: msg.project, instances: msg.instances });
+        }
+        break;
+      }
       case 'command': {
         // a remote's button or fader: to the studio it chose, or the one most recently active
         const name = typeof msg.studio === 'string' ? msg.studio : null;
@@ -731,16 +772,56 @@ export class Live {
   pluginHosts(): (StudioPlugins & { studio: string })[] {
     const seen = new Map<string, StudioPlugins & { studio: string; updated: number }>();
     for (const c of this.clients) {
-      if (c.role !== 'editor' || !c.plugins) continue;
-      const updated = c.state?.updated ?? 0;
+      // (a studio's HO[LO] Engine, or a plugin host linked here: one that's both is listed once)
+      if ((c.role !== 'editor' && c.role !== 'link') || !c.plugins) continue;
+      const updated = c.role === 'link' ? Number.MAX_SAFE_INTEGER : (c.state?.updated ?? 0);
       const had = seen.get(c.plugins.host.id);
       if (!had || updated > had.updated) seen.set(c.plugins.host.id, { ...c.plugins, studio: c.name, updated });
     }
     return [...seen.values()].map(({ updated: _u, ...h }) => h);
   }
 
-  /** The open studio whose HO[LO] Engine is this host (the most recently active, if several). */
+  /** The studio that last told each plugin host what to play: what its plugins say goes there. */
+  private readonly syncedBy = new Map<string, Client>();
+
+  /** A plugin host linked here (HO[LO] Engine --serve), connected now, by its host id. */
+  pluginHostLink(host: string): Client | null {
+    for (const c of this.clients) if (c.role === 'link' && c.plugins?.host.id === host) return c;
+    return null;
+  }
+
+  /** The plugin hosts linked here and connected: every studio can reach their plugins. */
+  linkedHosts(): { id: string; name: string; platform: string; windows: boolean; net: boolean }[] {
+    return [...this.clients]
+      .filter((c) => c.role === 'link' && c.plugins)
+      .map((c) => ({
+        ...(c.plugins as StudioPlugins).host,
+        windows: (c.plugins as StudioPlugins).windows,
+        net: !!(c.plugins as StudioPlugins).net,
+      }));
+  }
+
+  /**
+   * A ticket for a studio's Engine to play a plugin host's plugins live: good once, for a minute, the
+   * host told of it; where to reach it with it. Null: no such host here, or it doesn't play live.
+   */
+  netTicket(host: string, ticket: string): { urls: string[] } | null {
+    const link = this.pluginHostLink(host);
+    const net = link?.plugins?.net;
+    if (!link || !net) return null;
+    this.send(link, { type: 'net-ticket', ticket, expires: Date.now() + 60_000 });
+    return { urls: net.addresses.map((a) => `ws://${a.includes(':') ? `[${a}]` : a}:${net.port}`) };
+  }
+
+  /** Every open studio (no answer expected). */
+  toEditors(msg: Record<string, unknown>): void {
+    for (const c of this.clients) if (c.role === 'editor') this.send(c, msg);
+  }
+
+  /** The open studio whose HO[LO] Engine is this host (the most recently active, if several), or the plugin host itself. */
   pluginStudio(host: string): Client | null {
+    const linked = this.pluginHostLink(host);
+    if (linked) return linked;
     let best: Client | null = null;
     for (const c of this.clients)
       if (

@@ -449,7 +449,9 @@ parameter. They're first in a track's instrument picker and a Mixer strip's plug
 **Installed plugins on _this computer_**; their sound is kept with the song, one step you can undo. Each
 runs in a process of its own and adds no buffer. A song plays a plugin's frozen render on a computer
 that doesn't have it, and the agent and `holo` can add them, set their parameters by name and choose
-sounds in their own windows. [Installed plugins](docs/plugins.md) has the details.
+sounds in their own windows. A computer with plugins can offer them to every studio of a HO[LO]
+elsewhere (`holo-engine --serve URL`, approved there once): tracks played through them are frozen on
+it. [Installed plugins](docs/plugins.md) has the details.
 
 From the repository: `pnpm engine:build` once (it needs [Zig 0.16](https://ziglang.org/download/), or C
 and C++ compilers for this computer; `--test-plugins` builds HO[LO]'s own test plugins too), then

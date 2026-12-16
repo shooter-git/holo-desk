@@ -104,6 +104,8 @@ import {
 } from './pack-install.ts';
 import { type Pack, Packs } from './packs.ts';
 import { peaksOf } from './peaks.ts';
+import { PluginLibrary, pluginLibraryRoutes } from './plugin-library.ts';
+import { PluginRenders, pluginRenderRoutes } from './plugin-renders.ts';
 import { pluginStateRoutes } from './plugin-states.ts';
 import { scanRoutes } from './scans.ts';
 import { songFileRoutes } from './song-file.ts';
@@ -412,6 +414,7 @@ export async function buildApp(
     changed: () => live.toDevices({ type: 'links' }),
     removed: (id) => live.dropLink(id),
     connected: (id) => live.linkConnected(id),
+    plugins: (id) => live.linkClient(id)?.plugins?.plugins.length ?? null,
   });
   live.links = {
     hello: (token, offer) => {
@@ -436,8 +439,12 @@ export async function buildApp(
       if (warnings.length) live.tell({ type: 'link-engine', name, warnings });
     },
   };
-  // installed plugins, through the studios whose HO[LO] Engines host them (the agent's, holo's)
+  // installed plugins, through the studios whose HO[LO] Engines host them (the agent's, holo's), and
+  // freezes rendered by plugin hosts linked here
   installedPluginRoutes(app, { live });
+  const pluginRenders = new PluginRenders(live);
+  bounces.delegate = (ask) => pluginRenders.delegate(ask);
+  pluginRenderRoutes(app, pluginRenders);
   linkRoutes(app, {
     links,
     device: (header) => agent.auth.device(header)?.id ?? null,
@@ -1784,6 +1791,11 @@ export async function buildApp(
     exists: (id) => !!store.get(id) || live.receiving(id),
     sendFile,
   });
+  // installed plugins' named sounds and their profiles
+  pluginLibraryRoutes(
+    app,
+    new PluginLibrary({ dataDir: config.dataDir, audioDir, exists: (id) => !!store.get(id), sendFile }),
+  );
 
   /** Where a song's audio file is kept, whatever its ending (null: no such file). */
   const audioPath = (id: string, file: string): string | null => {
@@ -2153,7 +2165,8 @@ export async function buildApp(
     const jobs: { track: string; id: string }[] = [];
     const refused: { track: string; error: string }[] = [];
     for (const id of ids) {
-      const why = freezeRefusal(song, id);
+      // (a track whose plugins play on a plugin host linked here is rendered there)
+      const why = freezeRefusal(song, id, pluginRenders.reachable);
       if (why) {
         // (a stack's tracks that have nothing to play, or can't be, are passed over: said, not stopped)
         refused.push({ track: id, error: why });

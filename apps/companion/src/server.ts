@@ -21,8 +21,10 @@ import type { BridgeReport } from './plugins/bridge.ts';
 import { catalogPath, PluginCatalog, standardFolders } from './plugins/catalog.ts';
 import { hostInfo, type Isolation, PluginHub, type ToBridge } from './plugins/hub.ts';
 import { addonFolders, findModules } from './plugins/modules.ts';
+import { NetClient } from './plugins/net.ts';
 import { RenderJobs } from './plugins/render-job.ts';
 import type { RenderJobData } from './plugins/render-job-thread.ts';
+import { serve } from './plugins/serve.ts';
 import type { RenderData } from './render.ts';
 import type { ToRenderer } from './renderer.ts';
 
@@ -46,6 +48,10 @@ export interface Options {
   isolation: Isolation;
   /** This computer's name as a plugin host (its own name unless given). */
   name: string;
+  /** A HO[LO] whose studios this computer's plugins are offered to (--serve URL), else ''. */
+  serve: string;
+  /** The port studios' Engines play them live on (--serve-port; 47831). */
+  servePort?: number;
 }
 
 /** The plugin helper: where it is, and the formats it hosts. */
@@ -73,6 +79,7 @@ export function parseArgs(argv: string[]): Options | 'help' | 'version' {
     plugins: process.env.HOLO_ENGINE_PLUGINS !== '0',
     isolation: isolationOf(process.env.HOLO_ENGINE_ISOLATION),
     name: process.env.HOLO_ENGINE_NAME ?? '',
+    serve: process.env.HOLO_ENGINE_SERVE ?? '',
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] as string;
@@ -86,6 +93,8 @@ export function parseArgs(argv: string[]): Options | 'help' | 'version' {
     else if (a === '--no-plugins') o.plugins = false;
     else if (a === '--isolation') o.isolation = isolationOf(argv[++i]);
     else if (a === '--name') o.name = String(argv[++i] ?? '');
+    else if (a === '--serve') o.serve = String(argv[++i] ?? '');
+    else if (a === '--serve-port') o.servePort = Number(argv[++i]);
   }
   if (o.threads !== null && !(o.threads >= 0)) o.threads = null;
   return o;
@@ -109,6 +118,10 @@ Start it, then open HO[LO] Desk in the browser: the studio finds it by itself an
   --isolation <how>  installed plugins: each in a process of its own (each, the default), a vendor's
                   together (vendor), or all in one (together)
   --no-plugins    don't host installed plugins
+  --serve <url>   offer this computer's installed plugins to the studios of the HO[LO] at <url> (approved
+                  there the first time: Settings › Other devices); they freeze tracks through them here,
+                  and a studio's HO[LO] Engine on this network or tailnet can play them live
+  --serve-port <n>  the port they're played live on (47831)
 `;
 
 /** A studio served from this computer, the local network or a tailnet comes in as it is; others must be named. */
@@ -166,6 +179,15 @@ export function run(
     if (client && client.readyState === client.OPEN) client.send(encodeMessage(msg));
   };
   let jobs: RenderJobs | null = null;
+  // plugins on networked hosts, played live (net.ts)
+  const net = new NetClient({
+    rate: () => relay.rate || 48000,
+    toRender: (m) => toRenderer(m),
+    said: (host, connected, leadMs, error) =>
+      toStudio({ type: 'netStatus', host, connected, leadMs, ...(error ? { error } : {}) }),
+    log,
+  });
+  let served: { close(): Promise<void> } | null = null;
   const ahead = aheadThreads(o.threads);
   const relay = new AheadRelay(ahead, threads.ahead, toRenderer, (message) => {
     log(message);
@@ -212,6 +234,20 @@ export function run(
         thread: (data) => thread(data),
         post: (msg, transfer) => toStudio(msg, transfer),
         log,
+      });
+    // a plugin host for a HO[LO] elsewhere
+    if (o.serve && thread)
+      served = serve({
+        base: o.serve,
+        host,
+        catalog,
+        exe: helper.exe,
+        addon,
+        thread: (data) => thread(data),
+        settingsDir,
+        windows: true,
+        log,
+        ...(o.servePort !== undefined && Number.isFinite(o.servePort) ? { netPort: o.servePort } : {}),
       });
     void hub.scan().then(() => {
       const n = catalog.plugins().length;
@@ -280,7 +316,14 @@ export function run(
           if (hub) toStudio(hub.catalogMessage());
         }
         // installed plugins: this thread's business, not the engine's
-        if (msg.type === 'hosted') return hub?.sync(msg.instances);
+        if (msg.type === 'hosted') {
+          // (those on networked hosts play through their connections, the rest here)
+          net.sync(
+            msg.instances.filter((i) => i.remote).map((i) => ({ key: i.key, host: i.remote as string, outs: i.outs })),
+          );
+          return hub?.sync(msg.instances.filter((i) => !i.remote));
+        }
+        if (msg.type === 'netHost') return void net.connect(msg);
         if (msg.type === 'hostedCmd') return void hub?.command(msg.id, msg.key, msg.op, msg.args);
         if (msg.type === 'pluginScan') return void hub?.scan({ all: msg.all, retry: msg.retry });
         if (msg.type === 'pluginFolders') return hub?.setFolders(msg.format, msg.dirs);
@@ -319,6 +362,8 @@ export function run(
         close: async () => {
           for (const ws of wss.clients) ws.terminate();
           await new Promise<void>((r) => http.close(() => r()));
+          net.close();
+          await served?.close();
           await jobs?.close();
           await hub?.close();
           await relay.close();

@@ -72,10 +72,10 @@ jobs:
       # (one test file at a time: the round trip is timed, and the renderer's tests keep threads busy)
       - name: Host them (Linux on a virtual display)
         if: runner.os == 'Linux'
-        run: xvfb-run -a pnpm exec vitest run --no-file-parallelism apps/companion
+        run: xvfb-run -a pnpm exec vitest run --no-file-parallelism apps/companion apps/server/test/plugin-host
       - name: Host them
         if: runner.os != 'Linux'
-        run: pnpm exec vitest run --no-file-parallelism apps/companion
+        run: pnpm exec vitest run --no-file-parallelism apps/companion apps/server/test/plugin-host
 
   # The studio in a browser at a desktop's, a tablet's and a phone's size: nothing cut off, covered or
   # out of line (tools/ui-check.mjs). On its own so the checks above aren't kept waiting for a browser.

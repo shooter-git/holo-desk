@@ -371,7 +371,13 @@ class XWindow final : public Window {
         }
         return true;
       }
-      KeySym sym = X.XStringToKeysym(key.c_str());
+      // (a key by the name a browser gives it, as every platform takes them; X's own names too)
+      static const std::map<std::string, std::string> named = {
+          {"Enter", "Return"},   {"Backspace", "BackSpace"}, {"ArrowLeft", "Left"}, {"ArrowRight", "Right"},
+          {"ArrowUp", "Up"},     {"ArrowDown", "Down"},      {"PageUp", "Prior"},  {"PageDown", "Next"},
+          {" ", "space"}};
+      auto it = named.find(key);
+      KeySym sym = X.XStringToKeysym(it != named.end() ? it->second.c_str() : key.c_str());
       if (!sym) return false;
       press(sym, kind == "key-down");
       return true;

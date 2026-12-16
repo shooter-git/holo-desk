@@ -591,6 +591,16 @@ export async function toolCommand(ctx: ToolCommandContext): Promise<void> {
         say(await runTool(env, 'fx', { action: 'to_notes', target, plugin, ...span }, how));
         return;
       }
+      if (action === 'sound') {
+        // (an installed plugin's named sounds: holo fx sound T instrument|NAME list | save NAME | use NAME)
+        const verbs = ['list', 'save', 'use'];
+        const at = words.findIndex((w) => verbs.includes(w));
+        const plugin = (at > 0 ? words.slice(0, at) : words).join(' ') || 'instrument';
+        const verb = at >= 0 ? (words[at] as string) : 'list';
+        const name = at >= 0 ? words.slice(at + 1).join(' ') : '';
+        say(await runTool(env, 'fx', { action: 'sound', target, plugin, sound: verb, ...(name ? { name } : {}) }, how));
+        return;
+      }
       if (action === 'params') {
         // (an installed plugin's parameters by name: holo fx params T instrument|NAME|ID [--search words])
         const plugin = words.join(' ') || flag('plugin') || 'instrument';

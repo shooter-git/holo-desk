@@ -23,6 +23,7 @@ import {
   automationTargets,
   type Channel,
   findLane,
+  hostedPlugins,
   laneRecords,
   type Op,
   type Project,
@@ -61,6 +62,8 @@ interface Take {
   latched: boolean;
   /** performance.now() of the last point. */
   at: number;
+  /** An installed plugin's parameter: its name, for the lane (the song names the ones it has lanes for). */
+  name?: string;
 }
 
 const takes = new Map<string, Take>();
@@ -248,9 +251,33 @@ function setOps(p: Project, trackId: string, values: Map<string, number>): Op[] 
   const ops: Op[] = [];
   if (Object.keys(patch).length) ops.push({ op: 'updateChannel', target: trackId, patch });
   for (const [plugin, params] of plugins)
-    if (c.inserts.some((x) => x.id === plugin))
+    if (c.inserts.some((x) => x.id === plugin && x.type !== 'hosted'))
       ops.push({ op: 'updatePlugin', target: trackId, plugin, patch: { params } });
   return ops;
+}
+
+/** The op that names an installed plugin's parameter for its lane (null: it's named already, or isn't one). */
+function nameHosted(p: Project, trackId: string, param: string, name: string): Op | null {
+  const track = p.tracks.find((t) => t.id === trackId);
+  if (!track) return null;
+  const inst = /^inst:(\d+)$/.exec(param);
+  if (inst && track.instrument.type === 'plugin') {
+    if (track.instrument.params?.[inst[1] as string]) return null;
+    return {
+      op: 'updateTrack',
+      track: trackId,
+      patch: { instrument: { ...track.instrument, params: { ...track.instrument.params, [inst[1] as string]: name } } },
+    };
+  }
+  const fx = /^fx:([^:]+):(\d+)$/.exec(param);
+  const plugin = fx ? track.channel.inserts.find((x) => x.id === fx[1] && x.type === 'hosted') : undefined;
+  if (!fx || !plugin?.hosted || plugin.hosted.params?.[fx[2] as string]) return null;
+  return {
+    op: 'updatePlugin',
+    target: trackId,
+    plugin: plugin.id,
+    patch: { hosted: { ...plugin.hosted, params: { ...plugin.hosted.params, [fx[2] as string]: name } } },
+  };
 }
 
 /** Ticks a few milliseconds before a tick (where a rest ends, just before the move that ends it). */
@@ -364,6 +391,69 @@ export function recordMoves(prev: Project, next: Project, ops: readonly Op[], sw
   return all;
 }
 
+/** How long an installed plugin's parameter rests before its hand is taken to have let go (ms). */
+const HOSTED_LET_GO_MS = 600;
+const hostedTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+/**
+ * Moves made in an installed plugin's own window ([index, value]…, HO[LO] Engine says them), as the
+ * song plays: noted as a hand's moves on a control are, on the lane `inst:<index>` (a track's plugin
+ * instrument) or `fx:<id>:<index>` (an installed insert), on tracks that record. A parameter that
+ * rests a moment is let go of: a Touch take is written then (`done`, with its song after and its step's
+ * name), Latch and Write ones hold to Stop. `nameOf` names a parameter, for its lane.
+ */
+export function recordHosted(
+  key: string,
+  edits: readonly number[],
+  nameOf: (index: number) => string | null,
+  done: (written: Written) => void,
+): void {
+  const p = store.get().project;
+  const tick = heardNow();
+  if (!p || tick === null) return;
+  const at = hostedPlugins(p).find((h) => h.key === key);
+  const track = at ? p.tracks.find((t) => t.id === at.owner) : undefined;
+  if (!at || !track || at.slot === 'midiFx') return;
+  const now = performance.now();
+  for (let i = 0; i + 1 < edits.length; i += 2) {
+    const index = edits[i] as number;
+    const value = edits[i + 1] as number;
+    const param = at.slot === 'instrument' ? `inst:${index}` : `fx:${key}:${index}`;
+    const mode = paramMode(p, track, param);
+    if (!laneRecords(mode)) continue;
+    const k = keyOf(track.id, param);
+    let take = takes.get(k);
+    if (!take) {
+      const lane = findLane(track.channel, param);
+      const heard = lane?.points.length && lane.mode !== 'off' ? (automationAt(lane, tick, false) ?? value) : value;
+      take = begin(track, param, mode as Recording, heard);
+      take.name = nameOf(index) ?? `Parameter ${index + 1}`;
+      note(take, tick, heard, now - REST_MS * 2, p);
+      told();
+    } else take.held = true;
+    note(take, tick, value, now, p);
+    // (its hand let go once it rests a moment: a Touch take is written then)
+    const old = hostedTimers.get(k);
+    if (old) clearTimeout(old);
+    hostedTimers.set(
+      k,
+      setTimeout(() => {
+        hostedTimers.delete(k);
+        const t = takes.get(k);
+        const song = store.get().project;
+        if (!t || !song) return;
+        t.held = false;
+        if (t.mode !== 'touch') return;
+        const stamp = heardNow();
+        if (stamp !== null) note(t, stamp, t.value, performance.now(), song);
+        const written = write(song, [t], GLIDE_SECONDS);
+        told();
+        if (written) done(written);
+      }, HOSTED_LET_GO_MS),
+    );
+  }
+}
+
 /**
  * A gesture ends: the takes its hand held are let go. Touch ones are written now, with what else the
  * gesture changed, as one step (its song after, and its name); Latch and Write ones hold to Stop.
@@ -417,6 +507,14 @@ function write(p: Project, done: readonly Take[], glide: number): Written | null
   const ops: Op[] = [];
   const names: string[] = [];
   for (const t of done) {
+    // (an installed plugin's parameter with no lane yet: named, so it has one)
+    if (t.name) {
+      const named = nameHosted(project, t.track, t.param, t.name);
+      if (named) {
+        ops.push(named);
+        project = applyOps(project, [named]);
+      }
+    }
     const track = project.tracks.find((x) => x.id === t.track);
     if (!track) continue;
     const target = automationTargets(project, track.channel).find((x) => x.param === t.param);
@@ -439,7 +537,12 @@ function write(p: Project, done: readonly Take[], glide: number): Written | null
       points,
       mode: lane && lane.mode !== 'off' ? lane.mode : t.mode,
     });
-    names.push(`${track.name} ${target.name.charAt(0).toLowerCase()}${target.name.slice(1)}`);
+    // (an installed plugin's parameter keeps its plugin's name as it is)
+    const said =
+      /^inst:|^fx:[^:]+:\d+$/.test(t.param) && t.name
+        ? target.name
+        : `${target.name.charAt(0).toLowerCase()}${target.name.slice(1)}`;
+    names.push(`${track.name} ${said}`);
   }
   const restored = project;
   if (!ops.length) return project === p ? null : { project, before: restored, label: 'Record automation' };

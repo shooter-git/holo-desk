@@ -6,7 +6,7 @@
 import type { CatalogEntry } from '@holo/engine/companion';
 import type { HostedPlugin, Op, Plugin, PluginInstrument, Project } from '@holo/session';
 import { instrumentKey, newBus } from '@holo/session';
-import { useMemo, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { apply } from '../app/actions.ts';
 import { store, toast, useApp } from '../app/store.ts';
 import { companion } from '../audio/companion.ts';
@@ -46,6 +46,15 @@ export function hostWords(h: HostedPlugin, snap: HostedSnapshot): string {
 
 /** How it's doing, in a few words, for a slot's title and a track's header. */
 export function statusWords(h: HostedPlugin, s: HostedStatus | undefined, snap: HostedSnapshot): string {
+  const remote = hosted.remoteOf(h);
+  const lead = hosted.liveLead(h);
+  if (remote) {
+    if (!s) return `on ${remote.name}: starting there; its render plays here`;
+    if (s.status === 'ready' && lead !== null)
+      return `on ${remote.name}, played live: what you play is heard ${lead} ms late`;
+    if (s.status === 'ready') return `on ${remote.name}: its render plays here (freeze it to hear changes)`;
+    return `on ${remote.name}: ${s.status === 'missing' ? 'isn’t installed there' : (s.error ?? s.status)}`;
+  }
   if (!hosted.plays(h)) {
     if (snap.host && h.host !== snap.host.id && hosted.installed(h.plugin))
       return `plays ${hostWords(h, snap)}: its render here`;
@@ -147,10 +156,173 @@ export function routeOutputs(project: Project, trackId: string, names: string[],
   apply(ops, `${inst.plugin.name}: its outputs into buses`);
 }
 
+/** Keys sent to a plugin's window by name (as browsers name them); others go as the text they type. */
+const NAMED_KEYS = new Set([
+  'Enter',
+  'Escape',
+  'Backspace',
+  'Tab',
+  'Delete',
+  'ArrowLeft',
+  'ArrowRight',
+  'ArrowUp',
+  'ArrowDown',
+  'Home',
+  'End',
+  'PageUp',
+  'PageDown',
+]);
+
+/**
+ * A plugin's own window on a plugin host, seen here: a picture of it, taken again a few times a
+ * second while shown, and clicks, drags, the wheel and keys on it sent to it there, as a hand would.
+ */
+function RemoteView({ at, title }: { at: HostedAt; title: string }) {
+  const [shown, setShown] = useState(false);
+  const [pic, setPic] = useState<{ src: string; w: number; h: number } | null>(null);
+  // (why it can't be seen: said instead of the picture)
+  const [why, setWhy] = useState('');
+  // (a button held there: let go of when the pointer's let go anywhere, or this goes)
+  const held = useRef<{ x: number; y: number } | null>(null);
+  const moving = useRef(false);
+  useEffect(
+    () => () => {
+      const h = held.current;
+      if (h) void hosted.ask(at.key, 'input', { kind: 'up', ...h, button: 0 }).catch(() => {});
+      held.current = null;
+    },
+    [at.key],
+  );
+  useEffect(() => {
+    if (!shown) return;
+    let gone = false;
+    const look = async () => {
+      // (its window opened there first: only an open window can be seen; it stays where it was put)
+      const opened = await hosted
+        .ask(at.key, 'open', { title })
+        .then(() => '')
+        .catch((err: unknown) => (err instanceof Error ? err.message : String(err)));
+      if (gone) return;
+      setWhy(opened);
+      while (!gone) {
+        const r: Record<string, unknown> = await hosted
+          .ask(at.key, 'look', { quality: 75 })
+          .catch((err: unknown) => ({ error: err instanceof Error ? err.message : String(err) }));
+        if (gone) return;
+        if (typeof r.jpeg === 'string') {
+          setPic({ src: `data:image/jpeg;base64,${r.jpeg}`, w: Number(r.width), h: Number(r.height) });
+          setWhy('');
+        } else if (typeof r.error === 'string') setWhy(r.error);
+        await new Promise((d) => setTimeout(d, 400));
+      }
+    };
+    void look();
+    return () => {
+      gone = true;
+    };
+  }, [shown, at.key, title]);
+  const at2 = (e: { currentTarget: HTMLImageElement; clientX: number; clientY: number }) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const w = pic?.w ?? r.width;
+    const h = pic?.h ?? r.height;
+    return { x: Math.round(((e.clientX - r.left) / r.width) * w), y: Math.round(((e.clientY - r.top) / r.height) * h) };
+  };
+  const input = (args: Record<string, unknown>) => void hosted.ask(at.key, 'input', args).catch(() => {});
+  if (!shown)
+    return (
+      <button type="button" className="btn" onClick={() => setShown(true)}>
+        See its window here
+      </button>
+    );
+  return (
+    <div className="hosted-remote-view">
+      {pic ? (
+        // (focused, it takes the keys for the plugin: a text field of its, its own shortcuts)
+        <div
+          role="application"
+          aria-label="Its window: clicks, drags, the wheel and keys go to it"
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: the picture takes the keyboard for the plugin once pressed
+          tabIndex={0}
+          className="hosted-remote-pic"
+          onKeyDown={(e) => {
+            if (e.metaKey || e.ctrlKey || e.altKey) return;
+            // (the plugin's, not the studio's shortcuts)
+            e.preventDefault();
+            e.stopPropagation();
+            if (NAMED_KEYS.has(e.key)) input({ kind: 'key-down', key: e.key });
+            else if (e.key.length === 1) input({ kind: 'text', key: e.key });
+          }}
+          onKeyUp={(e) => {
+            if (e.metaKey || e.ctrlKey || e.altKey) return;
+            e.stopPropagation();
+            if (NAMED_KEYS.has(e.key)) input({ kind: 'key-up', key: e.key });
+          }}
+        >
+          <img
+            src={pic.src}
+            alt="Its window"
+            draggable={false}
+            onPointerDown={(e) => {
+              if (e.button !== 0) return;
+              e.currentTarget.setPointerCapture(e.pointerId);
+              e.currentTarget.parentElement?.focus();
+              const p = at2(e);
+              held.current = p;
+              input({ kind: 'move', ...p });
+              input({ kind: 'down', ...p, button: 0 });
+            }}
+            onPointerMove={(e) => {
+              // (a drag: its moves, one at a time on their way)
+              if (!held.current || moving.current) return;
+              const p = at2(e);
+              held.current = p;
+              moving.current = true;
+              void hosted
+                .ask(at.key, 'input', { kind: 'move', ...p })
+                .catch(() => {})
+                .finally(() => {
+                  moving.current = false;
+                });
+            }}
+            onPointerUp={(e) => {
+              if (!held.current) return;
+              held.current = null;
+              input({ kind: 'up', ...at2(e), button: 0 });
+            }}
+            onLostPointerCapture={() => {
+              const h = held.current;
+              if (!h) return;
+              held.current = null;
+              input({ kind: 'up', ...h, button: 0 });
+            }}
+            onWheel={(e) => input({ kind: 'wheel', ...at2(e), dy: Math.sign(e.deltaY) })}
+          />
+        </div>
+      ) : (
+        <span className="dim">{why ? `Its window can’t be seen: ${why}` : 'Looking at its window…'}</span>
+      )}
+      <button
+        type="button"
+        className="btn"
+        onClick={() => {
+          // (its window closed there too: nobody may be at that computer to close it)
+          setShown(false);
+          setPic(null);
+          void hosted.ask(at.key, 'close').catch(() => {});
+        }}
+      >
+        Stop seeing it
+      </button>
+    </div>
+  );
+}
+
 /** A plugin instrument's other outputs: into buses of their own, or back in its track. */
 function OutputsRow({ at }: { at: HostedAt }) {
   const project = useApp((s) => s.project);
-  const names = otherOutputs(hosted.installed(at.hosted.plugin));
+  const profile = useProfile(at.hosted.plugin);
+  // (the names its profile gives its outputs, over the plugin's own)
+  const names = otherOutputs(hosted.installed(at.hosted.plugin)).map((n, i) => profile?.outputs?.[String(i + 1)] ?? n);
   const t = project?.tracks.find((x) => x.id === at.owner);
   if (!project || !t || t.instrument.type !== 'plugin' || !names.length) return null;
   const routed = t.instrument.outputs?.length ?? 0;
@@ -164,6 +336,158 @@ function OutputsRow({ at }: { at: HostedAt }) {
       <button type="button" className="btn" onClick={() => routeOutputs(project, t.id, names, routed > 0)}>
         {routed ? 'All in this track again' : 'Each into a bus of its own'}
       </button>
+    </div>
+  );
+}
+
+/** What's known of a plugin (its profile, data/plugin-profiles on the host), fetched once a window opens. */
+interface Profile {
+  macros?: Record<string, string>;
+  outputs?: Record<string, string>;
+  realtime?: boolean;
+  notes?: string;
+}
+const profiles = new Map<string, Promise<Profile | null>>();
+function useProfile(p: { format: string; uid: string }): Profile | null {
+  const key = `${p.format}|${p.uid}`;
+  const [got, setGot] = useState<Profile | null>(null);
+  useEffect(() => {
+    let had = profiles.get(key);
+    if (!had) {
+      had = fetch(`/api/plugin-profiles?${new URLSearchParams({ format: p.format, uid: p.uid })}`)
+        .then((r) => (r.ok ? (r.json() as Promise<{ profile: Profile | null }>) : { profile: null }))
+        .then((r) => r.profile)
+        .catch(() => null);
+      profiles.set(key, had);
+    }
+    let live = true;
+    void had.then((x) => {
+      if (live) setGot(x);
+    });
+    return () => {
+      live = false;
+    };
+  }, [key, p.format, p.uid]);
+  return got;
+}
+
+interface Sound {
+  id: string;
+  name: string;
+}
+
+/** Its sounds kept under names (on the host, for any song): one used here, or the one it has now kept. */
+function SoundsRow({ at }: { at: HostedAt }) {
+  const project = useApp((s) => s.project);
+  const [sounds, setSounds] = useState<Sound[] | null>(null);
+  const [naming, setNaming] = useState<string | null>(null);
+  const p = at.hosted.plugin;
+  const q = `?${new URLSearchParams({ format: p.format, uid: p.uid })}`;
+  const load = useCallback(
+    () =>
+      fetch(`/api/plugin-sounds${q}`)
+        .then((r) => r.json() as Promise<{ sounds?: Sound[] }>)
+        .then((r) => setSounds(r.sounds ?? []))
+        .catch(() => setSounds([])),
+    [q],
+  );
+  useEffect(() => {
+    void load();
+  }, [load]);
+  if (!project) return null;
+  const use = async (id: string) => {
+    const s = sounds?.find((x) => x.id === id);
+    const r = await fetch(`/api/plugin-sounds/${id}/use${q}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ project: project.id }),
+    });
+    if (!r.ok) return toast('That sound couldn’t be used', 'error');
+    const state = (await r.json()) as { file: string; sha256: string; bytes: number };
+    const now = store.get().project;
+    const at2 = now ? hostedAt(now, at.owner, at.slot === 'instrument' ? null : at.key) : null;
+    if (!now || !at2) return;
+    apply(
+      at.slot === 'instrument'
+        ? [
+            {
+              op: 'updateTrack',
+              track: at.owner,
+              patch: { instrument: { ...(at2.hosted as PluginInstrument), state } },
+            },
+          ]
+        : [{ op: 'updatePlugin', target: at.owner, plugin: at.key, patch: { hosted: { ...at2.hosted, state } } }],
+      `${p.name}: the sound "${s?.name ?? ''}"`,
+    );
+  };
+  const keep = async (name: string) => {
+    // (the state the song keeps of it now; on its own default sound so far, it's asked for one first)
+    let file = hostedAt(store.get().project as Project, at.owner, at.slot === 'instrument' ? null : at.key)?.hosted
+      .state?.file;
+    if (!file) {
+      await hosted.ask(at.key, 'state').catch(() => null);
+      for (let i = 0; i < 30 && !file; i++) {
+        await new Promise((d) => setTimeout(d, 200));
+        file = hostedAt(store.get().project as Project, at.owner, at.slot === 'instrument' ? null : at.key)?.hosted
+          .state?.file;
+      }
+    }
+    if (!file) return toast('Its sound couldn’t be read from it', 'error');
+    const r = await fetch('/api/plugin-sounds', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ project: project.id, file, name }),
+    });
+    if (!r.ok) return toast('That sound couldn’t be kept', 'error');
+    toast(`Kept as "${name}": any ${p.name} can use it`, 'info');
+    void load();
+  };
+  return (
+    <div className="hstack wrap hosted-sounds">
+      {sounds?.length ? (
+        <select
+          className="input"
+          value=""
+          aria-label="Use a kept sound"
+          onChange={(e) => {
+            if (e.target.value) void use(e.target.value);
+          }}
+        >
+          <option value="">Use a kept sound…</option>
+          {sounds.map((x) => (
+            <option key={x.id} value={x.id}>
+              {x.name}
+            </option>
+          ))}
+        </select>
+      ) : null}
+      {naming === null ? (
+        <button type="button" className="btn" onClick={() => setNaming('')}>
+          Keep this sound…
+        </button>
+      ) : (
+        <form
+          className="hstack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const name = naming.trim();
+            setNaming(null);
+            if (name) void keep(name);
+          }}
+        >
+          <input
+            className="input"
+            placeholder="Its name"
+            value={naming}
+            onChange={(e) => setNaming(e.target.value)}
+            // biome-ignore lint/a11y/noAutofocus: the name is what's asked for next
+            autoFocus
+          />
+          <button type="submit" className="btn primary">
+            Keep
+          </button>
+        </form>
+      )}
     </div>
   );
 }
@@ -192,7 +516,10 @@ export function HostedPluginWindow({
 }) {
   const snap = useHosted();
   const s = snap.status[at.key];
-  const here = hosted.plays(at.hosted);
+  const macros = useProfile(at.hosted.plugin)?.macros ?? {};
+  // (on a plugin host linked here: its parameters and its window are reached through the server)
+  const remote = hosted.remoteOf(at.hosted);
+  const here = hosted.plays(at.hosted) || !!remote;
   const [filter, setFilter] = useState('');
   const [values, setValues] = useState<Record<number, { value: number; text: string }>>({});
   const params = useMemo(() => {
@@ -230,7 +557,11 @@ export function HostedPluginWindow({
           <span className={`hosted-state ${s?.status ?? ''}`}>{statusWords(at.hosted, s, snap)}</span>
           {here && s?.status === 'ready' && s.editor !== false && (
             <button type="button" className="btn" onClick={() => openOwnWindow(at, `${title} · ${p.name}`)}>
-              {s.window ? 'Bring its window to the front' : 'Open its window'}
+              {s.window
+                ? 'Bring its window to the front'
+                : remote
+                  ? `Open its window on ${remote.name}`
+                  : 'Open its window'}
             </button>
           )}
           {here && (s?.status === 'crashed' || s?.status === 'error') && (
@@ -252,6 +583,10 @@ export function HostedPluginWindow({
           )}
         </div>
         {at.slot === 'instrument' && <OutputsRow at={at} />}
+        {here && <SoundsRow at={at} />}
+        {remote && s?.status === 'ready' && s.editor !== false && remote.windows && (
+          <RemoteView at={at} title={`${title} · ${at.hosted.plugin.name}`} />
+        )}
         {here && s?.params && (
           <>
             <input
@@ -262,26 +597,31 @@ export function HostedPluginWindow({
               onChange={(e) => setFilter(e.target.value)}
             />
             <div className="hosted-params">
-              {params.slice(0, 400).map((q) => {
-                const shown = values[q.index] ?? { value: q.value, text: q.text };
-                return (
-                  <label key={q.index} className="hosted-param">
-                    <span className="name" title={q.group ? `${q.group}: ${q.name}` : q.name}>
-                      {q.name}
-                    </span>
-                    <input
-                      type="range"
-                      min={0}
-                      max={1}
-                      step={q.steps ? 1 / q.steps : 0.001}
-                      value={shown.value}
-                      disabled={q.readonly}
-                      onChange={(e) => set(q.index, Number(e.target.value))}
-                    />
-                    <span className="value">{shown.text || q.text}</span>
-                  </label>
-                );
-              })}
+              {/* (its macros first, by the names its profile gives them) */}
+              {[...params]
+                .sort((a, b) => (macros[b.index] ? 1 : 0) - (macros[a.index] ? 1 : 0))
+                .slice(0, 400)
+                .map((q) => {
+                  const shown = values[q.index] ?? { value: q.value, text: q.text };
+                  const macro = macros[q.index];
+                  return (
+                    <label key={q.index} className={`hosted-param${macro ? ' macro' : ''}`}>
+                      <span className="name" title={q.group ? `${q.group}: ${q.name}` : q.name}>
+                        {macro ?? q.name}
+                      </span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={q.steps ? 1 / q.steps : 0.001}
+                        value={shown.value}
+                        disabled={q.readonly}
+                        onChange={(e) => set(q.index, Number(e.target.value))}
+                      />
+                      <span className="value">{shown.text || q.text}</span>
+                    </label>
+                  );
+                })}
               {params.length > 400 && <div className="dim">…and {params.length - 400} more: find one by name</div>}
             </div>
           </>

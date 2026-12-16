@@ -205,6 +205,12 @@ delays the rest of the mix to match, as it does for its own; with **Low Latency 
 plugin is bypassed (its strip plays on without it), so nothing you play waits for it. A helper that doesn't answer within the
 device's period leaves its plugin silent for that block, never holding the others up.
 
+A plugin on another computer (a plugin host, [Installed plugins](plugins.md#plugin-hosts-on-other-computers))
+can be played live too: its sound comes back a lead late, twice the network's round trip and two blocks to
+begin with (about 8 ms on a local network, measured in the hosting tests), so the song's notes go that far
+ahead and stay in time, and what you play on it is heard that much later. For the lowest latency, play
+plugins installed on the computer you play on.
+
 ## Recording audio in time
 
 What you play into a microphone reaches HO[LO] late by the whole round trip: the song took the output's

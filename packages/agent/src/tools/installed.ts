@@ -18,7 +18,7 @@ import {
 } from '@holo/session';
 import type { Image, InstalledPlugin, InstalledPlugins, JobApi } from '../api.ts';
 import type { Args } from '../args.ts';
-import { num, obj, str, type ToolContext, ToolError, type ToolResult } from './common.ts';
+import { change, num, obj, str, type ToolContext, ToolError, type ToolResult } from './common.ts';
 
 /** A format's name as people know it. */
 export function formatWord(format: string): string {
@@ -222,15 +222,26 @@ async function paramsOf(ctx: ToolContext, key: string): Promise<Param[]> {
 }
 
 /** fx "params" on an installed plugin: every parameter by name, its value 0–1 and its own text ("search" narrows). */
-export async function showParams(ctx: ToolContext, key: string, name: string, search?: string): Promise<ToolResult> {
+export async function showParams(
+  ctx: ToolContext,
+  key: string,
+  name: string,
+  search?: string,
+  plugin?: { format: string; uid: string },
+): Promise<ToolResult> {
   const all = await paramsOf(ctx, key);
+  // (a profile's names for its macros, beside the plugin's own)
+  const macros = plugin ? ((await ctx.api.pluginProfile(plugin).catch(() => null))?.profile?.macros ?? {}) : {};
   const words = (search ?? '').toLowerCase().split(/\s+/).filter(Boolean);
   const list = all.filter((p) => words.every((w) => p.name.toLowerCase().includes(w)));
   const shown = list.slice(0, 150);
   return {
     text: [
       `${name}: ${all.length} parameters${words.length ? `, ${list.length} matching` : ''} (values 0 to 1; fx set "params" by name):`,
-      ...shown.map((p) => `  ${p.name} = ${p.value.toFixed(3)}${p.text ? ` (${p.text})` : ''}`),
+      ...shown.map(
+        (p) =>
+          `  ${p.name}${macros[String(p.index)] ? ` [macro: ${macros[String(p.index)]}]` : ''} = ${p.value.toFixed(3)}${p.text ? ` (${p.text})` : ''}`,
+      ),
       ...(list.length > shown.length ? [`  … ${list.length - shown.length} more: narrow it with "search"`] : []),
     ].join('\n'),
   };
@@ -279,6 +290,8 @@ export async function windowAction(ctx: ToolContext, key: string, name: string, 
     await ctx.api.pluginCommand({ key, op: 'close' });
     return { text: `${name}'s window is closed. Its sound is kept with the song.` };
   }
+  // (its window kept from the front there, by a dialog of that computer's: a click may only bring it forward)
+  let behind = false;
   if (what === 'click' || what === 'scroll' || what === 'type' || what === 'key') {
     const x = num(args, 'x');
     const y = num(args, 'y');
@@ -287,10 +300,22 @@ export async function windowAction(ctx: ToolContext, key: string, name: string, 
     const at = { x: Math.round(x ?? 0), y: Math.round(y ?? 0) };
     const send = (input: Record<string, unknown>) => ctx.api.pluginCommand({ key, op: 'input', args: input });
     if (what === 'click') {
-      await send({ kind: 'move', ...at });
-      for (let i = 0; i < (num(args, 'clicks') === 2 ? 2 : 1); i++) {
-        await send({ kind: 'down', ...at, button: 0 });
-        await send({ kind: 'up', ...at, button: 0 });
+      // one request, so a double click is quick enough to be one (a format module from before
+      // clicks were asked whole: its presses and releases one by one)
+      const clicks = num(args, 'clicks') === 2 ? 2 : 1;
+      const whole = await send({ kind: 'click', ...at, button: 0, clicks }).then(
+        (r) => {
+          if (r.result?.front === false) behind = true;
+          return true;
+        },
+        () => false,
+      );
+      if (!whole) {
+        await send({ kind: 'move', ...at });
+        for (let i = 0; i < clicks; i++) {
+          await send({ kind: 'down', ...at, button: 0 });
+          await send({ kind: 'up', ...at, button: 0 });
+        }
       }
     } else if (what === 'scroll') {
       await send({ kind: 'move', ...at });
@@ -299,7 +324,7 @@ export async function windowAction(ctx: ToolContext, key: string, name: string, 
       for (let i = 0; i < Math.min(20, Math.abs(n)); i++) await send({ kind: 'wheel', ...at, dy: Math.sign(n) });
     } else if (what === 'type') await send({ kind: 'text', key: str(args, 'text') ?? '' });
     else {
-      const k = str(args, 'text') ?? 'Return';
+      const k = str(args, 'text') ?? 'Enter';
       await send({ kind: 'key-down', key: k });
       await send({ kind: 'key-up', key: k });
     }
@@ -314,10 +339,116 @@ export async function windowAction(ctx: ToolContext, key: string, name: string, 
   const w = Number(res.width);
   const h = Number(res.height);
   return {
-    text: `${name}'s window (${w}×${h}; click, scroll and type at x, y in these pixels)${what !== 'look' ? `, after the ${what}` : ''}.`,
+    text:
+      `${name}'s window (${w}×${h}; click, scroll and type at x, y in these pixels)${what !== 'look' ? `, after the ${what}` : ''}.` +
+      (behind
+        ? ' It couldn’t come to the front on its computer (a dialog there may be holding the screen), so the click may only have selected: ask the person there to answer what’s on that screen.'
+        : ''),
     images: [image],
   };
 }
 
 /** What fx's installed-plugin settings are, as its args give them. */
 export const paramsArg = (args: Args): Record<string, unknown> => obj(args, 'params') ?? {};
+
+/**
+ * fx "sound" on an installed plugin: its named sounds ("list"), the sound it has now kept under a
+ * name ("save", in any song after), or one of them used here ("use", one step you can undo).
+ */
+export async function soundAction(
+  ctx: ToolContext,
+  project: Project,
+  owner: string,
+  h: { key: string; hosted: HostedPlugin; name: string },
+  args: Args,
+): Promise<ToolResult> {
+  const what = str(args, 'sound') ?? 'list';
+  const ref = { format: h.hosted.plugin.format, uid: h.hosted.plugin.uid };
+  const named = str(args, 'name')?.trim();
+  if (what === 'list') {
+    const { sounds } = await ctx.api.pluginSounds(ref);
+    return {
+      text: sounds.length
+        ? `${h.name}'s sounds (fx sound "use" with "name"): ${sounds.map((s) => `"${s.name}"`).join(', ')}.`
+        : `${h.name} has no sounds kept yet (fx sound "save" with "name" keeps the one it has now).`,
+    };
+  }
+  if (!named) throw new ToolError('Which sound: "name"');
+  if (what === 'save') {
+    let file = h.hosted.state?.file;
+    if (!file) {
+      // (on its own default sound so far: it's asked to keep the one it has, and the song to name it)
+      await ctx.api.pluginCommand({ key: h.key, op: 'state' });
+      for (let i = 0; i < 30 && !file; i++) {
+        await new Promise((r) => setTimeout(r, 200));
+        file = hostedPlugins(await ctx.api.song()).find((x) => x.key === h.key)?.hosted.state?.file;
+      }
+    }
+    if (!file) throw new ToolError(`${h.name}'s sound couldn't be read from it (is it loaded? fx window "look")`);
+    const sound = await ctx.api.keepSound({ file, name: named });
+    return {
+      text: `${h.name}'s sound kept as "${sound.name}": fx sound "use" puts it on any ${h.name}.`,
+      progress: `Kept "${sound.name}"`,
+    };
+  }
+  const { sounds } = await ctx.api.pluginSounds(ref);
+  const sound = sounds.find((s) => s.name.toLowerCase() === named.toLowerCase());
+  if (!sound)
+    throw new ToolError(
+      `${h.name} has no sound "${named}"${sounds.length ? `: ${sounds.map((s) => `"${s.name}"`).join(', ')}` : ''}`,
+    );
+  const state = await ctx.api.useSound(ref, sound.id);
+  const t = project.tracks.find((x) => x.id === owner);
+  const op =
+    h.key === instrumentKey(owner) && t?.instrument.type === 'plugin'
+      ? { op: 'updateTrack' as const, track: owner, patch: { instrument: { ...t.instrument, state } } }
+      : { op: 'updatePlugin' as const, target: owner, plugin: h.key, patch: { hosted: { ...h.hosted, state } } };
+  const label = `${h.name}: the sound "${sound.name}"`;
+  await change(ctx, project, [op], label);
+  return { text: `${label}.`, progress: label };
+}
+
+/**
+ * plugins "installed": one installed plugin, as the computers that have it say it, with its named
+ * sounds and its profile (`profile`: written first, the names of its macros and outputs, whether it
+ * renders in real time only, notes).
+ */
+export async function aboutInstalled(
+  ctx: ToolContext,
+  spec: string,
+  profile?: Record<string, unknown>,
+): Promise<ToolResult> {
+  const found = await installedRef(ctx.api, spec.startsWith('plugin:') ? spec : `plugin:${spec}`);
+  const ref = { format: found.plugin.format, uid: found.plugin.uid };
+  let written: string | null = null;
+  if (profile) {
+    await ctx.api.setPluginProfile(ref, profile);
+    written = 'Its profile is written.';
+  }
+  const [{ sounds }, { profile: known }] = await Promise.all([ctx.api.pluginSounds(ref), ctx.api.pluginProfile(ref)]);
+  const p = found.plugin;
+  return {
+    text: [
+      ...(written ? [written] : []),
+      `plugin:${p.name} by ${p.vendor || 'its maker'}, ${formatWord(p.format)} ${p.version} (${p.kind}), on ${found.host.name}; id ${p.format}:${p.uid}`,
+      sounds.length ? `  sounds: ${sounds.map((s) => `"${s.name}"`).join(', ')}` : '  sounds: none kept yet',
+      ...(known?.macros
+        ? [
+            `  macros: ${Object.entries(known.macros)
+              .map(([i, n]) => `${n} (parameter ${i})`)
+              .join(', ')}`,
+          ]
+        : []),
+      ...(known?.outputs
+        ? [
+            `  outputs: ${Object.entries(known.outputs)
+              .map(([i, n]) => `${Number(i) + 1}. ${n}`)
+              .join(', ')}`,
+          ]
+        : []),
+      ...(known?.realtime ? ['  renders in real time only'] : []),
+      ...(known?.notes ? [`  notes: ${known.notes}`] : []),
+      ...(known ? [] : ['  no profile yet ("profile" writes one: macros, outputs, realtime, notes)']),
+    ].join('\n'),
+  };
+}

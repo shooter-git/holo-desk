@@ -83,6 +83,8 @@ export interface HostedInstanceSpec {
   params?: number[];
   /** Stereo pairs of output the song uses (a multi-output instrument's: 1 is its main pair only). */
   outs?: number;
+  /** A render plays it in real time, never offline (its profile says it must). */
+  realtime?: boolean;
 }
 
 /** A parameter of an installed plugin, as its window would show it (values normalized 0-1). */

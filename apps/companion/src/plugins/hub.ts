@@ -363,7 +363,7 @@ export class PluginHub {
             uid: entry.uid,
             rate: this.rate,
             block: HP.BLOCK,
-            ...(this.o.offline && !entry.caps.realtimeOnly ? { offline: true } : {}),
+            ...(this.o.offline && !entry.caps.realtimeOnly && !spec.realtime ? { offline: true } : {}),
           },
           120000,
         );

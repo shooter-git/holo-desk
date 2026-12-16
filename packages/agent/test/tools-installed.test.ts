@@ -177,4 +177,62 @@ describe('installed plugins from the agent', () => {
       /has no parameter "Resonance"/,
     );
   });
+
+  it('keeps a plugin’s sound under a name, lists them, and uses one in the song', async () => {
+    const synth = { format: 'vst3', uid: 'ABCDEF0123456789ABCDEF0123456789' };
+    const a = api({
+      soundOf: synth,
+      sounds: [
+        {
+          id: 'snd_7',
+          name: 'Glass Pad',
+          ...synth,
+          plugin: 'Example Synth',
+          saved: '2026-12-16T00:00:00.000Z',
+          bytes: 9,
+        },
+      ],
+    });
+    await say(a, 'track_add', { name: 'Lead', instrument: 'plugin:Example Synth' });
+    expect((await say(a, 'fx', { action: 'sound', target: 'Lead', plugin: 'instrument', sound: 'list' })).text).toMatch(
+      /"Glass Pad"/,
+    );
+    const used = await say(a, 'fx', {
+      action: 'sound',
+      target: 'Lead',
+      plugin: 'instrument',
+      sound: 'use',
+      name: 'glass pad',
+    });
+    expect(used.text).toMatch(/the sound "Glass Pad"/);
+    const lead = (a.project as Project).tracks.find((x) => x.name === 'Lead') as Track;
+    expect(lead.instrument.type === 'plugin' && lead.instrument.state?.file).toBe('pst_7');
+    // (now the song keeps a state: it's kept as a sound of its own, under a new name)
+    const kept = await say(a, 'fx', {
+      action: 'sound',
+      target: 'Lead',
+      plugin: 'instrument',
+      sound: 'save',
+      name: 'Mine',
+    });
+    expect(kept.text).toMatch(/kept as "Mine"/);
+    expect(a.calls.find((c) => c.method === 'keepSound')?.args[0]).toEqual({ file: 'pst_7', name: 'Mine' });
+    expect(
+      await refused(a, 'fx', { action: 'sound', target: 'Lead', plugin: 'instrument', sound: 'use', name: 'Nope' }),
+    ).toMatch(/has no sound "Nope"/);
+  });
+
+  it('writes a plugin’s profile and shows its macros by name', async () => {
+    const a = api();
+    const wrote = await say(a, 'plugins', {
+      installed: 'Example Synth',
+      profile: { macros: { '0': 'Brightness' }, notes: 'Bright pads' },
+    });
+    expect(wrote.text).toMatch(/Its profile is written/);
+    expect(wrote.text).toMatch(/macros: Brightness \(parameter 0\)/);
+    await say(a, 'track_add', { name: 'Lead', instrument: 'plugin:Example Synth' });
+    expect((await say(a, 'fx', { action: 'params', target: 'Lead', plugin: 'instrument' })).text).toMatch(
+      /Cutoff \[macro: Brightness\] = 0\.500/,
+    );
+  });
 });

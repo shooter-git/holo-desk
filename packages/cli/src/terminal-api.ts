@@ -31,6 +31,7 @@ import {
   type MeasureAnswer,
   type MeasureBody,
   pluginQuery,
+  pluginRefQuery,
   type StudioState,
 } from '@holo/agent';
 import { installKind } from '@holo/host/install-kind';
@@ -267,6 +268,12 @@ export function terminalApi(o: TerminalApiOptions): TerminalApi {
     packsAvailable: () => json('GET', '/api/packs/available'),
     links: () => json('GET', '/api/links'),
     installedPlugins: (query = {}) => json('GET', `/api/plugins/installed${pluginQuery(query)}`),
+    pluginSounds: (p) => json('GET', `/api/plugin-sounds${pluginRefQuery(p)}`),
+    keepSound: (body) => json('POST', '/api/plugin-sounds', { json: { ...body, project: song } }),
+    useSound: (p, id) =>
+      json('POST', `/api/plugin-sounds/${encodeURIComponent(id)}/use${pluginRefQuery(p)}`, { json: { project: song } }),
+    pluginProfile: (p) => json('GET', `/api/plugin-profiles${pluginRefQuery(p)}`),
+    setPluginProfile: (p, profile) => json('PUT', `/api/plugin-profiles${pluginRefQuery(p)}`, { json: profile }),
     async pluginCommand(body) {
       // (the song's plugin, on the computer it plays on)
       const found = hostedPlugins((await impl.song?.()) as Project).find((h) => h.key === body.key);

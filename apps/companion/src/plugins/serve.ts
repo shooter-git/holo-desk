@@ -215,6 +215,14 @@ export function serve(o: ServeOptions): { close(): Promise<void> } {
           ...(h.hosted.state ? { stateFile: h.hosted.state.file, sha256: h.hosted.state.sha256 } : {}),
         }));
       const instances = await withStates(project, specs);
+      // (a plugin whose profile says it renders in real time only)
+      for (const spec of instances) {
+        const r = await fetch(
+          `${base}/api/plugin-profiles?${new URLSearchParams({ format: spec.format, uid: spec.uid })}`,
+        ).catch(() => null);
+        const p = (await r?.json().catch(() => null)) as { profile?: { realtime?: boolean } | null } | null;
+        if (p?.profile?.realtime) spec.realtime = true;
+      }
       const rid = `p${++renders}`;
       sources.set(rid, httpSource(base, project));
       const done = new Promise<Extract<FromCompanion, { type: 'renderDone' }>>((r) => finished.set(rid, r));

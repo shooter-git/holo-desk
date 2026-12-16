@@ -353,6 +353,13 @@ class HostedStudio {
     for (const { key, hosted: h, owner } of hostedPlugins(project)) {
       if (!this.plays(h) || off.has(owner)) continue;
       const spec = specOf(key, h);
+      // (its profile may say it renders in real time only)
+      const profile = await fetch(
+        `/api/plugin-profiles?${new URLSearchParams({ format: h.plugin.format, uid: h.plugin.uid })}`,
+      )
+        .then((r) => (r.ok ? (r.json() as Promise<{ profile?: { realtime?: boolean } | null }>) : null))
+        .catch(() => null);
+      if (profile?.profile?.realtime) spec.realtime = true;
       if (h.state) {
         const got = await this.fetchState(project.id, h.state.file);
         if (!got) throw new Error(`${h.plugin.name}’s sound couldn’t be fetched from the host`);

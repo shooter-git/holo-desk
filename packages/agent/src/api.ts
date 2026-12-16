@@ -638,6 +638,34 @@ export interface InstalledPlugins {
   }[];
 }
 
+/** A plugin's sound kept under a name (data/plugin-sounds), to use in any song. */
+export interface PluginSound {
+  id: string;
+  name: string;
+  format: string;
+  uid: string;
+  plugin: string;
+  saved: string;
+  bytes: number;
+}
+
+/** What's known of one plugin, written by the user or the agent (data/plugin-profiles). */
+export interface PluginProfile {
+  format: string;
+  uid: string;
+  name?: string;
+  macros?: Record<string, string>;
+  outputs?: Record<string, string>;
+  realtime?: boolean;
+  notes?: string;
+}
+
+/** A plugin by its format and id. */
+export interface PluginRef {
+  format: string;
+  uid: string;
+}
+
 /** One thing asked of one of the song's installed plugins (HO[LO] Engine's ops, and `status`). */
 export interface PluginCommand {
   /** t:<track id> for a track's plugin instrument, or an insert's or MIDI effect's id. */
@@ -701,6 +729,18 @@ export interface JobApi {
   installedPlugins(query?: { search?: string; kind?: string }): Promise<InstalledPlugins>;
   /** POST …/plugins/command: one thing asked of one of the song's installed plugins, where it plays. */
   pluginCommand(body: PluginCommand): Promise<{ result?: Record<string, unknown> }>;
+  /** GET …/plugin-sounds: a plugin's named sounds. */
+  pluginSounds(plugin: PluginRef): Promise<{ sounds: PluginSound[] }>;
+  /** POST …/plugin-sounds: the song's state file kept as a sound, under a name. */
+  keepSound(body: { file: string; name: string }): Promise<PluginSound>;
+  /** POST …/plugin-sounds/:id/use: a sound copied into the song: the state file it is there. */
+  useSound(plugin: PluginRef, id: string): Promise<{ file: string; sha256: string; bytes: number }>;
+  /** GET / PUT …/plugin-profiles: what's known of a plugin. */
+  pluginProfile(plugin: PluginRef): Promise<{ profile: PluginProfile | null }>;
+  setPluginProfile(
+    plugin: PluginRef,
+    profile: Omit<PluginProfile, 'format' | 'uid'>,
+  ): Promise<{ profile: PluginProfile }>;
   /** GET …/links: the computers linked to the studio, as anyone may see them (read only). */
   links(): Promise<{ links: LinkedComputer[] }>;
   /** GET …/instruments/:pack/:name */
@@ -786,6 +826,11 @@ export interface JobApi {
 }
 
 /** A hits call's options as a query (none: nothing). */
+/** A plugin as a query (…/plugin-sounds, …/plugin-profiles). */
+export function pluginRefQuery(p: PluginRef): string {
+  return `?${new URLSearchParams({ format: p.format, uid: p.uid }).toString()}`;
+}
+
 /** The query of …/plugins/installed. */
 export function pluginQuery(q: { search?: string; kind?: string }): string {
   const p = new URLSearchParams();
@@ -878,6 +923,11 @@ export function httpJobApi(base: string, job: string, tokenFile: string): JobApi
     links: () => json('GET', '/links'),
     installedPlugins: (query = {}) => json('GET', `/plugins/installed${pluginQuery(query)}`),
     pluginCommand: (body) => json('POST', '/plugins/command', body, 70_000),
+    pluginSounds: (p) => json('GET', `/plugin-sounds${pluginRefQuery(p)}`),
+    keepSound: (body) => json('POST', '/plugin-sounds', body),
+    useSound: (p, id) => json('POST', `/plugin-sounds/${seg(id)}/use${pluginRefQuery(p)}`, {}),
+    pluginProfile: (p) => json('GET', `/plugin-profiles${pluginRefQuery(p)}`),
+    setPluginProfile: (p, profile) => json('PUT', `/plugin-profiles${pluginRefQuery(p)}`, profile),
     instrument: (pack, name) => json('GET', `/instruments/${seg(pack)}/${seg(name)}`),
     hits: (file, opts = {}) => json('GET', `/files/${seg(file)}/hits${hitsQuery(opts)}`),
     drumHits: (track, plugin) =>
@@ -936,6 +986,11 @@ export interface FakeJobApiOptions {
   links?: LinkedComputer[];
   /** Installed plugins on the computers open studios reach (none when left out). */
   installed?: InstalledPlugins;
+  /** Plugins' named sounds, and the plugin a sound kept is of. */
+  sounds?: PluginSound[];
+  soundOf?: PluginRef;
+  /** Plugins' profiles, by "format|uid". */
+  profiles?: Record<string, PluginProfile>;
   /** What each plugin op answers (an Error: it fails with it). */
   pluginAnswers?: Partial<Record<PluginCommand['op'], Record<string, unknown> | Error>>;
   /** Where each recording's hits are, by file id. */
@@ -1082,6 +1137,38 @@ export function fakeJobApi(project: Project, options: FakeJobApiOptions = {}): F
     async installedPlugins(query) {
       log('installedPlugins', query);
       return options.installed ?? { hosts: [] };
+    },
+    async pluginSounds(p) {
+      log('pluginSounds', p);
+      return { sounds: (options.sounds ?? []).filter((s) => s.format === p.format && s.uid === p.uid) };
+    },
+    async keepSound(body) {
+      log('keepSound', body);
+      const sound: PluginSound = {
+        id: `snd_${(options.sounds?.length ?? 0) + 1}`,
+        name: body.name,
+        format: options.soundOf?.format ?? 'clap',
+        uid: options.soundOf?.uid ?? 'x',
+        plugin: 'A plugin',
+        saved: '2026-12-16T00:00:00.000Z',
+        bytes: 10,
+      };
+      options.sounds = [...(options.sounds ?? []), sound];
+      return sound;
+    },
+    async useSound(p, id) {
+      log('useSound', p, id);
+      return { file: `pst_${id.slice(4)}`, sha256: 'b'.repeat(64), bytes: 10 };
+    },
+    async pluginProfile(p) {
+      log('pluginProfile', p);
+      return { profile: options.profiles?.[`${p.format}|${p.uid}`] ?? null };
+    },
+    async setPluginProfile(p, profile) {
+      log('setPluginProfile', p, profile);
+      const full = { ...profile, format: p.format, uid: p.uid };
+      options.profiles = { ...options.profiles, [`${p.format}|${p.uid}`]: full };
+      return { profile: full };
     },
     async pluginCommand(body) {
       log('pluginCommand', body);

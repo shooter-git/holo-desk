@@ -53,6 +53,7 @@ import {
   type ToolResult,
 } from './common.ts';
 import {
+  aboutInstalled,
   asInsert,
   hostedIn,
   hostedText,
@@ -61,6 +62,7 @@ import {
   isInstalledRef,
   setParams,
   showParams,
+  soundAction,
   windowAction,
 } from './installed.ts';
 import { posText } from './regions.ts';
@@ -115,9 +117,25 @@ export const plugins: Tool = {
   name: 'plugins',
   kind: 'see',
   summary:
-    'The stock plugins: each type, what it does, and whether it\'s an audio effect (on a track, a bus or the master) or a MIDI effect (before a track\'s instrument: arpeggiator, harmonizer, chord trigger, note repeat…). Those marked "side chain" can listen to another track or bus in place of their own sound (fx\'s "sidechain"); those marked "readings" also show what they hear in their window (a tuner, an analyzer, a compressor\'s gain reduction, an EQ\'s curve), which you can\'t see from here: measure hears what any plugin does (only the Tuner and the Analyzer change no sound). With "type" it lists that plugin\'s parameters, ranges, units and defaults (choices are numbered options), and its presets\' settings (fx\'s "preset" applies one by name). Without it, the installed effects on the computers open studios reach are listed too ("plugin:NAME" for fx add).',
-  args: [{ name: 'type', type: 'string', describe: 'A plugin type, e.g. "compressor" or "harmonizer"', maxLength: 40 }],
+    'The stock plugins: each type, what it does, and whether it\'s an audio effect (on a track, a bus or the master) or a MIDI effect (before a track\'s instrument: arpeggiator, harmonizer, chord trigger, note repeat…). Those marked "side chain" can listen to another track or bus in place of their own sound (fx\'s "sidechain"); those marked "readings" also show what they hear in their window (a tuner, an analyzer, a compressor\'s gain reduction, an EQ\'s curve), which you can\'t see from here: measure hears what any plugin does (only the Tuner and the Analyzer change no sound). With "type" it lists that plugin\'s parameters, ranges, units and defaults (choices are numbered options), and its presets\' settings (fx\'s "preset" applies one by name). Without it, the installed effects on the computers open studios reach are listed too ("plugin:NAME" for fx add). "installed" shows one installed plugin (instrument or effect): the computers that have it, its kept sounds and its profile; with "profile" it writes that profile first: names for its macros (parameters by their place) and its outputs, whether it renders in real time only, notes. Profiles are kept by HO[LO], never shipped: write one when you learn what a plugin\'s parameters do.',
+  args: [
+    { name: 'type', type: 'string', describe: 'A plugin type, e.g. "compressor" or "harmonizer"', maxLength: 40 },
+    {
+      name: 'installed',
+      type: 'string',
+      describe: 'An installed plugin ("plugin:NAME"): who it is, where, its kept sounds and its profile',
+      maxLength: 160,
+    },
+    {
+      name: 'profile',
+      type: 'object',
+      describe:
+        'With installed: its profile, written: {"macros": {"0": "Brightness"}, "outputs": {"1": "Snare"}, "realtime": true, "notes": "…"}',
+    },
+  ],
   async run(ctx, args) {
+    const asked = str(args, 'installed')?.trim();
+    if (asked) return aboutInstalled(ctx, asked, obj(args, 'profile'));
     const type = str(args, 'type')?.trim();
     if (type) {
       const def = pluginDef(type) ?? PLUGINS.find((p) => p.name.toLowerCase() === type.toLowerCase());
@@ -386,7 +404,7 @@ export const fx: Tool = {
     {
       name: 'action',
       type: 'enum',
-      values: ['show', 'add', 'set', 'move', 'remove', 'hits', 'to_notes', 'params', 'window'],
+      values: ['show', 'add', 'set', 'move', 'remove', 'hits', 'to_notes', 'params', 'window', 'sound'],
       describe: 'What to do',
       required: true,
     },
@@ -455,6 +473,13 @@ export const fx: Tool = {
       describe: "With params: words in an installed plugin's parameter names",
       maxLength: 60,
     },
+    {
+      name: 'sound',
+      type: 'enum',
+      values: ['list', 'save', 'use'],
+      describe: "With sound: an installed plugin's named sounds: list them, keep the one it has now (save), or use one",
+    },
+    { name: 'name', type: 'string', describe: 'With sound save or use: the sound’s name', maxLength: 80 },
   ],
   async run(ctx, args) {
     const project = await ctx.api.song();
@@ -487,10 +512,11 @@ export const fx: Tool = {
     const ref = need(args, 'plugin');
     if (action === 'hits') return hitsToMidi(ctx, project, target, ref);
     // an installed plugin: its parameters, its window, or one set (by name: the plugin's own)
-    if (action === 'params' || action === 'window') {
+    if (action === 'params' || action === 'window' || action === 'sound') {
       const h = hostedIn(project, target.id, chain, ref);
+      if (action === 'sound') return soundAction(ctx, project, target.id, h, args);
       return action === 'params'
-        ? showParams(ctx, h.key, h.name, str(args, 'search'))
+        ? showParams(ctx, h.key, h.name, str(args, 'search'), h.hosted.plugin)
         : windowAction(ctx, h.key, h.name, args);
     }
     if (action === 'set' && (/^instrument$/i.test(ref) || pluginRef(chain, ref)?.type === 'hosted')) {

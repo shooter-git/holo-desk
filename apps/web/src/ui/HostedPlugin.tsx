@@ -6,7 +6,7 @@
 import type { CatalogEntry } from '@holo/engine/companion';
 import type { HostedPlugin, Op, Plugin, PluginInstrument, Project } from '@holo/session';
 import { instrumentKey, newBus } from '@holo/session';
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { apply } from '../app/actions.ts';
 import { store, toast, useApp } from '../app/store.ts';
 import { companion } from '../audio/companion.ts';
@@ -218,7 +218,9 @@ function RemoteView({ at }: { at: HostedAt }) {
 /** A plugin instrument's other outputs: into buses of their own, or back in its track. */
 function OutputsRow({ at }: { at: HostedAt }) {
   const project = useApp((s) => s.project);
-  const names = otherOutputs(hosted.installed(at.hosted.plugin));
+  const profile = useProfile(at.hosted.plugin);
+  // (the names its profile gives its outputs, over the plugin's own)
+  const names = otherOutputs(hosted.installed(at.hosted.plugin)).map((n, i) => profile?.outputs?.[String(i + 1)] ?? n);
   const t = project?.tracks.find((x) => x.id === at.owner);
   if (!project || !t || t.instrument.type !== 'plugin' || !names.length) return null;
   const routed = t.instrument.outputs?.length ?? 0;
@@ -232,6 +234,158 @@ function OutputsRow({ at }: { at: HostedAt }) {
       <button type="button" className="btn" onClick={() => routeOutputs(project, t.id, names, routed > 0)}>
         {routed ? 'All in this track again' : 'Each into a bus of its own'}
       </button>
+    </div>
+  );
+}
+
+/** What's known of a plugin (its profile, data/plugin-profiles on the host), fetched once a window opens. */
+interface Profile {
+  macros?: Record<string, string>;
+  outputs?: Record<string, string>;
+  realtime?: boolean;
+  notes?: string;
+}
+const profiles = new Map<string, Promise<Profile | null>>();
+function useProfile(p: { format: string; uid: string }): Profile | null {
+  const key = `${p.format}|${p.uid}`;
+  const [got, setGot] = useState<Profile | null>(null);
+  useEffect(() => {
+    let had = profiles.get(key);
+    if (!had) {
+      had = fetch(`/api/plugin-profiles?${new URLSearchParams({ format: p.format, uid: p.uid })}`)
+        .then((r) => (r.ok ? (r.json() as Promise<{ profile: Profile | null }>) : { profile: null }))
+        .then((r) => r.profile)
+        .catch(() => null);
+      profiles.set(key, had);
+    }
+    let live = true;
+    void had.then((x) => {
+      if (live) setGot(x);
+    });
+    return () => {
+      live = false;
+    };
+  }, [key, p.format, p.uid]);
+  return got;
+}
+
+interface Sound {
+  id: string;
+  name: string;
+}
+
+/** Its sounds kept under names (on the host, for any song): one used here, or the one it has now kept. */
+function SoundsRow({ at }: { at: HostedAt }) {
+  const project = useApp((s) => s.project);
+  const [sounds, setSounds] = useState<Sound[] | null>(null);
+  const [naming, setNaming] = useState<string | null>(null);
+  const p = at.hosted.plugin;
+  const q = `?${new URLSearchParams({ format: p.format, uid: p.uid })}`;
+  const load = useCallback(
+    () =>
+      fetch(`/api/plugin-sounds${q}`)
+        .then((r) => r.json() as Promise<{ sounds?: Sound[] }>)
+        .then((r) => setSounds(r.sounds ?? []))
+        .catch(() => setSounds([])),
+    [q],
+  );
+  useEffect(() => {
+    void load();
+  }, [load]);
+  if (!project) return null;
+  const use = async (id: string) => {
+    const s = sounds?.find((x) => x.id === id);
+    const r = await fetch(`/api/plugin-sounds/${id}/use${q}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ project: project.id }),
+    });
+    if (!r.ok) return toast('That sound couldn’t be used', 'error');
+    const state = (await r.json()) as { file: string; sha256: string; bytes: number };
+    const now = store.get().project;
+    const at2 = now ? hostedAt(now, at.owner, at.slot === 'instrument' ? null : at.key) : null;
+    if (!now || !at2) return;
+    apply(
+      at.slot === 'instrument'
+        ? [
+            {
+              op: 'updateTrack',
+              track: at.owner,
+              patch: { instrument: { ...(at2.hosted as PluginInstrument), state } },
+            },
+          ]
+        : [{ op: 'updatePlugin', target: at.owner, plugin: at.key, patch: { hosted: { ...at2.hosted, state } } }],
+      `${p.name}: the sound "${s?.name ?? ''}"`,
+    );
+  };
+  const keep = async (name: string) => {
+    // (the state the song keeps of it now; on its own default sound so far, it's asked for one first)
+    let file = hostedAt(store.get().project as Project, at.owner, at.slot === 'instrument' ? null : at.key)?.hosted
+      .state?.file;
+    if (!file) {
+      await hosted.ask(at.key, 'state').catch(() => null);
+      for (let i = 0; i < 30 && !file; i++) {
+        await new Promise((d) => setTimeout(d, 200));
+        file = hostedAt(store.get().project as Project, at.owner, at.slot === 'instrument' ? null : at.key)?.hosted
+          .state?.file;
+      }
+    }
+    if (!file) return toast('Its sound couldn’t be read from it', 'error');
+    const r = await fetch('/api/plugin-sounds', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ project: project.id, file, name }),
+    });
+    if (!r.ok) return toast('That sound couldn’t be kept', 'error');
+    toast(`Kept as "${name}": any ${p.name} can use it`, 'info');
+    void load();
+  };
+  return (
+    <div className="hstack wrap hosted-sounds">
+      {sounds?.length ? (
+        <select
+          className="input"
+          value=""
+          aria-label="Use a kept sound"
+          onChange={(e) => {
+            if (e.target.value) void use(e.target.value);
+          }}
+        >
+          <option value="">Use a kept sound…</option>
+          {sounds.map((x) => (
+            <option key={x.id} value={x.id}>
+              {x.name}
+            </option>
+          ))}
+        </select>
+      ) : null}
+      {naming === null ? (
+        <button type="button" className="btn" onClick={() => setNaming('')}>
+          Keep this sound…
+        </button>
+      ) : (
+        <form
+          className="hstack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const name = naming.trim();
+            setNaming(null);
+            if (name) void keep(name);
+          }}
+        >
+          <input
+            className="input"
+            placeholder="Its name"
+            value={naming}
+            onChange={(e) => setNaming(e.target.value)}
+            // biome-ignore lint/a11y/noAutofocus: the name is what's asked for next
+            autoFocus
+          />
+          <button type="submit" className="btn primary">
+            Keep
+          </button>
+        </form>
+      )}
     </div>
   );
 }
@@ -260,6 +414,7 @@ export function HostedPluginWindow({
 }) {
   const snap = useHosted();
   const s = snap.status[at.key];
+  const macros = useProfile(at.hosted.plugin)?.macros ?? {};
   // (on a plugin host linked here: its parameters and its window are reached through the server)
   const remote = hosted.remoteOf(at.hosted);
   const here = hosted.plays(at.hosted) || !!remote;
@@ -326,6 +481,7 @@ export function HostedPluginWindow({
           )}
         </div>
         {at.slot === 'instrument' && <OutputsRow at={at} />}
+        {here && <SoundsRow at={at} />}
         {remote && s?.status === 'ready' && s.editor !== false && remote.windows && <RemoteView at={at} />}
         {here && s?.params && (
           <>
@@ -337,26 +493,31 @@ export function HostedPluginWindow({
               onChange={(e) => setFilter(e.target.value)}
             />
             <div className="hosted-params">
-              {params.slice(0, 400).map((q) => {
-                const shown = values[q.index] ?? { value: q.value, text: q.text };
-                return (
-                  <label key={q.index} className="hosted-param">
-                    <span className="name" title={q.group ? `${q.group}: ${q.name}` : q.name}>
-                      {q.name}
-                    </span>
-                    <input
-                      type="range"
-                      min={0}
-                      max={1}
-                      step={q.steps ? 1 / q.steps : 0.001}
-                      value={shown.value}
-                      disabled={q.readonly}
-                      onChange={(e) => set(q.index, Number(e.target.value))}
-                    />
-                    <span className="value">{shown.text || q.text}</span>
-                  </label>
-                );
-              })}
+              {/* (its macros first, by the names its profile gives them) */}
+              {[...params]
+                .sort((a, b) => (macros[b.index] ? 1 : 0) - (macros[a.index] ? 1 : 0))
+                .slice(0, 400)
+                .map((q) => {
+                  const shown = values[q.index] ?? { value: q.value, text: q.text };
+                  const macro = macros[q.index];
+                  return (
+                    <label key={q.index} className={`hosted-param${macro ? ' macro' : ''}`}>
+                      <span className="name" title={q.group ? `${q.group}: ${q.name}` : q.name}>
+                        {macro ?? q.name}
+                      </span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={q.steps ? 1 / q.steps : 0.001}
+                        value={shown.value}
+                        disabled={q.readonly}
+                        onChange={(e) => set(q.index, Number(e.target.value))}
+                      />
+                      <span className="value">{shown.text || q.text}</span>
+                    </label>
+                  );
+                })}
               {params.length > 400 && <div className="dim">…and {params.length - 400} more: find one by name</div>}
             </div>
           </>

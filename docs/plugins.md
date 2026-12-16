@@ -66,6 +66,20 @@ song (a `.holo` file, a copy), and is let go of thirty days after nothing names 
 When a song opens, each plugin takes its state, then plays one silent block, and any parameter that
 isn't what the song saved is set again (some plugins leave a page of their sound out of their state).
 
+**Sounds of your own.** HO[LO]'s window for a plugin has **Keep this sound…**: the sound it has now,
+kept under a name on the host (`data/plugin-sounds`), for any song; **Use a kept sound…** puts one on
+it, one step you can undo. The agent's `fx sound` does the same (`list`, `save`, `use`).
+
+**Recording its moves.** As the song plays, a parameter moved in a plugin's own window records into its
+lane on a track in Touch, Latch or Write, as a hand on a fader does: a Touch pass is written once the
+parameter rests a moment. Its lane is named for the parameter.
+
+**Profiles.** What's known of one plugin can be written down, by you or the agent (`plugins` with
+`installed` and `profile`), and is kept on the host (`data/plugin-profiles`), never shipped: names for
+its macros (shown first in HO[LO]'s window, and in the agent's `fx params`), names for its outputs
+(used for the buses its outputs go into), whether it renders in real time only (freezes then play it in
+real time), and notes.
+
 ## Where they play
 
 Every HO[LO] Engine is a **plugin host**: a computer with a stable id and its name (`--name` changes
@@ -148,6 +162,8 @@ The studio tells the host which computer its Engine is and what's installed ther
 | Set them by name (0 to 1) | `fx` `set` `params` | `holo fx set T instrument "Cutoff=0.4"` |
 | See its window, click, scroll and type in it | `fx` `window` | `holo fx window T instrument look --out w.jpg`, `click --x 120 --y 40` |
 | Open or close its window on its computer | `fx` `window: open/close` | `holo fx window T instrument open` |
+| Keep its sound under a name, use one | `fx` `sound: save/use/list` | `holo fx sound T instrument save NAME` |
+| Write what's known of it (macros, outputs) | `plugins` `installed`, `profile` | `holo tool plugins --installed NAME` |
 | Freeze it | `track_set` `freeze` | `holo freeze T` |
 
 "plugin:NAME@COMPUTER" picks a computer, and "plugin:FORMAT:UID" an exact plugin; with several

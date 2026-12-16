@@ -15972,3 +15972,11 @@ html:not([data-layout="desktop"]) .scan-tools {
   cursor: crosshair;
   user-select: none;
 }
+
+/* an installed plugin's macros (its profile names them), first among its parameters */
+.hosted-param.macro .name {
+  color: var(--accent, #6cb6ff);
+}
+.hosted-sounds select {
+  max-width: 220px;
+}

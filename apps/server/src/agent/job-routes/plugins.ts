@@ -13,8 +13,59 @@ import { bad, body } from '../check.ts';
 import { Refusal } from '../jobs.ts';
 import type { JobRouteKit } from './index.ts';
 
+/** A plugin as the routes say it (?format=&uid=), passed on as it came. */
+function pluginQuery(q: Record<string, unknown>): string {
+  const format = typeof q.format === 'string' && /^[a-z0-9-]{1,16}$/.test(q.format) ? q.format : '';
+  const uid = typeof q.uid === 'string' && q.uid.length <= 300 ? q.uid : '';
+  if (!format || !uid) throw bad('which plugin: format and uid');
+  return `?${new URLSearchParams({ format, uid }).toString()}`;
+}
+
 export default function plugins(kit: JobRouteKit): void {
   const { app, J, forJob, relayJson, store } = kit;
+  // a plugin's named sounds, kept from the job's song and used in it; what's known of a plugin
+  app.get(
+    `${J}/plugin-sounds`,
+    forJob(async (req, reply) =>
+      relayJson(reply, 'GET', `/api/plugin-sounds${pluginQuery(req.query as Record<string, unknown>)}`),
+    ),
+  );
+  app.post(
+    `${J}/plugin-sounds`,
+    forJob(async (req, reply, job) => {
+      const b = body(req);
+      return relayJson(reply, 'POST', '/api/plugin-sounds', {
+        project: job.view.project,
+        file: typeof b.file === 'string' ? b.file : '',
+        name: typeof b.name === 'string' ? b.name : '',
+      });
+    }),
+  );
+  app.post(
+    `${J}/plugin-sounds/:id/use`,
+    forJob(async (req, reply, job) => {
+      const id = (req.params as { id?: string }).id ?? '';
+      if (!/^snd_[a-z0-9]+$/.test(id)) throw new Refusal(404, 'No such sound');
+      return relayJson(
+        reply,
+        'POST',
+        `/api/plugin-sounds/${id}/use${pluginQuery(req.query as Record<string, unknown>)}`,
+        { project: job.view.project },
+      );
+    }),
+  );
+  app.get(
+    `${J}/plugin-profiles`,
+    forJob(async (req, reply) =>
+      relayJson(reply, 'GET', `/api/plugin-profiles${pluginQuery(req.query as Record<string, unknown>)}`),
+    ),
+  );
+  app.put(
+    `${J}/plugin-profiles`,
+    forJob(async (req, reply) =>
+      relayJson(reply, 'PUT', `/api/plugin-profiles${pluginQuery(req.query as Record<string, unknown>)}`, body(req)),
+    ),
+  );
   app.get(
     `${J}/plugins/installed`,
     forJob(async (req, reply) => {

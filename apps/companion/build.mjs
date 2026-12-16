@@ -23,7 +23,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { delimiter, dirname, join } from 'node:path';
+import { delimiter, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -92,7 +92,10 @@ async function fetchChecked(name) {
     mkdirSync(dest, { recursive: true });
     const tgz = join(cache, `${name}.tar.gz`);
     writeFileSync(tgz, bytes);
-    execFileSync('tar', ['-xzf', tgz, '-C', dest, '--strip-components=1']);
+    // (paths relative to where tar runs: a Windows drive letter is a remote host to GNU tar, Git Bash's)
+    execFileSync('tar', ['-xzf', `${name}.tar.gz`, '-C', relative(cache, dest), '--strip-components=1'], {
+      cwd: cache,
+    });
     rmSync(tgz);
   } else writeFileSync(dest, bytes);
   writeFileSync(mark, `${dep.sha256}\n`);
@@ -443,7 +446,9 @@ async function nodeBinary(target) {
   else {
     const tgz = join(dir, 'node.tar.gz');
     writeFileSync(tgz, bytes);
-    execFileSync('tar', ['-xzf', tgz, '-C', dir, '--strip-components=2', `node-${v}-${os}-${arch}/bin/node`]);
+    execFileSync('tar', ['-xzf', 'node.tar.gz', '--strip-components=2', `node-${v}-${os}-${arch}/bin/node`], {
+      cwd: dir,
+    });
     rmSync(tgz);
   }
   return bin;

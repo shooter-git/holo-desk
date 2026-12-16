@@ -160,6 +160,25 @@ export type ToCompanion =
   /** Folders of a format to look in besides its usual ones. */
   | { type: 'pluginFolders'; format: string; dirs: string[] }
   /**
+   * Render a song here, offline, through its installed plugins (fresh instances of them, from the
+   * states given): a freeze or a bounce of a song whose plugins play on this computer. What the render
+   * needs besides is asked of the studio as it goes (renderAsk); the result comes back as renderDone.
+   */
+  | {
+      type: 'render';
+      id: string;
+      project: unknown;
+      instances: HostedInstanceSpec[];
+      from: number;
+      to: number;
+      tail: number;
+      finish?: boolean;
+      loop?: boolean;
+    }
+  /** What a render asked for: a pack's instrument (its map, as JSON), a sample, a song's file or a space. */
+  | { type: 'renderAnswer'; id: string; ask: number; bytes?: Uint8Array; json?: unknown; error?: string }
+  | { type: 'renderStop'; id: string }
+  /**
    * Open the sound and the MIDI devices (the studio that sends it takes the companion over). `floor`
    * is the studio's latency setting as a depth; `manual` marks the user's own choice of mode, which
    * stands over what failed before.
@@ -230,7 +249,14 @@ export type FromCompanion =
   | { type: 'hostedState'; key: string; state: Uint8Array; sha256: string; params: number[] }
   /** Parameters moved by hand in a plugin's own window ([index, value]…), for lanes being written. */
   | { type: 'hostedEdits'; key: string; edits: number[] }
-  | { type: 'hostedReply'; id: number; ok: boolean; error?: string; result?: Record<string, unknown> };
+  | { type: 'hostedReply'; id: number; ok: boolean; error?: string; result?: Record<string, unknown> }
+  /** A render needs something of the studio's (answered with a renderAnswer). */
+  | { type: 'renderAsk'; id: string; ask: number; kind: RenderAskKind; pack?: string; name: string }
+  | { type: 'renderProgress'; id: string; line: string }
+  /** A render's end: its channels (at the song's rate), or why it couldn't be made. */
+  | { type: 'renderDone'; id: string; channels?: Float32Array[]; sampleRate?: number; error?: string };
+
+export type RenderAskKind = 'instrument' | 'sample' | 'audio' | 'impulse';
 
 /**
  * Whether a host is this computer, the local network or a tailnet (where HO[LO] runs): a studio

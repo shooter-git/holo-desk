@@ -20,6 +20,8 @@ import { memoryPath } from './memory.ts';
 import type { BridgeReport } from './plugins/bridge.ts';
 import { catalogPath, PluginCatalog } from './plugins/catalog.ts';
 import { hostInfo, type Isolation, PluginHub, type ToBridge } from './plugins/hub.ts';
+import { RenderJobs } from './plugins/render-job.ts';
+import type { RenderJobData } from './plugins/render-job-thread.ts';
 import type { RenderData } from './render.ts';
 import type { ToRenderer } from './renderer.ts';
 
@@ -55,6 +57,8 @@ export interface PluginHelper {
 export interface Threads {
   render(data: RenderData, transfer: MessageChannel['port2'][]): Worker;
   ahead(): Worker;
+  /** A render of its own, through installed plugins (none: it renders nothing itself). */
+  job?(data: RenderJobData): Worker;
 }
 
 export function parseArgs(argv: string[]): Options | 'help' | 'version' {
@@ -160,6 +164,7 @@ export function run(
     void transfer;
     if (client && client.readyState === client.OPEN) client.send(encodeMessage(msg));
   };
+  let jobs: RenderJobs | null = null;
   const ahead = aheadThreads(o.threads);
   const relay = new AheadRelay(ahead, threads.ahead, toRenderer, (message) => {
     log(message);
@@ -180,10 +185,11 @@ export function run(
       file: settingsDir ? catalogPath(settingsDir) : null,
       log,
     });
+    const host = hostInfo(settingsDir, o.name);
     hub = new PluginHub({
       exe: helper.exe,
       catalog,
-      host: hostInfo(settingsDir, o.name),
+      host,
       post: (msg, transfer) => toStudio(msg, transfer),
       toBridge: (msg: ToBridge) => toRenderer(msg),
       log,
@@ -192,6 +198,17 @@ export function run(
       windows: true,
       formats: helper.formats,
     });
+    const thread = threads.job;
+    if (thread)
+      jobs = new RenderJobs({
+        addon,
+        exe: helper.exe,
+        catalog,
+        host,
+        thread: (data) => thread(data),
+        post: (msg, transfer) => toStudio(msg, transfer),
+        log,
+      });
     void hub.scan().then(() => {
       const n = catalog.plugins().length;
       log(`Installed plugins: ${n} found${catalog.blocked().length ? `, ${catalog.blocked().length} set aside` : ''}`);
@@ -263,6 +280,16 @@ export function run(
         if (msg.type === 'hostedCmd') return void hub?.command(msg.id, msg.key, msg.op, msg.args);
         if (msg.type === 'pluginScan') return void hub?.scan({ all: msg.all, retry: msg.retry });
         if (msg.type === 'pluginFolders') return hub?.setFolders(msg.format, msg.dirs);
+        if (msg.type === 'render') {
+          if (jobs) return jobs.start(msg);
+          return toStudio({
+            type: 'renderDone',
+            id: msg.id,
+            error: 'This HO[LO] Engine doesn’t render installed plugins',
+          });
+        }
+        if (msg.type === 'renderAnswer') return jobs?.answer(msg);
+        if (msg.type === 'renderStop') return jobs?.stop(msg.id);
         relay.receive(msg, [data]);
       });
       ws.on('close', () => {
@@ -271,6 +298,7 @@ export function run(
         log('Studio gone: the sound device and MIDI are free again');
         relay.receive({ type: 'close' });
         hub?.studioGone();
+        jobs?.stopAll();
       });
     });
   });
@@ -287,6 +315,7 @@ export function run(
         close: async () => {
           for (const ws of wss.clients) ws.terminate();
           await new Promise<void>((r) => http.close(() => r()));
+          await jobs?.close();
           await hub?.close();
           await relay.close();
           await worker.terminate();

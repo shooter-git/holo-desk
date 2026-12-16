@@ -36,6 +36,7 @@ await run(
     render: (workerData, transferList) =>
       new Worker(new URL('./render.ts', import.meta.url), { workerData, transferList }),
     ahead: () => new Worker(new URL('./ahead-thread.ts', import.meta.url)),
+    job: (workerData) => new Worker(new URL('./plugins/render-job-thread.ts', import.meta.url), { workerData }),
   },
   undefined,
   existsSync(helper) ? { exe: helper, formats: helperFormats() } : null,

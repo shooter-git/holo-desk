@@ -178,6 +178,9 @@ export class Renderer {
       case 'hostedCmd':
       case 'pluginScan':
       case 'pluginFolders':
+      case 'render':
+      case 'renderAnswer':
+      case 'renderStop':
         return;
       case 'open': {
         const floor: Depth = msg.floor === 2 || msg.floor === 4 ? msg.floor : 1;

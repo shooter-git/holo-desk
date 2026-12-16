@@ -433,13 +433,17 @@ async function nodeBinary(target) {
   return bin;
 }
 
-/** The JavaScript, three files: the main thread, the render thread and the threads that render ahead. */
+/**
+ * The JavaScript, four files: the main thread, the render thread, the threads that render ahead, and
+ * the thread a render of its own runs on (through installed plugins).
+ */
 async function bundle() {
   const { build } = await import('rolldown');
   for (const [entry, name] of [
     ['src/sea.ts', 'main.cjs'],
     ['src/render.ts', 'render.cjs'],
     ['src/ahead-thread.ts', 'ahead.cjs'],
+    ['src/plugins/render-job-thread.ts', 'job.cjs'],
   ]) {
     await build({
       input: join(here, entry),
@@ -469,6 +473,7 @@ async function single(target, native, plugins) {
       assets: {
         'render.cjs': join(dist, 'render.cjs'),
         'ahead.cjs': join(dist, 'ahead.cjs'),
+        'job.cjs': join(dist, 'job.cjs'),
         'holo_native.node': native,
         // the plugin helper (a universal binary on macOS: Intel-only plugins run in it under Rosetta)
         'holo-plugins': plugins,

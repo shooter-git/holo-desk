@@ -14,6 +14,7 @@ import {
   freezeRefusal,
   frozenState,
   keySources,
+  type PlaysHosted,
   type Project,
   performed,
   playedEnd,
@@ -76,13 +77,14 @@ function unheard(t: Track): Track {
 
 /**
  * The song a track's render is made from (throws, saying why, when it can't be frozen:
- * freezeRefusal). The other frozen tracks play as they do in the mix (a frozen track this one listens
+ * freezeRefusal; `plays`, the installed plugins the renderer loads, HO[LO] Engine's). The other frozen tracks play as they do in the mix (a frozen track this one listens
  * to plays its render, as the mix has it); every track nothing listens to is switched off.
  */
-export function freezeCopy(written: Project, trackId: string): FreezeRender {
-  const why = freezeRefusal(written, trackId);
+export function freezeCopy(written: Project, trackId: string, plays?: PlaysHosted): FreezeRender {
+  const why = freezeRefusal(written, trackId, plays);
   if (why) throw new Error(why);
-  const heard = performed(thawed(written, [trackId]));
+  // (installed plugins play where the renderer can load them: HO[LO] Engine's, `plays`)
+  const heard = performed(thawed(written, [trackId]), plays);
   const sources = new Set(keySources(heard, trackId));
   // (nor Console Warmth: the console's, not the track's; a frozen track takes it as it plays its render)
   const { finish: _finish, loop: _loop, warmth: _warmth, ...rest } = heard;

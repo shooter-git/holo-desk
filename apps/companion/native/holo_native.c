@@ -605,6 +605,8 @@ typedef struct {
 static mport P[MAXPORTS];
 static hlock ports_lock = LOCK_INIT;
 static atomic_int midi_running;
+/* The threads that opened the sound device and MIDI (the render thread's): theirs to close as they go. */
+static napi_env dev_env, midi_env;
 
 /*
  * What the MIDI thread last found. Scanning can take a while (Windows asks each device's driver), so
@@ -1174,6 +1176,7 @@ static napi_value js_audio_open(napi_env env, napi_callback_info info) {
   ma_result r = ma_device_init(&A.ctx, &dc, &A.dev);
   if (r != MA_SUCCESS) return fail(env, ma_result_description(r));
   A.dev_ok = 1;
+  dev_env = env;
   A.rate = A.dev.sampleRate;
   A.period = A.dev.playback.internalPeriodSizeInFrames;
   A.buffer = A.period * (A.dev.playback.internalPeriods ? A.dev.playback.internalPeriods : 1);
@@ -1476,6 +1479,8 @@ static napi_value js_boost(napi_env env, napi_callback_info info) {
 #define PLUG_MAX 64
 static struct {
   int used;
+  /* the thread that attached it (its own let go of when that thread goes) */
+  napi_env env;
   void *base;
   uint64_t bytes;
 #if defined(_WIN32)
@@ -1557,6 +1562,7 @@ static napi_value js_plugin_attach(napi_env env, napi_callback_info info) {
   Plug[id].fd = fd;
 #endif
   hp_header *h = (hp_header *)p;
+  Plug[id].env = env;
   if (h->magic != HP_MAGIC || h->major != HP_VERSION_MAJOR) {
     Plug[id].base = p;
     Plug[id].bytes = bytes;
@@ -1668,6 +1674,7 @@ static napi_value js_midi_open(napi_env env, napi_callback_info info) {
   (void)info;
   if (!midi_running) {
     midi_running = 1;
+    midi_env = env;
     midi_start_os();
   }
   return undef(env);
@@ -1741,11 +1748,22 @@ static napi_value js_midi_read(napi_env env, napi_callback_info info) {
 /* ---- the module ---- */
 
 /*
- * The thread that loaded us is going (a worker terminated, the app quitting): the device and MIDI
- * stop with it, so no audio or MIDI thread is left running into code being torn down.
+ * A thread that loaded us is going (a worker terminated, the app quitting): what it opened stops with
+ * it, so no audio or MIDI thread is left running into code being torn down. Only what it opened: the
+ * device and MIDI are the render thread's, and a thread that only reached plugin helpers (a render of
+ * its own) leaves them playing.
  */
 static void cleanup(void *arg) {
-  (void)arg;
+  napi_env env = (napi_env)arg;
+  for (int i = 0; i < PLUG_MAX; i++)
+    if (Plug[i].used && Plug[i].env == env) plug_free(i);
+  if (midi_running && midi_env == env) {
+    midi_running = 0;
+    midi_env = NULL;
+    midi_stop_os();
+  }
+  if (dev_env != env) return;
+  dev_env = NULL;
   atomic_store(&Ms.on, 0);
   atomic_store(&In.recording, 0);
   capture_close(IN_TRACKS | IN_MEASURE);
@@ -1755,10 +1773,6 @@ static void cleanup(void *arg) {
 #if defined(_WIN32)
     timeEndPeriod(1);
 #endif
-  }
-  if (midi_running) {
-    midi_running = 0;
-    midi_stop_os();
   }
 #if defined(_WIN32)
   notifier_stop();
@@ -1797,7 +1811,7 @@ HOLO_EXPORT napi_value napi_register_module_v1(napi_env env, napi_value exports)
     ev_init(&A.render_ev);
     ev_init(&A.ready_ev);
   }
-  p_napi_add_env_cleanup_hook(env, cleanup, NULL);
+  p_napi_add_env_cleanup_hook(env, cleanup, env);
   define(env, exports, "audioOpen", js_audio_open);
   define(env, exports, "audioClose", js_audio_close);
   define(env, exports, "renderWait", js_render_wait);

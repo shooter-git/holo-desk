@@ -3,9 +3,14 @@
  * same samples, instruments, plugins, automation and mix, as fast as the computer allows. It runs the
  * shared renderer (@holo/engine) in a worker, so a bounce is exactly what a headless render of the
  * same song gives; a FLAC is encoded there too, by the host's own encoder (@holo/music/flac-encode).
+ *
+ * A song with installed plugins on this computer is bounced by its HO[LO] Engine instead (only a
+ * plugin host loads a plugin), and encoded here as the worker would.
  */
-import type { FlacTags } from '@holo/music/flac-encode';
+import { encodeWav } from '@holo/engine';
+import { encodeFlacParts, type FlacTags } from '@holo/music/flac-encode';
 import { type Project, tickToSeconds } from '@holo/session';
+import { engineRender, rendersInEngine } from './engine-render.ts';
 import { packImpulses } from './pack-files.ts';
 import RenderWorker from './render.worker.ts?worker';
 
@@ -25,6 +30,7 @@ export interface BounceOptions {
 
 /** The file a bounce makes (`file`, a WAV or a FLAC as asked), and how long it is. */
 export function bounce(project: Project, opts: BounceOptions): Promise<{ file: Blob; seconds: number }> {
+  if (rendersInEngine(project)) return bounceInEngine(project, opts);
   const worker = new RenderWorker();
   return new Promise((resolve, reject) => {
     worker.onmessage = (
@@ -63,6 +69,26 @@ export function bounce(project: Project, opts: BounceOptions): Promise<{ file: B
       ...packImpulses(),
     });
   });
+}
+
+async function bounceInEngine(project: Project, opts: BounceOptions): Promise<{ file: Blob; seconds: number }> {
+  // (at the rate asked for: the Engine renders at the song's, and its plugins run at it)
+  const song = opts.sampleRate ? { ...project, sampleRate: opts.sampleRate } : project;
+  const { channels, sampleRate } = await engineRender(song, {
+    from: opts.from,
+    to: opts.to,
+    tail: opts.tail,
+    ...(opts.onProgress ? { onProgress: opts.onProgress } : {}),
+  }).done;
+  const format = opts.format ?? 'pcm24';
+  const parts =
+    format === 'flac'
+      ? encodeFlacParts(channels, sampleRate, opts.tags ? { tags: opts.tags } : {})
+      : [encodeWav(channels, sampleRate, format)];
+  return {
+    file: new Blob(parts as BlobPart[], { type: format === 'flac' ? 'audio/flac' : 'audio/wav' }),
+    seconds: (channels[0]?.length ?? 0) / sampleRate,
+  };
 }
 
 /** The range a bounce covers: the cycle when it's on, else the whole song. */

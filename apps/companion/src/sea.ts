@@ -64,6 +64,7 @@ if (parsed === 'version') {
 }
 const render = getAsset('render.cjs', 'utf8');
 const ahead = getAsset('ahead.cjs', 'utf8');
+const job = getAsset('job.cjs', 'utf8');
 // the fingerprint of the engine it was built with (the build leaves it as an asset)
 try {
   parsed.engine = getAsset('engine.txt', 'utf8').trim();
@@ -77,6 +78,7 @@ run(
   {
     render: (workerData, transferList) => new Worker(render, { eval: true, workerData, transferList }),
     ahead: () => new Worker(ahead, { eval: true }),
+    job: (workerData) => new Worker(job, { eval: true, workerData }),
   },
   undefined,
   helper ? { exe: helper, formats: helperFormats() } : null,

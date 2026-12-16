@@ -204,6 +204,9 @@ class Companion {
       this.ws = null;
       const was = this.snap.device !== null;
       this.set({ device: null, ports: [], stats: null, matches: null });
+      // (its renders went with it)
+      for (const r of [...this.renders.values()])
+        r.done({ type: 'renderDone', id: '', error: 'HO[LO] Engine went away' });
       if (was) this.retry = 2000;
       if (this.snap.note !== REPLACED) this.later();
     };
@@ -241,6 +244,61 @@ class Companion {
         reject(new Error('HO[LO] Engine didn’t answer'));
       }, 60_000);
     });
+  }
+
+  /** Renders under way in HO[LO] Engine (through installed plugins), by id. */
+  private renders = new Map<
+    string,
+    {
+      answer: (ask: Extract<FromCompanion, { type: 'renderAsk' }>) => Promise<{ bytes?: Uint8Array; json?: unknown }>;
+      progress: (line: string) => void;
+      done: (m: Extract<FromCompanion, { type: 'renderDone' }>) => void;
+    }
+  >();
+
+  /**
+   * A song rendered by HO[LO] Engine through its installed plugins: what it asks for besides (a pack's
+   * instrument, a sample, a song's file, a space) answered by `answer`. Its channels, or why not.
+   */
+  render(
+    job: Omit<Extract<ToCompanion, { type: 'render' }>, 'type' | 'id'>,
+    answer: (ask: Extract<FromCompanion, { type: 'renderAsk' }>) => Promise<{ bytes?: Uint8Array; json?: unknown }>,
+    progress: (line: string) => void,
+  ): { done: Promise<{ channels: Float32Array[]; sampleRate: number }>; stop(): void } {
+    const id = `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    const done = new Promise<{ channels: Float32Array[]; sampleRate: number }>((resolve, reject) => {
+      if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+        reject(new Error('HO[LO] Engine isn’t connected'));
+        return;
+      }
+      this.renders.set(id, {
+        answer,
+        progress,
+        done: (m) => {
+          this.renders.delete(id);
+          if (m.error || !m.channels) reject(new Error(m.error ?? 'The render came back empty'));
+          // (views of the frame it came in: copied, so they outlive it)
+          else resolve({ channels: m.channels.map((c) => c.slice()), sampleRate: m.sampleRate ?? 48000 });
+        },
+      });
+      this.send({ type: 'render', id, ...job });
+    });
+    return { done, stop: () => this.send({ type: 'renderStop', id }) };
+  }
+
+  private renderAsk(m: Extract<FromCompanion, { type: 'renderAsk' }>): void {
+    const r = this.renders.get(m.id);
+    if (!r) return;
+    r.answer(m).then(
+      (a) => this.send({ type: 'renderAnswer', id: m.id, ask: m.ask, ...a }),
+      (err: unknown) =>
+        this.send({
+          type: 'renderAnswer',
+          id: m.id,
+          ask: m.ask,
+          error: err instanceof Error ? err.message : String(err),
+        }),
+    );
   }
 
   /** Look for plugins again (`all`: every file; `retry`: files set aside, by name). */
@@ -306,6 +364,15 @@ class Companion {
       case 'hostedState':
       case 'hostedEdits':
         this.onhosted?.(msg);
+        return;
+      case 'renderAsk':
+        this.renderAsk(msg);
+        return;
+      case 'renderProgress':
+        this.renders.get(msg.id)?.progress(msg.line);
+        return;
+      case 'renderDone':
+        this.renders.get(msg.id)?.done(msg);
         return;
       default:
         this.onmessage?.(msg);

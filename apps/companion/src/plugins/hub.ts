@@ -74,6 +74,11 @@ export interface HubOptions {
   env?: NodeJS.ProcessEnv;
   /** How long a plugin's state settles before it's read and kept, ms. */
   saveAfterMs?: number;
+  /**
+   * A render's plugins (render-job.ts): loaded for rendering offline, and nothing they change is
+   * kept (their state is the song's, as it was given).
+   */
+  offline?: boolean;
 }
 
 const GROUP_SLOTS = 16;
@@ -317,7 +322,14 @@ export class PluginHub {
       ins,
       outs,
       latency: inst.latency,
+      ...(this.o.offline ? { offline: true } : {}),
     });
+  }
+
+  /** Every instance as it stands once what's under way has finished (a render waits for this). */
+  async settled(): Promise<{ key: string; name: string; status: Instance['status'] }[]> {
+    await Promise.all([...this.instances.values()].map((i) => i.busy?.catch(() => {})));
+    return [...this.instances.values()].map((i) => ({ key: i.spec.key, name: i.spec.name, status: i.status }));
   }
 
   private load(inst: Instance): Promise<void> {
@@ -338,7 +350,15 @@ export class PluginHub {
         inst.slot = slot;
         const loaded = await helper.call(
           'load',
-          { slot, format: entry.format, path: entry.path, uid: entry.uid, rate: this.rate, block: HP.BLOCK },
+          {
+            slot,
+            format: entry.format,
+            path: entry.path,
+            uid: entry.uid,
+            rate: this.rate,
+            block: HP.BLOCK,
+            ...(this.o.offline && !entry.caps.realtimeOnly ? { offline: true } : {}),
+          },
           120000,
         );
         if (inst.gone) {
@@ -492,6 +512,7 @@ export class PluginHub {
   }
 
   private saveSoon(inst: Instance): void {
+    if (this.o.offline) return;
     if (inst.saveTimer) clearTimeout(inst.saveTimer);
     inst.saveTimer = setTimeout(() => {
       inst.saveTimer = null;
@@ -506,7 +527,7 @@ export class PluginHub {
       inst.saveTimer = null;
     }
     const h = inst.helper;
-    if (!h?.alive || inst.status !== 'ready') return null;
+    if (!h?.alive || inst.status !== 'ready' || this.o.offline) return null;
     try {
       const r = await h.call('state-get', { slot: inst.slot });
       const bytes = new Uint8Array(Buffer.from(String(r.state), 'base64'));
@@ -544,6 +565,12 @@ export class PluginHub {
       inst.helper = null;
       inst.slot = -1;
       if (h.intended && inst.status !== 'ready') continue;
+      if (this.o.offline) {
+        // (a render's plugin isn't started again: what it would play from there on isn't the song's)
+        inst.status = 'crashed';
+        this.post(inst, { error: `${inst.spec.name} crashed while rendering` });
+        continue;
+      }
       const now = Date.now();
       inst.crashes = inst.crashes.filter((t) => now - t < 60000);
       inst.crashes.push(now);

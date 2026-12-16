@@ -83,6 +83,20 @@ export function formatName(format: string): string {
   );
 }
 
+/** An instance as HO[LO] Engine is told of it (its state added by the caller). */
+function specOf(key: string, h: HostedPlugin): HostedInstanceSpec {
+  return {
+    key,
+    format: h.plugin.format,
+    uid: h.plugin.uid,
+    name: h.plugin.name,
+    vendor: h.plugin.vendor,
+    version: h.plugin.version,
+    kind: h.plugin.kind,
+    ...(h.outputs?.length ? { outs: 1 + Math.max(...h.outputs.map((o) => o.pair)) } : {}),
+  };
+}
+
 async function sha256(bytes: Uint8Array): Promise<string> {
   const d = await crypto.subtle.digest('SHA-256', bytes as unknown as BufferSource);
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -137,6 +151,12 @@ class HostedStudio {
     const have = new Set(this.snap.catalog.map((c) => `${c.format}|${c.uid}`));
     return (h: HostedPlugin) =>
       !!host && h.host === host.id && (!known || have.has(`${h.plugin.format}|${h.plugin.uid}`));
+  }
+
+  /** Whether any of a song's installed plugins plays here, on a track that plays (a render of it goes to the Engine). */
+  renderable(project: Project): boolean {
+    const off = new Set(project.tracks.filter((t) => t.inactive).map((t) => t.id));
+    return hostedPlugins(project).some((h) => !off.has(h.owner) && this.plays(h.hosted));
   }
 
   /** Whether this computer has a plugin installed (by its identity, else its name and vendor). */
@@ -219,16 +239,7 @@ class HostedStudio {
     const waiting: Promise<unknown>[] = [];
     for (const { key, hosted } of hostedPlugins(project)) {
       if (!this.plays(hosted)) continue;
-      const spec: HostedInstanceSpec = {
-        key,
-        format: hosted.plugin.format,
-        uid: hosted.plugin.uid,
-        name: hosted.plugin.name,
-        vendor: hosted.plugin.vendor,
-        version: hosted.plugin.version,
-        kind: hosted.plugin.kind,
-        ...(hosted.outputs?.length ? { outs: 1 + Math.max(...hosted.outputs.map((o) => o.pair)) } : {}),
-      };
+      const spec = specOf(key, hosted);
       const s = hosted.state;
       if (s) {
         spec.sha256 = s.sha256;
@@ -253,6 +264,28 @@ class HostedStudio {
       void Promise.all(waiting).then(() => {
         if (this.song === project) this.sync(project);
       });
+  }
+
+  /**
+   * The instances a render of a song plays (render-job.ts in HO[LO] Engine): its plugins that play
+   * here, on its tracks that play, each with its saved state (fetched, when it isn't here yet).
+   */
+  async renderSpecs(project: Project): Promise<HostedInstanceSpec[]> {
+    const out: HostedInstanceSpec[] = [];
+    const off = new Set(project.tracks.filter((t) => t.inactive).map((t) => t.id));
+    for (const { key, hosted: h, owner } of hostedPlugins(project)) {
+      if (!this.plays(h) || off.has(owner)) continue;
+      const spec = specOf(key, h);
+      if (h.state) {
+        const got = await this.fetchState(project.id, h.state.file);
+        if (!got) throw new Error(`${h.plugin.name}’s sound couldn’t be fetched from the host`);
+        spec.state = got.state.slice();
+        spec.sha256 = h.state.sha256;
+        if (got.params.length) spec.params = got.params;
+      }
+      out.push(spec);
+    }
+    return out;
   }
 
   private fetchState(song: string, file: string): Promise<KeptState | null> {

@@ -8,9 +8,11 @@ import { cpSync, existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Worker } from 'node:worker_threads';
 import { EV_BEND, EV_OFF, EV_ON } from '@holo/engine';
 import type { FromCompanion } from '@holo/engine/companion';
 import { EventList } from '@holo/engine/midifx';
+import { newProject, newRegion, PPQ, type Track } from '@holo/session';
 import { afterAll, describe, expect, it } from 'vitest';
 import { loadNative, nativeName } from '../src/native.ts';
 import { PluginBridge } from '../src/plugins/bridge.ts';
@@ -18,6 +20,7 @@ import { PluginCatalog } from '../src/plugins/catalog.ts';
 import { Helper } from '../src/plugins/helper.ts';
 import { PluginHub, type ToBridge } from '../src/plugins/hub.ts';
 import { LAYOUT } from '../src/plugins/layout.ts';
+import { RenderJobs } from '../src/plugins/render-job.ts';
 
 const here = fileURLToPath(new URL('..', import.meta.url));
 const target = `${process.platform}-${process.arch}`;
@@ -62,8 +65,19 @@ const TRANSPORT = {
   cycleEnd: 0,
 };
 
+/**
+ * How long a test waits for a helper's block: these tests are of what plugins play, not how fast, and
+ * a machine running every test at once can be slow (the round trip is timed by its own test).
+ */
+const TEST_BUDGET_US = 1e6;
+
 describe.skipIf(!built)('installed plugins (native)', () => {
   const native = built ? loadNative(addon) : (null as never);
+  const testBridge = () => {
+    const b = new PluginBridge(native, () => {});
+    b.budgetUs = TEST_BUDGET_US;
+    return b;
+  };
   const helpers: Helper[] = [];
   afterAll(async () => {
     // (each goes within a second or two; all together)
@@ -151,7 +165,7 @@ describe.skipIf(!built)('installed plugins (native)', () => {
       const h = await start();
       const loaded = await h.call('load', { slot: 0, format, path: path(), uid, rate: RATE, block: BLOCK });
       expect(loaded.plugin.name).toBe('HO[LO] Test Synth');
-      const bridge = new PluginBridge(native, () => {});
+      const bridge = testBridge();
       bridge.attach({ type: 'hostedAttach', key: 'k', shm: h.shm, slots: 1, slot: 0, ins: 0, outs: 2, latency: 0 });
       const left = play(bridge, 'k', 8, [[0, EV_ON, 69, 100]]);
       expect(maxDiff(left, sine(69, left.length))).toBeLessThan(2e-6);
@@ -165,7 +179,7 @@ describe.skipIf(!built)('installed plugins (native)', () => {
       const preset = params.find((p: { name: string }) => p.name === 'Preset');
       // the third preset: gain 0.5, detune +50 cents
       await h.call('param-set', { slot: 0, index: preset.index, value: 2 / 3 });
-      const bridge = new PluginBridge(native, () => {});
+      const bridge = testBridge();
       bridge.attach({ type: 'hostedAttach', key: 'k', shm: h.shm, slots: 1, slot: 0, ins: 0, outs: 2, latency: 0 });
       play(bridge, 'k', 2, []);
       const { state } = await h.call('state-get', { slot: 0 });
@@ -173,7 +187,7 @@ describe.skipIf(!built)('installed plugins (native)', () => {
       const h2 = await start();
       await h2.call('load', { slot: 0, format, path: path(), uid, rate: RATE, block: BLOCK });
       await h2.call('state-set', { slot: 0, state });
-      const b2 = new PluginBridge(native, () => {});
+      const b2 = testBridge();
       b2.attach({ type: 'hostedAttach', key: 'k', shm: h2.shm, slots: 1, slot: 0, ins: 0, outs: 2, latency: 0 });
       const left = play(b2, 'k', 4, [[0, EV_ON, 60, 100]]);
       expect(maxDiff(left, sine(60, left.length, 0.5, 50))).toBeLessThan(2e-6);
@@ -191,7 +205,7 @@ describe.skipIf(!built)('installed plugins (native)', () => {
       rate: RATE,
       block: BLOCK,
     });
-    const bridge = new PluginBridge(native, () => {});
+    const bridge = testBridge();
     bridge.attach({ type: 'hostedAttach', key: 'k', shm: h.shm, slots: 1, slot: 0, ins: 0, outs: 2, latency: 0 });
     // full bend up: Detune +100 cents (the test synth maps pitch bend there)
     const left = play(bridge, 'k', 4, [
@@ -212,7 +226,7 @@ describe.skipIf(!built)('installed plugins (native)', () => {
       rate: RATE,
       block: BLOCK,
     });
-    const bridge = new PluginBridge(native, () => {});
+    const bridge = testBridge();
     bridge.attach({ type: 'hostedAttach', key: 'k', shm: h.shm, slots: 1, slot: 0, ins: 0, outs: 2, latency: 0 });
     const left = play(bridge, 'k', 2, [
       [0, EV_ON, 69, 100],
@@ -241,7 +255,7 @@ describe.skipIf(!built)('installed plugins (native)', () => {
       expect(String(err)).toMatch(/lilv/);
       return;
     }
-    const bridge = new PluginBridge(native, () => {});
+    const bridge = testBridge();
     bridge.attach({ type: 'hostedAttach', key: 'k', shm: h.shm, slots: 1, slot: 0, ins: 0, outs: 2, latency: 0 });
     const left = play(bridge, 'k', 4, [[0, EV_ON, 69, 100]]);
     expect(maxDiff(left, sine(69, left.length))).toBeLessThan(2e-6);
@@ -302,7 +316,7 @@ describe.skipIf(!built)('installed plugins (native)', () => {
       expect(lines.some((p) => p.uid === 'aumu:dls :appl')).toBe(true);
       const h = await start();
       await h.call('load', { slot: 0, format: 'au', path: '*', uid: 'aumu:dls :appl', rate: RATE, block: BLOCK });
-      const bridge = new PluginBridge(native, () => {});
+      const bridge = testBridge();
       bridge.attach({ type: 'hostedAttach', key: 'k', shm: h.shm, slots: 1, slot: 0, ins: 0, outs: 2, latency: 0 });
       const left = play(bridge, 'k', 64, [[0, EV_ON, 60, 120]]);
       expect(Math.max(...left.map(Math.abs))).toBeGreaterThan(1e-3);
@@ -338,6 +352,7 @@ describe.skipIf(!built)('installed plugins (native)', () => {
       env: { ...process.env, ...env },
     });
     bridge = new PluginBridge(native, (m) => hub.fromBridge(m));
+    bridge.budgetUs = TEST_BUDGET_US;
     const until = async (pred: () => boolean, ms = 15000) => {
       const end = Date.now() + ms;
       while (!pred()) {
@@ -437,6 +452,95 @@ describe.skipIf(!built)('installed plugins (native)', () => {
     }
   }, 30000);
 
+  it("renders a song through its installed plugin offline, on a thread of its own: the plugin's own sound", async () => {
+    const catalog = new PluginCatalog({
+      exe: helperExe,
+      file: null,
+      formats: () => [{ format: 'clap', ext: '.clap', dirs: [plugins] }],
+    });
+    await catalog.scan();
+    const posted: FromCompanion[] = [];
+    const jobs = new RenderJobs({
+      addon,
+      exe: helperExe,
+      catalog,
+      host: { id: 'hst_test', name: 'Test', platform: process.platform },
+      thread: (workerData) =>
+        new Worker(new URL('../src/plugins/render-job-thread.ts', import.meta.url), { workerData }),
+      post: (m) => {
+        posted.push(m);
+        if (process.env.DEBUG_RENDER) console.log('posted', JSON.stringify(m).slice(0, 200));
+      },
+      log: (l) => process.env.DEBUG_RENDER && console.log(l),
+    });
+    // (MIDI open on this thread, as the render thread has it: a render's thread ending leaves it open)
+    native.midiOpen();
+    const song = newProject('Render');
+    song.buses = [];
+    song.master.inserts = [];
+    const track = song.tracks[0] as Track;
+    track.channel.sends = [];
+    track.instrument = {
+      type: 'plugin',
+      plugin: {
+        format: 'clap',
+        uid: SYNTH.uid,
+        name: SYNTH.name,
+        vendor: SYNTH.vendor,
+        version: '1.0.0',
+        kind: 'instrument',
+      },
+      host: 'hst_test',
+      hostName: 'Test',
+    };
+    const region = newRegion(0, PPQ * 4);
+    region.notes.push({ t: 0, d: PPQ, p: 69, v: 100 });
+    track.regions.push(region);
+    try {
+      jobs.start({
+        type: 'render',
+        id: 'r1',
+        project: song,
+        instances: [{ ...SYNTH, key: `t:${track.id}` }],
+        from: 0,
+        to: PPQ * 4,
+        tail: 0,
+        finish: false,
+        loop: false,
+      });
+      const end = Date.now() + 60000;
+      let done: Extract<FromCompanion, { type: 'renderDone' }> | undefined;
+      while (!done && Date.now() < end) {
+        await new Promise((r) => setTimeout(r, 50));
+        done = posted.find((m): m is Extract<FromCompanion, { type: 'renderDone' }> => m.type === 'renderDone');
+      }
+      expect(done?.error).toBeUndefined();
+      const left = done?.channels?.[0] as Float32Array;
+      expect(done?.sampleRate).toBe(RATE);
+      expect(left.length).toBeGreaterThanOrEqual(RATE * 2 - BLOCK);
+      // the plugin's sine, as loud as the mixer makes it, while the note is held (half a second)
+      const want = sine(69, RATE * 0.4);
+      let peak = 0;
+      for (let i = 1; i < want.length; i++) if (Math.abs(want[i] as number) > Math.abs(want[peak] as number)) peak = i;
+      const g = (left[peak] as number) / (want[peak] as number);
+      expect(g).toBeGreaterThan(0.2);
+      expect(
+        maxDiff(
+          left.subarray(0, want.length),
+          want.map((x) => x * g),
+        ),
+      ).toBeLessThan(1e-4);
+      // and nothing once it's let go of and rung out
+      expect(Math.max(...left.subarray(RATE, RATE * 2 - BLOCK).map(Math.abs))).toBeLessThan(1e-6);
+      // its thread gone, what another thread opened is still open
+      await new Promise((r) => setTimeout(r, 1500));
+      expect(() => native.midiScan()).not.toThrow();
+    } finally {
+      await jobs.close();
+      native.midiClose();
+    }
+  }, 60000);
+
   it('times the round trip of a block', async () => {
     const h = await start();
     await h.call('load', {
@@ -447,7 +551,7 @@ describe.skipIf(!built)('installed plugins (native)', () => {
       rate: RATE,
       block: BLOCK,
     });
-    const bridge = new PluginBridge(native, () => {});
+    const bridge = testBridge();
     bridge.attach({ type: 'hostedAttach', key: 'k', shm: h.shm, slots: 1, slot: 0, ins: 0, outs: 2, latency: 0 });
     const l = new Float32Array(BLOCK);
     const r = new Float32Array(BLOCK);

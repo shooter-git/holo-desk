@@ -4,7 +4,9 @@ import {
   automationTargets,
   decodeState,
   encodeState,
+  freezeHosted,
   freezeKey,
+  freezeRefusal,
   type HostedPlugin,
   hostedPlugins,
   instrumentKey,
@@ -182,5 +184,29 @@ describe('a state file', () => {
     expect(back?.header.params).toEqual([3, 0.25]);
     expect([...(back?.state ?? [])]).toEqual([...bytes]);
     expect(decodeState(new Uint8Array([1, 2, 3]))).toBeNull();
+  });
+});
+
+describe('freezing a track that plays through installed plugins', () => {
+  const here = (h: HostedPlugin) => h.host === synth.host;
+
+  it('is only for a renderer that loads them (HO[LO] Engine on their computer), and says where they are', () => {
+    const p = song();
+    expect(freezeHosted(p, 'trk_lead').map((h) => h.plugin.name)).toEqual(['A Synth', 'A Reverb']);
+    expect(freezeHosted(p, 'trk_keys')).toEqual([]);
+    // (the host's own renders load none: it says which computer can)
+    expect(freezeRefusal(p, 'trk_lead')).toMatch(/A Synth plays on The studio computer/);
+    expect(freezeRefusal(p, 'trk_lead', here)).toBeNull();
+    expect(freezeRefusal(p, 'trk_keys')).toBeNull();
+  });
+
+  it('isn’t for tracks sharing one plugin (a render of one would leave the others out)', () => {
+    const p = song();
+    const part = newTrack('Part 2', { type: 'plugin-of', track: 'trk_lead', channel: 2 });
+    part.id = 'trk_part';
+    part.regions = [{ ...newRegion(0, BAR), notes: [{ t: 0, d: PPQ, p: 67, v: 90 }] }];
+    p.tracks.push(part);
+    expect(freezeRefusal(p, 'trk_part', here)).toMatch(/plays Lead's plugin/);
+    expect(freezeRefusal(p, 'trk_lead', here)).toMatch(/Part 2 plays Lead's plugin too/);
   });
 });

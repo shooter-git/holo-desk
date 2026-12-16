@@ -124,7 +124,8 @@ Then, from any studio of that HO[LO]:
 - the song's plugins that play there are loaded there, so their parameters, their state and their own
   windows can be reached: HO[LO]'s window for a plugin lists its parameters, **Open its window on
   _computer_** opens it on that computer's screen, and **See its window here** shows it in the studio,
-  where a click or the wheel goes to it there; the agent's `fx window` works the same;
+  where a click, a drag, the wheel or a key (while the picture has focus) goes to it there; the agent's
+  `fx window` works the same;
 - what you change in them is kept with the song, as for a plugin on this computer;
 - **Freeze** renders the track there, offline, by fresh instances of its plugins: the host fetches what
   the render needs from the server (packs, the song's recordings and plugin states), renders it and
@@ -141,6 +142,13 @@ block that doesn't come back in time is silence there, never a wait; the lead th
 back after a calm minute. Its plugins' windows, parameters and state are reached as above. Where it
 can't be reached live (no Engine here, another network, its HO[LO] Engine gone), the track plays its
 frozen render: freeze it after changing its sound to hear the change there.
+
+**On Windows**, the first time a plugin host starts, Windows Firewall asks whether it may take
+connections (it names it *Node.js JavaScript Runtime*, the runtime HO[LO] Engine is built on). Allow it
+on private networks for studios on your network or tailnet to play its plugins live; everything else
+(its plugins' windows, parameters, freezes) goes through HO[LO]'s server and needs nothing. While that
+question, or any of Windows' own dialogs, is on its screen, a plugin's window can't come to the front
+there: some plugins then take a click as only bringing their window forward, and the agent says so.
 
 Played live, a plugin host plays a track's plugin instrument; an installed insert on another computer
 is left out (its strip plays on without it), and a track's MIDI effects play here, before it.

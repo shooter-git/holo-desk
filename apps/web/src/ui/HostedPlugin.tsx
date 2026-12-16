@@ -6,7 +6,7 @@
 import type { CatalogEntry } from '@holo/engine/companion';
 import type { HostedPlugin, Op, Plugin, PluginInstrument, Project } from '@holo/session';
 import { instrumentKey, newBus } from '@holo/session';
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { apply } from '../app/actions.ts';
 import { store, toast, useApp } from '../app/store.ts';
 import { companion } from '../audio/companion.ts';
@@ -156,13 +156,41 @@ export function routeOutputs(project: Project, trackId: string, names: string[],
   apply(ops, `${inst.plugin.name}: its outputs into buses`);
 }
 
+/** Keys sent to a plugin's window by name (as browsers name them); others go as the text they type. */
+const NAMED_KEYS = new Set([
+  'Enter',
+  'Escape',
+  'Backspace',
+  'Tab',
+  'Delete',
+  'ArrowLeft',
+  'ArrowRight',
+  'ArrowUp',
+  'ArrowDown',
+  'Home',
+  'End',
+  'PageUp',
+  'PageDown',
+]);
+
 /**
  * A plugin's own window on a plugin host, seen here: a picture of it, taken again a few times a
- * second while shown, and clicks and the wheel on it sent to it there, as a hand would.
+ * second while shown, and clicks, drags, the wheel and keys on it sent to it there, as a hand would.
  */
 function RemoteView({ at }: { at: HostedAt }) {
   const [shown, setShown] = useState(false);
   const [pic, setPic] = useState<{ src: string; w: number; h: number } | null>(null);
+  // (a button held there: let go of when the pointer's let go anywhere, or this goes)
+  const held = useRef<{ x: number; y: number } | null>(null);
+  const moving = useRef(false);
+  useEffect(
+    () => () => {
+      const h = held.current;
+      if (h) void hosted.ask(at.key, 'input', { kind: 'up', ...h, button: 0 }).catch(() => {});
+      held.current = null;
+    },
+    [at.key],
+  );
   useEffect(() => {
     if (!shown) return;
     let gone = false;
@@ -196,18 +224,67 @@ function RemoteView({ at }: { at: HostedAt }) {
   return (
     <div className="hosted-remote-view">
       {pic ? (
-        <img
-          src={pic.src}
-          alt="Its window"
-          draggable={false}
-          onMouseDown={(e) => {
-            const p = at2(e);
-            input({ kind: 'move', ...p });
-            input({ kind: 'down', ...p, button: 0 });
+        // (focused, it takes the keys for the plugin: a text field of its, its own shortcuts)
+        <div
+          role="application"
+          aria-label="Its window: clicks, drags, the wheel and keys go to it"
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: the picture takes the keyboard for the plugin once pressed
+          tabIndex={0}
+          className="hosted-remote-pic"
+          onKeyDown={(e) => {
+            if (e.metaKey || e.ctrlKey || e.altKey) return;
+            // (the plugin's, not the studio's shortcuts)
+            e.preventDefault();
+            e.stopPropagation();
+            if (NAMED_KEYS.has(e.key)) input({ kind: 'key-down', key: e.key });
+            else if (e.key.length === 1) input({ kind: 'text', key: e.key });
           }}
-          onMouseUp={(e) => input({ kind: 'up', ...at2(e), button: 0 })}
-          onWheel={(e) => input({ kind: 'wheel', ...at2(e), dy: Math.sign(e.deltaY) })}
-        />
+          onKeyUp={(e) => {
+            if (e.metaKey || e.ctrlKey || e.altKey) return;
+            e.stopPropagation();
+            if (NAMED_KEYS.has(e.key)) input({ kind: 'key-up', key: e.key });
+          }}
+        >
+          <img
+            src={pic.src}
+            alt="Its window"
+            draggable={false}
+            onPointerDown={(e) => {
+              if (e.button !== 0) return;
+              e.currentTarget.setPointerCapture(e.pointerId);
+              e.currentTarget.parentElement?.focus();
+              const p = at2(e);
+              held.current = p;
+              input({ kind: 'move', ...p });
+              input({ kind: 'down', ...p, button: 0 });
+            }}
+            onPointerMove={(e) => {
+              // (a drag: its moves, one at a time on their way)
+              if (!held.current || moving.current) return;
+              const p = at2(e);
+              held.current = p;
+              moving.current = true;
+              void hosted
+                .ask(at.key, 'input', { kind: 'move', ...p })
+                .catch(() => {})
+                .finally(() => {
+                  moving.current = false;
+                });
+            }}
+            onPointerUp={(e) => {
+              if (!held.current) return;
+              held.current = null;
+              input({ kind: 'up', ...at2(e), button: 0 });
+            }}
+            onLostPointerCapture={() => {
+              const h = held.current;
+              if (!h) return;
+              held.current = null;
+              input({ kind: 'up', ...h, button: 0 });
+            }}
+            onWheel={(e) => input({ kind: 'wheel', ...at2(e), dy: Math.sign(e.deltaY) })}
+          />
+        </div>
       ) : (
         <span className="dim">Looking at its window…</span>
       )}

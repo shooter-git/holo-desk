@@ -290,6 +290,8 @@ export async function windowAction(ctx: ToolContext, key: string, name: string, 
     await ctx.api.pluginCommand({ key, op: 'close' });
     return { text: `${name}'s window is closed. Its sound is kept with the song.` };
   }
+  // (its window kept from the front there, by a dialog of that computer's: a click may only bring it forward)
+  let behind = false;
   if (what === 'click' || what === 'scroll' || what === 'type' || what === 'key') {
     const x = num(args, 'x');
     const y = num(args, 'y');
@@ -298,10 +300,22 @@ export async function windowAction(ctx: ToolContext, key: string, name: string, 
     const at = { x: Math.round(x ?? 0), y: Math.round(y ?? 0) };
     const send = (input: Record<string, unknown>) => ctx.api.pluginCommand({ key, op: 'input', args: input });
     if (what === 'click') {
-      await send({ kind: 'move', ...at });
-      for (let i = 0; i < (num(args, 'clicks') === 2 ? 2 : 1); i++) {
-        await send({ kind: 'down', ...at, button: 0 });
-        await send({ kind: 'up', ...at, button: 0 });
+      // one request, so a double click is quick enough to be one (a format module from before
+      // clicks were asked whole: its presses and releases one by one)
+      const clicks = num(args, 'clicks') === 2 ? 2 : 1;
+      const whole = await send({ kind: 'click', ...at, button: 0, clicks }).then(
+        (r) => {
+          if (r.result?.front === false) behind = true;
+          return true;
+        },
+        () => false,
+      );
+      if (!whole) {
+        await send({ kind: 'move', ...at });
+        for (let i = 0; i < clicks; i++) {
+          await send({ kind: 'down', ...at, button: 0 });
+          await send({ kind: 'up', ...at, button: 0 });
+        }
       }
     } else if (what === 'scroll') {
       await send({ kind: 'move', ...at });
@@ -310,7 +324,7 @@ export async function windowAction(ctx: ToolContext, key: string, name: string, 
       for (let i = 0; i < Math.min(20, Math.abs(n)); i++) await send({ kind: 'wheel', ...at, dy: Math.sign(n) });
     } else if (what === 'type') await send({ kind: 'text', key: str(args, 'text') ?? '' });
     else {
-      const k = str(args, 'text') ?? 'Return';
+      const k = str(args, 'text') ?? 'Enter';
       await send({ kind: 'key-down', key: k });
       await send({ kind: 'key-up', key: k });
     }
@@ -325,7 +339,11 @@ export async function windowAction(ctx: ToolContext, key: string, name: string, 
   const w = Number(res.width);
   const h = Number(res.height);
   return {
-    text: `${name}'s window (${w}×${h}; click, scroll and type at x, y in these pixels)${what !== 'look' ? `, after the ${what}` : ''}.`,
+    text:
+      `${name}'s window (${w}×${h}; click, scroll and type at x, y in these pixels)${what !== 'look' ? `, after the ${what}` : ''}.` +
+      (behind
+        ? ' It couldn’t come to the front on its computer (a dialog there may be holding the screen), so the click may only have selected: ask the person there to answer what’s on that screen.'
+        : ''),
     images: [image],
   };
 }

@@ -15966,11 +15966,21 @@ html:not([data-layout="desktop"]) .scan-tools {
   gap: 6px;
   align-items: flex-start;
 }
+.hosted-remote-pic {
+  max-width: 100%;
+  border-radius: 4px;
+  line-height: 0;
+}
+.hosted-remote-pic:focus-visible {
+  outline: 2px solid var(--accent, #6cb6ff);
+  outline-offset: 2px;
+}
 .hosted-remote-view img {
   max-width: 100%;
   border-radius: 4px;
   cursor: crosshair;
   user-select: none;
+  touch-action: none;
 }
 
 /* an installed plugin's macros (its profile names them), first among its parameters */

@@ -677,8 +677,8 @@ export class PluginHub {
           return reply(true, { width: r.width, height: r.height, jpeg: r.jpeg });
         }
         case 'input': {
-          await h.call('input', { slot, ...args });
-          return reply(true);
+          const r = await h.call('input', { slot, ...args });
+          return reply(true, r.front === false ? { front: false } : undefined);
         }
         default:
           return reply(false, undefined, `Unknown: ${op}`);

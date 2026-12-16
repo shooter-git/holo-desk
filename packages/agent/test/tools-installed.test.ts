@@ -144,11 +144,55 @@ describe('installed plugins from the agent', () => {
     });
     expect(look.images?.[0]?.mime).toBe('image/jpeg');
     expect(look.text).toMatch(/320×200/);
+    expect(look.text).not.toMatch(/front/);
+    // a click asked whole (a double click quick enough to be one)
+    expect(commands(a).filter((c) => c.op === 'input')).toEqual([
+      { key: fx?.id, op: 'input', args: { kind: 'click', x: 40, y: 30, button: 0, clicks: 1 } },
+    ]);
+  });
+
+  it("double-clicks in a plugin's window, and says when its window can't come to the front", async () => {
+    const a = api({
+      pluginAnswers: { look: { width: 320, height: 200, jpeg: 'AAAA' }, input: { front: false } },
+    });
+    await say(a, 'fx', { action: 'add', target: 'Strings', plugin: 'plugin:Example Verb' });
+    const twice = await say(a, 'fx', {
+      action: 'window',
+      target: 'Strings',
+      plugin: 'Example Verb',
+      window: 'click',
+      x: 10,
+      y: 20,
+      clicks: 2,
+    });
+    expect(commands(a).find((c) => c.op === 'input')?.args).toEqual({
+      kind: 'click',
+      x: 10,
+      y: 20,
+      button: 0,
+      clicks: 2,
+    });
+    expect(twice.text).toMatch(/couldn’t come to the front/);
+  });
+
+  it('clicks press by press for a format module from before whole clicks', async () => {
+    const a = api({
+      pluginAnswers: { look: { width: 320, height: 200, jpeg: 'AAAA' }, input: new Error('the window didn’t take it') },
+    });
+    await say(a, 'fx', { action: 'add', target: 'Strings', plugin: 'plugin:Example Verb' });
+    await say(a, 'fx', {
+      action: 'window',
+      target: 'Strings',
+      plugin: 'Example Verb',
+      window: 'click',
+      x: 1,
+      y: 2,
+    }).catch(() => {});
     expect(
       commands(a)
         .filter((c) => c.op === 'input')
         .map((c) => c.args?.kind),
-    ).toEqual(['move', 'down', 'up']);
+    ).toEqual(['click', 'move']);
   });
 
   it('reaches a track’s plugin instrument as "instrument", and says when it has none', async () => {

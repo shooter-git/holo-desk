@@ -464,7 +464,8 @@ export const fx: Tool = {
     {
       name: 'text',
       type: 'string',
-      describe: 'With window type: the text; with window key: a key ("Return", "Escape", "Down")',
+      describe:
+        'With window type: the text; with window key: a key by its browser name ("Enter", "Escape", "ArrowDown", "PageUp", "a")',
       maxLength: 200,
     },
     {

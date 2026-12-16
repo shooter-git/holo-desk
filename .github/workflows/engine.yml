@@ -46,6 +46,9 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: X11's headers (the Linux plugin helper opens X11 as it runs, for plugins' windows)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libx11-dev
       - name: Zig 0.16.0
         if: runner.os == 'Linux'
         run: |

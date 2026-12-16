@@ -619,10 +619,22 @@ export function aheadOwners(graph: GraphSpec, workers: number, cost: (num: numbe
   }
   const at = best.at;
   strips.forEach((s, i) => {
-    // (a strip with no place in the shared memory: the audio thread's, and so whatever it feeds)
-    owners[s.num] = aheadHasRoom(s.num) ? (at[i] as number) : -1;
+    // (a strip with no place in the shared memory: the audio thread's, and so whatever it feeds; and
+    // one with an installed plugin: one instance hears both the song and what's played live)
+    owners[s.num] = aheadHasRoom(s.num) && !hostedStrip(s) ? (at[i] as number) : -1;
   });
   return owners;
+}
+
+/**
+ * Whether a strip has an installed plugin (an instrument, a MIDI effect or an insert): the render
+ * thread plays it, with what it feeds (aheadPlan), never a worker ahead of the playhead nor a twin,
+ * since the plugin is one instance in HO[LO] Engine's helper.
+ */
+export function hostedStrip(s: GraphSpec['tracks'][number] | GraphSpec['buses'][number]): boolean {
+  if ('instrument' in s && s.instrument.kind === 'hosted') return true;
+  if ('midiFx' in s && s.midiFx.some((p) => p.type === 'hosted')) return true;
+  return s.inserts.some((p) => p.type === 'hosted');
 }
 
 // ---- the pool: who plays what, as the song changes and as it's timed ----

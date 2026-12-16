@@ -6,6 +6,13 @@
  *   pnpm engine:build --release              the download for this computer: dist/holo-engine-<os>-<arch>[.exe]
  *   pnpm engine:build --release win32-x64    …for another computer (Windows and Linux build anywhere with Zig;
  *                                            macOS builds on a Mac, where Apple's frameworks are)
+ *   pnpm engine:build --test-plugins         also HO[LO]'s own test plugins (CI's plugin hosting tests)
+ *
+ * Beside the native piece, the plugin helper (plugins/*.cpp: holo-plugins), which hosts VST3, CLAP, AU
+ * and LV2 plugins in processes of their own. It's C++ against headers fetched at the releases pinned
+ * below and checked: CLAP and the VST3 SDK's interfaces (both MIT), LV2's (ISC), stb_image_write
+ * (public domain). On Linux, libX11's headers come from the system (libx11-dev); the library itself is
+ * loaded at run time.
  *
  * The native piece is one C file (native/holo_native.c) with miniaudio (fetched once, the release
  * pinned below and checked), compiled by Zig (`zig cc`, which cross-compiles with nothing else
@@ -45,8 +52,68 @@ async function miniaudio() {
   return file;
 }
 
+/** The plugin helper's headers: each a release, these bytes. */
+const DEPS = {
+  clap: {
+    url: 'https://github.com/free-audio/clap/archive/refs/tags/1.2.11.tar.gz',
+    sha256: 'a107b95a7a3e2f5aed661f2774cd0d49e4e7f8e340c33819606a1101aa700a14',
+    into: 'clap-1.2.11',
+  },
+  vst3: {
+    url: 'https://github.com/steinbergmedia/vst3_pluginterfaces/archive/refs/tags/v3.8.1_build_84.tar.gz',
+    sha256: '19e88e225b6ecb4a3c429d3ff2fd511be9c6c8b8b1c7e86b05949b45c0553e2d',
+    // the SDK's sources say "pluginterfaces/…": the repository's root is that folder
+    into: 'vst3-3.8.1/pluginterfaces',
+  },
+  lv2: {
+    url: 'https://github.com/lv2/lv2/archive/refs/tags/v1.18.10.tar.gz',
+    sha256: '250a9a213551795f7f11ea44ae1013a1a9ee2dbb910dc2616a954797bd0e272f',
+    into: 'lv2-1.18.10',
+  },
+  stb: {
+    url: 'https://raw.githubusercontent.com/nothings/stb/6b5799bae8a1fe3792691ef4b72ae26434c3e799/stb_image_write.h',
+    sha256: '5d89edc8bffd848f3e138b2a1dbec67aadbed591894bde16ade7c83dc233af9b',
+    into: 'stb-6b5799b/stb_image_write.h',
+  },
+};
+
+async function fetchChecked(name) {
+  const dep = DEPS[name];
+  const dest = join(cache, dep.into);
+  const mark = join(cache, `${dep.into.split('/')[0]}.ok`);
+  if (existsSync(mark) && readFileSync(mark, 'utf8').trim() === dep.sha256) return dest;
+  console.log(`${name}: ${dep.url}`);
+  const bytes = Buffer.from(await (await fetch(dep.url)).arrayBuffer());
+  const got = createHash('sha256').update(bytes).digest('hex');
+  if (got !== dep.sha256) throw new Error(`${name} from ${dep.url} isn’t the release this build expects (${got})`);
+  mkdirSync(dirname(dest), { recursive: true });
+  if (dep.url.endsWith('.tar.gz')) {
+    rmSync(dest, { recursive: true, force: true });
+    mkdirSync(dest, { recursive: true });
+    const tgz = join(cache, `${name}.tar.gz`);
+    writeFileSync(tgz, bytes);
+    execFileSync('tar', ['-xzf', tgz, '-C', dest, '--strip-components=1']);
+    rmSync(tgz);
+  } else writeFileSync(dest, bytes);
+  writeFileSync(mark, `${dep.sha256}\n`);
+  return dest;
+}
+
+/** libX11's headers for a Linux helper built by Zig (which brings its own C library's, not X11's). */
+function x11Headers() {
+  const dir = join(cache, 'x11-include');
+  if (existsSync(join(dir, 'X11', 'Xlib.h'))) return dir;
+  const sys = '/usr/include/X11';
+  if (!existsSync(join(sys, 'Xlib.h')))
+    throw new Error('The Linux plugin helper needs libX11’s headers: install libx11-dev (or libX11-devel)');
+  mkdirSync(dir, { recursive: true });
+  execFileSync('cp', ['-R', sys, join(dir, 'X11')]);
+  return dir;
+}
+
 const args = process.argv.slice(2);
 const release = args.includes('--release');
+const testPlugins = args.includes('--test-plugins');
 const targets = args.filter((a) => !a.startsWith('--'));
 if (!targets.length) targets.push(host);
 
@@ -58,7 +125,7 @@ const ZIG = {
 };
 const LIBS = {
   win32: ['-lwinmm', '-lavrt'],
-  linux: ['-ldl', '-lpthread', '-lm'],
+  linux: ['-ldl', '-lpthread', '-lm', '-lrt'],
   darwin: [
     '-framework',
     'CoreMIDI',
@@ -123,6 +190,212 @@ function buildNative(target, header) {
   return file;
 }
 
+/** The plugin helper's sources for an OS. */
+function helperSources(os, deps) {
+  const p = (f) => join(here, 'plugins', f);
+  const common = [
+    'common.cpp',
+    'host.cpp',
+    'jpeg.cpp',
+    'lib.cpp',
+    'main.cpp',
+    'shm.cpp',
+    'fmt_clap.cpp',
+    'fmt_vst3.cpp',
+    'vst3_iids.cpp',
+  ].map(p);
+  common.push(join(deps.vst3, 'base', 'funknown.cpp'));
+  if (os === 'linux') return [...common, p('ui_x11.cpp'), p('fmt_lv2.cpp')];
+  if (os === 'win32') return [...common, p('ui_win.cpp')];
+  return [...common, p('ui_mac.mm'), p('fmt_au.mm')];
+}
+
+async function helperDeps() {
+  const clap = await fetchChecked('clap');
+  const vst3 = await fetchChecked('vst3');
+  const lv2 = await fetchChecked('lv2');
+  const stb = await fetchChecked('stb');
+  return { clap, vst3, lv2, stb };
+}
+
+function includes(deps) {
+  return [
+    '-I',
+    join(deps.clap, 'include'),
+    '-I',
+    dirname(deps.vst3),
+    '-I',
+    join(deps.lv2, 'include'),
+    '-I',
+    dirname(deps.stb),
+  ];
+}
+
+/** One compiler call, by Zig where it can (cross-compiling), else this computer's. */
+function compile(target, lang, argv) {
+  const [os, arch] = target.split('-');
+  if (os === 'darwin') {
+    if (process.platform !== 'darwin') throw new Error('macOS builds on a Mac (Apple’s frameworks are only there)');
+    const cmd = lang === 'c' ? 'cc' : 'c++';
+    console.log(`${cmd} ${argv.join(' ')}`);
+    execFileSync(cmd, ['-mmacosx-version-min=11.0', ...argv], { stdio: 'inherit' });
+    return;
+  }
+  const z = zig();
+  const triple = ZIG[target];
+  if (z && triple) {
+    const all = [lang === 'c' ? 'cc' : 'c++', '-target', triple, ...argv];
+    console.log(`${z} ${all.join(' ')}`);
+    execFileSync(z, all, { stdio: 'inherit' });
+  } else if (target === host) {
+    const cmd = lang === 'c' ? process.env.CC || 'cc' : process.env.CXX || 'c++';
+    console.log(`${cmd} ${argv.join(' ')}`);
+    execFileSync(cmd, argv, { stdio: 'inherit' });
+  } else {
+    throw new Error(`Building for ${target} needs Zig (https://ziglang.org/download/): set ZIG or put zig on the PATH`);
+  }
+  void arch;
+}
+
+const HELPER_LIBS = {
+  win32: ['-luser32', '-lgdi32', '-lole32', '-lavrt', '-lshell32', '-ldwmapi', '-lshlwapi', '-static'],
+  linux: ['-ldl', '-lpthread', '-lrt'],
+  darwin: [
+    'Cocoa',
+    'AudioToolbox',
+    'AudioUnit',
+    'CoreAudio',
+    'CoreAudioKit',
+    'CoreFoundation',
+    'AVFoundation',
+    'CoreGraphics',
+    'CoreMedia',
+    'CoreVideo',
+    'IOSurface',
+    'QuartzCore',
+  ]
+    .flatMap((f) => ['-framework', f])
+    .concat(['-weak_framework', 'ScreenCaptureKit']),
+};
+
+/** The plugin helper for one target: native/build/holo-plugins-<target>[.exe] (a universal binary on macOS). */
+async function buildHelper(target, deps) {
+  const [os] = target.split('-');
+  const file = join(out, `holo-plugins-${target}${os === 'win32' ? '.exe' : ''}`);
+  const argv = ['-std=c++17', '-O2', '-g0', '-fvisibility=hidden', ...includes(deps)];
+  if (os === 'linux') argv.push('-isystem', x11Headers());
+  if (os === 'darwin') argv.push('-arch', 'arm64', '-arch', 'x86_64', '-fobjc-arc');
+  if (os === 'win32') argv.push('-DUNICODE', '-D_UNICODE', '-DNOMINMAX', '-DWIN32_LEAN_AND_MEAN');
+  argv.push('-o', file, ...helperSources(os, deps), ...HELPER_LIBS[os]);
+  compile(target, 'c++', argv);
+  return file;
+}
+
+/** HO[LO]'s test plugins for one target, into native/build/test-plugins/<target>/. */
+async function buildTestPlugins(target, deps) {
+  const [os, arch] = target.split('-');
+  const dir = join(out, 'test-plugins', target);
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  const src = (f) => join(here, 'test-plugins', f);
+  const shared = os === 'win32' ? ['-shared'] : os === 'darwin' ? ['-bundle'] : ['-shared', '-fPIC'];
+  const macArch = os === 'darwin' ? ['-arch', 'arm64', '-arch', 'x86_64'] : [];
+  // CLAP: a file on Windows and Linux, a bundle on macOS
+  const clapOut = (name) => {
+    if (os !== 'darwin') return join(dir, `${name}.clap`);
+    const b = join(dir, `${name}.clap`, 'Contents', 'MacOS');
+    mkdirSync(b, { recursive: true });
+    writeFileSync(join(dir, `${name}.clap`, 'Contents', 'Info.plist'), plist(name, 'org.holo-desk.test'));
+    return join(b, name);
+  };
+  const macView = os === 'darwin' ? [src('holo_test_mac.m'), '-framework', 'Cocoa', '-fobjc-arc'] : [];
+  const lm = os === 'win32' ? ['-luser32', '-lgdi32'] : os === 'linux' ? ['-ldl', '-lm'] : [];
+  for (const [name, defs] of [
+    ['holo-test', []],
+    ['holo-test-crash', ['-DHOLO_TEST_CRASH_ONLY']],
+  ])
+    compile(target, 'c', [
+      '-std=c11',
+      '-O2',
+      '-g0',
+      ...macArch,
+      ...shared,
+      ...defs,
+      '-I',
+      join(deps.clap, 'include'),
+      '-o',
+      clapOut(name),
+      src('holo_test.c'),
+      ...macView,
+      ...lm,
+    ]);
+  // VST3: a bundle everywhere
+  const vst3 = join(dir, 'holo-test.vst3', 'Contents');
+  const sub =
+    os === 'win32'
+      ? `${arch === 'arm64' ? 'arm64' : 'x86_64'}-win`
+      : os === 'linux'
+        ? `${arch === 'arm64' ? 'aarch64' : 'x86_64'}-linux`
+        : 'MacOS';
+  mkdirSync(join(vst3, sub), { recursive: true });
+  if (os === 'darwin') writeFileSync(join(vst3, 'Info.plist'), plist('holo-test', 'org.holo-desk.test.vst3'));
+  const vst3Bin = join(vst3, sub, os === 'win32' ? 'holo-test.vst3' : os === 'linux' ? 'holo-test.so' : 'holo-test');
+  compile(target, 'c++', [
+    '-std=c++17',
+    '-O2',
+    '-g0',
+    '-fvisibility=hidden',
+    ...macArch,
+    ...shared,
+    '-I',
+    dirname(deps.vst3),
+    ...(os === 'win32' ? ['-DUNICODE', '-D_UNICODE'] : []),
+    '-o',
+    vst3Bin,
+    src('holo_test_vst3.cpp'),
+    join(here, 'plugins', 'vst3_iids.cpp'),
+    join(deps.vst3, 'base', 'funknown.cpp'),
+    ...(os === 'win32'
+      ? ['-luser32', '-lgdi32', '-lole32', '-static']
+      : os === 'linux'
+        ? ['-ldl']
+        : ['-framework', 'CoreFoundation']),
+  ]);
+  // LV2 (Linux): a bundle of the plugin and its description
+  if (os === 'linux') {
+    const lv2 = join(dir, 'holo-test.lv2');
+    mkdirSync(lv2, { recursive: true });
+    compile(target, 'c', [
+      '-std=c11',
+      '-O2',
+      '-g0',
+      ...shared,
+      '-I',
+      join(deps.lv2, 'include'),
+      '-o',
+      join(lv2, 'holo-test.so'),
+      src('holo_test_lv2.c'),
+      '-lm',
+    ]);
+    for (const f of ['manifest.ttl', 'holo-test.ttl'])
+      copyFileSync(join(here, 'test-plugins', 'holo-test.lv2', f), join(lv2, f));
+  }
+  return dir;
+}
+
+function plist(name, id) {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>${name}</string>
+<key>CFBundleIdentifier</key><string>${id}</string>
+<key>CFBundleName</key><string>${name}</string>
+<key>CFBundlePackageType</key><string>BNDL</string>
+<key>CFBundleVersion</key><string>1.0.0</string>
+</dict></plist>
+`;
+}
+
 /**
  * This Node is built against musl (Alpine, as in HO[LO]'s Docker image): its binary would run on no
  * other Linux, so the Linux download takes nodejs.org's (glibc) build of the same version instead.
@@ -179,7 +452,7 @@ async function bundle() {
   }
 }
 
-async function single(target, native) {
+async function single(target, native, plugins) {
   const [os, arch] = target.split('-');
   const name = `holo-engine-${os === 'win32' ? 'windows' : os === 'darwin' ? 'macos' : os}-${arch}`;
   const exe = join(dist, os === 'win32' ? `${name}.exe` : name);
@@ -197,6 +470,8 @@ async function single(target, native) {
         'render.cjs': join(dist, 'render.cjs'),
         'ahead.cjs': join(dist, 'ahead.cjs'),
         'holo_native.node': native,
+        // the plugin helper (a universal binary on macOS: Intel-only plugins run in it under Rosetta)
+        'holo-plugins': plugins,
         // the fingerprint of the engine inside: told to every studio that connects
         'engine.txt': join(dist, 'engine.txt'),
       },
@@ -220,6 +495,10 @@ async function single(target, native) {
 
 const header = await miniaudio();
 const natives = new Map(targets.map((t) => [t, buildNative(t, header)]));
+const deps = await helperDeps();
+const helpers = new Map();
+for (const t of targets) helpers.set(t, await buildHelper(t, deps));
+if (testPlugins) for (const t of targets) await buildTestPlugins(t, deps);
 if (release) {
   mkdirSync(dist, { recursive: true });
   await bundle();
@@ -228,7 +507,7 @@ if (release) {
   const { liveSource } = await import('../../packages/music/src/identity.ts');
   const engine = liveSource(join(here, '../..'));
   writeFileSync(join(dist, 'engine.txt'), `${engine}\n`);
-  for (const t of targets) await single(t, natives.get(t));
+  for (const t of targets) await single(t, natives.get(t), helpers.get(t));
   writeFileSync(
     join(dist, 'engine.json'),
     `${JSON.stringify({ engine, version: JSON.parse(readFileSync(join(here, 'package.json'), 'utf8')).version, targets }, null, 2)}\n`,

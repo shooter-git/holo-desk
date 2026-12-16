@@ -42,6 +42,7 @@
 #include <string.h>
 
 #include "napi_min.h"
+#include "plugin_ipc.h"
 
 #if defined(_WIN32)
 #include <avrt.h>
@@ -1466,6 +1467,198 @@ static napi_value js_boost(napi_env env, napi_callback_info info) {
 #endif
 }
 
+
+/* ---- plugin helpers ----
+ * A helper (holo-plugins, or a format module) makes a region of shared memory for the instances it
+ * runs (plugin_ipc.h); the render thread maps it here, writes each block's events into it, kicks the
+ * helper and waits for it, all inside the block: no buffer between them. */
+
+#define PLUG_MAX 64
+static struct {
+  int used;
+  void *base;
+  uint64_t bytes;
+#if defined(_WIN32)
+  HANDLE map, go, done;
+#else
+  int fd;
+#endif
+} Plug[PLUG_MAX];
+
+static uint32_t plug_load(volatile uint32_t *p) { return __atomic_load_n((uint32_t *)p, __ATOMIC_ACQUIRE); }
+
+#if defined(__linux__)
+#include <linux/futex.h>
+#include <sys/syscall.h>
+#elif defined(__APPLE__)
+extern int __ulock_wait(uint32_t operation, void *addr, uint64_t value, uint32_t timeout_us);
+extern int __ulock_wake(uint32_t operation, void *addr, uint64_t wake_value);
+#define HOLO_UL_SHARED 3
+#define HOLO_ULF_WAKE_ALL 0x00000100
+#endif
+#if !defined(_WIN32)
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#endif
+
+/* pluginAttach(name, bytes): maps the helper's memory; returns its handle (a number) */
+static napi_value js_plugin_attach(napi_env env, napi_callback_info info) {
+  napi_value argv[2] = {NULL, NULL};
+  args(env, info, argv, 2);
+  char name[96];
+  size_t len = 0;
+  if (!argv[0] || p_napi_get_value_string_utf8(env, argv[0], name, sizeof name, &len) != 0 || len == 0)
+    return fail(env, "pluginAttach: a name");
+  uint64_t bytes = (uint64_t)arg_num(env, argv[1], 0);
+  if (bytes < HP_HEADER_BYTES) return fail(env, "pluginAttach: too few bytes");
+  int id = -1;
+  for (int i = 0; i < PLUG_MAX; i++)
+    if (!Plug[i].used) {
+      id = i;
+      break;
+    }
+  if (id < 0) return fail(env, "pluginAttach: too many helpers");
+#if defined(_WIN32)
+  char full[128];
+  snprintf(full, sizeof full, "Local\\%s", name);
+  HANDLE m = OpenFileMappingA(FILE_MAP_ALL_ACCESS, FALSE, full);
+  if (!m) return fail(env, "pluginAttach: no such shared memory");
+  void *p = MapViewOfFile(m, FILE_MAP_ALL_ACCESS, 0, 0, (SIZE_T)bytes);
+  if (!p) {
+    CloseHandle(m);
+    return fail(env, "pluginAttach: couldn't map it");
+  }
+  char ev[140];
+  snprintf(ev, sizeof ev, "%s-go", full);
+  HANDLE go = OpenEventA(EVENT_MODIFY_STATE | SYNCHRONIZE, FALSE, ev);
+  snprintf(ev, sizeof ev, "%s-done", full);
+  HANDLE done = OpenEventA(EVENT_MODIFY_STATE | SYNCHRONIZE, FALSE, ev);
+  if (!go || !done) {
+    UnmapViewOfFile(p);
+    CloseHandle(m);
+    if (go) CloseHandle(go);
+    if (done) CloseHandle(done);
+    return fail(env, "pluginAttach: no events");
+  }
+  Plug[id].map = m;
+  Plug[id].go = go;
+  Plug[id].done = done;
+#else
+  char full[100];
+  snprintf(full, sizeof full, "/%s", name);
+  int fd = shm_open(full, O_RDWR, 0600);
+  if (fd < 0) return fail(env, "pluginAttach: no such shared memory");
+  void *p = mmap(NULL, (size_t)bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  if (p == MAP_FAILED) {
+    close(fd);
+    return fail(env, "pluginAttach: couldn't map it");
+  }
+  Plug[id].fd = fd;
+#endif
+  hp_header *h = (hp_header *)p;
+  if (h->magic != HP_MAGIC || h->major != HP_VERSION_MAJOR) {
+    Plug[id].base = p;
+    Plug[id].bytes = bytes;
+    Plug[id].used = 1;
+    return fail(env, "pluginAttach: a helper protocol this Engine doesn't speak");
+  }
+  Plug[id].base = p;
+  Plug[id].bytes = bytes;
+  Plug[id].used = 1;
+  return num(env, id);
+}
+
+static void plug_free(int id) {
+  if (id < 0 || id >= PLUG_MAX || !Plug[id].used) return;
+#if defined(_WIN32)
+  UnmapViewOfFile(Plug[id].base);
+  CloseHandle(Plug[id].map);
+  CloseHandle(Plug[id].go);
+  CloseHandle(Plug[id].done);
+#else
+  munmap(Plug[id].base, (size_t)Plug[id].bytes);
+  close(Plug[id].fd);
+#endif
+  memset(&Plug[id], 0, sizeof Plug[id]);
+}
+
+static void plug_buffer_gone(napi_env env, void *data, void *hint) {
+  (void)env;
+  (void)data;
+  (void)hint;
+}
+
+/* pluginBuffer(id): the memory itself, as an ArrayBuffer (valid until pluginDetach) */
+static napi_value js_plugin_buffer(napi_env env, napi_callback_info info) {
+  napi_value argv[1] = {NULL};
+  args(env, info, argv, 1);
+  int id = (int)arg_num(env, argv[0], -1);
+  if (id < 0 || id >= PLUG_MAX || !Plug[id].used) return fail(env, "pluginBuffer: no such helper");
+  napi_value ab;
+  if (p_napi_create_external_arraybuffer(env, Plug[id].base, (size_t)Plug[id].bytes, plug_buffer_gone, NULL, &ab) != 0)
+    return fail(env, "pluginBuffer: this Node can't share memory with a helper");
+  return ab;
+}
+
+static napi_value js_plugin_detach(napi_env env, napi_callback_info info) {
+  napi_value argv[1] = {NULL};
+  args(env, info, argv, 1);
+  plug_free((int)arg_num(env, argv[0], -1));
+  return undef(env);
+}
+
+/* pluginKick(id): run the jobs written; returns the block's number, for pluginWait */
+static napi_value js_plugin_kick(napi_env env, napi_callback_info info) {
+  napi_value argv[1] = {NULL};
+  args(env, info, argv, 1);
+  int id = (int)arg_num(env, argv[0], -1);
+  if (id < 0 || id >= PLUG_MAX || !Plug[id].used) return num(env, -1);
+  hp_header *h = (hp_header *)Plug[id].base;
+  uint32_t go = __atomic_add_fetch((uint32_t *)&h->go, 1, __ATOMIC_ACQ_REL);
+#if defined(_WIN32)
+  SetEvent(Plug[id].go);
+#elif defined(__linux__)
+  syscall(SYS_futex, (uint32_t *)&h->go, FUTEX_WAKE, 1, NULL, NULL, 0);
+#elif defined(__APPLE__)
+  __ulock_wake(HOLO_UL_SHARED | HOLO_ULF_WAKE_ALL, (void *)&h->go, 0);
+#endif
+  return num(env, go);
+}
+
+/* pluginWait(id, go, us): 1 once the helper has run block `go`, 0 when `us` microseconds pass first */
+static napi_value js_plugin_wait(napi_env env, napi_callback_info info) {
+  napi_value argv[3] = {NULL, NULL, NULL};
+  args(env, info, argv, 3);
+  int id = (int)arg_num(env, argv[0], -1);
+  uint32_t go = (uint32_t)arg_num(env, argv[1], 0);
+  double us = arg_num(env, argv[2], 3000);
+  if (id < 0 || id >= PLUG_MAX || !Plug[id].used) return num(env, 0);
+  hp_header *h = (hp_header *)Plug[id].base;
+  volatile uint32_t *done = &h->done;
+  double t0 = now_us(), deadline = t0 + us;
+  /* most blocks are back within tens of microseconds: look before sleeping */
+  while (now_us() - t0 < 20) {
+    if (plug_load(done) == go) return num(env, 1);
+  }
+  for (;;) {
+    uint32_t d = plug_load(done);
+    if (d == go) return num(env, 1);
+    double left = deadline - now_us();
+    if (left <= 0) return num(env, 0);
+#if defined(_WIN32)
+    WaitForSingleObject(Plug[id].done, (DWORD)(left / 1000.0) + 1);
+#elif defined(__linux__)
+    struct timespec ts;
+    ts.tv_sec = (time_t)(left / 1e6);
+    ts.tv_nsec = (long)(fmod(left, 1e6) * 1000.0);
+    syscall(SYS_futex, (uint32_t *)done, FUTEX_WAIT, d, &ts, NULL, 0);
+#elif defined(__APPLE__)
+    __ulock_wait(HOLO_UL_SHARED, (void *)done, d, (uint32_t)left + 1);
+#endif
+  }
+}
+
 static napi_value js_now(napi_env env, napi_callback_info info) {
   (void)info;
   return num(env, now_us());
@@ -1624,6 +1817,11 @@ HOLO_EXPORT napi_value napi_register_module_v1(napi_env env, napi_value exports)
   define(env, exports, "midiClose", js_midi_close);
   define(env, exports, "midiScan", js_midi_scan);
   define(env, exports, "midiRead", js_midi_read);
+  define(env, exports, "pluginAttach", js_plugin_attach);
+  define(env, exports, "pluginBuffer", js_plugin_buffer);
+  define(env, exports, "pluginDetach", js_plugin_detach);
+  define(env, exports, "pluginKick", js_plugin_kick);
+  define(env, exports, "pluginWait", js_plugin_wait);
   return exports;
 }
 

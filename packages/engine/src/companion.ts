@@ -64,8 +64,101 @@ export interface CompanionStats {
   ahead?: { loads: number[]; stalls: number };
 }
 
+/** An installed plugin the song plays here, under the studio's key for it. */
+export interface HostedInstanceSpec {
+  key: string;
+  format: string;
+  uid: string;
+  name: string;
+  vendor: string;
+  version?: string;
+  kind: string;
+  /**
+   * Its saved state (the plugin's own bytes) and their sha256: absent, the plugin as it starts. The
+   * Engine applies it once (a spec again with the same sha256 changes nothing).
+   */
+  state?: Uint8Array;
+  sha256?: string;
+  /** Parameters to set again after the state ([index, value]…): those a plugin's state leaves out. */
+  params?: number[];
+  /** Stereo pairs of output the song uses (a multi-output instrument's: 1 is its main pair only). */
+  outs?: number;
+}
+
+/** A parameter of an installed plugin, as its window would show it (values normalized 0-1). */
+export interface HostedParam {
+  index: number;
+  id: number;
+  key: string;
+  name: string;
+  unit?: string;
+  group?: string;
+  min: number;
+  max: number;
+  default: number;
+  steps?: number;
+  automatable?: boolean;
+  hidden?: boolean;
+  readonly?: boolean;
+  bypass?: boolean;
+  value: number;
+  text: string;
+}
+
+/** What can be asked of one installed plugin (hostedCmd). */
+export type HostedOp =
+  | 'open'
+  | 'close'
+  | 'front'
+  | 'pin'
+  | 'frame'
+  | 'params'
+  | 'set'
+  | 'text'
+  | 'state'
+  | 'restore'
+  | 'look'
+  | 'input'
+  | 'restart';
+
+/** A plugin found on this computer, as the studio sees it (never where it is). */
+export interface CatalogEntry {
+  format: string;
+  uid: string;
+  name: string;
+  vendor: string;
+  version: string;
+  kind: string;
+  category?: string;
+  caps: {
+    ins: { name: string; channels: number; main?: boolean }[];
+    outs: { name: string; channels: number; main?: boolean }[];
+    midiIn: boolean;
+    midiOut: boolean;
+    editor: boolean;
+    offline: boolean;
+    noteExpression: boolean;
+    realtimeOnly?: boolean;
+  };
+}
+
+/** The computer a plugin plays on: every HO[LO] Engine is one, by a stable id and its computer's name. */
+export interface PluginHostInfo {
+  id: string;
+  name: string;
+  platform: string;
+}
+
 export type ToCompanion =
   | ToWorklet
+  /** The installed plugins the song plays here: the Engine loads, keeps and lets go of them to match. */
+  | { type: 'hosted'; instances: HostedInstanceSpec[] }
+  /** One thing for one installed plugin, answered by a hostedReply with the same id. */
+  | { type: 'hostedCmd'; id: number; key: string; op: HostedOp; args?: Record<string, unknown> }
+  /** Look for plugins again: what's new (or everything: `all`), and files set aside (`retry`). */
+  | { type: 'pluginScan'; all?: boolean; retry?: string[] }
+  /** Folders of a format to look in besides its usual ones. */
+  | { type: 'pluginFolders'; format: string; dirs: string[] }
   /**
    * Open the sound and the MIDI devices (the studio that sends it takes the companion over). `floor`
    * is the studio's latency setting as a depth; `manual` marks the user's own choice of mode, which
@@ -83,7 +176,17 @@ export type FromCompanion =
    * Who it is: its version, its computer's platform, and the fingerprint of the engine it carries
    * (liveSource: absent from Engines older than the fingerprint); a studio whose own differs says so.
    */
-  | { type: 'hello'; version: string; platform: string; arch?: string; engine?: string }
+  | {
+      type: 'hello';
+      version: string;
+      platform: string;
+      arch?: string;
+      engine?: string;
+      /** This computer as a plugin host (Engines before installed plugins send none). */
+      host?: PluginHostInfo;
+      /** What it can do beyond the engine itself. */
+      caps?: { plugins?: boolean };
+    }
   | { type: 'device'; device: CompanionDevice }
   | { type: 'deviceError'; message: string }
   | { type: 'midiPorts'; ports: CompanionPort[] }
@@ -95,7 +198,39 @@ export type FromCompanion =
   | { type: 'measured'; roundTrip: number | null; heard: number; input: number | null; error?: string }
   | { type: 'stats'; stats: CompanionStats }
   /** Another studio took the companion over. */
-  | { type: 'replaced' };
+  | { type: 'replaced' }
+  /** The plugins on this computer, the ones set aside and why, and whether it's still looking. */
+  | {
+      type: 'catalog';
+      host: PluginHostInfo;
+      plugins: CatalogEntry[];
+      blocked: { format: string; file: string; reason: string; when: number }[];
+      scanning: boolean;
+      formats: string[];
+      /** Whether plugins can open their windows here (a desktop, a display). */
+      windows: boolean;
+      /** Folders added for each format. */
+      folders: Record<string, string[]>;
+    }
+  /** How an installed plugin is doing; its parameters once it's loaded. */
+  | {
+      type: 'hostedStatus';
+      key: string;
+      status: 'loading' | 'ready' | 'crashed' | 'missing' | 'error';
+      error?: string;
+      latency?: number;
+      editor?: boolean;
+      params?: HostedParam[];
+      /** It came back by itself after crashing. */
+      restarted?: boolean;
+      /** Its own window opened (true) or closed (false). */
+      window?: boolean;
+    }
+  /** An installed plugin's state changed (an edit in its window, a sound picked): keep it. */
+  | { type: 'hostedState'; key: string; state: Uint8Array; sha256: string; params: number[] }
+  /** Parameters moved by hand in a plugin's own window ([index, value]…), for lanes being written. */
+  | { type: 'hostedEdits'; key: string; edits: number[] }
+  | { type: 'hostedReply'; id: number; ok: boolean; error?: string; result?: Record<string, unknown> };
 
 /**
  * Whether a host is this computer, the local network or a tailnet (where HO[LO] runs): a studio

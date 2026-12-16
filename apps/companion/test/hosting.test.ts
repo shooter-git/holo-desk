@@ -1,0 +1,339 @@
+/**
+ * Installed plugins, for real: HO[LO] Engine's native piece, its plugin helper and HO[LO]'s own test
+ * plugins (CLAP and VST3 everywhere, LV2 on Linux), built by `pnpm engine:build --test-plugins`.
+ * Skipped where they aren't built; CI builds them on Windows, macOS and Linux and runs this.
+ */
+import { execFileSync } from 'node:child_process';
+import { cpSync, existsSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { EV_BEND, EV_OFF, EV_ON } from '@holo/engine';
+import { EventList } from '@holo/engine/midifx';
+import { afterAll, describe, expect, it } from 'vitest';
+import { loadNative, nativeName } from '../src/native.ts';
+import { PluginBridge } from '../src/plugins/bridge.ts';
+import { Helper } from '../src/plugins/helper.ts';
+import { LAYOUT } from '../src/plugins/layout.ts';
+
+const here = fileURLToPath(new URL('..', import.meta.url));
+const target = `${process.platform}-${process.arch}`;
+const addon = join(here, 'native', 'build', nativeName());
+const helperExe = join(here, 'native', 'build', `holo-plugins-${target}${process.platform === 'win32' ? '.exe' : ''}`);
+const plugins = join(here, 'native', 'build', 'test-plugins', target);
+const built = existsSync(addon) && existsSync(helperExe) && existsSync(plugins);
+
+const RATE = 48000;
+const BLOCK = 128;
+
+/** The test synth's sine for a key, from the note's start, `gain` loud, `detune` cents. */
+function sine(key: number, frames: number, gain = 0.5, detune = 0): Float32Array {
+  const out = new Float32Array(frames);
+  const f = 440 * 2 ** ((key - 69) / 12) * 2 ** (detune / 1200);
+  let phase = 0;
+  for (let i = 0; i < frames; i++) {
+    out[i] = Math.sin(phase) * gain;
+    phase += (2 * Math.PI * f) / RATE;
+    if (phase > 2 * Math.PI) phase -= 2 * Math.PI;
+  }
+  return out;
+}
+
+function maxDiff(a: Float32Array, b: Float32Array): number {
+  let d = 0;
+  for (let i = 0; i < Math.min(a.length, b.length); i++) d = Math.max(d, Math.abs((a[i] as number) - (b[i] as number)));
+  return d;
+}
+
+const TRANSPORT = {
+  playing: false,
+  recording: false,
+  frame: 0,
+  tempo: 120,
+  ppq: 0,
+  barPpq: 0,
+  num: 4,
+  den: 4,
+  cycle: false,
+  cycleStart: 0,
+  cycleEnd: 0,
+};
+
+describe.skipIf(!built)('installed plugins (native)', () => {
+  const native = built ? loadNative(addon) : (null as never);
+  const helpers: Helper[] = [];
+  afterAll(async () => {
+    for (const h of helpers) await h.quit();
+  });
+
+  async function start(slots = 1, env?: NodeJS.ProcessEnv): Promise<Helper> {
+    const h = await Helper.start({ exe: helperExe, slots, env: env ? { ...process.env, ...env } : undefined });
+    helpers.push(h);
+    return h;
+  }
+
+  /** Plays `blocks` blocks of an instrument with these events in the first, and returns the left channel. */
+  function play(bridge: PluginBridge, key: string, blocks: number, first: [number, number, number, number][]) {
+    const left = new Float32Array(blocks * BLOCK);
+    const l = new Float32Array(BLOCK);
+    const r = new Float32Array(BLOCK);
+    const ev = new EventList();
+    for (let b = 0; b < blocks; b++) {
+      ev.clear();
+      if (b === 0) for (const [off, kind, a, v] of first) ev.push(off, kind, a, v);
+      bridge.setTransport({ ...TRANSPORT, frame: b * BLOCK });
+      l.fill(0);
+      r.fill(0);
+      expect(bridge.start(key, BLOCK, ev, 0, null, null, b === 0)).toBe(true);
+      expect(bridge.finish(key, [l, r], BLOCK, true)).toBe(true);
+      left.set(l, b * BLOCK);
+    }
+    return left;
+  }
+
+  it('lays the shared memory out as the helper does', () => {
+    const real = JSON.parse(execFileSync(helperExe, ['layout'], { encoding: 'utf8' }));
+    for (const [k, v] of Object.entries(LAYOUT)) expect([k, real[k]]).toEqual([k, v]);
+  });
+
+  it('scans the test plugins: CLAP and VST3, with their ports and windows', () => {
+    const clap = execFileSync(helperExe, ['scan', '--format', 'clap', '--path', join(plugins, 'holo-test.clap')], {
+      encoding: 'utf8',
+    })
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l));
+    const found = clap.filter((m) => m.plugin).map((m) => m.plugin);
+    expect(found.map((p) => p.uid)).toEqual([
+      'org.holo-desk.test.synth',
+      'org.holo-desk.test.fx',
+      'org.holo-desk.test.caps',
+    ]);
+    expect(found[0]).toMatchObject({
+      kind: 'instrument',
+      caps: { midiIn: true, outs: [{ channels: 2 }, { channels: 2 }] },
+    });
+    expect(found[1]).toMatchObject({ kind: 'effect', caps: { ins: [{ channels: 2 }, { channels: 2 }] } });
+    const vst3 = execFileSync(helperExe, ['scan', '--format', 'vst3', '--path', join(plugins, 'holo-test.vst3')], {
+      encoding: 'utf8',
+    })
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l))
+      .filter((m) => m.plugin)
+      .map((m) => m.plugin);
+    expect(vst3.map((p) => p.name)).toEqual(['HO[LO] Test Synth', 'HO[LO] Test FX']);
+    expect(vst3[0]).toMatchObject({ kind: 'instrument', caps: { midiIn: true } });
+  });
+
+  it('a plugin that crashes while it is scanned ends only its scanner', () => {
+    let failed = false;
+    try {
+      execFileSync(helperExe, ['scan', '--format', 'clap', '--path', join(plugins, 'holo-test-crash.clap')], {
+        env: { ...process.env, HOLO_TEST_CRASH: 'scan' },
+        stdio: 'pipe',
+      });
+    } catch {
+      failed = true;
+    }
+    expect(failed).toBe(true);
+  });
+
+  for (const format of ['clap', 'vst3'] as const) {
+    const path = () => join(plugins, format === 'clap' ? 'holo-test.clap' : 'holo-test.vst3');
+    const uid = format === 'clap' ? 'org.holo-desk.test.synth' : '484F4C4F5445535453594E5448000001';
+
+    it(`${format}: a note plays the plugin's own sound, in the block it's played in`, async () => {
+      const h = await start();
+      const loaded = await h.call('load', { slot: 0, format, path: path(), uid, rate: RATE, block: BLOCK });
+      expect(loaded.plugin.name).toBe('HO[LO] Test Synth');
+      const bridge = new PluginBridge(native, () => {});
+      bridge.attach({ type: 'hostedAttach', key: 'k', shm: h.shm, slots: 1, slot: 0, ins: 0, outs: 2, latency: 0 });
+      const left = play(bridge, 'k', 8, [[0, EV_ON, 69, 100]]);
+      expect(maxDiff(left, sine(69, left.length))).toBeLessThan(2e-6);
+      bridge.detach('k');
+    });
+
+    it(`${format}: its state comes back whole in a fresh instance`, async () => {
+      const h = await start();
+      await h.call('load', { slot: 0, format, path: path(), uid, rate: RATE, block: BLOCK });
+      const { params } = await h.call('params', { slot: 0 });
+      const preset = params.find((p: { name: string }) => p.name === 'Preset');
+      // the third preset: gain 0.5, detune +50 cents
+      await h.call('param-set', { slot: 0, index: preset.index, value: 2 / 3 });
+      const bridge = new PluginBridge(native, () => {});
+      bridge.attach({ type: 'hostedAttach', key: 'k', shm: h.shm, slots: 1, slot: 0, ins: 0, outs: 2, latency: 0 });
+      play(bridge, 'k', 2, []);
+      const { state } = await h.call('state-get', { slot: 0 });
+      bridge.detach('k');
+      const h2 = await start();
+      await h2.call('load', { slot: 0, format, path: path(), uid, rate: RATE, block: BLOCK });
+      await h2.call('state-set', { slot: 0, state });
+      const b2 = new PluginBridge(native, () => {});
+      b2.attach({ type: 'hostedAttach', key: 'k', shm: h2.shm, slots: 1, slot: 0, ins: 0, outs: 2, latency: 0 });
+      const left = play(b2, 'k', 4, [[0, EV_ON, 60, 100]]);
+      expect(maxDiff(left, sine(60, left.length, 0.5, 50))).toBeLessThan(2e-6);
+      b2.detach('k');
+    });
+  }
+
+  it('vst3: pitch bend moves the parameter the plugin maps it to', async () => {
+    const h = await start();
+    await h.call('load', {
+      slot: 0,
+      format: 'vst3',
+      path: join(plugins, 'holo-test.vst3'),
+      uid: '484F4C4F5445535453594E5448000001',
+      rate: RATE,
+      block: BLOCK,
+    });
+    const bridge = new PluginBridge(native, () => {});
+    bridge.attach({ type: 'hostedAttach', key: 'k', shm: h.shm, slots: 1, slot: 0, ins: 0, outs: 2, latency: 0 });
+    // full bend up: Detune +100 cents (the test synth maps pitch bend there)
+    const left = play(bridge, 'k', 4, [
+      [0, EV_BEND, 8191, 0],
+      [0, EV_ON, 69, 100],
+    ]);
+    expect(maxDiff(left, sine(69, left.length, 0.5, (8191 / 8192) * 100))).toBeLessThan(1e-4);
+    bridge.detach('k');
+  });
+
+  it('a note off ends the note', async () => {
+    const h = await start();
+    await h.call('load', {
+      slot: 0,
+      format: 'clap',
+      path: join(plugins, 'holo-test.clap'),
+      uid: 'org.holo-desk.test.synth',
+      rate: RATE,
+      block: BLOCK,
+    });
+    const bridge = new PluginBridge(native, () => {});
+    bridge.attach({ type: 'hostedAttach', key: 'k', shm: h.shm, slots: 1, slot: 0, ins: 0, outs: 2, latency: 0 });
+    const left = play(bridge, 'k', 2, [
+      [0, EV_ON, 69, 100],
+      [64, EV_OFF, 69, 0],
+    ]);
+    expect(Math.max(...left.subarray(65).map(Math.abs))).toBe(0);
+    bridge.detach('k');
+  });
+
+  it.skipIf(process.platform !== 'linux')('lv2: a note plays the plugin', async () => {
+    // (the system's lilv can't read a bundle whose path has a space in it: a copy where there's none)
+    const dir = mkdtempSync(join(tmpdir(), 'holo-lv2-'));
+    cpSync(join(plugins, 'holo-test.lv2'), join(dir, 'holo-test.lv2'), { recursive: true });
+    const h = await start();
+    try {
+      await h.call('load', {
+        slot: 0,
+        format: 'lv2',
+        path: join(dir, 'holo-test.lv2'),
+        uid: 'urn:holo-desk:test:synth',
+        rate: RATE,
+        block: BLOCK,
+      });
+    } catch (err) {
+      // no lilv on this computer: LV2 isn't offered, which is what the helper says
+      expect(String(err)).toMatch(/lilv/);
+      return;
+    }
+    const bridge = new PluginBridge(native, () => {});
+    bridge.attach({ type: 'hostedAttach', key: 'k', shm: h.shm, slots: 1, slot: 0, ins: 0, outs: 2, latency: 0 });
+    const left = play(bridge, 'k', 4, [[0, EV_ON, 69, 100]]);
+    expect(maxDiff(left, sine(69, left.length))).toBeLessThan(2e-6);
+    bridge.detach('k');
+  });
+
+  it("opens a plugin's window, takes clicks in it, follows its resize, and shows it", async () => {
+    const h = await start();
+    const hello = await h.call('hello');
+    if (!hello.windows) return; // no display here (CI gives Linux a virtual one)
+    await h.call('load', {
+      slot: 0,
+      format: 'clap',
+      path: join(plugins, 'holo-test.clap'),
+      uid: 'org.holo-desk.test.synth',
+      rate: RATE,
+      block: BLOCK,
+    });
+    await h.call('editor-open', { slot: 0, title: 'Test' });
+    const settle = () => new Promise((r) => setTimeout(r, 300));
+    await settle();
+    const first = await h.call('look', { slot: 0 });
+    expect([first.width, first.height]).toEqual([320, 200]);
+    expect(Buffer.from(first.jpeg, 'base64').subarray(0, 2)).toEqual(Buffer.from([0xff, 0xd8]));
+    // the second preset button, clicked as the agent clicks: the plugin's own state moves
+    await h.call('input', { slot: 0, kind: 'down', x: 110, y: 40, button: 0 });
+    await h.call('input', { slot: 0, kind: 'up', x: 110, y: 40, button: 0 });
+    let preset = 0;
+    for (let i = 0; i < 40 && preset === 0; i++) {
+      await settle();
+      const { params } = await h.call('params', { slot: 0 });
+      preset = params.find((p: { name: string }) => p.name === 'Preset').value;
+    }
+    expect(preset).toBeCloseTo(1 / 3, 5);
+    // "Load": the plugin asks for a bigger window (as an instrument does when a patch opens), and gets it
+    await h.call('input', { slot: 0, kind: 'down', x: 60, y: 110, button: 0 });
+    await h.call('input', { slot: 0, kind: 'up', x: 60, y: 110, button: 0 });
+    let size = [0, 0];
+    for (let i = 0; i < 40 && size[0] !== 480; i++) {
+      await settle();
+      const look = await h.call('look', { slot: 0 });
+      size = [look.width, look.height];
+    }
+    expect(size).toEqual([480, 300]);
+    await h.call('editor-close', { slot: 0 });
+  });
+
+  it.skipIf(process.platform !== 'darwin')(
+    "au: Apple's own units are found, an effect passes sound, an instrument plays",
+    async () => {
+      const lines = execFileSync(helperExe, ['scan', '--format', 'au', '--path', '*'], { encoding: 'utf8' })
+        .trim()
+        .split('\n')
+        .map((l) => JSON.parse(l))
+        .filter((m) => m.plugin)
+        .map((m) => m.plugin);
+      expect(lines.some((p) => p.uid === 'aufx:dely:appl')).toBe(true);
+      expect(lines.some((p) => p.uid === 'aumu:dls :appl')).toBe(true);
+      const h = await start();
+      await h.call('load', { slot: 0, format: 'au', path: '*', uid: 'aumu:dls :appl', rate: RATE, block: BLOCK });
+      const bridge = new PluginBridge(native, () => {});
+      bridge.attach({ type: 'hostedAttach', key: 'k', shm: h.shm, slots: 1, slot: 0, ins: 0, outs: 2, latency: 0 });
+      const left = play(bridge, 'k', 64, [[0, EV_ON, 60, 120]]);
+      expect(Math.max(...left.map(Math.abs))).toBeGreaterThan(1e-3);
+      bridge.detach('k');
+    },
+  );
+
+  it('times the round trip of a block', async () => {
+    const h = await start();
+    await h.call('load', {
+      slot: 0,
+      format: 'clap',
+      path: join(plugins, 'holo-test.clap'),
+      uid: 'org.holo-desk.test.synth',
+      rate: RATE,
+      block: BLOCK,
+    });
+    const bridge = new PluginBridge(native, () => {});
+    bridge.attach({ type: 'hostedAttach', key: 'k', shm: h.shm, slots: 1, slot: 0, ins: 0, outs: 2, latency: 0 });
+    const l = new Float32Array(BLOCK);
+    const r = new Float32Array(BLOCK);
+    const ev = new EventList();
+    const times: number[] = [];
+    for (let b = 0; b < 2000; b++) {
+      const t0 = performance.now();
+      bridge.start('k', BLOCK, ev, 0, null, null, false);
+      bridge.finish('k', [l, r], BLOCK, true);
+      times.push((performance.now() - t0) * 1000);
+    }
+    times.sort((a, b) => a - b);
+    const p50 = times[1000] as number;
+    const p99 = times[1980] as number;
+    console.log(`plugin round trip: median ${p50.toFixed(1)} µs, 99th percentile ${p99.toFixed(1)} µs`);
+    // generous: a shared CI machine (the target on a quiet one is under 50 µs at the 99th percentile)
+    expect(p50).toBeLessThan(1000);
+    bridge.detach('k');
+  });
+});

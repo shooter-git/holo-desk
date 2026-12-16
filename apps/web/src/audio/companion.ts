@@ -15,7 +15,10 @@ import {
   decodeMessage,
   encodeMessage,
   type FromCompanion,
+  type HostedInstanceSpec,
+  type HostedOp,
   type LiveRoutes,
+  type PluginHostInfo,
   privateHost,
   type ToCompanion,
 } from '@holo/engine/companion';
@@ -38,6 +41,8 @@ export interface CompanionSnapshot {
   matches: boolean | null;
   /** Something to tell (another tab took it, the device wouldn't open). */
   note: string | null;
+  /** This computer as a plugin host, when its Engine hosts installed plugins (null: an Engine from before them). */
+  host: PluginHostInfo | null;
   /** Looking for it by itself (a public site waits to be asked, as browsers then ask the user). */
   looking: boolean;
 }
@@ -58,6 +63,7 @@ class Companion {
     matches: null,
     note: null,
     looking: false,
+    host: null,
   };
   private ws: WebSocket | null = null;
   private exclusive = true;
@@ -73,6 +79,10 @@ class Companion {
   onmessage: ((msg: FromWorklet) => void) | null = null;
   /** Notes and controllers played on its MIDI devices: [slot, status, d1, d2, frame] each. */
   onmidi: ((events: number[]) => void) | null = null;
+  /** What it says of installed plugins: the ones on this computer, and how each one the song plays is doing. */
+  onhosted: ((msg: HostedFromEngine) => void) | null = null;
+  private asked = new Map<number, { resolve: (r: Record<string, unknown>) => void; reject: (e: Error) => void }>();
+  private nextAsk = 1;
   /**
    * Before it opens the sound device: the browser lets go of it first (WASAPI's exclusive mode can't
    * be had while any app, the browser included, has the device open).
@@ -215,6 +225,33 @@ class Companion {
   private tried = 0;
   private failing = 0;
 
+  /** The installed plugins the song plays on this computer (the Engine loads and lets go of them to match). */
+  setHosted(instances: HostedInstanceSpec[]): void {
+    this.send({ type: 'hosted', instances });
+  }
+
+  /** One thing for one installed plugin: its window, its parameters, its state. */
+  hosted(key: string, op: HostedOp, args?: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const id = this.nextAsk++;
+    return new Promise((resolve, reject) => {
+      this.asked.set(id, { resolve, reject });
+      this.send({ type: 'hostedCmd', id, key, op, ...(args ? { args } : {}) });
+      window.setTimeout(() => {
+        if (!this.asked.delete(id)) return;
+        reject(new Error('HO[LO] Engine didn’t answer'));
+      }, 60_000);
+    });
+  }
+
+  /** Look for plugins again (`all`: every file; `retry`: files set aside, by name). */
+  scanPlugins(opts: { all?: boolean; retry?: string[] } = {}): void {
+    this.send({ type: 'pluginScan', ...opts });
+  }
+
+  setPluginFolders(format: string, dirs: string[]): void {
+    this.send({ type: 'pluginFolders', format, dirs });
+  }
+
   private receive(msg: FromCompanion): void {
     switch (msg.type) {
       case 'hello':
@@ -225,6 +262,7 @@ class Companion {
           // an Engine from before the fingerprint says nothing of its engine: another one, then
           matches: msg.engine === STUDIO_ENGINE,
           note: null,
+          host: msg.caps?.plugins && msg.host ? msg.host : null,
         });
         void (this.beforeOpen?.() ?? Promise.resolve()).finally(() =>
           this.send({ type: 'open', exclusive: this.exclusive, floor: this.floor }),
@@ -255,6 +293,20 @@ class Companion {
       case 'replaced':
         this.set({ note: REPLACED });
         return;
+      case 'hostedReply': {
+        const w = this.asked.get(msg.id);
+        if (!w) return;
+        this.asked.delete(msg.id);
+        if (msg.ok) w.resolve(msg.result ?? {});
+        else w.reject(new Error(msg.error ?? 'HO[LO] Engine couldn’t do that'));
+        return;
+      }
+      case 'catalog':
+      case 'hostedStatus':
+      case 'hostedState':
+      case 'hostedEdits':
+        this.onhosted?.(msg);
+        return;
       default:
         this.onmessage?.(msg);
     }
@@ -279,5 +331,11 @@ async function mayLook(): Promise<boolean> {
     return true; // a browser that doesn't ask
   }
 }
+
+/** What HO[LO] Engine says of installed plugins. */
+export type HostedFromEngine = Extract<
+  FromCompanion,
+  { type: 'catalog' } | { type: 'hostedStatus' } | { type: 'hostedState' } | { type: 'hostedEdits' }
+>;
 
 export const companion = new Companion();

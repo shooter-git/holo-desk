@@ -84,6 +84,11 @@ export type InstrumentSpec =
   | { kind: 'sampler'; key: string; params?: Record<string, number> }
   | { kind: 'synth'; preset: string; params?: Record<string, number> }
   | { kind: 'drums' }
+  /**
+   * An installed plugin (VST3, CLAP, AU, LV2…) loaded by HO[LO] Engine under `key`; `channel` is the
+   * MIDI channel its notes go on (0-15). Silent in an engine without the plugin bridge.
+   */
+  | { kind: 'hosted'; key: string; channel?: number }
   | { kind: 'none' };
 
 export interface PluginSpec {

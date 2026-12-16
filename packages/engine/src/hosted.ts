@@ -1,0 +1,235 @@
+/**
+ * Installed plugins (VST3, CLAP, AU, LV2…), as the engine sees them. The plugins themselves run in
+ * HO[LO] Engine's helper processes (apps/companion/plugins); the engine that plays a track or bus
+ * with one only hands each block over through a bridge and takes the sound back, in the same block.
+ *
+ * Only an engine given a bridge (HO[LO] Engine's render thread) plays them: everywhere else (the
+ * browser, a worker rendering ahead, a render on the host) a hosted instrument is silent and a hosted
+ * insert passes its sound through, which is what a song plays where the plugin isn't (it plays the
+ * track's frozen render instead: `performed()`). One instance hears both the song and what's played
+ * live: a strip with one is played by the render thread (ahead.ts), never twinned or rendered ahead.
+ */
+import { EV_BEND, EV_CC, EV_OFF, EV_ON, EV_PRESSURE } from './protocol.ts';
+
+/** Where the song is, for plugins that keep time with it (an arpeggiator, a tempo-synced delay). */
+export interface HostedTransport {
+  playing: boolean;
+  recording: boolean;
+  /** Song frame at the block's start. */
+  frame: number;
+  /** Quarter notes a minute. */
+  tempo: number;
+  /** Song position in quarter notes, and where the bar it's in starts. */
+  ppq: number;
+  barPpq: number;
+  num: number;
+  den: number;
+  cycle: boolean;
+  cycleStart: number;
+  cycleEnd: number;
+}
+
+/** A block's notes and controllers, as the engine's event lists hold them (offset, kind, a, b). */
+export interface HostedEvents {
+  count: number;
+  readonly offset: Int32Array;
+  readonly kind: Uint8Array;
+  readonly a: Float32Array;
+  readonly b: Float32Array;
+}
+
+/** A parameter change in a block: the parameter's place in the plugin's list, normalized 0-1. */
+export interface HostedParamChange {
+  index: number;
+  value: number;
+  offset: number;
+}
+
+export interface HostedBridge {
+  /** Whether the plugin for this key is loaded and playing here. */
+  ready(key: string): boolean;
+  /** Frames it delays its sound by, as it reports now. */
+  latency(key: string): number;
+  /** The block's transport (once a block, before any plugin runs). */
+  setTransport(t: HostedTransport): void;
+  /**
+   * Hand one block over and start it: its events (an instrument's notes), parameter changes, and its
+   * input channels (an effect's: the strip's sound, then its side chain). `channel` is the MIDI channel
+   * notes go on (0-15). The plugin runs while the engine goes on with other strips.
+   */
+  start(
+    key: string,
+    n: number,
+    events: HostedEvents | null,
+    channel: number,
+    params: HostedParamChange[] | null,
+    inputs: (Float32Array | null)[] | null,
+    reset: boolean,
+  ): boolean;
+  /**
+   * Take its sound back into `outs` (the main pair first, then any more it has), added to what's there
+   * (`add`) or in its place. False when it didn't answer in time: the block is silence there.
+   */
+  finish(key: string, outs: Float32Array[], n: number, add: boolean): boolean;
+  /** It has nothing to play until something comes in (it may rest). */
+  sleeping(key: string): boolean;
+}
+
+/** HO[LO]'s MIDI controllers as the plugin bridge's events: kind, number, value 0-1 (bend -1..1). */
+export function hostedEvent(kind: number, a: number, b: number): { type: number; key: number; value: number } | null {
+  switch (kind) {
+    case EV_ON:
+      return { type: HP_EV_NOTE_ON, key: a, value: Math.max(1, Math.min(127, b)) / 127 };
+    case EV_OFF:
+      return { type: HP_EV_NOTE_OFF, key: a, value: 0 };
+    case EV_CC:
+      return { type: HP_EV_CC, key: a, value: Math.max(0, Math.min(127, b)) / 127 };
+    case EV_BEND:
+      return { type: HP_EV_BEND, key: 0, value: Math.max(-1, Math.min(1, a / 8192)) };
+    case EV_PRESSURE:
+      return { type: HP_EV_PRESSURE, key: 0, value: Math.max(0, Math.min(127, a)) / 127 };
+    default:
+      return null;
+  }
+}
+
+/** The helper protocol's event types (plugin_ipc.h). */
+export const HP_EV_NOTE_ON = 1;
+export const HP_EV_NOTE_OFF = 2;
+export const HP_EV_CC = 3;
+export const HP_EV_BEND = 4;
+export const HP_EV_PRESSURE = 5;
+export const HP_EV_POLY = 6;
+export const HP_EV_PROGRAM = 7;
+export const HP_EV_EXPRESSION = 8;
+export const HP_EV_MIDI = 9;
+export const HP_EV_ALL_OFF = 10;
+
+/** Every channel a hosted node may give back: its main pair and the rest (a multi-output instrument's). */
+export const HOSTED_MAX_OUT = 64;
+
+/** Whoever has the bridge (the engine): asked each block, so a bridge given later is used from then on. */
+export interface HostedHost {
+  hosted?: HostedBridge | null;
+}
+
+/**
+ * An installed plugin playing a track: its notes go to the plugin once a block, its sound comes back
+ * into the track's channels (the main pair), and into the buses its other outputs are routed to.
+ */
+export class HostedInstrument {
+  readonly key: string;
+  channel: number;
+  /** Its other outputs (pairs 1, 2…), filled each block for the buses they feed (empty: not used). */
+  extra: Float32Array[] = [];
+  private readonly host: HostedHost;
+  private started = false;
+  private fresh = true;
+  private pendingParams: HostedParamChange[] = [];
+
+  constructor(key: string, channel: number, host: HostedHost) {
+    this.key = key;
+    this.channel = channel;
+    this.host = host;
+  }
+
+  get latency(): number {
+    return this.host.hosted?.latency(this.key) ?? 0;
+  }
+
+  /** Whether it's playing here at all (loaded in this engine's helper). */
+  get here(): boolean {
+    return !!this.host.hosted?.ready(this.key);
+  }
+
+  /** It may rest: nothing comes out until something goes in (the plugin says so). */
+  get sleeping(): boolean {
+    return this.host.hosted?.sleeping(this.key) ?? true;
+  }
+
+  /** A lane's value (a parameter by its place in the plugin's list), heard from the next block. */
+  setParam(index: number, value: number): void {
+    this.pendingParams.push({ index, value: Math.max(0, Math.min(1, value)), offset: 0 });
+  }
+
+  /** Everything sounding stops (a jump, a stop, panic): the plugin is told to forget it. */
+  allNotesOff(): void {
+    this.fresh = true;
+  }
+
+  /** Hands the block's events over and starts the plugin on them (the engine waits for it later). */
+  start(events: HostedEvents, n: number): void {
+    const b = this.host.hosted;
+    this.started = false;
+    if (!b?.ready(this.key)) return;
+    const params = this.pendingParams.length ? this.pendingParams : null;
+    this.started = b.start(this.key, n, events, this.channel, params, null, this.fresh);
+    if (params) this.pendingParams = [];
+    this.fresh = false;
+  }
+
+  /** Its sound, added into the track's channels (silence where it isn't playing here). */
+  finish(l: Float32Array, r: Float32Array, n: number): void {
+    const b = this.host.hosted;
+    for (const e of this.extra) e.fill(0, 0, n);
+    if (!this.started || !b) return;
+    this.started = false;
+    b.finish(this.key, this.extra.length ? [l, r, ...this.extra] : [l, r], n, true);
+  }
+}
+
+/**
+ * An installed plugin on a track or bus (an insert): the strip's sound goes through it in place.
+ * Without a bridge (or before it's loaded), the sound passes through untouched.
+ */
+export class HostedEffect {
+  key = '';
+  gr = 0;
+  private readonly host: HostedHost;
+  private sideL: Float32Array | null = null;
+  private sideR: Float32Array | null = null;
+  private pendingParams: HostedParamChange[] = [];
+  private fresh = true;
+
+  constructor(host: HostedHost) {
+    this.host = host;
+  }
+
+  get latency(): number {
+    return this.host.hosted?.latency(this.key) ?? 0;
+  }
+
+  /** Which plugin instance it is (`settings.key`); its own settings are its state, kept by the plugin. */
+  setParams(params: Record<string, number>, settings?: Record<string, string>): void {
+    void params;
+    if (settings?.key) this.key = settings.key;
+  }
+
+  /** A lane: `id` is the parameter's place in the plugin's list. */
+  setParam(id: string, params: Record<string, number>): void {
+    const index = Number(id);
+    const value = params[id];
+    if (Number.isInteger(index) && index >= 0 && typeof value === 'number')
+      this.pendingParams.push({ index, value: Math.max(0, Math.min(1, value)), offset: 0 });
+  }
+
+  listen(l: Float32Array | null, r: Float32Array | null): void {
+    this.sideL = l;
+    this.sideR = r;
+  }
+
+  process(l: Float32Array, r: Float32Array, n: number): void {
+    const b = this.host.hosted;
+    if (!b || !this.key || !b.ready(this.key)) return;
+    const params = this.pendingParams.length ? this.pendingParams : null;
+    const inputs = this.sideL && this.sideR ? [l, r, this.sideL, this.sideR] : [l, r];
+    if (!b.start(this.key, n, null, 0, params, inputs, this.fresh)) return;
+    if (params) this.pendingParams = [];
+    this.fresh = false;
+    b.finish(this.key, [l, r], n, false);
+  }
+
+  reset(): void {
+    this.fresh = true;
+  }
+}

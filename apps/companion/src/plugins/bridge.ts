@@ -1,0 +1,270 @@
+/**
+ * The render thread's side of installed plugins: each block, an instance's events go into its
+ * helper's shared memory, the helper is kicked and the engine goes on; where the track mixes, the
+ * bridge waits for the helper (a few tens of microseconds, usually) and copies the sound back. No
+ * buffer between them: a plugin is heard in the same block as HO[LO]'s own instruments.
+ *
+ * A helper that's late (the plugin took longer than the device's period) leaves that block silent
+ * there, and is never written to again until it has finished (whatever it was given waits); one late
+ * for long is reported to the main thread, which takes it as hung (hub.ts).
+ */
+import type { HostedBridge, HostedEvents, HostedParamChange, HostedTransport } from '@holo/engine';
+import { hostedEvent } from '@holo/engine';
+import type { Native } from '../native.ts';
+import { HelperMemory, HP, helperBytes, type TransportIn } from './layout.ts';
+
+/** How an instance is placed: the helper's memory and its slot there (main thread → render thread). */
+export interface HostedAttach {
+  type: 'hostedAttach';
+  key: string;
+  shm: string;
+  slots: number;
+  slot: number;
+  /** Channels in (an effect's main pair, then its side chain) and out (pairs: main first). */
+  ins: number;
+  outs: number;
+  latency: number;
+  offline?: boolean;
+}
+
+interface Helper {
+  id: number;
+  mem: HelperMemory;
+  shm: string;
+  /** The block it was last kicked for, and whether it has finished it. */
+  go: number;
+  busy: boolean;
+  keys: number;
+}
+
+interface Placed {
+  helper: Helper;
+  slot: number;
+  ins: number;
+  outs: number;
+  latency: number;
+  /** Blocks in a row it didn't answer in time. */
+  late: number;
+  /** Started this block and not yet taken back. */
+  pending: boolean;
+  sleep: boolean;
+  offline: boolean;
+  /** Events and changes that couldn't go in yet (the helper was still busy): they go with the next block. */
+  carry: { type: number; key: number; value: number; channel: number }[];
+  carryParams: HostedParamChange[];
+}
+
+export type BridgeReport =
+  | { type: 'hostedLate'; key: string; blocks: number }
+  | { type: 'hostedEdits'; key: string; edits: number[] };
+
+export class PluginBridge implements HostedBridge {
+  private readonly native: Native;
+  private readonly report: (msg: BridgeReport) => void;
+  private readonly helpers = new Map<string, Helper>();
+  private readonly placed = new Map<string, Placed>();
+  private transportIn: TransportIn = {
+    tempo: 120,
+    ppq: 0,
+    barPpq: 0,
+    frame: 0,
+    cycleStart: 0,
+    cycleEnd: 0,
+    num: 4,
+    den: 4,
+    flags: 0,
+  };
+  /** How long a block may wait for a helper, µs (most of the device's period). */
+  budgetUs = 2500;
+  /** Blocks in a row late before the main thread hears it's hung (about two seconds of them). */
+  lateLimit = 750;
+
+  constructor(native: Native, report: (msg: BridgeReport) => void) {
+    this.native = native;
+    this.report = report;
+  }
+
+  attach(a: HostedAttach): void {
+    this.detach(a.key);
+    let h = this.helpers.get(a.shm);
+    if (!h) {
+      const id = this.native.pluginAttach(a.shm, helperBytes(a.slots));
+      h = {
+        id,
+        mem: new HelperMemory(this.native.pluginBuffer(id), a.slots),
+        shm: a.shm,
+        go: 0,
+        busy: false,
+        keys: 0,
+      };
+      this.helpers.set(a.shm, h);
+    }
+    h.keys++;
+    this.placed.set(a.key, {
+      helper: h,
+      slot: a.slot,
+      ins: Math.min(HP.MAX_IN, a.ins),
+      outs: Math.min(HP.MAX_OUT, Math.max(2, a.outs)),
+      latency: a.latency,
+      late: 0,
+      pending: false,
+      sleep: false,
+      offline: a.offline === true,
+      carry: [],
+      carryParams: [],
+    });
+  }
+
+  /** The instance is gone (unloaded, or its helper ended): its memory is let go with the helper's last one. */
+  detach(key: string): void {
+    const p = this.placed.get(key);
+    if (!p) return;
+    this.placed.delete(key);
+    const h = p.helper;
+    if (--h.keys <= 0) {
+      this.helpers.delete(h.shm);
+      // (nothing may read the memory after this: every view of it goes with the helper object)
+      this.native.pluginDetach(h.id);
+    }
+  }
+
+  /** A helper ended: every instance in it goes, at once. */
+  helperGone(shm: string): void {
+    for (const [key, p] of [...this.placed]) if (p.helper.shm === shm) this.detach(key);
+  }
+
+  setLatency(key: string, frames: number): void {
+    const p = this.placed.get(key);
+    if (p) p.latency = frames;
+  }
+
+  keys(): string[] {
+    return [...this.placed.keys()];
+  }
+
+  // ---- HostedBridge ----
+
+  ready(key: string): boolean {
+    return this.placed.has(key);
+  }
+
+  latency(key: string): number {
+    return this.placed.get(key)?.latency ?? 0;
+  }
+
+  sleeping(key: string): boolean {
+    return this.placed.get(key)?.sleep ?? true;
+  }
+
+  setTransport(t: HostedTransport): void {
+    const tr = this.transportIn;
+    tr.tempo = t.tempo;
+    tr.ppq = t.ppq;
+    tr.barPpq = t.barPpq;
+    tr.frame = t.frame;
+    tr.cycleStart = t.cycleStart;
+    tr.cycleEnd = t.cycleEnd;
+    tr.num = t.num;
+    tr.den = t.den;
+    tr.flags =
+      HP.TR_TEMPO | (t.playing ? HP.TR_PLAYING : 0) | (t.recording ? HP.TR_RECORDING : 0) | (t.cycle ? HP.TR_CYCLE : 0);
+  }
+
+  /** Waits for the helper's last block (it must be done before its memory is written again). */
+  private settle(h: Helper, us: number): boolean {
+    if (!h.busy) return true;
+    if (this.native.pluginWait(h.id, h.go, us) === 1) {
+      h.busy = false;
+      return true;
+    }
+    return false;
+  }
+
+  start(
+    key: string,
+    n: number,
+    events: HostedEvents | null,
+    channel: number,
+    params: HostedParamChange[] | null,
+    inputs: (Float32Array | null)[] | null,
+    reset: boolean,
+  ): boolean {
+    const p = this.placed.get(key);
+    if (!p) return false;
+    const h = p.helper;
+    // still busy with an earlier block (late): this one waits for it, a little
+    if (!this.settle(h, p.offline ? 60e6 : 200)) {
+      this.keep(p, events, channel, params);
+      p.pending = false;
+      return false;
+    }
+    const mem = h.mem;
+    const slot = p.slot;
+    const nIn = inputs ? Math.min(p.ins || inputs.length, inputs.length, HP.MAX_IN) : 0;
+    mem.begin(slot, n, (reset ? HP.RUN_RESET : 0) | (p.offline ? HP.RUN_OFFLINE : 0), nIn, p.outs);
+    mem.transport(slot, this.transportIn);
+    for (const c of p.carry) mem.event(slot, 0, c.type, c.channel, c.key, c.value);
+    p.carry.length = 0;
+    for (const c of p.carryParams) mem.param(slot, 0, c.index, c.value);
+    p.carryParams.length = 0;
+    if (events) {
+      for (let i = 0; i < events.count; i++) {
+        const e = hostedEvent(events.kind[i] as number, events.a[i] as number, events.b[i] as number);
+        if (!e) continue;
+        const off = Math.max(0, Math.min(n - 1, events.offset[i] as number));
+        mem.event(slot, off, e.type, channel, e.key, e.value);
+      }
+    }
+    if (params) for (const c of params) mem.param(slot, Math.max(0, Math.min(n - 1, c.offset)), c.index, c.value);
+    if (inputs)
+      for (let k = 0; k < nIn; k++) {
+        const src = inputs[k];
+        const dst = mem.input(slot, k);
+        if (src) dst.set(src.subarray(0, n));
+        else dst.fill(0, 0, n);
+      }
+    mem.setJobs([slot]);
+    h.go = this.native.pluginKick(h.id);
+    h.busy = true;
+    p.pending = true;
+    return true;
+  }
+
+  /** What couldn't go in this block, kept for the next (note-offs are never dropped). */
+  private keep(p: Placed, events: HostedEvents | null, channel: number, params: HostedParamChange[] | null): void {
+    if (events)
+      for (let i = 0; i < events.count && p.carry.length < 256; i++) {
+        const e = hostedEvent(events.kind[i] as number, events.a[i] as number, events.b[i] as number);
+        if (e) p.carry.push({ ...e, channel });
+      }
+    if (params) for (const c of params) if (p.carryParams.length < 256) p.carryParams.push(c);
+  }
+
+  finish(key: string, outs: Float32Array[], n: number, add: boolean): boolean {
+    const p = this.placed.get(key);
+    if (!p?.pending) return false;
+    p.pending = false;
+    const h = p.helper;
+    if (!this.settle(h, p.offline ? 60e6 : this.budgetUs)) {
+      if (++p.late === this.lateLimit) this.report({ type: 'hostedLate', key, blocks: p.late });
+      return false;
+    }
+    p.late = 0;
+    const mem = h.mem;
+    const slot = p.slot;
+    p.sleep = mem.sleep(slot);
+    const latency = mem.latency(slot);
+    if (latency !== p.latency) p.latency = latency;
+    if (mem.status(slot) === HP.ST_SILENT) return false;
+    const count = Math.min(outs.length, p.outs);
+    for (let k = 0; k < count; k++) {
+      const src = mem.output(slot, k);
+      const dst = outs[k] as Float32Array;
+      if (add) for (let i = 0; i < n; i++) dst[i] = (dst[i] as number) + (src[i] as number);
+      else dst.set(src.subarray(0, n));
+    }
+    const edits = mem.outParams(slot);
+    if (edits.length) this.report({ type: 'hostedEdits', key, edits });
+    return true;
+  }
+}

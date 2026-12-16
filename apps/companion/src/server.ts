@@ -4,6 +4,7 @@
  * answers back. One studio at a time: the newest one to connect has the sound.
  */
 import { createServer, type IncomingMessage } from 'node:http';
+import { dirname } from 'node:path';
 import { MessageChannel, type Worker } from 'node:worker_threads';
 import {
   COMPANION_PORT,
@@ -16,6 +17,9 @@ import {
 import { type WebSocket, WebSocketServer } from 'ws';
 import { AheadRelay, aheadThreads } from './ahead.ts';
 import { memoryPath } from './memory.ts';
+import type { BridgeReport } from './plugins/bridge.ts';
+import { catalogPath, PluginCatalog } from './plugins/catalog.ts';
+import { hostInfo, type Isolation, PluginHub, type ToBridge } from './plugins/hub.ts';
 import type { RenderData } from './render.ts';
 import type { ToRenderer } from './renderer.ts';
 
@@ -33,6 +37,18 @@ export interface Options {
   threads: number | null;
   /** The fingerprint of the engine it carries (liveSource), told to every studio that connects. */
   engine: string;
+  /** Installed plugins: hosted unless turned off (--no-plugins). */
+  plugins: boolean;
+  /** How plugins are kept apart: each in a process of its own (the default), a vendor's together, or all together. */
+  isolation: Isolation;
+  /** This computer's name as a plugin host (its own name unless given). */
+  name: string;
+}
+
+/** The plugin helper: where it is, and the formats it hosts. */
+export interface PluginHelper {
+  exe: string;
+  formats: string[];
 }
 
 /** The threads HO[LO] Engine starts: the one that renders for the device, and those that render ahead. */
@@ -49,6 +65,9 @@ export function parseArgs(argv: string[]): Options | 'help' | 'version' {
     origins: (process.env.HOLO_ENGINE_ORIGINS ?? '').split(',').filter(Boolean),
     threads: process.env.HOLO_ENGINE_THREADS ? Number(process.env.HOLO_ENGINE_THREADS) : null,
     engine: '',
+    plugins: process.env.HOLO_ENGINE_PLUGINS !== '0',
+    isolation: isolationOf(process.env.HOLO_ENGINE_ISOLATION),
+    name: process.env.HOLO_ENGINE_NAME ?? '',
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] as string;
@@ -59,9 +78,16 @@ export function parseArgs(argv: string[]): Options | 'help' | 'version' {
     else if (a === '--port') o.port = Number(argv[++i]);
     else if (a === '--origin') o.origins.push(String(argv[++i]));
     else if (a === '--threads') o.threads = Number(argv[++i]);
+    else if (a === '--no-plugins') o.plugins = false;
+    else if (a === '--isolation') o.isolation = isolationOf(argv[++i]);
+    else if (a === '--name') o.name = String(argv[++i] ?? '');
   }
   if (o.threads !== null && !(o.threads >= 0)) o.threads = null;
   return o;
+}
+
+function isolationOf(v: string | undefined): Isolation {
+  return v === 'vendor' || v === 'together' ? v : 'each';
 }
 
 export const HELP = `HO[LO] Engine ${VERSION}: HO[LO] Desk's sound and MIDI, native, on the device you play on.
@@ -74,6 +100,10 @@ Start it, then open HO[LO] Desk in the browser: the studio finds it by itself an
   --threads <n>   render the song ahead on n more threads (0: one thread plays it all; the cores but
                   two, at most six, unless said)
   --null-audio    no sound device (testing)
+  --name <name>   this computer's name as a plugin host (its own name unless given)
+  --isolation <how>  installed plugins: each in a process of its own (each, the default), a vendor's
+                  together (vendor), or all in one (together)
+  --no-plugins    don't host installed plugins
 `;
 
 /** A studio served from this computer, the local network or a tailnet comes in as it is; others must be named. */
@@ -87,14 +117,15 @@ export function originAllowed(origin: string | undefined, extra: readonly string
   }
 }
 
-type FromRenderer = FromCompanion | { type: 'log'; line: string };
+type FromRenderer = FromCompanion | { type: 'log'; line: string } | BridgeReport;
 
 export function run(
   o: Options,
   addon: string,
   threads: Threads,
   log: (line: string) => void = (line) => console.log(line),
-): Promise<{ close(): Promise<void>; port: number }> {
+  helper: PluginHelper | null = null,
+): Promise<{ close(): Promise<void>; port: number; hub: PluginHub | null }> {
   const doorbell = new SharedArrayBuffer(4);
   const bell = new Int32Array(doorbell);
   const channel = new MessageChannel();
@@ -125,7 +156,8 @@ export function run(
     Atomics.notify(bell, 0);
   };
 
-  const toStudio = (msg: FromCompanion) => {
+  const toStudio = (msg: FromCompanion, transfer?: ArrayBuffer[]) => {
+    void transfer;
     if (client && client.readyState === client.OPEN) client.send(encodeMessage(msg));
   };
   const ahead = aheadThreads(o.threads);
@@ -139,9 +171,40 @@ export function run(
       : 'Songs play on the render thread alone',
   );
 
+  // installed plugins: the hub on this thread, the bridge on the render thread
+  const settingsDir = o.nullAudio ? null : dirname(memoryPath());
+  let hub: PluginHub | null = null;
+  if (o.plugins && helper) {
+    const catalog = new PluginCatalog({
+      exe: helper.exe,
+      file: settingsDir ? catalogPath(settingsDir) : null,
+      log,
+    });
+    hub = new PluginHub({
+      exe: helper.exe,
+      catalog,
+      host: hostInfo(settingsDir, o.name),
+      post: (msg, transfer) => toStudio(msg, transfer),
+      toBridge: (msg: ToBridge) => toRenderer(msg),
+      log,
+      isolation: o.isolation,
+      settingsDir,
+      windows: true,
+      formats: helper.formats,
+    });
+    void hub.scan().then(() => {
+      const n = catalog.plugins().length;
+      log(`Installed plugins: ${n} found${catalog.blocked().length ? `, ${catalog.blocked().length} set aside` : ''}`);
+    });
+  }
+
   channel.port1.on('message', (msg: FromRenderer) => {
     if (msg.type === 'log') return log(msg.line);
-    if (msg.type === 'device') relay.rate = msg.device.rate;
+    if (msg.type === 'hostedLate' || msg.type === 'hostedEdits') return hub?.fromBridge(msg);
+    if (msg.type === 'device') {
+      relay.rate = msg.device.rate;
+      void hub?.setRate(msg.device.rate);
+    }
     toStudio(msg);
   });
 
@@ -170,6 +233,7 @@ export function run(
           platform: process.platform,
           arch: process.arch,
           engine: o.engine,
+          ...(hub ? { host: hostOf(hub), caps: { plugins: true } } : {}),
         } satisfies FromCompanion),
       );
       ws.on('message', (data: ArrayBuffer, binary: boolean) => {
@@ -191,7 +255,14 @@ export function run(
           }
           client = ws;
           log(`Studio connected${origin ? ` (${origin})` : ''}`);
+          hub?.studioBack();
+          if (hub) toStudio(hub.catalogMessage());
         }
+        // installed plugins: this thread's business, not the engine's
+        if (msg.type === 'hosted') return hub?.sync(msg.instances);
+        if (msg.type === 'hostedCmd') return void hub?.command(msg.id, msg.key, msg.op, msg.args);
+        if (msg.type === 'pluginScan') return void hub?.scan({ all: msg.all, retry: msg.retry });
+        if (msg.type === 'pluginFolders') return hub?.setFolders(msg.format, msg.dirs);
         relay.receive(msg, [data]);
       });
       ws.on('close', () => {
@@ -199,6 +270,7 @@ export function run(
         client = null;
         log('Studio gone: the sound device and MIDI are free again');
         relay.receive({ type: 'close' });
+        hub?.studioGone();
       });
     });
   });
@@ -211,13 +283,20 @@ export function run(
       log(`HO[LO] Engine ${VERSION} is waiting for the studio on 127.0.0.1:${port}: open HO[LO] Desk in the browser.`);
       resolve({
         port,
+        hub,
         close: async () => {
           for (const ws of wss.clients) ws.terminate();
           await new Promise<void>((r) => http.close(() => r()));
+          await hub?.close();
           await relay.close();
           await worker.terminate();
         },
       });
     });
   });
+}
+
+function hostOf(hub: PluginHub) {
+  const m = hub.catalogMessage();
+  return m.type === 'catalog' ? m.host : undefined;
 }

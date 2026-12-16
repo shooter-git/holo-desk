@@ -36,6 +36,8 @@ import {
 } from '@holo/engine/companion';
 import type { DeviceMemory } from './memory.ts';
 import type { Native, OpenedDevice } from './native.ts';
+import type { PluginBridge } from './plugins/bridge.ts';
+import type { ToBridge } from './plugins/hub.ts';
 
 const BLOCK = 128;
 /**
@@ -57,8 +59,8 @@ export type Post = (msg: FromCompanion, transfer?: ArrayBuffer[]) => void;
 /** Something to wait on for a moment (the render thread has no event loop to sleep in). */
 const PAUSE = new Int32Array(new SharedArrayBuffer(4));
 
-/** Internal: the studio that had the companion has gone. */
-export type ToRenderer = ToCompanion | { type: 'close' };
+/** Internal: the studio that had the companion has gone; installed plugins placed or let go (hub.ts). */
+export type ToRenderer = ToCompanion | { type: 'close' } | ToBridge;
 
 export interface RendererOptions {
   /** The null backend (no sound device): for tests and for computers without one. */
@@ -68,6 +70,8 @@ export interface RendererOptions {
   /** What each device needed last time (none: nothing is remembered). */
   memory?: DeviceMemory;
   log?: (line: string) => void;
+  /** Installed plugins' bridge to their helpers (none: they're silent). */
+  bridge?: PluginBridge;
 }
 
 /** The next depth up: twice the shortest period, then four times. */
@@ -157,6 +161,24 @@ export class Renderer {
 
   private handle(msg: ToRenderer): void {
     switch (msg.type) {
+      case 'hostedAttach':
+        this.opts.bridge?.attach(msg);
+        return;
+      case 'hostedDetach':
+        this.opts.bridge?.detach(msg.key);
+        return;
+      case 'hostedHelperGone':
+        this.opts.bridge?.helperGone(msg.shm);
+        return;
+      case 'hostedLatency':
+        this.opts.bridge?.setLatency(msg.key, msg.latency);
+        return;
+      // (the main thread's: never sent here)
+      case 'hosted':
+      case 'hostedCmd':
+      case 'pluginScan':
+      case 'pluginFolders':
+        return;
       case 'open': {
         const floor: Depth = msg.floor === 2 || msg.floor === 4 ? msg.floor : 1;
         const changed = floor !== this.floor;
@@ -500,6 +522,9 @@ export class Renderer {
     this.depth = device.depth;
     if (!this.core || this.core.sr !== device.rate) this.newCore(device.rate);
     if (this.core) this.core.budgetFrames = device.period;
+    // a plugin may take most of a period for its block, never more
+    if (this.opts.bridge)
+      this.opts.bridge.budgetUs = Math.max(500, Math.min(20000, ((device.period / device.rate) * 1e6 * 0.8) | 0));
     this.device = device;
     this.ringBase = this.rendered;
     this.openedAt = this.native.now();
@@ -624,6 +649,7 @@ export class Renderer {
     });
     core.clock = () => performance.now();
     core.fineClock = true;
+    core.hosted = this.opts.bridge ?? null;
     // (playing live: a strip with nothing to play rests, and the song fades where it stops or jumps)
     core.rest = true;
     core.transportFades = true;

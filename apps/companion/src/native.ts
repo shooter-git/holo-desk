@@ -59,6 +59,15 @@ export interface Native {
   midiScan(): NativePort[];
   /** Fills `out` with [slot, status | d1 << 8 | d2 << 16, arrived µs] per message; returns how many. */
   midiRead(out: Float64Array): number;
+  /** A plugin helper's shared memory, mapped (plugins/layout.ts); returns its handle. Throws when it can't. */
+  pluginAttach(name: string, bytes: number): number;
+  /** That memory as an ArrayBuffer: valid until pluginDetach (never touch it after). */
+  pluginBuffer(id: number): ArrayBuffer;
+  pluginDetach(id: number): void;
+  /** Runs the jobs written: returns the block's number, for pluginWait. */
+  pluginKick(id: number): number;
+  /** 1 once the helper has run block `go`, 0 when `us` microseconds passed first. */
+  pluginWait(id: number, go: number, us: number): number;
 }
 
 /** Loads the native piece from a .node file (Node-API: the same file for every Node version). */
@@ -71,4 +80,16 @@ export function loadNative(path: string): Native {
 /** Where `pnpm companion:build` puts the native piece for this computer. */
 export function nativeName(platform: string = process.platform, arch: string = process.arch): string {
   return `holo_native-${platform}-${arch}.node`;
+}
+
+/** Where `pnpm engine:build` puts the plugin helper for this computer. */
+export function helperName(platform: string = process.platform, arch: string = process.arch): string {
+  return `holo-plugins-${platform}-${arch}${platform === 'win32' ? '.exe' : ''}`;
+}
+
+/** The plugin formats the helper hosts on each system. */
+export function helperFormats(platform: string = process.platform): string[] {
+  if (platform === 'darwin') return ['vst3', 'clap', 'au'];
+  if (platform === 'linux') return ['vst3', 'clap', 'lv2'];
+  return ['vst3', 'clap'];
 }

@@ -20,6 +20,7 @@ import { FM_PRESETS, FmSynth } from './fm.ts';
 import { FM6_PRESETS, Fm6Synth } from './fm6.ts';
 import { createEffect, type Effect, type Host } from './fx.ts';
 import { GlassLineVoice, GlassVoice } from './glass.ts';
+import { type HostedBridge, HostedInstrument, type HostedTransport } from './hosted.ts';
 import type { Instrument } from './instrument.ts';
 import { ElectricKeys, KEYS_PRESETS } from './keys.ts';
 import { DrumMachine, MACHINE_PRESETS } from './machine.ts';
@@ -218,6 +219,8 @@ interface Lane {
   mute: boolean;
   insert: Insert | null;
   id: string;
+  /** A hosted instrument's parameter (`inst:<index>`): its place in the plugin's list, else -1. */
+  inst: number;
   /** A hand has the control (a `touch`): the setting as set is heard, not the lane. */
   touched: boolean;
   /** Let go as the song plays: frames left of the glide from the hand's value back to the lane's, and that value. */
@@ -576,6 +579,7 @@ class Strip {
         mute: a.param === 'mute',
         insert: fx ? (this.inserts.find((x) => x.id === fx[1]) ?? null) : null,
         id: fx?.[2] ?? '',
+        inst: a.param.startsWith('inst:') ? Number(a.param.slice(5)) : -1,
         touched: this.held.has(a.param),
         glide: 0,
         glideFrom: 0,
@@ -689,7 +693,10 @@ class Strip {
       let v = laneAt(lane.points, late, lane.stepped, lane.smooth);
       if (lane.glide > 0) v = lane.glideFrom + (v - lane.glideFrom) * (1 - lane.glide / (GLIDE_SECONDS * this.sr));
       if (lane.mute) this.autoMute = v >= 0.5;
-      else if (v !== lane.last) {
+      else if (v !== lane.last && lane.inst >= 0) {
+        this.instParam(lane.inst, v);
+        moved = true;
+      } else if (v !== lane.last) {
         const ins = lane.insert;
         if (ins && lane.id) {
           if (!ins.owned) {
@@ -797,6 +804,18 @@ class Strip {
       }
       out[i] = s.lastGain;
     }
+  }
+
+  /** An installed plugin's parameter on its instrument (a track's): see TrackNode. */
+  protected instParam(index: number, value: number): void {
+    void index;
+    void value;
+  }
+
+  /** Whether an installed plugin is among its inserts (it never rests: the plugin rings on its own). */
+  get hostedInserts(): boolean {
+    for (const ins of this.inserts) if (ins.type === 'hosted') return true;
+    return false;
   }
 
   /** Frames the strip's plugins delay its sound by. */
@@ -1086,6 +1105,10 @@ class TrackNode extends Strip {
   /** What each instrument was made from (a synth whose knobs move is told, not made again). */
   instSpecs: InstrumentSpec[] = [];
   instruments: (Instrument | null)[] = [];
+  /** An installed plugin playing the track (in place of its instruments), and whether its block has started. */
+  hosted: HostedInstrument | null = null;
+  hostedStarted = false;
+  hostedList: EventList | null = null;
   midiFx: MidiFxSlot[] = [];
   seq: Float64Array<ArrayBufferLike> = new Float64Array(0);
   cursor = 0;
@@ -1106,6 +1129,15 @@ class TrackNode extends Strip {
 
   forgetHeld(): void {
     for (const keys of this.seqHeld) keys?.clear();
+  }
+
+  protected override instParam(index: number, value: number): void {
+    this.hosted?.setParam(index, value);
+  }
+
+  /** Its instrument's delay (an installed plugin may report one) and its plugins'. */
+  override latency(): number {
+    return super.latency() + (this.hosted?.latency ?? 0);
   }
 }
 
@@ -1142,6 +1174,8 @@ interface Split {
 }
 
 export class EngineCore implements Host {
+  /** Installed plugins' bridge: HO[LO] Engine's render thread sets it; null elsewhere (they're silent there). */
+  hosted: HostedBridge | null = null;
   readonly sr: number;
   lowLatency = false;
   /**
@@ -1688,6 +1722,7 @@ export class EngineCore implements Host {
         this.endTail();
         for (const t of this.trackOrder) {
           for (const inst of t.instruments) inst?.allNotesOff(true);
+          t.hosted?.allNotesOff();
           for (const m of t.midiFx) m.fx.reset();
           t.forgetHeld();
         }
@@ -1957,6 +1992,22 @@ export class EngineCore implements Host {
   }
 
   private buildInstruments(node: TrackNode, spec: TrackSpec, force: boolean): void {
+    // an installed plugin: one instance in the helper, whichever engine plays the track (ahead.ts
+    // has the render thread play it); its node here is a handle on it
+    if (spec.instrument.kind === 'hosted') {
+      const { key, channel } = spec.instrument;
+      for (const i of node.instruments) i?.allNotesOff(false);
+      node.instruments = [];
+      node.instSpecs = [spec.instrument];
+      node.instKey = JSON.stringify([spec.instrument]);
+      if (node.hosted?.key !== key) node.hosted = new HostedInstrument(key, channel ?? 0, this);
+      else node.hosted.channel = channel ?? 0;
+      return;
+    }
+    if (node.hosted) {
+      node.hosted.allNotesOff();
+      node.hosted = null;
+    }
     const key = JSON.stringify([spec.instrument, spec.articulations]);
     if (!force && key === node.instKey && node.instruments.every((x) => x !== null)) return;
     const specs = [spec.instrument, ...spec.articulations];
@@ -2981,8 +3032,8 @@ export class EngineCore implements Host {
     }
   }
 
-  private renderTrack(t: TrackNode, n: number, input: Float32Array[] | undefined, song = true): void {
-    t.clear(n);
+  /** A track's notes through its MIDI effects: the list its instruments play this block. */
+  private midiThrough(t: TrackNode, n: number, song: boolean): EventList {
     let list = t.events;
     let spare = t.work;
     for (const slot of t.midiFx) {
@@ -2993,6 +3044,70 @@ export class EngineCore implements Host {
       list = spare;
       spare = tmp;
     }
+    return list;
+  }
+
+  /**
+   * Installed plugins playing tracks start their block before any strip plays (each in its own
+   * process, beside this thread), and are waited for only where their track mixes. So their time
+   * overlaps HO[LO]'s own instruments' instead of adding to it.
+   */
+  private startHosted(n: number, ownedOnly: boolean): void {
+    const b = this.hosted;
+    if (!b) return;
+    b.setTransport(this.hostedTransport());
+    for (const t of this.trackOrder) {
+      const h = t.hosted;
+      if (!h || (ownedOnly && t.role !== ROLE_OWN) || !h.here) continue;
+      const list = this.midiThrough(t, n, true);
+      h.start(list, n);
+      t.hostedStarted = true;
+      t.hostedList = list;
+    }
+  }
+
+  /** Where the song is, as plugins see it. */
+  private hostedTransport(): HostedTransport {
+    const tick = this.tickAt(Math.max(0, this.pos));
+    const at = this.meterIndexAt(tick);
+    const m = this.meterSpans[at];
+    const beatTicks = m?.beatTicks ?? this.beatTicks;
+    const barTicks = m?.barTicks ?? this.barTicks;
+    const ppq = tick / this.ppq;
+    const bar = this.barAt();
+    const barBeats = barTicks / this.ppq;
+    const loop = this.loopRange();
+    return {
+      playing: this.playing,
+      recording: this.recording,
+      frame: Math.max(0, this.pos),
+      tempo: 60 / this.beatSeconds(),
+      ppq,
+      barPpq: ppq - (bar - Math.floor(bar)) * barBeats,
+      num: Math.max(1, Math.round(barTicks / beatTicks)),
+      den: Math.max(1, Math.round((4 * this.ppq) / beatTicks)),
+      cycle: loop !== null,
+      cycleStart: loop ? this.tickAt(loop.start) / this.ppq : 0,
+      cycleEnd: loop ? this.tickAt(loop.end) / this.ppq : 0,
+    };
+  }
+
+  private meterIndexAt(tick: number): number {
+    let at = 0;
+    while (at + 1 < this.meterSpans.length && (this.meterSpans[at + 1] as MeterSpan).tick <= tick) at++;
+    return at;
+  }
+
+  private renderTrack(t: TrackNode, n: number, input: Float32Array[] | undefined, song = true): void {
+    t.clear(n);
+    if (t.hosted) {
+      // started before the strips played (startHosted), or now: a twin, a block without the pre-pass
+      if (!t.hostedStarted && song) t.hosted.start(this.midiThrough(t, n, song), n);
+      t.hostedStarted = false;
+      t.hostedList = null;
+      t.hosted.finish(t.l, t.r, n);
+    }
+    const list = t.hosted ? t.events : this.midiThrough(t, n, song);
     let at = 0;
     const insts = t.instruments;
     for (let e = 0; e <= list.count; e++) {
@@ -3225,6 +3340,7 @@ export class EngineCore implements Host {
    * (Asked before it plays: playing empties its events.)
    */
   private trackBusy(t: TrackNode): boolean {
+    if ((t.hosted?.here && !t.hosted.sleeping) || t.hostedInserts) return true;
     if (t.events.count > 0 || t.input || t.capture || t.audition || t.auditionOld || t.auditionWaiting) return true;
     if (this.tailLeft > 0 && (t.tailClips || t.tailVoices.length)) return true;
     for (const inst of t.instruments) if (inst && inst.active > 0) return true;
@@ -3251,7 +3367,7 @@ export class EngineCore implements Host {
 
   /** Whether a bus rests this block: nothing sent to it, and silent for `hold` blocks. */
   private busRests(b: Strip, n: number, hold: number): boolean {
-    if (this.tick - b.heard < hold) return false;
+    if (this.tick - b.heard < hold || b.hostedInserts) return false;
     if (b.fed(n)) {
       b.heard = this.tick;
       return false;
@@ -3565,6 +3681,7 @@ export class EngineCore implements Host {
     const t = s instanceof TrackNode ? s : null;
     if (was === ROLE_OWN && t) {
       for (const inst of t.instruments) inst?.allNotesOff(true);
+      t.hosted?.allNotesOff();
       t.forgetHeld();
       if (t.part) t.part.voices = [];
     }
@@ -3610,6 +3727,7 @@ export class EngineCore implements Host {
     const hold = Math.round((TWIN_HOLD_SECONDS * this.sr) / n);
     const rest = this.rest;
     const clock = live ? null : this.clock;
+    this.startHosted(n, true);
     for (const t of this.trackOrder) {
       const t0 = clock ? clock() : 0;
       if (t.role === ROLE_OWN) {
@@ -4064,6 +4182,7 @@ export class EngineCore implements Host {
     for (const t of this.trackOrder) if (t.lanes.length && t.automate(at)) t.heard = this.tick;
     for (const b of this.buses) if (b.lanes.length && b.automate(at)) b.heard = this.tick;
     if (this.master.lanes.length) this.master.automate(at);
+    this.startHosted(n, false);
     for (const t of this.trackOrder) {
       if (hold && this.trackRests(t, hold)) {
         this.restStrip(t);

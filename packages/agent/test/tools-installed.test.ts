@@ -162,4 +162,17 @@ describe('installed plugins from the agent', () => {
       /doesn't play an installed plugin/,
     );
   });
+
+  it('automates an installed plugin’s parameter by its own name', async () => {
+    const a = api();
+    await say(a, 'track_add', { name: 'Lead', instrument: 'plugin:Example Synth' });
+    const r = await say(a, 'automate', { target: 'Lead', param: 'instrument.Cutoff', points: '1=0.2 3=0.8' });
+    expect(r.text).toMatch(/Lead/);
+    const lead = (a.project as Project).tracks.find((x) => x.name === 'Lead') as Track;
+    const lane = lead.channel.automation?.find((l) => l.param === 'inst:0');
+    expect(lane?.points.map((p) => p[1])).toEqual([0.2, 0.8]);
+    expect(await refused(a, 'automate', { target: 'Lead', param: 'instrument.Resonance', points: '1=0.2' })).toMatch(
+      /has no parameter "Resonance"/,
+    );
+  });
 });

@@ -1,6 +1,6 @@
-import { newProject, newRegion, newTrack, PPQ, type Project } from '@holo/session';
+import { newBus, newProject, newRegion, newTrack, PPQ, type Project } from '@holo/session';
 import { describe, expect, it } from 'vitest';
-import { aheadOwners } from '../src/ahead.ts';
+import { aheadOwners, aheadPlan } from '../src/ahead.ts';
 import { compileGraph, compileTempo, compileTrack, meterTicks } from '../src/compile.ts';
 import { EngineCore } from '../src/core.ts';
 import { EV_ON, type HostedBridge, type HostedEvents, type HostedTransport } from '../src/index.ts';
@@ -55,6 +55,8 @@ class FakeBridge implements HostedBridge {
         if (key === 'fx_x') o[i] = (o[i] as number) * v;
         else o[i] = (add ? (o[i] as number) : 0) + v;
       }
+    // (its second pair: a fifth of the first, wherever the engine wants it)
+    for (const o of outs.slice(2)) for (let i = 0; i < n; i++) o[i] = (add ? (o[i] as number) : 0) + v * 0.4;
     return true;
   }
 }
@@ -154,5 +156,27 @@ describe('an installed plugin in the engine', () => {
     const owners = aheadOwners(graph, 4, () => 0.1);
     expect(owners[1]).toBe(-1);
     expect(owners[2]).toBeGreaterThanOrEqual(0);
+  });
+
+  it('sends its other outputs into their buses, which play where it does', () => {
+    const p = song();
+    const bus = newBus('Kick');
+    bus.id = 'bus_kick';
+    bus.channel.inserts = [];
+    p.buses = [bus];
+    const lead = p.tracks[0] as Project['tracks'][number];
+    if (lead.instrument.type === 'plugin') lead.instrument.outputs = [{ pair: 1, bus: 'bus_kick' }];
+    // the main pair's 0.5 and the second pair's 0.2, through its bus
+    expect(Math.max(...run(p, new FakeBridge(), 8))).toBeCloseTo(0.7, 2);
+    // (a bus fed by it is on the render thread too)
+    const segments = compileTempo(p, SR);
+    const graph = compileGraph(p, (id) => (id === 'trk_a' ? 1 : id === 'bus_kick' ? 3 : 2), segments);
+    expect(graph.tracks[0]?.outputs).toEqual([{ pair: 1, bus: 'bus_kick' }]);
+    const plan = aheadPlan(
+      graph,
+      aheadOwners(graph, 4, () => 0.1),
+    );
+    expect(plan.owners[1]).toBe(-1);
+    expect(plan.edges[0]?.some((e) => e.kind === 4 && e.to === 1)).toBe(true);
   });
 });

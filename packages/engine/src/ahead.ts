@@ -295,7 +295,8 @@ export interface AheadEdge {
   /** Strips by their place in the mix: the tracks, the buses in mix order, the master last. */
   from: number;
   to: number;
-  kind: 0 | 1 | 2 | 3;
+  /** 4: one of an installed plugin's other outputs, into a bus (`index`: which of the track's outputs). */
+  kind: 0 | 1 | 2 | 3 | 4;
   /** Which send, or which seat's send; a side chain: which of the listening strip's side chains. */
   index: number;
   /** Where it goes in the ring (when it goes from one engine to another), else -1. */
@@ -342,12 +343,12 @@ function connections(
   i: number,
   busAt: Map<string, number>,
   keyed?: { to: number; index: number }[][],
-): { to: number; kind: 0 | 1 | 2 | 3; index: number }[] {
+): { to: number; kind: 0 | 1 | 2 | 3 | 4; index: number }[] {
   const tracks = graph.tracks.length;
   const master = tracks + graph.buses.length;
   const spec = i < tracks ? graph.tracks[i] : graph.buses[i - tracks];
   if (!spec) return [];
-  const out: { to: number; kind: 0 | 1 | 2 | 3; index: number }[] = [];
+  const out: { to: number; kind: 0 | 1 | 2 | 3 | 4; index: number }[] = [];
   const dest = !spec.output || spec.output === 'master' ? master : (busAt.get(spec.output) ?? master);
   if (dest !== i) out.push({ to: dest, kind: 0, index: 0 });
   spec.sends.forEach((s, index) => {
@@ -361,6 +362,12 @@ function connections(
       if (to !== undefined && to !== i) out.push({ to, kind: 2, index });
     });
   }
+  // (an installed plugin's other outputs, each into its bus)
+  if (i < tracks)
+    (graph.tracks[i]?.outputs ?? []).forEach((o, index) => {
+      const to = busAt.get(o.bus);
+      if (to !== undefined) out.push({ to, kind: 4, index });
+    });
   for (const k of keyed?.[i] ?? []) out.push({ to: k.to, kind: 3, index: k.index });
   return out;
 }

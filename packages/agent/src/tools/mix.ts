@@ -754,6 +754,35 @@ function laneParam(project: Project, target: ChannelRef, spec: string): string {
   return `fx:${plugin.id}:${param?.id ?? id}`;
 }
 
+/**
+ * An installed plugin's parameter as a lane: "instrument.NAME" for a track's plugin instrument
+ * (inst:INDEX), or "PLUGIN.NAME" for an installed insert (fx:ID:INDEX), the name found among the
+ * plugin's own (asked of it); null when the spec isn't one of those.
+ */
+async function hostedLane(
+  ctx: ToolContext,
+  project: Project,
+  target: ChannelRef,
+  spec: string,
+): Promise<string | null> {
+  const dot = spec.indexOf('.');
+  if (dot <= 0) return null;
+  const ref = spec.slice(0, dot);
+  const name = spec.slice(dot + 1).trim();
+  const isInstrument = /^instrument$/i.test(ref);
+  const plugin = isInstrument ? null : pluginRef(target.channel.inserts, ref);
+  if (!isInstrument && plugin?.type !== 'hosted') return null;
+  const h = hostedIn(project, target.id, target.channel.inserts, isInstrument ? 'instrument' : (plugin as Plugin).id);
+  const r = await ctx.api.pluginCommand({ key: h.key, op: 'params' });
+  const params = (r.result?.params ?? []) as { index: number; name: string }[];
+  const found =
+    params.find((p) => p.name === name) ??
+    params.find((p) => p.name.toLowerCase() === name.toLowerCase()) ??
+    (/^\d+$/.test(name) ? params.find((p) => p.index === Number(name)) : undefined);
+  if (!found) throw new ToolError(`${h.name} has no parameter "${name}" (fx params lists them)`);
+  return isInstrument ? `inst:${found.index}` : `fx:${h.key}:${found.index}`;
+}
+
 /** A lane's param in the model's words, the way back. */
 function paramWords(project: Project, channel: Channel, param: string): string {
   if (param.startsWith('send:')) {
@@ -772,7 +801,7 @@ const MODE_WORDS =
 export const automate: Tool = {
   name: 'automate',
   kind: 'change',
-  summary: `Automation on a track, a bus or the master ("target"; "master" for the master): how a setting moves through the song. action "list" gives every setting there that can move (with its range, its value now, and its lane if it has one); "show" a lane's points; "set" (the default) writes "points", position=value pairs, e.g. "9=-24 13=-6 17.3=-6 21=-30" (between them the value moves in a line; "smooth" eases it), in place of the lane; "replace" writes them over the lane between the first and the last only, joining what's on either side; "thin" keeps only the points that hold the shape (0.1 dB, half a percent of a knob's travel, steps exact); "clear" removes the lane. "mode" is a lane's: ${MODE_WORDS}; given alone it sets the lane's mode, or every lane's on the target when "param" is left out ("off" and "read" as actions do the same). "param" is volume (dB), pan (-1..1), mute (0/1), distance (0 near … 1 far, for a channel on a stage), send:BUS (dB, e.g. send:Reverb), or an audio effect's parameter: TYPE.PARAM for the first of that type (reverb.mix), TYPE#2.PARAM for the second (eq#2.hsGain), or PLUGIN_ID.PARAM.`,
+  summary: `Automation on a track, a bus or the master ("target"; "master" for the master): how a setting moves through the song. action "list" gives every setting there that can move (with its range, its value now, and its lane if it has one); "show" a lane's points; "set" (the default) writes "points", position=value pairs, e.g. "9=-24 13=-6 17.3=-6 21=-30" (between them the value moves in a line; "smooth" eases it), in place of the lane; "replace" writes them over the lane between the first and the last only, joining what's on either side; "thin" keeps only the points that hold the shape (0.1 dB, half a percent of a knob's travel, steps exact); "clear" removes the lane. "mode" is a lane's: ${MODE_WORDS}; given alone it sets the lane's mode, or every lane's on the target when "param" is left out ("off" and "read" as actions do the same). "param" is volume (dB), pan (-1..1), mute (0/1), distance (0 near … 1 far, for a channel on a stage), send:BUS (dB, e.g. send:Reverb), or an audio effect's parameter: TYPE.PARAM for the first of that type (reverb.mix), TYPE#2.PARAM for the second (eq#2.hsGain), or PLUGIN_ID.PARAM; an installed plugin's by its own parameter's name, 0 to 1: instrument.NAME for a track's plugin instrument, PLUGIN.NAME for an installed effect (fx params lists them).`,
   args: [
     { name: 'target', type: 'string', describe: 'A track or bus name (or id), or "master"', required: true },
     {
@@ -854,7 +883,8 @@ export const automate: Tool = {
       return { text: `${label} (${plural(lanes.length, 'lane')}).`, progress: label };
     }
     const spec = need(args, 'param');
-    const param = laneParam(project, target, spec);
+    // (an installed plugin's parameter by name: its lane is by its place in the plugin's list)
+    const param = (await hostedLane(ctx, project, target, spec)) ?? laneParam(project, target, spec);
     const known = targets.find((t) => t.param === param);
     const name = known?.name ?? spec;
     const lane = target.channel.automation?.find((a) => a.param === param);

@@ -151,7 +151,7 @@ const TWIN_HOLD_SECONDS = 4;
 const TWIN_SILENT = 1e-7;
 
 interface EdgePlan {
-  kind: 0 | 1 | 2 | 3;
+  kind: 0 | 1 | 2 | 3 | 4;
   /** The send (kind 1) or seat send (kind 2) it is, or which of the strip's side chains it feeds (kind 3). */
   index: number;
   dest: Strip;
@@ -1109,6 +1109,8 @@ class TrackNode extends Strip {
   hosted: HostedInstrument | null = null;
   /** It plays another track's plugin (a part on its own channel): its notes go there, it sounds nothing itself. */
   hostedFeed = false;
+  /** Its plugin's other outputs, each into a bus (TrackSpec's outputs). */
+  hostedOutputs: { pair: number; bus: string }[] = [];
   hostedStarted = false;
   hostedList: EventList | null = null;
   midiFx: MidiFxSlot[] = [];
@@ -2005,6 +2007,11 @@ export class EngineCore implements Host {
       if (node.hosted?.key !== key) node.hosted = new HostedInstrument(key, channel ?? 0, this);
       else node.hosted.channel = channel ?? 0;
       node.hostedFeed = feed === true;
+      // its other outputs: a pair of channels each, filled as it plays, for the buses they go into
+      node.hostedOutputs = spec.outputs ?? [];
+      const pairs = Math.max(0, ...node.hostedOutputs.map((o) => o.pair));
+      if (node.hosted.extra.length !== pairs * 2)
+        node.hosted.extra = Array.from({ length: pairs * 2 }, () => new Float32Array(MAX_BLOCK));
       return;
     }
     if (node.hosted) {
@@ -3341,6 +3348,19 @@ export class EngineCore implements Host {
         bus.r[i] = (bus.r[i] as number) + (srcR[i] as number) * (g[i] as number);
       }
     }
+    // an installed plugin's other outputs, each into its bus at unity
+    if (s instanceof TrackNode && s.hosted && s.hostedOutputs.length) {
+      for (const o of s.hostedOutputs) {
+        const bus = this.busById.get(o.bus);
+        const l = s.hosted.extra[(o.pair - 1) * 2];
+        const r = s.hosted.extra[(o.pair - 1) * 2 + 1];
+        if (!bus || !l || !r) continue;
+        for (let i = 0; i < n; i++) {
+          bus.l[i] = (bus.l[i] as number) + (l[i] as number);
+          bus.r[i] = (bus.r[i] as number) + (r[i] as number);
+        }
+      }
+    }
   }
 
   /** Whether a track rests this block (where strips rest): nothing to play (trackBusy), and silent for `hold` blocks. */
@@ -3912,6 +3932,8 @@ export class EngineCore implements Host {
 
   /** The channels of the connection `produce` worked out last. */
   private pL: Float32Array<ArrayBufferLike> = new Float32Array(0);
+  /** A block of silence, for an output that isn't there. */
+  private readonly silent = new Float32Array(MAX_BLOCK);
   private pR: Float32Array<ArrayBufferLike> = new Float32Array(0);
 
   /**
@@ -3919,6 +3941,16 @@ export class EngineCore implements Host {
    * compensation) in pL and pR, and its gains (null: as they are).
    */
   private produce(s: Strip, e: EdgePlan, n: number): Float64Array | null {
+    if (e.kind === 4) {
+      // one of an installed plugin's other outputs, at unity
+      const t = s as TrackNode;
+      const o = t.hostedOutputs[e.index];
+      const l = o && t.hosted?.extra[(o.pair - 1) * 2];
+      const r = o && t.hosted?.extra[(o.pair - 1) * 2 + 1];
+      this.pL = l || this.silent;
+      this.pR = r || this.silent;
+      return null;
+    }
     if (e.kind === 3) {
       // a side chain: the strip before its fader, as it is (whoever takes it holds it back if need be)
       this.pL = s.preL;

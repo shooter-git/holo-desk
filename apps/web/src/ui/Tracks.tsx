@@ -203,6 +203,29 @@ export function instrumentLabel(i: Instrument): string {
 export function instrumentMenu(onPick: (i: Instrument) => void): MenuEntry[] {
   // the installed plugins on this computer first (where HO[LO] Engine hosts them)
   const entries: MenuEntry[] = installedMenu('instrument', (e) => onPick(hosted.instrument(e)));
+  // another track's installed plugin, on a MIDI channel of its own (a multi-timbral plugin's next part)
+  const song = store.get().project;
+  const owners = (song?.tracks ?? []).filter((t) => t.instrument.type === 'plugin');
+  if (song && owners.length) {
+    entries.push({ heading: 'Another track’s plugin' });
+    for (const o of owners) {
+      // (the next channel none of its parts is on yet)
+      const taken = new Set([
+        o.instrument.type === 'plugin' ? (o.instrument.channel ?? 1) : 1,
+        ...song.tracks.flatMap((t) =>
+          t.instrument.type === 'plugin-of' && t.instrument.track === o.id ? [t.instrument.channel] : [],
+        ),
+      ]);
+      let channel = 1;
+      while (taken.has(channel) && channel < 16) channel++;
+      if (taken.has(channel)) continue;
+      entries.push({
+        label: `${o.name}’s ${o.instrument.type === 'plugin' ? o.instrument.plugin.name : 'plugin'}`,
+        hint: `channel ${channel}`,
+        onSelect: () => onPick({ type: 'plugin-of', track: o.id, channel }),
+      });
+    }
+  }
   // the Sampler: one of the song's own recordings played from the keys, or a file from this device
   entries.push({ heading: 'Sampler' });
   entries.push({ label: 'An audio file…', hint: 'played from the keys', onSelect: () => chooseSampleFile(onPick) });

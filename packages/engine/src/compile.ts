@@ -327,6 +327,10 @@ export function compileGraph(
     instrument: instrumentSpec(t.instrument, t.id),
     articulations: t.articulations.map((a) => instrumentSpec(a.instrument)),
     midiFx: t.midiFx.map((p) => ({ id: p.id, type: p.type, bypass: p.bypass, params: p.params })),
+    // (an installed plugin's other outputs, into the buses there are)
+    ...(t.instrument.type === 'plugin' && t.instrument.outputs?.some((o) => project.buses.some((b) => b.id === o.bus))
+      ? { outputs: t.instrument.outputs.filter((o) => o.pair >= 1 && project.buses.some((b) => b.id === o.bus)) }
+      : {}),
   }));
   const anySolo = project.tracks.some((t) => t.channel.solo);
   return {

@@ -4,11 +4,11 @@
  * window), and Settings › Plugins (what's on this computer, what was set aside and why, where to look).
  */
 import type { CatalogEntry } from '@holo/engine/companion';
-import type { HostedPlugin, Plugin, PluginInstrument, Project } from '@holo/session';
-import { instrumentKey } from '@holo/session';
+import type { HostedPlugin, Op, Plugin, PluginInstrument, Project } from '@holo/session';
+import { instrumentKey, newBus } from '@holo/session';
 import { useMemo, useState, useSyncExternalStore } from 'react';
 import { apply } from '../app/actions.ts';
-import { store, toast } from '../app/store.ts';
+import { store, toast, useApp } from '../app/store.ts';
 import { companion } from '../audio/companion.ts';
 import { formatName, type HostedSnapshot, type HostedStatus, hosted } from '../audio/hosted.ts';
 import type { MenuEntry } from './menu.tsx';
@@ -107,6 +107,67 @@ export function playHere(project: Project, at: HostedAt): void {
   } else apply([{ op: 'updatePlugin', target: at.owner, plugin: at.key, patch: { hosted: h } }], 'Play here');
 }
 
+/** A plugin instrument's stereo outputs after its first (pair 1 on): their names, as its catalog entry has them. */
+export function otherOutputs(entry: CatalogEntry | null): string[] {
+  if (!entry) return [];
+  const names: string[] = [];
+  let pair = 0;
+  for (const bus of entry.caps.outs) {
+    for (let c = 0; c < bus.channels; c += 2) {
+      if (pair > 0) names.push(bus.channels > 2 ? `${bus.name} ${c / 2 + 1}` : bus.name || `Out ${pair + 1}`);
+      pair++;
+    }
+  }
+  return names.slice(0, 31);
+}
+
+/**
+ * A plugin instrument's other outputs each into a bus of its own (made, named after the output), or
+ * (`off`) back into the track alone: one step you can undo. The buses stay when they're taken off.
+ */
+export function routeOutputs(project: Project, trackId: string, names: string[], off = false): void {
+  const t = project.tracks.find((x) => x.id === trackId);
+  if (t?.instrument.type !== 'plugin') return;
+  const inst = t.instrument;
+  if (off) {
+    const { outputs: _o, ...rest } = inst;
+    apply(
+      [{ op: 'updateTrack', track: t.id, patch: { instrument: rest } }],
+      `${inst.plugin.name}: its outputs in ${t.name}`,
+    );
+    return;
+  }
+  const ops: Op[] = [];
+  const outputs = names.map((name, i) => {
+    const bus = newBus(`${t.name} ${name}`, t.color);
+    ops.push({ op: 'addBus', bus });
+    return { pair: i + 1, bus: bus.id };
+  });
+  ops.push({ op: 'updateTrack', track: t.id, patch: { instrument: { ...inst, outputs } } });
+  apply(ops, `${inst.plugin.name}: its outputs into buses`);
+}
+
+/** A plugin instrument's other outputs: into buses of their own, or back in its track. */
+function OutputsRow({ at }: { at: HostedAt }) {
+  const project = useApp((s) => s.project);
+  const names = otherOutputs(hosted.installed(at.hosted.plugin));
+  const t = project?.tracks.find((x) => x.id === at.owner);
+  if (!project || !t || t.instrument.type !== 'plugin' || !names.length) return null;
+  const routed = t.instrument.outputs?.length ?? 0;
+  return (
+    <div className="hstack wrap">
+      <span className="dim">
+        {routed
+          ? `${routed} of its ${names.length + 1} outputs play through buses of their own`
+          : `${names.length + 1} outputs: the first plays in ${t.name}`}
+      </span>
+      <button type="button" className="btn" onClick={() => routeOutputs(project, t.id, names, routed > 0)}>
+        {routed ? 'All in this track again' : 'Each into a bus of its own'}
+      </button>
+    </div>
+  );
+}
+
 /** Its own window, on this computer's screen. */
 export function openOwnWindow(at: HostedAt, title: string): void {
   hosted
@@ -190,6 +251,7 @@ export function HostedPluginWindow({
             </button>
           )}
         </div>
+        {at.slot === 'instrument' && <OutputsRow at={at} />}
         {here && s?.params && (
           <>
             <input

@@ -131,6 +131,8 @@ export interface TrackSpec extends ChannelSpec {
   /** Articulation instruments, by index (1, 2…) as notes' `art` field. */
   articulations: InstrumentSpec[];
   midiFx: PluginSpec[];
+  /** An installed plugin's other stereo outputs (pair 1: its second), each into a bus at unity. */
+  outputs?: { pair: number; bus: string }[];
 }
 
 /**

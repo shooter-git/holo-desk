@@ -12,7 +12,7 @@ import { Worker } from 'node:worker_threads';
 import { EV_BEND, EV_OFF, EV_ON } from '@holo/engine';
 import type { FromCompanion } from '@holo/engine/companion';
 import { EventList } from '@holo/engine/midifx';
-import { newProject, newRegion, PPQ, type Track } from '@holo/session';
+import { newBus, newProject, newRegion, PPQ, type Track } from '@holo/session';
 import { afterAll, describe, expect, it } from 'vitest';
 import { loadNative, nativeName } from '../src/native.ts';
 import { PluginBridge } from '../src/plugins/bridge.ts';
@@ -513,7 +513,9 @@ describe.skipIf(!built)('installed plugins (native)', () => {
       let done: Extract<FromCompanion, { type: 'renderDone' }> | undefined;
       while (!done && Date.now() < end) {
         await new Promise((r) => setTimeout(r, 50));
-        done = posted.find((m): m is Extract<FromCompanion, { type: 'renderDone' }> => m.type === 'renderDone');
+        done = posted.find(
+          (m): m is Extract<FromCompanion, { type: 'renderDone' }> => m.type === 'renderDone' && m.id === 'r1',
+        );
       }
       expect(done?.error).toBeUndefined();
       const left = done?.channels?.[0] as Float32Array;
@@ -536,6 +538,38 @@ describe.skipIf(!built)('installed plugins (native)', () => {
       // its thread gone, what another thread opened is still open
       await new Promise((r) => setTimeout(r, 1500));
       expect(() => native.midiScan()).not.toThrow();
+      // its second pair (half of the first) into a bus of its own: the mix is half as loud again
+      const bus = newBus('Aux');
+      bus.channel.inserts = [];
+      song.buses = [bus];
+      if (track.instrument.type === 'plugin') track.instrument.outputs = [{ pair: 1, bus: bus.id }];
+      jobs.start({
+        type: 'render',
+        id: 'r2',
+        project: song,
+        instances: [{ ...SYNTH, key: `t:${track.id}`, outs: 2 }],
+        from: 0,
+        to: PPQ * 4,
+        tail: 0,
+        finish: false,
+        loop: false,
+      });
+      const end2 = Date.now() + 60000;
+      let both: Extract<FromCompanion, { type: 'renderDone' }> | undefined;
+      while (!both && Date.now() < end2) {
+        await new Promise((r) => setTimeout(r, 50));
+        both = posted.find(
+          (m): m is Extract<FromCompanion, { type: 'renderDone' }> => m.type === 'renderDone' && m.id === 'r2',
+        );
+      }
+      expect(both?.error).toBeUndefined();
+      const mixed = both?.channels?.[0] as Float32Array;
+      expect(
+        maxDiff(
+          mixed.subarray(0, want.length),
+          want.map((x) => x * g * 1.5),
+        ),
+      ).toBeLessThan(1e-4);
     } finally {
       await jobs.close();
       native.midiClose();

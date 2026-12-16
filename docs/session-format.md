@@ -394,6 +394,41 @@ lists them. A plugin may also carry text `settings`:
 - A Drum Replacer's kit is `"settings": { "kit": "drums/Studio Kit" }` (a pack's instrument, loaded
   with the song's instruments), `"synth:Analog Machine"` (a drum machine), or absent for the Drum Synth.
 
+### Installed plugins
+
+A track's instrument, an insert and a MIDI effect can be a plugin installed on a computer, played by
+HO[LO] Engine there ([Installed plugins](plugins.md)):
+
+```jsonc
+"instrument": {
+  "type": "plugin",
+  "plugin": { "format": "vst3", "uid": "ABCDEF0123456789ABCDEF0123456789", "name": "A Synth",
+              "vendor": "Its maker", "version": "1.2", "kind": "instrument" },
+  "state": { "file": "pst_…", "sha256": "…", "bytes": 5116 },  // its saved state (absent: its own default)
+  "host": "hst_0123456789abcdef",     // the computer it plays on (its HO[LO] Engine's id)…
+  "hostName": "Studio computer",      // …and its name, said where it isn't
+  "channel": 1                        // the MIDI channel it plays on, 1 to 16 (absent: 1)
+}
+// another track playing the same instance on a channel of its own (a multi-timbral plugin):
+"instrument": { "type": "plugin-of", "track": "trk_…", "channel": 2 }
+// an insert or a MIDI effect:
+{ "id": "fx_…", "type": "hosted", "bypass": false, "params": {},
+  "hosted": { "plugin": { … }, "state": { … }, "host": "hst_…", "hostName": "…" } }
+```
+
+- `format` is the plugin's format: `vst3`, `clap`, `au` or `lv2`, or one a format module adds (lower
+  case letters, digits and `-`); a reader takes any. `uid` is the plugin's id in its format: a VST3's
+  class id (32 hex digits), a CLAP's id, an Audio Unit's `type:subtype:manufacturer`, an LV2's URI.
+- A state is a file of the song's, `pst_<id>.hpst` beside its recordings: `HPST`, a version, a JSON
+  header (the plugin, when it was saved, and `params`: the parameter values then, as [index, value]…)
+  and the plugin's own bytes. Each save is a new file; a song names the one it plays.
+- Where the host isn't the computer playing the song, a plugin track plays its frozen render (the newest,
+  current or not) or nothing, and an insert is left out (`performed()` in `form.ts`).
+- Lanes: `inst:<index>` moves the track's plugin instrument's parameter (0 to 1); `fx:<id>:<index>`
+  an installed insert's.
+- A freeze's key holds each installed plugin's format, id and state's sha256 (not its version, or the
+  computer it plays on): a new sound makes the render out of date, a move to another computer doesn't.
+
 ### Stage
 
 A channel can sit on a stage (`"stage"`): a near and a far seat, and how far back between them it is.

@@ -114,6 +114,8 @@ export const HOSTED_MAX_OUT = 64;
 /** Whoever has the bridge (the engine): asked each block, so a bridge given later is used from then on. */
 export interface HostedHost {
   hosted?: HostedBridge | null;
+  /** Low Latency Mode: nothing may delay the sound (a plugin that does is bypassed). */
+  lowLatency?: boolean;
 }
 
 /**
@@ -199,7 +201,14 @@ export class HostedEffect {
   }
 
   get latency(): number {
+    // (in Low Latency Mode a plugin that delays its sound is bypassed: none)
+    if (this.bypassed()) return 0;
     return this.host.hosted?.latency(this.key) ?? 0;
+  }
+
+  /** Low Latency Mode, and it delays its sound: it's left out, so nothing waits for it. */
+  private bypassed(): boolean {
+    return !!this.host.lowLatency && (this.host.hosted?.latency(this.key) ?? 0) > 0;
   }
 
   /** Which plugin instance it is (`settings.key`); its own settings are its state, kept by the plugin. */
@@ -224,6 +233,11 @@ export class HostedEffect {
   process(l: Float32Array, r: Float32Array, n: number): void {
     const b = this.host.hosted;
     if (!b || !this.key || !b.ready(this.key)) return;
+    if (this.bypassed()) {
+      // (back from it, it starts afresh: what it held is from before)
+      this.fresh = true;
+      return;
+    }
     const params = this.pendingParams.length ? this.pendingParams : null;
     const inputs = this.sideL && this.sideR ? [l, r, this.sideL, this.sideR] : [l, r];
     if (!b.start(this.key, n, null, 0, params, inputs, this.fresh)) return;

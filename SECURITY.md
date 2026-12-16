@@ -183,6 +183,31 @@ it does with every request to the agent.
 - **Network.** Notices need the host to reach the internet: those push services, over HTTPS. With
   notices off on every device, none is sent and no push service is ever contacted.
 
+## Installed plugins (HO[LO] Engine)
+
+HO[LO] Engine hosts the audio plugins installed on its computer (docs/plugins.md). A plugin is native
+code: it runs with your rights, as it does in any other host.
+
+- **Only plugins it found itself.** The Engine loads a plugin only from its own scan of the plugin
+  folders (each format's usual ones, the folders added in Settings › Plugins, `CLAP_PATH`, `LV2_PATH`,
+  and format modules' `module.json`); a studio names a plugin by its format and id, never by a path,
+  and is never told where one is. Each file is first looked at in a process of its own, which can crash
+  or hang without harm.
+- **In processes of their own.** Plugins run in `holo-plugins` helper processes, each plugin in its own
+  by default, never in the Engine. They share only a block of memory for the sound with the Engine's
+  render thread, and talk to it in JSON lines.
+- **States are the plugin's own bytes.** A song carries each plugin's saved state, and the Engine
+  hands it to the plugin as it is, as any host does with a project. A song from someone else can hand a
+  plugin a state it wasn't made for; open songs from people you trust.
+- **Who asks.** Only the studio the Engine accepted (a page from this computer, the local network or a
+  tailnet, or an origin named with `--origin`) sends it plugin commands; the agent and `holo` reach a
+  plugin through that studio, by the open song's plugins only, with the Engine's own operations
+  (parameters, its window, its state), never anything else on the computer. Input the agent sends to a
+  plugin's window goes to that window alone.
+- **Seeing windows** on macOS needs Screen Recording for HO[LO] Engine, which you grant yourself.
+- **Format modules** (`module.json` in the Engine's add-ons folders) are programs you put there: the
+  Engine runs them as it runs its own helper.
+
 ## An experience's music, written on its own computer (the runner and links)
 
 The server writes nothing into a creation whose music is private, nor into one on another computer:

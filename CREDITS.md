@@ -26,6 +26,18 @@ The studio's fonts are [Inter](https://rsms.me/inter/) and [JetBrains Mono](http
 
 - HO[LO] Engine's sound devices are [miniaudio](https://miniaud.io) by David Reid (public domain or
   MIT-0), fetched by the build at a pinned release.
+- HO[LO] Engine's plugin helper (`apps/companion/plugins`) is built against these, each fetched by the
+  build at a pinned release and checked against its SHA-256:
+  - the [CLAP](https://github.com/free-audio/clap) headers (MIT, © Alexandre Bique and CLAP's
+    contributors);
+  - the VST 3 SDK's `pluginterfaces` ([vst3_pluginterfaces](https://github.com/steinbergmedia/vst3_pluginterfaces),
+    MIT since VST 3.8, © Steinberg Media Technologies GmbH). VST is a registered trademark of
+    Steinberg Media Technologies GmbH; HO[LO] uses the name only to say which plugins it hosts;
+  - the [LV2](https://lv2plug.in) headers (ISC, © the LV2 authors). On Linux, LV2 plugins are found and
+    loaded through the system's [lilv](https://drobilla.net/software/lilv.html) library (ISC, © David
+    Robillard), which the helper opens as it runs and doesn't carry;
+  - [stb_image_write](https://github.com/nothings/stb) by Sean Barrett (public domain or MIT), which
+    makes the pictures of plugins' windows.
 
 - The engine draws random numbers as [NumPy](https://numpy.org) does (`packages/engine/src/random.ts`):
   its `SeedSequence` seeding, the PCG64 generator (by Melissa O'Neill) and its uniform, integer and

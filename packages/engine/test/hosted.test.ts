@@ -17,11 +17,13 @@ class FakeBridge implements HostedBridge {
   started: { key: string; events: number[][]; channel: number; inputs: number }[] = [];
   transports: HostedTransport[] = [];
   private level = new Map<string, number>();
+  /** The frames each plugin delays its sound by. */
+  delays = new Map<string, number>();
   ready(key: string): boolean {
     return key.startsWith('t:') || key === 'fx_x';
   }
-  latency(): number {
-    return 0;
+  latency(key: string): number {
+    return this.delays.get(key) ?? 0;
   }
   sleeping(): boolean {
     return false;
@@ -75,11 +77,12 @@ function song(): Project {
   return p;
 }
 
-function run(p: Project, bridge: HostedBridge | null, blocks: number): Float32Array {
+function run(p: Project, bridge: HostedBridge | null, blocks: number, lowLatency = false): Float32Array {
   const segments = compileTempo(p, SR);
   const core = new EngineCore(SR, () => {});
   core.hosted = bridge;
   core.receive({ type: 'init', ring: null, meters: null, transport: null });
+  if (lowLatency) core.receive({ type: 'lowLatency', on: true });
   core.receive({ type: 'tempo', segments, ppq: PPQ, ...meterTicks(p) });
   core.receive({ type: 'graph', graph: compileGraph(p, () => 1, segments) });
   core.receive({ type: 'sequence', num: 1, events: compileTrack(p.tracks[0] as Project['tracks'][number], segments) });
@@ -133,6 +136,12 @@ describe('an installed plugin in the engine', () => {
     expect(bridge.started.some((s) => s.key === 'fx_x' && s.inputs === 2)).toBe(true);
     // the instrument's 0.5, halved by the insert
     expect(Math.max(...out)).toBeCloseTo(0.25, 2);
+    // one that delays its sound, in Low Latency Mode: left out, its strip plays on without it
+    const late = new FakeBridge();
+    late.delays.set('fx_x', 64);
+    const now = run(p, late, 8, true);
+    expect(late.started.some((s) => s.key === 'fx_x')).toBe(false);
+    expect(Math.max(...now)).toBeCloseTo(0.5, 2);
   });
 
   it('keeps its strip, and what that feeds, on the render thread', () => {

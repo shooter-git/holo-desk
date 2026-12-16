@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { compileGraph, compileTempo, compileTrack, EngineCore, type HostedBridge, meterTicks } from '@holo/engine';
-import { newProject, newRegion, newTrack, PPQ, type Project } from '@holo/session';
+import { newProject, newRegion, newTrack, PPQ } from '@holo/session';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { nativeName } from '../../companion/src/native.ts';
 import { PluginCatalog } from '../../companion/src/plugins/catalog.ts';
@@ -71,6 +71,13 @@ afterAll(async () => {
 });
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/**
+ * Waits for a time to the millisecond, the connection's messages heard meanwhile: a timer can be late
+ * by a whole tick of the system's clock (about 15 ms on Windows), longer than a lead of a few blocks.
+ */
+async function until_(due: number): Promise<void> {
+  while (performance.now() < due) await new Promise((r) => setImmediate(r));
+}
 async function until<T>(get: () => T | undefined | Promise<T | undefined>, what: string, ms = 30_000): Promise<T> {
   const end = Date.now() + ms;
   while (Date.now() < end) {
@@ -232,7 +239,7 @@ describe.skipIf(!built)('a plugin on a networked host, played live', () => {
       for (let b = 0; b < blocks; b++) {
         // (in real time: a block when the device would want it)
         const due = t0 + ((b * BLOCK) / SR) * 1000;
-        while (performance.now() < due) await sleep(1);
+        await until_(due);
         core.process(l, r, undefined, b * BLOCK);
         out.set(l, b * BLOCK);
       }
@@ -244,8 +251,9 @@ describe.skipIf(!built)('a plugin on a networked host, played live', () => {
       // a note played live (stopped: nothing of the song) comes back a lead late
       core.receive({ type: 'stop' });
       const quiet = Math.ceil(SR / 4 / BLOCK);
+      const tq = performance.now();
       for (let b = 0; b < quiet; b++) {
-        await sleep(2);
+        await until_(tq + ((b * BLOCK) / SR) * 1000);
         core.process(l, r, undefined, 0);
       }
       core.receive({ type: 'live', events: [0x90, 72, 100, 1] });
@@ -253,7 +261,7 @@ describe.skipIf(!built)('a plugin on a networked host, played live', () => {
       const t1 = performance.now();
       for (let b = 0; b < 64; b++) {
         const due = t1 + ((b * BLOCK) / SR) * 1000;
-        while (performance.now() < due) await sleep(1);
+        await until_(due);
         core.process(l, r, undefined, 0);
         heard.set(l, b * BLOCK);
       }

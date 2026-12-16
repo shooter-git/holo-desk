@@ -177,9 +177,11 @@ const NAMED_KEYS = new Set([
  * A plugin's own window on a plugin host, seen here: a picture of it, taken again a few times a
  * second while shown, and clicks, drags, the wheel and keys on it sent to it there, as a hand would.
  */
-function RemoteView({ at }: { at: HostedAt }) {
+function RemoteView({ at, title }: { at: HostedAt; title: string }) {
   const [shown, setShown] = useState(false);
   const [pic, setPic] = useState<{ src: string; w: number; h: number } | null>(null);
+  // (why it can't be seen: said instead of the picture)
+  const [why, setWhy] = useState('');
   // (a button held there: let go of when the pointer's let go anywhere, or this goes)
   const held = useRef<{ x: number; y: number } | null>(null);
   const moving = useRef(false);
@@ -195,11 +197,22 @@ function RemoteView({ at }: { at: HostedAt }) {
     if (!shown) return;
     let gone = false;
     const look = async () => {
+      // (its window opened there first: only an open window can be seen; it stays where it was put)
+      const opened = await hosted
+        .ask(at.key, 'open', { title })
+        .then(() => '')
+        .catch((err: unknown) => (err instanceof Error ? err.message : String(err)));
+      if (gone) return;
+      setWhy(opened);
       while (!gone) {
-        const r = await hosted.ask(at.key, 'look', { quality: 75 }).catch(() => null);
+        const r: Record<string, unknown> = await hosted
+          .ask(at.key, 'look', { quality: 75 })
+          .catch((err: unknown) => ({ error: err instanceof Error ? err.message : String(err) }));
         if (gone) return;
-        if (r && typeof r.jpeg === 'string')
+        if (typeof r.jpeg === 'string') {
           setPic({ src: `data:image/jpeg;base64,${r.jpeg}`, w: Number(r.width), h: Number(r.height) });
+          setWhy('');
+        } else if (typeof r.error === 'string') setWhy(r.error);
         await new Promise((d) => setTimeout(d, 400));
       }
     };
@@ -207,7 +220,7 @@ function RemoteView({ at }: { at: HostedAt }) {
     return () => {
       gone = true;
     };
-  }, [shown, at.key]);
+  }, [shown, at.key, title]);
   const at2 = (e: { currentTarget: HTMLImageElement; clientX: number; clientY: number }) => {
     const r = e.currentTarget.getBoundingClientRect();
     const w = pic?.w ?? r.width;
@@ -286,9 +299,18 @@ function RemoteView({ at }: { at: HostedAt }) {
           />
         </div>
       ) : (
-        <span className="dim">Looking at its window…</span>
+        <span className="dim">{why ? `Its window can’t be seen: ${why}` : 'Looking at its window…'}</span>
       )}
-      <button type="button" className="btn" onClick={() => setShown(false)}>
+      <button
+        type="button"
+        className="btn"
+        onClick={() => {
+          // (its window closed there too: nobody may be at that computer to close it)
+          setShown(false);
+          setPic(null);
+          void hosted.ask(at.key, 'close').catch(() => {});
+        }}
+      >
         Stop seeing it
       </button>
     </div>
@@ -562,7 +584,9 @@ export function HostedPluginWindow({
         </div>
         {at.slot === 'instrument' && <OutputsRow at={at} />}
         {here && <SoundsRow at={at} />}
-        {remote && s?.status === 'ready' && s.editor !== false && remote.windows && <RemoteView at={at} />}
+        {remote && s?.status === 'ready' && s.editor !== false && remote.windows && (
+          <RemoteView at={at} title={`${title} · ${at.hosted.plugin.name}`} />
+        )}
         {here && s?.params && (
           <>
             <input

@@ -430,6 +430,25 @@ describe.skipIf(!built)('installed plugins (native)', () => {
     }
   }, 30000);
 
+  it('the hub tells a studio that comes back how the plugins it kept are', async () => {
+    const { hub, posted, until, last } = await hubWith();
+    try {
+      hub.sync([SYNTH]);
+      await until(() => last(SYNTH.key)?.status === 'ready');
+      // the studio reloads: its plugins are kept, and the song's are asked for again
+      hub.studioGone();
+      hub.studioBack();
+      posted.length = 0;
+      hub.sync([SYNTH]);
+      // all of it, as when it loaded: its parameters, and that it has a window of its own
+      await until(() => last(SYNTH.key)?.status === 'ready');
+      expect(last(SYNTH.key)?.params?.some((p) => p.name === 'Preset')).toBe(true);
+      expect(last(SYNTH.key)?.editor).toBe(true);
+    } finally {
+      await hub.close();
+    }
+  }, 30000);
+
   it('the hub brings a plugin that crashed back once, by itself, and waits for Restart after a second', async () => {
     const crash = { ...SYNTH, key: 't:crash', uid: 'org.holo-desk.test.crash', name: 'HO[LO] Test Crash' };
     const { hub, until, last, statuses, blocks } = await hubWith({

@@ -646,10 +646,13 @@ function thawedOf(t: Track): Track {
 /**
  * Where the song ends as it's heard, its frozen tracks played live: a frozen track's render runs on
  * past its last note (its tail), and a song's length (a bounce's, the transport's) is the music's.
+ * Its installed plugins' tracks count wherever they're measured, as if they could play there: a
+ * song's length is the same on every computer (a freeze on a plugin host is measured on the server).
  */
 export function playedEnd(project: Project): number {
-  return projectEnd(performed(thawed(project)));
+  return projectEnd(performed(thawed(project), playsAll));
 }
+const playsAll: PlaysHosted = () => true;
 
 /**
  * The song as it's heard: its repeats and jumps played out, its ornaments played as notes. What the

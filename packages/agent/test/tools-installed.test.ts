@@ -3,7 +3,7 @@
  * instrument (track_add "plugin:NAME") or an insert (fx add), their parameters by name, one set, and
  * their own window looked at and clicked in, each asked of HO[LO] Engine where it plays (the job API).
  */
-import type { Project, Track } from '@holo/session';
+import { PPQ, type Project, type Track } from '@holo/session';
 import { describe, expect, it } from 'vitest';
 import {
   type FakeJobApi,
@@ -13,6 +13,7 @@ import {
   type PluginCommand,
 } from '../src/api.ts';
 import { check } from '../src/args.ts';
+import { freezeCopy, PLUGIN_SILENCE, trimSilence } from '../src/edits/freeze.ts';
 import { toolNamed } from '../src/tools/index.ts';
 import { memoryOf, refused, song } from './helpers.ts';
 
@@ -278,5 +279,44 @@ describe('installed plugins from the agent', () => {
     expect((await say(a, 'fx', { action: 'params', target: 'Lead', plugin: 'instrument' })).text).toMatch(
       /Cutoff \[macro: Brightness\] = 0\.500/,
     );
+  });
+});
+
+describe('a render of installed plugins', () => {
+  it('runs to the end of their music, wherever it is measured, and is trimmed of what no format can hold', () => {
+    // a song only an installed plugin plays, its last note in bar 4: the freeze runs that far, measured
+    // where no plugin plays (the server, handing it to the plugin's computer)
+    const p = song();
+    const t = p.tracks[0] as Track;
+    t.instrument = {
+      type: 'plugin',
+      plugin: {
+        format: 'vst3',
+        uid: 'ABCDEF0123456789ABCDEF0123456789',
+        name: 'Example Synth',
+        vendor: 'Example',
+        version: '1',
+        kind: 'instrument',
+      },
+      host: 'hst_0123456789abcdef',
+      hostName: 'Studio PC',
+    };
+    p.tracks = [t];
+    t.armed = false;
+    t.audioInput = undefined;
+    t.regions = [
+      {
+        ...(t.regions[0] as Track['regions'][number]),
+        start: 0,
+        length: PPQ * 16,
+        notes: [{ t: PPQ * 12, d: PPQ, p: 60, v: 90 }],
+      },
+    ];
+    expect(freezeCopy(p, t.id, () => true).to).toBe(PPQ * 16);
+    // a plugin's residue after its notes, far under a recording format's step, is silence; HO[LO]'s own
+    // renders are trimmed of exact zeros only (they play back to the number)
+    const c = new Float32Array([0.5, 0.25, 1e-12, 3e-36, 0, 0]);
+    expect(trimSilence([c], PLUGIN_SILENCE)[0]?.length).toBe(2);
+    expect(trimSilence([c])[0]?.length).toBe(4);
   });
 });

@@ -9,7 +9,7 @@
  * instead (only a plugin host loads a plugin): the render comes back here, goes to the song's files,
  * and the track is frozen to it, one step, as the host's own freezes are.
  */
-import { freezeCopy, trimSilence } from '@holo/agent/edits';
+import { freezeCopy, PLUGIN_SILENCE, trimSilence } from '@holo/agent/edits';
 import { encodeWav } from '@holo/engine';
 import {
   type AudioFile,
@@ -124,7 +124,8 @@ async function freezeHere(track: string): Promise<void> {
     const { channels, sampleRate } = await r.done;
     if (!mine()) return;
     setFreezing(track, { job, line: 'freezing' });
-    const kept = trimSilence(channels);
+    // (rendered by installed plugins: their residue under any recording format's step is silence)
+    const kept = trimSilence(channels, PLUGIN_SILENCE);
     const name = `${t.name} (frozen).wav`;
     const res = await fetch(`/api/projects/${project.id}/files?name=${encodeURIComponent(name)}`, {
       method: 'POST',

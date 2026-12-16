@@ -70,12 +70,15 @@ function saveHeld(dir: string | null, all: Record<string, Held>): void {
   renameSync(tmp, file(dir));
 }
 
-/** A render's channels with the silence at their end taken off (exact zeros only). */
+/**
+ * A render's channels with the silence at their end taken off: what's under the smallest step of any
+ * recording format (as the agent's trimSilence; some plugins leave a residue far under it for good).
+ */
 function trimmed(channels: Float32Array[]): Float32Array[] {
   let end = 0;
   for (const c of channels)
     for (let i = c.length - 1; i >= end; i--)
-      if (c[i] !== 0) {
+      if (Math.abs(c[i] as number) > 2 ** -31) {
         end = i + 1;
         break;
       }

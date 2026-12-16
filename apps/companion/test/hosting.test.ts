@@ -63,8 +63,9 @@ describe.skipIf(!built)('installed plugins (native)', () => {
   const native = built ? loadNative(addon) : (null as never);
   const helpers: Helper[] = [];
   afterAll(async () => {
-    for (const h of helpers) await h.quit();
-  });
+    // (each goes within a second or two; all together)
+    await Promise.all(helpers.map((h) => h.quit()));
+  }, 30000);
 
   async function start(slots = 1, env?: NodeJS.ProcessEnv): Promise<Helper> {
     const h = await Helper.start({ exe: helperExe, slots, env: env ? { ...process.env, ...env } : undefined });

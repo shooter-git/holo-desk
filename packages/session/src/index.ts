@@ -25,6 +25,7 @@ export {
 } from './form.ts';
 export * from './format.ts';
 export * from './freeze.ts';
+export * from './hosted.ts';
 export * from './instruments.ts';
 export * from './keysig.ts';
 export * from './kit-pads.ts';

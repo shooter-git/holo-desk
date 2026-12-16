@@ -20,7 +20,7 @@ import { FM_PRESETS, FmSynth } from './fm.ts';
 import { FM6_PRESETS, Fm6Synth } from './fm6.ts';
 import { createEffect, type Effect, type Host } from './fx.ts';
 import { GlassLineVoice, GlassVoice } from './glass.ts';
-import { type HostedBridge, HostedInstrument, type HostedTransport } from './hosted.ts';
+import { type HostedBridge, HostedInstrument, HostedMidiEffect, type HostedTransport } from './hosted.ts';
 import type { Instrument } from './instrument.ts';
 import { ElectricKeys, KEYS_PRESETS } from './keys.ts';
 import { DrumMachine, MACHINE_PRESETS } from './machine.ts';
@@ -1107,6 +1107,8 @@ class TrackNode extends Strip {
   instruments: (Instrument | null)[] = [];
   /** An installed plugin playing the track (in place of its instruments), and whether its block has started. */
   hosted: HostedInstrument | null = null;
+  /** It plays another track's plugin (a part on its own channel): its notes go there, it sounds nothing itself. */
+  hostedFeed = false;
   hostedStarted = false;
   hostedList: EventList | null = null;
   midiFx: MidiFxSlot[] = [];
@@ -1780,7 +1782,7 @@ export class EngineCore implements Host {
           old.bypass = s.bypass;
           return [old];
         }
-        const fx = createMidiEffect(s.type, this.midiHost);
+        const fx = s.type === 'hosted' ? new HostedMidiEffect(s.id, this) : createMidiEffect(s.type, this.midiHost);
         if (!fx) return [];
         fx.setParams(s.params);
         return [{ id: s.id, type: s.type, bypass: s.bypass, fx, json }];
@@ -1995,13 +1997,14 @@ export class EngineCore implements Host {
     // an installed plugin: one instance in the helper, whichever engine plays the track (ahead.ts
     // has the render thread play it); its node here is a handle on it
     if (spec.instrument.kind === 'hosted') {
-      const { key, channel } = spec.instrument;
+      const { key, channel, feed } = spec.instrument;
       for (const i of node.instruments) i?.allNotesOff(false);
       node.instruments = [];
       node.instSpecs = [spec.instrument];
       node.instKey = JSON.stringify([spec.instrument]);
       if (node.hosted?.key !== key) node.hosted = new HostedInstrument(key, channel ?? 0, this);
       else node.hosted.channel = channel ?? 0;
+      node.hostedFeed = feed === true;
       return;
     }
     if (node.hosted) {
@@ -3056,11 +3059,22 @@ export class EngineCore implements Host {
     const b = this.hosted;
     if (!b) return;
     b.setTransport(this.hostedTransport());
+    // parts that play another track's plugin: their notes go with that track's, each on its channel
+    let feeds: Map<string, { events: EventList; channel: number }[]> | null = null;
     for (const t of this.trackOrder) {
       const h = t.hosted;
-      if (!h || (ownedOnly && t.role !== ROLE_OWN) || !h.here) continue;
+      if (!h || !t.hostedFeed || !h.here) continue;
+      feeds ??= new Map();
+      const list = feeds.get(h.key) ?? [];
+      list.push({ events: this.midiThrough(t, n, true), channel: h.channel });
+      feeds.set(h.key, list);
+      t.hostedStarted = true;
+    }
+    for (const t of this.trackOrder) {
+      const h = t.hosted;
+      if (!h || t.hostedFeed || (ownedOnly && t.role !== ROLE_OWN) || !h.here) continue;
       const list = this.midiThrough(t, n, true);
-      h.start(list, n);
+      h.start(list, n, feeds?.get(h.key));
       t.hostedStarted = true;
       t.hostedList = list;
     }
@@ -3102,10 +3116,10 @@ export class EngineCore implements Host {
     t.clear(n);
     if (t.hosted) {
       // started before the strips played (startHosted), or now: a twin, a block without the pre-pass
-      if (!t.hostedStarted && song) t.hosted.start(this.midiThrough(t, n, song), n);
+      if (!t.hostedStarted && song && !t.hostedFeed) t.hosted.start(this.midiThrough(t, n, song), n);
       t.hostedStarted = false;
       t.hostedList = null;
-      t.hosted.finish(t.l, t.r, n);
+      if (!t.hostedFeed) t.hosted.finish(t.l, t.r, n);
     }
     const list = t.hosted ? t.events : this.midiThrough(t, n, song);
     let at = 0;

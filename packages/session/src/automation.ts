@@ -47,7 +47,34 @@ export function automationTargets(project: Project, channel: Channel): Automatio
       value: s.level,
     });
   }
+  // an installed plugin playing the track: the parameters it has lanes named for (inst:<its place>)
+  const owner = project.tracks.find((t) => t.channel === channel);
+  if (owner?.instrument.type === 'plugin')
+    for (const [index, name] of Object.entries(owner.instrument.params ?? {}))
+      out.push({
+        param: `inst:${index}`,
+        name: `${owner.instrument.plugin.name}: ${name}`,
+        min: 0,
+        max: 1,
+        unit: '',
+        stepped: false,
+        value: 0,
+      });
   for (const p of channel.inserts) {
+    // an installed plugin: its parameters by their place in its list, normalized 0-1
+    if (p.type === 'hosted' && p.hosted) {
+      for (const [index, name] of Object.entries(p.hosted.params ?? {}))
+        out.push({
+          param: `fx:${p.id}:${index}`,
+          name: `${p.hosted.plugin.name}: ${name}`,
+          min: 0,
+          max: 1,
+          unit: '',
+          stepped: false,
+          value: p.params[index] ?? 0,
+        });
+      continue;
+    }
     const def = pluginDef(p.type);
     if (!def) continue;
     for (const d of def.params) {

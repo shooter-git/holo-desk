@@ -4,6 +4,7 @@ import {
   automationTargets,
   type Channel,
   type Instrument,
+  instrumentKey,
   PPQ,
   type Project,
   sampleKey,
@@ -64,7 +65,11 @@ export function frameToTick(segments: readonly TempoSegment[], frame: number): n
   return seg.tick + (frame - seg.frame) / seg.framesPerTick;
 }
 
-export function instrumentSpec(i: Instrument): InstrumentSpec {
+export function instrumentSpec(i: Instrument, trackId = ''): InstrumentSpec {
+  // an installed plugin: HO[LO] Engine has it under the track's key (another track's, for a part of it)
+  if (i.type === 'plugin') return { kind: 'hosted', key: instrumentKey(trackId), channel: (i.channel ?? 1) - 1 };
+  if (i.type === 'plugin-of')
+    return { kind: 'hosted', key: instrumentKey(i.track), channel: i.channel - 1, feed: true };
   // a Performance instrument's live notes play on its pack's plain sampler (its parts play as planned)
   if (i.type === 'sampler' && i.params && Object.keys(i.params).length)
     return { kind: 'sampler', key: `${i.pack}/${i.name}`, params: i.params };
@@ -282,7 +287,12 @@ function channelSpec(
         type: p.type,
         bypass: p.bypass,
         params: p.params,
-        ...(p.settings ? { settings: p.settings } : {}),
+        // (an installed plugin: HO[LO] Engine has it under its id)
+        ...(p.type === 'hosted'
+          ? { settings: { ...p.settings, key: p.id } }
+          : p.settings
+            ? { settings: p.settings }
+            : {}),
       })),
       id,
       c,
@@ -314,7 +324,7 @@ export function compileGraph(
     ...channelSpec(numOf(t.id), t.id, t.channel, project, segments, 'track'),
     // (its stack's level, as a VCA: on top of its fader, without moving it)
     ...(stackLevel(project, t) ? { trim: stackLevel(project, t) } : {}),
-    instrument: instrumentSpec(t.instrument),
+    instrument: instrumentSpec(t.instrument, t.id),
     articulations: t.articulations.map((a) => instrumentSpec(a.instrument)),
     midiFx: t.midiFx.map((p) => ({ id: p.id, type: p.type, bypass: p.bypass, params: p.params })),
   }));

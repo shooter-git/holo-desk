@@ -9,9 +9,9 @@
  * for long is reported to the main thread, which takes it as hung (hub.ts).
  */
 import type { HostedBridge, HostedEvents, HostedParamChange, HostedTransport } from '@holo/engine';
-import { hostedEvent } from '@holo/engine';
+import { EV_BEND, EV_CC, EV_OFF, EV_ON, EV_PRESSURE, hostedEvent } from '@holo/engine';
 import type { Native } from '../native.ts';
-import { HelperMemory, HP, helperBytes, type TransportIn } from './layout.ts';
+import { HelperMemory, HP, helperBytes, LAYOUT, type TransportIn } from './layout.ts';
 
 /** How an instance is placed: the helper's memory and its slot there (main thread → render thread). */
 export interface HostedAttach {
@@ -188,6 +188,7 @@ export class PluginBridge implements HostedBridge {
     params: HostedParamChange[] | null,
     inputs: (Float32Array | null)[] | null,
     reset: boolean,
+    more?: { events: HostedEvents; channel: number }[],
   ): boolean {
     const p = this.placed.get(key);
     if (!p) return false;
@@ -195,6 +196,7 @@ export class PluginBridge implements HostedBridge {
     // still busy with an earlier block (late): this one waits for it, a little
     if (!this.settle(h, p.offline ? 60e6 : 200)) {
       this.keep(p, events, channel, params);
+      if (more) for (const m of more) this.keep(p, m.events, m.channel, null);
       p.pending = false;
       return false;
     }
@@ -207,14 +209,17 @@ export class PluginBridge implements HostedBridge {
     p.carry.length = 0;
     for (const c of p.carryParams) mem.param(slot, 0, c.index, c.value);
     p.carryParams.length = 0;
-    if (events) {
-      for (let i = 0; i < events.count; i++) {
-        const e = hostedEvent(events.kind[i] as number, events.a[i] as number, events.b[i] as number);
+    const put = (list: HostedEvents, ch: number) => {
+      for (let i = 0; i < list.count; i++) {
+        const e = hostedEvent(list.kind[i] as number, list.a[i] as number, list.b[i] as number);
         if (!e) continue;
-        const off = Math.max(0, Math.min(n - 1, events.offset[i] as number));
-        mem.event(slot, off, e.type, channel, e.key, e.value);
+        const off = Math.max(0, Math.min(n - 1, list.offset[i] as number));
+        mem.event(slot, off, e.type, ch, e.key, e.value);
       }
-    }
+    };
+    if (events) put(events, channel);
+    // a multi-timbral plugin's other parts, each on its own channel
+    if (more) for (const m of more) put(m.events, m.channel);
     if (params) for (const c of params) mem.param(slot, Math.max(0, Math.min(n - 1, c.offset)), c.index, c.value);
     if (inputs)
       for (let k = 0; k < nIn; k++) {
@@ -266,5 +271,37 @@ export class PluginBridge implements HostedBridge {
     const edits = mem.outParams(slot);
     if (edits.length) this.report({ type: 'hostedEdits', key, edits });
     return true;
+  }
+
+  /** What a plugin played this block (a MIDI effect's notes), as the engine's events. */
+  events(key: string, out: { push(offset: number, kind: number, a: number, b: number): void }): void {
+    const p = this.placed.get(key);
+    if (!p) return;
+    const mem = p.helper.mem;
+    const b = mem.base(p.slot);
+    const n = Math.min(HP.MAX_OUT_EVENTS, mem.u32[(b + LAYOUT.out_n_events) / 4] as number);
+    for (let i = 0; i < n; i++) {
+      const e = b + LAYOUT.out_events + i * LAYOUT.event_size;
+      const offset = mem.u32[e / 4] as number;
+      const type = mem.u16[(e + 4) / 2] as number;
+      const key = mem.u16[(e + 12) / 2] as number;
+      const value = mem.f32[(e + 16) / 4] as number;
+      if (type === 1) out.push(offset, EV_ON, key, Math.max(1, Math.round(value * 127)));
+      else if (type === 2) out.push(offset, EV_OFF, key, 0);
+      else if (type === 3) out.push(offset, EV_CC, key, Math.round(value * 127));
+      else if (type === 4) out.push(offset, EV_BEND, Math.round(value * 8192), 0);
+      else if (type === 5) out.push(offset, EV_PRESSURE, Math.round(value * 127), 0);
+      else if (type === 9) {
+        const data = mem.u32[(e + 20) / 4] as number;
+        const st = data & 0xf0;
+        const d1 = (data >> 8) & 0x7f;
+        const d2 = (data >> 16) & 0x7f;
+        if (st === 0x90 && d2) out.push(offset, EV_ON, d1, d2);
+        else if (st === 0x80 || st === 0x90) out.push(offset, EV_OFF, d1, 0);
+        else if (st === 0xb0) out.push(offset, EV_CC, d1, d2);
+        else if (st === 0xe0) out.push(offset, EV_BEND, ((d2 << 7) | d1) - 8192, 0);
+        else if (st === 0xd0) out.push(offset, EV_PRESSURE, d1, 0);
+      }
+    }
   }
 }

@@ -6,6 +6,7 @@
 import { parseAudioNotes } from './audio-notes.ts';
 import { tidyBusOrder } from './bus-order.ts';
 import { newChannel, TRACK_COLORS, TYPING_PORT } from './defaults.ts';
+import { hostedPlugin, pluginInstrument, pluginOfInstrument } from './hosted.ts';
 import { KEY_MODES, textForKeys } from './keysig.ts';
 import { MIDI_MAP_MAX, readMidiMapping } from './midi-map.ts';
 import { type SampleInstrument, sampleParam, sampleSlices } from './sample.ts';
@@ -88,6 +89,12 @@ function plugin(v: unknown, where: string): Plugin {
     bypass: v.bypass === true,
     params,
   };
+  // an installed plugin: who it is, its state, where it plays (an insert without them is none)
+  if (out.type === 'hosted') {
+    const hosted = hostedPlugin(v.hosted);
+    if (!hosted) throw new SessionError(`${where}.hosted must say which plugin it is`);
+    out.hosted = hosted;
+  }
   if (isObj(v.settings)) {
     const settings: Record<string, string> = {};
     for (const [k, x] of Object.entries(v.settings)) if (typeof x === 'string') settings[k] = x.slice(0, SETTING_CHARS);
@@ -475,6 +482,8 @@ function instrument(v: unknown, where: string): Track['instrument'] {
     }
     return out;
   }
+  if (v.type === 'plugin') return pluginInstrument(v) ?? { type: 'none' };
+  if (v.type === 'plugin-of') return pluginOfInstrument(v) ?? { type: 'none' };
   if (v.type === 'glass') {
     const out: Track['instrument'] = { type: 'glass' };
     if (v.line === true) out.line = true;

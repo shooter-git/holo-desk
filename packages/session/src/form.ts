@@ -15,6 +15,7 @@ import { pruneNotes } from './audio-notes-edit.ts';
 import { automationAt } from './automation.ts';
 import { newId } from './defaults.ts';
 import { frozenState, thawed } from './freeze.ts';
+import type { HostedPlugin } from './hosted.ts';
 import { keyAt, keysOf } from './keysig.ts';
 import type { Op } from './ops.ts';
 import { realize } from './realize.ts';
@@ -517,6 +518,78 @@ function frozenTracks(project: Project, tracks: readonly Track[], tempo: readonl
 }
 
 /**
+ * Whether this device plays an installed plugin: HO[LO] Engine here has it, and it's to play here
+ * (its host is this computer). Absent: none plays (the browser, a render on the host).
+ */
+export type PlaysHosted = (h: HostedPlugin) => boolean;
+
+const hostedCache: Cache<readonly Track[], Track[]> = new WeakMap();
+const hostedBusesCache: Cache<readonly Bus[], Bus[]> = new WeakMap();
+const hostedMasterCache: Cache<Channel, Channel> = new WeakMap();
+
+/** A channel without the installed plugins that can't play here (and their lanes): they're left out. */
+function withoutHosted(c: Channel, plays: PlaysHosted | undefined): Channel {
+  if (!c.inserts.some((p) => p.type === 'hosted' && !(p.hosted && plays?.(p.hosted)))) return c;
+  const gone = new Set(
+    c.inserts.filter((p) => p.type === 'hosted' && !(p.hosted && plays?.(p.hosted))).map((p) => p.id),
+  );
+  return {
+    ...c,
+    inserts: c.inserts.filter((p) => !gone.has(p.id)),
+    ...(c.automation ? { automation: c.automation.filter((l) => !gone.has(l.param.split(':')[1] ?? '')) } : {}),
+  };
+}
+
+/**
+ * Installed plugins where this device can't play them: a track whose instrument (or a MIDI effect)
+ * is one plays its render, the newest it has, current or not (a song is better heard as it was than
+ * not at all), and isn't heard at all without one; an insert is left out (its strip's sound goes on
+ * without it). Where every one of a track's plays here, the track is as it is.
+ */
+function hostedTracks(
+  project: Project,
+  tracks: readonly Track[],
+  tempo: readonly TempoPoint[],
+  plays: PlaysHosted | undefined,
+): readonly Track[] {
+  const needs = (t: Track) =>
+    t.instrument.type === 'plugin' ||
+    t.instrument.type === 'plugin-of' ||
+    t.midiFx.some((p) => p.type === 'hosted') ||
+    t.channel.inserts.some((p) => p.type === 'hosted');
+  if (!tracks.some(needs)) return tracks;
+  return memo(hostedCache, tracks, [plays, tempo, project.files], () => {
+    const out: Track[] = [];
+    for (const t of tracks) {
+      if (!needs(t) || t.regions.some((r) => r.id === `${t.id}~frozen`)) {
+        out.push(t);
+        continue;
+      }
+      const inst = t.instrument;
+      const target = inst.type === 'plugin-of' ? project.tracks.find((x) => x.id === inst.track) : null;
+      const instOk =
+        inst.type === 'plugin'
+          ? !!plays?.(inst)
+          : inst.type === 'plugin-of'
+            ? target?.instrument.type === 'plugin' && !!plays?.(target.instrument)
+            : true;
+      const fxOk = t.midiFx.every((p) => p.type !== 'hosted' || (p.hosted && plays?.(p.hosted)));
+      if (instOk && fxOk) {
+        const channel = withoutHosted(t.channel, plays);
+        out.push(channel === t.channel ? t : { ...t, channel });
+        continue;
+      }
+      const frozen = project.tracks.find((x) => x.id === t.id)?.frozen;
+      const file = frozen ? project.files?.find((f) => f.id === frozen.file) : undefined;
+      if (frozen && file)
+        out.push(memo(frozenCache, t, [frozen, file, tempo], () => asFrozen(t, frozen.file, file.seconds, tempo)));
+      // (no render: not heard here, as an inactive track isn't)
+    }
+    return out;
+  });
+}
+
+/**
  * Where the song ends as it's heard, its frozen tracks played live: a frozen track's render runs on
  * past its last note (its tail), and a song's length (a bounce's, the transport's) is the music's.
  */
@@ -532,7 +605,7 @@ export function playedEnd(project: Project): number {
  * it's left out, so nothing is played or loaded for it. A frozen track whose render is current plays
  * it (asFrozen): its instrument and plugins aren't played or loaded.
  */
-export function performed(project: Project): Project {
+export function performed(project: Project, plays?: PlaysHosted): Project {
   const map = playMap(project);
   const keys = keyList(project);
   const heard = memo(tracksCache, project.tracks, [map, project.tempo, project.keys, project.key], () =>
@@ -548,25 +621,38 @@ export function performed(project: Project): Project {
     ),
   );
   const tempo = map ? memo(tempoCache, project.tempo, [map], () => cutTempo(project.tempo, map)) : project.tempo;
-  const tracks = frozenTracks(project, heard, tempo) as Track[];
-  if (!map && tracks === project.tracks) return project;
-  return memo(projectCache, project, [map, tracks], () => {
-    if (!map) return { ...project, tracks };
+  const tracks = hostedTracks(project, frozenTracks(project, heard, tempo), tempo, plays) as Track[];
+  const hostedBuses = project.buses.some((b) => b.channel.inserts.some((p) => p.type === 'hosted'));
+  const buses = hostedBuses
+    ? memo(hostedBusesCache, project.buses, [plays], () =>
+        sameOr(
+          project.buses,
+          project.buses.map((b) => {
+            const channel = withoutHosted(b.channel, plays);
+            return channel === b.channel ? b : { ...b, channel };
+          }),
+        ),
+      )
+    : project.buses;
+  const master = memo(hostedMasterCache, project.master, [plays], () => withoutHosted(project.master, plays));
+  if (!map && tracks === project.tracks && buses === project.buses && master === project.master) return project;
+  return memo(projectCache, project, [map, tracks, buses, master], () => {
+    if (!map) return { ...project, tracks, buses, master };
     const out: Project = {
       ...project,
       tracks,
       tempo: memo(tempoCache, project.tempo, [map], () => cutTempo(project.tempo, map)),
       meter: memo(meterCache, project.meter, [map], () => cutMeter(project.meter, map)),
-      buses: memo(busesCache, project.buses, [map], () =>
+      buses: memo(busesCache, buses, [map], () =>
         sameOr(
-          project.buses,
-          project.buses.map((b) => {
+          buses,
+          buses.map((b) => {
             const channel = playedChannel(b.channel, map);
             return channel === b.channel ? b : { ...b, channel };
           }),
         ),
       ),
-      master: playedChannel(project.master, map),
+      master: playedChannel(master, map),
       cycle: cutRange(project.cycle, map),
     };
     if (project.loop) out.loop = cutRange(project.loop, map);

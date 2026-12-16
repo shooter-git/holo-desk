@@ -17,9 +17,10 @@
  * so the studio's copy of the song and the host's agree; and it's kept with the parts that sound, so
  * moving a fader works nothing out again.
  */
+import { hostedSound } from './hosted.ts';
 import { sidechainOf } from './plugins.ts';
 import { hexOf, sha256 } from './sha256.ts';
-import type { AudioFile, Project, Track } from './types.ts';
+import type { AudioFile, Plugin, Project, Track } from './types.ts';
 import { normalizedTrack, projectEnd } from './validate.ts';
 
 /** The key's own version: a change to what's in it makes every frozen track play live again. */
@@ -52,13 +53,17 @@ function stable(v: unknown): string {
 /** What of a track sounds, through its plugins: as reading the song would have it, nothing that's only seen. */
 function sounding(t: Track): unknown {
   const n = normalizedTrack(t);
+  const plugin = (p: Plugin) => (p.hosted ? { ...p, hosted: hostedSound(p.hosted) } : p);
   return {
     kind: n.kind,
-    instrument: n.instrument,
+    instrument:
+      n.instrument.type === 'plugin'
+        ? { type: 'plugin', channel: n.instrument.channel ?? 1, sound: hostedSound(n.instrument) }
+        : n.instrument,
     // (an articulation's id is what its notes name; its name is only shown)
     articulations: n.articulations.map((a) => ({ id: a.id, instrument: a.instrument })),
-    midiFx: n.midiFx,
-    inserts: n.channel.inserts,
+    midiFx: n.midiFx.map(plugin),
+    inserts: n.channel.inserts.map(plugin),
     // (Touch, Latch and Write play as Read: only how the studio records over a lane, not its sound)
     fx: (n.channel.automation ?? [])
       .filter((lane) => lane.param.startsWith('fx:'))

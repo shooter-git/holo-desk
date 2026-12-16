@@ -6,6 +6,7 @@
  * the region's start.
  */
 
+import type { HostedPlugin, PluginInstrument, PluginOfInstrument } from './hosted.ts';
 import type { SampleInstrument } from './sample.ts';
 
 /** Ticks per quarter note. */
@@ -284,6 +285,10 @@ export type Instrument =
   | { type: 'glass'; line?: boolean; options?: Record<string, number> }
   /** One of the song's own audio files played from the keys (sample.ts). */
   | SampleInstrument
+  /** An installed plugin (VST3, CLAP, AU, LV2…), played by HO[LO] Engine on its host (hosted.ts). */
+  | PluginInstrument
+  /** Another track's installed plugin, on a MIDI channel of this track's own (hosted.ts). */
+  | PluginOfInstrument
   | { type: 'none' };
 
 /**
@@ -715,6 +720,8 @@ export interface Plugin {
   params: Record<string, number>;
   /** Settings that aren't numbers (a Convolution Reverb's impulse response file: "pack/name"). */
   settings?: Record<string, string>;
+  /** An installed plugin (type "hosted"): who it is, its saved state and where it plays (hosted.ts). */
+  hosted?: HostedPlugin;
 }
 
 export interface Bus {

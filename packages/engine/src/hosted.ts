@@ -65,6 +65,7 @@ export interface HostedBridge {
     params: HostedParamChange[] | null,
     inputs: (Float32Array | null)[] | null,
     reset: boolean,
+    more?: { events: HostedEvents; channel: number }[],
   ): boolean;
   /**
    * Take its sound back into `outs` (the main pair first, then any more it has), added to what's there
@@ -73,6 +74,8 @@ export interface HostedBridge {
   finish(key: string, outs: Float32Array[], n: number, add: boolean): boolean;
   /** It has nothing to play until something comes in (it may rest). */
   sleeping(key: string): boolean;
+  /** The notes and controllers it played this block (a MIDI effect's), into `out`. */
+  events?(key: string, out: { push(offset: number, kind: number, a: number, b: number): void }): void;
 }
 
 /** HO[LO]'s MIDI controllers as the plugin bridge's events: kind, number, value 0-1 (bend -1..1). */
@@ -158,12 +161,12 @@ export class HostedInstrument {
   }
 
   /** Hands the block's events over and starts the plugin on them (the engine waits for it later). */
-  start(events: HostedEvents, n: number): void {
+  start(events: HostedEvents, n: number, more?: { events: HostedEvents; channel: number }[]): void {
     const b = this.host.hosted;
     this.started = false;
     if (!b?.ready(this.key)) return;
     const params = this.pendingParams.length ? this.pendingParams : null;
-    this.started = b.start(this.key, n, events, this.channel, params, null, this.fresh);
+    this.started = b.start(this.key, n, events, this.channel, params, null, this.fresh, more);
     if (params) this.pendingParams = [];
     this.fresh = false;
   }
@@ -227,6 +230,44 @@ export class HostedEffect {
     if (params) this.pendingParams = [];
     this.fresh = false;
     b.finish(this.key, [l, r], n, false);
+  }
+
+  reset(): void {
+    this.fresh = true;
+  }
+}
+
+/**
+ * An installed plugin among a track's MIDI effects: the block's notes go through it and what it plays
+ * comes back as the next effect's (or the instrument's) notes, in the same block.
+ */
+export class HostedMidiEffect {
+  readonly key: string;
+  private readonly host: HostedHost;
+  private fresh = true;
+
+  constructor(key: string, host: HostedHost) {
+    this.key = key;
+    this.host = host;
+  }
+
+  setParams(): void {}
+
+  process(
+    input: HostedEvents,
+    output: { push(offset: number, kind: number, a: number, b: number): void },
+    n: number,
+  ): void {
+    const b = this.host.hosted;
+    const copy = () => {
+      for (let i = 0; i < input.count; i++)
+        output.push(input.offset[i] as number, input.kind[i] as number, input.a[i] as number, input.b[i] as number);
+    };
+    // not playing here: its notes go on untouched
+    if (!b?.ready(this.key) || !b.events || !b.start(this.key, n, input, 0, null, null, this.fresh)) return copy();
+    this.fresh = false;
+    if (!b.finish(this.key, [], n, false)) return copy();
+    b.events(this.key, output);
   }
 
   reset(): void {

@@ -11,6 +11,7 @@
 #pragma GCC diagnostic pop
 #endif
 
+#include <cstdint>
 #include <string>
 #include <vector>
 

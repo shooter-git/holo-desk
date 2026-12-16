@@ -38,6 +38,7 @@ import { Wordmark } from './controls.tsx';
 import { useFocusInside } from './focus-inside.ts';
 import { useFrame } from './frame.ts';
 import { HeavySongDialog } from './HeavySong.tsx';
+import { PluginsSettings } from './HostedPlugin.tsx';
 import { LinkedMusic } from './LinkedMusic.tsx';
 import { LookPicker } from './LookPicker.tsx';
 import { MetronomeSettings } from './Metronome.tsx';
@@ -1206,6 +1207,8 @@ function SettingsDialog() {
           </section>
         ) : tab === 'view' ? (
           <ViewOptions />
+        ) : tab === 'plugins' ? (
+          <PluginsSettings />
         ) : tab === 'devices' ? (
           <>
             <OtherDevices />

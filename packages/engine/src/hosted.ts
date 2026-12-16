@@ -264,9 +264,15 @@ export class HostedMidiEffect {
         output.push(input.offset[i] as number, input.kind[i] as number, input.a[i] as number, input.b[i] as number);
     };
     // not playing here: its notes go on untouched
-    if (!b?.ready(this.key) || !b.events || !b.start(this.key, n, input, 0, null, null, this.fresh)) return copy();
+    if (!b?.ready(this.key) || !b.events || !b.start(this.key, n, input, 0, null, null, this.fresh)) {
+      copy();
+      return;
+    }
     this.fresh = false;
-    if (!b.finish(this.key, [], n, false)) return copy();
+    if (!b.finish(this.key, [], n, false)) {
+      copy();
+      return;
+    }
     b.events(this.key, output);
   }
 

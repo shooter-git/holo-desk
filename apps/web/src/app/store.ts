@@ -53,7 +53,7 @@ export const CYCLE_FROM: readonly CycleFrom[] = ['playhead', 'top'];
 export type MobileTab = 'tracks' | 'editor' | 'mixer' | 'play' | 'library';
 export type Dialog = null | 'projects' | 'settings' | 'creations' | 'shortcuts' | 'about' | 'remote' | 'stems';
 /** Settings' tabs. */
-export type SettingsTab = 'general' | 'audio' | 'midi' | 'metronome' | 'view' | 'devices' | 'agent';
+export type SettingsTab = 'general' | 'audio' | 'midi' | 'metronome' | 'view' | 'plugins' | 'devices' | 'agent';
 
 export interface Toast {
   id: number;

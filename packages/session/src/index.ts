@@ -13,6 +13,7 @@ export * from './fm6.ts';
 export {
   type Pass,
   type PlayMap,
+  type PlaysHosted,
   performed,
   playedAt,
   playedEnd,

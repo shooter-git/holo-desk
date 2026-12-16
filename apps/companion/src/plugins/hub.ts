@@ -211,7 +211,8 @@ export class PluginHub {
           slot: -1,
           status: 'loading',
           state: spec.state ?? null,
-          sha: spec.sha256 ?? '',
+          // (a state is the plugin's once its bytes are here: a sha256 alone sets nothing)
+          sha: spec.state ? (spec.sha256 ?? '') : '',
           crashes: [],
           saveTimer: null,
           edits: [],

@@ -1,4 +1,5 @@
 /** The tracks area: track headers, the ruler with the cycle range, and the regions on a timeline. */
+
 import {
   type AudioClip,
   automationTargets,
@@ -134,6 +135,7 @@ import {
 } from '../app/track-selection.ts';
 import { engine } from '../audio/engine.ts';
 import { audioFiles } from '../audio/files.ts';
+import { hosted } from '../audio/hosted.ts';
 import { library } from '../audio/samples.ts';
 import {
   denorm,
@@ -163,6 +165,7 @@ import {
   screenDpr,
   useWheel,
 } from './gesture.ts';
+import { hostWords, installedMenu } from './HostedPlugin.tsx';
 import { LANE, LANE_TOUCH, type LaneRows, lanesHeight } from './lanes.ts';
 import { type MenuEntry, openMenu, openMenuAt } from './menu.tsx';
 import { drawMiniNotes, pitchRange } from './mini-notes.ts';
@@ -186,12 +189,20 @@ export function instrumentLabel(i: Instrument): string {
   if (i.type === 'synth') return i.preset;
   if (i.type === 'glass') return i.line ? 'Glass Line' : 'Glass';
   if (i.type === 'sample') return sampleName(i) ?? 'Sampler';
+  // an installed plugin: its name, and where it plays when that isn't here
+  if (i.type === 'plugin')
+    return hosted.plays(i) ? i.plugin.name : `${i.plugin.name} (${hostWords(i, hosted.snapshot())})`;
+  if (i.type === 'plugin-of') {
+    const t = store.get().project?.tracks.find((x) => x.id === i.track);
+    return `${t && t.instrument.type === 'plugin' ? t.instrument.plugin.name : 'A plugin'}, channel ${i.channel}`;
+  }
   return 'No instrument';
 }
 
 /** The menu of instruments to put on a track (or a new one). */
 export function instrumentMenu(onPick: (i: Instrument) => void): MenuEntry[] {
-  const entries: MenuEntry[] = [];
+  // the installed plugins on this computer first (where HO[LO] Engine hosts them)
+  const entries: MenuEntry[] = installedMenu('instrument', (e) => onPick(hosted.instrument(e)));
   // the Sampler: one of the song's own recordings played from the keys, or a file from this device
   entries.push({ heading: 'Sampler' });
   entries.push({ label: 'An audio file…', hint: 'played from the keys', onSelect: () => chooseSampleFile(onPick) });

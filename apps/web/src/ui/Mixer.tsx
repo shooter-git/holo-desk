@@ -18,6 +18,7 @@ import {
   FM6_SOUNDS,
   feedsBack,
   type Instrument,
+  instrumentKey,
   macroValue,
   type Op,
   type ParamDef,
@@ -103,6 +104,7 @@ import { turnIntoNotes, turnsIntoNotes } from '../app/to-notes.ts';
 import { trackRows } from '../app/track-rows.ts';
 import { selectedTracks, selectTrackRange, toggleTrack } from '../app/track-selection.ts';
 import { engine } from '../audio/engine.ts';
+import { hosted } from '../audio/hosted.ts';
 import { library, libraryLookup, type PackSummary, samplerKnobDefs } from '../audio/samples.ts';
 import { AutoChip, useShown } from './automation-controls.tsx';
 import { commentLine } from './Comments.tsx';
@@ -120,6 +122,7 @@ import {
 } from './FxViews.tsx';
 import { prepare, useFrame, useSize } from './frame.ts';
 import { isMenuPress, MAC } from './gesture.ts';
+import { HostedPluginWindow, hostedAt, installedMenu, openOwnWindow, statusWords, useHosted } from './HostedPlugin.tsx';
 import { useHold } from './hold.ts';
 import {
   Drawbars,
@@ -190,20 +193,36 @@ function pluginsOf(kind: 'audio' | 'midi'): PluginDef[] {
 function addPluginMenu(el: Element, target: string, slot: 'inserts' | 'midiFx'): void {
   const defs = pluginsOf(slot === 'midiFx' ? 'midi' : 'audio');
   const cats = [...new Set(defs.map((d) => d.category))];
+  // the installed plugins on this computer first, then HO[LO]'s own
+  const installed = installedMenu(slot === 'midiFx' ? 'midi' : 'effect', (e) =>
+    addHostedPlugin(target, hosted.insert(e), slot),
+  );
   openMenuAt(
     el,
-    cats.flatMap((c) => [
-      { heading: c },
-      ...defs
-        .filter((d) => d.category === c)
-        .map((d) => ({ label: d.name, hint: '', onSelect: () => addPlugin(target, d.type, slot) })),
-    ]),
+    installed.concat(
+      cats.flatMap((c) => [
+        { heading: c },
+        ...defs
+          .filter((d) => d.category === c)
+          .map((d) => ({ label: d.name, hint: '', onSelect: () => addPlugin(target, d.type, slot) })),
+      ]),
+    ),
   );
+}
+
+/** An installed plugin into a slot: its window in HO[LO] opens, and its own (where it plays here). */
+function addHostedPlugin(target: string, plugin: Plugin, slot: 'inserts' | 'midiFx'): void {
+  apply([{ op: 'addPlugin', target, slot, plugin }], `Add ${plugin.hosted?.plugin.name ?? 'Plugin'}`);
+  store.set({ plugin: { target, id: plugin.id } });
 }
 
 function PluginSlot({ target, plugin }: { target: string; plugin: Plugin }) {
   const def = pluginDef(plugin.type);
   const open = () => store.set({ plugin: { target, id: plugin.id } });
+  // an installed plugin: its name, where it plays and how it's doing
+  const snap = useHosted();
+  const h = plugin.type === 'hosted' ? plugin.hosted : undefined;
+  const hstatus = h ? statusWords(h, snap.status[plugin.id], snap) : '';
   // a finger held on it is its right-click (hold.ts): lifting it then isn't the tap that opens the window
   const hold = useHold();
   const menu = (x: number, y: number) => {
@@ -212,6 +231,15 @@ function PluginSlot({ target, plugin }: { target: string; plugin: Plugin }) {
     const at = p && pluginPlace(p, target, plugin.id);
     openMenu(x, y, [
       { label: 'Open', onSelect: open },
+      ...(h && hosted.plays(h)
+        ? [
+            {
+              label: 'Open its own window',
+              onSelect: () =>
+                openOwnWindow({ key: plugin.id, hosted: h, owner: target, slot: 'insert' }, h.plugin.name),
+            },
+          ]
+        : []),
       {
         label: plugin.bypass ? 'Turn on' : 'Bypass',
         onSelect: () =>
@@ -233,7 +261,15 @@ function PluginSlot({ target, plugin }: { target: string; plugin: Plugin }) {
   return (
     <div
       className={`slot filled${plugin.bypass ? ' bypass' : ''}`}
-      title={`${def?.name ?? plugin.type}${plugin.bypass ? ' (bypassed)' : ''}: click to open, right-click or hold for more`}
+      title={
+        h
+          ? `${h.plugin.name} (${hstatus})${plugin.bypass ? ' (bypassed)' : ''}: click to open, double-click for its own window`
+          : `${def?.name ?? plugin.type}${plugin.bypass ? ' (bypassed)' : ''}: click to open, right-click or hold for more`
+      }
+      onDoubleClick={() => {
+        if (h && hosted.plays(h))
+          openOwnWindow({ key: plugin.id, hosted: h, owner: target, slot: 'insert' }, h.plugin.name);
+      }}
       onPointerDown={(e) => hold.down(e, menu)}
       onClick={() => {
         if (!hold.opened) open();
@@ -254,7 +290,9 @@ function PluginSlot({ target, plugin }: { target: string; plugin: Plugin }) {
       >
         <Power size={10} />
       </button>
-      <span className="grow">{slotName(plugin.type, def?.name ?? plugin.type)}</span>
+      <span className={`grow${h && !hosted.plays(h) ? ' dim' : ''}`}>
+        {h ? h.plugin.name : slotName(plugin.type, def?.name ?? plugin.type)}
+      </span>
     </div>
   );
 }
@@ -491,17 +529,29 @@ export const Strip = memo(function Strip({
           <span className="label">Instrument</span>
           <div
             className="slot instrument"
-            title="Instrument: click to change"
+            title={
+              track.instrument.type === 'plugin'
+                ? 'Instrument: click to change, double-click for its own window'
+                : 'Instrument: click to change'
+            }
             onClick={(e) =>
               openMenuAt(
                 e.currentTarget,
                 instrumentMenu((i) => setInstrument(id, i)),
               )
             }
+            onDoubleClick={() => {
+              const i = track.instrument;
+              if (i.type === 'plugin' && hosted.plays(i))
+                openOwnWindow(
+                  { key: instrumentKey(track.id), hosted: i, owner: track.id, slot: 'instrument' },
+                  `${track.name} · ${i.plugin.name}`,
+                );
+            }}
           >
             <span className="grow">{instrumentLabel(track.instrument)}</span>
             <FreezeSlotButton track={track} />
-            {hasKnobs(track.instrument, packs) && (
+            {(hasKnobs(track.instrument, packs) || track.instrument.type === 'plugin') && (
               <button
                 type="button"
                 className="slot-edit"
@@ -2299,6 +2349,14 @@ export function PluginWindow() {
           return t ? { name: t.name, list: [...t.midiFx, ...t.channel.inserts] } : null;
         })();
   const plugin = owner?.list.find((p) => p.id === id);
+  // an installed plugin: HO[LO]'s window for it (its parameters, and its own window)
+  if (owner && plugin?.type === 'hosted') {
+    const at = hostedAt(project, target, plugin.id);
+    if (at)
+      return (
+        <HostedPluginWindow at={at} title={owner.name} phone={phone} onClose={() => store.set({ plugin: null })} />
+      );
+  }
   const def = plugin ? pluginDef(plugin.type) : undefined;
   if (!owner || !plugin || !def) return null;
   // (its settings laid out by hand, in sections; the window as wide as they want, or its display)
@@ -2750,6 +2808,13 @@ export function SynthWindow() {
   const track = project.tracks.find((t) => t.id === id);
   const inst = track?.instrument;
   if (track && inst?.type === 'sample') return <SampleWindow track={track} inst={inst} project={project} />;
+  // an installed plugin: HO[LO]'s window for it (its parameters, and its own window)
+  if (track && inst?.type === 'plugin') {
+    const at = hostedAt(project, track.id, null);
+    return at ? (
+      <HostedPluginWindow at={at} title={track.name} phone={phone} onClose={() => store.set({ synth: null })} />
+    ) : null;
+  }
   if (track && inst?.type === 'sampler')
     return playsThroughSynth(inst, packs) ? (
       <PrismPackWindow track={track} inst={inst} />

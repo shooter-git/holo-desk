@@ -1,0 +1,333 @@
+/**
+ * Installed plugins in the studio: picking one (a track's instrument, an insert), its window in
+ * HO[LO] (every parameter by name, with the plugin's own words for its value, and a button for its own
+ * window), and Settings › Plugins (what's on this computer, what was set aside and why, where to look).
+ */
+import type { CatalogEntry } from '@holo/engine/companion';
+import type { HostedPlugin, Plugin, PluginInstrument, Project } from '@holo/session';
+import { instrumentKey } from '@holo/session';
+import { useMemo, useState, useSyncExternalStore } from 'react';
+import { apply } from '../app/actions.ts';
+import { store, toast } from '../app/store.ts';
+import { companion } from '../audio/companion.ts';
+import { formatName, type HostedSnapshot, type HostedStatus, hosted } from '../audio/hosted.ts';
+import type { MenuEntry } from './menu.tsx';
+import { Floating } from './window.tsx';
+
+export function useHosted(): HostedSnapshot {
+  return useSyncExternalStore(hosted.subscribe, hosted.snapshot);
+}
+
+/** The installed plugins of a kind, by vendor, as menu entries (instruments for a track; effects for a slot). */
+export function installedMenu(kind: 'instrument' | 'effect' | 'midi', onPick: (e: CatalogEntry) => void): MenuEntry[] {
+  const snap = hosted.snapshot();
+  if (!snap.host) return [];
+  const list = snap.catalog.filter((c) => (kind === 'effect' ? c.kind === 'effect' : c.kind === kind));
+  if (!list.length)
+    return snap.known
+      ? []
+      : [
+          { heading: 'Installed plugins' },
+          { label: 'Looking for plugins on this computer…', disabled: true, onSelect: () => {} },
+        ];
+  const vendors = [...new Set(list.map((c) => c.vendor || 'Other'))].sort((a, b) => a.localeCompare(b));
+  const out: MenuEntry[] = [{ heading: `Installed plugins on ${snap.host.name}` }];
+  for (const v of vendors)
+    for (const c of list.filter((x) => (x.vendor || 'Other') === v).sort((a, b) => a.name.localeCompare(b.name)))
+      out.push({ label: c.name, hint: `${v} · ${formatName(c.format)}`, onSelect: () => onPick(c) });
+  return out;
+}
+
+/** Where an installed plugin plays, in words ("on this computer", "on the studio PC"). */
+export function hostWords(h: HostedPlugin, snap: HostedSnapshot): string {
+  if (snap.host && h.host === snap.host.id) return 'on this computer';
+  return h.hostName ? `on ${h.hostName}` : 'on another computer';
+}
+
+/** How it's doing, in a few words, for a slot's title and a track's header. */
+export function statusWords(h: HostedPlugin, s: HostedStatus | undefined, snap: HostedSnapshot): string {
+  if (!hosted.plays(h)) {
+    if (snap.host && h.host !== snap.host.id && hosted.installed(h.plugin))
+      return `plays ${hostWords(h, snap)}: its render here`;
+    return `isn’t on this computer: its render plays`;
+  }
+  if (!s) return 'starting';
+  if (s.status === 'ready') return s.latency ? `delays its sound ${s.latency} frames` : 'playing';
+  if (s.status === 'loading') return 'loading';
+  if (s.status === 'missing') return 'isn’t installed here';
+  if (s.status === 'crashed') return 'crashed';
+  return s.error ?? 'didn’t start';
+}
+
+/** Where an installed plugin is in the song: the key HO[LO] Engine knows it by, and how to change it. */
+export interface HostedAt {
+  key: string;
+  hosted: HostedPlugin;
+  /** The track it's the instrument of, or the strip (track, bus, master) its slot is on. */
+  owner: string;
+  slot: 'instrument' | 'insert' | 'midiFx';
+}
+
+export function hostedAt(project: Project, owner: string, id: string | null): HostedAt | null {
+  if (id === null) {
+    const t = project.tracks.find((x) => x.id === owner);
+    return t?.instrument.type === 'plugin'
+      ? { key: instrumentKey(t.id), hosted: t.instrument, owner, slot: 'instrument' }
+      : null;
+  }
+  const lists =
+    owner === 'master'
+      ? [project.master.inserts]
+      : (() => {
+          const b = project.buses.find((x) => x.id === owner);
+          if (b) return [b.channel.inserts];
+          const t = project.tracks.find((x) => x.id === owner);
+          return t ? [t.midiFx, t.channel.inserts] : [];
+        })();
+  for (const list of lists) {
+    const p = list.find((x) => x.id === id);
+    if (p?.type === 'hosted' && p.hosted)
+      return { key: p.id, hosted: p.hosted, owner, slot: list === lists[0] && lists.length > 1 ? 'midiFx' : 'insert' };
+  }
+  return null;
+}
+
+/** It plays on this computer from now (the song says so: one undo step). */
+export function playHere(project: Project, at: HostedAt): void {
+  const host = hosted.snapshot().host;
+  if (!host) return;
+  const h: HostedPlugin = { ...at.hosted, host: host.id, hostName: host.name };
+  if (at.slot === 'instrument') {
+    const t = project.tracks.find((x) => x.id === at.owner);
+    if (t?.instrument.type !== 'plugin') return;
+    apply(
+      [{ op: 'updateTrack', track: t.id, patch: { instrument: { ...(t.instrument as PluginInstrument), ...h } } }],
+      'Play here',
+    );
+  } else apply([{ op: 'updatePlugin', target: at.owner, plugin: at.key, patch: { hosted: h } }], 'Play here');
+}
+
+/** Its own window, on this computer's screen. */
+export function openOwnWindow(at: HostedAt, title: string): void {
+  hosted
+    .openWindow(at.key, title)
+    .catch((err: unknown) => toast(err instanceof Error ? err.message : String(err), 'error'));
+}
+
+/**
+ * HO[LO]'s window for an installed plugin: who it is and where it plays, a button for its own window,
+ * and every parameter by name (what the agent and the lanes use too).
+ */
+export function HostedPluginWindow({
+  at,
+  title,
+  phone,
+  onClose,
+}: {
+  at: HostedAt;
+  title: string;
+  phone: boolean;
+  onClose: () => void;
+}) {
+  const snap = useHosted();
+  const s = snap.status[at.key];
+  const here = hosted.plays(at.hosted);
+  const [filter, setFilter] = useState('');
+  const [values, setValues] = useState<Record<number, { value: number; text: string }>>({});
+  const params = useMemo(() => {
+    const all = (s?.params ?? []).filter((p) => !p.hidden);
+    const f = filter.trim().toLowerCase();
+    return f ? all.filter((p) => p.name.toLowerCase().includes(f) || (p.group ?? '').toLowerCase().includes(f)) : all;
+  }, [s?.params, filter]);
+  const set = (index: number, value: number) => {
+    setValues((v) => ({ ...v, [index]: { value, text: v[index]?.text ?? '' } }));
+    hosted
+      .ask(at.key, 'set', { index, value })
+      .then((r) => setValues((v) => ({ ...v, [index]: { value, text: String(r.text ?? '') } })))
+      .catch(() => {});
+  };
+  const p = at.hosted.plugin;
+  return (
+    <Floating
+      width={440}
+      phone={phone}
+      className="hosted-plugin"
+      label={`${p.name}, ${title}`}
+      header={
+        <>
+          <span className="grow">{p.name}</span>
+          <span className="dim">{title}</span>
+        </>
+      }
+      onClose={onClose}
+    >
+      <div className="vstack hosted-body">
+        <div className="dim">
+          {[p.vendor, formatName(p.format), p.version].filter(Boolean).join(' · ')} · {hostWords(at.hosted, snap)}
+        </div>
+        <div className="hstack wrap">
+          <span className={`hosted-state ${s?.status ?? ''}`}>{statusWords(at.hosted, s, snap)}</span>
+          {here && s?.status === 'ready' && s.editor !== false && (
+            <button type="button" className="btn" onClick={() => openOwnWindow(at, `${title} · ${p.name}`)}>
+              {s.window ? 'Bring its window to the front' : 'Open its window'}
+            </button>
+          )}
+          {here && (s?.status === 'crashed' || s?.status === 'error') && (
+            <button type="button" className="btn" onClick={() => void hosted.ask(at.key, 'restart').catch(() => {})}>
+              Restart
+            </button>
+          )}
+          {!here && hosted.installed(p) && snap.host && (
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                const project = store.get().project;
+                if (project) playHere(project, at);
+              }}
+            >
+              Play it on this computer
+            </button>
+          )}
+        </div>
+        {here && s?.params && (
+          <>
+            <input
+              type="search"
+              className="input"
+              placeholder={`Find among ${s.params.length} parameters`}
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            />
+            <div className="hosted-params">
+              {params.slice(0, 400).map((q) => {
+                const shown = values[q.index] ?? { value: q.value, text: q.text };
+                return (
+                  <label key={q.index} className="hosted-param">
+                    <span className="name" title={q.group ? `${q.group}: ${q.name}` : q.name}>
+                      {q.name}
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={q.steps ? 1 / q.steps : 0.001}
+                      value={shown.value}
+                      disabled={q.readonly}
+                      onChange={(e) => set(q.index, Number(e.target.value))}
+                    />
+                    <span className="value">{shown.text || q.text}</span>
+                  </label>
+                );
+              })}
+              {params.length > 400 && <div className="dim">…and {params.length - 400} more: find one by name</div>}
+            </div>
+          </>
+        )}
+        {!here && (
+          <div className="dim">
+            Its sound is kept with the song; where it plays, the song plays it. Here, its track plays the render it was
+            frozen to.
+          </div>
+        )}
+      </div>
+    </Floating>
+  );
+}
+
+/** Settings › Plugins: what's on this computer, what was set aside, and where to look. */
+export function PluginsSettings() {
+  const snap = useHosted();
+  const engine = useSyncExternalStore(companion.subscribe, companion.snapshot);
+  const [folders, setFolders] = useState<Record<string, string>>({});
+  if (!engine.version)
+    return (
+      <section className="vstack">
+        <h3>Installed plugins</h3>
+        <p className="dim">
+          Your VST3, CLAP, Audio Unit and LV2 plugins play through HO[LO] Engine, on the computer they’re installed on.
+          Start HO[LO] Engine on this computer (Audio settings say how) and they’re found by themselves.
+        </p>
+      </section>
+    );
+  if (!snap.host)
+    return (
+      <section className="vstack">
+        <h3>Installed plugins</h3>
+        <p className="dim">
+          This HO[LO] Engine is from before installed plugins: download the newest from Audio settings.
+        </p>
+      </section>
+    );
+  const byFormat = new Map<string, number>();
+  for (const c of snap.catalog) byFormat.set(c.format, (byFormat.get(c.format) ?? 0) + 1);
+  return (
+    <section className="vstack plugins-settings">
+      <h3>Installed plugins on {snap.host.name}</h3>
+      <p className="dim">
+        {snap.scanning
+          ? 'Looking for plugins…'
+          : `${snap.catalog.length} found${[...byFormat].length ? `: ${[...byFormat].map(([f, n]) => `${n} ${formatName(f)}`).join(', ')}` : ''}.`}{' '}
+        Each plays in a process of its own: one that crashes takes only itself with it.
+      </p>
+      <div className="hstack">
+        <button type="button" className="btn" onClick={() => companion.scanPlugins()}>
+          Look for new ones
+        </button>
+        <button type="button" className="btn" onClick={() => companion.scanPlugins({ all: true })}>
+          Look at every plugin again
+        </button>
+      </div>
+      {snap.blocked.length > 0 && (
+        <>
+          <h4>Set aside</h4>
+          <p className="dim">These crashed or hung while they were looked at, so they aren’t offered.</p>
+          {snap.blocked.map((b) => (
+            <div key={`${b.format}|${b.file}`} className="hstack blocked-plugin">
+              <span className="grow">
+                {b.file}{' '}
+                <span className="dim">
+                  ({formatName(b.format)}): {b.reason}
+                </span>
+              </span>
+              <button type="button" className="btn" onClick={() => companion.scanPlugins({ retry: [b.file] })}>
+                Try again
+              </button>
+            </div>
+          ))}
+        </>
+      )}
+      <h4>Where to look</h4>
+      <p className="dim">Besides each format’s usual folders: one folder a line.</p>
+      {snap.formats
+        .filter((f) => f !== 'au')
+        .map((f) => (
+          <label key={f} className="vstack">
+            <span>{formatName(f)}</span>
+            <textarea
+              className="input"
+              rows={2}
+              value={folders[f] ?? (snap.folders[f] ?? []).join('\n')}
+              onChange={(e) => setFolders((x) => ({ ...x, [f]: e.target.value }))}
+              onBlur={() => {
+                const v = folders[f];
+                if (v === undefined) return;
+                companion.setPluginFolders(
+                  f,
+                  v
+                    .split('\n')
+                    .map((l) => l.trim())
+                    .filter(Boolean),
+                );
+              }}
+            />
+          </label>
+        ))}
+    </section>
+  );
+}
+
+/** A hosted insert's name in its slot. */
+export function hostedSlotName(p: Plugin): string {
+  return p.hosted?.plugin.name ?? 'Plugin';
+}

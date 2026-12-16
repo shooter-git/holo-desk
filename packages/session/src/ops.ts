@@ -3,10 +3,12 @@
  * all operations, applied by this one function, so they behave the same wherever they're applied:
  * in the open studio (with an undo step) or on the server when no studio has the song open.
  */
+
 import { arrange } from './arrange.ts';
 import { splitRegionAt } from './audio-region.ts';
 import { shownBuses, tidyBusOrder, withBusOrder } from './bus-order.ts';
 import { freezeKey as frozenKeyOf } from './freeze.ts';
+import type { HostedPlugin } from './hosted.ts';
 import { keysForText, textForKeys } from './keysig.ts';
 import { MIDI_MAP_MAX, readMidiMapping } from './midi-map.ts';
 import { busLoop } from './routing.ts';
@@ -63,7 +65,13 @@ export type BusPatch = Partial<Pick<Bus, 'name' | 'color'>>;
 /** A stack's settings; `null` takes the color or the bus away, and a `volume` of 0 its level. */
 export type StackPatch = { name?: string; color?: string | null; bus?: string | null; volume?: number };
 /** A plugin's settings to change: `params` and `settings` are merged into its own. */
-export type PluginPatch = { bypass?: boolean; params?: Record<string, number>; settings?: Record<string, string> };
+export type PluginPatch = {
+  bypass?: boolean;
+  params?: Record<string, number>;
+  settings?: Record<string, string>;
+  /** An installed plugin's identity, state and host (hosted.ts): the whole of it, in place of what it had. */
+  hosted?: HostedPlugin;
+};
 
 export type Op =
   | { op: 'setProject'; patch: ProjectPatch }
@@ -208,7 +216,7 @@ const PATCH_FIELDS: { readonly [K in PatchOp['op']]: ReadonlySet<string> } = {
     'stage',
     'warmth',
   ]),
-  updatePlugin: fields<PluginPatch>()(['bypass', 'params', 'settings']),
+  updatePlugin: fields<PluginPatch>()(['bypass', 'params', 'settings', 'hosted']),
   updateBus: fields<BusPatch>()(['name', 'color']),
   updateRegion: fields<RegionPatch>()(['name', 'start', 'length', 'muted', 'color', 'audio', 'marks']),
   updateStack: fields<StackPatch>()(['name', 'color', 'bus', 'volume']),
@@ -512,6 +520,7 @@ export function applyOp(project: Project, op: Op): Project {
                 bypass: op.patch.bypass ?? p.bypass,
                 params: op.patch.params ? { ...p.params, ...op.patch.params } : p.params,
                 ...(op.patch.settings || p.settings ? { settings: { ...p.settings, ...op.patch.settings } } : {}),
+                ...(op.patch.hosted && p.type === 'hosted' ? { hosted: op.patch.hosted } : {}),
               }
             : p,
         );

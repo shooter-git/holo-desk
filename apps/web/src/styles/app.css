@@ -15892,3 +15892,69 @@ html:not([data-layout="desktop"]) .scan-tools {
 .midi-controls .mapping-opts .select {
   max-width: 100%;
 }
+
+/* An installed plugin's window in HO[LO]: who it is, where it plays, its own window, every parameter */
+.hosted-plugin .hosted-body {
+  gap: 10px;
+  padding: 10px 12px 12px;
+}
+
+.hosted-plugin .hosted-state {
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.hosted-plugin .hosted-state.ready {
+  color: var(--play);
+}
+
+.hosted-plugin .hosted-state.crashed,
+.hosted-plugin .hosted-state.error,
+.hosted-plugin .hosted-state.missing {
+  color: var(--rec);
+}
+
+.hosted-params {
+  display: grid;
+  gap: 4px;
+  max-height: min(55vh, 520px);
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.hosted-param {
+  display: grid;
+  grid-template-columns: minmax(90px, 1fr) minmax(90px, 1.3fr) minmax(56px, 0.6fr);
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.hosted-param .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hosted-param .value {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+}
+
+/* Settings › Plugins */
+.plugins-settings p {
+  margin: 0;
+}
+
+.plugins-settings h4 {
+  margin: 8px 0 0;
+}
+
+.plugins-settings .blocked-plugin {
+  gap: 8px;
+  font-size: 13px;
+}

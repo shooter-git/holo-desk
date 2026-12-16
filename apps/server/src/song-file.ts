@@ -114,8 +114,9 @@ const INDEX_TURN = 2 * 1024 * 1024;
 const SPARE_BYTES = 64 * 1024 * 1024;
 
 /** The audio files a host keeps under a song (FLAC and AIFF are made WAV as they come). */
-const KEPT = new Set(['.wav', '.mp3', '.ogg', '.m4a', '.aac']);
-const AUDIO_ID = /^aud_[a-z0-9]+$/;
+const KEPT = new Set(['.wav', '.mp3', '.ogg', '.m4a', '.aac', '.hpst']);
+/** A song's own file: an audio file (aud_…), or an installed plugin's saved state (pst_…). */
+const AUDIO_ID = /^(aud|pst)_[a-z0-9]+$/;
 
 /** song.json: the song, and around it. */
 export interface SongFileHeader {
@@ -182,8 +183,24 @@ function audioRefs(project: Project): { id: string; set: (id: string) => void }[
         },
       });
   }
+  // installed plugins' saved states (the instrument's, a MIDI effect's, an insert's)
+  const state = (h: { state?: { file: string } } | undefined) => {
+    const s = h?.state;
+    if (s)
+      refs.push({
+        id: s.file,
+        set: (id) => {
+          s.file = id;
+        },
+      });
+  };
+  for (const t of project.tracks) {
+    if (t.instrument.type === 'plugin') state(t.instrument);
+    for (const p of t.midiFx) if (p.type === 'hosted') state(p.hosted);
+  }
   for (const c of [project.master, ...project.buses.map((b) => b.channel), ...project.tracks.map((t) => t.channel)])
     for (const p of c.inserts ?? []) {
+      if (p.type === 'hosted') state(p.hosted);
       const settings = p.settings;
       if (p.type === 'wow' && settings?.curve)
         refs.push({
@@ -365,7 +382,7 @@ export function readSongFile(zip: ZipFile, limits: SongFileLimits = SONG_FILE_LI
   const missing = new Set(Array.isArray(header.missing) ? header.missing.filter((m) => typeof m === 'string') : []);
   const byId = new Map<string, ZipEntry>();
   for (const e of entries) {
-    const m = /^audio\/(aud_[a-z0-9]+)(\.[a-z0-9]+)$/.exec(e.name);
+    const m = /^audio\/((?:aud|pst)_[a-z0-9]+)(\.[a-z0-9]+)$/.exec(e.name);
     if (m?.[1] && m[2] && KEPT.has(m[2]) && !byId.has(m[1])) byId.set(m[1], e);
   }
   const audio = new Map<string, ZipEntry>();
@@ -617,7 +634,9 @@ export function songFileRoutes(app: FastifyInstance, deps: SongFileDeps): void {
       );
       if (free(deps.dataDir) < need + SPARE_BYTES) throw new SongFileError(`${NO_ROOM} (${songFileSize(need)})`, 507);
       // its audio files, new ids: unpacked beside the upload, then moved in as the song is saved
-      const ids = new Map(songAudioIds(contents.project).map((old) => [old, newId('aud')]));
+      const ids = new Map(
+        songAudioIds(contents.project).map((old) => [old, newId(old.startsWith('pst_') ? 'pst' : 'aud')]),
+      );
       const staged = join(dir, 'audio');
       mkdirSync(staged, { recursive: true });
       for (const [old, entry] of contents.audio) {

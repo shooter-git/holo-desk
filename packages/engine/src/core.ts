@@ -1116,6 +1116,8 @@ class TrackNode extends Strip {
   midiFx: MidiFxSlot[] = [];
   seq: Float64Array<ArrayBufferLike> = new Float64Array(0);
   cursor = 0;
+  /** A plugin on a networked host: where its song events were read up to (the song's frame + its lead), -1 none. */
+  aheadAt = -1;
   /**
    * Notes the song started and hasn't ended, by the articulation that plays them (each has its own
    * instrument, so a note's end goes where it started): ended on stop, locate or a cycle jump.
@@ -3561,7 +3563,42 @@ export class EngineCore implements Host {
 
   /** Whether this engine plays a track's song (every engine plays all of its own; a twin none of it). */
   private playsSong(t: TrackNode): boolean {
+    // (a plugin on a networked host reads its song events ahead, gatherAhead)
+    if (t.hosted && t.hosted.lead > 0) return false;
     return !this.split || t.role === ROLE_OWN;
+  }
+
+  /**
+   * A plugin on a networked host: its song events read a lead ahead of the song (its sound comes back
+   * that late, in time), through the cycle as the song will go round it. A jump (a locate, a cycle's
+   * wrap the read didn't foresee, its lead changed) starts it again there, its notes let go.
+   */
+  private gatherAhead(t: TrackNode, n: number): void {
+    const lead = t.hosted?.lead ?? 0;
+    if (!this.playing || this.pos < 0) {
+      t.aheadAt = -1;
+      return;
+    }
+    const c = this.cycle;
+    const looped = c.on && c.end > c.start && this.pos < c.end;
+    const wrap = (f: number) => (looped && f >= c.end ? c.start + ((f - c.start) % (c.end - c.start)) : f);
+    const from = wrap(this.pos + lead);
+    if (t.aheadAt !== from) {
+      if (t.aheadAt >= 0) this.endSeqNotes(t, 0);
+      this.seek(t, from, false);
+    }
+    const end = from + n;
+    if (looped && from < c.end && end > c.end) {
+      const first = c.end - from;
+      this.gather(t, from, c.end, 0);
+      if (!c.wrap) this.endSeqNotes(t, first);
+      this.seek(t, c.start, false);
+      this.gather(t, c.start, c.start + (n - first), first);
+      t.aheadAt = c.start + (n - first);
+    } else {
+      this.gather(t, from, end, 0);
+      t.aheadAt = end;
+    }
   }
 
   /** Whether this engine may play a strip, by channel number (the audio thread plays every twin). */
@@ -4180,6 +4217,8 @@ export class EngineCore implements Host {
       this.pos = cyc.start;
     }
     const startPos = this.pos;
+    // (plugins on networked hosts: their song events a lead ahead)
+    for (const t of this.trackOrder) if (t.hosted && t.hosted.lead > 0) this.gatherAhead(t, n);
     if (this.stream) {
       this.stream.tick = this.tick;
       if (this.streams.size && (this.fetchSoon || (this.tick & 7) === 0)) this.fetchAhead();

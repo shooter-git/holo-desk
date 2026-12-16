@@ -47,8 +47,11 @@ export function hostWords(h: HostedPlugin, snap: HostedSnapshot): string {
 /** How it's doing, in a few words, for a slot's title and a track's header. */
 export function statusWords(h: HostedPlugin, s: HostedStatus | undefined, snap: HostedSnapshot): string {
   const remote = hosted.remoteOf(h);
+  const lead = hosted.liveLead(h);
   if (remote) {
     if (!s) return `on ${remote.name}: starting there; its render plays here`;
+    if (s.status === 'ready' && lead !== null)
+      return `on ${remote.name}, played live: what you play is heard ${lead} ms late`;
     if (s.status === 'ready') return `on ${remote.name}: its render plays here (freeze it to hear changes)`;
     return `on ${remote.name}: ${s.status === 'missing' ? 'isn’t installed there' : (s.error ?? s.status)}`;
   }

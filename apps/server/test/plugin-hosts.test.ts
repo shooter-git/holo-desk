@@ -154,7 +154,7 @@ describe('a plugin host linked here', () => {
     expect(found?.plugins).toHaveLength(1);
     // every studio hears of it, and one arriving later too
     const told = await until(() => studio.got('plugin-hosts').at(-1), 'plugin-hosts');
-    expect(told.hosts).toEqual([{ id: HOST, name: 'Plugin PC', platform: 'win32', windows: true }]);
+    expect(told.hosts).toEqual([{ id: HOST, name: 'Plugin PC', platform: 'win32', windows: true, net: false }]);
     const later = connect({ role: 'editor', name: 'Phone' });
     expect((await until(() => later.got('plugin-hosts')[0], 'plugin-hosts')).hosts).toHaveLength(1);
   });

@@ -85,6 +85,8 @@ export interface HostedInstanceSpec {
   outs?: number;
   /** A render plays it in real time, never offline (its profile says it must). */
   realtime?: boolean;
+  /** It plays on a networked plugin host (its id), live, through a connection made with netHost. */
+  remote?: string;
 }
 
 /** A parameter of an installed plugin, as its window would show it (values normalized 0-1). */
@@ -180,6 +182,8 @@ export type ToCompanion =
   /** What a render asked for: a pack's instrument (its map, as JSON), a sample, a song's file or a space. */
   | { type: 'renderAnswer'; id: string; ask: number; bytes?: Uint8Array; json?: unknown; error?: string }
   | { type: 'renderStop'; id: string }
+  /** Play plugins on a networked plugin host live: where to reach it, and the ticket its HO[LO] gave out. */
+  | { type: 'netHost'; host: string; urls: string[]; ticket: string }
   /**
    * Open the sound and the MIDI devices (the studio that sends it takes the companion over). `floor`
    * is the studio's latency setting as a depth; `manual` marks the user's own choice of mode, which
@@ -256,7 +260,9 @@ export type FromCompanion =
   | { type: 'renderAsk'; id: string; ask: number; kind: RenderAskKind; pack?: string; name: string }
   | { type: 'renderProgress'; id: string; line: string }
   /** A render's end: its channels (at the song's rate), or why it couldn't be made. */
-  | { type: 'renderDone'; id: string; channels?: Float32Array[]; sampleRate?: number; error?: string };
+  | { type: 'renderDone'; id: string; channels?: Float32Array[]; sampleRate?: number; error?: string }
+  /** A networked plugin host, as this Engine reaches it: connected (and how far ahead it plays), or not. */
+  | { type: 'netStatus'; host: string; connected: boolean; leadMs: number; error?: string };
 
 export type RenderAskKind = 'instrument' | 'sample' | 'audio' | 'impulse';
 

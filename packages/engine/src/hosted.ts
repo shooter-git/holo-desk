@@ -74,6 +74,12 @@ export interface HostedBridge {
   finish(key: string, outs: Float32Array[], n: number, add: boolean): boolean;
   /** It has nothing to play until something comes in (it may rest). */
   sleeping(key: string): boolean;
+  /**
+   * Frames its sound comes back late by because it plays on another computer (a networked plugin
+   * host): the song's events go to it this far ahead, so the song stays in time, and what's played
+   * live is heard that late. Absent or 0: it plays here.
+   */
+  ahead?(key: string): number;
   /** The notes and controllers it played this block (a MIDI effect's), into `out`. */
   events?(key: string, out: { push(offset: number, kind: number, a: number, b: number): void }): void;
 }
@@ -139,7 +145,14 @@ export class HostedInstrument {
   }
 
   get latency(): number {
+    // (a plugin on another computer is ahead by its lead instead: the song's events go early)
+    if (this.lead > 0) return 0;
     return this.host.hosted?.latency(this.key) ?? 0;
+  }
+
+  /** Frames ahead its song events go (a plugin on a networked host; 0 here). */
+  get lead(): number {
+    return this.host.hosted?.ahead?.(this.key) ?? 0;
   }
 
   /** Whether it's playing here at all (loaded in this engine's helper). */

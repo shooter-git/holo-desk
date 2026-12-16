@@ -214,6 +214,11 @@ code: it runs with your rights, as it does in any other host.
   of its plugins, and upload the renders it was asked for, each with a single-use ticket; it opens no
   other route. A plugin host renders a song's freeze copy, which it fetches from the server as any
   studio does, so link only computers you trust with your songs.
+- **Played live** (a studio's HO[LO] Engine playing a plugin host's plugins): the plugin host listens on
+  port 47831 (`--serve-port`) while it serves, takes connections only from local-network and tailnet
+  addresses, and only with a ticket its HO[LO] gave out for it (random, good once, for a minute). What
+  crosses is the blocks' notes and sound, unencrypted, on your own network: don't forward that port to
+  the internet.
 
 ## An experience's music, written on its own computer (the runner and links)
 

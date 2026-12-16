@@ -8,6 +8,7 @@ import { type MessagePort, receiveMessageOnPort, workerData } from 'node:worker_
 import { fileMemory, inMemory } from './memory.ts';
 import { loadNative } from './native.ts';
 import { PluginBridge } from './plugins/bridge.ts';
+import { NetBridge } from './plugins/net.ts';
 import { Renderer, type ToRenderer } from './renderer.ts';
 import { warmUp } from './warmup.ts';
 
@@ -29,12 +30,14 @@ const log = (line: string) => port.postMessage({ type: 'log', line });
 const priority = native.boost();
 const memory = data.memoryPath ? fileMemory(data.memoryPath) : inMemory();
 const bridge = new PluginBridge(native, (msg) => port.postMessage(msg));
+const net = new NetBridge();
 const renderer = new Renderer(native, (msg, transfer) => port.postMessage(msg, transfer ?? []), {
   nullAudio: data.nullAudio,
   shared: data.shared,
   memory,
   log,
   bridge,
+  net,
 });
 if (memory.where) log(`What each sound device needs is remembered in ${memory.where}`);
 // before anyone listens: every instrument and plugin played once, so none is slow the first time

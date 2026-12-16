@@ -19,8 +19,11 @@ import { encodeWav, type RenderSource } from '@holo/engine';
 import type { FromCompanion, HostedInstanceSpec, PluginHostInfo } from '@holo/engine/companion';
 import { httpSource } from '@holo/engine/node';
 import { decodeState, hostedPlugins, type Project } from '@holo/session';
+import { loadNative } from '../native.ts';
+import { PluginBridge } from './bridge.ts';
 import type { PluginCatalog } from './catalog.ts';
 import { PluginHub, publicEntry } from './hub.ts';
+import { NET_PORT, NetServer, netAddresses } from './net.ts';
 import { RenderJobs } from './render-job.ts';
 import type { RenderJobData } from './render-job-thread.ts';
 
@@ -37,6 +40,8 @@ export interface ServeOptions {
   windows: boolean;
   log: (line: string) => void;
   env?: NodeJS.ProcessEnv;
+  /** The port studios' Engines play its plugins live on (47831; 0: any free one). */
+  netPort?: number;
 }
 
 interface Held {
@@ -92,6 +97,27 @@ export function serve(o: ServeOptions): { close(): Promise<void> } {
     if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
   };
 
+  // live playing (net.ts): its plugins played block by block for a studio's Engine elsewhere
+  const native = loadNative(o.addon);
+  let hubRef: PluginHub | null = null;
+  const bridge = new PluginBridge(native, (m) => hubRef?.fromBridge(m));
+  // (the network's lead covers a slow block: never a device's period here)
+  bridge.budgetUs = 50_000;
+  let netPort = 0;
+  const netServer = new NetServer({
+    bridge,
+    setRate: (rate) => void hubRef?.setRate(rate),
+    port: o.netPort ?? NET_PORT,
+    log: o.log,
+  });
+  const listening = netServer.listen().then(
+    (p) => {
+      netPort = p;
+    },
+    (err: unknown) =>
+      o.log(`Plugins can't be played live from here: ${err instanceof Error ? err.message : String(err)}`),
+  );
+
   // (live requests by their id; the hub answers by a number of its own)
   let nextAsk = 1;
   const asks = new Map<number, string>();
@@ -117,13 +143,20 @@ export function serve(o: ServeOptions): { close(): Promise<void> } {
         return send({ type: 'plugin-event', event: { ...m, state: Buffer.from(m.state).toString('base64') } });
       send({ type: 'plugin-event', event: m });
     },
-    // (nothing plays here: the studios hear its plugins' renders)
-    toBridge: () => {},
+    // (a studio's Engine elsewhere plays them live, through the bridge here)
+    toBridge: (m) => {
+      if (m.type === 'hostedAttach') bridge.attach(m);
+      else if (m.type === 'hostedDetach') bridge.detach(m.key);
+      else if (m.type === 'hostedHelperGone') bridge.helperGone(m.shm);
+      else bridge.setLatency(m.key, m.latency);
+    },
     log: o.log,
     settingsDir: o.settingsDir,
     windows: o.windows,
     ...(o.env ? { env: o.env } : {}),
   });
+
+  hubRef = hub;
 
   const stateOf = (project: string, file: string) => {
     const key = `${project}/${file}`;
@@ -154,7 +187,13 @@ export function serve(o: ServeOptions): { close(): Promise<void> } {
   const sayPlugins = () =>
     send({
       type: 'plugins',
-      plugins: { host: o.host, windows: o.windows, plugins: o.catalog.plugins().map(publicEntry) },
+      plugins: {
+        host: o.host,
+        windows: o.windows,
+        plugins: o.catalog.plugins().map(publicEntry),
+        // (where a studio's Engine can play them live)
+        ...(netPort ? { net: { port: netPort, addresses: netAddresses() } } : {}),
+      },
     });
 
   // renders: fresh instances, offline, what they need fetched from the server
@@ -262,7 +301,7 @@ export function serve(o: ServeOptions): { close(): Promise<void> } {
       case 'link-ok':
         wait = 1000;
         o.log(`Serving this computer's plugins to ${base} as "${o.host.name}"`);
-        sayPlugins();
+        void listening.then(sayPlugins);
         break;
       case 'link-refused':
       case 'link-removed': {
@@ -293,6 +332,10 @@ export function serve(o: ServeOptions): { close(): Promise<void> } {
       }
       case 'plugin-render':
         void render(msg);
+        break;
+      case 'net-ticket':
+        // (a studio's HO[LO] gave out a ticket to play here live)
+        if (typeof msg.ticket === 'string') netServer.allow(msg.ticket, Number(msg.expires) || Date.now() + 60_000);
         break;
     }
   };
@@ -388,6 +431,7 @@ export function serve(o: ServeOptions): { close(): Promise<void> } {
       clearInterval(watch);
       ws?.close();
       await jobs.close();
+      await netServer.close();
       await hub.close();
     },
   };

@@ -125,9 +125,20 @@ Then, from any studio of that HO[LO]:
   the render needs from the server (packs, the song's recordings and plugin states), renders it and
   uploads the WAV with a ticket of its own; the track is frozen to it, one step you can undo.
 
-What a studio hears of a plugin on another computer is its frozen render: freeze the track after
-changing its sound to hear the change. (Playing a plugin on another computer live, across the network,
-is a later step.)
+**Playing them live.** A studio with HO[LO] Engine running on its own computer plays a plugin host's
+plugins live, when the two computers share a local network or a tailnet: the studio asks its HO[LO] for
+a ticket (good once, for a minute; the plugin host is told of it), and its Engine connects straight to
+the plugin host (port 47831, `--serve-port` changes it). Each block goes there and comes back; its sound
+comes back a lead late, at first twice the measured round trip and two blocks, so the song's notes go
+to it that far ahead and the song stays in time, while what you play on it live is heard that late (the
+track's header says how much: a few milliseconds on a wired network, more over Wi-Fi or a long way). A
+block that doesn't come back in time is silence there, never a wait; the lead then deepens, and eases
+back after a calm minute. Its plugins' windows, parameters and state are reached as above. Where it
+can't be reached live (no Engine here, another network, its HO[LO] Engine gone), the track plays its
+frozen render: freeze it after changing its sound to hear the change there.
+
+Played live, a plugin host plays a track's plugin instrument; an installed insert on another computer
+is left out (its strip plays on without it), and a track's MIDI effects play here, before it.
 
 ## Freezing, bouncing and creations
 

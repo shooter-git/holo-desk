@@ -4,6 +4,7 @@
  * on which computer; and one thing asked of one plugin of a song (its parameters, a parameter set, its
  * window opened, looked at or clicked in), carried out by that studio's Engine.
  */
+import { randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import type { Live } from './live.ts';
 
@@ -24,6 +25,14 @@ const OPS = new Set([
 ]);
 
 export function installedPluginRoutes(app: FastifyInstance, o: { live: Live }): void {
+  /** A ticket to play a plugin host's plugins live (a studio asks for one and hands it to its Engine). */
+  app.post<{ Params: { host: string } }>('/api/plugin-hosts/:host/ticket', async (req, reply) => {
+    const ticket = randomBytes(24).toString('base64url');
+    const r = o.live.netTicket(req.params.host, ticket);
+    if (!r) return reply.code(409).send({ error: 'That plugin host isn’t here, or doesn’t play its plugins live' });
+    return { ticket, urls: r.urls };
+  });
+
   /** Every computer with installed plugins an open studio reaches, and what's installed on each. */
   app.get<{ Querystring: { search?: string; kind?: string } }>('/api/plugins/installed', async (req) => {
     const words = (req.query.search ?? '').toLowerCase().split(/\s+/).filter(Boolean);

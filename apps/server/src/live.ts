@@ -189,6 +189,8 @@ export interface StudioPlugins {
   host: { id: string; name: string; platform: string };
   windows: boolean;
   plugins: InstalledPlugin[];
+  /** A plugin host's: where a studio's HO[LO] Engine plays its plugins live (its port, its addresses). */
+  net?: { port: number; addresses: string[] };
 }
 
 function studioPlugins(v: unknown): StudioPlugins | undefined {
@@ -198,9 +200,17 @@ function studioPlugins(v: unknown): StudioPlugins | undefined {
   if (!host || typeof host.id !== 'string' || !/^hst_[a-z0-9]{8,40}$/.test(host.id)) return undefined;
   const text = (x: unknown, n: number) => (typeof x === 'string' ? x.slice(0, n) : '');
   const list = Array.isArray(o.plugins) ? (o.plugins as Record<string, unknown>[]).slice(0, 5000) : [];
+  const net = o.net as { port?: unknown; addresses?: unknown } | undefined;
+  const port = Number(net?.port);
+  const addresses = Array.isArray(net?.addresses)
+    ? (net.addresses as unknown[])
+        .filter((a): a is string => typeof a === 'string' && /^[0-9.]{7,15}$|^[0-9a-f:]{2,39}$/i.test(a))
+        .slice(0, 8)
+    : [];
   return {
     host: { id: host.id, name: text(host.name, 80) || 'A computer', platform: text(host.platform, 20) },
     windows: o.windows === true,
+    ...(Number.isInteger(port) && port > 0 && port < 65536 && addresses.length ? { net: { port, addresses } } : {}),
     plugins: list
       .filter((p) => p && typeof p.format === 'string' && typeof p.uid === 'string' && typeof p.name === 'string')
       .map((p) => ({
@@ -781,10 +791,26 @@ export class Live {
   }
 
   /** The plugin hosts linked here and connected: every studio can reach their plugins. */
-  linkedHosts(): { id: string; name: string; platform: string; windows: boolean }[] {
+  linkedHosts(): { id: string; name: string; platform: string; windows: boolean; net: boolean }[] {
     return [...this.clients]
       .filter((c) => c.role === 'link' && c.plugins)
-      .map((c) => ({ ...(c.plugins as StudioPlugins).host, windows: (c.plugins as StudioPlugins).windows }));
+      .map((c) => ({
+        ...(c.plugins as StudioPlugins).host,
+        windows: (c.plugins as StudioPlugins).windows,
+        net: !!(c.plugins as StudioPlugins).net,
+      }));
+  }
+
+  /**
+   * A ticket for a studio's Engine to play a plugin host's plugins live: good once, for a minute, the
+   * host told of it; where to reach it with it. Null: no such host here, or it doesn't play live.
+   */
+  netTicket(host: string, ticket: string): { urls: string[] } | null {
+    const link = this.pluginHostLink(host);
+    const net = link?.plugins?.net;
+    if (!link || !net) return null;
+    this.send(link, { type: 'net-ticket', ticket, expires: Date.now() + 60_000 });
+    return { urls: net.addresses.map((a) => `ws://${a.includes(':') ? `[${a}]` : a}:${net.port}`) };
   }
 
   /** Every open studio (no answer expected). */

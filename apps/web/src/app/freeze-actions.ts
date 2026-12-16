@@ -58,7 +58,7 @@ export async function freezeTracks(what: { tracks: string[] } | { stack: string 
   if (!project) return;
   // (those playing through installed plugins on this computer: rendered by its HO[LO] Engine)
   const ids = 'stack' in what ? project.tracks.filter((t) => t.stack === what.stack).map((t) => t.id) : what.tracks;
-  const here = ids.filter((id) => freezeHosted(project, id).some((h) => hosted.plays(h)));
+  const here = ids.filter((id) => freezeHosted(project, id).some((h) => hosted.isLocal(h)));
   if (!here.length) return askHost(what);
   const rest = ids.filter((id) => !here.includes(id));
   await Promise.all([...here.map((id) => freezeHere(id)), ...(rest.length ? [askHost({ tracks: rest })] : [])]);
@@ -99,7 +99,7 @@ async function freezeHere(track: string): Promise<void> {
   const project = store.get().project;
   const t = project?.tracks.find((x) => x.id === track);
   if (!project || !t) return;
-  const why = freezeRefusal(project, track, hosted.plays);
+  const why = freezeRefusal(project, track, (h) => hosted.isLocal(h));
   if (why) {
     toast(why, 'error', 8000);
     return;
@@ -109,7 +109,7 @@ async function freezeHere(track: string): Promise<void> {
   const mine = () => store.get().freezing[track]?.job === job;
   setFreezing(track, { job, line: '' });
   try {
-    const copy = freezeCopy(project, track, hosted.plays);
+    const copy = freezeCopy(project, track, (h) => hosted.isLocal(h));
     const r = engineRender(copy.song, {
       from: 0,
       to: copy.to,

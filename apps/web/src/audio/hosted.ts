@@ -51,7 +51,9 @@ export interface HostedSnapshot {
   known: boolean;
   status: Record<string, HostedStatus>;
   /** Plugin hosts linked to this HO[LO] and connected (HO[LO] Engine --serve elsewhere): by id. */
-  remote: Record<string, { name: string; windows: boolean }>;
+  remote: Record<string, { name: string; windows: boolean; net?: boolean }>;
+  /** Those this computer's HO[LO] Engine plays live (NetLink): how far behind what's played live is heard. */
+  live: Record<string, { leadMs: number }>;
 }
 
 const EMPTY: HostedSnapshot = {
@@ -65,6 +67,7 @@ const EMPTY: HostedSnapshot = {
   known: false,
   status: {},
   remote: {},
+  live: {},
 };
 
 /** A state as kept: the plugin's own bytes and the parameters to set again after them. */
@@ -144,13 +147,14 @@ class HostedStudio {
 
   constructor() {
     companion.onhosted = (msg) => this.heard(msg);
+    companion.onnet = (msg) => this.netSaid(msg);
     companion.subscribe(() => {
       const host = companion.snapshot().host;
       if (host?.id !== this.snap.host?.id) {
         this.set({ host, ...(host ? {} : { catalog: [], known: false, status: {} }) });
         this.engineSha.clear();
         this.sent.clear();
-        this.plays = this.makePlays();
+        this.replan();
         this.replay?.();
       }
     });
@@ -167,41 +171,110 @@ class HostedStudio {
     for (const fn of this.listeners) fn();
   }
 
-  /** Whether this device plays an installed plugin (a new function whenever the answer may change). */
+  /**
+   * Whether this device plays an installed plugin: HO[LO] Engine here has it, or plays it live on a
+   * plugin host linked here (a new function whenever the answer may change).
+   */
   plays: PlaysHosted = this.makePlays();
   private makePlays(): PlaysHosted {
+    const local = this.makeLocal();
+    const live = new Set(Object.keys(this.snap.live));
+    const engine = !!this.snap.host;
+    return (h: HostedPlugin) => local(h) || (engine && live.has(h.host));
+  }
+  /** Whether it plays on this computer itself (HO[LO] Engine here has it, and it's to play here). */
+  isLocal: PlaysHosted = this.makeLocal();
+  private makeLocal(): PlaysHosted {
     const host = this.snap.host;
     const known = this.snap.known;
     const have = new Set(this.snap.catalog.map((c) => `${c.format}|${c.uid}`));
     return (h: HostedPlugin) =>
       !!host && h.host === host.id && (!known || have.has(`${h.plugin.format}|${h.plugin.uid}`));
   }
+  private replan(): void {
+    this.isLocal = this.makeLocal();
+    this.plays = this.makePlays();
+  }
 
-  /** Whether any of a song's installed plugins plays here, on a track that plays (a render of it goes to the Engine). */
+  /** Whether any of a song's installed plugins plays on this computer, on a track that plays (a render of it goes to the Engine). */
   renderable(project: Project): boolean {
     const off = new Set(project.tracks.filter((t) => t.inactive).map((t) => t.id));
-    return hostedPlugins(project).some((h) => !off.has(h.owner) && this.plays(h.hosted));
+    return hostedPlugins(project).some((h) => !off.has(h.owner) && this.isLocal(h.hosted));
   }
 
   /** Whether a plugin can be reached from here: on this computer, or on a plugin host linked to this HO[LO]. */
   reachable(h: HostedPlugin): boolean {
-    return this.plays(h) || h.host in this.snap.remote;
+    return this.isLocal(h) || h.host in this.snap.remote;
   }
 
-  /** Whether it plays on a plugin host linked here (not this computer). */
-  remoteOf(h: HostedPlugin): { name: string; windows: boolean } | null {
-    return this.plays(h) ? null : (this.snap.remote[h.host] ?? null);
+  /** The plugin host linked here it plays on (null: this computer, or none in reach). */
+  remoteOf(h: HostedPlugin): { name: string; windows: boolean; net?: boolean } | null {
+    return this.isLocal(h) ? null : (this.snap.remote[h.host] ?? null);
+  }
+
+  /** How far behind what's played live on it is heard, when this computer plays it live from a plugin host. */
+  liveLead(h: HostedPlugin): number | null {
+    return this.isLocal(h) ? null : (this.snap.live[h.host]?.leadMs ?? null);
   }
 
   /** The plugin hosts linked here, as the server says them. */
-  setRemote(hosts: { id: string; name: string; windows: boolean }[]): void {
-    const remote = Object.fromEntries(hosts.map((h) => [h.id, { name: h.name, windows: h.windows }]));
+  setRemote(hosts: { id: string; name: string; windows: boolean; net?: boolean }[]): void {
+    const remote = Object.fromEntries(
+      hosts.map((h) => [h.id, { name: h.name, windows: h.windows, ...(h.net ? { net: true } : {}) }]),
+    );
     const before = Object.keys(this.snap.remote).sort().join();
-    this.set({ remote });
-    // (one back: it's told the song's plugins again)
+    // (one gone: what played live from it plays its render)
+    const live = Object.fromEntries(Object.entries(this.snap.live).filter(([id]) => id in remote));
+    this.set({ remote, live });
     if (Object.keys(remote).sort().join() !== before) {
       this.remoteSent.clear();
+      this.replan();
+      this.replay?.();
       if (this.song) this.syncRemote(this.song);
+    }
+    this.connectLive();
+  }
+
+  /** Plugin hosts asked for a ticket, by id (a while, after one that failed, before asking again). */
+  private asking = new Map<string, number>();
+
+  /**
+   * Plugin hosts that play live, connected through this computer's HO[LO] Engine (when the song plays
+   * a plugin there): a ticket asked of HO[LO] for each, and handed to the Engine.
+   */
+  private connectLive(): void {
+    if (!this.snap.host || !this.song) return;
+    const wanted = new Set(
+      hostedPlugins(this.song)
+        .filter((h) => !this.isLocal(h.hosted))
+        .map((h) => h.hosted.host),
+    );
+    for (const id of wanted) {
+      const r = this.snap.remote[id];
+      if (!r?.net || id in this.snap.live) continue;
+      const since = this.asking.get(id);
+      if (since && Date.now() - since < 15_000) continue;
+      this.asking.set(id, Date.now());
+      void fetch(`/api/plugin-hosts/${encodeURIComponent(id)}/ticket`, { method: 'POST' })
+        .then((res) => (res.ok ? (res.json() as Promise<{ ticket: string; urls: string[] }>) : null))
+        .then((t) => {
+          if (t) companion.netHost(id, t.urls, t.ticket);
+        })
+        .catch(() => {});
+    }
+  }
+
+  /** HO[LO] Engine says how a plugin host stands: connected (live, so far behind), or not. */
+  private netSaid(msg: { host: string; connected: boolean; leadMs: number }): void {
+    const live = { ...this.snap.live };
+    if (msg.connected) live[msg.host] = { leadMs: Math.round(msg.leadMs) };
+    else delete live[msg.host];
+    const changed = msg.host in this.snap.live !== msg.connected;
+    this.set({ live });
+    if (msg.connected) this.asking.delete(msg.host);
+    if (changed) {
+      this.replan();
+      this.replay?.();
     }
   }
 
@@ -220,7 +293,7 @@ class HostedStudio {
     const by = new Map<string, Record<string, unknown>[]>();
     for (const id of Object.keys(this.snap.remote)) by.set(id, []);
     for (const { key, hosted: h, owner } of hostedPlugins(project)) {
-      if (this.plays(h) || !by.has(h.host)) continue;
+      if (this.isLocal(h) || !by.has(h.host)) continue;
       if (project.tracks.find((t) => t.id === owner)?.inactive) continue;
       by.get(h.host)?.push({
         ...specOf(key, h),
@@ -262,7 +335,7 @@ class HostedStudio {
           known: true,
         });
         if (changed) {
-          this.plays = this.makePlays();
+          this.replan();
           this.replay?.();
         }
         return;
@@ -306,7 +379,10 @@ class HostedStudio {
   /** HO[LO] Engine plays the song's installed plugins whose host is this computer. */
   sync(project: Project | null): void {
     this.song = project;
-    if (project) this.syncRemote(project);
+    if (project) {
+      this.syncRemote(project);
+      this.connectLive();
+    }
     if (!this.snap.host || !project) {
       if (this.sent.size) companion.setHosted([]);
       this.sent.clear();
@@ -317,6 +393,11 @@ class HostedStudio {
     for (const { key, hosted } of hostedPlugins(project)) {
       if (!this.plays(hosted)) continue;
       const spec = specOf(key, hosted);
+      // (played live on a plugin host: its state is there, sent with the song's plugins for it)
+      if (!this.isLocal(hosted)) {
+        specs.push({ ...spec, remote: hosted.host });
+        continue;
+      }
       const s = hosted.state;
       if (s) {
         spec.sha256 = s.sha256;
@@ -351,7 +432,7 @@ class HostedStudio {
     const out: HostedInstanceSpec[] = [];
     const off = new Set(project.tracks.filter((t) => t.inactive).map((t) => t.id));
     for (const { key, hosted: h, owner } of hostedPlugins(project)) {
-      if (!this.plays(h) || off.has(owner)) continue;
+      if (!this.isLocal(h) || off.has(owner)) continue;
       const spec = specOf(key, h);
       // (its profile may say it renders in real time only)
       const profile = await fetch(

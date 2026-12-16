@@ -32,6 +32,19 @@ const threads: Threads = {
 
 /** A sound device and MIDI in memory: the test says what the device wants and what's played. */
 class FakeNative implements Native {
+  pluginAttach(): number {
+    throw new Error('no helpers here');
+  }
+  pluginBuffer(): ArrayBuffer {
+    return new ArrayBuffer(0);
+  }
+  pluginDetach(): void {}
+  pluginKick(): number {
+    return 0;
+  }
+  pluginWait(): number {
+    return 0;
+  }
   device: OpenedDevice = {
     rate: 48000,
     period: 144,
@@ -589,7 +602,17 @@ describe.skipIf(!existsSync(addon))('HO[LO] Engine end to end (the native piece,
   it('takes a studio, opens the device, plays live notes and sends the meters back', async () => {
     const lines: string[] = [];
     const app = await run(
-      { port: 0, shared: false, nullAudio: true, origins: [], threads: 2, engine: 'the-engine-it-carries' },
+      {
+        port: 0,
+        shared: false,
+        nullAudio: true,
+        origins: [],
+        threads: 2,
+        engine: 'the-engine-it-carries',
+        plugins: false,
+        isolation: 'each',
+        name: '',
+      },
       addon,
       threads,
       (line) => lines.push(line),

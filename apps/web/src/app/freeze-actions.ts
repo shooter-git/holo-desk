@@ -4,8 +4,24 @@
  * freezes the track to its render through this studio (one step you can undo, arriving on the live
  * channel). Followed here as it goes (`freezing`, shown on the track's header), and said when it
  * can't be. Unfreezing is the studio's own: one step, the track played live again.
+ *
+ * A track that plays through installed plugins on this computer is rendered by its HO[LO] Engine
+ * instead (only a plugin host loads a plugin): the render comes back here, goes to the song's files,
+ * and the track is frozen to it, one step, as the host's own freezes are.
  */
-import { freezeRefusal, frozenState, type Op, type Track } from '@holo/session';
+import { freezeCopy, trimSilence } from '@holo/agent/edits';
+import { encodeWav } from '@holo/engine';
+import {
+  type AudioFile,
+  freezeHosted,
+  freezeKey,
+  freezeRefusal,
+  frozenState,
+  type Op,
+  type Track,
+} from '@holo/session';
+import { engineRender } from '../audio/engine-render.ts';
+import { hosted } from '../audio/hosted.ts';
 import { apply } from './actions.ts';
 import { helloFields } from './agent.ts';
 import { store, toast, useApp } from './store.ts';
@@ -40,6 +56,18 @@ const nameOf = (id: string) => store.get().project?.tracks.find((t) => t.id === 
 export async function freezeTracks(what: { tracks: string[] } | { stack: string }): Promise<void> {
   const project = store.get().project;
   if (!project) return;
+  // (those playing through installed plugins on this computer: rendered by its HO[LO] Engine)
+  const ids = 'stack' in what ? project.tracks.filter((t) => t.stack === what.stack).map((t) => t.id) : what.tracks;
+  const here = ids.filter((id) => freezeHosted(project, id).some((h) => hosted.plays(h)));
+  if (!here.length) return askHost(what);
+  const rest = ids.filter((id) => !here.includes(id));
+  await Promise.all([...here.map((id) => freezeHere(id)), ...(rest.length ? [askHost({ tracks: rest })] : [])]);
+}
+
+/** Freezes the host makes (none of their plugins on this computer). */
+async function askHost(what: { tracks: string[] } | { stack: string }): Promise<void> {
+  const project = store.get().project;
+  if (!project) return;
   let body: { jobs?: { track: string; id: string }[]; refused?: { track: string; error: string }[]; error?: string };
   try {
     const res = await fetch(`/api/projects/${project.id}/freeze`, {
@@ -61,6 +89,68 @@ export async function freezeTracks(what: { tracks: string[] } | { stack: string 
   if (refused.length && 'stack' in what)
     toast(`Not frozen: ${refused.map((r) => nameOf(r.track)).join(', ')} (${refused[0]?.error ?? ''})`, 'info', 8000);
   await Promise.all((body.jobs ?? []).map((j) => follow(j.track, j.id)));
+}
+
+/** Freezes HO[LO] Engine is rendering, by track. */
+const rendering = new Map<string, { stop(): void }>();
+
+/** A track rendered by this computer's HO[LO] Engine through its installed plugins, then frozen to it. */
+async function freezeHere(track: string): Promise<void> {
+  const project = store.get().project;
+  const t = project?.tracks.find((x) => x.id === track);
+  if (!project || !t) return;
+  const why = freezeRefusal(project, track, hosted.plays);
+  if (why) {
+    toast(why, 'error', 8000);
+    return;
+  }
+  const key = freezeKey(project, track) ?? '';
+  const job = `engine:${track}:${Date.now().toString(36)}`;
+  const mine = () => store.get().freezing[track]?.job === job;
+  setFreezing(track, { job, line: '' });
+  try {
+    const copy = freezeCopy(project, track, hosted.plays);
+    const r = engineRender(copy.song, {
+      from: 0,
+      to: copy.to,
+      tail: copy.tail,
+      finish: false,
+      loop: false,
+      onProgress: (line) => {
+        if (mine()) setFreezing(track, { job, line });
+      },
+    });
+    rendering.set(track, r);
+    const { channels, sampleRate } = await r.done;
+    if (!mine()) return;
+    setFreezing(track, { job, line: 'freezing' });
+    const kept = trimSilence(channels);
+    const name = `${t.name} (frozen).wav`;
+    const res = await fetch(`/api/projects/${project.id}/files?name=${encodeURIComponent(name)}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-holo-audio' },
+      body: encodeWav(kept, sampleRate, 'float32') as unknown as BodyInit,
+    });
+    const body = (await res.json().catch(() => ({}))) as { id?: string; error?: string };
+    if (!res.ok || !body.id) throw new Error(body.error ?? `the host didn’t keep its render (${res.status})`);
+    const now = store.get().project;
+    if (now?.id !== project.id) return;
+    if (freezeKey(now, track) !== key) throw new Error(`${t.name} changed while it was being frozen: freeze it again`);
+    const file: AudioFile = {
+      id: body.id,
+      name,
+      seconds: (kept[0]?.length ?? 0) / sampleRate,
+      rate: sampleRate,
+      channels: kept.length,
+    };
+    apply([{ op: 'setFrozen', track, frozen: { file: body.id, key, rate: sampleRate }, file }], `Freeze ${t.name}`);
+  } catch (err) {
+    const m = err instanceof Error ? err.message : String(err);
+    if (m !== 'Stopped' && mine()) toast(`${t.name} wasn’t frozen: ${m}`, 'error', 8000);
+  } finally {
+    rendering.delete(track);
+    if (mine()) setFreezing(track, null);
+  }
 }
 
 /** A host's job as it stands, as asked of it. */
@@ -164,6 +254,10 @@ export async function stopFreezing(track: string): Promise<void> {
   const job = store.get().freezing[track]?.job;
   if (!job) return;
   setFreezing(track, null);
+  if (job.startsWith('engine:')) {
+    rendering.get(track)?.stop();
+    return;
+  }
   await fetch(`/api/bounce-jobs/${encodeURIComponent(job)}`, { method: 'DELETE' }).catch(() => undefined);
 }
 
@@ -209,7 +303,7 @@ export function freezeLook(
   const state = frozenState(project, track.id);
   if (state === 'fresh') return { kind: 'fresh' };
   if (state === 'stale' || state === 'missing') return { kind: 'stale' };
-  return { kind: 'live', refusal: freezeRefusal(project, track.id) };
+  return { kind: 'live', refusal: freezeRefusal(project, track.id, hosted.plays) };
 }
 
 /**

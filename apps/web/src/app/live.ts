@@ -5,8 +5,20 @@
  * also remembers the last minute of what was played here, for the agent to ask about after the fact.
  */
 import { MONITOR_MODES, type MonitorMode } from '@holo/engine';
-import { bpmAt, formatBarBeat, frozenState, meterAt, newId, type Op, type Project, tickToSeconds } from '@holo/session';
+import type { HostedOp } from '@holo/engine/companion';
+import {
+  bpmAt,
+  formatBarBeat,
+  frozenState,
+  hostedPlugins,
+  meterAt,
+  newId,
+  type Op,
+  type Project,
+  tickToSeconds,
+} from '@holo/session';
 import { engine } from '../audio/engine.ts';
+import { hosted } from '../audio/hosted.ts';
 import { midi } from '../audio/midi.ts';
 import { library, type PackSummary } from '../audio/samples.ts';
 import { inputLabel, instrumentLabel } from '../ui/Tracks.tsx';
@@ -486,6 +498,16 @@ async function onMessage(msg: Record<string, unknown>): Promise<void> {
       listening = Date.now() + Number(msg.ms ?? 0);
       toast('The AI is listening: play something', 'info', Number(msg.ms ?? 4000));
       return;
+    case 'plugin-command': {
+      const args = msg.args && typeof msg.args === 'object' ? (msg.args as Record<string, unknown>) : {};
+      try {
+        const result = await pluginCommand(String(msg.key ?? ''), String(msg.op ?? ''), args);
+        ack(true, { result });
+      } catch (err) {
+        ack(false, { error: err instanceof Error ? err.message : String(err) });
+      }
+      return;
+    }
     case 'packs':
       // the host's packs changed (one installed, removed, or brought by a song file, from any device): the
       // library's list again, and what this page holds of a pack that's another install now let go
@@ -873,6 +895,62 @@ function jobEffects(effects: JobEffect[]): void {
 /** Who this studio is: each hello carries the agent's token too, or the host takes it as no longer allowed. */
 function hello(): void {
   send({ type: 'hello', role: 'editor', name: device(), ...helloFields() });
+  sendPlugins(true);
+}
+
+/**
+ * This computer's installed plugins, as its HO[LO] Engine has them: told to the host (and again
+ * whenever they change), so the agent and holo reach them through this studio.
+ */
+let pluginsSaid = '';
+function sendPlugins(again = false): void {
+  const h = hosted.snapshot();
+  const plugins = h.host
+    ? {
+        host: h.host,
+        windows: h.windows,
+        plugins: h.catalog.map((c) => ({
+          format: c.format,
+          uid: c.uid,
+          name: c.name,
+          vendor: c.vendor,
+          version: c.version,
+          kind: c.kind,
+          ...(c.category ? { category: c.category } : {}),
+        })),
+      }
+    : null;
+  const text = JSON.stringify(plugins);
+  if (text === pluginsSaid && !again) return;
+  pluginsSaid = text;
+  send({ type: 'plugins', plugins });
+}
+hosted.subscribe(() => sendPlugins());
+
+/** One thing asked of one of the song's installed plugins (the agent's, holo's): done by HO[LO] Engine here. */
+async function pluginCommand(key: string, op: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const p = store.get().project;
+  const found = p ? hostedPlugins(p).find((h) => h.key === key) : undefined;
+  if (!p || !found) throw new Error('No such installed plugin in the open song');
+  if (!hosted.plays(found.hosted))
+    throw new Error(`${found.hosted.plugin.name} plays on ${found.hosted.hostName || 'another computer'}, not here`);
+  if (op === 'status') {
+    const s = hosted.status(key);
+    return {
+      status: s?.status ?? 'loading',
+      ...(s?.error ? { error: s.error } : {}),
+      latency: s?.latency ?? 0,
+      window: s?.window ?? false,
+    };
+  }
+  if (op === 'open') {
+    const owner =
+      p.tracks.find((t) => t.id === found.owner)?.name ??
+      p.buses.find((b) => b.id === found.owner)?.name ??
+      'Stereo Out';
+    return hosted.openWindow(key, `${owner} · ${found.hosted.plugin.name}`);
+  }
+  return hosted.ask(key, op as HostedOp, args);
 }
 
 // the token came or went (paired, approved, removed): the host hears at once

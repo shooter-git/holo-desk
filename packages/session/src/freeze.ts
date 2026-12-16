@@ -17,9 +17,11 @@
  * so the studio's copy of the song and the host's agree; and it's kept with the parts that sound, so
  * moving a fader works nothing out again.
  */
+import type { PlaysHosted } from './form.ts';
+import { type HostedPlugin, hostedPlugins, hostedSound } from './hosted.ts';
 import { sidechainOf } from './plugins.ts';
 import { hexOf, sha256 } from './sha256.ts';
-import type { AudioFile, Project, Track } from './types.ts';
+import type { AudioFile, Plugin, Project, Track } from './types.ts';
 import { normalizedTrack, projectEnd } from './validate.ts';
 
 /** The key's own version: a change to what's in it makes every frozen track play live again. */
@@ -52,13 +54,17 @@ function stable(v: unknown): string {
 /** What of a track sounds, through its plugins: as reading the song would have it, nothing that's only seen. */
 function sounding(t: Track): unknown {
   const n = normalizedTrack(t);
+  const plugin = (p: Plugin) => (p.hosted ? { ...p, hosted: hostedSound(p.hosted) } : p);
   return {
     kind: n.kind,
-    instrument: n.instrument,
+    instrument:
+      n.instrument.type === 'plugin'
+        ? { type: 'plugin', channel: n.instrument.channel ?? 1, sound: hostedSound(n.instrument) }
+        : n.instrument,
     // (an articulation's id is what its notes name; its name is only shown)
     articulations: n.articulations.map((a) => ({ id: a.id, instrument: a.instrument })),
-    midiFx: n.midiFx,
-    inserts: n.channel.inserts,
+    midiFx: n.midiFx.map(plugin),
+    inserts: n.channel.inserts.map(plugin),
     // (Touch, Latch and Write play as Read: only how the studio records over a lane, not its sound)
     fx: (n.channel.automation ?? [])
       .filter((lane) => lane.param.startsWith('fx:'))
@@ -221,11 +227,23 @@ export function thawed(project: Project, ids?: readonly string[]): Project {
 }
 
 /**
+ * The installed plugins a track's render plays through: its own, and those of the tracks its plugins
+ * listen to (they play, unheard, in the render).
+ */
+export function freezeHosted(project: Project, id: string): HostedPlugin[] {
+  const owners = new Set([id, ...keySources(project, id)]);
+  return hostedPlugins(project)
+    .filter((h) => owners.has(h.owner))
+    .map((h) => h.hosted);
+}
+
+/**
  * Why a track can't be frozen (null: it can): there's no such track; it's inactive, armed to record
  * or its input is monitored (frozen, it plays no input); a plugin of it listens to a bus (what a bus
- * hears is the mix's, which stays live); or it has nothing to play.
+ * hears is the mix's, which stays live); it has nothing to play; or an installed plugin it plays
+ * through isn't one the renderer can load (`plays`: none, where nothing can, the host's own renders).
  */
-export function freezeRefusal(project: Project, id: string): string | null {
+export function freezeRefusal(project: Project, id: string, plays: PlaysHosted = () => false): string | null {
   const t = project.tracks.find((x) => x.id === id);
   if (!t) return `No track "${id}"`;
   if (t.inactive) return `${t.name} is inactive: make it active to freeze it`;
@@ -238,5 +256,18 @@ export function freezeRefusal(project: Project, id: string): string | null {
   }
   if (!playsAlone(t) && !t.regions.some((r) => !r.muted && (r.audio || r.notes.length)))
     return `${t.name} has nothing to play`;
+  // (a plugin shared by tracks plays them all in one: a render of one would leave the others out)
+  if (t.instrument.type === 'plugin-of') {
+    const owner =
+      project.tracks.find((x) => x.id === (t.instrument as { track: string }).track)?.name ?? 'another track';
+    return `${t.name} plays ${owner}'s plugin: tracks sharing a plugin can't be frozen yet`;
+  }
+  const sharing = project.tracks.find(
+    (x) => x.instrument.type === 'plugin-of' && x.instrument.track === id && !x.inactive,
+  );
+  if (sharing) return `${sharing.name} plays ${t.name}'s plugin too: tracks sharing a plugin can't be frozen yet`;
+  const away = freezeHosted(project, id).find((h) => !plays(h));
+  if (away)
+    return `${away.plugin.name} plays on ${away.hostName || 'another computer'}: freeze it from the studio there, with HO[LO] Engine`;
   return null;
 }

@@ -16,6 +16,7 @@ typedef struct napi_value__ *napi_value;
 typedef struct napi_callback_info__ *napi_callback_info;
 typedef int napi_status; /* napi_ok is 0 */
 typedef napi_value (*napi_callback)(napi_env env, napi_callback_info info);
+typedef void (*napi_finalize)(napi_env env, void *finalize_data, void *finalize_hint);
 
 typedef enum {
   napi_int8_array,
@@ -64,6 +65,9 @@ typedef enum {
   X(napi_status, napi_get_typedarray_info,                                                                     \
     (napi_env, napi_value, napi_typedarray_type *, size_t *, void **, napi_value *, size_t *))                 \
   X(napi_status, napi_throw_error, (napi_env, const char *, const char *))                                      \
+  X(napi_status, napi_create_external_arraybuffer,                                                             \
+    (napi_env, void *, size_t, napi_finalize, void *, napi_value *))                                           \
+  X(napi_status, napi_get_value_string_utf8, (napi_env, napi_value, char *, size_t, size_t *))                 \
   X(napi_status, napi_add_env_cleanup_hook, (napi_env, void (*)(void *), void *))
 
 #endif

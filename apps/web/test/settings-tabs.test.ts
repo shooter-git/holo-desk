@@ -31,13 +31,14 @@ afterEach(() => {
 });
 
 describe('Settings’ tabs', () => {
-  it('are General, Audio, MIDI, Metronome, View, Other devices and Agent, in that order', () => {
+  it('are General, Audio, MIDI, Metronome, View, Plugins, Other devices and Agent, in that order', () => {
     expect(SETTINGS_TABS.map(([, label]) => label)).toEqual([
       'General',
       'Audio',
       'MIDI',
       'Metronome',
       'View',
+      'Plugins',
       'Other devices',
       'Agent',
     ]);

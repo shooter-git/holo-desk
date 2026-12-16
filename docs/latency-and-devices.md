@@ -28,7 +28,8 @@ and back, with the microphone's own share taken off where the browser reports it
 - **HO[LO] Engine** ([below](#holo-engine)) takes the browser out of the path: on Windows, the biggest
   step there is.
 - **Low Latency Mode** (on by default): plugins that hold the sound back while you play
-  don't: the limiter's look-ahead (3 ms) and Shimmer's (a grain per generation). Bounces and headless
+  don't: the limiter's look-ahead (3 ms) and Shimmer's (a grain per generation), and an installed
+  plugin that delays its sound is bypassed. Bounces and headless
   renders always use them in full. Out of it, the mixer compensates: every path waits as long as the
   slowest one into the same bus, so a send through a look-ahead plugin still lines up with its dry
   sound, and the playhead shows what you hear.
@@ -179,6 +180,30 @@ few milliseconds on most devices with nothing to install.
   above). The DSP meter says
   which thread is the busy one: the render thread (the live notes and the master) or one of the
   threads the song plays on (a track or bus too heavy for one thread, which freezing would help).
+
+### Installed plugins
+
+A plugin installed on the computer ([Installed plugins](plugins.md)) adds no buffer. Each block, the
+render thread hands the plugin its 128 frames' notes and sound through shared memory, wakes the
+plugin's helper process and takes the plugin's sound back in the same block: one round trip, while
+HO[LO]'s own strips render. Every plugin instrument is started at the start of the block, so several run
+at once on their own cores; an insert waits where it is in its strip.
+
+The round trip, timed over 2,000 blocks of HO[LO]'s test synth (the hosting tests print it):
+
+| | Median | 99th percentile |
+|---|---|---|
+| Linux, a virtual machine | 18 µs | 73–112 µs |
+| macOS, Apple silicon (CI) | 3.5 µs | 59 µs |
+| Windows (CI) | 17.5 µs | 62 µs |
+
+against 2,667 µs of sound in a block at 48 kHz. What the plugin itself takes is on top: a heavy one is
+heavy here as in any host, and the DSP meter counts the time the render thread waits for it.
+
+A plugin that delays its sound (a look-ahead limiter, a linear-phase EQ) says by how much, and HO[LO]
+delays the rest of the mix to match, as it does for its own; with **Low Latency Mode** on, such a
+plugin is bypassed (its strip plays on without it), so nothing you play waits for it. A helper that doesn't answer within the
+device's period leaves its plugin silent for that block, never holding the others up.
 
 ## Recording audio in time
 

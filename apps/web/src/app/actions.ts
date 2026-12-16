@@ -79,6 +79,7 @@ import { companion, STUDIO_ENGINE } from '../audio/companion.ts';
 import { engine, type RecordedTake, warmEngine } from '../audio/engine.ts';
 import { chosenRate, type RateChoice } from '../audio/engine-rate.ts';
 import { audioFiles } from '../audio/files.ts';
+import { hosted } from '../audio/hosted.ts';
 import { onSoundsComing, soundsComing } from '../audio/loading.ts';
 import { midi } from '../audio/midi.ts';
 import { instrumentManifest } from '../audio/pack-files.ts';
@@ -1776,6 +1777,14 @@ export function findCompanion(): void {
     await engine.close();
   };
   companion.setFloor(store.get().latencyMode);
+  // installed plugins: a state kept is one step of the song's; what plays here changing plays it again
+  hosted.apply = (ops, label) => {
+    apply(ops, label, false);
+  };
+  hosted.replay = () => {
+    const p = store.get().project;
+    if (p) engine.sync(p);
+  };
   void companion.find(!store.get().shareDevice);
 }
 

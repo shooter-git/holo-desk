@@ -30,12 +30,13 @@ import {
   type JobApi,
   type MeasureAnswer,
   type MeasureBody,
+  pluginQuery,
   type StudioState,
 } from '@holo/agent';
 import { installKind } from '@holo/host/install-kind';
 import { startHolo } from '@holo/host/words';
 import { readMusicXml, scoreFileText } from '@holo/score';
-import { barToTick, type Project, projectFromMidi, readMidi } from '@holo/session';
+import { barToTick, hostedPlugins, type Project, projectFromMidi, readMidi } from '@holo/session';
 
 export interface TerminalApiOptions {
   /** Where HO[LO] answers (HOLO_URL). */
@@ -265,6 +266,13 @@ export function terminalApi(o: TerminalApiOptions): TerminalApi {
     packs: () => json('GET', '/api/packs'),
     packsAvailable: () => json('GET', '/api/packs/available'),
     links: () => json('GET', '/api/links'),
+    installedPlugins: (query = {}) => json('GET', `/api/plugins/installed${pluginQuery(query)}`),
+    async pluginCommand(body) {
+      // (the song's plugin, on the computer it plays on)
+      const found = hostedPlugins((await impl.song?.()) as Project).find((h) => h.key === body.key);
+      if (!found) throw new Error('No such installed plugin in the song');
+      return json('POST', '/api/plugins/command', { json: { host: found.hosted.host, ...body } });
+    },
     instrument: (pack, name) =>
       json('GET', `/api/packs/${encodeURIComponent(pack)}/instruments/${encodeURIComponent(name)}`),
     hits: (file, opts = {}) =>

@@ -82,6 +82,7 @@ import {
 } from './host-bounce.ts';
 import { hostDevicesRoutes } from './host-devices.ts';
 import { sweepRenders } from './host-renders.ts';
+import { installedPluginRoutes } from './installed-plugins.ts';
 import { engineWarnings, Links, linkRoutes, type OfferedCreation, type OfferedPiece, parseOffer } from './links.ts';
 import { GONE, Live, type MusicJob, type MusicResult, NO_ANSWER, type PieceJob, type RenderJob } from './live.ts';
 import { liveVoiceRoutes } from './live-voice.ts';
@@ -103,6 +104,7 @@ import {
 } from './pack-install.ts';
 import { type Pack, Packs } from './packs.ts';
 import { peaksOf } from './peaks.ts';
+import { pluginStateRoutes } from './plugin-states.ts';
 import { scanRoutes } from './scans.ts';
 import { songFileRoutes } from './song-file.ts';
 import { packsTurn } from './song-file-shared.ts';
@@ -434,6 +436,8 @@ export async function buildApp(
       if (warnings.length) live.tell({ type: 'link-engine', name, warnings });
     },
   };
+  // installed plugins, through the studios whose HO[LO] Engines host them (the agent's, holo's)
+  installedPluginRoutes(app, { live });
   linkRoutes(app, {
     links,
     device: (header) => agent.auth.device(header)?.id ?? null,
@@ -1773,6 +1777,13 @@ export async function buildApp(
 
   // a song as one file, its audio files and its packs of your own with it (song-file.ts): to take it to another computer
   songFileRoutes(app, { store, dataDir: config.dataDir, audioDir, version, packs });
+  // installed plugins' saved states, kept with the song as its audio files are (plugin-states.ts)
+  pluginStateRoutes(app, {
+    dataDir: config.dataDir,
+    audioDir,
+    exists: (id) => !!store.get(id) || live.receiving(id),
+    sendFile,
+  });
 
   /** Where a song's audio file is kept, whatever its ending (null: no such file). */
   const audioPath = (id: string, file: string): string | null => {

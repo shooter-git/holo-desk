@@ -120,3 +120,30 @@ export function renderWorkersFor(cores: number, most = Number.POSITIVE_INFINITY)
   const n = Math.min(6, Math.floor(cores) - 1, Number.isFinite(most) ? Math.floor(most) : 6);
   return n >= 2 ? n : 0;
 }
+
+/**
+ * A render's source over HTTP: HO[LO]'s own addresses on a server (`base`), as a studio reads them.
+ * HO[LO] Engine renders with it (a freeze of a track whose plugin plays on its computer), and a
+ * networked plugin host does, with its token (`headers`).
+ */
+export function httpSource(base: string, projectId: string, headers: Record<string, string> = {}): RenderSource {
+  const root = base.replace(/\/+$/, '');
+  const get = async (path: string): Promise<Response> => {
+    const res = await fetch(`${root}${path}`, { headers });
+    if (!res.ok) throw new Error(`${path}: ${res.status}`);
+    return res;
+  };
+  const bytes = async (path: string) => new Uint8Array(await (await get(path)).arrayBuffer());
+  const seg = (s: string) => s.split('/').map(encodeURIComponent).join('/');
+  return {
+    async instrument(pack, name) {
+      const map = (await (
+        await get(`/api/packs/${encodeURIComponent(pack)}/instruments/${encodeURIComponent(name)}`)
+      ).json()) as InstrumentManifest;
+      return { ...map, pack };
+    },
+    sample: (pack, file) => bytes(`/packs/${encodeURIComponent(pack)}/files/${seg(file)}`),
+    impulse: (pack, name) => bytes(`/api/packs/${encodeURIComponent(pack)}/impulses/${encodeURIComponent(name)}`),
+    audio: (file) => bytes(`/api/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(file)}`),
+  };
+}

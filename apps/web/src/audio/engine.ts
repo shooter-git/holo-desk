@@ -95,6 +95,7 @@ import { type Compact, compactClip } from './compact.ts';
 import { companion, STUDIO_ENGINE } from './companion.ts';
 import { engineRate } from './engine-rate.ts';
 import { audioFiles } from './files.ts';
+import { hosted } from './hosted.ts';
 import ImpulseWorker from './impulse.worker.ts?worker';
 import { Latest } from './latest.ts';
 import { type Listening, listeningCopy } from './listening.ts';
@@ -793,10 +794,12 @@ export class AudioEngine {
     this.rendered = written.tracks.some((t) => t.frozen)
       ? new Set(written.tracks.filter((t) => t.frozen && frozenState(written, t.id) === 'fresh').map((t) => t.id))
       : NO_IDS;
+    // installed plugins: HO[LO] Engine here loads the ones the song plays on this computer
+    hosted.sync(written);
     if (!this.port) return;
     const sr = this.sampleRate;
     // what plays: the song with its repeats played out (the very same song when it has none)
-    const project = performed(written);
+    const project = performed(written, hosted.plays);
     const map = playMap(written);
     if (project !== this.synced || (this.partsDeferred && !live)) {
       this.synced = project;
@@ -1299,7 +1302,7 @@ export class AudioEngine {
     const ctx = this.ctx;
     const written = this.project;
     if (!ctx || !written) return;
-    const project = performed(written);
+    const project = performed(written, hosted.plays);
     for (const [key, s] of this.streamSent) {
       if (s !== stored) continue;
       this.streamSent.delete(key);
@@ -1318,7 +1321,7 @@ export class AudioEngine {
     const ctx = this.ctx;
     const written = this.project;
     if (!ctx || !written || !this.streaming || this.streamSent.has(key) || !this.audioSent.has(key)) return;
-    const clip = songClips(performed(written)).find((c) => clipKey(c) === key);
+    const clip = songClips(performed(written, hosted.plays)).find((c) => clipKey(c) === key);
     if (!clip) return;
     const stored = this.storeKey(written.id, clip, ctx.sampleRate);
     const parked = this.streamParked.get(key);
@@ -1862,7 +1865,7 @@ export class AudioEngine {
     const ctx = this.ctx;
     const written = this.project;
     if (!ctx || !this.port || !written || this.heldBack === 'all') return null;
-    const project = performed(written);
+    const project = performed(written, hosted.plays);
     const plugin = new Set(pluginClips(project).map(clipKey));
     const clips: WantedClip[] = [];
     for (const clip of songClips(project)) {
@@ -2156,7 +2159,7 @@ export class AudioEngine {
       // same song otherwise, so nothing else is sent again)
       this.synced = null;
       this.sync(this.project);
-      this.syncImpulses(performed(this.project));
+      this.syncImpulses(performed(this.project, hosted.plays));
     }
   }
 

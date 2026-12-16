@@ -4,11 +4,12 @@
  * library has to be a file to load), under a name that changes with its contents.
  */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir, platform, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getAsset, getRawAsset } from 'node:sea';
 import { Worker } from 'node:worker_threads';
+import { helperFormats } from './native.ts';
 import { HELP, parseArgs, run, VERSION } from './server.ts';
 
 function cacheDir(): string {
@@ -18,23 +19,38 @@ function cacheDir(): string {
   return join(process.env.XDG_CACHE_HOME ?? join(home, '.cache'), 'holo-engine');
 }
 
-function nativeFile(): string {
-  const bytes = new Uint8Array(getRawAsset('holo_native.node'));
+/** An asset written to this user's cache under a name that changes with its contents (once). */
+function assetFile(asset: string, name: (hash: string) => string, executable = false): string {
+  const bytes = new Uint8Array(getRawAsset(asset));
   const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 16);
   for (const dir of [cacheDir(), join(tmpdir(), 'holo-engine')]) {
-    const file = join(dir, `holo_native-${hash}.node`);
+    const file = join(dir, name(hash));
     if (existsSync(file)) return file;
     try {
       mkdirSync(dir, { recursive: true });
       const part = `${file}.${process.pid}`;
       writeFileSync(part, bytes);
+      if (executable) chmodSync(part, 0o755);
       renameSync(part, file);
       return file;
     } catch {
       // not writable: the next place
     }
   }
-  throw new Error('HO[LO] Engine couldn’t write its native piece to a cache folder');
+  throw new Error(`HO[LO] Engine couldn’t write ${asset} to a cache folder`);
+}
+
+function nativeFile(): string {
+  return assetFile('holo_native.node', (h) => `holo_native-${h}.node`);
+}
+
+/** The plugin helper, where the download carries one (downloads from before it don't). */
+function helperFile(): string | null {
+  try {
+    return assetFile('holo-plugins', (h) => `holo-plugins-${h}${platform() === 'win32' ? '.exe' : ''}`, true);
+  } catch {
+    return null;
+  }
 }
 
 const parsed = parseArgs(process.argv.slice(2));
@@ -48,16 +64,25 @@ if (parsed === 'version') {
 }
 const render = getAsset('render.cjs', 'utf8');
 const ahead = getAsset('ahead.cjs', 'utf8');
+const job = getAsset('job.cjs', 'utf8');
 // the fingerprint of the engine it was built with (the build leaves it as an asset)
 try {
   parsed.engine = getAsset('engine.txt', 'utf8').trim();
 } catch {
   // built before the fingerprint: a studio will say it's another engine
 }
-run(parsed, nativeFile(), {
-  render: (workerData, transferList) => new Worker(render, { eval: true, workerData, transferList }),
-  ahead: () => new Worker(ahead, { eval: true }),
-}).catch((err: unknown) => {
+const helper = parsed.plugins ? helperFile() : null;
+run(
+  parsed,
+  nativeFile(),
+  {
+    render: (workerData, transferList) => new Worker(render, { eval: true, workerData, transferList }),
+    ahead: () => new Worker(ahead, { eval: true }),
+    job: (workerData) => new Worker(job, { eval: true, workerData }),
+  },
+  undefined,
+  helper ? { exe: helper, formats: helperFormats() } : null,
+).catch((err: unknown) => {
   const m = err instanceof Error ? err.message : String(err);
   console.error(
     /EADDRINUSE/.test(m)

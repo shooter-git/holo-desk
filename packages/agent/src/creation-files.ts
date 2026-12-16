@@ -19,13 +19,34 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { audioFolder, NAME, slug } from '@holo/music';
-import { formatJson, type Project, thawed } from '@holo/session';
+import { formatJson, type Project, withRenders } from '@holo/session';
 
-/** The song with its frozen tracks played live, and the files only their renders were (no longer listed). */
+/**
+ * The song with its frozen tracks played live, and the files only their renders were (no longer
+ * listed). A track that plays through installed plugins (which a creation's renderer never loads) is
+ * written as the audio track that plays its render instead, its render kept; plugins on buses and the
+ * master are left out (leftOut says which). Refused (409) while such a track's render is missing or
+ * out of date, naming the tracks: they're frozen first.
+ */
 export function withoutFrozen(project: Project): Project {
+  const r = withRenders(project);
+  if (r.stale.length) {
+    const names = r.stale.length === 1 ? r.stale[0] : `${r.stale.slice(0, -1).join(', ')} and ${r.stale.at(-1)}`;
+    throw Object.assign(
+      new Error(`Freeze ${names} first: a creation plays installed plugins' renders (its renderer loads no plugins)`),
+      { statusCode: 409, freeze: r.stale },
+    );
+  }
+  if (r.form)
+    throw Object.assign(
+      new Error(
+        'This song repeats or jumps, and its installed plugins play as renders of the song as played: write its repeats out to send it',
+      ),
+      { statusCode: 409 },
+    );
   const renders = new Set(project.tracks.flatMap((t) => (t.frozen ? [t.frozen.file] : [])));
-  if (!renders.size) return project;
-  const live = thawed(project);
+  if (!renders.size) return r.project;
+  const live = r.project;
   // (a file a region or an instrument plays too stays: songAudioIds-like, the places a file is named)
   const named = new Set<string>();
   for (const t of live.tracks) {
@@ -36,6 +57,11 @@ export function withoutFrozen(project: Project): Project {
   for (const c of [live.master, ...live.buses.map((b) => b.channel), ...live.tracks.map((t) => t.channel)])
     for (const p of c.inserts) if (p.settings?.curve) named.add(p.settings.curve);
   return { ...live, files: (live.files ?? []).filter((f) => !renders.has(f.id) || named.has(f.id)) };
+}
+
+/** The installed plugins a creation's copy of the song leaves out ("<plugin> on <bus>"): said when it's sent. */
+export function leftOut(project: Project): string[] {
+  return withRenders(project).left;
 }
 
 /**

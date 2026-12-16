@@ -75,7 +75,9 @@ export function sweepRenders(dataDir: string, songOf: (id: string) => Project | 
         index[file] = { unused: now };
         changed = true;
       } else if (now - seen.unused >= RENDER_KEPT_MS) {
-        rmSync(join(dir, `${file.replace(/[^\w-]/g, '')}.wav`), { force: true });
+        // (a render's WAV, or an installed plugin's saved state: whatever ending it has)
+        const stem = file.replace(/[^\w-]/g, '');
+        for (const f of readdirSync(dir)) if (f.startsWith(`${stem}.`)) rmSync(join(dir, f), { force: true });
         delete index[file];
         changed = true;
         deleted++;

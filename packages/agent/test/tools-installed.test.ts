@@ -1,0 +1,178 @@
+/**
+ * Installed plugins from the agent's tools: listed (instruments, plugins), added as a track's
+ * instrument (track_add "plugin:NAME") or an insert (fx add), their parameters by name, one set, and
+ * their own window looked at and clicked in, each asked of HO[LO] Engine where it plays (the job API).
+ */
+import type { Project, Track } from '@holo/session';
+import { describe, expect, it } from 'vitest';
+import {
+  type FakeJobApi,
+  type FakeJobApiOptions,
+  fakeJobApi,
+  type InstalledPlugins,
+  type PluginCommand,
+} from '../src/api.ts';
+import { check } from '../src/args.ts';
+import { toolNamed } from '../src/tools/index.ts';
+import { memoryOf, refused, song } from './helpers.ts';
+
+async function say(api: FakeJobApi, name: string, args: unknown) {
+  const tool = toolNamed(name);
+  if (!tool) throw new Error(`no tool ${name}`);
+  const checked = check(tool.args, args);
+  if (!checked.ok) throw new Error(checked.errors.join('; '));
+  return tool.run({ api, middleC: 'C4', memory: memoryOf(api), notes: [] }, checked.args);
+}
+
+const INSTALLED: InstalledPlugins = {
+  hosts: [
+    {
+      host: { id: 'hst_0123456789abcdef', name: 'Studio PC', platform: 'win32' },
+      windows: true,
+      studio: 'Studio PC',
+      plugins: [
+        {
+          format: 'clap',
+          uid: 'com.example.synth',
+          name: 'Example Synth',
+          vendor: 'Example',
+          version: '1.0',
+          kind: 'instrument',
+        },
+        {
+          format: 'vst3',
+          uid: 'ABCDEF0123456789ABCDEF0123456789',
+          name: 'Example Synth',
+          vendor: 'Example',
+          version: '1.0',
+          kind: 'instrument',
+        },
+        {
+          format: 'vst3',
+          uid: '0123456789ABCDEF0123456789ABCDEF',
+          name: 'Example Verb',
+          vendor: 'Example',
+          version: '2.1',
+          kind: 'effect',
+        },
+      ],
+    },
+  ],
+};
+
+const PARAMS = {
+  params: [
+    { index: 0, id: '0', name: 'Cutoff', value: 0.5, text: '1.2 kHz' },
+    { index: 1, id: '1', name: 'Preset', value: 0, text: 'Init' },
+  ],
+};
+
+function api(options: FakeJobApiOptions = {}): FakeJobApi {
+  return fakeJobApi(song(), {
+    installed: INSTALLED,
+    pluginAnswers: {
+      params: PARAMS,
+      set: { value: 0.75 },
+      text: { text: '4.8 kHz' },
+      look: { width: 320, height: 200, jpeg: 'AAAA' },
+      input: {},
+    },
+    ...options,
+  });
+}
+
+const commands = (a: FakeJobApi) =>
+  a.calls.filter((c) => c.method === 'pluginCommand').map((c) => c.args[0] as PluginCommand);
+
+describe('installed plugins from the agent', () => {
+  it('lists them by computer, a plugin in two formats once', async () => {
+    const text = (await say(api(), 'instruments', {})).text;
+    expect(text).toMatch(/Installed instruments on Studio PC/);
+    expect(text).toMatch(/plugin:Example Synth {2}by Example \(VST3, CLAP\)/);
+    expect((await say(api(), 'plugins', {})).text).toMatch(/plugin:Example Verb/);
+  });
+
+  it('adds a track playing one, on its computer (VST3 before CLAP), its own default sound', async () => {
+    const a = api();
+    const r = await say(a, 'track_add', { name: 'Lead', instrument: 'plugin:Example Synth' });
+    expect(r.text).toMatch(/Lead/);
+    const t = (a.project as Project).tracks.find((x) => x.name === 'Lead') as Track;
+    expect(t.instrument).toMatchObject({
+      type: 'plugin',
+      plugin: { format: 'vst3', uid: 'ABCDEF0123456789ABCDEF0123456789', name: 'Example Synth' },
+      host: 'hst_0123456789abcdef',
+      hostName: 'Studio PC',
+    });
+  });
+
+  it('says what there is when one isn’t installed, and when no computer is in reach', async () => {
+    expect(await refused(api(), 'track_add', { name: 'X', instrument: 'plugin:Example' })).toMatch(
+      /No installed instrument "Example"\. Close: plugin:Example Synth/,
+    );
+    expect(
+      await refused(api({ installed: { hosts: [] } }), 'track_add', { name: 'X', instrument: 'plugin:Example Synth' }),
+    ).toMatch(/through a studio open with HO\[LO\] Engine running/);
+  });
+
+  it('puts one on a track, lists its parameters, sets one by name, and works its window', async () => {
+    const a = api();
+    await say(a, 'fx', { action: 'add', target: 'Strings', plugin: 'plugin:Example Verb' });
+    const strings = (a.project as Project).tracks.find((t) => t.id === 'trk_strings') as Track;
+    const fx = strings.channel.inserts.at(-1);
+    expect(fx?.type).toBe('hosted');
+    expect((await say(a, 'fx', { action: 'show', target: 'Strings' })).text).toMatch(
+      /Example Verb \[installed VST3 plugin by Example, on Studio PC/,
+    );
+    expect((await say(a, 'fx', { action: 'params', target: 'Strings', plugin: 'Example Verb' })).text).toMatch(
+      /Cutoff = 0\.500 \(1\.2 kHz\)/,
+    );
+    const set = await say(a, 'fx', {
+      action: 'set',
+      target: 'Strings',
+      plugin: 'Example Verb',
+      params: { cutoff: 0.75 },
+    });
+    expect(set.text).toMatch(/Cutoff = 0\.75 \(4\.8 kHz\)/);
+    expect(commands(a)).toContainEqual({ key: fx?.id, op: 'set', args: { index: 0, value: 0.75 } });
+    const look = await say(a, 'fx', {
+      action: 'window',
+      target: 'Strings',
+      plugin: fx?.id,
+      window: 'click',
+      x: 40,
+      y: 30,
+    });
+    expect(look.images?.[0]?.mime).toBe('image/jpeg');
+    expect(look.text).toMatch(/320×200/);
+    expect(
+      commands(a)
+        .filter((c) => c.op === 'input')
+        .map((c) => c.args?.kind),
+    ).toEqual(['move', 'down', 'up']);
+  });
+
+  it('reaches a track’s plugin instrument as "instrument", and says when it has none', async () => {
+    const a = api();
+    await say(a, 'track_add', { name: 'Lead', instrument: 'plugin:Example Synth' });
+    const r = await say(a, 'fx', { action: 'params', target: 'Lead', plugin: 'instrument', search: 'cut' });
+    expect(r.text).toMatch(/2 parameters, 1 matching/);
+    const lead = (a.project as Project).tracks.find((x) => x.name === 'Lead') as Track;
+    expect(commands(a).at(-1)).toEqual({ key: `t:${lead.id}`, op: 'params' });
+    expect(await refused(a, 'fx', { action: 'params', target: 'Strings', plugin: 'instrument' })).toMatch(
+      /doesn't play an installed plugin/,
+    );
+  });
+
+  it('automates an installed plugin’s parameter by its own name', async () => {
+    const a = api();
+    await say(a, 'track_add', { name: 'Lead', instrument: 'plugin:Example Synth' });
+    const r = await say(a, 'automate', { target: 'Lead', param: 'instrument.Cutoff', points: '1=0.2 3=0.8' });
+    expect(r.text).toMatch(/Lead/);
+    const lead = (a.project as Project).tracks.find((x) => x.name === 'Lead') as Track;
+    const lane = lead.channel.automation?.find((l) => l.param === 'inst:0');
+    expect(lane?.points.map((p) => p[1])).toEqual([0.2, 0.8]);
+    expect(await refused(a, 'automate', { target: 'Lead', param: 'instrument.Resonance', points: '1=0.2' })).toMatch(
+      /has no parameter "Resonance"/,
+    );
+  });
+});

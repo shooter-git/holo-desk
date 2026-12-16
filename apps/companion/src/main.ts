@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { liveSource } from '../../../packages/music/src/identity.ts';
-import { nativeName } from './native.ts';
+import { helperFormats, helperName, nativeName } from './native.ts';
 import { HELP, parseArgs, run, VERSION } from './server.ts';
 
 const parsed = parseArgs(process.argv.slice(2));
@@ -27,8 +27,17 @@ if (!existsSync(addon)) {
 }
 // from the repository: the engine it carries is the one in these sources
 parsed.engine = liveSource(fileURLToPath(new URL('../../..', import.meta.url)));
-await run(parsed, addon, {
-  render: (workerData, transferList) =>
-    new Worker(new URL('./render.ts', import.meta.url), { workerData, transferList }),
-  ahead: () => new Worker(new URL('./ahead-thread.ts', import.meta.url)),
-});
+// the plugin helper beside it (built with it): installed plugins run there
+const helper = fileURLToPath(new URL(`../native/build/${helperName()}`, import.meta.url));
+await run(
+  parsed,
+  addon,
+  {
+    render: (workerData, transferList) =>
+      new Worker(new URL('./render.ts', import.meta.url), { workerData, transferList }),
+    ahead: () => new Worker(new URL('./ahead-thread.ts', import.meta.url)),
+    job: (workerData) => new Worker(new URL('./plugins/render-job-thread.ts', import.meta.url), { workerData }),
+  },
+  undefined,
+  existsSync(helper) ? { exe: helper, formats: helperFormats() } : null,
+);

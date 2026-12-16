@@ -3,6 +3,7 @@
  * renders (the server, `holo render-audio`, a creation's build) run this same function with the
  * same sample decoding, so the same session always gives the same numbers.
  */
+import type { PlaysHosted } from '@holo/session';
 import {
   type AudioClip,
   cleanPad,
@@ -42,6 +43,7 @@ import {
 } from './compile.ts';
 import { prepareImpulse } from './convolver.ts';
 import { EngineCore } from './core.ts';
+import type { HostedBridge } from './hosted.ts';
 import { finish } from './master.ts';
 import { renderNotePatch } from './notes/patch.ts';
 import { songPatches } from './notes/plan.ts';
@@ -272,6 +274,12 @@ export interface RenderOptions {
    */
   split?: RenderSplit;
   onProgress?: (text: string) => void;
+  /**
+   * Installed plugins (HO[LO] Engine's renders): the bridge to their helpers, and which of the song's
+   * play here. Without them, a plugin track plays its render and an insert is left out (performed()).
+   */
+  hosted?: HostedBridge;
+  plays?: PlaysHosted;
 }
 
 /** A thread of a split render, as the render sees it, wherever it runs. */
@@ -626,7 +634,7 @@ export async function renderSession(given: Project, source: RenderSource, opts: 
   const written = loops ? thawed(given) : given;
   // the song as it's heard: its repeats and jumps played out (`from` and `to` are where they first play)
   const map = playMap(written);
-  const project = performed(written);
+  const project = performed(written, opts.plays);
   const segments = compileTempo(project, sr);
   const loop = loops ? project.loop : undefined;
   const from = loop ? loop.start : opts.from !== undefined ? playedAt(map, opts.from) : 0;
@@ -649,12 +657,17 @@ export async function renderSession(given: Project, source: RenderSource, opts: 
       if (msg.type === 'error') errors.push(msg.message);
     });
     made.receive({ type: 'init', ring: null, meters: null, transport: null });
+    if (opts.hosted) made.hosted = opts.hosted;
     return made;
   };
   // split over threads (two at least: one costs more than it saves), the song is kept as its
   // messages until it's whole, then given to every engine at once; else it goes straight to the one
   // (and only where engines can share memory: without it, as if no split were asked for)
-  const split = opts.split && opts.split.workers >= 2 && typeof SharedArrayBuffer !== 'undefined' ? opts.split : null;
+  // (installed plugins are one instance each: their render is one engine's)
+  const split =
+    opts.split && opts.split.workers >= 2 && typeof SharedArrayBuffer !== 'undefined' && !opts.hosted
+      ? opts.split
+      : null;
   const song: ToWorklet[] = [];
   const core = split ? null : engine();
   const send = (msg: ToWorklet) => {

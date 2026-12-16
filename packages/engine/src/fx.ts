@@ -2,6 +2,7 @@
  * The stock audio plugins. Each one reads its parameters from the shared plugin table (so the
  * ranges match the knobs on screen) and processes a stereo block in place.
  */
+
 import { paramValue } from '@holo/session';
 import { Amp } from './amp.ts';
 import { DeEsser, DynamicEq, MultibandCompressor } from './bands.ts';
@@ -17,6 +18,7 @@ import { Biquad, dbToGain } from './dsp.ts';
 import { DualDelay } from './dualdelay.ts';
 import { EnvelopeReverb } from './envreverb.ts';
 import { ExpanderGate } from './expander.ts';
+import { type HostedBridge, HostedEffect } from './hosted.ts';
 import { Imager } from './imager.ts';
 import { Analyzer, Tuner } from './meters.ts';
 import { Lofi, Phaser, RotarySpeaker, Tremolo } from './modfx.ts';
@@ -60,6 +62,8 @@ export interface Host {
   beatAt?(): number;
   /** A pack instrument's samples by key (a Drum Replacer's kit), once they have been handed over. */
   sampler?(key: string): SamplerSpec | undefined;
+  /** Installed plugins' bridge (HO[LO] Engine's render thread only; null or absent elsewhere). */
+  hosted?: HostedBridge | null;
 }
 
 export interface Effect {
@@ -925,6 +929,8 @@ class Saturator implements Effect {
 
 export function createEffect(type: string, host: Host): Effect | null {
   switch (type) {
+    case 'hosted':
+      return new HostedEffect(host);
     case 'eq':
       return new Eq(host);
     case 'compressor':

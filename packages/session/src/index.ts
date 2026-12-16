@@ -13,6 +13,7 @@ export * from './fm6.ts';
 export {
   type Pass,
   type PlayMap,
+  type PlaysHosted,
   performed,
   playedAt,
   playedEnd,
@@ -20,11 +21,13 @@ export {
   playedTimes,
   playMap,
   unrollOps,
+  withRenders,
   writtenAt,
   writtenSpans,
 } from './form.ts';
 export * from './format.ts';
 export * from './freeze.ts';
+export * from './hosted.ts';
 export * from './instruments.ts';
 export * from './keysig.ts';
 export * from './kit-pads.ts';

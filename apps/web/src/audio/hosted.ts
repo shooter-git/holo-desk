@@ -1,0 +1,392 @@
+/**
+ * Installed plugins, as the studio keeps them: the ones on this computer (HO[LO] Engine's catalog),
+ * which of the song's play here, how each is doing, and their saved states.
+ *
+ * - **What plays here**: a song's installed plugin plays where its host is this computer's Engine
+ *   and the Engine has it (`plays`); elsewhere `performed()` plays its track's render.
+ * - **Keeping the Engine in step**: every change to the song sends HO[LO] Engine the instances it
+ *   plays (`sync`), each with its saved state when the Engine doesn't have it yet (an undo sends the
+ *   state before). A state is fetched from the host once and kept here by its file.
+ * - **Keeping its sound**: when a plugin's state changes (an edit in its window, a sound picked), the
+ *   Engine sends it; it's kept with the song as a new file (plugin-states on the host) and the song
+ *   points at it, one undo step.
+ */
+import type { CatalogEntry, HostedInstanceSpec, HostedOp, HostedParam, PluginHostInfo } from '@holo/engine/companion';
+import {
+  decodeState,
+  encodeState,
+  type HostedPlugin,
+  hostedPlugins,
+  instrumentKey,
+  newId,
+  type Op,
+  type PlaysHosted,
+  type Plugin,
+  type PluginIdentity,
+  type PluginInstrument,
+  type Project,
+} from '@holo/session';
+import { companion, type HostedFromEngine } from './companion.ts';
+
+export interface HostedStatus {
+  status: 'loading' | 'ready' | 'crashed' | 'missing' | 'error';
+  error?: string;
+  latency?: number;
+  editor?: boolean;
+  params?: HostedParam[];
+  /** Its own window is open. */
+  window?: boolean;
+}
+
+export interface HostedSnapshot {
+  /** This computer as a plugin host (null: no Engine, or one from before installed plugins). */
+  host: PluginHostInfo | null;
+  catalog: CatalogEntry[];
+  blocked: { format: string; file: string; reason: string; when: number }[];
+  scanning: boolean;
+  formats: string[];
+  windows: boolean;
+  folders: Record<string, string[]>;
+  /** Whether the catalog has come (until it has, a plugin isn't taken for missing). */
+  known: boolean;
+  status: Record<string, HostedStatus>;
+}
+
+const EMPTY: HostedSnapshot = {
+  host: null,
+  catalog: [],
+  blocked: [],
+  scanning: false,
+  formats: [],
+  windows: false,
+  folders: {},
+  known: false,
+  status: {},
+};
+
+/** A state as kept: the plugin's own bytes and the parameters to set again after them. */
+interface KeptState {
+  state: Uint8Array;
+  params: number[];
+}
+
+/** A plugin of the catalog, as a song names it. */
+export function identityOf(e: CatalogEntry): PluginIdentity {
+  return { format: e.format, uid: e.uid, name: e.name, vendor: e.vendor, version: e.version, kind: e.kind };
+}
+
+/** A format's name as people know it. */
+export function formatName(format: string): string {
+  return (
+    ({ vst3: 'VST3', clap: 'CLAP', au: 'Audio Unit', lv2: 'LV2', vst2: 'VST2' } as Record<string, string>)[format] ??
+    format.toUpperCase()
+  );
+}
+
+/** An instance as HO[LO] Engine is told of it (its state added by the caller). */
+function specOf(key: string, h: HostedPlugin): HostedInstanceSpec {
+  return {
+    key,
+    format: h.plugin.format,
+    uid: h.plugin.uid,
+    name: h.plugin.name,
+    vendor: h.plugin.vendor,
+    version: h.plugin.version,
+    kind: h.plugin.kind,
+    ...(h.outputs?.length ? { outs: 1 + Math.max(...h.outputs.map((o) => o.pair)) } : {}),
+  };
+}
+
+async function sha256(bytes: Uint8Array): Promise<string> {
+  const d = await crypto.subtle.digest('SHA-256', bytes as unknown as BufferSource);
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+class HostedStudio {
+  private snap: HostedSnapshot = EMPTY;
+  private listeners = new Set<() => void>();
+  /** States fetched from the host, by file. */
+  private kept = new Map<string, KeptState | Promise<KeptState | null>>();
+  /** The state's sha256 the Engine has for each instance (what it sent, or what it was sent). */
+  private engineSha = new Map<string, string>();
+  private sent = new Set<string>();
+  private song: Project | null = null;
+  /** Says the song has changed itself (a state kept): the studio applies it as one step. */
+  apply: ((ops: Op[], label: string) => void) | null = null;
+  /** Tells the engine to play the song again (what plays here changed). */
+  replay: (() => void) | null = null;
+  /** Hands moved in a plugin's own window ([index, value]…), for a lane being written. */
+  onEdits: ((key: string, edits: number[]) => void) | null = null;
+
+  constructor() {
+    companion.onhosted = (msg) => this.heard(msg);
+    companion.subscribe(() => {
+      const host = companion.snapshot().host;
+      if (host?.id !== this.snap.host?.id) {
+        this.set({ host, ...(host ? {} : { catalog: [], known: false, status: {} }) });
+        this.engineSha.clear();
+        this.sent.clear();
+        this.plays = this.makePlays();
+        this.replay?.();
+      }
+    });
+  }
+
+  readonly subscribe = (fn: () => void): (() => void) => {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  };
+  readonly snapshot = (): HostedSnapshot => this.snap;
+
+  private set(patch: Partial<HostedSnapshot>): void {
+    this.snap = { ...this.snap, ...patch };
+    for (const fn of this.listeners) fn();
+  }
+
+  /** Whether this device plays an installed plugin (a new function whenever the answer may change). */
+  plays: PlaysHosted = this.makePlays();
+  private makePlays(): PlaysHosted {
+    const host = this.snap.host;
+    const known = this.snap.known;
+    const have = new Set(this.snap.catalog.map((c) => `${c.format}|${c.uid}`));
+    return (h: HostedPlugin) =>
+      !!host && h.host === host.id && (!known || have.has(`${h.plugin.format}|${h.plugin.uid}`));
+  }
+
+  /** Whether any of a song's installed plugins plays here, on a track that plays (a render of it goes to the Engine). */
+  renderable(project: Project): boolean {
+    const off = new Set(project.tracks.filter((t) => t.inactive).map((t) => t.id));
+    return hostedPlugins(project).some((h) => !off.has(h.owner) && this.plays(h.hosted));
+  }
+
+  /** Whether this computer has a plugin installed (by its identity, else its name and vendor). */
+  installed(p: PluginIdentity): CatalogEntry | null {
+    return (
+      this.snap.catalog.find((c) => c.format === p.format && c.uid === p.uid) ??
+      this.snap.catalog.find((c) => c.format === p.format && c.name === p.name && c.vendor === p.vendor) ??
+      null
+    );
+  }
+
+  private heard(msg: HostedFromEngine): void {
+    switch (msg.type) {
+      case 'catalog': {
+        const changed =
+          !this.snap.known ||
+          msg.plugins.length !== this.snap.catalog.length ||
+          msg.plugins.some((p, i) => p.uid !== this.snap.catalog[i]?.uid);
+        this.set({
+          host: msg.host,
+          catalog: msg.plugins,
+          blocked: msg.blocked,
+          scanning: msg.scanning,
+          formats: msg.formats,
+          windows: msg.windows,
+          folders: msg.folders,
+          known: true,
+        });
+        if (changed) {
+          this.plays = this.makePlays();
+          this.replay?.();
+        }
+        return;
+      }
+      case 'hostedStatus': {
+        const was = this.snap.status[msg.key];
+        const next: HostedStatus = {
+          status: msg.status,
+          ...(msg.error ? { error: msg.error } : {}),
+          ...(msg.latency !== undefined
+            ? { latency: msg.latency }
+            : was?.latency !== undefined
+              ? { latency: was.latency }
+              : {}),
+          ...(msg.editor !== undefined
+            ? { editor: msg.editor }
+            : was?.editor !== undefined
+              ? { editor: was.editor }
+              : {}),
+          ...(msg.params ? { params: msg.params } : was?.params ? { params: was.params } : {}),
+          ...(msg.window !== undefined
+            ? { window: msg.window }
+            : was?.window !== undefined
+              ? { window: was.window }
+              : {}),
+        };
+        this.set({ status: { ...this.snap.status, [msg.key]: next } });
+        return;
+      }
+      case 'hostedState':
+        void this.keep(msg.key, msg.state, msg.sha256, msg.params);
+        return;
+      case 'hostedEdits':
+        this.onEdits?.(msg.key, msg.edits);
+        return;
+    }
+  }
+
+  // ---- the song's instances, here ----
+
+  /** HO[LO] Engine plays the song's installed plugins whose host is this computer. */
+  sync(project: Project | null): void {
+    this.song = project;
+    if (!this.snap.host || !project) {
+      if (this.sent.size) companion.setHosted([]);
+      this.sent.clear();
+      return;
+    }
+    const specs: HostedInstanceSpec[] = [];
+    const waiting: Promise<unknown>[] = [];
+    for (const { key, hosted } of hostedPlugins(project)) {
+      if (!this.plays(hosted)) continue;
+      const spec = specOf(key, hosted);
+      const s = hosted.state;
+      if (s) {
+        spec.sha256 = s.sha256;
+        if (this.engineSha.get(key) !== s.sha256) {
+          const got = this.kept.get(s.file);
+          if (got && !(got instanceof Promise)) {
+            spec.state = got.state.slice();
+            if (got.params.length) spec.params = got.params;
+            this.engineSha.set(key, s.sha256);
+          } else {
+            waiting.push(this.fetchState(project.id, s.file));
+            // not loaded yet: it waits for its state (it would start on the wrong sound)
+            if (!this.sent.has(key)) continue;
+          }
+        }
+      }
+      specs.push(spec);
+    }
+    this.sent = new Set(specs.map((s) => s.key));
+    companion.setHosted(specs);
+    if (waiting.length)
+      void Promise.all(waiting).then(() => {
+        if (this.song === project) this.sync(project);
+      });
+  }
+
+  /**
+   * The instances a render of a song plays (render-job.ts in HO[LO] Engine): its plugins that play
+   * here, on its tracks that play, each with its saved state (fetched, when it isn't here yet).
+   */
+  async renderSpecs(project: Project): Promise<HostedInstanceSpec[]> {
+    const out: HostedInstanceSpec[] = [];
+    const off = new Set(project.tracks.filter((t) => t.inactive).map((t) => t.id));
+    for (const { key, hosted: h, owner } of hostedPlugins(project)) {
+      if (!this.plays(h) || off.has(owner)) continue;
+      const spec = specOf(key, h);
+      if (h.state) {
+        const got = await this.fetchState(project.id, h.state.file);
+        if (!got) throw new Error(`${h.plugin.name}’s sound couldn’t be fetched from the host`);
+        spec.state = got.state.slice();
+        spec.sha256 = h.state.sha256;
+        if (got.params.length) spec.params = got.params;
+      }
+      out.push(spec);
+    }
+    return out;
+  }
+
+  private fetchState(song: string, file: string): Promise<KeptState | null> {
+    const had = this.kept.get(file);
+    if (had) return had instanceof Promise ? had : Promise.resolve(had);
+    const p = fetch(`/api/projects/${encodeURIComponent(song)}/plugin-states/${encodeURIComponent(file)}`)
+      .then(async (r) => {
+        if (!r.ok) throw new Error(`${r.status}`);
+        const got = decodeState(new Uint8Array(await r.arrayBuffer()));
+        if (!got) throw new Error('not a state file');
+        const kept = { state: got.state.slice(), params: got.header.params ?? [] };
+        this.kept.set(file, kept);
+        return kept;
+      })
+      .catch(() => {
+        this.kept.delete(file);
+        return null;
+      });
+    this.kept.set(file, p);
+    return p;
+  }
+
+  /** A plugin's state changed in the Engine: kept with the song, the song pointing at it (one undo step). */
+  private async keep(key: string, state: Uint8Array, sha: string, params: number[]): Promise<void> {
+    const project = this.song;
+    if (!project) return;
+    this.engineSha.set(key, sha);
+    const found = hostedPlugins(project).find((h) => h.key === key);
+    if (!found || found.hosted.state?.sha256 === sha) return;
+    const h = found.hosted;
+    const file = encodeState(
+      { format: h.plugin.format, uid: h.plugin.uid, name: h.plugin.name, saved: new Date().toISOString(), params },
+      state,
+    );
+    let res: Response;
+    try {
+      res = await fetch(`/api/projects/${encodeURIComponent(project.id)}/plugin-states`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-holo-plugin-state' },
+        body: file as unknown as BodyInit,
+      });
+    } catch {
+      return;
+    }
+    if (!res.ok) return;
+    const { file: id } = (await res.json()) as { file: string; bytes: number };
+    this.kept.set(id, { state: state.slice(), params });
+    const ref = { file: id, sha256: sha || (await sha256(state)), bytes: state.length };
+    const now = this.song ?? project;
+    const at = hostedPlugins(now).find((x) => x.key === key);
+    if (!at) return;
+    const ops: Op[] =
+      at.slot === 'instrument'
+        ? [
+            {
+              op: 'updateTrack',
+              track: at.owner,
+              patch: { instrument: { ...(at.hosted as PluginInstrument), type: 'plugin', state: ref } },
+            },
+          ]
+        : [{ op: 'updatePlugin', target: at.owner, plugin: key, patch: { hosted: { ...at.hosted, state: ref } } }];
+    this.apply?.(ops, `${h.plugin.name}’s sound`);
+  }
+
+  // ---- making them ----
+
+  /** A plugin of this computer's as a track's instrument. */
+  instrument(e: CatalogEntry): PluginInstrument {
+    const host = this.snap.host;
+    return { type: 'plugin', plugin: identityOf(e), host: host?.id ?? '', hostName: host?.name ?? '' };
+  }
+
+  /** A plugin of this computer's as an insert or MIDI effect. */
+  insert(e: CatalogEntry): Plugin {
+    const host = this.snap.host;
+    return {
+      id: newId('fx'),
+      type: 'hosted',
+      bypass: false,
+      params: {},
+      hosted: { plugin: identityOf(e), host: host?.id ?? '', hostName: host?.name ?? '' },
+    };
+  }
+
+  // ---- asking one ----
+
+  ask(key: string, op: HostedOp, args?: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return companion.hosted(key, op, args);
+  }
+
+  /** Its own window, brought to the front. */
+  openWindow(key: string, title: string): Promise<Record<string, unknown>> {
+    return this.ask(key, 'open', { title });
+  }
+
+  status(key: string): HostedStatus | undefined {
+    return this.snap.status[key];
+  }
+}
+
+export const hosted = new HostedStudio();
+
+/** The key HO[LO] Engine knows a track's plugin instrument by (re-exported for the UI). */
+export { instrumentKey };

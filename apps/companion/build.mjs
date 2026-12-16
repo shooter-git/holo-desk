@@ -356,7 +356,7 @@ async function buildTestPlugins(target, deps) {
     join(here, 'plugins', 'vst3_iids.cpp'),
     join(deps.vst3, 'base', 'funknown.cpp'),
     ...(os === 'win32'
-      ? ['-luser32', '-lgdi32', '-lole32', '-static']
+      ? ['-luser32', '-lgdi32', '-lole32']
       : os === 'linux'
         ? ['-ldl']
         : ['-framework', 'CoreFoundation']),

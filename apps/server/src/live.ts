@@ -168,8 +168,52 @@ export interface LiveClient {
   caughtUp: string | null;
   /** A studio on a device allowed to use the agent (its hello carried the device's token): that device. */
   device: string | null;
+  /** A studio whose HO[LO] Engine hosts installed plugins: that computer, and what's installed there. */
+  plugins?: StudioPlugins;
 }
 type Client = LiveClient;
+
+/** A plugin installed on a studio's computer, as the studio says it (never where it is). */
+export interface InstalledPlugin {
+  format: string;
+  uid: string;
+  name: string;
+  vendor: string;
+  version: string;
+  kind: string;
+  category?: string;
+}
+
+/** What a studio says of its HO[LO] Engine's plugins: the computer, whether windows open there, what's installed. */
+export interface StudioPlugins {
+  host: { id: string; name: string; platform: string };
+  windows: boolean;
+  plugins: InstalledPlugin[];
+}
+
+function studioPlugins(v: unknown): StudioPlugins | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const o = v as Record<string, unknown>;
+  const host = o.host as Record<string, unknown> | undefined;
+  if (!host || typeof host.id !== 'string' || !/^hst_[a-z0-9]{8,40}$/.test(host.id)) return undefined;
+  const text = (x: unknown, n: number) => (typeof x === 'string' ? x.slice(0, n) : '');
+  const list = Array.isArray(o.plugins) ? (o.plugins as Record<string, unknown>[]).slice(0, 5000) : [];
+  return {
+    host: { id: host.id, name: text(host.name, 80) || 'A computer', platform: text(host.platform, 20) },
+    windows: o.windows === true,
+    plugins: list
+      .filter((p) => p && typeof p.format === 'string' && typeof p.uid === 'string' && typeof p.name === 'string')
+      .map((p) => ({
+        format: text(p.format, 16),
+        uid: text(p.uid, 300),
+        name: text(p.name, 120),
+        vendor: text(p.vendor, 120),
+        version: text(p.version, 40),
+        kind: text(p.kind, 20),
+        ...(typeof p.category === 'string' ? { category: text(p.category, 80) } : {}),
+      })),
+  };
+}
 
 /**
  * The agent's part of the live channel (agent/jobs.ts): the devices' studios, and the runners that
@@ -419,6 +463,10 @@ export class Live {
         break;
       case 'meters':
         if (client.role === 'editor') this.toRemotes({ type: 'meters', name: client.name, levels: msg.levels });
+        break;
+      case 'plugins':
+        // (a studio's HO[LO] Engine and what's installed on its computer: the agent and holo reach them through it)
+        if (client.role === 'editor') client.plugins = studioPlugins(msg.plugins);
         break;
       case 'command': {
         // a remote's button or fader: to the studio it chose, or the one most recently active
@@ -676,6 +724,31 @@ export class Live {
       if (project && c.state?.project !== project) continue;
       if (!best || (c.state?.updated ?? 0) > (best.state?.updated ?? 0)) best = c;
     }
+    return best;
+  }
+
+  /** The computers with installed plugins that open studios reach (their HO[LO] Engines), each once. */
+  pluginHosts(): (StudioPlugins & { studio: string })[] {
+    const seen = new Map<string, StudioPlugins & { studio: string; updated: number }>();
+    for (const c of this.clients) {
+      if (c.role !== 'editor' || !c.plugins) continue;
+      const updated = c.state?.updated ?? 0;
+      const had = seen.get(c.plugins.host.id);
+      if (!had || updated > had.updated) seen.set(c.plugins.host.id, { ...c.plugins, studio: c.name, updated });
+    }
+    return [...seen.values()].map(({ updated: _u, ...h }) => h);
+  }
+
+  /** The open studio whose HO[LO] Engine is this host (the most recently active, if several). */
+  pluginStudio(host: string): Client | null {
+    let best: Client | null = null;
+    for (const c of this.clients)
+      if (
+        c.role === 'editor' &&
+        c.plugins?.host.id === host &&
+        (!best || (c.state?.updated ?? 0) > (best.state?.updated ?? 0))
+      )
+        best = c;
     return best;
   }
 

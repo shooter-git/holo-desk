@@ -394,6 +394,12 @@ Writing (positions are bar.beat.sixteenth: 14, 14.3, 14.3.2; notes as "D5:1 B5:2
   holo fx to-notes T [TYPE|ID] [--from 9 --to 17]   (or --track T --plugin P) what a MIDI effect plays (a drummer,
                                        an arpeggio…) written as notes over the cycle or the regions, the effect bypassed
   holo fx move T TYPE|ID --before X | --after X | --index N
+  holo fx add T "plugin:NAME"          an installed plugin (holo plugins and holo instruments list them; holo
+                                       track add NAME --instrument "plugin:NAME" plays one), played by HO[LO] Engine
+  holo fx params T instrument|NAME|ID [--search WORDS]   an installed plugin's parameters by name, its own text
+  holo fx set T instrument|NAME|ID "Cutoff=0.4"…        set them by name, 0 to 1
+  holo fx window T instrument|NAME|ID look|open|close|click|scroll|type|key [--x N --y N] [--text T]
+                 [--amount N] [--clicks 2] [--out picture.jpg]   its own window, seen and worked as a hand would
   holo automate --track T PARAM 9=-12 13=-3 17=-12 [--smooth]   a lane through those points (bar=value);
                                       --smooth eases between them instead of straight lines
          PARAM: volume (dB) | pan (-1..1) | mute (0/1) | distance (0 near..1 far, on a stage) | send:BUS (dB)
@@ -938,9 +944,13 @@ async function main(): Promise<void> {
 
     case 'fx': {
       // (a chain shown, a preset, a side chain, a plugin moved or bypassed: the agent's fx tool does those)
+      // (and installed plugins: added, their parameters by name, their windows)
       if (
-        ['show', 'preset', 'sidechain', 'bypass', 'move', 'hits', 'to-notes'].includes(words[0] ?? '') ||
-        (words[0] === 'add' && (flags.has('preset') || flags.has('sidechain')))
+        ['show', 'preset', 'sidechain', 'bypass', 'move', 'hits', 'to-notes', 'params', 'window'].includes(
+          words[0] ?? '',
+        ) ||
+        (words[0] === 'add' && (flags.has('preset') || flags.has('sidechain') || /^plugin:/i.test(words[2] ?? ''))) ||
+        (words[0] === 'set' && /^(instrument|plugin:.*)$/i.test(words[2] ?? ''))
       ) {
         const { toolCommand } = await import('./tool-commands.ts');
         await toolCommand({ command, words, flags, base: BASE, author: AUTHOR, middleC: names(), songId });
@@ -979,6 +989,20 @@ async function main(): Promise<void> {
       }
       const ref = words.shift() ?? '';
       const plugin = owner.find((p) => p.id === ref) ?? owner.find((p) => p.type === ref);
+      if (sub === 'set' && plugin?.type === 'hosted') {
+        // (an installed plugin's parameters, by name: the agent's fx tool)
+        const { toolCommand } = await import('./tool-commands.ts');
+        await toolCommand({
+          command,
+          words: ['set', targetRef, ref, ...words],
+          flags,
+          base: BASE,
+          author: AUTHOR,
+          middleC: names(),
+          songId,
+        });
+        return;
+      }
       if (!plugin)
         throw new Error(
           `No "${ref}" on ${targetRef}. It has: ${owner.map((p) => `${p.type} (${p.id})`).join(', ') || 'nothing'}`,

@@ -52,6 +52,17 @@ import {
   ToolError,
   type ToolResult,
 } from './common.ts';
+import {
+  asInsert,
+  hostedIn,
+  hostedText,
+  installedLines,
+  installedRef,
+  isInstalledRef,
+  setParams,
+  showParams,
+  windowAction,
+} from './installed.ts';
 import { posText } from './regions.ts';
 
 const paramLine = (p: PluginDef['params'][number]): string =>
@@ -104,7 +115,7 @@ export const plugins: Tool = {
   name: 'plugins',
   kind: 'see',
   summary:
-    'The stock plugins: each type, what it does, and whether it\'s an audio effect (on a track, a bus or the master) or a MIDI effect (before a track\'s instrument: arpeggiator, harmonizer, chord trigger, note repeat…). Those marked "side chain" can listen to another track or bus in place of their own sound (fx\'s "sidechain"); those marked "readings" also show what they hear in their window (a tuner, an analyzer, a compressor\'s gain reduction, an EQ\'s curve), which you can\'t see from here: measure hears what any plugin does (only the Tuner and the Analyzer change no sound). With "type" it lists that plugin\'s parameters, ranges, units and defaults (choices are numbered options), and its presets\' settings (fx\'s "preset" applies one by name).',
+    'The stock plugins: each type, what it does, and whether it\'s an audio effect (on a track, a bus or the master) or a MIDI effect (before a track\'s instrument: arpeggiator, harmonizer, chord trigger, note repeat…). Those marked "side chain" can listen to another track or bus in place of their own sound (fx\'s "sidechain"); those marked "readings" also show what they hear in their window (a tuner, an analyzer, a compressor\'s gain reduction, an EQ\'s curve), which you can\'t see from here: measure hears what any plugin does (only the Tuner and the Analyzer change no sound). With "type" it lists that plugin\'s parameters, ranges, units and defaults (choices are numbered options), and its presets\' settings (fx\'s "preset" applies one by name). Without it, the installed effects on the computers open studios reach are listed too ("plugin:NAME" for fx add).',
   args: [{ name: 'type', type: 'string', describe: 'A plugin type, e.g. "compressor" or "harmonizer"', maxLength: 40 }],
   async run(ctx, args) {
     const type = str(args, 'type')?.trim();
@@ -142,11 +153,15 @@ export const plugins: Tool = {
         ].join('\n'),
       };
     }
+    const installed = await installedLines(ctx.api, undefined, 'effect');
     return {
-      text: PLUGINS.map(
-        (p) =>
-          `${p.type} (${p.name}, ${p.kind === 'midi' ? 'MIDI' : `audio, ${p.category}`}${p.sidechain ? ', side chain' : ''}${p.scope ? ', readings' : ''}): ${p.description} Params: ${p.params.map((x) => x.id).join(', ')}${p.presets?.length ? `. Presets: ${p.presets.map((x) => x.name).join(', ')}` : ''}`,
-      ).join('\n'),
+      text: [
+        ...PLUGINS.map(
+          (p) =>
+            `${p.type} (${p.name}, ${p.kind === 'midi' ? 'MIDI' : `audio, ${p.category}`}${p.sidechain ? ', side chain' : ''}${p.scope ? ', readings' : ''}): ${p.description} Params: ${p.params.map((x) => x.id).join(', ')}${p.presets?.length ? `. Presets: ${p.presets.map((x) => x.name).join(', ')}` : ''}`,
+        ),
+        ...installed,
+      ].join('\n'),
     };
   },
 };
@@ -186,6 +201,7 @@ function precisionOff(p: Plugin): Set<number> {
 }
 
 const pluginText = (p: Plugin, project?: Project): string => {
+  if (p.type === 'hosted') return hostedText(p);
   const def = pluginDef(p.type);
   // (a Precision EQ's 24 bands: those switched off are said in a word, not ten values each)
   const off = p.type === 'precisioneq' ? precisionOff(p) : new Set<number>();
@@ -279,7 +295,12 @@ export function pluginRef(chain: readonly Plugin[], ref: string): Plugin | undef
   if (byId) return byId;
   const m = /^(.*?)\s*#\s*(\d+)$/.exec(text);
   const kind = (m ? (m[1] as string) : text).trim().toLowerCase();
-  const same = chain.filter((p) => p.type.toLowerCase() === kind || pluginDef(p.type)?.name.toLowerCase() === kind);
+  const same = chain.filter(
+    (p) =>
+      p.type.toLowerCase() === kind ||
+      pluginDef(p.type)?.name.toLowerCase() === kind ||
+      (p.type === 'hosted' && p.hosted?.plugin.name.toLowerCase() === kind.replace(/^plugin:\s*/, '')),
+  );
   return same[(m ? Number(m[2]) : 1) - 1];
 }
 
@@ -360,12 +381,12 @@ export const fx: Tool = {
   summary:
     'Plugins on a track, a bus or the master ("target": a track or bus name, or "master"). action "show" lists what\'s there, in order, with every value, its preset if it is one, its side chain and its other settings; "add" puts a plugin of "plugin" type on it (audio effects in its inserts, MIDI effects before a track\'s instrument) with optional "preset", "params" (over the preset\'s), "sidechain", "settings" and "index" (1 first); a plugin with a key and scale (Harmonizer, Scale Quantizer, Chord Trigger, Pitch Correction) takes the song\'s key unless "params" say otherwise; "set" changes a plugin\'s "params", "preset", "sidechain", "settings" or "bypass"; "move" puts it at "index", or "before" or "after" another; "remove" takes it off. "hits" (a Drum Replacer on an audio track, as "plugin") is its Hits to MIDI: the hits it hears in the track\'s recordings, found on the host, become its piece\'s notes on a new track under it that plays its kit. "to_notes" (a MIDI effect on a track: the Session Drummer, an Arpeggiator, Note Repeat, Chord Trigger, Harmonizer, Scale Quantizer, Velocity) writes what it plays as notes, over the cycle while it\'s on, else the track\'s regions (or "from" to "to"), in place of the notes there, and bypasses it: the drummer\'s hits on its kit\'s keys, an arpeggio\'s every step. "plugin" is a type ("reverb", the first one there), "eq#2" (the second), or a plugin id from show; params are numbers by parameter id (a choice may be given by its option name). "sidechain" is the track or bus a plugin listens to in place of its own sound, or "none" (these can: ' +
     SIDECHAIN_NAMES +
-    '; a compressor ducks to it, a Multiband Compressor\'s bands each hear their own band of it, a gate opens to it, an Auto Filter\'s envelope follows it, an EQ\'s dynamic bands hear it, a Vocoder speaks with it): the other track is heard before its fader, so it still works muted or turned down. Examples: {"action": "add", "target": "Keys", "plugin": "harmonizer", "params": {"voice1": 2}}; {"action": "add", "target": "Bass", "plugin": "compressor", "sidechain": "Kick", "params": {"threshold": -30, "ratio": 6, "attack": 2, "release": 120}}; {"action": "set", "target": "Vocal", "plugin": "deesser", "preset": "Female Vocal"}; {"action": "move", "target": "Vocal", "plugin": "reverb", "before": "delay"}; {"action": "set", "target": "master", "plugin": "limiter", "params": {"ceiling": -1}}.',
+    '; a compressor ducks to it, a Multiband Compressor\'s bands each hear their own band of it, a gate opens to it, an Auto Filter\'s envelope follows it, an EQ\'s dynamic bands hear it, a Vocoder speaks with it): the other track is heard before its fader, so it still works muted or turned down. Examples: {"action": "add", "target": "Keys", "plugin": "harmonizer", "params": {"voice1": 2}}; {"action": "add", "target": "Bass", "plugin": "compressor", "sidechain": "Kick", "params": {"threshold": -30, "ratio": 6, "attack": 2, "release": 120}}; {"action": "set", "target": "Vocal", "plugin": "deesser", "preset": "Female Vocal"}; {"action": "move", "target": "Vocal", "plugin": "reverb", "before": "delay"}; {"action": "set", "target": "master", "plugin": "limiter", "params": {"ceiling": -1}}. Installed plugins (real VST3, CLAP, Audio Unit or LV2 ones on a computer an open studio reaches, played by HO[LO] Engine there; plugins and instruments list them): "add" one as "plugin:NAME"; "plugin": "instrument" is a track\'s plugin instrument, else its name or id; "params" lists its parameters by name with its own value text ("search" narrows); "set" with "params" by name sets them, 0 to 1; "window" sees and works its own window, as a hand would: "look" gives a picture of it, "click" or "scroll" at "x", "y" in that picture\'s pixels, "type" "text", "key" a key, "open" or "close" it on its computer\'s screen; after a click or typing it looks again. That\'s how a sound is chosen in its own browser (e.g. {"action": "window", "target": "Strings", "plugin": "instrument", "window": "click", "x": 120, "y": 340}). What changes in it is kept with the song, one step you can undo.',
   args: [
     {
       name: 'action',
       type: 'enum',
-      values: ['show', 'add', 'set', 'move', 'remove', 'hits', 'to_notes'],
+      values: ['show', 'add', 'set', 'move', 'remove', 'hits', 'to_notes', 'params', 'window'],
       describe: 'What to do',
       required: true,
     },
@@ -400,6 +421,40 @@ export const fx: Tool = {
       describe: 'With to_notes: where to start (a position); the cycle or the regions’ span when left out',
     },
     { name: 'to', type: 'string', describe: 'With to_notes: where to stop, not included' },
+    {
+      name: 'window',
+      type: 'enum',
+      values: ['look', 'open', 'close', 'click', 'scroll', 'type', 'key'],
+      describe:
+        "With window: an installed plugin's own window: look at it, open or close it, or click, scroll, type or press a key in it",
+    },
+    {
+      name: 'x',
+      type: 'number',
+      describe: 'With window click or scroll: across, in the pixels of its picture',
+      min: 0,
+    },
+    { name: 'y', type: 'number', describe: 'With window click or scroll: down, in the pixels of its picture', min: 0 },
+    { name: 'clicks', type: 'integer', describe: 'With window click: 2 for a double click', min: 1, max: 2 },
+    {
+      name: 'amount',
+      type: 'integer',
+      describe: 'With window scroll: steps, positive down the list',
+      min: -20,
+      max: 20,
+    },
+    {
+      name: 'text',
+      type: 'string',
+      describe: 'With window type: the text; with window key: a key ("Return", "Escape", "Down")',
+      maxLength: 200,
+    },
+    {
+      name: 'search',
+      type: 'string',
+      describe: "With params: words in an installed plugin's parameter names",
+      maxLength: 60,
+    },
   ],
   async run(ctx, args) {
     const project = await ctx.api.song();
@@ -431,6 +486,30 @@ export const fx: Tool = {
     }
     const ref = need(args, 'plugin');
     if (action === 'hits') return hitsToMidi(ctx, project, target, ref);
+    // an installed plugin: its parameters, its window, or one set (by name: the plugin's own)
+    if (action === 'params' || action === 'window') {
+      const h = hostedIn(project, target.id, chain, ref);
+      return action === 'params'
+        ? showParams(ctx, h.key, h.name, str(args, 'search'))
+        : windowAction(ctx, h.key, h.name, args);
+    }
+    if (action === 'set' && (/^instrument$/i.test(ref) || pluginRef(chain, ref)?.type === 'hosted')) {
+      const h = hostedIn(project, target.id, chain, ref);
+      const bypassed = bool(args, 'bypass');
+      if (bypassed !== undefined && !/^instrument$/i.test(ref)) {
+        const label = `${h.name} on ${target.name}: ${bypassed ? 'bypassed' : 'on'}`;
+        await change(
+          ctx,
+          project,
+          [{ op: 'updatePlugin', target: target.id, plugin: h.key, patch: { bypass: bypassed } }],
+          label,
+        );
+        if (!Object.keys(obj(args, 'params') ?? {}).length) return { text: `${label}.`, progress: label };
+      }
+      const named = obj(args, 'params') ?? {};
+      if (!Object.keys(named).length) throw new ToolError('Say "params" by name (fx params lists them), or "bypass"');
+      return setParams(ctx, h.key, h.name, named);
+    }
     const given = obj(args, 'params') ?? {};
     const presetName = str(args, 'preset')?.trim();
     const keyText = str(args, 'sidechain');
@@ -457,6 +536,24 @@ export const fx: Tool = {
         );
       return sidechainRef(project, target, keyText);
     };
+    if (action === 'add' && isInstalledRef(ref)) {
+      const found = await installedRef(ctx.api, ref, 'effect');
+      const slot = found.plugin.kind === 'midi' ? 'midiFx' : 'inserts';
+      if (slot === 'midiFx' && target.kind !== 'track') throw new ToolError('MIDI effects go on tracks');
+      const plugin = asInsert(found);
+      const index = num(args, 'index');
+      const label = `${found.plugin.name} on ${target.name}`;
+      await change(
+        ctx,
+        project,
+        [{ op: 'addPlugin', target: target.id, slot, plugin, ...(index !== undefined ? { index: index - 1 } : {}) }],
+        label,
+      );
+      return {
+        text: `${label}, played by HO[LO] Engine on ${found.host.name} (${plugin.id}); it starts on its own default sound: fx "params" and "window" reach it.`,
+        progress: label,
+      };
+    }
     if (action === 'add') {
       const def = pluginDef(ref) ?? PLUGINS.find((p) => p.name.toLowerCase() === ref.toLowerCase());
       if (!def && CONSOLE_WARMTH.test(ref)) throw new ToolError(WARMTH_NOT_A_PLUGIN);

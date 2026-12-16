@@ -24,6 +24,8 @@ import details from './details.ts';
 import freeze from './freeze.ts';
 // ---- a new song ----
 import newSong from './new-song.ts';
+// ---- installed plugins ----
+import plugins from './plugins.ts';
 // ---- the reply's view ----
 import reply from './reply.ts';
 
@@ -74,6 +76,8 @@ export const MODULES: readonly JobRoutes[] = [
   freeze,
   // ---- a new song ----
   newSong,
+  // ---- installed plugins ----
+  plugins,
   // ---- the reply's view ----
   reply,
 ];

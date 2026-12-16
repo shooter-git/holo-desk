@@ -62,6 +62,7 @@ import {
   trackRef,
 } from './common.ts';
 import { freezeTracks, unfreezeTracks } from './freeze.ts';
+import { asInstrument, installedLines, installedRef, isInstalledRef } from './installed.ts';
 import { SAMPLER_INSTRUMENT, SAMPLER_SETTINGS, sampleInstrumentRef, samplerSet } from './sampler.ts';
 import { joinOps, leaveOps, stackRef } from './stacks.ts';
 
@@ -71,6 +72,8 @@ import { joinOps, leaveOps, stackRef } from './stacks.ts';
  */
 export async function instrumentRef(api: JobApi, spec: string): Promise<Instrument> {
   const text = spec.trim();
+  // an installed plugin (a real one, on a computer an open studio reaches), played by HO[LO] Engine there
+  if (isInstalledRef(text)) return asInstrument(await installedRef(api, text, 'instrument'));
   // a Sampler: one of the song's own recordings (or an audio region's stretch of one), from the keys
   const own = /^sample:\s*(.+)$/i.exec(text);
   if (own) return sampleInstrumentRef(await api.song(), (own[1] as string).replace(/^"(.*)"$/, '$1'));
@@ -116,18 +119,20 @@ const describeInstrument = (i: Instrument): string =>
       ? `${i.pack}/${i.name}`
       : i.type === 'sample'
         ? 'a Sampler'
-        : i.type;
+        : i.type === 'plugin'
+          ? `plugin:${i.plugin.name} (installed, on ${i.hostName || 'another computer'})`
+          : i.type;
 
 export const trackAdd: Tool = {
   name: 'track_add',
   kind: 'change',
-  summary: `Add an instrument track. "instrument" is a built-in synth ("synth:Soft Keys", "synth:Warm Pad", "synth:Fat Mono") or an installed pack's instrument ("vsco2/violins_pizz"); ${SAMPLER_INSTRUMENT}; "sound" is instead a palette's ready-made sound ("pack/Sound name", with its effects, room and level). The instruments and packs tools list them. A new track sends a little to the song's first reverb bus. "stack" puts it in a track stack (and, when the stack has a bus, plays it through that bus: the reply says so). Example: {"name": "Counter-melody", "instrument": "synth:Soft Keys"}.`,
+  summary: `Add an instrument track. "instrument" is a built-in synth ("synth:Soft Keys", "synth:Warm Pad", "synth:Fat Mono") or an installed pack's instrument ("vsco2/violins_pizz") or an installed plugin instrument on a computer an open studio reaches ("plugin:NAME", or "plugin:NAME@COMPUTER"; it starts on its own default sound: fx "params" and "window" choose one); ${SAMPLER_INSTRUMENT}; "sound" is instead a palette's ready-made sound ("pack/Sound name", with its effects, room and level). The instruments and packs tools list them. A new track sends a little to the song's first reverb bus. "stack" puts it in a track stack (and, when the stack has a bus, plays it through that bus: the reply says so). Example: {"name": "Counter-melody", "instrument": "synth:Soft Keys"}.`,
   args: [
     { name: 'name', type: 'string', describe: "The track's name", required: true, maxLength: 60 },
     {
       name: 'instrument',
       type: 'string',
-      describe: 'synth:PRESET, pack/name or sample:RECORDING',
+      describe: 'synth:PRESET, pack/name, plugin:NAME (installed) or sample:RECORDING',
       default: 'synth:Soft Keys',
     },
     { name: 'sound', type: 'string', describe: "A palette's sound, pack/Sound name (instead of instrument)" },
@@ -221,7 +226,11 @@ export const trackSet: Tool = {
     { name: 'mute', type: 'boolean', describe: 'Mute it' },
     { name: 'solo', type: 'boolean', describe: 'Solo it' },
     { name: 'armed', type: 'boolean', describe: 'Arm it to record live MIDI' },
-    { name: 'instrument', type: 'string', describe: 'synth:PRESET, pack/name or sample:RECORDING' },
+    {
+      name: 'instrument',
+      type: 'string',
+      describe: 'synth:PRESET, pack/name, plugin:NAME (installed) or sample:RECORDING',
+    },
     {
       name: 'index',
       type: 'integer',
@@ -890,7 +899,7 @@ export const instruments: Tool = {
   name: 'instruments',
   kind: 'see',
   summary:
-    'What can play a track: the built-in synths by family (as "synth:NAME") and every installed pack\'s instruments (as "pack/name", with title and category). "search" narrows the list by words in names, titles, categories and descriptions (e.g. "cello", "pad", "drum"), and shows what each synth sounds like.',
+    'What can play a track: the built-in synths by family (as "synth:NAME"), every installed pack\'s instruments (as "pack/name", with title and category), and the installed plugin instruments (VST3, CLAP, Audio Unit, LV2) on the computers open studios reach, as "plugin:NAME" (played by HO[LO] Engine there; fx "params" and "window" reach their parameters and their own windows, where a sound is chosen in the plugin\'s browser). "search" narrows the list by words in names, titles, categories and descriptions (e.g. "cello", "pad", "drum"), and shows what each synth sounds like.',
   args: [
     { name: 'search', type: 'string', describe: 'Words to look for, e.g. "strings" or "pizzicato"', maxLength: 60 },
   ],
@@ -925,6 +934,7 @@ export const instruments: Tool = {
     }
     if (!packs.length) lines.push('  none');
     if (more) lines.push(`  … ${plural(more, 'more')}: narrow it with "search"`);
+    lines.push(...(await installedLines(ctx.api, query, 'instrument', LIST_MAX)));
     if (query && lines.length <= 2 + (packs.length ? 0 : 1)) lines.push(`Nothing matches "${query}".`);
     return { text: lines.join('\n') };
   },

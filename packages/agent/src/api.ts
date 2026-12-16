@@ -614,6 +614,50 @@ export interface LinkedComputer {
   lastSend: { piece: string; creation: string; at: number; commit: string | null } | null;
 }
 
+/** A plugin installed on a computer an open studio reaches (its HO[LO] Engine's), as the agent sees it. */
+export interface InstalledPlugin {
+  format: string;
+  uid: string;
+  name: string;
+  vendor: string;
+  version: string;
+  /** instrument, effect, midi (or a kind a format module adds). */
+  kind: string;
+  category?: string;
+}
+
+/** The computers with installed plugins, and what's on each. */
+export interface InstalledPlugins {
+  hosts: {
+    host: { id: string; name: string; platform: string };
+    /** Whether plugins' windows open there (a desktop). */
+    windows: boolean;
+    /** The studio that reaches it. */
+    studio: string;
+    plugins: InstalledPlugin[];
+  }[];
+}
+
+/** One thing asked of one of the song's installed plugins (HO[LO] Engine's ops, and `status`). */
+export interface PluginCommand {
+  /** t:<track id> for a track's plugin instrument, or an insert's or MIDI effect's id. */
+  key: string;
+  op:
+    | 'params'
+    | 'set'
+    | 'text'
+    | 'open'
+    | 'close'
+    | 'front'
+    | 'pin'
+    | 'look'
+    | 'input'
+    | 'restart'
+    | 'state'
+    | 'status';
+  args?: Record<string, unknown>;
+}
+
 export interface JobApi {
   /** GET …/song: the song, as the studio last saved or sent it. */
   song(): Promise<Project>;
@@ -653,6 +697,10 @@ export interface JobApi {
   packs(): Promise<PackSummary[]>;
   /** GET …/packs/available */
   packsAvailable(): Promise<PacksAvailable>;
+  /** GET …/plugins/installed: the computers with installed plugins open studios reach, and what's on each. */
+  installedPlugins(query?: { search?: string; kind?: string }): Promise<InstalledPlugins>;
+  /** POST …/plugins/command: one thing asked of one of the song's installed plugins, where it plays. */
+  pluginCommand(body: PluginCommand): Promise<{ result?: Record<string, unknown> }>;
   /** GET …/links: the computers linked to the studio, as anyone may see them (read only). */
   links(): Promise<{ links: LinkedComputer[] }>;
   /** GET …/instruments/:pack/:name */
@@ -738,6 +786,15 @@ export interface JobApi {
 }
 
 /** A hits call's options as a query (none: nothing). */
+/** The query of …/plugins/installed. */
+export function pluginQuery(q: { search?: string; kind?: string }): string {
+  const p = new URLSearchParams();
+  if (q.search) p.set('search', q.search);
+  if (q.kind) p.set('kind', q.kind);
+  const s = p.toString();
+  return s ? `?${s}` : '';
+}
+
 export function hitsQuery(opts: { sensitivity?: number; from?: number; to?: number }): string {
   const parts = (['sensitivity', 'from', 'to'] as const)
     .filter((k) => typeof opts[k] === 'number' && Number.isFinite(opts[k]))
@@ -819,6 +876,8 @@ export function httpJobApi(base: string, job: string, tokenFile: string): JobApi
     packs: () => json('GET', '/packs'),
     packsAvailable: () => json('GET', '/packs/available'),
     links: () => json('GET', '/links'),
+    installedPlugins: (query = {}) => json('GET', `/plugins/installed${pluginQuery(query)}`),
+    pluginCommand: (body) => json('POST', '/plugins/command', body, 70_000),
     instrument: (pack, name) => json('GET', `/instruments/${seg(pack)}/${seg(name)}`),
     hits: (file, opts = {}) => json('GET', `/files/${seg(file)}/hits${hitsQuery(opts)}`),
     drumHits: (track, plugin) =>
@@ -875,6 +934,10 @@ export interface FakeJobApiOptions {
   instruments?: Record<string, InstrumentInfo>;
   /** The computers linked to the studio (none when left out). */
   links?: LinkedComputer[];
+  /** Installed plugins on the computers open studios reach (none when left out). */
+  installed?: InstalledPlugins;
+  /** What each plugin op answers (an Error: it fails with it). */
+  pluginAnswers?: Partial<Record<PluginCommand['op'], Record<string, unknown> | Error>>;
   /** Where each recording's hits are, by file id. */
   hits?: Record<string, { seconds: number; hits: number[] }>;
   /** Where a Drum Replacer hears hits, by "track id/plugin id". */
@@ -1015,6 +1078,16 @@ export function fakeJobApi(project: Project, options: FakeJobApiOptions = {}): F
     async links() {
       log('links');
       return { links: options.links ?? [] };
+    },
+    async installedPlugins(query) {
+      log('installedPlugins', query);
+      return options.installed ?? { hosts: [] };
+    },
+    async pluginCommand(body) {
+      log('pluginCommand', body);
+      const answer = options.pluginAnswers?.[body.op];
+      if (answer instanceof Error) throw answer;
+      return { result: answer ?? {} };
     },
     async instrument(pack, name) {
       log('instrument', pack, name);

@@ -6,7 +6,7 @@
  * the command line's names for things: flags (`--to-track`) where the tool says fields ("to_track"),
  * and `holo` commands where it names its other tools.
  */
-import { existsSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   type Args,
@@ -591,6 +591,31 @@ export async function toolCommand(ctx: ToolCommandContext): Promise<void> {
         say(await runTool(env, 'fx', { action: 'to_notes', target, plugin, ...span }, how));
         return;
       }
+      if (action === 'params') {
+        // (an installed plugin's parameters by name: holo fx params T instrument|NAME|ID [--search words])
+        const plugin = words.join(' ') || flag('plugin') || 'instrument';
+        const search = flag('search');
+        say(await runTool(env, 'fx', { action: 'params', target, plugin, ...(search ? { search } : {}) }, how));
+        return;
+      }
+      if (action === 'window') {
+        // (an installed plugin's own window: holo fx window T instrument|NAME|ID look|open|close|click|scroll|type|key
+        // [--x N --y N] [--text T] [--amount N] [--clicks 2] [--out picture.jpg])
+        const what = ['look', 'open', 'close', 'click', 'scroll', 'type', 'key'];
+        const verb = words.length && what.includes(words.at(-1) as string) ? (words.pop() as string) : 'look';
+        const plugin = words.join(' ') || flag('plugin') || 'instrument';
+        const given: Args = { action: 'window', target, plugin, window: verb };
+        for (const k of ['x', 'y', 'amount', 'clicks']) if (flag(k)) given[k] = Number(flag(k));
+        if (flag('text')) given.text = flag('text');
+        const r = await runTool(env, 'fx', given, how);
+        const out = flag('out');
+        const image = r.images?.[0];
+        if (image && out) {
+          writeFileSync(resolve(out), Buffer.from(image.data, 'base64'));
+          say({ ...r, text: `${r.text} Written to ${out}.` });
+        } else say(image ? { ...r, text: `${r.text} (--out FILE.jpg writes the picture)` } : r);
+        return;
+      }
       if (action === 'hits') {
         // (a Drum Replacer's Hits to MIDI: holo fx hits Drums [replacer|ID])
         say(await runTool(env, 'fx', { action: 'hits', target, plugin: words.shift() || 'replacer' }, how));
@@ -612,14 +637,23 @@ export async function toolCommand(ctx: ToolCommandContext): Promise<void> {
         say(await runTool(env, 'fx', { ...given, action: 'add' }, how));
         return;
       }
-      if (action === 'preset') given.preset = words.join(' ');
+      if (action === 'set') {
+        // (an installed plugin's parameters, by name: "Cutoff=0.4")
+        const params: Record<string, number> = {};
+        for (const w of words) {
+          const eq = w.lastIndexOf('=');
+          if (eq <= 0) throw new Error(`"${w}": params are NAME=value (0 to 1)`);
+          params[w.slice(0, eq)] = Number(w.slice(eq + 1));
+        }
+        given.params = params;
+      } else if (action === 'preset') given.preset = words.join(' ');
       else if (action === 'sidechain') given.sidechain = words.join(' ') || 'none';
       else if (action === 'bypass') given.bypass = !/^(off|no|false|0)$/i.test(words[0] ?? 'on');
       else if (action === 'move') {
         if (flag('before')) given.before = flag('before');
         if (flag('after')) given.after = flag('after');
         if (flag('index')) given.index = Number(flag('index'));
-      } else throw new Error('holo fx show|add|set|remove|preset|sidechain|bypass|move …');
+      } else throw new Error('holo fx show|add|set|remove|preset|sidechain|bypass|move|params|window …');
       say(await runTool(env, 'fx', { ...given, action: action === 'move' ? 'move' : 'set' }, how));
       return;
     }

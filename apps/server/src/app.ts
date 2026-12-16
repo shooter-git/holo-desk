@@ -82,6 +82,7 @@ import {
 } from './host-bounce.ts';
 import { hostDevicesRoutes } from './host-devices.ts';
 import { sweepRenders } from './host-renders.ts';
+import { installedPluginRoutes } from './installed-plugins.ts';
 import { engineWarnings, Links, linkRoutes, type OfferedCreation, type OfferedPiece, parseOffer } from './links.ts';
 import { GONE, Live, type MusicJob, type MusicResult, NO_ANSWER, type PieceJob, type RenderJob } from './live.ts';
 import { liveVoiceRoutes } from './live-voice.ts';
@@ -435,6 +436,8 @@ export async function buildApp(
       if (warnings.length) live.tell({ type: 'link-engine', name, warnings });
     },
   };
+  // installed plugins, through the studios whose HO[LO] Engines host them (the agent's, holo's)
+  installedPluginRoutes(app, { live });
   linkRoutes(app, {
     links,
     device: (header) => agent.auth.device(header)?.id ?? null,

@@ -40,6 +40,9 @@ export interface CatalogPlugin {
   };
   archs: string[];
   extra?: Record<string, unknown>;
+  /** A format module's: its executable and the arguments before its own (modules.ts). */
+  exe?: string;
+  args?: string[];
 }
 
 export interface Blocked {
@@ -75,6 +78,8 @@ export interface FormatFolders {
   ext: string;
   /** The helper that scans and hosts it (a format module's own executable, else holo-plugins). */
   exe?: string;
+  /** Arguments it takes before its own (a format module's). */
+  args?: string[];
 }
 
 function envList(v: string | undefined, sep: string): string[] {
@@ -179,10 +184,11 @@ export function scanFile(
   timeoutMs = 60000,
   env: NodeJS.ProcessEnv = process.env,
   prefix: string[] = [],
+  args: string[] = [],
 ): Promise<ScanResult> {
   return new Promise((resolve) => {
     const [cmd, ...pre] = prefix.length ? [...prefix, exe] : [exe];
-    const child = spawn(cmd as string, [...pre, 'scan', '--format', format, '--path', path], {
+    const child = spawn(cmd as string, [...pre, ...args, 'scan', '--format', format, '--path', path], {
       stdio: ['ignore', 'pipe', 'ignore'],
       windowsHide: true,
       env,
@@ -200,7 +206,8 @@ export function scanFile(
       clearTimeout(timer);
       resolve({ plugins: [], error: err.message });
     });
-    child.on('exit', (code, signal) => {
+    // (on close: once its output has all been read, which its exit may come before)
+    child.on('close', (code, signal) => {
       clearTimeout(timer);
       const lines = out
         .split('\n')
@@ -310,7 +317,15 @@ export class PluginCatalog {
 
   private async run(opts: { all?: boolean; retry?: string[] }): Promise<void> {
     this.scanning = true;
-    const todo: { format: string; path: string; exe: string; size: number; mtime: number }[] = [];
+    const todo: {
+      format: string;
+      path: string;
+      exe: string;
+      args?: string[];
+      module: boolean;
+      size: number;
+      mtime: number;
+    }[] = [];
     const seen = new Set<string>();
     for (const f of this.folders()) {
       for (const path of findPlugins(f)) {
@@ -331,7 +346,15 @@ export class PluginCatalog {
         const retry = opts.retry?.includes(path);
         const same = old && old.size === size && old.mtime === mtime && path !== '*';
         if (same && !opts.all && !(old?.blocked && retry)) continue;
-        todo.push({ format: f.format, path, exe: f.exe ?? this.exe, size, mtime });
+        todo.push({
+          format: f.format,
+          path,
+          exe: f.exe ?? this.exe,
+          ...(f.args ? { args: f.args } : {}),
+          module: f.exe !== undefined,
+          size,
+          mtime,
+        });
       }
     }
     // files gone since
@@ -342,13 +365,17 @@ export class PluginCatalog {
       for (;;) {
         const job = todo[next++];
         if (!job) return;
-        const r = await scanFile(job.exe, job.format, job.path, this.timeoutMs, this.env);
+        const r = await scanFile(job.exe, job.format, job.path, this.timeoutMs, this.env, [], job.args ?? []);
+        // (a format module's plugins load in it, as they were found)
+        const module = job.module;
         const entry: FileEntry = {
           format: job.format,
           path: job.path,
           size: job.size,
           mtime: job.mtime,
-          plugins: r.plugins,
+          plugins: module
+            ? r.plugins.map((p) => ({ ...p, exe: job.exe, ...(job.args ? { args: job.args } : {}) }))
+            : r.plugins,
         };
         if (r.error) entry.error = r.error;
         if (r.blocked) {

@@ -263,7 +263,8 @@ export class PluginHub {
   }
 
   private groupOf(entry: CatalogPlugin, key: string): string {
-    const arch = this.helperArch(entry);
+    // (a format module's plugins are in its own helpers)
+    const arch = `${this.helperArch(entry)}${entry.exe ? `|${entry.exe}` : ''}`;
     if (this.isolation === 'together') return `all|${arch}`;
     if (this.isolation === 'vendor') return `vendor:${entry.vendor || entry.name}|${arch}`;
     return `own:${key}|${arch}`;
@@ -276,7 +277,11 @@ export class PluginHub {
     return archs.includes('arm64') || !archs ? '' : 'x86_64';
   }
 
-  private async helperFor(group: string, arch: string): Promise<{ helper: Helper; slot: number }> {
+  private async helperFor(
+    group: string,
+    arch: string,
+    entry?: CatalogPlugin,
+  ): Promise<{ helper: Helper; slot: number }> {
     let h = this.helpers.get(group);
     const slots = group.startsWith('own:') ? 1 : GROUP_SLOTS;
     if (h?.alive) {
@@ -285,7 +290,8 @@ export class PluginHub {
       throw new Error('Too many plugins in one helper');
     }
     h = await Helper.start({
-      exe: this.o.exe,
+      exe: entry?.exe ?? this.o.exe,
+      ...(entry?.args ? { args: entry.args } : {}),
       prefix: arch ? ['arch', `-${arch}`] : undefined,
       slots,
       env: this.o.env,
@@ -345,7 +351,7 @@ export class PluginHub {
       inst.status = 'loading';
       this.post(inst);
       try {
-        const { helper, slot } = await this.helperFor(this.groupOf(entry, spec.key), this.helperArch(entry));
+        const { helper, slot } = await this.helperFor(this.groupOf(entry, spec.key), this.helperArch(entry), entry);
         inst.helper = helper;
         inst.slot = slot;
         const loaded = await helper.call(

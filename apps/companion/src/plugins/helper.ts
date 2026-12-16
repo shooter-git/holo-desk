@@ -13,6 +13,8 @@ export interface HelperStart {
   /** The executable, and anything before its own arguments (`arch -x86_64` for an Intel-only plugin on Apple silicon). */
   exe: string;
   prefix?: string[];
+  /** Arguments it takes before its own (a format module's). */
+  args?: string[];
   slots: number;
   env?: NodeJS.ProcessEnv;
   log?: (line: string) => void;
@@ -67,7 +69,7 @@ export class Helper extends EventEmitter {
 
   static start(opts: HelperStart): Promise<Helper> {
     const shm = shmName();
-    const own = ['host', '--shm', shm, '--slots', String(opts.slots)];
+    const own = [...(opts.args ?? []), 'host', '--shm', shm, '--slots', String(opts.slots)];
     const [cmd, ...pre] = opts.prefix?.length ? [...opts.prefix, opts.exe] : [opts.exe];
     const child = spawn(cmd as string, [...pre, ...own], {
       stdio: ['pipe', 'pipe', 'pipe'],

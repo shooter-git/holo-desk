@@ -18,8 +18,9 @@ import { type WebSocket, WebSocketServer } from 'ws';
 import { AheadRelay, aheadThreads } from './ahead.ts';
 import { memoryPath } from './memory.ts';
 import type { BridgeReport } from './plugins/bridge.ts';
-import { catalogPath, PluginCatalog } from './plugins/catalog.ts';
+import { catalogPath, PluginCatalog, standardFolders } from './plugins/catalog.ts';
 import { hostInfo, type Isolation, PluginHub, type ToBridge } from './plugins/hub.ts';
+import { addonFolders, findModules } from './plugins/modules.ts';
 import { RenderJobs } from './plugins/render-job.ts';
 import type { RenderJobData } from './plugins/render-job-thread.ts';
 import type { RenderData } from './render.ts';
@@ -180,10 +181,13 @@ export function run(
   const settingsDir = o.nullAudio ? null : dirname(memoryPath());
   let hub: PluginHub | null = null;
   if (o.plugins && helper) {
+    // the helper's own formats, and those format modules add (modules.ts)
+    const modules = findModules(addonFolders(settingsDir), helper.formats, log);
     const catalog = new PluginCatalog({
       exe: helper.exe,
       file: settingsDir ? catalogPath(settingsDir) : null,
       log,
+      formats: () => [...standardFolders(), ...modules],
     });
     const host = hostInfo(settingsDir, o.name);
     hub = new PluginHub({
@@ -196,7 +200,7 @@ export function run(
       isolation: o.isolation,
       settingsDir,
       windows: true,
-      formats: helper.formats,
+      formats: [...helper.formats, ...modules.map((m) => m.format)],
     });
     const thread = threads.job;
     if (thread)

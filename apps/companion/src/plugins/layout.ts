@@ -5,6 +5,8 @@
  */
 
 export const HP = {
+  /** The helper protocol's version: an Engine and a helper (or a format module) of another major don't talk. */
+  VERSION_MAJOR: 1,
   BLOCK: 128,
   MAX_SLOTS: 64,
   MAX_EVENTS: 512,

@@ -42,9 +42,17 @@ std::vector<Format *> formats() {
   return out;
 }
 
+/*
+ * `--as NAME=FORMAT`: this helper as a format module of its own, hosting FORMAT's plugins under the
+ * format id NAME (how a module made of this helper is tested, and how a format can be offered under
+ * a name of its own).
+ */
+static std::string asName, asFormat;
+
 Format *formatById(const std::string &id) {
+  const std::string &want = !asName.empty() && id == asName ? asFormat : id;
   for (auto *f : formats())
-    if (id == f->id()) return f;
+    if (want == f->id()) return f;
   return nullptr;
 }
 
@@ -115,7 +123,9 @@ int scanMain(const std::string &format, const std::string &path) {
   }
   for (auto &d : found) {
     Json j = Json::object();
-    j.set("plugin", d.json());
+    Json p = d.json();
+    if (!asName.empty()) p.set("format", asName);
+    j.set("plugin", p);
     send(j);
   }
   Json done = Json::object();
@@ -139,6 +149,17 @@ int main(int argc, char **argv) {
   // a plugin crash ends this process quietly (no Windows error dialog waiting for someone)
   SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
 #endif
+  // (a format module's own arguments come first: --as NAME=FORMAT)
+  while (argc > 2 && !strcmp(argv[1], "--as")) {
+    std::string a = argv[2];
+    size_t eq = a.find('=');
+    if (eq != std::string::npos) {
+      holo::asName = a.substr(0, eq);
+      holo::asFormat = a.substr(eq + 1);
+    }
+    argv += 2;
+    argc -= 2;
+  }
   std::string mode = argc > 1 ? argv[1] : "";
   auto opt = [&](const char *name) -> std::string {
     for (int i = 2; i + 1 < argc; i++)

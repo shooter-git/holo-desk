@@ -4,7 +4,7 @@
  * Skipped where they aren't built; CI builds them on Windows, macOS and Linux and runs this.
  */
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdtempSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,6 +20,7 @@ import { PluginCatalog } from '../src/plugins/catalog.ts';
 import { Helper } from '../src/plugins/helper.ts';
 import { PluginHub, type ToBridge } from '../src/plugins/hub.ts';
 import { LAYOUT } from '../src/plugins/layout.ts';
+import { findModules } from '../src/plugins/modules.ts';
 import { RenderJobs } from '../src/plugins/render-job.ts';
 
 const here = fileURLToPath(new URL('..', import.meta.url));
@@ -540,6 +541,62 @@ describe.skipIf(!built)('installed plugins (native)', () => {
       native.midiClose();
     }
   }, 60000);
+
+  it('takes a format module from its module.json, and plays its plugins through it; refuses one it can’t use', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'holo-addons-'));
+    const module = (name: string, m: Record<string, unknown>) => {
+      mkdirSync(join(root, name));
+      writeFileSync(join(root, name, 'module.json'), JSON.stringify(m));
+    };
+    // (the helper itself, as a module hosting the test plugins under a format of its own)
+    const good = {
+      name: 'HO[LO] Test Format',
+      protocol: 1,
+      exe: helperExe,
+      args: ['--as', 'holotest=clap'],
+      ext: ['.clap'],
+      folders: [plugins],
+    };
+    module('a-good', { format: 'holotest', ...good });
+    module('b-newer', { ...good, format: 'newer', protocol: 2 });
+    module('c-taken', { ...good, format: 'clap' });
+    module('d-nothing', { ...good, format: 'gone', exe: 'not-there' });
+    const said: string[] = [];
+    const found = findModules([root], ['clap', 'vst3'], (l) => said.push(l));
+    expect(found.map((m) => m.format)).toEqual(['holotest']);
+    expect(said.join('\n')).toMatch(/b-newer isn’t used: it speaks the helper protocol 2/);
+    expect(said.join('\n')).toMatch(/c-taken isn’t used: clap is hosted already/);
+    expect(said.join('\n')).toMatch(/d-nothing isn’t used: its program "not-there" isn't there/);
+    const catalog = new PluginCatalog({ exe: helperExe, file: null, formats: () => found });
+    await catalog.scan();
+    const synth = catalog.plugins().find((p) => p.uid === SYNTH.uid);
+    expect(synth?.format).toBe('holotest');
+    const posted: FromCompanion[] = [];
+    let bridge: PluginBridge | null = null;
+    const hub = new PluginHub({
+      exe: helperExe,
+      catalog,
+      host: { id: 'hst_test', name: 'Test', platform: process.platform },
+      post: (m) => posted.push(m),
+      toBridge: (m) => {
+        if (m.type === 'hostedAttach') bridge?.attach(m);
+      },
+      log: () => {},
+    });
+    bridge = new PluginBridge(native, () => {});
+    bridge.budgetUs = TEST_BUDGET_US;
+    try {
+      hub.sync([{ ...SYNTH, format: 'holotest' }]);
+      const end = Date.now() + 15000;
+      while (!posted.some((m) => m.type === 'hostedStatus' && m.status === 'ready') && Date.now() < end)
+        await new Promise((r) => setTimeout(r, 25));
+      expect(JSON.stringify(posted.filter((m) => m.type === 'hostedStatus').at(-1))).toMatch(/"ready"/);
+      const left = play(bridge, SYNTH.key, 8, [[0, EV_ON, 69, 100]]);
+      expect(maxDiff(left, sine(69, left.length))).toBeLessThan(2e-6);
+    } finally {
+      await hub.close();
+    }
+  }, 30000);
 
   it('times the round trip of a block', async () => {
     const h = await start();

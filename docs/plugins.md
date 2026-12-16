@@ -157,16 +157,18 @@ A format the helper doesn't host itself can be added by a **format module**: any
 the helper protocol, version 1. Nothing in the song, the studio, the agent or `holo` depends on which
 formats there are: `format` is an open string everywhere, shown by the module's own name.
 
-**Modes.** `PROGRAM scan FILE [FORMAT]` writes one JSON line per plugin in the file
-(`{"format","uid","name","vendor","version","kind","category","caps"}`, `caps` as
-`packages/engine/src/companion.ts`' `CatalogEntry` has them) and exits. `PROGRAM host NAME SLOTS`
-creates the shared memory and events named `NAME` (see below), says
-`{"ready":true,"major":1,"minor":N}` on stdout, and takes one JSON request per line on stdin:
-`{"id":N,"op":…}`, answered `{"id":N,"ok":true,…}` or `{"id":N,"ok":false,"error":"…"}`. Unasked, it
-says events as `{"ev":…,"slot":N,…}`.
+**Modes.** `PROGRAM [ARGS] scan --format FORMAT --path FILE` writes `{"plugin":{…}}` for each plugin in
+the file (`format`, `uid`, `name`, `vendor`, `version`, `kind`, `category`, `path`, `archs` and `caps`,
+as `apps/companion/src/plugins/catalog.ts`' `CatalogPlugin` has them), then `{"done":true,"count":N}`
+(or `{"error":"…"}`), one JSON object a line, and exits; one that crashes or takes over a minute is set
+aside. `PROGRAM [ARGS] host --shm NAME --slots N` creates the shared memory and events named `NAME`
+(below), says `{"ev":"ready","shm":"NAME","bytes":N,"slots":N}`, and takes one request a line on stdin,
+`{"id":N,"op":…}`, answered `{"id":N,"ok":true,…}` or `{"id":N,"error":"…"}`; unasked, it says events as
+`{"ev":…,"slot":N,…}`. `ARGS` are the module's own (`args` in its `module.json`).
 
 | op | what | answer |
 |---|---|---|
+| `hello` | | `formats`, `windows` (it can open them), `protocol` ([major, minor]) |
 | `load` | `slot, format, path, uid, rate, block, offline?` | `plugin, latency, editor` |
 | `unload` | `slot` | |
 | `activate` | `slot, rate?, offline?` | |
@@ -196,9 +198,20 @@ their status, increments `done` and wakes the Engine. Names: shared memory `/NAM
 **Versioning.** A change that an older Engine or module can't read raises `major`; the Engine
 refuses a module whose major it doesn't know, and says so. New fields are optional and raise `minor`.
 
-**A module** lives in the Engine's add-ons folder with a `module.json`:
-`{"format":"vst2","name":"VST2","protocol":1,"os":"win32","arch":"x64","exe":"holo-vst2.exe",
-"ext":[".dll"],"folders":["%PROGRAMFILES%\\VSTPlugins"]}`.
+**A module** is a folder with a `module.json`, in one of HO[LO] Engine's add-ons folders: `addons` in its
+settings folder, `holo-addons` beside it, or a folder in `HOLO_ENGINE_ADDONS`:
+
+```json
+{ "format": "vst2", "name": "VST2", "protocol": 1, "os": "win32", "arch": "x64",
+  "exe": "holo-vst2.exe", "args": [], "ext": [".dll"], "folders": ["%PROGRAMFILES%\\VSTPlugins"] }
+```
+
+`format` is its own id (lower case letters, digits and `-`), `exe` its program (beside `module.json`),
+`ext` which files are its plugins and `folders` where they are (`%VAR%`, `$VAR` and `~` are filled in;
+Settings › Plugins adds more). The Engine says in its log which modules it uses, and why it refuses one:
+another protocol major, another system or processor, a format hosted already, or no program. The
+helper can itself be a module: `holo-plugins --as NAME=FORMAT` hosts FORMAT's plugins under the format
+NAME, which is how CI tests the extension point.
 
 ## Troubleshooting
 

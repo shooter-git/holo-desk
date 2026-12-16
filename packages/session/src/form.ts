@@ -590,6 +590,60 @@ function hostedTracks(
 }
 
 /**
+ * The song for a renderer that loads no installed plugins and may be of any age (a creation's: `holo
+ * build`): its frozen tracks played live, but each track that plays through installed plugins written
+ * as the audio track that plays its render (its plugins are in it); plugins on buses and the master
+ * are left out. `stale` names the plugin tracks whose render is missing or out of date, `form` says
+ * the song has repeats or jumps (a render is the song as played, which a written region can't follow),
+ * and `left` names the plugins left out ("<plugin> on <bus>").
+ */
+export function withRenders(project: Project): { project: Project; stale: string[]; form: boolean; left: string[] } {
+  const hostedTrack = (t: Track) =>
+    t.instrument.type === 'plugin' ||
+    t.instrument.type === 'plugin-of' ||
+    t.midiFx.some((p) => p.type === 'hosted') ||
+    t.channel.inserts.some((p) => p.type === 'hosted');
+  const stale: string[] = [];
+  const tracks = project.tracks.map((t) => {
+    if (!hostedTrack(t) || t.inactive) return t.frozen ? thawedOf(t) : t;
+    const file =
+      t.frozen && frozenState(project, t.id) === 'fresh'
+        ? project.files?.find((f) => f.id === t.frozen?.file)
+        : undefined;
+    if (!file || !t.frozen) {
+      stale.push(t.name);
+      return t;
+    }
+    return asFrozen(t, t.frozen.file, file.seconds, project.tempo);
+  });
+  const left: string[] = [];
+  const strip = (c: Channel, where: string): Channel => {
+    for (const p of c.inserts) if (p.type === 'hosted') left.push(`${p.hosted?.plugin.name ?? 'A plugin'} on ${where}`);
+    return withoutHosted(c, undefined);
+  };
+  const buses = sameOr(
+    project.buses,
+    project.buses.map((b) => {
+      const channel = strip(b.channel, b.name);
+      return channel === b.channel ? b : { ...b, channel };
+    }),
+  );
+  const master = strip(project.master, 'the master');
+  const same = tracks.every((t, i) => t === project.tracks[i]) && buses === project.buses && master === project.master;
+  return {
+    project: same ? project : { ...project, tracks, buses, master },
+    stale,
+    form: playMap(project) !== null && tracks.some((t) => !!t.regions[0]?.id.endsWith('~frozen')),
+    left,
+  };
+}
+
+function thawedOf(t: Track): Track {
+  const { frozen: _frozen, ...rest } = t;
+  return rest;
+}
+
+/**
  * Where the song ends as it's heard, its frozen tracks played live: a frozen track's render runs on
  * past its last note (its tail), and a song's length (a bounce's, the transport's) is the music's.
  */

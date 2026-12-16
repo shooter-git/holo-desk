@@ -21,6 +21,7 @@ export {
   playedTimes,
   playMap,
   unrollOps,
+  withRenders,
   writtenAt,
   writtenSpans,
 } from './form.ts';

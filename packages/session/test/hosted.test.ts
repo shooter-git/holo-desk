@@ -20,6 +20,7 @@ import {
   performed,
   stateFiles,
   type Track,
+  withRenders,
 } from '../src/index.ts';
 
 // Installed plugins in a song: who each is, its state (a file of the song's), where it plays; what a
@@ -208,5 +209,31 @@ describe('freezing a track that plays through installed plugins', () => {
     p.tracks.push(part);
     expect(freezeRefusal(p, 'trk_part', here)).toMatch(/plays Lead's plugin/);
     expect(freezeRefusal(p, 'trk_lead', here)).toMatch(/Part 2 plays Lead's plugin too/);
+  });
+});
+
+describe('a song for a renderer that loads no plugins (a creation’s)', () => {
+  it('plays a plugin track’s render, leaves bus plugins out, and names the tracks to freeze first', () => {
+    const p = song();
+    // not frozen yet: named
+    expect(withRenders(p).stale).toEqual(['Lead']);
+    // frozen, current: an audio track of its render, its plugins gone, its fader kept
+    p.files = [{ id: 'aud_render', name: 'Lead (frozen).wav', seconds: 2.5, rate: 48000, channels: 2 }];
+    const lead = p.tracks[0] as Track;
+    lead.channel.volume = -6;
+    lead.frozen = { file: 'aud_render', key: freezeKey(p, 'trk_lead') ?? '', rate: 48000 };
+    const r = withRenders(p);
+    expect(r.stale).toEqual([]);
+    expect(r.form).toBe(false);
+    const out = r.project.tracks[0] as Track;
+    expect(out.kind).toBe('audio');
+    expect(out.instrument).toEqual({ type: 'none' });
+    expect(out.channel.inserts).toEqual([]);
+    expect(out.channel.volume).toBe(-6);
+    expect(out.regions[0]?.audio?.file).toBe('aud_render');
+    expect(r.project.master.inserts.some((x) => x.type === 'hosted')).toBe(false);
+    expect(r.left).toEqual(['A Synth on the master']);
+    // other tracks as they are
+    expect(r.project.tracks[1]).toBe(p.tracks[1]);
   });
 });

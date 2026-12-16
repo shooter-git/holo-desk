@@ -15958,3 +15958,17 @@ html:not([data-layout="desktop"]) .scan-tools {
   gap: 8px;
   font-size: 13px;
 }
+
+/* a plugin's own window on a plugin host, seen in HO[LO]'s window for it */
+.hosted-remote-view {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+}
+.hosted-remote-view img {
+  max-width: 100%;
+  border-radius: 4px;
+  cursor: crosshair;
+  user-select: none;
+}

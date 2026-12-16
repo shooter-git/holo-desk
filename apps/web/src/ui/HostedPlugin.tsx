@@ -6,7 +6,7 @@
 import type { CatalogEntry } from '@holo/engine/companion';
 import type { HostedPlugin, Op, Plugin, PluginInstrument, Project } from '@holo/session';
 import { instrumentKey, newBus } from '@holo/session';
-import { useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { apply } from '../app/actions.ts';
 import { store, toast, useApp } from '../app/store.ts';
 import { companion } from '../audio/companion.ts';
@@ -46,6 +46,12 @@ export function hostWords(h: HostedPlugin, snap: HostedSnapshot): string {
 
 /** How it's doing, in a few words, for a slot's title and a track's header. */
 export function statusWords(h: HostedPlugin, s: HostedStatus | undefined, snap: HostedSnapshot): string {
+  const remote = hosted.remoteOf(h);
+  if (remote) {
+    if (!s) return `on ${remote.name}: starting there; its render plays here`;
+    if (s.status === 'ready') return `on ${remote.name}: its render plays here (freeze it to hear changes)`;
+    return `on ${remote.name}: ${s.status === 'missing' ? 'isn’t installed there' : (s.error ?? s.status)}`;
+  }
   if (!hosted.plays(h)) {
     if (snap.host && h.host !== snap.host.id && hosted.installed(h.plugin))
       return `plays ${hostWords(h, snap)}: its render here`;
@@ -147,6 +153,68 @@ export function routeOutputs(project: Project, trackId: string, names: string[],
   apply(ops, `${inst.plugin.name}: its outputs into buses`);
 }
 
+/**
+ * A plugin's own window on a plugin host, seen here: a picture of it, taken again a few times a
+ * second while shown, and clicks and the wheel on it sent to it there, as a hand would.
+ */
+function RemoteView({ at }: { at: HostedAt }) {
+  const [shown, setShown] = useState(false);
+  const [pic, setPic] = useState<{ src: string; w: number; h: number } | null>(null);
+  useEffect(() => {
+    if (!shown) return;
+    let gone = false;
+    const look = async () => {
+      while (!gone) {
+        const r = await hosted.ask(at.key, 'look', { quality: 75 }).catch(() => null);
+        if (gone) return;
+        if (r && typeof r.jpeg === 'string')
+          setPic({ src: `data:image/jpeg;base64,${r.jpeg}`, w: Number(r.width), h: Number(r.height) });
+        await new Promise((d) => setTimeout(d, 400));
+      }
+    };
+    void look();
+    return () => {
+      gone = true;
+    };
+  }, [shown, at.key]);
+  const at2 = (e: { currentTarget: HTMLImageElement; clientX: number; clientY: number }) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const w = pic?.w ?? r.width;
+    const h = pic?.h ?? r.height;
+    return { x: Math.round(((e.clientX - r.left) / r.width) * w), y: Math.round(((e.clientY - r.top) / r.height) * h) };
+  };
+  const input = (args: Record<string, unknown>) => void hosted.ask(at.key, 'input', args).catch(() => {});
+  if (!shown)
+    return (
+      <button type="button" className="btn" onClick={() => setShown(true)}>
+        See its window here
+      </button>
+    );
+  return (
+    <div className="hosted-remote-view">
+      {pic ? (
+        <img
+          src={pic.src}
+          alt="Its window"
+          draggable={false}
+          onMouseDown={(e) => {
+            const p = at2(e);
+            input({ kind: 'move', ...p });
+            input({ kind: 'down', ...p, button: 0 });
+          }}
+          onMouseUp={(e) => input({ kind: 'up', ...at2(e), button: 0 })}
+          onWheel={(e) => input({ kind: 'wheel', ...at2(e), dy: Math.sign(e.deltaY) })}
+        />
+      ) : (
+        <span className="dim">Looking at its window…</span>
+      )}
+      <button type="button" className="btn" onClick={() => setShown(false)}>
+        Stop seeing it
+      </button>
+    </div>
+  );
+}
+
 /** A plugin instrument's other outputs: into buses of their own, or back in its track. */
 function OutputsRow({ at }: { at: HostedAt }) {
   const project = useApp((s) => s.project);
@@ -192,7 +260,9 @@ export function HostedPluginWindow({
 }) {
   const snap = useHosted();
   const s = snap.status[at.key];
-  const here = hosted.plays(at.hosted);
+  // (on a plugin host linked here: its parameters and its window are reached through the server)
+  const remote = hosted.remoteOf(at.hosted);
+  const here = hosted.plays(at.hosted) || !!remote;
   const [filter, setFilter] = useState('');
   const [values, setValues] = useState<Record<number, { value: number; text: string }>>({});
   const params = useMemo(() => {
@@ -230,7 +300,11 @@ export function HostedPluginWindow({
           <span className={`hosted-state ${s?.status ?? ''}`}>{statusWords(at.hosted, s, snap)}</span>
           {here && s?.status === 'ready' && s.editor !== false && (
             <button type="button" className="btn" onClick={() => openOwnWindow(at, `${title} · ${p.name}`)}>
-              {s.window ? 'Bring its window to the front' : 'Open its window'}
+              {s.window
+                ? 'Bring its window to the front'
+                : remote
+                  ? `Open its window on ${remote.name}`
+                  : 'Open its window'}
             </button>
           )}
           {here && (s?.status === 'crashed' || s?.status === 'error') && (
@@ -252,6 +326,7 @@ export function HostedPluginWindow({
           )}
         </div>
         {at.slot === 'instrument' && <OutputsRow at={at} />}
+        {remote && s?.status === 'ready' && s.editor !== false && remote.windows && <RemoteView at={at} />}
         {here && s?.params && (
           <>
             <input

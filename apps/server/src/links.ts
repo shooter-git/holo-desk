@@ -321,6 +321,8 @@ export interface LinkView {
   connected: boolean;
   creations: { id: string; name: string; title: string; layout: 'public' | 'private'; pieces: string[] }[];
   lastSend: LastSend | null;
+  /** A plugin host (HO[LO] Engine --serve), connected: how many installed plugins it offers. */
+  plugins?: number;
 }
 
 export interface LinksOptions {
@@ -331,6 +333,8 @@ export interface LinksOptions {
   removed: (id: string) => void;
   /** Whether a link is connected now. */
   connected: (id: string) => boolean;
+  /** A connected plugin host's installed plugins, how many (null: it isn't one, or isn't connected). */
+  plugins?: (id: string) => number | null;
   now?: () => number;
 }
 
@@ -339,9 +343,11 @@ export class Links {
   private readonly changed: () => void;
   private readonly removed: (id: string) => void;
   private readonly connected: (id: string) => boolean;
+  private readonly plugins: (id: string) => number | null;
   private readonly now: () => number;
 
   constructor(o: LinksOptions) {
+    this.plugins = o.plugins ?? (() => null);
     this.store = new LinkStore(o.db);
     this.changed = o.changed;
     this.removed = o.removed;
@@ -474,6 +480,7 @@ export class Links {
         pieces: c.pieces.map((p) => p.piece),
       })),
       lastSend: readLast(l.last_send),
+      ...(this.plugins(l.id) !== null ? { plugins: this.plugins(l.id) as number } : {}),
     }));
     if (!withRequests) return { links };
     return {
@@ -540,7 +547,8 @@ export function linkRoutes(app: FastifyInstance, o: LinkRoutesOptions): void {
     const b = body(req);
     const name = computerName(b.name);
     const offer = parseOffer(b.creations);
-    if (!offer.length)
+    // (a plugin host, HO[LO] Engine --serve, offers its computer's installed plugins in place of creations)
+    if (!offer.length && b.plugins !== true)
       return reply.code(400).send({ error: 'A link offers at least one creation, each with its id and name' });
     const r = links.ask(name, offer);
     if ('error' in r) return reply.code(r.status).send({ error: r.error });

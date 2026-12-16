@@ -50,6 +50,8 @@ export interface HostedSnapshot {
   /** Whether the catalog has come (until it has, a plugin isn't taken for missing). */
   known: boolean;
   status: Record<string, HostedStatus>;
+  /** Plugin hosts linked to this HO[LO] and connected (HO[LO] Engine --serve elsewhere): by id. */
+  remote: Record<string, { name: string; windows: boolean }>;
 }
 
 const EMPTY: HostedSnapshot = {
@@ -62,6 +64,7 @@ const EMPTY: HostedSnapshot = {
   folders: {},
   known: false,
   status: {},
+  remote: {},
 };
 
 /** A state as kept: the plugin's own bytes and the parameters to set again after them. */
@@ -81,6 +84,23 @@ export function formatName(format: string): string {
     ({ vst3: 'VST3', clap: 'CLAP', au: 'Audio Unit', lv2: 'LV2', vst2: 'VST2' } as Record<string, string>)[format] ??
     format.toUpperCase()
   );
+}
+
+/** One thing asked of a plugin on a plugin host, through the server (installed-plugins.ts). */
+async function askRemote(
+  host: string,
+  key: string,
+  op: HostedOp,
+  args?: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const res = await fetch('/api/plugins/command', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ host, key, op, args: args ?? {} }),
+  });
+  const body = (await res.json().catch(() => ({}))) as { result?: Record<string, unknown>; error?: string };
+  if (!res.ok) throw new Error(body.error ?? `The plugin host didn’t answer (${res.status})`);
+  return body.result ?? {};
 }
 
 /** An instance as HO[LO] Engine is told of it (its state added by the caller). */
@@ -117,6 +137,10 @@ class HostedStudio {
   replay: (() => void) | null = null;
   /** Hands moved in a plugin's own window ([index, value]…), for a lane being written. */
   onEdits: ((key: string, edits: number[]) => void) | null = null;
+  /** Says something on the live channel (live.ts): to a plugin host, through the server. */
+  sendLive: ((msg: Record<string, unknown>) => void) | null = null;
+  /** What each plugin host was last told the song plays there (sent again only when it changes). */
+  private remoteSent = new Map<string, string>();
 
   constructor() {
     companion.onhosted = (msg) => this.heard(msg);
@@ -159,6 +183,58 @@ class HostedStudio {
     return hostedPlugins(project).some((h) => !off.has(h.owner) && this.plays(h.hosted));
   }
 
+  /** Whether a plugin can be reached from here: on this computer, or on a plugin host linked to this HO[LO]. */
+  reachable(h: HostedPlugin): boolean {
+    return this.plays(h) || h.host in this.snap.remote;
+  }
+
+  /** Whether it plays on a plugin host linked here (not this computer). */
+  remoteOf(h: HostedPlugin): { name: string; windows: boolean } | null {
+    return this.plays(h) ? null : (this.snap.remote[h.host] ?? null);
+  }
+
+  /** The plugin hosts linked here, as the server says them. */
+  setRemote(hosts: { id: string; name: string; windows: boolean }[]): void {
+    const remote = Object.fromEntries(hosts.map((h) => [h.id, { name: h.name, windows: h.windows }]));
+    const before = Object.keys(this.snap.remote).sort().join();
+    this.set({ remote });
+    // (one back: it's told the song's plugins again)
+    if (Object.keys(remote).sort().join() !== before) {
+      this.remoteSent.clear();
+      if (this.song) this.syncRemote(this.song);
+    }
+  }
+
+  /** What a plugin host's plugin said, through the server (as HO[LO] Engine here says it). */
+  heardRemote(event: Record<string, unknown>): void {
+    if (event.type === 'hostedState' && typeof event.state === 'string') {
+      const bytes = Uint8Array.from(atob(event.state), (c) => c.charCodeAt(0));
+      this.heard({ ...(event as unknown as HostedFromEngine & { type: 'hostedState' }), state: bytes });
+      return;
+    }
+    if (event.type === 'hostedStatus' || event.type === 'hostedEdits') this.heard(event as unknown as HostedFromEngine);
+  }
+
+  /** Each plugin host linked here is told the song's plugins that play there (their states by file). */
+  private syncRemote(project: Project): void {
+    const by = new Map<string, Record<string, unknown>[]>();
+    for (const id of Object.keys(this.snap.remote)) by.set(id, []);
+    for (const { key, hosted: h, owner } of hostedPlugins(project)) {
+      if (this.plays(h) || !by.has(h.host)) continue;
+      if (project.tracks.find((t) => t.id === owner)?.inactive) continue;
+      by.get(h.host)?.push({
+        ...specOf(key, h),
+        ...(h.state ? { stateFile: h.state.file, sha256: h.state.sha256 } : {}),
+      });
+    }
+    for (const [host, instances] of by) {
+      const text = JSON.stringify([project.id, instances]);
+      if (this.remoteSent.get(host) === text) continue;
+      this.remoteSent.set(host, text);
+      this.sendLive?.({ type: 'plugin-sync', host, project: project.id, instances });
+    }
+  }
+
   /** Whether this computer has a plugin installed (by its identity, else its name and vendor). */
   installed(p: PluginIdentity): CatalogEntry | null {
     return (
@@ -168,7 +244,7 @@ class HostedStudio {
     );
   }
 
-  private heard(msg: HostedFromEngine): void {
+  heard(msg: HostedFromEngine): void {
     switch (msg.type) {
       case 'catalog': {
         const changed =
@@ -230,6 +306,7 @@ class HostedStudio {
   /** HO[LO] Engine plays the song's installed plugins whose host is this computer. */
   sync(project: Project | null): void {
     this.song = project;
+    if (project) this.syncRemote(project);
     if (!this.snap.host || !project) {
       if (this.sent.size) companion.setHosted([]);
       this.sent.clear();
@@ -373,6 +450,9 @@ class HostedStudio {
   // ---- asking one ----
 
   ask(key: string, op: HostedOp, args?: Record<string, unknown>): Promise<Record<string, unknown>> {
+    // (a plugin on a plugin host linked here: asked through the server)
+    const found = this.song ? hostedPlugins(this.song).find((h) => h.key === key) : undefined;
+    if (found && this.remoteOf(found.hosted)) return askRemote(found.hosted.host, key, op, args);
     return companion.hosted(key, op, args);
   }
 

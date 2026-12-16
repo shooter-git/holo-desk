@@ -10,6 +10,7 @@ them from HO[LO]'s own (in the code: _hosted_).
 - [Their windows](#their-windows)
 - [Their sound, kept with the song](#their-sound-kept-with-the-song)
 - [Where they play](#where-they-play)
+- [Plugin hosts on other computers](#plugin-hosts-on-other-computers)
 - [Freezing, bouncing and creations](#freezing-bouncing-and-creations)
 - [The agent and `holo`](#the-agent-and-holo)
 - [How it works](#how-it-works)
@@ -82,6 +83,38 @@ stay where you put them.
 One studio at a time has an Engine's sound, and its plugins: another takes them over, as it takes the
 sound device. A page reloaded within two minutes finds its plugins still loaded.
 
+## Plugin hosts on other computers
+
+A computer with plugins installed (a studio PC, a virtual machine) can offer them to every studio of a
+HO[LO] running elsewhere, the studios on computers that don't have them included:
+
+```bash
+holo-engine --serve https://studio.example:47800
+```
+
+The first time, it asks to be linked, as `holo link` does: a 4-character code shows there and in the
+studio's **Settings › Other devices › Linked music**, where a device allowed in Settings › Agent
+approves it. Its token is kept in HO[LO] Engine's settings folder (`plugin-hosts.json`, readable by its
+owner only); the server keeps only its hash, and **Unlink** there disconnects it at once. It connects
+out to the server, so nothing has to reach into the plugin host.
+
+Then, from any studio of that HO[LO]:
+
+- its plugins are in the agent's and `holo`'s lists (`plugin:NAME@COMPUTER`), and a track or a slot can
+  name it as the computer they play on;
+- the song's plugins that play there are loaded there, so their parameters, their state and their own
+  windows can be reached: HO[LO]'s window for a plugin lists its parameters, **Open its window on
+  _computer_** opens it on that computer's screen, and **See its window here** shows it in the studio,
+  where a click or the wheel goes to it there; the agent's `fx window` works the same;
+- what you change in them is kept with the song, as for a plugin on this computer;
+- **Freeze** renders the track there, offline, by fresh instances of its plugins: the host fetches what
+  the render needs from the server (packs, the song's recordings and plugin states), renders it and
+  uploads the WAV with a ticket of its own; the track is frozen to it, one step you can undo.
+
+What a studio hears of a plugin on another computer is its frozen render: freeze the track after
+changing its sound to hear the change. (Playing a plugin on another computer live, across the network,
+is a later step.)
+
 ## Freezing, bouncing and creations
 
 Only a plugin host loads a plugin. Every other render plays frozen renders.
@@ -90,8 +123,9 @@ Only a plugin host loads a plugin. Every other render plays frozen renders.
   Engine, offline (faster than real time where the plugin can be), with fresh instances of its
   plugins loaded from the song's states, on a thread of its own: what you're playing goes on. The
   render comes back to the studio, goes to the song's files, and the track is frozen to it, as
-  freezes on the host are. A track whose plugins play on another computer is frozen from the studio
-  there; the host's own freezes and the agent's say which computer.
+  freezes on the host are. A track whose plugins play on a plugin host linked to this HO[LO] is frozen
+  there (above); one whose plugins play on another computer that isn't is frozen from the studio
+  there, and the host's own freezes and the agent's say which computer.
 - **A bounce** of a song with installed plugins on this computer is made by the Engine the same way.
 - **Creations** (`holo build`, at any engine version) load no plugins: a song written into a creation
   has each plugin track as the audio track that plays its render. Sending is refused, naming the

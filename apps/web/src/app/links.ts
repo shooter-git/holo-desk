@@ -14,6 +14,8 @@ export interface LinkView {
   connected: boolean;
   creations: { id: string; name: string; title: string; layout: 'public' | 'private' }[];
   lastSend: { piece: string; creation: string; at: number; commit: string | null } | null;
+  /** A plugin host (HO[LO] Engine --serve), connected: how many installed plugins it offers. */
+  plugins?: number;
 }
 
 export interface LinksList {

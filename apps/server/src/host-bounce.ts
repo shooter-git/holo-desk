@@ -137,6 +137,11 @@ export interface HostBouncesOptions {
   dataDir: string;
   /** Makes the rendering process (a test's stand-in; a fork of host-bounce-child.ts otherwise). */
   spawn?: () => ChildLike;
+  /**
+   * What renders a bounce elsewhere, when something else does (a freeze whose plugins play on a plugin
+   * host, plugin-renders.ts): its stand-in for the rendering process, else null.
+   */
+  delegate?: (ask: BounceAsk) => ChildLike | null;
   /** How long one bounce may take (ms). */
   limitMs?: number;
   /** How many may wait their turn. */
@@ -165,6 +170,8 @@ export const BOUNCE_STOPPED = 'The bounce stopped before it finished (the host m
 export class HostBounces {
   private readonly dataDir: string;
   private readonly spawn: () => ChildLike;
+  /** Settable after the queue is made (the live channel comes later). */
+  delegate: ((ask: BounceAsk) => ChildLike | null) | null;
   private readonly limitMs: number;
   private readonly room: number;
   private readonly jobs = new Map<string, BounceJob>();
@@ -185,6 +192,7 @@ export class HostBounces {
   constructor(options: HostBouncesOptions) {
     this.dataDir = options.dataDir;
     this.spawn = options.spawn ?? forkChild;
+    this.delegate = options.delegate ?? null;
     this.limitMs = options.limitMs ?? 60 * 60 * 1000;
     this.room = options.waiting ?? 4;
   }
@@ -291,7 +299,7 @@ export class HostBounces {
       mkdirSync(dir, { recursive: true });
       // (what an earlier bounce left half-written, stopped with the server)
       if (!file) for (const f of readdirSync(dir)) if (PART.test(f)) rmSync(join(dir, f), { force: true });
-      child = this.spawn();
+      child = this.delegate?.(ask) ?? this.spawn();
     } catch (err) {
       this.end(job, `The host couldn't start the bounce (${err instanceof Error ? err.message : String(err)})`, true);
       this.pump();

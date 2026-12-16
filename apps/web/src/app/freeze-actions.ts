@@ -303,7 +303,8 @@ export function freezeLook(
   const state = frozenState(project, track.id);
   if (state === 'fresh') return { kind: 'fresh' };
   if (state === 'stale' || state === 'missing') return { kind: 'stale' };
-  return { kind: 'live', refusal: freezeRefusal(project, track.id, hosted.plays) };
+  // (plugins on this computer freeze here, those on a plugin host linked to this HO[LO] there)
+  return { kind: 'live', refusal: freezeRefusal(project, track.id, (h) => hosted.reachable(h)) };
 }
 
 /**

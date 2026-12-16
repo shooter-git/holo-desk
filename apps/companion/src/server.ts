@@ -23,6 +23,7 @@ import { hostInfo, type Isolation, PluginHub, type ToBridge } from './plugins/hu
 import { addonFolders, findModules } from './plugins/modules.ts';
 import { RenderJobs } from './plugins/render-job.ts';
 import type { RenderJobData } from './plugins/render-job-thread.ts';
+import { serve } from './plugins/serve.ts';
 import type { RenderData } from './render.ts';
 import type { ToRenderer } from './renderer.ts';
 
@@ -46,6 +47,8 @@ export interface Options {
   isolation: Isolation;
   /** This computer's name as a plugin host (its own name unless given). */
   name: string;
+  /** A HO[LO] whose studios this computer's plugins are offered to (--serve URL), else ''. */
+  serve: string;
 }
 
 /** The plugin helper: where it is, and the formats it hosts. */
@@ -73,6 +76,7 @@ export function parseArgs(argv: string[]): Options | 'help' | 'version' {
     plugins: process.env.HOLO_ENGINE_PLUGINS !== '0',
     isolation: isolationOf(process.env.HOLO_ENGINE_ISOLATION),
     name: process.env.HOLO_ENGINE_NAME ?? '',
+    serve: process.env.HOLO_ENGINE_SERVE ?? '',
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] as string;
@@ -86,6 +90,7 @@ export function parseArgs(argv: string[]): Options | 'help' | 'version' {
     else if (a === '--no-plugins') o.plugins = false;
     else if (a === '--isolation') o.isolation = isolationOf(argv[++i]);
     else if (a === '--name') o.name = String(argv[++i] ?? '');
+    else if (a === '--serve') o.serve = String(argv[++i] ?? '');
   }
   if (o.threads !== null && !(o.threads >= 0)) o.threads = null;
   return o;
@@ -109,6 +114,8 @@ Start it, then open HO[LO] Desk in the browser: the studio finds it by itself an
   --isolation <how>  installed plugins: each in a process of its own (each, the default), a vendor's
                   together (vendor), or all in one (together)
   --no-plugins    don't host installed plugins
+  --serve <url>   offer this computer's installed plugins to the studios of the HO[LO] at <url> (approved
+                  there the first time: Settings › Other devices); they freeze tracks through them here
 `;
 
 /** A studio served from this computer, the local network or a tailnet comes in as it is; others must be named. */
@@ -166,6 +173,7 @@ export function run(
     if (client && client.readyState === client.OPEN) client.send(encodeMessage(msg));
   };
   let jobs: RenderJobs | null = null;
+  let served: { close(): Promise<void> } | null = null;
   const ahead = aheadThreads(o.threads);
   const relay = new AheadRelay(ahead, threads.ahead, toRenderer, (message) => {
     log(message);
@@ -211,6 +219,19 @@ export function run(
         host,
         thread: (data) => thread(data),
         post: (msg, transfer) => toStudio(msg, transfer),
+        log,
+      });
+    // a plugin host for a HO[LO] elsewhere
+    if (o.serve && thread)
+      served = serve({
+        base: o.serve,
+        host,
+        catalog,
+        exe: helper.exe,
+        addon,
+        thread: (data) => thread(data),
+        settingsDir,
+        windows: true,
         log,
       });
     void hub.scan().then(() => {
@@ -319,6 +340,7 @@ export function run(
         close: async () => {
           for (const ws of wss.clients) ws.terminate();
           await new Promise<void>((r) => http.close(() => r()));
+          await served?.close();
           await jobs?.close();
           await hub?.close();
           await relay.close();

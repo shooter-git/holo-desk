@@ -508,6 +508,14 @@ async function onMessage(msg: Record<string, unknown>): Promise<void> {
       }
       return;
     }
+    case 'plugin-hosts':
+      // the plugin hosts linked to this HO[LO] (HO[LO] Engine --serve on other computers), as they come and go
+      hosted.setRemote(Array.isArray(msg.hosts) ? (msg.hosts as { id: string; name: string; windows: boolean }[]) : []);
+      return;
+    case 'plugin-event':
+      // what a plugin host's plugin says: how it's doing, a new state to keep with the song
+      if (msg.event && typeof msg.event === 'object') hosted.heardRemote(msg.event as Record<string, unknown>);
+      return;
     case 'packs':
       // the host's packs changed (one installed, removed, or brought by a song file, from any device): the
       // library's list again, and what this page holds of a pack that's another install now let go
@@ -926,6 +934,7 @@ function sendPlugins(again = false): void {
   send({ type: 'plugins', plugins });
 }
 hosted.subscribe(() => sendPlugins());
+hosted.sendLive = (msg) => send(msg);
 
 /** One thing asked of one of the song's installed plugins (the agent's, holo's): done by HO[LO] Engine here. */
 async function pluginCommand(key: string, op: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {

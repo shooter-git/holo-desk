@@ -207,6 +207,13 @@ code: it runs with your rights, as it does in any other host.
 - **Seeing windows** on macOS needs Screen Recording for HO[LO] Engine, which you grant yourself.
 - **Format modules** (`module.json` in the Engine's add-ons folders) are programs you put there: the
   Engine runs them as it runs its own helper.
+- **Plugin hosts** (`holo-engine --serve URL`) are linked as `holo link` links are: asked for with a
+  4-character code, approved only by a device allowed in Settings › Agent, given a token of their own
+  (32 random bytes, kept in the Engine's settings folder, mode 0600; the server keeps its sha256), and
+  unlinked at once in Settings. The token lets the host say what's installed on it, answer what's asked
+  of its plugins, and upload the renders it was asked for, each with a single-use ticket; it opens no
+  other route. A plugin host renders a song's freeze copy, which it fetches from the server as any
+  studio does, so link only computers you trust with your songs.
 
 ## An experience's music, written on its own computer (the runner and links)
 

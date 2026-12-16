@@ -38,6 +38,8 @@ The studio's fonts are [Inter](https://rsms.me/inter/) and [JetBrains Mono](http
     Robillard), which the helper opens as it runs and doesn't carry;
   - [stb_image_write](https://github.com/nothings/stb) by Sean Barrett (public domain or MIT), which
     makes the pictures of plugins' windows.
+- HO[LO] Engine for Windows is given its own name, version and icon by the build with
+  [resedit](https://github.com/jet2jet/resedit-js) (MIT, © jet). The icon is the studio's own.
 
 - The engine draws random numbers as [NumPy](https://numpy.org) does (`packages/engine/src/random.ts`):
   its `SeedSequence` seeding, the PCG64 generator (by Melissa O'Neill) and its uniform, integer and

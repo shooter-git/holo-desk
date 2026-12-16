@@ -143,12 +143,12 @@ back after a calm minute. Its plugins' windows, parameters and state are reached
 can't be reached live (no Engine here, another network, its HO[LO] Engine gone), the track plays its
 frozen render: freeze it after changing its sound to hear the change there.
 
-**On Windows**, the first time a plugin host starts, Windows Firewall asks whether it may take
-connections (it names it *Node.js JavaScript Runtime*, the runtime HO[LO] Engine is built on). Allow it
-on private networks for studios on your network or tailnet to play its plugins live; everything else
-(its plugins' windows, parameters, freezes) goes through HO[LO]'s server and needs nothing. While that
-question, or any of Windows' own dialogs, is on its screen, a plugin's window can't come to the front
-there: some plugins then take a click as only bringing their window forward, and the agent says so.
+**On Windows**, the first time a plugin host starts, Windows Firewall asks whether *HO[LO] Engine* may
+take connections. Allow it on private networks for studios on your network or tailnet to play its
+plugins live; everything else (its plugins' windows, parameters, freezes) goes through HO[LO]'s server
+and needs nothing. While that question, or any of Windows' own dialogs, is on its screen, a plugin's
+window can't come to the front there: some plugins then take a click as only bringing their window
+forward, and the agent says so.
 
 Played live, a plugin host plays a track's plugin instrument; an installed insert on another computer
 is left out (its strip plays on without it), and a track's MIDI effects play here, before it.

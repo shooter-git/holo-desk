@@ -23,7 +23,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { delimiter, dirname, join, relative } from 'node:path';
+import { basename, delimiter, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -402,6 +402,49 @@ async function buildTestPlugins(target, deps) {
   return dir;
 }
 
+/**
+ * The Windows Engine's own name, version and icon, in place of Node's: Windows shows them where it names
+ * the program (its firewall's question when a plugin host serves, Task Manager, a file's properties).
+ * Node's signature goes with the change (the app put in it would break it anyway).
+ */
+async function nameForWindows(exe) {
+  const { Data, NtExecutable, NtExecutableResource, Resource } = await import('resedit');
+  const { version } = JSON.parse(readFileSync(join(here, 'package.json'), 'utf8'));
+  const [major = 0, minor = 0, patch = 0] = String(version)
+    .split('.')
+    .map((n) => Number.parseInt(n, 10) || 0);
+  const pe = NtExecutable.from(readFileSync(exe), { ignoreCert: true });
+  const res = NtExecutableResource.from(pe);
+  const info = Resource.VersionInfo.fromEntries(res.entries)[0] ?? Resource.VersionInfo.createEmpty();
+  const langs = info.getAllLanguagesForStringValues();
+  for (const lang of langs.length ? langs : [{ lang: 1033, codepage: 1200 }]) {
+    info.setFileVersion(major, minor, patch, 0, lang.lang);
+    info.setProductVersion(major, minor, patch, 0, lang.lang);
+    info.setStringValues(lang, {
+      FileDescription: 'HO[LO] Engine',
+      ProductName: 'HO[LO] Engine',
+      CompanyName: 'HO[LO] Desk',
+      InternalName: 'holo-engine',
+      OriginalFilename: basename(exe),
+      FileVersion: String(version),
+      ProductVersion: String(version),
+      LegalCopyright: 'The HO[LO] Desk authors (MIT); Node.js contributors (MIT)',
+    });
+  }
+  info.outputToResourceEntries(res.entries);
+  // (HO[LO]'s icon, from the studio's own: apps/companion/assets/holo-engine.ico)
+  const icon = Data.IconFile.from(readFileSync(join(here, 'assets', 'holo-engine.ico')));
+  const group = Resource.IconGroupEntry.fromEntries(res.entries)[0];
+  Resource.IconGroupEntry.replaceIconsForResource(
+    res.entries,
+    group?.id ?? 1,
+    group?.lang ?? 1033,
+    icon.icons.map((i) => i.data),
+  );
+  res.outputResource(pe);
+  writeFileSync(exe, Buffer.from(pe.generate()));
+}
+
 function plist(name, id) {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -506,6 +549,7 @@ async function single(target, native, plugins) {
   execFileSync(process.execPath, ['--experimental-sea-config', config], { stdio: 'inherit' });
   copyFileSync(await nodeBinary(target), exe);
   chmodSync(exe, 0o755);
+  if (os === 'win32') await nameForWindows(exe);
   if (os === 'darwin') execFileSync('codesign', ['--remove-signature', exe]);
   const { inject } = await import('postject');
   await inject(exe, 'NODE_SEA_BLOB', readFileSync(blob), {

@@ -791,13 +791,22 @@ export class Live {
   }
 
   /** The plugin hosts linked here and connected: every studio can reach their plugins. */
-  linkedHosts(): { id: string; name: string; platform: string; windows: boolean; net: boolean }[] {
+  linkedHosts(): {
+    id: string;
+    name: string;
+    platform: string;
+    windows: boolean;
+    net: boolean;
+    plugins: InstalledPlugin[];
+  }[] {
+    // (with what each has installed: a studio's pickers offer them, wherever it is)
     return [...this.clients]
       .filter((c) => c.role === 'link' && c.plugins)
       .map((c) => ({
         ...(c.plugins as StudioPlugins).host,
         windows: (c.plugins as StudioPlugins).windows,
         net: !!(c.plugins as StudioPlugins).net,
+        plugins: (c.plugins as StudioPlugins).plugins,
       }));
   }
 

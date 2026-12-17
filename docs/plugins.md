@@ -41,9 +41,9 @@ more than a minute is set aside, with why, and **Try again** is beside it. What 
 (`plugins.json` in the Engine's settings folder) and looked at again only when a file changes;
 **Look for new ones** and **Look at every plugin again** are in Settings › Plugins.
 
-The instrument picker (a track's instrument slot) and the plugin menu of a Mixer strip list them first,
-under **Installed plugins on _this computer_**, with each one's maker and format. A plugin in several
-formats is listed in each.
+The Library (and its search), the instrument picker (a track's instrument slot) and the plugin menu of a
+Mixer strip list them first, under **Installed plugins on _this computer_**, with each one's maker and
+format, then each plugin host's (below) under its own name. A plugin in several formats is listed in each.
 
 A track or a slot says which computer its plugin plays on, and how it's doing: loading, playing, its
 latency, crashed (with **Restart**), or not on this computer.
@@ -122,8 +122,9 @@ network has been away. It connects out to the server, so nothing has to reach in
 
 Then, from any studio of that HO[LO]:
 
-- its plugins are in the agent's and `holo`'s lists (`plugin:NAME@COMPUTER`), and a track or a slot can
-  name it as the computer they play on;
+- its plugins are in the studio's Library and menus, under **Installed plugins on _computer_** (a phone
+  with no HO[LO] Engine has them too), and in the agent's and `holo`'s lists (`plugin:NAME@COMPUTER`):
+  one picked there plays there;
 - the song's plugins that play there are loaded there, so their parameters, their state and their own
   windows can be reached: HO[LO]'s window for a plugin lists its parameters, **Open its window on
   _computer_** opens it on that computer's screen, and **See its window here** shows it in the studio,

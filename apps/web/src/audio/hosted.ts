@@ -38,6 +38,25 @@ export interface HostedStatus {
   window?: boolean;
 }
 
+/** A plugin as a computer offers it: who it is (a plugin host's say no more than that). */
+export type PluginEntry = Pick<CatalogEntry, 'format' | 'uid' | 'name' | 'vendor' | 'version' | 'kind'> & {
+  category?: string;
+};
+
+/** A computer whose installed plugins a song can use: this one (its Engine), or a plugin host. */
+export interface PluginComputer {
+  id: string;
+  name: string;
+  /** This computer's own HO[LO] Engine. */
+  here: boolean;
+}
+
+/** The installed plugins of a kind on one computer, as the pickers offer them. */
+export interface OfferedPlugins {
+  computer: PluginComputer;
+  plugins: PluginEntry[];
+}
+
 export interface HostedSnapshot {
   /** This computer as a plugin host (null: no Engine, or one from before installed plugins). */
   host: PluginHostInfo | null;
@@ -50,8 +69,8 @@ export interface HostedSnapshot {
   /** Whether the catalog has come (until it has, a plugin isn't taken for missing). */
   known: boolean;
   status: Record<string, HostedStatus>;
-  /** Plugin hosts linked to this HO[LO] and connected (HO[LO] Engine --serve elsewhere): by id. */
-  remote: Record<string, { name: string; windows: boolean; net?: boolean }>;
+  /** Plugin hosts linked to this HO[LO] and connected (HO[LO] Engine --serve elsewhere): by id, with what they have installed. */
+  remote: Record<string, { name: string; windows: boolean; net?: boolean; plugins: PluginEntry[] }>;
   /** Those this computer's HO[LO] Engine plays live (NetLink): how far behind what's played live is heard. */
   live: Record<string, { leadMs: number }>;
 }
@@ -77,8 +96,28 @@ interface KeptState {
 }
 
 /** A plugin of the catalog, as a song names it. */
-export function identityOf(e: CatalogEntry): PluginIdentity {
+export function identityOf(e: PluginEntry): PluginIdentity {
   return { format: e.format, uid: e.uid, name: e.name, vendor: e.vendor, version: e.version, kind: e.kind };
+}
+
+/** A plugin host's list of what it has installed, as the server passes it on: what isn't one is left out. */
+function pluginEntries(v: unknown): PluginEntry[] {
+  if (!Array.isArray(v)) return [];
+  const str = (o: Record<string, unknown>, k: string) => (typeof o[k] === 'string' ? (o[k] as string) : '');
+  return v.flatMap((x) => {
+    if (!x || typeof x !== 'object') return [];
+    const o = x as Record<string, unknown>;
+    const e = {
+      format: str(o, 'format'),
+      uid: str(o, 'uid'),
+      name: str(o, 'name'),
+      vendor: str(o, 'vendor'),
+      version: str(o, 'version'),
+      kind: str(o, 'kind') as PluginEntry['kind'],
+      ...(typeof o.category === 'string' ? { category: o.category } : {}),
+    };
+    return e.format && e.uid && e.name && e.kind ? [e] : [];
+  });
 }
 
 /** A format's name as people know it. */
@@ -217,10 +256,13 @@ class HostedStudio {
     return this.isLocal(h) ? null : (this.snap.live[h.host]?.leadMs ?? null);
   }
 
-  /** The plugin hosts linked here, as the server says them. */
-  setRemote(hosts: { id: string; name: string; windows: boolean; net?: boolean }[]): void {
+  /** The plugin hosts linked here, as the server says them (each with what it has installed). */
+  setRemote(hosts: { id: string; name: string; windows: boolean; net?: boolean; plugins?: unknown }[]): void {
     const remote = Object.fromEntries(
-      hosts.map((h) => [h.id, { name: h.name, windows: h.windows, ...(h.net ? { net: true } : {}) }]),
+      hosts.map((h) => [
+        h.id,
+        { name: h.name, windows: h.windows, ...(h.net ? { net: true } : {}), plugins: pluginEntries(h.plugins) },
+      ]),
     );
     const before = Object.keys(this.snap.remote).sort().join();
     // (one gone: what played live from it plays its render)
@@ -517,15 +559,35 @@ class HostedStudio {
 
   // ---- making them ----
 
-  /** A plugin of this computer's as a track's instrument. */
-  instrument(e: CatalogEntry): PluginInstrument {
-    const host = this.snap.host;
+  /**
+   * The installed plugins of a kind the pickers offer, by computer: this computer's first (its HO[LO]
+   * Engine's), then each plugin host linked here, by name. A plugin host that's this computer too
+   * isn't offered twice.
+   */
+  offered(kind: 'instrument' | 'effect' | 'midi'): OfferedPlugins[] {
+    const of = (list: readonly PluginEntry[]) => list.filter((c) => c.kind === kind);
+    const out: OfferedPlugins[] = [];
+    const here = this.snap.host;
+    if (here) out.push({ computer: { id: here.id, name: here.name, here: true }, plugins: of(this.snap.catalog) });
+    const hosts = Object.entries(this.snap.remote)
+      .filter(([id]) => id !== here?.id)
+      .sort(([, a], [, b]) => a.name.localeCompare(b.name));
+    for (const [id, h] of hosts) {
+      const plugins = of(h.plugins);
+      if (plugins.length) out.push({ computer: { id, name: h.name, here: false }, plugins });
+    }
+    return out;
+  }
+
+  /** An installed plugin as a track's instrument, on the computer it's on (this one, unless said). */
+  instrument(e: PluginEntry, on?: PluginComputer): PluginInstrument {
+    const host = on ?? this.snap.host;
     return { type: 'plugin', plugin: identityOf(e), host: host?.id ?? '', hostName: host?.name ?? '' };
   }
 
-  /** A plugin of this computer's as an insert or MIDI effect. */
-  insert(e: CatalogEntry): Plugin {
-    const host = this.snap.host;
+  /** An installed plugin as an insert or MIDI effect, on the computer it's on (this one, unless said). */
+  insert(e: PluginEntry, on?: PluginComputer): Plugin {
+    const host = on ?? this.snap.host;
     return {
       id: newId('fx'),
       type: 'hosted',

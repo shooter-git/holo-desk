@@ -194,8 +194,8 @@ function addPluginMenu(el: Element, target: string, slot: 'inserts' | 'midiFx'):
   const defs = pluginsOf(slot === 'midiFx' ? 'midi' : 'audio');
   const cats = [...new Set(defs.map((d) => d.category))];
   // the installed plugins on this computer first, then HO[LO]'s own
-  const installed = installedMenu(slot === 'midiFx' ? 'midi' : 'effect', (e) =>
-    addHostedPlugin(target, hosted.insert(e), slot),
+  const installed = installedMenu(slot === 'midiFx' ? 'midi' : 'effect', (e, on) =>
+    addHostedPlugin(target, hosted.insert(e, on), slot),
   );
   openMenuAt(
     el,

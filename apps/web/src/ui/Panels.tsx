@@ -1,6 +1,6 @@
 /** The Inspector (the selected region and track, and its channel strip) and the Library (instruments). */
 import { type Instrument, SYNTH_FAMILIES, tickToBarBeat } from '@holo/session';
-import { Check, Download, type LucideIcon, Search, Trash2, Upload } from 'lucide-react';
+import { Check, Download, type LucideIcon, Plug, Search, Trash2, Upload } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   addTrack,
@@ -17,11 +17,13 @@ import { diskSize } from '../app/disk-size.ts';
 import { isPhone, useLayout } from '../app/layout.ts';
 import { store, toast, useApp } from '../app/store.ts';
 import { useInstall } from '../app/version.ts';
+import { formatName, hosted } from '../audio/hosted.ts';
 import { type AvailablePack, installs, useInstalls } from '../audio/installs.ts';
 import { forgetPackFiles } from '../audio/pack-files.ts';
 import { library, type PackSummary } from '../audio/samples.ts';
 import { NumberBox } from './AudioEditor.tsx';
 import { commentLine, openTrackComments } from './Comments.tsx';
+import { useHosted } from './HostedPlugin.tsx';
 import { Strip } from './Mixer.tsx';
 import { Palettes } from './Palettes.tsx';
 import { type Field, rank, WEIGHT, words } from './search.ts';
@@ -464,6 +466,9 @@ function instrumentKey(i: Instrument | undefined): string {
   if (i.type === 'synth') return `synth:${i.preset}`;
   if (i.type === 'sampler' || i.type === 'performance') return `${i.type}:${i.pack}/${i.name}`;
   if (i.type === 'sample') return `sample:${i.file}`;
+  // (an installed plugin: which, and on which computer)
+  if (i.type === 'plugin') return `plugin:${i.plugin.format}:${i.plugin.uid}@${i.host}`;
+  if (i.type === 'plugin-of') return `plugin-of:${i.track}:${i.channel}`;
   return i.type;
 }
 
@@ -719,6 +724,28 @@ export function LibraryPanel({ overlay = false, full = false }: { overlay?: bool
   const currentKey = instrumentKey(track?.instrument);
   // a stable object per instrument, so a memoized row sees the same props
 
+  // the installed plugins, on this computer and on each plugin host linked here: played where they are
+  const plugins = useHosted();
+  const installed = useMemo(() => {
+    void plugins;
+    return hosted
+      .offered('instrument')
+      .filter(({ plugins: list }) => list.length > 0)
+      .map(({ computer, plugins: list }) => ({
+        computer,
+        count: list.length,
+        vendors: [...new Set(list.map((e) => e.vendor || 'Other'))]
+          .sort((a, b) => a.localeCompare(b))
+          .map((v) => ({
+            name: v,
+            items: list
+              .filter((e) => (e.vendor || 'Other') === v)
+              .sort((a, b) => a.name.localeCompare(b.name))
+              .map((e) => ({ entry: e, instrument: hosted.instrument(e, computer) as Instrument })),
+          })),
+      }));
+  }, [plugins]);
+
   const groups = useMemo(
     () =>
       // a palette with no instruments of its own is under Palettes
@@ -751,6 +778,18 @@ export function LibraryPanel({ overlay = false, full = false }: { overlay?: bool
           source: 'Built-in',
         })),
       ),
+      ...installed.flatMap(({ computer, vendors }) =>
+        vendors.flatMap((v) =>
+          v.items.map((i) => ({
+            key: `plugin:${computer.id}:${i.entry.format}:${i.entry.uid}`,
+            instrument: i.instrument,
+            icon: Plug,
+            title: i.entry.name,
+            category: v.name,
+            source: `${formatName(i.entry.format)} on ${computer.here ? 'this computer' : computer.name}`,
+          })),
+        ),
+      ),
       ...groups.flatMap(({ pack, categories }) =>
         categories.flatMap((c) =>
           c.items.map((i) => ({
@@ -770,7 +809,7 @@ export function LibraryPanel({ overlay = false, full = false }: { overlay?: bool
       { text: h.category, weight: WEIGHT.category },
       { text: h.source, weight: WEIGHT.source },
     ]).map((r) => r.item);
-  }, [groups, packs, query]);
+  }, [groups, installed, packs, query]);
 
   return (
     <aside className={`library${overlay ? ' overlay-panel' : ''}${full ? ' full' : ''}`} aria-label="Library">
@@ -795,6 +834,36 @@ export function LibraryPanel({ overlay = false, full = false }: { overlay?: bool
           'Click an instrument to make a new track with it.'
         )}
       </div>
+      {/* the installed plugins first (as in the menus): a line for each computer that has them */}
+      {!searching &&
+        installed.map(({ computer, count, vendors }) => (
+          <details key={`plugins:${computer.id}`} className="disclosure">
+            <summary>
+              Installed plugins on {computer.name}{' '}
+              <span className="meta muted pack-license">
+                {count} instrument{count === 1 ? '' : 's'}
+              </span>
+            </summary>
+            {vendors.map((v) => (
+              <div key={v.name}>
+                <div className="label category">{v.name}</div>
+                <div className="list">
+                  {v.items.map((i) => (
+                    <LibraryItem
+                      key={`${i.entry.format}:${i.entry.uid}`}
+                      instrument={i.instrument}
+                      icon={Plug}
+                      title={i.entry.name}
+                      meta={formatName(i.entry.format)}
+                      current={instrumentKey(i.instrument) === currentKey}
+                      onPick={pick}
+                    />
+                  ))}
+                </div>
+              </div>
+            ))}
+          </details>
+        ))}
       <Palettes query={query} overlay={overlay} />
       {searching ? (
         <details className="disclosure" open>

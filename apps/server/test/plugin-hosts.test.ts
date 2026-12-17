@@ -152,9 +152,19 @@ describe('a plugin host linked here', () => {
     const found = installed.hosts[0];
     expect(found?.host.id).toBe(HOST);
     expect(found?.plugins).toHaveLength(1);
-    // every studio hears of it, and one arriving later too
-    const told = await until(() => studio.got('plugin-hosts').at(-1), 'plugin-hosts');
-    expect(told.hosts).toEqual([{ id: HOST, name: 'Plugin PC', platform: 'win32', windows: true, net: false }]);
+    // every studio hears of it, with what it has installed (for its pickers), and one arriving later too
+    const told = await until(() => {
+      const m = studio.got('plugin-hosts').at(-1);
+      return (m?.hosts as { plugins?: unknown[] }[] | undefined)?.[0]?.plugins?.length ? m : undefined;
+    }, 'plugin-hosts with its plugins');
+    expect(told.hosts).toMatchObject([{ id: HOST, name: 'Plugin PC', platform: 'win32', windows: true, net: false }]);
+    expect((told.hosts as { plugins: { name: string; uid: string }[] }[])[0]?.plugins).toEqual([
+      expect.objectContaining({
+        name: PLUGINS.plugins[0]?.name,
+        uid: PLUGINS.plugins[0]?.uid,
+        format: PLUGINS.plugins[0]?.format,
+      }),
+    ]);
     const later = connect({ role: 'editor', name: 'Phone' });
     expect((await until(() => later.got('plugin-hosts')[0], 'plugin-hosts')).hosts).toHaveLength(1);
   });

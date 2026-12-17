@@ -4195,6 +4195,433 @@ button.list-item {
   gap: 14px;
 }
 
+/* Settings' parts (settings-parts.tsx): a section under its heading, a heading's ⓘ and what it unfolds */
+.set-section {
+  gap: 8px;
+}
+
+.set-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 20px;
+}
+
+.btn.set-info {
+  width: 36px;
+  min-width: 0;
+  height: 32px;
+  margin: -6px 0;
+  padding: 0;
+  color: var(--text-3);
+}
+
+.btn.set-info svg {
+  width: 16px;
+  height: 16px;
+}
+
+.btn.set-info[aria-expanded="true"] {
+  background: var(--bg-4);
+  color: var(--accent);
+}
+
+.set-hint {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--bg-3);
+  color: var(--text-2);
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+
+.set-hint[hidden] {
+  display: none;
+}
+
+.set-explained {
+  gap: 4px;
+}
+
+.set-explained-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* a name and its picker (Output, Input): side by side, or the name over a picker as wide as a phone */
+.set-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.set-field .select {
+  min-width: 220px;
+}
+
+.device-name {
+  flex: 1 1 180px;
+  max-width: 260px;
+}
+
+/* readings, their names in a column (Audio's load) */
+.set-readings {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
+  gap: 4px 12px;
+}
+
+.set-readings .mono {
+  overflow-wrap: anywhere;
+}
+
+/* a long part folded into a row on a phone: its name, what's in it, a chevron */
+.set-fold {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-l);
+  background: var(--bg-3);
+}
+
+.set-fold-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 8px 12px 8px 14px;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.set-fold-head:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.set-fold-head > svg:not(.set-fold-chevron) {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--text-2);
+}
+
+.set-fold-words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.set-fold-title {
+  font-size: 15px;
+}
+
+.set-fold-summary {
+  color: var(--text-3);
+  font-size: 12.5px;
+}
+
+.set-fold-chevron {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--text-3);
+  transition: transform 0.15s;
+}
+
+.set-fold[data-open] .set-fold-chevron {
+  transform: rotate(180deg);
+}
+
+.set-fold-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 12px 14px 14px;
+  border-top: 1px solid var(--line);
+}
+
+.set-fold-body[hidden] {
+  display: none;
+}
+
+/* Storage › Kept on this device: what each song keeps, then the whole, in a table */
+.kept-table {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-1);
+}
+
+.kept-row {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 7px 10px;
+}
+
+.kept-row + .kept-row {
+  border-top: 1px solid var(--line);
+}
+
+.kept-row.sub {
+  padding-left: 22px;
+  color: var(--text-2);
+}
+
+.kept-row.total {
+  font-weight: 600;
+}
+
+.kept-song {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.kept-open {
+  margin-left: 8px;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-4);
+  color: var(--text-2);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.kept-size {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.kept-row.total .kept-size {
+  color: var(--text);
+}
+
+.kept-actions {
+  gap: 8px;
+}
+
+.kept .pack-remove {
+  padding: 10px 12px;
+  border: 1px solid var(--danger-line);
+  border-radius: var(--radius);
+  background: var(--bg-3);
+}
+
+/* ---------- a phone's Settings: a list of pages, each opening over it with a way back ---------- */
+
+.dialog header.with-back {
+  position: relative;
+  padding-left: 6px;
+}
+
+.dialog header.with-back h2 {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.btn.dialog-back {
+  gap: 2px;
+  padding: 0 10px 0 4px;
+  color: var(--accent);
+  font-size: 15px;
+}
+
+.btn.dialog-back svg {
+  width: 20px;
+  height: 20px;
+}
+
+/* (the narrowest phones: the arrow alone, so a long title keeps clear of it) */
+@media (max-width: 359px) {
+  .btn.dialog-back .dialog-back-word {
+    display: none;
+  }
+}
+
+.settings-list {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.settings-group-name {
+  margin: 0 0 6px 4px;
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.settings-rows {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-l);
+  background: var(--bg-3);
+  overflow: hidden;
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 12px 8px 14px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.settings-row + .settings-row {
+  border-top: 1px solid var(--line);
+}
+
+.settings-row:active {
+  background: var(--bg-4);
+}
+
+.settings-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.settings-row > svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--text-2);
+}
+
+.settings-row-words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.settings-row-name {
+  font-size: 15px;
+}
+
+.settings-row-summary {
+  color: var(--text-3);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.settings-row-summary.warn {
+  color: var(--warn);
+}
+
+.settings-row .settings-row-chevron {
+  width: 16px;
+  height: 16px;
+  color: var(--text-3);
+}
+
+/* a page: its sections a line apart, each name over its picker */
+.phone-settings .settings-page {
+  gap: 16px;
+}
+
+.phone-settings .set-section + .set-section {
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.phone-settings .set-fold-body .set-section + .set-section,
+.phone-settings .set-fold .set-section {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.phone-settings .set-field {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.phone-settings .set-field .select {
+  width: 100%;
+  min-width: 0;
+}
+
+.phone-settings .device-name {
+  flex-basis: 100%;
+  max-width: none;
+}
+
+/* the metronome's parts a line apart, as the other pages' sections are */
+.phone-settings .metro-settings {
+  gap: 16px;
+}
+
+.phone-settings .metro-settings > * + * {
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+/* View's groups, folded, one under another */
+.phone-settings .view-options {
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+.phone-settings .view-fold .set-fold-body {
+  padding: 6px 6px 8px;
+}
+
+/* the page slides in from the side it comes from */
+.phone-settings .settings-page.went-in {
+  animation: settings-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.phone-settings .settings-page.went-out {
+  animation: settings-out 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes settings-in {
+  from {
+    opacity: 0;
+    transform: translateX(16%);
+  }
+}
+
+@keyframes settings-out {
+  from {
+    opacity: 0;
+    transform: translateX(-16%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .phone-settings .settings-page.went-in,
+  .phone-settings .settings-page.went-out {
+    animation: none;
+  }
+}
+
 /* Settings › Other devices: the steps on the host, one at a time, then the address and its code */
 .other-devices p {
   margin: 0;
@@ -4411,45 +4838,14 @@ button.list-item {
   .dialog.songs {
     height: 92dvh;
   }
-  /* the tabs share the width, and keep their own where they need more: it scrolls then (a phone held
-     upright has them in two rows instead, below) */
+  /* the tabs share the width, and keep their own where they need more: it scrolls then (a phone has a
+     list of pages instead) */
   .settings-tabs .seg {
     flex: 1 0 auto;
   }
   .settings-tabs .btn {
     flex: 1 0 auto;
     padding: 0 5px;
-  }
-}
-
-/* a phone held upright: Settings' tabs in two rows of four, all in sight, one segment still (the lines
-   between them are its own, through the gaps); Other devices, the longest, takes two */
-[data-layout="phone-portrait"] .settings-tabs .seg {
-  display: grid;
-  flex: 1 1 auto;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 1px;
-  background: var(--line);
-}
-
-[data-layout="phone-portrait"] .settings-tabs .btn {
-  min-width: 0;
-  padding: 0 4px;
-}
-
-[data-layout="phone-portrait"] .settings-tabs .btn + .btn {
-  border-left: 0;
-}
-
-[data-layout="phone-portrait"] .settings-tabs .btn.wide {
-  grid-column: span 2;
-}
-
-/* (the narrowest phones: smaller words, so Metronome fits its quarter) */
-@media (max-width: 359px) {
-  [data-layout="phone-portrait"] .settings-tabs .btn {
-    padding: 0 2px;
-    font-size: 12px;
   }
 }
 
@@ -15989,4 +16385,9 @@ html:not([data-layout="desktop"]) .scan-tools {
 }
 .hosted-sounds select {
   max-width: 220px;
+}
+
+/* (a page sliding in doesn't scroll the sheet sideways) */
+.phone-settings .content {
+  overflow-x: hidden;
 }

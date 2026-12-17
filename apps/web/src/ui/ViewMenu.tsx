@@ -8,6 +8,7 @@ import { Eye } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { isPhone, useLayout } from '../app/layout.ts';
 import { type ShowKey, store, useApp } from '../app/store.ts';
+import { Fold, useFolded } from './settings-parts.tsx';
 import { hiddenParts, PANES, paneOn, showEverything, togglePane, viewGroups } from './view-options.ts';
 
 /** The options themselves: the panes, then each group's parts, then a way back to everything. */
@@ -15,6 +16,7 @@ export function ViewOptions() {
   const show = useApp((s) => s.show);
   const panes = useApp((s) => PANES.map(([p]) => paneOn(s, p)).join(','));
   const phone = isPhone(useLayout());
+  const folded = useFolded();
   const hidden = hiddenParts(show);
   const set = (key: ShowKey, on: boolean) => store.set({ show: { ...store.get().show, [key]: on } });
   const paneStates = panes.split(',');
@@ -30,17 +32,34 @@ export function ViewOptions() {
           </label>
         ))}
       </div>
-      {viewGroups(phone).map(([group, items]) => (
-        <div key={group} className="view-group">
-          <div className="label">{group}</div>
-          {items.map(([key, name]) => (
-            <label key={key} className="view-item">
-              <input type="checkbox" checked={show[key]} onChange={(e) => set(key, e.target.checked)} />
-              <span className="grow">{name}</span>
-            </label>
-          ))}
-        </div>
-      ))}
+      {viewGroups(phone).map(([group, items]) => {
+        const boxes = items.map(([key, name]) => (
+          <label key={key} className="view-item">
+            <input type="checkbox" checked={show[key]} onChange={(e) => set(key, e.target.checked)} />
+            <span className="grow">{name}</span>
+          </label>
+        ));
+        // a phone's Settings folds each group into a row that says how much of it shows
+        if (folded) {
+          const on = items.filter(([key]) => show[key]).length;
+          return (
+            <Fold
+              key={group}
+              title={group}
+              className="view-fold"
+              summary={on === items.length ? 'All shown' : on === 0 ? 'All hidden' : `${on} of ${items.length} shown`}
+            >
+              <div className="view-group">{boxes}</div>
+            </Fold>
+          );
+        }
+        return (
+          <div key={group} className="view-group">
+            <div className="label">{group}</div>
+            {boxes}
+          </div>
+        );
+      })}
       <div className="view-foot">
         <button
           type="button"

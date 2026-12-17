@@ -16,6 +16,7 @@ import {
   useMidiLearn,
 } from '../app/midi-learn.ts';
 import { useApp } from '../app/store.ts';
+import { Section } from './settings-parts.tsx';
 
 export function MidiControls() {
   useMidiLearn();
@@ -25,13 +26,11 @@ export function MidiControls() {
   const studio = studioMappings();
   const waiting = learningNow();
   return (
-    <section className="vstack midi-controls">
-      <div className="label">Controls</div>
-      <span className="muted">
-        A knob, fader or button on your controller can move a control: right-click the control (or hold a finger on it)
-        and choose Learn MIDI control, then move it. This song’s controls are kept with the song; the studio’s work in
-        every song, on this device.
-      </span>
+    <Section
+      label="Controls"
+      className="midi-controls"
+      hint="A knob, fader or button on your controller can move a control: right-click the control (or hold a finger on it) and choose Learn MIDI control, then move it. This song’s controls are kept with the song; the studio’s work in every song, on this device."
+    >
       <div className="hstack learn-studio">
         <select
           className="select"
@@ -58,7 +57,7 @@ export function MidiControls() {
           <MappingRow key={`studio${i}`} m={m} where="This device" name={controlName(project, m)} />
         ))}
       </div>
-    </section>
+    </Section>
   );
 }
 

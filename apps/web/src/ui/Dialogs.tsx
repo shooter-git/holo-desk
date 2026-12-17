@@ -1,12 +1,30 @@
 /**
- * Dialogs: songs (open, new, import, from a creation), settings (in tabs: this device, audio, MIDI, the
- * metronome, View, the agent), key commands.
+ * Dialogs: songs (open, new, import, from a creation), settings (in tabs, or a phone's list of pages:
+ * this device, audio, bounces, storage, MIDI, the metronome, View, plugins, other devices, the agent),
+ * key commands.
  */
 
 import type { EngineUpdate } from '@holo/engine/companion';
 import { netMidiLocal } from '@holo/host/words';
-import { AudioLines, Plus, Send, X } from 'lucide-react';
-import { type ReactNode, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  AudioLines,
+  ChevronLeft,
+  ChevronRight,
+  Disc3,
+  Eye,
+  Gauge,
+  HardDrive,
+  KeyboardMusic,
+  MessageSquareText,
+  Metronome,
+  MonitorSmartphone,
+  Plug,
+  Plus,
+  Send,
+  UserRound,
+  X,
+} from 'lucide-react';
+import { type ReactNode, type Ref, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import {
   enableMidi,
   ensureAudio,
@@ -17,18 +35,20 @@ import {
   setShareDevice,
   setStreamFrom,
 } from '../app/actions.ts';
+import { isOn, useAgent } from '../app/agent.ts';
 import { api, type Creation, type ProjectRow } from '../app/api.ts';
 import { clearHere, type KeptHere, keptHere, lastTend, storeState } from '../app/device-audio.ts';
 import { diskSize } from '../app/disk-size.ts';
 import { useHostDevices } from '../app/host-devices.ts';
 import { KEY_COMMANDS } from '../app/keys.ts';
+import { isPhone, useLayout } from '../app/layout.ts';
 import { device, renameDevice } from '../app/live.ts';
 import { songCreation } from '../app/songs.ts';
 import { openSettings, type SettingsTab, store, toast, useApp } from '../app/store.ts';
 import { useInstall, useVersion } from '../app/version.ts';
 import { type BounceAs, type BounceOn, bounceFormat } from '../audio/bounce-on.ts';
 import { companion, STUDIO_ENGINE } from '../audio/companion.ts';
-import { engine } from '../audio/engine.ts';
+import { engine, type LatencyMode } from '../audio/engine.ts';
 import type { RateChoice } from '../audio/engine-rate.ts';
 import { midi } from '../audio/midi.ts';
 import { isStreamChoice, type StreamChoice } from '../audio/stream-policy.ts';
@@ -40,7 +60,7 @@ import { engineUpdateWords } from './engine-update.ts';
 import { useFocusInside } from './focus-inside.ts';
 import { useFrame } from './frame.ts';
 import { HeavySongDialog } from './HeavySong.tsx';
-import { PluginsSettings } from './HostedPlugin.tsx';
+import { PluginsSettings, useHosted } from './HostedPlugin.tsx';
 import { LinkedMusic } from './LinkedMusic.tsx';
 import { LookPicker } from './LookPicker.tsx';
 import { MetronomeSettings } from './Metronome.tsx';
@@ -50,8 +70,10 @@ import { QrCode } from './QrCode.tsx';
 import { SendConflictDialog } from './SendConflict.tsx';
 import { ExportSheet, NewSongSheet, SongCommentsSheet, SongGroups, useSongBounces } from './Songs.tsx';
 import { StemsDialog } from './Stems.tsx';
-import { SETTINGS_TABS, tabForKey } from './settings-tabs.ts';
+import { Explained, Fold, Folded, PageLabel, Section, useFolded } from './settings-parts.tsx';
+import { pageName, SETTINGS_GROUPS, SETTINGS_TABS, tabForKey, tabOf } from './settings-tabs.ts';
 import { ViewOptions } from './ViewMenu.tsx';
+import { hiddenParts } from './view-options.ts';
 
 /** A dialog over the studio: the one the store names (`dialog`), or one a view opens itself with `onClose`. */
 export function Dialog({
@@ -63,6 +85,7 @@ export function Dialog({
   wide,
   tabs,
   page,
+  back,
   className,
   onClose = () => store.set({ dialog: null }),
 }: {
@@ -78,6 +101,8 @@ export function Dialog({
   tabs?: ReactNode;
   /** The tab shown: each starts at its top. */
   page?: string;
+  /** A way back before the title (a phone's Settings page, back to its list): what it's called, what it does. */
+  back?: { label: string; onBack: () => void; ref?: Ref<HTMLButtonElement> };
   className?: string;
   /** What closing it does (its X, Escape, a press outside it): by default, the store's dialog closes. */
   onClose?: () => void;
@@ -100,7 +125,19 @@ export function Dialog({
           onClose();
         }}
       >
-        <header inert={!!overlay}>
+        <header inert={!!overlay} className={back ? 'with-back' : undefined}>
+          {back && (
+            <button
+              ref={back.ref}
+              type="button"
+              className="btn ghost dialog-back"
+              aria-label={`Back to ${back.label}`}
+              onClick={back.onBack}
+            >
+              <ChevronLeft />
+              <span className="dialog-back-word">{back.label}</span>
+            </button>
+          )}
           <h2>{title}</h2>
           <span className="grow" />
           {actions}
@@ -254,31 +291,28 @@ function DspReadout() {
       );
   });
   return (
-    <div className="vstack" style={{ gap: 4 }}>
-      <div className="hstack">
-        <span className="label">DSP load</span>
-        <span ref={line} className="mono" />
+    <Section
+      label="Load"
+      aside={
         <button type="button" className="btn ghost" onClick={() => engine.resetLoad()}>
           Reset
         </button>
-      </div>
-      <div className="hstack">
+      }
+      hint="DSP is how much of each block's time the engine takes on this device's audio thread. The song itself plays a little ahead of the playhead on the other cores (Ahead: each thread's share), so only the master and what you play live are left to the audio thread. Above about 80% on either the sound can crackle: mute or remove heavy tracks, or choose Balanced or Safe. Bounces aren't affected."
+    >
+      <div className="set-readings">
+        <span className="label">DSP</span>
+        <span ref={line} className="mono" />
         <span className="label">Ahead</span>
         <span ref={ahead} className="mono" />
+        {streaming && (
+          <>
+            <span className="label">Storage</span>
+            <span ref={stored} className="mono" />
+          </>
+        )}
       </div>
-      {streaming && (
-        <div className="hstack">
-          <span className="label">Storage</span>
-          <span ref={stored} className="mono" />
-        </div>
-      )}
-      <span className="muted">
-        How much of each block's time the engine takes on this device's audio thread. The song itself plays a little
-        ahead of the playhead on the other cores (Ahead: each thread's share), so only the master and what you play live
-        are left to the audio thread. Above about 80% on either the sound can crackle: mute or remove heavy tracks, or
-        choose Balanced or Safe. Bounces aren't affected.
-      </span>
-    </div>
+    </Section>
   );
 }
 
@@ -346,44 +380,57 @@ function EngineLink() {
   const install = useInstall();
   const share = useApp((s) => s.shareDevice);
   const downloads = useEngineDownloads();
+  const folded = useFolded();
   const d = c.device;
   if (!d) {
-    const own = matchingDownload(downloads, thisDevice());
+    const target = thisDevice();
+    // a phone can't run one: its Settings leaves it out until one plays
+    if (folded && !target) return null;
+    const own = matchingDownload(downloads, target);
+    const get = own ? (
+      <>
+        <DownloadLink {...own} /> (built from this studio’s engine), or{' '}
+        <a href={ENGINE_DOWNLOADS} target="_blank" rel="noreferrer">
+          for another computer
+        </a>
+      </>
+    ) : (
+      <a href={ENGINE_DOWNLOADS} target="_blank" rel="noreferrer">
+        Get HO[LO] Engine
+      </a>
+    );
     return (
-      <div className="vstack" style={{ gap: 4 }}>
+      <Section
+        label="HO[LO] Engine"
+        hint={
+          <>
+            A small app for the computer you play on: it plays the studio with native audio and reads every USB MIDI
+            instrument itself, a few milliseconds from key to ear. Start it and the studio uses it; quit it and the
+            browser plays again. {get}
+          </>
+        }
+      >
         <div className="hstack" style={{ flexWrap: 'wrap' }}>
           <span className="status-dot" />
-          <span className="strong">HO[LO] Engine</span>
-          <span className="muted">isn’t running on this device</span>
+          <span className="muted">Isn’t running on this device</span>
           {!c.looking && (
             <button type="button" className="btn ghost" onClick={() => void companion.find(!share, true)}>
               Look for it
             </button>
           )}
         </div>
-        <span className="muted" style={{ fontSize: 11 }}>
-          {c.note ??
-            'A small app for the computer you play on: it plays the studio with native audio and reads every USB MIDI instrument itself, a few milliseconds from key to ear. Start it and the studio uses it; quit it and the browser plays again.'}{' '}
-          {own ? (
-            <>
-              <DownloadLink {...own} /> (built from this studio’s engine), or{' '}
-              <a href={ENGINE_DOWNLOADS} target="_blank" rel="noreferrer">
-                for another computer
-              </a>
-            </>
-          ) : (
-            <a href={ENGINE_DOWNLOADS} target="_blank" rel="noreferrer">
-              Get HO[LO] Engine
-            </a>
-          )}
-        </span>
-      </div>
+        {c.note && (
+          <span className="muted" style={{ fontSize: 11 }}>
+            {c.note}
+          </span>
+        )}
+      </Section>
     );
   }
   const ms = (frames: number) => ((frames / d.rate) * 1000).toFixed(1);
   const fix = c.matches === false ? matchingDownload(downloads, c.target) : null;
   return (
-    <div className="vstack" style={{ gap: 4 }}>
+    <Section label="HO[LO] Engine">
       {c.matches === false && (
         <span className="engine-stale" role="status">
           This HO[LO] Engine was built with another engine than this studio, so it may play the newest instruments
@@ -413,9 +460,8 @@ function EngineLink() {
       )}
       <div className="hstack" style={{ flexWrap: 'wrap' }}>
         <span className={`status-dot ${c.matches === false ? 'warn' : 'ok'}`} />
-        <span className="strong">HO[LO] Engine</span>
         <span className="muted">
-          plays this studio through {d.name}: {d.backend} {d.mode === 'exclusive' ? 'exclusive mode' : 'shared'},{' '}
+          Plays this studio through {d.name}: {d.backend} {d.mode === 'exclusive' ? 'exclusive mode' : 'shared'},{' '}
           {d.rate} Hz, {ms(d.period)} ms period{d.depth > 1 ? ` (${d.depth}× its shortest)` : ''}
         </span>
       </div>
@@ -441,7 +487,7 @@ function EngineLink() {
         </span>
       )}
       <EngineUpdateLine update={c.update} />
-    </div>
+    </Section>
   );
 }
 
@@ -461,19 +507,91 @@ function EngineUpdateLine({ update }: { update: EngineUpdate | null }) {
   );
 }
 
-/** Where this device's time from key to ear goes, live. A row starting with two spaces is a detail of the one above. */
-function LatencyReadout() {
-  const ref = useRef<HTMLUListElement>(null);
-  const shown = useRef('');
-  const last = useRef(0);
+/** The milliseconds plugins on the master hold the sound back (the limiter's look-ahead), when not bypassed. */
+function usePluginMs(): number {
   const lowLatency = useApp((s) => s.lowLatency);
   const project = useApp((s) => s.project);
-  // plugins on the master that hold the sound back (the limiter's look-ahead), when not bypassed
-  const pluginMs = lowLatency
+  return lowLatency
     ? 0
     : (project?.master.inserts
         .filter((p) => p.type === 'limiter' && !p.bypass)
         .reduce((a, p) => a + (p.params.lookahead ?? 3), 0) ?? 0);
+}
+
+/**
+ * Where this device's time from key to ear goes, now: the total (null before the studio starts) and
+ * the rows that say so. A row starting with two spaces is a detail of the one above.
+ */
+function latencyNow(pluginMs: number): { total: number | null; rows: string[] } {
+  const l = engine.latency();
+  if (!engine.ctx) return { total: null, rows: ['Start the studio to see the numbers.'] };
+  const native = l.companion;
+  if (native) {
+    const stats = companion.snapshot().stats;
+    const block = (128 / native.rate) * 1000;
+    const ahead = ((stats?.cushion ?? 0) / native.rate) * 1000;
+    const notes = stats?.notes;
+    const total = notes ? notes.median + pluginMs : block / 2 + ahead + l.output + pluginMs;
+    return {
+      total,
+      rows: [
+        `Key to ear ≈ ${total.toFixed(1)} ms${notes ? ' (measured, + about 1 ms of USB and the sound chip)' : ''}`,
+        `  device ${l.output.toFixed(1)} ms buffer (${native.backend} ${native.mode}) at ${native.rate} Hz`,
+        `  engine: rendered ${ahead.toFixed(1)} ms ahead of the device${stats?.underruns ? `, which ran short ${stats.underruns} time${stats.underruns === 1 ? '' : 's'}` : ''}${pluginMs ? ` + plugins ${pluginMs.toFixed(1)} ms` : ''}`,
+        notes
+          ? `  USB MIDI to the speakers ${notes.median.toFixed(1)} ms (worst ${notes.worst.toFixed(1)} ms, last ${notes.count} notes)`
+          : '  USB MIDI to the speakers: play a few notes to measure it',
+        '  live MIDI read natively by HO[LO] Engine',
+      ],
+    };
+  }
+  const out = l.base + l.output;
+  const block = (128 / l.sampleRate) * 1000;
+  const m = midi.handling();
+  const handling = m?.median ?? 0;
+  const total = handling + block / 2 + out + pluginMs;
+  // (a phone's browser stops a page's sound when something else takes it, and starts it again only from a tap)
+  const state = engine.ctx.state as string;
+  return {
+    total,
+    rows: [
+      ...(state !== 'running' ? [`The browser's audio is ${state}: press Play to start it again`] : []),
+      `Key to ear ≈ ${total.toFixed(1)} ms`,
+      `  output ${out.toFixed(1)} ms (browser ${l.base.toFixed(1)} + device ${l.output.toFixed(1)}) at ${l.sampleRate} Hz`,
+      `  engine ${(block / 2).toFixed(1)} ms on average (one ${block.toFixed(1)} ms block at most)${pluginMs ? ` + plugins ${pluginMs.toFixed(1)} ms` : ''}`,
+      m
+        ? `  USB MIDI to the engine ${m.median.toFixed(1)} ms (worst ${m.worst.toFixed(1)} ms, last ${m.count} notes)`
+        : '  USB MIDI to the engine: play a few notes to measure it',
+      `  live MIDI ${l.sharedMemory ? 'through shared memory' : 'through messages: open HO[LO] over HTTPS for shared memory'}`,
+    ],
+  };
+}
+
+/** A phone's folded Performance says the two numbers that matter: key to ear, and the audio thread's load. */
+function PerformanceSummary() {
+  const ref = useRef<HTMLSpanElement>(null);
+  const last = useRef(0);
+  const pluginMs = usePluginMs();
+  useFrame((now) => {
+    if (now - last.current < READOUT_MS) return;
+    last.current = now;
+    const { total } = latencyNow(pluginMs);
+    setText(
+      ref.current,
+      total === null
+        ? 'Key to ear, load, and a measurement'
+        : `Key to ear ≈ ${total.toFixed(1)} ms · DSP ${Math.round(engine.dsp().load * 100)}%`,
+    );
+  });
+  return <span ref={ref} />;
+}
+
+/** Where this device's time from key to ear goes, live. */
+function LatencyReadout() {
+  const ref = useRef<HTMLUListElement>(null);
+  const shown = useRef('');
+  const last = useRef(0);
+  const pluginMs = usePluginMs();
   const show = (rows: string[]) => {
     const el = ref.current;
     const text = rows.join('\n');
@@ -491,61 +609,21 @@ function LatencyReadout() {
   useFrame((now) => {
     if (now - last.current < READOUT_MS) return;
     last.current = now;
-    const l = engine.latency();
-    if (!engine.ctx) {
-      show(['Start the studio to see the numbers.']);
-      return;
-    }
-    const native = l.companion;
-    if (native) {
-      const stats = companion.snapshot().stats;
-      const block = (128 / native.rate) * 1000;
-      const ahead = ((stats?.cushion ?? 0) / native.rate) * 1000;
-      const notes = stats?.notes;
-      const total = notes ? notes.median + pluginMs : block / 2 + ahead + l.output + pluginMs;
-      const rows = [
-        `Key to ear ≈ ${total.toFixed(1)} ms${notes ? ' (measured, + about 1 ms of USB and the sound chip)' : ''}`,
-        `  device ${l.output.toFixed(1)} ms buffer (${native.backend} ${native.mode}) at ${native.rate} Hz`,
-        `  engine: rendered ${ahead.toFixed(1)} ms ahead of the device${stats?.underruns ? `, which ran short ${stats.underruns} time${stats.underruns === 1 ? '' : 's'}` : ''}${pluginMs ? ` + plugins ${pluginMs.toFixed(1)} ms` : ''}`,
-        notes
-          ? `  USB MIDI to the speakers ${notes.median.toFixed(1)} ms (worst ${notes.worst.toFixed(1)} ms, last ${notes.count} notes)`
-          : '  USB MIDI to the speakers: play a few notes to measure it',
-        '  live MIDI read natively by HO[LO] Engine',
-      ];
-      show(rows);
-      return;
-    }
-    const out = l.base + l.output;
-    const block = (128 / l.sampleRate) * 1000;
-    const m = midi.handling();
-    const handling = m?.median ?? 0;
-    const total = handling + block / 2 + out + pluginMs;
-    // (a phone's browser stops a page's sound when something else takes it, and starts it again only from a tap)
-    const state = engine.ctx.state as string;
-    const rows = [
-      ...(state !== 'running' ? [`The browser's audio is ${state}: press Play to start it again`] : []),
-      `Key to ear ≈ ${total.toFixed(1)} ms`,
-      `  output ${out.toFixed(1)} ms (browser ${l.base.toFixed(1)} + device ${l.output.toFixed(1)}) at ${l.sampleRate} Hz`,
-      `  engine ${(block / 2).toFixed(1)} ms on average (one ${block.toFixed(1)} ms block at most)${pluginMs ? ` + plugins ${pluginMs.toFixed(1)} ms` : ''}`,
-      m
-        ? `  USB MIDI to the engine ${m.median.toFixed(1)} ms (worst ${m.worst.toFixed(1)} ms, last ${m.count} notes)`
-        : '  USB MIDI to the engine: play a few notes to measure it',
-      `  live MIDI ${l.sharedMemory ? 'through shared memory' : 'through messages: open HO[LO] over HTTPS for shared memory'}`,
-    ];
-    show(rows);
+    show(latencyNow(pluginMs).rows);
   });
   return <ul ref={ref} className="mono latency-readout" />;
 }
 
 function platformTip(): string {
   const ua = navigator.userAgent;
+  // (an iPhone's says "like Mac OS X": asked first)
+  if (/iPhone|iPad|iPod|Android/.test(ua))
+    return 'Phones have the longest audio paths: use this one to play into the studio on a computer (Play → To the studio).';
   if (/Windows/.test(ua)) {
     return 'On Windows the sound device adds most of the delay. Wired headphones or a USB audio interface cut it (Bluetooth adds 100–250 ms). Firefox’s audio path on Windows is often shorter than Chrome’s: open HO[LO] in both and compare these numbers. In Windows sound settings, turn off audio enhancements and set the device to 48 kHz.';
   }
   if (/Mac OS X/.test(ua))
     return 'macOS has a short audio path. Wired headphones or an audio interface keep it that way; Bluetooth adds 100–250 ms.';
-  if (/Android/.test(ua))
-    return 'Phones have the longest audio paths: use this one to play into the studio on a computer (Play → To the studio).';
   if (/Linux/.test(ua))
     return 'On Linux, PipeWire with a small quantum (128 frames) is far quicker than PulseAudio; see docs/latency-and-devices.md.';
   return 'Wired headphones or an audio interface give the shortest path; Bluetooth adds 100–250 ms.';
@@ -574,13 +652,12 @@ function OutputPicker() {
     );
   if (!engine.canChooseOutput) return null;
   return (
-    <label className="hstack" style={{ flexWrap: 'wrap' }}>
+    <label className="set-field">
       <span className="muted">Output</span>
       <select
         className="select"
         value={chosen}
         aria-label="Sound output"
-        style={{ minWidth: 220 }}
         onChange={(e) => {
           const id = e.target.value;
           // a new device has its own delay: measure the round trip again
@@ -631,13 +708,12 @@ function InputPicker() {
     );
   if (!navigator.mediaDevices) return null;
   return (
-    <label className="hstack" style={{ flexWrap: 'wrap' }}>
+    <label className="set-field">
       <span className="muted">Input</span>
       <select
         className="select"
         value={chosen}
         aria-label="Audio input"
-        style={{ minWidth: 220 }}
         onChange={(e) => {
           const id = e.target.value;
           store.set({ inputDevice: id, roundTrip: null });
@@ -651,9 +727,6 @@ function InputPicker() {
           </option>
         ))}
       </select>
-      <span className="muted" style={{ fontSize: 11 }}>
-        For audio tracks. Plug the microphone or instrument into this device (an audio interface is best).
-      </span>
     </label>
   );
 }
@@ -662,24 +735,17 @@ function InputPicker() {
 function MonitoringSetting() {
   const auto = useApp((s) => s.autoMonitor);
   return (
-    <div className="vstack" style={{ gap: 4 }}>
-      <label className="hstack">
-        <input
-          type="checkbox"
-          checked={auto}
-          onChange={(e) => {
-            store.set({ autoMonitor: e.target.checked });
-            engine.setAutoMonitor(e.target.checked);
-          }}
-        />
-        Automatic input monitoring
-      </label>
-      <span className="muted" style={{ fontSize: 11 }}>
-        On an armed track with input monitoring on, you hear the input while the song is stopped or recording, and the
-        take when you play it back. Off, you hear the input whenever monitoring is on, to play along without recording.
-        Wear wired headphones: through Bluetooth, you hear yourself too late to sing or play along.
-      </span>
-    </div>
+    <label className="hstack">
+      <input
+        type="checkbox"
+        checked={auto}
+        onChange={(e) => {
+          store.set({ autoMonitor: e.target.checked });
+          engine.setAutoMonitor(e.target.checked);
+        }}
+      />
+      Automatic input monitoring
+    </label>
   );
 }
 
@@ -728,25 +794,67 @@ function KeptOnDevice() {
       setCount((n) => n + 1);
     }
   };
-  const songs = here?.songs.filter((x) => x.bytes > 0) ?? [];
-  const named = songs
-    .slice(0, 3)
-    .map((x) => (x.id === open ? `${titles.get(x.id) ?? 'this song'}, open` : (titles.get(x.id) ?? 'another song')));
+  // the songs keeping the most, the open one first among equals; the rest counted in one row
+  const songs = [...(here?.songs.filter((x) => x.bytes > 0) ?? [])].sort(
+    (a, b) => b.bytes - a.bytes || Number(b.id === open) - Number(a.id === open),
+  );
+  const shown = songs.length > 4 ? songs.slice(0, 3) : songs;
+  const rest = songs.slice(shown.length);
   return (
-    <>
-      <div className="label">Kept on this device</div>
+    <Section
+      label="Kept on this device"
+      className="kept"
+      hint="Recordings and instruments are kept here so songs open quickly. Only the songs in use keep them (the open one, those open in other tabs, the one before), one copy of each file, and the rest goes on its own."
+    >
+      <div className="kept-table" aria-busy={!here}>
+        {!here ? (
+          <div className="kept-row muted">Counting…</div>
+        ) : (
+          <>
+            <div className="kept-row">
+              <span className="grow">Song audio</span>
+              <span className="kept-size">{kept(here.songBytes)}</span>
+            </div>
+            {shown.map((x) => (
+              <div key={x.id} className="kept-row sub">
+                <span className="grow kept-song">
+                  {titles.get(x.id) ?? (x.id === open ? 'This song' : 'Another song')}
+                  {x.id === open && <span className="kept-open">open</span>}
+                </span>
+                <span className="kept-size">{kept(x.bytes)}</span>
+              </div>
+            ))}
+            {rest.length > 0 && (
+              <div className="kept-row sub">
+                <span className="grow muted">
+                  {rest.length} more song{rest.length === 1 ? '' : 's'}
+                </span>
+                <span className="kept-size">{kept(rest.reduce((a, x) => a + x.bytes, 0))}</span>
+              </div>
+            )}
+            {here.unsorted.count > 0 && (
+              <div className="kept-row">
+                <span className="grow">Older recordings</span>
+                <span className="kept-size">{kept(here.unsorted.bytes)}</span>
+              </div>
+            )}
+            {here.allBytes !== null && (
+              <div className="kept-row total">
+                <span className="grow">In all, instruments too</span>
+                <span className="kept-size">{kept(here.allBytes)}</span>
+              </div>
+            )}
+          </>
+        )}
+      </div>
       {!asking ? (
-        <div className="hstack" style={{ alignItems: 'baseline', flexWrap: 'wrap', gap: 8 }}>
-          <span className="kept-here">
-            {here
-              ? `${kept(here.songBytes)} of song audio${named.length ? ` (${named.join('; ')}${songs.length > 3 ? '…' : ''})` : ''}${here.unsorted.count ? ` · ${kept(here.unsorted.bytes)} of older recordings` : ''}${here.allBytes !== null ? ` · ${kept(here.allBytes)} in all, instruments too` : ''}`
-              : 'Counting…'}
-          </span>
-          <button type="button" className="btn ghost" disabled={!here} onClick={() => setAsking(true)}>
-            Clear
-          </button>
+        <div className="hstack kept-actions">
           <button type="button" className="btn ghost" aria-expanded={details} onClick={() => setDetails((d) => !d)}>
-            Details
+            {details ? 'Hide details' : 'Details'}
+          </button>
+          <span className="grow" />
+          <button type="button" className="btn" disabled={!here} onClick={() => setAsking(true)}>
+            Clear…
           </button>
         </div>
       ) : (
@@ -766,11 +874,7 @@ function KeptOnDevice() {
         </div>
       )}
       {details && here && <KeptDetails here={here} />}
-      <span className="muted">
-        Recordings and instruments are kept here so songs open quickly. Only the songs in use keep them (the open one,
-        those open in other tabs, the one before), one copy of each file, and the rest goes on its own.
-      </span>
-    </>
+    </Section>
   );
 }
 
@@ -802,8 +906,14 @@ function KeptDetails({ here }: { here: KeptHere }) {
 function RoundTrip() {
   const saved = useApp((s) => s.roundTrip);
   const [state, setState] = useState<string | null>(null);
+  const said =
+    state ??
+    (saved ? `Measured here: ${saved.toFixed(1)} ms round trip. Audio recordings are moved back by it.` : null);
   return (
-    <div className="vstack" style={{ gap: 4 }}>
+    <Explained
+      about="measuring with the microphone"
+      hint="Plays a few clicks and listens for them: the real time from the engine to the air and back, on this device. Audio recordings are moved back by it, so they land where you played them."
+    >
       <button
         type="button"
         className="btn"
@@ -836,13 +946,12 @@ function RoundTrip() {
       >
         Measure with the microphone
       </button>
-      <span className="muted" style={{ fontSize: 11 }}>
-        {state ??
-          (saved
-            ? `Measured here: ${saved.toFixed(1)} ms round trip. Audio recordings are moved back by it.`
-            : 'Plays a few clicks and listens for them: the real time from the engine to the air and back, on this device. Audio recordings are moved back by it, so they land where you played them.')}
-      </span>
-    </div>
+      {said && (
+        <span className="muted" role="status" style={{ fontSize: 11 }}>
+          {said}
+        </span>
+      )}
+    </Explained>
   );
 }
 
@@ -852,15 +961,17 @@ function GeneralSettings() {
   const connection = useApp((s) => s.connection);
   const peers = useApp((s) => s.peers);
   const deviceName = useApp((s) => s.deviceName);
+  const others = peers.filter((p) => p.name !== device());
   return (
     <>
-      <section className="vstack">
-        <div className="label">This device</div>
+      <Section
+        label="This device"
+        hint="The name other devices and the agent see for this one, and what its notes are called when it plays into another studio."
+      >
         {/* where there's no room beside the name (a phone), the connection goes under it, in one piece */}
         <div className="hstack" style={{ flexWrap: 'wrap' }}>
           <input
-            className="input"
-            style={{ flex: '1 1 180px', maxWidth: 260 }}
+            className="input device-name"
             placeholder={device()}
             defaultValue={deviceName}
             aria-label="This device's name"
@@ -880,22 +991,16 @@ function GeneralSettings() {
             </span>
           </span>
         </div>
-        {peers.filter((p) => p.name !== device()).length > 0 && (
+        {others.length > 0 && (
           <span className="muted">
             Also here:{' '}
-            {peers
-              .filter((p) => p.name !== device())
+            {others
               .map((p) => `${p.name} (${p.role === 'editor' ? 'studio' : p.role === 'agent' ? 'agent' : 'device'})`)
               .join(', ')}
           </span>
         )}
-        <span className="muted">
-          The name other devices and the agent see for this one, and what its notes are called when it plays into
-          another studio.
-        </span>
-      </section>
-      <section className="vstack">
-        <div className="label">Note names</div>
+      </Section>
+      <Section label="Note names">
         <div className="seg" style={{ alignSelf: 'flex-start' }}>
           {(['C3', 'C4'] as const).map((c) => (
             <button
@@ -912,12 +1017,17 @@ function GeneralSettings() {
             </button>
           ))}
         </div>
-      </section>
+      </Section>
     </>
   );
 }
 
-/** Settings › Audio: latency, HO[LO] Engine, the sound devices, and where the time from key to ear goes. */
+const LATENCY_CHOICES: readonly [LatencyMode, string][] = [
+  ['lowest', 'Lowest'],
+  ['balanced', 'Balanced'],
+  ['safe', 'Safe'],
+];
+
 const RATE_CHOICES: readonly [RateChoice, string][] = [
   ['auto', 'Automatic'],
   [44100, '44.1 kHz'],
@@ -938,140 +1048,164 @@ const BOUNCE_AS: readonly [BounceAs, string][] = [
 const STREAM_FROM: readonly [StreamChoice, string][] = [
   ['auto', 'Automatic'],
   ['memory', 'Memory'],
-  ['storage', 'This device’s storage'],
+  ['storage', 'Storage'],
 ];
 
+/** Settings › Audio: latency, the sample rate, the sound devices, HO[LO] Engine, and how it all performs. */
 function AudioSettings() {
   const mode = useApp((s) => s.latencyMode);
   const rate = useApp((s) => s.rateChoice);
-  const bounceOn = useApp((s) => s.bounceOn);
-  const bounceAs = bounceFormat(useApp((s) => s.bounceAs));
-  const streamFrom = useApp((s) => s.streamFrom);
   const lowLatency = useApp((s) => s.lowLatency);
+  const folded = useFolded();
   return (
-    <section className="vstack">
-      <div className="label">Latency</div>
-      <div className="hstack" style={{ flexWrap: 'wrap' }}>
-        <div className="seg">
-          {(
-            [
-              ['lowest', 'Lowest'],
-              ['balanced', 'Balanced'],
-              ['safe', 'Safe'],
-            ] as const
-          ).map(([m, label]) => (
+    <>
+      <Section
+        label="Latency"
+        hint={
+          <>
+            Lowest is best for playing live; if you hear crackles, try Balanced or Safe.
+            {folded &&
+              ' Low Latency Mode: plugins that hold the sound back (the master limiter’s look-ahead) don’t while it’s on. Bounces always use them in full.'}{' '}
+            {platformTip()}
+          </>
+        }
+      >
+        <div className="hstack" style={{ flexWrap: 'wrap' }}>
+          <div className="seg">
+            {LATENCY_CHOICES.map(([m, label]) => (
+              <button
+                key={m}
+                type="button"
+                className={`btn${mode === m ? ' on' : ''}`}
+                onClick={() => void setLatencyMode(m)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <label
+            className="hstack"
+            title="Plugins that hold the sound back (the master limiter's look-ahead) don't while this is on. Bounces always use them in full."
+          >
+            <input
+              type="checkbox"
+              checked={lowLatency}
+              onChange={(e) => {
+                store.set({ lowLatency: e.target.checked });
+                engine.setLowLatency(e.target.checked);
+              }}
+            />
+            Low Latency Mode
+          </label>
+        </div>
+      </Section>
+      <Section
+        label="Sample rate"
+        hint="Automatic is 44.1 kHz on a phone or tablet, where most instruments then load straight from their files, quicker and in less memory, and the sound device's own rate elsewhere. Changing it starts the audio again."
+      >
+        <div className="seg" style={{ alignSelf: 'flex-start' }}>
+          {RATE_CHOICES.map(([c, label]) => (
             <button
-              key={m}
+              key={c}
               type="button"
-              className={`btn${mode === m ? ' on' : ''}`}
-              onClick={() => void setLatencyMode(m)}
+              className={`btn${rate === c ? ' on' : ''}`}
+              onClick={() => void setRateChoice(c)}
             >
               {label}
             </button>
           ))}
         </div>
-        <label
-          className="hstack"
-          title="Plugins that hold the sound back (the master limiter's look-ahead) don't while this is on. Bounces always use them in full."
-        >
-          <input
-            type="checkbox"
-            checked={lowLatency}
-            onChange={(e) => {
-              store.set({ lowLatency: e.target.checked });
-              engine.setLowLatency(e.target.checked);
-            }}
-          />
-          Low Latency Mode
-        </label>
-      </div>
-      <div className="label">Sample rate</div>
-      <div className="seg" style={{ alignSelf: 'flex-start' }}>
-        {RATE_CHOICES.map(([c, label]) => (
-          <button
-            key={c}
-            type="button"
-            className={`btn${rate === c ? ' on' : ''}`}
-            onClick={() => void setRateChoice(c)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-      <span className="muted">
-        Automatic is 44.1 kHz on a phone or tablet, where most instruments then load straight from their files, quicker
-        and in less memory, and the sound device's own rate elsewhere. Changing it starts the audio again.
-      </span>
-      <div className="label">Bounce on</div>
-      <div className="seg" style={{ alignSelf: 'flex-start' }}>
-        {BOUNCE_CHOICES.map(([c, label]) => (
-          <button
-            key={c}
-            type="button"
-            className={`btn${(BOUNCE_CHOICES.some(([b]) => b === bounceOn) ? bounceOn : 'auto') === c ? ' on' : ''}`}
-            onClick={() => store.set({ bounceOn: c })}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-      <span className="muted">
-        A bounce made on the host is the same file, and this device loads nothing to make it. Automatic is the host on a
-        phone or tablet, where a big song's sounds are more than the browser holds, and this device elsewhere. When the
-        host can't take one, this device makes it.
-      </span>
-      <div className="label">Bounce as</div>
-      {/* biome-ignore lint/a11y/useSemanticElements: a pair of buttons, as the studio's other choices are */}
-      <div className="seg" role="group" aria-label="Bounce as" style={{ alignSelf: 'flex-start' }}>
-        {BOUNCE_AS.map(([c, label]) => (
-          <button
-            key={c}
-            type="button"
-            className={`btn${bounceAs === c ? ' on' : ''}`}
-            aria-pressed={bounceAs === c}
-            onClick={() => store.set({ bounceAs: c })}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-      <span className="muted">
-        Both are 24-bit and sound exactly the same: a FLAC holds the WAV's very samples in about half the room, a mostly
-        quiet stem in far less. Some programs read only WAV. Bounces from this device are made this way, and Export
-        stems starts with it.
-      </span>
-      <div className="label">Play recordings from</div>
-      <div className="seg" style={{ alignSelf: 'flex-start' }}>
-        {STREAM_FROM.map(([c, label]) => (
-          <button
-            key={c}
-            type="button"
-            className={`btn${(isStreamChoice(streamFrom) ? streamFrom : 'auto') === c ? ' on' : ''}`}
-            onClick={() => void setStreamFrom(c)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-      <span className="muted">
-        From this device's storage, a recording is read a little at a time as it plays instead of held whole, so a song
-        with many long takes needs far less memory. It sounds exactly the same; the first time a song is opened here its
-        recordings are written to the storage. It needs a browser that can, and HO[LO] Engine plays from memory.
-        Automatic is this device's storage on a phone or tablet, where memory is short, and memory elsewhere. Changing
-        it starts the audio again.
-      </span>
-      <KeptOnDevice />
+      </Section>
+      <Section
+        label="Input and output"
+        hint="The input is for audio tracks: plug the microphone or instrument into this device (an audio interface is best). With automatic input monitoring, on an armed track with input monitoring on, you hear the input while the song is stopped or recording, and the take when you play it back. Off, you hear the input whenever monitoring is on, to play along without recording. Wear wired headphones: through Bluetooth, you hear yourself too late to sing or play along."
+      >
+        <OutputPicker />
+        <InputPicker />
+        <MonitoringSetting />
+      </Section>
       <EngineLink />
-      <OutputPicker />
-      <InputPicker />
-      <MonitoringSetting />
-      <LatencyReadout />
-      <DspReadout />
-      <RoundTrip />
-      <span className="muted">
-        Lowest is best for playing live; if you hear crackles, try Balanced. {platformTip()}
-      </span>
-    </section>
+      <Fold icon={<Gauge />} title="Performance" summary={<PerformanceSummary />} className="performance">
+        <LatencyReadout />
+        <DspReadout />
+        <RoundTrip />
+      </Fold>
+    </>
+  );
+}
+
+/** Settings › Bounces (a part of Audio where there are tabs): where a bounce is made, and in what format. */
+function BounceSettings() {
+  const bounceOn = useApp((s) => s.bounceOn);
+  const bounceAs = bounceFormat(useApp((s) => s.bounceAs));
+  const on = BOUNCE_CHOICES.some(([b]) => b === bounceOn) ? bounceOn : 'auto';
+  return (
+    <>
+      <Section
+        label="Bounce on"
+        hint="A bounce made on the host is the same file, and this device loads nothing to make it. Automatic is the host on a phone or tablet, where a big song's sounds are more than the browser holds, and this device elsewhere. When the host can't take one, this device makes it."
+      >
+        <div className="seg" style={{ alignSelf: 'flex-start' }}>
+          {BOUNCE_CHOICES.map(([c, label]) => (
+            <button
+              key={c}
+              type="button"
+              className={`btn${on === c ? ' on' : ''}`}
+              onClick={() => store.set({ bounceOn: c })}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </Section>
+      <Section
+        label="Bounce as"
+        hint="Both are 24-bit and sound exactly the same: a FLAC holds the WAV's very samples in about half the room, a mostly quiet stem in far less. Some programs read only WAV. Bounces from this device are made this way, and Export stems starts with it."
+      >
+        {/* biome-ignore lint/a11y/useSemanticElements: a pair of buttons, as the studio's other choices are */}
+        <div className="seg" role="group" aria-label="Bounce as" style={{ alignSelf: 'flex-start' }}>
+          {BOUNCE_AS.map(([c, label]) => (
+            <button
+              key={c}
+              type="button"
+              className={`btn${bounceAs === c ? ' on' : ''}`}
+              aria-pressed={bounceAs === c}
+              onClick={() => store.set({ bounceAs: c })}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </Section>
+    </>
+  );
+}
+
+/** Settings › Storage (a part of Audio where there are tabs): where recordings play from, and what's kept here. */
+function StorageSettings() {
+  const streamFrom = useApp((s) => s.streamFrom);
+  const from = isStreamChoice(streamFrom) ? streamFrom : 'auto';
+  return (
+    <>
+      <Section
+        label="Play recordings from"
+        hint="From this device's storage, a recording is read a little at a time as it plays instead of held whole, so a song with many long takes needs far less memory. It sounds exactly the same; the first time a song is opened here its recordings are written to the storage. It needs a browser that can, and HO[LO] Engine plays from memory. Automatic is this device's storage on a phone or tablet, where memory is short, and memory elsewhere. Changing it starts the audio again."
+      >
+        <div className="seg" style={{ alignSelf: 'flex-start' }}>
+          {STREAM_FROM.map(([c, label]) => (
+            <button
+              key={c}
+              type="button"
+              className={`btn${from === c ? ' on' : ''}`}
+              onClick={() => void setStreamFrom(c)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </Section>
+      <KeptOnDevice />
+    </>
   );
 }
 
@@ -1088,19 +1222,55 @@ function MidiSettings() {
     }
   });
   useEffect(() => midi.onPorts(() => store.set({ midiPorts: midi.ports })), []);
+  const portsList =
+    status === 'on' ? (
+      <div className="list boxed">
+        {ports.length === 0 && (
+          <div className="list-item muted">No MIDI devices yet. Plug one in: it appears here straight away.</div>
+        )}
+        {ports.map((p) => (
+          <div key={p.id} className="list-item" style={{ cursor: 'default' }}>
+            <span
+              className="status-dot ok"
+              ref={(el) => {
+                if (el) lights.current.set(p.name, el);
+                else lights.current.delete(p.name);
+              }}
+            />
+            <span className="strong">{p.name}</span>
+            <span className="meta">
+              {p.source === 'device'
+                ? p.manufacturer || 'USB'
+                : p.source === 'typing'
+                  ? 'computer keyboard'
+                  : p.source === 'ai'
+                    ? 'the agent'
+                    : 'network'}
+            </span>
+          </div>
+        ))}
+      </div>
+    ) : null;
   return (
     <>
-      <section className="vstack">
-        <div className="label">MIDI devices</div>
+      <Section
+        label="MIDI devices"
+        hint={
+          <>
+            {status === 'unsupported' &&
+              'Use Chrome, Edge or Firefox on a computer or an Android phone. A keyboard on an iPhone or iPad reaches the studio over network MIDI (below, in the studio’s settings on a computer). '}
+            Live MIDI plays the armed tracks whose input matches; with none armed, the selected track. Set a track’s
+            input and channel in the Inspector.
+          </>
+        }
+      >
         {status === 'unsupported' && (
-          <div className="muted">
-            This browser has no MIDI (Safari, and every browser on an iPhone or iPad). Use Chrome, Edge or Firefox on a
-            computer or an Android phone. A keyboard on an iPhone or iPad reaches the studio over network MIDI (below,
-            in the studio’s settings on a computer).
-          </div>
+          <div className="muted">This browser has no MIDI (Safari, and every browser on an iPhone or iPad).</div>
         )}
         {status === 'denied' && (
-          <div className="muted">MIDI access was refused. Allow it in the browser’s site settings, then try again.</div>
+          <div className="engine-stale">
+            MIDI access was refused. Allow it in the browser’s site settings, then try again.
+          </div>
         )}
         {status === 'off' && (
           <button
@@ -1112,54 +1282,20 @@ function MidiSettings() {
             Turn on MIDI
           </button>
         )}
-        {status === 'on' && (
-          <div className="list boxed">
-            {ports.length === 0 && (
-              <div className="list-item muted">No MIDI devices yet. Plug one in: it appears here straight away.</div>
-            )}
-            {ports.map((p) => (
-              <div key={p.id} className="list-item" style={{ cursor: 'default' }}>
-                <span
-                  className="status-dot ok"
-                  ref={(el) => {
-                    if (el) lights.current.set(p.name, el);
-                    else lights.current.delete(p.name);
-                  }}
-                />
-                <span className="strong">{p.name}</span>
-                <span className="meta">
-                  {p.source === 'device'
-                    ? p.manufacturer || 'USB'
-                    : p.source === 'typing'
-                      ? 'computer keyboard'
-                      : p.source === 'ai'
-                        ? 'the agent'
-                        : 'network'}
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
-        <span className="muted">
-          Live MIDI plays the armed tracks whose input matches; with none armed, the selected track. Set a track’s input
-          and channel in the Inspector.
-        </span>
-      </section>
+        {portsList}
+      </Section>
       <MidiControls />
       <NetworkMidiPanel />
     </>
   );
 }
 
-/** The tabs that take two places where a phone held upright lays them out in rows: the longest name. */
-const WIDE_TABS = new Set<SettingsTab>(['devices']);
-
 /** The tabs under Settings' title: arrows, Home and End move between them, and the one chosen stays in sight. */
 function SettingsTabs({ tab, id }: { tab: SettingsTab; id: string }) {
   const strip = useRef<HTMLDivElement>(null);
   const buttons = useRef(new Map<SettingsTab, HTMLButtonElement>());
   useEffect(() => {
-    // where the strip scrolls sideways (a narrow phone), the chosen tab is scrolled to, as it opens and after
+    // where the strip scrolls sideways (a narrow window), the chosen tab is scrolled to, as it opens and after
     const s = strip.current;
     const b = buttons.current.get(tab);
     if (!s || !b) return;
@@ -1195,7 +1331,7 @@ function SettingsTabs({ tab, id }: { tab: SettingsTab; id: string }) {
             aria-selected={tab === t}
             aria-controls={tab === t ? `${id}-page` : undefined}
             tabIndex={tab === t ? 0 : -1}
-            className={`btn${tab === t ? ' on' : ''}${WIDE_TABS.has(t) ? ' wide' : ''}`}
+            className={`btn${tab === t ? ' on' : ''}`}
             onClick={() => store.set({ settingsTab: t })}
           >
             {label}
@@ -1206,37 +1342,204 @@ function SettingsTabs({ tab, id }: { tab: SettingsTab; id: string }) {
   );
 }
 
+/** A page of Settings. Where there are tabs, Audio's has Bounces and Storage under it. */
+function SettingsPage({ page }: { page: SettingsTab }) {
+  switch (page) {
+    case 'general':
+      return <GeneralSettings />;
+    case 'audio':
+      return <AudioSettings />;
+    case 'bounce':
+      return <BounceSettings />;
+    case 'storage':
+      return <StorageSettings />;
+    case 'midi':
+      return <MidiSettings />;
+    case 'metronome':
+      return (
+        <section className="vstack">
+          <PageLabel>Metronome</PageLabel>
+          <MetronomeSettings inSettings />
+        </section>
+      );
+    case 'view':
+      return <ViewOptions />;
+    case 'plugins':
+      return <PluginsSettings />;
+    case 'devices':
+      return (
+        <>
+          <OtherDevices />
+          <LinkedMusic />
+        </>
+      );
+    case 'agent':
+      return <AgentSettings />;
+  }
+}
+
 /** Settings, in tabs; it opens on the last one shown, or on the one it was opened for (openSettings). */
 function SettingsDialog() {
-  const tab = useApp((s) => s.settingsTab);
+  const page = useApp((s) => s.settingsTab);
+  const phone = isPhone(useLayout());
   const id = useId();
+  if (phone) return <PhoneSettings />;
+  const tab = tabOf(page);
   return (
     <Dialog title="Settings" className="settings" page={tab} tabs={<SettingsTabs tab={tab} id={id} />}>
       <div role="tabpanel" id={`${id}-page`} aria-labelledby={`${id}-${tab}`} className="vstack settings-page">
-        {tab === 'general' ? (
-          <GeneralSettings />
-        ) : tab === 'audio' ? (
-          <AudioSettings />
-        ) : tab === 'midi' ? (
-          <MidiSettings />
-        ) : tab === 'metronome' ? (
-          <section className="vstack">
-            <div className="label">Metronome</div>
-            <MetronomeSettings inSettings />
-          </section>
-        ) : tab === 'view' ? (
-          <ViewOptions />
-        ) : tab === 'plugins' ? (
-          <PluginsSettings />
-        ) : tab === 'devices' ? (
+        <SettingsPage page={tab} />
+        {tab === 'audio' && (
           <>
-            <OtherDevices />
-            <LinkedMusic />
+            <BounceSettings />
+            <StorageSettings />
           </>
-        ) : (
-          <AgentSettings />
         )}
       </div>
+    </Dialog>
+  );
+}
+
+const PAGE_ICONS: Record<SettingsTab, ReactNode> = {
+  general: <UserRound />,
+  view: <Eye />,
+  metronome: <Metronome />,
+  audio: <AudioLines />,
+  bounce: <Disc3 />,
+  storage: <HardDrive />,
+  midi: <KeyboardMusic />,
+  plugins: <Plug />,
+  devices: <MonitorSmartphone />,
+  agent: <MessageSquareText />,
+};
+
+/** What each page of a phone's Settings is set to, in a few words under its name (`warn`: something's wrong there). */
+function usePageSummaries(): Record<SettingsTab, { text: string; warn?: boolean }> {
+  const deviceName = useApp((s) => s.deviceName);
+  const middleC = useApp((s) => s.middleC);
+  const hidden = useApp((s) => hiddenParts(s.show));
+  const metronome = useApp((s) => s.metronome);
+  const countIn = useApp((s) => s.countIn);
+  const mode = useApp((s) => s.latencyMode);
+  const rate = useApp((s) => s.rateChoice);
+  const bounceOn = useApp((s) => s.bounceOn);
+  const bounceAs = bounceFormat(useApp((s) => s.bounceAs));
+  const streamFrom = useApp((s) => s.streamFrom);
+  const midiStatus = useApp((s) => s.midiStatus);
+  const midiDevices = useApp((s) => s.midiPorts.filter((p) => p.source === 'device' || p.source === 'remote').length);
+  const native = useSyncExternalStore(companion.subscribe, companion.snapshot);
+  const hosted = useHosted();
+  const agentOn = useAgent((a) => (a.info ? isOn(a) : null));
+  const words = <T,>(choices: readonly (readonly [T, string])[], value: unknown, fallback: string) =>
+    choices.find(([c]) => c === value)?.[1] ?? fallback;
+  const from = isStreamChoice(streamFrom) ? streamFrom : 'auto';
+  return {
+    general: { text: `${deviceName || device()} · Middle C is ${middleC}` },
+    view: { text: hidden ? `${hidden} part${hidden === 1 ? '' : 's'} hidden` : 'Everything shown' },
+    metronome: {
+      text: `${metronome ? 'On' : 'Off'} · ${countIn ? `${countIn}-bar count-in` : 'no count-in'}`,
+    },
+    audio: {
+      text: `${words(LATENCY_CHOICES, mode, 'Lowest')} latency · ${rate === 'auto' ? 'automatic rate' : words(RATE_CHOICES, rate, '')}${native.device ? ' · HO[LO] Engine' : ''}`,
+    },
+    bounce: {
+      text: `${words(BOUNCE_CHOICES, bounceOn, 'Automatic')} · ${bounceAs === 'flac' ? 'FLAC' : 'WAV'}`,
+    },
+    storage: {
+      text:
+        from === 'auto'
+          ? 'Recordings: automatic'
+          : from === 'memory'
+            ? 'Recordings from memory'
+            : 'Recordings from storage',
+    },
+    midi:
+      midiStatus === 'unsupported'
+        ? { text: 'Not in this browser' }
+        : midiStatus === 'denied'
+          ? { text: 'Access refused', warn: true }
+          : midiStatus === 'on'
+            ? { text: midiDevices ? `${midiDevices} device${midiDevices === 1 ? '' : 's'}` : 'No devices yet' }
+            : { text: 'Off' },
+    plugins: {
+      text: hosted.host
+        ? `${hosted.catalog.length} on ${hosted.host.name}`
+        : native.version
+          ? 'This HO[LO] Engine is too old'
+          : 'Through HO[LO] Engine',
+    },
+    devices: { text: 'Tailscale, linked music' },
+    agent: { text: agentOn === null ? '' : agentOn ? 'On' : 'Off' },
+  };
+}
+
+/** A phone's Settings: a list of the pages in groups, each saying what it's set to; one opens over it, with a way back. */
+function PhoneSettings() {
+  const page = useApp((s) => s.settingsTab);
+  const list = useApp((s) => s.settingsList);
+  const summaries = usePageSummaries();
+  const back = useRef<HTMLButtonElement>(null);
+  const rows = useRef(new Map<SettingsTab, HTMLButtonElement>());
+  // which way the last move went: the page slides in from the side it comes from, and the keyboard follows
+  const [went, setWent] = useState<'in' | 'out' | null>(null);
+  useEffect(() => {
+    if (went === 'in') back.current?.focus({ preventScroll: true });
+    else if (went === 'out') rows.current.get(page)?.focus({ preventScroll: true });
+  }, [went, page]);
+  const open = (p: SettingsTab) => {
+    setWent('in');
+    store.set({ settingsTab: p, settingsList: false });
+  };
+  const leave = () => {
+    setWent('out');
+    store.set({ settingsList: true });
+  };
+  return (
+    <Dialog
+      title={list ? 'Settings' : pageName(page)}
+      className="settings phone-settings"
+      page={list ? 'list' : page}
+      back={list ? undefined : { label: 'Settings', onBack: leave, ref: back }}
+    >
+      <Folded.Provider value>
+        <div className={`vstack settings-page${went ? ` went-${went}` : ''}`}>
+          {list ? (
+            <nav className="settings-list" aria-label="Settings">
+              {SETTINGS_GROUPS.map(([group, pages]) => (
+                <div key={group || 'first'} className="settings-group">
+                  {group && <div className="settings-group-name">{group}</div>}
+                  <div className="settings-rows">
+                    {pages.map(([p, name]) => {
+                      const s = summaries[p];
+                      return (
+                        <button
+                          key={p}
+                          ref={(el) => {
+                            if (el) rows.current.set(p, el);
+                            else rows.current.delete(p);
+                          }}
+                          type="button"
+                          className="settings-row"
+                          onClick={() => open(p)}
+                        >
+                          {PAGE_ICONS[p]}
+                          <span className="settings-row-words">
+                            <span className="settings-row-name">{name}</span>
+                            {s.text && <span className={`settings-row-summary${s.warn ? ' warn' : ''}`}>{s.text}</span>}
+                          </span>
+                          <ChevronRight className="settings-row-chevron" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </nav>
+          ) : (
+            <SettingsPage page={page} />
+          )}
+        </div>
+      </Folded.Provider>
     </Dialog>
   );
 }
@@ -1297,23 +1600,23 @@ function NetworkMidiPanel() {
   if (!status) return null;
   const local = status.reach === '127.0.0.1';
   return (
-    <section className="vstack">
-      <div className="label">Network MIDI (iPhone, iPad, Mac)</div>
+    <Section
+      label="Network MIDI (iPhone, iPad, Mac)"
+      hint={
+        status.on
+          ? 'On the iPhone, plug the keyboard in and connect a network session to that address in a MIDI app (midimittr, for one); on a Mac, Audio MIDI Setup → Network.'
+          : 'An iPhone or iPad can’t give a browser its USB MIDI, but it can send it over the network: set HOLO_NETWORK_MIDI=on on the host (Docker has it on).'
+      }
+    >
       {!status.on ? (
-        <span className="muted">
-          {status.error
-            ? `It couldn’t start on the host: ${status.error}`
-            : 'Off. An iPhone or iPad can’t give a browser its USB MIDI, but it can send it over the network: set HOLO_NETWORK_MIDI=on on the host (Docker has it on).'}
-        </span>
+        <span className="muted">{status.error ? `It couldn’t start on the host: ${status.error}` : 'Off.'}</span>
       ) : (
         <>
           <span className="muted">
             HO[LO] is a network MIDI session on port {status.port}.{' '}
             {local
               ? netMidiLocal(install)
-              : `Reachable at ${!status.reach || status.reach === '0.0.0.0' ? 'this machine’s network addresses' : status.reach}, port ${status.port}.`}{' '}
-            On the iPhone, plug the keyboard in and connect a network session to that address in a MIDI app (midimittr,
-            for one); on a Mac, Audio MIDI Setup → Network.
+              : `Reachable at ${!status.reach || status.reach === '0.0.0.0' ? 'this machine’s network addresses' : status.reach}, port ${status.port}.`}
           </span>
           <div className="list boxed">
             {status.sessions.length === 0 && <div className="list-item muted">No device connected.</div>}
@@ -1327,7 +1630,7 @@ function NetworkMidiPanel() {
           </div>
         </>
       )}
-    </section>
+    </Section>
   );
 }
 

@@ -38,6 +38,8 @@ export function MetronomeSettings({ inSettings = false }: { inSettings?: boolean
   const level = useApp((s) => s.metronomeLevel);
   const countIn = useApp((s) => s.countIn);
   const volume = Math.round(level * 100);
+  // in Settings, each part under a heading as the other pages' are; in the button's menu, quieter
+  const heading = inSettings ? 'label' : 'muted';
   const slider = useRef<HTMLInputElement>(null);
   useEffect(() => {
     // React's onChange is every step of a drag; the element's own change is the slider let go (or a key's
@@ -89,7 +91,7 @@ export function MetronomeSettings({ inSettings = false }: { inSettings?: boolean
         </label>
       )}
       <div className="vstack">
-        <span className="muted">Sound</span>
+        <span className={heading}>Sound</span>
         <div className="seg" role="radiogroup" aria-label="Metronome sound">
           {SOUNDS.map(([s, name]) => (
             // biome-ignore lint/a11y/useSemanticElements: the studio's segmented buttons, as a radio group
@@ -118,7 +120,7 @@ export function MetronomeSettings({ inSettings = false }: { inSettings?: boolean
       </div>
       <label className="vstack">
         <span className="hstack">
-          <span className="muted grow">Volume</span>
+          <span className={`${heading} grow`}>Volume</span>
           <span className="mono">{volume}%</span>
         </span>
         <input
@@ -133,7 +135,7 @@ export function MetronomeSettings({ inSettings = false }: { inSettings?: boolean
         />
       </label>
       <div className="vstack">
-        <span className="muted">Count-in when recording</span>
+        <span className={heading}>Count-in when recording</span>
         <div className="seg" role="radiogroup" aria-label="Count-in when recording">
           {COUNT_IN.map(([bars, name]) => (
             // biome-ignore lint/a11y/useSemanticElements: the studio's segmented buttons, as a radio group

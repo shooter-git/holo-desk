@@ -75,6 +75,7 @@ import {
   toChoose,
 } from './harness-row.ts';
 import { brief, usageView } from './harness-usage.ts';
+import { PageLabel } from './settings-parts.tsx';
 import { VoiceSettings } from './VoiceSettings.tsx';
 
 /**
@@ -191,7 +192,7 @@ export function AgentSettings() {
 
   return (
     <section className="vstack agent-settings">
-      <div className="label">Agent</div>
+      <PageLabel>Agent</PageLabel>
       <div className="hstack" style={{ flexWrap: 'wrap', gap: 10 }}>
         <div className="seg">
           <button type="button" className={`btn${!on && !starting ? ' on' : ''}`} disabled={busy} onClick={turnOff}>

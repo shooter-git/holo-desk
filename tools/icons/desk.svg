@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>HO[LO] Desk</title>
+  <!-- HO[LO] Desk: the studio's icon (favicon, Home Screen, the installers' Desk entries).
+       The [ ] of HO[LO] holding three lit notes. node tools/icons.mjs draws it at every size. -->
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="38%" r="75%">
+      <stop offset="0" stop-color="#20252d" />
+      <stop offset="1" stop-color="#0b0d10" />
+    </radialGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="14" result="b" />
+      <feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge>
+    </filter>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)" />
+  <g fill="#d9dee6">
+    <path d="M118 120h82v34h-46v204h46v34h-82z" />
+    <path d="M394 120h-82v34h46v204h-46v34h82z" />
+  </g>
+  <g filter="url(#glow)">
+    <rect x="186" y="186" width="96" height="30" rx="15" fill="#5cb8ff" />
+    <rect x="230" y="241" width="96" height="30" rx="15" fill="#3ed6c6" />
+    <rect x="186" y="296" width="70" height="30" rx="15" fill="#f6c453" />
+  </g>
+</svg>

@@ -31,6 +31,7 @@ import {
   type LinuxPlaces,
   linkCommand,
   pathLines,
+  refreshPngIcons,
   removeFromShellPath,
   type Systemctl,
   unitText,
@@ -138,10 +139,36 @@ describe.skipIf(win)('the apps menu', () => {
     expect(desk).toContain(`Exec="${home}/bin/holo" host open`);
     mkdirSync(join(home, 'engine'), { recursive: true });
     writeFileSync(join(home, 'engine', 'holo-engine'), '');
-    writeEntries(home, `${home}/holo.png`, p);
+    writeEntries(home, `${home}/holo.png`, p, `${home}/holo-engine.png`);
     const engine = readFileSync(join(p.applications, 'holo-engine.desktop'), 'utf8');
     expect(engine).toContain('Terminal=true');
-    expect(engine).toContain(`Icon=${home}/holo.png`);
+    expect(engine).toContain(`Icon=${home}/holo-engine.png`);
+    expect(readFileSync(join(p.applications, 'holo-desk.desktop'), 'utf8')).toContain(`Icon=${home}/holo.png`);
+  });
+
+  it('moves an install made before HO[LO] Engine had its own icon onto it, at the next start', () => {
+    const root = tempDir('holo-linux-icons-');
+    const home = join(root, 'Jane Doe', 'holo');
+    const p = places(root);
+    const icons = join(layout(home).version('1.0.0'), 'apps', 'web', 'dist', 'icons');
+    mkdirSync(join(home, 'engine'), { recursive: true });
+    writeFileSync(join(home, 'engine', 'holo-engine'), '');
+    // not installed (no holo.png): nothing is written
+    mkdirSync(icons, { recursive: true });
+    writeFileSync(join(icons, 'icon-512.png'), 'desk');
+    writeFileSync(join(icons, 'engine-512.png'), 'engine');
+    refreshPngIcons(home, '1.0.0', p);
+    expect(existsSync(join(home, 'holo-engine.png'))).toBe(false);
+    // installed by a copy whose Engine entry had the Desk's icon
+    writeFileSync(join(home, 'holo.png'), 'old desk');
+    writeEntries(home, `${home}/holo.png`, p);
+    refreshPngIcons(home, '1.0.0', p);
+    expect(readFileSync(join(home, 'holo.png'), 'utf8')).toBe('desk');
+    expect(readFileSync(join(home, 'holo-engine.png'), 'utf8')).toBe('engine');
+    const engine = readFileSync(join(p.applications, 'holo-engine.desktop'), 'utf8');
+    expect(engine).toContain(`Icon=${home}/holo-engine.png\n`);
+    expect(engine).not.toContain('holo.png');
+    expect(readFileSync(join(p.applications, 'holo-desk.desktop'), 'utf8')).toContain(`Icon=${home}/holo.png\n`);
   });
 
   it('opens the studio in an app window where a Chromium browser is', () => {
@@ -251,6 +278,7 @@ describe.skipIf(win)('installed and taken off again on Linux', () => {
     const v = layout(home).version('0.13.0');
     mkdirSync(join(v, 'apps', 'web', 'dist', 'icons'), { recursive: true });
     writeFileSync(join(v, 'apps', 'web', 'dist', 'icons', 'icon-512.png'), 'png');
+    writeFileSync(join(v, 'apps', 'web', 'dist', 'icons', 'engine-512.png'), 'engine png');
     return { root, home, p: places(root) };
   }
 
@@ -281,6 +309,8 @@ describe.skipIf(win)('installed and taken off again on Linux', () => {
     expect(readFileSync(placed).equals(engine)).toBe(true);
     expect(statSync(placed).mode & 0o111).not.toBe(0);
     expect(existsSync(join(home, 'holo.png'))).toBe(true);
+    expect(readFileSync(join(home, 'holo-engine.png'), 'utf8')).toBe('engine png');
+    expect(readFileSync(join(p.applications, 'holo-engine.desktop'), 'utf8')).toContain(`${home}/holo-engine.png`);
     expect(lines.join('\n')).toContain('Open it from your apps: HO[LO] Desk');
     // a song, a conversation's workspace, the agent's API keys (one on its way too) and HO[LO] Engine's
     // unpacked module, then uninstalled: the keys go with it, the songs stay

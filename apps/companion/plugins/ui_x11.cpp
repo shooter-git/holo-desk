@@ -15,11 +15,13 @@
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <vector>
 
 #include "common.h"
+#include "engine_icon.h"
 #include "ui.h"
 
 namespace holo {
@@ -160,6 +162,7 @@ class XWindow final : public Window {
     X.XSelectInput(display, win, StructureNotifyMask | ExposureMask | FocusChangeMask);
     X.XSetWMProtocols(display, win, &wmDelete, 1);
     setTitle(title);
+    setIcon();
     if (composite) X.XCompositeRedirectWindow(display, win, 0 /* CompositeRedirectAutomatic */);
     windows[win] = this;
     X.XFlush(display);
@@ -229,6 +232,12 @@ class XWindow final : public Window {
   void setPinned(bool on) override {
     netWmState(on, "_NET_WM_STATE_ABOVE");
     X.XFlush(display);
+  }
+  // HO[LO] Engine's icon, for the taskbar and the title bar (format 32 is a long per value, on 64 bits too)
+  void setIcon() {
+    static const std::vector<unsigned long> icon(std::begin(ENGINE_ICON), std::end(ENGINE_ICON));
+    X.XChangeProperty(display, win, X.XInternAtom(display, "_NET_WM_ICON", False), XA_CARDINAL, 32, PropModeReplace,
+                      (const unsigned char *)icon.data(), (int)icon.size());
   }
   void setTitle(const std::string &title) override {
     X.XStoreName(display, win, title.c_str());

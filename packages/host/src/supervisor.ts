@@ -28,6 +28,8 @@ import { fork } from 'node:child_process';
 import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { type Command, controlPath, type HostFile, listen, newToken, readHostFile } from './control.ts';
+import { refreshIcon } from './install/common.ts';
+import { refreshPngIcons } from './install/linux.ts';
 import { refreshUninstallEntry } from './install/windows.ts';
 import { type ChildLike, DELAYS, type Delays, Keeper, type KeeperStatus } from './keeper.ts';
 import { launchOf } from './launch.ts';
@@ -451,6 +453,13 @@ export async function runSupervisor(o: SupervisorOptions): Promise<number> {
   run(pointer);
   // Settings > Apps' entry is the copy running (its version, put back too, and its commands): when it's this copy's
   if (platform === 'win32') refreshUninstallEntry(o.home, pointer.version);
+  // and the menu's icons (the Start menu's, the apps menu's): an install keeps the ones it was given otherwise
+  try {
+    if (platform === 'win32') refreshIcon(o.home, pointer.version);
+    else if (platform === 'linux') refreshPngIcons(o.home, pointer.version);
+  } catch {
+    // the ones it has stay: tried again at the next start
+  }
 
   const trial = readPointer(L.trial);
   if (trial && trial.version !== pointer.version) {

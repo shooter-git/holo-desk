@@ -197,6 +197,11 @@ export function writeIcon(home: string, version: string): string | null {
   return file;
 }
 
+/** holo.ico kept to the copy that runs (a copy installed before it changed): only where it's installed. */
+export function refreshIcon(home: string, version: string): void {
+  if (existsSync(join(home, 'holo.ico'))) writeIcon(home, version);
+}
+
 /** How much room a folder takes (bytes), roughly: what the list of installed apps shows. */
 export function folderSize(dir: string): number {
   let total = 0;

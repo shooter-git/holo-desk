@@ -150,9 +150,10 @@ function systemOf(platform: NodeJS.Platform, o: { names?: WindowsNames; places?:
   return {
     steps: (home, version) => {
       const icon = writePngIcon(home, version);
+      const engineIcon = writePngIcon(home, version, 'engine') ?? icon;
       return [
         ['Starting when you sign in', () => registerUnit(home, places, run)],
-        ['The apps menu', () => void writeEntries(home, icon, places)],
+        ['The apps menu', () => void writeEntries(home, icon, places, engineIcon)],
         ['The holo command', () => linkCommand(home, places)],
         ['The holo command in new terminals', () => void addToShellPath(places)],
       ];
@@ -366,6 +367,7 @@ const OWN = new Set([
   'holo.env',
   'holo.ico',
   'holo.png',
+  'holo-engine.png',
 ]);
 export const holoOwn = (name: string) => OWN.has(name) || /\.\d+\.tmp$/.test(name);
 

@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>HO[LO] Engine</title>
+  <!-- HO[LO] Engine and its plugin helper: their icon (the Engine's program, its menu entry, plugin windows).
+       The [ ] of HO[LO] holding a level meter. node tools/icons.mjs draws it at every size. -->
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="38%" r="75%">
+      <stop offset="0" stop-color="#20252d" />
+      <stop offset="1" stop-color="#0b0d10" />
+    </radialGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="14" result="b" />
+      <feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge>
+    </filter>
+    <filter id="soft" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="6" result="b" />
+      <feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge>
+    </filter>
+    <linearGradient id="level" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#3ed6c6" />
+      <stop offset="1" stop-color="#5cb8ff" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)" />
+  <g fill="#d9dee6">
+    <path d="M118 120h82v34h-46v204h46v34h-82z" />
+    <path d="M394 120h-82v34h46v204h-46v34h82z" />
+  </g>
+  <g filter="url(#glow)" fill="url(#level)">
+    <rect x="194" y="262" width="22" height="86" rx="6" />
+    <rect x="228" y="196" width="22" height="152" rx="6" />
+    <rect x="262" y="226" width="22" height="122" rx="6" />
+    <rect x="296" y="170" width="22" height="178" rx="6" />
+  </g>
+  <rect x="296" y="170" width="22" height="22" rx="6" fill="#f6c453" filter="url(#soft)" />
+</svg>

@@ -67,6 +67,7 @@ const SLOT_NAMES: Record<string, string> = {
   expander: 'Expander',
   punchcomp: 'Punch',
   colorbox: 'Color Box',
+  wrecker: 'Wrecker',
   saturator: 'Saturate',
   replacer: 'Replacer',
   pitch: 'Pitch',

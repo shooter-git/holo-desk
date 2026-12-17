@@ -70,7 +70,8 @@ describe('HO[LO] Engine starting when you sign in', () => {
     const home = temp();
     const places = signInPlaces('linux', { XDG_CONFIG_HOME: join(home, "it's config") }, home);
     // a stand-in Engine: says what it was given, one argument a line
-    const exe = join(home, 'an "engine" here');
+    // (quotes where a file's name may have them: not on Windows)
+    const exe = join(home, process.platform === 'win32' ? "an engine's here" : 'an "engine" here');
     writeFileSync(exe, '#!/bin/sh\nfor a in "$@"; do printf "%s\\n" "$a"; done\n');
     spawnSync('chmod', ['755', exe]);
     const said = startAtSignIn(exe, ARGS, { platform: 'linux', places, start: false });

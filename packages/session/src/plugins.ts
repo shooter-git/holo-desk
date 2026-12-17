@@ -1348,6 +1348,44 @@ export const PLUGINS: PluginDef[] = [
     ],
   },
   {
+    type: 'wrecker',
+    name: 'Level Wrecker',
+    kind: 'audio',
+    category: 'Dynamics',
+    description:
+      "An old PA preamp's automatic level control pushed far past sense: every hit slammed down at once, the room and the tails riding up in the gaps, and the tubes after it breaking up. Crush is how hard it levels, Distortion how hard the tubes are driven. Deluxe adds Darkness, Release (fast pumps, slow breathes), Mix (in parallel) and Character (Tube, Wreck, Broken).",
+    params: [
+      choice('mode', 'Mode', ['Simple', 'Deluxe']),
+      { id: 'crush', name: 'Crush', min: 0, max: 10, default: 5 },
+      { id: 'distortion', name: 'Distortion', min: 0, max: 10, default: 3 },
+      db('output', 'Output', -24, 12, 0),
+      { id: 'darkness', name: 'Darkness', min: 0, max: 10, default: 0 },
+      ms('release', 'Release', 15, 1500, 120),
+      pct('mix', 'Mix', 100),
+      choice('character', 'Character', ['Tube', 'Wreck', 'Broken'], 1),
+    ],
+    presets: [
+      {
+        name: 'Drum Room Crush',
+        params: { mode: 1, crush: 9, distortion: 4, darkness: 3, release: 90, mix: 100, character: 1, output: -2 },
+      },
+      {
+        name: 'Gritty Vocal',
+        params: { mode: 1, crush: 6, distortion: 5, darkness: 2, release: 220, mix: 100, character: 0, output: 0 },
+      },
+      {
+        name: 'Bass Grind',
+        params: { mode: 1, crush: 5, distortion: 6, darkness: 5, release: 300, mix: 100, character: 0, output: -1 },
+      },
+      {
+        name: 'Parallel Drum Bus',
+        params: { mode: 1, crush: 10, distortion: 6, darkness: 4, release: 60, mix: 35, character: 2, output: 0 },
+      },
+      { name: 'Simple Smash', params: { mode: 0, crush: 7, distortion: 4, output: 0 } },
+    ],
+    scope: true,
+  },
+  {
     type: 'limiter',
     name: 'Limiter',
     kind: 'audio',

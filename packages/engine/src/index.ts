@@ -124,3 +124,12 @@ export {
 } from './warmth.ts';
 export * from './wav.ts';
 export * from './wind.ts';
+export {
+  WRECKER_TARGET,
+  WRECKER_TRAIL,
+  WRECKER_TRAIL_AT,
+  WRECKER_TRAIL_MS,
+  wreckerFirmness,
+  wreckerGain,
+  wreckerShape,
+} from './wrecker.ts';

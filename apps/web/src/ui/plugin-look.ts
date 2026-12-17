@@ -166,6 +166,7 @@ const DESIGNS: Record<string, Design> = {
   flanger: { skin: 'rack', plate: '#1a1b1d', lamp: '#7fb3ff' },
   // ---- filters ----
   autofilter: { skin: 'studio', plate: '#2c2e31', lamp: '#9fd36b' },
+  orbit: { skin: 'studio', plate: '#1f1d29', lamp: '#ffae5e', alt: '#7fd6ff' },
   vocoder: { skin: 'rack', plate: '#151417', lamp: '#ff8c42' },
   // ---- image ----
   width: { skin: 'studio', plate: '#c5c8cb', lamp: '#2f6fc0', dark: true },

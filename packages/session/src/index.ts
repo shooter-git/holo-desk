@@ -41,6 +41,7 @@ export * from './note-link.ts';
 export * from './note-macros.ts';
 export * from './notes-midi.ts';
 export * from './ops.ts';
+export * from './orbit-plugin.ts';
 export * from './palettes.ts';
 export * from './plugins.ts';
 export * from './prism.ts';

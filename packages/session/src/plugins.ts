@@ -5,6 +5,7 @@
  */
 
 import { DRUMMER_CYMBALS, DRUMMER_PERCUSSION, GROOVE_VARIATIONS, GROOVES } from './drummer.ts';
+import { ORBIT_DEF } from './orbit-plugin.ts';
 import { MORE_PRESETS } from './plugin-presets.ts';
 
 export interface ParamDef {
@@ -2198,6 +2199,7 @@ export const PLUGINS: PluginDef[] = [
       },
     ],
   },
+  ORBIT_DEF,
   {
     type: 'vocoder',
     name: 'Vocoder',

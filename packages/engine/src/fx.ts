@@ -22,6 +22,7 @@ import { type HostedBridge, HostedEffect } from './hosted.ts';
 import { Imager } from './imager.ts';
 import { Analyzer, Tuner } from './meters.ts';
 import { Lofi, Phaser, RotarySpeaker, Tremolo } from './modfx.ts';
+import { OrbitFilter } from './orbit.ts';
 import { PassiveEq } from './passiveeq.ts';
 import { ParametricEq } from './peq.ts';
 import { PitchCorrection } from './pitchcorrect.ts';
@@ -1028,6 +1029,8 @@ export function createEffect(type: string, host: Host): Effect | null {
       return new Flanger(host);
     case 'autofilter':
       return new AutoFilter(host);
+    case 'orbit':
+      return new OrbitFilter(host);
     case 'vocoder':
       return new Vocoder(host);
     case 'amp':

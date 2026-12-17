@@ -9,6 +9,7 @@ import { type ReactNode, useEffect, useRef } from 'react';
 import { engine } from '../audio/engine.ts';
 import { useSize } from './frame.ts';
 import { BusCompView, PunchLights } from './MoreFxViews.tsx';
+import { OrbitFace } from './OrbitFace.tsx';
 import { GrLeds } from './pro-parts.tsx';
 
 export interface FaceProps {
@@ -177,4 +178,5 @@ export function BusFace({ target, plugin, setting }: FaceProps) {
 export const PRO_FACES: Record<string, (p: FaceProps) => ReactNode> = {
   punchcomp: PunchFace,
   buscomp: BusFace,
+  orbit: OrbitFace,
 };

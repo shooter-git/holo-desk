@@ -14,6 +14,7 @@ import { api } from '../app/api.ts';
 import { gettingCertificate, STEPS, signInWay, stepOf, useHostDevices } from '../app/host-devices.ts';
 import { toast } from '../app/store.ts';
 import { QrCode } from './QrCode.tsx';
+import { Section, useFolded } from './settings-parts.tsx';
 
 const Link = ({ href, children }: { href: string; children: ReactNode }) => (
   <a className="btn" href={href} target="_blank" rel="noreferrer">
@@ -46,6 +47,7 @@ const TerminalLine = ({ line }: { line: string }) => (
 export function OtherDevices() {
   const { devices, error, set } = useHostDevices();
   const [asking, setAsking] = useState(false);
+  const folded = useFolded();
   const change = async (c: Change) => {
     setAsking(true);
     try {
@@ -57,18 +59,17 @@ export function OtherDevices() {
     }
   };
   return (
-    <section className="vstack other-devices">
-      <div className="label">Other devices</div>
-      <p className="muted">
-        Open HO[LO] on your laptop, tablet or phone through Tailscale: only devices signed in to your Tailscale reach
-        it, over HTTPS, which MIDI and the audio need there. Your songs stay on this computer.
-      </p>
+    <Section
+      label={folded ? 'Through Tailscale' : 'Other devices'}
+      className="other-devices"
+      hint="Open HO[LO] on your laptop, tablet or phone through Tailscale: only devices signed in to your Tailscale reach it, over HTTPS, which MIDI and the audio need there. Your songs stay on this computer."
+    >
       {devices ? (
         <Steps devices={devices} asking={asking} change={(c) => void change(c)} />
       ) : (
         <span className="muted">{error ?? 'Looking…'}</span>
       )}
-    </section>
+    </Section>
   );
 }
 

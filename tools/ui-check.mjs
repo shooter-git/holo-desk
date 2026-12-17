@@ -1006,20 +1006,21 @@ function wide() {
 }
 
 /**
- * Settings › Audio's Kept on this device: how much is kept and Clear, whole and inside the dialog, and
- * what's said under them.
+ * Settings' Kept on this device (on Audio, or a phone's Storage page): its table counted (song audio,
+ * each row's name and size whole and inside the dialog), and Details and Clear under it.
  */
 function keptFits() {
-  const line = document.querySelector('.kept-here');
-  if (!line) return ['Kept on this device isn’t in Settings › Audio'];
-  const box = (line.closest('.content') ?? document.documentElement).getBoundingClientRect();
-  const row = line.parentElement;
-  const clear = [...(row?.querySelectorAll('button') ?? [])].find((b) => b.textContent.trim() === 'Clear');
+  const table = document.querySelector('.kept-table');
+  if (!table) return ['Kept on this device isn’t in Settings'];
+  const box = (table.closest('.content') ?? document.documentElement).getBoundingClientRect();
+  const rows = [...table.querySelectorAll('.kept-row')];
+  const buttons = [...(table.parentElement?.querySelectorAll('.kept-actions button') ?? [])];
+  const clear = buttons.find((b) => b.textContent.trim() === 'Clear…');
   const out = [];
   if (!clear) out.push('it has no Clear');
-  if (line.textContent.startsWith('Counting')) out.push('it’s still counting');
-  else if (!/of song audio/.test(line.textContent)) out.push(`it says “${line.textContent}”`);
-  for (const el of [line, clear, row?.nextElementSibling].filter(Boolean)) {
+  if (table.textContent.startsWith('Counting')) out.push('it’s still counting');
+  else if (!rows[0]?.textContent.startsWith('Song audio')) out.push(`it says “${table.textContent}”`);
+  for (const el of [...rows.flatMap((r) => [...r.children]), ...buttons]) {
     const r = el.getBoundingClientRect();
     const what = el.textContent.trim().slice(0, 30);
     if (el.scrollWidth > el.clientWidth + 1) out.push(`“${what}” is cut off`);
@@ -2493,6 +2494,22 @@ const SCREENS = [
   { name: 'phone on its side', viewport: { width: 844, height: 390 }, ...touch },
 ];
 
+/**
+ * Settings' page `name`, open: its tab, or on a phone its row in the list of pages (`phoneName` where
+ * a phone has it as a page of its own: Bounces, Storage), from a page back to the list first.
+ */
+async function settingsTo(page, press, name, phoneName = name) {
+  await page.locator('.dialog.settings').waitFor();
+  const tab = page.getByRole('tab', { name, exact: true });
+  if (await tab.count()) return press(tab);
+  const back = page.locator('.dialog.settings .dialog-back');
+  if (await back.count()) await press(back);
+  const row = page.locator('.settings-row', {
+    has: page.locator('.settings-row-name', { hasText: new RegExp(`^${phoneName}$`) }),
+  });
+  await press(row);
+}
+
 /** A control by the start of its title or its name (the one that shows: a bar keeps some for other widths). */
 const control = (page, text) =>
   page.locator(`button[title^="${text}"]:visible, button[aria-label^="${text}"]:visible`).first();
@@ -2625,7 +2642,7 @@ function agentViews(page, layout, finger, running) {
     'Settings › Agent',
     async () => {
       await press(control(page, 'Settings'));
-      await press(page.getByRole('tab', { name: 'Agent' }));
+      await settingsTo(page, press, 'Agent');
       await page.locator('.agent-notices .seg .btn.on').waitFor();
       await page.locator('.agent-notices').scrollIntoViewIfNeeded();
     },
@@ -2637,7 +2654,7 @@ function agentViews(page, layout, finger, running) {
     'Settings › Agent, usage unfolded',
     async () => {
       await press(control(page, 'Settings'));
-      await press(page.getByRole('tab', { name: 'Agent' }));
+      await settingsTo(page, press, 'Agent');
       await page.locator('.harness-usage').first().waitFor();
       for (let i = 0; i < 4; i++) {
         const more = page.locator('[aria-label="Harness"] .harness-more[aria-expanded="false"]').first();
@@ -2655,7 +2672,7 @@ function agentViews(page, layout, finger, running) {
     'Settings › Agent, adding a key',
     async () => {
       await press(control(page, 'Settings'));
-      await press(page.getByRole('tab', { name: 'Agent' }));
+      await settingsTo(page, press, 'Agent');
       await page.locator('.harness-usage').first().waitFor();
       for (let i = 0; i < 4; i++) {
         const more = page.locator('[aria-label="Harness"] .harness-more[aria-expanded="false"]').first();
@@ -2675,7 +2692,7 @@ function agentViews(page, layout, finger, running) {
   // Settings › Agent › Voice: HO[LO]'s own engine downloading, OpenAI in use, ElevenLabs without a key
   const openVoice = async () => {
     await press(control(page, 'Settings'));
-    await press(page.getByRole('tab', { name: 'Agent' }));
+    await settingsTo(page, press, 'Agent');
     await page.locator('.voice-engines .harness-radio').first().waitFor();
     await page.locator('.voice-engines').scrollIntoViewIfNeeded();
   };
@@ -2806,7 +2823,7 @@ function songChoiceViews(page, finger) {
       'Settings › Agent, the song’s own choice',
       async () => {
         await press(control(page, 'Settings'));
-        await press(page.getByRole('tab', { name: 'Agent' }));
+        await settingsTo(page, press, 'Agent');
         await page.locator('.agent-song-choice').waitFor();
         await page.locator('.agent-song-choice').scrollIntoViewIfNeeded();
       },
@@ -3309,14 +3326,17 @@ function views(page, layout, finger) {
   const press = (loc) => (finger ? loc.tap() : loc.click());
   const lanes = async (on) => {
     await press(control(page, 'Settings'));
-    await press(page.getByRole('tab', { name: 'View' }));
+    await settingsTo(page, press, 'View');
+    // (a phone folds View's groups: each unfolded)
+    const folded = page.locator('.view-fold .set-fold-head[aria-expanded="false"]');
+    while (await folded.count()) await press(folded.first());
     for (const name of ['Arrangement lane', 'Chords lane', 'Tempo lane']) {
       const box = page.locator('.view-item', { hasText: name }).locator('input');
       await box.scrollIntoViewIfNeeded();
       if ((await box.isChecked()) !== on) await press(box);
     }
     // (left on its first tab, as the views after this one find it)
-    await press(page.getByRole('tab', { name: 'General' }));
+    await settingsTo(page, press, 'General');
     await page.keyboard.press('Escape');
     if (on) await page.locator('.song-lanes').waitFor();
     else if (await page.locator('.song-lanes').count())
@@ -3409,12 +3429,12 @@ function views(page, layout, finger) {
       async () => {
         await page.route('**/api/links', (route) => route.fulfill({ json: LINKS }));
         await press(control(page, 'Settings'));
-        await press(page.getByRole('tab', { name: 'Other devices' }));
+        await settingsTo(page, press, 'Other devices');
         await page.locator('.linked-music .linked-item').first().waitFor();
         await page.locator('.linked-music').scrollIntoViewIfNeeded();
       },
       async () => {
-        await press(page.getByRole('tab', { name: 'General' }));
+        await settingsTo(page, press, 'General');
         await page.keyboard.press('Escape');
         await page.unroute('**/api/links');
       },
@@ -3531,12 +3551,12 @@ function views(page, layout, finger) {
       'Settings › Audio',
       async () => {
         await press(control(page, 'Settings'));
-        await press(page.getByRole('tab', { name: 'Audio' }));
+        await settingsTo(page, press, 'Audio', 'Bounces');
         await page.getByText('Bounce on', { exact: true }).scrollIntoViewIfNeeded();
       },
       async () => {
         // (left on its first tab, as the views after this one find it)
-        await press(page.getByRole('tab', { name: 'General' }));
+        await settingsTo(page, press, 'General');
         await page.keyboard.press('Escape');
       },
     ],
@@ -3545,24 +3565,24 @@ function views(page, layout, finger) {
       'Settings › MIDI, its controls',
       async () => {
         await press(control(page, 'Settings'));
-        await press(page.getByRole('tab', { name: 'MIDI' }));
+        await settingsTo(page, press, 'MIDI');
         await page.locator('.midi-controls .mapping').first().scrollIntoViewIfNeeded();
       },
       async () => {
-        await press(page.getByRole('tab', { name: 'General' }));
+        await settingsTo(page, press, 'General');
         await page.keyboard.press('Escape');
       },
     ],
-    // Settings › Audio › Bounce as: WAV or FLAC, kept on this device
+    // Settings › Audio (a phone's Bounces) › Bounce as: WAV or FLAC, kept on this device
     [
       'Settings › Audio, Bounce as',
       async () => {
         await press(control(page, 'Settings'));
-        await press(page.getByRole('tab', { name: 'Audio' }));
+        await settingsTo(page, press, 'Audio', 'Bounces');
         await page.getByText('Bounce as', { exact: true }).scrollIntoViewIfNeeded();
       },
       async () => {
-        await press(page.getByRole('tab', { name: 'General' }));
+        await settingsTo(page, press, 'General');
         await page.keyboard.press('Escape');
       },
       ['bounceFormatsFit'],
@@ -3583,17 +3603,17 @@ function views(page, layout, finger) {
       },
       ['bounceFormatsFit'],
     ],
-    // Settings › Audio: what this device keeps for HO[LO], and Clear
+    // Settings › Audio (a phone's Storage): what this device keeps for HO[LO], and Clear
     [
       'Settings › Audio, kept on this device',
       async () => {
         await press(control(page, 'Settings'));
-        await press(page.getByRole('tab', { name: 'Audio' }));
-        await page.locator('.kept-here').scrollIntoViewIfNeeded();
-        await page.waitForFunction(() => !document.querySelector('.kept-here')?.textContent.startsWith('Counting'));
+        await settingsTo(page, press, 'Audio', 'Storage');
+        await page.locator('.kept-table').scrollIntoViewIfNeeded();
+        await page.waitForFunction(() => !document.querySelector('.kept-table')?.textContent.startsWith('Counting'));
       },
       async () => {
-        await press(page.getByRole('tab', { name: 'General' }));
+        await settingsTo(page, press, 'General');
         await page.keyboard.press('Escape');
       },
       ['keptFits'],

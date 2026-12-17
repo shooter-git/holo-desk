@@ -19,6 +19,7 @@ import {
   type PluginEntry,
 } from '../audio/hosted.ts';
 import type { MenuEntry } from './menu.tsx';
+import { Section, useFolded } from './settings-parts.tsx';
 import { Floating } from './window.tsx';
 
 export function useHosted(): HostedSnapshot {
@@ -657,48 +658,51 @@ export function PluginsSettings() {
   const snap = useHosted();
   const engine = useSyncExternalStore(companion.subscribe, companion.snapshot);
   const [folders, setFolders] = useState<Record<string, string>>({});
+  // (a phone's Audio page has no HO[LO] Engine to point to: it can't run one)
+  const folded = useFolded();
   if (!engine.version)
     return (
-      <section className="vstack">
-        <h3>Installed plugins</h3>
-        <p className="dim">
-          Your VST3, CLAP, Audio Unit and LV2 plugins play through HO[LO] Engine, on the computer they’re installed on.
-          Start HO[LO] Engine on this computer (Audio settings say how) and they’re found by themselves.
-        </p>
-      </section>
+      <Section label="Installed plugins">
+        <span className="muted">
+          Your VST3, CLAP, Audio Unit and LV2 plugins play through HO[LO] Engine, on the computer they’re installed on.{' '}
+          {folded
+            ? 'Start HO[LO] Engine on that computer and they’re found by themselves.'
+            : 'Start HO[LO] Engine on this computer (Audio settings say how) and they’re found by themselves.'}
+        </span>
+      </Section>
     );
   if (!snap.host)
     return (
-      <section className="vstack">
-        <h3>Installed plugins</h3>
-        <p className="dim">
+      <Section label="Installed plugins">
+        <span className="muted">
           This HO[LO] Engine is from before installed plugins: download the newest from Audio settings.
-        </p>
-      </section>
+        </span>
+      </Section>
     );
   const byFormat = new Map<string, number>();
   for (const c of snap.catalog) byFormat.set(c.format, (byFormat.get(c.format) ?? 0) + 1);
   return (
-    <section className="vstack plugins-settings">
-      <h3>Installed plugins on {snap.host.name}</h3>
-      <p className="dim">
-        {snap.scanning
-          ? 'Looking for plugins…'
-          : `${snap.catalog.length} found${[...byFormat].length ? `: ${[...byFormat].map(([f, n]) => `${n} ${formatName(f)}`).join(', ')}` : ''}.`}{' '}
-        Each plays in a process of its own: one that crashes takes only itself with it.
-      </p>
-      <div className="hstack">
-        <button type="button" className="btn" onClick={() => companion.scanPlugins()}>
-          Look for new ones
-        </button>
-        <button type="button" className="btn" onClick={() => companion.scanPlugins({ all: true })}>
-          Look at every plugin again
-        </button>
-      </div>
+    <div className="vstack plugins-settings">
+      <Section
+        label={`Installed plugins on ${snap.host.name}`}
+        hint="Each plays in a process of its own: one that crashes takes only itself with it."
+      >
+        <span className="muted">
+          {snap.scanning
+            ? 'Looking for plugins…'
+            : `${snap.catalog.length} found${[...byFormat].length ? `: ${[...byFormat].map(([f, n]) => `${n} ${formatName(f)}`).join(', ')}` : ''}.`}
+        </span>
+        <div className="hstack" style={{ flexWrap: 'wrap' }}>
+          <button type="button" className="btn" onClick={() => companion.scanPlugins()}>
+            Look for new ones
+          </button>
+          <button type="button" className="btn" onClick={() => companion.scanPlugins({ all: true })}>
+            Look at every plugin again
+          </button>
+        </div>
+      </Section>
       {snap.blocked.length > 0 && (
-        <>
-          <h4>Set aside</h4>
-          <p className="dim">These crashed or hung while they were looked at, so they aren’t offered.</p>
+        <Section label="Set aside" hint="These crashed or hung while they were looked at, so they aren’t offered.">
           {snap.blocked.map((b) => (
             <div key={`${b.format}|${b.file}`} className="hstack blocked-plugin">
               <span className="grow">
@@ -712,35 +716,35 @@ export function PluginsSettings() {
               </button>
             </div>
           ))}
-        </>
+        </Section>
       )}
-      <h4>Where to look</h4>
-      <p className="dim">Besides each format’s usual folders: one folder a line.</p>
-      {snap.formats
-        .filter((f) => f !== 'au')
-        .map((f) => (
-          <label key={f} className="vstack">
-            <span>{formatName(f)}</span>
-            <textarea
-              className="input"
-              rows={2}
-              value={folders[f] ?? (snap.folders[f] ?? []).join('\n')}
-              onChange={(e) => setFolders((x) => ({ ...x, [f]: e.target.value }))}
-              onBlur={() => {
-                const v = folders[f];
-                if (v === undefined) return;
-                companion.setPluginFolders(
-                  f,
-                  v
-                    .split('\n')
-                    .map((l) => l.trim())
-                    .filter(Boolean),
-                );
-              }}
-            />
-          </label>
-        ))}
-    </section>
+      <Section label="Where to look" hint="Besides each format’s usual folders: one folder a line.">
+        {snap.formats
+          .filter((f) => f !== 'au')
+          .map((f) => (
+            <label key={f} className="vstack">
+              <span className="muted">{formatName(f)}</span>
+              <textarea
+                className="input"
+                rows={2}
+                value={folders[f] ?? (snap.folders[f] ?? []).join('\n')}
+                onChange={(e) => setFolders((x) => ({ ...x, [f]: e.target.value }))}
+                onBlur={() => {
+                  const v = folders[f];
+                  if (v === undefined) return;
+                  companion.setPluginFolders(
+                    f,
+                    v
+                      .split('\n')
+                      .map((l) => l.trim())
+                      .filter(Boolean),
+                  );
+                }}
+              />
+            </label>
+          ))}
+      </Section>
+    </div>
   );
 }
 

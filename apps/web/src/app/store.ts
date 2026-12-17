@@ -53,7 +53,21 @@ export const CYCLE_FROM: readonly CycleFrom[] = ['playhead', 'top'];
 export type MobileTab = 'tracks' | 'editor' | 'mixer' | 'play' | 'library';
 export type Dialog = null | 'projects' | 'settings' | 'creations' | 'shortcuts' | 'about' | 'remote' | 'stems';
 /** Settings' tabs. */
-export type SettingsTab = 'general' | 'audio' | 'midi' | 'metronome' | 'view' | 'plugins' | 'devices' | 'agent';
+/**
+ * Settings' pages. A phone lists them all and opens one at a time; a wider screen has a tab for each
+ * but Bounces and Storage, which are parts of its Audio tab (settings-tabs.ts).
+ */
+export type SettingsTab =
+  | 'general'
+  | 'audio'
+  | 'bounce'
+  | 'storage'
+  | 'midi'
+  | 'metronome'
+  | 'view'
+  | 'plugins'
+  | 'devices'
+  | 'agent';
 
 export interface Toast {
   id: number;
@@ -121,6 +135,8 @@ export interface AppState {
   dialog: Dialog;
   /** The tab Settings opens on: the last one shown (for this session only), or the one a caller names. */
   settingsTab: SettingsTab;
+  /** On a phone, Settings shows its list of pages rather than the page `settingsTab` names. */
+  settingsList: boolean;
   plugin: { target: string; id: string } | null;
   /** Console Warmth's window is open. */
   warmth: boolean;
@@ -366,6 +382,7 @@ const initial: AppState = {
   library: false,
   dialog: null,
   settingsTab: 'general',
+  settingsList: true,
   plugin: null,
   warmth: false,
   stage: null,
@@ -565,9 +582,14 @@ export function closeBar(): void {
   if (state.bar) store.set({ bar: false, barPeek: false, barTurn: null });
 }
 
-/** Open Settings on the tab named (the DSP meter on Audio, say), or on the last one shown. */
+/**
+ * Open Settings on the page named (the DSP meter on Audio, say). Without one, a phone opens on its list
+ * of pages, and a wider screen on the tab last shown.
+ */
 export function openSettings(tab?: SettingsTab): void {
-  store.set(tab ? { dialog: 'settings', settingsTab: tab } : { dialog: 'settings' });
+  store.set(
+    tab ? { dialog: 'settings', settingsTab: tab, settingsList: false } : { dialog: 'settings', settingsList: true },
+  );
 }
 
 /** Whether a part of the studio shows (View). */

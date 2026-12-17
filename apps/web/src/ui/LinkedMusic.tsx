@@ -15,6 +15,7 @@ import {
   titles,
 } from '../app/links.ts';
 import { toast } from '../app/store.ts';
+import { Section } from './settings-parts.tsx';
 
 const copy = (text: string) =>
   void navigator.clipboard
@@ -52,12 +53,12 @@ export function LinkedMusic() {
     );
   const line = `holo link ${location.origin} --creation <the experience's folder>`;
   return (
-    <section className="vstack linked-music">
-      <div className="label">Linked music</div>
-      <p className="muted">
-        An experience’s music folder on another computer, made here: its songs show in Songs under its title, and Send
-        writes them back into it there. On that computer, run:
-      </p>
+    <Section
+      label="Linked music"
+      className="linked-music"
+      hint="An experience’s music folder on another computer, made here: its songs show in Songs under its title, and Send writes them back into it there."
+    >
+      <span className="muted">On the computer with the experience’s music, run:</span>
       <div className="hstack device-line">
         <kbd className="wrap-any">{line}</kbd>
         <button type="button" className="btn" onClick={() => copy(line)}>
@@ -149,6 +150,6 @@ export function LinkedMusic() {
         </>
       )}
       {list && error && <span className="agent-error">{error}</span>}
-    </section>
+    </Section>
   );
 }

@@ -111,6 +111,30 @@ HO[LO] running elsewhere, the studios on computers that don't have them included
 holo-engine --serve https://studio.example:47800
 ```
 
+**Set up to start when you sign in.** `--start-at-sign-in` added to those arguments has the downloaded
+Engine start that way whenever you sign in, and starts it so now: a Startup command on Windows
+(minimized), a LaunchAgent on macOS, an autostart entry on Linux (the desktop session, which plugin windows
+need), with what it says going to `holo-engine.log` in its settings folder. `--no-start-at-sign-in` takes
+it away. On a computer that only serves plugins, one line installs HO[LO] Engine on its own (no HO[LO]
+Desk, no Node), checked against the release's sha256, and sets that up, naming the studio:
+
+```powershell
+# Windows (PowerShell)
+$env:HOLO_SERVE = 'https://studio.example:47800'
+irm https://github.com/shooter-git/holo-desk/releases/latest/download/install-engine.ps1 | iex
+```
+
+```bash
+# Linux or macOS
+curl -fsSL https://github.com/shooter-git/holo-desk/releases/latest/download/install-engine.sh |
+  HOLO_SERVE=https://studio.example:47800 sh
+```
+
+(`HOLO_ENGINE_NAME` names the computer there; without `HOLO_SERVE` it only installs the Engine.) It keeps
+itself up to date from then on, as does a format module that names its releases (holo-vst2 has a one-line
+installer of its own). On Windows, allow HO[LO] Engine on private networks when Windows asks, so studios'
+Engines on the network can play its plugins live.
+
 The first time, it asks to be linked, as `holo link` does: a 4-character code shows there and in the
 studio's **Settings › Other devices › Linked music**, where a device allowed in Settings › Agent
 approves it. A request lasts ten minutes: one that lapses unapproved is followed by a new one with a new

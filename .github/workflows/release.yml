@@ -6,6 +6,8 @@ name: Release files
 #                                downloads, each with its sha256 (tools/release-manifest.mjs)
 #   install.ps1                  the one-line installer for Windows (deploy/installer/install.ps1)
 #   install.sh                   the one-line installer for Linux (deploy/installer/install.sh)
+#   install-engine.ps1, .sh      HO[LO] Engine on its own, for a computer that plays or serves plugins
+#                                (deploy/installer/install-engine.*)
 #   SHA256SUMS                   every file's sha256, for checking by hand
 # with provenance attested, once the engine the bundle ships for experiences is checked to be this commit's,
 # pinned as a checkout pins it, byte for byte (tools/shipped-check.mjs). Then it's installed and run on Linux,
@@ -81,7 +83,8 @@ jobs:
         run: |
           node tools/release-manifest.mjs --bundle "$RUNNER_TEMP"/bundle/holo-desk-*.tar.gz --out "$RUNNER_TEMP/release" \
             --engine "$RUNNER_TEMP/engine" --asset-base "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/" \
-            --extra deploy/installer/install.ps1 --extra deploy/installer/install.sh
+            --extra deploy/installer/install.ps1 --extra deploy/installer/install.sh \
+            --extra deploy/installer/install-engine.ps1 --extra deploy/installer/install-engine.sh
           cat "$RUNNER_TEMP/release/holo-release.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -91,6 +94,8 @@ jobs:
             ${{ runner.temp }}/release/holo-release.json
             ${{ runner.temp }}/release/install.ps1
             ${{ runner.temp }}/release/install.sh
+            ${{ runner.temp }}/release/install-engine.ps1
+            ${{ runner.temp }}/release/install-engine.sh
             ${{ runner.temp }}/release/SHA256SUMS
 
   # attached (the release isn't the latest yet: no installed copy sees them), and attested
@@ -109,6 +114,8 @@ jobs:
             ${{ runner.temp }}/release/holo-release.json
             ${{ runner.temp }}/release/install.ps1
             ${{ runner.temp }}/release/install.sh
+            ${{ runner.temp }}/release/install-engine.ps1
+            ${{ runner.temp }}/release/install-engine.sh
       - name: Attach them to the release
         env:
           GH_TOKEN: ${{ github.token }}

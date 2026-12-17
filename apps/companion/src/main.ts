@@ -18,6 +18,10 @@ if (parsed === 'version') {
   console.log(VERSION);
   process.exit(0);
 }
+if (parsed.signIn) {
+  console.error('Only the downloaded HO[LO] Engine starts when you sign in (from here it would start Node).');
+  process.exit(1);
+}
 const addon = fileURLToPath(new URL(`../native/build/${nativeName()}`, import.meta.url));
 if (!existsSync(addon)) {
   console.error(

@@ -56,6 +56,8 @@ export interface Options {
   servePort?: number;
   /** Keep itself and its add-ons up to date (update.ts), unless turned off (--no-update). */
   update: boolean;
+  /** Start when you sign in, with the other arguments, then start so now (sign-in.ts); or no longer. */
+  signIn: 'start' | 'stop' | null;
 }
 
 /** HO[LO] Engine's updater, as the server uses it (update.ts's Updater). */
@@ -95,6 +97,7 @@ export function parseArgs(argv: string[]): Options | 'help' | 'version' {
     name: process.env.HOLO_ENGINE_NAME ?? '',
     serve: process.env.HOLO_ENGINE_SERVE ?? '',
     update: process.env.HOLO_ENGINE_UPDATE !== '0',
+    signIn: null,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] as string;
@@ -111,6 +114,8 @@ export function parseArgs(argv: string[]): Options | 'help' | 'version' {
     else if (a === '--serve') o.serve = String(argv[++i] ?? '');
     else if (a === '--serve-port') o.servePort = Number(argv[++i]);
     else if (a === '--no-update') o.update = false;
+    else if (a === '--start-at-sign-in') o.signIn = 'start';
+    else if (a === '--no-start-at-sign-in') o.signIn = 'stop';
   }
   if (o.threads !== null && !(o.threads >= 0)) o.threads = null;
   return o;
@@ -140,6 +145,9 @@ Start it, then open HO[LO] Desk in the browser: the studio finds it by itself an
   --serve-port <n>  the port they're played live on (47831)
   --no-update     don't keep itself and its add-ons up to date (otherwise it downloads and checks new
                   releases, and moves to them when nothing plays through it)
+  --start-at-sign-in  start when you sign in, with the other arguments given (--serve <url>, say), and
+                  start so now; its output goes to holo-engine.log in its settings folder
+  --no-start-at-sign-in  no longer start when you sign in
 `;
 
 /** A studio served from this computer, the local network or a tailnet comes in as it is; others must be named. */

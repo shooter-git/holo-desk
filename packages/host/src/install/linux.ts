@@ -183,7 +183,12 @@ export const enginePath = (home: string) => join(home, 'engine', 'holo-engine');
  * The menu entries: HO[LO] Desk (`holo host open`) and, when it's installed, HO[LO] Engine (in a terminal:
  * its window is a terminal's, which says it's waiting for the studio, and closing it stops it).
  */
-export function writeEntries(home: string, icon: string | null, places = linuxPlaces()): string[] {
+export function writeEntries(
+  home: string,
+  icon: string | null,
+  places = linuxPlaces(),
+  engineIcon: string | null = icon,
+): string[] {
   const L = layout(home);
   const made: string[] = [];
   const desk = join(places.applications, LINUX_NAMES.desk);
@@ -207,7 +212,7 @@ export function writeEntries(home: string, icon: string | null, places = linuxPl
         comment: 'Low-latency audio and MIDI for HO[LO] Desk',
         exec: [engine],
         dir: dirname(engine),
-        icon,
+        icon: engineIcon,
         terminal: true,
       }),
     );
@@ -220,14 +225,41 @@ export function removeEntries(places = linuxPlaces()): void {
   for (const name of [LINUX_NAMES.desk, LINUX_NAMES.engine]) rmSync(join(places.applications, name), { force: true });
 }
 
-/** holo.png in HO[LO]'s folder, from the studio's own icon in `version`: the menu's. Its path, or null. */
-export function writePngIcon(home: string, version: string): string | null {
+/** The menu's icons in HO[LO]'s folder, from the studio's own in a version (`dist/icons`): name, sources. */
+const PNG_ICONS = {
+  desk: { file: 'holo.png', from: ['icon-512.png', 'icon-192.png'] },
+  // (HO[LO] Engine's own: versions before it have none, and its entry has the Desk's)
+  engine: { file: 'holo-engine.png', from: ['engine-512.png', 'engine-192.png'] },
+} as const;
+
+/**
+ * holo.png (HO[LO] Desk's) or holo-engine.png (HO[LO] Engine's) in HO[LO]'s folder, from the studio's own
+ * icons in `version`: the menu's. Its path, or null when `version` has none.
+ */
+export function writePngIcon(home: string, version: string, which: keyof typeof PNG_ICONS = 'desk'): string | null {
   const icons = join(layout(home).version(version), 'apps', 'web', 'dist', 'icons');
-  const from = ['icon-512.png', 'icon-192.png'].map((f) => join(icons, f)).find((f) => existsSync(f));
+  const { file: name, from: names } = PNG_ICONS[which];
+  const from = names.map((f) => join(icons, f)).find((f) => existsSync(f));
   if (!from) return null;
-  const file = join(home, 'holo.png');
+  const file = join(home, name);
   copyFileSync(from, file);
   return file;
+}
+
+/**
+ * The menu's icons kept to the copy that runs, for a copy installed before they changed: holo.png and
+ * holo-engine.png from `version`, and this install's HO[LO] Engine entry moved onto its own icon from the
+ * Desk's. Only for an install that has them (its holo.png), and only this install's entry.
+ */
+export function refreshPngIcons(home: string, version: string, places = linuxPlaces()): void {
+  if (!existsSync(join(home, PNG_ICONS.desk.file))) return;
+  writePngIcon(home, version);
+  const engineIcon = writePngIcon(home, version, 'engine');
+  const entry = join(places.applications, LINUX_NAMES.engine);
+  if (!engineIcon || !existsSync(entry)) return;
+  const text = readFileSync(entry, 'utf8');
+  const was = `Icon=${entryValue(join(home, PNG_ICONS.desk.file))}\n`;
+  if (text.includes(was)) writeAtomic(entry, text.replace(was, `Icon=${entryValue(engineIcon)}\n`));
 }
 
 /** Where a link points, made absolute; null when `path` isn't a link (or isn't there). */

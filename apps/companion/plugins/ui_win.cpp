@@ -595,13 +595,19 @@ void init() {
     set((HANDLE)-4 /* DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 */);
   getDpiForWindow = (GetDpiForWindowFn)(void *)GetProcAddress(user, "GetDpiForWindow");
   adjustForDpi = (AdjustForDpiFn)(void *)GetProcAddress(user, "AdjustWindowRectExForDpi");
-  WNDCLASSW wc{};
+  WNDCLASSEXW wc{};
+  wc.cbSize = sizeof(wc);
   wc.lpfnWndProc = windowProc;
   wc.hInstance = GetModuleHandleW(nullptr);
   wc.lpszClassName = CLASS_NAME;
   wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
   wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
-  RegisterClassW(&wc);
+  // HO[LO] Engine's icon (icon 1, put in by build.mjs), at the sizes the taskbar and the title bar use
+  wc.hIcon = (HICON)LoadImageW(wc.hInstance, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXICON),
+                               GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR);
+  wc.hIconSm = (HICON)LoadImageW(wc.hInstance, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON),
+                                 GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR);
+  RegisterClassExW(&wc);
   WNDCLASSW wk{};
   wk.lpfnWndProc = wakeProc;
   wk.hInstance = GetModuleHandleW(nullptr);

@@ -16,6 +16,7 @@ import {
   icoFromPngs,
   makeCurrent,
   mergeEnv,
+  refreshIcon,
   writeEnv,
   writeIcon,
   writeWrappers,
@@ -176,6 +177,18 @@ describe('the icon', () => {
     writeFileSync(join(icons, 'icon-192.png'), png(192, 192));
     const file = writeIcon(home, '1.0.0');
     expect(file && readFileSync(file).readUInt8(6)).toBe(192);
+  });
+
+  it('is kept to the copy that runs, only where it was installed', () => {
+    const home = tempDir('holo-install-icon-');
+    const icons = join(layout(home).version('1.0.0'), 'apps', 'web', 'dist', 'icons');
+    mkdirSync(icons, { recursive: true });
+    writeFileSync(join(icons, 'icon-192.png'), png(192, 192));
+    refreshIcon(home, '1.0.0');
+    expect(existsSync(join(home, 'holo.ico'))).toBe(false);
+    writeFileSync(join(home, 'holo.ico'), 'an older one');
+    refreshIcon(home, '1.0.0');
+    expect(readFileSync(join(home, 'holo.ico')).readUInt8(6)).toBe(192);
   });
 });
 

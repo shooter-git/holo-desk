@@ -307,6 +307,7 @@ async function buildHelper(target, deps) {
   mkdirSync(dirname(file), { recursive: true });
   argv.push('-o', file, ...helperSources(os, deps), ...extra, ...HELPER_LIBS[os]);
   compile(target, 'c++', argv);
+  if (os === 'win32') await iconForWindows(file);
   return file;
 }
 
@@ -408,7 +409,7 @@ async function buildTestPlugins(target, deps) {
  * Node's signature goes with the change (the app put in it would break it anyway).
  */
 async function nameForWindows(exe) {
-  const { Data, NtExecutable, NtExecutableResource, Resource } = await import('resedit');
+  const { NtExecutable, NtExecutableResource, Resource } = await import('resedit');
   const { version } = JSON.parse(readFileSync(join(here, 'package.json'), 'utf8'));
   const [major = 0, minor = 0, patch = 0] = String(version)
     .split('.')
@@ -432,7 +433,17 @@ async function nameForWindows(exe) {
     });
   }
   info.outputToResourceEntries(res.entries);
-  // (HO[LO]'s icon, from the studio's own: apps/companion/assets/holo-engine.ico)
+  await withIcon(res);
+  res.outputResource(pe);
+  writeFileSync(exe, Buffer.from(pe.generate()));
+}
+
+/**
+ * HO[LO] Engine's icon (apps/companion/assets/holo-engine.ico, from tools/icons/engine.svg) in a program's
+ * resources: in place of the one it has, else as icon 1 (what the plugin helper's windows load).
+ */
+async function withIcon(res) {
+  const { Data, Resource } = await import('resedit');
   const icon = Data.IconFile.from(readFileSync(join(here, 'assets', 'holo-engine.ico')));
   const group = Resource.IconGroupEntry.fromEntries(res.entries)[0];
   Resource.IconGroupEntry.replaceIconsForResource(
@@ -441,6 +452,14 @@ async function nameForWindows(exe) {
     group?.lang ?? 1033,
     icon.icons.map((i) => i.data),
   );
+}
+
+/** The plugin helper on Windows: HO[LO] Engine's icon, for its plugin windows and where Windows names it. */
+async function iconForWindows(exe) {
+  const { NtExecutable, NtExecutableResource } = await import('resedit');
+  const pe = NtExecutable.from(readFileSync(exe));
+  const res = NtExecutableResource.from(pe);
+  await withIcon(res);
   res.outputResource(pe);
   writeFileSync(exe, Buffer.from(pe.generate()));
 }

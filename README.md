@@ -417,7 +417,10 @@ on macOS), and reads every USB MIDI instrument natively: keyboards, drum pads, c
 interface carrying several instruments. The browser stays the screen.
 
 Installed with the one-line installer, it's there already: **HO[LO] Engine** in the Start menu or your
-apps. Otherwise:
+apps. On a computer that only plays a studio elsewhere, or [serves its plugins](docs/plugins.md#plugin-hosts-on-other-computers)
+to one, one line installs HO[LO] Engine on its own (Windows: `irm https://github.com/shooter-git/holo-desk/releases/latest/download/install-engine.ps1 | iex`;
+Linux and macOS: `curl -fsSL https://github.com/shooter-git/holo-desk/releases/latest/download/install-engine.sh | sh`).
+Otherwise:
 
 1. Download it for that computer from the studio itself: **Settings › Audio** → **Download it for…**
    links the build that carries the studio's own engine. CI builds one for Windows, macOS and Linux

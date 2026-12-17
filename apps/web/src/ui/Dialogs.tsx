@@ -406,7 +406,7 @@ function EngineLink() {
           <>
             A small app for the computer you play on: it plays the studio with native audio and reads every USB MIDI
             instrument itself, a few milliseconds from key to ear. Start it and the studio uses it; quit it and the
-            browser plays again. {get}
+            browser plays again.
           </>
         }
       >
@@ -419,6 +419,8 @@ function EngineLink() {
             </button>
           )}
         </div>
+        {/* where to get it stays in sight: it's what this section is for until one runs */}
+        <span className="muted">{get}</span>
         {c.note && (
           <span className="muted" style={{ fontSize: 11 }}>
             {c.note}
@@ -1056,16 +1058,14 @@ function AudioSettings() {
   const mode = useApp((s) => s.latencyMode);
   const rate = useApp((s) => s.rateChoice);
   const lowLatency = useApp((s) => s.lowLatency);
-  const folded = useFolded();
   return (
     <>
       <Section
         label="Latency"
         hint={
           <>
-            Lowest is best for playing live; if you hear crackles, try Balanced or Safe.
-            {folded &&
-              ' Low Latency Mode: plugins that hold the sound back (the master limiter’s look-ahead) don’t while it’s on. Bounces always use them in full.'}{' '}
+            Lowest is best for playing live; if you hear crackles, try Balanced or Safe. Low Latency Mode: plugins that
+            hold the sound back (the master limiter’s look-ahead) don’t while it’s on. Bounces always use them in full.{' '}
             {platformTip()}
           </>
         }

@@ -1,12 +1,12 @@
 /**
- * The parts Settings' pages are made of. On a phone (`Folded`) each explanation waits behind an ⓘ by
- * what it explains, and the long parts of a page (Audio's readouts, View's lists) fold into a row
- * that says what's in them; on a wider screen the explanations show, as they always have.
+ * The parts Settings' pages are made of. Each explanation waits behind an ⓘ by what it explains and
+ * unfolds under it. On a phone (`Folded`) the long parts of a page (Audio's readouts, View's lists)
+ * fold too, into a row that says what's in them.
  */
 import { ChevronDown, Info } from 'lucide-react';
 import { createContext, type ReactNode, useContext, useId, useState } from 'react';
 
-/** Whether this Settings is a phone's: explanations behind an ⓘ, long parts folded. */
+/** Whether this Settings is a phone's: its long parts folded, a heading that repeats the title left out. */
 export const Folded = createContext(false);
 export const useFolded = () => useContext(Folded);
 
@@ -37,25 +37,8 @@ function InfoButton({
   );
 }
 
-/** An explanation: folded until its ⓘ is pressed on a phone, shown elsewhere. */
-function Explanation({
-  id,
-  open,
-  small,
-  children,
-}: {
-  id: string;
-  open: boolean;
-  small?: boolean;
-  children: ReactNode;
-}) {
-  const folded = useFolded();
-  if (!folded)
-    return (
-      <span id={id} className="muted" style={small ? { fontSize: 11 } : undefined}>
-        {children}
-      </span>
-    );
+/** An explanation: folded until its ⓘ is pressed. */
+function Explanation({ id, open, children }: { id: string; open: boolean; children: ReactNode }) {
   return (
     <p id={id} className="set-hint" hidden={!open}>
       {children}
@@ -80,7 +63,6 @@ export function Section({
   className?: string;
   children?: ReactNode;
 }) {
-  const folded = useFolded();
   const [open, setOpen] = useState(false);
   const id = useId();
   return (
@@ -88,9 +70,7 @@ export function Section({
       {(label || aside) && (
         <div className="set-head">
           {label && <div className="label">{label}</div>}
-          {folded && hint && label && (
-            <InfoButton open={open} about={label} controls={id} onClick={() => setOpen((o) => !o)} />
-          )}
+          {hint && label && <InfoButton open={open} about={label} controls={id} onClick={() => setOpen((o) => !o)} />}
           {aside && (
             <>
               <span className="grow" />
@@ -99,41 +79,31 @@ export function Section({
           )}
         </div>
       )}
-      {/* on a phone it unfolds under the ⓘ pressed; elsewhere it follows what it explains */}
-      {hint && folded && label && (
-        <Explanation id={id} open={open}>
+      {/* it unfolds under the ⓘ pressed (a section without a heading has no ⓘ: it shows) */}
+      {hint && (
+        <Explanation id={id} open={open || !label}>
           {hint}
         </Explanation>
       )}
       {children}
-      {hint && !(folded && label) && (
-        <Explanation id={id} open={folded}>
-          {hint}
-        </Explanation>
-      )}
     </section>
   );
 }
 
 /**
- * A control with its own explanation under it (a checkbox, a picker): on a phone the ⓘ sits at the
- * control's end. `about` names it for a screen reader.
+ * A control with its own explanation (a checkbox, a button): the ⓘ sits at the control's end, and
+ * the explanation unfolds under it. `about` names it for a screen reader.
  */
 export function Explained({ about, hint, children }: { about: string; hint: ReactNode; children: ReactNode }) {
-  const folded = useFolded();
   const [open, setOpen] = useState(false);
   const id = useId();
   return (
     <div className="vstack set-explained">
-      {folded ? (
-        <div className="set-explained-row">
-          {children}
-          <InfoButton open={open} about={about} controls={id} onClick={() => setOpen((o) => !o)} />
-        </div>
-      ) : (
-        children
-      )}
-      <Explanation id={id} open={open} small>
+      <div className="set-explained-row">
+        {children}
+        <InfoButton open={open} about={about} controls={id} onClick={() => setOpen((o) => !o)} />
+      </div>
+      <Explanation id={id} open={open}>
         {hint}
       </Explanation>
     </div>

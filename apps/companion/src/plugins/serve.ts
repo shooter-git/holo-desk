@@ -42,6 +42,8 @@ export interface ServeOptions {
   env?: NodeJS.ProcessEnv;
   /** The port studios' Engines play its plugins live on (47831; 0: any free one). */
   netPort?: number;
+  /** How long to wait before asking again when the HO[LO] can't be reached or won't take it (30 s). */
+  askAgainMs?: number;
 }
 
 interface Held {
@@ -343,43 +345,56 @@ export function serve(o: ServeOptions): { close(): Promise<void> } {
     }
   };
 
-  /** The first time: asks to be linked, and waits for a device there to approve it. */
+  /**
+   * The first time: asks to be linked, and waits for a device there to approve it. It keeps asking until
+   * it's answered (a plugin host started at sign-in may be asked of before anyone's there, or before the
+   * network's up): a request that lapses unapproved is followed by a new one, with a new code, and one the
+   * HO[LO] couldn't take is asked again a little later. Only a denial ends it.
+   */
   const ask = async (): Promise<Held | null> => {
-    const r = await fetch(`${base}/api/links/requests`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: o.host.name, creations: [], plugins: true }),
-    }).catch(() => null);
-    const a = (await r?.json().catch(() => ({}))) as { id?: string; secret?: string; code?: string; error?: string };
-    if (!r?.ok || !a.id || !a.secret) {
-      o.log(`${base} didn't take the request to serve its plugins: ${a.error ?? (r ? r.status : 'not reachable')}`);
-      return null;
-    }
-    o.log(
-      `Asked ${base} to use this computer's plugins. Approve it there (Settings › Other devices), where it shows ${a.code}.`,
-    );
-    for (;;) {
-      if (stopped) return null;
-      await new Promise((d) => setTimeout(d, 2000));
-      const res = await fetch(`${base}/api/links/requests/${a.id}?secret=${encodeURIComponent(a.secret)}`).catch(
-        () => null,
+    const again = o.askAgainMs ?? 30_000;
+    const pause = (ms: number) => new Promise((d) => setTimeout(d, ms).unref?.());
+    while (!stopped) {
+      const r = await fetch(`${base}/api/links/requests`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: o.host.name, creations: [], plugins: true }),
+      }).catch(() => null);
+      const a = (await r?.json().catch(() => ({}))) as { id?: string; secret?: string; code?: string; error?: string };
+      if (!r?.ok || !a.id || !a.secret) {
+        o.log(
+          `${base} didn't take the request to serve its plugins (${a.error ?? (r ? r.status : 'not reachable')}): asking again in ${Math.round(again / 1000)} s`,
+        );
+        await pause(again);
+        continue;
+      }
+      o.log(
+        `Asked ${base} to use this computer's plugins. Approve it there (Settings › Other devices), where it shows ${a.code}.`,
       );
-      if (!res) continue;
-      if (res.status === 404) {
-        o.log('The request lapsed before it was approved: start with --serve again');
-        return null;
-      }
-      const s = (await res.json()) as { state?: string; token?: string; link?: { id: string } };
-      if (s.state === 'denied') {
-        o.log(`${base} denied this plugin host`);
-        return null;
-      }
-      if (s.state === 'approved' && s.token && s.link) {
-        const h = { token: s.token, link: s.link.id };
-        saveHeld(o.settingsDir, { ...readHeld(o.settingsDir), [base]: h });
-        return h;
+      for (;;) {
+        if (stopped) return null;
+        await pause(2000);
+        const res = await fetch(`${base}/api/links/requests/${a.id}?secret=${encodeURIComponent(a.secret)}`).catch(
+          () => null,
+        );
+        if (!res) continue;
+        if (res.status === 404) {
+          o.log('The request lapsed before it was approved: asking again');
+          break;
+        }
+        const s = (await res.json()) as { state?: string; token?: string; link?: { id: string } };
+        if (s.state === 'denied') {
+          o.log(`${base} denied this plugin host`);
+          return null;
+        }
+        if (s.state === 'approved' && s.token && s.link) {
+          const h = { token: s.token, link: s.link.id };
+          saveHeld(o.settingsDir, { ...readHeld(o.settingsDir), [base]: h });
+          return h;
+        }
       }
     }
+    return null;
   };
 
   const connect = async () => {

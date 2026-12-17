@@ -17,9 +17,13 @@ import { pathToFileURL } from 'node:url';
 const root = resolve(import.meta.dirname, '..');
 const web = join(root, 'apps/web/public/icons');
 const companion = join(root, 'apps/companion');
-const svg = (name) =>
-  `data:image/svg+xml;base64,${readFileSync(join(root, 'tools/icons', `${name}.svg`)).toString('base64')}`;
-// a rounded icon's corners: 112 at 512 (iOS's and maskable icons are square: the system rounds them)
+/** An icon's SVG as a data URL; `view`: another viewBox for it. */
+const svg = (name, view) => {
+  let text = readFileSync(join(root, 'tools/icons', `${name}.svg`), 'utf8');
+  if (view) text = text.replace('viewBox="0 0 512 512"', `viewBox="${view}"`);
+  return `data:image/svg+xml;base64,${Buffer.from(text).toString('base64')}`;
+};
+// a rounded icon's corners: 112 at 512
 const radius = (size) => Math.round((size * 112) / 512);
 
 const where = process.env.PLAYWRIGHT ?? 'playwright';
@@ -29,12 +33,16 @@ const browser = await chromium.launch(
 );
 const page = await browser.newPage({ viewport: { width: 600, height: 600 }, deviceScaleFactor: 1 });
 
-/** The icon `name` at `size` pixels (rounded unless `square`): a PNG. */
-async function draw(name, size, square = false) {
-  const r = square ? 0 : radius(size);
+/**
+ * The icon `name` at `size` pixels: rounded, `square` (iOS rounds it itself), or `maskable` (Android crops it
+ * to a shape of its own, as small as a circle 80% across: drawn zoomed out, with the sky around it).
+ */
+async function draw(name, size, shape = 'rounded') {
+  const r = shape === 'rounded' ? radius(size) : 0;
+  const src = shape === 'maskable' ? svg(name, '-112 -112 736 736') : svg(name);
   await page.setContent(
     `<html><body style="margin:0;background:transparent">` +
-      `<img id="i" src="${svg(name)}" width="${size}" height="${size}" ` +
+      `<img id="i" src="${src}" width="${size}" height="${size}" ` +
       `style="display:block;border-radius:${r}px"></body></html>`,
   );
   await page.locator('#i').evaluate((img) => img.decode());
@@ -89,8 +97,8 @@ const wrote = (file, data) => {
 wrote(join(web, 'icon-512.png'), await draw('desk', 512));
 wrote(join(web, 'icon-192.png'), await draw('desk', 192));
 wrote(join(web, 'favicon.png'), await draw('desk', 64));
-wrote(join(web, 'maskable-512.png'), await draw('desk', 512, true));
-wrote(join(web, 'apple-touch-icon.png'), await draw('desk', 180, true));
+wrote(join(web, 'maskable-512.png'), await draw('desk', 512, 'maskable'));
+wrote(join(web, 'apple-touch-icon.png'), await draw('desk', 180, 'square'));
 
 // HO[LO] Engine and its plugin helper
 wrote(join(web, 'engine-512.png'), await draw('engine', 512));

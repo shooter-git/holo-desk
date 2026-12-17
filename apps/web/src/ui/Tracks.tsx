@@ -202,7 +202,8 @@ export function instrumentLabel(i: Instrument): string {
 /** The menu of instruments to put on a track (or a new one). */
 export function instrumentMenu(onPick: (i: Instrument) => void): MenuEntry[] {
   // the installed plugins on this computer first (where HO[LO] Engine hosts them)
-  const entries: MenuEntry[] = installedMenu('instrument', (e) => onPick(hosted.instrument(e)));
+  // (then the plugin hosts' linked here: played there, heard here live or by its render)
+  const entries: MenuEntry[] = installedMenu('instrument', (e, on) => onPick(hosted.instrument(e, on)));
   // another track's installed plugin, on a MIDI channel of its own (a multi-timbral plugin's next part)
   const song = store.get().project;
   const owners = (song?.tracks ?? []).filter((t) => t.instrument.type === 'plugin');

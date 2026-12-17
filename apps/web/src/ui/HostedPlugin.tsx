@@ -10,7 +10,14 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { apply } from '../app/actions.ts';
 import { store, toast, useApp } from '../app/store.ts';
 import { companion } from '../audio/companion.ts';
-import { formatName, type HostedSnapshot, type HostedStatus, hosted } from '../audio/hosted.ts';
+import {
+  formatName,
+  type HostedSnapshot,
+  type HostedStatus,
+  hosted,
+  type PluginComputer,
+  type PluginEntry,
+} from '../audio/hosted.ts';
 import type { MenuEntry } from './menu.tsx';
 import { Floating } from './window.tsx';
 
@@ -18,23 +25,31 @@ export function useHosted(): HostedSnapshot {
   return useSyncExternalStore(hosted.subscribe, hosted.snapshot);
 }
 
-/** The installed plugins of a kind, by vendor, as menu entries (instruments for a track; effects for a slot). */
-export function installedMenu(kind: 'instrument' | 'effect' | 'midi', onPick: (e: CatalogEntry) => void): MenuEntry[] {
+/**
+ * The installed plugins of a kind, as menu entries (instruments for a track; effects for a slot): this
+ * computer's, then each plugin host's, each by vendor. `on` is the computer it's on.
+ */
+export function installedMenu(
+  kind: 'instrument' | 'effect' | 'midi',
+  onPick: (e: PluginEntry, on: PluginComputer) => void,
+): MenuEntry[] {
   const snap = hosted.snapshot();
-  if (!snap.host) return [];
-  const list = snap.catalog.filter((c) => (kind === 'effect' ? c.kind === 'effect' : c.kind === kind));
-  if (!list.length)
-    return snap.known
-      ? []
-      : [
-          { heading: 'Installed plugins' },
-          { label: 'Looking for plugins on this computer…', disabled: true, onSelect: () => {} },
-        ];
-  const vendors = [...new Set(list.map((c) => c.vendor || 'Other'))].sort((a, b) => a.localeCompare(b));
-  const out: MenuEntry[] = [{ heading: `Installed plugins on ${snap.host.name}` }];
-  for (const v of vendors)
-    for (const c of list.filter((x) => (x.vendor || 'Other') === v).sort((a, b) => a.name.localeCompare(b.name)))
-      out.push({ label: c.name, hint: `${v} · ${formatName(c.format)}`, onSelect: () => onPick(c) });
+  const out: MenuEntry[] = [];
+  const offered = hosted.offered(kind);
+  // (this computer's catalog not come yet: said so, where its plugins will be)
+  if (snap.host && !snap.known && !offered[0]?.plugins.length)
+    out.push(
+      { heading: 'Installed plugins' },
+      { label: 'Looking for plugins on this computer…', disabled: true, onSelect: () => {} },
+    );
+  for (const { computer, plugins } of offered) {
+    if (!plugins.length) continue;
+    out.push({ heading: `Installed plugins on ${computer.name}` });
+    const vendors = [...new Set(plugins.map((c) => c.vendor || 'Other'))].sort((a, b) => a.localeCompare(b));
+    for (const v of vendors)
+      for (const c of plugins.filter((x) => (x.vendor || 'Other') === v).sort((a, b) => a.name.localeCompare(b.name)))
+        out.push({ label: c.name, hint: `${v} · ${formatName(c.format)}`, onSelect: () => onPick(c, computer) });
+  }
   return out;
 }
 

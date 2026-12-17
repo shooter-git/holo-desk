@@ -447,6 +447,8 @@ const EFFECT_COSTS: Record<string, number> = {
   // bin eight times a window)
   tapecolor: 0.01,
   vinylcolor: 0.02,
+  // (Echo Loom: a cubic read a head and its record path's filters, each side)
+  echoloom: 0.02,
   shaper: 0.02,
   tamer: 0.035,
   punchcomp: 0.015,

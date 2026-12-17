@@ -1,0 +1,156 @@
+/* Echo Loom's face: a faceplate that takes its style's colors (--el-plate, --el-ink, --el-glow). */
+.echo-loom {
+  --el-plate: #2b211b;
+  --el-ink: #f2dcc0;
+  --el-glow: #f0a35a;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  background:
+    radial-gradient(120% 80% at 20% 0%, color-mix(in srgb, var(--el-glow) 10%, transparent), transparent 60%),
+    linear-gradient(180deg, color-mix(in srgb, var(--el-plate) 92%, #fff 8%), var(--el-plate) 40%, #0b0b0c);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.6);
+  color: var(--el-ink);
+  transition: background 0.35s ease;
+}
+.echo-loom .el-styles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.echo-loom .el-style {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(0, 0, 0, 0.28);
+  color: color-mix(in srgb, var(--el-ink) 70%, transparent);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+}
+.echo-loom .el-style i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--el-chip) 35%, #222);
+}
+.echo-loom .el-style:hover {
+  color: var(--el-ink);
+}
+.echo-loom .el-style.on {
+  color: var(--el-ink);
+  border-color: color-mix(in srgb, var(--el-chip) 55%, transparent);
+  background: color-mix(in srgb, var(--el-chip) 14%, rgba(0, 0, 0, 0.3));
+}
+.echo-loom .el-style.on i {
+  background: var(--el-chip);
+  box-shadow: 0 0 8px var(--el-chip);
+}
+.echo-loom .el-loom {
+  display: flex;
+  flex-direction: column;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid rgba(0, 0, 0, 0.6);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.06),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+}
+.echo-loom .el-loom canvas {
+  display: block;
+}
+.echo-loom .el-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.echo-loom .el-modes {
+  display: inline-flex;
+  border-radius: 7px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.echo-loom .el-mode,
+.echo-loom .el-sync,
+.echo-loom .el-deep {
+  padding: 5px 11px;
+  border: 0;
+  background: rgba(0, 0, 0, 0.3);
+  color: color-mix(in srgb, var(--el-ink) 70%, transparent);
+  font-size: 11px;
+  cursor: pointer;
+}
+.echo-loom .el-mode + .el-mode {
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
+}
+.echo-loom .el-mode.on {
+  background: color-mix(in srgb, var(--el-glow) 22%, rgba(0, 0, 0, 0.3));
+  color: var(--el-ink);
+}
+.echo-loom .el-sync,
+.echo-loom .el-deep {
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.echo-loom .el-sync i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #333;
+}
+.echo-loom .el-sync.on i {
+  background: var(--el-glow);
+  box-shadow: 0 0 6px var(--el-glow);
+}
+.echo-loom .el-deep {
+  margin-left: auto;
+}
+.echo-loom .el-deep.on {
+  color: var(--el-ink);
+  border-color: color-mix(in srgb, var(--el-glow) 50%, transparent);
+}
+.echo-loom .el-knobs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+}
+.echo-loom .el-group {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 6px 8px 4px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.18);
+  position: relative;
+}
+.echo-loom .el-knobs.deep .el-group {
+  padding-top: 18px;
+}
+.echo-loom .el-group.faint {
+  opacity: 0.45;
+}
+.echo-loom .el-title {
+  position: absolute;
+  top: 4px;
+  left: 10px;
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--el-ink) 55%, transparent);
+}
+.echo-loom .knob-label {
+  color: color-mix(in srgb, var(--el-ink) 80%, transparent);
+}

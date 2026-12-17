@@ -157,6 +157,7 @@ const DESIGNS: Record<string, Design> = {
   // ---- time ----
   delay: { skin: 'studio', plate: '#2f3033', lamp: '#ff8a2a', art: 'reels' },
   dualdelay: { skin: 'rack', plate: '#131414', lamp: AMBER },
+  echoloom: { skin: 'plate', plate: '#1b1513', lamp: '#f0a35a' },
   // ---- motion ----
   chorus: { skin: 'plate', plate: '#c3c7cb', lamp: '#3a7bd5', dark: true },
   wow: { skin: 'cream', plate: '#cdbf9f', lamp: '#b84a2b', dark: true, art: 'reels' },

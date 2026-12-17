@@ -56,7 +56,7 @@ describe('a plugin on a plugin host', () => {
     const p = song();
     const snap = hosted.snapshot();
     expect(statusWords(onHost, undefined, snap, insteadWords(p, 'trk_keys', 'instrument'))).toBe(
-      'plays on Studio VM, which isn’t connected: it’s silent here (it has no render yet)',
+      'plays on Studio VM, which isn’t connected: it’s silent here until it’s frozen',
     );
     const frozen: Project = {
       ...p,
@@ -67,6 +67,11 @@ describe('a plugin on a plugin host', () => {
       'plays on Studio VM, which isn’t connected: its render plays here',
     );
     expect(insteadWords(p, 'bus_x', 'insert')).toBe('it’s left out here');
+    // its plugin host here, not played live: its render, or nothing yet, until it's frozen there
+    hosted.setRemote([{ id: 'hst_vm', name: 'Studio VM', windows: true, plugins: [SAMPLER] }]);
+    expect(statusWords(onHost, { status: 'ready' }, hosted.snapshot(), insteadWords(p, 'trk_keys', 'instrument'))).toBe(
+      'on Studio VM: it’s silent here until it’s frozen',
+    );
   });
 });
 

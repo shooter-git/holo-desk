@@ -97,7 +97,7 @@ export async function prepareBounce(
         warnings.push(`${name(j.track)} couldn’t be rendered (${job.error ?? 'it didn’t say why'})`);
         break;
       }
-      if (job) o.onLine?.(`Rendering ${name(j.track)} on its plugin host${which}${job.line ? `: ${job.line}` : ''}`);
+      if (job) o.onLine?.(`Rendering ${name(j.track)} on its plugin host${which}`);
       await wait(EVERY_MS);
     }
   }

@@ -68,7 +68,7 @@ export function hostWords(h: HostedPlugin, snap: HostedSnapshot): string {
 export function insteadWords(project: Project | null, owner: string, slot: HostedAt['slot']): string {
   const t = project?.tracks.find((x) => x.id === owner);
   if (t?.frozen && project?.files?.some((f) => f.id === t.frozen?.file)) return 'its render plays here';
-  return !t || slot === 'insert' ? 'it’s left out here' : 'it’s silent here (it has no render yet)';
+  return !t || slot === 'insert' ? 'it’s left out here' : 'it’s silent here until it’s frozen';
 }
 
 /**
@@ -84,10 +84,12 @@ export function statusWords(
   const remote = hosted.remoteOf(h);
   const lead = hosted.liveLead(h);
   if (remote) {
-    if (!s) return `on ${remote.name}: starting there; its render plays here`;
+    if (!s) return `on ${remote.name}: starting there; ${instead}`;
     if (s.status === 'ready' && lead !== null)
       return `on ${remote.name}, played live: what you play is heard ${lead} ms late`;
-    if (s.status === 'ready') return `on ${remote.name}: its render plays here (freeze it to hear changes)`;
+    // (not played live here: its render, which a freeze there brings up to date, or nothing yet)
+    if (s.status === 'ready')
+      return `on ${remote.name}: ${instead}${instead.startsWith('its render') ? ' (freeze it to hear changes)' : ''}`;
     return `on ${remote.name}: ${s.status === 'missing' ? 'isn’t installed there' : (s.error ?? s.status)}`;
   }
   if (!hosted.plays(h)) {
@@ -676,8 +678,12 @@ export function HostedPluginWindow({
         )}
         {!here && (
           <div className="dim">
-            Its sound is kept with the song; where it plays, the song plays it. Here, its track plays the render it was
-            frozen to.
+            Its sound is kept with the song; where it plays, the song plays it. Here,{' '}
+            {insteadWords(project, at.owner, at.slot) === 'its render plays here'
+              ? 'its track plays the render it was frozen to.'
+              : at.slot === 'insert'
+                ? 'its strip plays without it.'
+                : 'its track is silent until it’s frozen there.'}
           </div>
         )}
       </div>

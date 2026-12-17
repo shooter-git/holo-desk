@@ -262,6 +262,9 @@ export function freezeRefusal(project: Project, id: string, plays: PlaysHosted =
       project.tracks.find((x) => x.id === (t.instrument as { track: string }).track)?.name ?? 'another track';
     return `${t.name} plays ${owner}'s plugin: tracks sharing a plugin can't be frozen yet`;
   }
+  // (a render is the track alone: a plugin's other outputs, into buses of their own, wouldn't be in it)
+  if (t.instrument.type === 'plugin' && t.instrument.outputs?.length)
+    return `${t.name}'s ${t.instrument.plugin.name} plays into buses of its own too: a render would hold only its first output (put its outputs back in the track to freeze it)`;
   const sharing = project.tracks.find(
     (x) => x.instrument.type === 'plugin-of' && x.instrument.track === id && !x.inactive,
   );

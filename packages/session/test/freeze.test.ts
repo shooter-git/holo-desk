@@ -295,6 +295,15 @@ describe('what a bounce needs rendered first', () => {
     );
   });
 
+  it('doesn’t render a plugin whose other outputs go into buses: a render holds only its first', () => {
+    const p = hostedSong();
+    const keys = p.tracks[0] as Track;
+    if (keys.instrument.type === 'plugin') keys.instrument.outputs = [{ pair: 1, bus: p.buses[0]?.id ?? '' }];
+    expect(bounceRefusal(p, 'trk_a', () => true)).toBe(
+      "Keys's Keys plays into buses of its own too: a render would hold only its first output (put its outputs back in the track to freeze it)",
+    );
+  });
+
   it('names a plugin track’s instrument, and where it plays', () => {
     const p = hostedSong();
     expect(describeInstrument((p.tracks[0] as Track).instrument)).toBe('plugin:Keys (VST3, on Plugin PC)');

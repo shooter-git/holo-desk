@@ -219,7 +219,10 @@ Only a plugin host loads a plugin. Every other render plays frozen renders.
   tracks, while a render is missing or out of date: freeze them first. Plugins on buses and Stereo Out
   are left out. A song that repeats or jumps can't carry renders yet (they're the song as played).
 
-Tracks that share one plugin (another track playing it on its own MIDI channel) can't be frozen yet.
+Tracks that share one plugin (another track playing it on its own MIDI channel) can't be frozen yet, nor
+one whose plugin plays its other outputs into buses of their own (a render is the track alone, so it
+would hold only its first output): put them back in the track to freeze it. A bounce made where such a
+track's plugin isn't loaded says so.
 
 ## The agent and `holo`
 

@@ -10,10 +10,18 @@
  * which files are its plugins; `folders` where they are (%VAR%, $VAR and ~ are expanded). A module is
  * refused, said in the log, when its protocol's major version isn't this Engine's, it's for another
  * system, or it names a format the helper hosts already.
+ *
+ * Optional, for one that keeps itself up to date (update.ts): `version`, its own, and `updates`, the
+ * https address of the description its releases publish (holo-addon.json):
+ *
+ *   { …, "version": "0.1.2", "updates": "https://github.com/<owner>/<repo>/releases/latest/download/holo-addon.json" }
+ *
+ * Folders whose names start with a dot are never modules (an update being unpacked is one).
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
+import { allowed } from '@holo/host/manifest';
 import type { FormatFolders } from './catalog.ts';
 import { HP } from './layout.ts';
 
@@ -24,9 +32,22 @@ export interface FormatModule extends FormatFolders {
   args: string[];
   /** Where it was found. */
   dir: string;
+  /** Its own version, when it says. */
+  version?: string;
+  /** Where its releases describe themselves (holo-addon.json), when it keeps itself up to date. */
+  updates?: string;
 }
 
 const FORMAT = /^[a-z0-9-]{1,16}$/;
+
+/** An add-on's updates come over https only (or from this computer: a test, releases served here). */
+function updatable(url: string): boolean {
+  try {
+    return allowed(new URL(url));
+  } catch {
+    return false;
+  }
+}
 
 /** A folder with %VAR%, $VAR / ${VAR} and a leading ~ filled in. */
 export function expandFolder(dir: string, env: NodeJS.ProcessEnv = process.env, home = homedir()): string {
@@ -63,6 +84,7 @@ export function findModules(
       continue;
     }
     for (const name of names.sort()) {
+      if (name.startsWith('.')) continue;
       const dir = join(root, name);
       const file = join(dir, 'module.json');
       if (!existsSync(file)) continue;
@@ -119,6 +141,8 @@ export function findModules(
           .map((d) => expandFolder(d, env))
           .filter((d) => d && !d.endsWith(sep + sep)),
         dir,
+        ...(typeof m.version === 'string' && /^[0-9A-Za-z.+-]{1,40}$/.test(m.version) ? { version: m.version } : {}),
+        ...(typeof m.updates === 'string' && updatable(m.updates) ? { updates: m.updates } : {}),
       });
       log(`Plugin format module: ${typeof m.name === 'string' ? m.name : format} (${dir})`);
     }

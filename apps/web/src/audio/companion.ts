@@ -13,6 +13,7 @@ import {
   type CompanionStats,
   type Depth,
   decodeMessage,
+  type EngineUpdate,
   encodeMessage,
   type FromCompanion,
   type HostedInstanceSpec,
@@ -45,6 +46,8 @@ export interface CompanionSnapshot {
   host: PluginHostInfo | null;
   /** Looking for it by itself (a public site waits to be asked, as browsers then ask the user). */
   looking: boolean;
+  /** How keeping itself up to date goes (null: an Engine that doesn't, or from before it did). */
+  update: EngineUpdate | null;
 }
 
 export interface Measured {
@@ -64,6 +67,7 @@ class Companion {
     note: null,
     looking: false,
     host: null,
+    update: null,
   };
   private ws: WebSocket | null = null;
   private exclusive = true;
@@ -205,7 +209,7 @@ class Companion {
       if (this.ws !== ws) return;
       this.ws = null;
       const was = this.snap.device !== null;
-      this.set({ device: null, ports: [], stats: null, matches: null });
+      this.set({ device: null, ports: [], stats: null, matches: null, update: null });
       // (its renders went with it)
       for (const r of [...this.renders.values()])
         r.done({ type: 'renderDone', id: '', error: 'HO[LO] Engine went away' });
@@ -308,6 +312,11 @@ class Companion {
     this.send({ type: 'netHost', host, urls, ticket });
   }
 
+  /** Have it move to the update it has ready now (it starts again, and this studio finds it again). */
+  restartEngine(): void {
+    this.send({ type: 'engineRestart' });
+  }
+
   /** Look for plugins again (`all`: every file; `retry`: files set aside, by name). */
   scanPlugins(opts: { all?: boolean; retry?: string[] } = {}): void {
     this.send({ type: 'pluginScan', ...opts });
@@ -377,6 +386,9 @@ class Companion {
         return;
       case 'netStatus':
         this.onnet?.(msg);
+        return;
+      case 'engineUpdate':
+        this.set({ update: msg.update });
         return;
       case 'renderProgress':
         this.renders.get(msg.id)?.progress(msg.line);

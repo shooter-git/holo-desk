@@ -196,6 +196,7 @@ export class Renderer {
       case 'render':
       case 'renderAnswer':
       case 'renderStop':
+      case 'engineRestart':
         return;
       case 'open': {
         const floor: Depth = msg.floor === 2 || msg.floor === 4 ? msg.floor : 1;

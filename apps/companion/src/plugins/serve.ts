@@ -90,7 +90,7 @@ function trimmed(channels: Float32Array[]): Float32Array[] {
 /** A spec as a studio sends it to a plugin host: its state by file, not its bytes. */
 type RemoteSpec = Omit<HostedInstanceSpec, 'state'> & { stateFile?: string };
 
-export function serve(o: ServeOptions): { close(): Promise<void> } {
+export function serve(o: ServeOptions): { close(): Promise<void>; busy(): string | null } {
   const base = keyOf(o.base);
   let ws: WebSocket | null = null;
   let stopped = false;
@@ -452,6 +452,15 @@ export function serve(o: ServeOptions): { close(): Promise<void> } {
       await netServer.close();
       await hub.close();
     },
+    /** What its studios have it doing now, if anything (HO[LO] Engine waits for it before updating). */
+    busy: () =>
+      netServer.live
+        ? 'a studio is playing its plugins live'
+        : jobs.busy
+          ? 'it’s rendering for a studio'
+          : hub.keys().length
+            ? 'installed plugins are loaded for a studio'
+            : null,
   };
 }
 

@@ -272,6 +272,12 @@ export class PluginCatalog {
     renameSync(part, this.file);
   }
 
+  /** Forget what a format's files were found to hold (its add-on changed): they're looked at again next time. */
+  forget(format: string): void {
+    for (const [key, f] of Object.entries(this.stored.files)) if (f.format === format) delete this.stored.files[key];
+    this.save();
+  }
+
   /** The folders scanned: each format's usual ones and the ones added. */
   folders(): FormatFolders[] {
     return this.formats().map((f) => ({ ...f, dirs: [...f.dirs, ...(this.stored.folders[f.format] ?? [])] }));

@@ -550,6 +550,11 @@ export class NetServer {
     this.o = o;
   }
 
+  /** How many studios' Engines are connected to play its plugins live. */
+  get live(): number {
+    return this.wss?.clients.size ?? 0;
+  }
+
   /** A ticket the studio's HO[LO] gave out for this host (good once, until it expires). */
   allow(ticket: string, expires: number): void {
     this.tickets.set(ticket, expires);

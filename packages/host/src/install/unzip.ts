@@ -50,7 +50,24 @@ function entries(zip: Buffer): Entry[] {
 export function unzipOne(zip: Buffer, name?: (n: string) => boolean): { name: string; data: Buffer } {
   const files = entries(zip).filter((e) => !e.name.endsWith('/') && (!name || name(e.name)));
   if (files.length !== 1) throw new Error(`The zip has ${files.length} files where one was expected`);
-  const e = files[0] as Entry;
+  return extract(zip, files[0] as Entry);
+}
+
+/**
+ * Every file in the zip (not its folders), each checked. A name that could climb out of the folder it's
+ * unpacked into (`..`, a drive or a leading slash) refuses the whole zip.
+ */
+export function unzipAll(zip: Buffer): { name: string; data: Buffer }[] {
+  const files = entries(zip).filter((e) => !e.name.endsWith('/'));
+  for (const e of files) {
+    const parts = e.name.split(/[\\/]/);
+    if (/^([a-zA-Z]:|[\\/])/.test(e.name) || parts.includes('..'))
+      throw new Error(`The zip names a file outside itself: ${e.name}`);
+  }
+  return files.map((e) => extract(zip, e));
+}
+
+function extract(zip: Buffer, e: Entry): { name: string; data: Buffer } {
   if (e.local + 30 > zip.length || zip.readUInt32LE(e.local) !== 0x04034b50) throw new Error('A damaged zip');
   const start = e.local + 30 + zip.readUInt16LE(e.local + 26) + zip.readUInt16LE(e.local + 28);
   const raw = zip.subarray(start, start + e.compressed);

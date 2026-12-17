@@ -9,8 +9,12 @@
  *     "node": {
  *       "version": "24.22.3",
  *       "files": { "win32-x64": { "url": "https://nodejs.org/dist/v24.22.3/node-v24.22.3-win-x64.zip", "sha256": "…" }, … }
- *     }
+ *     },
+ *     "engine": { "files": { "win32-x64": { "url": "holo-engine-windows-x64.exe", "sha256": "…" }, … } }
  *   }
+ *
+ * (`engine`, HO[LO] Engine's downloads, is there when the release carries them: the installers and HO[LO]
+ * Engine updating itself read it.)
  *
  * A url may be relative: to where the manifest was found. Every file is checked against its sha256 before
  * it's used. Only Node's own modules here (the supervisor imports this). A version (HO[LO]'s, Node's)
@@ -30,6 +34,8 @@ export interface Manifest {
   commit: string;
   bundle: Download;
   node: { version: string; files: Record<string, Download> };
+  /** HO[LO] Engine's download for each computer, by platformKey (absent from releases without them). */
+  engine?: { files: Record<string, Download> };
 }
 
 /** This computer, as the manifest names Node's files: win32-x64, linux-arm64, darwin-arm64, … */
@@ -83,12 +89,20 @@ export function parseManifest(text: string, base: string): Manifest {
   for (const [key, d] of Object.entries(node.files as Record<string, unknown>)) {
     files[key] = download(d, base, `Node for ${key}`);
   }
+  const engine = raw.engine as { files?: unknown } | undefined;
+  const engineFiles: Record<string, Download> = {};
+  if (engine?.files && typeof engine.files === 'object') {
+    for (const [key, d] of Object.entries(engine.files as Record<string, unknown>)) {
+      engineFiles[key] = download(d, base, `HO[LO] Engine for ${key}`);
+    }
+  }
   return {
     format: 'holo-release',
     version,
     commit: typeof raw.commit === 'string' ? raw.commit : '',
     bundle: download(raw.bundle, base, 'bundle'),
     node: { version: node.version, files },
+    ...(Object.keys(engineFiles).length ? { engine: { files: engineFiles } } : {}),
   };
 }
 

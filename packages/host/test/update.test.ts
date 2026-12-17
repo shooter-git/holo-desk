@@ -56,6 +56,36 @@ describe('a release’s description', () => {
       size: 10,
     });
     expect(m.node.files['win32-x64']?.url).toBe('https://nodejs.org/dist/v24.22.3/n.zip');
+    expect(m.engine).toBeUndefined();
+  });
+
+  it('carries HO[LO] Engine’s downloads when the release has them (HO[LO] Engine updating itself reads them)', () => {
+    const m = parseManifest(
+      JSON.stringify({
+        format: 'holo-release',
+        version: '0.24.0',
+        bundle: { url: 'b.tar.gz', sha256: SHA },
+        node: { version: '24', files: {} },
+        engine: { files: { 'win32-x64': { url: 'holo-engine-windows-x64.exe', sha256: SHA } } },
+      }),
+      'https://github.com/o/r/releases/download/v0.24.0/',
+    );
+    expect(m.engine?.files['win32-x64']).toEqual({
+      url: 'https://github.com/o/r/releases/download/v0.24.0/holo-engine-windows-x64.exe',
+      sha256: SHA,
+    });
+    expect(() =>
+      parseManifest(
+        JSON.stringify({
+          format: 'holo-release',
+          version: '0.24.0',
+          bundle: { url: 'b.tar.gz', sha256: SHA },
+          node: { version: '24', files: {} },
+          engine: { files: { 'win32-x64': { url: 'http://elsewhere.example/e.exe', sha256: SHA } } },
+        }),
+        'https://example.com/r/',
+      ),
+    ).toThrow(/HO\[LO\] Engine for win32-x64/);
   });
 
   it('refuses one that isn’t whole, or that would fetch over plain http from elsewhere', () => {

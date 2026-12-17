@@ -209,6 +209,13 @@ code: it runs with your rights, as it does in any other host.
 - **Seeing windows** on macOS needs Screen Recording for HO[LO] Engine, which you grant yourself.
 - **Format modules** (`module.json` in the Engine's add-ons folders) are programs you put there: the
   Engine runs them as it runs its own helper.
+- **Updates.** A downloaded Engine downloads newer releases of itself from this repository's releases
+  (or `HOLO_RELEASE_BASE`), over https only (plain http only from this computer itself), and uses one only
+  when its sha256 is the release description's and, run once, it says the release's version. A format
+  module that names an `updates` address in its `module.json` is updated from there the same way, by its
+  own release's checksums: as trusted as the module you put there. Nothing a studio says chooses what's
+  downloaded or from where; a studio can only ask it to move to what it has ready. `--no-update` turns it
+  off.
 - **Plugin hosts** (`holo-engine --serve URL`) are linked as `holo link` links are: asked for with a
   4-character code, approved only by a device allowed in Settings › Agent, given a token of their own
   (32 random bytes, kept in the Engine's settings folder, mode 0600; the server keeps its sha256), and

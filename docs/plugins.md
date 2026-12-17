@@ -158,6 +158,9 @@ Then, from any studio of that HO[LO]:
   where a click, a drag, the wheel or a key (while the picture has focus) goes to it there; the agent's
   `fx window` works the same;
 - what you change in them is kept with the song, as for a plugin on this computer;
+- a window the plugin opens of its own (a dialog, a menu) is what HO[LO]'s window shows and takes
+  clicks and keys while it's open, on Windows: HO[LO]'s window says so, and the agent is told to choose
+  in it or close it;
 - a multi-out plugin's other outputs can go into buses of their own, as for one on this computer: as
   many as a studio's Engine hears from it live (eight stereo pairs, the first in its track);
 - **Freeze** renders the track there, offline, by fresh instances of its plugins: the host fetches what
@@ -219,10 +222,13 @@ Only a plugin host loads a plugin. Every other render plays frozen renders.
   tracks, while a render is missing or out of date: freeze them first. Plugins on buses and Stereo Out
   are left out. A song that repeats or jumps can't carry renders yet (they're the song as played).
 
-Tracks that share one plugin (another track playing it on its own MIDI channel) can't be frozen yet, nor
-one whose plugin plays its other outputs into buses of their own (a render is the track alone, so it
-would hold only its first output): put them back in the track to freeze it. A bounce made where such a
-track's plugin isn't loaded says so.
+A track whose plugin plays its other outputs into buses of their own is rendered with every output in
+the same pass: the track's file, and a file for each output, which plays into its bus at unity as the
+plugin's own output does (a freeze, the renders before a bounce, a plugin host's renders alike). A plugin
+host whose HO[LO] Engine is from before this renders the first output alone, so it says to update it
+(it updates itself when it's quiet).
+
+Tracks that share one plugin (another track playing it on its own MIDI channel) can't be frozen yet.
 
 ## The agent and `holo`
 

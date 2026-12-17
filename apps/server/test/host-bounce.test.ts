@@ -359,6 +359,32 @@ describe('a bounce of a song with installed plugins', () => {
     expect(played.tracks.find((t) => t.id === 'trk_off')?.frozen).toBeUndefined();
   });
 
+  it('plays the renders of a plugin’s other outputs too, each into its bus', async () => {
+    const { q, bounces, renders } = queue();
+    const s = song();
+    const keys = s.tracks[0] as Track;
+    const bus = s.buses[0]?.id ?? '';
+    if (keys.instrument.type === 'plugin') keys.instrument = { ...keys.instrument, outputs: [{ pair: 1, bus }] };
+    const job = q.start({ song: s, from: 0, to: BAR, tail: 3, name: 'Hosted' });
+    const r = renders[0] as FakeChild;
+    const input = r.sent[0]?.input as { part: string };
+    writeFileSync(input.part, 'RIFF');
+    r.say({
+      type: 'done',
+      id: r.sent[0]?.id,
+      seconds: 2,
+      rate: 48000,
+      channels: 2,
+      outputs: [{ pair: 1, id: 'aud_out2', seconds: 2, channels: 2 }],
+    });
+    await settled();
+    const played = (bounces[0]?.sent[0]?.input as { project: Project } | undefined)?.project as Project;
+    const frozen = played.tracks.find((t) => t.id === 'trk_on')?.frozen;
+    expect(frozen?.outputs).toEqual([{ pair: 1, file: 'aud_out2' }]);
+    expect(played.files?.some((f) => f.id === 'aud_out2')).toBe(true);
+    expect(job?.state).toBe('running');
+  });
+
   it('says so when a render fails, and stops its renders when it’s stopped', async () => {
     const { q, bounces, renders } = queue();
     const job = q.start({ song: song(), from: 0, to: BAR, tail: 3, name: 'Hosted' });

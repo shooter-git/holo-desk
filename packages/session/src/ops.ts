@@ -7,7 +7,7 @@
 import { arrange } from './arrange.ts';
 import { splitRegionAt } from './audio-region.ts';
 import { shownBuses, tidyBusOrder, withBusOrder } from './bus-order.ts';
-import { freezeKey as frozenKeyOf } from './freeze.ts';
+import { freezeKey as frozenKeyOf, renderFiles } from './freeze.ts';
 import type { HostedPlugin } from './hosted.ts';
 import { keysForText, textForKeys } from './keysig.ts';
 import { MIDI_MAP_MAX, readMidiMapping } from './midi-map.ts';
@@ -152,7 +152,14 @@ export type Op =
    * when the track has changed since the render was made (its key isn't `frozen.key`). `null`:
    * unfrozen (the file stays with the song).
    */
-  | { op: 'setFrozen'; track: string; frozen: TrackFrozen | null; file?: AudioFile };
+  | {
+      op: 'setFrozen';
+      track: string;
+      frozen: TrackFrozen | null;
+      /** The render's file, and its plugin's other outputs' (`frozen.outputs`), added to the song's files. */
+      file?: AudioFile;
+      files?: AudioFile[];
+    };
 
 export class OpError extends Error {}
 
@@ -397,9 +404,9 @@ export function applyOp(project: Project, op: Op): Project {
       const gone = project.tracks.find((t) => t.id === op.track);
       if (!gone) throw new OpError(`No track "${op.track}"`);
       // (a stack goes with its last track; a frozen track's render, with the track)
-      return letGoRender(
+      return letGoRenders(
         tidyStacks({ ...project, tracks: project.tracks.filter((t) => t.id !== op.track) }),
-        gone.frozen?.file,
+        renderFiles(gone.frozen),
       );
     }
     case 'moveTrack': {
@@ -701,27 +708,34 @@ export function applyOp(project: Project, op: Op): Project {
       if (!t) throw new OpError(`No track "${op.track}"`);
       if (!op.frozen) {
         if (!t.frozen) return project;
-        return letGoRender(
+        return letGoRenders(
           mapTrack(project, op.track, (x) => {
             const { frozen: _frozen, ...rest } = x;
             return rest;
           }),
-          t.frozen.file,
+          renderFiles(t.frozen),
         );
       }
       const frozen = op.frozen;
       if (frozenKeyOf(project, op.track) !== frozen.key)
         throw new OpError(`${t.name} has changed since it was rendered: freeze it again`);
-      const withFile =
-        op.file && !project.files?.some((f) => f.id === op.file?.id)
-          ? { ...project, files: [...(project.files ?? []), op.file] }
-          : project;
-      if (!withFile.files?.some((f) => f.id === frozen.file)) throw new OpError(`No file "${frozen.file}"`);
+      // (the render's file and its outputs', each added once)
+      let withFile = project;
+      for (const f of [...(op.file ? [op.file] : []), ...(op.files ?? [])])
+        if (!withFile.files?.some((x) => x.id === f.id))
+          withFile = { ...withFile, files: [...(withFile.files ?? []), f] };
+      for (const id of renderFiles(frozen))
+        if (!withFile.files?.some((f) => f.id === id)) throw new OpError(`No file "${id}"`);
       const next = mapTrack(withFile, op.track, (x) => ({
         ...x,
-        frozen: { file: frozen.file, key: frozen.key, rate: frozen.rate },
+        frozen: {
+          file: frozen.file,
+          key: frozen.key,
+          rate: frozen.rate,
+          ...(frozen.outputs?.length ? { outputs: frozen.outputs.map((o) => ({ pair: o.pair, file: o.file })) } : {}),
+        },
       }));
-      return t.frozen && t.frozen.file !== frozen.file ? letGoRender(next, t.frozen.file) : next;
+      return letGoRenders(next, renderFiles(t.frozen));
     }
     case 'setAutomation':
       return mapChannel(project, op.target, (c) => {
@@ -764,6 +778,11 @@ export function findTrack(project: Project, ref: string): Track | undefined {
  * Sampler, another frozen track…). Undo brings it back with the rest of the song; the host deletes the
  * file itself only once it has gone unused a good while (host-renders.ts).
  */
+/** A render's files the song no longer names, let go of (letGoRender, each). */
+function letGoRenders(project: Project, files: readonly string[]): Project {
+  return files.reduce((p, f) => letGoRender(p, f), project);
+}
+
 function letGoRender(project: Project, file: string | undefined): Project {
   if (!file || !project.files?.some((f) => f.id === file)) return project;
   const { files, ...rest } = project;

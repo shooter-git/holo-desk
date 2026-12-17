@@ -19,7 +19,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { audioFolder, NAME, slug } from '@holo/music';
-import { formatJson, type Project, withRenders } from '@holo/session';
+import { formatJson, type Project, renderFiles, withRenders } from '@holo/session';
 
 /**
  * The song with its frozen tracks played live, and the files only their renders were (no longer
@@ -44,7 +44,7 @@ export function withoutFrozen(project: Project): Project {
       ),
       { statusCode: 409 },
     );
-  const renders = new Set(project.tracks.flatMap((t) => (t.frozen ? [t.frozen.file] : [])));
+  const renders = new Set(project.tracks.flatMap((t) => renderFiles(t.frozen)));
   if (!renders.size) return r.project;
   const live = r.project;
   // (a file a region or an instrument plays too stays: songAudioIds-like, the places a file is named)

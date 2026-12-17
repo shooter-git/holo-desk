@@ -105,6 +105,22 @@ describe('a bounce made here', () => {
     expect(lines[0]).toMatch(/^Rendering Keys on its plugin host/);
   });
 
+  it('plays the renders of a plugin’s other outputs too', async () => {
+    const p = song();
+    const file = (id: string) => ({ id, name: `${id}.wav`, seconds: 2, rate: 48000, channels: 2 as const });
+    const fake = (async (url: string) => {
+      if (url.endsWith('/bounce-renders'))
+        return Response.json({ jobs: [{ track: 'trk_keys', id: 'bnc_2' }], warnings: [] });
+      return Response.json({
+        state: 'done',
+        freeze: { track: 'trk_keys', key: 'k', file: file('aud_main'), outputs: [{ pair: 1, file: file('aud_out2') }] },
+      });
+    }) as typeof fetch;
+    const r = await prepareBounce(p, undefined, { fetch: fake, wait: async () => {} });
+    expect(r.song.tracks[0]?.frozen?.outputs).toEqual([{ pair: 1, file: 'aud_out2' }]);
+    expect(r.song.files?.map((f) => f.id)).toEqual(expect.arrayContaining(['aud_main', 'aud_out2']));
+  });
+
   it('says what it couldn’t have rendered, and plays the song as it is', async () => {
     const p = song();
     const down = (async () => new Response('', { status: 503 })) as unknown as typeof fetch;

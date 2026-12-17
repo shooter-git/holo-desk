@@ -295,13 +295,77 @@ describe('what a bounce needs rendered first', () => {
     );
   });
 
-  it('doesn’t render a plugin whose other outputs go into buses: a render holds only its first', () => {
+  it('renders a plugin whose other outputs go into buses: each its own render, played into its bus', () => {
     const p = hostedSong();
     const keys = p.tracks[0] as Track;
-    if (keys.instrument.type === 'plugin') keys.instrument.outputs = [{ pair: 1, bus: p.buses[0]?.id ?? '' }];
-    expect(bounceRefusal(p, 'trk_a', () => true)).toBe(
-      "Keys's Keys plays into buses of its own too: a render would hold only its first output (put its outputs back in the track to freeze it)",
+    const bus = p.buses[0]?.id ?? '';
+    if (keys.instrument.type === 'plugin') keys.instrument.outputs = [{ pair: 1, bus }];
+    expect(bounceRefusal(p, 'trk_a', () => true)).toBeNull();
+    const file = (id: string) => ({ id, name: `${id}.wav`, seconds: 2, rate: 48000, channels: 2 as const });
+    const key = freezeKey(p, 'trk_a') ?? '';
+    const frozen = bounceWith(p, [
+      { track: 'trk_a', key, file: file('aud_main'), outputs: [{ pair: 1, file: file('aud_out2') }] },
+    ]);
+    expect(frozen.tracks[0]?.frozen).toEqual({
+      file: 'aud_main',
+      key,
+      rate: 48000,
+      outputs: [{ pair: 1, file: 'aud_out2' }],
+    });
+    expect(frozenState(frozen, 'trk_a')).toBe('fresh');
+    // heard: the track plays its render, and an audio track plays its output's render into the bus, at unity
+    const heard = performed(frozen);
+    const out = heard.tracks.find((t) => t.id === 'trk_a~out1');
+    expect(out?.regions[0]?.audio?.file).toBe('aud_out2');
+    expect(out?.channel).toMatchObject({ output: bus, volume: 0, pan: 0, mute: false, sends: [] });
+    expect(heard.tracks.findIndex((t) => t.id === 'trk_a~out1')).toBe(
+      heard.tracks.findIndex((t) => t.id === 'trk_a') + 1,
     );
+    // (the same song heard again: the same tracks)
+    expect(performed(frozen).tracks.every((t, i) => t === heard.tracks[i])).toBe(true);
+    // an output's render that isn't there: the render is missing, the track plays live
+    expect(frozenState({ ...frozen, files: frozen.files?.filter((f) => f.id !== 'aud_out2') }, 'trk_a')).toBe(
+      'missing',
+    );
+    // its outputs back in the track (a change, as the studio makes one): what it renders has changed
+    if (keys.instrument.type === 'plugin') keys.instrument = { ...keys.instrument, outputs: [] };
+    expect(freezeKey(p, 'trk_a')).not.toBe(key);
+  });
+
+  it('keeps and lets go of every file of a render with outputs, as one', () => {
+    const p = hostedSong();
+    const bus = p.buses[0]?.id ?? '';
+    const keys = p.tracks[0] as Track;
+    if (keys.instrument.type === 'plugin') keys.instrument.outputs = [{ pair: 1, bus }];
+    const file = (id: string) => ({ id, name: `${id}.wav`, seconds: 2, rate: 48000, channels: 2 as const });
+    const key = freezeKey(p, 'trk_a') ?? '';
+    const frozen = applyOps(p, [
+      {
+        op: 'setFrozen',
+        track: 'trk_a',
+        frozen: { file: 'aud_main', key, rate: 48000, outputs: [{ pair: 1, file: 'aud_out2' }] },
+        file: file('aud_main'),
+        files: [file('aud_out2')],
+      },
+    ]);
+    expect(frozen.files?.map((f) => f.id)).toEqual(expect.arrayContaining(['aud_main', 'aud_out2']));
+    // (an output's file that isn't given: refused)
+    expect(() =>
+      applyOps(p, [
+        {
+          op: 'setFrozen',
+          track: 'trk_a',
+          frozen: { file: 'aud_main', key, rate: 48000, outputs: [{ pair: 1, file: 'aud_x' }] },
+          file: file('aud_main'),
+        },
+      ]),
+    ).toThrow(/No file "aud_x"/);
+    const thawedSong = applyOps(frozen, [{ op: 'setFrozen', track: 'trk_a', frozen: null }]);
+    expect(thawedSong.files?.some((f) => f.id === 'aud_main' || f.id === 'aud_out2')).toBe(false);
+    // read back from its file: the outputs too
+    expect(parseProject(JSON.parse(JSON.stringify(frozen))).tracks[0]?.frozen?.outputs).toEqual([
+      { pair: 1, file: 'aud_out2' },
+    ]);
   });
 
   it('names a plugin track’s instrument, and where it plays', () => {

@@ -196,6 +196,8 @@ export type ToCompanion =
       tail: number;
       finish?: boolean;
       loop?: boolean;
+      /** Strips whose sound before their fader comes back apart too (a freeze's plugin's other outputs, renderSession's taps). */
+      taps?: string[];
     }
   /** What a render asked for: a pack's instrument (its map, as JSON), a sample, a song's file or a space. */
   | { type: 'renderAnswer'; id: string; ask: number; bytes?: Uint8Array; json?: unknown; error?: string }
@@ -278,7 +280,15 @@ export type FromCompanion =
   | { type: 'renderAsk'; id: string; ask: number; kind: RenderAskKind; pack?: string; name: string }
   | { type: 'renderProgress'; id: string; line: string }
   /** A render's end: its channels (at the song's rate), or why it couldn't be made. */
-  | { type: 'renderDone'; id: string; channels?: Float32Array[]; sampleRate?: number; error?: string }
+  | {
+      type: 'renderDone';
+      id: string;
+      channels?: Float32Array[];
+      sampleRate?: number;
+      /** Each tapped strip's channels, by id (those it was asked for). */
+      taps?: Record<string, Float32Array[]>;
+      error?: string;
+    }
   /** A networked plugin host, as this Engine reaches it: connected (and how far ahead it plays), or not. */
   | { type: 'netStatus'; host: string; connected: boolean; leadMs: number; error?: string }
   /** How keeping itself up to date goes (sent after hello, and when it changes). */

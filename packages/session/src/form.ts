@@ -36,6 +36,7 @@ import type {
   Region,
   TempoPoint,
   Track,
+  TrackFrozen,
 } from './types.ts';
 import { PPQ } from './types.ts';
 import { projectEnd } from './validate.ts';
@@ -407,6 +408,8 @@ const tempoCache: Cache<readonly TempoPoint[], TempoPoint[]> = new WeakMap();
 const meterCache: Cache<readonly MeterPoint[], MeterPoint[]> = new WeakMap();
 const projectCache: Cache<Project, Project> = new WeakMap();
 const frozenCache: Cache<Track, Track> = new WeakMap();
+const frozenOutCache: Cache<Track, Track[]> = new WeakMap();
+const withOutputsCache: Cache<readonly Track[], Track[]> = new WeakMap();
 
 /** The tracks that are heard: all but the inactive ones (the same list when none is). */
 const heardTracks = (tracks: readonly Track[]): readonly Track[] =>
@@ -498,23 +501,75 @@ function asFrozen(t: Track, file: string, seconds: number, tempo: readonly Tempo
 }
 
 /**
+ * A frozen track's plugin's other outputs as they play their renders (TrackFrozen's outputs): an audio
+ * track each, into the bus that output goes to, at unity from the song's start, as the plugin's own
+ * outputs go there (past the track's fader, sends and stage). Each is `<track>~out<pair>`. Those whose
+ * render isn't among the song's files, or no longer go to a bus, play nothing.
+ */
+function outputTracks(t: Track, frozen: TrackFrozen, files: Project['files'], tempo: readonly TempoPoint[]): Track[] {
+  const inst = t.instrument;
+  if (inst.type !== 'plugin' || !inst.outputs?.length || !frozen.outputs?.length) return [];
+  const out: Track[] = [];
+  for (const o of inst.outputs) {
+    const render = frozen.outputs.find((r) => r.pair === o.pair);
+    const file = render && files?.find((f) => f.id === render.file);
+    if (!render || !file) continue;
+    const id = `${t.id}~out${o.pair}`;
+    const played = asFrozen(t, render.file, file.seconds, tempo);
+    const { stage: _stage, ...c } = played.channel;
+    const { stack: _stack, ...rest } = played;
+    out.push({
+      ...rest,
+      id,
+      name: `${t.name} (output ${o.pair + 1})`,
+      regions: played.regions.map((r) => ({ ...r, id: `${id}~frozen` })),
+      channel: {
+        ...c,
+        volume: 0,
+        pan: 0,
+        mute: false,
+        solo: false,
+        sends: [],
+        output: o.bus,
+        automation: [],
+        warmth: 'off',
+      },
+    });
+  }
+  return out;
+}
+
+/** Tracks, each followed by those that play its plugin's other outputs' renders (`each`, by index): the same list when none has any. */
+function withOutputs(tracks: readonly Track[], each: readonly (readonly Track[] | null)[]): readonly Track[] {
+  if (each.every((x) => !x?.length)) return tracks;
+  return memo(withOutputsCache, tracks, each, () => tracks.flatMap((t, i) => [t, ...(each[i] ?? [])]));
+}
+
+/**
  * The heard tracks with each frozen one whose render is still current playing it (asFrozen), on the
- * played timeline (`tempo`: the song's as it's heard). A frozen track edited since, or whose render
- * isn't among the song's files, plays live. The same list when none plays a render.
+ * played timeline (`tempo`: the song's as it's heard), and its plugin's other outputs' renders after it
+ * (outputTracks). A frozen track edited since, or whose render isn't among the song's files, plays
+ * live. The same list when none plays a render.
  */
 function frozenTracks(project: Project, tracks: readonly Track[], tempo: readonly TempoPoint[]): readonly Track[] {
   if (!project.tracks.some((t) => t.frozen)) return tracks;
-  return sameOr(
+  const extras: (Track[] | null)[] = [];
+  const mapped = sameOr(
     tracks,
     tracks.map((t) => {
       const written = project.tracks.find((x) => x.id === t.id);
       const frozen = written?.frozen;
+      extras.push(null);
       if (!frozen || frozenState(project, t.id) !== 'fresh') return t;
       const file = project.files?.find((f) => f.id === frozen.file);
       if (!file) return t;
+      extras[extras.length - 1] = memo(frozenOutCache, t, [frozen, project.files, tempo], () =>
+        outputTracks(t, frozen, project.files, tempo),
+      );
       return memo(frozenCache, t, [frozen, file, tempo], () => asFrozen(t, frozen.file, file.seconds, tempo));
     }),
   );
+  return withOutputs(mapped, extras);
 }
 
 /**
@@ -581,8 +636,14 @@ function hostedTracks(
       }
       const frozen = project.tracks.find((x) => x.id === t.id)?.frozen;
       const file = frozen ? project.files?.find((f) => f.id === frozen.file) : undefined;
-      if (frozen && file)
+      if (frozen && file) {
         out.push(memo(frozenCache, t, [frozen, file, tempo], () => asFrozen(t, frozen.file, file.seconds, tempo)));
+        out.push(
+          ...memo(frozenOutCache, t, [frozen, project.files, tempo], () =>
+            outputTracks(t, frozen, project.files, tempo),
+          ),
+        );
+      }
       // (no render: not heard here, as an inactive track isn't)
     }
     return out;
@@ -604,17 +665,21 @@ export function withRenders(project: Project): { project: Project; stale: string
     t.midiFx.some((p) => p.type === 'hosted') ||
     t.channel.inserts.some((p) => p.type === 'hosted');
   const stale: string[] = [];
-  const tracks = project.tracks.map((t) => {
-    if (!hostedTrack(t) || t.inactive) return t.frozen ? thawedOf(t) : t;
+  const tracks = project.tracks.flatMap((t) => {
+    if (!hostedTrack(t) || t.inactive) return [t.frozen ? thawedOf(t) : t];
     const file =
       t.frozen && frozenState(project, t.id) === 'fresh'
         ? project.files?.find((f) => f.id === t.frozen?.file)
         : undefined;
     if (!file || !t.frozen) {
       stale.push(t.name);
-      return t;
+      return [t];
     }
-    return asFrozen(t, t.frozen.file, file.seconds, project.tempo);
+    // (and its plugin's other outputs' renders, into their buses)
+    return [
+      asFrozen(t, t.frozen.file, file.seconds, project.tempo),
+      ...outputTracks(t, t.frozen, project.files, project.tempo),
+    ];
   });
   const left: string[] = [];
   const strip = (c: Channel, where: string): Channel => {

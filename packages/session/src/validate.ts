@@ -570,8 +570,25 @@ function track(v: unknown, i: number): Track {
     v.frozen.key &&
     typeof v.frozen.rate === 'number' &&
     v.frozen.rate > 0
-  )
+  ) {
     t.frozen = { file: v.frozen.file, key: v.frozen.key, rate: v.frozen.rate };
+    // (its plugin's other outputs' renders, each a pair and a file)
+    const outputs = Array.isArray(v.frozen.outputs)
+      ? v.frozen.outputs
+          .slice(0, 64)
+          .filter(
+            (o): o is { pair: number; file: string } =>
+              isObj(o) &&
+              Number.isInteger(o.pair) &&
+              (o.pair as number) >= 1 &&
+              (o.pair as number) < 64 &&
+              typeof o.file === 'string' &&
+              !!o.file,
+          )
+          .map((o) => ({ pair: o.pair, file: o.file }))
+      : [];
+    if (outputs.length) t.frozen.outputs = outputs;
+  }
   if (isObj(v.audioInput)) {
     t.audioInput = {
       input: Math.max(0, Math.round(num(v.audioInput.input, `${where}.audioInput.input`, 0))),

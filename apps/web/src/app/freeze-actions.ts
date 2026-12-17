@@ -9,21 +9,19 @@
  * instead (only a plugin host loads a plugin): the render comes back here, goes to the song's files,
  * and the track is frozen to it, one step, as the host's own freezes are.
  */
-import { freezeCopy } from '@holo/agent/edits';
 import {
-  type AudioFile,
   freezeHosted,
   freezeKey,
   freezeRefusal,
   frozenState,
   type Op,
   type Track,
+  type TrackFrozen,
 } from '@holo/session';
-import { engineRender } from '../audio/engine-render.ts';
 import { hosted } from '../audio/hosted.ts';
 import { apply } from './actions.ts';
 import { helloFields } from './agent.ts';
-import { keepRender } from './bounce-renders.ts';
+import { renderTrackHere } from './bounce-renders.ts';
 import { store, toast, useApp } from './store.ts';
 
 /** How often the host is asked how far a freeze has got (ms). */
@@ -109,26 +107,28 @@ async function freezeHere(track: string): Promise<void> {
   const mine = () => store.get().freezing[track]?.job === job;
   setFreezing(track, { job, line: '' });
   try {
-    const copy = freezeCopy(project, track, (h) => hosted.isLocal(h));
-    const r = engineRender(copy.song, {
-      from: 0,
-      to: copy.to,
-      tail: copy.tail,
-      finish: false,
-      loop: false,
-      onProgress: (line) => {
+    // (its plugin's other outputs, into buses of their own, rendered in the same pass: a file each)
+    const made = await renderTrackHere(project, track, `${t.name} (frozen)`, {
+      onLine: (line) => {
         if (mine()) setFreezing(track, { job, line });
       },
+      started: (r) => rendering.set(track, r),
+      rendered: () => {
+        if (!mine()) return false;
+        setFreezing(track, { job, line: 'freezing' });
+        return true;
+      },
     });
-    rendering.set(track, r);
-    const { channels, sampleRate } = await r.done;
-    if (!mine()) return;
-    setFreezing(track, { job, line: 'freezing' });
-    const file: AudioFile = await keepRender(project.id, `${t.name} (frozen).wav`, channels, sampleRate);
     const now = store.get().project;
     if (now?.id !== project.id) return;
     if (freezeKey(now, track) !== key) throw new Error(`${t.name} changed while it was being frozen: freeze it again`);
-    apply([{ op: 'setFrozen', track, frozen: { file: file.id, key, rate: sampleRate }, file }], `Freeze ${t.name}`);
+    const { file, outputs } = made;
+    const frozen: TrackFrozen = { file: file.id, key, rate: file.rate };
+    if (outputs.length) frozen.outputs = outputs.map((o) => ({ pair: o.pair, file: o.file.id }));
+    apply(
+      [{ op: 'setFrozen', track, frozen, file, ...(outputs.length ? { files: outputs.map((o) => o.file) } : {}) }],
+      `Freeze ${t.name}`,
+    );
   } catch (err) {
     const m = err instanceof Error ? err.message : String(err);
     if (m !== 'Stopped' && mine()) toast(`${t.name} wasn’t frozen: ${m}`, 'error', 8000);

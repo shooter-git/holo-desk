@@ -37,8 +37,21 @@ int tickEvery = 20;
 int depth = 0;
 const UINT WM_HOLO_WAKE = WM_APP + 1;
 
+/** What may run inside a plugin's own loop while the tick is under way (setNested), and whether it is. */
+std::function<void()> nestedFn;
+bool nesting = false;
+
 void runTick() {
-  if (depth > 0 || !tickFn) return;
+  if (depth > 0) {
+    // (the tick under way, and a plugin's own loop inside it dispatching: a dialog it opened, a menu)
+    if (nestedFn && !nesting) {
+      nesting = true;
+      nestedFn();
+      nesting = false;
+    }
+    return;
+  }
+  if (!tickFn) return;
   depth++;
   tickFn();
   depth--;
@@ -130,24 +143,30 @@ class WinWindow final : public Window {
   }
   void show() override { ShowWindow(hwnd, SW_SHOWNORMAL); }
   void front() override {
+    // (a dialog of its own open over it: that comes to the front, the window it's for behind it)
+    HWND own = ownFront();
+    HWND w = own ? own : hwnd;
     // Windows hands the foreground only to the app that has it: join its input for a moment
     HWND fg = GetForegroundWindow();
     DWORD fgThread = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
     DWORD me = GetCurrentThreadId();
     bool joined = fgThread && fgThread != me && AttachThreadInput(me, fgThread, TRUE);
     if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
-    SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
-    BringWindowToTop(hwnd);
-    SetForegroundWindow(hwnd);
-    SetFocus(hwnd);
+    SetWindowPos(w, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+    BringWindowToTop(w);
+    SetForegroundWindow(w);
+    if (!own) SetFocus(hwnd);
     if (joined) AttachThreadInput(me, fgThread, FALSE);
-    if (GetForegroundWindow() != hwnd) {
+    if (GetForegroundWindow() != w) {
       // still not in front: its taskbar button flashes until it's chosen
       FLASHWINFO fi{sizeof fi, hwnd, FLASHW_TRAY | FLASHW_TIMERNOFG, 3, 0};
       FlashWindowEx(&fi);
     }
   }
-  bool inFront() override { return GetForegroundWindow() == hwnd; }
+  bool inFront() override {
+    HWND own = ownFront();
+    return GetForegroundWindow() == (own ? own : hwnd);
+  }
   void setPinned(bool on) override {
     SetWindowPos(hwnd, on ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
   }
@@ -167,7 +186,103 @@ class WinWindow final : public Window {
     if (!MonitorFromPoint(p, MONITOR_DEFAULTTONULL)) return;
     SetWindowPos(hwnd, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
   }
+  /**
+   * A window of the plugin's own in front of this one: a dialog it opened (owned by this window, or
+   * enabled while this one isn't), or a menu it shows while this window is in front. Null: none.
+   */
+  HWND ownFront() const {
+    struct Find {
+      HWND self;
+      HWND found;
+    } f{hwnd, nullptr};
+    EnumThreadWindows(
+        GetCurrentThreadId(),
+        [](HWND w, LPARAM p) -> BOOL {
+          auto *f = (Find *)p;
+          if (w == f->self || !IsWindowVisible(w)) return TRUE;
+          wchar_t cls[64] = {0};
+          GetClassNameW(w, cls, 64);
+          if (!wcscmp(cls, CLASS_NAME) || !wcscmp(cls, L"HoloPluginsWake")) return TRUE;
+          HWND fg = GetForegroundWindow();
+          bool mine = !wcscmp(cls, L"#32768")
+                          ? fg == f->self || GetAncestor(fg, GA_ROOTOWNER) == f->self
+                          : GetAncestor(w, GA_ROOTOWNER) == f->self || (!IsWindowEnabled(f->self) && IsWindowEnabled(w));
+          if (!mine) return TRUE;
+          f->found = w;
+          return FALSE;
+        },
+        (LPARAM)&f);
+    return f.found;
+  }
+  std::string dialog() override {
+    HWND own = ownFront();
+    if (!own) return "";
+    wchar_t cls[64] = {0};
+    GetClassNameW(own, cls, 64);
+    if (!wcscmp(cls, L"#32768")) return "a menu";
+    wchar_t t[256] = {0};
+    GetWindowTextW(own, t, 256);
+    int n = WideCharToMultiByte(CP_UTF8, 0, t, -1, nullptr, 0, nullptr, nullptr);
+    std::string out(n > 0 ? (size_t)n : 1, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, t, -1, &out[0], n, nullptr, nullptr);
+    if (!out.empty() && out.back() == '\0') out.pop_back();
+    return out.empty() ? "a window of its own" : out;
+  }
+  /** A window of the plugin's own, all of it (its title bar too), as it draws itself. */
+  static bool captureWhole(HWND of, std::vector<uint8_t> &rgba, int &w, int &h) {
+    RECT wr;
+    if (!GetWindowRect(of, &wr)) return false;
+    w = wr.right - wr.left;
+    h = wr.bottom - wr.top;
+    if (w <= 0 || h <= 0) return false;
+    HDC screen = GetDC(nullptr);
+    HDC mem = CreateCompatibleDC(screen);
+    BITMAPINFO bi{};
+    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+    bi.bmiHeader.biWidth = w;
+    bi.bmiHeader.biHeight = -h;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    void *bits = nullptr;
+    HBITMAP bmp = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    HGDIOBJ old = SelectObject(mem, bmp);
+    BOOL ok = PrintWindow(of, mem, PW_RENDERFULLCONTENT);
+    if (ok && bits) {
+      rgba.resize((size_t)w * (size_t)h * 4);
+      const uint8_t *src = (const uint8_t *)bits;
+      for (size_t i = 0; i < (size_t)w * (size_t)h; i++) {
+        rgba[i * 4] = src[i * 4 + 2];
+        rgba[i * 4 + 1] = src[i * 4 + 1];
+        rgba[i * 4 + 2] = src[i * 4];
+        rgba[i * 4 + 3] = 255;
+      }
+    }
+    SelectObject(mem, old);
+    DeleteObject(bmp);
+    DeleteDC(mem);
+    ReleaseDC(nullptr, screen);
+    return ok != 0;
+  }
+  /**
+   * Where input at x, y goes: the plugin's own window in front of this one (from its top-left corner,
+   * as its picture is), else this one's content. The point on the screen, and that window.
+   */
+  POINT onScreen(int x, int y, HWND &base) const {
+    base = ownFront();
+    if (base) {
+      RECT r;
+      GetWindowRect(base, &r);
+      return POINT{r.left + x, r.top + y};
+    }
+    base = hwnd;
+    POINT p{x, y};
+    ClientToScreen(hwnd, &p);
+    return p;
+  }
   bool capture(std::vector<uint8_t> &rgba, int &w, int &h) override {
+    // (a dialog of its own in front: that's what there is to see, and to click in)
+    if (HWND own = ownFront()) return captureWhole(own, rgba, w, h);
     RECT rc;
     if (!GetClientRect(hwnd, &rc)) return false;
     w = rc.right - rc.left;
@@ -255,7 +370,8 @@ class WinWindow final : public Window {
   }
   HWND target(int x, int y, POINT &local) {
     HWND at = hwnd;
-    POINT p{x, y};
+    POINT p = onScreen(x, y, at);
+    ScreenToClient(at, &p);
     for (int depth = 0; depth < 16; depth++) {
       HWND child = ChildWindowFromPointEx(at, p, CWP_SKIPINVISIBLE | CWP_SKIPDISABLED | CWP_SKIPTRANSPARENT);
       if (!child || child == at) break;
@@ -278,12 +394,12 @@ class WinWindow final : public Window {
     HDESK desk = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
     if (!desk) return false;
     CloseDesktop(desk);
-    POINT screen{x, y};
-    ClientToScreen(hwnd, &screen);
-    if (GetForegroundWindow() != hwnd) front();
+    HWND base = hwnd;
+    POINT screen = onScreen(x, y, base);
+    if (GetForegroundWindow() != base) front();
     HWND under = WindowFromPoint(screen);
-    bool ours = kind == "text" || kind == "key-down" || kind == "key-up" ? GetForegroundWindow() == hwnd
-                                                                          : under == hwnd || IsChild(hwnd, under);
+    bool ours = kind == "text" || kind == "key-down" || kind == "key-up" ? GetForegroundWindow() == base
+                                                                          : under == base || IsChild(base, under);
     if (!ours) return false;
     if (kind == "move") return SetCursorPos(screen.x, screen.y) != 0;
     std::vector<INPUT> in;
@@ -412,8 +528,8 @@ class WinWindow final : public Window {
       return PostMessageW(to, msg, keys, at) != 0;
     }
     if (kind == "wheel") {
-      POINT screen{x, y};
-      ClientToScreen(hwnd, &screen);
+      HWND base = hwnd;
+      POINT screen = onScreen(x, y, base);
       int delta = (int)(-(dy != 0 ? dy : dx) * WHEEL_DELTA);
       if (delta == 0) delta = dy < 0 ? WHEEL_DELTA : -WHEEL_DELTA;
       UINT msg = dy != 0 ? WM_MOUSEWHEEL : WM_MOUSEHWHEEL;
@@ -495,6 +611,8 @@ void init() {
   // a COM apartment on the main thread: plugins' windows use OLE (drag and drop, some file dialogs)
   OleInitialize(nullptr);
 }
+
+void setNested(std::function<void()> fn) { nestedFn = std::move(fn); }
 
 void wake() {
   if (wakeEvent) SetEvent(wakeEvent);

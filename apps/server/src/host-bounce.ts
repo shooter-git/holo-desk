@@ -122,7 +122,15 @@ export interface BounceJob {
    * done, the song's audio file it is (to be listed with the song as the track's render); `landed` once
    * the track is frozen to it (app.ts).
    */
-  freeze?: { track: string; key: string; file: AudioFile | null; landed?: boolean; only?: true };
+  freeze?: {
+    track: string;
+    key: string;
+    file: AudioFile | null;
+    /** Its installed plugin's other outputs' renders (into buses of their own), each by its pair. */
+    outputs?: { pair: number; file: AudioFile }[];
+    landed?: boolean;
+    only?: true;
+  };
   /**
    * What the bounce couldn't play as the song is: tracks of installed plugins it couldn't have rendered
    * (with what plays instead), and installed plugins on buses it left out.
@@ -425,12 +433,12 @@ export class HostBounces {
     let { ask } = next;
     // a bounce whose tracks of installed plugins were rendered just ahead of it: it plays them
     if (next.renders?.length) {
-      const made: { track: string; key: string; file: AudioFile }[] = [];
+      const made: { track: string; key: string; file: AudioFile; outputs?: { pair: number; file: AudioFile }[] }[] = [];
       for (const r of next.renders) {
         const f = r.freeze;
         if (!f) continue;
         if (r.state === 'done' && f.file) {
-          made.push({ track: f.track, key: f.key, file: f.file });
+          made.push({ track: f.track, key: f.key, file: f.file, ...(f.outputs ? { outputs: f.outputs } : {}) });
           continue;
         }
         const t = ask.song.tracks.find((x) => x.id === f.track);
@@ -523,6 +531,7 @@ export class HostBounces {
       rate?: unknown;
       channels?: unknown;
       error?: unknown;
+      outputs?: unknown;
     };
     if (!now || now.job !== job || msg.id !== job.id) return;
     if (msg.type === 'progress') {
@@ -548,6 +557,28 @@ export class HostBounces {
       job.path = `audio/${job.project}/${now.file}.wav`;
       // (a render: deleted, a while after the song stops naming it, host-renders.ts)
       noteRender(this.dataDir, job.project, now.file);
+      // (its plugin's other outputs' renders, beside it: each a file of the song's too)
+      const rate = job.freeze.file.rate;
+      const outputs = Array.isArray(msg.outputs)
+        ? (msg.outputs as { pair?: unknown; id?: unknown; seconds?: unknown; channels?: unknown }[]).flatMap((o) =>
+            Number.isInteger(o.pair) && typeof o.id === 'string' && /^aud_[a-z0-9]+$/.test(o.id)
+              ? [
+                  {
+                    pair: o.pair as number,
+                    file: {
+                      id: o.id,
+                      name: `${job.name} (output ${(o.pair as number) + 1}).wav`,
+                      seconds: typeof o.seconds === 'number' && Number.isFinite(o.seconds) ? o.seconds : 0,
+                      rate,
+                      channels: o.channels === 1 ? (1 as const) : (2 as const),
+                    },
+                  },
+                ]
+              : [],
+          )
+        : [];
+      for (const o of outputs) noteRender(this.dataDir, job.project, o.file.id);
+      if (outputs.length) job.freeze.outputs = outputs;
       job.seconds = seconds;
       job.state = 'done';
       job.finished = Date.now();

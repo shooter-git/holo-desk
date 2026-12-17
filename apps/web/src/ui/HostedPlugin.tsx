@@ -221,7 +221,7 @@ const NAMED_KEYS = new Set([
  */
 function RemoteView({ at, title }: { at: HostedAt; title: string }) {
   const [shown, setShown] = useState(false);
-  const [pic, setPic] = useState<{ src: string; w: number; h: number } | null>(null);
+  const [pic, setPic] = useState<{ src: string; w: number; h: number; dialog?: string } | null>(null);
   // (why it can't be seen: said instead of the picture)
   const [why, setWhy] = useState('');
   // (a button held there: let go of when the pointer's let go anywhere, or this goes)
@@ -252,7 +252,13 @@ function RemoteView({ at, title }: { at: HostedAt; title: string }) {
           .catch((err: unknown) => ({ error: err instanceof Error ? err.message : String(err) }));
         if (gone) return;
         if (typeof r.jpeg === 'string') {
-          setPic({ src: `data:image/jpeg;base64,${r.jpeg}`, w: Number(r.width), h: Number(r.height) });
+          // (a dialog or a menu of the plugin's own open over its window: that's the picture, and what's clicked)
+          setPic({
+            src: `data:image/jpeg;base64,${r.jpeg}`,
+            w: Number(r.width),
+            h: Number(r.height),
+            ...(typeof r.dialog === 'string' && r.dialog ? { dialog: r.dialog } : {}),
+          });
           setWhy('');
         } else if (typeof r.error === 'string') setWhy(r.error);
         await new Promise((d) => setTimeout(d, 400));
@@ -278,6 +284,12 @@ function RemoteView({ at, title }: { at: HostedAt; title: string }) {
     );
   return (
     <div className="hosted-remote-view">
+      {pic?.dialog && (
+        <div className="dim">
+          {pic.dialog === 'a menu' ? 'Its menu is open' : `Its own window “${pic.dialog}” is open`} over it: that’s what
+          you see and click until it’s closed.
+        </div>
+      )}
       {pic ? (
         // (focused, it takes the keys for the plugin: a text field of its, its own shortcuts)
         <div

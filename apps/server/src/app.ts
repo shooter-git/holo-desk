@@ -479,11 +479,19 @@ export async function buildApp(
     const freeze = job.freeze;
     const file = freeze?.file;
     if (!freeze || !file) return;
+    // (and its plugin's other outputs' renders, each a file of the song's)
+    const outputs = freeze.outputs ?? [];
     const op: Op = {
       op: 'setFrozen',
       track: freeze.track,
-      frozen: { file: file.id, key: freeze.key, rate: file.rate },
+      frozen: {
+        file: file.id,
+        key: freeze.key,
+        rate: file.rate,
+        ...(outputs.length ? { outputs: outputs.map((o) => ({ pair: o.pair, file: o.file.id })) } : {}),
+      },
       file,
+      ...(outputs.length ? { files: outputs.map((o) => o.file) } : {}),
     };
     // (a studio that doesn't answer, a page the browser keeps but has stopped, or one whose connection
     // went: the next that has the song open does it, or it's done here)
@@ -495,7 +503,8 @@ export async function buildApp(
       return;
     }
     // (changed while it rendered, or the song gone: the render is nobody's)
-    rmSync(join(config.dataDir, 'audio', job.project.replace(/[^\w-]/g, ''), `${file.id}.wav`), { force: true });
+    for (const id of [file.id, ...outputs.map((o) => o.file.id)])
+      rmSync(join(config.dataDir, 'audio', job.project.replace(/[^\w-]/g, ''), `${id}.wav`), { force: true });
     job.state = 'failed';
     job.error = /changed since/.test(done.error)
       ? `${job.name.replace(/ \(frozen\)$/, '')} changed while it was being frozen: freeze it again`

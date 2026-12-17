@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { aheadOwners, aheadPlan } from '../src/ahead.ts';
 import { compileGraph, compileTempo, compileTrack, meterTicks } from '../src/compile.ts';
 import { EngineCore } from '../src/core.ts';
-import { EV_ON, type HostedBridge, type HostedEvents, type HostedTransport } from '../src/index.ts';
+import { EV_ON, type HostedBridge, type HostedEvents, type HostedTransport, renderSession } from '../src/index.ts';
 
 // An installed plugin as the engine sees it: a bridge takes each block's notes and gives its sound
 // back in the same block; the strip with it is the render thread's (never a worker's ahead); without a
@@ -156,6 +156,40 @@ describe('an installed plugin in the engine', () => {
     const owners = aheadOwners(graph, 4, () => 0.1);
     expect(owners[1]).toBe(-1);
     expect(owners[2]).toBeGreaterThanOrEqual(0);
+  });
+
+  it('renders its other outputs apart in the same pass: each bus tapped before its muted fader', async () => {
+    // (a freeze's song: the track alone to the master, each other output into a muted bus of its own)
+    const p = song();
+    const bus = newBus('Output 2');
+    bus.id = 'bus_out2';
+    bus.channel.inserts = [];
+    bus.channel.mute = true;
+    p.buses = [bus];
+    const lead = p.tracks[0] as Project['tracks'][number];
+    if (lead.instrument.type === 'plugin') lead.instrument.outputs = [{ pair: 1, bus: 'bus_out2' }];
+    const nothing = () => Promise.reject(new Error('nothing to load'));
+    const out = await renderSession(
+      p,
+      { instrument: nothing, sample: nothing, audio: nothing, impulse: nothing },
+      {
+        sampleRate: SR,
+        from: 0,
+        to: PPQ * 4,
+        tail: 0,
+        finish: false,
+        hosted: new FakeBridge(),
+        plays: () => true,
+        taps: ['bus_out2'],
+      },
+    );
+    const peak = (c: Float32Array | undefined) => Math.max(...(c ?? [0]));
+    // the mix is its first pair's alone; the tap holds its second pair, frame for frame as long
+    expect(peak(out.channels[0])).toBeCloseTo(0.5, 2);
+    const tap = out.taps?.bus_out2;
+    expect(tap).toHaveLength(2);
+    expect(peak(tap?.[0])).toBeCloseTo(0.2, 2);
+    expect(tap?.[0]?.length).toBe(out.channels[0]?.length);
   });
 
   it('sends its other outputs into their buses, which play where it does', () => {

@@ -41,7 +41,12 @@ interface RenderJob {
   state?: string;
   line?: string;
   error?: string | null;
-  freeze?: { track?: string; key?: string; file?: AudioFile | null } | null;
+  freeze?: {
+    track?: string;
+    key?: string;
+    file?: AudioFile | null;
+    outputs?: { pair: number; file: AudioFile }[];
+  } | null;
 }
 
 /**
@@ -74,7 +79,7 @@ export async function prepareBounce(
   }
   warnings.push(...(asked.warnings ?? []));
   const jobs = asked.jobs ?? [];
-  const made: { track: string; key: string; file: AudioFile }[] = [];
+  const made: { track: string; key: string; file: AudioFile; outputs?: { pair: number; file: AudioFile }[] }[] = [];
   for (const [i, j] of jobs.entries()) {
     const which = jobs.length > 1 ? ` (${i + 1} of ${jobs.length})` : '';
     for (;;) {
@@ -90,7 +95,12 @@ export async function prepareBounce(
         // (out of reach a moment: asked again)
       }
       if (job?.state === 'done' && job.freeze?.file && job.freeze.key) {
-        made.push({ track: j.track, key: job.freeze.key, file: job.freeze.file });
+        made.push({
+          track: j.track,
+          key: job.freeze.key,
+          file: job.freeze.file,
+          ...(job.freeze.outputs?.length ? { outputs: job.freeze.outputs } : {}),
+        });
         break;
       }
       if (job?.state === 'failed' || job?.state === 'done') {
@@ -113,6 +123,45 @@ export function warningsLine(warnings: readonly string[]): string {
  * A render of installed plugins kept with the song as one of its files (POST /api/projects/:id/files):
  * its silence at the end taken off (their residue under a 24-bit step is silence), a 32-bit float WAV.
  */
+/**
+ * A render of a track through this computer's HO[LO] Engine as a freeze makes it (freezeCopy): its file,
+ * and each of its plugin's other outputs' (into buses of their own), rendered in the same pass and kept
+ * with the song.
+ */
+export async function renderTrackHere(
+  project: Project,
+  track: string,
+  name: string,
+  o: { onLine?: (line: string) => void; started?: (r: { stop(): void }) => void; rendered?: () => boolean } = {},
+): Promise<{ key: string; file: AudioFile; outputs: { pair: number; file: AudioFile }[] }> {
+  const local = (h: Parameters<PlaysHosted>[0]) => hosted.isLocal(h);
+  const key = freezeKey(project, track) ?? '';
+  const copy = freezeCopy(project, track, local);
+  const r = engineRender(copy.song, {
+    from: 0,
+    to: copy.to,
+    tail: copy.tail,
+    finish: false,
+    loop: false,
+    ...(copy.outputs?.length ? { taps: copy.outputs.map((x) => x.bus) } : {}),
+    ...(o.onLine ? { onProgress: o.onLine } : {}),
+  });
+  o.started?.(r);
+  const { channels, sampleRate, taps } = await r.done;
+  if (o.rendered && !o.rendered()) throw new Error('Stopped');
+  const file = await keepRender(project.id, `${name}.wav`, channels, sampleRate);
+  const outputs: { pair: number; file: AudioFile }[] = [];
+  for (const x of copy.outputs ?? []) {
+    const got = taps?.[x.bus];
+    if (!got) throw new Error(`its output ${x.pair + 1} didn’t come back from HO[LO] Engine`);
+    outputs.push({
+      pair: x.pair,
+      file: await keepRender(project.id, `${name} (output ${x.pair + 1}).wav`, got, sampleRate),
+    });
+  }
+  return { key, file, outputs };
+}
+
 export async function keepRender(
   project: string,
   name: string,
@@ -141,7 +190,7 @@ export async function renderedHere(project: Project, onLine?: (line: string) => 
   const local = (h: Parameters<PlaysHosted>[0]) => hosted.isLocal(h);
   const mine = bounceNeeds(project).tracks.filter((id) => freezeHosted(project, id).some(local));
   const warnings: string[] = [];
-  const made: { track: string; key: string; file: AudioFile }[] = [];
+  const made: { track: string; key: string; file: AudioFile; outputs?: { pair: number; file: AudioFile }[] }[] = [];
   for (const [i, id] of mine.entries()) {
     const t = project.tracks.find((x) => x.id === id);
     if (!t) continue;
@@ -152,17 +201,10 @@ export async function renderedHere(project: Project, onLine?: (line: string) => 
     }
     const which = mine.length > 1 ? ` (${i + 1} of ${mine.length})` : '';
     try {
-      const copy = freezeCopy(project, id, local);
-      const { channels, sampleRate } = await engineRender(copy.song, {
-        from: 0,
-        to: copy.to,
-        tail: copy.tail,
-        finish: false,
-        loop: false,
-        onProgress: (line) => onLine?.(`Rendering ${t.name} here${which}: ${line}`),
-      }).done;
-      const file = await keepRender(project.id, `${t.name} (rendered).wav`, channels, sampleRate);
-      made.push({ track: id, key: freezeKey(project, id) ?? '', file });
+      const r = await renderTrackHere(project, id, `${t.name} (rendered)`, {
+        onLine: (line) => onLine?.(`Rendering ${t.name} here${which}: ${line}`),
+      });
+      made.push({ track: id, key: r.key, file: r.file, ...(r.outputs.length ? { outputs: r.outputs } : {}) });
     } catch (err) {
       warnings.push(`${t.name} couldn’t be rendered (${err instanceof Error ? err.message : String(err)})`);
     }

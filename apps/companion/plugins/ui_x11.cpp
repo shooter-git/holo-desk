@@ -431,6 +431,9 @@ void quit() {
   wake();
 }
 
+// (a plugin's own loops here don't run through the helper's messages: nothing runs in them)
+void setNested(std::function<void()>) {}
+
 void run(const std::function<void()> &tick, int everyMs) {
   double nextTick = nowMs();
   while (!quitting) {

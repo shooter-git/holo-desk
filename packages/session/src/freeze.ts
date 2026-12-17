@@ -21,7 +21,7 @@ import type { PlaysHosted } from './form.ts';
 import { type HostedPlugin, hostedPlugins, hostedSound } from './hosted.ts';
 import { sidechainOf } from './plugins.ts';
 import { hexOf, sha256 } from './sha256.ts';
-import type { AudioFile, Plugin, Project, Track } from './types.ts';
+import type { AudioFile, Plugin, Project, Track, TrackFrozen } from './types.ts';
 import { normalizedTrack, projectEnd } from './validate.ts';
 
 /** The key's own version: a change to what's in it makes every frozen track play live again. */
@@ -59,7 +59,13 @@ function sounding(t: Track): unknown {
     kind: n.kind,
     instrument:
       n.instrument.type === 'plugin'
-        ? { type: 'plugin', channel: n.instrument.channel ?? 1, sound: hostedSound(n.instrument) }
+        ? {
+            type: 'plugin',
+            channel: n.instrument.channel ?? 1,
+            sound: hostedSound(n.instrument),
+            // (its other outputs into buses of their own: each its own render, so which are is in it)
+            ...(n.instrument.outputs?.length ? { outputs: n.instrument.outputs.map((o) => o.pair) } : {}),
+          }
         : n.instrument,
     // (an articulation's id is what its notes name; its name is only shown)
     articulations: n.articulations.map((a) => ({ id: a.id, instrument: a.instrument })),
@@ -182,9 +188,14 @@ export type FrozenState = 'live' | 'fresh' | 'stale' | 'missing';
 export function frozenState(project: Project, id: string): FrozenState {
   const t = project.tracks.find((x) => x.id === id);
   if (!t?.frozen) return 'live';
-  if (!project.files?.some((f) => f.id === t.frozen?.file)) return 'missing';
+  if (!renderFiles(t.frozen).every((id) => project.files?.some((f) => f.id === id))) return 'missing';
   if (t.frozen.rate !== (project.sampleRate ?? 48000)) return 'stale';
   return t.frozen.key === freezeKey(project, id) ? 'fresh' : 'stale';
+}
+
+/** A frozen track's render files: the track's, and each of its plugin's other outputs'. */
+export function renderFiles(frozen: TrackFrozen | undefined): string[] {
+  return frozen ? [frozen.file, ...(frozen.outputs ?? []).map((o) => o.file)] : [];
 }
 
 /** A frozen track's render, as the song lists it. */
@@ -262,9 +273,6 @@ export function freezeRefusal(project: Project, id: string, plays: PlaysHosted =
       project.tracks.find((x) => x.id === (t.instrument as { track: string }).track)?.name ?? 'another track';
     return `${t.name} plays ${owner}'s plugin: tracks sharing a plugin can't be frozen yet`;
   }
-  // (a render is the track alone: a plugin's other outputs, into buses of their own, wouldn't be in it)
-  if (t.instrument.type === 'plugin' && t.instrument.outputs?.length)
-    return `${t.name}'s ${t.instrument.plugin.name} plays into buses of its own too: a render would hold only its first output (put its outputs back in the track to freeze it)`;
   const sharing = project.tracks.find(
     (x) => x.instrument.type === 'plugin-of' && x.instrument.track === id && !x.inactive,
   );
@@ -338,17 +346,29 @@ export function bounceNeeds(project: Project, plays: PlaysHosted = () => false):
  */
 export function bounceWith(
   project: Project,
-  renders: readonly { track: string; key: string; file: AudioFile }[],
+  renders: readonly {
+    track: string;
+    key: string;
+    file: AudioFile;
+    /** Its plugin's other outputs' renders, each by its pair. */
+    outputs?: readonly { pair: number; file: AudioFile }[];
+  }[],
 ): Project {
   if (!renders.length) return project;
   const by = new Map(renders.map((r) => [r.track, r]));
   const had = new Set((project.files ?? []).map((f) => f.id));
+  const files = renders
+    .flatMap((r) => [r.file, ...(r.outputs ?? []).map((o) => o.file)])
+    .filter((f) => !had.has(f.id) && had.add(f.id));
   return {
     ...project,
-    files: [...(project.files ?? []), ...renders.filter((r) => !had.has(r.file.id)).map((r) => r.file)],
+    files: [...(project.files ?? []), ...files],
     tracks: project.tracks.map((t) => {
       const r = by.get(t.id);
-      return r ? { ...t, frozen: { file: r.file.id, key: r.key, rate: r.file.rate } } : t;
+      if (!r) return t;
+      const frozen: TrackFrozen = { file: r.file.id, key: r.key, rate: r.file.rate };
+      if (r.outputs?.length) frozen.outputs = r.outputs.map((o) => ({ pair: o.pair, file: o.file.id }));
+      return { ...t, frozen };
     }),
   };
 }

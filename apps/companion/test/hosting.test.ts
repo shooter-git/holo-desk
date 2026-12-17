@@ -590,6 +590,44 @@ describe.skipIf(!built)('installed plugins (native)', () => {
           want.map((x) => x * g * 1.5),
         ),
       ).toBeLessThan(1e-4);
+      // a freeze of it: that bus muted and tapped, its second pair comes back apart, in the same pass
+      bus.channel.mute = true;
+      jobs.start({
+        type: 'render',
+        id: 'r3',
+        project: song,
+        instances: [{ ...SYNTH, key: `t:${track.id}`, outs: 2 }],
+        from: 0,
+        to: PPQ * 4,
+        tail: 0,
+        finish: false,
+        loop: false,
+        taps: [bus.id],
+      });
+      const end3 = Date.now() + 60000;
+      let apart: Extract<FromCompanion, { type: 'renderDone' }> | undefined;
+      while (!apart && Date.now() < end3) {
+        await new Promise((r) => setTimeout(r, 50));
+        apart = posted.find(
+          (m): m is Extract<FromCompanion, { type: 'renderDone' }> => m.type === 'renderDone' && m.id === 'r3',
+        );
+      }
+      expect(apart?.error).toBeUndefined();
+      const first = apart?.channels?.[0] as Float32Array;
+      expect(
+        maxDiff(
+          first.subarray(0, want.length),
+          want.map((x) => x * g),
+        ),
+      ).toBeLessThan(1e-4);
+      const second = apart?.taps?.[bus.id]?.[0] as Float32Array;
+      expect(second.length).toBe(first.length);
+      expect(
+        maxDiff(
+          second.subarray(0, want.length),
+          want.map((x) => x * g * 0.5),
+        ),
+      ).toBeLessThan(1e-4);
     } finally {
       await jobs.close();
       native.midiClose();

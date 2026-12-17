@@ -270,9 +270,16 @@ class Companion {
     job: Omit<Extract<ToCompanion, { type: 'render' }>, 'type' | 'id'>,
     answer: (ask: Extract<FromCompanion, { type: 'renderAsk' }>) => Promise<{ bytes?: Uint8Array; json?: unknown }>,
     progress: (line: string) => void,
-  ): { done: Promise<{ channels: Float32Array[]; sampleRate: number }>; stop(): void } {
+  ): {
+    done: Promise<{ channels: Float32Array[]; sampleRate: number; taps?: Record<string, Float32Array[]> }>;
+    stop(): void;
+  } {
     const id = `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-    const done = new Promise<{ channels: Float32Array[]; sampleRate: number }>((resolve, reject) => {
+    const done = new Promise<{
+      channels: Float32Array[];
+      sampleRate: number;
+      taps?: Record<string, Float32Array[]>;
+    }>((resolve, reject) => {
       if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
         reject(new Error('HO[LO] Engine isn’t connected'));
         return;
@@ -284,7 +291,14 @@ class Companion {
           this.renders.delete(id);
           if (m.error || !m.channels) reject(new Error(m.error ?? 'The render came back empty'));
           // (views of the frame it came in: copied, so they outlive it)
-          else resolve({ channels: m.channels.map((c) => c.slice()), sampleRate: m.sampleRate ?? 48000 });
+          else
+            resolve({
+              channels: m.channels.map((c) => c.slice()),
+              sampleRate: m.sampleRate ?? 48000,
+              ...(m.taps
+                ? { taps: Object.fromEntries(Object.entries(m.taps).map(([k, cs]) => [k, cs.map((c) => c.slice())])) }
+                : {}),
+            });
         },
       });
       this.send({ type: 'render', id, ...job });

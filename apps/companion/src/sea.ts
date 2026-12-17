@@ -12,6 +12,7 @@ import { getAsset, getRawAsset } from 'node:sea';
 import { Worker } from 'node:worker_threads';
 import { helperFormats } from './native.ts';
 import { HELP, parseArgs, run, VERSION } from './server.ts';
+import { startAtSignIn, stopAtSignIn } from './sign-in.ts';
 import { Updater } from './update.ts';
 
 function cacheDir(): string {
@@ -62,6 +63,13 @@ if (parsed === 'help') {
 }
 if (parsed === 'version') {
   console.log(VERSION);
+  process.exit(0);
+}
+// starting when you sign in (a plugin host: --serve <url> --start-at-sign-in), or no longer
+if (parsed.signIn) {
+  const args = process.argv.slice(2);
+  for (const line of parsed.signIn === 'start' ? startAtSignIn(process.execPath, args) : stopAtSignIn())
+    console.log(line);
   process.exit(0);
 }
 const render = getAsset('render.cjs', 'utf8');

@@ -143,7 +143,8 @@ listens to, `dynamics`, `curve`, `mix` 0 the recording … 50 both … 100 the k
 its `th` threshold), `multiband` (four bands, each a compressor), `deesser`, `transient` (Transient
 Shaper: `attack` and `sustain` −100…100 %), `flanger`, `autofilter` (a resonant filter moved by an
 LFO and an envelope), `vocoder`, `amp` (`model` 0 clean, 1 crunch, 2 lead, 3 bass; `cabinet` 0 off …
-4), `pitchshift` (`semitones`, `cents`, `spread`), `gain`, and two that only show readings in their
+4), `pitchshift` (`semitones`, `cents`, `spread`), `geode` (Geode: a granular pitch echo, each repeat
+shifted again; `pitch`, `splice`, `delay`, `recycle`, `reverse`, `mix`), `gain`, and two that only show readings in their
 windows, `tuner` and `analyzer`; MIDI effects `chord` (Chord Trigger) and `repeat` (Note Repeat);
 `holo plugins` lists every parameter with its range, and each plugin's presets (`holo fx preset`).
 

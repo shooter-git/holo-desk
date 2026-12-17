@@ -5,6 +5,7 @@
  */
 
 import { DRUMMER_CYMBALS, DRUMMER_PERCUSSION, GROOVE_VARIATIONS, GROOVES } from './drummer.ts';
+import { GEODE } from './geode.ts';
 import { MORE_PRESETS } from './plugin-presets.ts';
 
 export interface ParamDef {
@@ -2552,6 +2553,7 @@ export const PLUGINS: PluginDef[] = [
       { name: 'Deep Voice', params: { semitones: -4, grain: 1 } },
     ],
   },
+  GEODE,
   {
     type: 'gain',
     presets: MORE_PRESETS.gain,
@@ -2789,6 +2791,7 @@ const PRESET_KEEPS: Record<string, string[]> = {
   shimmer: ['dry', 'wet'],
   delay: ['mix'],
   dualdelay: ['mix'],
+  geode: ['mix'],
   // (a plugin that follows a key keeps the song's: a preset is a voicing, not a key)
   pitch: ['key', 'scale', 'tune'],
   harmonizer: ['key', 'scale'],

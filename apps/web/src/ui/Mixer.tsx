@@ -2116,6 +2116,7 @@ const WINDOW_WIDTHS: Record<string, number> = {
   tuner: 420,
   chord: 760,
   pitchshift: 520,
+  geode: 660,
 };
 
 /** Parametric EQ's eight bands, side by side: each one's type, and its frequency, gain and Q. */

@@ -175,6 +175,7 @@ const DESIGNS: Record<string, Design> = {
   replacer: { skin: 'rack', plate: '#141414', lamp: LED },
   pitch: { skin: 'studio', plate: '#2d2e32', lamp: '#7fd3a0' },
   pitchshift: { skin: 'rack', plate: '#18181a', lamp: '#ff5a4a' },
+  geode: { skin: 'studio', plate: '#1b1724', lamp: '#c9b2ff', alt: '#86e3dc' },
   gain: { skin: 'console', plate: '#3a3b3e', lamp: CONSOLE_ORANGE, caps: { gain: RED, mode: GREY } },
   tuner: { skin: 'studio', plate: '#26272a', lamp: '#7fd3a0' },
   analyzer: { skin: 'studio', plate: '#232427', lamp: '#d9c7a3' },

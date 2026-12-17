@@ -34,6 +34,16 @@ export * from './glass.ts';
 export * from './hosted.ts';
 export { IMAGER_BANDS } from './imager.ts';
 export * from './keys.ts';
+export {
+  KILN_LATENCY,
+  KILN_SCOPE_WAVE,
+  KILN_STYLE_DEFS,
+  KILN_STYLES,
+  KILN_WAVE,
+  kilnAutoGain,
+  kilnCurve,
+  kilnWave,
+} from './kiln.ts';
 export * from './machine.ts';
 export * from './master.ts';
 export {

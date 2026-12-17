@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/images/banner.jpg" alt="HO[LO] Desk: a studio for writing, recording and mixing music. Headphones On [Lights Out]." width="100%"></p>
 
-<p align="center"><b>A music studio that runs in your browser.</b><br>Write a song, play it on your keyboard, record your voice or your guitar, mix it, and print the score:<br>on your computer, your tablet and your phone, with nothing to sign up for.</p>
+<p align="center"><b>A music studio that runs in your browser.</b><br>Write a song, play it on your keyboard, record your voice or your guitar, mix it with HO[LO]'s plugins or your own, and print the score:<br>on your computer, your tablet and your phone, with nothing to sign up for.</p>
 
 ![HO[LO] Desk playing a song: the tracks under the song's sections and chords, one track's channel strip on the left, and its notes in the Piano Roll below](docs/images/studio.jpg)
 
@@ -12,22 +12,26 @@ computer, or on any other device you own.
 
 - **Free and open source.** MIT licensed. No account, no subscription, no ads, and nothing is sent anywhere.
 - **Yours.** It runs on your computer, and your songs stay in a folder there.
-- **A whole studio.** Tracks, a Piano Roll, a score, audio recording, a mixer, 60 effects, 90 built-in
-  synths and 66 free sample packs, from concert grands to a full orchestra and about twenty drum kits.
+- **A whole studio.** Tracks, a Piano Roll, a score, a step sequencer, audio recording and a mixer, with
+  60 plugins of its own (each with a window you'll want to touch), 90 built-in synths and 66 free sample
+  packs, from concert grands to a full orchestra and about twenty drum kits.
+- **Your plugins too.** VST3, CLAP, Audio Units and LV2 instruments and effects play in HO[LO]: the ones
+  on the computer you play on, or the ones on another computer of yours, served over your network.
 - **Familiar.** It's laid out the way desktop studios are, with a key for each window, so if you've
   used a studio before you already know where things are.
 - **On every screen.** The same studio on a desktop, a tablet and a phone, and your phone can be its
   remote control.
-- **With a helper, if you want one.** You can ask for things in plain words ("write a counter-melody for
-  the clarinet") and an AI agent does them in your song. It's off until you turn it on, and the studio
-  is complete without it.
+- **With a helper, if you want one.** You can ask for things in plain words, typed or spoken ("write a
+  counter-melody for the clarinet", or hum it) and an AI agent does them in your song. It's off until you
+  turn it on, and the studio is complete without it.
 
 **Jump to:** [A look around](#a-look-around) · [Is it for you?](#is-it-for-you) · [Install it](#install-it) ·
 [Reference](#reference)
 
 ## A look around
 
-Every picture here is the real studio playing "Night Window", the demo song that comes with HO[LO].
+Every picture here is the real studio playing "Night Window", the demo song that comes with HO[LO]
+(for the plugin windows, with a few more plugins put on its Stereo Out).
 
 ### Write
 
@@ -35,22 +39,33 @@ A song is a stack of **tracks**, one for each instrument, running left to right 
 and its notes open in the **Piano Roll** underneath: each colored strip is a note: higher up is higher in pitch,
 and a longer strip is a longer note. Drag notes where you want them, stretch them, draw new ones, set how hard each is
 played, and undo anything. That's the picture at the top of this page: above the tracks are the song's
-sections (Intro, Theme) and its chords, and the cellos and the bass are kept together under one header, a
-**track stack**. Press <kbd>F</kbd> (or the button at the end of the editor's bar) and the Piano Roll has the
-window to itself, the tracks out of sight; the Score and the Mixer do the same, and <kbd>F</kbd> again brings the
-tracks back under it. The control bar's **Tracks** button, beside Piano Roll and Mixer, gives the tracks the
-window to themselves.
+sections (Intro, Theme) and its chords, each track wears an icon and a colour for what it plays, and the
+cellos and the bass are kept together under one header, a **track stack**. Press <kbd>F</kbd> (or the
+button at the end of the editor's bar) and the Piano Roll has the window to itself, the tracks out of
+sight; the Score and the Mixer do the same, and <kbd>F</kbd> again brings the tracks back under it. The
+control bar's **Tracks** button, beside Piano Roll and Mixer, gives the tracks the window to themselves.
+
+Write for real players. A string section plays **pizzicato, spiccato, tremolo, staccato, marcato or
+fortepiano** on the notes you choose, and **Legato** slurs a phrase into one bow. **Shape** turns a part
+you played legato or staccato, humanizes it, strums a chord up or down, or swells and fades it, in one
+step. The **Tempo lane** draws the song's tempo over the bars: a rit. that slows into the last chorus, an
+accel. into the bridge, a new time signature, all played as written, with the metronome and the grid
+following along.
 
 You don't have to click notes in. Plug in a MIDI keyboard or drum pads and play, type on your computer's
 keyboard, or tap the keys and pads on a touch screen, and record what you played with a metronome and a
-count-in.
+count-in. Forgot to press Record? **Capture** (<kbd>Shift R</kbd>) keeps what you just played anyway.
+Any knob, fader or button on your controller can move the studio's: right-click a control, choose
+**Learn MIDI control**, and touch the hardware.
 
 ### Program the drums
 
 Select a drum track and choose **Steps** beside Piano Roll: the same notes as a drum machine shows them.
 A row for each piece of the kit, a step for each sixteenth, a page of bars at a time. Tap a step to
 light it and hear it, drag along a row to paint a run of them, drag a lit step up or down for how hard
-it's hit. While the song plays a light runs along the steps and what's struck jumps.
+it's hit. While the song plays a light runs along the steps and what's struck jumps. Or put the
+**Session Drummer** on the track to play along in one of ten styles, with fills, then **Turn into notes**
+to make its part yours to edit here.
 
 ![The Step Grid: the drum part as rows of steps for the kick, the side stick and the hats, while the song plays](docs/images/steps.jpg)
 
@@ -59,7 +74,8 @@ it's hit. While the song plays a light runs along the steps and what's struck ju
 Press <kbd>N</kbd> and the same notes are sheet music. The score and the Piano Roll are two views of one
 song: change a note in either and it changes in both. You can write the way you would in a notation
 program (type letters and note values, play them in, or click on the staff), add dynamics, slurs,
-lyrics, chord symbols and repeats, and print the full score or each player's part.
+lyrics, chord symbols, tempo marks and repeats, and print the full score or each player's part. The
+markings play as they read: a rit. slows down, a fermata holds, **pizz.** plucks and **arco** bows again.
 
 ![The whole song as a score: piano, pad, cellos, upright bass and vibes on their staves, with chord symbols above](docs/images/score.jpg)
 
@@ -70,52 +86,132 @@ check it. Scores also come and go as MusicXML, to and from MuseScore and other n
 ### Record
 
 Audio tracks record a microphone, a guitar or anything else through your audio interface, or take the
-audio files you drop on them. Trim a take, fade it, change its length without changing its pitch, and
-even edit a recording note by note: nudge a sung note that's flat, straighten its drift, move it in time.
+audio files you drop on them. An armed track shows its input's level, and with monitoring on you hear
+yourself through its effects while you record, then the take when you play it back. Trim a take, fade
+it, change its length without changing its pitch, and even edit a recording note by note: nudge a sung
+note that's flat, straighten its drift, move it in time. Turn any recording into an instrument with the
+**Sampler**: play it across the keys, or slice a drum loop at its hits and play the slices from the pads.
 
 ### Mix
 
 Every track has a channel strip: its instrument, its effects, how much it sends to shared reverbs, where
-it sits left to right, and a fader. There are 60 effects built in (equalizers, compressors, reverbs,
-delays, tape and tube colors, a pitch corrector, a drummer that plays along), each with its own window,
-and anything you can turn can be **automated**: drawn as a line that moves it through the song. Or
-ride a fader and it's written: set a track's **A** button to Touch, Latch or Write, move its fader, pan,
-sends or an effect's knob as the song plays, and the move becomes its automation.
+it sits left to right, and a fader. There are 60 plugins built in (equalizers, compressors, reverbs,
+delays, tape, vinyl and valve colours, a pitch corrector, a vocoder, an amp, a drummer that plays along),
+and anything you can turn can be **automated**: drawn as a line that moves it through the song. Or ride it
+and it's written: set a track's **A** button to Touch, Latch or Write, move its fader, pan, sends or a
+plugin's knob as the song plays (with the mouse, a finger, or a knob on your MIDI controller), and the
+move becomes its automation.
 
-![The mixer while the song plays, with the piano's compressor open and a palette of orchestral sounds in the Library on the right](docs/images/mixer.jpg)
+![The Mixer filling the window while the song plays, the vibes' Tape Delay open with its reels, and the orchestral palette in the Library on the right](docs/images/mixer.jpg)
+
+Mix the way a console does. A compressor can duck the bass under the kick (twelve plugins listen to
+another track through a **side chain**). Group tracks in a stack and give it a **level**, a VCA fader
+that turns the whole section down and keeps it as wet as it was, or send it through a bus for one chain
+of effects. **Console Warmth** gives every channel an analog console's colour at once, from tape to
+valves, with no jump in level. On Stereo Out, **Listen** plays the mix as a phone speaker, earbuds or a
+car would, and **A/B** swaps in a released song you like at the same loudness. A track too heavy for a
+phone or an old laptop can be **frozen**: rendered once and played back light, its fader still live.
 
 On the right is the **Library**, where sounds come from. **Palettes** are ready-made sets for a style
 (a symphony orchestra, a felt piano with strings, a gamelan, cinematic synth-pop): click a sound and it
 arrives on a new track with its effects and its room already set. The sampled instruments are free
 libraries HO[LO] downloads when you ask for them, and you can import your own. When the song is done,
-<kbd>Ctrl B</kbd> bounces it to an audio file: a 24-bit WAV, or FLAC, the same sound in about half the room.
+<kbd>Ctrl B</kbd> bounces it to an audio file (a 24-bit WAV, or FLAC: the same sound in about half the
+room), and **Export stems** gives a file for each track or each stack, ready for a mixing engineer.
+
+### Windows you want to touch
+
+Every plugin opens a window of its own, laid out as the gear it's modelled on: a console, a rack, a
+plate or an amp, with its knobs, switches, lamps and drawbars rendered in 3D. Tape reels turn while the
+song plays, a record spins, a valve glows as Console Warmth drives it. Most draw what they hear (the
+gain coming off, the curve a filter is sweeping, the spectrum before and after an EQ), and every one has
+presets in a strip under its name. Every sampled instrument opens one too, with a picture of the instrument laid out
+from measured photos of a real one, and its tuning, its ring and its microphones.
+
+![Plugin and instrument windows: the Precision EQ, Tape Color and Bus Compressor on Stereo Out, the cellos', clarinet's and vibraphone's windows, and the vibes' Tape Delay](docs/images/windows.jpg)
+
+### Your own plugins, on any of your computers
+
+Run [HO[LO] Engine](#play-it-in-a-few-milliseconds-holo-engine) (the installer brings it) on the
+computer you play on, and the plugins installed there are in the studio: **VST3, CLAP, Audio Units**
+(macOS) and **LV2** (Linux), instruments and effects, first in the instrument picker and in a Mixer
+strip's plugin menu. Each one runs in a process of its own and adds no buffer of latency, so a plugin
+that crashes takes only itself down (**Restart** brings it back). Its own window opens from its slot;
+HO[LO]'s window for it lists every parameter by name, for automation, MIDI learn and the agent. Its sound
+is kept with the song, and undo brings back the sound before. VST 2 plugins play through an add-on,
+[holo-vst2](https://github.com/shooter-git/holo-vst2).
+
+**Plugins on another computer.** The studio PC with all your plugins doesn't have to be the computer
+you're sitting at. Start HO[LO] Engine there with `--serve` and your HO[LO]'s address, approve it once in
+the studio, and its plugins are in every studio of that HO[LO], grouped under that computer's name.
+They play live over your network or your tailnet, a little ahead so the song stays in time; their
+windows show inside the studio, where your clicks, drags and keys go to them; and their tracks freeze
+there. One line installs HO[LO] Engine on its own on such a computer, and starts it serving whenever you
+sign in.
+
+**Take the song anywhere.** Freeze a plugin track and its render plays wherever that plugin isn't: the
+laptop on the road, the phone on the couch. Bounces and stems render plugin tracks on the computer that
+has them, and a plugin with several outputs keeps every one. [Installed plugins](docs/plugins.md) has
+the details.
 
 ### On your phone
 
 The studio isn't a cut-down "mobile version" on a phone: it's all there, rearranged for a small screen
-and a finger. Tracks, the Piano Roll, the score, the mixer, the Library, and a keyboard and drum pads to
-play. Held sideways, the mixer is a list: a row for each track with its fader lying across the screen,
-and its plugins, sends and output a tap away under it.
+and a finger. Tracks, the Piano Roll, the Step Grid, the score, the mixer, the Library, and a keyboard
+and drum pads to play.
 
 <p align="center"><img src="docs/images/phone.jpg" width="820" alt="HO[LO] Desk on a phone: the tracks, the Piano Roll and the touch keyboard"></p>
 
+Held sideways, the Mixer is a row for each track, its fader lying across the screen, and its plugins,
+sends and output a tap away under it:
+
+<p align="center"><img src="docs/images/phone-mixer.jpg" width="820" alt="The Mixer on a phone held sideways: a row for each track with its mute, solo, automation and record buttons, pan, a long fader with its meter, and its plugins"></p>
+
+A phone has less memory than a computer, and HO[LO] minds it: recordings play from the phone's own
+storage a little at a time, a song too big for it is asked about before it loads (freeze the heaviest
+tracks, or leave them out on that device), and a bounce is made on the computer that runs HO[LO] and
+handed to the phone when it's ready.
+
 A phone can also be **HO[LO] Remote**: prop it by your instrument and it drives the studio on your
-computer's screen. Play, stop, record, pick a track, ride its fader, jump to a marker.
+computer's screen. Play, stop, record, Capture, pick a track, ride its fader (in Touch, the ride is
+written as automation), jump to a marker.
 
 <p align="center"><img src="docs/images/remote.jpg" width="820" alt="HO[LO] Remote on a phone: the tracks, their faders, and the song's markers"></p>
+
+### One studio, all your computers
+
+HO[LO] runs on one computer, and every other device of yours opens it like a web page: over your own
+[Tailscale](https://tailscale.com) network (**Settings › Other devices** walks you through it) or your
+local network. Your songs and samples live in one place, and each device plays them itself:
+
+- **The laptop you play on** plays the studio with its own sound and MIDI, through HO[LO] Engine for the
+  shortest time from key to ear, and keeps working if the network drops, saving when it's back.
+- **The studio PC** serves its installed plugins to the others (above).
+- **Your phone** is the studio, the remote, or both.
+- **An iPhone or iPad's keyboard** reaches the studio through network MIDI.
+- **A project on another computer** (a game you're coding, say) links its music folder to the studio
+  with `holo link`, and Send writes your edits back into it.
+
+Songs travel too: **Songs › Export › Song file** puts a song, its recordings and the samples of your own
+it plays into one `.holo` file, to open on another HO[LO].
 
 ### Ask for it in plain words (optional)
 
 HO[LO] has a command bar (<kbd>Ctrl /</kbd>) where every command, track and marker is found by name.
 If you turn the **agent** on, it also takes requests in plain words, in a panel that slides out beside
-the studio, and an AI agent carries them out in the open song: write a bass line, harmonize a melody, fix what's muddy in the mix, read a
-scanned page.
+the studio, and an AI agent carries them out in the open song: write a bass line, harmonize a melody,
+fix what's muddy in the mix (it measures before and after, as an engineer would), read a scanned page.
 
-![A request and the agent's reply in the dock at the right of the studio: three clarinet counter-melodies, each with a play button, and buttons to keep one](docs/images/agent.jpg)
+You can **say it** instead of typing it, and sing the tune in the middle: "add a vocal track to the
+second verse with this melody, *mm mm mm*, then two harmonies under it". The words are written out on
+your own computer (or by a service on your own key), and what you hummed goes into the song as notes, in
+its key and on its beat.
 
-This is a real request and its real reply. The agent wrote three clarinet lines (the notes in the Piano
-Roll underneath are one of them) and laid out its own controls for what comes next: play each, play the
-song without, keep the one you like. The line above the conversation says what is doing the work and how
+![A request and the agent's reply in the dock at the right of the studio: three clarinet counter-melodies in a table, each with a play button, and a button to hear the song without the clarinet](docs/images/agent.jpg)
+
+This is a real request and its real reply. The agent wrote three clarinet lines, kept one in the song
+(its notes are in the Piano Roll underneath) and laid out its own controls for what comes next: a table
+of the three versions, each with a play button, and one to hear the song without the clarinet. The line above the conversation says what is doing the work and how
 much of that account's allowance is left. What matters about it:
 
 - **It's off by default**, and while it's off nothing in the studio mentions it.
@@ -154,19 +250,22 @@ A coding agent in an experience's repository can then make, send and build its m
 
 **A good fit if you**
 
-- want a free studio to write, arrange and record songs, and don't want an account or a subscription;
+- want a free studio to write, arrange, record and mix songs, and don't want an account or a subscription;
 - write for real instruments (piano, strings, orchestra, band) and want notation and a studio in one place;
+- have plugins you love and want them in a studio you can open from any device;
 - want the same song on your desktop, your laptop, your tablet and your phone;
 - can paste one line into a terminal to install it (Windows, Linux), or run a few commands (macOS, Docker);
 - make music for a game, an app, a film or a website and want it built from source, reproducibly.
 
 **Probably not if you**
 
-- need plugins made for other programs: HO[LO] plays its own instruments and effects, and sample
-  packs (SFZ, EXS, folders of WAV files), not third-party plugins;
+- want your installed plugins on an iPhone or iPad alone: they play on a computer running HO[LO] Engine
+  (a phone plays a frozen track's render);
 - want a website to sign in to: there isn't one, you run HO[LO] yourself;
 - need a double-click installer: installing is one line pasted into a terminal (Windows, Linux), or Node.js
-  or Docker and a few commands (macOS).
+  or Docker and a few commands (macOS);
+- want to work on one song with other people at the same time: HO[LO] is one person's studio on all
+  their devices.
 
 **What you need:** a computer to run it on (Windows or Linux: the installer brings everything it needs;
 macOS: Node.js 24 or Docker), a few GB of disk for the sampled instruments, and a current browser. Chrome, Edge and Firefox can use a USB
@@ -276,7 +375,7 @@ set up the agent, the sample packs, the key commands, and how the repository is 
 
 - [Everything it does](#everything-it-does)
 - [Your other devices](#your-other-devices), and [a studio, a screen and a remote](#a-studio-a-screen-and-a-remote)
-- [Play it in a few milliseconds: HO[LO] Engine](#play-it-in-a-few-milliseconds-holo-engine)
+- [Play it in a few milliseconds: HO[LO] Engine](#play-it-in-a-few-milliseconds-holo-engine), and [your installed plugins](docs/plugins.md)
 - [The agent and the `holo` command](#the-agent-and-the-holo-command)
 - [Sample packs](#sample-packs)
 - [Key commands](#key-commands)
@@ -298,10 +397,11 @@ set up the agent, the sample packs, the key commands, and how the repository is 
 - **Bounce.** <kbd>Ctrl B</kbd> renders the song (or the cycle) to a 24-bit WAV with the same engine, faster than real time, and keeps a copy with the song. Or to FLAC (**Settings › Audio › Bounce as**, kept on each device): exactly the same 24-bit samples, so the same sound to the last bit, in about half the room, and a stem that's silent for much of the song in far less. A phone or a tablet has the host make it (the same file: a big song's sounds are more than a phone's browser holds) and saves it with a tap when it's done, and any device can choose where its bounces are made in **Settings › Audio**. A song's bounces are kept with it, listed in the open song's **Export** in **Songs**, each to save again or delete. **Export stems** (**Songs › Export › Stems**, or from the bar) gives a 24-bit WAV (or FLAC: the dialog's **Format**) for each track the mix is made of, each with its own effects and its share of the buses it's sent to, in one ZIP: the host makes it, whatever the device, and keeps it with the song's bounces. Before it starts, the dialog lists the files, how big the ZIP will be, and anything that would stop them adding up to the mix (the song's finish, a limiter or a compressor that several tracks share). In a song with track stacks the stems can be **Stacks and loose tracks** instead: a file for each stack, its tracks together, and one for each track in no stack. A song can carry its **finish** (mastering to a loudness under a true-peak ceiling, with glue) and be marked a **loop**, so an experience's music (a game's, an app's) renders as it plays forever, its end ringing into its start.
 - **Light on a phone.** A phone or a tablet plays recordings from its own storage, a little at a time, instead of holding them in memory (**Settings › Audio › Play recordings from** chooses on each device), with the same sound. What a device keeps looks after itself: only the songs in use (the open one, one open in another tab, the one before), one copy of each file, and what the song and its undo history can still play. **Settings › Audio** says how much is kept and has **Clear**. When a device has no room left, the studio asks: open without those tracks there, or hold them in memory.
 - **Take a song to another computer.** **Songs › Export › Song file** saves it as one file (`.holo`), its recordings and Sampler files with it, and the instruments it plays from packs you imported yourself; **Songs › New › Import a file** on the other computer opens it as a new song there, puts those instruments in its Library, and offers to install HO[LO]'s packs it plays that aren't there. MIDI and MusicXML go to and from other programs. In a terminal: `holo export-song` and `holo import-song`.
-- **Real instruments.** Free sample libraries ([66 packs](#sample-packs): concert grands, a full orchestra, about twenty drum kits, guitars and basses, saxophones, gamelan, tabla, erhu and more) with every sample measured for its true pitch, level and loop. **Performance** instruments play a whole part as a real player would (dynamic layers, round robins, legato hand-overs, re-bowing, attacks that land on the beat), and **Glass** is a bowed-glass voice. **Import your own packs** as SFZ, EXS or folders of WAV files.
+- **Real instruments.** Free sample libraries ([66 packs](#sample-packs): concert grands, a full orchestra, about twenty drum kits, guitars and basses, saxophones, gamelan, tabla, erhu and more) with every sample measured for its true pitch, level and loop. **Performance** instruments play a whole part as a real player would (dynamic layers, round robins, legato hand-overs, re-bowing, attacks that land on the beat), and **Glass** is a bowed-glass voice. Every sampled instrument opens a window with its picture, Tune and Decay, and a level for each microphone where it was recorded on several. **Import your own packs** as SFZ, EXS or folders of WAV files.
 - **Your own samples.** The **Sampler** plays any recording in the song from the keys: across the keyboard at its own pitch, once through, or cut into slices with a key for each (**Slice at hits** finds a drum loop's hits; the Step Grid and the pads then play them). Right-click an audio region for **New Sampler track from region**, or pick **Sampler** in the instrument menu. Its window shows the recording with the stretch it plays, its loop and its slice points to drag; it has a filter, drive, reverse and its own envelope.
 - **Built-in synths.** Ninety of them in eight families (keys, organs and reeds, synths, bells and glass, textures, voices, world, drums and percussion), so something always plays, with no download.
-- **An AI collaborator, if you want one.** A [Claude Code](https://claude.com/claude-code) skill that reads the open session and writes into it as undoable steps. It harmonizes, writes counter-melodies and bass lines, sets up a live harmonizer that follows your playing, and listens to what you play and answers it. The studio's command bar can take the same kind of request too, carried out by your own Claude Code, Codex, Cursor or Antigravity, once you turn that on.
+- **Installed plugins.** VST3, CLAP, Audio Units (macOS) and LV2 (Linux) instruments, effects and MIDI effects, played by [HO[LO] Engine](#play-it-in-a-few-milliseconds-holo-engine) on the computer they're installed on, each in a process of its own: their own windows, every parameter by name for automation and MIDI learn, their sound kept with the song, sounds of your own kept for any song, and moves made in their windows recorded as automation. A computer that has them can serve them to a HO[LO] elsewhere (a **plugin host**), and a song plays a frozen plugin track's render wherever the plugin isn't. VST 2 plays through an add-on. [Installed plugins](docs/plugins.md) has the details.
+- **An AI collaborator, if you want one.** A [Claude Code](https://claude.com/claude-code) skill that reads the open session and writes into it as undoable steps. It harmonizes, writes counter-melodies and bass lines, sets up a live harmonizer that follows your playing, and listens to what you play and answers it. The studio's command bar can take the same kind of request too, typed or spoken, carried out by your own Claude Code, Codex, Cursor or Antigravity, once you turn that on. And `holo mcp` gives Codex, Claude Code, Cursor or any MCP app HO[LO]'s tools.
 - **Round trips with your own projects.** An experience (a game, an app, a film…) whose music is code can send a piece into HO[LO] and get your edits back, and render the song itself so you can compare its own sound with the studio's, edits and all ([how](docs/creations.md)).
 - **Music for your next project.** `holo init` gives a new experience (a game, an app, a film…) its songs and a pinned copy of HO[LO]'s engine, so the project builds its own music, sample for sample as the studio renders it, with or without HO[LO] Desk; `holo update-engine` moves it on when you choose. The music's sources stay private by default: versioned in a repository of their own inside the project, which the project's own repository ignores, so a public experience's repository gets only the finished music, its cues and their credits ([how](docs/creations.md#music-for-a-new-project-an-experience)).
 - **Everywhere.** Desktop, tablet and phone (portrait and landscape), installable as an app, in Docker, reached by your own devices over HTTPS on your tailnet. Changes you haven't saved yet, and takes you've just recorded, are kept on the device until the host has them.
@@ -885,7 +985,7 @@ pnpm lint       # Biome
 | `local/` | not in the repository (git ignores it): your own tools for your own creations, such as an importer |
 | `packs.lock.json` | the sample packs HO[LO] plays: a commit of [HO[LO] Packs](https://github.com/shooter-git/holo-packs) (their maps, sources and checksums; no audio) and every pack's hash |
 | `deploy` | Docker: the image, its compose file, and the recognition engines' image |
-| `docs` | [architecture](docs/architecture.md), [session format](docs/session-format.md), [creations](docs/creations.md), [latency](docs/latency-and-devices.md), [the bar and the agent](docs/agent.md), [the agent's harnesses](docs/agent-harnesses.md) |
+| `docs` | [architecture](docs/architecture.md), [session format](docs/session-format.md), [creations](docs/creations.md), [latency](docs/latency-and-devices.md), [the bar and the agent](docs/agent.md), [the agent's harnesses](docs/agent-harnesses.md), [installed plugins](docs/plugins.md), [an experience's music with `holo mcp`](docs/experiences-with-mcp.md) |
 
 The pre-commit hook (`git config core.hooksPath .githooks`) stops commits that would publish a
 secret, an email address or a home-folder path. [CONTRIBUTING.md](CONTRIBUTING.md) has the rest.

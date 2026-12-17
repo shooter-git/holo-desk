@@ -4,8 +4,9 @@
 //
 //   node tools/demo-song.mjs && node tools/screens.mjs
 //
-// Writes docs/images/{studio,score,steps,mixer,phone,remote}.jpg (then `pnpm banner` makes the banner from
-// studio.jpg). Needs Playwright (its index.mjs in PLAYWRIGHT if it isn't installed here;
+// Writes docs/images/{studio,score,steps,mixer,windows,phone,phone-mixer,remote}.jpg (then `pnpm banner`
+// makes the banner from studio.jpg). For windows.jpg it puts a few of the newer plugins on Stereo Out with
+// `holo fx` (and Console Warmth on), then puts the demo song back as it ships (tools/demo-song.mjs). Needs Playwright (its index.mjs in PLAYWRIGHT if it isn't installed here;
 // PLAYWRIGHT_CHROMIUM, a Chromium already on the machine) and ImageMagick's `convert`. HOLO_WEB_URL
 // is the studio (default http://127.0.0.1:47800), with the packs the demo song plays installed
 // (`pnpm packs install vsco2 vcsl meatbass iowa`).
@@ -36,6 +37,16 @@ if (!song) throw new Error('No "Night Window" in the studio: run node tools/demo
 const shots = mkdtempSync(join(tmpdir(), 'holo-screens-'));
 const images = join(root, 'docs/images');
 const magick = (...a) => execFileSync('convert', a, { stdio: 'inherit' });
+/** The `holo` command, on this studio. */
+const holo = (...a) =>
+  execFileSync(
+    process.execPath,
+    ['--disable-warning=ExperimentalWarning', join(root, 'packages/cli/src/main.ts'), ...a],
+    {
+      env: { ...process.env, HOLO_URL: web },
+      stdio: ['ignore', 'ignore', 'inherit'],
+    },
+  );
 
 const browser = await chromium.launch({
   args: ['--autoplay-policy=no-user-gesture-required'],
@@ -145,31 +156,86 @@ await shoot(g.page, 'steps');
 await g.page.keyboard.press('Space');
 await g.ctx.close();
 
-// the mixer while the song plays, the piano's compressor open, and a palette of sounds in the Library
+// the Mixer filling the window while the song plays, the vibes' Tape Delay open (its reels turning), and a
+// palette of sounds in the Library
 const m = await open(desk, {
   inspector: false,
   library: true,
   editor: 'mixer',
-  editorHeight: 470,
+  editorFull: true,
   zoom: 60,
   deviceName: 'Studio',
 });
 await start(m.page);
-await m.page.locator('.track-row').first().click();
 await m.page.getByText('Classic Symphonic').click();
-await m.page.locator('.mixer .slot', { hasText: 'Comp' }).first().click();
-await m.page.waitForTimeout(600);
 await m.page.keyboard.press('Space');
+await m.page.locator('.mixer .slot', { hasText: 'Delay' }).first().click();
 await m.page.waitForTimeout(3000);
 await shoot(m.page, 'mixer');
 await m.page.keyboard.press('Space');
 await m.ctx.close();
+
+// plugin and instrument windows: a few of the newer plugins on Stereo Out (and Console Warmth on, so its
+// valve glows), the demo's own Tape Delay, and three of its instruments' windows
+const w = await open(desk, {
+  inspector: false,
+  library: false,
+  editor: 'mixer',
+  editorFull: true,
+  deviceName: 'Studio',
+});
+await start(w.page);
+holo('fx', 'add', 'master', 'precisioneq', '--preset', 'Mid/Side Master');
+holo('fx', 'add', 'master', 'tapecolor', '--preset', 'Mix Bus Glue');
+holo('fx', 'add', 'master', 'buscomp', '--preset', 'Mix Bus Glue');
+holo('fx', 'move', 'master', 'limiter', '--after', 'buscomp');
+holo('warmth', '2');
+await w.page.waitForTimeout(1500);
+await w.page.keyboard.press('Space');
+await w.page.waitForTimeout(2000);
+const windows = [
+  ['win-peq', '.mixer .slot', 'Precision'],
+  ['win-tape', '.mixer .slot', 'Tape Col'],
+  ['win-bus', '.mixer .slot', 'Bus Comp'],
+  ['win-cellos', '[aria-label="Cellos: its knobs"]'],
+  ['win-clarinet', '[aria-label="Clarinet: its knobs"]'],
+  ['win-vibes', '[aria-label="Vibraphone: its knobs"]'],
+  ['win-delay', '.mixer .slot', 'Delay'],
+];
+for (const [name, at, text] of windows) {
+  const target = text ? w.page.locator(at, { hasText: text }).last() : w.page.locator(at).first();
+  await target.scrollIntoViewIfNeeded();
+  await target.click();
+  await w.page.waitForTimeout(2000);
+  await w.page
+    .locator('.plugin-window')
+    .first()
+    .screenshot({ path: join(shots, `${name}.png`) });
+  await w.page.keyboard.press('Escape');
+  await w.page.waitForTimeout(400);
+}
+await w.page.keyboard.press('Space');
+await w.ctx.close();
+execFileSync(process.execPath, [join(root, 'tools/demo-song.mjs'), '--url', web], { stdio: 'ignore' });
 
 // the studio itself on a phone: the tracks, the Piano Roll and the keyboard
 for (const tab of ['tracks', 'editor', 'play']) {
   const p = await open(phone, { mobileTab: tab, noteView: 'roll', deviceName: 'Phone' });
   await start(p.page);
   await shoot(p.page, `phone-${tab}`);
+  await p.ctx.close();
+}
+
+// the Mixer on a phone held sideways: a row for each strip, its fader lying across the screen
+{
+  const p = await open(
+    { ...phone, viewport: { width: 844, height: 390 } },
+    { mobileTab: 'mixer', deviceName: 'Phone' },
+  );
+  await start(p.page);
+  await p.page.keyboard.press('Space');
+  await p.page.waitForTimeout(2500);
+  await shoot(p.page, 'phone-mixer');
   await p.ctx.close();
 }
 
@@ -247,9 +313,43 @@ const beside = (names, out) =>
 for (const name of ['studio', 'score', 'steps', 'mixer', ...(pair ? ['agent'] : [])])
   magick(join(shots, `${name}.png`), ...jpeg, join(images, `${name}.jpg`));
 beside(['phone-tracks', 'phone-editor', 'phone-play'], 'phone.jpg');
+magick(join(shots, 'phone-mixer.png'), '-resize', 'x1170', ...jpeg, join(images, 'phone-mixer.jpg'));
+// the windows, two rows on the studio's dark, each window at its own size, then the whole to 2880 wide
+const row = (names) => [
+  '(',
+  ...names.flatMap((n, i) => [...(i ? ['(', '-size', '56x1', 'xc:#0b0d10', ')'] : []), join(shots, `${n}.png`)]),
+  '-background',
+  '#0b0d10',
+  '-gravity',
+  'center',
+  '+append',
+  ')',
+];
+magick(
+  ...row(['win-peq', 'win-tape', 'win-bus']),
+  '(',
+  '-size',
+  '1x56',
+  'xc:#0b0d10',
+  ')',
+  ...row(['win-cellos', 'win-clarinet', 'win-vibes', 'win-delay']),
+  '-background',
+  '#0b0d10',
+  '-gravity',
+  'center',
+  '-append',
+  '-bordercolor',
+  '#0b0d10',
+  '-border',
+  '56',
+  '-resize',
+  '2880x>',
+  ...jpeg,
+  join(images, 'windows.jpg'),
+);
 beside(['remote-tracks', 'remote-mixer', 'remote-markers'], 'remote.jpg');
 if (pair) beside(['phone-page', 'phone-tray'], 'phone-agent.jpg');
 rmSync(shots, { recursive: true, force: true });
 console.log(
-  `docs/images: studio, score, steps, mixer, phone, remote${pair ? ', agent, phone-agent' : ''} (from "${song}")`,
+  `docs/images: studio, score, steps, mixer, windows, phone, phone-mixer, remote${pair ? ', agent, phone-agent' : ''} (from "${song}")`,
 );

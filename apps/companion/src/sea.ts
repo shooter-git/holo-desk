@@ -1,6 +1,7 @@
 /**
  * HO[LO] Engine as one file (Node's single executable application): the render thread's code, the
- * code of the threads that render ahead and the native piece travel inside it as assets. The native piece is written to this user's cache once (a
+ * code of the threads that render ahead and the native piece travel inside it as assets. It keeps itself
+ * up to date (update.ts) unless started with --no-update. The native piece is written to this user's cache once (a
  * library has to be a file to load), under a name that changes with its contents.
  */
 import { createHash } from 'node:crypto';
@@ -11,6 +12,7 @@ import { getAsset, getRawAsset } from 'node:sea';
 import { Worker } from 'node:worker_threads';
 import { helperFormats } from './native.ts';
 import { HELP, parseArgs, run, VERSION } from './server.ts';
+import { Updater } from './update.ts';
 
 function cacheDir(): string {
   const home = homedir();
@@ -82,6 +84,12 @@ run(
   },
   undefined,
   helper ? { exe: helper, formats: helperFormats() } : null,
+  // the download keeps itself and its add-ons up to date (update.ts), as it was started
+  (hooks) => {
+    const updater = new Updater({ ...hooks, exe: process.execPath, version: VERSION, args: process.argv.slice(2) });
+    updater.start();
+    return updater;
+  },
 ).catch((err: unknown) => {
   const m = err instanceof Error ? err.message : String(err);
   console.error(

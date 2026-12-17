@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@holo/engine": "workspace:*",
+    "@holo/host": "workspace:*",
     "@holo/session": "workspace:*",
     "ws": "8.23.1"
   },

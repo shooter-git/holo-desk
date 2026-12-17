@@ -434,6 +434,15 @@ apps. Otherwise:
    and keeps the browser's own audio quiet (it doesn't even need **Start the studio**). **Settings ›
    Audio** says so and shows its numbers. Close the window and the browser plays again.
 
+**It keeps itself up to date.** A downloaded HO[LO] Engine looks for a newer release a minute after it
+starts and every few hours (the latest on this repository's releases: `HOLO_RELEASE_BASE` names others),
+downloads its computer's file, checks it against the release's sha256 and runs it once, and only then,
+when nothing plays through it (no studio open on it, no plugin loaded, nothing rendering), starts again
+with it, with the same arguments. **Settings › Audio** says when one is waiting and has **Restart HO[LO]
+Engine** to move at once. Its add-ons do the same ([docs/plugins.md](docs/plugins.md#keeping-an-add-on-up-to-date)).
+`--no-update` (or `HOLO_ENGINE_UPDATE=0`) keeps it as it is; one in a folder it can't write to says so
+and stays as it is.
+
 It plays the same engine as the studio (the same code, the same sound) and opens every MIDI device it
 finds, as they're plugged in. It tells the studio which engine it carries: when HO[LO] has moved on (new
 instruments, say) and the Engine hasn't, the studio says so and offers the matching one. Notes go where the browser would send them: armed tracks by their input and

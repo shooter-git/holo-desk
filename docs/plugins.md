@@ -293,6 +293,35 @@ another protocol major, another system or processor, a format hosted already, or
 helper can itself be a module: `holo-plugins --as NAME=FORMAT` hosts FORMAT's plugins under the format
 NAME, which is how CI tests the extension point.
 
+### Keeping an add-on up to date
+
+A module can keep itself up to date with HO[LO] Engine's own updates. Its `module.json` says its version
+and where its releases describe themselves:
+
+```json
+{ "format": "vst2", …, "version": "0.1.2",
+  "updates": "https://github.com/OWNER/REPO/releases/latest/download/holo-addon.json" }
+```
+
+Each release attaches that `holo-addon.json`: the module's format, its version, the helper protocol it
+speaks, and a zip for each computer (by `platform-arch` as Node names them, or the platform alone for one
+zip that serves both kinds of Mac), each with its sha256. A url is the release's own (or relative to the
+description):
+
+```json
+{ "format": "holo-addon", "id": "vst2", "version": "0.1.2", "protocol": 1,
+  "files": { "win32-x64": { "url": "https://github.com/OWNER/REPO/releases/download/v0.1.2/holo-vst2-win32-x64.zip", "sha256": "…" },
+             "linux-x64": { … }, "darwin": { … } } }
+```
+
+The Engine checks it when it checks its own release. A newer version, for its protocol major, is
+downloaded, checked against its sha256 and unpacked beside the module's folder (as `.NAME.update`;
+folders starting with a dot are never modules). It must hold a `module.json` (at the top, or in the zip's
+one folder) for the same format and protocol, with its program. When nothing plays through the Engine it
+swaps the folders, forgets what the module's plugins were found to be, and starts again, so they're
+looked at again. Only https (or this computer), only the description's checksums. holo-vst2's
+`describe.mjs` writes one from a release's zips.
+
 ## Troubleshooting
 
 - **A plugin isn't listed.** Settings › Plugins: is it set aside (with why)? Is its folder one the

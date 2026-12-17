@@ -9,6 +9,7 @@ import { MessageChannel, type Worker } from 'node:worker_threads';
 import {
   COMPANION_PORT,
   decodeMessage,
+  type EngineUpdate,
   encodeMessage,
   type FromCompanion,
   privateHost,
@@ -20,13 +21,14 @@ import { memoryPath } from './memory.ts';
 import type { BridgeReport } from './plugins/bridge.ts';
 import { catalogPath, PluginCatalog, standardFolders } from './plugins/catalog.ts';
 import { hostInfo, type Isolation, PluginHub, type ToBridge } from './plugins/hub.ts';
-import { addonFolders, findModules } from './plugins/modules.ts';
+import { addonFolders, type FormatModule, findModules } from './plugins/modules.ts';
 import { NetClient } from './plugins/net.ts';
 import { RenderJobs } from './plugins/render-job.ts';
 import type { RenderJobData } from './plugins/render-job-thread.ts';
 import { serve } from './plugins/serve.ts';
 import type { RenderData } from './render.ts';
 import type { ToRenderer } from './renderer.ts';
+import type { UpdateHooks } from './update.ts';
 
 export const VERSION = '0.23.0';
 
@@ -52,6 +54,18 @@ export interface Options {
   serve: string;
   /** The port studios' Engines play them live on (--serve-port; 47831). */
   servePort?: number;
+  /** Keep itself and its add-ons up to date (update.ts), unless turned off (--no-update). */
+  update: boolean;
+}
+
+/** HO[LO] Engine's updater, as the server uses it (update.ts's Updater). */
+export interface EngineUpdates {
+  status(): EngineUpdate;
+  /** Move to what's ready now (a studio's Restart). */
+  restartNow(): Promise<void>;
+  /** A studio connected. */
+  studioCame(): void;
+  stop(): void;
 }
 
 /** The plugin helper: where it is, and the formats it hosts. */
@@ -80,6 +94,7 @@ export function parseArgs(argv: string[]): Options | 'help' | 'version' {
     isolation: isolationOf(process.env.HOLO_ENGINE_ISOLATION),
     name: process.env.HOLO_ENGINE_NAME ?? '',
     serve: process.env.HOLO_ENGINE_SERVE ?? '',
+    update: process.env.HOLO_ENGINE_UPDATE !== '0',
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] as string;
@@ -95,6 +110,7 @@ export function parseArgs(argv: string[]): Options | 'help' | 'version' {
     else if (a === '--name') o.name = String(argv[++i] ?? '');
     else if (a === '--serve') o.serve = String(argv[++i] ?? '');
     else if (a === '--serve-port') o.servePort = Number(argv[++i]);
+    else if (a === '--no-update') o.update = false;
   }
   if (o.threads !== null && !(o.threads >= 0)) o.threads = null;
   return o;
@@ -122,6 +138,8 @@ Start it, then open HO[LO] Desk in the browser: the studio finds it by itself an
                   there the first time: Settings › Other devices); they freeze tracks through them here,
                   and a studio's HO[LO] Engine on this network or tailnet can play them live
   --serve-port <n>  the port they're played live on (47831)
+  --no-update     don't keep itself and its add-ons up to date (otherwise it downloads and checks new
+                  releases, and moves to them when nothing plays through it)
 `;
 
 /** A studio served from this computer, the local network or a tailnet comes in as it is; others must be named. */
@@ -143,6 +161,8 @@ export function run(
   threads: Threads,
   log: (line: string) => void = (line) => console.log(line),
   helper: PluginHelper | null = null,
+  /** Keeping itself up to date: given what it needs, the updater (none: from the repository, or tests). */
+  updates: ((hooks: UpdateHooks) => EngineUpdates) | null = null,
 ): Promise<{ close(): Promise<void>; port: number; hub: PluginHub | null }> {
   const doorbell = new SharedArrayBuffer(4);
   const bell = new Int32Array(doorbell);
@@ -187,7 +207,8 @@ export function run(
       toStudio({ type: 'netStatus', host, connected, leadMs, ...(error ? { error } : {}) }),
     log,
   });
-  let served: { close(): Promise<void> } | null = null;
+  let served: { close(): Promise<void>; busy(): string | null } | null = null;
+  let updater: EngineUpdates | null = null;
   const ahead = aheadThreads(o.threads);
   const relay = new AheadRelay(ahead, threads.ahead, toRenderer, (message) => {
     log(message);
@@ -202,14 +223,17 @@ export function run(
   // installed plugins: the hub on this thread, the bridge on the render thread
   const settingsDir = o.nullAudio ? null : dirname(memoryPath());
   let hub: PluginHub | null = null;
+  let modules: FormatModule[] = [];
+  let catalog: PluginCatalog | null = null;
   if (o.plugins && helper) {
     // the helper's own formats, and those format modules add (modules.ts)
-    const modules = findModules(addonFolders(settingsDir), helper.formats, log);
-    const catalog = new PluginCatalog({
+    modules = findModules(addonFolders(settingsDir), helper.formats, log);
+    const found = modules;
+    catalog = new PluginCatalog({
       exe: helper.exe,
       file: settingsDir ? catalogPath(settingsDir) : null,
       log,
-      formats: () => [...standardFolders(), ...modules],
+      formats: () => [...standardFolders(), ...found],
     });
     const host = hostInfo(settingsDir, o.name);
     hub = new PluginHub({
@@ -249,9 +273,10 @@ export function run(
         log,
         ...(o.servePort !== undefined && Number.isFinite(o.servePort) ? { netPort: o.servePort } : {}),
       });
+    const listed = catalog;
     void hub.scan().then(() => {
-      const n = catalog.plugins().length;
-      log(`Installed plugins: ${n} found${catalog.blocked().length ? `, ${catalog.blocked().length} set aside` : ''}`);
+      const n = listed.plugins().length;
+      log(`Installed plugins: ${n} found${listed.blocked().length ? `, ${listed.blocked().length} set aside` : ''}`);
     });
   }
 
@@ -293,6 +318,7 @@ export function run(
           ...(hub ? { host: hostOf(hub), caps: { plugins: true } } : {}),
         } satisfies FromCompanion),
       );
+      if (updater) ws.send(encodeMessage({ type: 'engineUpdate', update: updater.status() } satisfies FromCompanion));
       ws.on('message', (data: ArrayBuffer, binary: boolean) => {
         if (!binary) return; // a studio only sends binary frames
         let msg: ToCompanion;
@@ -314,7 +340,9 @@ export function run(
           log(`Studio connected${origin ? ` (${origin})` : ''}`);
           hub?.studioBack();
           if (hub) toStudio(hub.catalogMessage());
+          updater?.studioCame();
         }
+        if (msg.type === 'engineRestart') return void updater?.restartNow();
         // installed plugins: this thread's business, not the engine's
         if (msg.type === 'hosted') {
           // (those on networked hosts play through their connections, the rest here)
@@ -350,27 +378,51 @@ export function run(
     });
   });
 
+  const close = async () => {
+    updater?.stop();
+    for (const ws of wss.clients) ws.terminate();
+    await new Promise<void>((r) => http.close(() => r()));
+    net.close();
+    await served?.close();
+    await jobs?.close();
+    await hub?.close();
+    await relay.close();
+    await worker.terminate();
+  };
+  /** What plays through it now, if anything: it moves to an update only when nothing does. */
+  const busy = (): string | null =>
+    client
+      ? 'a studio is playing through it'
+      : jobs?.busy
+        ? 'it’s rendering'
+        : hub?.keys().length
+          ? 'installed plugins are loaded'
+          : (served?.busy() ?? null);
+
+  // (started again after an update: the one before may still be letting go of the port)
+  let tries = process.env.HOLO_ENGINE_RESTARTED ? 40 : 0;
+  delete process.env.HOLO_ENGINE_RESTARTED;
   return new Promise((resolve, reject) => {
-    http.once('error', reject);
-    http.listen(o.port, '127.0.0.1', () => {
+    http.on('error', (err: NodeJS.ErrnoException) => {
+      if (err.code === 'EADDRINUSE' && tries-- > 0) setTimeout(() => http.listen(o.port, '127.0.0.1'), 500);
+      else reject(err);
+    });
+    http.once('listening', () => {
       const address = http.address();
       const port = typeof address === 'object' && address ? address.port : o.port;
       log(`HO[LO] Engine ${VERSION} is waiting for the studio on 127.0.0.1:${port}: open HO[LO] Desk in the browser.`);
-      resolve({
-        port,
-        hub,
-        close: async () => {
-          for (const ws of wss.clients) ws.terminate();
-          await new Promise<void>((r) => http.close(() => r()));
-          net.close();
-          await served?.close();
-          await jobs?.close();
-          await hub?.close();
-          await relay.close();
-          await worker.terminate();
-        },
-      });
+      if (o.update && updates)
+        updater = updates({
+          busy,
+          close,
+          said: (update) => toStudio({ type: 'engineUpdate', update }),
+          modules,
+          forget: (format) => catalog?.forget(format),
+          log,
+        });
+      resolve({ port, hub, close });
     });
+    http.listen(o.port, '127.0.0.1');
   });
 }
 

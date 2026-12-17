@@ -3,6 +3,7 @@
  * metronome, View, the agent), key commands.
  */
 
+import type { EngineUpdate } from '@holo/engine/companion';
 import { netMidiLocal } from '@holo/host/words';
 import { AudioLines, Plus, Send, X } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
@@ -35,6 +36,7 @@ import { AgentSettings } from './AgentSettings.tsx';
 import { BinSongDialog } from './BinSong.tsx';
 import { CommentsDialog } from './Comments.tsx';
 import { Wordmark } from './controls.tsx';
+import { engineUpdateWords } from './engine-update.ts';
 import { useFocusInside } from './focus-inside.ts';
 import { useFrame } from './frame.ts';
 import { HeavySongDialog } from './HeavySong.tsx';
@@ -438,7 +440,24 @@ function EngineLink() {
           {c.note}
         </span>
       )}
+      <EngineUpdateLine update={c.update} />
     </div>
+  );
+}
+
+/** What HO[LO] Engine keeping itself up to date has waiting, if anything (engine-update.ts). */
+function EngineUpdateLine({ update }: { update: EngineUpdate | null }) {
+  const words = engineUpdateWords(update);
+  if (!words) return null;
+  return (
+    <span className={words.warn ? 'engine-stale' : 'muted'} style={{ fontSize: 11 }} role="status">
+      {words.text}{' '}
+      {words.restart && (
+        <button type="button" className="btn ghost" onClick={() => companion.restartEngine()}>
+          Restart HO[LO] Engine
+        </button>
+      )}
+    </span>
   );
 }
 

@@ -39,7 +39,7 @@ import {
   windowCommand,
   writeEntries,
 } from '../src/install/linux.ts';
-import { unzipOne } from '../src/install/unzip.ts';
+import { unzipAll, unzipOne } from '../src/install/unzip.ts';
 import { layout, writePointer } from '../src/layout.ts';
 import { entryStarts } from '../src/os.ts';
 import { addNode, cleanUp, tempDir } from './made-up.ts';
@@ -212,6 +212,9 @@ describe('HO[LO] Engine out of its zip', () => {
   it('reads a deflated or stored file, checked', () => {
     const data = Buffer.from('#!/bin/sh\necho engine\n'.repeat(50));
     expect(unzipOne(zipOf('holo-engine-linux-x64', data)).data.equals(data)).toBe(true);
+    expect(unzipAll(zipOf('module.json', data))).toEqual([{ name: 'module.json', data }]);
+    expect(() => unzipAll(zipOf('../outside', data))).toThrow(/outside itself/);
+    expect(() => unzipAll(zipOf('/etc/passwd', data))).toThrow(/outside itself/);
     expect(unzipOne(zipOf('holo-engine-linux-x64', data, 0))).toMatchObject({ name: 'holo-engine-linux-x64' });
     const damaged = zipOf('holo-engine-linux-x64', data, 0);
     // a byte of the file itself (after the local header and the name)

@@ -153,8 +153,26 @@ export interface PluginHostInfo {
   platform: string;
 }
 
+/**
+ * HO[LO] Engine keeping itself and its add-ons up to date (apps/companion/src/update.ts), as it tells the
+ * studio: `ready` is downloaded and checked, and moved to when nothing plays through it (or when asked).
+ */
+export interface EngineUpdate {
+  state: 'off' | 'current' | 'checking' | 'downloading' | 'ready' | 'failed' | 'cannot';
+  /** The version it's moving to (downloading, ready, failed), when the Engine itself is. */
+  version?: string;
+  /** Add-ons moving with it (their names and new versions). */
+  addons?: { name: string; version: string }[];
+  /** Why the last try failed (tried again later), or why it can't update itself where it is. */
+  error?: string;
+  /** What it waits for before moving (ready): what's playing through it. */
+  waiting?: string;
+}
+
 export type ToCompanion =
   | ToWorklet
+  /** Move to the update that's ready now, restarting (the studio's Restart). */
+  | { type: 'engineRestart' }
   /** The installed plugins the song plays here: the Engine loads, keeps and lets go of them to match. */
   | { type: 'hosted'; instances: HostedInstanceSpec[] }
   /** One thing for one installed plugin, answered by a hostedReply with the same id. */
@@ -262,7 +280,9 @@ export type FromCompanion =
   /** A render's end: its channels (at the song's rate), or why it couldn't be made. */
   | { type: 'renderDone'; id: string; channels?: Float32Array[]; sampleRate?: number; error?: string }
   /** A networked plugin host, as this Engine reaches it: connected (and how far ahead it plays), or not. */
-  | { type: 'netStatus'; host: string; connected: boolean; leadMs: number; error?: string };
+  | { type: 'netStatus'; host: string; connected: boolean; leadMs: number; error?: string }
+  /** How keeping itself up to date goes (sent after hello, and when it changes). */
+  | { type: 'engineUpdate'; update: EngineUpdate };
 
 export type RenderAskKind = 'instrument' | 'sample' | 'audio' | 'impulse';
 

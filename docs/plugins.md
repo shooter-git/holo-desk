@@ -113,9 +113,12 @@ holo-engine --serve https://studio.example:47800
 
 The first time, it asks to be linked, as `holo link` does: a 4-character code shows there and in the
 studio's **Settings › Other devices › Linked music**, where a device allowed in Settings › Agent
-approves it. Its token is kept in HO[LO] Engine's settings folder (`plugin-hosts.json`, readable by its
-owner only); the server keeps only its hash, and **Unlink** there disconnects it at once. It connects
-out to the server, so nothing has to reach into the plugin host.
+approves it. A request lasts ten minutes: one that lapses unapproved is followed by a new one with a new
+code, and while the server can't be reached it asks again every 30 seconds, so a plugin host started at
+sign-in waits for you (only a denial ends it). Its token is kept in HO[LO] Engine's settings folder
+(`plugin-hosts.json`, readable by its owner only); the server keeps only its hash, and **Unlink** there
+disconnects it at once. Once linked it asks no more, and comes back by itself after the server or the
+network has been away. It connects out to the server, so nothing has to reach into the plugin host.
 
 Then, from any studio of that HO[LO]:
 

@@ -4200,6 +4200,12 @@ button.list-item {
   gap: 8px;
 }
 
+/* Settings' sections a line apart (on a phone, a little further) */
+.dialog.settings .set-section + .set-section {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
 .set-head {
   display: flex;
   align-items: center;
@@ -4208,17 +4214,36 @@ button.list-item {
 }
 
 .btn.set-info {
-  width: 36px;
+  width: 26px;
   min-width: 0;
-  height: 32px;
-  margin: -6px 0;
+  height: 24px;
+  margin: -4px 0;
   padding: 0;
   color: var(--text-3);
 }
 
 .btn.set-info svg {
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
+}
+
+@media (hover: hover) {
+  .btn.set-info:hover {
+    color: var(--text-2);
+  }
+}
+
+/* (big enough for a finger) */
+@media (pointer: coarse) {
+  .btn.set-info {
+    width: 36px;
+    height: 32px;
+    margin: -6px 0;
+  }
+  .btn.set-info svg {
+    width: 16px;
+    height: 16px;
+  }
 }
 
 .btn.set-info[aria-expanded="true"] {
@@ -4228,12 +4253,20 @@ button.list-item {
 
 .set-hint {
   margin: 0;
-  padding: 10px 12px;
+  padding: 8px 10px;
   border-radius: var(--radius);
   background: var(--bg-3);
   color: var(--text-2);
-  font-size: 13.5px;
-  line-height: 1.45;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+@media (pointer: coarse) {
+  .set-hint {
+    padding: 10px 12px;
+    font-size: 13.5px;
+    line-height: 1.45;
+  }
 }
 
 .set-hint[hidden] {
@@ -4545,9 +4578,8 @@ button.list-item {
   gap: 16px;
 }
 
-.phone-settings .set-section + .set-section {
+.dialog.phone-settings .set-section + .set-section {
   padding-top: 16px;
-  border-top: 1px solid var(--line);
 }
 
 .phone-settings .set-fold-body .set-section + .set-section,

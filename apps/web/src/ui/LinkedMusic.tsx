@@ -56,7 +56,7 @@ export function LinkedMusic() {
     <Section
       label="Linked music"
       className="linked-music"
-      hint="An experience’s music folder on another computer, made here: its songs show in Songs under its title, and Send writes them back into it there."
+      hint={`An experience’s music folder on another computer, made here: its songs show in Songs under its title, and Send writes them back into it there.${list && !list.canApprove ? ' A device allowed in Settings › Agent approves a computer that asks to link, and can unlink one.' : ''}`}
     >
       <span className="muted">On the computer with the experience’s music, run:</span>
       <div className="hstack device-line">
@@ -141,11 +141,6 @@ export function LinkedMusic() {
                 ),
               )}
             </div>
-          )}
-          {!list.canApprove && (
-            <span className="muted">
-              A device allowed in Settings › Agent approves a computer that asks to link, and can unlink one.
-            </span>
           )}
         </>
       )}

@@ -72,15 +72,13 @@ describe('the installers for HO[LO] Engine on its own', () => {
     expect(code).toMatch(/--start-at-sign-in <\/dev\/null/);
   });
 
+  // (PowerShell is started once, and can take several seconds to start on a busy computer)
   it('parses as PowerShell', () => {
-    const pwsh = spawnSync(win ? 'powershell' : 'pwsh', ['-NoProfile', '-Command', '$PSVersionTable.PSVersion.Major'], {
-      encoding: 'utf8',
-    });
-    if (pwsh.error || pwsh.status !== 0) return; // (no PowerShell here)
     const check = `$e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile('${PS1.replace(/'/g, "''")}', [ref]$null, [ref]$e); $e.Count`;
     const r = spawnSync(win ? 'powershell' : 'pwsh', ['-NoProfile', '-Command', check], { encoding: 'utf8' });
+    if (r.error) return; // (no PowerShell here)
     expect(r.stdout.trim(), r.stderr).toBe('0');
-  });
+  }, 60_000);
 });
 
 describe.skipIf(win)('install-engine.sh, run', () => {

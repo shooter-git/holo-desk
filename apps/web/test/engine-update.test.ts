@@ -9,14 +9,16 @@ describe('HO[LO] Engine’s updates, in Settings › Audio', () => {
     expect(engineUpdateWords({ state: 'checking' })).toBeNull();
     expect(engineUpdateWords({ state: 'ready', version: '0.24.0', waiting: 'a studio is playing through it' })).toEqual(
       {
-        text: 'HO[LO] Engine 0.24.0 is downloaded and checked. HO[LO] Engine starts again with it once nothing plays through it, or now (the sound stops for a few seconds):',
+        text: 'HO[LO] Engine 0.24.0 is downloaded and checked. It’s put in place when no studio is using HO[LO] Engine, or now (the sound stops for a few seconds):',
         restart: true,
         warn: false,
       },
     );
     expect(
       engineUpdateWords({ state: 'ready', version: '0.24.0', addons: [{ name: 'VST2', version: '0.1.2' }] })?.text,
-    ).toMatch(/^HO\[LO\] Engine 0\.24\.0 and the VST2 add-on 0\.1\.2 are downloaded and checked\. .* with them /);
+    ).toMatch(
+      /^HO\[LO\] Engine 0\.24\.0 and the VST2 add-on 0\.1\.2 are downloaded and checked\. They’re put in place /,
+    );
     expect(engineUpdateWords({ state: 'ready', addons: [{ name: 'VST2', version: '0.1.2' }] })?.text).toMatch(
       /^The VST2 add-on 0\.1\.2 is downloaded/,
     );

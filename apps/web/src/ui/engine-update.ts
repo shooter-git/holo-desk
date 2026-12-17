@@ -22,7 +22,7 @@ export function engineUpdateWords(u: EngineUpdate | null): EngineUpdateWords | n
     case 'ready':
       if (!list) return null;
       return {
-        text: `${list[0]?.toUpperCase()}${list.slice(1)} ${what.length > 1 ? 'are' : 'is'} downloaded and checked. HO[LO] Engine starts again with ${what.length > 1 ? 'them' : 'it'} once nothing plays through it, or now (the sound stops for a few seconds):`,
+        text: `${list[0]?.toUpperCase()}${list.slice(1)} ${what.length > 1 ? 'are' : 'is'} downloaded and checked. ${what.length > 1 ? 'They’re' : 'It’s'} put in place when no studio is using HO[LO] Engine, or now (the sound stops for a few seconds):`,
         restart: true,
         warn: false,
       };

@@ -30,7 +30,7 @@ import type { RenderData } from './render.ts';
 import type { ToRenderer } from './renderer.ts';
 import type { UpdateHooks } from './update.ts';
 
-export const VERSION = '0.24.1';
+export const VERSION = '0.24.2';
 
 export interface Options {
   port: number;

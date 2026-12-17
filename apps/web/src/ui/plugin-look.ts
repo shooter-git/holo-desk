@@ -146,6 +146,7 @@ const DESIGNS: Record<string, Design> = {
   saturator: { skin: 'studio', plate: '#313236', lamp: '#ff7a33' },
   lofi: { skin: 'plate', plate: '#b9b3a6', lamp: LED, dark: true },
   amp: { skin: 'amp', plate: '#151515', lamp: '#ffcf6b', panel: '#c9a44a', dark: true },
+  hearth: { skin: 'plate', plate: '#3b1a16', lamp: '#ffb05a' },
   // ---- spaces ----
   reverb: { skin: 'studio', plate: '#2d2f33', lamp: '#d9c7a3' },
   roomreverb: { skin: 'rack', plate: '#151515', lamp: '#ff9d1c' },

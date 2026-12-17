@@ -2107,6 +2107,7 @@ const WINDOW_WIDTHS: Record<string, number> = {
   vocoder: 560,
   amp: 600,
   tapecolor: 600,
+  hearth: 620,
   passiveeq: 1000,
   buscomp: 860,
   precisioneq: 820,

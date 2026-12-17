@@ -23,6 +23,8 @@ export interface RenderGo {
   tail: number;
   finish: boolean;
   loop: boolean;
+  /** Strips whose sound before their fader comes back apart too (renderSession's taps). */
+  taps?: string[];
 }
 
 export type ToRenderJob =
@@ -34,7 +36,13 @@ export type FromRenderJob =
   | BridgeReport
   | { type: 'ask'; ask: number; kind: RenderAskKind; pack?: string; name: string }
   | { type: 'progress'; line: string }
-  | { type: 'done'; channels?: Float32Array[]; sampleRate?: number; error?: string };
+  | {
+      type: 'done';
+      channels?: Float32Array[];
+      sampleRate?: number;
+      taps?: Record<string, Float32Array[]>;
+      error?: string;
+    };
 
 const port = parentPort;
 if (!port) throw new Error('A render job runs on a thread of its own');
@@ -81,12 +89,14 @@ async function go(job: RenderGo): Promise<void> {
       hosted: bridge,
       // (every plugin the song has plays here: the studio sent only what this computer plays)
       plays: () => true,
+      ...(job.taps?.length ? { taps: job.taps } : {}),
       onProgress: (line) => say({ type: 'progress', line }),
     });
     if (out.errors.length) throw new Error(`The engine stopped: ${out.errors[0]}`);
+    const tapped = Object.values(out.taps ?? {}).flat();
     say(
-      { type: 'done', channels: out.channels, sampleRate: out.sampleRate },
-      out.channels.map((c) => c.buffer as ArrayBuffer),
+      { type: 'done', channels: out.channels, sampleRate: out.sampleRate, ...(out.taps ? { taps: out.taps } : {}) },
+      [...out.channels, ...tapped].map((c) => c.buffer as ArrayBuffer),
     );
   } catch (err) {
     say({ type: 'done', error: err instanceof Error ? err.message : String(err) });

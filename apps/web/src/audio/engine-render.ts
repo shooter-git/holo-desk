@@ -20,6 +20,8 @@ export interface EngineRenderOptions {
   finish?: boolean;
   /** false: from..to as it plays, even when the song is a loop. */
   loop?: boolean;
+  /** Strips whose sound before their fader comes back apart too (a freeze's plugin's other outputs). */
+  taps?: string[];
   onProgress?: (line: string) => void;
 }
 
@@ -31,7 +33,10 @@ export function rendersInEngine(project: Project): boolean {
 export function engineRender(
   project: Project,
   opts: EngineRenderOptions,
-): { done: Promise<{ channels: Float32Array[]; sampleRate: number }>; stop(): void } {
+): {
+  done: Promise<{ channels: Float32Array[]; sampleRate: number; taps?: Record<string, Float32Array[]> }>;
+  stop(): void;
+} {
   let stopped = false;
   let running: { stop(): void } | null = null;
   const done = (async () => {
@@ -48,6 +53,7 @@ export function engineRender(
         tail: opts.tail,
         ...(opts.finish !== undefined ? { finish: opts.finish } : {}),
         ...(opts.loop !== undefined ? { loop: opts.loop } : {}),
+        ...(opts.taps?.length ? { taps: opts.taps } : {}),
       },
       async (ask) => {
         if (ask.kind === 'instrument') return { json: await source.instrument(ask.pack ?? '', ask.name) };

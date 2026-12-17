@@ -52,15 +52,23 @@ export class RenderJobs {
     if (this.jobs.has(msg.id)) return;
     const project = msg.project as Project;
     const worker = this.o.thread({ addon: this.o.addon });
-    const done = (m: { channels?: Float32Array[]; sampleRate?: number; error?: string }) => {
+    const done = (m: {
+      channels?: Float32Array[];
+      sampleRate?: number;
+      taps?: Record<string, Float32Array[]>;
+      error?: string;
+    }) => {
       if (!this.jobs.has(msg.id)) return;
       this.jobs.delete(msg.id);
-      const transfer = (m.channels ?? []).map((c) => c.buffer as ArrayBuffer);
+      const transfer = [...(m.channels ?? []), ...Object.values(m.taps ?? {}).flat()].map(
+        (c) => c.buffer as ArrayBuffer,
+      );
       this.o.post(
         {
           type: 'renderDone',
           id: msg.id,
           ...(m.channels ? { channels: m.channels, sampleRate: m.sampleRate } : {}),
+          ...(m.taps ? { taps: m.taps } : {}),
           ...(m.error ? { error: m.error } : {}),
         },
         transfer,
@@ -106,6 +114,7 @@ export class RenderJobs {
         tail: msg.tail,
         finish: msg.finish ?? true,
         loop: msg.loop ?? true,
+        ...(msg.taps?.length ? { taps: msg.taps } : {}),
       } satisfies ToRenderJob);
     });
   }

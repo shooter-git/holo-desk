@@ -376,6 +376,12 @@ export interface TrackFrozen {
   file: string;
   key: string;
   rate: number;
+  /**
+   * Its installed plugin's other outputs, each into a bus of its own (`PluginInstrument.outputs`):
+   * each one's render (pair: its stereo pair, 1 on), rendered with the track in the same pass, and
+   * played into the bus that output goes to.
+   */
+  outputs?: { pair: number; file: string }[];
 }
 
 /** A track as a part on the score. Everything is optional: the score works out what isn't set. */

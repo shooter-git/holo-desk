@@ -71,8 +71,8 @@ function connect(hello: Msg): FakeSocket {
   return ws;
 }
 
-async function until<T>(get: () => T | undefined | Promise<T | undefined>, what: string): Promise<T> {
-  for (let i = 0; i < 500; i++) {
+async function until<T>(get: () => T | undefined | Promise<T | undefined>, what: string, tries = 500): Promise<T> {
+  for (let i = 0; i < tries; i++) {
     const v = await get();
     if (v !== undefined) return v;
     await new Promise((r) => setTimeout(r, 10));
@@ -240,6 +240,182 @@ describe('a plugin host linked here', () => {
       payload: Buffer.from('x'),
     });
     expect(again.statusCode).toBe(404);
+  }, 30_000);
+
+  /** The plugin host answers a render with a short WAV, uploaded with its ticket. */
+  const renders = () => {
+    const render = async (m: Msg): Promise<Msg> => {
+      const wav = encodeWav([new Float32Array(4800).fill(0.25), new Float32Array(4800).fill(0.25)], 48000, 'float32');
+      await built.app.inject({
+        method: 'PUT',
+        url: `/api/plugin-renders/${String(m.ticket)}`,
+        headers: { 'content-type': 'application/x-holo-render' },
+        payload: Buffer.from(wav),
+      });
+      return { ok: true, seconds: 0.1, rate: 48000, channels: 2 };
+    };
+    host.answer = (m) => (m.type === 'plugin-render' ? render(m) : null);
+  };
+
+  it('renders the tracks a studio’s own bounce asks for on it, the song not frozen to them', async () => {
+    renders();
+    const made = await call<{ id: string }>('POST', '/api/projects', { doc: song() });
+    const id = made.body.id;
+    const saved = await call<Project>('GET', `/api/projects/${id}`);
+    const asked = await call<{ jobs: { track: string; id: string }[]; warnings: string[] }>(
+      'POST',
+      `/api/projects/${id}/bounce-renders`,
+      { doc: saved.body, tracks: ['trk_lead'] },
+    );
+    expect(asked.status).toBe(200);
+    expect(asked.body.warnings).toEqual([]);
+    const job = asked.body.jobs[0]?.id as string;
+    const done = await until(async () => {
+      const r = await call<{ state: string; freeze?: { file?: { id: string; rate: number } | null } }>(
+        'GET',
+        `/api/bounce-jobs/${job}`,
+      );
+      return r.body.state === 'done' || r.body.state === 'failed' ? r.body : undefined;
+    }, 'the render');
+    expect(done.state).toBe('done');
+    expect(done.freeze?.file?.id).toMatch(/^aud_/);
+    // (served as the song's audio is, for the bounce to play)
+    expect((await built.app.inject({ url: `/api/projects/${id}/files/${done.freeze?.file?.id}` })).statusCode).toBe(
+      200,
+    );
+    await new Promise((r) => setTimeout(r, 100));
+    expect((await call<Project>('GET', `/api/projects/${id}`)).body.tracks[0]?.frozen).toBeUndefined();
+    // (and not one the studios follow as a freeze)
+    expect((await call<{ jobs: unknown[] }>('GET', `/api/projects/${id}/freezes`)).body.jobs).toEqual([]);
+  }, 30_000);
+
+  it('freezes through the studio that answers when the one most recently active doesn’t', async () => {
+    renders();
+    const made = await call<{ id: string }>('POST', '/api/projects', { doc: song() });
+    const id = made.body.id;
+    const saved = await call<Project>('GET', `/api/projects/${id}`);
+    const answering = connect({ role: 'editor', name: 'Answering' });
+    answering.say({ type: 'state', state: { project: id, revision: saved.body.revision } });
+    answering.answer = (m) => (m.type === 'ops' ? { ok: true, revision: (saved.body.revision ?? 0) + 1 } : null);
+    // (a page the browser keeps but has stopped: it has the song open, and says nothing)
+    await new Promise((r) => setTimeout(r, 5));
+    const silent = connect({ role: 'editor', name: 'Stopped' });
+    silent.say({ type: 'state', state: { project: id, revision: saved.body.revision } });
+    const started = await call<{ jobs: { id: string }[] }>('POST', `/api/projects/${id}/freeze`, {
+      doc: saved.body,
+      tracks: ['trk_lead'],
+    });
+    expect(started.status).toBe(202);
+    const job = started.body.jobs[0]?.id as string;
+    const landed = await until(
+      async () => {
+        const r = await call<{ freeze?: { landed?: boolean } }>('GET', `/api/bounce-jobs/${job}`);
+        return r.body.freeze?.landed ? r.body : undefined;
+      },
+      'the freeze landing',
+      2000,
+    );
+    expect(landed.freeze?.landed).toBe(true);
+    expect(silent.got('ops')).toHaveLength(1);
+    expect(answering.got('ops')[0]).toMatchObject({ ops: [{ op: 'setFrozen', track: 'trk_lead' }] });
+    silent.close();
+    answering.close();
+  }, 30_000);
+
+  it('freezes a track whose plugin plays other outputs into buses: a render each, the track frozen to them all', async () => {
+    const p = song();
+    p.buses = [
+      {
+        id: 'bus_out2',
+        name: 'Lead Out 2',
+        color: '#888888',
+        channel: { volume: 0, pan: 0, mute: false, solo: false, inserts: [], sends: [], output: 'master' },
+      },
+    ];
+    const lead = p.tracks[0] as Project['tracks'][number];
+    if (lead.instrument.type === 'plugin')
+      lead.instrument = { ...lead.instrument, outputs: [{ pair: 1, bus: 'bus_out2' }] };
+    const made = await call<{ id: string }>('POST', '/api/projects', { doc: p });
+    const id = made.body.id;
+    const saved = await call<Project>('GET', `/api/projects/${id}`);
+    const wav = (v: number) =>
+      Buffer.from(encodeWav([new Float32Array(4800).fill(v), new Float32Array(4800).fill(v)], 48000, 'float32'));
+    const put = (ticket: unknown, body: Buffer) =>
+      built.app.inject({
+        method: 'PUT',
+        url: `/api/plugin-renders/${String(ticket)}`,
+        headers: { 'content-type': 'application/x-holo-render' },
+        payload: body,
+      });
+    let asked: Msg | null = null;
+    host.answer = (async (m: Msg) => {
+      if (m.type !== 'plugin-render') return null;
+      asked = m;
+      // its output asked for by its bus, with a ticket of its own; both uploaded
+      const outs = m.outputs as { pair: number; bus: string; ticket: string }[];
+      await put(m.ticket, wav(0.25));
+      for (const o of outs) await put(o.ticket, wav(0.1));
+      return {
+        ok: true,
+        seconds: 0.1,
+        rate: 48000,
+        channels: 2,
+        outputs: outs.map((o) => ({ pair: o.pair, seconds: 0.1, channels: 2 })),
+      };
+    }) as unknown as typeof host.answer;
+    const started = await call<{ jobs: { id: string }[] }>('POST', `/api/projects/${id}/freeze`, {
+      doc: saved.body,
+      tracks: ['trk_lead'],
+    });
+    expect(started.status).toBe(202);
+    const frozen = await until(async () => {
+      const r = await call<Project>('GET', `/api/projects/${id}`);
+      return r.body.tracks[0]?.frozen ? r.body : undefined;
+    }, 'the frozen track');
+    expect((asked as Msg | null)?.outputs).toEqual([{ pair: 1, bus: 'bus_out2', ticket: expect.any(String) }]);
+    const out = frozen.tracks[0]?.frozen?.outputs;
+    expect(out).toEqual([{ pair: 1, file: expect.stringMatching(/^aud_/) }]);
+    expect(frozen.files?.some((f) => f.id === out?.[0]?.file)).toBe(true);
+    expect((await built.app.inject({ url: `/api/projects/${id}/files/${out?.[0]?.file}` })).statusCode).toBe(200);
+  }, 30_000);
+
+  it('says a plugin host from before outputs were rendered needs updating, and keeps nothing of its render', async () => {
+    const p = song();
+    p.buses = [
+      {
+        id: 'bus_out2',
+        name: 'Lead Out 2',
+        color: '#888888',
+        channel: { volume: 0, pan: 0, mute: false, solo: false, inserts: [], sends: [], output: 'master' },
+      },
+    ];
+    const lead = p.tracks[0] as Project['tracks'][number];
+    if (lead.instrument.type === 'plugin')
+      lead.instrument = { ...lead.instrument, outputs: [{ pair: 1, bus: 'bus_out2' }] };
+    const made = await call<{ id: string }>('POST', '/api/projects', { doc: p });
+    const saved = await call<Project>('GET', `/api/projects/${made.body.id}`);
+    host.answer = (async (m: Msg) => {
+      if (m.type !== 'plugin-render') return null;
+      const wav = encodeWav([new Float32Array(480), new Float32Array(480)], 48000, 'float32');
+      await built.app.inject({
+        method: 'PUT',
+        url: `/api/plugin-renders/${String(m.ticket)}`,
+        headers: { 'content-type': 'application/x-holo-render' },
+        payload: Buffer.from(wav),
+      });
+      return { ok: true, seconds: 0.01, rate: 48000, channels: 2 };
+    }) as unknown as typeof host.answer;
+    const started = await call<{ jobs: { id: string }[] }>('POST', `/api/projects/${made.body.id}/freeze`, {
+      doc: saved.body,
+      tracks: ['trk_lead'],
+    });
+    const job = started.body.jobs[0]?.id as string;
+    const failed = await until(async () => {
+      const r = await call<{ state: string; error?: string }>('GET', `/api/bounce-jobs/${job}`);
+      return r.body.state === 'failed' || r.body.state === 'done' ? r.body : undefined;
+    }, 'the freeze');
+    expect(failed.state).toBe('failed');
+    expect(failed.error).toMatch(/update it/);
   }, 30_000);
 
   it('gone, its tracks can’t be frozen here, and the studios hear it went', async () => {

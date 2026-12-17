@@ -122,7 +122,15 @@ import {
 } from './FxViews.tsx';
 import { prepare, useFrame, useSize } from './frame.ts';
 import { isMenuPress, MAC } from './gesture.ts';
-import { HostedPluginWindow, hostedAt, installedMenu, openOwnWindow, statusWords, useHosted } from './HostedPlugin.tsx';
+import {
+  HostedPluginWindow,
+  hostedAt,
+  installedMenu,
+  insteadWords,
+  openOwnWindow,
+  statusWords,
+  useHosted,
+} from './HostedPlugin.tsx';
 import { useHold } from './hold.ts';
 import {
   Drawbars,
@@ -222,7 +230,19 @@ function PluginSlot({ target, plugin }: { target: string; plugin: Plugin }) {
   // an installed plugin: its name, where it plays and how it's doing
   const snap = useHosted();
   const h = plugin.type === 'hosted' ? plugin.hosted : undefined;
-  const hstatus = h ? statusWords(h, snap.status[plugin.id], snap) : '';
+  const project = useApp((s) => s.project);
+  const hstatus = h
+    ? statusWords(
+        h,
+        snap.status[plugin.id],
+        snap,
+        insteadWords(
+          project,
+          target,
+          project?.tracks.find((t) => t.id === target)?.midiFx.some((p) => p.id === plugin.id) ? 'midiFx' : 'insert',
+        ),
+      )
+    : '';
   // a finger held on it is its right-click (hold.ts): lifting it then isn't the tap that opens the window
   const hold = useHold();
   const menu = (x: number, y: number) => {

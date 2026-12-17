@@ -13,10 +13,10 @@
 import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { createWriteStream, mkdirSync, rmSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { freezeCopy } from '@holo/agent/edits';
-import { freezeHosted, type HostedPlugin, type Project } from '@holo/session';
+import { freezeHosted, type HostedPlugin, newId, type Project } from '@holo/session';
 import type { FastifyInstance } from 'fastify';
 import type { ChildLike } from './agent/measure/runner.ts';
 import type { BounceAsk } from './host-bounce.ts';
@@ -86,6 +86,10 @@ class RemoteRender extends EventEmitter implements ChildLike {
   readonly pid = undefined;
   private ended = false;
   private ticketId = '';
+  /** Its plugin's other outputs' tickets and where each lands (the song's audio folder, a file of its own). */
+  private outs: { pair: number; bus: string; id: string; path: string; ticket: string }[] = [];
+  /** Done, its files said: they're the queue's now (stopped before, what arrived of them goes). */
+  private delivered = false;
   private readonly renders: PluginRenders;
   private readonly host: string;
   private readonly song: Project;
@@ -117,6 +121,19 @@ class RemoteRender extends EventEmitter implements ChildLike {
         uploaded = r;
       });
       this.ticketId = this.renders.ticket(part, uploaded);
+      // (its plugin's other outputs, each into a bus of its own: a file each, beside the render, by a ticket of its own)
+      const arrived: Promise<boolean>[] = [];
+      this.outs = (job.outputs ?? []).map((o) => {
+        const id = newId('aud');
+        const path = join(dirname(part), `${id}.wav`);
+        let got: (ok: boolean) => void = () => {};
+        arrived.push(
+          new Promise<boolean>((r) => {
+            got = r;
+          }),
+        );
+        return { ...o, id, path, ticket: this.renders.ticket(path, (ok) => got(ok)) };
+      });
       say({ type: 'progress', line: 'Rendering on the plugin host' });
       const answer = (await this.renders.ask(this.host, {
         type: 'plugin-render',
@@ -125,14 +142,49 @@ class RemoteRender extends EventEmitter implements ChildLike {
         to: job.to,
         tail: job.tail,
         ticket: this.ticketId,
-      })) as { ok: boolean; error?: string; seconds?: number; rate?: number; channels?: number };
+        ...(this.outs.length
+          ? { outputs: this.outs.map((o) => ({ pair: o.pair, bus: o.bus, ticket: o.ticket })) }
+          : {}),
+      })) as {
+        ok: boolean;
+        error?: string;
+        seconds?: number;
+        rate?: number;
+        channels?: number;
+        outputs?: { pair?: number; seconds?: number; channels?: number }[];
+      };
       if (!answer.ok) throw new Error(answer.error ?? 'The plugin host couldn’t render it');
       if (!(await landed)) throw new Error('The plugin host’s render didn’t arrive');
-      say({ type: 'done', seconds: answer.seconds ?? 0, rate: answer.rate ?? 48000, channels: answer.channels ?? 2 });
+      // (a plugin host from before outputs were rendered says nothing of them: it renders its first alone)
+      const said = new Map((answer.outputs ?? []).map((o) => [o.pair, o]));
+      if (this.outs.some((o) => !said.has(o.pair)))
+        throw new Error(
+          'The plugin host’s HO[LO] Engine renders a plugin’s first output alone: update it (it updates itself when it’s quiet) to freeze its other outputs too',
+        );
+      if (!(await Promise.all(arrived)).every(Boolean)) throw new Error('The plugin host’s renders didn’t all arrive');
+      this.delivered = true;
+      say({
+        type: 'done',
+        seconds: answer.seconds ?? 0,
+        rate: answer.rate ?? 48000,
+        channels: answer.channels ?? 2,
+        ...(this.outs.length
+          ? {
+              outputs: this.outs.map((o) => ({
+                pair: o.pair,
+                id: o.id,
+                seconds: said.get(o.pair)?.seconds ?? 0,
+                channels: said.get(o.pair)?.channels === 1 ? 1 : 2,
+              })),
+            }
+          : {}),
+      });
     } catch (err) {
+      for (const o of this.outs) rmSync(o.path, { force: true });
       say({ type: 'failed', error: err instanceof Error ? err.message : String(err) });
     } finally {
       this.renders.forget(this.ticketId);
+      for (const o of this.outs) this.renders.forget(o.ticket);
     }
   }
 
@@ -140,6 +192,8 @@ class RemoteRender extends EventEmitter implements ChildLike {
     if (this.ended) return false;
     this.ended = true;
     this.renders.forget(this.ticketId);
+    for (const o of this.outs) this.renders.forget(o.ticket);
+    if (!this.delivered) for (const o of this.outs) rmSync(o.path, { force: true });
     this.emit('exit');
     return true;
   }

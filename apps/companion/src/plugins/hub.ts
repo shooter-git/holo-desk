@@ -695,11 +695,17 @@ export class PluginHub {
         }
         case 'look': {
           const r = await h.call('look', { slot, quality: Number(args.quality ?? 85) });
-          return reply(true, { width: r.width, height: r.height, jpeg: r.jpeg });
+          // (a window of the plugin's own in front of it, a dialog or a menu: that's the picture)
+          const dialog = typeof r.dialog === 'string' && r.dialog ? { dialog: r.dialog } : {};
+          return reply(true, { width: r.width, height: r.height, jpeg: r.jpeg, ...dialog });
         }
         case 'input': {
           const r = await h.call('input', { slot, ...args });
-          return reply(true, r.front === false ? { front: false } : undefined);
+          const said = {
+            ...(r.front === false ? { front: false } : {}),
+            ...(typeof r.dialog === 'string' && r.dialog ? { dialog: r.dialog } : {}),
+          };
+          return reply(true, Object.keys(said).length ? said : undefined);
         }
         default:
           return reply(false, undefined, `Unknown: ${op}`);

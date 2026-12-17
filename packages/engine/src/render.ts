@@ -280,6 +280,12 @@ export interface RenderOptions {
    */
   hosted?: HostedBridge;
   plays?: PlaysHosted;
+  /**
+   * Strips (by id) whose sound before their fader is kept apart too, in the same pass: a freeze's
+   * installed plugin's other outputs, each into a bus of its own (muted there, so the mix is the track's
+   * alone). On one engine (a split render has none).
+   */
+  taps?: readonly string[];
 }
 
 /** A thread of a split render, as the render sees it, wherever it runs. */
@@ -328,6 +334,8 @@ export interface RenderCosts {
 export interface Rendered {
   sampleRate: number;
   channels: Float32Array[];
+  /** What each strip of `taps` played before its fader, by id: as long as `channels`, never finished. */
+  taps?: Record<string, Float32Array[]>;
   /** What the engine reported on the way (an empty list is a clean render). */
   errors: string[];
 }
@@ -665,7 +673,11 @@ export async function renderSession(given: Project, source: RenderSource, opts: 
   // (and only where engines can share memory: without it, as if no split were asked for)
   // (installed plugins are one instance each: their render is one engine's)
   const split =
-    opts.split && opts.split.workers >= 2 && typeof SharedArrayBuffer !== 'undefined' && !opts.hosted
+    opts.split &&
+    opts.split.workers >= 2 &&
+    typeof SharedArrayBuffer !== 'undefined' &&
+    !opts.hosted &&
+    !opts.taps?.length
       ? opts.split
       : null;
   const song: ToWorklet[] = [];
@@ -841,6 +853,8 @@ export async function renderSession(given: Project, source: RenderSource, opts: 
    * Every block of the render out of an engine that has the whole song. `before` a block: split,
    * the wait for the threads' share of it.
    */
+  /** What each tapped strip played, by id, block by block (play fills them). */
+  const tapped = new Map<string, [Float32Array, Float32Array]>();
   const play = async (
     from: EngineCore,
     before?: (k: number) => Promise<void>,
@@ -850,12 +864,22 @@ export async function renderSession(given: Project, source: RenderSource, opts: 
     const blocks = Math.ceil((length + late) / BLOCK);
     const left = new Float32Array(blocks * BLOCK);
     const right = new Float32Array(blocks * BLOCK);
+    if (opts.taps?.length) {
+      from.tap(opts.taps);
+      for (const id of opts.taps) tapped.set(id, [new Float32Array(blocks * BLOCK), new Float32Array(blocks * BLOCK)]);
+    }
     for (let at = 0, k = 0; at < blocks * BLOCK; at += BLOCK, k++) {
       if (before) await before(k);
       from.process(blockL, blockR, undefined, at);
       after?.(k);
       left.set(blockL, at);
       right.set(blockR, at);
+      for (const [id, [l, r]] of tapped) {
+        const t = from.tapped(id);
+        if (!t) continue;
+        l.set(t.l.subarray(0, BLOCK), at);
+        r.set(t.r.subarray(0, BLOCK), at);
+      }
       if (at % tenth < BLOCK && at > 0)
         opts.onProgress?.(`Rendering… ${Math.min(100, Math.round((at / length) * 100))}%`);
     }
@@ -877,6 +901,12 @@ export async function renderSession(given: Project, source: RenderSource, opts: 
   const keep = loop ? late + turn * (turns - 1) : late;
   const keepLength = loop ? turn : length;
   let channels: Float32Array[] = [left.slice(keep, keep + keepLength), right.slice(keep, keep + keepLength)];
+  // (each tapped strip from where the mix is kept from: the same frames)
+  const taps = tapped.size
+    ? Object.fromEntries(
+        [...tapped].map(([id, [l, r]]) => [id, [l.slice(keep, keep + keepLength), r.slice(keep, keep + keepLength)]]),
+      )
+    : undefined;
   const done = project.finish && opts.finish !== false ? project.finish : null;
   if (done) {
     opts.onProgress?.('Mastering…');
@@ -900,7 +930,7 @@ export async function renderSession(given: Project, source: RenderSource, opts: 
       return out;
     });
   }
-  return { sampleRate: sr, channels, errors };
+  return { sampleRate: sr, channels, errors, ...(taps ? { taps } : {}) };
 }
 
 /**

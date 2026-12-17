@@ -173,13 +173,20 @@ function audioRefs(project: Project): { id: string; set: (id: string) => void }[
     }
     sample(t.instrument);
     for (const a of t.articulations ?? []) sample(a.instrument);
-    // (a frozen track's render)
+    // (a frozen track's render, and its plugin's other outputs')
     const frozen = t.frozen;
     if (frozen)
       refs.push({
         id: frozen.file,
         set: (id) => {
           frozen.file = id;
+        },
+      });
+    for (const o of frozen?.outputs ?? [])
+      refs.push({
+        id: o.file,
+        set: (id) => {
+          o.file = id;
         },
       });
   }

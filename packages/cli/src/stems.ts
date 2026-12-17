@@ -17,6 +17,8 @@ interface Job {
   file: string | null;
   url: string | null;
   path: string | null;
+  /** What it couldn't play as the song is (tracks of installed plugins it couldn't have rendered, plugins left out). */
+  warnings?: string[];
 }
 
 /** The stems a song has, or why it has none, and what to know about them, said before any is made. */
@@ -94,6 +96,7 @@ export async function followStems(
     if (job.state === 'done' && job.url && job.path) {
       o.progress('');
       o.log(`Exported the stems to ${job.path} on the host (${o.base}${job.url})`);
+      for (const w of job.warnings ?? []) o.log(`  but: ${w}`);
       if (o.out !== undefined) {
         const file = resolve(o.out || (job.file ?? 'stems.zip'));
         const res = await fetch(`${o.base}${job.url}`);
@@ -103,7 +106,8 @@ export async function followStems(
       }
       return { path: job.path, url: job.url };
     }
-    const line = job.state === 'waiting' ? 'Waiting for the host…' : job.line;
+    // (waiting, it may be for its tracks of installed plugins to be rendered on their hosts: said)
+    const line = job.state === 'waiting' ? job.line || 'Waiting for the host…' : job.line;
     if (line && line !== last) o.progress(line);
     last = line;
     if (Date.now() >= until) return null;

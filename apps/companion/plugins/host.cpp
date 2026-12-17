@@ -61,6 +61,15 @@ std::atomic<bool> running{true};
 
 std::mutex queueLock;
 std::deque<std::function<void()>> queue;
+/** The Engine's requests, in the order they came (under queueLock). */
+std::deque<Json> requests;
+/**
+ * The request being handled, and whether it's been answered: a plugin's own loop (its dialog, a menu)
+ * that starts inside it has it answered there and then (input that opened one has done what it was
+ * asked), and not again when it ends.
+ */
+const Json *current = nullptr;
+bool currentAnswered = false;
 
 void post(std::function<void()> fn) {
   {
@@ -159,12 +168,21 @@ Json reply(const Json &req) {
   if (auto id = req.get("id")) r.set("id", *id);
   return r;
 }
+/** Whether this answer is the one the request gets (the request under way answered early isn't again). */
+bool answering(const Json &req) {
+  if (&req != current) return true;
+  if (currentAnswered) return false;
+  currentAnswered = true;
+  return true;
+}
 void ok(const Json &req, Json r = Json::object()) {
+  if (!answering(req)) return;
   if (auto id = req.get("id")) r.set("id", *id);
   r.set("ok", true);
   send(r);
 }
 void err(const Json &req, const std::string &why) {
+  if (!answering(req)) return;
   Json r = reply(req);
   r.set("error", why);
   send(r);
@@ -462,6 +480,8 @@ void handle(const Json &req) {
     r.set("width", (double)w);
     r.set("height", (double)h);
     r.set("jpeg", base64(jpeg));
+    std::string dialog = slot->window->dialog();
+    if (!dialog.empty()) r.set("dialog", dialog);
     return ok(req, r);
   }
   if (op == "input") {
@@ -485,18 +505,79 @@ void handle(const Json &req) {
     // (not in front: the computer's own dialog may hold the screen, and a plugin may take a click
     // as only bringing it forward)
     r.set("front", slot->window->inFront());
+    // (one of its own it opened, or has open: what's seen and clicked in now)
+    std::string dialog = slot->window->dialog();
+    if (!dialog.empty()) r.set("dialog", dialog);
     return ok(req, r);
   }
   err(req, "unknown op " + op);
 }
 
+/** One of the Engine's requests handled (what it's answered, and whether early, kept track of). */
+void handleOne(const Json &req) {
+  const Json *was = current;
+  bool wasAnswered = currentAnswered;
+  current = &req;
+  currentAnswered = false;
+  handle(req);
+  current = was;
+  currentAnswered = wasAnswered;
+}
+
+/** What may be done while a plugin's own loop runs: seeing its windows, input to them, where they are. */
+bool safeInside(const Json &req) {
+  std::string op = req.str("op");
+  return op == "look" || op == "input" || op == "editor-frame" || op == "editor-front" || op == "editor-pin";
+}
+
+/**
+ * A plugin's own loop (a dialog it opened, a menu) running inside the request under way: the input
+ * that opened it is answered (it did what it was asked, and the answer says what's open), and the
+ * requests that can't disturb that loop are handled; the rest wait, in order, until it ends.
+ */
+void nestedTick() {
+  if (current && !currentAnswered && current->str("op") == "input") {
+    Json r = Json::object();
+    r.set("front", true);
+    Slot *s = nullptr;
+    std::string why;
+    s = slotOf(*current, why);
+    if (s && s->window) {
+      std::string dialog = s->window->dialog();
+      if (!dialog.empty()) r.set("dialog", dialog);
+    }
+    ok(*current, r);
+  }
+  std::deque<Json> now;
+  {
+    std::lock_guard<std::mutex> g(queueLock);
+    std::deque<Json> later;
+    for (auto &req : requests) (safeInside(req) ? now : later).push_back(std::move(req));
+    requests.swap(later);
+  }
+  for (auto &req : now) handleOne(req);
+}
+
 void tick() {
   std::deque<std::function<void()>> now;
+  size_t asked;
   {
     std::lock_guard<std::mutex> g(queueLock);
     now.swap(queue);
+    asked = requests.size();
   }
   for (auto &fn : now) fn();
+  // (one at a time, the rest left queued: a plugin's own loop that starts in one finds them there)
+  for (size_t i = 0; i < asked; i++) {
+    Json req;
+    {
+      std::lock_guard<std::mutex> g(queueLock);
+      if (requests.empty()) break;
+      req = std::move(requests.front());
+      requests.pop_front();
+    }
+    handleOne(req);
+  }
   for (uint32_t i = 0; i < slotCount; i++) {
     Slot &s = slots[i];
     if (!s.inst) continue;
@@ -552,7 +633,11 @@ int hostMain(const std::string &name, uint32_t count) {
         send(r);
         continue;
       }
-      post([req]() { handle(req); });
+      {
+        std::lock_guard<std::mutex> g(queueLock);
+        requests.push_back(req);
+      }
+      ui::wake();
     }
     // the Engine is gone
     post([]() {
@@ -567,6 +652,7 @@ int hostMain(const std::string &name, uint32_t count) {
   ready.set("bytes", (double)shared.bytes);
   ready.set("slots", (double)count);
   send(ready);
+  ui::setNested(nestedTick);
   ui::run(tick, 30);
   running = false;
   // the audio thread wakes within half a second and sees it's over

@@ -10,10 +10,12 @@
  * as the mix plays it, to the number.
  */
 import {
+  type Bus,
   type Channel,
   freezeRefusal,
   frozenState,
   keySources,
+  newChannel,
   type PlaysHosted,
   type Project,
   performed,
@@ -32,6 +34,12 @@ export interface FreezeRender {
   to: number;
   /** Seconds past it, at most. */
   tail: number;
+  /**
+   * Its installed plugin's other outputs, each into a bus of its own: each pair and the bus it goes to,
+   * whose sound before its fader is that output's render (the render's `taps`). The bus is muted in the
+   * copy, so the mix is the track's own output alone.
+   */
+  outputs?: { pair: number; bus: string }[];
 }
 
 /** The master as nothing: no plugins, no fader, no automation. */
@@ -88,23 +96,34 @@ export function freezeCopy(written: Project, trackId: string, plays?: PlaysHoste
   const sources = new Set(keySources(heard, trackId));
   // (nor Console Warmth: the console's, not the track's; a frozen track takes it as it plays its render)
   const { finish: _finish, loop: _loop, warmth: _warmth, ...rest } = heard;
+  // (its plugin's other outputs: each into a bus of its own, nothing on it, muted, its sound taken before
+  // its fader)
+  const inst = heard.tracks.find((t) => t.id === trackId)?.instrument;
+  const outputs = inst?.type === 'plugin' ? (inst.outputs ?? []).map((o) => ({ pair: o.pair, bus: o.bus })) : [];
+  const buses: Bus[] = outputs.map((o) => ({
+    id: o.bus,
+    name: `Output ${o.pair + 1}`,
+    color: '#7c8a99',
+    channel: { ...newChannel(), mute: true },
+  }));
   const song: Project = {
     ...rest,
-    buses: [],
+    buses,
     master: plainMaster(heard.master),
     tracks: heard.tracks.map((t) =>
       t.id === trackId ? alone(t) : sources.has(t.id) ? unheard(t) : { ...t, inactive: true },
     ),
   };
-  return { song, to: playedEnd(written), tail: FREEZE_TAIL };
+  return { song, to: playedEnd(written), tail: FREEZE_TAIL, ...(outputs.length ? { outputs } : {}) };
 }
 
 /**
- * Silence, in a render of installed plugins: under the smallest step of any recording format (32-bit
- * integer's, about -187 dB). Some plugins never quite reach zero once their notes are let go of (a
- * residue far under it, for good); HO[LO]'s own renders do, and are trimmed of exact zeros only.
+ * Silence, in a render of installed plugins: under the smallest step of a 24-bit recording (about
+ * -144 dB), the most a bounce keeps. Some plugins never quite reach zero once their notes are let go
+ * of (a noise floor of their own, far under it, for good: one at -160 dB ran a freeze on to its 30 s
+ * tail); HO[LO]'s own renders do, and are trimmed of exact zeros only.
  */
-export const PLUGIN_SILENCE = 2 ** -31;
+export const PLUGIN_SILENCE = 2 ** -24;
 
 /**
  * A render's channels with the silence at their end taken off: exact zeros (what's left is the render

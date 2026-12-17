@@ -369,9 +369,19 @@ export class NetClient {
         }
     for (const s of specs) {
       const conn = this.hosts.get(s.host);
-      if (!conn || conn.keys.has(s.key)) continue;
+      if (!conn) continue;
+      const channels = Math.min(NET_CH, 2 * Math.max(1, s.outs ?? 1));
+      const had = conn.keys.get(s.key);
+      if (had) {
+        // (its other outputs into buses of their own since, or back in its track: as many come back)
+        if (had.channels !== channels) {
+          had.channels = channels;
+          Atomics.store(had.c.h, H_CH, channels);
+        }
+        continue;
+      }
       const c = new NetChannel();
-      c.h[H_CH] = Math.min(NET_CH, 2 * Math.max(1, s.outs ?? 1));
+      c.h[H_CH] = channels;
       const open = conn.ws?.readyState === WebSocket.OPEN;
       c.h[H_LEAD] = conn.lead;
       c.h[H_READY] = open ? 1 : 0;

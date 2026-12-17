@@ -702,6 +702,21 @@ export async function toolCommand(ctx: ToolCommandContext): Promise<void> {
       return;
     }
 
+    case 'track': {
+      // an installed plugin as a track's instrument ("plugin:NAME", "plugin:NAME@COMPUTER"): found by
+      // name on the computers an open studio reaches, as the agent's track_add and track_set find it
+      const how: Wording = { command: 'holo track' };
+      const sub = words.shift();
+      const instrument = flag('instrument') ?? '';
+      const name = words.join(' ').trim();
+      if (sub === 'add') say(await runTool(env, 'track_add', { name: name || 'New Track', instrument }, how));
+      else if (sub === 'set')
+        say(await runTool(env, 'track_set', { track: name || flag('track') || '', instrument }, how));
+      else
+        throw new Error('holo track add NAME --instrument "plugin:NAME" | holo track set T --instrument "plugin:NAME"');
+      return;
+    }
+
     case 'freeze': {
       // a track frozen (rendered on the host) or unfrozen, or a stack's tracks: the agent's own tools
       const how: Wording = { command: 'holo freeze' };

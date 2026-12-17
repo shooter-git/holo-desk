@@ -176,6 +176,28 @@ describe('installed plugins from the agent', () => {
     expect(twice.text).toMatch(/couldn’t come to the front/);
   });
 
+  it('says when a dialog of the plugin’s own is open over its window: that is what’s seen and clicked', async () => {
+    const a = api({
+      pluginAnswers: {
+        look: { width: 420, height: 300, jpeg: 'AAAA', dialog: 'Instrument Options' },
+        input: { dialog: 'Instrument Options' },
+      },
+    });
+    await say(a, 'fx', { action: 'add', target: 'Strings', plugin: 'plugin:Example Verb' });
+    const r = await say(a, 'fx', {
+      action: 'window',
+      target: 'Strings',
+      plugin: 'Example Verb',
+      window: 'click',
+      x: 5,
+      y: 6,
+    });
+    expect(r.text).toMatch(
+      /^Example Verb has a window of its own, "Instrument Options", open over its window: this is it \(420×300/,
+    );
+    expect(r.text).toMatch(/close it/);
+  });
+
   it('clicks press by press for a format module from before whole clicks', async () => {
     const a = api({
       pluginAnswers: { look: { width: 320, height: 200, jpeg: 'AAAA' }, input: new Error('the window didn’t take it') },
@@ -313,10 +335,20 @@ describe('a render of installed plugins', () => {
       },
     ];
     expect(freezeCopy(p, t.id, () => true).to).toBe(PPQ * 16);
-    // a plugin's residue after its notes, far under a recording format's step, is silence; HO[LO]'s own
-    // renders are trimmed of exact zeros only (they play back to the number)
-    const c = new Float32Array([0.5, 0.25, 1e-12, 3e-36, 0, 0]);
+    // a plugin's residue after its notes, under a 24-bit step (a noise floor at -160 dB, 1e-8), is
+    // silence; HO[LO]'s own renders are trimmed of exact zeros only (they play back to the number)
+    const c = new Float32Array([0.5, 0.25, 1e-8, 1e-12, 3e-36, 0, 0]);
     expect(trimSilence([c], PLUGIN_SILENCE)[0]?.length).toBe(2);
-    expect(trimSilence([c])[0]?.length).toBe(4);
+    expect(trimSilence([c])[0]?.length).toBe(5);
+    // (and what a 24-bit file keeps stays: -140 dB)
+    expect(trimSilence([new Float32Array([0.5, 1e-7, 0])], PLUGIN_SILENCE)[0]?.length).toBe(2);
+    // its other outputs into buses of their own: each into a muted bus of its own in the copy (its sound
+    // taken before the fader), the mix the track's own output alone
+    const bus = p.buses[0]?.id ?? '';
+    if (t.instrument.type === 'plugin') t.instrument = { ...t.instrument, outputs: [{ pair: 2, bus }] };
+    const copy = freezeCopy(p, t.id, () => true);
+    expect(copy.outputs).toEqual([{ pair: 2, bus }]);
+    expect(copy.song.buses).toHaveLength(1);
+    expect(copy.song.buses[0]).toMatchObject({ id: bus, channel: { mute: true, inserts: [], sends: [] } });
   });
 });

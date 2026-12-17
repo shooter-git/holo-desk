@@ -12,7 +12,7 @@
  * point at others (a send at its bus, a note at its articulation) are checked once merged: one that
  * points at nothing, or an id kept twice, that neither side had already, is a clash too.
  */
-import { type Channel, type Project, parseProject } from '@holo/session';
+import { type Channel, type Project, parseProject, renderFiles } from '@holo/session';
 
 const CLASH = Symbol('clash');
 type Merged = unknown | typeof CLASH;
@@ -90,7 +90,7 @@ export function broken(p: Project): Set<string> {
       for (const n of r.notes) if (n.art !== undefined && !arts.has(n.art)) out.add(`a note of ${r.id} plays ${n.art}`);
       if (r.audio && !files.has(r.audio.file)) out.add(`region ${r.id} plays ${r.audio.file}`);
     }
-    if (t.frozen && !files.has(t.frozen.file)) out.add(`track ${t.id} is frozen to ${t.frozen.file}`);
+    for (const f of renderFiles(t.frozen)) if (!files.has(f)) out.add(`track ${t.id} is frozen to ${f}`);
   }
   for (const b of p.buses) {
     once('bus', b.id);

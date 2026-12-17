@@ -338,9 +338,14 @@ export async function windowAction(ctx: ToolContext, key: string, name: string, 
   const image: Image = { mime: 'image/jpeg', data: res.jpeg };
   const w = Number(res.width);
   const h = Number(res.height);
+  // (a dialog or a menu of the plugin's own open over its window: that's what's seen, and worked, until it closes)
+  const dialog = typeof res.dialog === 'string' && res.dialog ? res.dialog : null;
+  const seen = dialog
+    ? `${name} has ${dialog === 'a menu' ? 'a menu' : `a window of its own, "${dialog}",`} open over its window: this is it (${w}×${h}, its title bar too; click, scroll and type at x, y in these pixels). Its window takes nothing until it's closed: choose in it, or close it (its close button, Escape, or its Cancel)`
+    : `${name}'s window (${w}×${h}; click, scroll and type at x, y in these pixels)`;
   return {
     text:
-      `${name}'s window (${w}×${h}; click, scroll and type at x, y in these pixels)${what !== 'look' ? `, after the ${what}` : ''}.` +
+      `${seen}${what !== 'look' ? `, after the ${what}` : ''}.` +
       (behind
         ? ' It couldn’t come to the front on its computer (a dialog there may be holding the screen), so the click may only have selected: ask the person there to answer what’s on that screen.'
         : ''),

@@ -78,6 +78,7 @@ import { type BounceAs, bounceFormat, bouncesOnHost, formatWords } from '../audi
 import { companion, STUDIO_ENGINE } from '../audio/companion.ts';
 import { engine, type RecordedTake, warmEngine } from '../audio/engine.ts';
 import { chosenRate, type RateChoice } from '../audio/engine-rate.ts';
+import { rendersInEngine } from '../audio/engine-render.ts';
 import { audioFiles } from '../audio/files.ts';
 import { hosted } from '../audio/hosted.ts';
 import { onSoundsComing, soundsComing } from '../audio/loading.ts';
@@ -102,6 +103,7 @@ import {
   recordingNow,
   recordMoves,
 } from './auto-record.ts';
+import { prepareBounce, renderedHere, warningsLine } from './bounce-renders.ts';
 import { bounceShelf, holdFile, letFileGo, type SaveWay, saveFile, thisSaveWay } from './bounce-save.ts';
 // (live.ts imports this module too: neither uses the other while loading, so the cycle is harmless)
 import { type CapturePlan, captured, planCapture, playsLive, takeRegions } from './capture.ts';
@@ -3638,7 +3640,19 @@ export async function openPiece(creation: string, piece: string, id?: string | n
 
 // ---- bouncing ----
 
-type Bounced = { file: string; url: string; path: string; seconds: number };
+type Bounced = {
+  file: string;
+  url: string;
+  path: string;
+  seconds: number;
+  /** What it couldn't play as the song is (tracks of installed plugins it couldn't have rendered, plugins left out). */
+  warnings?: string[];
+};
+
+/** What a bounce couldn't play as the song is, said once it's made. */
+const sayWarnings = (warnings: readonly string[] | undefined) => {
+  if (warnings?.length) toast(warningsLine(warnings), 'error', 15000);
+};
 /** How long a bounce rings on after its last tick, seconds. */
 export const BOUNCE_TAIL = 3;
 /** A bounce is under way (the line that shows it is also a creation's render's, which comes and goes by itself). */
@@ -3689,7 +3703,8 @@ export async function bounceSong(download = true, format: BounceAs = deviceBounc
   // (the last one's line goes: its file stays with the song)
   if (download) putBounceAway();
   try {
-    if (bouncesOnHost(store.get().bounceOn, isTouch())) {
+    // (a song with installed plugins on this computer: its HO[LO] Engine makes it, the host can't)
+    if (!rendersInEngine(p) && bouncesOnHost(store.get().bounceOn, isTouch())) {
       store.set({ bouncing: 'Asking the host…' });
       const job = await startHostBounce({
         project: p,
@@ -3750,8 +3765,10 @@ export async function exportStems(
   if (download) putBounceAway();
   try {
     store.set({ bouncing: 'Asking the host…' });
+    // (its tracks of installed plugins on this computer, rendered here by HO[LO] Engine: the host can't)
+    const { song, warnings } = await renderedHere(p, (line) => store.set({ bouncing: line }));
     const job = await askHostBounce({
-      project: p,
+      project: song,
       from,
       to,
       tail: BOUNCE_TAIL,
@@ -3775,6 +3792,7 @@ export async function exportStems(
         ...(format === 'flac' ? { flac: true } : {}),
       },
       way,
+      warnings,
     );
     if (made !== 'lost') return made;
     toast('The host didn’t finish the stems: export them again', 'error', 8000);
@@ -3791,7 +3809,12 @@ export async function exportStems(
  * the host gave it up untried (or was started again and has no file of it), and this device may
  * make it.
  */
-async function followHostBounce(kept: KeptBounce, way: SaveWay): Promise<Bounced | null | 'lost'> {
+async function followHostBounce(
+  kept: KeptBounce,
+  way: SaveWay,
+  /** What was said already about what it can't play (renders made here that failed). */
+  said: readonly string[] = [],
+): Promise<Bounced | null | 'lost'> {
   const shelf = bounceShelf(way);
   // (kept: a page reloaded, or an app closed and opened, while the host works picks it up again)
   keepBounce(kept, shelf);
@@ -3819,16 +3842,25 @@ async function followHostBounce(kept: KeptBounce, way: SaveWay): Promise<Bounced
     }
     return 'lost';
   }
-  const result = { file: done.file, url: done.url, path: done.path, seconds: done.seconds ?? 0 };
+  const warnings = [...said, ...(made.state === 'done' ? (made.warnings ?? []) : [])];
+  const result = {
+    file: done.file,
+    url: done.url,
+    path: done.path,
+    seconds: done.seconds ?? 0,
+    ...(warnings.length ? { warnings } : {}),
+  };
   if (!kept.download || way === 'auto') {
     dropBounce(kept.id, shelf);
     // (straight from the host to the device's files: the page never holds it)
     if (kept.download) void saveFile(kept.name, done.url);
     bouncedToast(done.seconds, kept.name, true, kept.stems, kept.flac ? 'flac' : 'wav');
+    sayWarnings(warnings);
     return result;
   }
   markBounced(kept.id, { url: done.url, file: done.file, seconds: done.seconds }, shelf);
   showBounced(kept.id, kept.name, done.seconds, done.url, way);
+  sayWarnings(warnings);
   return result;
 }
 
@@ -3971,7 +4003,13 @@ async function bounceOnDevice(
   store.set({ bouncing: 'Starting…' });
   try {
     const tags = format === 'flac' ? await bounceTags(p.id, name) : undefined;
-    const { file: made, seconds } = await bounce(p, {
+    // (its tracks of installed plugins neither this page nor this computer's HO[LO] Engine loads:
+    // rendered by their plugin hosts first)
+    const engine = rendersInEngine(p);
+    const { song, warnings } = await prepareBounce(p, engine ? (h) => hosted.isLocal(h) : undefined, {
+      onLine: (line) => store.set({ bouncing: line }),
+    });
+    const { file: made, seconds } = await bounce(song, {
       ...range,
       tail: BOUNCE_TAIL,
       ...(format === 'flac' ? { format: 'flac' as const, tags } : {}),
@@ -4005,7 +4043,8 @@ async function bounceOnDevice(
         );
       }
       showBounced(id, name, seconds, saved?.url ?? null, way, made);
-      return saved ? { ...saved, seconds } : null;
+      sayWarnings(warnings);
+      return saved ? { ...saved, seconds, ...(warnings.length ? { warnings } : {}) } : null;
     }
     if (download) {
       const a = document.createElement('a');
@@ -4015,7 +4054,8 @@ async function bounceOnDevice(
       window.setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
     }
     bouncedToast(seconds, name, saved !== null, false, format);
-    return saved ? { ...saved, seconds } : null;
+    sayWarnings(warnings);
+    return saved ? { ...saved, seconds, ...(warnings.length ? { warnings } : {}) } : null;
   } catch (err) {
     toast(`The bounce failed: ${err instanceof Error ? err.message : String(err)}`, 'error', 8000);
     return null;

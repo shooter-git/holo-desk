@@ -73,14 +73,15 @@ function saveHeld(dir: string | null, all: Record<string, Held>): void {
 }
 
 /**
- * A render's channels with the silence at their end taken off: what's under the smallest step of any
- * recording format (as the agent's trimSilence; some plugins leave a residue far under it for good).
+ * A render's channels with the silence at their end taken off: what's under the smallest step of a
+ * 24-bit recording (as the agent's trimSilence, PLUGIN_SILENCE; some plugins keep a noise floor of
+ * their own under it for good, which would run the render on to its whole tail).
  */
 function trimmed(channels: Float32Array[]): Float32Array[] {
   let end = 0;
   for (const c of channels)
     for (let i = c.length - 1; i >= end; i--)
-      if (Math.abs(c[i] as number) > 2 ** -31) {
+      if (Math.abs(c[i] as number) > 2 ** -24) {
         end = i + 1;
         break;
       }
@@ -270,6 +271,15 @@ export function serve(o: ServeOptions): { close(): Promise<void>; busy(): string
       const rid = `p${++renders}`;
       sources.set(rid, httpSource(base, project));
       const done = new Promise<Extract<FromCompanion, { type: 'renderDone' }>>((r) => finished.set(rid, r));
+      // (its plugin's other outputs, each into a bus of its own: rendered in the same pass, each uploaded
+      // with a ticket of its own)
+      const outputs = Array.isArray(msg.outputs)
+        ? (msg.outputs as { pair?: unknown; bus?: unknown; ticket?: unknown }[]).flatMap((x) =>
+            typeof x.bus === 'string' && typeof x.ticket === 'string' && Number.isInteger(x.pair)
+              ? [{ pair: x.pair as number, bus: x.bus, ticket: x.ticket }]
+              : [],
+          )
+        : [];
       o.log(`Rendering a freeze for ${base}`);
       jobs.start({
         type: 'render',
@@ -281,21 +291,40 @@ export function serve(o: ServeOptions): { close(): Promise<void>; busy(): string
         tail: Number(msg.tail) || 0,
         finish: false,
         loop: false,
+        ...(outputs.length ? { taps: outputs.map((x) => x.bus) } : {}),
       });
       const out = await done;
       sources.delete(rid);
       finished.delete(rid);
       if (out.error || !out.channels) throw new Error(out.error ?? 'The render came back empty');
-      const channels = trimmed(out.channels.map((c) => c.slice()));
       const rate = out.sampleRate ?? 48000;
-      const wav = encodeWav(channels, rate, 'float32');
-      const up = await fetch(`${base}/api/plugin-renders/${encodeURIComponent(ticket)}`, {
-        method: 'PUT',
-        headers: { 'content-type': 'application/x-holo-render' },
-        body: Buffer.from(wav.buffer, wav.byteOffset, wav.byteLength),
+      const upload = async (to: string, given: Float32Array[]) => {
+        const channels = trimmed(given.map((c) => c.slice()));
+        const wav = encodeWav(channels, rate, 'float32');
+        const up = await fetch(`${base}/api/plugin-renders/${encodeURIComponent(to)}`, {
+          method: 'PUT',
+          headers: { 'content-type': 'application/x-holo-render' },
+          body: Buffer.from(wav.buffer, wav.byteOffset, wav.byteLength),
+        });
+        if (!up.ok) throw new Error(`The server didn't take the render (${up.status})`);
+        return { seconds: (channels[0]?.length ?? 0) / rate, channels: channels.length };
+      };
+      const main = await upload(ticket, out.channels);
+      const said: { pair: number; seconds: number; channels: number }[] = [];
+      for (const x of outputs) {
+        const got = out.taps?.[x.bus];
+        if (!got) throw new Error(`Its output ${x.pair + 1} didn't come back from the render`);
+        said.push({ pair: x.pair, ...(await upload(x.ticket, got)) });
+      }
+      send({
+        type: 'ack',
+        id,
+        ok: true,
+        seconds: main.seconds,
+        rate,
+        channels: main.channels,
+        ...(said.length ? { outputs: said } : {}),
       });
-      if (!up.ok) throw new Error(`The server didn't take the render (${up.status})`);
-      send({ type: 'ack', id, ok: true, seconds: (channels[0]?.length ?? 0) / rate, rate, channels: channels.length });
     } catch (err) {
       send({ type: 'ack', id, ok: false, error: err instanceof Error ? err.message : String(err) });
     }

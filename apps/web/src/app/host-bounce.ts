@@ -35,7 +35,15 @@ export interface HostBounceStarted {
 
 /** How a bounce the host took ended. */
 export type HostBounced =
-  | { state: 'done'; file: string; url: string; path: string; seconds: number }
+  | {
+      state: 'done';
+      file: string;
+      url: string;
+      path: string;
+      seconds: number;
+      /** What it couldn't play as the song is (tracks of installed plugins it couldn't have rendered, plugins on buses left out). */
+      warnings?: string[];
+    }
   /** `lost`: the host gave it up without trying it through (it was closing), or no longer knows of it. */
   | { state: 'failed'; error: string; lost: boolean };
 
@@ -120,10 +128,16 @@ export async function watchHostBounce(
         url: job.url,
         path: String(job.path ?? ''),
         seconds: typeof job.seconds === 'number' ? job.seconds : 0,
+        ...(Array.isArray(job.warnings) && job.warnings.length
+          ? { warnings: job.warnings.filter((w): w is string => typeof w === 'string') }
+          : {}),
       };
     if (job.state === 'failed' || job.state === 'done')
       return { state: 'failed', error: String(job.error ?? 'The bounce came to nothing'), lost: job.lost === true };
-    o.onLine?.(job.state === 'waiting' ? 'waiting its turn' : String(job.line ?? '') || 'starting');
+    // (waiting for its tracks of installed plugins to be rendered: said)
+    o.onLine?.(
+      job.state === 'waiting' ? String(job.line ?? '') || 'waiting its turn' : String(job.line ?? '') || 'starting',
+    );
     await wait(EVERY_MS);
   }
 }

@@ -358,7 +358,8 @@ Seeing
   holo show [--track T] [--from 9] [--to 17] [--names c3]
                                       the song, or a track's notes bar by bar
   holo score show [--part P1] [--bars 5-8]   the song as a score, bar by bar (holo score help for more)
-  holo instruments                    built-in presets and every sample-pack instrument
+  holo instruments                    built-in presets, every sample-pack instrument, and the installed plugin
+                                      instruments an open studio reaches (--instrument "plugin:NAME")
   holo plugins [TYPE|--type TYPE]     the stock plugins: each one's parameters, ranges and presets (or one's)
 
 Writing (positions are bar.beat.sixteenth: 14, 14.3, 14.3.2; notes as "D5:1 B5:2 (D4 F#4 A4):2 r:1";
@@ -656,6 +657,18 @@ async function main(): Promise<void> {
         console.log(`\n${p.name} (${p.id})`);
         for (const i of p.instruments) console.log(`  ${p.id}/${i.name}  ${i.title}  [${i.category}]`);
       }
+      // installed plugin instruments, on the computers an open studio reaches (their HO[LO] Engines)
+      const installed = await call<{
+        hosts: { host: { name: string }; plugins: { name: string; vendor: string; format: string }[] }[];
+      }>('/api/plugins/installed?kind=instrument').catch(() => ({ hosts: [] }));
+      for (const h of installed.hosts) {
+        if (!h.plugins.length) continue;
+        console.log(
+          `\nInstalled plugins on ${h.host.name} (--instrument "plugin:NAME", or "plugin:NAME@${h.host.name}")`,
+        );
+        for (const p of [...h.plugins].sort((a, b) => a.name.localeCompare(b.name)))
+          console.log(`  plugin:${p.name}  ${[p.vendor, p.format.toUpperCase()].filter(Boolean).join(' · ')}`);
+      }
       return;
     }
 
@@ -721,6 +734,24 @@ async function main(): Promise<void> {
     case 'track': {
       const project = await song();
       const sub = words.shift();
+      // an installed plugin as its instrument: found where an open studio reaches it (the agent's tools)
+      const plugin = /^plugin:/i.test(flag('instrument') ?? '');
+      const pluginTool = async (what: 'add' | 'set', name: string) => {
+        const { toolCommand } = await import('./tool-commands.ts');
+        await toolCommand({
+          command: 'track',
+          words: [what, name],
+          flags: new Map([['instrument', flag('instrument') as string]]),
+          base: BASE,
+          author: AUTHOR,
+          middleC: names(),
+          songId,
+        });
+      };
+      if (sub === 'add' && plugin) {
+        await pluginTool('add', words.join(' ') || 'New Track');
+        return;
+      }
       if (sub === 'add') {
         const name = words.join(' ') || 'New Track';
         const instrument = parseInstrument(flag('instrument') ?? 'synth:Soft Keys', project);
@@ -754,7 +785,7 @@ async function main(): Promise<void> {
         if (flag('solo')) ch.solo = flag('solo') !== 'off';
         if (Object.keys(ch).length) list.push({ op: 'updateChannel', target: t.id, patch: ch });
         const tp: Record<string, unknown> = {};
-        if (flag('instrument')) tp.instrument = parseInstrument(flag('instrument') as string, project);
+        if (flag('instrument') && !plugin) tp.instrument = parseInstrument(flag('instrument') as string, project);
         if (flag('arm')) tp.armed = flag('arm') !== 'off';
         if (flag('name')) tp.name = flag('name');
         const icon = flag('icon');
@@ -795,6 +826,11 @@ async function main(): Promise<void> {
           tp.comment = text;
         }
         if (Object.keys(tp).length) list.push({ op: 'updateTrack', track: t.id, patch: tp });
+        // (an installed plugin: the rest set first, then it)
+        if (plugin && !list.length) {
+          await pluginTool('set', t.name);
+          return;
+        }
         if (!list.length)
           throw new Error(
             'Nothing to set: --volume, --pan, --mute, --solo, --instrument, --arm, --name, --icon, --color, --inactive, --comment, --warmth',
@@ -810,6 +846,7 @@ async function main(): Promise<void> {
                 : [k],
         );
         await ops(project, list, `${t.name}: ${said.join(', ')}`);
+        if (plugin) await pluginTool('set', (tp.name as string | undefined) ?? t.name);
         return;
       }
       throw new Error('holo track add NAME --instrument … | holo track set NAME --volume …');
@@ -1524,12 +1561,18 @@ async function main(): Promise<void> {
       const format = flag('format');
       if (format !== undefined && format !== 'wav' && format !== 'flac') throw new Error('--format is wav or flac');
       console.log('Bouncing in the studio…');
-      const r = await call<{ ok: boolean; error?: string; path?: string; url?: string; seconds?: number }>(
-        '/api/live/bounce',
-        { method: 'POST', ...(format ? { body: JSON.stringify({ format }) } : {}) },
-      );
+      const r = await call<{
+        ok: boolean;
+        error?: string;
+        path?: string;
+        url?: string;
+        seconds?: number;
+        warnings?: string[];
+      }>('/api/live/bounce', { method: 'POST', ...(format ? { body: JSON.stringify({ format }) } : {}) });
       if (!r.ok) throw new Error(r.error ?? 'The bounce failed');
       console.log(`Bounced ${r.seconds ? `${r.seconds.toFixed(1)} s` : ''} to ${r.path} on the host (${BASE}${r.url})`);
+      // (tracks of installed plugins it couldn't have rendered, plugins left out)
+      for (const w of r.warnings ?? []) console.log(`  but: ${w}`);
       return;
     }
 

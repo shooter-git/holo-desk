@@ -1940,7 +1940,35 @@ export class EngineCore implements Host {
         kr[i] = r[i] as number;
       }
     }
+    // (what a render keeps apart, before every strip's played-this-block is let go)
+    if (this.taps.size) this.takeTaps(n);
     for (const s of this.allStrips) s.fresh = false;
+  }
+
+  /**
+   * Strips whose sound before their fader a render keeps apart (by id: a freeze's installed plugin's
+   * other outputs, each into a bus of its own): what each played in the last block, silence where it
+   * didn't play.
+   */
+  private taps = new Map<string, { l: Float32Array; r: Float32Array }>();
+  tap(ids: readonly string[]): void {
+    this.taps = new Map(ids.map((id) => [id, { l: new Float32Array(MAX_BLOCK), r: new Float32Array(MAX_BLOCK) }]));
+  }
+  tapped(id: string): { l: Float32Array; r: Float32Array } | undefined {
+    return this.taps.get(id);
+  }
+  private takeTaps(n: number): void {
+    for (const [id, t] of this.taps) {
+      const s = this.busById.get(id) ?? this.allStrips.find((x) => x.id === id);
+      // (played this block: one resting plays silence, whatever it held before)
+      if (s?.fresh && !s.resting) {
+        t.l.set(s.preL.subarray(0, n));
+        t.r.set(s.preR.subarray(0, n));
+      } else {
+        t.l.fill(0, 0, n);
+        t.r.fill(0, 0, n);
+      }
+    }
   }
 
   /** The scoped strip's open plugin's readings, into the meters' last floats (none: marked so). */
@@ -4303,6 +4331,8 @@ export class EngineCore implements Host {
     this.monitor.process(out0, out1, n);
     this.clicks(out0, out1, n);
     if (this.keys.length) this.keyPass(n);
+    // (what a render keeps apart: keyPass takes it where there are side chains)
+    else if (this.taps.size) this.takeTaps(n);
     this.advance(startPos, n);
   }
 

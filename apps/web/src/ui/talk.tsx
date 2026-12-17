@@ -39,6 +39,9 @@ import { MoveButton } from './AgentChooser.tsx';
 import { AgentView } from './AgentView.tsx';
 import { atClock, startsAgain } from './harness-usage.ts';
 
+/** What a bounce couldn't play as the song is, for the agent's answer ("": nothing). */
+const butWords = (warnings: readonly string[] | undefined) => (warnings?.length ? `. But: ${warnings.join('; ')}` : '');
+
 /** "0:07": how long a recording has run. */
 export const clock = (ms: number) =>
   `${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
@@ -144,7 +147,7 @@ export function PermissionButton({
         await permit(
           job,
           true,
-          `Bounced ${clock(r.seconds * 1000)} of the song (${formatWords(format)}), kept with it as ${r.path}`,
+          `Bounced ${clock(r.seconds * 1000)} of the song (${formatWords(format)}), kept with it as ${r.path}${butWords(r.warnings)}`,
         );
       });
     if (kind === 'stems' || kind === 'stems-stacks')
@@ -156,7 +159,7 @@ export function PermissionButton({
         await permit(
           job,
           true,
-          `Exported the song’s stems (a ${formatWords(format)} for each ${stacks ? 'stack, and each track in none' : 'track'}), kept with it as ${r.path}`,
+          `Exported the song’s stems (a ${formatWords(format)} for each ${stacks ? 'stack, and each track in none' : 'track'}), kept with it as ${r.path}${butWords(r.warnings)}`,
         );
       });
     if (kind === 'render')

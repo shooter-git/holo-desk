@@ -18,6 +18,12 @@ void run(const std::function<void()> &tick, int everyMs);
 void quit();
 /** From any thread: run the tick soon. */
 void wake();
+/**
+ * What may run while the tick is under way and a plugin's own loop (its dialog, a menu it shows) runs
+ * inside it: woken there as the tick is. Where the platform runs no such loops through the helper's own
+ * messages, never.
+ */
+void setNested(std::function<void()> fn);
 
 /** Timers and file descriptors plugins ask for (CLAP's timer and fd support, VST3's IRunLoop). */
 int addTimer(uint32_t ms, std::function<void()> fn);
@@ -59,6 +65,12 @@ class Window {
                      const std::string &key, int modifiers) = 0;
   /** Whether it's the window in front, taking the keyboard (a system dialog can keep it from that). */
   virtual bool inFront() { return true; }
+  /**
+   * A window of the plugin's own in front of this one (a dialog it opened, a menu): its title ("a menu"
+   * for a menu), or "" for none. While there's one, capture() is of it (all of it, its title bar too)
+   * and input() goes to it, in its coordinates.
+   */
+  virtual std::string dialog() { return ""; }
   /** The display's scale for this window (2 on a Retina display or a 200% Windows screen). */
   virtual double scale() = 0;
 };

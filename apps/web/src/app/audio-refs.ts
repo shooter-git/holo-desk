@@ -8,7 +8,7 @@
  * An undo history holds a whole song per step, but its steps share every track and channel an edit
  * left alone: each is read once (WeakMap), so a history of hundreds of steps costs about one song.
  */
-import type { Channel, Instrument, Project, Track } from '@holo/session';
+import { type Channel, type Instrument, type Project, renderFiles, type Track } from '@holo/session';
 
 /** Only ids shaped as HO[LO] makes them: nothing else can be one of a song's files. */
 const AUDIO_ID = /^aud_[a-z0-9]+$/;
@@ -27,7 +27,7 @@ function trackRefs(t: Track): readonly string[] {
   for (const r of t.regions) if (r.audio) out.push(r.audio.file);
   sampleFile(t.instrument, out);
   for (const a of t.articulations ?? []) sampleFile(a.instrument, out);
-  if (t.frozen) out.push(t.frozen.file);
+  out.push(...renderFiles(t.frozen));
   out.push(...channelRefs(t.channel));
   ids = out;
   byTrack.set(t, ids);

@@ -17,6 +17,13 @@
  * the host's update waits for): the track alone through its plugins (@holo/agent/edits freezeCopy),
  * written as one of the song's audio files (`data/audio/<song>/aud_<id>.wav`, whole or not at all),
  * which whoever asked then lists with the song as the track's render.
+ *
+ * A bounce of a song with installed plugins (renderers here load none): each heard track that plays
+ * through them, whose render is missing or out of date, is first rendered by its plugins' host, as a
+ * freeze is (in the queue just ahead of the bounce), and the bounce plays those renders. The song isn't
+ * frozen to them: they go with the sweep, as any render no song names. A track that can't be rendered
+ * so (its host isn't connected) plays the render it has, out of date, or nothing; the bounce says so
+ * (`warnings`), as it does the installed plugins on buses it leaves out.
  */
 import { fork } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
@@ -25,7 +32,18 @@ import { join } from 'node:path';
 import { type StemsBy, stemSongs } from '@holo/agent/edits';
 import { loaderFlags } from '@holo/host/node-flags';
 import type { FlacTags } from '@holo/music/flac-encode';
-import { type AudioFile, newId, type Project } from '@holo/session';
+import {
+  type AudioFile,
+  bounceNeeds,
+  bounceRefusal,
+  bounceWith,
+  freezeHosted,
+  freezeKey,
+  frozenFile,
+  newId,
+  type PlaysHosted,
+  type Project,
+} from '@holo/session';
 import type { ChildLike } from './agent/measure/runner.ts';
 import { noteRender } from './host-renders.ts';
 
@@ -104,7 +122,12 @@ export interface BounceJob {
    * done, the song's audio file it is (to be listed with the song as the track's render); `landed` once
    * the track is frozen to it (app.ts).
    */
-  freeze?: { track: string; key: string; file: AudioFile | null; landed?: boolean };
+  freeze?: { track: string; key: string; file: AudioFile | null; landed?: boolean; only?: true };
+  /**
+   * What the bounce couldn't play as the song is: tracks of installed plugins it couldn't have rendered
+   * (with what plays instead), and installed plugins on buses it left out.
+   */
+  warnings?: string[];
   /** Done: the file, where it's fetched, where it is in the data folder, and its length in seconds. */
   file: string | null;
   url: string | null;
@@ -129,8 +152,11 @@ export interface BounceAsk {
   /** FLAC rather than WAV (the same 24-bit samples), tagged with these. */
   format?: BounceFormat;
   tags?: FlacTags;
-  /** A track's freeze instead (freezeCopy decides what's rendered, and how long): the track, and its key. */
-  freeze?: { track: string; key: string };
+  /**
+   * A track's freeze instead (freezeCopy decides what's rendered, and how long): the track, and its key;
+   * `only`: a render for a bounce, the track not frozen to it.
+   */
+  freeze?: { track: string; key: string; only?: true };
 }
 
 export interface HostBouncesOptions {
@@ -142,6 +168,11 @@ export interface HostBouncesOptions {
    * host, plugin-renders.ts): its stand-in for the rendering process, else null.
    */
   delegate?: (ask: BounceAsk) => ChildLike | null;
+  /**
+   * Whether a plugin host connected here plays an installed plugin (a track through it can be rendered
+   * for a bounce, through `delegate`). Absent: none, and such a track plays the render it has.
+   */
+  reachable?: PlaysHosted;
   /** How long one bounce may take (ms). */
   limitMs?: number;
   /** How many may wait their turn. */
@@ -172,10 +203,14 @@ export class HostBounces {
   private readonly spawn: () => ChildLike;
   /** Settable after the queue is made (the live channel comes later). */
   delegate: ((ask: BounceAsk) => ChildLike | null) | null;
+  /** Settable after the queue is made, as `delegate`. */
+  reachable: PlaysHosted;
   private readonly limitMs: number;
   private readonly room: number;
   private readonly jobs = new Map<string, BounceJob>();
-  private queue: { job: BounceJob; ask: BounceAsk }[] = [];
+  private queue: { job: BounceJob; ask: BounceAsk; renders?: BounceJob[] }[] = [];
+  /** Each render made for a bounce, and that bounce. */
+  private readonly renderFor = new WeakMap<BounceJob, BounceJob>();
   private running: { job: BounceJob; child: ChildLike; limit: NodeJS.Timeout; part: string; file?: string } | null =
     null;
   private closed = false;
@@ -193,6 +228,7 @@ export class HostBounces {
     this.dataDir = options.dataDir;
     this.spawn = options.spawn ?? forkChild;
     this.delegate = options.delegate ?? null;
+    this.reachable = options.reachable ?? (() => false);
     this.limitMs = options.limitMs ?? 60 * 60 * 1000;
     this.room = options.waiting ?? 4;
   }
@@ -204,8 +240,93 @@ export class HostBounces {
   start(ask: BounceAsk, device: string | null = null): BounceJob | null {
     if (this.closed) return null;
     const freeze = !!ask.freeze;
-    const waiting = this.queue.reduce((n, q) => n + (!!q.ask.freeze === freeze ? 1 : 0), 0);
-    if (waiting >= (freeze ? FREEZE_ROOM : this.room)) return null;
+    if (this.waiting(freeze) >= (freeze ? FREEZE_ROOM : this.room)) return null;
+    const job = this.newJob(ask);
+    if (device) this.askedBy.set(job, device);
+    // (a bounce: its tracks of installed plugins rendered first, just ahead of it)
+    const renders = freeze ? [] : this.rendersFor(ask.song, job);
+    for (const r of renders) this.renderFor.set(r.job, job);
+    this.queue.push(...renders, { job, ask, ...(renders.length ? { renders: renders.map((r) => r.job) } : {}) });
+    this.forget();
+    this.pump();
+    return job;
+  }
+
+  /**
+   * Renders of a song's tracks for a bounce on another renderer (a studio's own, which plays them as
+   * bounceWith has it): each heard track of installed plugins whose render is missing or out of date,
+   * on its plugins' host, as a freeze but not frozen to. Followed as freezes are (GET
+   * /api/bounce-jobs/:id: its `freeze.file` once done); `warnings` says what can't be rendered so.
+   */
+  renderForBounce(
+    song: Project,
+    /** Only these tracks (by id): the others the studio's own renderer plays. */
+    only: ReadonlySet<string> | null = null,
+  ): { jobs: { track: string; id: string }[]; warnings: string[] } {
+    const holder = this.newJob({ song, from: 0, to: 0, tail: 0, name: song.title });
+    this.jobs.delete(holder.id);
+    const renders = this.closed ? [] : this.rendersFor(song, holder, only);
+    this.queue.push(...renders);
+    this.forget();
+    this.pump();
+    return {
+      jobs: renders.map((r) => ({ track: r.ask.freeze?.track ?? '', id: r.job.id })),
+      warnings: holder.warnings ?? [],
+    };
+  }
+
+  /** How many of a kind wait (freezes, or bounces). */
+  private waiting(freeze: boolean): number {
+    return this.queue.reduce((n, q) => n + (!!q.ask.freeze === freeze ? 1 : 0), 0);
+  }
+
+  /** The renders a bounce of a song needs first (bounceNeeds), made into jobs; what can't be is said on `job`. */
+  private rendersFor(
+    song: Project,
+    job: BounceJob,
+    only: ReadonlySet<string> | null = null,
+  ): { job: BounceJob; ask: BounceAsk }[] {
+    const needs = bounceNeeds(song);
+    if (only) {
+      needs.tracks = needs.tracks.filter((id) => only.has(id));
+      needs.left = [];
+    }
+    const warnings: string[] = [];
+    const out: { job: BounceJob; ask: BounceAsk }[] = [];
+    for (const id of needs.tracks) {
+      const t = song.tracks.find((x) => x.id === id);
+      if (!t) continue;
+      const instead = frozenFile(song, id) ? 'its out-of-date render plays' : 'it’s silent (it has no render)';
+      const away = freezeHosted(song, id).find((h) => !this.reachable(h));
+      const why = away
+        ? `${away.plugin.name} plays on ${away.hostName || 'another computer'}, which isn’t connected here`
+        : bounceRefusal(song, id, this.reachable);
+      if (why) {
+        warnings.push(`${t.name} wasn’t rendered (${why}): ${instead}`);
+        continue;
+      }
+      if (this.waiting(true) + out.length >= FREEZE_ROOM) {
+        warnings.push(`${t.name} wasn’t rendered (the host has too many renders waiting): ${instead}`);
+        continue;
+      }
+      const ask: BounceAsk = {
+        song,
+        from: 0,
+        to: 0,
+        tail: 0,
+        name: `${t.name} (rendered)`,
+        freeze: { track: id, key: freezeKey(song, id) ?? '', only: true },
+      };
+      const render = this.newJob(ask);
+      render.line = '';
+      out.push({ job: render, ask });
+    }
+    for (const left of needs.left) warnings.push(`${left} was left out (only its plugin host plays it)`);
+    if (warnings.length) job.warnings = warnings;
+    return out;
+  }
+
+  private newJob(ask: BounceAsk): BounceJob {
     const job: BounceJob = {
       id: newId('bnc'),
       project: ask.song.id,
@@ -218,17 +339,22 @@ export class HostBounces {
       lost: false,
       ...(ask.stems ? { stems: true } : {}),
       ...(ask.format === 'flac' && !ask.freeze ? { format: 'flac' as const } : {}),
-      ...(ask.freeze ? { freeze: { track: ask.freeze.track, key: ask.freeze.key, file: null } } : {}),
+      ...(ask.freeze
+        ? {
+            freeze: {
+              track: ask.freeze.track,
+              key: ask.freeze.key,
+              file: null,
+              ...(ask.freeze.only ? { only: true as const } : {}),
+            },
+          }
+        : {}),
       file: null,
       url: null,
       path: null,
       seconds: null,
     };
     this.jobs.set(job.id, job);
-    if (device) this.askedBy.set(job, device);
-    this.queue.push({ job, ask });
-    this.forget();
-    this.pump();
     return job;
   }
 
@@ -244,7 +370,11 @@ export class HostBounces {
   /** A song's freezes waiting or under way, oldest first. */
   freezesOf(project: string): BounceJob[] {
     return [...this.jobs.values()].filter(
-      (job) => job.project === project && job.freeze && (job.state === 'waiting' || job.state === 'running'),
+      (job) =>
+        job.project === project &&
+        job.freeze &&
+        !job.freeze.only &&
+        (job.state === 'waiting' || job.state === 'running'),
     );
   }
 
@@ -257,8 +387,10 @@ export class HostBounces {
     if (!job || job.finished !== null) return false;
     const waiting = this.queue.findIndex((q) => q.job === job);
     if (waiting >= 0) {
-      this.queue.splice(waiting, 1);
+      const [entry] = this.queue.splice(waiting, 1);
       this.end(job, 'Stopped', false);
+      // (a bounce stopped: the renders it was waiting for go with it)
+      for (const r of entry?.renders ?? []) if (r.finished === null) this.cancel(r.id);
       return true;
     }
     if (this.running?.job !== job) return false;
@@ -289,7 +421,31 @@ export class HostBounces {
     if (this.running || this.closed) return;
     const next = this.queue.shift();
     if (!next) return;
-    const { job, ask } = next;
+    const { job } = next;
+    let { ask } = next;
+    // a bounce whose tracks of installed plugins were rendered just ahead of it: it plays them
+    if (next.renders?.length) {
+      const made: { track: string; key: string; file: AudioFile }[] = [];
+      for (const r of next.renders) {
+        const f = r.freeze;
+        if (!f) continue;
+        if (r.state === 'done' && f.file) {
+          made.push({ track: f.track, key: f.key, file: f.file });
+          continue;
+        }
+        const t = ask.song.tracks.find((x) => x.id === f.track);
+        const instead = frozenFile(ask.song, f.track)
+          ? 'its out-of-date render plays'
+          : 'it’s silent (it has no render)';
+        job.warnings = [
+          ...(job.warnings ?? []),
+          `${t?.name ?? 'A track'} couldn’t be rendered (${r.error ?? 'it didn’t say why'}): ${instead}`,
+        ];
+      }
+      ask = { ...ask, song: bounceWith(ask.song, made) };
+    }
+    const forBounce = this.renderFor.get(job);
+    if (forBounce) forBounce.line = `Rendering ${job.name.replace(/ \(rendered\)$/, '')} on its plugin host`;
     // a freeze's render is one of the song's audio files, written whole or not at all (writeWav)
     const file = ask.freeze ? newId('aud') : undefined;
     const dir = file ? audioDir(this.dataDir, job.project) : bounceDir(this.dataDir, job.project);
@@ -299,7 +455,22 @@ export class HostBounces {
       mkdirSync(dir, { recursive: true });
       // (what an earlier bounce left half-written, stopped with the server)
       if (!file) for (const f of readdirSync(dir)) if (PART.test(f)) rmSync(join(dir, f), { force: true });
-      child = this.delegate?.(ask) ?? this.spawn();
+      const elsewhere = this.delegate?.(ask) ?? null;
+      // (a track through installed plugins that nothing here renders now, its plugin host gone since it
+      // was asked for: a render here would be silence)
+      const away = !elsewhere && ask.freeze ? freezeHosted(ask.song, ask.freeze.track)[0] : undefined;
+      if (away) {
+        this.end(
+          job,
+          `${away.plugin.name} plays on ${away.hostName || 'another computer'}, which isn’t connected here`,
+          false,
+        );
+        const forBounce = this.renderFor.get(job);
+        if (forBounce) forBounce.line = '';
+        this.pump();
+        return;
+      }
+      child = elsewhere ?? this.spawn();
     } catch (err) {
       this.end(job, `The host couldn't start the bounce (${err instanceof Error ? err.message : String(err)})`, true);
       this.pump();
@@ -358,6 +529,9 @@ export class HostBounces {
       job.line = String(msg.line ?? '').slice(0, 120);
       return;
     }
+    // (a render for a bounce, done or not: the bounce's line moves on)
+    const forBounce = this.renderFor.get(job);
+    if (forBounce) forBounce.line = '';
     if (msg.type !== 'done' && msg.type !== 'failed') return;
     this.finish();
     const seconds = typeof msg.seconds === 'number' && Number.isFinite(msg.seconds) ? msg.seconds : 0;

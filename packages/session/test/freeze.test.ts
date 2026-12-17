@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyOps,
+  bounceNeeds,
+  bounceRefusal,
+  bounceWith,
+  describeInstrument,
   freezeKey,
   freezeRefusal,
   frozenState,
@@ -224,5 +228,78 @@ describe('a render the song lets go of', () => {
     ]);
     // nothing else names it: it goes, the recording stays
     expect(files(applyOps(frozen, [{ op: 'setFrozen', track: pad.id, frozen: null }]))).toEqual(['aud_take']);
+  });
+});
+
+describe('what a bounce needs rendered first', () => {
+  const id = (name: string, host: string) => ({
+    plugin: { format: 'vst3', uid: `${name}0123`, name, vendor: 'Someone', version: '1', kind: 'instrument' },
+    host,
+    hostName: host === 'hst_a' ? 'Plugin PC' : 'Old Laptop',
+  });
+  function hostedSong(): Project {
+    const p = newProject('Hosted');
+    const mk = (tid: string, name: string, host: string): Track => {
+      const t = newTrack(name, { type: 'plugin', ...id(name, host) });
+      t.id = tid;
+      t.armed = false;
+      t.regions = [{ ...newRegion(0, BAR), notes: [{ t: 0, d: PPQ, p: 60, v: 90 }] }];
+      return t;
+    };
+    const muted = mk('trk_muted', 'Muted', 'hst_a');
+    muted.channel.mute = true;
+    const off = mk('trk_off', 'Off', 'hst_a');
+    off.inactive = true;
+    const empty = mk('trk_empty', 'Empty', 'hst_a');
+    empty.regions = [];
+    p.tracks = [mk('trk_a', 'Keys', 'hst_a'), mk('trk_b', 'Pad', 'hst_b'), muted, off, empty];
+    const bus = p.buses[0];
+    if (bus)
+      bus.channel.inserts.push({ id: 'fx_v', type: 'hosted', bypass: false, params: {}, hosted: id('Verb', 'hst_a') });
+    return p;
+  }
+
+  it('is each heard track of installed plugins the renderer doesn’t load, and the bus plugins it leaves out', () => {
+    const p = hostedSong();
+    expect(bounceNeeds(p)).toEqual({ tracks: ['trk_a', 'trk_b'], left: [`Verb on ${p.buses[0]?.name}`] });
+    // (this computer's Engine loads hst_a's: only the other's, and nothing left out of its own)
+    expect(bounceNeeds(p, (h) => h.host === 'hst_a')).toEqual({ tracks: ['trk_b'], left: [] });
+  });
+
+  it('is played as if each were frozen to its render, the song itself left as it was', () => {
+    const p = hostedSong();
+    const file = { id: 'aud_r', name: 'Keys (rendered).wav', seconds: 2, rate: 48000, channels: 2 };
+    const key = freezeKey(p, 'trk_a') ?? '';
+    const played = bounceWith(p, [{ track: 'trk_a', key, file }]);
+    expect(frozenState(played, 'trk_a')).toBe('fresh');
+    expect(p.tracks[0]?.frozen).toBeUndefined();
+    // (a current render: nothing more to render for it)
+    expect(bounceNeeds(played).tracks).toEqual(['trk_b']);
+    expect(bounceWith(p, [])).toBe(p);
+  });
+
+  it('renders an armed track (it isn’t frozen to it), but not one through plugins on two computers', () => {
+    const p = hostedSong();
+    (p.tracks[0] as Track).armed = true;
+    expect(freezeRefusal(p, 'trk_a', () => true)).toMatch(/armed/);
+    expect(bounceRefusal(p, 'trk_a', () => true)).toBeNull();
+    (p.tracks[0] as Track).channel.inserts.push({
+      id: 'fx_far',
+      type: 'hosted',
+      bypass: false,
+      params: {},
+      hosted: id('Far Delay', 'hst_b'),
+    });
+    expect(bounceRefusal(p, 'trk_a', () => true)).toBe(
+      'Keys plays through plugins on Plugin PC and Old Laptop: a render is made on one computer',
+    );
+  });
+
+  it('names a plugin track’s instrument, and where it plays', () => {
+    const p = hostedSong();
+    expect(describeInstrument((p.tracks[0] as Track).instrument)).toBe('plugin:Keys (VST3, on Plugin PC)');
+    expect(describeInstrument({ type: 'plugin-of', track: 'trk_a', channel: 2 }, p)).toBe(
+      "Keys's plugin, on MIDI channel 2",
+    );
   });
 });

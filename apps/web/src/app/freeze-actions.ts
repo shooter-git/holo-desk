@@ -9,8 +9,7 @@
  * instead (only a plugin host loads a plugin): the render comes back here, goes to the song's files,
  * and the track is frozen to it, one step, as the host's own freezes are.
  */
-import { freezeCopy, PLUGIN_SILENCE, trimSilence } from '@holo/agent/edits';
-import { encodeWav } from '@holo/engine';
+import { freezeCopy } from '@holo/agent/edits';
 import {
   type AudioFile,
   freezeHosted,
@@ -24,12 +23,13 @@ import { engineRender } from '../audio/engine-render.ts';
 import { hosted } from '../audio/hosted.ts';
 import { apply } from './actions.ts';
 import { helloFields } from './agent.ts';
+import { keepRender } from './bounce-renders.ts';
 import { store, toast, useApp } from './store.ts';
 
 /** How often the host is asked how far a freeze has got (ms). */
 const EVERY_MS = 1000;
 /** How long, after a render is done, the studio waits to hear the track frozen to it (ms). */
-const LANDS_WITHIN = 15_000;
+const LANDS_WITHIN = 30_000;
 
 const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 const headers = (): Record<string, string> => {
@@ -124,27 +124,11 @@ async function freezeHere(track: string): Promise<void> {
     const { channels, sampleRate } = await r.done;
     if (!mine()) return;
     setFreezing(track, { job, line: 'freezing' });
-    // (rendered by installed plugins: their residue under any recording format's step is silence)
-    const kept = trimSilence(channels, PLUGIN_SILENCE);
-    const name = `${t.name} (frozen).wav`;
-    const res = await fetch(`/api/projects/${project.id}/files?name=${encodeURIComponent(name)}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/x-holo-audio' },
-      body: encodeWav(kept, sampleRate, 'float32') as unknown as BodyInit,
-    });
-    const body = (await res.json().catch(() => ({}))) as { id?: string; error?: string };
-    if (!res.ok || !body.id) throw new Error(body.error ?? `the host didn’t keep its render (${res.status})`);
+    const file: AudioFile = await keepRender(project.id, `${t.name} (frozen).wav`, channels, sampleRate);
     const now = store.get().project;
     if (now?.id !== project.id) return;
     if (freezeKey(now, track) !== key) throw new Error(`${t.name} changed while it was being frozen: freeze it again`);
-    const file: AudioFile = {
-      id: body.id,
-      name,
-      seconds: (kept[0]?.length ?? 0) / sampleRate,
-      rate: sampleRate,
-      channels: kept.length,
-    };
-    apply([{ op: 'setFrozen', track, frozen: { file: body.id, key, rate: sampleRate }, file }], `Freeze ${t.name}`);
+    apply([{ op: 'setFrozen', track, frozen: { file: file.id, key, rate: sampleRate }, file }], `Freeze ${t.name}`);
   } catch (err) {
     const m = err instanceof Error ? err.message : String(err);
     if (m !== 'Stopped' && mine()) toast(`${t.name} wasn’t frozen: ${m}`, 'error', 8000);

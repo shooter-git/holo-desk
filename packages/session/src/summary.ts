@@ -16,7 +16,7 @@ import type { AudioNotes, Channel, Instrument, Note, Project, Track } from './ty
 import { projectEnd } from './validate.ts';
 import { warmthPlace, warmthText } from './warmth.ts';
 
-export function describeInstrument(i: Instrument): string {
+export function describeInstrument(i: Instrument, project?: Project): string {
   if (i.type === 'sampler') {
     // a kit's knobs where they've been turned (holo kit shows them all)
     const knobs = Object.entries(i.params ?? {}).map(([k, v]) => `${k}=${Math.round(v * 100) / 100}`);
@@ -25,6 +25,13 @@ export function describeInstrument(i: Instrument): string {
   if (i.type === 'synth') return `synth "${i.preset}"`;
   if (i.type === 'sample')
     return `sample:${i.file} (${SAMPLE_MODES[sampleValue(i, 'mode')] ?? 'Classic'}${i.slices?.length ? `, ${i.slices.length + 1} slices` : ''})`;
+  // an installed plugin, and the computer it plays on
+  if (i.type === 'plugin')
+    return `plugin:${i.plugin.name} (${i.plugin.format.toUpperCase()}${i.hostName ? `, on ${i.hostName}` : ''}${i.channel && i.channel > 1 ? `, MIDI channel ${i.channel}` : ''})`;
+  if (i.type === 'plugin-of') {
+    const owner = project?.tracks.find((t) => t.id === i.track)?.name;
+    return `${owner ? `${owner}'s` : "another track's"} plugin, on MIDI channel ${i.channel}`;
+  }
   return 'no instrument';
 }
 
@@ -134,7 +141,7 @@ export function describeProject(project: Project): string {
     const what =
       t.kind === 'audio'
         ? `audio track (input ${describeInput(t)}); ${t.regions.length} region(s), ${span}`
-        : `${describeInstrument(t.instrument)}; ${t.regions.length} region(s), ${notes} notes, ${span}`;
+        : `${describeInstrument(t.instrument, project)}; ${t.regions.length} region(s), ${notes} notes, ${span}`;
     lines.push(
       `  ${i + 1}. ${t.name} [${t.id}] ${what}; ` +
         `${db(t.channel.volume)}, pan ${Math.round(t.channel.pan * 64)}${flags.length ? `; ${flags.join(', ')}` : ''}`,

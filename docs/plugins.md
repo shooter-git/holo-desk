@@ -102,6 +102,9 @@ stay where you put them.
 One studio at a time has an Engine's sound, and its plugins: another takes them over, as it takes the
 sound device. A page reloaded within two minutes finds its plugins still loaded.
 
+When a plugin's computer is away (a plugin host gone from HO[LO], or another computer's Engine), its
+slot names that computer and says what plays instead: the track's render, or nothing until there is one.
+
 ## Plugin hosts on other computers
 
 A computer with plugins installed (a studio PC, a virtual machine) can offer them to every studio of a
@@ -155,6 +158,8 @@ Then, from any studio of that HO[LO]:
   where a click, a drag, the wheel or a key (while the picture has focus) goes to it there; the agent's
   `fx window` works the same;
 - what you change in them is kept with the song, as for a plugin on this computer;
+- a multi-out plugin's other outputs can go into buses of their own, as for one on this computer: as
+  many as a studio's Engine hears from it live (eight stereo pairs, the first in its track);
 - **Freeze** renders the track there, offline, by fresh instances of its plugins: the host fetches what
   the render needs from the server (packs, the song's recordings and plugin states), renders it and
   uploads the WAV with a ticket of its own; the track is frozen to it, one step you can undo.
@@ -181,6 +186,11 @@ forward, and the agent says so.
 Played live, a plugin host plays a track's plugin instrument; an installed insert on another computer
 is left out (its strip plays on without it), and a track's MIDI effects play here, before it.
 
+A plugin host plays what the studio that asked last, and still asks, wants: a studio opening a song
+with nothing on it doesn't take another studio's plugins away. Two minutes after no studio asks for
+them any more (the song closed, the page gone), it lets go of them: they don't stay loaded, and it's
+quiet enough to update itself.
+
 ## Freezing, bouncing and creations
 
 Only a plugin host loads a plugin. Every other render plays frozen renders.
@@ -193,6 +203,17 @@ Only a plugin host loads a plugin. Every other render plays frozen renders.
   there (above); one whose plugins play on another computer that isn't is frozen from the studio
   there, and the host's own freezes and the agent's say which computer.
 - **A bounce** of a song with installed plugins on this computer is made by the Engine the same way.
+- **Before any bounce or stems**, each heard track that plays through installed plugins the bounce's
+  renderer doesn't load (the host's loads none; this computer's Engine loads only its own), whose
+  render is missing or out of date, is rendered first by its plugins' computer, as a freeze is: a
+  plugin host linked to this HO[LO], or, for the stems the host makes, this computer's Engine. The
+  bounce plays those renders; the tracks aren't frozen to them (the renders go thirty days after
+  nothing names them). A track that can't be rendered so (its computer isn't connected, its plugins
+  are on two computers, it shares a plugin) plays the render it has, out of date, or nothing, and the
+  bounce says so: in the studio, in `holo bounce` and `holo stems`, and to the agent. So do installed
+  plugins on buses and Stereo Out it leaves out.
+- **A render's end**: some plugins never fall quite silent once their notes are let go of (a noise
+  floor of their own). What's under a 24-bit step (about -144 dB) counts as silence, and is trimmed.
 - **Creations** (`holo build`, at any engine version) load no plugins: a song written into a creation
   has each plugin track as the audio track that plays its render. Sending is refused, naming the
   tracks, while a render is missing or out of date: freeze them first. Plugins on buses and Stereo Out

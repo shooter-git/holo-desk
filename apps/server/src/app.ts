@@ -81,7 +81,7 @@ import {
   isBounceFormat,
 } from './host-bounce.ts';
 import { hostDevicesRoutes } from './host-devices.ts';
-import { sweepRenders } from './host-renders.ts';
+import { noteRender, sweepRenders } from './host-renders.ts';
 import { installedPluginRoutes } from './installed-plugins.ts';
 import { engineWarnings, Links, linkRoutes, type OfferedCreation, type OfferedPiece, parseOffer } from './links.ts';
 import { GONE, Live, type MusicJob, type MusicResult, NO_ANSWER, type PieceJob, type RenderJob } from './live.ts';
@@ -444,6 +444,7 @@ export async function buildApp(
   installedPluginRoutes(app, { live });
   const pluginRenders = new PluginRenders(live);
   bounces.delegate = (ask) => pluginRenders.delegate(ask);
+  bounces.reachable = pluginRenders.reachable;
   pluginRenderRoutes(app, pluginRenders);
   linkRoutes(app, {
     links,
@@ -468,7 +469,8 @@ export async function buildApp(
   // a freeze, once rendered: the track frozen to it (or, changed meanwhile, not: its render goes)
   bounces.onEnd = (job, device) => {
     if (job.freeze) {
-      if (job.state === 'done') void frozeTo(job);
+      // (a render for a bounce: the track isn't frozen to it)
+      if (job.state === 'done' && !job.freeze.only) void frozeTo(job);
       return;
     }
     if (device) agent.notify.bounced(job, device);
@@ -483,21 +485,15 @@ export async function buildApp(
       frozen: { file: file.id, key: freeze.key, rate: file.rate },
       file,
     };
-    const done = await applyChanges(
-      job.project,
-      [op],
-      'HO[LO]',
-      `Freeze ${job.name.replace(/ \(frozen\)$/, '')}`,
-    ).catch((err: unknown) => ({ error: err instanceof Error ? err.message : String(err), code: 500 }));
+    // (a studio that doesn't answer, a page the browser keeps but has stopped, or one whose connection
+    // went: the next that has the song open does it, or it's done here)
+    const done = await applyChanges(job.project, [op], 'HO[LO]', `Freeze ${job.name.replace(/ \(frozen\)$/, '')}`, {
+      answered: true,
+    }).catch((err: unknown) => ({ error: err instanceof Error ? err.message : String(err), code: 500 }));
     if (!('error' in done)) {
       freeze.landed = true;
       return;
     }
-    // A studio that has the song open applies the change at once and answers once it has saved: one that
-    // answers late (a big song's save, a slow network, a phone's page paused), or whose connection went
-    // first, may well have it, and saves the song naming the render. Its render stays: if the song never
-    // names it, the sweep deletes it (host-renders.ts), as any render a song lets go of.
-    if (done.error === NO_ANSWER || done.error === GONE) return;
     // (changed while it rendered, or the song gone: the render is nobody's)
     rmSync(join(config.dataDir, 'audio', job.project.replace(/[^\w-]/g, ''), `${file.id}.wav`), { force: true });
     job.state = 'failed';
@@ -599,11 +595,23 @@ export async function buildApp(
     ops: Op[],
     author: string,
     label: string,
+    /**
+     * `answered`: made whether or not a studio answers (a freeze the host rendered): a studio that has
+     * the song open and doesn't answer (stopped, or gone) is passed over for the next, most recently
+     * active first, and with none that answers it's made here (a studio that had it open catches up).
+     */
+    o: { answered?: boolean } = {},
   ): Promise<{ via: 'studio' | 'server'; revision: number | undefined } | { error: string; code: number }> {
-    const editor = live.editor(projectId);
-    if (editor) {
-      const answer = await live.request(editor, { type: 'ops', project: projectId, ops, author, label });
+    const editors = o.answered ? live.editors(projectId) : [live.editor(projectId)].filter((e) => e !== null);
+    for (const editor of editors) {
+      const answer = await live.request(
+        editor,
+        { type: 'ops', project: projectId, ops, author, label },
+        8000,
+        o.answered === true,
+      );
       if (answer.ok) return { via: 'studio', revision: answer.revision };
+      if (o.answered && (answer.error === NO_ANSWER || answer.error === GONE)) continue;
       return { error: answer.error ?? 'The studio refused the change', code: 400 };
     }
     const project = store.get(projectId);
@@ -1690,7 +1698,10 @@ export async function buildApp(
    * a new id, which the answer says. A link bringing a piece in uploads into the song it is becoming,
    * before that song is saved.
    */
-  app.post<{ Params: { id: string }; Querystring: { name?: string; id?: string; sha256?: string } }>(
+  app.post<{
+    Params: { id: string };
+    Querystring: { name?: string; id?: string; sha256?: string; render?: string };
+  }>(
     '/api/projects/:id/files',
     // long recordings and a creation's renders are big (lossless, 32-bit float)
     { bodyLimit: 4 * 1024 ** 3 },
@@ -1732,6 +1743,9 @@ export async function buildApp(
       }
       const path = join(audioDir(req.params.id), `${id}${ext}`);
       await saveStream(req.body as NodeJS.ReadableStream, path);
+      // (`render=1`: a render a studio's HO[LO] Engine made, a freeze's or a bounce's: deleted a while
+      // after the song stops naming it, as the host's own renders are, host-renders.ts)
+      if (req.query.render === '1' && ext === '.wav') noteRender(config.dataDir, req.params.id, id);
       // a WAV says how long it is (enough for the command line to place it)
       const info = ext === '.wav' ? audioInfo(path) : null;
       return reply.code(201).send({
@@ -2204,6 +2218,31 @@ export async function buildApp(
     live.tell({ type: 'freezing', project: song.id, jobs }, song.id);
     return reply.code(202).send({ jobs, refused });
   });
+
+  /**
+   * Renders for a bounce a studio makes itself (in the page, or through its HO[LO] Engine): its tracks of
+   * installed plugins on plugin hosts linked here (`tracks`, by id: those it asks for), each rendered by
+   * its plugins' host as a freeze is, the track not frozen to it (host-bounce.ts renderForBounce). The
+   * studio follows each job and plays its `freeze.file` in the bounce; `warnings` says what can't be
+   * rendered so.
+   */
+  app.post<{ Params: { id: string }; Body: { doc?: unknown; tracks?: unknown } }>(
+    '/api/projects/:id/bounce-renders',
+    async (req, reply) => {
+      let song: Project;
+      try {
+        song = parseProject(req.body?.doc);
+      } catch (err) {
+        return reply.code(400).send({ error: `Not a song (${err instanceof Error ? err.message : String(err)})` });
+      }
+      if (song.id !== req.params.id) return reply.code(400).send({ error: 'The id does not match' });
+      if (!store.row(song.id)) return reply.code(404).send({ error: 'No such project' });
+      const tracks = Array.isArray(req.body?.tracks)
+        ? new Set(req.body.tracks.filter((x): x is string => typeof x === 'string'))
+        : null;
+      return bounces.renderForBounce(song, tracks);
+    },
+  );
 
   /** A song's freezes waiting or under way: a studio opening it (or back) follows them. */
   app.get<{ Params: { id: string } }>('/api/projects/:id/freezes', async (req) => ({

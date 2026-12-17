@@ -182,6 +182,28 @@ export interface InstalledPlugin {
   version: string;
   kind: string;
   category?: string;
+  /** Its outputs (a studio offers a multi-out plugin's into buses of their own). */
+  caps?: { outs: { name: string; channels: number; main?: boolean }[] };
+}
+
+/** A plugin's outputs as its computer says them, what isn't one left out (none: nothing said). */
+function pluginOuts(v: unknown): InstalledPlugin['caps'] | undefined {
+  const outs = (v as { outs?: unknown } | null)?.outs;
+  if (!Array.isArray(outs)) return undefined;
+  return {
+    outs: outs.slice(0, 64).flatMap((o) => {
+      const b = o as { name?: unknown; channels?: unknown; main?: unknown } | null;
+      const channels = Number(b?.channels);
+      if (!Number.isInteger(channels) || channels < 1 || channels > 64) return [];
+      return [
+        {
+          name: typeof b?.name === 'string' ? b.name.slice(0, 60) : '',
+          channels,
+          ...(b?.main === true ? { main: true } : {}),
+        },
+      ];
+    }),
+  };
 }
 
 /** What a studio says of its HO[LO] Engine's plugins: the computer, whether windows open there, what's installed. */
@@ -221,6 +243,7 @@ function studioPlugins(v: unknown): StudioPlugins | undefined {
         version: text(p.version, 40),
         kind: text(p.kind, 20),
         ...(typeof p.category === 'string' ? { category: text(p.category, 80) } : {}),
+        ...(pluginOuts(p.caps) ? { caps: pluginOuts(p.caps) } : {}),
       })),
   };
 }
@@ -333,11 +356,23 @@ const LINK_MESSAGES = new Set([
 /** How long a piece may take to come through a link (its recordings are uploaded first). */
 const PIECE_MS = 10 * 60 * 1000;
 
+/** What a studio asks a plugin host to play: its song, the plugins, and when it asked (an order). */
+interface PluginAsk {
+  project: unknown;
+  instances: unknown[];
+  at: number;
+}
+
 export interface LiveOptions {
   /** The runner key (agent/keys.ts); with none, no runner is handed the agent's jobs. */
   key?: string | null;
   /** Where the server's own notices go (a runner without the key, say). */
   log?: (line: string) => void;
+  /**
+   * How long a plugin host keeps a song's plugins loaded once no studio asks for them (ms): a page
+   * reloaded asks again in time, and finds them still loaded.
+   */
+  keepPluginsMs?: number;
 }
 
 export class Live {
@@ -347,6 +382,7 @@ export class Live {
   private counter = 0;
   private readonly key: string | null;
   private readonly log: (line: string) => void;
+  private readonly keepPluginsMs: number;
   /** Notices already given (each once). */
   private told = new Set<string>();
   readonly renders = new Map<string, RenderJob>();
@@ -382,6 +418,7 @@ export class Live {
 
   constructor(options: LiveOptions = {}) {
     this.key = options.key ?? null;
+    this.keepPluginsMs = options.keepPluginsMs ?? 2 * 60 * 1000;
     this.log = options.log ?? ((line) => console.warn(line));
   }
 
@@ -410,7 +447,10 @@ export class Live {
       this.agent?.gone(client);
       this.speech?.gone(client);
       this.lost(client);
-      // (a plugin host gone: its plugins play their renders in every studio)
+      // (a studio gone: what it asked plugin hosts to play stands no more)
+      if (client.role === 'editor') for (const [host, asks] of this.asks) if (asks.delete(client)) this.playFor(host);
+      // (a plugin host gone: its plugins play their renders in every studio; back, it's told again)
+      if (client.role === 'link' && client.plugins) this.playing.delete(client.plugins.host.id);
       if (client.role === 'link' && client.plugins) this.toEditors({ type: 'plugin-hosts', hosts: this.linkedHosts() });
       this.broadcastPeers();
     });
@@ -486,8 +526,11 @@ export class Live {
         // (a studio's HO[LO] Engine and what's installed on its computer: the agent and holo reach them
         // through it; or a plugin host's, linked here, which plays its plugins for every studio)
         if (client.role === 'editor' || client.role === 'link') {
+          const first = !client.plugins;
           client.plugins = studioPlugins(msg.plugins);
           if (client.role === 'link') this.toEditors({ type: 'plugin-hosts', hosts: this.linkedHosts() });
+          // (a plugin host back: it plays what a studio asks of it still)
+          if (client.role === 'link' && first && client.plugins) this.playFor(client.plugins.host.id);
         }
         break;
       case 'plugin-event': {
@@ -501,12 +544,16 @@ export class Live {
         break;
       }
       case 'plugin-sync': {
-        // a studio's song's plugins that a plugin host plays: it loads and lets go of them to match
-        const host = typeof msg.host === 'string' ? this.pluginHostLink(msg.host) : null;
-        if (client.role === 'editor' && host) {
-          this.syncedBy.set(String(msg.host), client);
-          this.send(host, { type: 'plugin-sync', project: msg.project, instances: msg.instances });
-        }
+        // a studio's song's plugins that a plugin host plays: it loads and lets go of them to match (an
+        // empty list: the studio asks nothing of it now)
+        const host = typeof msg.host === 'string' ? msg.host : '';
+        if (client.role !== 'editor' || !this.pluginHostLink(host)) break;
+        const instances = Array.isArray(msg.instances) ? (msg.instances as unknown[]) : [];
+        const asks = this.asks.get(host) ?? new Map<Client, PluginAsk>();
+        this.asks.set(host, asks);
+        if (instances.length) asks.set(client, { project: msg.project, instances, at: ++this.counter });
+        else asks.delete(client);
+        this.playFor(host);
         break;
       }
       case 'command': {
@@ -768,6 +815,13 @@ export class Live {
     return best;
   }
 
+  /** Every open studio with a song open (any, without one), the most recently active first. */
+  editors(project?: string): Client[] {
+    return [...this.clients]
+      .filter((c) => c.role === 'editor' && (!project || c.state?.project === project))
+      .sort((a, b) => (b.state?.updated ?? 0) - (a.state?.updated ?? 0));
+  }
+
   /** The computers with installed plugins that open studios reach (their HO[LO] Engines), each once. */
   pluginHosts(): (StudioPlugins & { studio: string })[] {
     const seen = new Map<string, StudioPlugins & { studio: string; updated: number }>();
@@ -783,6 +837,44 @@ export class Live {
 
   /** The studio that last told each plugin host what to play: what its plugins say goes there. */
   private readonly syncedBy = new Map<string, Client>();
+  /** What each studio asks each plugin host to play now (by host id), and when it asked. */
+  private readonly asks = new Map<string, Map<Client, PluginAsk>>();
+  /** What each plugin host was last told to play. */
+  private readonly playing = new Map<string, PluginAsk>();
+  /** Plugin hosts that no studio asks anything of: when they're told to let go of their plugins. */
+  private readonly letGo = new Map<string, NodeJS.Timeout>();
+
+  /**
+   * A plugin host plays what the studio that asked most recently, and still asks, wants (one studio at
+   * a time). With none asking any more, it lets go of its plugins a while later (a page reloaded asks
+   * again in time): they don't stay loaded, and it counts as quiet for its updates.
+   */
+  private playFor(host: string): void {
+    let best: [Client, PluginAsk] | null = null;
+    for (const [c, a] of this.asks.get(host) ?? [])
+      if (this.clients.has(c) && (!best || a.at > best[1].at)) best = [c, a];
+    if (best) {
+      const timer = this.letGo.get(host);
+      if (timer) clearTimeout(timer);
+      this.letGo.delete(host);
+      this.syncedBy.set(host, best[0]);
+      if (this.playing.get(host) === best[1]) return;
+      this.playing.set(host, best[1]);
+      const link = this.pluginHostLink(host);
+      if (link) this.send(link, { type: 'plugin-sync', project: best[1].project, instances: best[1].instances });
+      return;
+    }
+    if (!this.playing.has(host) || this.letGo.has(host)) return;
+    const timer = setTimeout(() => {
+      this.letGo.delete(host);
+      this.playing.delete(host);
+      this.syncedBy.delete(host);
+      const link = this.pluginHostLink(host);
+      if (link) this.send(link, { type: 'plugin-sync', project: null, instances: [] });
+    }, this.keepPluginsMs);
+    timer.unref?.();
+    this.letGo.set(host, timer);
+  }
 
   /** A plugin host linked here (HO[LO] Engine --serve), connected now, by its host id. */
   pluginHostLink(host: string): Client | null {

@@ -73,14 +73,15 @@ function saveHeld(dir: string | null, all: Record<string, Held>): void {
 }
 
 /**
- * A render's channels with the silence at their end taken off: what's under the smallest step of any
- * recording format (as the agent's trimSilence; some plugins leave a residue far under it for good).
+ * A render's channels with the silence at their end taken off: what's under the smallest step of a
+ * 24-bit recording (as the agent's trimSilence, PLUGIN_SILENCE; some plugins keep a noise floor of
+ * their own under it for good, which would run the render on to its whole tail).
  */
 function trimmed(channels: Float32Array[]): Float32Array[] {
   let end = 0;
   for (const c of channels)
     for (let i = c.length - 1; i >= end; i--)
-      if (Math.abs(c[i] as number) > 2 ** -31) {
+      if (Math.abs(c[i] as number) > 2 ** -24) {
         end = i + 1;
         break;
       }

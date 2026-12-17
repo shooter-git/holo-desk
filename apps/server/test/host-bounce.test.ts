@@ -262,6 +262,143 @@ describe('the bounces the host makes', () => {
   });
 });
 
+describe('a bounce of a song with installed plugins', () => {
+  const plugin = (name: string, host: string, hostName: string) => ({
+    plugin: {
+      format: 'vst3',
+      uid: `${name.toUpperCase()}0123`,
+      name,
+      vendor: 'Someone',
+      version: '1',
+      kind: 'instrument',
+    },
+    host,
+    hostName,
+  });
+  /** A song: one track on a plugin host connected here, one on a computer that isn't, a bus plugin on the first. */
+  function song(): Project {
+    const p = newProject('Hosted');
+    p.id = 'prj_hosted';
+    const on: Track = {
+      ...p.tracks[0],
+      id: 'trk_on',
+      name: 'Keys',
+      instrument: { type: 'plugin', ...plugin('Keys Synth', 'hst_on', 'Plugin PC') },
+      regions: [{ ...newRegion(0, BAR), notes: [{ t: 0, d: 480, p: 60, v: 90 }] }],
+    } as Track;
+    const off: Track = {
+      ...on,
+      id: 'trk_off',
+      name: 'Pad',
+      instrument: { type: 'plugin', ...plugin('Pad Synth', 'hst_off', 'Old Laptop') },
+    } as Track;
+    p.tracks = [on, off];
+    if (p.buses[0])
+      p.buses[0].channel.inserts.push({
+        id: 'fx_verb',
+        type: 'hosted',
+        bypass: false,
+        params: {},
+        hosted: plugin('A Reverb', 'hst_on', 'Plugin PC'),
+      });
+    return p;
+  }
+  function queue() {
+    const dataDir = scratch();
+    const bounces: FakeChild[] = [];
+    const renders: FakeChild[] = [];
+    const ended: { id: string; only: boolean }[] = [];
+    const host = { up: true };
+    const q = new HostBounces({
+      dataDir,
+      spawn: () => {
+        const c = new FakeChild();
+        bounces.push(c);
+        return c;
+      },
+      delegate: (ask) => {
+        if (!ask.freeze || !host.up) return null;
+        const c = new FakeChild();
+        renders.push(c);
+        return c;
+      },
+      reachable: (h) => h.host === 'hst_on',
+    });
+    q.onEnd = (job) => ended.push({ id: job.id, only: !!job.freeze?.only });
+    return { dataDir, q, bounces, renders, ended, host };
+  }
+  const renderDone = (child: FakeChild) => {
+    const input = child.sent[0]?.input as { part: string };
+    writeFileSync(input.part, 'RIFF');
+    child.say({ type: 'done', id: child.sent[0]?.id, seconds: 2, rate: 48000, channels: 2 });
+  };
+
+  it('renders its tracks on their plugin hosts first, plays those renders, and says what it couldn’t', async () => {
+    const { q, bounces, renders, ended } = queue();
+    const job = q.start({ song: song(), from: 0, to: BAR, tail: 3, name: 'Hosted' });
+    // (the track on the connected host first, as a freeze but not frozen to; the bounce waits)
+    expect(renders).toHaveLength(1);
+    expect(bounces).toHaveLength(0);
+    expect(renders[0]?.sent[0]).toMatchObject({ input: { freeze: { track: 'trk_on' } } });
+    expect(job?.state).toBe('waiting');
+    expect(job?.line).toMatch(/Rendering Keys on its plugin host/);
+    expect(job?.warnings).toEqual([
+      'Pad wasn’t rendered (Pad Synth plays on Old Laptop, which isn’t connected here): it’s silent (it has no render)',
+      'A Reverb on Reverb was left out (only its plugin host plays it)',
+    ]);
+    // (not a freeze the studios follow)
+    expect(q.freezesOf('prj_hosted')).toEqual([]);
+    renderDone(renders[0] as FakeChild);
+    expect(ended).toEqual([expect.objectContaining({ only: true })]);
+    await settled();
+    expect(bounces).toHaveLength(1);
+    const played = (bounces[0]?.sent[0]?.input as { project: Project } | undefined)?.project as Project;
+    const keys = played.tracks.find((t) => t.id === 'trk_on');
+    expect(keys?.frozen?.file).toMatch(/^aud_/);
+    expect(played.files?.some((f) => f.id === keys?.frozen?.file)).toBe(true);
+    expect(played.tracks.find((t) => t.id === 'trk_off')?.frozen).toBeUndefined();
+  });
+
+  it('says so when a render fails, and stops its renders when it’s stopped', async () => {
+    const { q, bounces, renders } = queue();
+    const job = q.start({ song: song(), from: 0, to: BAR, tail: 3, name: 'Hosted' });
+    renders[0]?.say({ type: 'failed', id: renders[0]?.sent[0]?.id, error: 'The plugin host went away' });
+    await settled();
+    expect(bounces).toHaveLength(1);
+    expect(job?.warnings).toContain(
+      'Keys couldn’t be rendered (The plugin host went away): it’s silent (it has no render)',
+    );
+    // stopped while its render waits: both go
+    const other = q.start({ song: song(), from: 0, to: BAR, tail: 3, name: 'Again' });
+    expect(other && q.cancel(other.id)).toBe(true);
+    expect(other?.state).toBe('failed');
+    await settled();
+    expect(renders).toHaveLength(1);
+  });
+
+  it('doesn’t render silence for a track whose plugin host went before its turn', async () => {
+    const { q, bounces, renders, host } = queue();
+    host.up = false;
+    const job = q.start({ song: song(), from: 0, to: BAR, tail: 3, name: 'Hosted' });
+    await settled();
+    expect(renders).toHaveLength(0);
+    expect(bounces).toHaveLength(1);
+    expect(job?.warnings).toContain(
+      'Keys couldn’t be rendered (Keys Synth plays on Plugin PC, which isn’t connected here): it’s silent (it has no render)',
+    );
+  });
+
+  it('renders for a bounce a studio makes itself, only the tracks it asks for', () => {
+    const { q, renders } = queue();
+    const r = q.renderForBounce(song(), new Set(['trk_on']));
+    expect(r.jobs).toEqual([{ track: 'trk_on', id: expect.stringMatching(/^bnc_/) }]);
+    expect(r.warnings).toEqual([]);
+    expect(renders).toHaveLength(1);
+    const all = q.renderForBounce(song());
+    expect(all.warnings[0]).toMatch(/^Pad wasn’t rendered/);
+  });
+});
+
 describe('a bounce asked of the host', () => {
   const config = (dataDir: string) => ({
     port: 0,

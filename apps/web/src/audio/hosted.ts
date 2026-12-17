@@ -38,10 +38,17 @@ export interface HostedStatus {
   window?: boolean;
 }
 
-/** A plugin as a computer offers it: who it is (a plugin host's say no more than that). */
+/** A plugin as a computer offers it: who it is, and its outputs (a plugin host says no more than that). */
 export type PluginEntry = Pick<CatalogEntry, 'format' | 'uid' | 'name' | 'vendor' | 'version' | 'kind'> & {
   category?: string;
+  caps?: Pick<CatalogEntry['caps'], 'outs'>;
 };
+
+/**
+ * The stereo pairs of a plugin's outputs this computer's HO[LO] Engine hears from a plugin host played
+ * live (NetLink's channels a plugin: NET_CH in apps/companion/src/plugins/net.ts).
+ */
+export const NET_PAIRS = 8;
 
 /** A computer whose installed plugins a song can use: this one (its Engine), or a plugin host. */
 export interface PluginComputer {
@@ -115,8 +122,22 @@ function pluginEntries(v: unknown): PluginEntry[] {
       version: str(o, 'version'),
       kind: str(o, 'kind') as PluginEntry['kind'],
       ...(typeof o.category === 'string' ? { category: o.category } : {}),
+      ...(outsOf(o.caps) ? { caps: { outs: outsOf(o.caps) as CatalogEntry['caps']['outs'] } } : {}),
     };
     return e.format && e.uid && e.name && e.kind ? [e] : [];
+  });
+}
+
+/** A plugin's outputs as a plugin host says them (null: it didn't say). */
+function outsOf(v: unknown): CatalogEntry['caps']['outs'] | null {
+  const outs = (v as { outs?: unknown } | null)?.outs;
+  if (!Array.isArray(outs)) return null;
+  return outs.flatMap((x) => {
+    const b = x as { name?: unknown; channels?: unknown; main?: unknown } | null;
+    const channels = Number(b?.channels);
+    return Number.isInteger(channels) && channels > 0
+      ? [{ name: typeof b?.name === 'string' ? b.name : '', channels, ...(b?.main === true ? { main: true } : {}) }]
+      : [];
   });
 }
 
@@ -350,6 +371,28 @@ class HostedStudio {
     }
   }
 
+  /** No song open: the plugin hosts it asked to play some are told it asks nothing of them now. */
+  private releaseRemote(): void {
+    for (const [host, text] of this.remoteSent)
+      if (!text.endsWith(',[]]')) this.sendLive?.({ type: 'plugin-sync', host, project: null, instances: [] });
+    this.remoteSent.clear();
+  }
+
+  /**
+   * A song's plugin as the computer it plays on offers it (this one's catalog, or a plugin host's list):
+   * by its identity, else its name and vendor. Null: that computer isn't here, or doesn't have it.
+   */
+  entryOf(h: HostedPlugin): PluginEntry | null {
+    if (this.snap.host && h.host === this.snap.host.id) return this.installed(h.plugin);
+    const list = this.snap.remote[h.host]?.plugins ?? [];
+    const p = h.plugin;
+    return (
+      list.find((c) => c.format === p.format && c.uid === p.uid) ??
+      list.find((c) => c.format === p.format && c.name === p.name && c.vendor === p.vendor) ??
+      null
+    );
+  }
+
   /** Whether this computer has a plugin installed (by its identity, else its name and vendor). */
   installed(p: PluginIdentity): CatalogEntry | null {
     return (
@@ -424,7 +467,7 @@ class HostedStudio {
     if (project) {
       this.syncRemote(project);
       this.connectLive();
-    }
+    } else this.releaseRemote();
     if (!this.snap.host || !project) {
       if (this.sent.size) companion.setHosted([]);
       this.sent.clear();

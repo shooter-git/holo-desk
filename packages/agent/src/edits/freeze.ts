@@ -100,11 +100,12 @@ export function freezeCopy(written: Project, trackId: string, plays?: PlaysHoste
 }
 
 /**
- * Silence, in a render of installed plugins: under the smallest step of any recording format (32-bit
- * integer's, about -187 dB). Some plugins never quite reach zero once their notes are let go of (a
- * residue far under it, for good); HO[LO]'s own renders do, and are trimmed of exact zeros only.
+ * Silence, in a render of installed plugins: under the smallest step of a 24-bit recording (about
+ * -144 dB), the most a bounce keeps. Some plugins never quite reach zero once their notes are let go
+ * of (a noise floor of their own, far under it, for good: one at -160 dB ran a freeze on to its 30 s
+ * tail); HO[LO]'s own renders do, and are trimmed of exact zeros only.
  */
-export const PLUGIN_SILENCE = 2 ** -31;
+export const PLUGIN_SILENCE = 2 ** -24;
 
 /**
  * A render's channels with the silence at their end taken off: exact zeros (what's left is the render

@@ -15,6 +15,7 @@ import {
   type HostedSnapshot,
   type HostedStatus,
   hosted,
+  NET_PAIRS,
   type PluginComputer,
   type PluginEntry,
 } from '../audio/hosted.ts';
@@ -60,8 +61,26 @@ export function hostWords(h: HostedPlugin, snap: HostedSnapshot): string {
   return h.hostName ? `on ${h.hostName}` : 'on another computer';
 }
 
-/** How it's doing, in a few words, for a slot's title and a track's header. */
-export function statusWords(h: HostedPlugin, s: HostedStatus | undefined, snap: HostedSnapshot): string {
+/**
+ * What plays here instead of an installed plugin that can't: its track's render (current or not), or,
+ * without one, nothing (its instrument, a MIDI effect) or the strip without it (an insert).
+ */
+export function insteadWords(project: Project | null, owner: string, slot: HostedAt['slot']): string {
+  const t = project?.tracks.find((x) => x.id === owner);
+  if (t?.frozen && project?.files?.some((f) => f.id === t.frozen?.file)) return 'its render plays here';
+  return !t || slot === 'insert' ? 'it’s left out here' : 'it’s silent here (it has no render yet)';
+}
+
+/**
+ * How it's doing, in a few words, for a slot's title and a track's header (`instead`: what plays here
+ * when it can't, insteadWords).
+ */
+export function statusWords(
+  h: HostedPlugin,
+  s: HostedStatus | undefined,
+  snap: HostedSnapshot,
+  instead = 'its render plays here',
+): string {
   const remote = hosted.remoteOf(h);
   const lead = hosted.liveLead(h);
   if (remote) {
@@ -72,9 +91,11 @@ export function statusWords(h: HostedPlugin, s: HostedStatus | undefined, snap: 
     return `on ${remote.name}: ${s.status === 'missing' ? 'isn’t installed there' : (s.error ?? s.status)}`;
   }
   if (!hosted.plays(h)) {
-    if (snap.host && h.host !== snap.host.id && hosted.installed(h.plugin))
-      return `plays ${hostWords(h, snap)}: its render here`;
-    return `isn’t on this computer: its render plays`;
+    // (this computer's own, but not among its plugins now)
+    if (snap.host && h.host === snap.host.id) return `isn’t installed on this computer: ${instead}`;
+    // (its computer: a plugin host gone from HO[LO], another computer's Engine, or one this studio
+    // doesn't play live)
+    return `plays ${hostWords(h, snap)}, which isn’t connected: ${instead}`;
   }
   if (!s) return 'starting';
   if (s.status === 'ready') return s.latency ? `delays its sound ${s.latency} frames` : 'playing';
@@ -132,9 +153,12 @@ export function playHere(project: Project, at: HostedAt): void {
   } else apply([{ op: 'updatePlugin', target: at.owner, plugin: at.key, patch: { hosted: h } }], 'Play here');
 }
 
-/** A plugin instrument's stereo outputs after its first (pair 1 on): their names, as its catalog entry has them. */
-export function otherOutputs(entry: CatalogEntry | null): string[] {
-  if (!entry) return [];
+/**
+ * A plugin instrument's stereo outputs after its first (pair 1 on): their names, as the computer it
+ * plays on says them (its catalog entry, or a plugin host's list).
+ */
+export function otherOutputs(entry: { caps?: Pick<CatalogEntry['caps'], 'outs'> } | null): string[] {
+  if (!entry?.caps) return [];
   const names: string[] = [];
   let pair = 0;
   for (const bus of entry.caps.outs) {
@@ -337,16 +361,21 @@ function RemoteView({ at, title }: { at: HostedAt; title: string }) {
 function OutputsRow({ at }: { at: HostedAt }) {
   const project = useApp((s) => s.project);
   const profile = useProfile(at.hosted.plugin);
-  // (the names its profile gives its outputs, over the plugin's own)
-  const names = otherOutputs(hosted.installed(at.hosted.plugin)).map((n, i) => profile?.outputs?.[String(i + 1)] ?? n);
+  // (the names its profile gives its outputs, over the plugin's own; on a plugin host, as many as
+  // are heard from it live)
+  const remote = hosted.remoteOf(at.hosted) !== null;
+  const names = otherOutputs(hosted.entryOf(at.hosted))
+    .slice(0, remote ? NET_PAIRS - 1 : undefined)
+    .map((n, i) => profile?.outputs?.[String(i + 1)] ?? n);
   const t = project?.tracks.find((x) => x.id === at.owner);
-  if (!project || !t || t.instrument.type !== 'plugin' || !names.length) return null;
-  const routed = t.instrument.outputs?.length ?? 0;
+  const routed = t?.instrument.type === 'plugin' ? (t.instrument.outputs?.length ?? 0) : 0;
+  // (its computer away: those already in buses can still go back in the track)
+  if (!project || !t || t.instrument.type !== 'plugin' || (!names.length && !routed)) return null;
   return (
     <div className="hstack wrap">
       <span className="dim">
         {routed
-          ? `${routed} of its ${names.length + 1} outputs play through buses of their own`
+          ? `${routed} of its ${Math.max(names.length, routed) + 1} outputs play through buses of their own`
           : `${names.length + 1} outputs: the first plays in ${t.name}`}
       </span>
       <button type="button" className="btn" onClick={() => routeOutputs(project, t.id, names, routed > 0)}>
@@ -531,6 +560,7 @@ export function HostedPluginWindow({
   onClose: () => void;
 }) {
   const snap = useHosted();
+  const project = useApp((x) => x.project);
   const s = snap.status[at.key];
   const macros = useProfile(at.hosted.plugin)?.macros ?? {};
   // (on a plugin host linked here: its parameters and its window are reached through the server)
@@ -570,7 +600,9 @@ export function HostedPluginWindow({
           {[p.vendor, formatName(p.format), p.version].filter(Boolean).join(' · ')} · {hostWords(at.hosted, snap)}
         </div>
         <div className="hstack wrap">
-          <span className={`hosted-state ${s?.status ?? ''}`}>{statusWords(at.hosted, s, snap)}</span>
+          <span className={`hosted-state ${s?.status ?? ''}`}>
+            {statusWords(at.hosted, s, snap, insteadWords(project, at.owner, at.slot))}
+          </span>
           {here && s?.status === 'ready' && s.editor !== false && (
             <button type="button" className="btn" onClick={() => openOwnWindow(at, `${title} · ${p.name}`)}>
               {s.window

@@ -269,5 +269,83 @@ export function freezeRefusal(project: Project, id: string, plays: PlaysHosted =
   const away = freezeHosted(project, id).find((h) => !plays(h));
   if (away)
     return `${away.plugin.name} plays on ${away.hostName || 'another computer'}: freeze it from the studio there, with HO[LO] Engine`;
+  // (a render is made on one computer: plugins on two can't play in it together)
+  const on = [...new Map(freezeHosted(project, id).map((h) => [h.host, h.hostName || 'another computer'])).values()];
+  if (on.length > 1)
+    return `${t.name} plays through plugins on ${on[0]} and ${on[1]}: a render is made on one computer`;
   return null;
+}
+
+/**
+ * Why a track can't be rendered for a bounce (bounceNeeds; null: it can): as a freeze, but whether it's
+ * armed or its input monitored doesn't matter (the track isn't frozen to the render).
+ */
+export function bounceRefusal(project: Project, id: string, plays: PlaysHosted = () => false): string | null {
+  const t = project.tracks.find((x) => x.id === id);
+  if (!t || (!t.armed && !t.audioInput?.monitor)) return freezeRefusal(project, id, plays);
+  const calm: Track = {
+    ...t,
+    armed: false,
+    ...(t.audioInput ? { audioInput: { ...t.audioInput, monitor: false } } : {}),
+  };
+  return freezeRefusal({ ...project, tracks: project.tracks.map((x) => (x === t ? calm : x)) }, id, plays);
+}
+
+/** Whether every installed plugin a track plays through plays here (`plays`): its instrument's (or the one it shares), MIDI effects' and inserts'. */
+function playsHere(project: Project, t: Track, plays: PlaysHosted): boolean {
+  const inst = t.instrument;
+  if (inst.type === 'plugin' && !plays(inst)) return false;
+  if (inst.type === 'plugin-of') {
+    const owner = project.tracks.find((x) => x.id === inst.track)?.instrument;
+    if (owner?.type !== 'plugin' || !plays(owner)) return false;
+  }
+  return [...t.midiFx, ...t.channel.inserts].every((p) => p.type !== 'hosted' || !p.hosted || plays(p.hosted));
+}
+
+/**
+ * What a bounce of a song needs first where it's made by a renderer that doesn't load all its installed
+ * plugins (the host's loads none; this computer's HO[LO] Engine loads its own, `plays`): each heard
+ * track that plays through one it doesn't load, whose render is missing or out of date (`tracks`, by
+ * id: rendered by its plugins' host, as a freeze is, but not frozen to), and the installed plugins it
+ * doesn't load on buses and the master, which it leaves out (`left`: "<plugin> on <bus>"). A track
+ * that's inactive, muted (and not by automation) or has nothing to play isn't heard.
+ */
+export function bounceNeeds(project: Project, plays: PlaysHosted = () => false): { tracks: string[]; left: string[] } {
+  const heard = (t: Track) =>
+    !t.inactive &&
+    !(t.channel.mute && !t.channel.automation?.some((l) => l.param === 'mute')) &&
+    (playsAlone(t) || t.regions.some((r) => !r.muted && (r.audio || r.notes.length)));
+  const tracks = project.tracks
+    .filter((t) => heard(t) && !playsHere(project, t, plays) && frozenState(project, t.id) !== 'fresh')
+    .map((t) => t.id);
+  const left: string[] = [];
+  const strip = (inserts: readonly Plugin[], where: string) => {
+    for (const p of inserts)
+      if (p.type === 'hosted' && !p.bypass && p.hosted && !plays(p.hosted))
+        left.push(`${p.hosted.plugin.name} on ${where}`);
+  };
+  for (const b of project.buses) strip(b.channel.inserts, b.name);
+  strip(project.master.inserts, 'Stereo Out');
+  return { tracks, left };
+}
+
+/**
+ * A song with tracks playing renders made for one bounce (bounceNeeds), as if each were frozen to its
+ * own: for the bounce's renderer only, the song itself left as it was.
+ */
+export function bounceWith(
+  project: Project,
+  renders: readonly { track: string; key: string; file: AudioFile }[],
+): Project {
+  if (!renders.length) return project;
+  const by = new Map(renders.map((r) => [r.track, r]));
+  const had = new Set((project.files ?? []).map((f) => f.id));
+  return {
+    ...project,
+    files: [...(project.files ?? []), ...renders.filter((r) => !had.has(r.file.id)).map((r) => r.file)],
+    tracks: project.tracks.map((t) => {
+      const r = by.get(t.id);
+      return r ? { ...t, frozen: { file: r.file.id, key: r.key, rate: r.file.rate } } : t;
+    }),
+  };
 }

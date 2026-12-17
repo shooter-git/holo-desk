@@ -313,10 +313,12 @@ describe('a render of installed plugins', () => {
       },
     ];
     expect(freezeCopy(p, t.id, () => true).to).toBe(PPQ * 16);
-    // a plugin's residue after its notes, far under a recording format's step, is silence; HO[LO]'s own
-    // renders are trimmed of exact zeros only (they play back to the number)
-    const c = new Float32Array([0.5, 0.25, 1e-12, 3e-36, 0, 0]);
+    // a plugin's residue after its notes, under a 24-bit step (a noise floor at -160 dB, 1e-8), is
+    // silence; HO[LO]'s own renders are trimmed of exact zeros only (they play back to the number)
+    const c = new Float32Array([0.5, 0.25, 1e-8, 1e-12, 3e-36, 0, 0]);
     expect(trimSilence([c], PLUGIN_SILENCE)[0]?.length).toBe(2);
-    expect(trimSilence([c])[0]?.length).toBe(4);
+    expect(trimSilence([c])[0]?.length).toBe(5);
+    // (and what a 24-bit file keeps stays: -140 dB)
+    expect(trimSilence([new Float32Array([0.5, 1e-7, 0])], PLUGIN_SILENCE)[0]?.length).toBe(2);
   });
 });

@@ -823,6 +823,7 @@ pnpm packs import ~/Library/Piano/Grand.exs        # EXS sampler instruments, ju
 pnpm packs import "P1 Player/Grand.exs" "P3 Room/Grand.exs" --mics   # one instrument, a level for each
 pnpm packs import-bfd ~/BFD --name "BFD"           # your own BFD: its inventory, then a kit if it can
 pnpm packs remove rock-kit             # to make room: its samples go
+pnpm packs check                       # play every installed instrument as an agent would, and hear it
 ```
 
 Or install them from the studio: the Library's **More packs** lists every pack HO[LO] pins that isn't

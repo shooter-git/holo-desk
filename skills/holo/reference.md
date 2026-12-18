@@ -144,12 +144,34 @@ listens to, `dynamics`, `curve`, `mix` 0 the recording … 50 both … 100 the k
 (Dynamic EQ: four bands, each a gain that's always there and a `rg` Dynamic gain that comes in over
 its `th` threshold), `multiband` (four bands, each a compressor), `deesser`, `transient` (Transient
 Shaper: `attack` and `sustain` −100…100 %), `flanger`, `autofilter` (a resonant filter moved by an
-LFO and an envelope), `vocoder`, `amp` (`model` 0 clean, 1 crunch, 2 lead, 3 bass; `cabinet` 0 off …
-4), `pitchshift` (`semitones`, `cents`, `spread`), `geode` (Geode: a granular pitch echo, each repeat
-shifted again; `pitch`, `splice`, `delay`, `recycle`, `reverse`, `mix`), `gain`, and two that only show readings in their
-LFO and an envelope), `orbit` (Orbit Filter: a ladder, state-variable or Sallen-Key filter, one or
-two, moved by an LFO, a rhythm of steps `s1`…`s16` 0–100 % and the envelope), `vocoder`, `amp` (`model` 0 clean, 1 crunch, 2 lead, 3 bass; `cabinet` 0 off …
-4), `pitchshift` (`semitones`, `cents`, `spread`), `gain`, and two that only show readings in their
+LFO and an envelope), `orbit` (Orbit Filter: a rhythmic analog filter; `mode` 0 single, 1 series, 2
+parallel; `circuit` 0 ladder, 1 state-variable, 2 Sallen-Key; `type` 0 low pass, 1 high pass, 2 band
+pass, 3 band reject; `slope` 0–3 = 6–24 dB/oct; `cutoff`, `resonance` (sings on its own near the top),
+`drive` dB; filter 2: `type2`, `slope2`, `cutoff2`, `resonance2`, `link` 1 with `offset` st, `mod2`
+−100…100 % (negative moves it the other way: crossing vowels); `motion` 0 off, 1 LFO (`shape` 0 sine,
+1 triangle, 2 saw up, 3 saw down, 4 square, 5 random, 6 smooth random; `sync` with `division`, else
+`rate` Hz; `stereo` °), 2 rhythm (`steps` 2–16 at `stepRate`, levels `s1`…`s16` 0–100 %, `smooth`);
+`amount` −100…100 %, `groove` swing; `envAmount` −100…100 % the envelope follower's push, with
+`sensitivity` dB, `attack`, `release`; `output`, `mix`), `vocoder`, `amp` (`model` 0 clean, 1 crunch,
+2 lead, 3 bass; `cabinet` 0 off … 4), `pitchshift` (`semitones`, `cents`, `spread`), `geode` (Geode: a
+granular pitch echo, each repeat shifted again; `pitch` ±24 st, `detune` ct, `lock` (pitch kept to
+0 free, 1 octaves, 2 fifths, 3 major, 4 minor, 5 pentatonic), `splice` ms, `delay` ms, `recycle` % (its feedback, safe at 100), `reverse`, `mix`; `sync` with
+`spliceNote`/`delayNote`; `smooth` (how splices fade into each other), `dual` with `pitch2` (the right
+side's), `tone` Hz (a low pass in the loop), `pitchMod` st / `spliceMod` % scatter), `echoloom` (Echo
+Loom: a character echo; `style` 0 Studio Tape, 1 Space Heads, 2 Tube Loop, 3 Oil Can, 4 Bucket Brigade,
+5 Early Digital, 6 Clean Digital, 7 Worn Cassette, 8 Dub Space, 9 Diffuse Digital; `mode` 0 single, 1
+dual (`noteR`/`timeR` the right side's), 2 ping-pong, 3 rhythm (four taps, `swing` 50–75 %, `accent`);
+`sync` 1 with `note`, else `time` ms (changing it bends the pitch like tape); `feedback` 0–120 % (past
+100 it sings, held by its saturation), `mix`, `saturation`, `wobble`, `lowcut`/`highcut` in the
+repeats; `character`, `wobbleRate` (lowest: the style's own), `wobbleShape` 0 style, 1 sine, 2 triangle,
+3 drift, 4 warble; `diffusion`, `duck` % (the echoes dip under the dry sound), `input`, `output` dB;
+presets leave `mix` alone), `kiln` (Kiln: an analog saturator; `style` 0 Tape, 1 Console, 2 Preamp, 3
+Triode, 4 Pentode; `drive` 0–30 dB, `tone` −100…100 (dark … bright), `mix`, `autoGain` (on: drive
+changes the color, not the level), `output`, `punish` (+20 dB of drive); `lowCut` Hz (lowest is off)
+with `thump` % (a bump at it), `highCut` Hz with `slope` 0 6, 1 12, 2 24 dB/oct), `hearth` (Hearth: a
+valve mixer-preamp; `drive` 0–10 (5 a gentle glow, 8+ crunch), `output`, `mix`, `bass`/`treble` ±10 dB
+broad shelves before the second valve, `hot` (+12 dB there: plain distortion), `autoGain`, `noise` 0
+off, 1 hiss, 2 hiss and 60 Hz hum, 3 hiss and 50 Hz hum), `gain`, and two that only show readings in their
 windows, `tuner` and `analyzer`; MIDI effects `chord` (Chord Trigger) and `repeat` (Note Repeat);
 `holo plugins` lists every parameter with its range, and each plugin's presets (`holo fx preset`).
 

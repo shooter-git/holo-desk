@@ -18,6 +18,7 @@ import { Biquad, dbToGain } from './dsp.ts';
 import { DualDelay } from './dualdelay.ts';
 import { EnvelopeReverb } from './envreverb.ts';
 import { ExpanderGate } from './expander.ts';
+import { Hearth } from './hearth.ts';
 import { type HostedBridge, HostedEffect } from './hosted.ts';
 import { Imager } from './imager.ts';
 import { Analyzer, Tuner } from './meters.ts';
@@ -1046,6 +1047,8 @@ export function createEffect(type: string, host: Host): Effect | null {
       return new Tuner(host);
     case 'analyzer':
       return new Analyzer(host);
+    case 'hearth':
+      return new Hearth(host);
     default:
       return null;
   }

@@ -1,0 +1,239 @@
+/* Hearth, the valve mixer-preamp: an oxblood enamel faceplate with brass trim, an arched window onto
+   the valves and the Heat dial, the big three under it, and a page behind them. */
+
+.hearth-face {
+  --hearth-brass: #c9a25a;
+  --hearth-brass-dark: #7a5a26;
+  --hearth-enamel: #4a1d17;
+  --hearth-ink: #f3e3c4;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin: 4px 0 2px;
+  border-radius: 10px;
+  overflow: hidden;
+  background:
+    radial-gradient(120% 80% at 20% 0%, rgba(255, 190, 140, 0.08), transparent 60%),
+    radial-gradient(90% 70% at 85% 100%, rgba(0, 0, 0, 0.35), transparent 70%),
+    linear-gradient(180deg, #5a2219, var(--hearth-enamel) 45%, #32120e);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 220, 170, 0.12),
+    inset 0 2px 0 rgba(255, 220, 170, 0.12),
+    0 8px 22px rgba(0, 0, 0, 0.45);
+}
+
+/* the window: arched at the top, framed in brass, the hearth behind it */
+.hearth-arch {
+  position: relative;
+  margin: 14px 14px 0;
+  border: 3px solid var(--hearth-brass-dark);
+  border-radius: 120px 120px 8px 8px / 64px 64px 8px 8px;
+  overflow: hidden;
+  background: #0d0907;
+  box-shadow:
+    0 0 0 1px var(--hearth-brass),
+    inset 0 6px 18px rgba(0, 0, 0, 0.8),
+    0 2px 0 rgba(255, 220, 170, 0.15);
+}
+
+.hearth-arch::after {
+  /* the glass over it: a soft reflection along the arch */
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(170deg, rgba(255, 245, 230, 0.09), transparent 32%);
+}
+
+.hearth-canvas {
+  display: block;
+}
+
+.hearth-plate {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 8px 14px 12px;
+  color: var(--hearth-ink);
+}
+
+.hearth-badge {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 10px;
+  margin: 2px 0 6px;
+}
+
+.hearth-badge span {
+  color: var(--hearth-brass);
+  font:
+    italic 700 20px / 1 Georgia,
+    "Times New Roman",
+    serif;
+  letter-spacing: 0.04em;
+  text-shadow:
+    0 1px 0 rgba(0, 0, 0, 0.6),
+    0 0 10px rgba(255, 170, 80, 0.25);
+}
+
+.hearth-badge small {
+  color: rgba(243, 227, 196, 0.6);
+  font: 700 9.5px var(--font);
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+}
+
+/* the big three: Output, Drive in the middle (largest), Mix */
+.hearth-front,
+.hearth-inside {
+  min-height: 196px;
+}
+
+.hearth-front {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 12px;
+}
+
+.hearth-side {
+  display: flex;
+  justify-content: center;
+}
+
+.hearth-drive {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 16px 8px;
+  border-radius: 50% 50% 14px 14px / 46% 46% 14px 14px;
+  background: radial-gradient(closest-side, rgba(255, 150, 60, 0.12), transparent);
+  transition: background 0.6s;
+}
+
+.hearth-drive.z-sweet {
+  background: radial-gradient(closest-side, rgba(255, 170, 70, 0.3), transparent);
+}
+
+.hearth-drive.z-warm {
+  background: radial-gradient(closest-side, rgba(255, 120, 40, 0.34), transparent);
+}
+
+.hearth-drive.z-hot {
+  background: radial-gradient(closest-side, rgba(255, 60, 30, 0.38), transparent);
+}
+
+.hearth-zone {
+  min-width: 150px;
+  padding: 3px 10px;
+  border: 1px solid rgba(201, 162, 90, 0.45);
+  border-radius: 999px;
+  color: rgba(243, 227, 196, 0.85);
+  font: 700 10px var(--font);
+  letter-spacing: 0.08em;
+  text-align: center;
+  text-transform: uppercase;
+  background: rgba(0, 0, 0, 0.25);
+}
+
+.hearth-drive.z-sweet .hearth-zone {
+  color: #ffd08a;
+  border-color: #e39a2d;
+}
+
+.hearth-drive.z-hot .hearth-zone {
+  color: #ffb3a0;
+  border-color: #c4402a;
+}
+
+/* the page behind: the tone, and its character */
+.hearth-inside {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 18px;
+  padding: 6px 0 4px;
+}
+
+.hearth-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px 10px;
+  border: 1px solid rgba(201, 162, 90, 0.35);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.18);
+}
+
+.hearth-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.hearth-engrave {
+  color: var(--hearth-brass);
+  font: 800 9.5px var(--font);
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+}
+
+/* its two pages, as a pair of brass tabs under the controls */
+.hearth-pages {
+  display: flex;
+  justify-content: center;
+  gap: 0;
+  margin-top: 10px;
+}
+
+.hearth-pages button {
+  min-width: 76px;
+  padding: 4px 12px;
+  border: 1px solid var(--hearth-brass-dark);
+  color: rgba(243, 227, 196, 0.7);
+  font: 700 10px var(--font);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  background: rgba(0, 0, 0, 0.3);
+  cursor: pointer;
+}
+
+.hearth-pages button:first-child {
+  border-radius: 999px 0 0 999px;
+}
+
+.hearth-pages button:last-child {
+  border-left: none;
+  border-radius: 0 999px 999px 0;
+}
+
+.hearth-pages button.on {
+  color: #2a170b;
+  background: linear-gradient(180deg, #e6c27a, var(--hearth-brass));
+}
+
+.hearth-pages button:focus-visible {
+  outline: 2px solid #ffd08a;
+  outline-offset: 2px;
+}
+
+.hearth-face.is-hot .hearth-badge span {
+  color: #ff9a6a;
+}
+
+@media (max-width: 520px) {
+  .hearth-arch {
+    margin: 10px 8px 0;
+    border-radius: 80px 80px 6px 6px / 48px 48px 6px 6px;
+  }
+  .hearth-front {
+    gap: 4px;
+  }
+  .hearth-zone {
+    min-width: 0;
+  }
+}

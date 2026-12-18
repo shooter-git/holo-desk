@@ -31,6 +31,7 @@ export * from './fm.ts';
 export * from './fm6.ts';
 export { followerGain } from './fx.ts';
 export * from './glass.ts';
+export { HEARTH_LATENCY, HEARTH_SWEET, Hearth, hearthDriveDb, hearthMatch } from './hearth.ts';
 export * from './hosted.ts';
 export { IMAGER_BANDS } from './imager.ts';
 export * from './keys.ts';

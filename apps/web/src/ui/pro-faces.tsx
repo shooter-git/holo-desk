@@ -8,6 +8,7 @@ import { type Plugin, paramValue, pluginDef } from '@holo/session';
 import { type ReactNode, useEffect, useRef } from 'react';
 import { engine } from '../audio/engine.ts';
 import { useSize } from './frame.ts';
+import { HearthFace } from './HearthFace.tsx';
 import { BusCompView, PunchLights } from './MoreFxViews.tsx';
 import { OrbitFace } from './OrbitFace.tsx';
 import { GrLeds } from './pro-parts.tsx';
@@ -179,6 +180,7 @@ export function BusFace({ target, plugin, setting }: FaceProps) {
 export const PRO_FACES: Record<string, (p: FaceProps) => ReactNode> = {
   punchcomp: PunchFace,
   buscomp: BusFace,
+  hearth: HearthFace,
   orbit: OrbitFace,
   wrecker: WreckerFace,
 };

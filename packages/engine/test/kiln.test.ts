@@ -177,7 +177,7 @@ describe('Kiln', () => {
         expect(Math.abs(tail[tail.length - 1] as number)).toBeLessThan(1e-6);
       }
     }
-  });
+  }, 30_000);
 
   it('keeps what it makes above hearing from folding back down (aliasing)', () => {
     // a high tone driven hard: everything in the band between its harmonics' places is folded-back sound

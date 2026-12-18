@@ -8,6 +8,7 @@ export * from './bus-order.ts';
 export * from './defaults.ts';
 export * from './diff.ts';
 export * from './drummer.ts';
+export * from './echoloom.ts';
 export * from './fm6.ts';
 // (form.ts's cut helpers stay inside the package)
 export {
@@ -27,6 +28,7 @@ export {
 } from './form.ts';
 export * from './format.ts';
 export * from './freeze.ts';
+export * from './geode.ts';
 export * from './hosted.ts';
 export * from './instruments.ts';
 export * from './keysig.ts';
@@ -41,6 +43,7 @@ export * from './note-link.ts';
 export * from './note-macros.ts';
 export * from './notes-midi.ts';
 export * from './ops.ts';
+export * from './orbit-plugin.ts';
 export * from './palettes.ts';
 export * from './plugins.ts';
 export * from './prism.ts';

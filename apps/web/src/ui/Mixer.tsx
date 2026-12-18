@@ -2086,6 +2086,7 @@ function dimmed(type: string, id: string, params: Record<string, number>, settin
 /** Window widths by plugin (the ones with a wide display or many bands want more room than a row of knobs). */
 const WINDOW_WIDTHS: Record<string, number> = {
   punchcomp: 900,
+  wrecker: 640,
   expander: 540,
   colorbox: 640,
   peq: 780,
@@ -2095,6 +2096,7 @@ const WINDOW_WIDTHS: Record<string, number> = {
   limiter: 520,
   compressor: 460,
   dualdelay: 640,
+  echoloom: 780,
   roomreverb: 600,
   smoothhall: 500,
   envreverb: 600,
@@ -2104,9 +2106,11 @@ const WINDOW_WIDTHS: Record<string, number> = {
   dyneq: 680,
   analyzer: 720,
   autofilter: 600,
+  orbit: 780,
   vocoder: 560,
   amp: 600,
   tapecolor: 600,
+  hearth: 620,
   passiveeq: 1000,
   buscomp: 860,
   precisioneq: 820,
@@ -2117,6 +2121,7 @@ const WINDOW_WIDTHS: Record<string, number> = {
   chord: 760,
   pitchshift: 520,
   kiln: 660,
+  geode: 660,
 };
 
 /** Parametric EQ's eight bands, side by side: each one's type, and its frequency, gain and Q. */

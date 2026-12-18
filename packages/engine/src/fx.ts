@@ -16,13 +16,17 @@ import type { PreparedImpulse } from './convolver.ts';
 import { CurveShaper } from './curveshaper.ts';
 import { Biquad, dbToGain } from './dsp.ts';
 import { DualDelay } from './dualdelay.ts';
+import { EchoLoom } from './echoloom.ts';
 import { EnvelopeReverb } from './envreverb.ts';
 import { ExpanderGate } from './expander.ts';
+import { Geode } from './geode.ts';
+import { Hearth } from './hearth.ts';
 import { type HostedBridge, HostedEffect } from './hosted.ts';
 import { Imager } from './imager.ts';
 import { Kiln } from './kiln.ts';
 import { Analyzer, Tuner } from './meters.ts';
 import { Lofi, Phaser, RotarySpeaker, Tremolo } from './modfx.ts';
+import { OrbitFilter } from './orbit.ts';
 import { PassiveEq } from './passiveeq.ts';
 import { ParametricEq } from './peq.ts';
 import { PitchCorrection } from './pitchcorrect.ts';
@@ -44,6 +48,7 @@ import { TapeColor } from './tapecolor.ts';
 import { VinylColor } from './vinylcolor.ts';
 import { Vocoder } from './vocoder.ts';
 import { ConsoleWarmth } from './warmth.ts';
+import { LevelWrecker } from './wrecker.ts';
 
 export interface Host {
   sr: number;
@@ -958,6 +963,8 @@ export function createEffect(type: string, host: Host): Effect | null {
       return new CharacterCompressor(host);
     case 'dualdelay':
       return new DualDelay(host);
+    case 'echoloom':
+      return new EchoLoom(host);
     case 'roomreverb':
       return new RoomReverb(host);
     case 'smoothhall':
@@ -976,6 +983,8 @@ export function createEffect(type: string, host: Host): Effect | null {
       return new Clipper(host);
     case 'punchcomp':
       return new PunchCompressor(host);
+    case 'wrecker':
+      return new LevelWrecker(host);
     case 'colorbox':
       return new ColorBox(host);
     // (Console Warmth: never inserted by anyone, put on each strip that takes it by the graph)
@@ -1029,12 +1038,16 @@ export function createEffect(type: string, host: Host): Effect | null {
       return new Flanger(host);
     case 'autofilter':
       return new AutoFilter(host);
+    case 'orbit':
+      return new OrbitFilter(host);
     case 'vocoder':
       return new Vocoder(host);
     case 'amp':
       return new Amp(host);
     case 'pitchshift':
       return new PitchShifter(host);
+    case 'geode':
+      return new Geode(host);
     case 'gain':
       return new Gain(host);
     case 'tuner':
@@ -1043,6 +1056,8 @@ export function createEffect(type: string, host: Host): Effect | null {
       return new Analyzer(host);
     case 'kiln':
       return new Kiln(host);
+    case 'hearth':
+      return new Hearth(host);
     default:
       return null;
   }

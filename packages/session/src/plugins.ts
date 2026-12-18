@@ -5,6 +5,7 @@
  */
 
 import { DRUMMER_CYMBALS, DRUMMER_PERCUSSION, GROOVE_VARIATIONS, GROOVES } from './drummer.ts';
+import { ECHO_LOOM } from './echoloom.ts';
 import { GEODE } from './geode.ts';
 import { ORBIT_DEF } from './orbit-plugin.ts';
 import { MORE_PRESETS } from './plugin-presets.ts';
@@ -2827,6 +2828,7 @@ export const PLUGINS: PluginDef[] = [
       { name: 'Swung Eighths', params: { rate: 1, swing: 55 } },
     ],
   },
+  ECHO_LOOM,
 ];
 
 const BY_TYPE = new Map(PLUGINS.map((p) => [p.type, p]));
@@ -2858,6 +2860,7 @@ const PRESET_KEEPS: Record<string, string[]> = {
   shimmer: ['dry', 'wet'],
   delay: ['mix'],
   dualdelay: ['mix'],
+  echoloom: ['mix'],
   geode: ['mix'],
   // (a plugin that follows a key keeps the song's: a preset is a voicing, not a key)
   pitch: ['key', 'scale', 'tune'],

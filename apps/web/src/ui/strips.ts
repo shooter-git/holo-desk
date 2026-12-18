@@ -50,6 +50,7 @@ const SLOT_NAMES: Record<string, string> = {
   resonance: 'Reson.',
   delay: 'Delay',
   dualdelay: 'Delay L/R',
+  echoloom: 'Echo Loom',
   wow: 'Wow',
   rotary: 'Rotary',
   width: 'Width',

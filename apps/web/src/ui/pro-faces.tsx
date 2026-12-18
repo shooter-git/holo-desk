@@ -7,6 +7,7 @@
 import { type Plugin, paramValue, pluginDef } from '@holo/session';
 import { type ReactNode, useEffect, useRef } from 'react';
 import { engine } from '../audio/engine.ts';
+import { EchoLoomFace } from './echo-loom-face.tsx';
 import { useSize } from './frame.ts';
 import { GeodeFace } from './geode-face.tsx';
 import { HearthFace } from './HearthFace.tsx';
@@ -181,6 +182,7 @@ export function BusFace({ target, plugin, setting }: FaceProps) {
 export const PRO_FACES: Record<string, (p: FaceProps) => ReactNode> = {
   punchcomp: PunchFace,
   buscomp: BusFace,
+  echoloom: EchoLoomFace,
   geode: GeodeFace,
   hearth: HearthFace,
   orbit: OrbitFace,

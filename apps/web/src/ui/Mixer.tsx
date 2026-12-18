@@ -2096,6 +2096,7 @@ const WINDOW_WIDTHS: Record<string, number> = {
   limiter: 520,
   compressor: 460,
   dualdelay: 640,
+  echoloom: 780,
   roomreverb: 600,
   smoothhall: 500,
   envreverb: 600,

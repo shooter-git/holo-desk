@@ -16,6 +16,7 @@ import type { PreparedImpulse } from './convolver.ts';
 import { CurveShaper } from './curveshaper.ts';
 import { Biquad, dbToGain } from './dsp.ts';
 import { DualDelay } from './dualdelay.ts';
+import { EchoLoom } from './echoloom.ts';
 import { EnvelopeReverb } from './envreverb.ts';
 import { ExpanderGate } from './expander.ts';
 import { Geode } from './geode.ts';
@@ -961,6 +962,8 @@ export function createEffect(type: string, host: Host): Effect | null {
       return new CharacterCompressor(host);
     case 'dualdelay':
       return new DualDelay(host);
+    case 'echoloom':
+      return new EchoLoom(host);
     case 'roomreverb':
       return new RoomReverb(host);
     case 'smoothhall':

@@ -24,6 +24,7 @@ export * from './core.ts';
 export { SHAPER_LATENCY, shaperCurve, shapeSample } from './curveshaper.ts';
 export * from './drone.ts';
 export * from './dualdelay.ts';
+export * from './echoloom.ts';
 export { ENV_ALLPASSES, ENV_COMBS, type EnvGroup, envCombs, envGroups } from './envreverb.ts';
 export * from './ethereal.ts';
 export { expanderGain } from './expander.ts';

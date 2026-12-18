@@ -5,7 +5,7 @@ taste come first, and a choice they made on purpose stays. Measure before and af
 (`measure`), say what changed in musical terms, and never claim a move helped without measuring it.
 Small moves add up: two or three 2 dB changes usually do more good than one 8 dB change.
 
-Topics (`measure` with `what` "guide" and a `topic`): levels, eq, dynamics, color, space, width,
+Topics (`measure` with `what` "guide" and a `topic`): levels, eq, dynamics, color, effects, space, width,
 low-end, vocals, master, delivery, reference, translation.
 
 A mixing pass, in order:
@@ -164,17 +164,8 @@ tracks take, or alone with `warmth_tracks` "off".
 
 Which: Saturation or Tape Warmth for quick warmth; Tape Color (`tapecolor`) for tape's rounding, more
 the harder it's hit (`tapecolor.drive`, `tapecolor.amount`); Vinyl Color (`vinylcolor`) for a fuller low
-middle and softer highs; the Amp for grit. For more color than that: Hearth (`hearth`) thickens a
-voice, bass or drum bus like a valve mixer-preamp (`hearth.drive` 4–6 warm, 8+ crunch; Auto Gain keeps
-the level); Kiln (`kiln`) goes from warmth to fuzz in five styles (`kiln.style` Tape and Preamp round,
-Console firmer, Triode blooms, Pentode bites; `kiln.drive` with `kiln.mix` 30–60 % for parallel grit,
-`kiln.thump` for a kick's low end); Level Wrecker (`wrecker`) slams every hit and pulls rooms and tails way
-up: on drum rooms, or parallel on a drum bus (`wrecker.mode` 1, `wrecker.mix` 20–40 %).
-
-Orbit Filter (`orbit`) moves a resonant filter in time: an LFO or a step rhythm (`orbit.motion`) for
-gates, chops and dub sweeps on synths, pads and drum loops; the envelope (`orbit.envAmount`) for an
-auto-wah on guitar, clavinet or bass. Two filters (`orbit.mode` 1 or 2, `orbit.mod2` negative) talk
-like vowels.
+middle and softer highs; the Amp for grit. Stronger character (Hearth, Kiln, Level Wrecker), movement
+and lo-fi: the effects topic.
 
 The Curve Shaper (`shaper`) bends a static curve: `shaper.detail` lifts quiet detail (like parallel
 compression without its pumping), `shaper.peaks` with `shaper.hardness` rounds the loudest peaks
@@ -200,6 +191,37 @@ Smack are its starting points for a bus.
 
 Signs of too much: a part that's louder only because it's denser (match its level, then compare), a
 fizz on the top of cymbals or voices, a low end that blurs (saturate a bass's mids, not its sub).
+
+## effects
+
+Character, movement and lo-fi, beyond the color topic. Hearth (`hearth`) thickens a voice, bass or
+drum bus like a valve mixer-preamp (`hearth.drive` 4–6 warm, 8+ crunch; Auto Gain keeps the level); Kiln (`kiln`) goes from warmth to fuzz in five styles (`kiln.style` Tape and Preamp round,
+Console firmer, Triode blooms, Pentode bites; `kiln.drive` with `kiln.mix` 30–60 % for parallel grit,
+`kiln.thump` for a kick's low end); Level Wrecker (`wrecker`) slams every hit and pulls rooms and tails way
+up: on drum rooms, or parallel on a drum bus (`wrecker.mode` 1, `wrecker.mix` 20–40 %).
+
+Orbit Filter (`orbit`) moves a resonant filter in time: an LFO or a step rhythm (`orbit.motion`) for
+gates, chops and dub sweeps on synths, pads and drum loops; the envelope (`orbit.envAmount`) for an
+auto-wah on guitar, clavinet or bass. Two filters (`orbit.mode` 1 or 2, `orbit.mod2` negative) talk
+like vowels.
+
+Lo-fi (`lofi`) is an old sampler, a cassette or a radio (Sampler 12-bit, Dusty Loop, Radio): best on a
+part, not the mix. Wow & Flutter (`wow`) is tape's drift alone: Studio Deck is barely there, Worn Tape
+and Seasick are effects.
+
+Movement: Tremolo (`tremolo`; `mode` 1 auto-pan, `sync` to the song) on keys, guitars and pads; the
+Phaser (`phaser`) and Flanger (`flanger`) on guitars, keys, pads and drum loops, slow and subtle under
+a mix (Subtle Motion, Slow Sweep), Jet as an effect; the Rotary Speaker (`rotary`) on organ above all,
+and on guitar and keys (`rotary.speed` 1 slow, 2 fast, changed between sections); the Auto Filter
+(`autofilter`) for a simple sweep, an auto-wah, or a filter that opens or closes with another track
+through its side chain (Opens to the Side Chain). The Vocoder (`vocoder`) puts a voice's words on a
+synth or pad (its side chain set to the vocal): a robot or a choir, an effect rather than a mix tool.
+
+The Transient Softener (`softener`) pulls down only the first milliseconds of each attack: a close
+mic's click, a hammer, a mallet, a pick (`softener.amount`; Tame Clicks, Smooth Snare). The Drum
+Replacer (`replacer`) is for a drum that won't sit however it's treated: it hears each hit and plays a
+kit piece as hard, under the recording (`replacer.mix` 30–50; Kick Reinforce, Snare Blend) or in its
+place (Kick Replace, Snare Replace).
 
 ## space
 
@@ -233,6 +255,16 @@ Delay:
   for dub throws; the repeats darken and wobble like the machine's. Geode (`geode`) makes echoes that
   climb or fall in pitch (`geode.pitch` 12 or −12, `geode.reverse` for a backward bloom): on a send,
   under pads and leads, for shimmer and cascades.
+
+Other spaces:
+- The Convolution Reverb (`space`): a real-sounding room, chamber, hall, cathedral or plate
+  (`space.space`; Tight Room, Vocal Chamber, Scoring Stage), or an impulse response file
+  (`"settings": {"ir": "pack/name"}`).
+- The Envelope Reverb (`envreverb`): gated drums and reverse swells (Gated Snare, Reverse Swell).
+- Shimmer (`shimmer`): an octave-up halo under pads, keys and ambient leads, on a send (Subtle Sparkle,
+  Octave Halo).
+- String Resonance (`resonance`): on a piano's own track (or a harp's, a guitar's), the open body of
+  the instrument ringing in sympathy (Lid Open, Guitar Body), before any reverb.
 
 Check it: `measure` `depth` lists the tracks from front to back by what their sends add against their
 dry sound, with their top end and attacks, and each reverb's decay and pre-delay and each delay's echoes
@@ -279,6 +311,10 @@ What `measure` reads (`mix`, and each track in `tracks`):
   the highs freer.
 - Left against right within about 1 dB overall; a part's own lean is its pan.
 
+Band Spread (`bandspread`) widens a mono part without a short delay's phase trouble: bands leaning
+left and right in turn (Mono to Wide, Airy Top). The Pitch Shifter's `spread` (Thicken, Wide Detune)
+widens a voice or a lead by a few cents each side. Check either summed to mono.
+
 ## low-end
 
 The lowest octave holds the most energy, so most mix trouble starts here.
@@ -319,6 +355,10 @@ then the sends. Put the De-esser before the compressor when esses make the compr
   loud one left over is better fixed on that word (a fade, or its region's gain) than with more cut.
 - Space: a plate or hall send with a 20–80 ms pre-delay keeps the voice in front; an echo throw on a
   phrase's last word.
+- Tuning: Pitch Correction (`pitch`) on the voice's own track. Gentle Touch or Natural keep its slides
+  and vibrato; Hard Tune is the effect. It takes the song's key and scale unless given them.
+- Doubling: the Pitch Shifter (`pitchshift`) Thicken for a doubled feel, Octave Down or Deep Voice as
+  an effect.
 - Backing voices: lower, wider, darker and wetter than the lead, so the lead stays in front.
 
 ## master

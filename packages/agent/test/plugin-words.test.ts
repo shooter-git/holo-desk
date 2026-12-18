@@ -59,3 +59,28 @@ describe('what the agent is told about plugins', () => {
     expect(shown).toContain('22 of its 24 bands off');
   });
 });
+
+describe('when to reach for each plugin', () => {
+  // (only what shows readings, and changes no sound, has nothing to choose it for)
+  const readings = new Set(['tuner', 'analyzer']);
+  const named = (text: string, type: string, name: string) =>
+    text.includes(`\`${type}\``) || text.includes(`\`${type}.`) || text.includes(name);
+
+  it('the mixing guide says when for every audio effect', () => {
+    const guide = readFileSync(join(repo, 'packages/agent/guides/mixing.md'), 'utf8');
+    const missing = PLUGINS.filter((p) => p.kind !== 'midi' && !readings.has(p.type) && !named(guide, p.type, p.name));
+    expect(
+      missing.map((p) => `${p.type} (${p.name})`),
+      'audio effects packages/agent/guides/mixing.md never names',
+    ).toEqual([]);
+  });
+
+  it('AGENT.md says what each MIDI effect is for', () => {
+    const agent = readFileSync(join(repo, 'packages/agent/AGENT.md'), 'utf8');
+    const missing = PLUGINS.filter((p) => p.kind === 'midi' && !named(agent, p.type, p.name));
+    expect(
+      missing.map((p) => `${p.type} (${p.name})`),
+      'MIDI effects packages/agent/AGENT.md never names',
+    ).toEqual([]);
+  });
+});

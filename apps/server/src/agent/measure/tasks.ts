@@ -488,6 +488,7 @@ const DYNAMICS = new Set([
   'expander',
   'punchcomp',
   'colorbox',
+  'wrecker',
   'shaper',
   'tamer',
 ]);

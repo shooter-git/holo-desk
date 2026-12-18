@@ -44,6 +44,7 @@ import { TapeColor } from './tapecolor.ts';
 import { VinylColor } from './vinylcolor.ts';
 import { Vocoder } from './vocoder.ts';
 import { ConsoleWarmth } from './warmth.ts';
+import { LevelWrecker } from './wrecker.ts';
 
 export interface Host {
   sr: number;
@@ -976,6 +977,8 @@ export function createEffect(type: string, host: Host): Effect | null {
       return new Clipper(host);
     case 'punchcomp':
       return new PunchCompressor(host);
+    case 'wrecker':
+      return new LevelWrecker(host);
     case 'colorbox':
       return new ColorBox(host);
     // (Console Warmth: never inserted by anyone, put on each strip that takes it by the graph)

@@ -123,6 +123,7 @@ const DESIGNS: Record<string, Design> = {
     },
   },
   clipper: { skin: 'studio', plate: '#2a2a2d', lamp: '#ff6a3d' },
+  wrecker: { skin: 'studio', plate: '#1f1415', lamp: '#ff6a3d', alt: '#ffb877' },
   limiter: { skin: 'studio', plate: '#c7c9cc', lamp: '#e2701f', dark: true },
   multiband: { skin: 'studio', plate: '#26282c', lamp: '#e9b062' },
   deesser: {

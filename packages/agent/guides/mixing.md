@@ -175,6 +175,12 @@ The Punch Compressor (`punchcomp`) is for character: no threshold, `punchcomp.in
 snare's or kick's crack under heavy squash, `saturation` 2–4 thickens, `detGain` with `detFreq` makes
 it react more to a range (+12 dB at 6 kHz: a de-essing squash), `blend` 30–60 % for parallel drums.
 
+The Level Wrecker (`wrecker`) is an extreme automatic level control: every hit slammed down at once,
+the room and tails ridden up (by as much as 40 dB) in the gaps, then broken-up tubes. `crush` 5–10 for
+room mics and trashy drums, 3–6 for a gritty vocal or bass; `distortion` 0–10. Its `darkness`, `release`
+(fast pumps, slow breathes), `mix` and `character` work only with `mode` 1 (deluxe): `mix` 25–45 % on a
+drum bus keeps the hits and adds the smash under them.
+
 The Color Box (`colorbox`) is three stages in a row, each off at 0: `saturation` 0–10 with `headroom`
 (little: color early; a lot: only the peaks) and `satMix`; `compression` 0–10 lowers the threshold, `style`
 picks its character (0 Bite fast on peaks, 1 Round, 2 Glue, 3 Pump, 4 Smash), `compHp` keeps the low end

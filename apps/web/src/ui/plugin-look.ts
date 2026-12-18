@@ -123,6 +123,7 @@ const DESIGNS: Record<string, Design> = {
     },
   },
   clipper: { skin: 'studio', plate: '#2a2a2d', lamp: '#ff6a3d' },
+  wrecker: { skin: 'studio', plate: '#1f1415', lamp: '#ff6a3d', alt: '#ffb877' },
   limiter: { skin: 'studio', plate: '#c7c9cc', lamp: '#e2701f', dark: true },
   multiband: { skin: 'studio', plate: '#26282c', lamp: '#e9b062' },
   deesser: {
@@ -146,6 +147,7 @@ const DESIGNS: Record<string, Design> = {
   saturator: { skin: 'studio', plate: '#313236', lamp: '#ff7a33' },
   lofi: { skin: 'plate', plate: '#b9b3a6', lamp: LED, dark: true },
   amp: { skin: 'amp', plate: '#151515', lamp: '#ffcf6b', panel: '#c9a44a', dark: true },
+  hearth: { skin: 'plate', plate: '#3b1a16', lamp: '#ffb05a' },
   // ---- spaces ----
   reverb: { skin: 'studio', plate: '#2d2f33', lamp: '#d9c7a3' },
   roomreverb: { skin: 'rack', plate: '#151515', lamp: '#ff9d1c' },
@@ -167,6 +169,7 @@ const DESIGNS: Record<string, Design> = {
   flanger: { skin: 'rack', plate: '#1a1b1d', lamp: '#7fb3ff' },
   // ---- filters ----
   autofilter: { skin: 'studio', plate: '#2c2e31', lamp: '#9fd36b' },
+  orbit: { skin: 'studio', plate: '#1f1d29', lamp: '#ffae5e', alt: '#7fd6ff' },
   vocoder: { skin: 'rack', plate: '#151417', lamp: '#ff8c42' },
   // ---- image ----
   width: { skin: 'studio', plate: '#c5c8cb', lamp: '#2f6fc0', dark: true },
@@ -176,6 +179,7 @@ const DESIGNS: Record<string, Design> = {
   replacer: { skin: 'rack', plate: '#141414', lamp: LED },
   pitch: { skin: 'studio', plate: '#2d2e32', lamp: '#7fd3a0' },
   pitchshift: { skin: 'rack', plate: '#18181a', lamp: '#ff5a4a' },
+  geode: { skin: 'studio', plate: '#1b1724', lamp: '#c9b2ff', alt: '#86e3dc' },
   gain: { skin: 'console', plate: '#3a3b3e', lamp: CONSOLE_ORANGE, caps: { gain: RED, mode: GREY } },
   tuner: { skin: 'studio', plate: '#26272a', lamp: '#7fd3a0' },
   analyzer: { skin: 'studio', plate: '#232427', lamp: '#d9c7a3' },

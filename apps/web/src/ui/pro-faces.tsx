@@ -9,8 +9,12 @@ import { type ReactNode, useEffect, useRef } from 'react';
 import { engine } from '../audio/engine.ts';
 import { EchoLoomFace } from './echo-loom-face.tsx';
 import { useSize } from './frame.ts';
+import { GeodeFace } from './geode-face.tsx';
+import { HearthFace } from './HearthFace.tsx';
 import { BusCompView, PunchLights } from './MoreFxViews.tsx';
+import { OrbitFace } from './OrbitFace.tsx';
 import { GrLeds } from './pro-parts.tsx';
+import { WreckerFace } from './wrecker-face.tsx';
 
 export interface FaceProps {
   target: string;
@@ -179,4 +183,8 @@ export const PRO_FACES: Record<string, (p: FaceProps) => ReactNode> = {
   punchcomp: PunchFace,
   buscomp: BusFace,
   echoloom: EchoLoomFace,
+  geode: GeodeFace,
+  hearth: HearthFace,
+  orbit: OrbitFace,
+  wrecker: WreckerFace,
 };

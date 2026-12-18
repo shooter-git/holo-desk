@@ -57,6 +57,7 @@ const NEW = [
   'expander',
   'punchcomp',
   'colorbox',
+  'wrecker',
 ];
 
 type Keyed = Effect & { listen?: (l: Float32Array | null, r: Float32Array | null) => void };

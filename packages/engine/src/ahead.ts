@@ -452,9 +452,11 @@ const EFFECT_COSTS: Record<string, number> = {
   shaper: 0.02,
   tamer: 0.035,
   punchcomp: 0.015,
+  wrecker: 0.015,
   colorbox: 0.02,
   // (Console Warmth, on each strip that takes it)
   warmth: 0.012,
+  hearth: 0.012,
 };
 
 /**

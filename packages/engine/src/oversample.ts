@@ -8,8 +8,8 @@
  * The two all-pass chains of a half-band filter (an elliptic one, 69 dB down from just past a
  * quarter of the rate it runs at): together they pass the lower half of the band and stop the upper.
  */
-const HALF_A = [0.0771150798324, 0.4820706250610472, 0.7968204713315797, 0.9412514277740471];
-const HALF_B = [0.2659685265210946, 0.6651041532634957, 0.8841015085506159, 0.9820054141886075];
+export const HALF_A = [0.0771150798324, 0.4820706250610472, 0.7968204713315797, 0.9412514277740471];
+export const HALF_B = [0.2659685265210946, 0.6651041532634957, 0.8841015085506159, 0.9820054141886075];
 
 /** One all-pass chain: four first-order sections, y = a (x − y′) + x′. */
 class Chain {

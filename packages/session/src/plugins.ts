@@ -6,6 +6,7 @@
 
 import { DRUMMER_CYMBALS, DRUMMER_PERCUSSION, GROOVE_VARIATIONS, GROOVES } from './drummer.ts';
 import { GEODE } from './geode.ts';
+import { ORBIT_DEF } from './orbit-plugin.ts';
 import { MORE_PRESETS } from './plugin-presets.ts';
 
 export interface ParamDef {
@@ -1349,6 +1350,44 @@ export const PLUGINS: PluginDef[] = [
     ],
   },
   {
+    type: 'wrecker',
+    name: 'Level Wrecker',
+    kind: 'audio',
+    category: 'Dynamics',
+    description:
+      "An old PA preamp's automatic level control pushed far past sense: every hit slammed down at once, the room and the tails riding up in the gaps, and the tubes after it breaking up. Crush is how hard it levels, Distortion how hard the tubes are driven. Deluxe adds Darkness, Release (fast pumps, slow breathes), Mix (in parallel) and Character (Tube, Wreck, Broken).",
+    params: [
+      choice('mode', 'Mode', ['Simple', 'Deluxe']),
+      { id: 'crush', name: 'Crush', min: 0, max: 10, default: 5 },
+      { id: 'distortion', name: 'Distortion', min: 0, max: 10, default: 3 },
+      db('output', 'Output', -24, 12, 0),
+      { id: 'darkness', name: 'Darkness', min: 0, max: 10, default: 0 },
+      ms('release', 'Release', 15, 1500, 120),
+      pct('mix', 'Mix', 100),
+      choice('character', 'Character', ['Tube', 'Wreck', 'Broken'], 1),
+    ],
+    presets: [
+      {
+        name: 'Drum Room Crush',
+        params: { mode: 1, crush: 9, distortion: 4, darkness: 3, release: 90, mix: 100, character: 1, output: -2 },
+      },
+      {
+        name: 'Gritty Vocal',
+        params: { mode: 1, crush: 6, distortion: 5, darkness: 2, release: 220, mix: 100, character: 0, output: 0 },
+      },
+      {
+        name: 'Bass Grind',
+        params: { mode: 1, crush: 5, distortion: 6, darkness: 5, release: 300, mix: 100, character: 0, output: -1 },
+      },
+      {
+        name: 'Parallel Drum Bus',
+        params: { mode: 1, crush: 10, distortion: 6, darkness: 4, release: 60, mix: 35, character: 2, output: 0 },
+      },
+      { name: 'Simple Smash', params: { mode: 0, crush: 7, distortion: 4, output: 0 } },
+    ],
+    scope: true,
+  },
+  {
     type: 'limiter',
     name: 'Limiter',
     kind: 'audio',
@@ -2199,6 +2238,7 @@ export const PLUGINS: PluginDef[] = [
       },
     ],
   },
+  ORBIT_DEF,
   {
     type: 'vocoder',
     name: 'Vocoder',
@@ -2418,6 +2458,33 @@ export const PLUGINS: PluginDef[] = [
       hz('tone', 'Tone', 1000, 20000, 20000),
       pct('mix', 'Mix', 100),
     ],
+  },
+  {
+    type: 'hearth',
+    name: 'Hearth',
+    kind: 'audio',
+    category: 'Distortion',
+    description:
+      "A 1960s valve mixer-preamp: an input transformer that thickens the lows as it's pushed, two triode stages that warm, round and gently squeeze the sound the harder it's driven, and a broad bass and treble between them. Drive into the sweet spot for warmth, past it for grit; Hot for plain distortion. Auto gain keeps the level where it was.",
+    params: [
+      { id: 'drive', name: 'Drive', min: 0, max: 10, default: 5 },
+      db('output', 'Output', -18, 18, 0),
+      pct('mix', 'Mix', 100),
+      db('bass', 'Bass', -10, 10, 0),
+      db('treble', 'Treble', -10, 10, 0),
+      onOff('hot', 'Hot'),
+      onOff('autoGain', 'Auto Gain', 1),
+      choice('noise', 'Noise', ['Off', 'Hiss', 'Hiss & 60 Hz hum', 'Hiss & 50 Hz hum']),
+    ],
+    presets: [
+      { name: 'Gentle Glow', params: { drive: 5, output: 0, mix: 100, bass: 0, treble: 0 } },
+      { name: 'Vocal Warmth', params: { drive: 4.5, output: 0, mix: 100, bass: 1, treble: 1.5 } },
+      { name: 'Drum Glue', params: { drive: 6.5, output: 0, mix: 75, bass: 0.5, treble: 1 } },
+      { name: 'Bass Thickener', params: { drive: 6, output: 0, mix: 100, bass: 2.5, treble: -2 } },
+      { name: 'Lo-Fi Crunch', params: { drive: 8.5, output: -3, mix: 100, bass: -4, treble: -6, hot: 1, noise: 1 } },
+      { name: 'Mix Bus Touch', params: { drive: 2.5, output: 0, mix: 100, bass: 0.5, treble: 0.5 } },
+    ],
+    scope: true,
   },
   {
     type: 'amp',

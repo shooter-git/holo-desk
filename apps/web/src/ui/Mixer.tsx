@@ -2086,6 +2086,7 @@ function dimmed(type: string, id: string, params: Record<string, number>, settin
 /** Window widths by plugin (the ones with a wide display or many bands want more room than a row of knobs). */
 const WINDOW_WIDTHS: Record<string, number> = {
   punchcomp: 900,
+  wrecker: 640,
   expander: 540,
   colorbox: 640,
   peq: 780,
@@ -2104,9 +2105,11 @@ const WINDOW_WIDTHS: Record<string, number> = {
   dyneq: 680,
   analyzer: 720,
   autofilter: 600,
+  orbit: 780,
   vocoder: 560,
   amp: 600,
   tapecolor: 600,
+  hearth: 620,
   passiveeq: 1000,
   buscomp: 860,
   precisioneq: 820,

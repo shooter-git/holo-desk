@@ -119,7 +119,9 @@ mono, `compMix` %; `density` 0–10, `focus` 0 full, 1 mids, 2 top; `autoGain` 0
 `punchcomp` (Punch Compressor: `input` 0–36 dB drives it, `output`; `attack` 0.05–40 ms, `release`
 50–3000 ms; `ratio` 0–9 = 1, 1.5, 2, 3, 4, 6, 8, 10, 20:1, brick; `opto` 0 off, 1–2 cells; `snap` 0–10
 (a hit's front through); `saturation` 0–10; detector `detHp` Hz, `detGain` dB, `detFreq`, `detWidth`
-oct, `listen`; `link` 0 linked, 1 summed, 2 dual mono; `blend` %), `expander` (Expander Gate: `style` 0 classic, 1 clean, 2 vocal, 3 guitar, 4 upward, 5 ducking;
+oct, `listen`; `link` 0 linked, 1 summed, 2 dual mono; `blend` %),
+`wrecker` (Level Wrecker: `mode` 0 simple, 1 deluxe; `crush` 0–10, `distortion` 0–10, `output` dB; deluxe
+only: `darkness` 0–10, `release` 15–1500 ms, `mix` %, `character` 0 tube, 1 wreck, 2 broken), `expander` (Expander Gate: `style` 0 classic, 1 clean, 2 vocal, 3 guitar, 4 upward, 5 ducking;
 `threshold` dB, `ratio` 1–100 (100 a gate), `range` dB, `attack`/`release`/`hold`/`lookahead` ms
 (lookahead holds the sound 10 ms back), `knee`, `scLow`/`scHigh` Hz, `audition`, `channels` 0 stereo,
 1 L/R, 2 M/S, `wet`/`dry` dB, `delta`; side chain), `buscomp` (Bus Compressor: `threshold` −15…15 dB around −16 dBFS, `makeup`, `attack` 0–5 = 0.1, 0.3, 1,
@@ -145,6 +147,9 @@ Shaper: `attack` and `sustain` −100…100 %), `flanger`, `autofilter` (a reson
 LFO and an envelope), `vocoder`, `amp` (`model` 0 clean, 1 crunch, 2 lead, 3 bass; `cabinet` 0 off …
 4), `pitchshift` (`semitones`, `cents`, `spread`), `geode` (Geode: a granular pitch echo, each repeat
 shifted again; `pitch`, `splice`, `delay`, `recycle`, `reverse`, `mix`), `gain`, and two that only show readings in their
+LFO and an envelope), `orbit` (Orbit Filter: a ladder, state-variable or Sallen-Key filter, one or
+two, moved by an LFO, a rhythm of steps `s1`…`s16` 0–100 % and the envelope), `vocoder`, `amp` (`model` 0 clean, 1 crunch, 2 lead, 3 bass; `cabinet` 0 off …
+4), `pitchshift` (`semitones`, `cents`, `spread`), `gain`, and two that only show readings in their
 windows, `tuner` and `analyzer`; MIDI effects `chord` (Chord Trigger) and `repeat` (Note Repeat);
 `holo plugins` lists every parameter with its range, and each plugin's presets (`holo fx preset`).
 

@@ -19,10 +19,12 @@ import { DualDelay } from './dualdelay.ts';
 import { EnvelopeReverb } from './envreverb.ts';
 import { ExpanderGate } from './expander.ts';
 import { Geode } from './geode.ts';
+import { Hearth } from './hearth.ts';
 import { type HostedBridge, HostedEffect } from './hosted.ts';
 import { Imager } from './imager.ts';
 import { Analyzer, Tuner } from './meters.ts';
 import { Lofi, Phaser, RotarySpeaker, Tremolo } from './modfx.ts';
+import { OrbitFilter } from './orbit.ts';
 import { PassiveEq } from './passiveeq.ts';
 import { ParametricEq } from './peq.ts';
 import { PitchCorrection } from './pitchcorrect.ts';
@@ -44,6 +46,7 @@ import { TapeColor } from './tapecolor.ts';
 import { VinylColor } from './vinylcolor.ts';
 import { Vocoder } from './vocoder.ts';
 import { ConsoleWarmth } from './warmth.ts';
+import { LevelWrecker } from './wrecker.ts';
 
 export interface Host {
   sr: number;
@@ -976,6 +979,8 @@ export function createEffect(type: string, host: Host): Effect | null {
       return new Clipper(host);
     case 'punchcomp':
       return new PunchCompressor(host);
+    case 'wrecker':
+      return new LevelWrecker(host);
     case 'colorbox':
       return new ColorBox(host);
     // (Console Warmth: never inserted by anyone, put on each strip that takes it by the graph)
@@ -1029,6 +1034,8 @@ export function createEffect(type: string, host: Host): Effect | null {
       return new Flanger(host);
     case 'autofilter':
       return new AutoFilter(host);
+    case 'orbit':
+      return new OrbitFilter(host);
     case 'vocoder':
       return new Vocoder(host);
     case 'amp':
@@ -1043,6 +1050,8 @@ export function createEffect(type: string, host: Host): Effect | null {
       return new Tuner(host);
     case 'analyzer':
       return new Analyzer(host);
+    case 'hearth':
+      return new Hearth(host);
     default:
       return null;
   }

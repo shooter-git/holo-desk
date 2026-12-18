@@ -31,6 +31,7 @@ export * from './fm.ts';
 export * from './fm6.ts';
 export { followerGain } from './fx.ts';
 export * from './glass.ts';
+export { HEARTH_LATENCY, HEARTH_SWEET, Hearth, hearthDriveDb, hearthMatch } from './hearth.ts';
 export * from './hosted.ts';
 export { IMAGER_BANDS } from './imager.ts';
 export * from './keys.ts';
@@ -62,6 +63,7 @@ export * from './notes/curve.ts';
 export * from './notes/index.ts';
 export * from './notes/patch.ts';
 export * from './notes/plan.ts';
+export * from './orbit.ts';
 export * from './organ.ts';
 export * from './parts.ts';
 export { PASSIVE_FREQS, passiveCurve } from './passiveeq.ts';
@@ -124,3 +126,12 @@ export {
 } from './warmth.ts';
 export * from './wav.ts';
 export * from './wind.ts';
+export {
+  WRECKER_TARGET,
+  WRECKER_TRAIL,
+  WRECKER_TRAIL_AT,
+  WRECKER_TRAIL_MS,
+  wreckerFirmness,
+  wreckerGain,
+  wreckerShape,
+} from './wrecker.ts';

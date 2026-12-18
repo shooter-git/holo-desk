@@ -80,6 +80,7 @@ const SLOT_NAMES: Record<string, string> = {
   multiband: 'Multiband',
   transient: 'Transient',
   autofilter: 'Filter',
+  orbit: 'Orbit',
   pitchshift: 'Shifter',
   chord: 'Chord',
   repeat: 'Repeat',

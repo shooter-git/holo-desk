@@ -62,6 +62,7 @@ export * from './notes/curve.ts';
 export * from './notes/index.ts';
 export * from './notes/patch.ts';
 export * from './notes/plan.ts';
+export * from './orbit.ts';
 export * from './organ.ts';
 export * from './parts.ts';
 export { PASSIVE_FREQS, passiveCurve } from './passiveeq.ts';

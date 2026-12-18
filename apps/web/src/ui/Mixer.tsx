@@ -2105,6 +2105,7 @@ const WINDOW_WIDTHS: Record<string, number> = {
   dyneq: 680,
   analyzer: 720,
   autofilter: 600,
+  orbit: 780,
   vocoder: 560,
   amp: 600,
   tapecolor: 600,

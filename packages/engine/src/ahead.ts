@@ -456,6 +456,8 @@ const EFFECT_COSTS: Record<string, number> = {
   colorbox: 0.02,
   // (Console Warmth, on each strip that takes it)
   warmth: 0.012,
+  // (Kiln runs its curve at eight times the rate)
+  kiln: 0.04,
   hearth: 0.012,
 };
 

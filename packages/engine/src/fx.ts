@@ -23,6 +23,7 @@ import { Geode } from './geode.ts';
 import { Hearth } from './hearth.ts';
 import { type HostedBridge, HostedEffect } from './hosted.ts';
 import { Imager } from './imager.ts';
+import { Kiln } from './kiln.ts';
 import { Analyzer, Tuner } from './meters.ts';
 import { Lofi, Phaser, RotarySpeaker, Tremolo } from './modfx.ts';
 import { OrbitFilter } from './orbit.ts';
@@ -1053,6 +1054,8 @@ export function createEffect(type: string, host: Host): Effect | null {
       return new Tuner(host);
     case 'analyzer':
       return new Analyzer(host);
+    case 'kiln':
+      return new Kiln(host);
     case 'hearth':
       return new Hearth(host);
     default:

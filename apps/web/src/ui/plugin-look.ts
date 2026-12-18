@@ -193,6 +193,8 @@ const DESIGNS: Record<string, Design> = {
   repeat: { skin: 'studio', plate: '#d0d1d3', lamp: '#2a6fd0', dark: true },
   // ---- Console Warmth's window ----
   warmth: { skin: 'plate', plate: '#262220', lamp: AMBER, art: 'valve' },
+  // ---- Kiln: its face draws its own material, by style ----
+  kiln: { skin: 'plate', plate: '#1e1a17', lamp: '#ff8a3d' },
 };
 
 const KNOBS: Record<Skin, KnobStyle> = {

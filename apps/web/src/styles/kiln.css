@@ -1,0 +1,224 @@
+/* Kiln: a faceplate whose material is the style's (set as --kiln-plate, --kiln-ink, --kiln-trim) */
+
+.kiln-face {
+  --kiln-plate: #d8ccb1;
+  --kiln-ink: #3b2a1a;
+  --kiln-trim: #a8823c;
+  margin: 10px 12px 6px;
+  padding: 14px 14px 10px;
+  border-radius: 14px;
+  color: var(--kiln-ink);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(0, 0, 0, 0.12)), var(--kiln-plate);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.25),
+    0 0 0 1px color-mix(in srgb, var(--kiln-trim) 55%, transparent);
+  transition: background-color 0.25s ease;
+}
+
+/* each material's own surface */
+.kiln-face.kiln-s1 {
+  background:
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.035) 0 1px, rgba(0, 0, 0, 0.03) 1px 2px),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(0, 0, 0, 0.18)), var(--kiln-plate);
+}
+
+.kiln-face.kiln-s2 {
+  background:
+    radial-gradient(circle at 20% 30%, rgba(255, 255, 255, 0.05) 0 2px, transparent 3px) 0 0 / 9px 9px,
+    radial-gradient(circle at 70% 60%, rgba(0, 0, 0, 0.12) 0 2px, transparent 3px) 0 0 / 11px 11px,
+    linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0.2)),
+    var(--kiln-plate);
+}
+
+.kiln-face.kiln-s3 {
+  background:
+    linear-gradient(120deg, rgba(255, 196, 120, 0.12), transparent 40%, rgba(255, 196, 120, 0.06)),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.1), rgba(0, 0, 0, 0.35)), var(--kiln-plate);
+}
+
+.kiln-face.kiln-s4 {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0) 30%), var(--kiln-plate);
+}
+
+.kiln-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.kiln-logo {
+  font-weight: 800;
+  font-size: 20px;
+  letter-spacing: 0.32em;
+  text-transform: uppercase;
+  color: var(--kiln-ink);
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+.kiln-styles {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.kiln-style {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid color-mix(in srgb, var(--kiln-ink) 25%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--kiln-ink) 6%, transparent);
+  color: var(--kiln-ink);
+  font:
+    600 11px / 1 Inter Variable,
+    system-ui,
+    sans-serif;
+  cursor: pointer;
+}
+
+.kiln-style i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--swatch);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--kiln-ink) 40%, transparent);
+}
+
+.kiln-style.on {
+  background: var(--kiln-trim);
+  border-color: var(--kiln-trim);
+  color: #fff;
+  box-shadow: 0 0 10px color-mix(in srgb, var(--kiln-trim) 60%, transparent);
+}
+
+.kiln-style:focus-visible,
+.kiln-punish:focus-visible,
+.kiln-fold:focus-visible {
+  outline: 2px solid var(--kiln-trim);
+  outline-offset: 2px;
+}
+
+.kiln-port {
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow:
+    inset 0 2px 6px rgba(0, 0, 0, 0.6),
+    0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+.kiln-knobs {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-around;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 4px 2px;
+}
+
+.kiln-knob {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.kiln-face .label,
+.kiln-face .knob-label {
+  color: var(--kiln-ink);
+}
+
+.kiln-switches {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.kiln-punish {
+  padding: 6px 14px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--kiln-ink) 35%, transparent);
+  background: color-mix(in srgb, var(--kiln-ink) 10%, transparent);
+  color: var(--kiln-ink);
+  font:
+    700 11px / 1 Inter Variable,
+    system-ui,
+    sans-serif;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.kiln-punish.on {
+  background: #d8321f;
+  border-color: #ff6a4a;
+  color: #fff;
+  box-shadow:
+    0 0 12px rgba(255, 80, 40, 0.7),
+    inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+.kiln-fold {
+  display: block;
+  margin: 6px auto 0;
+  padding: 3px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--kiln-ink);
+  opacity: 0.75;
+  font:
+    600 11px / 1.4 Inter Variable,
+    system-ui,
+    sans-serif;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.kiln-fold:hover,
+.kiln-fold.open {
+  opacity: 1;
+}
+
+.kiln-deep {
+  display: flex;
+  justify-content: center;
+  gap: 18px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+  padding: 10px 8px 4px;
+  border-top: 1px solid color-mix(in srgb, var(--kiln-ink) 20%, transparent);
+}
+
+.kiln-group {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  padding: 6px 12px 4px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--kiln-ink) 6%, transparent);
+}
+
+.kiln-group-name {
+  align-self: center;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  font:
+    700 10px / 1 Inter Variable,
+    system-ui,
+    sans-serif;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  opacity: 0.7;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kiln-face {
+    transition: none;
+  }
+}

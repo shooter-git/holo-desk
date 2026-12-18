@@ -2120,6 +2120,7 @@ const WINDOW_WIDTHS: Record<string, number> = {
   tuner: 420,
   chord: 760,
   pitchshift: 520,
+  kiln: 660,
   geode: 660,
 };
 

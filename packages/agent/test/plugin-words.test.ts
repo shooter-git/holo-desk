@@ -1,7 +1,8 @@
 /**
  * What the agent is told about plugins, kept true to them: every plugin that takes a side chain named
  * wherever the model reads which can, "readings" not taken for no sound, a window's own controls not
- * taken for an exact sound's, and a Precision EQ's bands that are off said in a word.
+ * taken for an exact sound's, a Precision EQ's bands that are off said in a word, and every plugin in
+ * the reference a terminal agent reads.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -27,6 +28,12 @@ describe('what the agent is told about plugins', () => {
       const word = p.name.replace(/ (Compressor|EQ|Gate)$/, '');
       expect(agent, `AGENT.md: ${p.name}`).toContain(word);
     }
+  });
+
+  it('describes every plugin in the reference a terminal agent reads', () => {
+    const reference = readFileSync(join(repo, 'skills/holo/reference.md'), 'utf8');
+    const missing = PLUGINS.filter((p) => !reference.includes(`\`${p.type}\``)).map((p) => `${p.type} (${p.name})`);
+    expect(missing, 'plugins skills/holo/reference.md leaves out').toEqual([]);
   });
 
   it('says plugins with readings change their sound, all but the Tuner and the Analyzer', async () => {

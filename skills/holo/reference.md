@@ -144,6 +144,9 @@ listens to, `dynamics`, `curve`, `mix` 0 the recording … 50 both … 100 the k
 (Dynamic EQ: four bands, each a gain that's always there and a `rg` Dynamic gain that comes in over
 its `th` threshold), `multiband` (four bands, each a compressor), `deesser`, `transient` (Transient
 Shaper: `attack` and `sustain` −100…100 %), `flanger`, `autofilter` (a resonant filter moved by an
+LFO and an envelope), `vocoder`, `amp` (`model` 0 clean, 1 crunch, 2 lead, 3 bass; `cabinet` 0 off …
+4), `pitchshift` (`semitones`, `cents`, `spread`), `geode` (Geode: a granular pitch echo, each repeat
+shifted again; `pitch`, `splice`, `delay`, `recycle`, `reverse`, `mix`), `gain`, and two that only show readings in their
 LFO and an envelope), `orbit` (Orbit Filter: a ladder, state-variable or Sallen-Key filter, one or
 two, moved by an LFO, a rhythm of steps `s1`…`s16` 0–100 % and the envelope), `vocoder`, `amp` (`model` 0 clean, 1 crunch, 2 lead, 3 bass; `cabinet` 0 off …
 4), `pitchshift` (`semitones`, `cents`, `spread`), `gain`, and two that only show readings in their

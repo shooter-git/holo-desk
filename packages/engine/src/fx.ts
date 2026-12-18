@@ -18,6 +18,7 @@ import { Biquad, dbToGain } from './dsp.ts';
 import { DualDelay } from './dualdelay.ts';
 import { EnvelopeReverb } from './envreverb.ts';
 import { ExpanderGate } from './expander.ts';
+import { Geode } from './geode.ts';
 import { Hearth } from './hearth.ts';
 import { type HostedBridge, HostedEffect } from './hosted.ts';
 import { Imager } from './imager.ts';
@@ -1041,6 +1042,8 @@ export function createEffect(type: string, host: Host): Effect | null {
       return new Amp(host);
     case 'pitchshift':
       return new PitchShifter(host);
+    case 'geode':
+      return new Geode(host);
     case 'gain':
       return new Gain(host);
     case 'tuner':

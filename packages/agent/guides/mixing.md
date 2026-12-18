@@ -164,7 +164,17 @@ tracks take, or alone with `warmth_tracks` "off".
 
 Which: Saturation or Tape Warmth for quick warmth; Tape Color (`tapecolor`) for tape's rounding, more
 the harder it's hit (`tapecolor.drive`, `tapecolor.amount`); Vinyl Color (`vinylcolor`) for a fuller low
-middle and softer highs; the Amp for grit.
+middle and softer highs; the Amp for grit. For more color than that: Hearth (`hearth`) thickens a
+voice, bass or drum bus like a valve mixer-preamp (`hearth.drive` 4–6 warm, 8+ crunch; Auto Gain keeps
+the level); Kiln (`kiln`) goes from warmth to fuzz in five styles (`kiln.style` Tape and Preamp round,
+Console firmer, Triode blooms, Pentode bites; `kiln.drive` with `kiln.mix` 30–60 % for parallel grit,
+`kiln.thump` for a kick's low end); Level Wrecker (`wrecker`) slams every hit and pulls rooms and tails way
+up: on drum rooms, or parallel on a drum bus (`wrecker.mode` 1, `wrecker.mix` 20–40 %).
+
+Orbit Filter (`orbit`) moves a resonant filter in time: an LFO or a step rhythm (`orbit.motion`) for
+gates, chops and dub sweeps on synths, pads and drum loops; the envelope (`orbit.envAmount`) for an
+auto-wah on guitar, clavinet or bass. Two filters (`orbit.mode` 1 or 2, `orbit.mod2` negative) talk
+like vowels.
 
 The Curve Shaper (`shaper`) bends a static curve: `shaper.detail` lifts quiet detail (like parallel
 compression without its pumping), `shaper.peaks` with `shaper.hardness` rounds the loudest peaks
@@ -218,6 +228,11 @@ Delay:
 - Filter the repeats (`delay.lowcut`, `delay.highcut`) so they sit behind the dry sound, and duck a
   vocal delay under the voice with a compressor on the delay bus side-chained to the voice.
 - An echo on the last word of a phrase (send automation) adds space without clutter.
+- For an echo with character, Echo Loom (`echoloom`): tape (`echoloom.style` 0, 7), the multi-head
+  gallop of Space Heads (1), dark Bucket Brigade (4) or Dub Space (8) with `echoloom.feedback` 60–90 %
+  for dub throws; the repeats darken and wobble like the machine's. Geode (`geode`) makes echoes that
+  climb or fall in pitch (`geode.pitch` 12 or −12, `geode.reverse` for a backward bloom): on a send,
+  under pads and leads, for shimmer and cascades.
 
 Check it: `measure` `depth` lists the tracks from front to back by what their sends add against their
 dry sound, with their top end and attacks, and each reverb's decay and pre-delay and each delay's echoes

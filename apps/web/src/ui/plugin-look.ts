@@ -123,6 +123,7 @@ const DESIGNS: Record<string, Design> = {
     },
   },
   clipper: { skin: 'studio', plate: '#2a2a2d', lamp: '#ff6a3d' },
+  wrecker: { skin: 'studio', plate: '#1f1415', lamp: '#ff6a3d', alt: '#ffb877' },
   limiter: { skin: 'studio', plate: '#c7c9cc', lamp: '#e2701f', dark: true },
   multiband: { skin: 'studio', plate: '#26282c', lamp: '#e9b062' },
   deesser: {
@@ -167,6 +168,7 @@ const DESIGNS: Record<string, Design> = {
   flanger: { skin: 'rack', plate: '#1a1b1d', lamp: '#7fb3ff' },
   // ---- filters ----
   autofilter: { skin: 'studio', plate: '#2c2e31', lamp: '#9fd36b' },
+  orbit: { skin: 'studio', plate: '#1f1d29', lamp: '#ffae5e', alt: '#7fd6ff' },
   vocoder: { skin: 'rack', plate: '#151417', lamp: '#ff8c42' },
   // ---- image ----
   width: { skin: 'studio', plate: '#c5c8cb', lamp: '#2f6fc0', dark: true },

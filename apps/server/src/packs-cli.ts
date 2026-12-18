@@ -34,6 +34,9 @@
  *                                those whose samples are here, or only renamed (moved to their new names);
  *                                any other says why, and waits for an install
  *   remove ID                    uninstall a pack
+ *   check [ids…]                 play every installed instrument, palette sound and impulse response
+ *                                as an agent plays them (its own tools, then the engine), and say which
+ *                                make no sound, a bad number or a clipping level (reads only)
  *   lock [REF] [--check]         pin the packs repository (github.com/shooter-git/holo-packs) at REF, main
  *                                by default: every pack's map fetched and hashed into packs.lock.json.
  *                                --check fetches the locked maps instead, and checks each against the lock
@@ -259,6 +262,16 @@ async function main(): Promise<void> {
       console.log(
         `No HO[LO] answered on port ${config.port}: one running elsewhere reads the new maps when it next starts (until then the old names still answer).`,
       );
+    return;
+  }
+  if (command === 'check') {
+    const { checkPacks } = await import('./pack-check.ts');
+    const results = await checkPacks(config.dataDir, rest, (line) => console.log(line));
+    const failed = results.filter((r) => r.problems.length);
+    const played = results.reduce((n, r) => n + r.played, 0);
+    if (!results.length) console.log('No pack installed to check.');
+    else console.log(`\n${played} played in ${results.length} pack(s); ${failed.length} with a problem`);
+    if (failed.length) process.exitCode = 1;
     return;
   }
   if (command === 'remove') {

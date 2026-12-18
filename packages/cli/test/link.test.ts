@@ -19,7 +19,7 @@ import { createServer } from 'node:http';
 import { hostname, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { encodeWav } from '@holo/engine';
-import { CODE_PATHS, engineSource, readManifest, sha256 } from '@holo/music';
+import { CODE_PATHS, engineSource, readManifest, sha256, writeManifest } from '@holo/music';
 import { newAudioTrack, newRegion, PPQ, type Project } from '@holo/session';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { init, studioRef } from '../src/experience.ts';
@@ -181,6 +181,26 @@ describe('holo link', () => {
       expect.objectContaining({ id: creationId, on: 'work-laptop', connected: true, layout: 'private' }),
       expect.objectContaining({ id: openId, on: 'work-laptop', connected: true, layout: 'public' }),
     ]);
+  }, 60_000);
+
+  it('offers the experience again when its manifest changes, not only its songs (a new engine, a new title)', async () => {
+    const before = readManifest(harbour);
+    const engine = before.engine;
+    if (!engine) throw new Error('no engine');
+    type Listed = { id: string; title: string; engine: { label: string } | null };
+    const listed = async () => (await api<Listed[]>('GET', '/api/creations')).body.find((c) => c.id === creationId);
+    // as `holo update-engine` leaves it: another engine pinned, and no song touched
+    writeManifest(harbour, { ...before, title: 'Harbour Lights', engine: { ...engine, version: '99.0.0' } });
+    try {
+      const seen = await until(async () => {
+        const c = await listed();
+        return c?.engine?.label.startsWith('99.0.0+') && c.title === 'Harbour Lights' ? c : undefined;
+      }, 'the new engine and title in the studio');
+      expect(seen.engine?.label).toMatch(/^99\.0\.0\+/);
+    } finally {
+      writeManifest(harbour, before);
+    }
+    await until(async () => ((await listed())?.title === before.title ? true : undefined), 'the title back');
   }, 60_000);
 
   it('writes a public experience’s song into its sessions folder, as the studio would on its own disk', async () => {

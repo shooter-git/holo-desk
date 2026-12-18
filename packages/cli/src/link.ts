@@ -85,6 +85,13 @@ function pieceOf(sessions: string, f: string) {
   };
 }
 
+/**
+ * What an offer is told apart by: all of it, so a change to anything the studio is offered (a piece,
+ * or the creation's own manifest: its engine after `holo update-engine`, its title, its layout) is
+ * offered again, and whatever offerOf comes to offer later is covered without a change here.
+ */
+export const offerSign = (offer: readonly ReturnType<typeof offerOf>[]): string => JSON.stringify(offer);
+
 /** What the link offers of a creation: its id, name, title, layout, pinned engine and pieces. */
 export function offerOf(found: Found) {
   const exp = openExperience(found.root);
@@ -274,7 +281,7 @@ export async function startLink(o: LinkOptions): Promise<LinkHandle> {
   const offerAgain = (force = false) => {
     try {
       const now = offer();
-      const sign = JSON.stringify(now.map((c) => [c.id, c.pieces.map((p) => [p.piece, p.sha])]));
+      const sign = offerSign(now);
       if (!force && sign === looked) return;
       looked = sign;
       send({ type: 'offer', creations: now });
@@ -294,7 +301,7 @@ export async function startLink(o: LinkOptions): Promise<LinkHandle> {
     ws = socket;
     socket.onopen = () => {
       const now = offer();
-      looked = JSON.stringify(now.map((c) => [c.id, c.pieces.map((p) => [p.piece, p.sha])]));
+      looked = offerSign(now);
       // (`caps`: what it does besides writing songs, so the studio never hands it a job it doesn't know)
       socket.send(
         JSON.stringify({ type: 'hello', role: 'link', name, token, creations: now, caps: { musicRemove: true } }),

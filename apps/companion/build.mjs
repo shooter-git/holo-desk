@@ -439,8 +439,9 @@ async function nameForWindows(exe) {
 }
 
 /**
- * HO[LO] Engine's icon (apps/companion/assets/holo-engine.ico, from tools/icons/engine.svg) in a program's
- * resources: in place of the one it has, else as icon 1 (what the plugin helper's windows load).
+ * HO[LO] Engine's icon (apps/companion/assets/holo-engine.ico: tools/icons.mjs's studio frame in gold and
+ * orange) in a program's resources: in place of the one it has, else as icon 1 (what the plugin helper's
+ * windows load).
  */
 async function withIcon(res) {
   const { Data, Resource } = await import('resedit');

@@ -291,8 +291,9 @@ step. That isn't an agent route.
   the vendor's curl command, or its wget one on a computer with wget but no curl
   ([Install](agent-harnesses.md#install)).
 - `update` is looked up at most every 6 hours, and never installed unasked. Claude Code's is read from
-  its `stable` channel (npm's `stable` tag for an npm install, `downloads.claude.ai/claude-code-releases/stable`
-  for the native one), so Update never offers a version `claude update` won't install. Codex's is
+  the channel its install follows, `latest` or `stable` (npm's tag for an npm install,
+  `downloads.claude.ai/claude-code-releases/<channel>` for the native one), so Update offers what
+  `claude update` installs. Codex's is
   npm's `latest`; Cursor's is what `cursor-agent about` says; Antigravity's is the manifest its installer
   reads.
 - `modelEfforts` gives each model's efforts when the models don't all take the same (Antigravity, Codex):

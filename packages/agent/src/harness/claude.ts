@@ -8,6 +8,7 @@
  * Tripwire: the run stops unless `init` lists only HO[LO]'s tools and HO[LO]'s server, connected; and
  * on any other tool used or any permission refused.
  */
+import { readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   checkUsage,
@@ -545,6 +546,48 @@ export function claudeEfforts(help: string): string[] {
   return efforts.length ? efforts : [...CLAUDE_EFFORTS];
 }
 
+export type ClaudeChannel = 'latest' | 'stable';
+
+/** The organization's settings file, which wins over the user's own. */
+const MANAGED: Partial<Record<NodeJS.Platform, string>> = {
+  darwin: '/Library/Application Support/ClaudeCode/managed-settings.json',
+  win32: 'C:\\Program Files\\ClaudeCode\\managed-settings.json',
+};
+
+/** The settings files that may name the release channel, the one that wins first. */
+export function claudeSettingsFiles(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string[] {
+  const own = env.CLAUDE_CONFIG_DIR?.trim() || join(home(env), '.claude');
+  return [MANAGED[platform] ?? '/etc/claude-code/managed-settings.json', join(own, 'settings.json')];
+}
+
+/**
+ * The release channel an install follows, so Update offers what `claude update` installs. A package
+ * manager's own channel isn't in the settings: Homebrew's is its cask's name, and one that can't be told
+ * (apt, dnf, apk, WinGet) is taken as `stable`, which either channel can reach. Any other install follows
+ * `autoUpdatesChannel`, `latest` when it's unset (https://code.claude.com/docs/en/setup).
+ */
+export function claudeChannel(path: string, files: readonly string[]): ClaudeChannel {
+  let real = path;
+  try {
+    real = realpathSync(path);
+  } catch {
+    // as given
+  }
+  const cask = /[\\/]Caskroom[\\/]([^\\/]+)/.exec(real)?.[1];
+  if (cask) return cask.endsWith('@latest') ? 'latest' : 'stable';
+  if (/^\/usr\/bin\/|[\\/]WinGet[\\/]/i.test(real)) return 'stable';
+  for (const file of files) {
+    try {
+      const channel = (JSON.parse(readFileSync(file, 'utf8')) as { autoUpdatesChannel?: unknown } | null)
+        ?.autoUpdatesChannel;
+      if (channel === 'latest' || channel === 'stable') return channel;
+    } catch {
+      // none there, or not readable: the next one says
+    }
+  }
+  return 'latest';
+}
+
 export function claudeSpec(): Spec {
   // sealed(), models() and efforts() all read --help: once per version (a new version is read at once)
   let help: { version: string | null; text: Promise<string> } | null = null;
@@ -722,17 +765,19 @@ export function claudeSpec(): Spec {
     // and each run's `init` says what its alias stood for
     mustChoose: true,
     async latest(ctx) {
-      // an npm install updates from npm; the native one from Anthropic's release channels. The stable
-      // channel is the one read: an install on either channel can reach what it names, so Update never
-      // offers a version `claude update` won't install (one on `latest` updates itself sooner anyway)
+      // an npm install updates from npm; the native one from Anthropic's release channels. The channel
+      // read is the one the install follows: a new model often needs a version `stable` doesn't have yet
+      const channel = claudeChannel(ctx.bin.path, claudeSettingsFiles(ctx.env, ctx.platform));
       const npm = ctx.bin.path.includes('node_modules') || ctx.bin.prefix.some((p) => p.includes('node_modules'));
       if (npm) {
-        const d = JSON.parse(await ctx.fetchText('https://registry.npmjs.org/@anthropic-ai/claude-code/stable')) as {
+        const d = JSON.parse(
+          await ctx.fetchText(`https://registry.npmjs.org/@anthropic-ai/claude-code/${channel}`),
+        ) as {
           version?: string;
         };
         return d.version ? { latest: d.version } : null;
       }
-      const text = (await ctx.fetchText('https://downloads.claude.ai/claude-code-releases/stable')).trim();
+      const text = (await ctx.fetchText(`https://downloads.claude.ai/claude-code-releases/${channel}`)).trim();
       return /^\d+\.\d+\.\d+[\w.-]*$/.test(text) ? { latest: text } : null;
     },
     login: {

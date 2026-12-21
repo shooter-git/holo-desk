@@ -2682,7 +2682,9 @@ async function mergeNotesFile(file: File, tick?: number): Promise<void> {
     toast(err instanceof Error ? err.message : String(err), 'error');
   }
 }
-export const isAudioFile = (f: File) => AUDIO_FILE.test(f.name) || f.type.startsWith('audio/');
+// (a browser calls a MIDI file audio/midi: it's notes, not a recording)
+export const isAudioFile = (f: File) =>
+  !NOTES_FILE.test(f.name) && (AUDIO_FILE.test(f.name) || f.type.startsWith('audio/'));
 
 /**
  * Audio files into the song (dropped or chosen): each becomes a region at the tick, the first on the

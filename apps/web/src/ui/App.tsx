@@ -706,7 +706,7 @@ function PhoneLayout({ layout, inert }: { layout: Layout; inert: boolean }) {
         <Tray layout={layout} />
         <div className="phone-transport">
           <TransportButtons minimal />
-          <Lcd compact />
+          <Lcd compact steady={false} />
         </div>
         <TabBar />
       </div>

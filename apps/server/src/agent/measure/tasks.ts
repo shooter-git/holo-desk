@@ -13,6 +13,7 @@
  * Designer's response) is silent in the studio, so it's silent in the measurement too, and the
  * answer says so (`unplayable`).
  */
+import type { TempoReading } from '@holo/agent/edits';
 import { type TakeQuality, takeQuality } from '@holo/agent/speech';
 import {
   buildSampler,
@@ -78,6 +79,7 @@ import { fitMatch, type MatchBand, matchParams } from './analysis/match.ts';
 import { balanceDiff, rangeDiffs } from './analysis/reference.ts';
 import { findResonances, type Resonance } from './analysis/resonance.ts';
 import { measureStereo, type StereoReport } from './analysis/stereo.ts';
+import { readTempoKey } from './analysis/tempo-key.ts';
 import {
   type EditClick,
   findNotes,
@@ -148,6 +150,9 @@ export type ChildInput =
    */
   | { kind: 'melody'; name: string; path: string }
   | { kind: 'melody'; name: string; dataDir: string; project: string; file: string }
+  /** A recording's tempo, bars and key, to match a song to: an attachment's or a sent file's, or a song's own. */
+  | { kind: 'tempo'; name: string; beats?: number; path: string }
+  | { kind: 'tempo'; name: string; beats?: number; dataDir: string; project: string; file: string }
   /** A voice request's take (`path`): where its melodies are by pitch, and the speech between them. */
   | { kind: 'voice'; name: string; path: string }
   /** Where each track sits front to back: dry against what its sends add, and the spaces they reach. */
@@ -379,6 +384,12 @@ export interface MelodyResult {
   quality: TakeQuality;
 }
 
+/** What a recording says of its tempo, bars, key and tuning (analysis/tempo-key.ts). */
+export interface TempoResult extends TempoReading {
+  kind: 'tempo';
+  name: string;
+}
+
 /** A voice request's take, by pitch: its melodies, the stretches of speech between, and its notes. */
 export interface VoiceResult {
   kind: 'voice';
@@ -445,6 +456,7 @@ export type MeasureResult =
   | PluginResult
   | NotesResult
   | MelodyResult
+  | TempoResult
   | VoiceResult
   | DepthResult;
 
@@ -1610,6 +1622,18 @@ async function melody(input: Extract<ChildInput, { kind: 'melody' }>, progress: 
   return { kind: 'melody', name: input.name, ...sungNotes(d.channels, d.rate) };
 }
 
+async function tempo(input: Extract<ChildInput, { kind: 'tempo' }>, progress: Progress): Promise<TempoResult> {
+  progress(0.05, `Reading ${input.name}`);
+  let d: Decoded | null;
+  if ('path' in input) d = decodeFile(input.path);
+  else d = measureSource(input.dataDir, input.project).decodeAudio(input.file);
+  if (!d) throw new Error(`The recording ${input.name} is missing`);
+  const read = readTempoKey(d.channels, d.rate, input.beats, (f) =>
+    progress(0.15 + 0.85 * f, `Listening for the beat and the key of ${input.name}`),
+  );
+  return { kind: 'tempo', name: input.name, ...read };
+}
+
 async function voice(input: Extract<ChildInput, { kind: 'voice' }>, progress: Progress): Promise<VoiceResult> {
   progress(0.05, `Reading ${input.name}`);
   const d = decodeFile(input.path);
@@ -1647,6 +1671,8 @@ export async function runTask(input: ChildInput, progress: Progress): Promise<Me
       return notes(input, progress);
     case 'melody':
       return melody(input, progress);
+    case 'tempo':
+      return tempo(input, progress);
     case 'voice':
       return voice(input, progress);
     case 'depth':

@@ -60,7 +60,8 @@ export type Dialog =
   | 'about'
   | 'remote'
   | 'stems'
-  | 'transpose';
+  | 'transpose'
+  | 'match';
 /** Settings' tabs. */
 /**
  * Settings' pages. A phone lists them all and opens one at a time; a wider screen has a tab for each
@@ -87,6 +88,8 @@ export interface Toast {
 }
 
 export interface AppState {
+  /** The recording (a region's id) the match dialog is about, while it's open. */
+  matchRegion: string | null;
   project: Project | null;
   /** The revision the server has: saves are based on it (undo never rewinds it). */
   serverRevision: number;
@@ -390,6 +393,7 @@ const initial: AppState = {
   inspector: true,
   library: false,
   dialog: null,
+  matchRegion: null,
   settingsTab: 'general',
   settingsList: true,
   plugin: null,

@@ -24,6 +24,9 @@ import {
   trimMidiStart,
   trimStart,
 } from '@holo/session';
+import type { TempoMeasure } from '../api.ts';
+import type { Args } from '../args.ts';
+import { linesUpClearly, matchRecording, oneTempo, readingWords } from '../edits/match-recording.ts';
 import { notesIntoKey } from '../edits/pitch.ts';
 import { swings, swungAt } from '../edits/timing.ts';
 import {
@@ -37,6 +40,7 @@ import {
   type Tool,
   type ToolContext,
   ToolError,
+  type ToolResult,
   trackRef,
   UNITS,
   unitTicks,
@@ -67,7 +71,7 @@ const regionLine = (project: Project, f: Found): string => {
 };
 
 /** Every region the arguments name: by id, by name (on the track, if one is given), or "selected". */
-async function regionsRef(
+export async function regionsRef(
   ctx: ToolContext,
   project: Project,
   ref: string | undefined,
@@ -190,6 +194,86 @@ function rewrite(track: Track, was: Region, next: Region): Op[] {
   return ops;
 }
 
+/** The region of a recording asked about: by name, id or "selected", a track's only one, or the song's only one. */
+export async function recordingRef(
+  ctx: ToolContext,
+  song: Project,
+  region: string | undefined,
+  track: string | undefined,
+): Promise<{ track: Track; region: Region }> {
+  if (!region && !track) {
+    const all = song.tracks.flatMap((t) => t.regions.filter((r) => r.audio).map((r) => ({ track: t, region: r })));
+    if (all.length === 1) return all[0] as { track: Track; region: Region };
+    throw new ToolError(
+      all.length ? 'Say which recording: its "region", or its "track"' : 'The song has no recordings to read',
+    );
+  }
+  const found = (await regionsRef(ctx, song, region, track)).filter((f) => f.region.audio);
+  if (found.length !== 1)
+    throw new ToolError(
+      found.length ? 'One recording at a time: say which "region"' : 'That is notes, not a recording',
+    );
+  return found[0] as { track: Track; region: Region };
+}
+
+/** A recording read for its tempo, bars and key (measure "tempo"), or why to call again. */
+export async function readRecording(
+  ctx: ToolContext,
+  track: string,
+  region: string,
+): Promise<{ reading: TempoMeasure } | { pending: string }> {
+  const a = await ctx.api.measure({ what: 'tempo', track, region });
+  if (!a.done)
+    return {
+      pending: `Still reading the recording: ${Math.round(a.progress * 100)}% done${a.eta ? `, about ${a.eta} s left` : ''}. Call again with the same arguments for the rest (each call waits up to 40 s).`,
+    };
+  if (a.result.kind !== 'tempo') throw new ToolError('HO[LO] answered with something other than the recording’s tempo');
+  return { reading: a.result };
+}
+
+/**
+ * match: the song set to a recording's tempo and key, its bars lined up (edits/match-recording.ts). What
+ * isn't said comes from the reading: its tempo when it's steady, its key when that's clear.
+ */
+async function matchAction(ctx: ToolContext, project: Project, args: Args): Promise<ToolResult> {
+  const { track, region } = await recordingRef(ctx, project, str(args, 'region')?.trim(), str(args, 'track'));
+  const read = await readRecording(ctx, track.id, region.id);
+  if ('pending' in read) return { text: read.pending };
+  const r = read.reading;
+  const saidBpm = num(args, 'bpm');
+  const saidKey = str(args, 'key')?.trim();
+  const keep = (v: string | undefined) => v !== undefined && /^(keep|none|)$/i.test(v);
+  const notes: string[] = [];
+  let bpm: number | null = saidBpm === 0 ? null : (saidBpm ?? null);
+  if (saidBpm === undefined && r.bpm !== null) {
+    if (!oneTempo(project)) notes.push('The song changes tempo, so its tempos stay: only the key can be matched.');
+    else if (r.steady) bpm = r.bpm;
+    else notes.push('It’s played freely, so the tempo is left: give a "bpm" to set one anyway.');
+  }
+  let key: string | null = keep(saidKey) ? null : (saidKey ?? null);
+  if (saidKey === undefined && r.key) {
+    if (r.keySure) key = r.key.text;
+    else
+      notes.push(
+        `Its key isn’t clear (${r.key.text}${r.keyRunnerUp ? ` or ${r.keyRunnerUp.text}` : ''}), so it’s left: give a "key" to set one.`,
+      );
+  }
+  const heard = `Heard: ${readingWords(r)}`;
+  let match: ReturnType<typeof matchRecording>;
+  try {
+    match = matchRecording(project, region.id, r, {
+      bpm,
+      key,
+      lineUp: bool(args, 'line_up') ?? linesUpClearly(r, bpm ?? r.bpm),
+    });
+  } catch (err) {
+    const why = err instanceof Error ? err.message : String(err);
+    throw new ToolError([/[.!?]$/.test(why) ? why : `${why}.`, ...notes, heard].join(' '));
+  }
+  await change(ctx, project, match.ops, match.label);
+  return { text: [match.said, ...notes, heard].join('\n'), progress: match.label };
+}
+
 const ACTIONS = [
   'show',
   'split',
@@ -201,6 +285,7 @@ const ACTIONS = [
   'gain',
   'fade',
   'stretch',
+  'match',
   'mute',
   'unmute',
   'rename',
@@ -246,7 +331,7 @@ export const regions: Tool = {
   name: 'regions',
   kind: 'change',
   summary:
-    'Edit regions (the blocks on the tracks), audio or MIDI. "region" is its id, its name, or "selected" (what\'s selected in the studio); with only "track", the region there ("at" for split) or its only one. Actions: show (a track\'s regions, or one in detail with its lanes); split at "at" (one position or several, e.g. "17 21 25", to chop); delete (with "confirm": true); copy or move to "at" and/or "to_track"; repeat it "times" after itself; trim its "start" and/or "end" (positions); gain "db" (audio: the region\'s gain, 0 as recorded; MIDI: scales velocities, −6 about halves them); fade "fade_in"/"fade_out" in seconds (MIDI: a velocity ramp); stretch by "ratio" (2 twice as long; audio keeps its pitch) or to an "end"; mute, unmute; rename to "name"; quantize (MIDI) to "unit" at "strength" %, its off-steps late by "swing" % (straight grids only: 1/8, 1/16…; about 67 is a triplet feel); transpose (MIDI) by "semitones"; into_key (MIDI): its notes outside the song\'s key move to the nearest note of the key (the one in force where each starts); cc (MIDI): a controller or pitch-bend "lane" ("1" mod, "7", "11" expression, "64" sustain, "pb", "at") written as "points" (position=value, replacing the lane from the first point to the last), or "clear", or shown. Examples: {"action": "split", "track": "Vocal", "at": "17"}; {"action": "fade", "region": "selected", "fade_out": 1.5}; {"action": "cc", "region": "rgn_…", "lane": "pb", "points": "9=0 9.3=4096 10=0"}. ' +
+    'Edit regions (the blocks on the tracks), audio or MIDI. "region" is its id, its name, or "selected" (what\'s selected in the studio); with only "track", the region there ("at" for split) or its only one. Actions: show (a track\'s regions, or one in detail with its lanes); split at "at" (one position or several, e.g. "17 21 25", to chop); delete (with "confirm": true); copy or move to "at" and/or "to_track"; repeat it "times" after itself; trim its "start" and/or "end" (positions); gain "db" (audio: the region\'s gain, 0 as recorded; MIDI: scales velocities, −6 about halves them); fade "fade_in"/"fade_out" in seconds (MIDI: a velocity ramp); stretch by "ratio" (2 twice as long; audio keeps its pitch) or to an "end"; match the song to a recording: its tempo ("bpm", else as read when it\'s steady; 0 leaves the song\'s), its key ("key", else as read when it\'s clear; "keep" leaves the song\'s) and the recording moved, half a bar at most, so its first full bar is on a bar line ("line_up"), all one step: recordings keep their time, notes their bars; mute, unmute; rename to "name"; quantize (MIDI) to "unit" at "strength" %, its off-steps late by "swing" % (straight grids only: 1/8, 1/16…; about 67 is a triplet feel); transpose (MIDI) by "semitones"; into_key (MIDI): its notes outside the song\'s key move to the nearest note of the key (the one in force where each starts); cc (MIDI): a controller or pitch-bend "lane" ("1" mod, "7", "11" expression, "64" sustain, "pb", "at") written as "points" (position=value, replacing the lane from the first point to the last), or "clear", or shown. Examples: {"action": "split", "track": "Vocal", "at": "17"}; {"action": "fade", "region": "selected", "fade_out": 1.5}; {"action": "cc", "region": "rgn_…", "lane": "pb", "points": "9=0 9.3=4096 10=0"}. ' +
     NOTE_ACTIONS_HELP +
     ' Examples: {"action": "articulation", "track": "Violins", "start": "9", "end": "13", "articulation": "pizz"}; {"action": "shape", "region": "selected", "shape": "slur"}.',
   args: [
@@ -291,6 +376,14 @@ export const regions: Tool = {
       max: 75,
       default: 0,
     },
+    { name: 'bpm', type: 'number', describe: "match: the song's tempo (0 leaves it)", min: 0, max: 400 },
+    {
+      name: 'key',
+      type: 'string',
+      describe: 'match: the song\'s key, e.g. "A minor" ("keep" leaves it)',
+      maxLength: 40,
+    },
+    { name: 'line_up', type: 'boolean', describe: 'match: move the recording so its bars fall on the song’s' },
     { name: 'semitones', type: 'integer', describe: 'transpose: by how many semitones', min: -48, max: 48 },
     { name: 'lane', type: 'string', describe: 'cc: a CC number, "pb" (pitch bend) or "at" (pressure)' },
     {
@@ -325,6 +418,7 @@ export const regions: Tool = {
         : undefined;
     if ((NOTE_ACTIONS as readonly string[]).includes(action))
       return noteAction(ctx, project, action as NoteAction, args);
+    if (action === 'match') return matchAction(ctx, project, args);
     if (action === 'show' && !str(args, 'region') && str(args, 'track')) {
       const track = trackRef(project, str(args, 'track'));
       if (!track.regions.length) return { text: `${track.name} has no regions.` };

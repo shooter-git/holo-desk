@@ -128,6 +128,8 @@ export interface Actions {
   stems(): void;
   /** Open Transpose song… (what it moves, leaves and warns of is shown before it's applied). */
   transposeSong(): void;
+  /** Open Match the song to this recording…, for the one selected. */
+  matchRecording(): void;
 }
 
 export interface Command {
@@ -557,6 +559,16 @@ export function commandTable(s: BarState, act: Actions): Command[] {
       also: 'change key semitones up down whole song capo singer range',
       available: (x) => x.project !== null,
       run: act.transposeSong,
+    },
+    {
+      id: 'match-recording',
+      title: 'Match the song to this recording…',
+      group: 'Edit',
+      also: 'tempo bpm key detect beat bars grid audio region',
+      available: (x) =>
+        x.selectedRegions.length === 1 &&
+        !!x.project?.tracks.some((t) => t.regions.some((r) => r.id === x.selectedRegions[0] && r.audio)),
+      run: act.matchRecording,
     },
     {
       id: 'into-key',

@@ -1084,6 +1084,24 @@ function bounceFormatsFit() {
  * (nothing past its side, no control's words cut off), with its Transpose button there to press.
  * (Self-contained: a check runs in the page by its source.)
  */
+function matchFits() {
+  const dialog = document.querySelector('.dialog.match-recording');
+  if (!dialog) return ['there’s no match dialog'];
+  const box = dialog.getBoundingClientRect();
+  const out = [];
+  for (const el of dialog.querySelectorAll('button, label, p')) {
+    const r = el.getBoundingClientRect();
+    const what = el.textContent.trim().slice(0, 40);
+    if (r.width && (r.left < box.left - 1 || r.right > box.right + 1)) out.push(`“${what}” runs past the dialog`);
+    if (el.matches('button') && el.scrollWidth > el.clientWidth + 1) out.push(`“${what}” is cut off`);
+  }
+  const words = dialog.textContent;
+  if (!/104/.test(words)) out.push(`it didn’t hear 104 BPM: “${words.slice(0, 160)}”`);
+  if (!/A minor/.test(words)) out.push('it didn’t hear A minor');
+  if (!/2\d cents sharp/.test(words)) out.push('it doesn’t say the tuning');
+  return out;
+}
+
 function transposeFits() {
   const dialog = document.querySelector('.dialog.transpose-song');
   if (!dialog) return ['there’s no Transpose song dialog'];
@@ -1897,6 +1915,7 @@ const CHECKS = {
   linkedFits,
   bounceFormatsFit,
   transposeFits,
+  matchFits,
   runsFit,
   queueFits,
   waitOffered,
@@ -3480,12 +3499,66 @@ function views(page, layout, finger) {
       else await page.keyboard.press('y');
     },
   ];
+  // Match the song to this recording…, from the commands, for a recording made here (a click at 104 with
+  // chords): what was heard, its choices and what changes, whole; closed again without matching
+  const matchDialog = [
+    'Match the song to a recording',
+    async () => {
+      const rate = 22050;
+      const n = rate * 14;
+      const pcm = Buffer.alloc(44 + n * 2);
+      pcm.write('RIFF', 0);
+      pcm.writeUInt32LE(36 + n * 2, 4);
+      pcm.write('WAVEfmt ', 8);
+      pcm.writeUInt32LE(16, 16);
+      pcm.writeUInt16LE(1, 20);
+      pcm.writeUInt16LE(1, 22);
+      pcm.writeUInt32LE(rate, 24);
+      pcm.writeUInt32LE(rate * 2, 28);
+      pcm.writeUInt16LE(2, 32);
+      pcm.writeUInt16LE(16, 34);
+      pcm.write('data', 36);
+      pcm.writeUInt32LE(n * 2, 40);
+      const beat = (rate * 60) / 104;
+      for (let i = 0; i < n; i++) {
+        const root = [57, 62, 64, 57][Math.floor(i / beat / 4) % 4];
+        let v = 0;
+        for (const s of [0, 3, 7])
+          v += 0.08 * Math.sin((2 * Math.PI * 440 * 2 ** ((root + s - 69 + 0.2) / 12) * i) / rate);
+        const since = i % beat;
+        v +=
+          0.4 * Math.exp(-since / 400) * Math.sin((since * 2 * Math.PI * (Math.floor(i / beat) % 4 ? 900 : 70)) / rate);
+        pcm.writeInt16LE(Math.round(Math.max(-1, Math.min(1, v)) * 32000), 44 + i * 2);
+      }
+      await page.evaluate(async (b64) => {
+        const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+        const files = new DataTransfer();
+        files.items.add(new File([bytes], 'A demo with a long name, take 3.wav', { type: 'audio/wav' }));
+        const area = (c) => c.getBoundingClientRect().width * c.getBoundingClientRect().height;
+        const el = [...document.querySelectorAll('.tracks canvas')].sort((a, b) => area(b) - area(a))[0];
+        const r = el.getBoundingClientRect();
+        const where = { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+        el.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: files, ...where }));
+      }, pcm.toString('base64'));
+      const offer = page.locator('.toast', { hasText: 'sounds like' });
+      await offer.waitFor({ timeout: 30_000 });
+      await press(offer.getByRole('button', { name: 'Match…' }));
+      await page.locator('.match-said').waitFor();
+    },
+    async () => {
+      await press(page.locator('.dialog.match-recording').getByRole('button', { name: 'Cancel' }));
+      await page.keyboard.press('Control+z');
+      await page.keyboard.press('Control+z');
+    },
+    ['matchFits'],
+  ];
   const dialogs = [
     trackMenu,
     duplicateMenu,
     learnMenu,
     pluginMenu,
     yourSounds,
+    matchDialog,
     ['Songs', () => press(control(page, 'Songs')), () => page.keyboard.press('Escape')],
     // a song's ⋯ menu: Rename, Artist and album, Move to the bin, its dates
     [

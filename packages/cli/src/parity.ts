@@ -41,7 +41,7 @@ export const TOOL_PARITY: Readonly<Record<string, Parity>> = {
   notes_show: { commands: ['show'] },
   notes_write: { commands: ['write'] },
   notes_clear: { commands: ['clear'] },
-  regions: { commands: ['regions', 'articulations', 'shape'] },
+  regions: { commands: ['regions', 'articulations', 'shape', 'match'] },
   steps: { commands: ['steps'] },
   stack: { commands: ['stack', 'freeze'] },
   audio_notes: { commands: ['notes'] },

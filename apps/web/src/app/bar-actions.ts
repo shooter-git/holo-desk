@@ -39,6 +39,7 @@ import { duplicate } from './duplicate.ts';
 import { freezeTracks, unfreezeTracks } from './freeze-actions.ts';
 import { toggleTyping } from './keys.ts';
 import { isPhone, layoutNow } from './layout.ts';
+import { openMatch, selectedRecording } from './match-recording.ts';
 import { isKitNow, shownNoteView } from './note-view.ts';
 import { leaveStacks, stackSelected } from './stack-actions.ts';
 import { type AppState, store } from './store.ts';
@@ -85,6 +86,10 @@ export const ACTIONS: Actions = {
   bounce: () => void bounceSong(true),
   stems: () => store.set({ dialog: 'stems' }),
   transposeSong: () => store.set({ dialog: 'transpose' }),
+  matchRecording: () => {
+    const id = selectedRecording();
+    if (id) openMatch(id);
+  },
 };
 
 /**

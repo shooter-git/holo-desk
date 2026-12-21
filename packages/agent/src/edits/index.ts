@@ -11,6 +11,7 @@ export * from './copy.ts';
 export * from './drum-hits.ts';
 export * from './fit-instruments.ts';
 export * from './freeze.ts';
+export * from './match-recording.ts';
 export * from './midi-to-notes.ts';
 export * from './note-shapes.ts';
 export * from './pitch.ts';

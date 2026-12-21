@@ -508,6 +508,31 @@ export async function toolCommand(ctx: ToolCommandContext): Promise<void> {
       return;
     }
 
+    case 'match': {
+      // the song set to a recording's tempo and key, its bars lined up: the agent's regions match
+      const how: Wording = { command: 'holo match' };
+      const usage =
+        'holo match REGION|--track T [--bpm N|--no-tempo] [--key "A minor"|--no-key] [--no-line-up|--line-up]';
+      const known = new Set(['track', 'region', 'bpm', 'key', 'no-tempo', 'no-key', 'no-line-up', 'line-up']);
+      for (const k of flags.keys()) if (!GENERAL.has(k) && !known.has(k)) throw new Error(`--${k}? ${usage}`);
+      const region = words.join(' ').trim() || flag('region');
+      const bpm = flag('bpm');
+      if (bpm !== undefined && !(Number(bpm) >= 20 && Number(bpm) <= 400)) throw new Error(`--bpm 20 to 400: ${usage}`);
+      const args: Args = {
+        action: 'match',
+        ...(region ? { region } : {}),
+        ...(flag('track') ? { track: flag('track') } : {}),
+        ...(flags.has('no-tempo') ? { bpm: 0 } : bpm !== undefined ? { bpm: Number(bpm) } : {}),
+        ...(flags.has('no-key') ? { key: 'keep' } : flag('key') ? { key: flag('key') } : {}),
+        ...(flags.has('no-line-up') ? { line_up: false } : flags.has('line-up') ? { line_up: true } : {}),
+      };
+      let r = await runTool(env, 'regions', args, how);
+      // (a long recording: asked again until it's read, a few minutes at most)
+      for (let n = 0; api.measured && !api.measured.done && n < 10; n++) r = await runTool(env, 'regions', args, how);
+      say(r);
+      return;
+    }
+
     case 'measure': {
       const how: Wording = { command: 'holo measure', positional: { field: 'what', say: 'WHAT' } };
       const args = toolArgs(toolNamed('measure') as Tool, flags, how, ['file', 'json', 'wait']);
@@ -515,7 +540,7 @@ export async function toolCommand(ctx: ToolCommandContext): Promise<void> {
       const what = words.shift();
       if (!what)
         throw new Error(
-          'holo measure take|mix|tracks|plugin|meters|file|depth|guide …: say what to measure (holo help)',
+          'holo measure take|mix|tracks|plugin|meters|file|tempo|depth|guide …: say what to measure (holo help)',
         );
       const path = flag('file') || (what === 'file' ? words.join(' ').trim() : '');
       if (path) {

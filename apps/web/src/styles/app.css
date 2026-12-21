@@ -16527,3 +16527,66 @@ html:not([data-layout="desktop"]) .scan-tools {
   color: var(--warn-text);
   font-size: 12px;
 }
+
+/* ---------- Match the song to a recording: what was heard in it, chosen from ---------- */
+
+.dialog.match-recording {
+  width: min(520px, 100%);
+}
+
+.dialog.match-recording .content {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.dialog.match-recording .content > * {
+  flex-shrink: 0;
+}
+
+.dialog.match-recording p {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.dialog.match-recording progress {
+  width: 100%;
+  margin-top: 8px;
+}
+
+.match-name {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.match-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.match-choices {
+  flex-wrap: wrap;
+  align-self: flex-start;
+  max-width: 100%;
+}
+
+.match-choices .match-sure {
+  margin-left: 6px;
+  font-size: 11px;
+  opacity: 0.75;
+}
+
+.dialog.match-recording .hint {
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.match-said {
+  padding: 9px 11px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius);
+  background: var(--bg-1);
+}

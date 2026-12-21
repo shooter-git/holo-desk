@@ -83,6 +83,7 @@ export const COMMANDS = [
   'shape',
   'notes',
   'timeline',
+  'match',
   'measure',
   'played',
   'capture',
@@ -143,6 +144,10 @@ ${noteActions('        ')}
         [--section "Bridge"] [--confirm]   (sections lists them: each from a marker to the next; --section takes one
         by name instead of --from and --to, and --at takes "before Chorus" or "after Chorus")
         whole bars across every track (delete and move need --confirm)
+  holo match REGION|--track T [--bpm N|--no-tempo] [--key "A minor"|--no-key] [--no-line-up]   the song set to
+        a recording's tempo and key, its first bar on a bar line; other recordings keep their time, notes their bars
+        (holo audio FILE --match brings one in and does it)
+  holo measure tempo [--region R|--track T|--file REC.wav]   a recording's tempo, first bar, key and tuning
   holo measure take|mix|tracks|plugin|meters|file|depth [--track T] [--region R] [--plugin P] [--from 9] [--to 17]
         [--against key|none|TRACK] [--grid 1/16] [--through effects] [--source bounce|finished] [--seconds 8]
         [--file REC.wav] [--json] [--wait SECONDS]

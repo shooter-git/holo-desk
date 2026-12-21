@@ -63,6 +63,7 @@ import { HeavySongDialog } from './HeavySong.tsx';
 import { PluginsSettings, useHosted } from './HostedPlugin.tsx';
 import { LinkedMusic } from './LinkedMusic.tsx';
 import { LookPicker } from './LookPicker.tsx';
+import { MatchRecordingDialog } from './MatchRecording.tsx';
 import { MetronomeSettings } from './Metronome.tsx';
 import { MidiControls } from './MidiControls.tsx';
 import { OtherDevices } from './OtherDevices.tsx';
@@ -1759,5 +1760,6 @@ export function Dialogs() {
   if (dialog === 'shortcuts') return <ShortcutsDialog />;
   if (dialog === 'stems') return <StemsDialog />;
   if (dialog === 'transpose') return <TransposeSongDialog />;
+  if (dialog === 'match') return <MatchRecordingDialog />;
   return null;
 }

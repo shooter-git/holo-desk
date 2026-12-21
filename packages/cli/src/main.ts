@@ -147,6 +147,11 @@ const SWITCHES = new Set([
   // (holo tempo's)
   'mark',
   'no-mark',
+  // (holo match's, and holo audio's --match)
+  'match',
+  'no-tempo',
+  'line-up',
+  'no-line-up',
   // (holo transpose's)
   'up',
   'down',
@@ -1801,6 +1806,19 @@ async function main(): Promise<void> {
       list.push({ op: 'addRegion', track: target.id, region });
       await ops(project, list, `Audio ${name}`);
       console.log(`${name}: ${up.seconds.toFixed(2)} s on ${target.name} at ${formatBarBeat(project.meter, at)}`);
+      // --match: the song set to its tempo and key, its bars lined up (holo match)
+      if (has('match')) {
+        const { toolCommand } = await import('./tool-commands.ts');
+        await toolCommand({
+          command: 'match',
+          words: [region.id],
+          flags: new Map([...flags].filter(([k]) => ['song', 'names'].includes(k))),
+          base: BASE,
+          author: AUTHOR,
+          middleC: names(),
+          songId: async () => project.id,
+        });
+      }
       return;
     }
 
@@ -2349,6 +2367,7 @@ async function main(): Promise<void> {
     case 'shape':
     case 'notes':
     case 'timeline':
+    case 'match':
     case 'measure':
     case 'played':
     case 'capture':

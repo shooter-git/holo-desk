@@ -104,6 +104,9 @@ holo automate --track Piano distance 9=0.3 25=0.6 --smooth      # back on its st
 holo finish --lufs -16 --ceiling -1                             # master every bounce and render
 holo looping 1 57 --tail 4                                      # a game's or an app's loop: renders loop it forever
 holo tempo 92 · holo key "A lydian" · holo marker 17 "Chorus" · holo marker 17 --rename "Chorus 2" · holo marker 17 --remove
+holo measure tempo --region "Demo"                 # a recording's tempo, first bar, key and tuning (--file REC.wav: a file)
+holo match "Demo" [--bpm 92|--no-tempo] [--key "A minor"|--no-key] [--no-line-up]   # the song set to it, one step;
+holo audio demo.wav --match                        #   or as it's brought in: do this before writing parts to a recording
 holo transpose -2 · holo transpose --to "D major" [--up|--down]   # the whole song: pitched notes (drums stay), key,
                                                    #   chords, keyed MIDI effects; one undo step ([--no-chords]
                                                    #   [--no-key] [--no-notes] [--no-effects] [--lines] [--flat])

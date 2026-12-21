@@ -13,7 +13,7 @@ import {
   SYNTH_PRESETS,
 } from '@holo/session';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, type PlayedNote } from '../src/api.ts';
+import { ApiError, type PlayedNote, type TempoMeasure } from '../src/api.ts';
 import type { Preset } from '../src/edits/presets.ts';
 import { toolWords } from '../src/harness/adapter.ts';
 import { notationLength } from '../src/index.ts';
@@ -829,6 +829,61 @@ describe('your presets: the agent uses them, the user keeps them', () => {
       /preset "Warm Vocal" \(yours\): threshold=-27/,
     );
     expect((await call(api, 'plugins')).text).toMatch(/own chains .*Vocal Chain \(eq → compressor\)/);
+  });
+});
+
+describe('measure tempo and regions match: the song set to a recording', () => {
+  const heard: TempoMeasure = {
+    kind: 'tempo',
+    name: 'demo.wav',
+    bpm: 92,
+    alternatives: [46, 92, 184].map((bpm) => ({ bpm, score: 0.6, firstDownbeat: 0.5, downbeatSure: 0.5 })),
+    steady: true,
+    spreadMs: 5,
+    range: null,
+    firstDownbeat: 0.5,
+    downbeatSure: 0.5,
+    key: { text: 'A minor', fifths: 0, mode: 'minor', score: 0.9 },
+    keyRunnerUp: { text: 'C major', fifths: 0, mode: 'major', score: 0.7 },
+    keySure: true,
+    tuningCents: 0,
+    looks: 'poly',
+    seconds: 20,
+    readSeconds: 20,
+  };
+  const withDemo = (over: Partial<TempoMeasure> = {}) => {
+    const api = setup({ measured: { tempo: { done: true, task: 'msr_1', result: { ...heard, ...over } } } });
+    const demo = newTrack('Demo', { type: 'none' });
+    demo.kind = 'audio';
+    demo.regions = [
+      {
+        ...newRegion(BAR, BAR * 10, 'Demo'),
+        id: 'rgn_demo',
+        audio: { file: 'aud_demo', offset: 0, gain: 0, fadeIn: 0, fadeOut: 0, stretch: 1 },
+      },
+    ];
+    api.project.tracks.push(demo);
+    return api;
+  };
+
+  it('says what was heard, and matches the song to it in one step', async () => {
+    const api = withDemo();
+    expect((await call(api, 'measure', { what: 'tempo' })).text).toMatch(/^demo\.wav: 92 BPM, steady .*A minor/);
+    const r = await call(api, 'regions', { action: 'match', region: 'Demo' });
+    expect(api.batches).toHaveLength(1);
+    expect(api.batches[0]?.label).toMatch(/Match the song to Demo/);
+    expect([api.project.tempo[0]?.bpm, api.project.key]).toEqual([92, 'A minor']);
+    expect(r.text).toMatch(/^The song becomes 92 BPM in A minor\. Demo keeps its sound and lines up/);
+  });
+
+  it('leaves what isn’t clear unless told, and says so', async () => {
+    const api = withDemo({ steady: false, range: [84, 96], keySure: false });
+    expect(await refused(api, 'regions', { action: 'match', track: 'Demo', line_up: false })).toMatch(
+      /already\..*played freely.*key isn’t clear \(A minor or C major\)/,
+    );
+    await call(api, 'regions', { action: 'match', track: 'Demo', bpm: 46, key: 'C major' });
+    expect([api.project.tempo[0]?.bpm, api.project.key]).toEqual([46, 'C major']);
+    expect(await refused(api, 'regions', { action: 'match', region: 'A' })).toMatch(/notes, not a recording/);
   });
 });
 

@@ -23,6 +23,8 @@ let base = '';
 const songs = new Map<string, Project>();
 /** The packs-only song file the stand-in host gives for a song, by id. */
 const packFiles = new Map<string, Uint8Array>();
+/** Songs whose packs the stand-in host won't give (413, as for packs too big to give). */
+const packsRefused = new Set<string>();
 const take = encodeWav([new Float32Array(4800).fill(0.25)], 48000, 'pcm24');
 
 const sh = (dir: string, ...args: string[]) =>
@@ -39,6 +41,7 @@ beforeAll(async () => {
   host = createServer((req, res) => {
     const packs = /^\/api\/projects\/([^/]+)\/song\?packs=only$/.exec(req.url ?? '');
     if (packs?.[1]) {
+      if (packsRefused.has(packs[1])) return res.writeHead(413).end('{}');
       const zip = packFiles.get(packs[1]);
       return zip
         ? res.writeHead(200, { 'content-type': 'application/x-holo-song' }).end(Buffer.from(zip))
@@ -243,6 +246,60 @@ describe("the runner's send into a private experience", () => {
     // in .holo's history, never the experience's
     expect(sh(join(dir, '.holo'), 'show', '--stat', '--format=', 'HEAD~1')).toMatch(/packs\/mine-bells/);
     expect(sh(dir, 'status', '--porcelain')).not.toMatch(/\.holo/);
+  }, 60_000);
+
+  it('leaves the piece as it was when the packs can’t be carried, so sending again goes through', async () => {
+    const dir = await experience('atoll');
+    const id = readManifest(dir).id ?? null;
+    song('prj_20', 'atoll', 'theme');
+    const first = await musicSend(job({ project: 'prj_20', creation: 'atoll', creationId: id }), {
+      base,
+      creationsDir: creations,
+      log: () => undefined,
+    });
+    expect(first.type).toBe('music-done');
+    const file = join(dir, '.holo/sessions/theme.holo.json');
+    const before = readFileSync(file, 'utf8');
+    // the song now plays a pack of your own the host won't give
+    const p = songs.get('prj_20') as Project;
+    (p.tracks[0] as { instrument: unknown }).instrument = { type: 'sampler', pack: 'mine-kit', name: 'kick' };
+    packsRefused.add('prj_20');
+    const refused = await musicSend(
+      job({ id: 'snd_2', project: 'prj_20', creation: 'atoll', creationId: id, base: first.sha as string }),
+      { base, creationsDir: creations, log: () => undefined },
+    );
+    expect(refused).toMatchObject({ type: 'music-failed', reason: 'failed' });
+    expect(String(refused.error)).toMatch(/didn't give the song's packs \(413\)/);
+    expect(readFileSync(file, 'utf8')).toBe(before);
+    expect(sh(join(dir, '.holo'), 'status', '--porcelain')).toBe('');
+    // once it gives them, the same send goes through (not taken for a change made in the project)
+    packsRefused.delete('prj_20');
+    packFiles.set('prj_20', ownPackZip('mine-kit', 'My Kit', 'kick'));
+    const again = await musicSend(
+      job({ id: 'snd_3', project: 'prj_20', creation: 'atoll', creationId: id, base: first.sha as string }),
+      { base, creationsDir: creations, log: () => undefined },
+    );
+    expect(again.type).toBe('music-done');
+    expect(readFileSync(join(dir, '.holo/packs/mine-kit/files/kick.wav'))).toEqual(Buffer.from(take));
+    expect(readFileSync(file, 'utf8')).not.toBe(before);
+    // a piece in already but without its packs (as a send that couldn't carry them once left it, swept
+    // into a later commit): sent again, its packs are carried and committed, not taken for a change
+    rmSync(join(dir, '.holo/packs/mine-kit'), { recursive: true, force: true });
+    sh(join(dir, '.holo'), 'add', '-A');
+    sh(join(dir, '.holo'), 'commit', '-q', '-m', 'without its packs');
+    const carried = await musicSend(
+      job({ id: 'snd_4', project: 'prj_20', creation: 'atoll', creationId: id, base: first.sha as string }),
+      { base, creationsDir: creations, log: () => undefined },
+    );
+    expect(carried).toMatchObject({ type: 'music-done', sha: again.sha });
+    expect(carried.commit).toBeTruthy();
+    expect(readFileSync(join(dir, '.holo/packs/mine-kit/files/kick.wav'))).toEqual(Buffer.from(take));
+    // and once they're there, the same send again is nothing to do
+    const idle = await musicSend(
+      job({ id: 'snd_5', project: 'prj_20', creation: 'atoll', creationId: id, base: again.sha as string }),
+      { base, creationsDir: creations, log: () => undefined },
+    );
+    expect(idle).toMatchObject({ type: 'music-done', sha: again.sha, commit: null });
   }, 60_000);
 });
 

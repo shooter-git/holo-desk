@@ -17,6 +17,7 @@ import { buildApp } from '../src/app.ts';
 import { Store } from '../src/db.ts';
 import { audioInfo } from '../src/pack-import.ts';
 import {
+  packCarryLimits,
   planSongFile,
   pointsOutside,
   readSongFile,
@@ -27,7 +28,7 @@ import {
   songFileRoutes,
   withAudioIds,
 } from '../src/song-file.ts';
-import { openZip } from '../src/zip-read.ts';
+import { openZip, zipEntries } from '../src/zip-read.ts';
 
 const made: string[] = [];
 afterAll(() => {
@@ -349,10 +350,34 @@ describe('a song as one file', () => {
       }
       // (refused before any file was made: no work folder at all)
       expect(existsSync(join(dataDir, '.song-files'))).toBe(false);
+      // what a runner or a link carries (the packs alone) holds none of its recordings, so they don't count
+      const packs = await app.inject({ method: 'GET', url: '/api/projects/prj_big/song?packs=only' });
+      expect(packs.statusCode).toBe(200);
+      const file = join(dataDir, 'packs-only.holo');
+      writeFileSync(file, packs.rawPayload);
+      const z = openZip(file);
+      try {
+        expect(zipEntries(z).map((e) => e.name)).toEqual(['song.json']);
+      } finally {
+        z.close();
+      }
     } finally {
       await app.close();
       store.close();
     }
+  });
+
+  it('carries packs past what a song file holds (its maps still held to theirs)', () => {
+    const carry = packCarryLimits(SONG_FILE_LIMITS);
+    expect(carry.bytes).toBeGreaterThan(64 * 1024 ** 4);
+    expect(carry.entries).toBeGreaterThanOrEqual(1_000_000);
+    expect(carry.directory).toBeGreaterThan(SONG_FILE_LIMITS.directory);
+    expect({ ...carry, bytes: 0, entries: 0, directory: 0 }).toEqual({
+      ...SONG_FILE_LIMITS,
+      bytes: 0,
+      entries: 0,
+      directory: 0,
+    });
   });
 });
 

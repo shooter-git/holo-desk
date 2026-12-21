@@ -107,6 +107,21 @@ export const SONG_FILE_LIMITS: SongFileLimits = {
   packs: 100,
 };
 
+/**
+ * What `?packs=only` hands a runner or a link carrying a song's packs into a private project: never
+ * imported as a song, so not held to a song file's size or count of files (a song playing several big
+ * sampled kits is many gigabytes and many thousands of samples), only to the room on the disk; its maps
+ * keep their limits.
+ */
+export function packCarryLimits(limits: SongFileLimits): SongFileLimits {
+  return {
+    ...limits,
+    bytes: Number.MAX_SAFE_INTEGER,
+    entries: Math.max(limits.entries, 1_000_000),
+    directory: Math.max(limits.directory, 512 * 1024 ** 2),
+  };
+}
+
 /** Songs' text worked out at once, at most, by the background pass over songs saved before their packs were kept. */
 const INDEX_TURN = 2 * 1024 * 1024;
 
@@ -268,12 +283,14 @@ export function planSongFile(
     own?: (id: string) => OwnPack | null;
     /** The uids worked out for those whose maps have none (by id). */
     uids?: ReadonlyMap<string, string>;
+    /** False: none of its recordings (its takes and frozen tracks' renders), neither held nor counted. */
+    audio?: boolean;
   },
 ): SongFilePlan {
   const limits = o.limits ?? SONG_FILE_LIMITS;
   const present: SongFilePlan['present'] = [];
   const missing: string[] = [];
-  for (const id of songAudioIds(project)) {
+  for (const id of o.audio === false ? [] : songAudioIds(project)) {
     const path = keptFile(o.audioDir, id);
     if (path)
       present.push({
@@ -513,7 +530,8 @@ export function songFileRoutes(app: FastifyInstance, deps: SongFileDeps): void {
   // (the files of packs hashed for their uids, kept for the next song file: a pack that can't keep its
   // uid has it worked out again)
   const hashedHere: HashedHere = new Map();
-  const plan = async (id: string) => {
+  // (packsOnly: the packs alone, as `?packs=only` carries them: see packCarryLimits)
+  const plan = async (id: string, packsOnly = false) => {
     const project = deps.store.get(id);
     if (!project) return null;
     const row = deps.store.row(project.id);
@@ -556,9 +574,10 @@ export function songFileRoutes(app: FastifyInstance, deps: SongFileDeps): void {
         audioDir: deps.audioDir(project.id),
         app: `HO[LO] Desk ${deps.version}`,
         details: { artist: row?.artist ?? null, album: row?.album ?? null },
-        limits,
+        limits: packsOnly ? packCarryLimits(limits) : limits,
         own,
         uids,
+        audio: !packsOnly,
       }),
     };
   };
@@ -576,11 +595,12 @@ export function songFileRoutes(app: FastifyInstance, deps: SongFileDeps): void {
 
   app.get<{ Params: { id: string }; Querystring: { packs?: string } }>('/api/projects/:id/song', async (req, reply) => {
     // `?packs=only`: the song and the packs of your own it plays, without its recordings (what a runner
-    // carries into a private project: its recordings go with each Send already)
+    // carries into a private project: its recordings go with each Send already), and so neither sized
+    // nor counted with them: frozen tracks' renders take nothing from what the packs may be
     const packsOnly = req.query.packs === 'only';
     let got: Awaited<ReturnType<typeof plan>>;
     try {
-      got = await plan(req.params.id);
+      got = await plan(req.params.id, packsOnly);
     } catch (err) {
       if (err instanceof SongFileError) return reply.code(err.status).send({ error: err.message });
       throw err;
@@ -591,7 +611,7 @@ export function songFileRoutes(app: FastifyInstance, deps: SongFileDeps): void {
     const file = join(dir, 'song.holo');
     try {
       if (free(deps.dataDir) < got.plan.bytes + SPARE_BYTES) throw new SongFileError(NO_ROOM, 507);
-      await writeSongFile(file, packsOnly ? { ...got.plan, present: [] } : got.plan);
+      await writeSongFile(file, got.plan);
     } catch (err) {
       rmSync(dir, { recursive: true, force: true });
       if ((err as NodeJS.ErrnoException).code === 'ENOSPC')

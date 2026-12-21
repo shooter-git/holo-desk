@@ -5,6 +5,7 @@
  */
 import { PPQ } from '@holo/session';
 import { techniqueKind } from '../articulate.ts';
+import { parseChordSymbol } from '../chord-symbol.ts';
 import type { Bar, ChordEvent, Control, Head, Part, ScoreDoc, ScoreEvent } from '../model.ts';
 import { clefAt } from '../notate.ts';
 import { fifthsShift, letterOf, normalFifths } from '../spell.ts';
@@ -99,15 +100,14 @@ function writtenFifths(bar: Bar, part: Part): number {
 }
 
 function harmonyXml(symbol: string, offset: number): string {
-  const m = /^([A-G])([#b]*)(.*?)(?:\/([A-G])([#b]*))?$/.exec(symbol.trim());
-  if (!m) return '';
-  const alter = (a: string) => [...a].reduce((n, c) => n + (c === '#' ? 1 : -1), 0);
-  const suffix = m[3] ?? '';
+  const c = parseChordSymbol(symbol);
+  if (!c) return '';
+  const suffix = c.quality;
   const kind = KINDS.find(([s]) => s === suffix)?.[1] ?? 'other';
-  const bass = m[4]
-    ? `<bass><bass-step>${m[4]}</bass-step>${alter(m[5] ?? '') ? `<bass-alter>${alter(m[5] ?? '')}</bass-alter>` : ''}</bass>`
+  const bass = c.bass
+    ? `<bass><bass-step>${c.bass.step}</bass-step>${c.bass.alter ? `<bass-alter>${c.bass.alter}</bass-alter>` : ''}</bass>`
     : '';
-  return `<harmony><root><root-step>${m[1]}</root-step>${alter(m[2] ?? '') ? `<root-alter>${alter(m[2] ?? '')}</root-alter>` : ''}</root><kind text="${esc(suffix)}">${kind}</kind>${bass}${offset ? `<offset>${offset}</offset>` : ''}</harmony>`;
+  return `<harmony><root><root-step>${c.root.step}</root-step>${c.root.alter ? `<root-alter>${c.root.alter}</root-alter>` : ''}</root><kind text="${esc(suffix)}">${kind}</kind>${bass}${offset ? `<offset>${offset}</offset>` : ''}</harmony>`;
 }
 
 /** The syllable's place in its word, from the hyphens HO[LO] keeps. */

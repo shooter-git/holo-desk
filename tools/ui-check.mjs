@@ -1080,6 +1080,31 @@ function bounceFormatsFit() {
 }
 
 /**
+ * Transpose song…: its choices, what moves and what it says it will do, whole and inside the dialog
+ * (nothing past its side, no control's words cut off), with its Transpose button there to press.
+ * (Self-contained: a check runs in the page by its source.)
+ */
+function transposeFits() {
+  const dialog = document.querySelector('.dialog.transpose-song');
+  if (!dialog) return ['there’s no Transpose song dialog'];
+  const box = dialog.getBoundingClientRect();
+  const out = [];
+  for (const el of dialog.querySelectorAll('button, select, label, .transpose-report p, .transpose-what')) {
+    const r = el.getBoundingClientRect();
+    if (!r.width) continue;
+    const what = (el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 40);
+    if (r.left < box.left - 1 || r.right > box.right + 1) out.push(`“${what}” runs past the dialog`);
+    if (el.matches('button, select') && el.scrollWidth > el.clientWidth + 1) out.push(`“${what}” is cut off`);
+  }
+  const go = [...dialog.querySelectorAll('button.primary')].find((b) => /^Transpose song/.test(b.textContent.trim()));
+  if (!go) out.push('it has no Transpose song button');
+  else if (go.disabled)
+    out.push(`its button is off: “${dialog.querySelector('.transpose-warning')?.textContent ?? ''}”`);
+  if (!dialog.querySelector('.transpose-report')) out.push('it says nothing of what it will move');
+  return out;
+}
+
+/**
  * Settings › Other devices › Linked music: a computer asking (its words, Approve and Deny) and the links
  * (each one's words and its Unlink), whole and inside the dialog.
  */
@@ -1871,6 +1896,7 @@ const BAR_FITS = () => {
 const CHECKS = {
   linkedFits,
   bounceFormatsFit,
+  transposeFits,
   runsFit,
   queueFits,
   waitOffered,
@@ -3607,6 +3633,23 @@ function views(page, layout, finger) {
         await press(page.locator('.dialog.stems').getByRole('button', { name: 'Cancel' }));
       },
       ['bounceFormatsFit'],
+    ],
+    // Transpose song…, from the commands: down a tone, what it moves and leaves (the drum machine), before it's applied
+    [
+      'Transpose song',
+      async () => {
+        const sheet = layout !== 'desktop';
+        await (sheet ? press(control(page, 'Commands')) : page.keyboard.press('Control+/'));
+        const field = page.locator('.talk-page .field textarea, .bar .field input').first();
+        await field.fill('Transpose song');
+        await page.keyboard.press('Enter');
+        await page.locator('.dialog.transpose-song').waitFor();
+        await page.locator('.dialog.transpose-song select[aria-label="Semitones"]').selectOption('-2');
+      },
+      async () => {
+        await press(page.locator('.dialog.transpose-song').getByRole('button', { name: 'Cancel' }));
+      },
+      ['transposeFits'],
     ],
     // Settings › Audio (a phone's Storage): what this device keeps for HO[LO], and Clear
     [

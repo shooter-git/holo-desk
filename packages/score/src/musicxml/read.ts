@@ -26,6 +26,7 @@ import {
 } from '@holo/session';
 import { techniqueKind } from '../articulate.ts';
 import { gateFor, isDynamic, levelAt, slurredAt, velocityFor } from '../bake.ts';
+import { chordSymbolText } from '../chord-symbol.ts';
 import { transposeSpelling } from '../spell.ts';
 import { child, children, numberOf, parseXml, textOf, type XmlNode } from './xml.ts';
 
@@ -722,6 +723,9 @@ function harmony(e: XmlNode): string {
   const suffix = kind?.attrs.text ?? KINDS[kind?.text.trim() ?? 'major'] ?? '';
   const bassStep = textOf(e, 'bass/bass-step');
   const bassAlter = numberOf(e, 'bass/bass-alter');
-  const acc = (a: number) => (a > 0 ? '#'.repeat(a) : 'b'.repeat(-a));
-  return `${step}${acc(alter)}${suffix}${bassStep ? `/${bassStep}${acc(bassAlter)}` : ''}`;
+  return chordSymbolText({
+    root: { step, alter },
+    quality: suffix,
+    bass: bassStep ? { step: bassStep, alter: bassAlter } : null,
+  });
 }

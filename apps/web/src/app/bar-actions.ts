@@ -82,6 +82,7 @@ export const ACTIONS: Actions = {
   save: () => void saveNow(),
   bounce: () => void bounceSong(true),
   stems: () => store.set({ dialog: 'stems' }),
+  transposeSong: () => store.set({ dialog: 'transpose' }),
 };
 
 /**

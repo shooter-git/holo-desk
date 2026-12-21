@@ -31,6 +31,7 @@ import {
 import { ApiError, type CycleFrom, type LinkedComputer } from '../api.ts';
 import type { Args } from '../args.ts';
 import { withChord } from '../edits/chords.ts';
+import type { KitMap } from '../edits/steps.ts';
 import {
   parseMeter,
   type RecordingsFollow,
@@ -42,7 +43,29 @@ import {
   withTempoAt,
   writtenTempo,
 } from '../edits/tempo.ts';
-import { barOf, barsText, bool, change, need, num, plural, position, str, type Tool, ToolError } from './common.ts';
+import {
+  semitonesTo,
+  type TransposeOptions,
+  transposeLabel,
+  transposeLines,
+  transposeRefusal,
+  transposeSong,
+} from '../edits/transpose.ts';
+import {
+  barOf,
+  barsText,
+  bool,
+  change,
+  need,
+  num,
+  plural,
+  position,
+  str,
+  type Tool,
+  type ToolContext,
+  ToolError,
+  type ToolResult,
+} from './common.ts';
 
 const at = (project: Project, tick: number): string => {
   const p = tickToBarBeat(project.meter, tick);
@@ -232,11 +255,79 @@ function setTempo(project: Project, tick: number, args: Args, where: string, don
 const meterName = (m: Pick<MeterPoint, 'num' | 'den' | 'groups'>) =>
   `${m.num}/${m.den}${m.groups ? ` (${m.groups.join('+')})` : ''}`;
 
+const TRANSPOSE_PARTS = ['notes', 'key', 'chords', 'effects'] as const;
+const TRANSPOSE_ONLY = ['transpose', 'transpose_way', 'transpose_leave', 'transpose_lines', 'transpose_spell'];
+
+/** The sampled instruments' maps, so a kit is known as one (a map that can't be read: none). */
+async function kitMaps(ctx: ToolContext, project: Project): Promise<Map<string, KitMap | null>> {
+  const maps = new Map<string, KitMap | null>();
+  for (const t of project.tracks) {
+    const i = t.instrument;
+    if (t.kind !== 'instrument' || (i.type !== 'sampler' && i.type !== 'performance')) continue;
+    maps.set(t.id, await ctx.api.instrument(i.pack, i.name).catch(() => null));
+  }
+  return maps;
+}
+
+/** song_set's transpose: the whole song, through the shared edit, as the studio's Transpose song… does. */
+async function transposeTool(ctx: ToolContext, project: Project, args: Args): Promise<ToolResult> {
+  const others = Object.keys(args).filter(
+    (k) => !TRANSPOSE_ONLY.includes(k) && args[k] !== undefined && args[k] !== false,
+  );
+  if (others.length)
+    throw new ToolError(
+      `Transpose the song on its own, then set ${others.map((k) => `"${k}"`).join(', ')} in another call`,
+    );
+  const said = (str(args, 'transpose') ?? '').trim();
+  const leave = (Array.isArray(args.transpose_leave) ? args.transpose_leave : []).map((x) => String(x).toLowerCase());
+  const odd = leave.filter((x) => !(TRANSPOSE_PARTS as readonly string[]).includes(x));
+  if (odd.length)
+    throw new ToolError(
+      `"transpose_leave" takes ${TRANSPOSE_PARTS.map((x) => `"${x}"`).join(', ')}, not ${odd.join(', ')}`,
+    );
+  const spell = str(args, 'transpose_spell') === 'flat' ? 'flat' : 'sharp';
+  const options: TransposeOptions = {
+    ...Object.fromEntries(leave.map((x) => [x, false])),
+    lines: bool(args, 'transpose_lines'),
+    spell,
+  };
+  let semitones: number;
+  if (/^[+\-−]?\d+$/.test(said.replace(/\s+/g, ''))) semitones = Number(said.replace(/\s+/g, '').replace('−', '-'));
+  else {
+    const to = parseKey(said.replace(/^to\s+/i, ''));
+    if (!to) throw new ToolError(`"${said}" is neither semitones ("+2", "-3") nor a key ("D major")`);
+    const way = (str(args, 'transpose_way') ?? 'near') as 'near' | 'up' | 'down';
+    try {
+      semitones = semitonesTo(project, to, way);
+    } catch (err) {
+      throw new ToolError(err instanceof Error ? err.message : String(err));
+    }
+    options.to = to;
+  }
+  const maps = await kitMaps(ctx, project);
+  let made: ReturnType<typeof transposeSong>;
+  try {
+    made = transposeSong(project, semitones, options, (t) => maps.get(t.id) ?? null);
+  } catch (err) {
+    throw new ToolError(err instanceof Error ? err.message : String(err));
+  }
+  const refusal = transposeRefusal(made.report);
+  if (refusal) throw new ToolError(refusal);
+  const label = transposeLabel(made.report);
+  if (!made.ops.length)
+    throw new ToolError(
+      `${label}: nothing in the song moves (${transposeLines(made.report).slice(1).join(' ') || 'no notes, key, chords or keyed plugins'})`,
+    );
+  await change(ctx, project, made.ops, label);
+  // (a frozen track out of date is said by the change itself)
+  return { text: transposeLines({ ...made.report, frozen: [] }).join('\n'), progress: label };
+}
+
 export const songSet: Tool = {
   name: 'song_set',
   kind: 'change',
   summary:
-    'Change the song\'s settings: title, tempo (bpm), key ("D minor", "Bb major", "A lydian"; "none" clears it) and meter ("3/4", "6/8", "7/8 2+2+3" with the grouping in eighths). Without "at" they change from the start of the song; with "at" (a position, e.g. "17") a tempo, key or meter change is added there (a meter change only on a bar line). "comment" replaces the song\'s comments: plain words people keep with it (where it was recorded, what\'s still to do), never heard; song_show shows them, and "" clears them. Console Warmth ("warmth") is analog color on every track at once, after its plugins: -1…-5 tape (odd harmonics, the highs rounder, the lows fuller), 1…5 valves (even harmonics too, more forward), 0 none, two steps the usual start; "warmth_tone" -3 darker … 3 brighter changes the harmonics, not the EQ; it keeps the level; "warmth_power" "off" switches it off keeping both ("on" again brings them back); "warmth_tracks" sets where every track takes it at once, "warmth_stereo_out" where Stereo Out does (off unless set; "before" its plugins is the usual place, ahead of its limiter: the whole mix through it once more, on top of what the tracks take); track_set "warmth" says where a track or bus takes it. Also who it\'s by ("artist") and its "album" ("none" clears one): the library keeps those beside the song, so undo doesn\'t take them back, and a creation\'s song has its creation\'s. A gradual change (rit., accel.): "ramp_from" where it starts (from the tempo there), "at" where it arrives at "tempo", e.g. {"tempo": 72, "at": "33", "ramp_from": "31", "text": "rit."}. "text" puts words over a tempo change ("Allegro", "a tempo"; "" takes them away) and "mm" shows its metronome mark (♩ = 72) on the score; a gradual change\'s words go where it starts, its mark where it arrives. "remove": "tempo" or "meter" takes away the change at "at". When the tempo changes before a recording, the recording (audio at its own speed) keeps its time in seconds and its region\'s bars are worked out again ("recordings": "move" moves it with the bars instead); notes keep their bars. Example: {"tempo": 92, "key": "E minor"}; {"artist": "Example Artist"}. Asked to start a new song: {"new": true, "title": "Rain", "request": "…"}, the rest of their request in their words; it starts there, with the request\'s attachments, and opens in their studio.',
+    'Change the song\'s settings: title, tempo (bpm), key ("D minor", "Bb major", "A lydian"; "none" clears it) and meter ("3/4", "6/8", "7/8 2+2+3" with the grouping in eighths). Without "at" they change from the start of the song; with "at" (a position, e.g. "17") a tempo, key or meter change is added there (a meter change only on a bar line). "comment" replaces the song\'s comments: plain words people keep with it (where it was recorded, what\'s still to do), never heard; song_show shows them, and "" clears them. Console Warmth ("warmth") is analog color on every track at once, after its plugins: -1…-5 tape (odd harmonics, the highs rounder, the lows fuller), 1…5 valves (even harmonics too, more forward), 0 none, two steps the usual start; "warmth_tone" -3 darker … 3 brighter changes the harmonics, not the EQ; it keeps the level; "warmth_power" "off" switches it off keeping both ("on" again brings them back); "warmth_tracks" sets where every track takes it at once, "warmth_stereo_out" where Stereo Out does (off unless set; "before" its plugins is the usual place, ahead of its limiter: the whole mix through it once more, on top of what the tracks take); track_set "warmth" says where a track or bus takes it. Also who it\'s by ("artist") and its "album" ("none" clears one): the library keeps those beside the song, so undo doesn\'t take them back, and a creation\'s song has its creation\'s. A gradual change (rit., accel.): "ramp_from" where it starts (from the tempo there), "at" where it arrives at "tempo", e.g. {"tempo": 72, "at": "33", "ramp_from": "31", "text": "rit."}. "text" puts words over a tempo change ("Allegro", "a tempo"; "" takes them away) and "mm" shows its metronome mark (♩ = 72) on the score; a gradual change\'s words go where it starts, its mark where it arrives. "remove": "tempo" or "meter" takes away the change at "at". When the tempo changes before a recording, the recording (audio at its own speed) keeps its time in seconds and its region\'s bars are worked out again ("recordings": "move" moves it with the bars instead); notes keep their bars. Example: {"tempo": 92, "key": "E minor"}; {"artist": "Example Artist"}. "transpose" moves the whole song, on its own: the notes of every pitched track (drums stay: their keys are pads), the key and its changes, the chord symbols (spelled for the new key) and the key of a Harmonizer, Scale Quantizer, Chord Trigger or Pitch Correction (with its automation), as one undo step; recordings keep their pitch unless "transpose_lines" shifts the ones read as one line. It answers with what moved, what it left, and notes it put out of an instrument\'s usual range; notes that would leave MIDI\'s range refuse it. E.g. {"transpose": "-2"}; {"transpose": "D major", "transpose_way": "down"}; {"transpose": "+3", "transpose_leave": ["chords"]}. Asked to start a new song: {"new": true, "title": "Rain", "request": "…"}, the rest of their request in their words; it starts there, with the request\'s attachments, and opens in their studio.',
   args: [
     { name: 'title', type: 'string', describe: "The song's title", maxLength: 200 },
     { name: 'tempo', type: 'number', describe: 'Quarter notes per minute, e.g. 96', min: 20, max: 400 },
@@ -319,6 +410,39 @@ export const songSet: Tool = {
       describe:
         'When the tempo changes before a recording: it keeps its time in seconds (keep, the default) or moves with the bars (move)',
     },
+    {
+      name: 'transpose',
+      type: 'string',
+      describe:
+        'Transpose the whole song: semitones ("+2", "-3", -12 to 12) or the key to go to ("D major"; the same mode as the song\'s), on its own',
+      maxLength: 40,
+    },
+    {
+      name: 'transpose_way',
+      type: 'enum',
+      values: ['near', 'up', 'down'],
+      describe: 'With transpose to a key: the nearer way (the default), up or down',
+    },
+    {
+      name: 'transpose_leave',
+      type: 'array',
+      items: 'string',
+      maxLength: 4,
+      describe: 'With transpose: what stays as it is, of "notes", "key", "chords" and "effects" (all move by default)',
+    },
+    {
+      name: 'transpose_lines',
+      type: 'boolean',
+      describe:
+        "With transpose: also shift recordings read as one sung or played line, as the Notes view's shift does (changes their sound; off by default)",
+    },
+    {
+      name: 'transpose_spell',
+      type: 'enum',
+      values: ['sharp', 'flat'],
+      describe:
+        'With transpose: a key at six sharps or flats is written with sharps (F# major, the default) or flats (Gb major)',
+    },
     { name: 'new', type: 'boolean', describe: 'Start a new song (with title and request)', default: false },
     {
       name: 'request',
@@ -330,6 +454,7 @@ export const songSet: Tool = {
   async run(ctx, args) {
     if (bool(args, 'new')) return startSong(ctx, args);
     const project = await ctx.api.song();
+    if (str(args, 'transpose') !== undefined) return transposeTool(ctx, project, args);
     const atText = str(args, 'at');
     const tick = atText ? position(project, atText) : 0;
     const patch: ProjectPatch = {};

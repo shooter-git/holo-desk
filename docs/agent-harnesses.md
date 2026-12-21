@@ -32,7 +32,7 @@ server of ours as its only tools. The adapters in `packages/agent/src/harness/` 
 | Model / effort | `--model=<alias>` `--effort=<low…max>` | `--model=<id>` `-c model_reasoning_effort="…"` | effort is part of the model id | `--model=<slug>`; a model's effort variants (`…-low`) or `--effort` with the model's family name |
 | Signed-in check | `claude auth status` (JSON, exit 0/1) | `codex login status` (stderr text, exit 0/1) | `cursor-agent status --format json` (exit 0 both) | none: `agy models` lists (exit 0), or says "Please sign in" (exit 1) |
 | Sign-in without a TTY | URL printed, pasted `code#state` on stdin (source) | `codex login --device-auth`: URL + one-time code (source) | `NO_OPEN_BROWSER=1`: URL printed, then polls (source) | hidden `agy acp --login`: URL printed, pasted code (or landing URL) on stdin |
-| Check for an update without installing | the `stable` channel file on downloads.claude.ai | npm registry / GitHub releases | `cursor-agent about --format json` | the manifest its installer reads (`…/manifests/<os>_<arch>.json`, `windows_amd64` on Windows) |
+| Check for an update without installing | the channel file (`latest` or `stable`, as the install follows) on downloads.claude.ai | npm registry / GitHub releases | `cursor-agent about --format json` | the manifest its installer reads (`…/manifests/<os>_<arch>.json`, `windows_amd64` on Windows) |
 | Official installer (Install) | `curl -fsSL https://claude.ai/install.sh \| bash` | `curl -fsSL https://chatgpt.com/codex/install.sh \| sh` | `curl https://cursor.com/install -fsS \| bash` | `curl -fsSL https://antigravity.google/cli/install.sh \| bash` |
 | Models / efforts from | `--help` (aliases; `--effort`'s choices), per version | `codex debug models`, per version and hourly | `cursor-agent models` at each look; effort is in the model id | `agy models` at each look; a model's `-low`…`-max` variants are one model with those efforts |
 | What the account has left | each run's `rate_limit_event`: a five-hour and a seven-day window | `codex app-server`, `account/rateLimits/read`: each limit's windows, the plan | **not reported** outside its interactive `/usage`; `about` gives the plan only | `agy -p "/usage" --output-format json`: a weekly and a five-hour limit for each group of models |
@@ -377,12 +377,15 @@ process-group SIGTERM ended Claude (exit 143) and the MCP server, which got SIGT
   of the run, and so is a model it no longer names.
 - Install: `curl -fsSL https://claude.ai/install.sh | bash` (the native installer, `~/.local/bin/claude`).
 - Sign-in status: `claude auth status --json`. `claude auth login` is offered only while it says signed out.
-- **The update check reads the `stable` channel**: `https://downloads.claude.ai/claude-code-releases/stable`,
-  whatever channel the install follows (`claude doctor` names it; on this machine it's `latest`). An install on
-  either channel can reach the version `stable` names, so Update never offers one `claude update` won't install;
-  an install on `latest` is usually ahead of it and updates itself. An npm install (its path has
-  `node_modules`) is checked against the `stable` tag, `https://registry.npmjs.org/@anthropic-ai/claude-code/stable`,
-  instead. The answer is kept for 6 hours, per version, in `<root>/.harnesses.json` (`<root>` is
+- **The update check reads the channel the install follows**, so Update offers what `claude update` installs:
+  `https://downloads.claude.ai/claude-code-releases/<latest|stable>`, or for an npm install (its path has
+  `node_modules`) that tag, `https://registry.npmjs.org/@anthropic-ai/claude-code/<latest|stable>`. The channel is
+  `autoUpdatesChannel` in the organization's `managed-settings.json`, else in the user's `settings.json`
+  (`CLAUDE_CONFIG_DIR`, else `~/.claude`), else `latest`, Claude Code's default. Homebrew's is its cask's
+  (`claude-code` is stable, `claude-code@latest` latest); an apt, dnf, apk or WinGet install, whose channel can't be
+  told, is checked against `stable`. (It read `stable` for every install until December 2026. A new model can need a
+  version `stable` doesn't have for a week, and an install on `latest` doesn't always update itself, so Settings
+  said "Up to date" while the new models were missing.) The answer is kept for 6 hours, per version, in `<root>/.harnesses.json` (`<root>` is
   `${XDG_CACHE_HOME:-~/.cache}/holo/agent`, or an installed copy's own `agent` folder: `HOLO_AGENT_DIR`).
 - `claude update` runs only when the user clicks Update in Settings › Agent, with `DISABLE_AUTOUPDATER` left out
   of its environment.

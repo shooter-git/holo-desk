@@ -461,16 +461,31 @@ function SongChoice() {
   );
 }
 
-/** Ask the runner to look for the harnesses again (one installed in a terminal, say). */
+/** Ask the runner to look for the harnesses again (one installed in a terminal, say): a ring turns until it has. */
 function LookAgain() {
+  const [looking, setLooking] = useState(false);
+  const [error, setError] = useState('');
+  const look = () => {
+    // (not disabled meanwhile: it would lose the keyboard's place)
+    if (looking) return;
+    setError('');
+    setLooking(true);
+    void lookForHarnesses()
+      .catch((err: unknown) => setError(message(err)))
+      .finally(() => setLooking(false));
+  };
   return (
-    <button
-      type="button"
-      className="btn ghost agent-look"
-      onClick={() => void lookForHarnesses().catch(() => undefined)}
-    >
-      Look again
-    </button>
+    <span className="agent-look-end">
+      {error && (
+        <span className="agent-error" role="alert">
+          {error}
+        </span>
+      )}
+      <button type="button" className="btn ghost agent-look" aria-busy={looking} aria-disabled={looking} onClick={look}>
+        {looking && <span className="ring" aria-hidden="true" />}
+        {looking ? 'Looking…' : 'Look again'}
+      </button>
+    </span>
   );
 }
 

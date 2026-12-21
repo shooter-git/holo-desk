@@ -7,12 +7,14 @@ import {
   CLAUDE_HANDSHAKE_ARGS,
   claudeArgs,
   claudeBillingWrong,
+  claudeChannel,
   claudeClassify,
   claudeEfforts,
   claudeHarness,
   claudeLimits,
   claudeModels,
   claudeReader,
+  claudeSettingsFiles,
   claudeUsage,
   parseClaudeAuth,
   parseClaudeModels,
@@ -170,7 +172,7 @@ exit 0`,
     // the recorded streams never call finish: no turn is carried on to ask for it
     askToFinish: false,
     fetchText: async (url) => {
-      if (url === 'https://downloads.claude.ai/claude-code-releases/stable') return '2.1.400\n';
+      if (url === 'https://downloads.claude.ai/claude-code-releases/latest') return '2.1.400\n';
       throw new Error(`unexpected ${url}`);
     },
   });
@@ -604,6 +606,64 @@ describe('Claude Code: finding it', () => {
     expect(parseClaudeAuth(SIGNED_OUT)).toEqual({ signedIn: false });
     expect(parseClaudeAuth('garbage')).toBeNull();
     expect(claudeModels(HELP)).toEqual(['fable', 'opus', 'sonnet', 'haiku']);
+  });
+
+  it('offers the newest version of the channel the install follows', async () => {
+    s = sandbox();
+    const path = fakeBinary(
+      s,
+      'claude',
+      [{ when: '--version', run: 'echo "2.1.353 (Claude Code)"; exit 0' }],
+      'exit 0',
+    );
+    const own = join(s.dir, 'claude-config');
+    mkdirSync(own, { recursive: true });
+    const settings = join(own, 'settings.json');
+    let n = 0;
+    const check = () =>
+      claudeHarness({
+        env: { ...s.env, HOLO_CLAUDE: path, CLAUDE_CONFIG_DIR: own },
+        // its own notes each time: an answer is kept for hours
+        root: join(s.root, String(n++)),
+        repo: REPO,
+        fetchText: async (url) => (url.endsWith('/latest') ? '2.1.354\n' : '2.1.352\n'),
+      }).checkUpdate();
+    // nothing said: Claude Code's own default
+    expect(await check()).toEqual({ available: true, latest: '2.1.354' });
+    writeFileSync(settings, '{"autoUpdatesChannel":"latest"}');
+    expect(await check()).toEqual({ available: true, latest: '2.1.354' });
+    // one ahead of the stable channel it follows isn't offered an older version
+    writeFileSync(settings, '{"autoUpdatesChannel":"stable"}');
+    expect(await check()).toEqual({ available: false, latest: '2.1.352' });
+  });
+
+  it('knows the channel an install follows', () => {
+    s = sandbox();
+    const file = (name: string, text: string) => {
+      const path = join(s.dir, name);
+      writeFileSync(path, text);
+      return path;
+    };
+    const stable = file('stable.json', '{"autoUpdatesChannel":"stable"}');
+    const latest = file('latest.json', '{"autoUpdatesChannel":"latest"}');
+    const native = '/home/user/.local/share/claude/versions/2.1.353'; // scan-secrets: allow (a placeholder)
+    // the organization's file is read first
+    expect(claudeChannel(native, [stable, latest])).toBe('stable');
+    expect(claudeChannel(native, [latest, stable])).toBe('latest');
+    // one that's missing, broken, or says nothing of it leaves it to the next
+    const none = [join(s.dir, 'missing.json'), file('broken.json', '{'), file('null.json', 'null')];
+    expect(claudeChannel(native, [...none, stable])).toBe('stable');
+    expect(claudeChannel(native, [...none, file('odd.json', '{"autoUpdatesChannel":"beta"}')])).toBe('latest');
+    // Homebrew's is its cask's, whatever the settings say; one that can't be told is stable
+    expect(claudeChannel('/opt/homebrew/Caskroom/claude-code/2.1.352/claude', [latest])).toBe('stable');
+    expect(claudeChannel('/opt/homebrew/Caskroom/claude-code@latest/2.1.354/claude', [stable])).toBe('latest');
+    expect(claudeChannel('/usr/bin/claude', [latest])).toBe('stable');
+    // the user's own file is in CLAUDE_CONFIG_DIR when that's set
+    expect(claudeSettingsFiles({ HOME: '/h' }, 'linux')).toEqual([
+      '/etc/claude-code/managed-settings.json',
+      '/h/.claude/settings.json',
+    ]);
+    expect(claudeSettingsFiles({ HOME: '/h', CLAUDE_CONFIG_DIR: '/c' }, 'linux')[1]).toBe('/c/settings.json');
   });
 
   it('looks for an update at most every 6 hours', async () => {

@@ -291,8 +291,9 @@ step. That isn't an agent route.
   the vendor's curl command, or its wget one on a computer with wget but no curl
   ([Install](agent-harnesses.md#install)).
 - `update` is looked up at most every 6 hours, and never installed unasked. Claude Code's is read from
-  its `stable` channel (npm's `stable` tag for an npm install, `downloads.claude.ai/claude-code-releases/stable`
-  for the native one), so Update never offers a version `claude update` won't install. Codex's is
+  the channel its install follows, `latest` or `stable` (npm's tag for an npm install,
+  `downloads.claude.ai/claude-code-releases/<channel>` for the native one), so Update offers what
+  `claude update` installs. Codex's is
   npm's `latest`; Cursor's is what `cursor-agent about` says; Antigravity's is the manifest its installer
   reads.
 - `modelEfforts` gives each model's efforts when the models don't all take the same (Antigravity, Codex):
@@ -360,6 +361,8 @@ used, are named over the list (`envKeys`).
    version's models and efforts show with it. **Up to date** otherwise.
 
 **Look again**, over the list at its end, asks every runner for a fresh look (`POST …/harnesses/refresh`).
+A ring turns in it ("Looking…") until a runner says it has looked (`agent-harness`, kind `refresh`); it says so
+when the host turns it down, or none has within a minute.
 
 **Opening Settings › Agent** asks the host to have its runners look again if their last look is an
 hour old or more (`POST …/harnesses/look`): the lists show at once as they were, and change when the

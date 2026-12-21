@@ -1596,8 +1596,28 @@ export async function sendLoginCode(harness: HarnessId, code: string): Promise<v
   await call('POST', `/api/agent/harnesses/${harness}/login/code`, { code });
 }
 
+/** The longest Look again waits for a runner to say it has looked (a slow harness answers within half a minute). */
+export const LOOK_MS = 60_000;
+/** The looks waited on: told as a runner says it's done. */
+const looks = new Set<() => void>();
+
+/**
+ * Look again: the runners look for the harnesses, and it's over once one says it has (its list came just
+ * before, as `agent-settings`). Thrown when the host turns it down, or no runner says so in time.
+ */
 export async function lookForHarnesses(): Promise<void> {
-  await call('POST', '/api/agent/harnesses/refresh');
+  let told = () => {};
+  // waited for before it's asked: a quick look can end before the host's answer is read
+  const looked = new Promise<true>((done) => {
+    told = () => done(true);
+  });
+  looks.add(told);
+  try {
+    await call('POST', '/api/agent/harnesses/refresh');
+    if (!(await inTime(looked, LOOK_MS))) throw new Error('The runner didn’t answer: try again');
+  } finally {
+    looks.delete(told);
+  }
 }
 
 /**
@@ -2111,6 +2131,7 @@ export function agentMessage(msg: Record<string, unknown>): { handled: boolean; 
       const event = msg as unknown as HarnessEvent;
       agent.dispatch({ type: 'harness', event });
       if (event.state !== 'running') void loadSettings().catch(() => undefined);
+      if (event.kind === 'refresh' && event.state !== 'running') for (const told of looks) told();
       return { handled: true };
     }
     case 'agent-devices':

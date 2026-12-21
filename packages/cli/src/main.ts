@@ -488,7 +488,7 @@ Files and creations
   holo import-song FILE.holo | holo export-song [FILE.holo]   the song as one file, its recordings and what it
                                       plays of your own packs with it: to open on another computer (an import is
                                       always a new song; HO[LO]'s packs it plays are installed there as ever)
-  holo import-midi FILE.mid | holo export-midi [FILE.mid]
+  holo import-midi FILE.mid [--instruments fit|stand-in] | holo export-midi [FILE.mid]
   holo import-score FILE.musicxml|.mxl | holo export-score [FILE.musicxml]   scores, for and from notation programs
   holo audio FILE.wav|.flac [--track T] [--at 9] [--name N]   a recording or stem on an audio track
                                       (a new audio track unless --track names one)
@@ -2144,25 +2144,35 @@ async function main(): Promise<void> {
 
     case 'import-midi': {
       const file = resolve(words[0] ?? '');
-      if (!existsSync(file)) throw new Error('holo import-midi FILE.mid');
+      if (!existsSync(file)) throw new Error('holo import-midi FILE.mid [--instruments fit|stand-in]');
+      const how = flag('instruments');
+      if (how && how !== 'fit' && how !== 'stand-in') throw new Error('--instruments fit (the default) or stand-in');
       const res = await fetch(
-        `${BASE}/api/import/midi?title=${encodeURIComponent(file.replace(/.*\//, '').replace(/\.midi?$/i, ''))}`,
+        `${BASE}/api/import/midi?title=${encodeURIComponent(file.replace(/.*\//, '').replace(/\.midi?$/i, ''))}&said=1${how ? `&instruments=${how}` : ''}`,
         {
           method: 'POST',
           headers: { 'content-type': 'audio/midi' },
           body: readFileSync(file),
         },
       );
-      const p = (await res.json()) as Project;
+      // (a HO[LO] from before said nothing of the instruments: its answer is the song alone)
+      const got = (await res.json()) as Project | { project: Project; instruments: string[]; fuller: string | null };
+      const p = 'project' in got ? got.project : got;
       console.log(`Imported "${p.title}" [${p.id}]`);
+      if ('project' in got) {
+        if (got.instruments.length) console.log(`Instruments: ${got.instruments.join(', ')}`);
+        if (got.fuller) console.log(got.fuller);
+      }
       return;
     }
 
     case 'import-score': {
       const file = resolve(words[0] ?? '');
-      if (!existsSync(file)) throw new Error('holo import-score FILE.musicxml|.mxl');
+      if (!existsSync(file)) throw new Error('holo import-score FILE.musicxml|.mxl [--instruments fit|stand-in]');
+      const how = flag('instruments');
+      if (how && how !== 'fit' && how !== 'stand-in') throw new Error('--instruments fit (the default) or stand-in');
       const res = await fetch(
-        `${BASE}/api/import/score?title=${encodeURIComponent(file.replace(/.*\//, '').replace(/\.(musicxml|xml|mxl)$/i, ''))}`,
+        `${BASE}/api/import/score?title=${encodeURIComponent(file.replace(/.*\//, '').replace(/\.(musicxml|xml|mxl)$/i, ''))}${how ? `&instruments=${how}` : ''}`,
         {
           method: 'POST',
           headers: { 'content-type': 'application/vnd.recordare.musicxml+xml' },

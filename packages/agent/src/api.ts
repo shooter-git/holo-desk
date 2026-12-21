@@ -13,6 +13,7 @@ import {
   freezeKey,
   freezeRefusal,
   type Op,
+  type PartHint,
   type Project,
   type SampleMic,
 } from '@holo/session';
@@ -560,7 +561,16 @@ const MEASURE_TIMEOUT_MS = 50_000;
  */
 export type ImportAnswer =
   | { done: true; kind: 'audio'; how: 'copied' | 'converted' | 'studio'; file: AudioFile }
-  | { done: true; kind: 'notes'; format: 'midi' | 'musicxml'; name: string; song: Project; warnings: string[] }
+  | {
+      done: true;
+      kind: 'notes';
+      format: 'midi' | 'musicxml';
+      name: string;
+      song: Project;
+      warnings: string[];
+      /** What the file says of each part's sound, beside the song's tracks (for import's instrument choice). */
+      parts?: PartHint[];
+    }
   | { done: false; line: string };
 
 // ---- a new song ----

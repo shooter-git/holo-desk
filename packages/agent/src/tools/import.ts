@@ -38,6 +38,7 @@ import {
   tickToSeconds,
 } from '@holo/session';
 import { ApiError, type ImportAnswer, type MeasureBody } from '../api.ts';
+import { fitProject } from '../edits/fit-instruments.ts';
 import { heardPoorlyLine, keyMove, melodySong } from '../edits/melody.ts';
 import { sections, sectionsNamed } from '../edits/sections.ts';
 import {
@@ -429,7 +430,7 @@ export const importTool: Tool = {
   name: 'import',
   kind: 'change',
   summary:
-    'Bring an attachment into the song (its id is in the request\'s list): a recording (WAV, FLAC, AIFF, MP3, Ogg, M4A: a dropped file or a microphone take) becomes a region on an audio track; a MIDI or MusicXML file (.mid, .musicxml, .xml, .mxl) becomes tracks of notes. "at" is where it starts (bar.beat, e.g. "5"; the playhead when left out, at its bar for notes). "track": an audio track of the song\'s for a recording, or an instrument track for one part of a MIDI or MusicXML file (left out: a new track each). "name" names the new track. For MIDI and MusicXML only: "tempo" keep (default: the song keeps its tempo, the notes keep their beats) or adopt (the song takes the file\'s tempo for as long as the file runs), and "parts" which of the file\'s parts, by name or number (every part when left out; attachment_get lists them). The song keeps its meter and key; each part\'s region starts and ends on the song\'s bar lines; new tracks get a synth to stand in until you choose their instruments. A recording only a browser can decode (MP3, Ogg, M4A) is converted by the studio: if this answers that it\'s still converting, call it again with the same arguments. A sung, hummed or played line comes in as notes with "as": "notes": read as a melody (its tempo, meter, key and pickup heard, the singer\'s tuning taken out), fitted to the song\'s tempo, moved into the song\'s key ("transpose") and onto the grid ("quantize"); with tempo adopt an empty song takes the melody\'s tempo, meter, key and pickup. "at" can be a section\'s name ("Verse 2").',
+    'Bring an attachment into the song (its id is in the request\'s list): a recording (WAV, FLAC, AIFF, MP3, Ogg, M4A: a dropped file or a microphone take) becomes a region on an audio track; a MIDI or MusicXML file (.mid, .musicxml, .xml, .mxl) becomes tracks of notes. "at" is where it starts (bar.beat, e.g. "5"; the playhead when left out, at its bar for notes). "track": an audio track of the song\'s for a recording, or an instrument track for one part of a MIDI or MusicXML file (left out: a new track each). "name" names the new track. For MIDI and MusicXML only: "tempo" keep (default: the song keeps its tempo, the notes keep their beats) or adopt (the song takes the file\'s tempo for as long as the file runs), and "parts" which of the file\'s parts, by name or number (every part when left out; attachment_get lists them). The song keeps its meter and key; each part\'s region starts and ends on the song\'s bar lines; new tracks get instruments that fit them from what\'s installed (by their names, their General MIDI programs and channel 10 for drums: an installed sound of the family, else a built-in synth; "instruments": "stand-in" puts every part on Soft Keys and drums on Drum Synth instead), and the answer names each choice. A recording only a browser can decode (MP3, Ogg, M4A) is converted by the studio: if this answers that it\'s still converting, call it again with the same arguments. A sung, hummed or played line comes in as notes with "as": "notes": read as a melody (its tempo, meter, key and pickup heard, the singer\'s tuning taken out), fitted to the song\'s tempo, moved into the song\'s key ("transpose") and onto the grid ("quantize"); with tempo adopt an empty song takes the melody\'s tempo, meter, key and pickup. "at" can be a section\'s name ("Verse 2").',
   args: [
     { name: 'attachment', type: 'string', describe: "The attachment's id (att_…)", required: true, maxLength: 80 },
     {
@@ -453,6 +454,13 @@ export const importTool: Tool = {
       values: ['keep', 'adopt'],
       describe:
         'MIDI, MusicXML and as notes: keep the song’s tempo (the default), or adopt the file’s or the melody’s while it runs (an empty song takes a melody’s tempo, meter, key and pickup)',
+    },
+    {
+      name: 'instruments',
+      type: 'enum',
+      values: ['fit', 'stand-in'],
+      describe:
+        'MIDI and MusicXML: new tracks on instruments that fit their parts from what is installed (fit, the default), or all on stand-in synths (stand-in)',
     },
     {
       name: 'as',
@@ -533,9 +541,22 @@ export const importTool: Tool = {
       throw new ToolError(
         `"${into.name}" is an audio track: notes go on an instrument track (or leave "track" out for new ones)`,
       );
+    // the parts on instruments that fit them, from what's installed (edits/fit-instruments.ts), unless asked not to
+    const mode = str(args, 'instruments') === 'stand-in' ? 'stand-in' : 'fit';
+    let incoming = answer.song;
+    let chose: string[] = [];
+    let fuller: string | null = null;
+    if (answer.parts?.length && !into) {
+      const packs = await ctx.api.packs().catch(() => []);
+      const available = mode === 'fit' ? (await ctx.api.packsAvailable().catch(() => ({ packs: [] }))).packs : [];
+      const fitted = fitProject(answer.song, answer.parts, { packs, available }, mode);
+      incoming = fitted.project;
+      chose = fitted.lines;
+      fuller = fitted.fuller;
+    }
     let merged: ReturnType<typeof mergeOps>;
     try {
-      merged = mergeOps(song, answer.song, {
+      merged = mergeOps(song, incoming, {
         at: from,
         tempo: str(args, 'tempo') === 'adopt' ? 'adopt' : 'keep',
         ...(parts ? { parts } : {}),
@@ -557,8 +578,14 @@ export const importTool: Tool = {
       ...merged.notes,
       ...answer.warnings.slice(0, 5).map((w) => `The file: ${w}`),
     ];
-    if (merged.parts.some((p) => p.added))
+    const added = merged.parts.filter((p) => p.added);
+    if (added.length && (mode === 'stand-in' || !chose.length))
       lines.push('The new tracks play a synth for now: give them instruments that fit with track_set.');
+    else if (added.length) {
+      const said = chose.filter((c) => added.some((p) => c.startsWith(`${p.part} →`)));
+      if (said.length) lines.push(`Their instruments: ${said.join(', ')}.`);
+      if (fuller) lines.push(fuller);
+    }
     const end = Math.max(...merged.parts.map((p) => p.end));
     return {
       text: lines.join('\n'),

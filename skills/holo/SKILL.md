@@ -276,7 +276,7 @@ holo played [--seconds 20]                         # what the user just played i
 holo capture                                       # keep it: the last phrase played becomes regions (Capture)
 holo played --analyze                              # its tempo, meter, key, pickup and grid, as score text
 holo listen --seconds 8 --analyze                  # the same for what they play next
-holo import theme.mid --at 17 [--track Strings] [--parts 1,3] [--tempo adopt]   # MIDI or MusicXML into the
+holo import theme.mid --at 17 [--track Strings] [--parts 1,3] [--tempo adopt] [--instruments fit|stand-in]   # MIDI or MusicXML into the
 holo import vocal.wav --track Vocal --at 9         #   song as tracks, or a recording onto an audio track
 holo import hum.wav --as notes --at "Verse 2"      # a sung or hummed line as a melody's notes, at the song's
                                                    #   tempo and in its key ([--quantize 0-100] [--transpose none|-12])

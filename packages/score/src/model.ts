@@ -68,6 +68,10 @@ export interface Part {
   /** Written above sounding by [semitones, letter steps]; null at sounding pitch. */
   tr: [number, number] | null;
   drums: boolean;
+  /** Its General MIDI program (0–127), as an exported file says what it plays. */
+  program?: number;
+  /** Its instrument's name, for the same. */
+  instrument?: string;
   /** Comfortable range (sounding), for the checks. */
   range?: [number, number];
   /**

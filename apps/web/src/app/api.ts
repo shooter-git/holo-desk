@@ -168,6 +168,13 @@ async function call<T>(path: string, init?: RequestInit, idleMs?: number): Promi
   return body as T;
 }
 
+/** A MIDI or MusicXML file brought in: the song, and the instrument each part was given. */
+export interface Imported {
+  project: Project;
+  instruments: string[];
+  fuller: string | null;
+}
+
 export const api = {
   /** Settings › Other devices: HO[LO] on the tailnet, as the runner on the host last said (host-devices.ts). */
   hostDevices: () => call<HostDevices>('/api/host/devices', undefined, IDLE_MS),
@@ -247,17 +254,27 @@ export const api = {
       body: JSON.stringify(details),
     }),
   importMidi: (file: File) =>
-    call<Project>(`/api/import/midi?title=${encodeURIComponent(file.name.replace(/\.midi?$/i, ''))}`, {
+    call<Imported>(`/api/import/midi?said=1&title=${encodeURIComponent(file.name.replace(/\.midi?$/i, ''))}`, {
       method: 'POST',
       body: file,
       headers: { 'content-type': 'audio/midi' },
     }),
-  importScore: (file: File) =>
-    call<Project>(`/api/import/score?title=${encodeURIComponent(file.name.replace(/\.(musicxml|xml|mxl)$/i, ''))}`, {
+  /** A MIDI or MusicXML file read (its parts given instruments) to be merged into the open song, not kept as a song. */
+  readNotesFile: (file: File, score: boolean) =>
+    call<Imported>(`/api/import/${score ? 'score' : 'midi'}?said=1&keep=0&title=${encodeURIComponent(file.name)}`, {
       method: 'POST',
       body: file,
-      headers: { 'content-type': 'application/vnd.recordare.musicxml+xml' },
+      headers: { 'content-type': score ? 'application/vnd.recordare.musicxml+xml' : 'audio/midi' },
     }),
+  importScore: (file: File) =>
+    call<Imported>(
+      `/api/import/score?said=1&title=${encodeURIComponent(file.name.replace(/\.(musicxml|xml|mxl)$/i, ''))}`,
+      {
+        method: 'POST',
+        body: file,
+        headers: { 'content-type': 'application/vnd.recordare.musicxml+xml' },
+      },
+    ),
   /**
    * A song file (.holo, from Songs › Export › Song file on another computer): a new song here, with its recordings. One
    * too big is refused here, with the host's words, rather than cut off part-way through sending.

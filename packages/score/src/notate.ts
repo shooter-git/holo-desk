@@ -16,6 +16,7 @@ import {
   type Note,
   noteArticulation,
   type Project,
+  programFor,
   projectEnd,
   type Region,
   type TempoPoint,
@@ -375,6 +376,10 @@ function notatePart(
     drums,
   };
   if (settings.abbr) part.abbr = settings.abbr;
+  if (!drums) part.program = programFor(track);
+  const i = track.instrument;
+  const named = i.type === 'synth' ? i.preset : i.type === 'sampler' || i.type === 'performance' ? i.name : '';
+  if (named) part.instrument = named;
   if (defaults.range) part.range = defaults.range;
   if (tab) part.tab = tab;
   return part;

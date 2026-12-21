@@ -25,7 +25,15 @@ import { constants as zlib } from 'node:zlib';
 import fastifyCompress from '@fastify/compress';
 import fastifyStatic from '@fastify/static';
 import fastifyWebsocket from '@fastify/websocket';
-import { describeSong, isStemsBy, stemSongs, tempoUpToDate, withTempoUpToDate } from '@holo/agent/edits';
+import {
+  describeSong,
+  isNewPreset,
+  isStemsBy,
+  PRESET_KINDS,
+  stemSongs,
+  tempoUpToDate,
+  withTempoUpToDate,
+} from '@holo/agent/edits';
 import { noCreationRunner } from '@holo/host/words';
 import {
   describePackChange,
@@ -338,6 +346,37 @@ export async function buildApp(
     if (req.body.middleC === 'C3' || req.body.middleC === 'C4') store.setSetting('middleC', req.body.middleC);
     return { middleC: store.setting('middleC') ?? 'C3' };
   });
+
+  // ---- your presets: effects', instruments' sounds, chains and tracks as sounds (edits/presets.ts) ----
+
+  app.get<{ Querystring: { kind?: string; type?: string } }>('/api/presets', async (req) =>
+    store.presets(req.query.kind || undefined, req.query.type || undefined),
+  );
+  // one kept (the same kind, type and name: replaced), or several brought in (an array: names kept, " 2" on a clash)
+  app.post<{ Body: unknown }>('/api/presets', async (req, reply) => {
+    const body = req.body;
+    if (Array.isArray(body)) {
+      if (!body.every(isNewPreset))
+        return reply.code(400).send({ error: 'Each preset is {kind, type, name, data} (holo presets export makes them)' });
+      return reply.code(201).send(body.map((x) => store.savePreset(x, true)));
+    }
+    if (!isNewPreset(body))
+      return reply.code(400).send({ error: `A preset is {kind: ${PRESET_KINDS.join('|')}, type, name, data}` });
+    return reply.code(201).send(store.savePreset(body));
+  });
+  app.patch<{ Params: { id: string }; Body: { name?: unknown } }>('/api/presets/:id', async (req, reply) => {
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    if (!name || name.length > 80) return reply.code(400).send({ error: 'A preset’s name, 1 to 80 characters' });
+    try {
+      const row = store.renamePreset(req.params.id, name);
+      return row ?? reply.code(404).send({ error: 'No such preset' });
+    } catch (err) {
+      return reply.code(409).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+  app.delete<{ Params: { id: string } }>('/api/presets/:id', async (req, reply) =>
+    store.deletePreset(req.params.id) ? { ok: true } : reply.code(404).send({ error: 'No such preset' }),
+  );
 
   // ---- projects ----
 

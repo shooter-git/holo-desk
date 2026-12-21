@@ -46,6 +46,7 @@ import {
 import type { JobApi, PackSummary } from '../api.ts';
 import type { Args } from '../args.ts';
 import { duplicateTracks } from '../edits/copy.ts';
+import { type Preset, presetByName, yourSoundTrack } from '../edits/presets.ts';
 import {
   bool,
   change,
@@ -183,7 +184,12 @@ export const trackAdd: Tool = {
       describe: 'synth:PRESET, pack/name, plugin:NAME (installed) or sample:RECORDING',
       default: 'synth:Soft Keys',
     },
-    { name: 'sound', type: 'string', describe: "A palette's sound, pack/Sound name (instead of instrument)" },
+    {
+      name: 'sound',
+      type: 'string',
+      describe:
+        'A palette\'s sound, pack/Sound name, or one of the user\'s own, "Your sounds/NAME" (instead of instrument)',
+    },
     { name: 'volume', type: 'number', describe: 'Fader in dB (0 is unity)', min: -60, max: 12 },
     { name: 'pan', type: 'number', describe: '-1 (left) to 1 (right)', min: -1, max: 1 },
     { name: 'stack', type: 'string', describe: 'A track stack to put it in, by name or id', maxLength: 80 },
@@ -196,7 +202,24 @@ export const trackAdd: Tool = {
     let ops: Op[];
     let what: string;
     const soundSpec = str(args, 'sound');
-    if (soundSpec) {
+    const yourSound = soundSpec?.match(/^your sounds\s*\/\s*(.+)$/i)?.[1]?.trim();
+    if (yourSound) {
+      // one of the user's own sounds (a track or an instrument they saved), as a palette's sound is added
+      const presets = await ctx.api.presets();
+      const found = presetByName(presets, ['track', 'sound'], yourSound);
+      if (!found) {
+        const own = presets.filter((x) => x.kind === 'track' || x.kind === 'sound').map((x) => x.name);
+        throw new ToolError(`You have no sound "${yourSound}"${own.length ? `: ${own.join(', ')}` : ''}`);
+      }
+      let made: ReturnType<typeof yourSoundTrack>;
+      try {
+        made = yourSoundTrack(project, found, { name });
+      } catch (err) {
+        throw new ToolError(err instanceof Error ? err.message : String(err));
+      }
+      ops = made.ops;
+      what = `your sound ${found.name}`;
+    } else if (soundSpec) {
       const packs = await ctx.api.packs();
       const sound = soundRef(packs, soundSpec);
       const instrument = soundInstrument(sound);
@@ -948,7 +971,7 @@ export const instruments: Tool = {
   name: 'instruments',
   kind: 'see',
   summary:
-    'What can play a track: the built-in synths by family (as "synth:NAME"), every installed pack\'s instruments (as "pack/name", with title and category), and the installed plugin instruments (VST3, CLAP, Audio Unit, LV2) on the computers open studios reach, as "plugin:NAME" (played by HO[LO] Engine there; fx "params" and "window" reach their parameters and their own windows, where a sound is chosen in the plugin\'s browser). "search" narrows the list by words in names, titles, categories and descriptions (e.g. "cello", "pad", "drum"), and shows what each synth sounds like.',
+    'What can play a track: the built-in synths by family (as "synth:NAME"), the user\'s own sounds ("Your sounds/NAME" for track_add\'s "sound"), every installed pack\'s instruments (as "pack/name", with title and category), and the installed plugin instruments (VST3, CLAP, Audio Unit, LV2) on the computers open studios reach, as "plugin:NAME" (played by HO[LO] Engine there; fx "params" and "window" reach their parameters and their own windows, where a sound is chosen in the plugin\'s browser). "search" narrows the list by words in names, titles, categories and descriptions (e.g. "cello", "pad", "drum"), and shows what each synth sounds like.',
   args: [
     { name: 'search', type: 'string', describe: 'Words to look for, e.g. "strings" or "pizzicato"', maxLength: 60 },
   ],
@@ -984,6 +1007,15 @@ export const instruments: Tool = {
     if (!packs.length) lines.push('  none');
     if (more) lines.push(`  … ${plural(more, 'more')}: narrow it with "search"`);
     lines.push(...(await installedLines(ctx.api, query, 'instrument', LIST_MAX)));
+    // the user's own sounds: a track's (its effects and room too) or an instrument's, saved in the studio
+    const yours = (await ctx.api.presets().catch((): Preset[] => [])).filter(
+      (x) => (x.kind === 'track' || x.kind === 'sound') && fits(x.name, x.type),
+    );
+    if (yours.length) {
+      lines.push('Your sounds (track_add "sound": "Your sounds/NAME"):');
+      for (const x of yours)
+        lines.push(`  Your sounds/${x.name} [${x.kind === 'track' ? `${x.type}, with its effects and room` : x.type}]`);
+    }
     if (query && lines.length <= 2 + (packs.length ? 0 : 1)) lines.push(`Nothing matches "${query}".`);
     return { text: lines.join('\n') };
   },

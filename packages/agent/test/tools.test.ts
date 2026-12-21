@@ -14,6 +14,7 @@ import {
 } from '@holo/session';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, type PlayedNote } from '../src/api.ts';
+import type { Preset } from '../src/edits/presets.ts';
 import { toolWords } from '../src/harness/adapter.ts';
 import { notationLength } from '../src/index.ts';
 import { describeTool, LABEL_MAX, stepLabel, type Tool } from '../src/tools/common.ts';
@@ -758,6 +759,76 @@ describe('fx copy: an effect or a chain onto another track, as the studio’s Co
     await call(api, 'fx', { action: 'copy', target: 'Strings', copy_chain: 'audio', into: 'Bass', over: 'all' });
     expect(bass()?.channel.inserts.map((p) => p.type)).toEqual(['compressor', 'delay']);
     expect(await refused(api, 'fx', { action: 'copy', target: 'Strings', into: 'Bass' })).toMatch(/Say the "plugin"/);
+  });
+});
+
+describe('your presets: the agent uses them, the user keeps them', () => {
+  const yours: Preset[] = [
+    {
+      id: 'pre_1',
+      kind: 'effect',
+      type: 'compressor',
+      name: 'Warm Vocal',
+      data: { params: { threshold: -27, ratio: 3 } },
+      made: '2026-12-21T00:00:00Z',
+    },
+    {
+      id: 'pre_2',
+      kind: 'chain',
+      type: 'inserts',
+      name: 'Vocal Chain',
+      data: {
+        plugins: [
+          { type: 'eq', params: {} },
+          { type: 'compressor', params: { ratio: 4 } },
+        ],
+      },
+      made: '2026-12-21T00:00:00Z',
+    },
+    {
+      id: 'pre_3',
+      kind: 'track',
+      type: 'Keys',
+      name: 'Soft Room Keys',
+      data: {
+        family: 'Keys',
+        instrument: { type: 'synth', preset: 'Electric Piano', params: { tone: 0.3 } },
+        midiFx: [],
+        inserts: [{ type: 'chorus', params: { mix: 30 } }],
+        space: null,
+        volume: -4,
+        pan: 0.2,
+      },
+      made: '2026-12-21T00:00:00Z',
+    },
+  ];
+
+  it('applies an effect preset of yours by name, and adds a chain of yours', async () => {
+    const api = setup({ presets: yours });
+    await call(api, 'fx', { action: 'add', target: 'Strings', plugin: 'compressor', preset: 'warm vocal' });
+    const strings = () => api.project.tracks.find((t) => t.id === 'trk_strings');
+    expect(strings()?.channel.inserts[0]?.params.threshold).toBe(-27);
+    await call(api, 'fx', { action: 'add', target: 'Strings', plugin: 'chain:Vocal Chain' });
+    expect(strings()?.channel.inserts.map((p) => p.type)).toEqual(['compressor', 'eq', 'compressor']);
+    expect(await refused(api, 'fx', { action: 'add', target: 'Strings', plugin: 'eq', preset: 'Warm Vocal' })).toMatch(
+      /no preset "Warm Vocal"/,
+    );
+  });
+
+  it('adds one of your sounds as a track, and lists your presets and sounds', async () => {
+    const api = setup({ presets: yours });
+    await call(api, 'track_add', { name: 'Keys 2', sound: 'Your sounds/Soft Room Keys' });
+    const t = api.project.tracks.find((x) => x.name === 'Keys 2');
+    expect(t?.instrument).toEqual({ type: 'synth', preset: 'Electric Piano', params: { tone: 0.3 } });
+    expect(t?.channel.inserts.map((p) => p.type)).toEqual(['chorus']);
+    expect(t?.channel.volume).toBe(-4);
+    expect((await call(api, 'instruments')).text).toMatch(
+      /Your sounds\/Soft Room Keys \[Keys, with its effects and room\]/,
+    );
+    expect((await call(api, 'plugins', { type: 'compressor' })).text).toMatch(
+      /preset "Warm Vocal" \(yours\): threshold=-27/,
+    );
+    expect((await call(api, 'plugins')).text).toMatch(/own chains .*Vocal Chain \(eq → compressor\)/);
   });
 });
 

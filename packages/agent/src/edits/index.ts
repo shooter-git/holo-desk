@@ -13,6 +13,7 @@ export * from './freeze.ts';
 export * from './midi-to-notes.ts';
 export * from './note-shapes.ts';
 export * from './pitch.ts';
+export * from './presets.ts';
 export * from './refit.ts';
 export * from './sections.ts';
 export * from './stems.ts';

@@ -36,6 +36,7 @@ import { laneTolerance, spliceLane, thinPoints } from '../edits/automation.ts';
 import { type CopiedPlugins, copyPlugins, pasteOps } from '../edits/copy.ts';
 import { drumHitsTrack } from '../edits/drum-hits.ts';
 import { toNotesOps, toNotesRefusal, toNotesSpan } from '../edits/midi-to-notes.ts';
+import { type ChainData, chainPlugins, type EffectData, type Preset, presetByName } from '../edits/presets.ts';
 import {
   barsText,
   bool,
@@ -145,6 +146,9 @@ export const plugins: Tool = {
       // (a Convolution Reverb's or Shimmer's files: what its "From a file" picker lists)
       const files =
         def.type === 'space' || def.type === 'shimmer' ? await impulsesHere(ctx).catch(() => undefined) : null;
+      const mine = (await ctx.api.presets().catch((): Preset[] => [])).filter(
+        (x) => x.kind === 'effect' && x.type === def.type,
+      );
       return {
         text: [
           `${def.type} (${def.name}, ${def.kind === 'midi' ? 'MIDI effect' : `audio effect, ${def.category}`}${def.sidechain ? ', side chain' : ''}${def.scope ? ', readings' : ''}): ${def.description}`,
@@ -170,10 +174,20 @@ export const plugins: Tool = {
                 .map(([k, v]) => `${k}=${v}`)
                 .join(', ')}`,
           ),
+          // (the user's own, saved in the studio or with holo preset save: fx "preset" takes them by name too)
+          ...mine.map(
+            (pr) =>
+              `  preset "${pr.name}" (yours): ${Object.entries((pr.data as EffectData).params)
+                .map(([k, v]) => `${k}=${v}`)
+                .join(', ')}`,
+          ),
         ].join('\n'),
       };
     }
     const installed = await installedLines(ctx.api, undefined, 'effect');
+    const yours = await ctx.api.presets().catch((): Preset[] => []);
+    const chains = yours.filter((x) => x.kind === 'chain');
+    const effects = yours.filter((x) => x.kind === 'effect');
     return {
       text: [
         ...PLUGINS.map(
@@ -181,6 +195,14 @@ export const plugins: Tool = {
             `${p.type} (${p.name}, ${p.kind === 'midi' ? 'MIDI' : `audio, ${p.category}`}${p.sidechain ? ', side chain' : ''}${p.scope ? ', readings' : ''}): ${p.description} Params: ${p.params.map((x) => x.id).join(', ')}${p.presets?.length ? `. Presets: ${p.presets.map((x) => x.name).join(', ')}` : ''}`,
         ),
         ...installed,
+        ...(effects.length
+          ? [`The user's own presets (fx "preset" by name): ${effects.map((x) => `${x.name} (${x.type})`).join(', ')}`]
+          : []),
+        ...(chains.length
+          ? [
+              `The user's own chains (fx add "plugin": "chain:NAME"): ${chains.map((x) => `${x.name} (${(x.data as ChainData).plugins.map((p) => p.type).join(' → ')})`).join(', ')}`,
+            ]
+          : []),
       ].join('\n'),
     };
   },
@@ -472,7 +494,7 @@ export const fx: Tool = {
   name: 'fx',
   kind: 'change',
   summary:
-    'Plugins on a track, a bus or the master ("target": a track or bus name, or "master"). action "show" lists what\'s there, in order, with every value, its preset if it is one, its side chain and its other settings; "add" puts a plugin of "plugin" type on it (audio effects in its inserts, MIDI effects before a track\'s instrument) with optional "preset", "params" (over the preset\'s), "sidechain", "settings" and "index" (1 first); a plugin with a key and scale (Harmonizer, Scale Quantizer, Chord Trigger, Pitch Correction) takes the song\'s key unless "params" say otherwise; "set" changes a plugin\'s "params", "preset", "sidechain", "settings" or "bypass"; "move" puts it at "index", or "before" or "after" another; "remove" takes it off; "copy" copies "plugin" (or a whole chain: "copy_chain" "audio" or "midi") onto "into", another track or bus or the same one, with a new id and the same params, bypass and settings, added at "index" (else after the rest), "over" a plugin there or "over": "all" in place of its chain, its automation too with "automation": true (a side chain from the track it goes onto is cleared, and said). "hits" (a Drum Replacer on an audio track, as "plugin") is its Hits to MIDI: the hits it hears in the track\'s recordings, found on the host, become its piece\'s notes on a new track under it that plays its kit. "to_notes" (a MIDI effect on a track: the Session Drummer, an Arpeggiator, Note Repeat, Chord Trigger, Harmonizer, Scale Quantizer, Velocity) writes what it plays as notes, over the cycle while it\'s on, else the track\'s regions (or "from" to "to"), in place of the notes there, and bypasses it: the drummer\'s hits on its kit\'s keys, an arpeggio\'s every step. "plugin" is a type ("reverb", the first one there), "eq#2" (the second), or a plugin id from show; params are numbers by parameter id (a choice may be given by its option name). "sidechain" is the track or bus a plugin listens to in place of its own sound, or "none" (these can: ' +
+    'Plugins on a track, a bus or the master ("target": a track or bus name, or "master"). action "show" lists what\'s there, in order, with every value, its preset if it is one, its side chain and its other settings; "add" puts a plugin of "plugin" type on it (audio effects in its inserts, MIDI effects before a track\'s instrument) with optional "preset" (a stock one, or one of the user\'s own, which the plugins tool lists as theirs), "params" (over the preset\'s), or "plugin": "chain:NAME" adds one of the user\'s saved chains, its plugins in order; "sidechain", "settings" and "index" (1 first); a plugin with a key and scale (Harmonizer, Scale Quantizer, Chord Trigger, Pitch Correction) takes the song\'s key unless "params" say otherwise; "set" changes a plugin\'s "params", "preset", "sidechain", "settings" or "bypass"; "move" puts it at "index", or "before" or "after" another; "remove" takes it off; "copy" copies "plugin" (or a whole chain: "copy_chain" "audio" or "midi") onto "into", another track or bus or the same one, with a new id and the same params, bypass and settings, added at "index" (else after the rest), "over" a plugin there or "over": "all" in place of its chain, its automation too with "automation": true (a side chain from the track it goes onto is cleared, and said). "hits" (a Drum Replacer on an audio track, as "plugin") is its Hits to MIDI: the hits it hears in the track\'s recordings, found on the host, become its piece\'s notes on a new track under it that plays its kit. "to_notes" (a MIDI effect on a track: the Session Drummer, an Arpeggiator, Note Repeat, Chord Trigger, Harmonizer, Scale Quantizer, Velocity) writes what it plays as notes, over the cycle while it\'s on, else the track\'s regions (or "from" to "to"), in place of the notes there, and bypasses it: the drummer\'s hits on its kit\'s keys, an arpeggio\'s every step. "plugin" is a type ("reverb", the first one there), "eq#2" (the second), or a plugin id from show; params are numbers by parameter id (a choice may be given by its option name). "sidechain" is the track or bus a plugin listens to in place of its own sound, or "none" (these can: ' +
     SIDECHAIN_NAMES +
     '; a compressor ducks to it, a Multiband Compressor\'s bands each hear their own band of it, a gate opens to it, an Auto Filter\'s envelope follows it, an EQ\'s dynamic bands hear it, a Vocoder speaks with it): the other track is heard before its fader, so it still works muted or turned down. Examples: {"action": "add", "target": "Keys", "plugin": "harmonizer", "params": {"voice1": 2}}; {"action": "add", "target": "Bass", "plugin": "compressor", "sidechain": "Kick", "params": {"threshold": -30, "ratio": 6, "attack": 2, "release": 120}}; {"action": "set", "target": "Vocal", "plugin": "deesser", "preset": "Female Vocal"}; {"action": "move", "target": "Vocal", "plugin": "reverb", "before": "delay"}; {"action": "set", "target": "master", "plugin": "limiter", "params": {"ceiling": -1}}. Installed plugins (real VST3, CLAP, Audio Unit or LV2 ones on a computer an open studio reaches, played by HO[LO] Engine there; plugins and instruments list them): "add" one as "plugin:NAME"; "plugin": "instrument" is a track\'s plugin instrument, else its name or id; "params" lists its parameters by name with its own value text ("search" narrows); "set" with "params" by name sets them, 0 to 1; "window" sees and works its own window, as a hand would: "look" gives a picture of it, "click" or "scroll" at "x", "y" in that picture\'s pixels, "type" "text", "key" a key, "open" or "close" it on its computer\'s screen; after a click or typing it looks again. That\'s how a sound is chosen in its own browser (e.g. {"action": "window", "target": "Strings", "plugin": "instrument", "window": "click", "x": 120, "y": 340}). What changes in it is kept with the song, one step you can undo.',
   args: [
@@ -489,7 +511,7 @@ export const fx: Tool = {
     {
       name: 'preset',
       type: 'string',
-      describe: "One of the plugin's presets, by name (plugins lists them)",
+      describe: "One of the plugin's presets by name, a stock one or one of the user's own (plugins lists them)",
       maxLength: 60,
     },
     {
@@ -633,18 +655,32 @@ export const fx: Tool = {
     const given = obj(args, 'params') ?? {};
     const presetName = str(args, 'preset')?.trim();
     const keyText = str(args, 'sidechain');
-    /** A preset's settings for a plugin type, by its name (any case). */
+    // (the user's own presets, kept on the host: used by name like the stock ones, which come first)
+    const yours = presetName || /^chain:/i.test(ref) ? await ctx.api.presets().catch((): Preset[] => []) : [];
+    const mineFor = (def: PluginDef): Preset | undefined =>
+      presetName && !def.presets?.some((x) => x.name.toLowerCase() === presetName.toLowerCase())
+        ? presetByName(yours, 'effect', presetName, def.type)
+        : undefined;
+    /** A preset's settings for a plugin type, by its name (any case): a stock one, or one of yours. */
     const presetOf = (def: PluginDef, current: Record<string, number>): Record<string, number> => {
       if (!presetName) return {};
       const found = def.presets?.find((x) => x.name.toLowerCase() === presetName.toLowerCase());
-      if (!found)
+      const mine = mineFor(def);
+      if (mine) return { ...(mine.data as EffectData).params };
+      if (!found) {
+        const own = yours.filter((x) => x.kind === 'effect' && x.type === def.type).map((x) => x.name);
         throw new ToolError(
-          def.presets?.length
-            ? `${def.name} has no preset "${presetName}": ${def.presets.map((x) => x.name).join(', ')}`
+          def.presets?.length || own.length
+            ? `${def.name} has no preset "${presetName}": ${[...(def.presets ?? []).map((x) => x.name), ...own.map((n) => `${n} (yours)`)].join(', ')}`
             : `${def.name} has no presets`,
         );
+      }
       return presetParams(def.type, found.name, current) ?? {};
     };
+    /** Words settings from one of your presets (an impulse response's file), under what's asked. */
+    const mineSettings = (def: PluginDef): Record<string, string> => ({
+      ...((mineFor(def)?.data as EffectData | undefined)?.settings ?? {}),
+    });
     /** The side chain asked for, for a plugin that can take one. */
     const keyOf = (def: PluginDef): { id: string; name: string } | null => {
       if (keyText === undefined) return null;
@@ -674,6 +710,32 @@ export const fx: Tool = {
         progress: label,
       };
     }
+    if (action === 'add' && /^chain:/i.test(ref)) {
+      // one of your chains, its plugins in order, after what's there (or at "index")
+      const name = ref.replace(/^chain:/i, '').trim();
+      const chainPreset = presetByName(yours, 'chain', name);
+      if (!chainPreset) {
+        const own = yours.filter((x) => x.kind === 'chain').map((x) => x.name);
+        throw new ToolError(`You have no chain "${name}"${own.length ? `: ${own.join(', ')}` : ''}`);
+      }
+      const slot = chainPreset.type === 'midiFx' ? 'midiFx' : 'inserts';
+      if (slot === 'midiFx' && target.kind !== 'track') throw new ToolError('MIDI effects go on tracks');
+      const plugins = chainPlugins(chainPreset, newPlugin);
+      const index = num(args, 'index');
+      const ops: Op[] = plugins.map((plugin, i) => ({
+        op: 'addPlugin',
+        target: target.id,
+        slot,
+        plugin,
+        ...(index !== undefined ? { index: index - 1 + i } : {}),
+      }));
+      const label = `Your chain ${chainPreset.name} on ${target.name}`;
+      await change(ctx, project, ops, label);
+      return {
+        text: `${label}: ${plugins.map((p) => pluginDef(p.type)?.name ?? p.type).join(' → ')}.\n${plugins.map((p) => `  ${pluginText(p, project)}`).join('\n')}`,
+        progress: label,
+      };
+    }
     if (action === 'add') {
       const def = pluginDef(ref) ?? PLUGINS.find((p) => p.name.toLowerCase() === ref.toLowerCase());
       if (!def && CONSOLE_WARMTH.test(ref)) throw new ToolError(WARMTH_NOT_A_PLUGIN);
@@ -681,7 +743,7 @@ export const fx: Tool = {
       const slot = def.kind === 'midi' ? 'midiFx' : 'inserts';
       if (slot === 'midiFx' && target.kind !== 'track') throw new ToolError('MIDI effects go on tracks');
       const key = keyOf(def);
-      const text = textSettings(def, obj(args, 'settings'));
+      const text = { ...mineSettings(def), ...textSettings(def, obj(args, 'settings')) };
       const values = await withImpulses(ctx, def, text, {
         ...presetOf(def, {}),
         ...knobValues(given, def.params, def.name),
@@ -796,7 +858,7 @@ export const fx: Tool = {
     }
     const bypass = bool(args, 'bypass');
     const key = def ? keyOf(def) : null;
-    const text = def ? textSettings(def, obj(args, 'settings')) : {};
+    const text = def ? { ...mineSettings(def), ...textSettings(def, obj(args, 'settings')) } : {};
     const asked = def ? { ...presetOf(def, plugin.params), ...knobValues(given, def.params, def.name) } : {};
     // (a response given to one playing a file already leaves its Space where it is)
     const fileAt = def?.params.find((p) => p.id === 'space')?.options?.indexOf('From a file') ?? -1;

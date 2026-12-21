@@ -1320,6 +1320,8 @@ const SCENARIOS = {
       // Settings › Agent: Claude Code's key, added on its line and used
       await page.locator('button[title^="Settings"], button[aria-label^="Settings"]').first().click();
       await page.getByRole('tab', { name: 'Agent' }).click();
+      // (every harness starts folded)
+      await page.getByRole('button', { name: 'More of Claude Code' }).click();
       await page.getByRole('button', { name: 'Add an Anthropic API key' }).click();
       await page.locator('.harness-key-add input.harness-key-input').fill(made);
       await page.locator('.harness-key-add button[type="submit"]').click();

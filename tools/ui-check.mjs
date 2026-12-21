@@ -2655,7 +2655,8 @@ function agentViews(page, layout, finger, running) {
     async () => {
       await press(control(page, 'Settings'));
       await settingsTo(page, press, 'Agent');
-      await page.locator('.harness-usage').first().waitFor();
+      // (every harness starts folded)
+      await page.locator('[aria-label="Harness"] .harness-more').first().waitFor();
       for (let i = 0; i < 4; i++) {
         const more = page.locator('[aria-label="Harness"] .harness-more[aria-expanded="false"]').first();
         if (!(await more.count())) break;
@@ -2673,7 +2674,8 @@ function agentViews(page, layout, finger, running) {
     async () => {
       await press(control(page, 'Settings'));
       await settingsTo(page, press, 'Agent');
-      await page.locator('.harness-usage').first().waitFor();
+      // (every harness starts folded)
+      await page.locator('[aria-label="Harness"] .harness-more').first().waitFor();
       for (let i = 0; i < 4; i++) {
         const more = page.locator('[aria-label="Harness"] .harness-more[aria-expanded="false"]').first();
         if (!(await more.count())) break;
@@ -2694,6 +2696,9 @@ function agentViews(page, layout, finger, running) {
     await press(control(page, 'Settings'));
     await settingsTo(page, press, 'Agent');
     await page.locator('.voice-engines .harness-radio').first().waitFor();
+    // the one in use opened (every engine starts folded)
+    const more = page.locator('.voice-engines .agent-harness.current .harness-more[aria-expanded="false"]');
+    if (await more.count()) await press(more);
     await page.locator('.voice-engines').scrollIntoViewIfNeeded();
   };
   const voice = ['Settings › Agent › Voice', openVoice, () => page.keyboard.press('Escape'), ['voiceFits']];

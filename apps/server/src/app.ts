@@ -25,10 +25,13 @@ import { constants as zlib } from 'node:zlib';
 import fastifyCompress from '@fastify/compress';
 import fastifyStatic from '@fastify/static';
 import fastifyWebsocket from '@fastify/websocket';
+import type { AvailablePack, PackSummary } from '@holo/agent';
 import {
   describeSong,
+  fitProject,
   isNewPreset,
   isStemsBy,
+  type Library,
   PRESET_KINDS,
   stemSongs,
   tempoUpToDate,
@@ -53,10 +56,12 @@ import {
   findTrack,
   freezeKey,
   freezeRefusal,
+  midiParts,
   newId,
   newProject,
   type Op,
   OpError,
+  type PartHint,
   type Project,
   parsePosition,
   parseProject,
@@ -705,12 +710,48 @@ export async function buildApp(
     (_r, body, done) => done(null, body),
   );
 
-  app.post<{ Querystring: { title?: string } }>('/api/import/midi', async (req, reply) => {
-    const body = req.body as Buffer;
-    const project = projectFromMidi(readMidi(new Uint8Array(body)), req.query.title ?? 'Imported');
-    const saved = store.save(project, null, 'import');
-    return reply.code(201).send(saved);
-  });
+  /**
+   * What an imported file's parts may play: the installed packs, and (for a word on one that would sound
+   * better) those that could be installed, as far as they're known here without waiting on the network.
+   */
+  const importLibrary = async (): Promise<Library> => {
+    let available: Library['available'] = [];
+    try {
+      available = (await availablePacks()).map((m) => ({
+        id: m.id,
+        name: m.name,
+        bytes: (m as { bytes?: number }).bytes ?? null,
+        instruments: m.instruments.map((i) => ({ name: i.name, title: i.title, category: i.category })),
+        sounds: (m.sounds ?? []) as unknown as AvailablePack['sounds'],
+        installed: installedPack(join(config.dataDir, 'packs'), m.id) !== null,
+      }));
+    } catch {
+      // (offline: the choice is from what's installed all the same)
+    }
+    return { packs: packs.summaries() as unknown as PackSummary[], available };
+  };
+
+  /** A song read from a file, its parts on instruments that fit them (or stand-ins, when asked). */
+  const fitted = async (project: Project, parts: PartHint[], mode: string | undefined) => {
+    const lib = await importLibrary();
+    return fitProject(project, parts, lib, mode === 'stand-in' ? 'stand-in' : 'fit');
+  };
+
+  // `said=1`: the song and what each part was given ({project, instruments, fuller}); else the song alone
+  app.post<{ Querystring: { title?: string; instruments?: string; said?: string; keep?: string } }>(
+    '/api/import/midi',
+    async (req, reply) => {
+      const body = req.body as Buffer;
+      const file = readMidi(new Uint8Array(body));
+      const read = projectFromMidi(file, req.query.title ?? 'Imported');
+      const fit = await fitted(read, midiParts(file), req.query.instruments);
+      // (keep=0: read to be merged into an open song, not a song of its own)
+      const saved = req.query.keep === '0' ? parseProject(fit.project) : store.save(fit.project, null, 'import');
+      return reply
+        .code(201)
+        .send(req.query.said ? { project: saved, instruments: fit.lines, fuller: fit.fuller } : saved);
+    },
+  );
 
   app.get<{ Params: { id: string } }>('/api/projects/:id/midi', async (req, reply) => {
     const project = store.get(req.params.id);
@@ -730,17 +771,24 @@ export async function buildApp(
     (_r, body, done) => done(null, body),
   );
 
-  app.post<{ Querystring: { title?: string } }>('/api/import/score', async (req, reply) => {
-    const body = req.body as Buffer;
-    try {
-      const text = await scoreFileText(new Uint8Array(body));
-      const { project } = readMusicXml(text, (req.query.title ?? 'Imported').slice(0, 120));
-      const saved = store.save(parseProject(project), null, 'import');
-      return reply.code(201).send(saved);
-    } catch (err) {
-      return reply.code(400).send({ error: err instanceof Error ? err.message : 'Not a score HO[LO] can read' });
-    }
-  });
+  app.post<{ Querystring: { title?: string; instruments?: string; said?: string; keep?: string } }>(
+    '/api/import/score',
+    async (req, reply) => {
+      const body = req.body as Buffer;
+      try {
+        const text = await scoreFileText(new Uint8Array(body));
+        const read = readMusicXml(text, (req.query.title ?? 'Imported').slice(0, 120));
+        const fit = await fitted(read.project, read.parts, req.query.instruments);
+        const saved =
+          req.query.keep === '0' ? parseProject(fit.project) : store.save(parseProject(fit.project), null, 'import');
+        return reply
+          .code(201)
+          .send(req.query.said ? { project: saved, instruments: fit.lines, fuller: fit.fuller } : saved);
+      } catch (err) {
+        return reply.code(400).send({ error: err instanceof Error ? err.message : 'Not a score HO[LO] can read' });
+      }
+    },
+  );
 
   app.get<{ Params: { id: string } }>('/api/projects/:id/musicxml', async (req, reply) => {
     const project = store.get(req.params.id);

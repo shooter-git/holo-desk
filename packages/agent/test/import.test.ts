@@ -129,6 +129,30 @@ describe('importing a MIDI or MusicXML file', () => {
     expect(r.progress).toBe('Imported groove.mid: 2 tracks, bars 9–10');
   });
 
+  it('puts new tracks on instruments that fit their parts, or on stand-ins when asked', async () => {
+    const answer = {
+      ...notes(midiSong()),
+      parts: [
+        { name: 'Bass line', program: 33, drums: false },
+        { name: 'Lead', program: 73, drums: false },
+      ],
+    };
+    const api = setup({ imports: { [A]: answer } });
+    const r = await call(api, 'import', { attachment: A });
+    const added = allOps(api).flatMap((o) => (o.op === 'addTrack' ? [o.track.instrument] : []));
+    expect(added).toEqual([
+      { type: 'synth', preset: 'Solid Bass' },
+      { type: 'synth', preset: 'Bright Lead' },
+    ]);
+    expect(r.text).toContain('Their instruments: Bass line → Solid Bass, Lead → Bright Lead.');
+    const plain = setup({ imports: { [A]: answer } });
+    await call(plain, 'import', { attachment: A, instruments: 'stand-in' });
+    expect(allOps(plain).flatMap((o) => (o.op === 'addTrack' ? [o.track.instrument] : []))).toEqual([
+      { type: 'synth', preset: 'Soft Keys' },
+      { type: 'synth', preset: 'Soft Keys' },
+    ]);
+  });
+
   it('takes the parts asked for, adopts the file’s tempo, or puts one part on the song’s own track', async () => {
     const api = setup({ imports: { [A]: notes(midiSong()) } });
     await call(api, 'import', { attachment: A, at: '3', parts: ['bass'], tempo: 'adopt', name: 'Bass synth' });

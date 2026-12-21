@@ -34,6 +34,7 @@ import type { FlacTags } from '@holo/music/flac-encode';
 import {
   type AudioFile,
   applyOps,
+  barLineBefore,
   barToTick,
   type ChannelPatch,
   DIVISIONS,
@@ -41,6 +42,7 @@ import {
   type Instrument,
   isUnpitched,
   joinColorOps,
+  mergeOps,
   meterAt,
   type Note,
   newAudioTrack,
@@ -1308,7 +1310,8 @@ export async function importMidiFile(file: File): Promise<void> {
     const song = /\.holo$/i.test(file.name);
     const score = /\.(musicxml|xml|mxl)$/i.test(file.name);
     const carried = song ? await api.importSong(file) : null;
-    const project = carried?.project ?? (await (score ? api.importScore(file) : api.importMidi(file)));
+    const read = carried ? null : await (score ? api.importScore(file) : api.importMidi(file));
+    const project = carried?.project ?? (read as NonNullable<typeof read>).project;
     // the packs of your own it brought are in the library now: its list knows them before the song plays
     // them, and an instrument of theirs that couldn't load before (not there then) is asked for again
     if (carried?.ownPacks) {
@@ -1318,8 +1321,14 @@ export async function importMidiFile(file: File): Promise<void> {
     if (!(await openSong(project))) return;
     if (score) store.set({ editor: 'piano', noteView: 'score', scoreAll: true });
     store.set({ dialog: null });
+    // (what each part plays now, and a pack that would sound better, said once)
+    const chose = read?.instruments.length ? `: ${read.instruments.join(', ')}` : '';
     toast(
-      carried?.ownPacks ? `Imported ${file.name}, with ${ownPacksText(carried.ownPacks)}` : `Imported ${file.name}`,
+      carried?.ownPacks
+        ? `Imported ${file.name}, with ${ownPacksText(carried.ownPacks)}`
+        : `Imported ${file.name}${chose}${read?.fuller ? `. ${read.fuller}` : ''}`,
+      'info',
+      chose ? 9000 : 3500,
     );
   } catch (err) {
     toast(err instanceof Error ? err.message : String(err), 'error');
@@ -2647,16 +2656,48 @@ export function addAudioTrack(name?: string): string | null {
 }
 
 const AUDIO_FILE = /\.(wav|flac|mp3|ogg|oga|m4a|aac|aif|aiff)$/i;
-export const isAudioFile = (f: File) => AUDIO_FILE.test(f.name) || f.type.startsWith('audio/');
+const NOTES_FILE = /\.(midi?|musicxml|xml|mxl)$/i;
+
+/**
+ * A MIDI or MusicXML file merged into the open song at the bar it was dropped on, as one undo step: its
+ * parts as new tracks on instruments that fit them (the host chooses, as for an import and the agent's).
+ */
+async function mergeNotesFile(file: File, tick?: number): Promise<void> {
+  const p = store.get().project;
+  if (!p) return;
+  const score = /\.(musicxml|xml|mxl)$/i.test(file.name);
+  try {
+    const read = await api.readNotesFile(file, score);
+    const at = barLineBefore(p.meter, Math.max(0, Math.round(tick ?? engine.positionTick())));
+    const now = store.get().project ?? p;
+    const merged = mergeOps(now, read.project, { at, tempo: 'keep' });
+    if (!apply(merged.ops, `Import ${file.name}`)) return;
+    const chose = read.instruments.length ? `: ${read.instruments.join(', ')}` : '';
+    toast(
+      `${file.name} at bar ${tickToBarBeat(now.meter, at).bar}${chose}${read.fuller ? `. ${read.fuller}` : ''}`,
+      'info',
+      chose ? 9000 : 3500,
+    );
+  } catch (err) {
+    toast(err instanceof Error ? err.message : String(err), 'error');
+  }
+}
+// (a browser calls a MIDI file audio/midi: it's notes, not a recording)
+export const isAudioFile = (f: File) =>
+  !NOTES_FILE.test(f.name) && (AUDIO_FILE.test(f.name) || f.type.startsWith('audio/'));
 
 /**
  * Audio files into the song (dropped or chosen): each becomes a region at the tick, the first on the
  * audio track it was dropped on (if it was), the rest on new audio tracks.
  */
 export async function importAudio(files: File[], trackId?: string | null, tick?: number): Promise<void> {
+  // a MIDI or MusicXML file dropped on the tracks: its parts merged into the song where it was dropped
+  const notes = files.filter((f) => NOTES_FILE.test(f.name));
+  for (const f of notes) await mergeNotesFile(f, tick);
   const list = files.filter(isAudioFile);
   if (!list.length) {
-    if (files.length) toast('Those aren’t audio files (WAV, FLAC, MP3, Ogg, AIFF or M4A)', 'error');
+    if (files.length > notes.length)
+      toast('Those aren’t audio, MIDI or MusicXML files (WAV, FLAC, MP3, Ogg, AIFF, M4A, MIDI, MusicXML)', 'error');
     return;
   }
   const ctx = engine.ctx ?? new OfflineAudioContext(1, 1, 48000);

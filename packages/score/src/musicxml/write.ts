@@ -154,11 +154,12 @@ export function toMusicXml(doc: ScoreDoc): string {
         );
       }
     } else {
+      // what it plays: its instrument's name and General MIDI program (1-based in MusicXML)
       out.push(
-        `<score-instrument id="P${i + 1}-I1"><instrument-name>${esc(p.name)}</instrument-name></score-instrument>`,
+        `<score-instrument id="P${i + 1}-I1"><instrument-name>${esc(p.instrument ?? p.name)}</instrument-name></score-instrument>`,
       );
       out.push(
-        `<midi-instrument id="P${i + 1}-I1"><midi-channel>${(i % 15) + 1 + (i % 15 >= 9 ? 1 : 0)}</midi-channel></midi-instrument>`,
+        `<midi-instrument id="P${i + 1}-I1"><midi-channel>${(i % 15) + 1 + (i % 15 >= 9 ? 1 : 0)}</midi-channel>${p.program !== undefined ? `<midi-program>${p.program + 1}</midi-program>` : ''}</midi-instrument>`,
       );
     }
     out.push('</score-part>');

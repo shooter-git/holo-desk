@@ -29,6 +29,7 @@ export {
 } from './form.ts';
 export * from './format.ts';
 export * from './freeze.ts';
+export * from './general-midi.ts';
 export * from './geode.ts';
 export * from './hosted.ts';
 export * from './instruments.ts';

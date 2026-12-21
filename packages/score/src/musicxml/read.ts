@@ -17,6 +17,7 @@ import {
   newProject,
   newRegion,
   newTrack,
+  type PartHint,
   PPQ,
   type Project,
   type ScoreSettings,
@@ -33,6 +34,8 @@ import { child, children, numberOf, parseXml, textOf, type XmlNode } from './xml
 export interface ImportResult {
   project: Project;
   warnings: string[];
+  /** What the file says of each part's sound, beside its track (the same order): for choosing one. */
+  parts: PartHint[];
 }
 
 const STEPS = 'CDEFGAB';
@@ -117,6 +120,10 @@ interface PartInfo {
   abbr: string;
   program: number;
   channel: number;
+  /** What it says it is: its instrument's name, its sound id, and whether a program was given. */
+  instrumentName: string;
+  sound: string;
+  hasProgram: boolean;
   /** score-instrument id → its drum's pitch (midi-unpitched). */
   unpitched: Map<string, number>;
 }
@@ -158,6 +165,9 @@ export function readMusicXml(source: string, fallbackTitle = 'Imported'): Import
       abbr: textOf(sp, 'part-abbreviation'),
       program: numberOf(sp, 'midi-instrument/midi-program', 1),
       channel: numberOf(sp, 'midi-instrument/midi-channel', 1),
+      instrumentName: textOf(sp, 'score-instrument/instrument-name'),
+      sound: textOf(sp, 'score-instrument/instrument-sound'),
+      hasProgram: !!textOf(sp, 'midi-instrument/midi-program'),
       unpitched,
     });
   }
@@ -227,12 +237,16 @@ export function readMusicXml(source: string, fallbackTitle = 'Imported'): Import
   }
 
   const tracks: Track[] = [];
+  const hints: PartHint[] = [];
   parts.forEach((part, pi) => {
     const pinfo = info.get(part.attrs.id ?? '') ?? {
       name: `Part ${pi + 1}`,
       abbr: '',
       program: 1,
       channel: 1,
+      instrumentName: '',
+      sound: '',
+      hasProgram: false,
       unpitched: new Map(),
     };
     let divisions = 1;
@@ -580,6 +594,13 @@ export function readMusicXml(source: string, fallbackTitle = 'Imported'): Import
       score.drums = Object.fromEntries([...drumPlaces].map(([p, place]) => [String(p), place]));
     if (Object.keys(score).length) track.score = score;
     tracks.push(track);
+    hints.push({
+      name: pinfo.name,
+      ...(pinfo.instrumentName ? { instrumentName: pinfo.instrumentName } : {}),
+      ...(pinfo.sound ? { sound: pinfo.sound } : {}),
+      ...(pinfo.hasProgram ? { program: Math.max(0, Math.min(127, pinfo.program - 1)) } : {}),
+      drums: drums || pinfo.channel === 10,
+    });
   });
 
   function isJump(words: string) {
@@ -641,7 +662,7 @@ export function readMusicXml(source: string, fallbackTitle = 'Imported'): Import
     const k = keys[0];
     project.key = `${keyName(k.fifths, k.mode)}`;
   }
-  return { project, warnings };
+  return { project, warnings, parts: hints };
 }
 
 /** Words that ease the tempo to where it's going. */

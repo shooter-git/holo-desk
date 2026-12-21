@@ -297,7 +297,8 @@ export function mergeOps(song: Project, imported: Project, options: MergeOptions
     const added: Track = {
       id: newId('trk'),
       name,
-      color: TRACK_COLORS[(song.tracks.length + i) % TRACK_COLORS.length] ?? track.color,
+      // (the file's track's color: a fitted instrument's family's, as a track made by hand gets)
+      color: track.color || (TRACK_COLORS[(song.tracks.length + i) % TRACK_COLORS.length] ?? '#3fa7d6'),
       kind: 'instrument',
       instrument: instrumentFor(track.instrument, offset),
       articulations: track.articulations.map((a) => ({

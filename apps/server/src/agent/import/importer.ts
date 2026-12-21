@@ -17,7 +17,15 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { readMusicXml } from '@holo/score';
-import { type AudioFile, newId, type Project, projectFromMidi, readMidi } from '@holo/session';
+import {
+  type AudioFile,
+  midiParts,
+  newId,
+  type PartHint,
+  type Project,
+  projectFromMidi,
+  readMidi,
+} from '@holo/session';
 import { convertToWav, readableWav } from '../../audio-files.ts';
 import { type Answer, NO_ANSWER } from '../../live.ts';
 import { type AttachmentRecord, isAudio, isScore, scoreText } from '../attachments.ts';
@@ -36,7 +44,15 @@ const WAV_HEAD = 1024 * 1024;
 /** What `POST …/import` answers. */
 export type ImportAnswer =
   | { done: true; kind: 'audio'; how: 'copied' | 'converted' | 'studio'; file: AudioFile }
-  | { done: true; kind: 'notes'; format: 'midi' | 'musicxml'; name: string; song: Project; warnings: string[] }
+  | {
+      done: true;
+      kind: 'notes';
+      format: 'midi' | 'musicxml';
+      name: string;
+      song: Project;
+      warnings: string[];
+      parts?: PartHint[];
+    }
   | { done: false; line: string };
 
 export type ImporterKit = Pick<JobRouteKit, 'jobs' | 'live' | 'attachments' | 'dataDir'>;
@@ -74,12 +90,15 @@ export class Importer {
     const title = a.name.replace(/\.[^.]+$/, '') || 'Imported';
     if (a.type === 'audio/midi') {
       let song: Project;
+      let parts: PartHint[];
       try {
-        song = projectFromMidi(readMidi(new Uint8Array(attachments.head(id))), title);
+        const file = readMidi(new Uint8Array(attachments.head(id)));
+        song = projectFromMidi(file, title);
+        parts = midiParts(file);
       } catch (err) {
         throw new Refusal(400, `${a.name} isn’t a MIDI file HO[LO] can read (${message(err)})`);
       }
-      return { done: true, kind: 'notes', format: 'midi', name: a.name, song, warnings: [] };
+      return { done: true, kind: 'notes', format: 'midi', name: a.name, song, warnings: [], parts };
     }
     if (isScore(a.type)) {
       try {
@@ -91,6 +110,7 @@ export class Importer {
           name: a.name,
           song: read.project,
           warnings: read.warnings,
+          parts: read.parts,
         };
       } catch (err) {
         throw new Refusal(400, `${a.name} isn’t a score HO[LO] can read (${message(err)})`);

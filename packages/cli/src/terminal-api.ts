@@ -37,7 +37,15 @@ import {
 import { installKind } from '@holo/host/install-kind';
 import { startHolo } from '@holo/host/words';
 import { readMusicXml, scoreFileText } from '@holo/score';
-import { barToTick, hostedPlugins, type Project, projectFromMidi, readMidi } from '@holo/session';
+import {
+  barToTick,
+  hostedPlugins,
+  midiParts,
+  type PartHint,
+  type Project,
+  projectFromMidi,
+  readMidi,
+} from '@holo/session';
 
 export interface TerminalApiOptions {
   /** Where HO[LO] answers (HOLO_URL). */
@@ -370,17 +378,28 @@ export function terminalApi(o: TerminalApiOptions): TerminalApi {
       switch (fileKind(name, bytes)) {
         case 'midi': {
           let read: Project;
+          let parts: PartHint[];
           try {
-            read = projectFromMidi(readMidi(bytes), title);
+            const file = readMidi(bytes);
+            read = projectFromMidi(file, title);
+            parts = midiParts(file);
           } catch (err) {
             throw new ApiError(400, `${name} isn’t a MIDI file HO[LO] can read (${message(err)})`);
           }
-          return { done: true, kind: 'notes', format: 'midi', name, song: read, warnings: [] };
+          return { done: true, kind: 'notes', format: 'midi', name, song: read, warnings: [], parts };
         }
         case 'score': {
           try {
             const read = readMusicXml(await scoreFileText(bytes), title);
-            return { done: true, kind: 'notes', format: 'musicxml', name, song: read.project, warnings: read.warnings };
+            return {
+              done: true,
+              kind: 'notes',
+              format: 'musicxml',
+              name,
+              song: read.project,
+              warnings: read.warnings,
+              parts: read.parts,
+            };
           } catch (err) {
             throw new ApiError(400, `${name} isn’t a score HO[LO] can read (${message(err)})`);
           }

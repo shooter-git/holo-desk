@@ -111,6 +111,8 @@ const SWITCHES = new Set([
   'new',
   // (holo track duplicate's and holo stack duplicate's: the sound alone, no regions)
   'empty',
+  // (holo fx copy's: the plugin's automation with it)
+  'automation',
   'help',
   'no-wait',
   'smooth',
@@ -407,6 +409,8 @@ Writing (positions are bar.beat.sixteenth: 14, 14.3, 14.3.2; notes as "D5:1 B5:2
   holo fx bypass T TYPE|ID on|off
   holo fx to-notes T [TYPE|ID] [--from 9 --to 17]   (or --track T --plugin P) what a MIDI effect plays (a drummer,
                                        an arpeggio…) written as notes over the cycle or the regions, the effect bypassed
+  holo fx copy T TYPE|ID --to T2 [--over X|all] [--index N] [--automation]   a plugin onto another track or bus
+  holo fx copy T --chain [audio|midi] --to T2 [--over all]   a whole chain (--over all: in place of its own)
   holo fx move T TYPE|ID --before X | --after X | --index N
   holo fx add T "plugin:NAME"          an installed plugin (holo plugins and holo instruments list them; holo
                                        track add NAME --instrument "plugin:NAME" plays one), played by HO[LO] Engine
@@ -1016,9 +1020,19 @@ async function main(): Promise<void> {
       // (a chain shown, a preset, a side chain, a plugin moved or bypassed: the agent's fx tool does those)
       // (and installed plugins: added, their parameters by name, their windows)
       if (
-        ['show', 'preset', 'sidechain', 'bypass', 'move', 'hits', 'to-notes', 'params', 'window', 'sound'].includes(
-          words[0] ?? '',
-        ) ||
+        [
+          'show',
+          'preset',
+          'sidechain',
+          'bypass',
+          'move',
+          'copy',
+          'hits',
+          'to-notes',
+          'params',
+          'window',
+          'sound',
+        ].includes(words[0] ?? '') ||
         (words[0] === 'add' && (flags.has('preset') || flags.has('sidechain') || /^plugin:/i.test(words[2] ?? ''))) ||
         (words[0] === 'set' && /^(instrument|plugin:.*)$/i.test(words[2] ?? ''))
       ) {

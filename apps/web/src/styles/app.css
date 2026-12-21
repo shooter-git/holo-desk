@@ -2855,6 +2855,12 @@ a.btn {
   color: var(--text-3);
 }
 
+/* a plugin dragged here (a computer's mouse): it lands before this slot, or at the chain's end on "+" */
+.slot.drop-here {
+  box-shadow: inset 0 2px 0 var(--accent);
+  border-color: var(--accent);
+}
+
 .slot.instrument {
   background: linear-gradient(180deg, #3a3150, #2d2640);
   color: #eadfff;

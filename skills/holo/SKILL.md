@@ -77,6 +77,8 @@ holo sampler set Loop tune=-2 filter=Low-pass cutoff=1200        # its settings 
 holo fx add Bass compressor --sidechain Kick threshold=-30 ratio=6 attack=2 release=120   # a side chain: the bass ducks under the kick
 holo fx sidechain Pad autofilter Drums                           # …on a plugin that's there (none takes it off); holo fx show Pad
 holo fx preset Vocal deesser "Female Vocal"                      # a plugin's preset by name (holo plugins --type deesser lists them)
+holo fx copy Vocal compressor --to "Backing Vocals" [--over eq]  # a plugin onto another strip (--automation: its lanes too);
+holo fx copy Vocal --chain --to "Backing Vocals" --over all      #   --chain [audio|midi] the whole chain, in place of theirs
 holo tool fx --action add --target Vox --plugin space --settings '{"ir": "pack/name"}'   # a recorded hall (holo plugins --type space lists them)
 holo fx hits "Drum Take"                                        # a Drum Replacer's Hits to MIDI: its hits as notes on a new track playing its kit
 holo fx to-notes Drums drummer                                  # what a MIDI effect plays (drummer, arpeggio…) as notes; the effect bypassed

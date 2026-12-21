@@ -602,7 +602,7 @@ export async function toolCommand(ctx: ToolCommandContext): Promise<void> {
       // chain, a plugin moved or bypassed (and add with a preset or a side chain)
       const how: Wording = { command: 'holo fx' };
       const action = words.shift() ?? '';
-      const target = words.shift() ?? flag('track') ?? '';
+      const target = words.shift() ?? flag('track') ?? flag('from') ?? '';
       if (!target) throw new Error('Which track, bus or "master"? holo fx show T');
       if (action === 'show') {
         say(await runTool(env, 'fx', { action: 'show', target }, how));
@@ -616,6 +616,36 @@ export async function toolCommand(ctx: ToolCommandContext): Promise<void> {
         if (flag('from')) span.from = flag('from');
         if (flag('to')) span.to = flag('to');
         say(await runTool(env, 'fx', { action: 'to_notes', target, plugin, ...span }, how));
+        return;
+      }
+      if (action === 'copy') {
+        // (a plugin or a whole chain onto another track or bus: holo fx copy Vocal compressor --to "Backing
+        // Vocals" [--over eq|all] [--index 2] [--automation]; holo fx copy Vocal --chain [audio|midi] --to Backing)
+        const usage =
+          'holo fx copy T TYPE|ID --to T2 [--over X|all] [--index N] [--automation] | holo fx copy T --chain [audio|midi] --to T2';
+        const plugin = words.join(' ') || flag('plugin') || '';
+        const into = flag('to') || flag('into');
+        const chain = flags.has('chain') ? flag('chain') || 'audio' : undefined;
+        if (!into || (!plugin && !chain) || (plugin && chain)) throw new Error(usage);
+        if (chain && chain !== 'audio' && chain !== 'midi') throw new Error(`--chain audio or midi: ${usage}`);
+        const index = flag('index');
+        const over = flag('over');
+        say(
+          await runTool(
+            env,
+            'fx',
+            {
+              action: 'copy',
+              target,
+              into,
+              ...(chain ? { copy_chain: chain } : { plugin }),
+              ...(over ? { over } : {}),
+              ...(index ? { index: Number(index) } : {}),
+              ...(flags.has('automation') ? { automation: true } : {}),
+            },
+            how,
+          ),
+        );
         return;
       }
       if (action === 'sound') {

@@ -742,6 +742,25 @@ describe('duplicate: track_add copy_of and stack duplicate, as the studio’s Du
   });
 });
 
+describe('fx copy: an effect or a chain onto another track, as the studio’s Copy and Paste', () => {
+  it('copies a plugin onto another track, over one there, or a whole chain in place of its own', async () => {
+    const api = setup();
+    await call(api, 'fx', { action: 'add', target: 'Strings', plugin: 'compressor', params: { threshold: -30 } });
+    await call(api, 'fx', { action: 'add', target: 'Strings', plugin: 'delay' });
+    await call(api, 'fx', { action: 'add', target: 'Bass', plugin: 'eq' });
+    const r = await call(api, 'fx', { action: 'copy', target: 'Strings', plugin: 'compressor', into: 'Bass' });
+    const bass = () => api.project.tracks.find((t) => t.id === 'trk_bass');
+    expect(bass()?.channel.inserts.map((p) => p.type)).toEqual(['eq', 'compressor']);
+    expect(bass()?.channel.inserts[1]?.params.threshold).toBe(-30);
+    expect(r.text).toMatch(/^Copied Compressor from Strings to Bass\./);
+    await call(api, 'fx', { action: 'copy', target: 'Strings', plugin: 'delay', into: 'Bass', over: 'eq' });
+    expect(bass()?.channel.inserts.map((p) => p.type)).toEqual(['delay', 'compressor']);
+    await call(api, 'fx', { action: 'copy', target: 'Strings', copy_chain: 'audio', into: 'Bass', over: 'all' });
+    expect(bass()?.channel.inserts.map((p) => p.type)).toEqual(['compressor', 'delay']);
+    expect(await refused(api, 'fx', { action: 'copy', target: 'Strings', into: 'Bass' })).toMatch(/Say the "plugin"/);
+  });
+});
+
 describe("the song's settings", () => {
   it('sets the tempo, key and meter from the start', async () => {
     const api = setup();

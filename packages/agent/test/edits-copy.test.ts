@@ -14,7 +14,7 @@ import {
   type Track,
 } from '@holo/session';
 import { describe, expect, it } from 'vitest';
-import { copyName, duplicateStack, duplicateTracks } from '../src/edits/copy.ts';
+import { copyName, copyPlugins, duplicateStack, duplicateTracks, movePluginOps, pasteOps } from '../src/edits/copy.ts';
 
 const BAR = PPQ * 4;
 
@@ -145,5 +145,102 @@ describe('Duplicate stack', () => {
     expect(newBusRow?.channel.inserts[0]?.id).not.toBe(bus.channel.inserts[0]?.id);
     expect(q.tracks.slice(2, 4).every((t) => t.stack === stack?.id && t.channel.output === stack?.bus)).toBe(true);
     expect(notes).toEqual(['its bus copied as Strings Bus 2']);
+  });
+});
+
+describe('Copy and paste effects and chains', () => {
+  it('pastes a plugin onto another track with the same params and settings and a new id', () => {
+    const p = song();
+    const copied = copyPlugins(p, 'trk_vln', ['fx_comp']);
+    const { ops, notes } = pasteOps(p, copied, 'trk_cello');
+    const q = after(p, ops);
+    const pasted = q.tracks.find((t) => t.id === 'trk_cello')?.channel.inserts.at(-1);
+    expect(pasted?.type).toBe('compressor');
+    expect(pasted?.id).not.toBe('fx_comp');
+    expect(pasted?.params).toEqual(p.tracks[0]?.channel.inserts[0]?.params);
+    expect(pasted?.settings).toEqual({ sidechain: 'trk_kick' });
+    expect(notes).toEqual([]);
+  });
+
+  it('pastes over a plugin, or a whole chain in order in place of one, as one change', () => {
+    const p = song();
+    const cello = p.tracks.find((t) => t.id === 'trk_cello') as Track;
+    cello.channel.inserts = [
+      { ...newPlugin('eq'), id: 'fx_eq' },
+      { ...newPlugin('reverb'), id: 'fx_rev' },
+    ];
+    const vln = p.tracks[0] as Track;
+    vln.channel.inserts.push({ ...newPlugin('delay'), id: 'fx_delay' });
+    const over = after(
+      p,
+      pasteOps(p, copyPlugins(p, 'trk_vln', ['fx_delay']), 'trk_cello', { mode: 'over', over: 'fx_eq' }).ops,
+    );
+    expect(over.tracks.find((t) => t.id === 'trk_cello')?.channel.inserts.map((x) => x.type)).toEqual([
+      'delay',
+      'reverb',
+    ]);
+    const chain = copyPlugins(p, 'trk_vln', null);
+    expect(chain.chain).toBe(true);
+    const replaced = after(p, pasteOps(p, chain, 'trk_cello', { mode: 'replace' }).ops);
+    expect(replaced.tracks.find((t) => t.id === 'trk_cello')?.channel.inserts.map((x) => x.type)).toEqual([
+      'compressor',
+      'delay',
+    ]);
+    const added = after(p, pasteOps(p, chain, 'trk_cello').ops);
+    expect(added.tracks.find((t) => t.id === 'trk_cello')?.channel.inserts.map((x) => x.type)).toEqual([
+      'eq',
+      'reverb',
+      'compressor',
+      'delay',
+    ]);
+    // MIDI effects go on tracks only
+    const midi = copyPlugins(p, 'trk_vln', null, 'midiFx');
+    expect(() => pasteOps(p, midi, p.buses[0]?.id as string)).toThrow(/MIDI effects go on a track/);
+  });
+
+  it('brings its automation on request, onto its new id, in the same song only', () => {
+    const p = song();
+    const copied = copyPlugins(p, 'trk_vln', ['fx_comp']);
+    const { ops, plugins } = pasteOps(p, copied, 'trk_cello', { automation: true });
+    const lane = after(p, ops).tracks.find((t) => t.id === 'trk_cello')?.channel.automation?.[0];
+    expect(lane?.param).toBe(`fx:${plugins[0]?.id}:threshold`);
+    const other = { ...song(), id: 'prj_other' };
+    const there = pasteOps(other, copied, 'trk_cello', { automation: true });
+    expect(there.ops.some((o) => o.op === 'setAutomation')).toBe(false);
+    expect(there.notes).toContain('its automation stays in the song it was copied from');
+  });
+
+  it('clears a side chain the song doesn’t have, and names a curve’s recording to bring from the other song', () => {
+    const p = song();
+    const copied = copyPlugins(p, 'trk_vln', ['fx_comp']);
+    copied.plugins.push({ ...newPlugin('wow'), id: 'fx_wow', settings: { curve: 'aud_curve' } });
+    const other = { ...song(), id: 'prj_other', tracks: song().tracks.filter((t) => t.id !== 'trk_kick') };
+    const { plugins, notes, files } = pasteOps(other, copied, 'trk_cello');
+    expect(plugins[0]?.settings).toEqual({});
+    expect(notes).toEqual(['its side chain was a track this song doesn’t have: it listens to its own sound now']);
+    expect(files).toEqual([{ plugin: plugins[1]?.id, file: 'aud_curve' }]);
+  });
+});
+
+describe('A plugin dragged to another strip', () => {
+  it('moves with its id and automation, or within its own chain', () => {
+    const p = song();
+    const { ops } = movePluginOps(p, 'trk_vln', 'fx_comp', 'trk_cello', 0);
+    const q = after(p, ops);
+    const vln = q.tracks.find((t) => t.id === 'trk_vln') as Track;
+    const cello = q.tracks.find((t) => t.id === 'trk_cello') as Track;
+    expect(vln.channel.inserts).toEqual([]);
+    expect(vln.channel.automation?.map((a) => a.param)).toEqual(['volume']);
+    expect(cello.channel.inserts[0]?.id).toBe('fx_comp');
+    expect(cello.channel.automation?.map((a) => a.param)).toEqual(['fx:fx_comp:threshold']);
+    // onto the track it listens to: its side chain is cleared
+    const kick = movePluginOps(p, 'trk_vln', 'fx_comp', 'trk_kick');
+    expect(kick.plugins[0]?.settings).toEqual({});
+    // within its chain
+    p.tracks[0]?.channel.inserts.push({ ...newPlugin('delay'), id: 'fx_delay' });
+    const order = after(p, movePluginOps(p, 'trk_vln', 'fx_delay', 'trk_vln', 0).ops);
+    expect(order.tracks[0]?.channel.inserts.map((x) => x.id)).toEqual(['fx_delay', 'fx_comp']);
+    // MIDI effects stay on tracks
+    expect(() => movePluginOps(p, 'trk_vln', 'fx_arp', p.buses[0]?.id as string)).toThrow(/MIDI effects/);
   });
 });

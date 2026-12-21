@@ -105,11 +105,11 @@ function VoiceLine({
   view: SpeechView;
   act: (work: () => Promise<SpeechView | undefined>, watch?: number) => void;
 }) {
-  // opened or folded, once that's asked: until then the one in use is open
-  const [asked, setAsked] = useState<boolean | null>(null);
+  // folded until it's opened
+  const [asked, setAsked] = useState(false);
   const [confirm, setConfirm] = useState<null | 'install' | 'remove'>(null);
   const [adding, setAdding] = useState(false);
-  const open = asked ?? r.chosen;
+  const open = asked;
   const service = r.id === 'host' ? null : (r.id as SpeechService);
   const installing = r.end?.kind === 'progress';
   const ready = r.id === 'host' && view.state?.state === 'ready';

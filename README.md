@@ -844,6 +844,14 @@ matched to the rest of its palette. In the Library, **Palettes** lists them by f
 the packs that sound plays (if they aren't installed yet) and adds a new track ready to play. A palette
 has no audio of its own, and a sound that waits for something HO[LO] doesn't have yet is shown as coming.
 
+**Your own presets and sounds.** Save a plugin's settings from its window's preset menu (**Save as
+preset…**), a chain from a plugin's menu (**Save chain…**), and a track from its menu (**Save as a
+sound…**: its instrument, effects, room, level and pan; or its instrument alone). They're kept on your
+HO[LO], so they're in every song and on every device: your presets come first in a plugin's preset menu,
+your chains in an empty slot's menu, and your sounds in the Library's **Your sounds**, by family, where a
+click adds one as a new track. `holo presets export` and `holo presets import` move them to another
+HO[LO]. The agent uses them by name; saving, renaming and deleting them is yours.
+
 **The packs live in their own repository, [HO[LO] Packs](https://github.com/shooter-git/holo-packs).**
 Each pack there has its own page: where its sounds come from, every instrument, its license, its size
 and a kit's pads. Its catalog lists every instrument by family (pianos, drum kits, strings, woodwinds,

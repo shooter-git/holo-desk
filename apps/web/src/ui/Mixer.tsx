@@ -1,5 +1,6 @@
 /** The mixer: a channel strip per track, then the buses and the master; and the plugin windows. */
 
+import { type ChainData, chainPreset } from '@holo/agent/edits';
 import {
   bandsResponse,
   kitSource,
@@ -110,10 +111,11 @@ import { isPhone, isTouch, useLayout } from '../app/layout.ts';
 import { measureMatch, setMatch } from '../app/match-eq.ts';
 import type { LearnTarget } from '../app/midi-learn.ts';
 import { beginLevel, endLevel, level, muteStack, renameStack, soloStack, stackState } from '../app/stack-actions.ts';
-import { store, useApp } from '../app/store.ts';
+import { store, toast, useApp } from '../app/store.ts';
 import { turnIntoNotes, turnsIntoNotes } from '../app/to-notes.ts';
 import { trackRows } from '../app/track-rows.ts';
 import { selectedTracks, selectTrackRange, toggleTrack } from '../app/track-selection.ts';
+import { addYourChain, askName, savePreset, yourPresets } from '../app/your-presets.ts';
 import { engine } from '../audio/engine.ts';
 import { hosted } from '../audio/hosted.ts';
 import { library, libraryLookup, type PackSummary, samplerKnobDefs } from '../audio/samples.ts';
@@ -230,6 +232,19 @@ function pasteEntries(target: string, slot: 'inserts' | 'midiFx'): MenuEntry[] {
   ];
 }
 
+/** A channel's chain (its audio effects, or a track's MIDI effects) saved as a chain of yours. */
+function saveChain(target: string, slot: 'inserts' | 'midiFx'): void {
+  const p = store.get().project;
+  const list = slot === 'midiFx' ? (p?.tracks.find((t) => t.id === target)?.midiFx ?? []) : channelPlugins(p, target);
+  const name = askName('Save this chain as one of yours', '');
+  if (!name) return;
+  try {
+    void savePreset(chainPreset(list, slot, name));
+  } catch (err) {
+    toast(err instanceof Error ? err.message : String(err), 'error');
+  }
+}
+
 /** A channel's audio effects (a track's, a bus's or Stereo Out's). */
 function channelPlugins(p: Project | null | undefined, target: string): Plugin[] {
   if (!p) return [];
@@ -248,9 +263,22 @@ function addPluginMenu(el: Element, target: string, slot: 'inserts' | 'midiFx'):
   const installed = installedMenu(slot === 'midiFx' ? 'midi' : 'effect', (e, on) =>
     addHostedPlugin(target, hosted.insert(e, on), slot),
   );
+  // the user's own chains of this kind, ready to add (kept on the host)
+  const chains = yourPresets().filter((x) => x.kind === 'chain' && x.type === slot);
+  const yours: MenuEntry[] = chains.length
+    ? [
+        { heading: 'Your chains' },
+        ...chains.map((c) => ({
+          label: c.name,
+          hint: `${(c.data as ChainData).plugins.length} plugins`,
+          onSelect: () => addYourChain(target, c),
+        })),
+        'sep',
+      ]
+    : [];
   openMenuAt(
     el,
-    [...pasteEntries(target, slot), ...installed].concat(
+    [...pasteEntries(target, slot), ...yours, ...installed].concat(
       cats.flatMap((c) => [
         { heading: c },
         ...defs
@@ -368,6 +396,11 @@ function PluginSlot({ target, plugin }: { target: string; plugin: Plugin }) {
       'sep',
       { label: 'Copy', onSelect: () => copyFx(target, [plugin.id]) },
       { label: midiSlot ? 'Copy MIDI effects' : 'Copy chain', onSelect: () => copyFx(target, null, slot) },
+      {
+        label: midiSlot ? 'Save MIDI effects as a chain…' : 'Save chain…',
+        hint: 'yours, in every song',
+        onSelect: () => saveChain(target, slot),
+      },
       ...(pastesInto(clip, slot) && !clip.chain
         ? [
             {

@@ -3404,9 +3404,88 @@ function views(page, layout, finger) {
       else await page.keyboard.press('x');
     },
   ];
+  // a track's menu down to Duplicate and Save as a sound (it grew: a short screen scrolls it)
+  const duplicateMenu = [
+    'A track’s menu, Duplicate and Save as a sound',
+    async () => {
+      await page
+        .locator('.track-row')
+        .first()
+        .click({ button: 'right', position: { x: 20, y: 10 } });
+      await page
+        .getByRole('menuitem', { name: /^Duplicate\b/ })
+        .first()
+        .waitFor();
+      await page.getByRole('menuitem', { name: 'Save its instrument as a sound…' }).scrollIntoViewIfNeeded();
+    },
+    () => page.keyboard.press('Escape'),
+  ];
+  // a plugin's menu in the Mixer: Copy, Copy chain, Save chain…
+  const pluginMenu = [
+    'A plugin’s menu, Copy and Save chain',
+    async () => {
+      if (phone) await page.locator('.tabbar button', { hasText: 'Mixer' }).first().tap();
+      else await page.keyboard.press('x');
+      const slot = page.locator('.strip .slot.filled').first();
+      // (a phone on its side shows its strips without their slots: nothing to open there)
+      if (
+        !(await slot.waitFor({ timeout: 3000 }).then(
+          () => true,
+          () => false,
+        ))
+      )
+        return;
+      await slot.click({ button: 'right', position: { x: 6, y: 6 } });
+      await page.getByRole('menuitem', { name: 'Save chain…' }).scrollIntoViewIfNeeded();
+    },
+    async () => {
+      await page.keyboard.press('Escape');
+      if (phone) await page.locator('.tabbar button', { hasText: 'Tracks' }).first().tap();
+      else await page.keyboard.press('x');
+    },
+  ];
+  // the Library's Your sounds, with a sound saved on the host (taken away again after)
+  const origin = () => new URL(page.url()).origin;
+  const yourSounds = [
+    'The Library, Your sounds',
+    async () => {
+      const kept = await page.request.post(`${origin()}/api/presets`, {
+        data: {
+          kind: 'track',
+          type: 'Keys',
+          name: 'A saved sound with a name long enough to wrap',
+          data: {
+            family: 'Keys',
+            instrument: { type: 'synth', preset: 'Soft Keys' },
+            midiFx: [],
+            inserts: [],
+            space: null,
+            volume: 0,
+            pan: 0,
+          },
+        },
+      });
+      yourSounds.id = (await kept.json()).id;
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      if (phone) await page.locator('.tabbar button', { hasText: 'Library' }).first().tap();
+      else await page.keyboard.press('y');
+      const section = page.locator('details.your-sounds');
+      await section.waitFor();
+      await section.locator('summary').click();
+      await section.locator('.list-item').first().scrollIntoViewIfNeeded();
+    },
+    async () => {
+      await page.request.delete(`${origin()}/api/presets/${yourSounds.id}`);
+      if (phone) await page.locator('.tabbar button', { hasText: 'Tracks' }).first().tap();
+      else await page.keyboard.press('y');
+    },
+  ];
   const dialogs = [
     trackMenu,
+    duplicateMenu,
     learnMenu,
+    pluginMenu,
+    yourSounds,
     ['Songs', () => press(control(page, 'Songs')), () => page.keyboard.press('Escape')],
     // a song's ⋯ menu: Rename, Artist and album, Move to the bin, its dates
     [

@@ -25,7 +25,7 @@ import { NumberBox } from './AudioEditor.tsx';
 import { commentLine, openTrackComments } from './Comments.tsx';
 import { useHosted } from './HostedPlugin.tsx';
 import { Strip } from './Mixer.tsx';
-import { Palettes } from './Palettes.tsx';
+import { Palettes, YourSounds } from './Palettes.tsx';
 import { type Field, rank, WEIGHT, words } from './search.ts';
 import { stripRows } from './strips.ts';
 import { instrumentLabel } from './Tracks.tsx';
@@ -864,6 +864,7 @@ export function LibraryPanel({ overlay = false, full = false }: { overlay?: bool
             ))}
           </details>
         ))}
+      <YourSounds query={query} overlay={overlay} />
       <Palettes query={query} overlay={overlay} />
       {searching ? (
         <details className="disclosure" open>

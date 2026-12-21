@@ -3,61 +3,116 @@
  * the bar along their foot (the strip it's on, the maker's mark), a row of gain-reduction lights, and an
  * LED ladder of the strip's level down a window's side.
  */
+import { type EffectData, effectPreset } from '@holo/agent/edits';
 import { type Plugin, type PluginDef, paramValue, presetNamed, presetParams } from '@holo/session';
 import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useRef } from 'react';
 import { apply } from '../app/actions.ts';
+import { toast } from '../app/store.ts';
+import { applyEffectPreset, askName, deletePreset, renamePreset, savePreset, usePresets } from '../app/your-presets.ts';
 import { engine } from '../audio/engine.ts';
 import { useFrame } from './frame.ts';
-import { openMenuAt } from './menu.tsx';
+import { type MenuEntry, openMenuAt } from './menu.tsx';
 
 /**
  * A plugin's presets in its header, where they're seen: the one it's on by name (Default, or Custom
- * once a knob is turned from one), the one before and the one after, and the list.
+ * once a knob is turned from one), the one before and the one after, and the list. Your own presets
+ * (kept on the host, in every song and on every device) come first, under "Yours"; the stock ones
+ * after. Its menu saves the plugin as it is as one of yours, and renames or deletes the one it's on.
  */
 export function PresetBox({ target, plugin, def }: { target: string; plugin: Plugin; def: PluginDef }) {
-  const presets = def.presets ?? [];
-  if (!presets.length) return null;
-  const now = presetNamed(plugin.type, plugin.params);
+  const stock = def.presets ?? [];
+  const mine = usePresets('effect', plugin.type);
+  // (one of yours it's on: every number it keeps the same)
+  const yoursNow = mine.find((m) => {
+    const params = (m.data as EffectData).params;
+    return Object.entries(params).every(([k, v]) => Math.abs((plugin.params[k] ?? Number.NaN) - v) < 1e-9);
+  });
+  const stockNow = presetNamed(plugin.type, plugin.params);
+  const now = yoursNow?.name ?? stockNow;
   const plain = def.params.every((p) => paramValue(plugin.type, plugin.params, p.id) === p.default);
   const load = (name: string) => {
     const params = presetParams(plugin.type, name, plugin.params);
     if (params) apply([{ op: 'updatePlugin', target, plugin: plugin.id, patch: { params } }], `${def.name}: ${name}`);
   };
+  // yours first, then the stock ones: ◀ ▶ step through both
+  const all: { name: string; pick: () => void }[] = [
+    ...mine.map((m) => ({ name: m.name, pick: () => applyEffectPreset(target, plugin, m, def.name) })),
+    ...stock.map((p) => ({ name: p.name, pick: () => load(p.name) })),
+  ];
   const step = (by: number) => {
-    const at = presets.findIndex((p) => p.name === now);
+    if (!all.length) return;
+    const at = yoursNow
+      ? mine.indexOf(yoursNow)
+      : stockNow
+        ? mine.length + stock.findIndex((p) => p.name === stockNow)
+        : -1;
     // (from Default or Custom: the first one forward, the last one back)
-    const i = at < 0 ? (by > 0 ? 0 : presets.length - 1) : (at + by + presets.length) % presets.length;
-    const next = presets[i];
-    if (next) load(next.name);
+    const i = at < 0 ? (by > 0 ? 0 : all.length - 1) : (at + by + all.length) % all.length;
+    all[i]?.pick();
   };
+  const save = () => {
+    const name = askName(`Save this ${def.name} as a preset of yours`, yoursNow?.name ?? '');
+    if (!name) return;
+    try {
+      void savePreset(effectPreset(plugin, name));
+    } catch (err) {
+      toast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
+  const menu: MenuEntry[] = [
+    ...(mine.length ? [{ heading: 'Yours' } as MenuEntry] : []),
+    ...mine.map((m) => ({
+      label: m.name,
+      checked: m === yoursNow,
+      focus: m === yoursNow,
+      onSelect: () => applyEffectPreset(target, plugin, m, def.name),
+    })),
+    ...(mine.length && stock.length ? [{ heading: 'Presets' } as MenuEntry] : []),
+    ...stock.map((p) => ({
+      label: p.name,
+      checked: !yoursNow && p.name === stockNow,
+      focus: !yoursNow && p.name === stockNow,
+      onSelect: () => load(p.name),
+    })),
+    ...(all.length ? ['sep' as const] : []),
+    { label: 'Save as preset…', hint: 'yours, in every song', onSelect: save },
+    ...(yoursNow
+      ? [
+          { label: `Rename “${yoursNow.name}”…`, onSelect: () => void renamePreset(yoursNow) },
+          { label: `Delete “${yoursNow.name}”`, danger: true, onSelect: () => void deletePreset(yoursNow) },
+        ]
+      : []),
+  ];
   return (
     <div className="preset-box">
       <span className="preset-box-label">Preset</span>
-      <button type="button" className="pro-step" aria-label="The preset before" onClick={() => step(-1)}>
+      <button
+        type="button"
+        className="pro-step"
+        aria-label="The preset before"
+        disabled={!all.length}
+        onClick={() => step(-1)}
+      >
         <ChevronLeft size={14} />
       </button>
       <button
         type="button"
         className={`preset-box-name${now ? '' : ' custom'}`}
         aria-haspopup="menu"
-        title={`${presets.length} presets`}
-        onClick={(e) =>
-          openMenuAt(
-            e.currentTarget,
-            presets.map((p) => ({
-              label: p.name,
-              checked: p.name === now,
-              focus: p.name === now,
-              onSelect: () => load(p.name),
-            })),
-          )
-        }
+        title={`${all.length} presets${mine.length ? `, ${mine.length} of them yours` : ''}`}
+        onClick={(e) => openMenuAt(e.currentTarget, menu)}
       >
         <span className="grow">{now ?? (plain ? 'Default' : 'Custom')}</span>
         <ChevronDown size={12} aria-hidden="true" />
       </button>
-      <button type="button" className="pro-step" aria-label="The preset after" onClick={() => step(1)}>
+      <button
+        type="button"
+        className="pro-step"
+        aria-label="The preset after"
+        disabled={!all.length}
+        onClick={() => step(1)}
+      >
         <ChevronRight size={14} />
       </button>
     </div>

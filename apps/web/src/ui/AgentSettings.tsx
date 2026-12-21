@@ -520,7 +520,7 @@ function Harnesses({
  * A harness, plainly (harness-row.ts). Its line: what picks it (the one in use is picked, and says "In
  * use"), its name, then at its end the one thing that matters while it's folded (harness-usage.ts,
  * `brief`: the limit that counts, its plan, or that it's signed out or not installed) and what can be
- * done about it (Install, Sign in, Update), and what opens it. Opened (the one in use starts so): its
+ * done about it (Install, Sign in, Update), and what opens it. Every one starts folded. Opened: its
  * version, sign-in and update in a line, and its usage in full (HarnessUsage). Install and Update ask
  * first. A question, a sign-in, an update or an install under way, and why one can't be used yet, show
  * under the line whether it's opened or not.
@@ -545,11 +545,11 @@ function HarnessRow({
   const [confirm, setConfirm] = useState<null | 'update' | 'install'>(null);
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
-  // opened or folded, once that's asked: until then the one in use is open, the others folded
-  const [asked, setAsked] = useState<boolean | null>(null);
+  // folded until it's opened
+  const [asked, setAsked] = useState(false);
   const v = harnessRow(h, event, current);
   const u = usageView(h, { now, current, chosen, runs, ...(usage ? { usage } : {}) });
-  const open = h.found && (asked ?? current);
+  const open = h.found && asked;
   const uses = usesOf(h, auths);
   const spend = usage && 'keys' in usage ? usage.keys : undefined;
   const short = open ? null : brief(v, u, uses?.auth === 'key' ? { spent: keySpendText(h, spend).short } : null);

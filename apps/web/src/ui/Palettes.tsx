@@ -146,7 +146,7 @@ export function Palettes({ query, overlay }: { query: string; overlay: boolean }
   };
 
   return (
-    <details className="disclosure palettes" open>
+    <details className="disclosure palettes">
       <summary>
         Palettes{' '}
         <span className="meta muted pack-license">

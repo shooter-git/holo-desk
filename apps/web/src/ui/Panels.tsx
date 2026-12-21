@@ -215,7 +215,7 @@ export function Inspector({ overlay = false }: { overlay?: boolean }) {
   return (
     <aside className={`inspector${overlay ? ' overlay-panel' : ''}`} aria-label="Inspector">
       {region && project && (
-        <details className="disclosure" open>
+        <details className="disclosure">
           <summary>Region: {region.region.name || (region.region.audio ? 'Audio' : 'MIDI')}</summary>
           <div className="body">
             <div className="row">
@@ -301,7 +301,7 @@ export function Inspector({ overlay = false }: { overlay?: boolean }) {
         </details>
       )}
       {track && (
-        <details className="disclosure" open>
+        <details className="disclosure">
           <summary>Track: {track.name}</summary>
           <div className="body">
             {track.kind === 'audio' ? (
@@ -625,7 +625,7 @@ function MorePacks({ query, installed }: { query: string; installed: string }) {
   );
   if (!missing.length) return null;
   return (
-    <details className="disclosure" open>
+    <details className="disclosure">
       <summary>
         More packs <span className="meta muted pack-license">{missing.length} to install</span>
       </summary>
@@ -903,7 +903,7 @@ export function LibraryPanel({ overlay = false, full = false }: { overlay?: bool
         </details>
       ) : (
         <>
-          <details className="disclosure" open>
+          <details className="disclosure">
             <summary>Built-in</summary>
             {SYNTH_FAMILIES.map((family) => {
               const presets = family.presets;

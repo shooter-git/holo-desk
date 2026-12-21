@@ -811,6 +811,19 @@ a.btn {
   text-overflow: ellipsis;
 }
 
+/* a field that keeps its width as it changes: the widest it can say lies under it, unseen */
+.lcd .steady {
+  display: inline-grid;
+}
+
+.lcd .steady > * {
+  grid-area: 1 / 1;
+}
+
+.lcd .steady > .sizer {
+  visibility: hidden;
+}
+
 .lcd .caption {
   margin-top: 3px;
   color: var(--lcd-dim);

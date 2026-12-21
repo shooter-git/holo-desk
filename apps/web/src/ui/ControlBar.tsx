@@ -4,6 +4,7 @@ import {
   BPM_MIN,
   meterOps,
   rampAt,
+  rampsOf,
   tempoOps,
   tempoPointAt,
   withMeterAt,
@@ -16,6 +17,7 @@ import {
   meterAt,
   type Project,
   performed,
+  type TempoPoint,
   TYPING_PORT,
   tickToBarBeat,
   tickToSeconds,
@@ -99,6 +101,46 @@ function padPosition(text: string): string {
   return tick === undefined ? head : `${head} ${tick.padStart(3)}`;
 }
 
+/** A tempo as the display writes it: "120", "115.50". */
+const tempoText = (bpm: number): string => (bpm % 1 ? bpm.toFixed(2) : String(bpm));
+
+/**
+ * What the display says of a point of the tempo map: a written tempo as it is ("115.50"), a step of a
+ * rit. or accel. (or a fermata) to the nearest whole tempo, as its decimals would only flicker by.
+ */
+const pointText = (point: Pick<TempoPoint, 'bpm' | 'gen'>): string =>
+  tempoText(point.gen ? Math.round(point.bpm) : point.bpm);
+
+/** The tempo the display shows at a tick: the point in force there (120 in a song without one). */
+function tempoShown(tempo: readonly TempoPoint[], tick: number): string {
+  let found = tempo[0];
+  for (const point of tempo) {
+    if (point.tick > tick) break;
+    found = point;
+  }
+  return found ? pointText(found) : '120';
+}
+
+/** The longest of some texts (the display's digits are all one width). */
+const longest = (texts: readonly string[]): string => texts.reduce((a, b) => (b.length > a.length ? b : a), '');
+
+/**
+ * Text in a box as wide as the widest it can say: `all` lies under it, unseen, so the box (and the
+ * display, and the transport beside it) keeps its width as the text changes while a song plays.
+ */
+function Steady({ className, text, all }: { className: string; text: string; all: readonly string[] }) {
+  return (
+    <span className={`${className} steady`}>
+      <span>{text}</span>
+      {[...new Set(all)].map((t) => (
+        <span key={t} className="sizer" aria-hidden>
+          {t}
+        </span>
+      ))}
+    </span>
+  );
+}
+
 function formatTime(seconds: number): string {
   const s = Math.max(0, seconds);
   const m = Math.floor(s / 60);
@@ -127,9 +169,20 @@ const SIGNATURES: [number, number, number[]?][] = [
 /**
  * The display. Compact (a narrow bar, a phone) shortens the position and leaves out the time and the
  * key, unless `keyCell` asks for the key (a phone on its side has the room). There a tap on the
- * position shows the time in its place, and another the position again.
+ * position shows the time in its place, and another the position again. `steady` keeps the tempo and
+ * the time signature as wide as the widest they say in the song, so the display (and what's beside
+ * it) doesn't shift as the song plays; a phone held upright leaves it out, as there the display fills
+ * what's left of its row (nothing beside it moves) and a wider tempo would push the signature off.
  */
-export function Lcd({ compact = false, keyCell = !compact }: { compact?: boolean; keyCell?: boolean }) {
+export function Lcd({
+  compact = false,
+  keyCell = !compact,
+  steady = true,
+}: {
+  compact?: boolean;
+  keyCell?: boolean;
+  steady?: boolean;
+}) {
   const project = useApp((s) => s.project);
   const showTime = useShow('barTime');
   const showSig = useShow('barSig');
@@ -148,6 +201,8 @@ export function Lcd({ compact = false, keyCell = !compact }: { compact?: boolean
   const taps = useRef(tapTempo());
   const tapping = useRef(false);
   const tempoInput = useRef<HTMLInputElement>(null);
+  // the widest tempo a drag of it has shown: the field keeps that width until the drag ends
+  const dragWidest = useRef('');
   useEffect(
     () => () => {
       if (tapping.current) endGesture();
@@ -192,9 +247,8 @@ export function Lcd({ compact = false, keyCell = !compact }: { compact?: boolean
     }
   });
   if (!project) return <div className="lcd" />;
-  // the tempo playing at the playhead (a step of a rit. or accel. inside one), and the change in force
-  // there, which dragging, typing and tapping edit (the song's first, in a song with one tempo)
-  const bpm = bpmAt(project.tempo, here);
+  // the gradual change the playhead is inside (if any), and the change in force there, which dragging,
+  // typing and tapping edit (the song's first, in a song with one tempo)
   const ramp = rampAt(project, here);
   const inForce = tempoPointAt(project, here).point;
   const m = meterAt(project.meter, here);
@@ -202,6 +256,17 @@ export function Lcd({ compact = false, keyCell = !compact }: { compact?: boolean
     const now = store.get().project ?? project;
     return tempoOps(now, withTempoAt(now, at, { bpm: Math.max(BPM_MIN, Math.min(BPM_MAX, v)) }));
   };
+  // the widest the tempo and the time signature say anywhere in the song (the tempo map holds every
+  // step of its rit. and accel.), so neither changes the display's width as the song plays
+  const ramps = steady ? rampsOf(project) : [];
+  const tempoWidest = steady ? [longest([...project.tempo.map(pointText), dragWidest.current])] : [];
+  const tempoCaptions = [
+    ...(ramps.length ? ['tempo'] : []),
+    ...(ramps.some((r) => r.to < r.bpm) ? ['rit.'] : []),
+    ...(ramps.some((r) => r.to > r.bpm) ? ['accel.'] : []),
+  ];
+  const sigs = steady ? project.meter.map((p) => `${p.num}/${p.den}`) : [];
+  const sigCaptions = steady ? project.meter.map((p) => (p.groups ? p.groups.join('+') : 'sig')) : [];
   return (
     <section className={`lcd${compact ? ' compact' : ''}`} aria-label="Song position and tempo">
       <div
@@ -295,9 +360,12 @@ export function Lcd({ compact = false, keyCell = !compact }: { compact?: boolean
               if (!moved && Math.hypot(tx, ty) < TAP) return;
               moved = true;
               v += (dx - dy) * (ev.shiftKey ? 0.05 : 0.5);
+              // (the half steps between whole tempos are wider: the field holds that width as it goes)
+              dragWidest.current = longest([dragWidest.current, tempoText(Math.max(BPM_MIN, Math.min(BPM_MAX, v)))]);
               gestureChange(setBpm(v, at));
             },
             onEnd: (wasCanceled) => {
+              dragWidest.current = '';
               endGesture();
               // a click (a tap) without a drag opens the field
               if (!moved && !wasCanceled) {
@@ -344,10 +412,10 @@ export function Lcd({ compact = false, keyCell = !compact }: { compact?: boolean
             }}
           />
         ) : (
-          <span className="value tempo">{bpm % 1 ? bpm.toFixed(2) : bpm}</span>
+          <Steady className="value tempo" text={tempoShown(project.tempo, here)} all={tempoWidest} />
         )}
         {/* (inside a gradual change, which way it's going) */}
-        <span className="caption">{ramp ? (ramp.slower ? 'rit.' : 'accel.') : 'tempo'}</span>
+        <Steady className="caption" text={ramp ? (ramp.slower ? 'rit.' : 'accel.') : 'tempo'} all={tempoCaptions} />
       </div>
       {showSig && (
         <button
@@ -375,10 +443,8 @@ export function Lcd({ compact = false, keyCell = !compact }: { compact?: boolean
             ])
           }
         >
-          <span className="value small sig">
-            {m.num}/{m.den}
-          </span>
-          <span className="caption">{m.groups ? m.groups.join('+') : 'sig'}</span>
+          <Steady className="value small sig" text={`${m.num}/${m.den}`} all={sigs} />
+          <Steady className="caption" text={m.groups ? m.groups.join('+') : 'sig'} all={sigCaptions} />
         </button>
       )}
       {keyCell && showKey && (

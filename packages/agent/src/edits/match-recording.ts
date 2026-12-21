@@ -11,6 +11,7 @@ import {
   barToTick,
   type KeyMode,
   keysOf,
+  keyText,
   type Op,
   type Project,
   parseKey,
@@ -225,6 +226,11 @@ export function matchOffer(project: Project, region: Region, r: TempoReading): M
 export const offerWords = (c: MatchChoice): string =>
   [c.bpm !== null ? `${c.bpm} BPM` : '', c.key ? `in ${c.key}` : ''].filter(Boolean).join(', ');
 
+/** The key with the same notes and another home ("A minor" and "C major"): what a key is most often mistaken for. */
+export function relativeKey(k: Pick<KeyReading, 'fifths' | 'mode'>): string {
+  return keyText({ fifths: k.fifths, mode: k.mode === 'minor' ? 'major' : 'minor' });
+}
+
 /** A reading in a line, as the agent and `holo measure tempo` say it. */
 export function readingWords(r: TempoReading): string {
   const out: string[] = [];
@@ -237,11 +243,12 @@ export function readingWords(r: TempoReading): string {
     out.push(
       `first downbeat at ${r.firstDownbeat.toFixed(2)} s${r.downbeatSure >= DOWNBEAT_CLEAR ? '' : ' (a guess: no beat stands out as the first)'}`,
     );
-  if (r.key)
+  if (r.key) {
+    const beside = !r.keySure && r.keyRunnerUp ? `; ${r.keyRunnerUp.text} close behind` : '';
     out.push(
-      `${r.keySure ? '' : 'perhaps '}${r.key.text}${!r.keySure && r.keyRunnerUp ? ` (${r.keyRunnerUp.text} close behind)` : ''}`,
+      `${r.keySure ? '' : 'perhaps '}${r.key.text} (or its relative ${relativeKey(r.key)}, the same notes${beside})`,
     );
-  else out.push('no key (nothing pitched is held long enough)');
+  } else out.push('no key (nothing pitched is held long enough)');
   if (r.tuningCents !== null)
     out.push(
       Math.abs(r.tuningCents) < 3

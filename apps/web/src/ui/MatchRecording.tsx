@@ -7,6 +7,7 @@ import {
   matchRecording,
   oneTempo,
   recordingRegion,
+  relativeKey,
   type TempoReading,
   TUNING_SAID,
 } from '@holo/agent/edits';
@@ -76,6 +77,8 @@ export function MatchRecordingDialog() {
       {detail && <span className="match-sure">{detail}</span>}
     </button>
   );
+  // (the same notes with another home: what a key is most often mistaken for, so always there to choose)
+  const relative = reading?.key ? relativeKey(reading.key) : null;
   const chosen = bpm ?? reading?.bpm ?? null;
   const barsHeard = reading?.alternatives.some((a) => a.firstDownbeat !== null) ?? false;
   return (
@@ -161,6 +164,9 @@ export function MatchRecordingDialog() {
                   choice(reading.keyRunnerUp.text, 'perhaps', key === reading.keyRunnerUp.text, () =>
                     setKey(reading.keyRunnerUp?.text ?? null),
                   )}
+                {relative &&
+                  !(!reading.keySure && reading.keyRunnerUp?.text === relative) &&
+                  choice(relative, 'same notes', key === relative, () => setKey(relative))}
                 {choice('Leave the key', '', key === null, () => setKey(null))}
               </div>
             ) : (

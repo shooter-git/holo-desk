@@ -167,9 +167,19 @@ describe('what’s offered', () => {
 
 it('says a reading in words', () => {
   expect(readingWords(reading())).toBe(
-    '92 BPM, steady (beats within 6 ms); or counted at 46 or 184; first downbeat at 0.43 s; A minor; tuned 4 cents sharp.',
+    '92 BPM, steady (beats within 6 ms); or counted at 46 or 184; first downbeat at 0.43 s; A minor (or its relative C major, the same notes); tuned 4 cents sharp.',
   );
-  expect(readingWords(reading({ steady: false, range: [84, 96], keySure: false, tuningCents: -30 }))).toMatch(
-    /^played freely, about 84–96 BPM;.*perhaps A minor \(C major close behind\); tuned 30 cents flat/,
+  expect(
+    readingWords(
+      reading({
+        steady: false,
+        range: [84, 96],
+        keySure: false,
+        keyRunnerUp: { text: 'E minor', fifths: 1, mode: 'minor', score: 0.88 },
+        tuningCents: -30,
+      }),
+    ),
+  ).toMatch(
+    /^played freely, about 84–96 BPM;.*perhaps A minor \(or its relative C major, the same notes; E minor close behind\); tuned 30 cents flat/,
   );
 });

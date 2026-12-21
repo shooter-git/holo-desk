@@ -434,8 +434,11 @@ const NAMES = {
   major: ['C', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'],
   minor: ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'G#', 'A', 'Bb', 'B'],
 };
-/** The best key has to beat the next by this much to be called clear. */
-const KEY_CLEAR = 0.05;
+/**
+ * The best key has to beat the next by this much to be called clear. Past it, the only wrong ones among
+ * the songs it was tried on were the relative key (the same notes with another home), which is always named.
+ */
+const KEY_CLEAR = 0.08;
 
 function correlate(a: readonly number[], b: readonly number[]): number {
   const ma = a.reduce((s, v) => s + v, 0) / a.length;

@@ -357,7 +357,9 @@ export async function buildApp(
     const body = req.body;
     if (Array.isArray(body)) {
       if (!body.every(isNewPreset))
-        return reply.code(400).send({ error: 'Each preset is {kind, type, name, data} (holo presets export makes them)' });
+        return reply
+          .code(400)
+          .send({ error: 'Each preset is {kind, type, name, data} (holo presets export makes them)' });
       return reply.code(201).send(body.map((x) => store.savePreset(x, true)));
     }
     if (!isNewPreset(body))

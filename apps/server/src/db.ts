@@ -131,7 +131,13 @@ export class Store {
   savePreset(p: NewPreset, rename = false): Preset {
     const same = this.presets(p.kind, p.type);
     const clash = same.find((x) => x.name.toLowerCase() === p.name.trim().toLowerCase());
-    const name = rename && clash ? freeName(p.name.trim(), same.map((x) => x.name)) : p.name.trim();
+    const name =
+      rename && clash
+        ? freeName(
+            p.name.trim(),
+            same.map((x) => x.name),
+          )
+        : p.name.trim();
     const id = !rename && clash ? clash.id : newId('pre');
     const made = new Date().toISOString();
     this.db

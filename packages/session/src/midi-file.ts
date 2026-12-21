@@ -3,6 +3,7 @@
  * format 0 or 1 file in (format 0 is split by channel).
  */
 import { newChannel, newId, newProject, newRegion, TRACK_COLORS } from './defaults.ts';
+import { isUnpitched } from './drums.ts';
 import { keysOf, keyText } from './keysig.ts';
 import { barLineAfter, barLineBefore } from './merge.ts';
 import { type CCPoint, type MeterPoint, type Note, PPQ, type Project, type TempoPoint, type Track } from './types.ts';
@@ -52,19 +53,6 @@ const channelFor = (index: number) => {
 /** General MIDI's drum channel (10, counted from 0). */
 const DRUMS = 9;
 
-/**
- * Whether a track plays drums, each key a sound rather than a pitch: a part written as drums, the
- * Drum Synth, a kit or drums from a pack, or a track named so. A MIDI file has it on channel 10, as
- * General MIDI wants (other programs then play it as drums), and the score writes it as a drum part.
- */
-export function isDrumTrack(track: Track): boolean {
-  if (track.score?.drums) return true;
-  const i = track.instrument;
-  if (i.type === 'synth' && i.preset === 'Drum Synth') return true;
-  const pack = i.type === 'sampler' || i.type === 'performance' ? `${i.pack}/${i.name}` : '';
-  return /kit|drum|perc/i.test(pack) || /\b(drums?|kit|percussion)\b/i.test(track.name);
-}
-
 export function writeMidi(project: Project): Uint8Array {
   const conductor: Ev[] = [{ tick: 0, order: 0, bytes: meta(0x03, text(project.title)) }];
   for (const t of project.tempo) {
@@ -83,7 +71,8 @@ export function writeMidi(project: Project): Uint8Array {
   // drums on channel 10, the rest in order around it
   let melodic = 0;
   const tracks = project.tracks.map((track) => {
-    const ch = isDrumTrack(track) ? DRUMS : channelFor(melodic++);
+    // (drums on channel 10, as General MIDI wants: other programs then play them as drums)
+    const ch = isUnpitched(track) ? DRUMS : channelFor(melodic++);
     const events: Ev[] = [{ tick: 0, order: 0, bytes: meta(0x03, text(track.name)) }];
     for (const region of track.regions) {
       if (region.muted) continue;

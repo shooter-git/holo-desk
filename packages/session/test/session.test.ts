@@ -6,7 +6,7 @@ import {
   describeProject,
   formatNotation,
   formatParam,
-  isDrumTrack,
+  isUnpitched,
   MIC_OFF,
   micParam,
   newAudioTrack,
@@ -182,7 +182,7 @@ describe('MIDI files and validation', () => {
       'Soft Keys',
       'Drum Synth',
     ]);
-    expect(project.tracks.map(isDrumTrack)).toEqual([false, true, false, true]);
+    expect(project.tracks.map((t) => isUnpitched(t))).toEqual([false, true, false, true]);
   });
   it("reads a track's input from the computer keyboard under the port's present name", () => {
     const project = newProject('Typed');

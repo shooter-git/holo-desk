@@ -1,7 +1,7 @@
-import { newProject, newTrack } from '@holo/session';
+import { newProject, newTrack, playsHits } from '@holo/session';
 import { describe, expect, it } from 'vitest';
 import type { InstrumentMap } from '../src/audio/pack-files.ts';
-import { GM_PADS, padsFor, padTrack, playsHits } from '../src/ui/pads.ts';
+import { GM_PADS, padsFor, padTrack } from '../src/ui/pads.ts';
 
 const opts = { wide: false, octave: 3, middleC: 'C4' as const };
 

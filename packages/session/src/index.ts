@@ -8,6 +8,7 @@ export * from './bus-order.ts';
 export * from './defaults.ts';
 export * from './diff.ts';
 export * from './drummer.ts';
+export * from './drums.ts';
 export * from './echoloom.ts';
 export * from './fm6.ts';
 // (form.ts's cut helpers stay inside the package)

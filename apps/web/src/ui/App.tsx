@@ -1,5 +1,6 @@
 /** The studio's frame: the desktop layout, the tablet's, and the phone's (portrait and landscape). */
-import { playsHits } from '@holo/agent/edits';
+
+import { isUnpitched } from '@holo/session';
 import {
   Library as LibraryIcon,
   Music2,
@@ -142,7 +143,7 @@ function useScoreShown(): boolean {
 function useKitSelected(): boolean {
   const track = useApp((s) => s.project?.tracks.find((t) => t.id === s.selectedTrack) ?? null);
   const map = useKitMap(track?.instrument);
-  return track?.kind === 'instrument' && playsHits(track.instrument, map);
+  return !!track && isUnpitched(track, map);
 }
 
 /** Whether the notes editor shows the Step Grid: chosen, and the selected track is a kit. */

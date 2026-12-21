@@ -12,8 +12,9 @@ import { partDefaults, spellAs, transposeSpelling } from '@holo/score';
 import {
   type AudioNotes,
   applyOps,
-  isDrumTrack,
+  isUnpitched,
   type KeyPoint,
+  type KitMap,
   keysOf,
   keyText,
   keyTonic,
@@ -31,21 +32,9 @@ import {
 } from '@holo/session';
 import { keyLetters, transposeChord } from './chords.ts';
 import { outOfDateBy } from './freeze.ts';
-import { type KitMap, playsHits } from './steps.ts';
 
 /** The furthest a song is transposed at once, either way. */
 export const TRANSPOSE_MOST = 12;
-
-/**
- * Whether a track's notes are hits, not pitches: drums by either test HO[LO] has, the score's and MIDI
- * export's (`isDrumTrack`: its score says drums, Drum Synth, a kit or drum pack, a name like "Drums")
- * or the Step Grid's (`playsHits`: a drum preset, a sliced Sampler, a pack map with pads or unpitched
- * sounds). Moving them would put a kick on another pad. `map`: a sampled instrument's map, when known.
- */
-export function isUnpitched(track: Track, map: KitMap | null): boolean {
-  if (track.kind !== 'instrument') return false;
-  return isDrumTrack(track) || playsHits(track.instrument, map);
-}
 
 /** What moves; each is on unless set false (recordings' lines: off unless set). */
 export interface TransposeOptions {

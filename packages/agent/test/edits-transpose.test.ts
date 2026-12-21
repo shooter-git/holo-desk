@@ -3,6 +3,7 @@ import { notate, pitchOf, spellInKey } from '@holo/score';
 import {
   applyOps,
   freezeKey,
+  isUnpitched,
   type KeyMode,
   keysOf,
   newPlugin,
@@ -18,7 +19,6 @@ import {
 import { describe, expect, it } from 'vitest';
 import { keyLetters, transposeChord } from '../src/edits/chords.ts';
 import {
-  isUnpitched,
   keyWithin,
   semitonesTo,
   transposeLabel,

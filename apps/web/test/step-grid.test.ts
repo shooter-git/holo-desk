@@ -162,8 +162,13 @@ describe('which view a track’s notes are in', () => {
     expect(shownNoteView({ noteView: 'roll', project, selectedTrack: drums.id })).toBe('roll');
   });
 
-  it('doesn’t take a sampled instrument for a kit before its map is known', () => {
-    const kit = newTrack('Kit', { type: 'sampler', pack: 'pk', name: 'Studio Kit' });
-    expect(isKitNow(kit)).toBe(false);
+  it('takes a sampled instrument for a kit by its name until its map is known, as the score and MIDI export do', () => {
+    // (the same test everywhere, isUnpitched: before the map, a pack named as a kit is one)
+    const kit = newTrack('Beat', { type: 'sampler', pack: 'pk', name: 'Studio Kit' });
+    expect(isKitNow(kit)).toBe(true);
+    const piano = newTrack('Keys', { type: 'sampler', pack: 'pk', name: 'Grand' });
+    expect(isKitNow(piano)).toBe(false);
+    // a track named as drums is drums, whatever it plays
+    expect(isKitNow(newTrack('Drums', { type: 'synth', preset: 'Soft Keys' }))).toBe(true);
   });
 });

@@ -361,6 +361,8 @@ used, are named over the list (`envKeys`).
    version's models and efforts show with it. **Up to date** otherwise.
 
 **Look again**, over the list at its end, asks every runner for a fresh look (`POST …/harnesses/refresh`).
+A ring turns in it ("Looking…") until a runner says it has looked (`agent-harness`, kind `refresh`); it says so
+when the host turns it down, or none has within a minute.
 
 **Opening Settings › Agent** asks the host to have its runners look again if their last look is an
 hour old or more (`POST …/harnesses/look`): the lists show at once as they were, and change when the

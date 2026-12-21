@@ -1393,6 +1393,17 @@ const SCENARIOS = {
       await line.locator('.harness-key-add input.harness-key-input').fill(made);
       await line.locator('.harness-key-add button[type="submit"]').click();
       await line.locator('.harness-key', { hasText: '…Zz9q' }).waitFor();
+      // Look again: a ring turns in it until the runner has looked (its request held a moment, to be seen)
+      await page.route('**/api/agent/harnesses/refresh', async (route) => {
+        await new Promise((r) => setTimeout(r, 700));
+        await route.continue();
+      });
+      await page.getByRole('button', { name: 'Look again' }).click();
+      await page.locator('.agent-look[aria-busy="true"] .ring').waitFor();
+      if (process.env.AGENT_CHECK_SHOTS)
+        await page.screenshot({ path: join(process.env.AGENT_CHECK_SHOTS, 'look-again.png') });
+      await page.getByRole('button', { name: 'Look again' }).waitFor();
+      await page.unroute('**/api/agent/harnesses/refresh');
       await page.keyboard.press('Escape');
       // signed out (Look again, as Settings' button asks)
       writeFileSync(out, '');

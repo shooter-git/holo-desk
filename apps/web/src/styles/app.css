@@ -6817,11 +6817,24 @@ html[data-layout="phone-landscape"] .tray {
   margin-top: 8px;
 }
 
+.agent-look-end {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
 .agent-look {
+  flex: none;
+  gap: 6px;
   height: 22px;
   min-height: 0;
   margin-right: -6px;
   padding: 0 6px;
+}
+
+.agent-look[aria-busy="true"] {
+  cursor: default;
 }
 
 /* a harness a line, to pick one from: what picks it, its name, then at its end the one thing that

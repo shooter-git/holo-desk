@@ -1,5 +1,5 @@
 import { type Note, newProject, newRegion, newTrack, PPQ, type Project } from '@holo/session';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as AgentModule from '../src/app/agent.ts';
 import type { AgentState, JobView } from '../src/app/agent.ts';
 import type { Actions, BarState } from '../src/app/commands.ts';
@@ -1855,5 +1855,57 @@ describe('the host’s clock', () => {
     expect(A.elapsedClock(65_000)).toBe('1:05');
     expect(A.elapsedClock(3_729_000)).toBe('1:02:09');
     expect(A.elapsedClock(-50)).toBe('0:00');
+  });
+});
+
+describe('Look again', () => {
+  const answer = (status: number, body: unknown) =>
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }),
+      ),
+    );
+  /** Whether it's over, without waiting for it. */
+  const watch = (p: Promise<void>) => {
+    const seen = { over: '' };
+    p.then(
+      () => (seen.over = 'done'),
+      (err: Error) => (seen.over = err.message),
+    );
+    return seen;
+  };
+
+  afterEach(() => vi.unstubAllGlobals());
+  beforeEach(() => {
+    vi.stubGlobal('localStorage', storage);
+    vi.stubGlobal('window', globalThis);
+    vi.useFakeTimers();
+  });
+
+  it('is over once a runner says it has looked, not when the host takes the request', async () => {
+    answer(200, { ok: true });
+    const seen = watch(A.lookForHarnesses());
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(seen.over).toBe('');
+    // another thing under way, or a look that isn't over, doesn't end it
+    A.agentMessage({ type: 'agent-harness', harness: 'claude', kind: 'update', state: 'done' });
+    A.agentMessage({ type: 'agent-harness', harness: 'claude', kind: 'refresh', state: 'running' });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(seen.over).toBe('');
+    A.agentMessage({ type: 'agent-harness', harness: 'claude', kind: 'refresh', state: 'done' });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(seen.over).toBe('done');
+  });
+
+  it('says why when the host turns it down, and when no runner answers', async () => {
+    answer(409, { error: 'Start the runner', reason: 'no-runner' });
+    const refused = watch(A.lookForHarnesses());
+    await vi.advanceTimersByTimeAsync(10);
+    expect(refused.over).toBe('Start the runner');
+    answer(200, { ok: true });
+    const silent = watch(A.lookForHarnesses());
+    await vi.advanceTimersByTimeAsync(A.LOOK_MS + 10);
+    expect(silent.over).toMatch(/didn’t answer/);
   });
 });

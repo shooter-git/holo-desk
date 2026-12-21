@@ -82,6 +82,7 @@ import {
   updateTrack,
 } from '../app/actions.ts';
 import { MODE_LETTER, MODE_WORDS, setTrackMode, TRACK_MODES, trackMode } from '../app/auto-record.ts';
+import { duplicate, duplicateStackOf } from '../app/duplicate.ts';
 import {
   FROZEN_INPUT,
   type FreezeLook,
@@ -593,7 +594,21 @@ export function openTrackMenu(
       : []),
   ];
   const stacking = stackEntries(track);
+  // (one of several selected: all of them, each copy under its own)
+  const these = tracksFor(track.id);
+  const many = these.length > 1;
   const rest: MenuEntry[] = [
+    {
+      label: many ? `Duplicate ${these.length} tracks` : 'Duplicate',
+      hint: 'Ctrl D',
+      onSelect: () => duplicate(these, true),
+    },
+    {
+      label: many ? 'Duplicate without their parts' : 'Duplicate without its parts',
+      hint: 'the sound, empty lanes',
+      onSelect: () => duplicate(these, false),
+    },
+    'sep',
     ...moveEntries(track.id, here.across),
     'sep',
     { label: 'Delete track', onSelect: () => deleteTrack(track.id) },
@@ -675,6 +690,13 @@ export function openStackMenu(
     ...(frozenIn.length
       ? [{ label: 'Unfreeze its tracks', onSelect: () => unfreezeTracks(frozenIn, 'Unfreeze stack') }]
       : []),
+    'sep',
+    { label: 'Duplicate stack', hint: bus ? 'with its bus' : undefined, onSelect: () => duplicateStackOf(stack.id) },
+    {
+      label: 'Duplicate stack without its parts',
+      hint: 'the sound, empty lanes',
+      onSelect: () => duplicateStackOf(stack.id, false),
+    },
     'sep',
     ...moveEntries(`${STACK_ROW}${stack.id}`, here.across),
     'sep',

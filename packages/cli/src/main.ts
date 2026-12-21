@@ -109,6 +109,8 @@ const words: string[] = [];
 const SWITCHES = new Set([
   'replace',
   'new',
+  // (holo track duplicate's and holo stack duplicate's: the sound alone, no regions)
+  'empty',
   'help',
   'no-wait',
   'smooth',
@@ -378,6 +380,8 @@ Writing (positions are bar.beat.sixteenth: 14, 14.3, 14.3.2; notes as "D5:1 B5:2
   holo scan list | show SCAN | status   sheet music scanned in the studio, read a system at a time
   holo clear --track T --from 14 --to 18
   holo track add NAME --instrument synth:"Warm Pad"|pack/name|sample:RECORDING
+  holo track duplicate T [--empty] [--name "Violins II"]   a copy right under it: the same instrument,
+                                      effects, sends and settings, with its parts (--empty: without)
   holo track set T [--volume -6] [--pan -0.3] [--mute on|off] [--solo on|off] [--instrument …] [--arm on|off]
                    [--inactive on|off]   (inactive: kept, but not played, loaded or recorded)
                    [--comment "Recorded with an SM-57"]   its comments, all of them ("" clears them)
@@ -764,6 +768,20 @@ async function main(): Promise<void> {
       };
       if (sub === 'add' && plugin) {
         await pluginTool('add', words.join(' ') || 'New Track');
+        return;
+      }
+      if (sub === 'duplicate') {
+        // the agent's own track_add copy_of: the same copy the studio's Duplicate makes
+        const { toolCommand } = await import('./tool-commands.ts');
+        await toolCommand({
+          command,
+          words: [sub, ...words],
+          flags,
+          base: BASE,
+          author: AUTHOR,
+          middleC: names(),
+          songId,
+        });
         return;
       }
       if (sub === 'add') {

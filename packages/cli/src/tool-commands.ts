@@ -698,7 +698,11 @@ export async function toolCommand(ctx: ToolCommandContext): Promise<void> {
     case 'stack': {
       const how: Wording = { command: 'holo stack', positional: { field: 'action', say: 'ACTION' } };
       const tool = toolNamed('stack') as Tool;
-      const args = toolArgs(tool, flags, how);
+      // (holo stack duplicate S --empty: its tracks' sound alone, as holo track duplicate --empty)
+      const rest = new Map(flags);
+      rest.delete('empty');
+      const args = toolArgs(tool, rest, how);
+      if (flags.has('empty')) args.with_parts = false;
       const actions = tool.args.find((d) => d.name === 'action')?.values ?? [];
       // a first word that isn't an action is the stack to show: holo stack Strings
       const action = actions.includes(words[0] ?? '') ? (words.shift() as string) : 'show';
@@ -736,11 +740,25 @@ export async function toolCommand(ctx: ToolCommandContext): Promise<void> {
       const sub = words.shift();
       const instrument = flag('instrument') ?? '';
       const name = words.join(' ').trim();
-      if (sub === 'add') say(await runTool(env, 'track_add', { name: name || 'New Track', instrument }, how));
+      if (sub === 'duplicate') {
+        // the agent's track_add copy_of: holo track duplicate Violins [--empty] [--name "Violins II"]
+        if (!name) throw new Error('holo track duplicate TRACK [--empty] [--name "New name"]');
+        const as = flag('name')?.trim();
+        say(
+          await runTool(
+            env,
+            'track_add',
+            { copy_of: name, ...(flags.has('empty') ? { with_parts: false } : {}), ...(as ? { name: as } : {}) },
+            how,
+          ),
+        );
+      } else if (sub === 'add') say(await runTool(env, 'track_add', { name: name || 'New Track', instrument }, how));
       else if (sub === 'set')
         say(await runTool(env, 'track_set', { track: name || flag('track') || '', instrument }, how));
       else
-        throw new Error('holo track add NAME --instrument "plugin:NAME" | holo track set T --instrument "plugin:NAME"');
+        throw new Error(
+          'holo track add NAME --instrument "plugin:NAME" | holo track set T --instrument "plugin:NAME" | holo track duplicate T [--empty]',
+        );
       return;
     }
 

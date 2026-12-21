@@ -29,6 +29,7 @@ import {
   undo,
   updateChannel,
 } from './actions.ts';
+import { duplicateSelected } from './duplicate.ts';
 import { spaceIsTransport } from './fields.ts';
 import { isPhone, layoutNow } from './layout.ts';
 import { nudgeSelection, offersFor, setArticulation } from './note-shaping.ts';
@@ -89,6 +90,7 @@ export const KEY_COMMANDS: KeyCommand[] = [
   { keys: '↑ / ↓', what: 'Transpose notes (Shift: an octave) or select a track', group: 'Edit' },
   { keys: 'M / S', what: 'Mute or solo the track', group: 'Tracks' },
   { keys: 'Alt Ctrl N', what: 'New track', group: 'Tracks' },
+  { keys: 'Ctrl D', what: 'Duplicate the selected tracks, their parts too', group: 'Tracks' },
   { keys: 'Ctrl Shift D', what: 'A new stack with the selected track', group: 'Tracks' },
   { keys: 'Ctrl S', what: 'Save now', group: 'Project' },
   {
@@ -296,6 +298,8 @@ function onKeyDown(e: KeyboardEvent): void {
   if (ctrl && e.altKey && key === 'n') addTrack({ type: 'synth', preset: 'Soft Keys' });
   else if (ctrl && e.shiftKey && key === 'f') toggleFullscreen();
   else if (ctrl && e.shiftKey && key === 'd') stackSelected();
+  // (the selected tracks duplicated, each under its own: their parts too)
+  else if (ctrl && !e.altKey && key === 'd') handled = duplicateSelected();
   else if (ctrl && key === 'z') e.shiftKey ? redo() : undo();
   else if (ctrl && key === 'y') redo();
   else if (ctrl && key === 's') void saveNow();

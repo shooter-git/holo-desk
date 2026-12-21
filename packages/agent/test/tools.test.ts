@@ -710,6 +710,38 @@ describe('song_set transpose: the whole song, as Transpose song… moves it', ()
   });
 });
 
+describe('duplicate: track_add copy_of and stack duplicate, as the studio’s Duplicate', () => {
+  it('copies a track right under it with its parts, or its sound alone', async () => {
+    const api = setup();
+    const r = await call(api, 'track_add', { copy_of: 'Strings' });
+    expect(api.batches).toHaveLength(1);
+    const names = api.project.tracks.map((t) => t.name);
+    const at = names.indexOf('Strings');
+    expect(names[at + 1]).toBe('Strings 2');
+    const copy = api.project.tracks[at + 1];
+    expect(copy?.regions.map((x) => x.notes.length)).toEqual([3, 0]);
+    expect(copy?.regions[0]?.id).not.toBe('rgn_a');
+    expect(r.text).toMatch(/^Duplicated Strings as Strings 2: right under it/);
+    await call(api, 'track_add', { copy_of: 'Strings', with_parts: false, name: 'Strings echo' });
+    expect(api.project.tracks[at + 1]?.name).toBe('Strings echo');
+    expect(api.project.tracks[at + 1]?.regions).toEqual([]);
+  });
+
+  it('refuses settings a copy takes from its original', async () => {
+    const api = setup();
+    expect(await refused(api, 'track_add', { copy_of: 'Strings', volume: -3 })).toMatch(/with track_set after/);
+    expect(await refused(api, 'track_add', { copy_of: 'Nobody' })).toMatch(/Nobody/);
+  });
+
+  it('duplicates a stack as a new one under it', async () => {
+    const api = setup();
+    await call(api, 'stack', { action: 'make', name: 'Low', tracks: ['Strings', 'Bass'], bus: 'new' });
+    const r = await call(api, 'stack', { action: 'duplicate', stack: 'Low' });
+    expect(api.project.stacks?.map((s) => s.name)).toEqual(['Low', 'Low 2']);
+    expect(r.text).toMatch(/Duplicated the stack "Low": Strings 2 and Bass 2; its bus copied as Low 2/);
+  });
+});
+
 describe("the song's settings", () => {
   it('sets the tempo, key and meter from the start', async () => {
     const api = setup();

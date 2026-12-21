@@ -7,6 +7,7 @@
 export * from './articulations.ts';
 export * from './automation.ts';
 export * from './chords.ts';
+export * from './copy.ts';
 export * from './drum-hits.ts';
 export * from './freeze.ts';
 export * from './midi-to-notes.ts';

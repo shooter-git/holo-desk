@@ -124,6 +124,18 @@ export const TOOL_PARITY: Readonly<Record<string, Parity>> = {
 };
 
 /**
+ * What `holo` does that the in-app agent only uses, and why: the user's own things, kept for them. (The
+ * parity test checks each is a command and says why.)
+ */
+export const TERMINAL_ONLY: Readonly<Record<string, string>> = {
+  preset:
+    "the user's own presets are theirs: the in-app agent changes the open song only, so it uses them (fx preset by name, fx add chain:NAME) but never saves, renames or deletes one",
+  sound:
+    'a track saved as one of the user\'s own sounds is theirs: the agent adds one (track_add sound "Your sounds/NAME") but never saves one',
+  presets: "moving the user's presets to another HO[LO] is theirs to do, from a terminal",
+};
+
+/**
  * What the studio does that neither the agent nor `holo` does, and why: a person's performance, or a
  * device's own settings rather than the song's. (The parity test checks each says why.)
  */

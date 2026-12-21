@@ -15,6 +15,7 @@
  */
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { beatsPerBar } from '@holo/agent/edits';
 import { engineCode } from '@holo/music';
 import {
   isNoteEdited,
@@ -28,11 +29,23 @@ import {
 } from '@holo/session';
 import { type Body, bad, ID, int, isObj } from '../check.ts';
 import { Refusal } from '../jobs.ts';
+import { READ_S, TEMPO_VERSION } from './analysis/tempo-key.ts';
 import { type Lane, type MeasureAnswer, MeasureFailed, type MeasureRunner } from './runner.ts';
 import { takeSpan } from './span.ts';
 import type { ChildInput, Reference } from './tasks.ts';
 
-export const MEASURE_WHAT = ['take', 'mix', 'tracks', 'plugin', 'meters', 'file', 'notes', 'melody', 'depth'] as const;
+export const MEASURE_WHAT = [
+  'take',
+  'mix',
+  'tracks',
+  'plugin',
+  'meters',
+  'file',
+  'notes',
+  'melody',
+  'tempo',
+  'depth',
+] as const;
 export type MeasureWhat = (typeof MEASURE_WHAT)[number];
 
 /** A render estimated to take longer than this (s) is refused, with what to do instead. */
@@ -390,6 +403,40 @@ export function planMeasure(ctx: PlanContext, song: Project, what: Exclude<Measu
         label: `the notes of ${known?.name ?? 'the recording'}`,
         estimate: 1 + (known?.seconds ?? 60) * 0.05,
         input: { kind: 'melody', dataDir, project: song.id, file: b.audio, name: known?.name ?? b.audio },
+      };
+    }
+    case 'tempo': {
+      // a recording's tempo, bars and key: by its file, the song's bar and the reading's version
+      const beats = beatsPerBar(song);
+      const code = `${engineCode(REPO)}:${beats ?? '-'}:${TEMPO_VERSION}`;
+      const cost = (seconds: number) => 1 + Math.min(READ_S, seconds) * 0.04 + seconds * 0.01;
+      const counted = beats !== undefined ? { beats } : {};
+      if (!opt(b.attachment)) {
+        const { path, name } = recording(b.attachment);
+        return {
+          lane: 'files',
+          key: `tempo:${String(b.attachment)}:${code}`,
+          label: `the tempo and key of ${name}`,
+          estimate: cost(Math.min(3600, statSync(path).size * SECONDS_A_BYTE)),
+          input: { kind: 'tempo', path, name, ...counted },
+        };
+      }
+      const t = trackOf(b.track);
+      const plays = t.regions.filter((r) => r.audio);
+      const id = opt(b.region) ? undefined : idOf(b.region, 'region');
+      if (!plays.length) throw bad(`${t.name} plays no recording: a tempo is read from one`);
+      if (id === undefined && plays.length > 1) throw bad(`${t.name} has ${plural(plays.length, 'region')}: say which`);
+      const r = id === undefined ? plays[0] : t.regions.find((x) => x.id === id);
+      if (!r) throw new Refusal(404, `No region ${id} on ${t.name}`);
+      if (!r.audio) throw bad('That region plays no recording');
+      const file = r.audio.file;
+      const known = song.files?.find((f) => f.id === file);
+      return {
+        lane: 'files',
+        key: `tempo:${song.id}:${file}:${code}`,
+        label: `the tempo and key of ${known?.name ?? 'the recording'}`,
+        estimate: cost(known?.seconds ?? 60),
+        input: { kind: 'tempo', dataDir, project: song.id, file, name: known?.name ?? file, ...counted },
       };
     }
     case 'mix':

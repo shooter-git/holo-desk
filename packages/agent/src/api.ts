@@ -18,6 +18,7 @@ import {
   type SampleMic,
 } from '@holo/session';
 import type { DrumKit } from './edits/drum-hits.ts';
+import type { TempoReading } from './edits/match-recording.ts';
 import type { Preset } from './edits/presets.ts';
 import { describeSong } from './edits/tempo.ts';
 import type { Block, Go } from './view.ts';
@@ -202,7 +203,17 @@ export interface Image {
  * What `measure` measures (docs/agent.md, "Measuring"); `notes` is a recording's notes found to edit
  * (`audio_notes`), `melody` a sung or played line's notes, to read as a melody (`import` as notes).
  */
-export type MeasureWhat = 'take' | 'mix' | 'tracks' | 'plugin' | 'meters' | 'file' | 'notes' | 'melody' | 'depth';
+export type MeasureWhat =
+  | 'take'
+  | 'mix'
+  | 'tracks'
+  | 'plugin'
+  | 'meters'
+  | 'file'
+  | 'notes'
+  | 'melody'
+  | 'tempo'
+  | 'depth';
 
 /** POST …/measure: ids and ticks (the tool turns names and positions into these). */
 export interface MeasureBody {
@@ -504,6 +515,12 @@ export interface MelodyMeasure {
   quality?: { issues: { kind: string; text: string }[]; words: string };
 }
 
+/** What a recording says of its tempo, bars, key and tuning, to match a song to (`tempo`). */
+export interface TempoMeasure extends TempoReading {
+  kind: 'tempo';
+  name: string;
+}
+
 /** Where each track sits front to back: dry against what its sends add (LU), its top end and attacks, and the spaces reached. */
 export interface DepthMeasure {
   kind: 'depth';
@@ -542,6 +559,7 @@ export type MeasureResult =
   | MetersMeasure
   | NotesMeasure
   | MelodyMeasure
+  | TempoMeasure
   | DepthMeasure;
 
 /** A measurement's answer: its result, or (not done within 40 s) how far it has got and about how many seconds are left. */

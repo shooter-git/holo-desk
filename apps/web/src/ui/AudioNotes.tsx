@@ -85,6 +85,7 @@ import {
 } from 'react';
 import { apply, ensureAudio, findRegion, locate } from '../app/actions.ts';
 import { isPhone, useLayout } from '../app/layout.ts';
+import { openMatch } from '../app/match-recording.ts';
 import { store, toast, useApp } from '../app/store.ts';
 import { engine } from '../audio/engine.ts';
 import { type FoundNotes, type NoteCurve, type NotesState, recordingNotes } from '../audio/notes.ts';
@@ -1982,6 +1983,7 @@ export function AudioNotesBar() {
     ? [
         { label: 'Macros…', onSelect: openMacros },
         { label: 'Notes to MIDI track', onSelect: () => notesToMidiTrack(region.id) },
+        { label: 'Match the song to this recording…', onSelect: () => openMatch(region.id) },
         // (a phone's bar has no room for these toggles: they're here, Link with how many regions it links)
         ...(phone
           ? [

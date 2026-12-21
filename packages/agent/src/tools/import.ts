@@ -39,6 +39,7 @@ import {
 } from '@holo/session';
 import { ApiError, type ImportAnswer, type MeasureBody } from '../api.ts';
 import { fitProject } from '../edits/fit-instruments.ts';
+import { linesUpClearly, matchRecording, oneTempo, readingWords } from '../edits/match-recording.ts';
 import { heardPoorlyLine, keyMove, melodySong } from '../edits/melody.ts';
 import { sections, sectionsNamed } from '../edits/sections.ts';
 import {
@@ -58,6 +59,7 @@ import {
   type ToolResult,
   trackRef,
 } from './common.ts';
+import { readRecording } from './regions.ts';
 
 /** An attachment's id, as HO[LO] makes them. */
 const ATTACHMENT_ID = /^att_[0-9a-f]{12}$/;
@@ -124,6 +126,29 @@ function partsOf(raw: unknown): (string | number)[] | undefined {
 const channelsText = (n: number) => (n === 1 ? 'mono' : n === 2 ? 'stereo' : `${n} channels`);
 
 /** A recording as a region from `at`, on the audio track named or a new one. */
+/** The song's tempo and key taken from a recording just placed, when it's all there is in it; else what it was heard as. */
+async function adoptRecording(ctx: ToolContext, before: Project, track: string, region: string): Promise<string> {
+  const read = await readRecording(ctx, track, region);
+  if ('pending' in read)
+    return 'Its tempo and key are still being read: regions "match" sets the song to them once they are (it waits up to 40 s a call).';
+  const r = read.reading;
+  const heard = `Heard: ${readingWords(r)}`;
+  if (before.tracks.some((t) => t.regions.length))
+    return `${heard} The song has other parts, so its tempo and key are kept: regions "match" sets it to this recording.`;
+  const now = await ctx.api.song();
+  try {
+    const match = matchRecording(now, region, r, {
+      bpm: r.steady && oneTempo(now) ? r.bpm : null,
+      key: r.keySure && r.key ? r.key.text : null,
+      lineUp: linesUpClearly(r, r.bpm),
+    });
+    await change(ctx, now, match.ops, match.label);
+    return `${match.said} ${heard}`;
+  } catch {
+    return `${heard} There was nothing to take from it.`;
+  }
+}
+
 async function placeRecording(
   ctx: ToolContext,
   song: Project,
@@ -133,6 +158,7 @@ async function placeRecording(
   track: string | undefined,
   name: string | undefined,
   extra: string[],
+  adopt = false,
 ): Promise<ToolResult> {
   const target = track ? trackRef(song, track) : null;
   if (target && target.kind !== 'audio')
@@ -165,6 +191,8 @@ async function placeRecording(
       `It overlaps ${plural(overlaps, 'region')} already on "${onto.name}": where takes overlap, the later one plays.`,
     );
   lines.push(...extra);
+  // asked to take its tempo: an empty song is matched to it; in one with something in it, it's only said
+  if (adopt) lines.push(await adoptRecording(ctx, song, onto.id, region.id));
   return { text: lines.join('\n'), progress: `Imported ${file.name} on ${onto.name}, ${barsText(song, at, end)}` };
 }
 
@@ -430,7 +458,7 @@ export const importTool: Tool = {
   name: 'import',
   kind: 'change',
   summary:
-    'Bring an attachment into the song (its id is in the request\'s list): a recording (WAV, FLAC, AIFF, MP3, Ogg, M4A: a dropped file or a microphone take) becomes a region on an audio track; a MIDI or MusicXML file (.mid, .musicxml, .xml, .mxl) becomes tracks of notes. "at" is where it starts (bar.beat, e.g. "5"; the playhead when left out, at its bar for notes). "track": an audio track of the song\'s for a recording, or an instrument track for one part of a MIDI or MusicXML file (left out: a new track each). "name" names the new track. For MIDI and MusicXML only: "tempo" keep (default: the song keeps its tempo, the notes keep their beats) or adopt (the song takes the file\'s tempo for as long as the file runs), and "parts" which of the file\'s parts, by name or number (every part when left out; attachment_get lists them). The song keeps its meter and key; each part\'s region starts and ends on the song\'s bar lines; new tracks get instruments that fit them from what\'s installed (by their names, their General MIDI programs and channel 10 for drums: an installed sound of the family, else a built-in synth; "instruments": "stand-in" puts every part on Soft Keys and drums on Drum Synth instead), and the answer names each choice. A recording only a browser can decode (MP3, Ogg, M4A) is converted by the studio: if this answers that it\'s still converting, call it again with the same arguments. A sung, hummed or played line comes in as notes with "as": "notes": read as a melody (its tempo, meter, key and pickup heard, the singer\'s tuning taken out), fitted to the song\'s tempo, moved into the song\'s key ("transpose") and onto the grid ("quantize"); with tempo adopt an empty song takes the melody\'s tempo, meter, key and pickup. "at" can be a section\'s name ("Verse 2").',
+    'Bring an attachment into the song (its id is in the request\'s list): a recording (WAV, FLAC, AIFF, MP3, Ogg, M4A: a dropped file or a microphone take) becomes a region on an audio track; a MIDI or MusicXML file (.mid, .musicxml, .xml, .mxl) becomes tracks of notes. "at" is where it starts (bar.beat, e.g. "5"; the playhead when left out, at its bar for notes). "track": an audio track of the song\'s for a recording, or an instrument track for one part of a MIDI or MusicXML file (left out: a new track each). "name" names the new track. For a recording, "tempo" adopt reads its tempo and key and sets an empty song to them (in a song with other parts it only says them: regions "match" sets the song). For MIDI and MusicXML: "tempo" keep (default: the song keeps its tempo, the notes keep their beats) or adopt (the song takes the file\'s tempo for as long as the file runs), and "parts" which of the file\'s parts, by name or number (every part when left out; attachment_get lists them). The song keeps its meter and key; each part\'s region starts and ends on the song\'s bar lines; new tracks get instruments that fit them from what\'s installed (by their names, their General MIDI programs and channel 10 for drums: an installed sound of the family, else a built-in synth; "instruments": "stand-in" puts every part on Soft Keys and drums on Drum Synth instead), and the answer names each choice. A recording only a browser can decode (MP3, Ogg, M4A) is converted by the studio: if this answers that it\'s still converting, call it again with the same arguments. A sung, hummed or played line comes in as notes with "as": "notes": read as a melody (its tempo, meter, key and pickup heard, the singer\'s tuning taken out), fitted to the song\'s tempo, moved into the song\'s key ("transpose") and onto the grid ("quantize"); with tempo adopt an empty song takes the melody\'s tempo, meter, key and pickup. "at" can be a section\'s name ("Verse 2").',
   args: [
     { name: 'attachment', type: 'string', describe: "The attachment's id (att_…)", required: true, maxLength: 80 },
     {
@@ -453,7 +481,7 @@ export const importTool: Tool = {
       type: 'enum',
       values: ['keep', 'adopt'],
       describe:
-        'MIDI, MusicXML and as notes: keep the song’s tempo (the default), or adopt the file’s or the melody’s while it runs (an empty song takes a melody’s tempo, meter, key and pickup)',
+        'MIDI, MusicXML and as notes: keep the song’s tempo (the default), or adopt the file’s or the melody’s while it runs (an empty song takes a melody’s tempo, meter, key and pickup). A recording: adopt sets an empty song to its tempo and key, and only says them in one with other parts',
     },
     {
       name: 'instruments',
@@ -525,13 +553,14 @@ export const importTool: Tool = {
     const track = str(args, 'track')?.trim() || undefined;
     const name = str(args, 'name')?.trim() || undefined;
     if (answer.kind === 'audio') {
+      const adopt = str(args, 'tempo') === 'adopt';
       const extra =
-        args.tempo !== undefined || parts || args.quantize !== undefined || args.transpose !== undefined
+        parts || args.quantize !== undefined || args.transpose !== undefined
           ? [
-              '("tempo" and "parts" are for MIDI and MusicXML, "quantize" and "transpose" for "as": "notes": a recording plays at its own speed.)',
+              '("parts" is for MIDI and MusicXML, "quantize" and "transpose" for "as": "notes": a recording plays at its own speed.)',
             ]
           : [];
-      return placeRecording(ctx, song, answer.file, answer.how, at, track, name, extra);
+      return placeRecording(ctx, song, answer.file, answer.how, at, track, name, extra, adopt);
     }
 
     // notes: from the bar the playhead is in, when no place was said

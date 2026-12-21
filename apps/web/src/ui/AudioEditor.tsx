@@ -24,6 +24,7 @@ import {
   secondsBetween,
 } from '../app/actions.ts';
 import { isPhone, useLayout } from '../app/layout.ts';
+import { openMatch } from '../app/match-recording.ts';
 import { store, useApp } from '../app/store.ts';
 import { engine } from '../audio/engine.ts';
 import { audioFiles } from '../audio/files.ts';
@@ -556,7 +557,11 @@ export function AudioEditorBar() {
       <UprightBar
         more={() => [
           ...(track && region && clip
-            ? [{ label: 'Normalize', onSelect: () => normalizeRegion(track.id, region.id) }, 'sep' as const]
+            ? [
+                { label: 'Normalize', onSelect: () => normalizeRegion(track.id, region.id) },
+                { label: 'Match the song to this recording…', onSelect: () => openMatch(region.id) },
+                'sep' as const,
+              ]
             : []),
           { label: 'Zoom in', onSelect: () => zoomBy(1.4) },
           { label: 'Zoom out', onSelect: () => zoomBy(0.7) },

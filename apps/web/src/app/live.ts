@@ -82,6 +82,7 @@ import { captured, heardBy, playsLive } from './capture.ts';
 import { deviceLabel } from './device-name.ts';
 import { followFreeze, hintFrozen } from './freeze-actions.ts';
 import { linksChanged, titles } from './links.ts';
+import { offerMatches } from './match-recording.ts';
 import { PlayedMemory } from './played.ts';
 import { atDevice } from './presence.ts';
 import { remoteAutomation, remoteChannel } from './remote-channel.ts';
@@ -312,6 +313,7 @@ async function onMessage(msg: Record<string, unknown>): Promise<void> {
         return;
       }
       toast(`${author}: ${label}`);
+      offerMatches(msg.ops as Op[]);
       // (a burst of changes is saved as one, and each is answered with that save's revision)
       const revision = await saveSoon();
       ack(true, revision === null ? {} : { revision });
@@ -344,6 +346,7 @@ async function onMessage(msg: Record<string, unknown>): Promise<void> {
       }
       // (a reload or a closed tab after this brings them back, and saves them: they're never lost unsaid)
       await keepNow();
+      offerMatches(ops);
       // (another song opened meanwhile: the revision here is no longer this song's)
       ack(true, elsewhere() ? {} : { revision: store.get().serverRevision });
       return;

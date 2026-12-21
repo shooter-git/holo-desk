@@ -97,6 +97,7 @@ import {
 } from '../app/freeze-actions.ts';
 import { loadHere } from '../app/heavy-songs.ts';
 import { isPhone, isTouch, layoutNow, useLayout } from '../app/layout.ts';
+import { openMatch } from '../app/match-recording.ts';
 import { hiddenTracks, type Show } from '../app/shown-tracks.ts';
 import {
   addToStack,
@@ -2392,6 +2393,11 @@ export function TracksArea() {
         : { label: 'Quantize', hint: 'Q', onSelect: quantizeSelection },
       ...(region.audio
         ? [
+            {
+              label: 'Match the song to this recording…',
+              hint: 'its tempo and key',
+              onSelect: () => openMatch(region.id),
+            },
             {
               label: 'New Sampler track from region',
               hint: 'play it from the keys',

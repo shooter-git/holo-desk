@@ -218,7 +218,7 @@ describe('the Piano Roll’s note tools and articulations: the studio, the agent
   it('runs every note tool as the regions tool’s shape, and as holo shape', () => {
     const shapes = regions.args.find((a) => a.name === 'shape')?.values ?? [];
     expect(shapes).toEqual(MIDI_NOTE_EDITS.map((s) => s.id));
-    expect(TOOL_PARITY.regions).toEqual({ commands: ['regions', 'articulations', 'shape'] });
+    expect(TOOL_PARITY.regions).toEqual({ commands: ['regions', 'articulations', 'shape', 'match'] });
     for (const s of MIDI_NOTE_EDITS) expect(TOOL_HELP, s.id).toContain(s.id);
   });
 

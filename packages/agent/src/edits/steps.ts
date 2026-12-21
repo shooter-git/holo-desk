@@ -10,9 +10,7 @@
  */
 import {
   DIVISIONS,
-  DRUM_PRESETS,
   GM_DRUMS,
-  type Instrument,
   type MeterPoint,
   meterAt,
   type Note,
@@ -21,7 +19,6 @@ import {
   PPQ,
   type Project,
   type Region,
-  sampleValue,
   type Track,
   ticksPerBar,
   ticksPerBeat,

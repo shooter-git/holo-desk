@@ -132,6 +132,7 @@ import { browserShelf, type Keepable, Keeper, type Restored, sameSong, stepJobs 
 import { keepPlace, keptPlace, type Place, placeIn, type Scrolled, samePlace } from './kept-place.ts';
 import { isTouch } from './layout.ts';
 import { reconnectSoon, reportHistory } from './live.ts';
+import { offerMatches } from './match-recording.ts';
 import { mergeSongs } from './merge-songs.ts';
 import { drawnOn } from './note-shaping.ts';
 import { playStart, stopAgain } from './play-start.ts';
@@ -2718,14 +2719,14 @@ export async function importAudio(files: File[], trackId?: string | null, tick?:
       const end = Math.round(secondsToTick(p.tempo, startSec + file.seconds));
       const region = newRegion(at, Math.max(1, end - at), name);
       region.audio = { file: file.id, offset: 0, gain: 0, fadeIn: 0, fadeOut: 0, stretch: 1 };
-      apply(
-        [
-          { op: 'addFile', file },
-          { op: 'addRegion', track: id, region },
-        ],
-        'Import Audio',
-      );
+      const ops: Op[] = [
+        { op: 'addFile', file },
+        { op: 'addRegion', track: id, region },
+      ];
+      apply(ops, 'Import Audio');
       store.set({ selectedRegions: [region.id], selectedTrack: id });
+      // (one recording, not a session's tracks: its tempo and key are read, and offered when worth it)
+      if (list.length === 1) offerMatches(ops);
       target = undefined;
     } catch (err) {
       toast(`${f.name}: ${err instanceof Error ? err.message : String(err)}`, 'error', 8000);

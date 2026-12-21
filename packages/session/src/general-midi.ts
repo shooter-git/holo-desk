@@ -20,6 +20,8 @@ export interface PartHint {
   program?: number;
   /** Its bank (CC0, CC32) where the file says one. */
   bank?: [number, number];
+  /** The lowest and highest pitch it plays. */
+  range?: [number, number];
   /** Drums: MIDI channel 10, or a part MusicXML writes as unpitched. */
   drums: boolean;
 }
@@ -322,19 +324,3 @@ export function gmKitKind(
   if (p >= 8 && p < 16) return 'room';
   return 'standard';
 }
-
-/** The Library's family (SOUND_FAMILIES) for what a track holds (its look's family). */
-export const SOUND_FAMILY_OF: Readonly<Record<TrackFamily, SoundFamily>> = {
-  drums: 'Drums and percussion',
-  bass: 'Bass',
-  piano: 'Keys',
-  keys: 'Keys',
-  guitar: 'Plucked',
-  strings: 'Strings',
-  brass: 'Brass',
-  woodwinds: 'Woodwinds',
-  voice: 'Voices',
-  bells: 'Mallets and bells',
-  synth: 'Synths',
-  pad: 'Pads',
-};

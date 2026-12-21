@@ -3,12 +3,11 @@
  * kit, read and written. It makes the same edits the studio's grid does, from the same place
  * (edits/steps.ts), so a pattern written here is the one the person sees lit.
  */
-import { barToTick, meterAt, type Project, type Track, ticksPerBar } from '@holo/session';
+import { barToTick, isUnpitched, meterAt, type Project, type Track, ticksPerBar } from '@holo/session';
 import {
   heldOf,
   kitRows,
   levelNamed,
-  playsHits,
   readSteps,
   rowNamed,
   STEP_EDITS,
@@ -73,7 +72,7 @@ async function kitOf(ctx: ToolContext, track: Track): Promise<StepRowName[]> {
   const inst = track.instrument;
   if (track.kind !== 'instrument') throw new ToolError(`${track.name} is an audio track: it has no steps`);
   if (inst.type === 'synth') {
-    if (!playsHits(inst, null))
+    if (!isUnpitched(track, null))
       throw new ToolError(
         `${track.name} plays "${inst.preset}" by pitch, not as a kit: the Step Grid is for drums (its notes are notes_show's)`,
       );
@@ -81,7 +80,7 @@ async function kitOf(ctx: ToolContext, track: Track): Promise<StepRowName[]> {
   }
   if (inst.type === 'sampler' || inst.type === 'performance') {
     const map = await ctx.api.instrument(inst.pack, inst.name);
-    if (!playsHits(inst, map))
+    if (!isUnpitched(track, map))
       throw new ToolError(
         `${track.name} plays ${inst.pack}/${inst.name} by pitch, not as a kit: the Step Grid is for drums (its notes are notes_show's)`,
       );

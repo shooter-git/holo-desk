@@ -140,6 +140,15 @@ const SWITCHES = new Set([
   // (holo tempo's)
   'mark',
   'no-mark',
+  // (holo transpose's)
+  'up',
+  'down',
+  'no-notes',
+  'no-key',
+  'no-chords',
+  'no-effects',
+  'lines',
+  'flat',
   // (holo mcp's)
   'all-songs',
   'read-only',
@@ -418,6 +427,11 @@ Writing (positions are bar.beat.sixteenth: 14, 14.3, 14.3.2; notes as "D5:1 B5:2
   holo tempo --at BAR --remove                         recordings keep their time in seconds (--recordings move:
                                       with the bars, as holo tempo BPM alone does); notes keep their bars
   holo meter 3/4 [--at BAR] [--groups 2+2+3] | holo meter --at BAR --remove    a time signature (on a bar line)
+  holo transpose +2 | holo transpose --to "D major" [--up|--down] [--no-notes] [--no-key] [--no-chords]
+           [--no-effects] [--lines] [--flat]   the whole song: pitched notes (drums stay), the key and its
+                                      changes, chord symbols and keyed MIDI effects, as one undo step;
+                                      --lines also shifts recordings read as one line; --flat spells a
+                                      key at six flats (Gb, not F#)
   holo marker 9 --rename "Verse 2" | holo marker 9 --remove | holo marker "Chorus" --remove
   holo finish --lufs -16 --ceiling -1 [--glue on|off] [--lowcut 28] [--tilt 0] | holo finish off
                                       master every bounce and render: loudness, a true-peak ceiling, glue
@@ -1380,6 +1394,13 @@ async function main(): Promise<void> {
     case 'key': {
       const project = await song();
       await ops(project, [{ op: 'setProject', patch: { key: words.join(' ') || null } }], `Key ${words.join(' ')}`);
+      return;
+    }
+
+    case 'transpose': {
+      // the whole song, as the agent's song_set transpose and the studio's Transpose song… move it
+      const { toolCommand } = await import('./tool-commands.ts');
+      await toolCommand({ command, words, flags, base: BASE, author: AUTHOR, middleC: names(), songId });
       return;
     }
 

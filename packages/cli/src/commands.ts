@@ -32,6 +32,7 @@ export const COMMANDS = [
   'meter',
   'warmth',
   'key',
+  'transpose',
   'marker',
   'ops',
   'play',

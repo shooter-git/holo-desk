@@ -18,3 +18,4 @@ export * from './stems.ts';
 export * from './steps.ts';
 export * from './tempo.ts';
 export * from './timing.ts';
+export * from './transpose.ts';

@@ -16436,3 +16436,88 @@ html:not([data-layout="desktop"]) .scan-tools {
 .phone-settings .content {
   overflow-x: hidden;
 }
+
+/* ---------- Transpose song: what moves, what stays and what to look at, before it's applied ---------- */
+
+.dialog.transpose-song {
+  width: min(520px, 100%);
+}
+
+.dialog.transpose-song .content {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.dialog.transpose-song .content > * {
+  flex-shrink: 0;
+}
+
+.dialog.transpose-song p {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.transpose-how {
+  align-self: flex-start;
+  max-width: 100%;
+}
+
+.transpose-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.transpose-what {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.transpose-parts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.transpose-parts legend {
+  margin-bottom: 4px;
+}
+
+.transpose-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.transpose-check input {
+  flex: none;
+  margin-top: 3px;
+}
+
+.transpose-check .hint,
+.transpose-report .hint {
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.transpose-report {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.transpose-warning {
+  display: flex;
+  gap: 9px;
+  padding: 9px 11px;
+  border: 1px solid var(--warn-line);
+  border-radius: var(--radius);
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  font-size: 12px;
+}

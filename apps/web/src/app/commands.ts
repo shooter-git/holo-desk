@@ -124,6 +124,8 @@ export interface Actions {
   bounce(): void;
   /** Open Export stems (the dialog shows what the host would make before it's asked). */
   stems(): void;
+  /** Open Transpose song… (what it moves, leaves and warns of is shown before it's applied). */
+  transposeSong(): void;
 }
 
 export interface Command {
@@ -545,6 +547,14 @@ export function commandTable(s: BarState, act: Actions): Command[] {
       also: 'pitch lower',
       available: someNotes,
       run: () => act.transposeSelection(-12),
+    },
+    {
+      id: 'transpose-song',
+      title: 'Transpose song…',
+      group: 'Edit',
+      also: 'change key semitones up down whole song capo singer range',
+      available: (x) => x.project !== null,
+      run: act.transposeSong,
     },
     {
       id: 'into-key',

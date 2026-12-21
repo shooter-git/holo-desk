@@ -456,6 +456,10 @@ export function Lcd({
           aria-haspopup="menu"
           onClick={(e) =>
             openMenuAt(e.currentTarget, [
+              // the notes, the chords and the MIDI effects' keys with it: the whole song (the names below
+              // only say which key it's in)
+              { label: 'Change key…', hint: 'Transpose song', onSelect: () => store.set({ dialog: 'transpose' }) },
+              'sep',
               {
                 label: 'No key',
                 checked: !project.key,

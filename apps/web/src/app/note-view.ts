@@ -3,8 +3,7 @@
  * pitch (or a kit whose pads aren't known yet) shows its Piano Roll, whatever was last chosen, and
  * goes back to the grid when a kit is selected again.
  */
-import { playsHits } from '@holo/agent/edits';
-import type { Instrument, Track } from '@holo/session';
+import { type Instrument, isUnpitched, type Track } from '@holo/session';
 import { useEffect, useState } from 'react';
 import { type InstrumentMap, instrumentManifest, instrumentManifestNow } from '../audio/pack-files.ts';
 import type { AppState, NoteView } from './store.ts';
@@ -23,11 +22,14 @@ export function kitMapNow(instrument: Instrument | null | undefined): Instrument
 }
 
 /** Whether a track is a kit, as far as is known now. */
-export const isKitNow = (track: Pick<Track, 'kind' | 'instrument'> | null | undefined): boolean =>
-  track?.kind === 'instrument' && playsHits(track.instrument, kitMapNow(track.instrument));
+export const isKitNow = (track: Pick<Track, 'kind' | 'name' | 'instrument' | 'score'> | null | undefined): boolean =>
+  !!track && isUnpitched(track, kitMapNow(track.instrument));
 
 /** The view a track's notes are shown in, given what was chosen. */
-export function noteViewFor(chosen: NoteView, track: Pick<Track, 'kind' | 'instrument'> | null | undefined): NoteView {
+export function noteViewFor(
+  chosen: NoteView,
+  track: Pick<Track, 'kind' | 'name' | 'instrument' | 'score'> | null | undefined,
+): NoteView {
   return chosen === 'steps' && !isKitNow(track) ? 'roll' : chosen;
 }
 

@@ -43,6 +43,33 @@ export interface ToolEnv {
   memory: ToolMemory;
 }
 
+/** What `holo transpose --no-…` leaves as it is: song_set's transpose_leave. */
+const TRANSPOSE_PARTS = ['notes', 'key', 'chords', 'effects'] as const;
+
+const TRANSPOSE_USAGE =
+  'holo transpose +2 | holo transpose --to "D major" [--up|--down] [--no-notes] [--no-key] [--no-chords] [--no-effects] [--lines] [--flat]';
+
+/** `holo transpose`'s words and flags as song_set's transpose fields. */
+export function transposeArgs(words: readonly string[], flags: ReadonlyMap<string, string | true>): Args {
+  const by = words.join(' ').trim();
+  const toFlag = flags.get('to');
+  const to = typeof toFlag === 'string' ? toFlag.trim() : undefined;
+  if ((!by && !to) || (by && to)) throw new Error(TRANSPOSE_USAGE);
+  if (flags.has('up') && flags.has('down')) throw new Error('--up or --down, not both');
+  if ((flags.has('up') || flags.has('down')) && !to)
+    throw new Error('--up and --down are for --to a key: semitones say their own way (+2, -10)');
+  const known = new Set(['to', 'up', 'down', 'lines', 'flat', ...TRANSPOSE_PARTS.map((k) => `no-${k}`)]);
+  for (const k of flags.keys()) if (!GENERAL.has(k) && !known.has(k)) throw new Error(`--${k}? ${TRANSPOSE_USAGE}`);
+  const leave = TRANSPOSE_PARTS.filter((k) => flags.has(`no-${k}`));
+  return {
+    transpose: to ?? by,
+    ...(flags.has('up') ? { transpose_way: 'up' } : flags.has('down') ? { transpose_way: 'down' } : {}),
+    ...(leave.length ? { transpose_leave: leave } : {}),
+    ...(flags.has('lines') ? { transpose_lines: true } : {}),
+    ...(flags.has('flat') ? { transpose_spell: 'flat' } : {}),
+  };
+}
+
 /** Flags every command takes, never a tool's field. */
 const GENERAL = new Set(['song', 'names']);
 /** How long `holo import --as notes` waits for a recording's notes to be found (ms). */
@@ -753,6 +780,11 @@ export async function toolCommand(ctx: ToolCommandContext): Promise<void> {
         if (!GENERAL.has(k) && k !== 'seconds' && k !== 'analyze')
           throw new Error(`holo played has no --${k}. It takes --seconds, --analyze`);
       say(await runTool(env, flags.has('analyze') ? 'analyze_played' : 'played', args, how));
+      return;
+    }
+
+    case 'transpose': {
+      say(await runTool(env, 'song_set', transposeArgs(words, flags), { command: 'holo transpose' }));
       return;
     }
 

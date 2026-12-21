@@ -39,6 +39,7 @@ import {
   DIVISIONS,
   groupsFirst,
   type Instrument,
+  isUnpitched,
   joinColorOps,
   meterAt,
   type Note,
@@ -91,7 +92,7 @@ import { streamStore } from '../audio/store.ts';
 import { isStreamChoice, type StreamChoice } from '../audio/stream-policy.ts';
 import { takes as keptTakes, type TakePlan, uploadTake } from '../audio/takes.ts';
 import { holdDuringDrags } from '../ui/gesture.ts';
-import { NOTE_EFFECTS, playsHits } from '../ui/pads.ts';
+import { NOTE_EFFECTS } from '../ui/pads.ts';
 import { AgentError, agent, awayChanges, helloFields, isLive, jobLabels } from './agent.ts';
 import { ApiError, api, type PieceRemoved } from './api.ts';
 import {
@@ -2999,9 +3000,9 @@ async function warnNoteEffects(trackId: string, instrument: Instrument): Promise
   let manifest = null;
   if (instrument.type === 'sampler' || instrument.type === 'performance')
     manifest = await instrumentManifest(instrument.pack, instrument.name).catch(() => null);
-  if (!playsHits(instrument, manifest)) return;
-  const live = effects();
   const t = store.get().project?.tracks.find((x) => x.id === trackId);
+  if (!t || !isUnpitched({ ...t, instrument }, manifest)) return;
+  const live = effects();
   // the instrument may have changed again while its map came
   if (!live.length || !t || JSON.stringify(t.instrument) !== JSON.stringify(instrument)) return;
   const what = manifest?.title ?? (instrument.type === 'synth' ? instrument.preset : 'This kit');

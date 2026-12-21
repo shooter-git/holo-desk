@@ -58,13 +58,6 @@ export function padTrack(
   return s && hears(s) ? s : null;
 }
 
-/**
- * Whether an instrument plays each key as a sound of its own (a kit, the Drum Synth, a single
- * hit), not as a pitch: a MIDI effect that moves or adds notes then plays other drums. (The Step
- * Grid and the agent ask the same question, of the same function.)
- */
-export { playsHits } from '@holo/agent/edits';
-
 /** The MIDI effects that change which notes play (not just how hard). */
 export const NOTE_EFFECTS = new Set(['arpeggiator', 'harmonizer', 'scale']);
 

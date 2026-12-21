@@ -51,7 +51,16 @@ export type CycleFrom = 'playhead' | 'top';
 export const CYCLE_FROM: readonly CycleFrom[] = ['playhead', 'top'];
 
 export type MobileTab = 'tracks' | 'editor' | 'mixer' | 'play' | 'library';
-export type Dialog = null | 'projects' | 'settings' | 'creations' | 'shortcuts' | 'about' | 'remote' | 'stems';
+export type Dialog =
+  | null
+  | 'projects'
+  | 'settings'
+  | 'creations'
+  | 'shortcuts'
+  | 'about'
+  | 'remote'
+  | 'stems'
+  | 'transpose';
 /** Settings' tabs. */
 /**
  * Settings' pages. A phone lists them all and opens one at a time; a wider screen has a tab for each

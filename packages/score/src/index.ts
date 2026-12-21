@@ -1,6 +1,7 @@
 export * from './articulate.ts';
 export * from './bake.ts';
 export * from './check.ts';
+export * from './chord-symbol.ts';
 export * from './edit.ts';
 export * from './instruments.ts';
 export * from './mei.ts';

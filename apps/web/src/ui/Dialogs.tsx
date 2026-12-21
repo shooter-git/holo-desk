@@ -72,6 +72,7 @@ import { ExportSheet, NewSongSheet, SongCommentsSheet, SongGroups, useSongBounce
 import { StemsDialog } from './Stems.tsx';
 import { Explained, Fold, Folded, PageLabel, Section, useFolded } from './settings-parts.tsx';
 import { pageName, SETTINGS_GROUPS, SETTINGS_TABS, tabForKey, tabOf } from './settings-tabs.ts';
+import { TransposeSongDialog } from './TransposeSong.tsx';
 import { ViewOptions } from './ViewMenu.tsx';
 import { hiddenParts } from './view-options.ts';
 
@@ -1757,5 +1758,6 @@ export function Dialogs() {
   if (dialog === 'settings') return <SettingsDialog />;
   if (dialog === 'shortcuts') return <ShortcutsDialog />;
   if (dialog === 'stems') return <StemsDialog />;
+  if (dialog === 'transpose') return <TransposeSongDialog />;
   return null;
 }

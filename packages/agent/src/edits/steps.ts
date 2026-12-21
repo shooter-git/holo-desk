@@ -190,23 +190,8 @@ export interface StepRowName {
   name: string;
 }
 
-/** What of an instrument's map says it's a kit: named pads, or sounds that aren't played by pitch. */
-export interface KitMap {
-  pads?: readonly unknown[];
-  pitched?: boolean;
-}
-
-/**
- * Whether an instrument plays each key as a sound of its own (a kit, a drum synth, single hits), not
- * as a pitch. `map`: a sampled instrument's map (null while it isn't known: then it isn't said to be one).
- */
-export function playsHits(instrument: Instrument | null | undefined, map: KitMap | null): boolean {
-  if (instrument?.type === 'synth') return DRUM_PRESETS.includes(instrument.preset);
-  // (a Sampler in Slices: a piece of its recording on each key)
-  if (instrument?.type === 'sample') return sampleValue(instrument, 'mode') === 2;
-  if ((instrument?.type !== 'sampler' && instrument?.type !== 'performance') || !map) return false;
-  return Boolean(map.pads?.length) || map.pitched === false;
-}
+// (whether an instrument plays hits: session's, the one test every place asks)
+export { type KitMap, playsHits } from '@holo/session';
 
 /** A kit's pieces in the order a drum machine lists them: kick, snare, hats, toms, cymbals, the rest. */
 export const GM_STEP_ORDER = [

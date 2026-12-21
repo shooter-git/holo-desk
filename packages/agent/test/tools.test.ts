@@ -667,6 +667,49 @@ describe('the mix', () => {
   });
 });
 
+describe('song_set transpose: the whole song, as Transpose song… moves it', () => {
+  it('moves the notes, the key and the chords, and answers with what it did', async () => {
+    const api = setup();
+    api.project.key = 'C major';
+    api.project.chords = [
+      { tick: 0, symbol: 'C' },
+      { tick: BAR, symbol: 'N.C.' },
+    ];
+    const r = await call(api, 'song_set', { transpose: '+2' });
+    expect(api.batches).toHaveLength(1);
+    expect(api.batches[0]?.label).toMatch(/Transpose song \+2 \(to D major\)/);
+    expect(api.project.key).toBe('D major');
+    expect(api.project.chords.map((c) => c.symbol)).toEqual(['D', 'N.C.']);
+    expect(api.project.tracks.find((t) => t.id === 'trk_strings')?.regions[0]?.notes.map((n) => n.p)).toEqual([
+      62, 64, 66,
+    ]);
+    expect(r.text).toMatch(/^Transpose song \+2 \(to D major\): 3 notes on Strings, the key C major → D major/);
+  });
+
+  it('goes to a key the way asked, and leaves what it is told to', async () => {
+    const api = setup();
+    api.project.key = 'A minor';
+    api.project.chords = [{ tick: 0, symbol: 'Am' }];
+    await call(api, 'song_set', { transpose: 'to D minor', transpose_way: 'down', transpose_leave: ['chords'] });
+    expect(api.project.key).toBe('D minor');
+    expect(api.project.chords[0]?.symbol).toBe('Am');
+    expect(api.project.tracks.find((t) => t.id === 'trk_strings')?.regions[0]?.notes[0]?.p).toBe(53);
+  });
+
+  it('refuses another mode, other settings with it, and notes leaving MIDI’s range', async () => {
+    const api = setup();
+    api.project.key = 'A minor';
+    expect(await refused(api, 'song_set', { transpose: 'D major' })).toMatch(/keeps the mode.*D minor/);
+    expect(await refused(api, 'song_set', { transpose: '+2', tempo: 90 })).toMatch(/on its own.*"tempo"/);
+    expect(await refused(api, 'song_set', { transpose: 'sideways' })).toMatch(/neither semitones/);
+    expect(await refused(api, 'song_set', { transpose: '+13' })).toMatch(/-12 to 12|−12 to 12/);
+    const strings = api.project.tracks.find((t) => t.id === 'trk_strings');
+    (strings?.regions[0]?.notes[0] as { p: number }).p = 125;
+    expect(await refused(api, 'song_set', { transpose: '+5' })).toMatch(/Strings \(bar 1, above G9\)/);
+    expect(api.batches).toHaveLength(0);
+  });
+});
+
 describe("the song's settings", () => {
   it('sets the tempo, key and meter from the start', async () => {
     const api = setup();

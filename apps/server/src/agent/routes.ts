@@ -1031,6 +1031,11 @@ export function agentRoutes(
     `${J}/packs`,
     forJob(async (_req, reply) => relayJson(reply, 'GET', '/api/packs')),
   );
+  // your presets: the agent uses them (an effect's, a sound, a chain); saving them is yours, in the studio or holo
+  app.get(
+    `${J}/presets`,
+    forJob(async (_req, reply) => relayJson(reply, 'GET', '/api/presets')),
+  );
   app.get(
     `${J}/packs/available`,
     forJob(async (_req, reply) => relayJson(reply, 'GET', '/api/packs/available')),

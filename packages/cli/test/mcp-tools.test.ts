@@ -51,14 +51,14 @@ describe('the tools holo mcp serves', () => {
   it("adds the terminal's own tools, which the agent never has", () => {
     const own = Object.keys(TERMINAL_TOOL_GROUPS);
     const songs = ['songs_list', 'song_use', 'song_open'];
-    expect(own).toEqual([...songs, 'song_new', 'stems', ...CREATION_TOOLS]);
+    expect(own).toEqual([...songs, 'song_new', 'stems', 'presets', ...CREATION_TOOLS]);
     for (const name of own) expect(toolNamed(name), name).toBeUndefined();
     const agent = TOOLS.filter((t) => !terminalLeavesOut(t.name)).map((t) => t.name);
     const all = served('all');
-    expect(all).toEqual([...agent, ...songs, 'song_new', 'stems']);
+    expect(all).toEqual([...agent, ...songs, 'song_new', 'stems', 'presets']);
     expect(all.length).toBeGreaterThan(40);
     // with a creation: its own tools, and piece_new in song_new's place
-    expect(served('all', false, forest)).toEqual([...agent, ...songs, ...CREATION_TOOLS, 'stems']);
+    expect(served('all', false, forest)).toEqual([...agent, ...songs, ...CREATION_TOOLS, 'stems', 'presets']);
   });
 
   it(`keeps each group under 40 tools (at most ${GROUP_MOST}), each within all, with a creation or none`, () => {

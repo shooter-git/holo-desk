@@ -37,6 +37,7 @@ import {
   ToolError,
   type ToolResult,
 } from '@holo/agent';
+import { PRESET_KINDS, type PresetKind } from '@holo/agent/edits';
 import type { MiddleC, Project } from '@holo/session';
 import { CLIENTS, type Client, holoOnPath, printConfig } from './mcp-config.ts';
 import {
@@ -50,6 +51,7 @@ import {
   type SongRow,
 } from './mcp-creation.ts';
 import { chosen, groupsOf, TOOL_CHOICES, type ToolChoice } from './mcp-tools.ts';
+import { type PresetsAsk, presetsCommand } from './presets-cli.ts';
 import { announce, followStems, startStems } from './stems.ts';
 import { type TerminalApi, terminalApi } from './terminal-api.ts';
 
@@ -597,7 +599,46 @@ export function holoMcp(o: McpOptions): HoloMcp {
         log,
       })
     : null;
-  const terminal: OwnTool[] = [songsList, songUse, songOpen, ...(made ? made.tools : [songNew]), stems];
+  // the user's own presets: an app this serves works for the user in their terminal, so it may keep them too
+  const presets = own({
+    name: 'presets',
+    kind: 'change',
+    summary:
+      'The user\'s own presets, kept on their HO[LO] for every song and device: "list" them (by "kind"); "save" one from the song: an effect ("track" and "plugin", by type or id), a chain ("track" and "chain": "audio" or "midi"), an instrument\'s sound ("kind": "sound", "track") or a whole track as a sound ("kind": "track", "track": its instrument, effects, room, level and pan, in the Library\'s Your sounds); "rename" ("name", "to") or "delete" ("name") one; "export" gives them all as JSON, "import" brings a list of them in (a name taken gets " 2"). Use them with fx "preset" (an effect\'s, by name), fx add "plugin": "chain:NAME", and track_add "sound": "Your sounds/NAME". Save, rename or delete only when the user asks.',
+    args: [
+      {
+        name: 'action',
+        type: 'enum',
+        values: ['list', 'save', 'rename', 'delete', 'export', 'import'],
+        describe: 'What to do',
+        default: 'list',
+      },
+      { name: 'kind', type: 'enum', values: [...PRESET_KINDS], describe: 'effect, sound, chain or track' },
+      { name: 'track', type: 'string', describe: 'save: the track (or bus, or "master") it comes from', maxLength: 80 },
+      { name: 'plugin', type: 'string', describe: 'save an effect: the plugin, by type ("compressor", "eq#2") or id' },
+      { name: 'chain', type: 'enum', values: ['audio', 'midi'], describe: 'save a chain: its audio or MIDI effects' },
+      { name: 'name', type: 'string', describe: 'Its name (rename, delete: the one it has)', maxLength: 80 },
+      { name: 'to', type: 'string', describe: 'rename: the new name', maxLength: 80 },
+      { name: 'presets', type: 'array', items: 'object', describe: 'import: the presets, as export gives them' },
+    ],
+    async call({ args }) {
+      const action = (typeof args.action === 'string' ? args.action : 'list') as PresetsAsk['action'];
+      const project = action === 'save' ? await apiFor((await current()).id).song() : null;
+      const str = (k: string) => (typeof args[k] === 'string' ? (args[k] as string) : undefined);
+      const r = await presetsCommand(get, project, {
+        action,
+        ...(str('kind') ? { kind: str('kind') as PresetKind } : {}),
+        ...(str('track') ? { track: str('track') } : {}),
+        ...(str('plugin') ? { plugin: str('plugin') } : {}),
+        ...(str('chain') ? { chain: str('chain') as 'audio' | 'midi' } : {}),
+        ...(str('name') ? { name: str('name') } : {}),
+        ...(str('to') ? { to: str('to') } : {}),
+        ...(args.presets !== undefined ? { presets: args.presets } : {}),
+      });
+      return { text: r.presets ? `${r.text}\n${JSON.stringify(r.presets)}` : r.text };
+    },
+  });
+  const terminal: OwnTool[] = [songsList, songUse, songOpen, ...(made ? made.tools : [songNew]), stems, presets];
   const choice = o.tools ?? 'all';
   const tools: Tool[] = [...TOOLS.filter((t) => groupsOf(t.name) !== null).map(forHere), ...terminal].filter(
     (t) => chosen(t.name, choice) && (!o.readOnly || readsOnly(t)),

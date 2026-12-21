@@ -77,6 +77,13 @@ holo sampler set Loop tune=-2 filter=Low-pass cutoff=1200        # its settings 
 holo fx add Bass compressor --sidechain Kick threshold=-30 ratio=6 attack=2 release=120   # a side chain: the bass ducks under the kick
 holo fx sidechain Pad autofilter Drums                           # …on a plugin that's there (none takes it off); holo fx show Pad
 holo fx preset Vocal deesser "Female Vocal"                      # a plugin's preset by name (holo plugins --type deesser lists them)
+holo fx copy Vocal compressor --to "Backing Vocals" [--over eq]  # a plugin onto another strip (--automation: its lanes too);
+holo fx copy Vocal --chain --to "Backing Vocals" --over all      #   --chain [audio|midi] the whole chain, in place of theirs
+holo fx add Vocal compressor --preset "Warm Vocal"               # the user's own presets work by name, like the stock ones;
+holo fx add Vocal chain:"Vocal Chain"                            #   their chains too; holo preset list lists them all
+holo tool track_add --name Keys --sound "Your sounds/Soft Room Keys"   # one of their own sounds as a new track
+holo preset save Vocal compressor "Warm Vocal" · holo sound save --track Keys "Soft Room Keys" · holo presets export p.json
+                                                   # keep only when the user asks: presets are theirs
 holo tool fx --action add --target Vox --plugin space --settings '{"ir": "pack/name"}'   # a recorded hall (holo plugins --type space lists them)
 holo fx hits "Drum Take"                                        # a Drum Replacer's Hits to MIDI: its hits as notes on a new track playing its kit
 holo fx to-notes Drums drummer                                  # what a MIDI effect plays (drummer, arpeggio…) as notes; the effect bypassed
@@ -225,6 +232,8 @@ holo stack unstack Strings                         #   Also remove, bus (--bus o
                                                    #   whenever it changes where a track plays (--route off: never)
 holo stack rename Strings --color 4fb286           # a stack's colour (auto: from its tracks); its tracks take shades of it
 holo stack level Strings --volume -3               # its level: a VCA on its tracks' faders (their reverb sends follow)
+holo track duplicate Violins [--empty]             # a copy right under it (same instrument, effects, sends), its
+holo stack duplicate Strings [--empty]             #   parts too unless --empty; a stack's copy gets its bus too
 holo steps Drums --bars 9-10                       # a drum track as the Step Grid shows it: a row a piece,
 holo steps write Drums --bars 9-12 --lines "Kick: x...x...x...x...; Snare: ....X.......X..."
 holo steps euclid Drums --bars 9-12 --row "Closed Hat" --hits 11   #   X accent, x hit, o soft, g ghost, . none;

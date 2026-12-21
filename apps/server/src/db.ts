@@ -6,7 +6,8 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { backup, DatabaseSync } from 'node:sqlite';
-import { type Project, parseProject } from '@holo/session';
+import { freeName, type NewPreset, type Preset } from '@holo/agent/edits';
+import { newId, type Project, parseProject } from '@holo/session';
 import { namesInText, packsInText } from './pack-refs.ts';
 
 export interface ProjectRow {
@@ -104,6 +105,61 @@ export class Store {
     this.db.exec(
       'CREATE TABLE IF NOT EXISTS song_packs (id TEXT PRIMARY KEY, modified TEXT NOT NULL, packs TEXT NOT NULL)',
     );
+    // your own presets: effects', instruments' sounds, chains and tracks as sounds (agent edits/presets.ts),
+    // kept here so every song and every device has them, and copied with holo.db before every update
+    this.db.exec(
+      'CREATE TABLE IF NOT EXISTS presets (id TEXT PRIMARY KEY, kind TEXT NOT NULL, type TEXT NOT NULL, name TEXT NOT NULL, data TEXT NOT NULL, made TEXT NOT NULL)',
+    );
+  }
+
+  /** Your presets, of a kind (and a type) when asked, by name. */
+  presets(kind?: string, type?: string): Preset[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, kind, type, name, data, made FROM presets WHERE (? IS NULL OR kind = ?) AND (? IS NULL OR type = ?) ORDER BY name COLLATE NOCASE`,
+      )
+      .all(kind ?? null, kind ?? null, type ?? null, type ?? null) as unknown as (Omit<Preset, 'data'> & {
+      data: string;
+    })[];
+    return rows.map((r) => ({ ...r, data: JSON.parse(r.data) }) as Preset);
+  }
+
+  /**
+   * A preset kept: one of the same kind, type and name is replaced (saving again updates it), unless
+   * `rename` asks for a free name instead ("Warm Vocal 2"), as an import does.
+   */
+  savePreset(p: NewPreset, rename = false): Preset {
+    const same = this.presets(p.kind, p.type);
+    const clash = same.find((x) => x.name.toLowerCase() === p.name.trim().toLowerCase());
+    const name =
+      rename && clash
+        ? freeName(
+            p.name.trim(),
+            same.map((x) => x.name),
+          )
+        : p.name.trim();
+    const id = !rename && clash ? clash.id : newId('pre');
+    const made = new Date().toISOString();
+    this.db
+      .prepare('INSERT OR REPLACE INTO presets (id, kind, type, name, data, made) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(id, p.kind, p.type, name, JSON.stringify(p.data), made);
+    return { id, kind: p.kind, type: p.type, name, data: p.data, made };
+  }
+
+  /** A preset renamed: null when there's no such preset; an Error when the name is taken. */
+  renamePreset(id: string, name: string): Preset | null {
+    const row = this.presets().find((x) => x.id === id);
+    if (!row) return null;
+    const clean = name.trim();
+    if (this.presets(row.kind, row.type).some((x) => x.id !== id && x.name.toLowerCase() === clean.toLowerCase()))
+      throw new Error(`There's a preset called "${clean}" already`);
+    this.db.prepare('UPDATE presets SET name = ? WHERE id = ?').run(clean, id);
+    return { ...row, name: clean };
+  }
+
+  /** A preset taken away: whether there was one. */
+  deletePreset(id: string): boolean {
+    return Number(this.db.prepare('DELETE FROM presets WHERE id = ?').run(id).changes) > 0;
   }
 
   list(): ProjectRow[] {

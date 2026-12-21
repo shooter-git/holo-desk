@@ -117,6 +117,8 @@ export interface Actions {
   /** Freeze a track (rendered on the host, then frozen to its render as one undo step), or unfreeze it. */
   freeze(track: string, on: boolean): void;
   newTrack(): void;
+  /** The selected tracks duplicated, each under its own (`parts` false: their sound alone). */
+  duplicateTracks(parts: boolean): void;
   /** The selected track in a new stack of its own, or taken out of the stack it's in. */
   stackTrack(): void;
   unstackTrack(): void;
@@ -638,6 +640,26 @@ export function commandTable(s: BarState, act: Actions): Command[] {
       also: 'add',
       available: song,
       run: act.newTrack,
+    },
+    {
+      id: 'duplicate-track',
+      title: chosen(s).length > 1 ? 'Duplicate the selected tracks' : 'Duplicate the track',
+      group: 'Tracks',
+      keys: 'Ctrl D',
+      also: 'copy double track clone',
+      available: (x) => selected(x) !== null,
+      run: () => act.duplicateTracks(true),
+    },
+    {
+      id: 'duplicate-track-empty',
+      title:
+        chosen(s).length > 1
+          ? 'Duplicate the selected tracks without their parts'
+          : 'Duplicate the track without its parts',
+      group: 'Tracks',
+      also: 'copy sound empty clone',
+      available: (x) => selected(x) !== null,
+      run: () => act.duplicateTracks(false),
     },
     {
       id: 'stack-track',

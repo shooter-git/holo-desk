@@ -19,6 +19,7 @@ import {
   stackBlocks,
   type Track,
 } from '@holo/session';
+import { duplicateStack } from '../edits/copy.ts';
 import { bool, change, need, num, plural, str, type Tool, ToolError, trackRef, tracksHints } from './common.ts';
 import { freezeTracks, unfreezeTracks } from './freeze.ts';
 
@@ -32,6 +33,7 @@ const ACTIONS = [
   'level',
   'move',
   'unstack',
+  'duplicate',
   'freeze',
   'unfreeze',
 ] as const;
@@ -120,7 +122,7 @@ export const stack: Tool = {
   name: 'stack',
   kind: 'change',
   summary:
-    'Track stacks: tracks kept together under one header in the studio, which folds them away and mutes or solos them together (a folder); with a bus, the header controls that bus and the tracks are mixed through it (a summing stack: one fader, one chain of effects for the group). With no action it lists them. {"action": "make", "name": "Strings", "tracks": ["Violins I", "Violins II", "Violas"]} makes a folder; add "bus": "new" for a summing stack (a bus named after it is made and the tracks are routed to it, which changes what\'s heard only by the bus\'s own fader and effects), or "bus": "Hall" for a bus the song has. "add" and "remove" put tracks in and take them out; "bus" gives a stack a bus ("new", or a name) or takes it away ("off"); "rename"; "level" sets its level ("volume", dB: a VCA fader for its tracks, added to their faders and their volume automation without moving them; their post-fader sends follow it, so a group\'s reverb comes down with it; 0 takes it away); "move" (index: its place in the track list); "unstack" takes the stack apart and leaves the tracks where they are; "freeze" freezes its tracks (each rendered on the host, as track_set\'s "freeze" does) and "unfreeze" plays them live again. Being in a stack never routes a track by itself: when this tool changes where a track plays (into the stack\'s bus on joining, back to Stereo Out on leaving) it says so, and "route": false leaves every output alone. Taking a bus away or unstacking leaves the tracks playing through the bus as they were ("route": true sends them back to Stereo Out).',
+    'Track stacks: tracks kept together under one header in the studio, which folds them away and mutes or solos them together (a folder); with a bus, the header controls that bus and the tracks are mixed through it (a summing stack: one fader, one chain of effects for the group). With no action it lists them. {"action": "make", "name": "Strings", "tracks": ["Violins I", "Violins II", "Violas"]} makes a folder; add "bus": "new" for a summing stack (a bus named after it is made and the tracks are routed to it, which changes what\'s heard only by the bus\'s own fader and effects), or "bus": "Hall" for a bus the song has. "add" and "remove" put tracks in and take them out; "bus" gives a stack a bus ("new", or a name) or takes it away ("off"); "rename"; "level" sets its level ("volume", dB: a VCA fader for its tracks, added to their faders and their volume automation without moving them; their post-fader sends follow it, so a group\'s reverb comes down with it; 0 takes it away); "move" (index: its place in the track list); "unstack" takes the stack apart and leaves the tracks where they are; "duplicate" copies it as a new stack under it, its tracks ("with_parts": false for their sound alone, no regions) and its bus, the copies playing through the new bus; "freeze" freezes its tracks (each rendered on the host, as track_set\'s "freeze" does) and "unfreeze" plays them live again. Being in a stack never routes a track by itself: when this tool changes where a track plays (into the stack\'s bus on joining, back to Stereo Out on leaving) it says so, and "route": false leaves every output alone. Taking a bus away or unstacking leaves the tracks playing through the bus as they were ("route": true sends them back to Stereo Out).',
   args: [
     { name: 'action', type: 'enum', values: ACTIONS, describe: 'What to do', default: 'show' },
     { name: 'stack', type: 'string', describe: 'The stack: its name (or the start of it) or id', maxLength: 80 },
@@ -162,6 +164,11 @@ export const stack: Tool = {
       type: 'string',
       describe: 'make, rename: a color, as #rrggbb, or "auto" (from its tracks); its tracks take shades of it',
       maxLength: 9,
+    },
+    {
+      name: 'with_parts',
+      type: 'boolean',
+      describe: 'duplicate: copy the tracks with their regions (true, the default) or their sound alone',
     },
   ],
   async run(ctx, args) {
@@ -329,6 +336,20 @@ export const stack: Tool = {
           if (index === undefined) throw new ToolError('Say the "index": the place of its first track, 1 at the top');
           ops.push({ op: 'moveStack', stack: s.id, index: Math.min(project.tracks.length, index) - 1 });
           label = `Stack "${s.name}" moved to place ${index}`;
+          break;
+        }
+        case 'duplicate': {
+          let copy: ReturnType<typeof duplicateStack>;
+          try {
+            copy = duplicateStack(project, s.id, { parts: args.with_parts !== false });
+          } catch (err) {
+            throw new ToolError(err instanceof Error ? err.message : String(err));
+          }
+          ops.push(...copy.ops);
+          const made = copy.ops.find((o) => o.op === 'addStack');
+          if (made?.op === 'addStack') id = made.stack.id;
+          said.push(`${list(copy.made.map((m) => m.name))}`, ...copy.notes);
+          label = `Duplicated the stack "${s.name}"${args.with_parts === false ? ' without its parts' : ''}`;
           break;
         }
         case 'unstack': {

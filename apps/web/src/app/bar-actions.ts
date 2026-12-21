@@ -35,6 +35,7 @@ import {
   updateChannel,
 } from './actions.ts';
 import { type Actions, type BarState, type Command, commandTable } from './commands.ts';
+import { duplicate } from './duplicate.ts';
 import { freezeTracks, unfreezeTracks } from './freeze-actions.ts';
 import { toggleTyping } from './keys.ts';
 import { isPhone, layoutNow } from './layout.ts';
@@ -74,6 +75,7 @@ export const ACTIONS: Actions = {
   setActive: (track, active) => setTrackActive(track, active),
   freeze: (track, on) => (on ? void freezeTracks({ tracks: [track] }) : unfreezeTracks([track])),
   newTrack: () => void addTrack({ type: 'synth', preset: 'Soft Keys' }),
+  duplicateTracks: (parts) => duplicate(selectedTracks(), parts),
   stackTrack: stackSelected,
   unstackTrack: () => {
     leaveStacks(selectedTracks());

@@ -105,6 +105,8 @@ export const TERMINAL_TOOL_GROUPS: Readonly<Record<string, readonly McpGroup[]>>
   song_open: EVERY,
   song_new: EVERY,
   stems: ['mix'],
+  // (the user's own presets: kept, renamed, deleted and moved from a terminal; the in-app agent only uses them)
+  presets: ['mix'],
   // ---- the creation's ----
   creation_status: EVERY,
   creation_check: ['creation'],

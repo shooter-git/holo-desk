@@ -265,6 +265,7 @@ export function terminalApi(o: TerminalApiOptions): TerminalApi {
     played: (seconds) => json('GET', `/api/live/played?seconds=${seconds}&project=${song}`),
     capture: () => json('POST', `/api/live/capture?project=${song}`, { json: {} }),
     packs: () => json('GET', '/api/packs'),
+    presets: () => json('GET', '/api/presets'),
     packsAvailable: () => json('GET', '/api/packs/available'),
     links: () => json('GET', '/api/links'),
     installedPlugins: (query = {}) => json('GET', `/api/plugins/installed${pluginQuery(query)}`),

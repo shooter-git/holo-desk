@@ -4,14 +4,18 @@
  * adds it as a new track. A sound that needs a synth, an effect or a pack this HO[LO] doesn't have yet
  * shows as coming.
  */
+import type { Preset, TrackData } from '@holo/agent/edits';
 import { checkSound, type PackSound, SOUND_FAMILIES, soundPacks, soundSampler } from '@holo/session';
 import { Download, Palette } from 'lucide-react';
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { addSound } from '../app/actions.ts';
 import { diskSize } from '../app/disk-size.ts';
 import { store } from '../app/store.ts';
+import { addYourSound, deletePreset, renamePreset, usePresets } from '../app/your-presets.ts';
 import { type AvailablePack, installs, useInstalls } from '../audio/installs.ts';
 import { library, type PackSummary } from '../audio/samples.ts';
+import { useHold } from './hold.ts';
+import { openMenu } from './menu.tsx';
 import { type Field, rank, WEIGHT, words } from './search.ts';
 import { soundFamilyIcon } from './track-icons.tsx';
 
@@ -263,6 +267,79 @@ function SoundRow({
           {st.kind === 'install' && !waiting && <Download size={11} />} {meta}
         </span>
       )}
+    </button>
+  );
+}
+
+/**
+ * Your sounds: tracks and instruments you saved as sounds (a track's menu, or `holo sound save`), kept
+ * on the host for every song and device, by family. A click adds one as a new track, as a palette's
+ * sound is added (its room's bus reused or made); its menu renames or deletes it.
+ */
+export function YourSounds({ query, overlay }: { query: string; overlay: boolean }) {
+  const all = [...usePresets('track'), ...usePresets('sound')];
+  const q = words(query);
+  const shown = q.length ? all.filter((p) => q.every((w) => `${p.name} ${p.type}`.toLowerCase().includes(w))) : all;
+  if (!all.length || (q.length && !shown.length)) return null;
+  const familyOf = (p: Preset) => (p.kind === 'track' ? (p.data as TrackData).family : 'Instruments');
+  const families = [...new Set(shown.map(familyOf))].sort(
+    (a, b) =>
+      (SOUND_FAMILIES as readonly string[]).indexOf(a) - (SOUND_FAMILIES as readonly string[]).indexOf(b) ||
+      a.localeCompare(b),
+  );
+  return (
+    <details className="disclosure palettes your-sounds" open={q.length > 0 || undefined}>
+      <summary>
+        Your sounds <span className="meta muted pack-license">{shown.length}</span>
+      </summary>
+      <div className="muted palettes-hint">
+        Tracks and instruments you saved: a click adds one as a new track. Hold or right-click one to rename or delete
+        it.
+      </div>
+      {families.map((family) => (
+        <div key={family}>
+          <div className="label category">{family}</div>
+          <div className="list">
+            {shown
+              .filter((p) => familyOf(p) === family)
+              .map((p) => (
+                <YourSoundRow key={p.id} preset={p} family={familyOf(p)} overlay={overlay} />
+              ))}
+          </div>
+        </div>
+      ))}
+    </details>
+  );
+}
+
+/** One of your sounds: a click (or a tap) adds it; a right-click or a finger held on it renames or deletes it. */
+function YourSoundRow({ preset: p, family, overlay }: { preset: Preset; family: string; overlay: boolean }) {
+  const hold = useHold();
+  const Icon = soundFamilyIcon(family);
+  const menu = (x: number, y: number) =>
+    openMenu(x, y, [
+      { heading: p.name },
+      { label: 'Rename…', onSelect: () => void renamePreset(p) },
+      { label: 'Delete', danger: true, onSelect: () => void deletePreset(p) },
+    ]);
+  return (
+    <button
+      type="button"
+      className="list-item sound"
+      title={p.kind === 'track' ? 'With its effects and room' : 'Its instrument'}
+      onPointerDown={(e) => hold.down(e, menu)}
+      onContextMenu={(e) => hold.context(e, menu)}
+      onClick={() => {
+        if (hold.opened) return;
+        addYourSound(p);
+        if (overlay) store.set({ library: false });
+      }}
+    >
+      <Icon size={14} className="muted" />
+      <span className="sound-text">
+        <span>{p.name}</span>
+        <span className="muted sound-note">{p.kind === 'track' ? 'a track: its effects and room' : p.type}</span>
+      </span>
     </button>
   );
 }

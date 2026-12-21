@@ -1,5 +1,6 @@
 /** The mixer: a channel strip per track, then the buses and the master; and the plugin windows. */
 
+import { type ChainData, chainPreset } from '@holo/agent/edits';
 import {
   bandsResponse,
   kitSource,
@@ -60,6 +61,7 @@ import {
 import {
   type CSSProperties,
   memo,
+  type DragEvent as ReactDragEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   useCallback,
@@ -95,14 +97,25 @@ import {
   updateTrack,
 } from '../app/actions.ts';
 import { FROZEN_INPUT, useFreezeKind, usePlaysRender } from '../app/freeze-actions.ts';
-import { isPhone, useLayout } from '../app/layout.ts';
+import {
+  clipboardWords,
+  copyFx,
+  dropPlugin,
+  fxClipboard,
+  PLUGIN_DRAG,
+  type PluginDrag,
+  pasteFx,
+  pastesInto,
+} from '../app/fx-clipboard.ts';
+import { isPhone, isTouch, useLayout } from '../app/layout.ts';
 import { measureMatch, setMatch } from '../app/match-eq.ts';
 import type { LearnTarget } from '../app/midi-learn.ts';
 import { beginLevel, endLevel, level, muteStack, renameStack, soloStack, stackState } from '../app/stack-actions.ts';
-import { store, useApp } from '../app/store.ts';
+import { store, toast, useApp } from '../app/store.ts';
 import { turnIntoNotes, turnsIntoNotes } from '../app/to-notes.ts';
 import { trackRows } from '../app/track-rows.ts';
 import { selectedTracks, selectTrackRange, toggleTrack } from '../app/track-selection.ts';
+import { addYourChain, askName, savePreset, yourPresets } from '../app/your-presets.ts';
 import { engine } from '../audio/engine.ts';
 import { hosted } from '../audio/hosted.ts';
 import { library, libraryLookup, type PackSummary, samplerKnobDefs } from '../audio/samples.ts';
@@ -166,7 +179,7 @@ import {
   VinylColorView,
   VocoderView,
 } from './MoreFxViews.tsx';
-import { openMenu, openMenuAt, swallowClick } from './menu.tsx';
+import { type MenuEntry, openMenu, openMenuAt, swallowClick } from './menu.tsx';
 import { PassiveEqView } from './PassiveEq.tsx';
 import { PrecisionEqView } from './PrecisionEq.tsx';
 import { PrismPackWindow, PrismWindow } from './PrismWindow.tsx';
@@ -198,6 +211,51 @@ function pluginsOf(kind: 'audio' | 'midi'): PluginDef[] {
   return PLUGINS.filter((p) => p.kind === kind);
 }
 
+/** What the clipboard offers an empty slot's menu: the plugin or chain copied, pasted here. */
+function pasteEntries(target: string, slot: 'inserts' | 'midiFx'): MenuEntry[] {
+  const c = fxClipboard();
+  if (!pastesInto(c, slot)) return [];
+  const p = store.get().project;
+  const what = clipboardWords(c);
+  const mine = (slot === 'midiFx' ? p?.tracks.find((t) => t.id === target)?.midiFx : null) ?? null;
+  const has = slot === 'midiFx' ? (mine?.length ?? 0) > 0 : !!channelPlugins(p, target).length;
+  const automated = c.song === p?.id && c.automation.length > 0;
+  return [
+    { label: `Paste ${what}`, hint: c.chain && has ? 'after these' : undefined, onSelect: () => void pasteFx(target) },
+    ...(c.chain && has
+      ? [{ label: `Paste ${what} in place of these`, onSelect: () => void pasteFx(target, { mode: 'replace' }) }]
+      : []),
+    ...(automated
+      ? [{ label: 'Paste with its automation', onSelect: () => void pasteFx(target, { automation: true }) }]
+      : []),
+    'sep',
+  ];
+}
+
+/** A channel's chain (its audio effects, or a track's MIDI effects) saved as a chain of yours. */
+function saveChain(target: string, slot: 'inserts' | 'midiFx'): void {
+  const p = store.get().project;
+  const list = slot === 'midiFx' ? (p?.tracks.find((t) => t.id === target)?.midiFx ?? []) : channelPlugins(p, target);
+  const name = askName('Save this chain as one of yours', '');
+  if (!name) return;
+  try {
+    void savePreset(chainPreset(list, slot, name));
+  } catch (err) {
+    toast(err instanceof Error ? err.message : String(err), 'error');
+  }
+}
+
+/** A channel's audio effects (a track's, a bus's or Stereo Out's). */
+function channelPlugins(p: Project | null | undefined, target: string): Plugin[] {
+  if (!p) return [];
+  if (target === 'master') return p.master.inserts;
+  return (
+    p.tracks.find((t) => t.id === target)?.channel.inserts ??
+    p.buses.find((b) => b.id === target)?.channel.inserts ??
+    []
+  );
+}
+
 function addPluginMenu(el: Element, target: string, slot: 'inserts' | 'midiFx'): void {
   const defs = pluginsOf(slot === 'midiFx' ? 'midi' : 'audio');
   const cats = [...new Set(defs.map((d) => d.category))];
@@ -205,9 +263,22 @@ function addPluginMenu(el: Element, target: string, slot: 'inserts' | 'midiFx'):
   const installed = installedMenu(slot === 'midiFx' ? 'midi' : 'effect', (e, on) =>
     addHostedPlugin(target, hosted.insert(e, on), slot),
   );
+  // the user's own chains of this kind, ready to add (kept on the host)
+  const chains = yourPresets().filter((x) => x.kind === 'chain' && x.type === slot);
+  const yours: MenuEntry[] = chains.length
+    ? [
+        { heading: 'Your chains' },
+        ...chains.map((c) => ({
+          label: c.name,
+          hint: `${(c.data as ChainData).plugins.length} plugins`,
+          onSelect: () => addYourChain(target, c),
+        })),
+        'sep',
+      ]
+    : [];
   openMenuAt(
     el,
-    installed.concat(
+    [...pasteEntries(target, slot), ...yours, ...installed].concat(
       cats.flatMap((c) => [
         { heading: c },
         ...defs
@@ -222,6 +293,48 @@ function addPluginMenu(el: Element, target: string, slot: 'inserts' | 'midiFx'):
 function addHostedPlugin(target: string, plugin: Plugin, slot: 'inserts' | 'midiFx'): void {
   apply([{ op: 'addPlugin', target, slot, plugin }], `Add ${plugin.hosted?.plugin.name ?? 'Plugin'}`);
   store.set({ plugin: { target, id: plugin.id } });
+}
+
+/** The drag type for a plugin of a slot's kind: a drop reads it before it can read what's dragged. */
+const dragType = (slot: 'inserts' | 'midiFx') => `${PLUGIN_DRAG}-${slot === 'midiFx' ? 'midi' : 'audio'}`;
+
+/**
+ * Where a dragged plugin can land (on a computer): on a slot, before it, or on a chain's "+", after the
+ * rest. It moves there (its automation with it); with Alt held, a copy goes there instead.
+ */
+function dropProps(target: string, slot: 'inserts' | 'midiFx', index: number | undefined) {
+  const accepts = (e: ReactDragEvent) => e.dataTransfer.types.includes(dragType(slot));
+  return {
+    onDragOver: (e: ReactDragEvent) => {
+      if (!accepts(e)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = e.altKey ? 'copy' : 'move';
+      e.currentTarget.classList.add('drop-here');
+    },
+    onDragLeave: (e: ReactDragEvent) => e.currentTarget.classList.remove('drop-here'),
+    onDrop: (e: ReactDragEvent) => {
+      e.currentTarget.classList.remove('drop-here');
+      if (!accepts(e)) return;
+      e.preventDefault();
+      let drag: PluginDrag;
+      try {
+        drag = JSON.parse(e.dataTransfer.getData(dragType(slot))) as PluginDrag;
+      } catch {
+        return;
+      }
+      if (drag.plugin && !e.altKey && drag.target === target) {
+        // (within its own chain: its place counted without it)
+        const p = store.get().project;
+        const from = p ? pluginPlace(p, target, drag.plugin)?.index : undefined;
+        const at = index ?? Number.POSITIVE_INFINITY;
+        const final = from !== undefined && at > from ? at - 1 : at;
+        if (final === from) return;
+        dropPlugin(drag, target, Number.isFinite(final) ? final : undefined, false);
+        return;
+      }
+      dropPlugin(drag, target, index, e.altKey);
+    },
+  };
 }
 
 function PluginSlot({ target, plugin }: { target: string; plugin: Plugin }) {
@@ -245,10 +358,16 @@ function PluginSlot({ target, plugin }: { target: string; plugin: Plugin }) {
     : '';
   // a finger held on it is its right-click (hold.ts): lifting it then isn't the tap that opens the window
   const hold = useHold();
+  // (its chain and its place in it: where a plugin dragged onto it lands, before it)
+  const inMidi = !!project?.tracks.find((t) => t.id === target)?.midiFx.some((m) => m.id === plugin.id);
+  const place = project ? pluginPlace(project, target, plugin.id) : null;
   const menu = (x: number, y: number) => {
     // (the first of its list has nowhere up to go, the last nowhere down)
     const p = store.get().project;
     const at = p && pluginPlace(p, target, plugin.id);
+    const midiSlot = !!p?.tracks.find((t) => t.id === target)?.midiFx.some((m) => m.id === plugin.id);
+    const slot = midiSlot ? 'midiFx' : 'inserts';
+    const clip = fxClipboard();
     openMenu(x, y, [
       { label: 'Open', onSelect: open },
       ...(h && hosted.plays(h)
@@ -275,6 +394,22 @@ function PluginSlot({ target, plugin }: { target: string; plugin: Plugin }) {
         onSelect: () => movePlugin(target, plugin.id, 1),
       },
       'sep',
+      { label: 'Copy', onSelect: () => copyFx(target, [plugin.id]) },
+      { label: midiSlot ? 'Copy MIDI effects' : 'Copy chain', onSelect: () => copyFx(target, null, slot) },
+      {
+        label: midiSlot ? 'Save MIDI effects as a chain…' : 'Save chain…',
+        hint: 'yours, in every song',
+        onSelect: () => saveChain(target, slot),
+      },
+      ...(pastesInto(clip, slot) && !clip.chain
+        ? [
+            {
+              label: `Paste ${clipboardWords(clip)} over this`,
+              onSelect: () => void pasteFx(target, { mode: 'over', over: plugin.id }),
+            },
+          ]
+        : []),
+      'sep',
       { label: 'Remove', onSelect: () => apply([{ op: 'removePlugin', target, plugin: plugin.id }], 'Remove Plugin') },
     ]);
   };
@@ -295,6 +430,15 @@ function PluginSlot({ target, plugin }: { target: string; plugin: Plugin }) {
         if (!hold.opened) open();
       }}
       onContextMenu={(e) => hold.context(e, menu)}
+      // (dragged with a mouse to another strip: moved there, or copied with Alt; a finger holds for the menu)
+      draggable={!isTouch()}
+      onDragStart={(e) => {
+        const slot = inMidi ? 'midiFx' : 'inserts';
+        const drag: PluginDrag = { target, plugin: plugin.id, slot };
+        e.dataTransfer.setData(dragType(slot), JSON.stringify(drag));
+        e.dataTransfer.effectAllowed = 'copyMove';
+      }}
+      {...dropProps(target, inMidi ? 'midiFx' : 'inserts', place?.index)}
     >
       <button
         type="button"
@@ -598,6 +742,7 @@ export const Strip = memo(function Strip({
             className="slot empty"
             title="Add a MIDI effect"
             onClick={(e) => addPluginMenu(e.currentTarget, id, 'midiFx')}
+            {...dropProps(id, 'midiFx', undefined)}
           >
             +
           </div>
@@ -616,6 +761,7 @@ export const Strip = memo(function Strip({
             className="slot empty"
             title="Add an effect"
             onClick={(e) => addPluginMenu(e.currentTarget, id, 'inserts')}
+            {...dropProps(id, 'inserts', undefined)}
           >
             +
           </div>

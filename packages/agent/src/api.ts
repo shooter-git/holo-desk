@@ -17,6 +17,7 @@ import {
   type SampleMic,
 } from '@holo/session';
 import type { DrumKit } from './edits/drum-hits.ts';
+import type { Preset } from './edits/presets.ts';
 import { describeSong } from './edits/tempo.ts';
 import type { Block, Go } from './view.ts';
 
@@ -723,6 +724,8 @@ export interface JobApi {
   compare(body: { from: number; to: number }): Promise<{ ok: boolean }>;
   /** GET …/packs */
   packs(): Promise<PackSummary[]>;
+  /** GET …/presets: your own presets, sounds and chains, kept on the host (edits/presets.ts). */
+  presets(): Promise<Preset[]>;
   /** GET …/packs/available */
   packsAvailable(): Promise<PacksAvailable>;
   /** GET …/plugins/installed: the computers with installed plugins open studios reach, and what's on each. */
@@ -919,6 +922,7 @@ export function httpJobApi(base: string, job: string, tokenFile: string): JobApi
     capture: () => json('POST', '/capture', {}),
     compare: (body) => json('POST', '/compare', body),
     packs: () => json('GET', '/packs'),
+    presets: () => json('GET', '/presets'),
     packsAvailable: () => json('GET', '/packs/available'),
     links: () => json('GET', '/links'),
     installedPlugins: (query = {}) => json('GET', `/plugins/installed${pluginQuery(query)}`),
@@ -980,6 +984,8 @@ export function httpJobApi(base: string, job: string, tokenFile: string): JobApi
 export interface FakeJobApiOptions {
   state?: StudioState;
   packs?: PackSummary[];
+  /** Your presets on the host (none when left out). */
+  presets?: Preset[];
   available?: PacksAvailable;
   instruments?: Record<string, InstrumentInfo>;
   /** The computers linked to the studio (none when left out). */
@@ -1125,6 +1131,10 @@ export function fakeJobApi(project: Project, options: FakeJobApiOptions = {}): F
     async packs() {
       log('packs');
       return options.packs ?? [];
+    },
+    async presets() {
+      log('presets');
+      return options.presets ?? [];
     },
     async packsAvailable() {
       log('packsAvailable');

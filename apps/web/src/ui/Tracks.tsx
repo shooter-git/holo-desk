@@ -1,5 +1,6 @@
 /** The tracks area: track headers, the ruler with the cycle range, and the regions on a timeline. */
 
+import { type SoundData, soundPreset, trackPreset } from '@holo/agent/edits';
 import {
   type AudioClip,
   automationTargets,
@@ -82,6 +83,7 @@ import {
   updateTrack,
 } from '../app/actions.ts';
 import { MODE_LETTER, MODE_WORDS, setTrackMode, TRACK_MODES, trackMode } from '../app/auto-record.ts';
+import { duplicate, duplicateStackOf } from '../app/duplicate.ts';
 import {
   FROZEN_INPUT,
   type FreezeLook,
@@ -114,7 +116,7 @@ import {
   takeOutOfStack,
   unstack,
 } from '../app/stack-actions.ts';
-import { type AppState, type CycleFrom, store, useApp } from '../app/store.ts';
+import { type AppState, type CycleFrom, store, toast, useApp } from '../app/store.ts';
 import {
   isStackRowId,
   rowId,
@@ -133,6 +135,7 @@ import {
   toggleTrack,
   tracksFor,
 } from '../app/track-selection.ts';
+import { askName, savePreset, yourPresets } from '../app/your-presets.ts';
 import { engine } from '../audio/engine.ts';
 import { audioFiles } from '../audio/files.ts';
 import { hosted } from '../audio/hosted.ts';
@@ -201,9 +204,22 @@ export function instrumentLabel(i: Instrument): string {
 
 /** The menu of instruments to put on a track (or a new one). */
 export function instrumentMenu(onPick: (i: Instrument) => void): MenuEntry[] {
-  // the installed plugins on this computer first (where HO[LO] Engine hosts them)
+  // the user's own instrument sounds first (kept on the host, in every song)
+  const sounds = yourPresets().filter((x) => x.kind === 'sound');
+  const entries: MenuEntry[] = sounds.length
+    ? [
+        { heading: 'Your sounds' },
+        ...sounds.map((x) => ({
+          label: x.name,
+          hint: x.type,
+          onSelect: () => onPick(structuredClone((x.data as SoundData).instrument)),
+        })),
+        'sep',
+      ]
+    : [];
+  // the installed plugins on this computer (where HO[LO] Engine hosts them)
   // (then the plugin hosts' linked here: played there, heard here live or by its render)
-  const entries: MenuEntry[] = installedMenu('instrument', (e, on) => onPick(hosted.instrument(e, on)));
+  entries.push(...installedMenu('instrument', (e, on) => onPick(hosted.instrument(e, on))));
   // another track's installed plugin, on a MIDI channel of its own (a multi-timbral plugin's next part)
   const song = store.get().project;
   const owners = (song?.tracks ?? []).filter((t) => t.instrument.type === 'plugin');
@@ -514,6 +530,23 @@ function stackEntries(track: Track): MenuEntry[] {
  * opened says how its name is typed over there (`rename`), and whether its place is along strips
  * standing side by side (`across`: the Mixer's, but for a phone's rows).
  */
+/** A track saved as a sound of yours (its instrument, effects, room, level and pan), or its instrument alone. */
+function saveTrackSound(id: string, kind: 'track' | 'sound'): void {
+  const p = store.get().project;
+  const track = p?.tracks.find((t) => t.id === id);
+  if (!p || !track) return;
+  const name = askName(
+    kind === 'track' ? 'Save this track as a sound of yours' : 'Save its instrument as a sound of yours',
+    track.name,
+  );
+  if (!name) return;
+  try {
+    void savePreset(kind === 'track' ? trackPreset(p, track, name) : soundPreset(track.instrument, name));
+  } catch (err) {
+    toast(err instanceof Error ? err.message : String(err), 'error');
+  }
+}
+
 export function openTrackMenu(
   track: Track,
   x: number,
@@ -593,7 +626,33 @@ export function openTrackMenu(
       : []),
   ];
   const stacking = stackEntries(track);
+  // (one of several selected: all of them, each copy under its own)
+  const these = tracksFor(track.id);
+  const many = these.length > 1;
+  const savable = track.kind === 'instrument' && track.instrument.type !== 'sample' && track.instrument.type !== 'none';
   const rest: MenuEntry[] = [
+    ...(savable && !many
+      ? [
+          {
+            label: 'Save as a sound…',
+            hint: 'with its effects and room',
+            onSelect: () => saveTrackSound(track.id, 'track'),
+          },
+          { label: 'Save its instrument as a sound…', onSelect: () => saveTrackSound(track.id, 'sound') },
+          'sep' as const,
+        ]
+      : []),
+    {
+      label: many ? `Duplicate ${these.length} tracks` : 'Duplicate',
+      hint: 'Ctrl D',
+      onSelect: () => duplicate(these, true),
+    },
+    {
+      label: many ? 'Duplicate without their parts' : 'Duplicate without its parts',
+      hint: 'the sound, empty lanes',
+      onSelect: () => duplicate(these, false),
+    },
+    'sep',
     ...moveEntries(track.id, here.across),
     'sep',
     { label: 'Delete track', onSelect: () => deleteTrack(track.id) },
@@ -675,6 +734,13 @@ export function openStackMenu(
     ...(frozenIn.length
       ? [{ label: 'Unfreeze its tracks', onSelect: () => unfreezeTracks(frozenIn, 'Unfreeze stack') }]
       : []),
+    'sep',
+    { label: 'Duplicate stack', hint: bus ? 'with its bus' : undefined, onSelect: () => duplicateStackOf(stack.id) },
+    {
+      label: 'Duplicate stack without its parts',
+      hint: 'the sound, empty lanes',
+      onSelect: () => duplicateStackOf(stack.id, false),
+    },
     'sep',
     ...moveEntries(`${STACK_ROW}${stack.id}`, here.across),
     'sep',

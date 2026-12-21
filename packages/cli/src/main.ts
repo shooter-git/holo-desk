@@ -20,6 +20,7 @@ import {
   outOfDateBy,
   outOfDateLine,
   type PackInstruments,
+  type PresetKind,
   parseMeter,
   spliceLane,
   tempoOps,
@@ -109,6 +110,12 @@ const words: string[] = [];
 const SWITCHES = new Set([
   'replace',
   'new',
+  // (holo track duplicate's and holo stack duplicate's: the sound alone, no regions)
+  'empty',
+  // (holo fx copy's: the plugin's automation with it)
+  'automation',
+  // (holo sound save's: the instrument alone)
+  'instrument-only',
   'help',
   'no-wait',
   'smooth',
@@ -378,6 +385,8 @@ Writing (positions are bar.beat.sixteenth: 14, 14.3, 14.3.2; notes as "D5:1 B5:2
   holo scan list | show SCAN | status   sheet music scanned in the studio, read a system at a time
   holo clear --track T --from 14 --to 18
   holo track add NAME --instrument synth:"Warm Pad"|pack/name|sample:RECORDING
+  holo track duplicate T [--empty] [--name "Violins II"]   a copy right under it: the same instrument,
+                                      effects, sends and settings, with its parts (--empty: without)
   holo track set T [--volume -6] [--pan -0.3] [--mute on|off] [--solo on|off] [--instrument …] [--arm on|off]
                    [--inactive on|off]   (inactive: kept, but not played, loaded or recorded)
                    [--comment "Recorded with an SM-57"]   its comments, all of them ("" clears them)
@@ -403,6 +412,8 @@ Writing (positions are bar.beat.sixteenth: 14, 14.3, 14.3.2; notes as "D5:1 B5:2
   holo fx bypass T TYPE|ID on|off
   holo fx to-notes T [TYPE|ID] [--from 9 --to 17]   (or --track T --plugin P) what a MIDI effect plays (a drummer,
                                        an arpeggio…) written as notes over the cycle or the regions, the effect bypassed
+  holo fx copy T TYPE|ID --to T2 [--over X|all] [--index N] [--automation]   a plugin onto another track or bus
+  holo fx copy T --chain [audio|midi] --to T2 [--over all]   a whole chain (--over all: in place of its own)
   holo fx move T TYPE|ID --before X | --after X | --index N
   holo fx add T "plugin:NAME"          an installed plugin (holo plugins and holo instruments list them; holo
                                        track add NAME --instrument "plugin:NAME" plays one), played by HO[LO] Engine
@@ -427,6 +438,11 @@ Writing (positions are bar.beat.sixteenth: 14, 14.3, 14.3.2; notes as "D5:1 B5:2
   holo tempo --at BAR --remove                         recordings keep their time in seconds (--recordings move:
                                       with the bars, as holo tempo BPM alone does); notes keep their bars
   holo meter 3/4 [--at BAR] [--groups 2+2+3] | holo meter --at BAR --remove    a time signature (on a bar line)
+  holo preset list [--kind effect|sound|chain|track]   your own presets, kept on the host (every song, every device)
+  holo preset save T TYPE|ID "Name" | holo preset save T --chain [audio|midi] "Name"   a plugin's or a chain's
+  holo preset rename "Name" "New name" [--kind K] | holo preset delete "Name" [--kind K]
+  holo sound save --track T "Name" [--instrument-only]   a track as a sound of yours (the Library's Your sounds)
+  holo presets export FILE.json | holo presets import FILE.json   to another HO[LO] (a name taken gets " 2")
   holo transpose +2 | holo transpose --to "D major" [--up|--down] [--no-notes] [--no-key] [--no-chords]
            [--no-effects] [--lines] [--flat]   the whole song: pitched notes (drums stay), the key and its
                                       changes, chord symbols and keyed MIDI effects, as one undo step;
@@ -766,6 +782,20 @@ async function main(): Promise<void> {
         await pluginTool('add', words.join(' ') || 'New Track');
         return;
       }
+      if (sub === 'duplicate') {
+        // the agent's own track_add copy_of: the same copy the studio's Duplicate makes
+        const { toolCommand } = await import('./tool-commands.ts');
+        await toolCommand({
+          command,
+          words: [sub, ...words],
+          flags,
+          base: BASE,
+          author: AUTHOR,
+          middleC: names(),
+          songId,
+        });
+        return;
+      }
       if (sub === 'add') {
         const name = words.join(' ') || 'New Track';
         const instrument = parseInstrument(flag('instrument') ?? 'synth:Soft Keys', project);
@@ -998,9 +1028,19 @@ async function main(): Promise<void> {
       // (a chain shown, a preset, a side chain, a plugin moved or bypassed: the agent's fx tool does those)
       // (and installed plugins: added, their parameters by name, their windows)
       if (
-        ['show', 'preset', 'sidechain', 'bypass', 'move', 'hits', 'to-notes', 'params', 'window', 'sound'].includes(
-          words[0] ?? '',
-        ) ||
+        [
+          'show',
+          'preset',
+          'sidechain',
+          'bypass',
+          'move',
+          'copy',
+          'hits',
+          'to-notes',
+          'params',
+          'window',
+          'sound',
+        ].includes(words[0] ?? '') ||
         (words[0] === 'add' && (flags.has('preset') || flags.has('sidechain') || /^plugin:/i.test(words[2] ?? ''))) ||
         (words[0] === 'set' && /^(instrument|plugin:.*)$/i.test(words[2] ?? ''))
       ) {
@@ -1401,6 +1441,71 @@ async function main(): Promise<void> {
       // the whole song, as the agent's song_set transpose and the studio's Transpose song… move it
       const { toolCommand } = await import('./tool-commands.ts');
       await toolCommand({ command, words, flags, base: BASE, author: AUTHOR, middleC: names(), songId });
+      return;
+    }
+
+    case 'preset': {
+      // your own presets, kept on the host: listed, saved from a plugin or a chain, renamed, deleted
+      const { presetsCommand } = await import('./presets-cli.ts');
+      const usage =
+        'holo preset list [--kind effect|sound|chain|track] | holo preset save T TYPE|ID "Name" | holo preset save T --chain [audio|midi] "Name" | holo preset rename "Name" "New name" [--kind K] | holo preset delete "Name" [--kind K]';
+      const action = words.shift();
+      const kind = flag('kind') as PresetKind | undefined;
+      if (action === 'list')
+        console.log((await presetsCommand(call, null, { action, ...(kind ? { kind } : {}) })).text);
+      else if (action === 'save') {
+        const track = words.shift();
+        const chain = flags.has('chain') ? ((flag('chain') || 'audio') as 'audio' | 'midi') : undefined;
+        const plugin = chain ? undefined : words.shift();
+        const name = words.join(' ').trim();
+        if (!track || (!chain && !plugin) || !name) throw new Error(usage);
+        const r = await presetsCommand(call, await song(), {
+          action,
+          track,
+          name,
+          ...(chain ? { chain, kind: 'chain' as const } : { plugin, kind: 'effect' as const }),
+        });
+        console.log(r.text);
+      } else if (action === 'rename') {
+        const [name, to] = words;
+        if (!name || !to) throw new Error(usage);
+        console.log((await presetsCommand(call, null, { action, name, to, ...(kind ? { kind } : {}) })).text);
+      } else if (action === 'delete') {
+        const name = words.join(' ').trim();
+        if (!name) throw new Error(usage);
+        console.log((await presetsCommand(call, null, { action, name, ...(kind ? { kind } : {}) })).text);
+      } else throw new Error(usage);
+      return;
+    }
+
+    case 'sound': {
+      // a track as a sound of yours (its instrument, effects, room, level and pan), or its instrument alone
+      const { presetsCommand } = await import('./presets-cli.ts');
+      const usage = 'holo sound save --track T "Name" [--instrument-only]   (its instrument alone, no effects or room)';
+      if (words.shift() !== 'save') throw new Error(usage);
+      const track = flag('track');
+      const name = words.join(' ').trim();
+      if (!track || !name) throw new Error(usage);
+      const kind = flags.has('instrument-only') ? ('sound' as const) : ('track' as const);
+      console.log((await presetsCommand(call, await song(), { action: 'save', kind, track, name })).text);
+      return;
+    }
+
+    case 'presets': {
+      // your presets to a file and back: to move them to another HO[LO]
+      const { presetsCommand } = await import('./presets-cli.ts');
+      const usage = 'holo presets export FILE.json | holo presets import FILE.json';
+      const action = words.shift();
+      const file = words.join(' ').trim();
+      if (!file || (action !== 'export' && action !== 'import')) throw new Error(usage);
+      if (action === 'export') {
+        const r = await presetsCommand(call, null, { action });
+        writeFileSync(file, `${JSON.stringify(r.presets ?? [], null, 2)}\n`);
+        console.log(`${r.text} Written to ${file}.`);
+      } else {
+        const presets = JSON.parse(readFileSync(file, 'utf8')) as unknown;
+        console.log((await presetsCommand(call, null, { action, presets })).text);
+      }
       return;
     }
 

@@ -45,6 +45,8 @@ import {
 } from '@holo/session';
 import type { JobApi, PackSummary } from '../api.ts';
 import type { Args } from '../args.ts';
+import { duplicateTracks } from '../edits/copy.ts';
+import { type Preset, presetByName, yourSoundTrack } from '../edits/presets.ts';
 import {
   bool,
   change,
@@ -123,31 +125,101 @@ const describeInstrument = (i: Instrument): string =>
           ? `plugin:${i.plugin.name} (installed, on ${i.hostName || 'another computer'})`
           : i.type;
 
+/** track_add's copy_of: a track duplicated, as the studio's Duplicate makes it (edits/copy.ts). */
+async function duplicateTool(ctx: ToolContext, project: Project, args: Args): Promise<ToolResult> {
+  const others = ['instrument', 'sound', 'volume', 'pan', 'stack'].filter(
+    (k) => args[k] !== undefined && !(k === 'instrument' && args[k] === 'synth:Soft Keys'),
+  );
+  if (others.length)
+    throw new ToolError(
+      `A copy has its original's ${others.join(', ')}: change ${others.length === 1 ? 'it' : 'them'} with track_set after`,
+    );
+  const from = trackRef(project, str(args, 'copy_of'));
+  const parts = args.with_parts !== false;
+  let copy: ReturnType<typeof duplicateTracks>;
+  try {
+    copy = duplicateTracks(project, [from.id], { parts });
+  } catch (err) {
+    throw new ToolError(err instanceof Error ? err.message : String(err));
+  }
+  const wanted = str(args, 'name')?.trim();
+  const added = copy.ops.find((o) => o.op === 'addTrack');
+  if (wanted && added?.op === 'addTrack') added.track.name = wanted;
+  const name = added?.op === 'addTrack' ? added.track.name : (copy.made[0]?.name ?? '');
+  const label = `Duplicated ${from.name} as ${name}${parts ? '' : ' (without its parts)'}`;
+  await change(ctx, project, copy.ops, label);
+  const what = parts ? `${plural(from.regions.length, 'region')} with it` : 'its sound alone, its lanes empty';
+  return {
+    text: `${label}: right under it, the same instrument, effects, sends and settings, ${what}.${copy.notes.length ? ` ${copy.notes.join('; ')}.` : ''}`,
+    progress: label,
+  };
+}
+
 export const trackAdd: Tool = {
   name: 'track_add',
   kind: 'change',
   summary: `Add an instrument track. "instrument" is a built-in synth ("synth:Soft Keys", "synth:Warm Pad", "synth:Fat Mono") or an installed pack's instrument ("vsco2/violins_pizz") or an installed plugin instrument on a computer an open studio reaches ("plugin:NAME", or "plugin:NAME@COMPUTER"; it starts on its own default sound: fx "params" and "window" choose one); ${SAMPLER_INSTRUMENT}; "sound" is instead a palette's ready-made sound ("pack/Sound name", with its effects, room and level). The instruments and packs tools list them. A new track sends a little to the song's first reverb bus. "stack" puts it in a track stack (and, when the stack has a bus, plays it through that bus: the reply says so). Example: {"name": "Counter-melody", "instrument": "synth:Soft Keys"}.`,
   args: [
-    { name: 'name', type: 'string', describe: "The track's name", required: true, maxLength: 60 },
+    {
+      name: 'name',
+      type: 'string',
+      describe: 'The track\'s name (with copy_of: the copy\'s, else the next free number, "Violins 2")',
+      maxLength: 60,
+    },
+    {
+      name: 'copy_of',
+      type: 'string',
+      describe:
+        'Duplicate this track (name or id) instead: the same instrument, effects, sends and settings, right under it',
+      maxLength: 80,
+    },
+    {
+      name: 'with_parts',
+      type: 'boolean',
+      describe: 'With copy_of: its regions too (true, the default), or its sound alone with empty lanes',
+    },
     {
       name: 'instrument',
       type: 'string',
       describe: 'synth:PRESET, pack/name, plugin:NAME (installed) or sample:RECORDING',
       default: 'synth:Soft Keys',
     },
-    { name: 'sound', type: 'string', describe: "A palette's sound, pack/Sound name (instead of instrument)" },
+    {
+      name: 'sound',
+      type: 'string',
+      describe:
+        'A palette\'s sound, pack/Sound name, or one of the user\'s own, "Your sounds/NAME" (instead of instrument)',
+    },
     { name: 'volume', type: 'number', describe: 'Fader in dB (0 is unity)', min: -60, max: 12 },
     { name: 'pan', type: 'number', describe: '-1 (left) to 1 (right)', min: -1, max: 1 },
     { name: 'stack', type: 'string', describe: 'A track stack to put it in, by name or id', maxLength: 80 },
   ],
   async run(ctx, args) {
     const project = await ctx.api.song();
+    if (str(args, 'copy_of')?.trim()) return duplicateTool(ctx, project, args);
     const name = need(args, 'name');
     const into = str(args, 'stack')?.trim() ? stackRef(project, str(args, 'stack')) : null;
     let ops: Op[];
     let what: string;
     const soundSpec = str(args, 'sound');
-    if (soundSpec) {
+    const yourSound = soundSpec?.match(/^your sounds\s*\/\s*(.+)$/i)?.[1]?.trim();
+    if (yourSound) {
+      // one of the user's own sounds (a track or an instrument they saved), as a palette's sound is added
+      const presets = await ctx.api.presets();
+      const found = presetByName(presets, ['track', 'sound'], yourSound);
+      if (!found) {
+        const own = presets.filter((x) => x.kind === 'track' || x.kind === 'sound').map((x) => x.name);
+        throw new ToolError(`You have no sound "${yourSound}"${own.length ? `: ${own.join(', ')}` : ''}`);
+      }
+      let made: ReturnType<typeof yourSoundTrack>;
+      try {
+        made = yourSoundTrack(project, found, { name });
+      } catch (err) {
+        throw new ToolError(err instanceof Error ? err.message : String(err));
+      }
+      ops = made.ops;
+      what = `your sound ${found.name}`;
+    } else if (soundSpec) {
       const packs = await ctx.api.packs();
       const sound = soundRef(packs, soundSpec);
       const instrument = soundInstrument(sound);
@@ -899,7 +971,7 @@ export const instruments: Tool = {
   name: 'instruments',
   kind: 'see',
   summary:
-    'What can play a track: the built-in synths by family (as "synth:NAME"), every installed pack\'s instruments (as "pack/name", with title and category), and the installed plugin instruments (VST3, CLAP, Audio Unit, LV2) on the computers open studios reach, as "plugin:NAME" (played by HO[LO] Engine there; fx "params" and "window" reach their parameters and their own windows, where a sound is chosen in the plugin\'s browser). "search" narrows the list by words in names, titles, categories and descriptions (e.g. "cello", "pad", "drum"), and shows what each synth sounds like.',
+    'What can play a track: the built-in synths by family (as "synth:NAME"), the user\'s own sounds ("Your sounds/NAME" for track_add\'s "sound"), every installed pack\'s instruments (as "pack/name", with title and category), and the installed plugin instruments (VST3, CLAP, Audio Unit, LV2) on the computers open studios reach, as "plugin:NAME" (played by HO[LO] Engine there; fx "params" and "window" reach their parameters and their own windows, where a sound is chosen in the plugin\'s browser). "search" narrows the list by words in names, titles, categories and descriptions (e.g. "cello", "pad", "drum"), and shows what each synth sounds like.',
   args: [
     { name: 'search', type: 'string', describe: 'Words to look for, e.g. "strings" or "pizzicato"', maxLength: 60 },
   ],
@@ -935,6 +1007,15 @@ export const instruments: Tool = {
     if (!packs.length) lines.push('  none');
     if (more) lines.push(`  … ${plural(more, 'more')}: narrow it with "search"`);
     lines.push(...(await installedLines(ctx.api, query, 'instrument', LIST_MAX)));
+    // the user's own sounds: a track's (its effects and room too) or an instrument's, saved in the studio
+    const yours = (await ctx.api.presets().catch((): Preset[] => [])).filter(
+      (x) => (x.kind === 'track' || x.kind === 'sound') && fits(x.name, x.type),
+    );
+    if (yours.length) {
+      lines.push('Your sounds (track_add "sound": "Your sounds/NAME"):');
+      for (const x of yours)
+        lines.push(`  Your sounds/${x.name} [${x.kind === 'track' ? `${x.type}, with its effects and room` : x.type}]`);
+    }
     if (query && lines.length <= 2 + (packs.length ? 0 : 1)) lines.push(`Nothing matches "${query}".`);
     return { text: lines.join('\n') };
   },

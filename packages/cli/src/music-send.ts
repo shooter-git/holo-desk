@@ -6,9 +6,21 @@
  * piece taken out of it, with the same checks. Answers with the message to send back.
  */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  createWriteStream,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { get as httpGet } from 'node:http';
+import { get as httpsGet } from 'node:https';
 import { tmpdir } from 'node:os';
 import { dirname, join, normalize, relative, sep } from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import {
   fileSha,
   pieceFile,
@@ -20,13 +32,15 @@ import {
 import { withTempoUpToDate } from '@holo/agent/edits';
 import {
   audioFolder,
-  bytesAccess,
   describePackChange,
+  fileAccess,
   manifestFile,
   OWN_PACKS,
   openExperience,
   type PackManifest,
   privateLeak,
+  songImpulseFiles,
+  songInstruments,
   songPacks,
   syncPinnedPacks,
   ZipFile,
@@ -190,8 +204,12 @@ export async function musicSend(job: MusicJob, ctx: MusicContext): Promise<Recor
     // in already (sent before, its answer lost on the way): nothing to write
     const text = sessionText(withoutFrozen(project), !kept);
     const sha = createHash('sha256').update(text).digest('hex');
-    if (current === sha) return { type: 'music-done', id: job.id, path, sha, commit: null };
-    if (job.base !== null && current !== null && current !== job.base)
+    // (and its packs of your own with it: a piece a send once wrote without them, its packs refused,
+    // is sent again for them)
+    const catalog = exp.manifest.engine?.catalog;
+    if (current === sha && (!kept || ownPacksHere(found.root, project, catalog)))
+      return { type: 'music-done', id: job.id, path, sha, commit: null };
+    if (current !== sha && job.base !== null && current !== null && current !== job.base)
       return fail(
         'changed',
         `${job.piece} changed in ${exp.manifest.title} since this song was opened (by another studio, the terminal or a pull): choose which to keep`,
@@ -209,12 +227,13 @@ export async function musicSend(job: MusicJob, ctx: MusicContext): Promise<Recor
       const type = (got.headers.get('content-type') ?? '').split(';')[0]?.trim() ?? '';
       writeFileSync(join(scratch, `${f.id}.${AUDIO_EXT[type] ?? 'wav'}`), new Uint8Array(await got.arrayBuffer()));
     }
-    const written = writePiece({ sessions: exp.sessions, piece: job.piece, project, audioDir: scratch, stamp: !kept });
     // the packs of your own it plays, carried with a private project's sources (a public one never takes
-    // them: they'd be published with it, and its build says so)
+    // them: they'd be published with it, and its build says so); first, so a send that can't carry them
+    // leaves the piece as it was, and sending it again isn't taken for a change made in the project
     const carried = kept
-      ? await carryOwnPacks(ctx.base, job.project, found.root, project, exp.manifest.engine?.catalog)
+      ? await carryOwnPacks(ctx.base, job.project, found.root, project, catalog)
       : { ids: [], added: [] };
+    const written = writePiece({ sessions: exp.sessions, piece: job.piece, project, audioDir: scratch, stamp: !kept });
     // the packs its songs play, pinned beside its engine
     let note: string | undefined;
     let packs: unknown;
@@ -307,9 +326,17 @@ async function carryOwnPacks(
 ): Promise<{ ids: string[]; added: string[] }> {
   const own = songPacks(song).filter((id) => !catalog?.[id]);
   if (!own.length) return { ids: [], added: [] };
-  const res = await fetch(`${base}/api/projects/${project}/song?packs=only`);
-  if (!res.ok) throw new Error(`The host didn't give the song's packs (${res.status})`);
-  const zip = new ZipFile(bytesAccess(new Uint8Array(await res.arrayBuffer())));
+  // (onto the disk, never held whole: a song playing big sampled kits carries gigabytes of them)
+  const scratch = mkdtempSync(join(tmpdir(), 'holo-packs-'));
+  let zip: ZipFile;
+  try {
+    const status = await download(`${base}/api/projects/${project}/song?packs=only`, join(scratch, 'packs.holo'));
+    if (status < 200 || status > 299) throw new Error(`The host didn't give the song's packs (${status})`);
+    zip = new ZipFile(fileAccess(join(scratch, 'packs.holo')));
+  } catch (err) {
+    rmSync(scratch, { recursive: true, force: true });
+    throw err;
+  }
   const added: string[] = [];
   try {
     const dir = join(root, OWN_PACKS);
@@ -348,6 +375,52 @@ async function carryOwnPacks(
     }
   } finally {
     zip.close();
+    rmSync(scratch, { recursive: true, force: true });
   }
   return { ids: own, added };
+}
+
+/**
+ * Whether the project has every instrument and space a song plays from its packs of your own, as a
+ * send carries them into `.holo/packs/`.
+ */
+function ownPacksHere(root: string, song: Project, catalog: Record<string, string> | undefined): boolean {
+  const maps = new Map<string, PackManifest | null>();
+  const map = (pack: string): PackManifest | null => {
+    if (!maps.has(pack)) {
+      const file = join(root, OWN_PACKS, pack, 'holo-pack.json');
+      try {
+        maps.set(pack, existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as PackManifest) : null);
+      } catch {
+        maps.set(pack, null);
+      }
+    }
+    return maps.get(pack) ?? null;
+  };
+  const own = (pack: string) => !catalog?.[pack];
+  for (const i of songInstruments(song))
+    if (own(i.pack) && !map(i.pack)?.instruments.some((n) => n.name === i.name)) return false;
+  for (const r of songImpulseFiles(song))
+    if (own(r.pack) && !(map(r.pack)?.impulses ?? []).some((n) => n.name === r.name)) return false;
+  return true;
+}
+
+/**
+ * A GET written to `to` as it arrives; its status. Without fetch's five-minute waits: the host makes a
+ * song's packs into one file before it answers, and many gigabytes of them take longer than that.
+ */
+function download(url: string, to: string): Promise<number> {
+  const get = url.startsWith('https:') ? httpsGet : httpGet;
+  return new Promise((resolve, reject) => {
+    const req = get(url, (res) => {
+      const status = res.statusCode ?? 0;
+      if (status < 200 || status > 299) {
+        res.resume();
+        res.on('end', () => resolve(status));
+        return;
+      }
+      pipeline(res, createWriteStream(to)).then(() => resolve(status), reject);
+    });
+    req.on('error', reject);
+  });
 }

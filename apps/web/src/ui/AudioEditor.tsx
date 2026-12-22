@@ -120,7 +120,7 @@ export function AudioEditor() {
     if (!p) return;
     // a drag resting at an edge scrolls the view under it
     const g = gesture.current;
-    if (g?.edgeScroll && box.current) {
+    if (g?.edgeScroll && g.moved && box.current) {
       const { dx } = edgeScroll(g.last, box.current.getBoundingClientRect(), 'x');
       if (dx) {
         audioView.scrollBy(dx, 0);

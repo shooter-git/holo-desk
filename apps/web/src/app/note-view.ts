@@ -42,6 +42,34 @@ export function shownNoteView(s: Pick<AppState, 'noteView' | 'project' | 'select
   );
 }
 
+/** Several tracks' maps, each fetched if it hasn't been: a number that changes as each one comes. */
+export function useKitMaps(tracks: readonly Pick<Track, 'instrument'>[]): number {
+  const [come, setCome] = useState(0);
+  const wanted = [
+    ...new Set(
+      tracks.flatMap((t) => {
+        const m = mapped(t.instrument);
+        return m && !instrumentManifestNow(m.pack, m.name) ? [JSON.stringify([m.pack, m.name])] : [];
+      }),
+    ),
+  ].join('\n');
+  useEffect(() => {
+    if (!wanted) return;
+    let live = true;
+    for (const one of wanted.split('\n')) {
+      const [pack, name] = JSON.parse(one) as [string, string];
+      instrumentManifest(pack, name).then(
+        () => live && setCome((n) => n + 1),
+        () => undefined,
+      );
+    }
+    return () => {
+      live = false;
+    };
+  }, [wanted]);
+  return come;
+}
+
 /** An instrument's map, fetched if it hasn't been (null until it comes, and for a synth). */
 export function useKitMap(instrument: Instrument | null | undefined): InstrumentMap | null {
   const m = mapped(instrument);

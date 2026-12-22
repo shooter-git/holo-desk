@@ -3015,6 +3015,80 @@ function stepGrid(page, layout, press) {
 }
 
 /**
+ * The Piano Roll with other tracks' notes faint behind the one being edited: all of them, with the menu
+ * that names them open (the bar's chip; on a phone held upright, ⋯), then only those selected with it.
+ */
+function otherNotesViews(page, layout, press) {
+  const phone = layout.startsWith('phone');
+  const sheet = layout !== 'desktop';
+  const command = async (typed) => {
+    await (sheet ? press(control(page, 'Commands')) : page.keyboard.press('Control+/'));
+    const field = page.locator('.talk-page .field textarea, .bar .field input').first();
+    await field.fill(typed);
+    await page.keyboard.press('Enter');
+    if (sheet && (await field.isVisible().catch(() => false))) await press(control(page, 'Commands'));
+  };
+  const roll = async () => {
+    if (phone) await press(page.locator('.tabbar button', { hasText: 'Piano Roll' }).first());
+    else if (!(await page.locator('.roll').count())) await page.keyboard.press('p');
+    await page.locator('.roll').waitFor();
+  };
+  const menu = async () => {
+    if (layout === 'phone-portrait') {
+      await press(control(page, 'More'));
+      await press(page.getByRole('menuitem', { name: /^Other tracks/ }));
+    } else await press(page.locator('.others-chip'));
+    await page.getByRole('menuitemradio', { name: 'All tracks' }).or(page.getByText('All tracks')).first().waitFor();
+  };
+  const back = async () => {
+    await page.keyboard.press('Escape');
+    if (phone) await press(page.locator('.tabbar button', { hasText: 'Tracks' }).first());
+    else await page.keyboard.press('p');
+    await command('Select track: Keys');
+  };
+  /** The menu names just these tracks as shown. */
+  const names = (want, not) => async () => {
+    const words = (await page.locator('.menu').first().textContent()) ?? '';
+    return [
+      ...want.filter((n) => !words.includes(n)).map((n) => `the menu doesn't name ${n} among the tracks shown`),
+      ...not.filter((n) => words.includes(n)).map((n) => `the menu names ${n} among the tracks shown`),
+    ];
+  };
+  return [
+    [
+      'Piano Roll, all tracks’ notes',
+      async () => {
+        await command('Select track: Violins');
+        await roll();
+        await command('Show all tracks’ notes');
+        await menu();
+      },
+      async () => {
+        await page.keyboard.press('Escape');
+        await command('Show only the selected tracks’ notes');
+        await back();
+      },
+      // (the Drums are pads, not pitches)
+      [names(['Keys', 'Lead', 'Sub'], ['Drums'])],
+    ],
+    [
+      'Piano Roll, selected tracks’ notes',
+      async () => {
+        const row = (i) => page.locator('.track-row').nth(i);
+        await row(0).click({ button: 'right', position: { x: 20, y: 10 } });
+        await press(page.getByRole('menuitem', { name: /^Select more tracks/ }));
+        // (a phone's rail is all track; a wide header is pressed by the name, clear of its buttons)
+        for (const i of [1, 2]) await (phone ? press(row(i)) : row(i).click({ position: { x: 20, y: 10 } }));
+        await roll();
+        await menu();
+      },
+      back,
+      [names(['Keys', 'A pad with a name'], ['Drums', 'Sub'])],
+    ],
+  ];
+}
+
+/**
  * The Piano Roll's articulations, on the Violins (the check's own pack offers them all): the
  * Articulation lane, a row for each, dragged along with the pointer (a finger on a touch screen) to put
  * the notes it crosses on Spiccato, which the song then has; and the articulation menu, from the bar's
@@ -3839,6 +3913,7 @@ function views(page, layout, finger) {
       ...scanViews(page, layout, press, false),
       stepGrid(page, layout, press),
       ...articulationViews(page, layout, press, finger),
+      ...otherNotesViews(page, layout, press),
       ...windowViews(page, layout, press),
     ];
   }
@@ -3913,6 +3988,7 @@ function views(page, layout, finger) {
     ...scanViews(page, layout, press, false),
     stepGrid(page, layout, press),
     ...articulationViews(page, layout, press, finger),
+    ...otherNotesViews(page, layout, press),
     ...windowViews(page, layout, press),
   ];
 }

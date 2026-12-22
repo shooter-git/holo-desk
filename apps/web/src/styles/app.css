@@ -4639,6 +4639,11 @@ button.list-item {
   gap: 10px;
 }
 
+.phone-settings .view-options .view-group.beside {
+  grid-row: auto;
+  grid-column: auto;
+}
+
 .phone-settings .view-fold .set-fold-body {
   padding: 6px 6px 8px;
 }
@@ -9957,7 +9962,14 @@ html[data-layout="phone-landscape"] .toasts {
 .view-options {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  /* the panes, then the Piano Roll's group in the room left under them, beside the tracks' */
+  grid-template-rows: auto 1fr;
   gap: 6px 14px;
+}
+
+.view-options .view-group.beside {
+  grid-row: 1 / span 2;
+  grid-column: 2;
 }
 
 .view-group {
@@ -10236,6 +10248,11 @@ html[data-layout^="phone"] .view-item kbd {
 @media (max-width: 560px) {
   .view-options {
     grid-template-columns: 1fr;
+  }
+
+  .view-options .view-group.beside {
+    grid-row: auto;
+    grid-column: auto;
   }
 }
 

@@ -22,7 +22,7 @@ import {
   type Region,
   scaleAt,
 } from '@holo/session';
-import { Eraser, MousePointer2, Pencil, ZoomIn, ZoomOut } from 'lucide-react';
+import { Eraser, Layers2, MousePointer2, Pencil, ZoomIn, ZoomOut } from 'lucide-react';
 import {
   type PointerEvent as ReactPointerEvent,
   useCallback,
@@ -43,7 +43,7 @@ import {
   transposeSelection,
 } from '../app/actions.ts';
 import { hintFrozen } from '../app/freeze-actions.ts';
-import { isPhone, useLayout } from '../app/layout.ts';
+import { isPhone, isTouch, useLayout } from '../app/layout.ts';
 import {
   drawKind,
   drawnOn,
@@ -55,6 +55,19 @@ import {
   shapeTools,
   slurringKinds,
 } from '../app/note-shaping.ts';
+import { useKitMaps } from '../app/note-view.ts';
+import {
+  drawOthers,
+  editOther,
+  inView,
+  OTHERS_MODES,
+  type OtherTrack,
+  otherAt,
+  othersMode,
+  othersPatch,
+  otherTracks,
+  sameOthers,
+} from '../app/other-notes.ts';
 import { store, useApp } from '../app/store.ts';
 import { engine } from '../audio/engine.ts';
 import { midi } from '../audio/midi.ts';
@@ -67,6 +80,7 @@ import {
   type Gesture,
   type GestureOptions,
   isMenuPress,
+  MAC,
   Pinch,
   screenDpr,
   useWheel,
@@ -174,6 +188,29 @@ const ART_LANE: [string, string, string] = ['art', 'Art', 'Articulation'];
 
 const startOf = (r: NoteRef) => r.region.start + r.note.t;
 
+/**
+ * The other tracks shown behind this one's notes: the same list till one of them would be drawn
+ * differently. Whether a track is a kit is in its instrument's map, fetched here if it isn't known.
+ */
+function useOthers(): readonly OtherTrack[] {
+  const project = useApp((s) => s.project);
+  const editing = useApp((s) => s.selectedTrack);
+  const more = useApp((s) => s.moreTracks);
+  const mode = useApp(othersMode);
+  const maps = useKitMaps(
+    mode === 'off' ? [] : (project?.tracks.filter((t) => mode === 'all' || more.includes(t.id)) ?? []),
+  );
+  const last = useRef<readonly OtherTrack[]>([]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: isKitNow reads the maps
+  const now = useMemo(() => otherTracks(project, editing, more, mode), [project, editing, more, mode, maps]);
+  if (!sameOthers(last.current, now)) last.current = now;
+  return last.current;
+}
+
+/** How far beside another track's note a mouse's press still counts as on it, and a finger's. */
+const NEAR = 1;
+const NEAR_TOUCH = 8;
+
 /** Edge of a note a mouse grabs, and the wider one a finger does. */
 const EDGE = 8;
 const EDGE_TOUCH = 14;
@@ -237,6 +274,11 @@ export function PianoRoll() {
   const keysWidth = phone ? 44 : 66;
   const selected = useMemo(() => new Set(selectedNotes), [selectedNotes]);
   const lastTap = useRef(0);
+  const others = useOthers();
+  /** The other track whose note the last press was on: a second one soon after opens it. */
+  const lastOther = useRef<string | null>(null);
+  /** The next track opened keeps the view where it is (it was opened by a note in it). */
+  const keepView = useRef(false);
   /** When the lane's splitter was last pressed, for its double-click. */
   const lastLanePress = useRef(0);
   const gesture = useRef<Gesture | null>(null);
@@ -277,6 +319,7 @@ export function PianoRoll() {
   }, [
     project?.meter,
     regions,
+    others,
     track?.id,
     track?.color,
     selectedRegionIds,
@@ -310,6 +353,10 @@ export function PianoRoll() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the track changes, not on every edit
   useLayoutEffect(() => {
     if (!track || !size.h) return;
+    if (keepView.current) {
+      keepView.current = false;
+      return;
+    }
     const at = engine.positionTick();
     const first = track.regions.find((r) => selectedRegionIds.includes(r.id)) ?? track.regions[0];
     const from = at > 0 ? at : (first?.start ?? 0);
@@ -426,6 +473,17 @@ export function PianoRoll() {
         ctx.fillStyle = `rgba(${cycleRgb(store.get().cycleFrom)}, 0.045)`;
         ctx.fillRect(v.tickToX(p.cycle.start), 0, (p.cycle.end - p.cycle.start) * v.pxPerTick, h);
       }
+
+      // the other tracks' notes, behind this one's
+      drawOthers(ctx, others, {
+        width: w,
+        height: h,
+        keyHeight,
+        pxPerTick: v.pxPerTick,
+        tickToX: (t) => v.tickToX(t),
+        xToTick: (x) => v.xToTick(x),
+        yOf,
+      });
 
       // notes
       ctx.font = `600 ${Math.min(10.5, keyHeight - 3)}px Inter Variable, system-ui, sans-serif`;
@@ -723,9 +781,10 @@ export function PianoRoll() {
       else if (s.playing) rollView.follow(tick, size.w);
     }
     lastTick.current = tick;
-    // a drag resting at an edge scrolls the view under it
+    // a drag resting at an edge scrolls the view under it (a press there, not moved, leaves it: the second
+    // of a double click finds the same row)
     const g = gesture.current;
-    if (g?.edgeScroll && notesBox.current) {
+    if (g?.edgeScroll && g.moved && notesBox.current) {
       const { dx, dy } = edgeScroll(g.last, notesBox.current.getBoundingClientRect(), g.edgeScroll);
       if (dx || dy) {
         rollView.scrollBy(dx, dy, maxY);
@@ -921,6 +980,12 @@ export function PianoRoll() {
     lastTap.current = now;
     menuAt.current = null;
     const h = hitNote(x, y, touch);
+    // another track's note takes no press of its own: only a second one on it opens its track
+    const other = h
+      ? null
+      : otherAt(others, rollView.xToTick(x), pitchAt(y), (touch ? NEAR_TOUCH : NEAR) / rollView.pxPerTick);
+    const again = doubleTap && other !== null && other.id === lastOther.current;
+    lastOther.current = other?.id ?? null;
     if (isMenuPress(e)) {
       if (h) noteMenu(e.clientX, e.clientY, h.ref.note);
       return;
@@ -961,15 +1026,26 @@ export function PianoRoll() {
     }
     const tick = rollView.xToTick(x);
     const pitch = pitchAt(y);
-    if (tool === 'pencil' || doubleTap) {
+    const open =
+      again && tool !== 'pencil'
+        ? () => {
+            lastTap.current = 0;
+            lastOther.current = null;
+            keepView.current = true;
+            editOther(other.id);
+          }
+        : null;
+    if (tool === 'pencil' || (doubleTap && !open)) {
       drawNoteAt(e, tick, pitch);
       return;
     }
     store.set({ selectedNotes: [] });
     if (touch) {
-      panDrag(e);
+      panDrag(e, open ?? undefined);
       return;
     }
+    // (once it lifts: a drag from there still selects)
+    tapAt.current = open;
     start(e, {
       edgeScroll: 'xy',
       onMove: (ev) => {
@@ -1375,7 +1451,7 @@ export function PianoRoll() {
         <canvas ref={keysCanvas} />
       </div>
       <div
-        className="cell"
+        className="cell notes-cell"
         ref={notesBox}
         onPointerDown={(e) => {
           // a second finger turns whatever the first was doing into a pinch
@@ -1498,6 +1574,56 @@ export function PianoRollBar() {
     { label: 'Snap to key', checked: keySnap, onSelect: () => store.set({ rollSnap: !keySnap }) },
     { label: 'Move into key', onSelect: moveIntoKey },
   ];
+  // The other tracks shown behind this one: which, and whose they are, each a way to its track
+  const others = useOthers();
+  const othersOf = useApp(othersMode);
+  const othersName = OTHERS_MODES.find(([m]) => m === othersOf)?.[1] ?? '';
+  const otherEntries = (): MenuEntry[] => {
+    const box = document.querySelector('.roll .notes-cell')?.getBoundingClientRect();
+    const rows = isPhone(layout) ? Math.max(18, store.get().keyHeight) : store.get().keyHeight;
+    const seen = (t: OtherTrack) =>
+      !box ||
+      inView(
+        t,
+        rollView.xToTick(0),
+        rollView.xToTick(box.width),
+        127 - Math.floor((rollView.y + box.height) / rows),
+        127 - Math.floor(rollView.y / rows),
+      );
+    const touch = isTouch();
+    const select = touch
+      ? 'Hold a track for Select more tracks: those you tap show here'
+      : `${MAC ? '⌘' : 'Ctrl'}-click more tracks to show them here`;
+    return [
+      { heading: 'Other tracks’ notes' },
+      ...OTHERS_MODES.map(
+        ([m, label]): MenuEntry => ({
+          label,
+          checked: m === othersOf,
+          onSelect: () => store.set(othersPatch(m, store.get().show)),
+        }),
+      ),
+      ...(othersOf === 'off' ? [] : ['sep' as const]),
+      ...(others.length
+        ? [
+            { heading: 'Shown (press one to edit it)' },
+            ...others.map(
+              (t): MenuEntry => ({
+                label: t.name,
+                color: t.color,
+                hint: t.muted ? 'muted' : seen(t) ? undefined : 'out of view',
+                onSelect: () => editOther(t.id),
+              }),
+            ),
+            { note: `Or double-${touch ? 'tap' : 'click'} one of its notes` },
+          ]
+        : othersOf === 'selected'
+          ? [{ note: select }]
+          : othersOf === 'all'
+            ? [{ note: 'No other track has notes to show' }]
+            : []),
+    ];
+  };
   // The articulation chip: the selected notes' articulation (set them by it), else the one new notes
   // are drawn and recorded with. Only for a track its pack offers articulations to.
   const track = useApp((s) => s.project?.tracks.find((t) => t.id === s.selectedTrack) ?? null);
@@ -1625,6 +1751,7 @@ export function PianoRollBar() {
             { label: 'Legato', hint: '▸', onSelect: () => openMenuAt(at, legatoEntries()) },
             { label: 'Shape', hint: '▸', onSelect: () => openMenuAt(at, shapeEntries()) },
             ...(hasKey ? ['sep' as const, { heading: `Key: ${songKey}` }, ...keyEntries()] : []),
+            { label: 'Other tracks’ notes', hint: othersName, onSelect: () => openMenuAt(at, otherEntries()) },
             ...(vel === null ? [] : [{ label: 'Grid', hint: grid, onSelect: () => openMenuAt(at, grids()) }]),
             'sep',
             { label: 'Zoom in', onSelect: () => zoomBy(1.4) },
@@ -1666,6 +1793,20 @@ export function PianoRollBar() {
           {keyShort(songKey)}
         </button>
       )}
+      <button
+        type="button"
+        className={`btn icon others-chip${others.length ? ' on' : ''}`}
+        title={
+          others.length
+            ? `Other tracks’ notes, faint behind this one’s: ${others.map((t) => t.name).join(', ')}`
+            : `Other tracks’ notes, faint behind this one’s: ${othersName.toLowerCase()}`
+        }
+        aria-label={`Other tracks’ notes: ${othersName}`}
+        aria-haspopup="menu"
+        onClick={(e) => openMenuAt(e.currentTarget, otherEntries())}
+      >
+        <Layers2 />
+      </button>
       {artChip}
       {selectedNotes.length > 0 && (
         <>

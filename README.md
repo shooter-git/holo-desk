@@ -1027,6 +1027,7 @@ Projects whose music was written in HO[LO] Desk:
 | | Project | |
 |---|---|---|
 | <a href="https://github.com/shooter-git/hallowed-lanterns"><img src="https://raw.githubusercontent.com/shooter-git/hallowed-lanterns/main/docs/banner.jpg" width="240" alt="Hallowed Lanterns: a lane under hundreds of lit jack-o'-lanterns at sunset"></a> | **[Hallowed Lanterns](https://github.com/shooter-git/hallowed-lanterns)** | A lantern-lit night walk through a pumpkin patch, in the browser. Its soundtrack was composed with HO[LO] Desk, and its music still makes the round trip: Hallowed Lanterns sends a piece to the studio and gets the edits back. [Walk it](https://shooter-git.github.io/hallowed-lanterns/). |
+| <a href="https://github.com/shooter-git/hordes_atx"><img src="https://raw.githubusercontent.com/shooter-git/hordes_atx/main/docs/play/cover.jpg" width="240" alt="Hordes ATX: the infected on Congress Avenue at sunset, the Texas Capitol behind them"></a> | **[Hordes ATX](https://github.com/shooter-git/hordes_atx)** | A first-person survival game in the browser, set in downtown Austin: clear every district of the infected, then keep the city clear for 24 hours. Its soundtrack was composed and mixed in HO[LO] Desk, with songs that follow the story from the menu and the first morning to the blackout, the hordes and both endings. [Play it](https://shooter-git.github.io/hordes_atx/). |
 
 Made something with HO[LO] Desk? Open a pull request that adds it to this table, with a link and a
 line about it.

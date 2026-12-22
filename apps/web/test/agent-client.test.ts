@@ -571,6 +571,7 @@ function barState(): BarState {
     bouncing: null,
     rollKey: true,
     rollSnap: false,
+    rollOthers: 'selected',
     captureReady: false,
     // (the lanes' commands read View's choices: none is on here)
     show: {} as StoreModule.AppState['show'],

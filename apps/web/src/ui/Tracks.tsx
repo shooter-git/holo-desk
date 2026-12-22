@@ -2264,7 +2264,7 @@ export function TracksArea() {
     lastTick.current = tick;
     // a drag resting at an edge scrolls the view under it
     const g = gesture.current;
-    if (g?.edgeScroll && timelineBox.current) {
+    if (g?.edgeScroll && g.moved && timelineBox.current) {
       const { dx, dy } = edgeScroll(g.last, timelineBox.current.getBoundingClientRect(), g.edgeScroll);
       if (dx || dy) {
         tracksView.scrollBy(dx, dy, maxScrollY());

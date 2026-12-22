@@ -9,7 +9,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { isPhone, useLayout } from '../app/layout.ts';
 import { type ShowKey, store, useApp } from '../app/store.ts';
 import { Fold, useFolded } from './settings-parts.tsx';
-import { hiddenParts, PANES, paneOn, showEverything, togglePane, viewGroups } from './view-options.ts';
+import { hiddenParts, PANES, paneOn, showEverything, TRACKS, togglePane, viewGroups } from './view-options.ts';
 
 /** The options themselves: the panes, then each group's parts, then a way back to everything. */
 export function ViewOptions() {
@@ -54,7 +54,7 @@ export function ViewOptions() {
           );
         }
         return (
-          <div key={group} className="view-group">
+          <div key={group} className={`view-group${group === TRACKS ? ' beside' : ''}`}>
             <div className="label">{group}</div>
             {boxes}
           </div>

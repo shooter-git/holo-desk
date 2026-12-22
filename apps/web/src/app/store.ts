@@ -187,6 +187,8 @@ export interface AppState {
   /** The Piano Roll shows the song's key (its rows shaded, notes outside it marked), and moves notes by its steps. */
   rollKey: boolean;
   rollSnap: boolean;
+  /** Whose notes the Piano Roll shows faintly behind this track's, while View shows them (show.otherNotes): other-notes.ts. */
+  rollOthers: 'selected' | 'all';
   /** Pixels per quarter note in the tracks area and the piano roll. */
   zoom: number;
   pianoZoom: number;
@@ -339,6 +341,7 @@ export const SHOW_DEFAULTS = {
   tempoLane: false,
   inactiveTracks: true,
   masterRail: false,
+  otherNotes: true,
   stripInstrument: true,
   stripMidiFx: true,
   stripAudioFx: true,
@@ -417,6 +420,7 @@ const initial: AppState = {
   stepAll: false,
   rollKey: true,
   rollSnap: false,
+  rollOthers: 'selected',
   zoom: 40,
   pianoZoom: 90,
   trackHeight: 56,
@@ -503,6 +507,7 @@ const REMEMBER: (keyof AppState)[] = [
   'stepAll',
   'rollKey',
   'rollSnap',
+  'rollOthers',
   'zoom',
   'pianoZoom',
   'trackHeight',

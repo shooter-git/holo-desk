@@ -24,7 +24,7 @@ describe('View’s options (the eye’s menu and Settings › View)', () => {
   it('leave the control bar’s items out on a phone, which has no such bar, and nothing else', () => {
     expect(V.viewGroups(false)).toBe(V.GROUPS);
     const phone = V.viewGroups(true);
-    expect(phone.map(([group]) => group)).toEqual(['Tracks', 'Mixer strips']);
+    expect(phone.map(([group]) => group)).toEqual(['Piano Roll', 'Tracks', 'Mixer strips']);
     expect(keys(phone).some((k) => k.startsWith('bar'))).toBe(false);
     expect(keys(phone)).toHaveLength(keys(V.GROUPS).filter((k) => !k.startsWith('bar')).length);
   });

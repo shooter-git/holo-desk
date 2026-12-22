@@ -20,9 +20,16 @@ export const PANES: [Pane, string, string][] = [
 /** The control bar's group: a phone has no such bar, so it isn't offered there. */
 export const CONTROL_BAR = 'Control bar';
 
+/** The tracks' group, as long as the panes' and the Piano Roll's together: it stands beside them both. */
+export const TRACKS = 'Tracks';
+/** The Piano Roll's group, a short one: it goes under the panes, beside the tracks' long one. */
+export const PIANO_ROLL = 'Piano Roll';
+
 export const GROUPS: [string, [ShowKey, string][]][] = [
+  // (which tracks' notes is the Piano Roll's own choice, in its bar: other-notes.ts)
+  [PIANO_ROLL, [['otherNotes', 'Other tracks’ notes, faint behind this one’s']]],
   [
-    'Tracks',
+    TRACKS,
     [
       ['trackIcons', 'Track icons'],
       ['trackSub', 'Instrument or input under the name'],

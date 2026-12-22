@@ -65,6 +65,7 @@ function studio(patch: Partial<BarState> = {}): BarState {
     bouncing: null,
     rollKey: true,
     rollSnap: false,
+    rollOthers: 'selected',
     captureReady: false,
     show: { ...SHOW_DEFAULTS },
     playhead: 0,

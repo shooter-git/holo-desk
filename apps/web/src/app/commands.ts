@@ -61,6 +61,7 @@ export type BarState = Pick<
   | 'bouncing'
   | 'rollKey'
   | 'rollSnap'
+  | 'rollOthers'
   | 'captureReady'
   | 'show'
   | 'monitor'
@@ -593,6 +594,31 @@ export function commandTable(s: BarState, act: Actions): Command[] {
       also: 'scale',
       available: keyed,
       run: () => act.set({ rollSnap: !s.rollSnap }),
+    },
+    {
+      id: 'other-notes',
+      title: s.show.otherNotes
+        ? 'Hide other tracks’ notes in the Piano Roll'
+        : 'Show other tracks’ notes in the Piano Roll',
+      group: 'Windows',
+      also: 'ghost faint faded behind parts view',
+      available: song,
+      run: () => act.set({ show: { ...s.show, otherNotes: !s.show.otherNotes } }),
+    },
+    {
+      id: 'other-notes-which',
+      title:
+        s.show.otherNotes && s.rollOthers === 'all'
+          ? 'Show only the selected tracks’ notes in the Piano Roll'
+          : 'Show all tracks’ notes in the Piano Roll',
+      group: 'Windows',
+      also: 'ghost faint faded behind parts other view',
+      available: song,
+      run: () =>
+        act.set({
+          show: { ...s.show, otherNotes: true },
+          rollOthers: s.show.otherNotes && s.rollOthers === 'all' ? 'selected' : 'all',
+        }),
     },
     {
       id: 'delete',

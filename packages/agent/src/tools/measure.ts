@@ -49,6 +49,7 @@ import {
   unitTicks,
 } from './common.ts';
 import { GUIDE_TOPICS, type GuideTopic, guide } from './guide.ts';
+import { albumOf, levelsText, onSong, SONG_ARG } from './other-songs.ts';
 import { recordingRef } from './regions.ts';
 import { streamingLines } from './streaming.ts';
 
@@ -920,7 +921,7 @@ function pluginRef(channel: { name: string; channel: Project['master'] }, text: 
   );
 }
 
-const WHAT: (MeasureWhat | 'guide')[] = [
+const WHAT: (MeasureWhat | 'levels' | 'guide')[] = [
   'take',
   'mix',
   'tracks',
@@ -929,6 +930,7 @@ const WHAT: (MeasureWhat | 'guide')[] = [
   'file',
   'tempo',
   'depth',
+  'levels',
   'guide',
 ];
 
@@ -936,9 +938,16 @@ export const measure: Tool = {
   name: 'measure',
   kind: 'see',
   summary:
-    'Measure how the song sounds, before judging it. "what": "take" (an audio track\'s recording, one line such as a vocal: each note\'s pitch in cents against the song\'s key, or against a track\'s notes with "against", its drift and vibrato, its start against the "grid", and each phrase\'s level; quick; with "through": "effects", as it comes out of its track\'s plugins, rendered: measure that to check a Pitch Correction or an effect, never claim what one did without measuring it), "mix" (the mix\'s loudness in LUFS, true peak, clipping, each section\'s loudness, its balance across octave bands and its stereo picture: correlation, width, what mono loses; rendered, or "source": "bounce" for the newest bounce, or "finished" as its bounces are; with "attachment" (a recording) or "against" (an audio track) a reference: the two compared at the same loudness), "tracks" (each track alone: its loudness, peak, where its sound sits and its stereo picture; with "track" one track in detail, and with "against" a second track: where the two mask each other), "plugin" (what a plugin on "track" does: an EQ\'s or a reverb\'s response, or a compressor\'s gain reduction on the track\'s own sound; a Parametric EQ with a reference, "attachment" or "against": the settings that match the sound it gets to the reference), "meters" (the studio\'s meters while the song plays: peaks, gain reduction, clipping; start playback first, then measure the meters: they cover the last "seconds" of playing, 8 unless you say, up to 30, and the studio waits until it has played that long), "file" (an attached recording, or the newest bounce), "tempo" (what a recording says of itself: its tempo and how steady, where its first bar begins, its key and its tuning; of a "region" or "track" of the song, or an "attachment": read it before writing parts to a recording, and regions "match" sets the song to it), "depth" (where each track sits front to back: what its sends add against its dry sound, its top end and attacks, and each reverb\'s decay and pre-delay and each delay\'s echoes as note values; "track" for one), "guide" (where engineers start: the targets for these numbers and the steps of a mixing and a mastering pass; with "topic" one topic; read it before mixing or mastering). "from" and "to" limit it to some bars. Rendering is slower than the song plays: a call waits up to 40 s and otherwise says how far it got; call again with the same arguments for the result. Example: {"what": "take", "track": "Vocals", "from": "17", "to": "25"}.',
+    'Measure how the song sounds, before judging it. "what": "take" (an audio track\'s recording, one line such as a vocal: each note\'s pitch in cents against the song\'s key, or against a track\'s notes with "against", its drift and vibrato, its start against the "grid", and each phrase\'s level; quick; with "through": "effects", as it comes out of its track\'s plugins, rendered: measure that to check a Pitch Correction or an effect, never claim what one did without measuring it), "mix" (the mix\'s loudness in LUFS, true peak, clipping, each section\'s loudness, its balance across octave bands and its stereo picture: correlation, width, what mono loses; rendered, or "source": "bounce" for the newest bounce, or "finished" as its bounces are; with "attachment" (a recording) or "against" (an audio track) a reference: the two compared at the same loudness), "tracks" (each track alone: its loudness, peak, where its sound sits and its stereo picture; with "track" one track in detail, and with "against" a second track: where the two mask each other), "plugin" (what a plugin on "track" does: an EQ\'s or a reverb\'s response, or a compressor\'s gain reduction on the track\'s own sound; a Parametric EQ with a reference, "attachment" or "against": the settings that match the sound it gets to the reference), "meters" (the studio\'s meters while the song plays: peaks, gain reduction, clipping; start playback first, then measure the meters: they cover the last "seconds" of playing, 8 unless you say, up to 30, and the studio waits until it has played that long), "file" (an attached recording, or the newest bounce), "tempo" (what a recording says of itself: its tempo and how steady, where its first bar begins, its key and its tuning; of a "region" or "track" of the song, or an "attachment": read it before writing parts to a recording, and regions "match" sets the song to it), "depth" (where each track sits front to back: what its sends add against its dry sound, its top end and attacks, and each reverb\'s decay and pre-delay and each delay\'s echoes as note values; "track" for one), "levels" (an album\'s songs side by side: each one\'s loudness as it plays and as its bounces are, who stands apart; "album" names an album, an artist or an experience, or "all"; this song\'s own when left out), "guide" (where engineers start: the targets for these numbers and the steps of a mixing and a mastering pass; with "topic" one topic; read it before mixing or mastering). "song" measures another of the user\'s songs. "from" and "to" limit it to some bars. Rendering is slower than the song plays: a call waits up to 40 s and otherwise says how far it got; call again with the same arguments for the result. Example: {"what": "take", "track": "Vocals", "from": "17", "to": "25"}.',
   args: [
     { name: 'what', type: 'enum', values: WHAT, describe: 'What to measure', required: true },
+    SONG_ARG,
+    {
+      name: 'album',
+      type: 'string',
+      describe: 'levels: an album, an artist or an experience, by name, or "all"',
+      maxLength: 120,
+    },
     {
       name: 'track',
       type: 'string',
@@ -995,9 +1004,16 @@ export const measure: Tool = {
       describe: 'guide: one topic; without it, what the guide covers and the two passes',
     },
   ],
-  async run(ctx, args) {
-    const asked = str(args, 'what') as MeasureWhat | 'guide';
+  async run(own, args) {
+    const asked = str(args, 'what') as MeasureWhat | 'levels' | 'guide';
     if (asked === 'guide') return { text: guide(str(args, 'topic') as GuideTopic | undefined) };
+    if (asked === 'levels') {
+      const songs = await own.api.songs();
+      const album = albumOf(songs, str(args, 'album')?.trim());
+      const rows = await own.api.measureLevels(album.songs.map((s) => s.id));
+      return { text: levelsText(album.name, rows, songs.find((s) => s.here)?.id) };
+    }
+    const ctx = await onSong(own, args);
     const what: MeasureWhat = asked;
     if (what === 'meters') {
       const seconds = numArg(args, 'seconds');

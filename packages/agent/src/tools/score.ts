@@ -17,6 +17,7 @@ import {
 import { meterAt, type Op, PPQ, type Project, type ScoreSettings, type TrackScore } from '@holo/session';
 import { notOffered, trackOffers } from '../edits/articulations.ts';
 import { bool, change, need, num, plural, str, type Tool, type ToolContext, ToolError } from './common.ts';
+import { onSong, SONG_ARG } from './other-songs.ts';
 
 /**
  * The ops that make a score edit's marks sound on the tracks' articulations and bows (bakeArticulations),
@@ -61,9 +62,10 @@ export const scoreShow: Tool = {
     { name: 'bars', type: 'string', describe: 'Bars to show, e.g. "5-8" or "12"; all when left out', maxLength: 20 },
     { name: 'part', type: 'string', describe: 'One part: P1, P2… or its name', maxLength: 60 },
     { name: 'check', type: 'boolean', describe: 'List what a player would stumble on instead', default: false },
+    SONG_ARG,
   ],
   async run(ctx, args) {
-    const doc = notate(await ctx.api.song());
+    const doc = notate(await (await onSong(ctx, args)).api.song());
     if (bool(args, 'check')) {
       const flags = checkScore(doc);
       return {

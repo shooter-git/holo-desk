@@ -164,7 +164,7 @@ export function mcpWords(text: string): string {
 }
 
 /** A song tool's `song_set` has no new song from a request: song_new makes one. */
-const NOT_HERE: Readonly<Record<string, readonly string[]>> = { song_set: ['new', 'request'] };
+const NOT_HERE: Readonly<Record<string, readonly string[]>> = { song_set: ['new', 'request', 'in_song'] };
 
 /** One of the agent's tools as `holo mcp` lists it: its words for here, a file's path for an attachment. */
 function forHere(t: Tool): Tool {
@@ -179,7 +179,7 @@ function forHere(t: Tool): Tool {
       let text = mcpWords(describeTool(t, middleC));
       if (t.name === 'song_set')
         text = text.replace(
-          / Asked to start a new song: [\s\S]*?opens in their studio\./,
+          / Asked to start a new song: [\s\S]*?opens in their studio\. Asked by name[\s\S]*?its own undo\./,
           ' song_new makes a new song.',
         );
       return text;
@@ -275,7 +275,38 @@ export function holoMcp(o: McpOptions): HoloMcp {
     return row;
   }
 
-  const apiFor = (song: string): TerminalApi => terminalApi({ base, song, author: author() });
+  /** The terminal's API on a song; the other songs it reads are those the tools reach, whatever they ask. */
+  const apiFor = (song: string): TerminalApi => {
+    const api = terminalApi({ base, song, author: author() });
+    if (!creation) return api;
+    const reached = async () => {
+      const ids = new Set((await rows()).map((r) => r.id));
+      return (id: string) => ids.has(id);
+    };
+    const only = async (ids: string[]) => ids.filter(await reached());
+    const { songs, other, levels, measureLevels } = api;
+    api.songs = async () => {
+      const may = await reached();
+      return (await songs()).filter((s) => may(s.id));
+    };
+    api.levels = async (ids) => levels(await only(ids));
+    api.measureLevels = async (ids) => measureLevels(await only(ids));
+    api.other = (id) => {
+      const there = other(id);
+      /** A call on that song, once it's known to be one of them. */
+      const may = async <T>(ask: () => Promise<T>): Promise<T> => {
+        if (!(await reached())(id)) throw new ApiError(403, `That song isn't one of ${whose}`);
+        return ask();
+      };
+      return {
+        song: () => may(() => there.song()),
+        describe: () => may(() => there.describe()),
+        measure: (body) => may(() => there.measure(body)),
+        measureTask: (task) => may(() => there.measureTask(task)),
+      };
+    };
+    return api;
+  };
 
   /** A file's path as given, where it really is; refused outside the creation's folder, when there is one. */
   function filePath(path: string, writing = false): string {

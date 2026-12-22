@@ -155,6 +155,8 @@ export type ChildInput =
   | { kind: 'tempo'; name: string; beats?: number; dataDir: string; project: string; file: string }
   /** A voice request's take (`path`): where its melodies are by pitch, and the speech between them. */
   | { kind: 'voice'; name: string; path: string }
+  /** The whole song's loudness, as it plays and as its bounces are, in one render (an album's levels). */
+  | { kind: 'levels'; dataDir: string; project: Project }
   /** Where each track sits front to back: dry against what its sends add, and the spaces they reach. */
   | { kind: 'depth'; dataDir: string; project: Project; tracks: string[]; from?: number; to?: number };
 
@@ -449,6 +451,16 @@ export interface DepthResult {
   unplayable?: Unplayable;
 }
 
+/** A whole song's loudness (levels.ts): as it plays in the studio, and finished as its bounces are. */
+export interface LevelsResult {
+  kind: 'levels';
+  played: LoudnessReport;
+  /** Null: the song has no finish, so its bounces are as it plays. */
+  bounced: LoudnessReport | null;
+  errors: string[];
+  unplayable?: Unplayable;
+}
+
 export type MeasureResult =
   | TakeResult
   | MixResult
@@ -458,7 +470,8 @@ export type MeasureResult =
   | MelodyResult
   | TempoResult
   | VoiceResult
-  | DepthResult;
+  | DepthResult
+  | LevelsResult;
 
 // ---- helpers ----
 
@@ -1071,6 +1084,28 @@ async function mix(input: Extract<ChildInput, { kind: 'mix' }>, progress: Progre
   };
 }
 
+/** The whole song's loudness, rendered once: as it plays, and (with a finish) as its bounces are. */
+async function levels(input: Extract<ChildInput, { kind: 'levels' }>, progress: Progress): Promise<LevelsResult> {
+  const source = measureSource(input.dataDir, input.project.id);
+  const u = await unplayable(input.project, source);
+  const done = input.project.finish;
+  const playing = structuredClone(withoutUnplayable(input.project, u));
+  const r = await render(playing, source, {}, progress, 0, done ? 0.85 : 0.95);
+  const channels = after(r.channels, r.skip);
+  progress(done ? 0.86 : 0.96, 'Measuring');
+  const played = new LoudnessMeter(channels, r.sr).report();
+  let bounced: LoudnessReport | null = null;
+  if (done) {
+    progress(0.88, 'Finishing it as its bounces are');
+    const f = finish(channels, r.sr, { ...done, circular: false });
+    bounced = new LoudnessMeter(
+      f.channels.map((c) => Float32Array.from(c)),
+      r.sr,
+    ).report();
+  }
+  return { kind: 'levels', played, bounced, errors: r.errors, ...unplayableOf(u) };
+}
+
 /** A reference track as it was recorded: alone, its plugins, fader, pan and sends left out, over its regions. */
 export function referenceCopy(project: Project, trackId: string): Project {
   const p = soloCopy(project, trackId);
@@ -1677,5 +1712,7 @@ export async function runTask(input: ChildInput, progress: Progress): Promise<Me
       return voice(input, progress);
     case 'depth':
       return depth(input, progress);
+    case 'levels':
+      return levels(input, progress);
   }
 }

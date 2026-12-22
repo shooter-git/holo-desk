@@ -667,12 +667,14 @@ describe('picking up, never on a guess, and patiently', () => {
         await vi.advanceTimersByTimeAsync(10_000);
       }
       // asked at first, then once a retry, the retries further and further apart
-      expect(h.asked.length).toBeLessThanOrEqual(4);
+      // (from 0: a song opening asks once, for what changed while it was closed)
+      const asked = () => h.asked.filter((from) => from !== 0).length;
+      expect(asked()).toBeLessThanOrEqual(4);
       // and none at all once the song is closed
       A.load(newProject('Another'));
-      const before = h.asked.length;
+      const before = asked();
       await vi.advanceTimersByTimeAsync(300_000);
-      expect(h.asked.length).toBe(before);
+      expect(asked()).toBe(before);
     } finally {
       vi.useRealTimers();
     }
@@ -920,6 +922,25 @@ describe('a reload that finds the agent’s changes saved since the history this
     expect(await A.pickUpBehind(opened, { revision: 900, undo: [], redo: [] })).toBe(true);
     const s = S.store.get();
     expect([s.serverRevision, s.project?.key, s.undo.length]).toEqual([903, 'K903', 1]);
+  });
+
+  it('no history kept here (a request from another song changed it while it was closed): its step undoes it', async () => {
+    const at = songs(newProject('Closed'), 1100, 1102);
+    host(at, 1100, 1102, 'Quieter');
+    const opened = at.get(1102) as Project;
+    S.store.set({ project: opened, serverRevision: 1102, saveState: 'saved', undo: [], redo: [], agentJobs: {} });
+    expect(await A.pickUpClosed(opened)).toBe(true);
+    expect(S.store.get().undo.map((x) => x.label)).toEqual(['Agent: Quieter']);
+    A.undo();
+    expect(S.store.get().project).toEqual(at.get(1100));
+    // nothing of the agent's to bring back: no step
+    vi.stubGlobal('fetch', async (url: string) => {
+      const body = String(url) === '/api/agent' ? { enabled: true, allowed: true, runner: {} } : { away: null };
+      return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+    });
+    S.store.set({ project: opened, serverRevision: 1102, saveState: 'saved', undo: [], redo: [], agentJobs: {} });
+    expect(await A.pickUpClosed(opened)).toBe(false);
+    expect(S.store.get().undo).toEqual([]);
   });
 
   it('not the agent’s since, or a history kept before the run: nothing comes back', async () => {

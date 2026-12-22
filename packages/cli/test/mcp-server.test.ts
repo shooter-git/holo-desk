@@ -125,6 +125,21 @@ beforeAll(async () => {
         res.writeHead(200, { 'content-type': 'text/plain' });
         res.end(value);
       };
+      if (path === '/api/levels') {
+        const ids = method === 'GET' ? (url.searchParams.get('songs') ?? '').split(',') : body.songs;
+        const rows = ids.map((id: string) => ({
+          id,
+          title: songs.get(id)?.project.title,
+          artist: null,
+          album: null,
+          creation: songs.get(id)?.creation,
+          finish: null,
+          levels: null,
+          stale: false,
+          state: 'waiting',
+        }));
+        return send(200, { rows });
+      }
       const made = (s: Song) => {
         songs.set(s.project.id, s);
         return s;
@@ -468,6 +483,23 @@ describe('holo mcp --creation: only the creation’s songs and folder', () => {
       'holo://song/prj_combat/summary',
       'holo://song/prj_combat/score',
     ]);
+  });
+
+  it("reads and measures only its own songs beside the one it's on", async () => {
+    const c = client({ creation: ferry });
+    const listed = await c.say('song_status', { songs: true });
+    expect(listed).toContain('"Combat" [prj_combat]');
+    expect(listed).not.toMatch(/prj_mine|prj_desert|prj_twin/);
+    expect(await c.say('song_show', { song: 'Combat' })).toContain('"Combat"');
+    for (const song of ['prj_mine', 'My Song', 'Desert', 'prj_twin']) {
+      expect((await c.tool('song_show', { song })).isError, song).toBe(true);
+      expect((await c.tool('measure', { what: 'mix', song })).isError, song).toBe(true);
+    }
+    expect(await c.say('measure', { what: 'levels', album: 'all' })).toContain('- Combat: waiting to be measured');
+    expect(seen.filter((s) => s.path === '/api/levels').map((s) => s.body)).toEqual([
+      { songs: ['prj_forest', 'prj_combat'] },
+    ]);
+    expect(seen.some((s) => /prj_(mine|desert|twin)/.test(s.path))).toBe(false);
   });
 
   it("knows the experience's songs by its id, or by its name for a song from before ids", async () => {

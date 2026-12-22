@@ -618,6 +618,18 @@ export async function pickUpBehind(
   return true;
 }
 
+/**
+ * A song opened with no history of its own here, that a request of this device's changed while it was
+ * closed (one started from another song): the request's changes come as its step, so they undo here as
+ * anywhere. Nothing when the song was saved since by someone else. Whether they came. (Exported for its
+ * tests.)
+ */
+export async function pickUpClosed(project: Project): Promise<boolean> {
+  const away = await answered(awayChanges(project.id, 0));
+  if (!away || away === LATE) return false;
+  return pickUpBehind(project, { revision: away.base, undo: [], redo: [] });
+}
+
 /** Whether a job is still running (its batches merge into its step), as the host says. */
 export function setJobRunning(job: string, running: boolean): void {
   store.set((s) => ({ agentJobs: { ...s.agentJobs, [job]: running } }));
@@ -972,7 +984,8 @@ function keepOnDevice(): void {
  * What this device kept of the song as it opens: changes the host didn't get (a reload, the tab
  * closed, the host away, another song opened before they were saved), which the song opens with and
  * saves; or its history at the revision it opened at (a reload's Undo and Redo, the agent's steps with
- * them), or at an earlier one with the agent's changes saved since as their job's step (pickUpBehind).
+ * them), or at an earlier one with the agent's changes saved since as their job's step (pickUpBehind); or,
+ * with none kept, what a request of this device's changed while it was closed (pickUpClosed).
  * The agent's batches wait meanwhile (`release` lets them in), so they land on the history as it comes
  * back.
  */
@@ -981,10 +994,9 @@ async function bringBack(project: Project, kept: Promise<Restored | null>, relea
     const back = await kept;
     const s = store.get();
     // (edited, or another song opened, meanwhile: what's there stands)
-    if (!back || s.project !== project || s.undo.length || s.redo.length) return;
-    if (back.kind === 'behind') {
-      if (!(await pickUpBehind(project, back))) return;
-    } else restoreKept(back);
+    if (s.project !== project || s.undo.length || s.redo.length) return;
+    if (back && back.kind !== 'behind') restoreKept(back);
+    else if (!(back && (await pickUpBehind(project, back))) && !(await pickUpClosed(project))) return;
   } finally {
     release();
   }

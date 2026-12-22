@@ -429,7 +429,9 @@ Elsewhere:
 - A game, an app or a website: its own target, often quieter than music releases.
 
 An album: keep the songs' loudness as they should feel next to each other (a ballad quieter than the
-loudest song), not all at one number.
+loudest song), not all at one number. `measure` with `what` "levels" lists every song's, as it plays and
+as its bounces are. Compare the loudest 3 seconds too: choruses that match make an album feel even. When
+the finishes aim for different loudness, make sure that's meant.
 
 Set it with `finish_master` (`lufs`, `ceiling`), ask for a bounce (`ask_permission` with "bounce"),
 then measure the bounce (`measure` `mix` with `source` "bounce").

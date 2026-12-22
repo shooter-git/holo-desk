@@ -540,7 +540,7 @@ export async function toolCommand(ctx: ToolCommandContext): Promise<void> {
       const what = words.shift();
       if (!what)
         throw new Error(
-          'holo measure take|mix|tracks|plugin|meters|file|tempo|depth|guide …: say what to measure (holo help)',
+          'holo measure take|mix|tracks|plugin|meters|file|tempo|depth|levels|guide …: say what to measure (holo help)',
         );
       const path = flag('file') || (what === 'file' ? words.join(' ').trim() : '');
       if (path) {
@@ -552,6 +552,15 @@ export async function toolCommand(ctx: ToolCommandContext): Promise<void> {
       if (!Number.isFinite(wait) || wait < 0) throw new Error('--wait takes seconds');
       const until = Date.now() + wait * 1000;
       let r = await runTool(env, 'measure', { ...args, what }, how);
+      if (what === 'levels') {
+        // (measured in the background, a song at a time: asked to wait, looked at again until all have landed)
+        while (/still to measure: /.test(r.text) && Date.now() < until) {
+          await new Promise((done) => setTimeout(done, 5000));
+          r = await runTool(env, 'measure', { ...args, what }, how);
+        }
+        console.log(r.text);
+        return;
+      }
       // asked to wait: the same question again joins the measurement (each call waits up to 40 s)
       while (api.measured && !api.measured.done && Date.now() < until)
         r = await runTool(env, 'measure', { ...args, what }, how);

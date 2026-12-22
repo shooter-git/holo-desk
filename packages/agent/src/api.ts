@@ -567,6 +567,50 @@ export type MeasureAnswer =
   | { done: true; task: string; result: MeasureResult; cached?: boolean }
   | { done: false; task: string; progress: number; eta: number | null; stage: string };
 
+// ---- the user's other songs ----
+
+/** One of the user's songs, as the library lists them (newest first). */
+export interface SongListing {
+  id: string;
+  title: string;
+  modified: string;
+  artist?: string | null;
+  album?: string | null;
+  creation?: string | null;
+  piece?: string | null;
+  creationId?: string | null;
+  /** The song these tools work on. */
+  here?: boolean;
+}
+
+/** What of another song can be reached: read and measured, never changed. */
+export type OtherSong = Pick<JobApi, 'song' | 'describe' | 'measure' | 'measureTask'>;
+
+/** One reading of a song's level: integrated loudness and its loudest 3 s (LUFS), range (LU), true peak (dBTP). */
+export interface Level {
+  lufs: number | null;
+  loudest: number | null;
+  range: number | null;
+  peak: number | null;
+}
+
+/** A song's levels as the host keeps them (GET …/levels): as it plays, and as its bounces are. */
+export interface LevelRow {
+  id: string;
+  title: string;
+  artist: string | null;
+  album: string | null;
+  creation: string | null;
+  finish: { lufs: number; ceiling: number } | null;
+  levels: { measured: string; seconds: number; played: Level; bounced: Level | null; silent: string[] } | null;
+  /** Changed since it was measured. */
+  stale: boolean;
+  state: 'waiting' | 'measuring' | null;
+  progress?: number;
+  eta?: number | null;
+  error?: string;
+}
+
 /** A measuring call waits up to 40 s on the server: the client gives it 50 (a harness cuts a call at 60). */
 const MEASURE_TIMEOUT_MS = 50_000;
 
@@ -828,6 +872,18 @@ export interface JobApi {
   /** GET …/measure/:task: a measurement under way, waited for up to 40 s. */
   measureTask(task: string): Promise<MeasureAnswer>;
 
+  // ---- the user's other songs ----
+  /** GET …/songs: every song in the library, newest first. */
+  songs(): Promise<SongListing[]>;
+  /** …/songs/:id/…: another song, to read and measure. */
+  other(id: string): OtherSong;
+  /** GET …/levels: songs' loudness as last measured (an album's levels). */
+  levels(songs: string[]): Promise<LevelRow[]>;
+  /** POST …/levels: those never measured or changed since are measured, in the background; waits up to 40 s for them. */
+  measureLevels(songs: string[]): Promise<LevelRow[]>;
+  /** POST …/songs/:id/request: a request of its own on another song, with its own undo there. */
+  requestIn(id: string, request: string): Promise<{ project: string; title: string; job: string }>;
+
   // ---- import ----
   /** POST …/import: an attachment brought into the song's files (a recording) or read as a song (MIDI, MusicXML). */
   importAttachment(attachment: string): Promise<ImportAnswer>;
@@ -990,6 +1046,20 @@ export function httpJobApi(base: string, job: string, tokenFile: string): JobApi
     measure: (body) => json('POST', '/measure', body, MEASURE_TIMEOUT_MS),
     measureTask: (task) => json('GET', `/measure/${seg(task)}`, undefined, MEASURE_TIMEOUT_MS),
 
+    // ---- the user's other songs ----
+    songs: async () => (await json<{ songs: SongListing[] }>('GET', '/songs')).songs,
+    other: (id) => ({
+      song: () => json('GET', `/songs/${seg(id)}/song`),
+      describe: () => json('GET', `/songs/${seg(id)}/describe`),
+      measure: (body) => json('POST', `/songs/${seg(id)}/measure`, body, MEASURE_TIMEOUT_MS),
+      measureTask: (task) => json('GET', `/songs/${seg(id)}/measure/${seg(task)}`, undefined, MEASURE_TIMEOUT_MS),
+    }),
+    levels: async (songs) =>
+      (await json<{ rows: LevelRow[] }>('GET', `/levels?songs=${songs.map(seg).join(',')}`)).rows,
+    measureLevels: async (songs) =>
+      (await json<{ rows: LevelRow[] }>('POST', '/levels', { songs }, MEASURE_TIMEOUT_MS)).rows,
+    requestIn: (id, request) => json('POST', `/songs/${seg(id)}/request`, { request }),
+
     // ---- import ----
     // (the server takes at most about 40 s, then says it isn't done; a harness cuts a call at 60)
     importAttachment: (attachment) => json('POST', '/import', { attachment }, 50_000),
@@ -1043,6 +1113,14 @@ export interface FakeJobApiOptions {
   // ---- measure ----
   /** What measuring answers, by what's measured: one answer, or several in turn (the last again once they run out). */
   measured?: Partial<Record<MeasureWhat, MeasureAnswer | MeasureAnswer[]>>;
+
+  // ---- the user's other songs ----
+  /** The library beside the song itself: each one's document, and how the library files it. */
+  others?: { project: Project; about?: Partial<SongListing>; measured?: FakeJobApiOptions['measured'] }[];
+  /** How the library files the song itself. */
+  filed?: Partial<SongListing>;
+  /** Songs' levels, by id (never measured when left out). */
+  levels?: Record<string, Partial<LevelRow>>;
 
   // ---- import ----
   /** What importing each attachment brings: an answer, or one a call at a time (the last given again). */
@@ -1287,6 +1365,49 @@ export function fakeJobApi(project: Project, options: FakeJobApiOptions = {}): F
       return missing('measurement');
     },
 
+    // ---- the user's other songs ----
+    async songs() {
+      log('songs');
+      const row = (p: Project, about: Partial<SongListing> = {}): SongListing => ({
+        id: p.id,
+        title: p.title,
+        modified: p.modified,
+        ...about,
+      });
+      return [
+        { ...row(fake.project, options.filed), here: true },
+        ...(options.others ?? []).map((o) => row(o.project, o.about)),
+      ];
+    },
+    other(id) {
+      log('other', id);
+      const o = options.others?.find((x) => x.project.id === id);
+      if (!o) return missing('song');
+      const there = fakeJobApi(o.project, o.measured ? { measured: o.measured } : {});
+      return {
+        song: there.song,
+        describe: there.describe,
+        measure: (body) => {
+          log('measure', body, id);
+          return there.measure(body);
+        },
+        measureTask: there.measureTask,
+      };
+    },
+    async levels(songs) {
+      log('levels', songs);
+      return levelRows(songs);
+    },
+    async measureLevels(songs) {
+      log('measureLevels', songs);
+      return levelRows(songs).map((r) => (r.levels && !r.stale ? r : { ...r, state: r.state ?? 'waiting' }));
+    },
+    async requestIn(id, request) {
+      log('requestIn', id, request);
+      const o = options.others?.find((x) => x.project.id === id);
+      return o ? { project: id, title: o.project.title, job: 'agj_other0000001' } : missing('song');
+    },
+
     // ---- import ----
     async importAttachment(attachment) {
       log('importAttachment', attachment);
@@ -1354,6 +1475,21 @@ export function fakeJobApi(project: Project, options: FakeJobApiOptions = {}): F
       };
     },
   };
+  const levelRows = (songs: string[]): LevelRow[] =>
+    [fake.project, ...(options.others ?? []).map((o) => o.project)]
+      .filter((p) => songs.includes(p.id))
+      .map((p) => ({
+        id: p.id,
+        title: p.title,
+        artist: null,
+        album: null,
+        creation: null,
+        finish: p.finish ? { lufs: p.finish.lufs, ceiling: p.finish.ceiling } : null,
+        levels: null,
+        stale: false,
+        state: null,
+        ...options.levels?.[p.id],
+      }));
   /** The fake's freezes started, by job: the track each is of. */
   const freezeJobs = new Map<string, string>();
   /** A track frozen to a made-up render, as the host does once it's rendered: one step. */

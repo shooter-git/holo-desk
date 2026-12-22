@@ -28,10 +28,12 @@ import {
   hitsQuery,
   type ImportAnswer,
   type JobApi,
+  type LevelRow,
   type MeasureAnswer,
   type MeasureBody,
   pluginQuery,
   pluginRefQuery,
+  type SongListing,
   type StudioState,
 } from '@holo/agent';
 import { installKind } from '@holo/host/install-kind';
@@ -118,10 +120,9 @@ export function aboutLines(
   return lines;
 }
 
-export function terminalApi(o: TerminalApiOptions): TerminalApi {
+export function terminalApi(o: TerminalApiOptions, files: Map<string, string> = new Map()): TerminalApi {
   const base = o.base.replace(/\/$/, '');
   const song = encodeURIComponent(o.song);
-  const files = new Map<string, string>();
   const changes: { via: string; revision?: number }[] = [];
 
   async function request(method: string, path: string, body?: { json: unknown } | { bytes: Uint8Array; type: string }) {
@@ -370,6 +371,29 @@ export function terminalApi(o: TerminalApiOptions): TerminalApi {
       return answer;
     },
 
+    // ---- the user's other songs ----
+    async songs() {
+      const rows = await json<SongListing[]>('GET', '/api/projects');
+      return rows.map((r) => (r.id === o.song ? { ...r, here: true } : r));
+    },
+    other(id) {
+      // (the same routes, on that song; its files are this one's, its measuring said as this one's)
+      const there = terminalApi({ ...o, song: id }, files);
+      const kept = async (answer: Promise<MeasureAnswer>) => {
+        impl.measured = await answer;
+        return impl.measured;
+      };
+      return {
+        song: () => there.song(),
+        describe: () => there.describe(),
+        measure: (body) => kept(there.measure(body)),
+        measureTask: (task) => kept(there.measureTask(task)),
+      };
+    },
+    levels: async (songs) =>
+      (await json<{ rows: LevelRow[] }>('GET', `/api/levels?songs=${songs.map(encodeURIComponent).join(',')}`)).rows,
+    measureLevels: async (songs) => (await json<{ rows: LevelRow[] }>('POST', '/api/levels', { json: { songs } })).rows,
+
     async importAttachment(id): Promise<ImportAnswer> {
       const path = fileOf(id);
       const name = basename(path);
@@ -438,6 +462,10 @@ export function terminalApi(o: TerminalApiOptions): TerminalApi {
     newSong: unsupported(
       'Handing the rest of a request on to a new song',
       'holo new "TITLE" makes it and opens it in the studio: carry on there yourself',
+    ),
+    requestIn: unsupported(
+      'A request in another song',
+      '--song ID (or song_use) works on it: change it there yourself',
     ),
     finish: unsupported('Finishing a turn', 'there is no turn to finish'),
     version: unsupported('A version for a reply’s buttons', 'there is no reply in the studio’s bar here'),

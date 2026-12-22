@@ -10503,6 +10503,31 @@ html[data-layout^="phone"] .view-item kbd {
   margin: 0 0 6px 2px;
 }
 
+/* a group's line, and Levels at its end */
+.song-group-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.song-group-line > .song-group-head {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+
+.btn.song-levels {
+  flex: none;
+  gap: 5px;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.song-album > .song-levels {
+  margin: 0 -8px 0 2px;
+}
+
 /* an album inside its artist: a thin line over its songs */
 .song-album {
   display: flex;
@@ -10732,6 +10757,127 @@ html[data-layout^="phone"] .view-item kbd {
   font-weight: 450;
   letter-spacing: 0;
   text-transform: none;
+}
+
+/* Levels: songs side by side, their numbers in columns */
+@media (min-width: 700px) {
+  .songs-sheet.levels {
+    width: 620px;
+  }
+}
+
+.levels-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 8px;
+}
+
+.levels-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.levels-table thead th {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line-2);
+  color: var(--text-3);
+  font-size: 11px;
+  font-weight: 500;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.levels-table tbody th,
+.levels-table td {
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text-2);
+  font-weight: 450;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.levels-table tbody th,
+.levels-table thead th:first-child {
+  width: 99%;
+  max-width: 0;
+  padding-left: 2px;
+  text-align: left;
+}
+
+.levels-table tbody th {
+  color: var(--text);
+  font-weight: 550;
+}
+
+.levels-table tbody th.here .levels-name {
+  color: var(--accent);
+}
+
+.levels-table td.strong {
+  color: var(--text);
+  font-weight: 650;
+}
+
+.levels-table tr.old td {
+  opacity: 0.5;
+}
+
+.levels-table td.apart {
+  color: var(--warn);
+  font-weight: 650;
+}
+
+.levels-name,
+.levels-note {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.levels-note {
+  color: var(--text-3);
+  font-size: 11.5px;
+  font-weight: 450;
+}
+
+.levels-note.bad {
+  color: var(--warn);
+  white-space: normal;
+}
+
+.levels-bar {
+  display: block;
+  height: 2px;
+  margin-top: 4px;
+  border-radius: 1px;
+  background: var(--line-2);
+}
+
+.levels-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 1px;
+  background: var(--accent);
+}
+
+.levels-foot p {
+  margin: 8px 2px 0;
+  font-size: 12px;
+}
+
+@media (max-width: 480px) {
+  .levels-note {
+    white-space: normal;
+  }
+
+  .levels-table tbody th,
+  .levels-table td,
+  .levels-table thead th {
+    padding-inline: 5px;
+  }
 }
 
 /* an action in a sheet: its icon, what it is, a line on what it makes */

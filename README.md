@@ -585,6 +585,7 @@ holo write --track Strings --at 9 "A4:2 C#5:2 E5:4"
 holo fx add Keys harmonizer key=9 scale=6 voice1=2 voice2=4
 holo listen --seconds 8
 holo measure mix            # how loud the mix is, its peaks and its balance, measured
+holo measure levels         # an album's songs side by side: which are louder or quieter than the rest
 holo measure guide master   # where engineers start: the mixing and mastering guide, by topic
 ```
 

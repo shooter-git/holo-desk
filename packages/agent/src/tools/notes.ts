@@ -38,6 +38,7 @@ import {
   UNITS,
   unitTicks,
 } from './common.ts';
+import { onSong, SONG_ARG } from './other-songs.ts';
 
 /** The most notes notes_show lists at once: more is better read a few bars at a time. */
 const SHOW_MAX = 600;
@@ -55,9 +56,10 @@ export const notesShow: Tool = {
       describe: 'First position, bar.beat.sixteenth (e.g. "9"); the start when left out',
     },
     { name: 'to', type: 'string', describe: 'Where to stop, not included (e.g. "17"); the end when left out' },
+    SONG_ARG,
   ],
   async run(ctx, args) {
-    const project = await ctx.api.song();
+    const project = await (await onSong(ctx, args)).api.song();
     const track = trackRef(project, str(args, 'track'));
     const fromText = str(args, 'from');
     const toText = str(args, 'to');

@@ -14,6 +14,10 @@ const BLOCK = 128;
 const PAGE = 65536;
 /** A thread never holds more than this (bytes): past it, the plain code does the work. */
 const MOST = 1024 * 1024 * 1024;
+/** Of which, filter tables kept for good at most. */
+const KEPT = 32 * 1024 * 1024;
+/** The memory for work done within one call. */
+export const SCRATCH = 65536;
 
 /** (Not in every build's types: a page's and Node's have it, the engine's own don't.) */
 declare const WebAssembly: {
@@ -27,6 +31,7 @@ interface Kernel {
   single(n: number, re: number, im: number): void;
   passOne(n: number, w: number, re: number, im: number): void;
   pass(n: number, len: number, w: number, re: number, im: number): void;
+  pairUp(from: number, to: number, bins: number, parts: number): void;
   spectrum(half: number, parts: number, newest: number, re: number, im: number, xL: number, xR: number): void;
   sum(
     from: number,
@@ -49,6 +54,17 @@ interface Kernel {
   take(from: number, to: number): void;
   direct(x: number, h: number, y: number): void;
   join(near: number, far: number, cross: number, wet: number): void;
+  centered(w: number, kernel: number, K: number, n: number, out: number): void;
+  between(
+    x: number,
+    from: number,
+    at: number,
+    count: number,
+    kernel: number,
+    taps: number,
+    phases: number,
+    out: number,
+  ): void;
   weave(x: number, step: number, count: number, to: number): void;
   convert(x: number, t: number, taps: number, up: number, down: number, first: number, out: number): void;
 }
@@ -90,12 +106,16 @@ export class Heap {
   private readonly gaps: { at: number; size: number }[] = [];
   private readonly sizes = new Map<number, number>();
   private readonly plans = new Map<number, Tables>();
+  private readonly kept = new WeakMap<Float64Array, number>();
+  private keptBytes = 0;
   /** A block in and out, and the direct sound's four sums, for whichever convolver is playing. */
   readonly inL: number;
   readonly inR: number;
   readonly wetL: number;
   readonly wetR: number;
   readonly sums: number;
+  /** SCRATCH bytes for work done within one call (a filter's window, a voice's source). */
+  readonly scratch: number;
 
   constructor(k: Kernel) {
     this.k = k;
@@ -106,6 +126,7 @@ export class Heap {
     this.wetL = this.inR + BLOCK * 4;
     this.wetR = this.wetL + BLOCK * 4;
     this.sums = this.alloc(BLOCK * 8 * 4);
+    this.scratch = this.alloc(SCRATCH);
   }
 
   /** One stage of a transform (fftStage) on arrays in the memory. */
@@ -176,6 +197,22 @@ export class Heap {
     let sum = 0;
     for (const s of this.sizes.values()) sum += s;
     return sum;
+  }
+
+  /**
+   * A filter's table, copied here for good (made once, as the table itself is, and used by whatever
+   * plays through it); 0 when there have been too many.
+   */
+  keep(table: Float64Array): number {
+    let at = this.kept.get(table);
+    if (at === undefined) {
+      if (this.keptBytes + table.byteLength > KEPT) return 0;
+      at = this.alloc(table.byteLength);
+      this.keptBytes += table.byteLength;
+      this.f64.set(table, at / 8);
+      this.kept.set(table, at);
+    }
+    return at;
   }
 
   /** A run given back a moment after it was taken (work done in one go), whatever happens meanwhile. */

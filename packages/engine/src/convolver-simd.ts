@@ -13,33 +13,38 @@ import { type Heap, simd, type Tables } from './simd.ts';
 
 const BLOCK = 128;
 
-/** An array's bytes in the memory, to the next 16. */
-const room = (a: { byteLength: number }) => (a.byteLength + 15) & ~15;
-
-/** A response's arrays in the order they're laid out: the head's, then each segment's (ll, rr, rl, lr). */
-function paths(p: PreparedImpulse): Float32Array[] {
-  const out: Float32Array[] = [];
-  for (const s of [p.head, ...p.segments]) {
-    if (!s) continue;
-    out.push(s.ll, s.rr);
-    if (s.rl && s.lr) out.push(s.rl, s.lr);
-  }
-  return out;
-}
+/** Bytes a segment's spectra take on a path: its bins in pairs (wasm/kernel.ts), the last one's second empty. */
+const pathOf = (s: { size: number; parts: number }) => (s.size / 2 + 1) * s.parts * 16;
 
 /** The responses this thread's convolvers play, where each is, and how many play it. */
 const responses = new WeakMap<PreparedImpulse, { at: number; users: number }>();
 
-/** A response's arrays, one after another (`paths` in order), shared by the convolvers that play it. */
+/** A response's arrays, shared by the convolvers that play it: the head's, then each segment's (ll, rr, rl, lr). */
 function response(h: Heap, p: PreparedImpulse): number {
   let had = responses.get(p);
   if (!had) {
-    const all = paths(p);
-    const at = h.alloc(all.reduce((sum, a) => sum + room(a), 0));
+    const four = (s: { rl: unknown; lr: unknown }) => (s.rl && s.lr ? 4 : 2);
+    const size = p.segments.reduce((sum, s) => sum + pathOf(s) * four(s), p.head ? BLOCK * 4 * four(p.head) : 0);
+    const longest = Math.max(0, ...p.segments.map((s) => s.ll.byteLength));
+    const at = h.alloc(size);
     let to = at;
-    for (const a of all) {
-      h.f32.set(a, to / 4);
-      to += room(a);
+    if (p.head)
+      for (const a of [p.head.ll, p.head.rr, ...(p.head.rl && p.head.lr ? [p.head.rl, p.head.lr] : [])]) {
+        h.f32.set(a, to / 4);
+        to += BLOCK * 4;
+      }
+    try {
+      h.borrow(longest, (from) => {
+        for (const s of p.segments)
+          for (const a of [s.ll, s.rr, ...(s.rl && s.lr ? [s.rl, s.lr] : [])]) {
+            h.f32.set(a, from / 4);
+            h.k.pairUp(from, to, s.size + 1, s.parts);
+            to += pathOf(s);
+          }
+      });
+    } catch (err) {
+      h.free(at);
+      throw err;
     }
     had = { at, users: 0 };
     responses.set(p, had);
@@ -83,7 +88,8 @@ class SimdSegment {
   private readonly size: number;
   private readonly start: number;
   private readonly parts: number;
-  private readonly bins: number;
+  /** Its bins, in pairs. */
+  private readonly pairs: number;
   private readonly perPeriod: number;
   private readonly plan: FftPlan;
   private readonly tables: Tables;
@@ -108,7 +114,7 @@ class SimdSegment {
   private periods = 0;
   private job = -1;
   private jobBlock = 0;
-  private jobBin = 0;
+  private jobPair = 0;
   private cross = 0;
 
   /** Its arrays from `at`, its response's from `spectra`. */
@@ -117,13 +123,13 @@ class SimdSegment {
     this.size = d.size;
     this.start = d.start;
     this.parts = d.parts;
-    this.bins = d.size + 1;
+    this.pairs = d.size / 2 + 1;
     this.perPeriod = d.size / BLOCK;
     this.plan = fftPlan(d.size * 2);
     this.tables = h.tables(this.plan);
     this.work = work;
     const m = d.size * 2 * 8;
-    const x = this.bins * d.parts * 2 * 8;
+    const x = this.pairs * d.parts * 32;
     const ring = ringOf(d);
     this.mask = ring - 1;
     this.histL = at;
@@ -136,7 +142,7 @@ class SimdSegment {
     this.im = this.re + m;
     this.outL = this.im + m;
     this.outR = this.outL + ring * 8;
-    const path = room(d.ll);
+    const path = pathOf(d);
     this.ll = spectra;
     this.rr = spectra + path;
     const crossed = d.rl !== null && d.lr !== null;
@@ -163,7 +169,7 @@ class SimdSegment {
       this.fill = 0;
       this.job = this.periods++;
       this.jobBlock = 0;
-      this.jobBin = 0;
+      this.jobPair = 0;
       this.cross = cross;
       if (this.perPeriod === 1) this.units(0, this.work.units);
       return;
@@ -184,10 +190,10 @@ class SimdSegment {
       if (u < stages) h.stage(plan, tables, u, this.fre, this.fim);
       else if (u === stages) k.spectrum(size, parts, newest, this.fre, this.fim, xL, xR);
       else if (u <= stages + sumUnits) {
-        const end = Math.min(this.bins, Math.max(this.jobBin, Math.ceil((this.bins * (u - stages)) / sumUnits)));
+        const end = Math.min(this.pairs, Math.max(this.jobPair, Math.ceil((this.pairs * (u - stages)) / sumUnits)));
         const { ll, rr, rl, lr } = this;
-        k.sum(this.jobBin, end, size, parts, newest, xL, xR, ll, rr, rl, lr, this.cross, re, im);
-        this.jobBin = end;
+        k.sum(this.jobPair, end, size, parts, newest, xL, xR, ll, rr, rl, lr, this.cross, re, im);
+        this.jobPair = end;
       } else {
         const s = u - stages - sumUnits - 1;
         if (s < stages) h.stage(plan, tables, s, im, re);
@@ -217,7 +223,7 @@ function ringOf(d: { start: number; size: number }): number {
 
 /** Bytes a segment's running state takes. */
 function stateOf(d: { start: number; size: number; parts: number }): number {
-  return (d.size * 2 * 6 + (d.size + 1) * d.parts * 2 * 2 + ringOf(d) * 2) * 8;
+  return (d.size * 2 * 6 + (d.size / 2 + 1) * d.parts * 4 * 2 + ringOf(d) * 2) * 8;
 }
 
 /** Convolver's work on SIMD: made by `simdConvolver`. */
@@ -247,7 +253,7 @@ export class SimdConvolver {
     this.held = { heap: h, at, response: p };
     this.hist = at;
     if (p.head) {
-      const path = room(p.head.ll);
+      const path = BLOCK * 4;
       this.ll = spectra;
       this.rr = spectra + path;
       spectra += path * 2;
@@ -261,7 +267,7 @@ export class SimdConvolver {
     p.segments.forEach((s, i) => {
       this.segments.push(new SimdSegment(h, s, work[i] as SegmentWork, state, spectra));
       state += stateOf(s);
-      spectra += room(s.ll) * (s.rl && s.lr ? 4 : 2);
+      spectra += pathOf(s) * (s.rl && s.lr ? 4 : 2);
     });
     dropped?.register(this, this.held, this);
   }

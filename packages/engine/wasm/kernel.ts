@@ -14,12 +14,6 @@
 /** Frames a block (convolver.ts's BLOCK). */
 const BLOCK: usize = 128;
 
-// @ts-ignore: AssemblyScript's decorator
-@inline
-function neg0(): v128 {
-  return i64x2(i64.MIN_VALUE, 0);
-}
-
 /** The bit reversal: `count` pairs of places to swap (u32 each), in both arrays. */
 export function swap(pairs: usize, count: usize, re: usize, im: usize): void {
   for (let p = pairs, end = pairs + (count << 3); p < end; p += 8) {
@@ -147,19 +141,26 @@ export function pass(n: usize, len: usize, w: usize, re: usize, im: usize): void
   }
 }
 
+/**
+ * The spectra's layout here: bins two and two, and within a pair the parts one after another, each as
+ * [re, re', im, im'] (the pair's two bins side by side), so both bins' sums go along together with
+ * nothing to shuffle. The bins being one more than a power of two, the last pair's second is all zeros.
+ */
+
+/** A path's prepared spectra ([bin][part][re, im], floats) from `from`, into that layout at `to`. */
+export function pairUp(from: usize, to: usize, bins: usize, parts: usize): void {
+  for (let k: usize = 0; k < bins; k++)
+    for (let p: usize = 0; p < parts; p++) {
+      const at = from + ((k * parts + p) << 3);
+      const o = to + (((k >> 1) * parts + p) << 4) + ((k & 1) << 2);
+      store<f32>(o, load<f32>(at));
+      store<f32>(o, load<f32>(at, 4), 8);
+    }
+}
+
 /** The period's spectrum into its slot (Segment.spectrum). */
-export function spectrum(
-  half: usize,
-  parts: usize,
-  newest: usize,
-  re: usize,
-  im: usize,
-  xL: usize,
-  xR: usize,
-): void {
+export function spectrum(half: usize, parts: usize, newest: usize, re: usize, im: usize, xL: usize, xR: usize): void {
   const m = half << 1;
-  const step = parts << 4;
-  let at = newest << 4;
   for (let k: usize = 0; k <= half; k++) {
     const j = ((m - k) & (m - 1)) << 3;
     const i = k << 3;
@@ -167,24 +168,29 @@ export function spectrum(
     const bb = load<f64>(im + i);
     const c = load<f64>(re + j);
     const d = load<f64>(im + j);
+    const at = (((k >> 1) * parts + newest) << 5) + ((k & 1) << 3);
     store<f64>(xL + at, (a + c) / 2);
-    store<f64>(xL + at, (bb - d) / 2, 8);
+    store<f64>(xL + at, (bb - d) / 2, 16);
     store<f64>(xR + at, (bb + d) / 2);
-    store<f64>(xR + at, (c - a) / 2, 8);
-    at += step;
+    store<f64>(xR + at, (c - a) / 2, 16);
   }
 }
 
-/** (ar + i·ai)(h) for a response's bin h (two floats), as [re, im]: ar·hr − ai·hi and ar·hi + ai·hr. */
+/** A bin's sums laid into the inverse transform as Z = YL + i·YR, and its mirror above half. */
 // @ts-ignore: AssemblyScript's decorator
 @inline
-function times(ar: v128, ai: v128, h: usize): v128 {
-  const v = f64x2.promote_low_f32x4(v128.load64_zero(h));
-  const turned = v128.xor(f64x2.mul(ai, v128.shuffle<f64>(v, v, 1, 0)), neg0());
-  return f64x2.add(f64x2.mul(ar, v), turned);
+function lay(k: usize, half: usize, yl: f64, yli: f64, yr: f64, yri: f64, re: usize, im: usize): void {
+  const i = k << 3;
+  store<f64>(re + i, yl - yri);
+  store<f64>(im + i, yli + yr);
+  if (k > 0 && k < half) {
+    const j = ((half << 1) - k) << 3;
+    store<f64>(re + j, yl + yri);
+    store<f64>(im + j, -yli + yr);
+  }
 }
 
-/** Bins `from` to `to` of the period's sum (Segment.sum), of a response with cross paths or (`rl` 0) without. */
+/** Pairs of bins `from` to `to` of the period's sum (Segment.sum), of a response with cross paths or (`rl` 0) without. */
 export function sum(
   from: usize,
   to: usize,
@@ -204,57 +210,75 @@ export function sum(
   const crossed = rl != 0;
   const mixed = crossed && cross != 0;
   const bleed = f64x2.splat(cross);
-  const m = half << 1;
-  for (let k = from; k < to; k++) {
-    const base = k * (parts << 3);
-    let l = f64x2.splat(0);
-    let r = f64x2.splat(0);
-    let lc = f64x2.splat(0);
-    let rc = f64x2.splat(0);
+  for (let pair = from; pair < to; pair++) {
+    const base = (pair * parts) << 4;
+    let lRe = f64x2.splat(0);
+    let lIm = f64x2.splat(0);
+    let rRe = f64x2.splat(0);
+    let rIm = f64x2.splat(0);
+    let lcRe = f64x2.splat(0);
+    let lcIm = f64x2.splat(0);
+    let rcRe = f64x2.splat(0);
+    let rcIm = f64x2.splat(0);
     let hi = base;
-    let xi = (base + (newest << 3)) << 1;
-    let stop = base + ((parts - newest) << 3);
+    let xi = (base + (newest << 4)) << 1;
+    let stop = base + ((parts - newest) << 4);
     for (let run = 0; run < 2; run++) {
-      if (crossed) {
-        for (; hi < stop; hi += 8, xi += 16) {
-          const ar = v128.load64_splat(xL + xi);
-          const ai = v128.load64_splat(xL + xi, 8);
-          const br = v128.load64_splat(xR + xi);
-          const bi = v128.load64_splat(xR + xi, 8);
-          l = f64x2.add(l, times(ar, ai, ll + hi));
-          r = f64x2.add(r, times(br, bi, rr + hi));
-          lc = f64x2.add(lc, times(br, bi, rl + hi));
-          rc = f64x2.add(rc, times(ar, ai, lr + hi));
-        }
-      } else {
-        for (; hi < stop; hi += 8, xi += 16) {
-          const ar = v128.load64_splat(xL + xi);
-          const ai = v128.load64_splat(xL + xi, 8);
-          const br = v128.load64_splat(xR + xi);
-          const bi = v128.load64_splat(xR + xi, 8);
-          l = f64x2.add(l, times(ar, ai, ll + hi));
-          r = f64x2.add(r, times(br, bi, rr + hi));
+      for (; hi < stop; hi += 16, xi += 32) {
+        const ar = v128.load(xL + xi);
+        const ai = v128.load(xL + xi, 16);
+        const br = v128.load(xR + xi);
+        const bi = v128.load(xR + xi, 16);
+        let hr = f64x2.promote_low_f32x4(v128.load64_zero(ll + hi));
+        let hm = f64x2.promote_low_f32x4(v128.load64_zero(ll + hi, 8));
+        lRe = f64x2.add(lRe, f64x2.sub(f64x2.mul(ar, hr), f64x2.mul(ai, hm)));
+        lIm = f64x2.add(lIm, f64x2.add(f64x2.mul(ar, hm), f64x2.mul(ai, hr)));
+        hr = f64x2.promote_low_f32x4(v128.load64_zero(rr + hi));
+        hm = f64x2.promote_low_f32x4(v128.load64_zero(rr + hi, 8));
+        rRe = f64x2.add(rRe, f64x2.sub(f64x2.mul(br, hr), f64x2.mul(bi, hm)));
+        rIm = f64x2.add(rIm, f64x2.add(f64x2.mul(br, hm), f64x2.mul(bi, hr)));
+        if (crossed) {
+          hr = f64x2.promote_low_f32x4(v128.load64_zero(rl + hi));
+          hm = f64x2.promote_low_f32x4(v128.load64_zero(rl + hi, 8));
+          lcRe = f64x2.add(lcRe, f64x2.sub(f64x2.mul(br, hr), f64x2.mul(bi, hm)));
+          lcIm = f64x2.add(lcIm, f64x2.add(f64x2.mul(br, hm), f64x2.mul(bi, hr)));
+          hr = f64x2.promote_low_f32x4(v128.load64_zero(lr + hi));
+          hm = f64x2.promote_low_f32x4(v128.load64_zero(lr + hi, 8));
+          rcRe = f64x2.add(rcRe, f64x2.sub(f64x2.mul(ar, hr), f64x2.mul(ai, hm)));
+          rcIm = f64x2.add(rcIm, f64x2.add(f64x2.mul(ar, hm), f64x2.mul(ai, hr)));
         }
       }
       xi = base << 1;
-      stop = base + (parts << 3);
+      stop = base + (parts << 4);
     }
     if (mixed) {
-      l = f64x2.add(l, f64x2.mul(bleed, lc));
-      r = f64x2.add(r, f64x2.mul(bleed, rc));
+      lRe = f64x2.add(lRe, f64x2.mul(bleed, lcRe));
+      lIm = f64x2.add(lIm, f64x2.mul(bleed, lcIm));
+      rRe = f64x2.add(rRe, f64x2.mul(bleed, rcRe));
+      rIm = f64x2.add(rIm, f64x2.mul(bleed, rcIm));
     }
-    const yl = f64x2.extract_lane(l, 0);
-    const yli = f64x2.extract_lane(l, 1);
-    const yr = f64x2.extract_lane(r, 0);
-    const yri = f64x2.extract_lane(r, 1);
-    const i = k << 3;
-    store<f64>(re + i, yl - yri);
-    store<f64>(im + i, yli + yr);
-    if (k > 0 && k < half) {
-      const j = (m - k) << 3;
-      store<f64>(re + j, yl + yri);
-      store<f64>(im + j, -yli + yr);
-    }
+    const k = pair << 1;
+    lay(
+      k,
+      half,
+      f64x2.extract_lane(lRe, 0),
+      f64x2.extract_lane(lIm, 0),
+      f64x2.extract_lane(rRe, 0),
+      f64x2.extract_lane(rIm, 0),
+      re,
+      im,
+    );
+    if (k < half)
+      lay(
+        k + 1,
+        half,
+        f64x2.extract_lane(lRe, 1),
+        f64x2.extract_lane(lIm, 1),
+        f64x2.extract_lane(rRe, 1),
+        f64x2.extract_lane(rIm, 1),
+        re,
+        im,
+      );
   }
 }
 
@@ -385,5 +409,107 @@ export function convert(
       phase -= up;
       base++;
     }
+  }
+}
+
+/**
+ * A symmetric filter over a stretch of sound (Shimmer's low pass): for each of `n` frames (a multiple
+ * of 8), its middle tap's product, then each pair of taps from the middle out. `w` holds K frames
+ * before the first, the frames, and K after; `kernel` the middle tap and the K beside it (all doubles).
+ */
+export function centered(w: usize, kernel: usize, K: usize, n: usize, out: usize): void {
+  for (let i: usize = 0; i < n; i += 8) {
+    const mid = w + ((K + i) << 3);
+    const k0 = v128.load64_splat(kernel);
+    let a = f64x2.mul(k0, v128.load(mid));
+    let b = f64x2.mul(k0, v128.load(mid, 16));
+    let c = f64x2.mul(k0, v128.load(mid, 32));
+    let d = f64x2.mul(k0, v128.load(mid, 48));
+    for (let k: usize = 8, end = K << 3; k <= end; k += 8) {
+      const t = v128.load64_splat(kernel + k);
+      const lo = mid - k;
+      const hi = mid + k;
+      a = f64x2.add(a, f64x2.mul(t, f64x2.add(v128.load(lo), v128.load(hi))));
+      b = f64x2.add(b, f64x2.mul(t, f64x2.add(v128.load(lo, 16), v128.load(hi, 16))));
+      c = f64x2.add(c, f64x2.mul(t, f64x2.add(v128.load(lo, 32), v128.load(hi, 32))));
+      d = f64x2.add(d, f64x2.mul(t, f64x2.add(v128.load(lo, 48), v128.load(hi, 48))));
+    }
+    const o = out + (i << 3);
+    v128.store(o, a);
+    v128.store(o, b, 16);
+    v128.store(o, c, 32);
+    v128.store(o, d, 48);
+  }
+}
+
+/** One tap more of an output's two channels (floats side by side), by the filter's. */
+// @ts-ignore: AssemblyScript's decorator
+@inline
+function tap(acc: v128, x: usize, k: usize): v128 {
+  return f64x2.add(acc, f64x2.mul(f64x2.promote_low_f32x4(v128.load64_zero(x)), v128.load64_splat(k)));
+}
+
+/**
+ * `count` frames of a source read between its samples (performance.ts, PlanVoice.read): `x` holds its
+ * two channels side by side (floats) from source frame `from`; `at` each output's place in the source
+ * (doubles); `kernel` the filters, `taps` to each of `phases` + 1 places between two samples. The
+ * outputs go to `out` as floats, side by side.
+ */
+export function between(
+  x: usize,
+  from: f64,
+  at: usize,
+  count: usize,
+  kernel: usize,
+  taps: usize,
+  phases: f64,
+  out: usize,
+): void {
+  const row = taps << 3;
+  const before = <f64>(taps >> 1) - 1;
+  // (four outputs side by side: each tap's sum is ready by its next)
+  let i: usize = 0;
+  for (; i + 4 <= count; i += 4) {
+    const p = at + (i << 3);
+    const p0 = load<f64>(p);
+    const p1 = load<f64>(p, 8);
+    const p2 = load<f64>(p, 16);
+    const p3 = load<f64>(p, 24);
+    const f0 = Math.floor(p0);
+    const f1 = Math.floor(p1);
+    const f2 = Math.floor(p2);
+    const f3 = Math.floor(p3);
+    const k0 = kernel + <usize>(<i32>Math.floor((p0 - f0) * phases + 0.5)) * row;
+    const k1 = kernel + <usize>(<i32>Math.floor((p1 - f1) * phases + 0.5)) * row;
+    const k2 = kernel + <usize>(<i32>Math.floor((p2 - f2) * phases + 0.5)) * row;
+    const k3 = kernel + <usize>(<i32>Math.floor((p3 - f3) * phases + 0.5)) * row;
+    const x0 = x + (<usize>(<i32>(f0 - before - from)) << 3);
+    const x1 = x + (<usize>(<i32>(f1 - before - from)) << 3);
+    const x2 = x + (<usize>(<i32>(f2 - before - from)) << 3);
+    const x3 = x + (<usize>(<i32>(f3 - before - from)) << 3);
+    let a = f64x2.splat(0);
+    let b = f64x2.splat(0);
+    let c = f64x2.splat(0);
+    let d = f64x2.splat(0);
+    for (let j: usize = 0; j < row; j += 8) {
+      a = tap(a, x0 + j, k0 + j);
+      b = tap(b, x1 + j, k1 + j);
+      c = tap(c, x2 + j, k2 + j);
+      d = tap(d, x3 + j, k3 + j);
+    }
+    const o = out + (i << 3);
+    v128.store64_lane(o, f32x4.demote_f64x2_zero(a), 0);
+    v128.store64_lane(o, f32x4.demote_f64x2_zero(b), 0, 8);
+    v128.store64_lane(o, f32x4.demote_f64x2_zero(c), 0, 16);
+    v128.store64_lane(o, f32x4.demote_f64x2_zero(d), 0, 24);
+  }
+  for (; i < count; i++) {
+    const p = load<f64>(at + (i << 3));
+    const f = Math.floor(p);
+    const k = kernel + <usize>(<i32>Math.floor((p - f) * phases + 0.5)) * row;
+    const s = x + (<usize>(<i32>(f - before - from)) << 3);
+    let a = f64x2.splat(0);
+    for (let j: usize = 0; j < row; j += 8) a = tap(a, s + j, k + j);
+    v128.store64_lane(out + (i << 3), f32x4.demote_f64x2_zero(a), 0);
   }
 }

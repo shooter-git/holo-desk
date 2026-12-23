@@ -45,7 +45,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, windows-2025, macos-15]
+        # (a pull request's Mac is an Intel one: GitHub often has no Apple silicon Mac to give, and a job
+        # that waits 15 minutes for one is cancelled without running a step. main has the Apple silicon one.)
+        runner:
+          - ubuntu-24.04
+          - windows-2025
+          - ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-15' }}
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -101,12 +101,13 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps: *build
 
-  # GitHub sometimes has no Apple silicon Mac to give: the job above waits 15 minutes and is cancelled
-  # without running a step. An Intel Mac builds the macOS downloads then. (always(): a job that was
-  # never run is cancelled, and nothing else here can say so; a run cancelled by hand starts this too.)
+  # GitHub sometimes has no Apple silicon Mac to give: the job above waits 15 minutes and ends without
+  # running a step. An Intel Mac builds the macOS downloads then, and whenever that job didn't succeed:
+  # GitHub lists a job that never got a Mac as cancelled, but `needs` doesn't say 'cancelled' for it, so
+  # asking for that skipped this one just when it was needed. (always(): it runs after a job that failed.)
   macos-intel:
     needs: macos
-    if: always() && (needs.macos.result == 'cancelled' || inputs.mac == 'intel')
+    if: always() && needs.macos.result != 'success'
     strategy:
       matrix:
         include:

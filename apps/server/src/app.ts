@@ -123,6 +123,7 @@ import { pluginStateRoutes } from './plugin-states.ts';
 import { scanRoutes } from './scans.ts';
 import { songFileRoutes } from './song-file.ts';
 import { packsTurn } from './song-file-shared.ts';
+import { SongSizes } from './song-stats.ts';
 import { speechRoutes } from './speech.ts';
 import { stagesText } from './stages-text.ts';
 import { studioName } from './studio-name.ts';
@@ -387,7 +388,11 @@ export async function buildApp(
 
   // ---- projects ----
 
-  app.get('/api/projects', async () => store.list());
+  // (with each song's length, tracks and the size of its own files: song-stats.ts)
+  const sizes = new SongSizes((id) => audioDir(id));
+  app.get('/api/projects', async () =>
+    Promise.all(store.list().map(async (row) => ({ ...row, bytes: await sizes.of(row.id) }))),
+  );
 
   app.post<{ Body: { title?: string; doc?: unknown } }>('/api/projects', async (req, reply) => {
     const project = req.body.doc ? parseProject(req.body.doc) : newProject(req.body.title?.trim() || 'Untitled');

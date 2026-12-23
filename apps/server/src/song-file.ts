@@ -122,7 +122,7 @@ export function packCarryLimits(limits: SongFileLimits): SongFileLimits {
   };
 }
 
-/** Songs' text worked out at once, at most, by the background pass over songs saved before their packs were kept. */
+/** Songs' text worked out at once, at most, by the background pass over songs saved before their packs (or lengths) were kept. */
 const INDEX_TURN = 2 * 1024 * 1024;
 
 /** Room left over on the computer once a song's audio is in, at least. */
@@ -510,10 +510,11 @@ export function songFileRoutes(app: FastifyInstance, deps: SongFileDeps): void {
   // and a pack's folder taken for one that was never put in (its map never written): it would hold its id
   clearClaims(packsDir);
   // the packs each song saved before the store kept them names, worked out in the background a little
-  // at a time, the server answering between (what an import asks of the songs here: Store.namesPack)
+  // at a time, the server answering between (what an import asks of the songs here: Store.namesPack);
+  // then, the same way, their lengths and tracks (what Songs says of them)
   const index = () => {
     try {
-      if (deps.store.indexPacks(INDEX_TURN) > 0) setTimeout(index, 5).unref();
+      if (deps.store.indexPacks(INDEX_TURN) > 0 || deps.store.indexStats(INDEX_TURN) > 0) setTimeout(index, 5).unref();
     } catch {
       // (the store closed: the server is stopping)
     }

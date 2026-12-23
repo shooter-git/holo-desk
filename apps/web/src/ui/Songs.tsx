@@ -77,6 +77,25 @@ import { type MenuEntry, openMenuAt } from './menu.tsx';
 /** Songs' menu item that brings in the open song's copy from its experience: by its title when that fits. */
 const getCopyLabel = (title: string | null) => (title ? `Get its copy from ${title}` : 'Get the copy from its folder');
 
+/**
+ * What's known of a song's length, tracks and size on the host, each as it's shown, in that order;
+ * what isn't known, or there's none of (an empty song, one with no recordings), is left out.
+ */
+export function songStats(
+  r: Pick<ProjectRow, 'seconds' | 'tracks' | 'bytes'>,
+  only: readonly ('length' | 'tracks' | 'size')[] = ['length', 'tracks', 'size'],
+): string {
+  const said = {
+    length: r.seconds ? bounceClock(r.seconds) : '',
+    tracks: r.tracks ? (r.tracks === 1 ? '1 track' : `${r.tracks} tracks`) : '',
+    size: r.bytes ? diskSize(r.bytes) : '',
+  };
+  return only
+    .map((k) => said[k])
+    .filter(Boolean)
+    .join(' · ');
+}
+
 /** Enter or Space on a row that isn't a button (it holds one of its own) acts as a click. */
 function pressable(open: () => void) {
   return (e: KeyboardEvent<HTMLElement>) => {
@@ -283,6 +302,7 @@ export function SongGroups({
       // (an experience's song asks too whether its piece leaves it; another, on its row)
       onSelect: () => (r.creation && r.piece ? askBin(r) : setBinning(r.id)),
     },
+    ...(songStats(r) ? [{ note: songStats(r) }] : []),
     { note: `Saved ${when(r.modified)} · made ${when(r.created)}` },
   ];
   const fieldKeys = (save: () => void, cancel: () => void) => (e: KeyboardEvent<HTMLInputElement>) => {
@@ -405,6 +425,10 @@ export function SongGroups({
           </span>
         ) : (
           <>
+            {/* (its length on a computer; on a phone, in its ⋯) */}
+            <span className="meta length" title={songStats(r) || undefined}>
+              {songStats(r, ['length'])}
+            </span>
             <span className="meta" title={`Saved ${when(r.modified)} · made ${when(r.created)}`}>
               {shortWhen(r.modified)}
             </span>
@@ -620,13 +644,21 @@ function OpenSong({
   bounces: readonly ListedBounce[];
   onExport: () => void;
 }) {
+  const stats = songStats(row, ['length', 'size']);
   const kept = bounces.length ? `${bouncesCount(bounces)} kept` : `saved ${shortWhen(row.modified)}`;
   return (
     // biome-ignore lint/a11y/useSemanticElements: a card of words and one button, not a form's set of fields
     <div className="song-open" role="group" aria-label="The open song">
       <FileMusic aria-hidden="true" />
       <span className="song-open-text">
-        <span className="label">Open now</span>
+        <span className="label">
+          Open now{' '}
+          {stats && (
+            <span className="label-more" title={songStats(row)}>
+              {stats}
+            </span>
+          )}
+        </span>
         <span className="strong">{row.title}</span>
         <span className="meta">
           {place} · {kept}

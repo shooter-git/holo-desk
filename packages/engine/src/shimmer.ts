@@ -15,6 +15,7 @@ import { paramValue } from '@holo/session';
 import { BLOCK, Convolver, type PreparedImpulse } from './convolver.ts';
 import { Biquad, dbToGain } from './dsp.ts';
 import type { Effect } from './fx.ts';
+import { SCRATCH, simd } from './simd.ts';
 import { pluginImpulses, type SpaceHost } from './space.ts';
 
 /** A fourth-order Butterworth low pass's two sections (the same poles scipy's butter(4) puts there). */
@@ -27,7 +28,18 @@ const MAX_GENERATIONS = 4;
  * The Butterworth run forward and then backward (zero phase), as one symmetric kernel: its impulse
  * response's autocorrelation, kept while it matters (to a millionth of a millionth).
  */
+const zeroPhaseKernels = new Map<string, Float64Array>();
 function zeroPhaseKernel(freq: number, sr: number): Float64Array {
+  const key = `${freq}:${sr}`;
+  let made = zeroPhaseKernels.get(key);
+  if (!made) {
+    made = makeZeroPhaseKernel(freq, sr);
+    zeroPhaseKernels.set(key, made);
+  }
+  return made;
+}
+
+function makeZeroPhaseKernel(freq: number, sr: number): Float64Array {
   const sections = BUTTER4_Q.map((q) => {
     const f = new Biquad();
     f.set('lowpass', freq, q, 0, sr);
@@ -219,6 +231,29 @@ class OctaveUp {
       this.fixVal[u] = back.y;
     }
   }
+  private readonly low = new Float64Array(BLOCK);
+  /** The block's low pass (the filter in process, to the same numbers) on SIMD; null where it can't be. */
+  private lowPass(x: Float32Array, n: number): Float64Array | null {
+    const h = n === BLOCK ? simd() : null;
+    if (!h) return null;
+    const { kernel, raw, rawLen, rawMask, low } = this;
+    const K = kernel.length - 1;
+    const size = 2 * K + BLOCK;
+    if ((size + BLOCK) * 8 > SCRATCH) return null;
+    const table = h.keep(kernel);
+    if (!table) return null;
+    // the 2K frames before this block (in order in the history's upper copy), then the block's
+    const w = h.scratch / 8;
+    const from = (this.t & rawMask) + rawLen - 2 * K;
+    const { f64 } = h;
+    for (let i = 0; i < 2 * K; i++) f64[w + i] = raw[from + i] as number;
+    for (let i = 0; i < BLOCK; i++) f64[w + 2 * K + i] = x[i] as number;
+    const out = w + size;
+    h.k.centered(h.scratch, table, K, BLOCK, out * 8);
+    for (let i = 0; i < BLOCK; i++) low[i] = f64[out + i] as number;
+    return low;
+  }
+
   /**
    * `rho`, when there's a loop of `turn` frames: where each input frame falls in it. The grains then
    * start where the game's do, every `hop` from the loop's start, and those still sounding at its end
@@ -229,6 +264,7 @@ class OctaveUp {
     const K = kernel.length - 1;
     const last = turn > 0 ? Math.floor(turn / hop) : 0;
     const edges = turn > 4 * (K + PAD);
+    const low = this.lowPass(x, n);
     for (let i = 0; i < n; i++) {
       const t = this.t;
       raw[t & rawMask] = x[i] as number;
@@ -245,10 +281,14 @@ class OctaveUp {
       }
       // the low pass, centered K frames back: the filtered sound at u = t − K (the history's upper
       // copy reaches back a length from frame t, so its 2K + 1 frames around u lie in order)
-      const c = (t & rawMask) + rawLen - K;
-      let v = (kernel[0] as number) * (raw[c] as number);
-      for (let k = 1; k <= K; k++) {
-        v += (kernel[k] as number) * ((raw[c - k] as number) + (raw[c + k] as number));
+      let v: number;
+      if (low) v = low[i] as number;
+      else {
+        const c = (t & rawMask) + rawLen - K;
+        v = (kernel[0] as number) * (raw[c] as number);
+        for (let k = 1; k <= K; k++) {
+          v += (kernel[k] as number) * ((raw[c - k] as number) + (raw[c + k] as number));
+        }
       }
       const u = t - K;
       const fix = this.fixKind[u & rawMask];
@@ -375,7 +415,9 @@ export class Shimmer implements Effect {
     const keys = pluginImpulses('shimmer', p, settings, this.host.sr).map((x) => x.key);
     if (keys.join('|') !== this.keys.join('|')) {
       // generations that keep their space keep ringing
-      this.convs = keys.map((k, i) => (this.keys[i] === k ? (this.convs[i] ?? null) : null));
+      const had = this.convs;
+      this.convs = keys.map((k, i) => (this.keys[i] === k ? (had[i] ?? null) : null));
+      for (const c of had) if (c && !this.convs.includes(c)) c.free();
       this.keys = keys;
       this.refresh();
     }
@@ -549,8 +591,14 @@ export class Shimmer implements Effect {
     this.dryPos = (this.dryPos + n) & mask;
   }
 
-  reset(): void {
+  /** Its convolvers go, their memory with them. */
+  letGo(): void {
+    for (const c of this.convs) c?.free();
     this.convs = this.keys.map(() => null);
+  }
+
+  reset(): void {
+    this.letGo();
     for (const o of [...this.octL, ...this.octR]) o.reset();
     for (const f of [...this.genLp, ...this.genHp, this.lowcut]) f.reset();
     this.accL.fill(0);

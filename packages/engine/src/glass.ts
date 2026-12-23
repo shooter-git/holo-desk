@@ -35,41 +35,49 @@ export interface GlassOptions {
   trem?: number;
 }
 
+/** Noise drawn together (one part is planned, or one voice played, at a time in a thread). */
+const CHUNK = 512;
+const noiseOf = new Float64Array(CHUNK);
+
 /**
- * The game's time-varying TPT state-variable filter (nb.svf), one sample at a time, for planning a
- * note's breath (its voice runs the same filter in line). The sample is left in `out`.
+ * How far a breath's level strays from its mean (numpy's std): its noise through the game's TPT
+ * band pass (nb.svf, mode 1), `n` samples of it, at the frequency `fc` gives for each.
  */
-class Svf {
-  private ic1 = 0;
-  private ic2 = 0;
-  private readonly k: number;
-  private readonly mode: number;
-  private readonly sr: number;
-  out = 0;
-  constructor(q: number, mode: number, sr: number) {
-    this.k = 1 / q;
-    this.mode = mode;
-    this.sr = sr;
+function breathStd(r: NumpyRandom, n: number, q: number, sr: number, fc: (i: number) => number): number {
+  const k = 1 / q;
+  let ic1 = 0;
+  let ic2 = 0;
+  let s = 0;
+  let s2 = 0;
+  let was = Number.NaN;
+  let a1 = 0;
+  let a2 = 0;
+  let a3 = 0;
+  for (let from = 0; from < n; from += CHUNK) {
+    const count = Math.min(CHUNK, n - from);
+    r.drawNormals(noiseOf, count);
+    for (let j = 0; j < count; j++) {
+      let f = fc(from + j);
+      if (f !== was) {
+        was = f;
+        if (f < 10) f = 10;
+        if (f > 0.45 * sr) f = 0.45 * sr;
+        const g = Math.tan((Math.PI * f) / sr);
+        a1 = 1 / (1 + g * (g + k));
+        a2 = g * a1;
+        a3 = g * a2;
+      }
+      const v3 = (noiseOf[j] as number) - ic2;
+      const v1 = a1 * ic1 + a2 * v3;
+      const v2 = ic2 + a2 * ic1 + a3 * v3;
+      ic1 = 2 * v1 - ic1;
+      ic2 = 2 * v2 - ic2;
+      s += v1;
+      s2 += v1 * v1;
+    }
   }
-  run(x: number, fc: number): void {
-    let f = fc;
-    if (f < 10) f = 10;
-    if (f > 0.45 * this.sr) f = 0.45 * this.sr;
-    const g = Math.tan((Math.PI * f) / this.sr);
-    const k = this.k;
-    const a1 = 1 / (1 + g * (g + k));
-    const a2 = g * a1;
-    const a3 = g * a2;
-    const v3 = x - this.ic2;
-    const v1 = a1 * this.ic1 + a2 * v3;
-    const v2 = this.ic2 + a2 * this.ic1 + a3 * v3;
-    this.ic1 = 2 * v1 - this.ic1;
-    this.ic2 = 2 * v2 - this.ic2;
-    if (this.mode === 0) this.out = v2;
-    else if (this.mode === 1) this.out = v1;
-    else if (this.mode === 2) this.out = x - k * v1 - v2;
-    else this.out = x - k * v1;
-  }
+  const mean = s / n;
+  return Math.sqrt(Math.max(0, s2 / n - mean * mean));
 }
 
 /** One partial's rod: its frequency step, phase, and how its amplitude dies (∞: it doesn't). */
@@ -151,19 +159,7 @@ export function planGlass(notes: GlassNote[], o: GlassOptions, sr: number): Glas
     if (breath) {
       // the breath's stream from here; run it once to find the level that evens it
       noise = r.save();
-      const f = new Svf(35, 1, sr);
-      let s = 0;
-      let s2 = 0;
-      for (let j = 0; j < n; j++) {
-        r.drawNormal();
-        f.run(r.drawn, f0);
-        const v = f.out;
-        s += v;
-        s2 += v * v;
-      }
-      const mean = s / n;
-      const std = Math.sqrt(Math.max(0, s2 / n - mean * mean));
-      noiseScale = 1 / (std + 1e-9);
+      noiseScale = 1 / (breathStd(r, n, 35, sr, () => f0) + 1e-9);
     }
     const tremRate = r.uniform(0.25, 0.6);
     const tremPhase = r.uniform(0, 6);
@@ -193,6 +189,8 @@ export function planGlass(notes: GlassNote[], o: GlassOptions, sr: number): Glas
 }
 
 const TAU = 2 * Math.PI;
+/** How much of its noise a voice draws together. */
+const AHEAD = 128;
 
 /**
  * A planned glass note, sounding. Its sample is made in line and left in `y`: in a loop this busy a
@@ -217,7 +215,10 @@ export class GlassVoice {
   private readonly svfA3: number;
   private ic1 = 0;
   private ic2 = 0;
+  /** The breath's noise, drawn a block at a time. */
   private readonly noise: NumpyRandom | null;
+  private readonly draws = new Float64Array(AHEAD);
+  private next = AHEAD;
   private readonly vibW: number;
   private readonly tremW: number;
   private readonly tremAmt: number;
@@ -284,9 +285,11 @@ export class GlassVoice {
   /** The breath's filtered noise for one sample, into `b` (the band pass's state moves on). */
   private b = 0;
   private breath(): void {
-    const noise = this.noise as NumpyRandom;
-    noise.drawNormal();
-    const x = noise.drawn;
+    if (this.next === AHEAD) {
+      (this.noise as NumpyRandom).drawNormals(this.draws, AHEAD);
+      this.next = 0;
+    }
+    const x = this.draws[this.next++] as number;
     const v3 = x - this.ic2;
     const v1 = this.svfA1 * this.ic1 + this.svfA2 * v3;
     const v2 = this.ic2 + this.svfA2 * this.ic1 + this.svfA3 * v3;
@@ -456,20 +459,12 @@ export function planGlassLine(notes: GlassNote[], o: GlassLineOptions, sr: numbe
     };
     if (breath) {
       plan.noise = r.save();
-      const f = new Svf(30, 1, sr);
       const line = new LineState(plan, sr);
-      let s = 0;
-      let s2 = 0;
-      for (let j = 0; j < n; j++) {
+      const fc = (j: number) => {
         line.at(j);
-        r.drawNormal();
-        f.run(r.drawn, Math.min(8000, Math.max(60, line.f)));
-        const v = f.out;
-        s += v;
-        s2 += v * v;
-      }
-      const mean = s / n;
-      plan.noiseScale = 1 / (Math.sqrt(Math.max(0, s2 / n - mean * mean)) + 1e-9);
+        return Math.min(8000, Math.max(60, line.f));
+      };
+      plan.noiseScale = 1 / (breathStd(r, n, 30, sr, fc) + 1e-9);
     }
     return plan;
   });
@@ -487,6 +482,10 @@ class LineState {
   private readonly noteP: Float64Array;
   private readonly noteLvl: Float64Array;
   private readonly vibW: number;
+  /** The notes glided into whole (samples are asked for in order), and the semitone and level there. */
+  private there = 1;
+  private thereSemi: number;
+  private thereLvl: number;
   semi = 0;
   lvl = 0;
   f = 0;
@@ -497,6 +496,8 @@ class LineState {
     this.noteP = Float64Array.from(p.notes, (n) => n.p);
     this.noteLvl = Float64Array.from(p.notes, (n) => n.lvl);
     this.vibW = 2 * Math.PI * p.vibRate;
+    this.thereSemi = this.noteP[0] as number;
+    this.thereLvl = this.noteLvl[0] as number;
   }
   /** Sample i's semitone and level (the game's semi_lvl), and its frequency with the vibrato on it. */
   at(i: number): void {
@@ -505,15 +506,21 @@ class LineState {
     const noteT = this.noteT;
     const noteP = this.noteP;
     const noteLvl = this.noteLvl;
-    let semi = noteP[0] as number;
-    let lvl = noteLvl[0] as number;
-    for (let k = 1; k < noteT.length; k++) {
+    let semi = this.thereSemi;
+    let lvl = this.thereLvl;
+    for (let k = this.there; k < noteT.length; k++) {
       const a = (noteT[k] as number) - p.glide * 0.5;
-      let c = (t - a) / p.glide;
-      c = c < 0 ? 0 : c > 1 ? 1 : c;
-      const u = c * c * (3 - 2 * c);
+      const c = (t - a) / p.glide;
+      // (the notes come in order: none after it has started either)
+      if (c <= 0) break;
+      const u = c >= 1 ? 1 : c * c * (3 - 2 * c);
       semi += ((noteP[k] as number) - (noteP[k - 1] as number)) * u;
       lvl += ((noteLvl[k] as number) - (noteLvl[k - 1] as number)) * u;
+      if (c >= 1 && k === this.there) {
+        this.there++;
+        this.thereSemi = semi;
+        this.thereLvl = lvl;
+      }
     }
     this.semi = semi;
     this.lvl = lvl;
@@ -536,7 +543,10 @@ export class GlassLineVoice {
   /** The breath's band pass (nb.svf, q 30, mode 1), following the line. */
   private ic1 = 0;
   private ic2 = 0;
+  /** The breath's noise, drawn a block at a time. */
   private readonly noise: NumpyRandom | null;
+  private readonly draws = new Float64Array(AHEAD);
+  private next = AHEAD;
   private readonly breathAmt: number;
   private readonly attack: number;
   private readonly releases: boolean;
@@ -578,9 +588,11 @@ export class GlassLineVoice {
 
   /** The breath's filtered noise for one sample, into `b` (Svf.run at the line's frequency, within 60..8000). */
   private breath(): void {
-    const noise = this.noise as NumpyRandom;
-    noise.drawNormal();
-    const x = noise.drawn;
+    if (this.next === AHEAD) {
+      (this.noise as NumpyRandom).drawNormals(this.draws, AHEAD);
+      this.next = 0;
+    }
+    const x = this.draws[this.next++] as number;
     const sr = this.sr;
     let f = Math.min(8000, Math.max(60, this.line.f));
     if (f < 10) f = 10;

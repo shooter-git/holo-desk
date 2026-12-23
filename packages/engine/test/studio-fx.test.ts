@@ -491,14 +491,17 @@ describe('presets', () => {
     }
   });
 
-  it('every one sounds: finite, and not wildly louder than what goes in', () => {
-    for (const def of withPresets.filter((d) => d.kind === 'audio')) {
+  // (a test for each plugin: all together they take most of a test's time on a slow computer)
+  it.each(withPresets.filter((d) => d.kind === 'audio').map((d) => [d.type, d] as const))(
+    'every one of %s sounds: finite, and not wildly louder than what goes in',
+    (type, def) => {
       for (const preset of def.presets ?? []) {
         const [l, r] = music(2);
-        run(def.type, presetParams(def.type, preset.name, { mix: 40, wet: -6 }) ?? {}, l, r);
+        run(type, presetParams(type, preset.name, { mix: 40, wet: -6 }) ?? {}, l, r);
         expect(l.every((v) => Number.isFinite(v))).toBe(true);
-        expect(peakDb(l), `${def.type} ${preset.name}`).toBeLessThan(8);
+        expect(peakDb(l), `${type} ${preset.name}`).toBeLessThan(8);
       }
-    }
-  }, 30000);
+    },
+    30000,
+  );
 });

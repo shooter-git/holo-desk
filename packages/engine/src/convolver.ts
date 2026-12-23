@@ -10,7 +10,11 @@
  *
  * Preparing a response (its segments' spectra) is the heavy part and happens once, away from the
  * audio thread; a Convolver made from the prepared data is cheap.
+ *
+ * What's here is the arithmetic, in plain JavaScript. Where the device has WebAssembly SIMD (nearly
+ * everywhere) convolver-simd.ts does the same, to the same numbers bit for bit, about three times as fast.
  */
+import { type SegmentWork, type SimdConvolver, simdConvolver } from './convolver-simd.ts';
 import { type FftPlan, fft, fftPlan, fftStage, ifftScale } from './fft.ts';
 
 export const BLOCK = 128;
@@ -76,10 +80,19 @@ function spectra(path: Float32Array, start: number, size: number, parts: number)
   return out;
 }
 
+/** A path's first BLOCK taps (a response shorter than that is silent after its end). */
+function headOf(p: Float32Array): Float32Array;
+function headOf(p: Float32Array | null): Float32Array | null;
+function headOf(p: Float32Array | null): Float32Array | null {
+  if (!p) return null;
+  const out = new Float32Array(BLOCK);
+  out.set(p.subarray(0, BLOCK));
+  return out;
+}
+
 export function prepareImpulse(ir: ImpulseResponse): PreparedImpulse {
   const length = Math.max(ir.ll.length, ir.rr.length, ir.lr?.length ?? 0, ir.rl?.length ?? 0);
   const paths = [ir.ll, ir.rr, ir.lr, ir.rl];
-  const headOf = (p: Float32Array | null) => (p ? p.slice(0, BLOCK) : null);
   const silent = paths.every((p) => !p || p.subarray(0, BLOCK).every((v) => v === 0));
   const segments: PreparedSegment[] = [];
   PLAN.forEach(([start, size], i) => {
@@ -102,8 +115,8 @@ export function prepareImpulse(ir: ImpulseResponse): PreparedImpulse {
     head: silent
       ? null
       : {
-          ll: headOf(ir.ll) as Float32Array,
-          rr: headOf(ir.rr) as Float32Array,
+          ll: headOf(ir.ll),
+          rr: headOf(ir.rr),
           lr: headOf(ir.lr),
           rl: headOf(ir.rl),
         },
@@ -186,7 +199,6 @@ export class ImpulsePreparer {
     if (this.at < this.jobs.length) return false;
     const { ir } = this;
     const paths = [ir.ll, ir.rr, ir.lr, ir.rl];
-    const headOf = (p: Float32Array | null) => (p ? p.slice(0, BLOCK) : null);
     const silent = paths.every((p) => !p || p.subarray(0, BLOCK).every((v) => v === 0));
     this.prepared = {
       rate: ir.rate,
@@ -194,8 +206,8 @@ export class ImpulsePreparer {
       head: silent
         ? null
         : {
-            ll: headOf(ir.ll) as Float32Array,
-            rr: headOf(ir.rr) as Float32Array,
+            ll: headOf(ir.ll),
+            rr: headOf(ir.rr),
             lr: headOf(ir.lr),
             rl: headOf(ir.rl),
           },
@@ -212,6 +224,31 @@ export function impulseBuffers(p: PreparedImpulse): ArrayBuffer[] {
   if (p.head) [p.head.ll, p.head.rr, p.head.lr, p.head.rl].forEach(add);
   for (const s of p.segments) [s.ll, s.rr, s.lr, s.rl].forEach(add);
   return out;
+}
+
+/**
+ * How a period's work is shared out: units of about equal size, in order: the forward transform's
+ * stages, its spectrum taken, the sum (`sumUnits` of them), the inverse's stages, then its scaling and
+ * the output. Each block of the period after the one that completes it does the units from
+ * `unitFrom[block]` to `unitTo[block]`.
+ */
+function segmentWork(size: number): SegmentWork {
+  // the period's output is first due a whole period after it completes (its segment starts at
+  // least two sizes in), so its work has the period's remaining blocks: the fixed units one to a
+  // block where there's room, the sum over whatever blocks are left (and in pieces over half the
+  // blocks at least, where the fixed units already come more than one to a block)
+  const fixed = fftPlan(size * 2).stages * 2 + 2;
+  const perPeriod = size / BLOCK;
+  const blocks = perPeriod - 1;
+  const sumUnits = Math.max(1, blocks - fixed, Math.ceil(blocks / 2));
+  const units = fixed + sumUnits;
+  const unitFrom = new Int32Array(perPeriod);
+  const unitTo = new Int32Array(perPeriod);
+  for (let b = 1; b < perPeriod; b++) {
+    unitFrom[b] = Math.floor(((b - 1) * units) / blocks);
+    unitTo[b] = Math.floor((b * units) / blocks);
+  }
+  return { sumUnits, units, unitFrom, unitTo };
 }
 
 /** One segment's running state. */
@@ -246,18 +283,13 @@ class Segment {
   private job = -1;
   private jobBlock = 0;
   private jobBin = 0;
-  /**
-   * A period's work as units of about equal size, in order: the forward transform's stages, its
-   * spectrum taken, the sum (`sumUnits` of them), the inverse's stages, then its scaling and the
-   * output. Each block of the period after the one that completes it does the units from
-   * `unitFrom[block]` to `unitTo[block]`.
-   */
+  /** The period's work, shared out over its blocks. */
   private readonly sumUnits: number;
   private readonly units: number;
   private readonly unitFrom: Int32Array;
   private readonly unitTo: Int32Array;
 
-  constructor(d: PreparedSegment) {
+  constructor(d: PreparedSegment, work: SegmentWork) {
     this.d = d;
     this.size = d.size;
     this.start = d.start;
@@ -278,20 +310,10 @@ class Segment {
     this.outL = new Float64Array(ring);
     this.outR = new Float64Array(ring);
     this.mask = ring - 1;
-    // the period's output is first due a whole period after it completes (its segment starts at
-    // least two sizes in), so its work has the period's remaining blocks: the fixed units one to a
-    // block where there's room, the sum over whatever blocks are left (and in pieces over half the
-    // blocks at least, where the fixed units already come more than one to a block)
-    const fixed = this.plan.stages * 2 + 2;
-    const blocks = this.perPeriod - 1;
-    this.sumUnits = Math.max(1, blocks - fixed, Math.ceil(blocks / 2));
-    this.units = fixed + this.sumUnits;
-    this.unitFrom = new Int32Array(this.perPeriod);
-    this.unitTo = new Int32Array(this.perPeriod);
-    for (let b = 1; b < this.perPeriod; b++) {
-      this.unitFrom[b] = Math.floor(((b - 1) * this.units) / blocks);
-      this.unitTo[b] = Math.floor((b * this.units) / blocks);
-    }
+    this.sumUnits = work.sumUnits;
+    this.units = work.units;
+    this.unitFrom = work.unitFrom;
+    this.unitTo = work.unitTo;
   }
 
   /** Take one block of input (block number `b`); do this block's share of the work. */
@@ -494,6 +516,7 @@ class Segment {
 
 export class Convolver {
   readonly rate: number;
+  private readonly simd: SimdConvolver | null;
   private readonly head: PreparedImpulse['head'];
   private readonly segments: Segment[];
   private readonly histL = new Float64Array(BLOCK * 2);
@@ -503,12 +526,23 @@ export class Convolver {
   constructor(p: PreparedImpulse) {
     this.rate = p.rate;
     this.head = p.head;
-    this.segments = p.segments.map((s) => new Segment(s));
+    const work = p.segments.map((s) => segmentWork(s.size));
+    this.simd = simdConvolver(p, work);
+    this.segments = this.simd ? [] : p.segments.map((s, i) => new Segment(s, work[i] as SegmentWork));
+  }
+
+  /** It won't play again: its memory goes back at once (not freed, it goes once the collector finds it). */
+  free(): void {
+    this.simd?.free();
   }
 
   /** One block of exactly BLOCK samples: the wet signal into outL/outR (overwritten). */
   process(inL: Float32Array, inR: Float32Array, outL: Float32Array, outR: Float32Array, cross: number): void {
     const b = this.block++;
+    if (this.simd) {
+      this.simd.process(inL, inR, outL, outR, cross, b);
+      return;
+    }
     outL.fill(0, 0, BLOCK);
     outR.fill(0, 0, BLOCK);
     // the first taps, directly

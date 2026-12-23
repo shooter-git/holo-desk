@@ -287,23 +287,33 @@ function fillLane(lane: Lane, spans: Float64Array, count: number, n: number, at:
       else hi = mid - 1;
     }
     let seg = lo;
-    for (let i = 0; i < c; i++) {
+    const last = points.length / 2 - 1;
+    for (let i = 0; i < c; ) {
       const frame = f + i;
-      while (seg * 2 + 2 < points.length && frame >= (points[seg * 2 + 2] as number)) seg++;
+      while (seg < last && frame >= (points[seg * 2 + 2] as number)) seg++;
       const f0 = points[seg * 2] as number;
       const v0 = points[seg * 2 + 1] as number;
-      if (frame <= f0 || seg * 2 + 2 >= points.length) {
-        out[o + i] = frame <= (points[0] as number) ? (points[1] as number) : v0;
+      if (frame <= f0) {
+        // on the point, or before the first
+        out[o + i++] = frame <= (points[0] as number) ? (points[1] as number) : v0;
         continue;
       }
+      if (seg >= last) {
+        // past the last point, for good
+        out.fill(v0, o + i, o + c);
+        break;
+      }
+      // the frames before the next point, together
       const f1 = points[seg * 2 + 2] as number;
-      if (stepped || f1 === f0) {
-        out[o + i] = v0;
-        continue;
-      }
-      let u = (frame - f0) / (f1 - f0);
-      if (smooth) u = 0.5 - 0.5 * Math.cos(Math.PI * u);
-      out[o + i] = v0 + ((points[seg * 2 + 3] as number) - v0) * u;
+      const end = Math.min(c, Math.ceil(f1 - f));
+      const by = (points[seg * 2 + 3] as number) - v0;
+      // (a flat stretch, as most are: the line's own numbers, added up once)
+      if (stepped || by === 0) out.fill(stepped ? v0 : v0 + 0, o + i, o + end);
+      else if (smooth)
+        for (let j = i; j < end; j++)
+          out[o + j] = v0 + by * (0.5 - 0.5 * Math.cos(Math.PI * ((f + j - f0) / (f1 - f0))));
+      else for (let j = i; j < end; j++) out[o + j] = v0 + by * ((f + j - f0) / (f1 - f0));
+      i = end;
     }
   }
   // frames outside the spans (before the song starts, in a count-in) hold the first value
@@ -337,17 +347,27 @@ class Compensation {
   }
   /** `n` frames in; the same many, `delay` frames older, out in l and r. */
   run(inL: Float32Array, inR: Float32Array, n: number): void {
-    const mask = this.bl.length - 1;
+    const { bl, br, l, r, delay, w: from } = this;
+    const mask = bl.length - 1;
     for (let i = 0; i < n; i++) {
-      const w = (this.w + i) & mask;
-      this.bl[w] = inL[i] as number;
-      this.br[w] = inR[i] as number;
-      const rd = (w - this.delay) & mask;
-      this.l[i] = this.bl[rd] as number;
-      this.r[i] = this.br[rd] as number;
+      const w = (from + i) & mask;
+      bl[w] = inL[i] as number;
+      br[w] = inR[i] as number;
+      const rd = (w - delay) & mask;
+      l[i] = bl[rd] as number;
+      r[i] = br[rd] as number;
     }
     this.w = (this.w + n) & mask;
   }
+}
+
+/**
+ * Whether a block is nothing but zeros: added to a mix, whatever its gains, it changes nothing (a mix
+ * is never -0, which 0 would turn into 0). A sounding block says so at its first frame.
+ */
+function allZero(l: Float32Array, r: Float32Array, n: number): boolean {
+  for (let i = 0; i < n; i++) if (l[i] !== 0 || r[i] !== 0) return false;
+  return true;
 }
 
 /** One seat of a stage, running: its depth filter and gain, and its sends. */
@@ -838,9 +858,10 @@ class Strip {
     }
     this.gr = gr;
     const { preL, preR } = this;
+    const { l, r } = this;
     for (let i = 0; i < n; i++) {
-      preL[i] = this.l[i] as number;
-      preR[i] = this.r[i] as number;
+      preL[i] = l[i] as number;
+      preR[i] = r[i] as number;
     }
     const on = this.audible && !this.mute && !this.autoMute ? 1 : 0;
     const { volFrames, panFrames, vol, trim, panL, panR } = this;
@@ -854,7 +875,6 @@ class Strip {
     if (!volLane && !panLane && vol.still && trim.still && panL.still && panR.still) {
       // the fader and the balance where they were set (as nearly always): the same three numbers
       // for every frame, multiplied in the same order as when they move (a trim of 1 changes none)
-      const { l, r } = this;
       const v = vol.value * trim.value * on;
       const pl = panL.value;
       const pr = panR.value;
@@ -895,8 +915,8 @@ class Strip {
         pl = panL.value;
         pr = panR.value;
       }
-      this.l[i] = (this.l[i] as number) * v * pl;
-      this.r[i] = (this.r[i] as number) * v * pr;
+      l[i] = (l[i] as number) * v * pl;
+      r[i] = (r[i] as number) * v * pr;
     }
     if (this.near && this.far) this.seat(this.near, this.far, n);
   }
@@ -913,6 +933,10 @@ class Strip {
       postL[i] = l[i] as number;
       postR[i] = r[i] as number;
     }
+    // (worked out again only when the distance moves)
+    let at = Number.NaN;
+    let a = 0;
+    let b = 0;
     for (let i = 0; i < n; i++) {
       let d: number;
       if (distLane) d = Math.max(0, Math.min(1, distFrames[i] as number));
@@ -920,8 +944,11 @@ class Strip {
         distance.step();
         d = distance.value;
       }
-      const a = Math.cos((d * Math.PI) / 2);
-      const b = Math.sin((d * Math.PI) / 2);
+      if (d !== at) {
+        at = d;
+        a = Math.cos((d * Math.PI) / 2);
+        b = Math.sin((d * Math.PI) / 2);
+      }
       cn[i] = a;
       cf[i] = b;
       nearL[i] = (l[i] as number) * a;
@@ -935,8 +962,8 @@ class Strip {
       l[i] = (nearL[i] as number) * near.gain + (farL[i] as number) * far.gain;
       r[i] = (nearR[i] as number) * near.gain + (farR[i] as number) * far.gain;
     }
-    for (const s of this.seatSends) {
-      for (let i = 0; i < n; i++) s.gain[i] = (cn[i] as number) * s.near + (cf[i] as number) * s.far;
+    for (const { gain, near: a, far: b } of this.seatSends) {
+      for (let i = 0; i < n; i++) gain[i] = (cn[i] as number) * a + (cf[i] as number) * b;
     }
   }
 
@@ -946,6 +973,11 @@ class Strip {
   }
   get sendR(): Float32Array {
     return this.near ? this.postR : this.r;
+  }
+
+  /** It has left the song: what its plugins hold goes back. */
+  letGo(): void {
+    for (const ins of this.inserts) ins.effect.letGo?.();
   }
 
   clear(n: number): void {
@@ -995,6 +1027,7 @@ function reconcile(old: Insert[], specs: PluginSpec[], host: Host, self: string)
     }
     out.push(ins);
   }
+  for (const ins of old) if (!out.includes(ins)) ins.effect.letGo?.();
   return out;
 }
 
@@ -1801,8 +1834,10 @@ export class EngineCore implements Host {
     }
     // tracks that left: silence them
     for (const [num, node] of this.tracks) if (!next.has(num)) for (const i of node.instruments) i?.allNotesOff(true);
+    for (const node of this.tracks.values()) if (!order.includes(node)) node.letGo();
     this.tracks = next;
     this.trackOrder = order;
+    const buses = this.buses;
     this.buses = g.buses.map((spec) => {
       const strip = this.busById.get(spec.id) ?? new Strip(this.sr);
       this.dormant = !this.mayPlay(spec.num);
@@ -1811,6 +1846,7 @@ export class EngineCore implements Host {
       strip.audible = true;
       return strip;
     });
+    for (const b of buses) if (!this.buses.includes(b)) b.letGo();
     this.busById = new Map(this.buses.map((b) => [b.id, b]));
     this.master.apply(g.master, this);
     this.mixStrips = [...this.trackOrder, ...this.buses];
@@ -3340,10 +3376,9 @@ export class EngineCore implements Host {
         l = s.outComp.l;
         r = s.outComp.r;
       }
-      for (let i = 0; i < n; i++) {
-        dest.l[i] = (dest.l[i] as number) + (l[i] as number);
-        dest.r[i] = (dest.r[i] as number) + (r[i] as number);
-      }
+      this.pL = l;
+      this.pR = r;
+      this.addInto(dest, null, n);
     }
     for (const send of s.sends) {
       const bus = this.busById.get(send.bus);
@@ -3355,12 +3390,10 @@ export class EngineCore implements Host {
         srcL = send.comp.l;
         srcR = send.comp.r;
       }
-      const g = this.gains;
-      s.sendGains(send, n, g);
-      for (let i = 0; i < n; i++) {
-        bus.l[i] = (bus.l[i] as number) + (srcL[i] as number) * (g[i] as number);
-        bus.r[i] = (bus.r[i] as number) + (srcR[i] as number) * (g[i] as number);
-      }
+      s.sendGains(send, n, this.gains);
+      this.pL = srcL;
+      this.pR = srcR;
+      this.addInto(bus, this.gains, n);
     }
     for (const seat of s.seatSends) {
       const bus = this.busById.get(seat.bus);
@@ -3372,11 +3405,9 @@ export class EngineCore implements Host {
         srcL = seat.comp.l;
         srcR = seat.comp.r;
       }
-      const g = seat.gain;
-      for (let i = 0; i < n; i++) {
-        bus.l[i] = (bus.l[i] as number) + (srcL[i] as number) * (g[i] as number);
-        bus.r[i] = (bus.r[i] as number) + (srcR[i] as number) * (g[i] as number);
-      }
+      this.pL = srcL;
+      this.pR = srcR;
+      this.addInto(bus, seat.gain, n);
     }
     // an installed plugin's other outputs, each into its bus at unity
     if (s instanceof TrackNode && s.hosted && s.hostedOutputs.length) {
@@ -3400,7 +3431,7 @@ export class EngineCore implements Host {
 
   /**
    * Whether a track has something to play this block: a note or a controller, a voice sounding, a
-   * MIDI effect at work, a clip under the playhead, a planned part while the song plays, an input.
+   * MIDI effect at work, a clip under the playhead, a planned part's note, an input.
    * (Asked before it plays: playing empties its events.)
    */
   private trackBusy(t: TrackNode): boolean {
@@ -3409,7 +3440,26 @@ export class EngineCore implements Host {
     if (this.tailLeft > 0 && (t.tailClips || t.tailVoices.length)) return true;
     for (const inst of t.instruments) if (inst && inst.active > 0) return true;
     for (const m of t.midiFx) if (!m.bypass && m.fx.busy?.()) return true;
-    return this.playing && (t.part !== null || (t.clips.length > 0 && this.clipsAhead(t)));
+    if (!this.playing) return false;
+    return (t.part !== null && this.partAhead(t.part)) || (t.clips.length > 0 && this.clipsAhead(t));
+  }
+
+  /**
+   * Whether a planned part has something to play this block: a note sounding or starting, or its place
+   * to find (the song has jumped). Resting, it's kept up with the song (restStrip), so its next note
+   * wakes it in the block it starts in.
+   */
+  private partAhead(part: PartRuntime): boolean {
+    if (part.voices.length > 0) return true;
+    const next = part.entries[part.next];
+    let until = part.until;
+    for (let s = 0; s < this.spanCount; s++) {
+      const song = this.spans[s * 3 + 1] as number;
+      if (song !== until) return true;
+      until = song + (this.spans[s * 3 + 2] as number);
+      if (next && next.at < until) return true;
+    }
+    return false;
   }
 
   /** Whether one of the track's audio regions sounds in this block (playClips' own search, kept for it). */
@@ -3447,6 +3497,11 @@ export class EngineCore implements Host {
     if (s instanceof TrackNode) {
       s.events.clear();
       s.work.clear();
+      // (a planned part has played this far: nothing of it, see partAhead)
+      if (s.part && this.playing && this.spanCount) {
+        const last = (this.spanCount - 1) * 3;
+        s.part.until = (this.spans[last + 1] as number) + (this.spans[last + 2] as number);
+      }
     }
     const m = this.meters ?? this.fallbackMeters;
     const at = s.num * METER_FLOATS;
@@ -3464,9 +3519,10 @@ export class EngineCore implements Host {
     if (at + 3 >= SCOPE_AT || at + 3 >= m.length) return;
     let pl = 0;
     let pr = 0;
+    const { l, r } = s;
     for (let i = 0; i < n; i++) {
-      const a = Math.abs(s.l[i] as number);
-      const b = Math.abs(s.r[i] as number);
+      const a = Math.abs(l[i] as number);
+      const b = Math.abs(r[i] as number);
       if (a > pl) pl = a;
       if (b > pr) pr = b;
     }
@@ -4064,6 +4120,7 @@ export class EngineCore implements Host {
 
   private addInto(dest: Strip, g: Float64Array | null, n: number): void {
     const { pL, pR } = this;
+    if (allZero(pL, pR, n)) return;
     const { l, r } = dest;
     if (g) {
       for (let i = 0; i < n; i++) {
@@ -4080,9 +4137,14 @@ export class EngineCore implements Host {
 
   /** A connection handed to the engine that plays where it goes: its channels and gains, as they are. */
   private hand(link: AheadLink, k: number, e: EdgePlan, g: Float64Array | null, n: number): void {
+    const { pL, pR } = this;
+    if (allZero(pL, pR, n)) {
+      // (nothing to add there: marked, and the other thread fetches none of it)
+      link.i32[link.silentAt(k, e.slot)] = 1;
+      return;
+    }
     const f = link.f32;
     const o = link.signalAt(k, e.slot);
-    const { pL, pR } = this;
     for (let i = 0; i < n; i++) {
       f[o + i] = pL[i] as number;
       f[o + AHEAD_BLOCK + i] = pR[i] as number;
@@ -4150,9 +4212,10 @@ export class EngineCore implements Host {
     if (at + 3 >= m.length) return;
     let pl = 0;
     let pr = 0;
+    const { l, r } = s;
     for (let i = 0; i < n; i++) {
-      const a = Math.abs(s.l[i] as number);
-      const b = Math.abs(s.r[i] as number);
+      const a = Math.abs(l[i] as number);
+      const b = Math.abs(r[i] as number);
       if (a > pl) pl = a;
       if (b > pr) pr = b;
     }

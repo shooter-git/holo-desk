@@ -6,6 +6,8 @@
  * the lower Nyquist frequency, about 120 dB of stop-band rejection.
  */
 
+import { type Heap, simd } from './simd.ts';
+
 const ZEROS = 32;
 const TAPS = ZEROS * 2;
 const BETA = 12;
@@ -61,9 +63,12 @@ export function resample(x: Float32Array, from: number, to: number): Float32Arra
   const padded = new Float64Array(x.length + TAPS * 2);
   padded.set(x, TAPS);
   const out = new Float32Array(Math.round((x.length * to) / from));
-  let base = 0;
+  // eight turns of the filters at a time where there's SIMD (the same numbers), what's left of them here
+  const heap = out.length >= up * LANES ? simd() : null;
+  const done = heap ? convert(heap, padded, t, up, down, out) : 0;
+  let base = done * down;
   let phase = 0;
-  for (let i = 0; i < out.length; i++) {
+  for (let i = done * up; i < out.length; i++) {
     const row = phase * TAPS;
     const first = base - ZEROS + 1 + TAPS;
     let acc = 0;
@@ -76,4 +81,41 @@ export function resample(x: Float32Array, from: number, to: number): Float32Arra
     }
   }
   return out;
+}
+
+/** Outputs worked out side by side (wasm/kernel.ts). */
+const LANES = 8;
+
+/**
+ * The conversion on SIMD, for as many whole turns of the filters (`up` outputs, `down` input frames)
+ * as go in eights: how many it did (none, without the memory).
+ */
+function convert(h: Heap, padded: Float64Array, t: Float64Array, up: number, down: number, out: Float32Array): number {
+  // (a turn's last output starts within `down` frames of its first)
+  const count = down + TAPS;
+  const span = count + down * (LANES - 1);
+  const sizes = [t.byteLength, span * 8, count * LANES * 8, up * LANES * 4].map((b) => (b + 15) & ~15);
+  try {
+    return h.borrow(
+      sizes.reduce((a, b) => a + b, 0),
+      (at) => {
+        const x = at + (sizes[0] as number);
+        const woven = x + (sizes[1] as number);
+        const y = woven + (sizes[2] as number);
+        h.f64.set(t, at / 8);
+        let turn = 0;
+        for (; (turn + LANES) * up <= out.length; turn += LANES) {
+          const first = turn * down - ZEROS + 1 + TAPS;
+          if (first + span > padded.length) break;
+          h.f64.set(padded.subarray(first, first + span), x / 8);
+          h.k.weave(x, down, count, woven);
+          h.k.convert(woven, at, TAPS, up, down, 0, y);
+          out.set(h.f32.subarray(y / 4, y / 4 + up * LANES), turn * up);
+        }
+        return turn;
+      },
+    );
+  } catch {
+    return 0;
+  }
 }

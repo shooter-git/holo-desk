@@ -47,6 +47,7 @@ import {
   type SampleZone,
   type ToWorklet,
 } from '../src/protocol.ts';
+import { useSimd } from '../src/simd.ts';
 import { generateSpace } from '../src/spaces.ts';
 
 const SR = 48000;
@@ -521,6 +522,23 @@ describe('rendering ahead: every family of synths', () => {
   }, 60_000);
 });
 
+describe('the SIMD kernel, in a whole song', () => {
+  it('plays the plain numbers: halls, Shimmer, planned parts, a recording, jumps and stops', () => {
+    const p = song();
+    const nums = numbering();
+    const batches = edits(p, nums);
+    batches.set(0, setup(p, nums));
+    try {
+      useSimd(false);
+      const plain = one(batches, 900);
+      useSimd(true);
+      expect(same(one(batches, 900), plain)).toBe(true);
+    } finally {
+      useSimd(true);
+    }
+  }, 60_000);
+});
+
 describe('rendering ahead', () => {
   const p = song();
   const nums = numbering();
@@ -681,7 +699,7 @@ describe('the shared memory between engines', () => {
   });
 });
 
-/** A song with long silences: a lead that plays a bar, waits five and plays again; a pad that only comes in then; a room; a recording late on. */
+/** A song with long silences: a lead that plays a bar, waits five and plays again; a pad that only comes in then, ducked to the lead; a planned part (Glass) at both ends; a room; a recording late on. */
 function sparse(): Project {
   const p = newProject('Sparse');
   p.tempo = [{ tick: 0, bpm: 120 }];
@@ -700,8 +718,15 @@ function sparse(): Project {
   ];
   const pad = newTrack('Pad', { type: 'synth', preset: 'Warm Pad' });
   pad.regions = [{ ...newRegion(0, BAR * 8), notes: [{ t: 6 * BAR, d: BAR, p: 52, v: 80 }] }];
-  pad.channel.inserts = [newPlugin('eq', { b2Gain: 3 })];
+  pad.channel.inserts = [
+    newPlugin('eq', { b2Gain: 3 }),
+    { ...newPlugin('compressor', { threshold: -40, ratio: 8 }), settings: { sidechain: lead.id } },
+  ];
   pad.channel.sends = [{ bus: room.id, level: -12, pre: false }];
+  const glass = newTrack('Glass', { type: 'glass', options: { gain: 0.5, seed: 3 } });
+  glass.regions = [
+    { ...newRegion(0, BAR * 8), notes: [0, 6.25].map((b) => ({ t: b * BAR, d: BAR / 4, p: 76, v: 90 })) },
+  ];
   const take = newAudioTrack('Take');
   take.regions = [
     {
@@ -710,7 +735,7 @@ function sparse(): Project {
     },
   ];
   take.channel.sends = [{ bus: room.id, level: -9, pre: false }];
-  p.tracks = [lead, pad, take];
+  p.tracks = [lead, pad, glass, take];
   return p;
 }
 
@@ -738,7 +763,7 @@ describe('strips with nothing to play', () => {
     // (the pad and the recording have had nothing yet: asleep four seconds in)
     expect(resting[at(4.5)]).toBeGreaterThanOrEqual(2);
     // deep in the silence: every track and both buses
-    expect(resting[at(11)]).toBe(5);
+    expect(resting[at(11)]).toBe(6);
     // everything plays again
     expect(resting[at(13.5)]).toBe(0);
   });
@@ -768,8 +793,8 @@ describe('strips with nothing to play', () => {
       true,
       (_k, core) => counts.push(core.resting),
     );
-    expect(counts[at(10) - 1]).toBe(5);
-    expect(counts[at(10) + 20]).toBe(5);
+    expect(counts[at(10) - 1]).toBe(6);
+    expect(counts[at(10) + 20]).toBe(6);
   });
 
   it('rest the same split between engines as on one: the same numbers', () => {
@@ -910,8 +935,8 @@ describe("the mixer's settings alone, moved", () => {
       (_k, core) => resting.push(core.resting),
     );
     // ten seconds into the silence everything rests; the fader moved wakes its strip alone
-    expect(resting[at - 1]).toBe(5);
-    expect(resting[at + 10]).toBe(4);
+    expect(resting[at - 1]).toBe(6);
+    expect(resting[at + 10]).toBe(5);
   });
 });
 

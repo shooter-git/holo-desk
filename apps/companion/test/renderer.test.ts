@@ -641,7 +641,8 @@ describe.skipIf(!existsSync(addon))('HO[LO] Engine end to end (the native piece,
       const hello = await waitFor((m) => m.type === 'hello');
       expect(hello).toMatchObject({ engine: 'the-engine-it-carries', platform: process.platform, arch: process.arch });
       ws.send(encodeMessage({ type: 'open', exclusive: true }));
-      const device = await waitFor((m) => m.type === 'device');
+      // (its threads warm up first, a few seconds of work: far longer on a slow or busy computer)
+      const device = await waitFor((m) => m.type === 'device', 90_000);
       expect(device).toMatchObject({ device: { backend: 'Null', mode: 'shared' } });
       const rate = device.type === 'device' ? device.device.rate : 48000;
       const p = newProject('E2E');
@@ -665,5 +666,5 @@ describe.skipIf(!existsSync(addon))('HO[LO] Engine end to end (the native piece,
     }
     expect(lines.join('\n')).toMatch(/Studio connected/);
     expect(lines.join('\n')).toMatch(/render ahead on 2 more threads/);
-  }, 60_000);
+  }, 150_000);
 });

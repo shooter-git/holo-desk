@@ -8,6 +8,7 @@
  * a time (`fftStage`) across several audio blocks: the stages touch the arrays in the same order
  * either way, so a transform in pieces is the same numbers as one in a go.
  */
+import { simd } from './simd.ts';
 
 interface Pass {
   /** The first of the pair's stage lengths (the second is twice it). */
@@ -140,11 +141,35 @@ export function fftStage(plan: FftPlan, stage: number, re: Float64Array, im: Flo
   }
 }
 
+/** A transform this long is worth taking to the SIMD memory and back. */
+const LONG = 4096;
+
+/** A whole transform on SIMD, to the same numbers; false where it can't be. */
+function fftLong(plan: FftPlan, re: Float64Array, im: Float64Array): boolean {
+  const h = simd();
+  if (!h) return false;
+  const n = plan.size;
+  try {
+    const tables = h.tables(plan);
+    h.borrow(n * 16, (at) => {
+      h.f64.set(re, at / 8);
+      h.f64.set(im, at / 8 + n);
+      for (let s = 0; s < plan.stages; s++) h.stage(plan, tables, s, at, at + n * 8);
+      re.set(h.f64.subarray(at / 8, at / 8 + n));
+      im.set(h.f64.subarray(at / 8 + n, at / 8 + n * 2));
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Forward transform in place (no scaling): every stage, one after the other. */
 export function fft(re: Float64Array, im: Float64Array): void {
   const n = re.length;
   if (n < 2) return;
   const plan = fftPlan(n);
+  if (n >= LONG && fftLong(plan, re, im)) return;
   for (let s = 0; s < plan.stages; s++) fftStage(plan, s, re, im);
 }
 

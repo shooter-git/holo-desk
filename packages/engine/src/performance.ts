@@ -14,6 +14,7 @@
  * is compiled. Playing a plan is a voice, one sample after another.
  */
 import { type NumpyRandom, namedRandom } from './random.ts';
+import { SCRATCH, simd } from './simd.ts';
 
 /** Python's round(): halves go to the even neighbor. */
 export function roundHalfEven(x: number): number {
@@ -70,26 +71,33 @@ export interface PerfCurve {
   v: number[];
 }
 
-export function curveAt(c: PerfCurve, t: number): number {
+/** The mean of a note's dynamics: the curve at each of its `m` samples from `from`, moved by `offset`. */
+function meanDynamic(c: PerfCurve, from: number, m: number, offset: number, sr: number): number {
   const ts = c.t;
   const vs = c.v;
   const last = ts.length - 1;
-  if (t < (ts[0] as number)) return vs[0] as number;
-  if (t > (ts[last] as number)) return vs[last] as number;
-  // searchsorted(right) − 1, clipped to [0, len − 2]
-  let lo = 0;
-  let hi = ts.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if ((ts[mid] as number) <= t) lo = mid + 1;
-    else hi = mid;
+  // (the samples come in order: so do the points)
+  let past = 0;
+  let sum = 0;
+  for (let i = 0; i < m; i++) {
+    const t = from + i / sr;
+    let v: number;
+    if (t < (ts[0] as number)) v = vs[0] as number;
+    else if (t > (ts[last] as number)) v = vs[last] as number;
+    else {
+      while (past < ts.length && (ts[past] as number) <= t) past++;
+      const idx = Math.max(0, Math.min(last - 1, past - 1));
+      const by = (vs[idx + 1] as number) - (vs[idx] as number);
+      v = vs[idx] as number;
+      if (by !== 0) {
+        const t0 = ts[idx] as number;
+        const u = clip01((t - t0) / Math.max((ts[idx + 1] as number) - t0, 1e-9));
+        v += by * (0.5 - 0.5 * Math.cos(Math.PI * u));
+      }
+    }
+    sum += clip01(v + offset);
   }
-  const idx = Math.max(0, Math.min(last - 1, lo - 1));
-  const t0 = ts[idx] as number;
-  const t1 = ts[idx + 1] as number;
-  let u = clip01((t - t0) / Math.max(t1 - t0, 1e-9));
-  u = 0.5 - 0.5 * Math.cos(Math.PI * u);
-  return (vs[idx] as number) + ((vs[idx + 1] as number) - (vs[idx] as number)) * u;
+  return sum / m;
 }
 
 /** A note as the part plays it: start and length in seconds, pitch (≤ 0 unpitched), velocity 0–1, extras. */
@@ -506,16 +514,9 @@ function planNote(inst: PerfInstrument, picker: Picker, sr: number, a: NoteArgs)
     };
   }
   // ---- sustains: one recorded layer per note, chosen by its mean dynamic
-  const dynAt = (i: number) =>
-    a.dyn
-      ? clip01(curveAt(a.dyn, a.dynT0 + Math.min(i, Math.max(0, n - 1)) / sr) + 0.3 * (a.playV - 0.6))
-      : clip01(a.v);
   let dmean: number;
   if (a.dyn) {
-    let s = 0;
-    const m = Math.max(1, n);
-    for (let i = 0; i < m; i++) s += dynAt(i);
-    dmean = s / m;
+    dmean = meanDynamic(a.dyn, a.dynT0, Math.max(1, n), 0.3 * (a.playV - 0.6), sr);
   } else dmean = clip01(a.v);
   let [lo, , mix] = picker.layerFor(clip01(dmean + a.layerBias));
   const hiLayer = picker.layerFor(clip01(dmean + a.layerBias))[1];
@@ -745,6 +746,9 @@ function extension(e: PerfRow, need: number, sr: number): Extension | null {
 
 const TAPS = 24;
 const PHASES = 512;
+/** Samples of a source a voice reads together, and where it leaves them (one voice plays at a time). */
+const CHUNK = 128;
+const reads = new Float64Array(CHUNK * 2);
 const kernels = new Map<string, Float64Array>();
 
 /** numpy's kaiser window (np.kaiser, an exact Bessel I0 series). */
@@ -922,6 +926,52 @@ export class PlanVoice {
 
   private readonly frame = new Float64Array(2);
 
+  /** The read position, a sample on. */
+  private step(): void {
+    const p = this.plan;
+    if (this.glide) {
+      this.glide.step();
+      this.run += p.ratio * 2 ** (this.glide.s / 12);
+      this.pos = Math.min(p.start + this.run, this.srcL.length - 1);
+    } else if (p.copy) this.pos += 1;
+    else this.pos = p.start + this.i * p.ratio;
+  }
+
+  /**
+   * The source at its next `count` samples (at most CHUNK), both channels side by side from `reads[0]`
+   * on, and the read position moved past them: on SIMD, to read()'s numbers. False, with nothing
+   * moved, where it can't be (an end of the source under the filter, a copy, no SIMD).
+   */
+  private readAhead(count: number): boolean {
+    const k = this.kernel;
+    // (a glide's position is a running sum: nothing here may have to go back over it)
+    if (!k || this.glide) return false;
+    const { start, ratio } = this.plan;
+    const n = this.srcL.length;
+    const first = Math.floor(this.pos) - TAPS + 1;
+    const end = Math.floor(start + (this.i + count - 1) * ratio) + TAPS + 1;
+    const span = end - first;
+    if (first < 0 || end > n || span <= 0 || span * 8 + CHUNK * 16 > SCRATCH) return false;
+    const h = simd();
+    const table = h?.keep(k);
+    if (!h || !table) return false;
+    const { f32, f64 } = h;
+    const at = h.scratch / 8;
+    f64[at] = this.pos;
+    for (let j = 1; j < count; j++) f64[at + j] = start + (this.i + j) * ratio;
+    const out = h.scratch / 4 + CHUNK * 2;
+    const x = out + CHUNK * 2;
+    const L = this.srcL;
+    const R = this.srcR;
+    for (let j = 0; j < span; j++) {
+      f32[x + j * 2] = L[first + j] as number;
+      f32[x + j * 2 + 1] = R[first + j] as number;
+    }
+    h.k.between(x * 4, first, h.scratch, count, table, 2 * TAPS, PHASES, out * 4);
+    for (let j = 0; j < count * 2; j++) reads[j] = f32[out + j] as number;
+    return true;
+  }
+
   /** The note's own gain at sample `i` (its velocity, dynamics, envelope, release), into `g`. */
   private gain(): void {
     const p = this.plan;
@@ -1026,12 +1076,24 @@ export class PlanVoice {
     const p = this.plan;
     const w = p.width;
     const f = this.frame;
+    // the source a chunk at a time where it can be: `ahead` samples of it are in `reads`
+    let ahead = 0;
+    let next = 0;
     for (let o = offset; o < offset + count; o++) {
       if (this.i >= p.length) {
         this.done = true;
         return false;
       }
-      this.read(f);
+      if (next === ahead) {
+        const k = Math.min(CHUNK, offset + count - o, p.length - this.i);
+        ahead = k >= 4 && this.readAhead(k) ? k : 0;
+        next = 0;
+      }
+      if (ahead) {
+        f[0] = reads[next * 2] as number;
+        f[1] = reads[next * 2 + 1] as number;
+        next++;
+      } else this.read(f);
       this.gain();
       const g = this.g;
       let a = Math.fround((f[0] as number) * g);
@@ -1046,12 +1108,7 @@ export class PlanVoice {
       r[o] = (r[o] as number) + Math.fround(b * this.gr * p.stemGain);
       // on through the source
       this.i++;
-      if (this.glide) {
-        this.glide.step();
-        this.run += p.ratio * 2 ** (this.glide.s / 12);
-        this.pos = Math.min(p.start + this.run, this.srcL.length - 1);
-      } else if (p.copy) this.pos += 1;
-      else this.pos = p.start + this.i * p.ratio;
+      this.step();
     }
     if (this.i >= p.length) this.done = true;
     return !this.done;

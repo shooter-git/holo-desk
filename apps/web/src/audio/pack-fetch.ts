@@ -107,6 +107,12 @@ export function forgetCache(name: string): void {
   opened.delete(name);
 }
 
+/** Reads a kept file off this thread (kept-reader.ts; null: none kept, or not read there). */
+let reader: ((cache: string, key: string) => Promise<ArrayBuffer | null>) | null = null;
+export function readKeptWith(read: typeof reader): void {
+  reader = read;
+}
+
 /** Files on their way, by address: two asking for one at once share it. */
 const coming = new Map<string, [(b: ArrayBuffer) => void, (e: unknown) => void][]>();
 
@@ -148,8 +154,10 @@ async function fetchOnce(a: FileAsk, o: FetchOptions): Promise<ArrayBuffer> {
     stores && name && (opened.has(name) || o.create !== false || (await caches.has(name).catch(() => false)))
       ? await openCache(name)
       : null;
-  if (cache) {
+  if (cache && name) {
     // (kept only once checked: what's here is that sha256's)
+    const read = reader ? await reader(name, key).catch(() => null) : null;
+    if (read) return read;
     const hit = await cache.match(key).catch(() => undefined);
     if (hit) return hit.arrayBuffer();
     // another install's of the pack, the same bytes (kept by their sha256): moved over

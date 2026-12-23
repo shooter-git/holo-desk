@@ -8,6 +8,7 @@
  * Melissa O'Neill), src/distributions/distributions.c (the draws) and ziggurat_constants.h (the tables).
  */
 import { sha256 } from '@holo/session';
+import { simd } from './simd.ts';
 import { FI, KI, WI } from './ziggurat.ts';
 
 // ---- 32-bit words ----
@@ -209,6 +210,25 @@ export class Pcg64 {
     return c;
   }
 
+  /** The state and the increment as 32-bit words, lowest first, into `to` at `at`. */
+  put(to: Uint32Array, at: number): void {
+    const { state, inc } = this;
+    for (let i = 0; i < 4; i++) {
+      to[at + i] = (state[2 * i] as number) + (state[2 * i + 1] as number) * 65536;
+      to[at + 4 + i] = (inc[2 * i] as number) + (inc[2 * i + 1] as number) * 65536;
+    }
+  }
+
+  /** The state moved on to the words at `at` (put's; the increment never changes). */
+  move(from: Uint32Array, at: number): void {
+    const { state } = this;
+    for (let i = 0; i < 4; i++) {
+      const w = from[at + i] as number;
+      state[2 * i] = w & 0xffff;
+      state[2 * i + 1] = w >>> 16;
+    }
+  }
+
   /** A generator in the same state, to draw the same numbers again. */
   clone(): Pcg64 {
     const c = Pcg64.blank();
@@ -268,6 +288,11 @@ export class Pcg64 {
 
 const ZIG_R = 3.654152885361009; // numpy: 3.6541528853610087963519472518
 const ZIG_INV_R = 0.2736612373297583; // numpy: 0.27366123732975827203338247596
+
+/** The tables side by side, for the SIMD kernel's own draws. */
+const ZIGGURAT = Float64Array.of(...KI, ...WI, ...FI);
+/** Draws made together at most (they fit the kernel's scratch). */
+const DRAWS = 4096;
 
 /** numpy's Generator over PCG64: the draws a creation's Python makes. */
 export class NumpyRandom {
@@ -362,6 +387,30 @@ export class NumpyRandom {
     }
   }
 
+  /** `out`'s first `count` standard normals, as drawNormal draws them one after another (several times as fast). */
+  drawNormals(out: Float64Array, count: number): void {
+    const h = count >= 16 ? simd() : null;
+    const table = h?.keep(ZIGGURAT);
+    if (!h || !table) {
+      for (let i = 0; i < count; i++) {
+        this.drawNormal();
+        out[i] = this.drawn;
+      }
+      return;
+    }
+    const { f64, u32: words, scratch } = h;
+    this.bits.put(words, scratch / 4);
+    const at = scratch / 8 + 4;
+    for (let done = 0; done < count; ) {
+      const n = Math.min(DRAWS, count - done);
+      h.k.normals(scratch, table, at * 8, n);
+      if (count === n) for (let i = 0; i < n; i++) out[i] = f64[at + i] as number;
+      else out.set(f64.subarray(at, at + n), done);
+      done += n;
+    }
+    this.bits.move(words, scratch / 4);
+  }
+
   standardNormal(): number {
     this.drawNormal();
     return this.drawn;
@@ -374,7 +423,7 @@ export class NumpyRandom {
   /** n standard normals in a row (np.random.Generator.standard_normal(n)). */
   standardNormals(n: number): Float64Array {
     const out = new Float64Array(n);
-    for (let i = 0; i < n; i++) out[i] = this.standardNormal();
+    this.drawNormals(out, n);
     return out;
   }
 

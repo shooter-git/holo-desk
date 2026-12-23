@@ -73,6 +73,8 @@
 //     choice cut off, wrapped onto two lines, or past the dialog, the two not side by side, or the words
 //     under the Bounce as row cut off; or, with FLAC chosen, the stems' size isn't said with how big it
 //     could be;
+//   - the Cycle button's panel (a right-click on it, a phone's sheet) isn't whole: a button's words past its
+//     face or the panel's side, or Learn MIDI control missing;
 //   - the page throws.
 //
 // It starts a studio of its own (a server on a free port, a data folder that's removed after) with a
@@ -517,6 +519,8 @@ function problems() {
       if (top.closest('.preset-key.sharp') && el.closest('.preset-key')) continue;
       // (an open menu is over everything on purpose, a dialog included: Songs' menu of a song)
       if (top.closest('.menu, .menu-backdrop') && !el.closest('.menu')) continue;
+      // (so is a button's own panel, the Cycle's or the metronome's)
+      if (top.closest('.metro-menu') && !el.closest('.metro-menu')) continue;
       // (the splitter under the tracks answers a little past its edge, so the foot of the row that
       // meets it is under that: the tracks scroll it clear, with room to spare past the last of them)
       if (top.closest('.splitter') && el.closest('.track-list')) continue;
@@ -1076,6 +1080,31 @@ function bounceFormatsFit() {
   }
   const file = stems.querySelector('.stem-file');
   if (file && !file.textContent.endsWith('.flac')) out.push(`a stem's file is “${file.textContent}”`);
+  return out;
+}
+
+/**
+ * The Cycle button's panel: its buttons' words inside their faces, and the faces inside the panel. (The
+ * panel is in the transport, whose own buttons are narrow squares: its buttons aren't to take their width.)
+ */
+function cyclePanelFits() {
+  const panel = document.querySelector('.metro-menu');
+  if (!panel) return ['the panel isn’t open'];
+  const box = panel.getBoundingClientRect();
+  const out = [];
+  const buttons = [...panel.querySelectorAll('button')];
+  if (!buttons.some((b) => b.textContent.trim() === 'Learn MIDI control')) out.push('there’s no Learn MIDI control');
+  for (const b of buttons) {
+    const what = b.textContent.trim().slice(0, 24);
+    const r = b.getBoundingClientRect();
+    // (measured from the words themselves: centred ones run out of both sides, and a scroll width counts one)
+    const range = document.createRange();
+    range.selectNodeContents(b);
+    const t = range.getBoundingClientRect();
+    if (t.left < r.left - 1 || t.right > r.right + 1)
+      out.push(`“${what}” runs out of its button (${Math.round(t.width)} px in ${Math.round(r.width)})`);
+    if (r.left < box.left - 1 || r.right > box.right + 1) out.push(`“${what}” runs past the panel`);
+  }
   return out;
 }
 
@@ -1914,6 +1943,7 @@ const BAR_FITS = () => {
 const CHECKS = {
   linkedFits,
   bounceFormatsFit,
+  cyclePanelFits,
   transposeFits,
   matchFits,
   runsFit,
@@ -3497,6 +3527,19 @@ function views(page, layout, finger) {
       else await page.keyboard.press('x');
     },
   ];
+  // the Cycle button's panel (a right-click, or a finger held): the loop, where Play starts, MIDI learn
+  const cyclePanel = [
+    'The Cycle button’s panel',
+    async () => {
+      await page.locator('.transport .btn.cycle').click({ button: 'right' });
+      await page.locator('.metro-menu').waitFor();
+    },
+    async () => {
+      await page.keyboard.press('Escape');
+      await page.locator('.metro-menu').waitFor({ state: 'detached' });
+    },
+    ['cyclePanelFits'],
+  ];
   // a track's menu down to Duplicate and Save as a sound (it grew: a short screen scrolls it)
   const duplicateMenu = [
     'A track’s menu, Duplicate and Save as a sound',
@@ -3630,6 +3673,7 @@ function views(page, layout, finger) {
     trackMenu,
     duplicateMenu,
     learnMenu,
+    cyclePanel,
     pluginMenu,
     yourSounds,
     matchDialog,

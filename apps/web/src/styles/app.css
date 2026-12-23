@@ -646,13 +646,14 @@ a.btn {
   gap: 4px;
 }
 
-.transport .btn {
+/* (its own buttons only: the Cycle button's panel is in here too, with buttons as wide as it) */
+.transport > .btn {
   width: 34px;
   padding: 0;
 }
 
 @media (pointer: coarse) {
-  .transport .btn {
+  .transport > .btn {
     width: 40px;
   }
 }
@@ -1127,7 +1128,7 @@ a.btn {
   }
 }
 @media (max-width: 800px) and (pointer: coarse) {
-  .app:not(.phone) .control-bar .transport .btn {
+  .app:not(.phone) .control-bar .transport > .btn {
     width: 36px;
   }
 }
@@ -1145,7 +1146,7 @@ a.btn {
 }
 /* (a small tablet held upright: the transport's buttons as wide as the bar's others, the display's cells closer) */
 @media (max-width: 760px) and (pointer: coarse) {
-  .app:not(.phone) .control-bar .transport .btn {
+  .app:not(.phone) .control-bar .transport > .btn {
     width: 34px;
   }
   .app:not(.phone) .control-bar .lcd > div,
@@ -8609,7 +8610,7 @@ html[data-layout="phone-landscape"] .tray {
   .phone-portrait .phone-transport .transport {
     gap: 3px;
   }
-  .phone-portrait .phone-transport .transport .btn {
+  .phone-portrait .phone-transport .transport > .btn {
     width: 35px;
   }
   .phone-portrait .phone-transport .lcd > div,
@@ -8625,7 +8626,7 @@ html[data-layout="phone-landscape"] .tray {
   .phone-portrait .phone-transport .transport {
     gap: 2px;
   }
-  .phone-portrait .phone-transport .transport .btn {
+  .phone-portrait .phone-transport .transport > .btn {
     width: 32px;
   }
   .phone-portrait .phone-transport .lcd > div,

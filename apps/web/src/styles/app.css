@@ -3791,6 +3791,22 @@ button.list-item {
   flex: none;
   margin-left: 0;
 }
+/* its length, in a column of its own left of the date: with a mouse and the room, else it's in its ⋯ */
+.song-row > .length {
+  display: none;
+}
+@media (pointer: fine) and (min-width: 600px) {
+  .song-row > .meta {
+    min-width: 54px;
+    text-align: right;
+  }
+  .song-row > .length {
+    display: block;
+    min-width: 38px;
+    color: var(--text-2);
+    font-variant-numeric: tabular-nums;
+  }
+}
 .song-row .song-more {
   flex: none;
   margin-right: -6px;
@@ -5030,6 +5046,9 @@ button.list-item {
   color: var(--text-3);
   font-size: 10.5px;
   line-height: 1.4;
+}
+.menu .note:has(+ .note) {
+  padding-bottom: 0;
 }
 
 .menu .heading {
@@ -10424,6 +10443,16 @@ html[data-layout^="phone"] .view-item kbd {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* its length and size, beside "Open now" */
+.song-open-text .label-more {
+  margin-left: 5px;
+  color: var(--text-2);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  text-transform: none;
 }
 
 .song-open-text > .strong {

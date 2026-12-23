@@ -651,7 +651,9 @@ packs each song names are kept beside it (`song_packs` in `db.ts`: found in its 
 saved, `packsInText`, and in the background for songs saved before, a couple of megabytes of them a
 turn, each turn one transaction), so the songs here that name a pack are looked up (`Store.namesPack`),
 none read whole; one not kept yet is looked through as text, a few megabytes at a time, the server
-answering between them, and nothing is worked out as it's asked. The packs are moved in just before the song is saved (a rename
+answering between them, and nothing is worked out as it's asked. (A song's length as it plays and its
+tracks are kept the same way, in `song_stats`, for Songs to say; the size it says is of the song's own
+folder of audio, `SongSizes` in `song-stats.ts`, looked at again only when that folder changes.) The packs are moved in just before the song is saved (a rename
 Windows refuses for a moment tried again), and taken back (a new pack removed, one added to put back as
 it was) if it isn't; the library then reads its
 packs again (never a folder whose name starts with a dot), and the studio asks for its list, and

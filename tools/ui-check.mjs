@@ -3634,13 +3634,15 @@ function views(page, layout, finger) {
     yourSounds,
     matchDialog,
     ['Songs', () => press(control(page, 'Songs')), () => page.keyboard.press('Escape')],
-    // a song's ⋯ menu: Rename, Artist and album, Move to the bin, its dates
+    // a song's ⋯ menu: Rename, Artist and album, Move to the bin, its length and tracks, its dates
     [
       'Songs, a song’s menu',
       async () => {
         await press(control(page, 'Songs'));
         await press(page.locator('.dialog.songs .song-more').first());
         await page.locator('.menu .item.danger').waitFor();
+        if (!(await page.locator('.menu .note').first().textContent())?.includes('track'))
+          throw new Error('a song’s menu doesn’t say its length and tracks');
       },
       async () => {
         await page.keyboard.press('Escape');

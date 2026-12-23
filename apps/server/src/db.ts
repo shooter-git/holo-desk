@@ -9,6 +9,7 @@ import { backup, DatabaseSync } from 'node:sqlite';
 import { freeName, type NewPreset, type Preset } from '@holo/agent/edits';
 import { newId, type Project, parseProject } from '@holo/session';
 import { namesInText, packsInText } from './pack-refs.ts';
+import { type SongStats, songStats, storedStats } from './song-stats.ts';
 
 export interface ProjectRow {
   id: string;
@@ -27,6 +28,9 @@ export interface ProjectRow {
   /** The id of the creation it belongs to, when it knows it (two creations of one name never mix). */
   creationId?: string | null;
 }
+
+/** A song as the list has it: its row, and its length and tracks (null: not worked out yet, or none). */
+export type ListedSong = ProjectRow & SongStats;
 
 /** A song's artist and album as they change: a value sets it, null clears it, left out keeps it. */
 export interface SongDetails {
@@ -105,6 +109,10 @@ export class Store {
     this.db.exec(
       'CREATE TABLE IF NOT EXISTS song_packs (id TEXT PRIMARY KEY, modified TEXT NOT NULL, packs TEXT NOT NULL)',
     );
+    // each song's length and tracks, as it was last saved, kept the same way: the list never reads a song
+    this.db.exec(
+      'CREATE TABLE IF NOT EXISTS song_stats (id TEXT PRIMARY KEY, modified TEXT NOT NULL, seconds REAL, tracks INTEGER)',
+    );
     // your own presets: effects', instruments' sounds, chains and tracks as sounds (agent edits/presets.ts),
     // kept here so every song and every device has them, and copied with holo.db before every update
     this.db.exec(
@@ -162,12 +170,15 @@ export class Store {
     return Number(this.db.prepare('DELETE FROM presets WHERE id = ?').run(id).changes) > 0;
   }
 
-  list(): ProjectRow[] {
+  list(): ListedSong[] {
     return this.db
       .prepare(
-        'SELECT id, title, revision, created, modified, creation, piece, artist, album, creation_id AS creationId FROM projects WHERE deleted = 0 ORDER BY modified DESC',
+        `SELECT p.id, p.title, p.revision, p.created, p.modified, p.creation, p.piece, p.artist, p.album,
+           p.creation_id AS creationId, s.seconds, s.tracks
+         FROM projects p LEFT JOIN song_stats s ON s.id = p.id AND s.modified = p.modified
+         WHERE p.deleted = 0 ORDER BY p.modified DESC`,
       )
-      .all() as unknown as ProjectRow[];
+      .all() as unknown as ListedSong[];
   }
 
   get(id: string): Project | null {
@@ -226,15 +237,34 @@ export class Store {
    * transaction: how many were. In the background from start, a little at a time.
    */
   indexPacks(bytes = Number.POSITIVE_INFINITY): number {
+    const keep = this.db.prepare('INSERT OR REPLACE INTO song_packs (id, modified, packs) VALUES (?, ?, ?)');
+    return this.index('song_packs', bytes, (id, modified, doc) => keep.run(id, modified, packsNamed(doc)));
+  }
+
+  /** Songs' lengths and tracks, worked out the same way for those not kept as they were last saved: how many were. */
+  indexStats(bytes = Number.POSITIVE_INFINITY): number {
+    return this.index('song_stats', bytes, (id, modified, doc) => this.keepStats(id, modified, storedStats(doc)));
+  }
+
+  private keepStats(id: string, modified: string, stats: SongStats): void {
+    this.db
+      .prepare('INSERT OR REPLACE INTO song_stats (id, modified, seconds, tracks) VALUES (?, ?, ?, ?)')
+      .run(id, modified, stats.seconds, stats.tracks);
+  }
+
+  private index(
+    table: 'song_packs' | 'song_stats',
+    bytes: number,
+    keep: (id: string, modified: string, doc: string) => void,
+  ): number {
     const stale = this.db
       .prepare(
         `SELECT p.id AS id, p.modified AS modified, octet_length(p.doc) AS bytes FROM projects p
-         LEFT JOIN song_packs s ON s.id = p.id WHERE s.modified IS NOT p.modified ORDER BY p.rowid`,
+         LEFT JOIN ${table} s ON s.id = p.id WHERE s.modified IS NOT p.modified ORDER BY p.rowid`,
       )
       .all() as { id: string; modified: string; bytes: number }[];
     if (!stale.length) return 0;
     const one = this.db.prepare('SELECT doc FROM projects WHERE id = ? AND modified = ?');
-    const keep = this.db.prepare('INSERT OR REPLACE INTO song_packs (id, modified, packs) VALUES (?, ?, ?)');
     let done = 0;
     let read = 0;
     this.db.exec('BEGIN');
@@ -244,7 +274,7 @@ export class Store {
         read += row.bytes;
         done++;
         const found = one.get(row.id, row.modified) as { doc: string } | undefined;
-        if (found) keep.run(row.id, row.modified, packsNamed(found.doc));
+        if (found) keep(row.id, row.modified, found.doc);
       }
       this.db.exec('COMMIT');
     } catch (err) {
@@ -336,6 +366,7 @@ export class Store {
     this.db
       .prepare('INSERT OR REPLACE INTO song_packs (id, modified, packs) VALUES (?, ?, ?)')
       .run(saved.id, saved.modified, packsNamed(doc));
+    this.keepStats(saved.id, saved.modified, songStats(saved));
     this.snapshot(saved, doc, author);
     return saved;
   }

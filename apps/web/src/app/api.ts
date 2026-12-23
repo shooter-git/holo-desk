@@ -17,6 +17,11 @@ export interface ProjectRow {
   album: string | null;
   /** The id of the creation it belongs to, when it knows it (two creations of one name never mix). */
   creationId?: string | null;
+  /** How long it plays (seconds) and its tracks: null while the host hasn't worked them out, or for an empty song's length. */
+  seconds?: number | null;
+  tracks?: number | null;
+  /** Its own files on the host (recordings, imported audio, frozen tracks), in bytes. */
+  bytes?: number;
 }
 
 export interface CreationPiece {

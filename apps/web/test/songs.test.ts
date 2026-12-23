@@ -11,7 +11,7 @@ import {
   songDetailNames,
   songPlace,
 } from '../src/app/songs.ts';
-import { newSongPlaces } from '../src/ui/Songs.tsx';
+import { newSongPlaces, songStats } from '../src/ui/Songs.tsx';
 
 const row = (
   id: string,
@@ -49,6 +49,18 @@ const creation = (name: string, title: string, pieces: Creation['pieces'], e: Cr
   canRender: true,
   engine: e,
   pieces,
+});
+
+describe("a song's length, tracks and size", () => {
+  it('says what is known, in order, and leaves out what isn’t or there’s none of', () => {
+    expect(songStats({ seconds: 346.6, tracks: 31, bytes: 864_200_000 })).toBe('5:47 · 31 tracks · 864 MB');
+    expect(songStats({ seconds: 3725, tracks: 1, bytes: 0 })).toBe('62:05 · 1 track');
+    expect(songStats({ seconds: null, tracks: 2, bytes: 0 })).toBe('2 tracks');
+    expect(songStats({ seconds: 252, tracks: 9, bytes: 1_300_000_000 }, ['length', 'size'])).toBe('4:12 · 1.3 GB');
+    // an empty song, or a host that hasn't said
+    expect(songStats({ seconds: null, tracks: 0, bytes: 0 })).toBe('');
+    expect(songStats({})).toBe('');
+  });
 });
 
 describe('the Songs dialog', () => {

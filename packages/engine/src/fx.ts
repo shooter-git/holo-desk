@@ -91,6 +91,11 @@ export interface Effect {
   settle?(): void;
   process(l: Float32Array, r: Float32Array, n: number): void;
   reset(): void;
+  /**
+   * It has gone from its strip, or its strip from the song: what it holds outside the collector's
+   * reach (a convolver's memory) goes back.
+   */
+  letGo?(): void;
   /** Gain reduction now, in dB (≤ 0), for meters. */
   gr: number;
   /** Frames the plugin delays its sound by (a look-ahead); the mixer delays every other path to match. */

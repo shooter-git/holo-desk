@@ -253,10 +253,7 @@ export class PrecisionEq implements Effect {
     const N = linearSize(this.host.sr, this.resolution);
     if (N !== this.firSize) {
       this.firSize = N;
-      this.conv = null;
-      this.next = null;
-      this.build = null;
-      this.builtFor = '';
+      this.letGo();
     }
     if (this.held[0].length !== N / 2) {
       this.held = [new Float32Array(N / 2), new Float32Array(N / 2)];
@@ -390,6 +387,7 @@ export class PrecisionEq implements Effect {
           wetL[i] = (wetL[i] as number) * (1 - t) + (this.oldL[i] as number) * t;
           wetR[i] = (wetR[i] as number) * (1 - t) + (this.oldR[i] as number) * t;
         }
+        conv?.free();
         this.conv = this.next;
         this.next = null;
       }
@@ -552,6 +550,16 @@ export class PrecisionEq implements Effect {
       scope[PRECISION_PRE + p] = dbPre > was0 ? dbPre : was0 + (dbPre - was0) * 0.35;
       scope[PRECISION_POST + p] = dbPost > was1 ? dbPost : was1 + (dbPost - was1) * 0.35;
     }
+  }
+
+  /** Its linear-phase filters go, their memory with them (made again should it play on). */
+  letGo(): void {
+    this.conv?.free();
+    this.next?.free();
+    this.conv = null;
+    this.next = null;
+    this.build = null;
+    this.builtFor = '';
   }
 
   reset(): void {

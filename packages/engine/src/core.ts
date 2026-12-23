@@ -948,6 +948,11 @@ class Strip {
     return this.near ? this.postR : this.r;
   }
 
+  /** It has left the song: what its plugins hold goes back. */
+  letGo(): void {
+    for (const ins of this.inserts) ins.effect.letGo?.();
+  }
+
   clear(n: number): void {
     this.l.fill(0, 0, n);
     this.r.fill(0, 0, n);
@@ -995,6 +1000,7 @@ function reconcile(old: Insert[], specs: PluginSpec[], host: Host, self: string)
     }
     out.push(ins);
   }
+  for (const ins of old) if (!out.includes(ins)) ins.effect.letGo?.();
   return out;
 }
 
@@ -1801,8 +1807,10 @@ export class EngineCore implements Host {
     }
     // tracks that left: silence them
     for (const [num, node] of this.tracks) if (!next.has(num)) for (const i of node.instruments) i?.allNotesOff(true);
+    for (const node of this.tracks.values()) if (!order.includes(node)) node.letGo();
     this.tracks = next;
     this.trackOrder = order;
+    const buses = this.buses;
     this.buses = g.buses.map((spec) => {
       const strip = this.busById.get(spec.id) ?? new Strip(this.sr);
       this.dormant = !this.mayPlay(spec.num);
@@ -1811,6 +1819,7 @@ export class EngineCore implements Host {
       strip.audible = true;
       return strip;
     });
+    for (const b of buses) if (!this.buses.includes(b)) b.letGo();
     this.busById = new Map(this.buses.map((b) => [b.id, b]));
     this.master.apply(g.master, this);
     this.mixStrips = [...this.trackOrder, ...this.buses];

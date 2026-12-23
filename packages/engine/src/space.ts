@@ -112,7 +112,7 @@ export class SpaceDesigner {
     const key = want?.key ?? '';
     if (key !== this.key) {
       this.key = key;
-      this.conv = null;
+      this.letGo();
       this.refresh();
     }
     this.wet = dbToGain(v('wet'));
@@ -195,8 +195,14 @@ export class SpaceDesigner {
     }
   }
 
-  reset(): void {
+  /** Its convolver goes, its memory with it. */
+  letGo(): void {
+    this.conv?.free();
     this.conv = null;
+  }
+
+  reset(): void {
+    this.letGo();
     this.preL.fill(0);
     this.preR.fill(0);
     this.refresh();

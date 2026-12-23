@@ -375,7 +375,9 @@ export class Shimmer implements Effect {
     const keys = pluginImpulses('shimmer', p, settings, this.host.sr).map((x) => x.key);
     if (keys.join('|') !== this.keys.join('|')) {
       // generations that keep their space keep ringing
-      this.convs = keys.map((k, i) => (this.keys[i] === k ? (this.convs[i] ?? null) : null));
+      const had = this.convs;
+      this.convs = keys.map((k, i) => (this.keys[i] === k ? (had[i] ?? null) : null));
+      for (const c of had) if (c && !this.convs.includes(c)) c.free();
       this.keys = keys;
       this.refresh();
     }
@@ -549,8 +551,14 @@ export class Shimmer implements Effect {
     this.dryPos = (this.dryPos + n) & mask;
   }
 
-  reset(): void {
+  /** Its convolvers go, their memory with them. */
+  letGo(): void {
+    for (const c of this.convs) c?.free();
     this.convs = this.keys.map(() => null);
+  }
+
+  reset(): void {
+    this.letGo();
     for (const o of [...this.octL, ...this.octR]) o.reset();
     for (const f of [...this.genLp, ...this.genHp, this.lowcut]) f.reset();
     this.accL.fill(0);

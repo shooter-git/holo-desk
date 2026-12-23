@@ -78,6 +78,15 @@ export const TERMINAL_WORDS: PlanWords = {
 
 const opt = (v: unknown) => v === undefined || v === null;
 
+/** A song as it is now: the studio with it open saves first (as for the agent's measurements). */
+export async function songNow({ live, store }: Pick<JobRouteKit, 'live' | 'store'>, id: string): Promise<Project> {
+  const studio = live.editor(id);
+  if (studio) await live.request(studio, { type: 'agent-flush' }, FLUSH_MS);
+  const song = store.get(id);
+  if (!song) throw new Refusal(404, 'No such project');
+  return song;
+}
+
 /** WAV (RIFF or RF64), FLAC or AIFF, by its first bytes. */
 function recordingExt(head: Buffer): string | null {
   const tag = head.subarray(0, 4).toString('latin1');
@@ -141,15 +150,6 @@ export default function terminalMeasureRoutes(
     const id = (req.params as { id?: string }).id ?? '';
     if (!store.get(id)) throw new Refusal(404, 'No such project');
     return id;
-  };
-
-  /** The song as it is now: the studio with it open saves first (as for the agent's measurements). */
-  const songNow = async (id: string): Promise<Project> => {
-    const studio = live.editor(id);
-    if (studio) await live.request(studio, { type: 'agent-flush' }, FLUSH_MS);
-    const song = store.get(id);
-    if (!song) throw new Refusal(404, 'No such project');
-    return song;
   };
 
   /** A recording sent to measure, by its id: its file here and its name. */
@@ -240,7 +240,7 @@ export default function terminalMeasureRoutes(
         return { done: true, task: 'meters', result: metersOf(answer) };
       }
       const arrived = Date.now();
-      const song = await songNow(project);
+      const song = await songNow({ live, store }, project);
       const { file, ...rest } = b;
       const planned = planMeasure(
         { dataDir, runner, recording: (id) => recording(project, id), words: TERMINAL_WORDS },

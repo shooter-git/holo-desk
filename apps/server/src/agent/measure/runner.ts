@@ -83,6 +83,8 @@ interface Task {
   stage: string;
   started: number | null;
   estimate: number;
+  /** The song's pace as it was asked: its estimate has it in. */
+  pace: number;
   result?: MeasureResult;
   error?: string;
   waiters: Set<() => void>;
@@ -171,6 +173,7 @@ export class MeasureRunner {
         stage: 'Waiting for another measurement to finish',
         started: null,
         estimate: Math.max(1, m.estimate),
+        pace: this.pace.get(m.project) ?? 1,
         waiters: new Set(),
         watchers: new Set(),
       };
@@ -376,7 +379,8 @@ export class MeasureRunner {
       while (this.cache.size > this.cacheSize) this.cache.delete(this.cache.keys().next().value as string);
       if (name === 'render' && task.started) {
         const took = (Date.now() - task.started) / 1000;
-        if (took > 5) this.pace.set(task.project, Math.max(0.2, Math.min(5, took / task.estimate)));
+        // (against the estimate as it was before the pace it had: that one was scaled already)
+        if (took > 5) this.pace.set(task.project, Math.max(0.2, Math.min(5, (task.pace * took) / task.estimate)));
       }
     } else {
       task.state = 'failed';

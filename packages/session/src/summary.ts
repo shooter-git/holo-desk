@@ -232,6 +232,13 @@ export function describeProject(project: Project): string {
       );
     }
   }
+  const out = project.master;
+  const fx = out.inserts.map((p) => `${pluginDef(p.type)?.name ?? p.type}${p.bypass ? ' (off)' : ''}`);
+  const fader = [db(out.volume), out.pan && `pan ${Math.round(out.pan * 64)}`, out.mute && 'muted'].filter(Boolean);
+  lines.push(
+    `Stereo Out (the master): ${fader.join(', ')}${fx.length ? `; ${fx.join(' → ')}` : ''}` +
+      (out.automation?.length ? `; automation: ${out.automation.map((a) => a.param).join(', ')}` : ''),
+  );
   return lines.join('\n');
 }
 

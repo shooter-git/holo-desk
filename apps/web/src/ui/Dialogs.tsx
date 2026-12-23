@@ -61,6 +61,7 @@ import { useFocusInside } from './focus-inside.ts';
 import { useFrame } from './frame.ts';
 import { HeavySongDialog } from './HeavySong.tsx';
 import { PluginsSettings, useHosted } from './HostedPlugin.tsx';
+import { LevelsSheet } from './Levels.tsx';
 import { LinkedMusic } from './LinkedMusic.tsx';
 import { LookPicker } from './LookPicker.tsx';
 import { MatchRecordingDialog } from './MatchRecording.tsx';
@@ -165,8 +166,15 @@ function ProjectsDialog() {
   const current = useApp((s) => s.project);
   const [rows, setRows] = useState<ProjectRow[] | null>(null);
   const [creations, setCreations] = useState<Creation[]>([]);
-  // the sheet over the songs: the open song's Export, New (a new song, an import), or a song's Comments
-  const [sheet, setSheet] = useState<'export' | 'new' | { comments: { id: string; title: string } } | null>(null);
+  // the sheet over the songs: the open song's Export, New (a new song, an import), a song's Comments, or
+  // the levels of songs that belong together
+  const [sheet, setSheet] = useState<
+    | 'export'
+    | 'new'
+    | { comments: { id: string; title: string } }
+    | { levels: { title: string; songs: { id: string; title: string }[] } }
+    | null
+  >(null);
   const [bounces, setBounces] = useSongBounces(current?.id ?? null);
   const load = () => {
     void api
@@ -200,6 +208,13 @@ function ProjectsDialog() {
       overlay={
         sheet === 'export' && current ? (
           <ExportSheet title={current.title} bounces={bounces} setBounces={setBounces} when={when} onClose={close} />
+        ) : typeof sheet === 'object' && sheet && 'levels' in sheet ? (
+          <LevelsSheet
+            title={sheet.levels.title}
+            songs={sheet.levels.songs}
+            current={current?.id ?? null}
+            onClose={close}
+          />
         ) : typeof sheet === 'object' && sheet ? (
           <SongCommentsSheet song={sheet.comments} onClose={close} />
         ) : sheet === 'new' ? (
@@ -245,6 +260,7 @@ function ProjectsDialog() {
         reload={load}
         onExport={() => setSheet('export')}
         onComments={(song) => setSheet({ comments: song })}
+        onLevels={(title, songs) => setSheet({ levels: { title, songs } })}
       />
     </Dialog>
   );

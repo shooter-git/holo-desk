@@ -50,6 +50,8 @@ export type MeasureWhat = (typeof MEASURE_WHAT)[number];
 
 /** A render estimated to take longer than this (s) is refused, with what to do instead. */
 export const MAX_RENDER_S = 600;
+/** A song's levels are measured in the background, no call waiting on them: a longer render is let through (s). */
+export const MAX_LEVELS_S = 3600;
 /** How many seconds of play the studio's meters cover unless asked (it waits for them, up to 30). */
 export const METERS_S = 8;
 export const METERS_MAX_S = 30;
@@ -237,6 +239,25 @@ export function stillLine(now: Extract<MeasureAnswer, { done: false }>, label: s
   const left =
     now.eta === null ? '' : now.eta < 90 ? `, about ${now.eta} s left` : `, about ${Math.round(now.eta / 60)} min left`;
   return `Still measuring ${label}: ${Math.round(now.progress * 100)}% done${left}`;
+}
+
+/** A whole song's loudness planned (levels.ts): as it plays and as its bounces are, in one render. */
+export function planLevels(ctx: Pick<PlanContext, 'dataDir' | 'runner'>, song: Project): Planned {
+  const seconds = renderSeconds(song);
+  const estimate = ctx.runner.paced(song.id, 3 + seconds * mixWeight(song) + (song.finish ? seconds * 0.1 : 0));
+  if (estimate > MAX_LEVELS_S)
+    throw new Refusal(
+      422,
+      `Rendering it would take about ${plural(Math.round(estimate / 60), 'minute')} here`,
+      'too-long',
+    );
+  return {
+    lane: 'render',
+    key: `levels:${song.id}@${song.revision}`,
+    label: `${song.title}'s levels`,
+    estimate,
+    input: { kind: 'levels', dataDir: ctx.dataDir, project: song },
+  };
 }
 
 /** One measurement (anything but the studio's meters) planned for a song as it is now. */

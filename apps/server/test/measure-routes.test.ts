@@ -1,4 +1,5 @@
-import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { encodeWav } from '@holo/engine';
 import { encodeFlac } from '@holo/music/flac-encode';
@@ -9,6 +10,7 @@ import type { JobRouteKit } from '../src/agent/job-routes/index.ts';
 import { type AgentJob, AWAY, Refusal } from '../src/agent/jobs.ts';
 import measureRoutes from '../src/agent/measure/routes.ts';
 import { MeasureRunner } from '../src/agent/measure/runner.ts';
+import { Store } from '../src/db.ts';
 import { GONE, NO_ANSWER } from '../src/live.ts';
 import { agentWorld, auth } from './agent-fakes.ts';
 import { BAR, FakeChild, SR, takeWorld, tone } from './measure-fakes.ts';
@@ -90,6 +92,92 @@ function served(o: KitOptions = {}) {
   };
   return { app, song, vocals, keys: song.tracks[0] as Track, dataDir, job, ends, lines, asked, post, close };
 }
+
+describe('the user’s other songs, through the job’s routes', () => {
+  it('are listed, read and measured, and changed only by a request of their own, handed on once', async () => {
+    const s = served();
+    const dir = mkdtempSync(join(tmpdir(), 'holo-others-'));
+    made.push(dir);
+    const store = new Store(dir);
+    const { vocals } = s;
+    const app = Fastify();
+    const other = { ...structuredClone(s.song), id: 'prj_other', title: 'Other' };
+    store.save(structuredClone(s.song), null, 'test');
+    store.save(other, null, 'test');
+    let job = { view: { id: JOB, project: s.song.id, state: 'running', device: 'dev_1' } };
+    const requested: unknown[] = [];
+    const closing: (() => void)[] = [];
+    const kit = {
+      app,
+      J: '/api/agent/jobs/:job',
+      forJob:
+        (handler: (req: unknown, reply: unknown, job: unknown) => unknown) =>
+        async (req: unknown, reply: { code(n: number): { send(b: unknown): unknown } }) => {
+          try {
+            return await handler(req, reply, job);
+          } catch (err) {
+            if (err instanceof Refusal) return reply.code(err.status).send({ error: err.message });
+            throw err;
+          }
+        },
+      jobs: {
+        onJobEnd: () => {},
+        progress: () => {},
+        about: () => [],
+        mayRead: () => true,
+        request: async (_device: string, r: unknown) => {
+          requested.push(r);
+          return 'agj_00000000000b';
+        },
+      },
+      live: { editor: () => null, flush: async () => {} },
+      attachments: { get: () => null, file: () => null },
+      store,
+      dataDir: s.dataDir,
+      onClose: (fn: () => void) => closing.push(fn),
+    } as unknown as JobRouteKit;
+    measureRoutes(kit);
+    const at = `/api/agent/jobs/${JOB}`;
+    const post = (url: string, payload: Record<string, unknown>) =>
+      app.inject({ method: 'POST', url: at + url, payload });
+    try {
+      const { songs } = (await app.inject(`${at}/songs`)).json();
+      expect(songs.map((r: { id: string; here?: boolean }) => [r.id, !!r.here]).sort()).toEqual(
+        [
+          [s.song.id, true],
+          ['prj_other', false],
+        ].sort(),
+      );
+      expect((await app.inject(`${at}/songs/prj_other/song`)).json()).toMatchObject({ title: 'Other' });
+      expect((await app.inject(`${at}/songs/prj_other/describe`)).json().text).toContain('Other');
+      expect((await app.inject(`${at}/songs/prj_nope/song`)).statusCode).toBe(404);
+      const take = await post('/songs/prj_other/measure', { what: 'take', track: vocals.id });
+      expect(take.json(), take.body).toMatchObject({ done: true, result: { kind: 'take', name: 'Vocals' } });
+      expect((await post('/songs/prj_other/measure', { what: 'meters' })).statusCode).toBe(409);
+      expect((await app.inject(`${at}/levels?songs=prj_other`)).json().rows).toMatchObject([
+        { id: 'prj_other', title: 'Other', levels: null, state: null },
+      ]);
+      expect((await app.inject(`${at}/levels?songs=../x`)).statusCode).toBe(400);
+      // a change there: its own request
+      expect((await post('/songs/prj_other/request', { request: 'bass down' })).json()).toEqual({
+        project: 'prj_other',
+        title: 'Other',
+        job: 'agj_00000000000b',
+      });
+      expect(requested).toMatchObject([{ project: 'prj_other', text: 'bass down' }]);
+      expect((await post(`/songs/${s.song.id}/request`, { request: 'x' })).statusCode).toBe(400);
+      expect((await post('/songs/prj_other/request', { request: ' ' })).statusCode).toBe(400);
+      // the request handed on can't hand on again
+      job = { view: { ...job.view, id: 'agj_00000000000b', project: 'prj_other' } };
+      expect((await post(`/songs/${s.song.id}/request`, { request: 'back' })).statusCode).toBe(409);
+      expect(requested).toHaveLength(1);
+    } finally {
+      for (const fn of closing) fn();
+      await app.close();
+      await s.close();
+    }
+  });
+});
 
 describe('measuring through the job’s routes', () => {
   it('measures a take, checking what it’s asked', async () => {

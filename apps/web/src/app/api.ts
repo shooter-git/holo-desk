@@ -175,7 +175,37 @@ export interface Imported {
   fuller: string | null;
 }
 
+/** One reading of a song's level: integrated loudness and its loudest 3 s (LUFS), range (LU), true peak (dBTP). */
+export interface Level {
+  lufs: number | null;
+  loudest: number | null;
+  range: number | null;
+  peak: number | null;
+}
+
+/** A song's levels, as the host last measured them (Songs › Levels). */
+export interface LevelRow {
+  id: string;
+  title: string;
+  /** Its finish now: what its bounces aim for. */
+  finish: { lufs: number; ceiling: number } | null;
+  /** As it plays in the studio, and as its bounces are (null: no finish, so as it plays). */
+  levels: { measured: string; seconds: number; played: Level; bounced: Level | null; silent: string[] } | null;
+  /** Changed since it was measured. */
+  stale: boolean;
+  state: 'waiting' | 'measuring' | null;
+  progress?: number;
+  eta?: number | null;
+  error?: string;
+}
+
 export const api = {
+  /** Songs' levels, as last measured. */
+  levels: (songs: readonly string[]) => call<{ rows: LevelRow[] }>(`/api/levels?songs=${songs.join(',')}`),
+  /** Measure those never measured or changed since (`again`: all of them), in the background on the host. */
+  measureLevels: (songs: readonly string[], again = false) =>
+    call<{ rows: LevelRow[] }>('/api/levels', { method: 'POST', body: JSON.stringify({ songs, again }) }),
+  stopLevels: () => call<{ ok: boolean }>('/api/levels', { method: 'DELETE' }),
   /** Settings › Other devices: HO[LO] on the tailnet, as the runner on the host last said (host-devices.ts). */
   hostDevices: () => call<HostDevices>('/api/host/devices', undefined, IDLE_MS),
   /** Turn HO[LO] on or off on the tailnet, or stop waiting on Tailscale's link (from this computer only). */

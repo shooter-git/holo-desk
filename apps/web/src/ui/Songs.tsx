@@ -18,6 +18,7 @@ import {
   FileMusic,
   FileText,
   FolderOpen,
+  Gauge,
   History,
   MessageSquareText,
   Mic,
@@ -56,6 +57,7 @@ import { type ListedBounce, songBounces } from '../app/host-bounce.ts';
 import {
   engineBadge,
   groupCount,
+  groupRows,
   groupSongs,
   isFolded,
   type SongGroup,
@@ -145,6 +147,7 @@ export function SongGroups({
   reload,
   onExport,
   onComments,
+  onLevels,
 }: {
   rows: ProjectRow[] | null;
   creations: Creation[];
@@ -157,6 +160,8 @@ export function SongGroups({
   onExport: () => void;
   /** A song's Comments was picked. */
   onComments: (song: { id: string; title: string }) => void;
+  /** A group's or an album's Levels was pressed. */
+  onLevels: (title: string, songs: { id: string; title: string }[]) => void;
 }) {
   const songComment = useApp((s) => s.project?.notes ?? '');
   // what the search has so far
@@ -420,6 +425,24 @@ export function SongGroups({
       </div>
     );
   };
+  /** Levels, for songs that belong together: two or more (one has nothing to be set against). */
+  const levelsButton = (title: string, songs: readonly ProjectRow[]) =>
+    songs.length > 1 && (
+      <button
+        type="button"
+        className="btn ghost song-levels"
+        title={`How loud the songs of ${title} are next to each other`}
+        aria-label={`Levels of ${title}`}
+        onClick={() =>
+          onLevels(
+            title,
+            songs.map((s) => ({ id: s.id, title: s.title })),
+          )
+        }
+      >
+        <Gauge size={13} /> Levels
+      </button>
+    );
   /** A piece in an experience's folder, not yet open in the studio: pressed, it opens. */
   const pieceRow = (g: SongGroup, p: CreationPiece, place?: string) => (
     <button
@@ -460,12 +483,15 @@ export function SongGroups({
               : '';
     return (
       <section className="song-group" aria-label={g.title}>
-        <button type="button" className="song-group-head" aria-expanded={!folded} onClick={() => fold(g)}>
-          {folded ? <ChevronRight aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
-          <span className="song-group-title">{g.title}</span>
-          {about && <span className="muted">{about}</span>}
-          <span className="count">{count}</span>
-        </button>
+        <div className="song-group-line">
+          <button type="button" className="song-group-head" aria-expanded={!folded} onClick={() => fold(g)}>
+            {folded ? <ChevronRight aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
+            <span className="song-group-title">{g.title}</span>
+            {about && <span className="muted">{about}</span>}
+            <span className="count">{count}</span>
+          </button>
+          {levelsButton(g.title, groupRows(g))}
+        </div>
         {!folded && (
           <>
             {badge && (
@@ -495,6 +521,8 @@ export function SongGroups({
                   <Disc3 size={13} aria-hidden="true" />
                   <span>{a.album}</span>
                   <span className="count">{a.songs.length}</span>
+                  {/* (an artist with one album and nothing else: the group's own Levels is this one's) */}
+                  {groupRows(g).length > a.songs.length && levelsButton(a.album, a.songs)}
                 </div>,
                 ...a.songs.map((r) => songRow(r)),
               ])}
@@ -621,14 +649,16 @@ function OpenSong({
  * The keyboard moves into it while it's up, and back to what opened it after; Escape, its X or a
  * press beside it puts it away, leaving Songs open.
  */
-function SongsSheet({
+export function SongsSheet({
   label,
   title,
+  className,
   onClose,
   children,
 }: {
   label?: string;
   title: string;
+  className?: string;
   onClose: () => void;
   children: ReactNode;
 }) {
@@ -640,7 +670,7 @@ function SongsSheet({
       <div className="songs-sheet-scrim" onClick={onClose} />
       <div
         ref={box}
-        className="songs-sheet"
+        className={className ? `songs-sheet ${className}` : 'songs-sheet'}
         role="dialog"
         aria-modal="true"
         aria-label={label ? `${label} ${title}` : title}

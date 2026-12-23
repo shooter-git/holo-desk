@@ -66,6 +66,7 @@ import {
   ToolError,
   type ToolResult,
 } from './common.ts';
+import { onSong, SONG_ARG, songLines, songNamed } from './other-songs.ts';
 
 const at = (project: Project, tick: number): string => {
   const p = tickToBarBeat(project.meter, tick);
@@ -76,8 +77,9 @@ export const songStatus: Tool = {
   name: 'song_status',
   kind: 'see',
   summary: ({ middleC }) =>
-    `Where the user is now: the song's title, who it's by, its album and creation, tempo, meter, key and length; its tracks; the playhead (bar.beat.sixteenth) and whether it's playing; what's selected; the cycle; the editor in front; how note names are written here (middle C, MIDI 60, is ${middleC}); and the studio's commands a button in your reply can run. Cheap: call it first, and again after the user may have moved. "links": true also lists the computers linked to this studio (holo link: an experience's music folder on another computer), connected or not, and the experiences each offers with their pieces; read only: approving and unlinking a computer are the user's, in Settings › Other devices.`,
+    `Where the user is now: the song's title, who it's by, its album and creation, tempo, meter, key and length; its tracks; the playhead (bar.beat.sixteenth) and whether it's playing; what's selected; the cycle; the editor in front; how note names are written here (middle C, MIDI 60, is ${middleC}); and the studio's commands a button in your reply can run. Cheap: call it first, and again after the user may have moved. "links": true also lists the computers linked to this studio (holo link: an experience's music folder on another computer), connected or not, and the experiences each offers with their pieces; read only: approving and unlinking a computer are the user's, in Settings › Other devices. "songs": true also lists the user's other songs (title, id, artist and album or experience): the tools that read take one as "song".`,
   args: [
+    { name: 'songs', type: 'boolean', describe: "Also list the user's other songs", default: false },
     {
       name: 'links',
       type: 'boolean',
@@ -157,6 +159,7 @@ export const songStatus: Tool = {
     lines.push(`Note names: middle C (MIDI 60) is ${ctx.middleC}.`);
     if (commands.length)
       lines.push(`Commands a button can run: ${commands.map((c) => `${c.id} (${c.title})`).join(', ')}`);
+    if (args.songs === true) lines.push(...songLines(await ctx.api.songs()));
     if (args.links === true) lines.push(...linkLines((await ctx.api.links()).links));
     return { text: lines.join('\n') };
   },
@@ -189,10 +192,10 @@ export const songShow: Tool = {
   name: 'song_show',
   kind: 'see',
   summary:
-    'The whole song as text: tempo and meter changes, key, length, cycle, markers, repeats, mastering, and every track (id in [brackets], instrument, regions, note count, bars it spans, level, pan, plugins, automation) and bus. Read it before changing anything; use notes_show or score_show for the notes themselves.',
-  args: [],
-  async run(ctx) {
-    return { text: (await ctx.api.describe()).text };
+    'The whole song as text: tempo and meter changes, key, length, cycle, markers, repeats, mastering, and every track (id in [brackets], instrument, regions, note count, bars it spans, level, pan, plugins, automation), bus and the master. Read it before changing anything; use notes_show or score_show for the notes themselves. "song" reads another of the user\'s songs.',
+  args: [SONG_ARG],
+  async run(ctx, args) {
+    return { text: (await (await onSong(ctx, args)).api.describe()).text };
   },
 };
 
@@ -327,7 +330,7 @@ export const songSet: Tool = {
   name: 'song_set',
   kind: 'change',
   summary:
-    'Change the song\'s settings: title, tempo (bpm), key ("D minor", "Bb major", "A lydian"; "none" clears it) and meter ("3/4", "6/8", "7/8 2+2+3" with the grouping in eighths). Without "at" they change from the start of the song; with "at" (a position, e.g. "17") a tempo, key or meter change is added there (a meter change only on a bar line). "comment" replaces the song\'s comments: plain words people keep with it (where it was recorded, what\'s still to do), never heard; song_show shows them, and "" clears them. Console Warmth ("warmth") is analog color on every track at once, after its plugins: -1…-5 tape (odd harmonics, the highs rounder, the lows fuller), 1…5 valves (even harmonics too, more forward), 0 none, two steps the usual start; "warmth_tone" -3 darker … 3 brighter changes the harmonics, not the EQ; it keeps the level; "warmth_power" "off" switches it off keeping both ("on" again brings them back); "warmth_tracks" sets where every track takes it at once, "warmth_stereo_out" where Stereo Out does (off unless set; "before" its plugins is the usual place, ahead of its limiter: the whole mix through it once more, on top of what the tracks take); track_set "warmth" says where a track or bus takes it. Also who it\'s by ("artist") and its "album" ("none" clears one): the library keeps those beside the song, so undo doesn\'t take them back, and a creation\'s song has its creation\'s. A gradual change (rit., accel.): "ramp_from" where it starts (from the tempo there), "at" where it arrives at "tempo", e.g. {"tempo": 72, "at": "33", "ramp_from": "31", "text": "rit."}. "text" puts words over a tempo change ("Allegro", "a tempo"; "" takes them away) and "mm" shows its metronome mark (♩ = 72) on the score; a gradual change\'s words go where it starts, its mark where it arrives. "remove": "tempo" or "meter" takes away the change at "at". When the tempo changes before a recording, the recording (audio at its own speed) keeps its time in seconds and its region\'s bars are worked out again ("recordings": "move" moves it with the bars instead); notes keep their bars. Example: {"tempo": 92, "key": "E minor"}; {"artist": "Example Artist"}. "transpose" moves the whole song, on its own: the notes of every pitched track (drums stay: their keys are pads), the key and its changes, the chord symbols (spelled for the new key) and the key of a Harmonizer, Scale Quantizer, Chord Trigger or Pitch Correction (with its automation), as one undo step; recordings keep their pitch unless "transpose_lines" shifts the ones read as one line. It answers with what moved, what it left, and notes it put out of an instrument\'s usual range; notes that would leave MIDI\'s range refuse it. E.g. {"transpose": "-2"}; {"transpose": "D major", "transpose_way": "down"}; {"transpose": "+3", "transpose_leave": ["chords"]}. Asked to start a new song: {"new": true, "title": "Rain", "request": "…"}, the rest of their request in their words; it starts there, with the request\'s attachments, and opens in their studio.',
+    'Change the song\'s settings: title, tempo (bpm), key ("D minor", "Bb major", "A lydian"; "none" clears it) and meter ("3/4", "6/8", "7/8 2+2+3" with the grouping in eighths). Without "at" they change from the start of the song; with "at" (a position, e.g. "17") a tempo, key or meter change is added there (a meter change only on a bar line). "comment" replaces the song\'s comments: plain words people keep with it (where it was recorded, what\'s still to do), never heard; song_show shows them, and "" clears them. Console Warmth ("warmth") is analog color on every track at once, after its plugins: -1…-5 tape (odd harmonics, the highs rounder, the lows fuller), 1…5 valves (even harmonics too, more forward), 0 none, two steps the usual start; "warmth_tone" -3 darker … 3 brighter changes the harmonics, not the EQ; it keeps the level; "warmth_power" "off" switches it off keeping both ("on" again brings them back); "warmth_tracks" sets where every track takes it at once, "warmth_stereo_out" where Stereo Out does (off unless set; "before" its plugins is the usual place, ahead of its limiter: the whole mix through it once more, on top of what the tracks take); track_set "warmth" says where a track or bus takes it. Also who it\'s by ("artist") and its "album" ("none" clears one): the library keeps those beside the song, so undo doesn\'t take them back, and a creation\'s song has its creation\'s. A gradual change (rit., accel.): "ramp_from" where it starts (from the tempo there), "at" where it arrives at "tempo", e.g. {"tempo": 72, "at": "33", "ramp_from": "31", "text": "rit."}. "text" puts words over a tempo change ("Allegro", "a tempo"; "" takes them away) and "mm" shows its metronome mark (♩ = 72) on the score; a gradual change\'s words go where it starts, its mark where it arrives. "remove": "tempo" or "meter" takes away the change at "at". When the tempo changes before a recording, the recording (audio at its own speed) keeps its time in seconds and its region\'s bars are worked out again ("recordings": "move" moves it with the bars instead); notes keep their bars. Example: {"tempo": 92, "key": "E minor"}; {"artist": "Example Artist"}. "transpose" moves the whole song, on its own: the notes of every pitched track (drums stay: their keys are pads), the key and its changes, the chord symbols (spelled for the new key) and the key of a Harmonizer, Scale Quantizer, Chord Trigger or Pitch Correction (with its automation), as one undo step; recordings keep their pitch unless "transpose_lines" shifts the ones read as one line. It answers with what moved, what it left, and notes it put out of an instrument\'s usual range; notes that would leave MIDI\'s range refuse it. E.g. {"transpose": "-2"}; {"transpose": "D major", "transpose_way": "down"}; {"transpose": "+3", "transpose_leave": ["chords"]}. Asked to start a new song: {"new": true, "title": "Rain", "request": "…"}, the rest of their request in their words; it starts there, with the request\'s attachments, and opens in their studio. Asked by name to change another of their songs: {"in_song": "Night Drive", "request": "…"} starts it there as a request of its own, with its own undo.',
   args: [
     { name: 'title', type: 'string', describe: "The song's title", maxLength: 200 },
     { name: 'tempo', type: 'number', describe: 'Quarter notes per minute, e.g. 96', min: 20, max: 400 },
@@ -447,12 +450,19 @@ export const songSet: Tool = {
     {
       name: 'request',
       type: 'string',
-      describe: 'With new: what to do in the new song, in their words ([melody 1] as they said it)',
+      describe: 'With new or in_song: what to do there, in their words ([melody 1] as they said it)',
       maxLength: 4000,
+    },
+    {
+      name: 'in_song',
+      type: 'string',
+      describe: 'Another of their songs, by title or id, to carry out "request" in: only one they named',
+      maxLength: 200,
     },
   ],
   async run(ctx, args) {
     if (bool(args, 'new')) return startSong(ctx, args);
+    if (str(args, 'in_song') !== undefined) return askInSong(ctx, args);
     const project = await ctx.api.song();
     if (str(args, 'transpose') !== undefined) return transposeTool(ctx, project, args);
     const atText = str(args, 'at');
@@ -636,6 +646,30 @@ async function startSong(ctx: Parameters<Tool['run']>[0], args: Record<string, u
   return {
     text: `Started "${made.title}" (${made.project})${made.opened ? ' and opened it in their studio' : ': their studio is away, and it opens there when they choose it'}. The rest of the request runs there now as a request of its own, with this request's attachments. Nothing changed in this song: finish, saying so.`,
     progress: `Started "${made.title}"`,
+  };
+}
+
+/**
+ * A change asked for in another of the user's songs: the request (`request`) started there as one of its
+ * own, whether or not a studio has it open. This song isn't touched, and that one undoes on its own.
+ */
+async function askInSong(ctx: ToolContext, args: Args): Promise<ToolResult> {
+  const request = str(args, 'request')?.trim();
+  if (!request) throw new ToolError('Say "request": what to do in that song, in their words');
+  const others = Object.keys(args).filter((k) => !['in_song', 'request', 'new'].includes(k) && args[k] !== undefined);
+  if (others.length) throw new ToolError(`With "in_song", say ${others.join(', ')} in "request"`);
+  const song = songNamed(await ctx.api.songs(), str(args, 'in_song') ?? '');
+  if (song.here) throw new ToolError(`"${song.title}" is this song: change it with the tools`);
+  try {
+    await ctx.api.requestIn(song.id, request);
+  } catch (err) {
+    // (at work on another request, say, or the terminal's: there --song chooses)
+    if (err instanceof ApiError && [400, 409, 501].includes(err.status)) throw new ToolError(err.message);
+    throw err;
+  }
+  return {
+    text: `Started in "${song.title}" [${song.id}], as a request of its own: its reply waits there, and it undoes there. It isn't done yet: say it's under way, not what it did. Nothing changed in this song.`,
+    progress: `Started in "${song.title}"`,
   };
 }
 

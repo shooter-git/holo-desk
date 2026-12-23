@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { BLOCK, Convolver, prepareImpulse } from '../src/convolver.ts';
 import { fft } from '../src/fft.ts';
+import { namedRandom } from '../src/random.ts';
 import { resample } from '../src/resample.ts';
 import { simdState, useSimd } from '../src/simd.ts';
 import { KERNEL_SOURCE } from '../src/simd-kernel.ts';
@@ -141,6 +142,19 @@ describe('the SIMD kernel', () => {
         useSimd(true);
         expect(same(a, resample(x, from, to)), `${n} frames, ${from} to ${to}`).toBe(true);
       }
+  });
+
+  it('draws the plain normals, and leaves the stream where they leave it', () => {
+    const one = namedRandom('simd', 1);
+    const many = namedRandom('simd', 1);
+    for (const n of [128, 5, 5000, 300_000]) {
+      const a = Float64Array.from({ length: n }, () => one.standardNormal());
+      const b = new Float64Array(n);
+      many.drawNormals(b, n);
+      expect(same(a, b), `${n} draws`).toBe(true);
+      expect(many.save()).toEqual(one.save());
+    }
+    expect(many.uniform()).toBe(one.uniform());
   });
 
   it('makes the same space', () => {

@@ -2,7 +2,7 @@
  * The engine's heaviest loops in WebAssembly SIMD (AssemblyScript; compiled into src/simd-kernel.ts by
  * `node tools/wasm.mjs`).
  *
- * Every function here is one of convolver.ts's, fft.ts's or resample.ts's own loops: the same double-precision
+ * Every function here is one of convolver.ts's, fft.ts's, resample.ts's or random.ts's own loops: the same double-precision
  * products and sums in the same order, two at a time where they don't depend on each other. WebAssembly's
  * arithmetic is IEEE 754's everywhere, as JavaScript's is, so the numbers are the same to the bit
  * (test/simd.test.ts compares them). Nothing here may be reordered, fused (relaxed SIMD's
@@ -512,4 +512,84 @@ export function between(
     for (let j: usize = 0; j < row; j += 8) a = tap(a, s + j, k + j);
     v128.store64_lane(out + (i << 3), f32x4.demote_f64x2_zero(a), 0);
   }
+}
+
+/** (JavaScript's own, so their last bits are the plain code's.) */
+@external("math", "exp") declare function exp(x: f64): f64;
+@external("math", "log1p") declare function log1p(x: f64): f64;
+
+/** PCG64's multiplier (numpy's), high and low. */
+const MULT_HI: u64 = 0x2360ed051fc65da4;
+const MULT_LO: u64 = 0x4385df649fccf645;
+
+/** The generator's state and increment while `normals` draws. */
+let stateLo: u64 = 0;
+let stateHi: u64 = 0;
+let incLo: u64 = 0;
+let incHi: u64 = 0;
+
+/** Pcg64.next64: the state on by one (mod 2^128), and its 64 bits. */
+@inline function next64(): u64 {
+  const a = stateLo;
+  const a0 = a & 0xffffffff;
+  const a1 = a >> 32;
+  const b0: u64 = MULT_LO & 0xffffffff;
+  const b1: u64 = MULT_LO >> 32;
+  const low = a0 * b0;
+  const mid = a1 * b0 + (low >> 32);
+  const over = a0 * b1 + (mid & 0xffffffff);
+  const high = a1 * b1 + (mid >> 32) + (over >> 32) + a * MULT_HI + stateHi * MULT_LO;
+  const lo = a * MULT_LO + incLo;
+  const hi = high + incHi + <u64>(lo < incLo);
+  stateLo = lo;
+  stateHi = hi;
+  return rotr<u64>(hi ^ lo, hi >> 58);
+}
+
+@inline function nextDouble(): f64 {
+  return <f64>(next64() >> 11) * 1.1102230246251565e-16;
+}
+
+/**
+ * `count` standard normals into `out` (NumpyRandom.drawNormal, over and over): `state` the generator's,
+ * low word first, moved on past them; `tables` the ziggurat's KI, WI and FI, 256 doubles each.
+ */
+export function normals(state: usize, tables: usize, out: usize, count: usize): void {
+  stateLo = load<u64>(state);
+  stateHi = load<u64>(state, 8);
+  incLo = load<u64>(state, 16);
+  incHi = load<u64>(state, 24);
+  for (let o = out, end = out + (count << 3); o < end; o += 8) {
+    for (;;) {
+      const draw = next64();
+      const idx = tables + (<usize>(draw & 0xff) << 3);
+      // bits 9 to 60 of the draw
+      const rabs = <f64>((draw >> 9) & 0xfffffffffffff);
+      let x = rabs * load<f64>(idx, 2048);
+      if ((draw >> 8) & 1) x = -x;
+      if (rabs < load<f64>(idx)) {
+        store<f64>(o, x);
+        break;
+      }
+      if (idx == tables) {
+        for (;;) {
+          const xx = -0.2736612373297583 * log1p(-nextDouble());
+          const yy = -log1p(-nextDouble());
+          if (yy + yy > xx * xx) {
+            x = 3.654152885361009 + xx;
+            break;
+          }
+        }
+        store<f64>(o, (draw >> 17) & 1 ? -x : x);
+        break;
+      }
+      const f = load<f64>(idx, 4096);
+      if ((load<f64>(idx, 4088) - f) * nextDouble() + f < exp(-0.5 * x * x)) {
+        store<f64>(o, x);
+        break;
+      }
+    }
+  }
+  store<u64>(state, stateLo);
+  store<u64>(state, stateHi, 8);
 }

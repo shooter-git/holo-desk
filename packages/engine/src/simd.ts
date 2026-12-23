@@ -1,7 +1,7 @@
 /**
  * The engine's heaviest loops on WebAssembly SIMD (wasm/kernel.ts, compiled into simd-kernel.ts): the
- * convolver (convolver-simd.ts), sample-rate conversion (resample.ts) and the long transforms a
- * generated space is made with (fft.ts). Each is its plain JavaScript's own arithmetic, two doubles at a
+ * convolver (convolver-simd.ts), sample-rate conversion (resample.ts), the long transforms a generated
+ * space is made with (fft.ts) and numpy's normal draws (random.ts). Each is its plain JavaScript's own arithmetic, two doubles at a
  * time, to the same numbers bit for bit; the plain one is there for anywhere without SIMD, or with no
  * memory left, and for the tests to compare with.
  *
@@ -22,7 +22,7 @@ export const SCRATCH = 65536;
 /** (Not in every build's types: a page's and Node's have it, the engine's own don't.) */
 declare const WebAssembly: {
   Module: new (bytes: Uint8Array<ArrayBuffer>) => object;
-  Instance: new (module: object) => { exports: unknown };
+  Instance: new (module: object, imports: object) => { exports: unknown };
 };
 
 interface Kernel {
@@ -66,6 +66,7 @@ interface Kernel {
     out: number,
   ): void;
   weave(x: number, step: number, count: number, to: number): void;
+  normals(state: number, tables: number, out: number, count: number): void;
   convert(x: number, t: number, taps: number, up: number, down: number, first: number, out: number): void;
 }
 
@@ -258,7 +259,9 @@ export function simd(): Heap | null {
   if (!allowed) return null;
   if (heap === undefined) {
     try {
-      const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes(KERNEL)));
+      const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes(KERNEL)), {
+        math: { exp: Math.exp, log1p: Math.log1p },
+      });
       heap = new Heap(instance.exports as Kernel);
     } catch {
       heap = null;

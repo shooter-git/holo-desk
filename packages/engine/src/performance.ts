@@ -71,26 +71,33 @@ export interface PerfCurve {
   v: number[];
 }
 
-export function curveAt(c: PerfCurve, t: number): number {
+/** The mean of a note's dynamics: the curve at each of its `m` samples from `from`, moved by `offset`. */
+function meanDynamic(c: PerfCurve, from: number, m: number, offset: number, sr: number): number {
   const ts = c.t;
   const vs = c.v;
   const last = ts.length - 1;
-  if (t < (ts[0] as number)) return vs[0] as number;
-  if (t > (ts[last] as number)) return vs[last] as number;
-  // searchsorted(right) − 1, clipped to [0, len − 2]
-  let lo = 0;
-  let hi = ts.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if ((ts[mid] as number) <= t) lo = mid + 1;
-    else hi = mid;
+  // (the samples come in order: so do the points)
+  let past = 0;
+  let sum = 0;
+  for (let i = 0; i < m; i++) {
+    const t = from + i / sr;
+    let v: number;
+    if (t < (ts[0] as number)) v = vs[0] as number;
+    else if (t > (ts[last] as number)) v = vs[last] as number;
+    else {
+      while (past < ts.length && (ts[past] as number) <= t) past++;
+      const idx = Math.max(0, Math.min(last - 1, past - 1));
+      const by = (vs[idx + 1] as number) - (vs[idx] as number);
+      v = vs[idx] as number;
+      if (by !== 0) {
+        const t0 = ts[idx] as number;
+        const u = clip01((t - t0) / Math.max((ts[idx + 1] as number) - t0, 1e-9));
+        v += by * (0.5 - 0.5 * Math.cos(Math.PI * u));
+      }
+    }
+    sum += clip01(v + offset);
   }
-  const idx = Math.max(0, Math.min(last - 1, lo - 1));
-  const t0 = ts[idx] as number;
-  const t1 = ts[idx + 1] as number;
-  let u = clip01((t - t0) / Math.max(t1 - t0, 1e-9));
-  u = 0.5 - 0.5 * Math.cos(Math.PI * u);
-  return (vs[idx] as number) + ((vs[idx + 1] as number) - (vs[idx] as number)) * u;
+  return sum / m;
 }
 
 /** A note as the part plays it: start and length in seconds, pitch (≤ 0 unpitched), velocity 0–1, extras. */
@@ -507,16 +514,9 @@ function planNote(inst: PerfInstrument, picker: Picker, sr: number, a: NoteArgs)
     };
   }
   // ---- sustains: one recorded layer per note, chosen by its mean dynamic
-  const dynAt = (i: number) =>
-    a.dyn
-      ? clip01(curveAt(a.dyn, a.dynT0 + Math.min(i, Math.max(0, n - 1)) / sr) + 0.3 * (a.playV - 0.6))
-      : clip01(a.v);
   let dmean: number;
   if (a.dyn) {
-    let s = 0;
-    const m = Math.max(1, n);
-    for (let i = 0; i < m; i++) s += dynAt(i);
-    dmean = s / m;
+    dmean = meanDynamic(a.dyn, a.dynT0, Math.max(1, n), 0.3 * (a.playV - 0.6), sr);
   } else dmean = clip01(a.v);
   let [lo, , mix] = picker.layerFor(clip01(dmean + a.layerBias));
   const hiLayer = picker.layerFor(clip01(dmean + a.layerBias))[1];

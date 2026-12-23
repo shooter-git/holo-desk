@@ -5,8 +5,17 @@
  * the context's rate.
  */
 import type { InstrumentManifest } from '@holo/engine';
-import { fetchPackFile, forgetCache, forgetLegacy, LEGACY_CLOCK, StalePack } from './pack-fetch.ts';
+import KeptFiles from './kept.worker.ts?worker';
+import { KeptReader } from './kept-reader.ts';
+import { fetchPackFile, forgetCache, forgetLegacy, LEGACY_CLOCK, readKeptWith, StalePack } from './pack-fetch.ts';
 import { askOf, cacheNamed, LEGACY_CACHE, PACK_META, type PackInstall } from './pack-urls.ts';
+
+// (a page's: hundreds of megabytes go by it as a big song opens)
+if (typeof document !== 'undefined' && typeof Worker !== 'undefined' && 'caches' in globalThis) {
+  const cores = navigator.hardwareConcurrency || 2;
+  const kept = new KeptReader({ make: () => new KeptFiles(), most: cores >= 8 ? 3 : cores >= 4 ? 2 : 1 });
+  readKeptWith((cache, key) => kept.read(cache, key));
+}
 
 /** Sample files on their way at once, the whole library over (a song opens many instruments at once). */
 const IN_FLIGHT = 6;

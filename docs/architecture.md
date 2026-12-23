@@ -153,6 +153,21 @@ wraps `EngineCore` from `@holo/engine`):
   the sum over the spectrum and the inverse transform in about-equal pieces, one or two per block,
   so no single block pays for a 32768-point transform; the output lands in the same block as before,
   so the numbers don't change.
+- **The heaviest loops run on WebAssembly SIMD, to the same numbers.** Convolution, sample-rate
+  conversion, the long transforms a generated hall is made with, Shimmer's low pass, a Performance
+  note's reading of its sample and numpy's normal draws (Glass's breath) are in
+  `packages/engine/wasm/kernel.ts` (AssemblyScript), compiled into `src/simd-kernel.ts` by
+  `node tools/wasm.mjs` (run it after changing the kernel, and commit both). Each is the plain
+  JavaScript's own arithmetic, the same products and sums in the same order, two doubles at a time where
+  they don't depend on each other: never a fused multiply-add or a sum in another order, which would be
+  faster and change the sound. The plain code stays, for anywhere without SIMD, and
+  `test/simd.test.ts` compares the two to the byte. What a loop works on lives in the module's own
+  memory (`src/simd.ts`, one a thread): copied in and out for each call, most of the gain goes. The
+  convolver takes a third of the time it did.
+- **Planned parts are planned in workers.** A Glass or Performance part is planned whole when its
+  notes change, which takes a second or more for a long one, so the studio does it off the page's
+  thread (`apps/web/src/audio/planner.ts`). Samples the device keeps are read in workers too
+  (`kept-reader.ts`): a big song's come to hundreds of megabytes.
 
 ## Scaling
 
@@ -223,6 +238,8 @@ Engine's, as Node threads):
   nothing ringing, and a bus nothing is sent to, are skipped whole (plugins and all) once they have
   been silent, below -140 dB before the fader, for four seconds; a note, a clip, an input or a send
   wakes them in the same block. A stopped song, or a quiet stretch of one, costs next to nothing.
+  A planned part (Performance, Glass) rests between its notes as any other. A strip that plays but
+  has made nothing but zeros this block isn't mixed or handed to another thread, in a bounce too.
   A bounce or a headless render plays every strip through every block, to the same numbers as ever;
   live, the difference is the tails given up, under -120 dB in the mix.
 - **Samples, recordings and halls** are in shared memory: every thread plays the same copy.
@@ -336,14 +353,20 @@ On six threads the render thread takes 3% (its peak 10%), the busiest worker 86%
 (29.65 seconds in 29.71), and the device ran short 5 times, the render thread waiting for the workers
 for 19 blocks, in a passage where that worker was over its block's time.
 
+Since those were measured, SIMD and silent strips costing nothing have cut what a song with halls
+takes. The heaviest passage of a 52-track song, rendered ahead on 6 threads, went from 1.8× real time to
+3.2×. Passages of four real songs, bounced on one engine beside the old one, took 42 to 68% of the
+time, loading included, and came out the same file to the byte.
+
 What comes next, in this order:
 
 1. **Freeze tracks** (built: "Frozen tracks", below): render a track, with its plugins, to an audio
    clip it plays instead. The cheapest way past what all the cores can do, and past the heaviest
    strip's floor. On a 54-track song's heaviest passage, freezing its 14 heaviest tracks took one
    render worker from 116% to 65%.
-2. **WebAssembly SIMD** for the hottest DSP: sampler voices (the interpolator) and convolution, where
-   the workers spend their time.
+2. **WebAssembly SIMD** for more of the DSP. Convolution, which took the most by far, is done (above);
+   what's left is spread thin, each plugin and synth a few percent of a real song's time, and most of it
+   filters whose every sample needs the one before, which SIMD can't take two at a time.
 3. **Smarter sample memory**: stream long samples and recordings. Recordings can be played from the
    device's storage (above), by default on phones and tablets; samples are next. (A render already loads only the samples its song can sound, below; a phone's
    studio loads those of the keys its song plays.)

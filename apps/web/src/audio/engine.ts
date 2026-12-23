@@ -35,13 +35,13 @@ import {
   type MonitorMode,
   meterTicks,
   mixChanges,
+  type PartPlans,
   type PatchJob,
   type PerformanceManifest,
   type PreparedImpulse,
   partArticulations,
   partInstruments,
   partSamples,
-  planTrack,
   pluginClips,
   RING_EVENTS,
   RING_HEADER,
@@ -110,6 +110,8 @@ import {
 } from './pack-files.ts';
 import { PatchStore } from './patch-store.ts';
 import { PatchRenderer, type PatchWorker, patchesWithin, planPatches, recordingOf } from './patches.ts';
+import PlanPart from './plan.worker.ts?worker';
+import { PartPlanner } from './planner.ts';
 import { streamStore } from './store.ts';
 import { copyOf, streamKey } from './stream-file.ts';
 import { type StreamChoice, streamShares, streamsClip, streamsOnDevice } from './stream-policy.ts';
@@ -136,7 +138,7 @@ async function openContext(
   }
 }
 
-/** Workers making halls at once on a device of `cores`: three on a computer with eight or more, else one. */
+/** Workers making halls (or planning parts) at once on a device of `cores`: three on a computer with eight or more, else one. */
 function impulseWorkersFor(cores: number): number {
   return cores >= 8 ? Math.min(3, cores - 2) : 1;
 }
@@ -875,6 +877,8 @@ export class AudioEngine {
         }
         if (!planned && this.sentParts.has(t.id)) {
           this.sentParts.delete(t.id);
+          // (nor what's being planned of it now)
+          this.partVersion.set(t.id, (this.partVersion.get(t.id) ?? 0) + 1);
           this.post({ type: 'plans', num: this.numOf(t.id), plans: null });
         }
         if (this.sentTracks.get(t.id) === t.regions && this.sentArts.get(t.id) === t.articulations) continue;
@@ -951,6 +955,11 @@ export class AudioEngine {
     }
   }
 
+  private readonly planner = new PartPlanner({
+    make: () => new PlanPart(),
+    most: impulseWorkersFor(navigator.hardwareConcurrency || 2),
+  });
+
   /** Whether a part needs planning again: the pieces it's planned from have changed, by their text if not the same objects. */
   private partChanged(t: Track, project: Project): boolean {
     const sent = this.sentParts.get(t.id);
@@ -998,11 +1007,21 @@ export class AudioEngine {
         }
       }
       if (!current()) return;
-      const plans = planTrack(t, project, this.segments, ctx.sampleRate, perf, arts);
-      if (plans?.kind === 'performance') {
-        this.partsComing++;
-        this.pendingChanged();
-        try {
+      const { regions, articulations } = t;
+      let plans: PartPlans | null;
+      this.partsComing++;
+      this.pendingChanged();
+      try {
+        plans = await this.planner.plan(t.id, {
+          part: { instrument: inst, regions, articulations },
+          song: { performance: project.performance },
+          segments: this.segments,
+          rate: ctx.sampleRate,
+          perf,
+          arts,
+        });
+        if (!current()) return;
+        if (plans?.kind === 'performance') {
           for (const key of partInstruments(plans)) {
             const from = perfs.get(key);
             if (!from) continue;
@@ -1026,16 +1045,17 @@ export class AudioEngine {
             if (samples.length)
               this.post({ type: 'performance', key, samples }, transferable(samples.flatMap((x) => [x.left, x.right])));
           }
-        } finally {
-          this.partsComing--;
-          this.pendingChanged();
         }
+      } finally {
+        this.partsComing--;
+        this.pendingChanged();
       }
       if (!current()) return;
       this.post({ type: 'plans', num: this.numOf(t.id), plans });
       const length = tickToFrame(this.segments, projectEnd(project));
       this.ahead?.setPart(this.numOf(t.id), plans ? aheadPartGuess(plans, length) : null);
     } catch (err) {
+      if (!current()) return;
       this.sentParts.delete(t.id);
       for (const fn of this.errorListeners) fn(err instanceof Error ? err.message : String(err));
     }

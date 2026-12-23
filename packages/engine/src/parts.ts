@@ -18,7 +18,10 @@ export type PartPlans =
   | { kind: 'performance'; key: string; notes: NotePlan[] }
   | { kind: 'glass'; glass: GlassPlan[]; lines: GlassLinePlan[] };
 
-export function isPlanned(t: Track): boolean {
+/** What of a track its part is planned from. */
+type PartOf = Pick<Track, 'instrument' | 'regions' | 'articulations'>;
+
+export function isPlanned(t: Pick<Track, 'instrument'>): boolean {
   return t.instrument.type === 'performance' || t.instrument.type === 'glass';
 }
 
@@ -46,12 +49,12 @@ function performed(n: Note, tick: number): Performed | null {
 }
 
 /** The part's notes in seconds, as performed where a creation says, in the creation's order. */
-export function partNotes(track: Track, segments: readonly TempoSegment[], sr: number): PerfNote[] {
+export function partNotes(track: PartOf, segments: readonly TempoSegment[], sr: number): PerfNote[] {
   return partItems(track, segments, sr).map((o) => o.n);
 }
 
 /** The part's notes (partNotes), each with the articulation it names. */
-function partItems(track: Track, segments: readonly TempoSegment[], sr: number): { n: PerfNote; art?: string }[] {
+function partItems(track: PartOf, segments: readonly TempoSegment[], sr: number): { n: PerfNote; art?: string }[] {
   const sec = (tick: number) => tickToFrameOf(segments, tick) / sr;
   const out: { n: PerfNote; i: number; art?: string }[] = [];
   let k = 0;
@@ -84,7 +87,7 @@ function partItems(track: Track, segments: readonly TempoSegment[], sr: number):
  * (in a region that plays) and that are Performance instruments themselves. A note on any other
  * plays on the track's own instrument, as on any track.
  */
-export function partArticulations(track: Track): Articulation[] {
+export function partArticulations(track: PartOf): Articulation[] {
   if (track.instrument.type !== 'performance' || !track.articulations.length) return [];
   const named = new Set<string>();
   for (const r of track.regions) if (!r.muted) for (const n of r.notes) if (n.art) named.add(n.art);
@@ -146,8 +149,8 @@ function tickToFrameOf(segments: readonly TempoSegment[], tick: number): number 
  * track's own.
  */
 export function planTrack(
-  track: Track,
-  project: Project,
+  track: PartOf,
+  project: Pick<Project, 'performance'>,
   segments: readonly TempoSegment[],
   sr: number,
   perf?: PerformanceManifest,

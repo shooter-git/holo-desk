@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { sessionText } from '@holo/agent/creation-files';
 import { encodeWav } from '@holo/engine';
 import { formatPinnedPacks, sha256, studioEngine } from '@holo/music';
 import { newProject, type Project } from '@holo/session';
@@ -9,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { WebSocket } from 'ws';
 import { runnerKey } from '../src/agent/keys.ts';
 import { buildApp } from '../src/app.ts';
+import { plainSha, songSha } from '../src/creation-match.ts';
 import { FakeSocket, type Msg } from './agent-fakes.ts';
 
 const work = mkdtempSync(join(tmpdir(), 'holo-links-'));
@@ -136,6 +138,21 @@ async function until<T>(get: () => T | undefined, what: string): Promise<T> {
 }
 const jobs = (ws: FakeSocket, type: string) => ws.got(type);
 const nextJob = (ws: FakeSocket, type: string, n: number) => until(() => jobs(ws, type)[n - 1], type);
+
+describe('what a piece’s file says apart from when it was sent', () => {
+  it('is what sending the song would write, and nothing else in it goes unseen', () => {
+    const song = {
+      ...newProject('Theme'),
+      origin: { creation: 'same', piece: 'theme', exportedAt: '2026-12-15T00:00:00.000Z' },
+    };
+    const sent = sessionText(song);
+    expect(sent).toContain('sentAt');
+    expect(plainSha(sent)).toBe(songSha(song));
+    expect(plainSha(sessionText(song, false))).toBe(songSha(song));
+    expect(plainSha(sent.replace('"Theme"', '"Themes"'))).not.toBe(songSha(song));
+    expect(plainSha('not a song')).toMatch(/^[0-9a-f]{64}$/);
+  });
+});
 
 describe('linking an experience’s folder on another computer', () => {
   it('asks to be linked, is approved by an allowed device only, and gets a token of its own, once', async () => {
@@ -752,6 +769,48 @@ describe('a linked experience in the studio', () => {
     expect(await seen()).toEqual(['exp_aster connected 0', 'exp_birch left 0']);
     expect((await call('POST', `/api/links/${c.id}/creations/exp_birch/share`, {}, bearer(device))).status).toBe(404);
     back.close();
+  });
+
+  it('doesn’t call a piece changed there when its file is the song already, and still does when it isn’t', async () => {
+    const at = (sha: string, plain?: string) =>
+      offer('exp_same', 'same', {
+        pieces: [
+          { piece: 'theme', title: 'Theme', modified: '', tracks: 0, edited: 0, sha, ...(plain ? { plain } : {}) },
+        ],
+      });
+    const c = await linked('laptop-same', [at('a'.repeat(64))]);
+    const ws = linkSocket(c.token, [at('a'.repeat(64))]);
+    const studio = connect({ role: 'editor', name: 'studio' });
+    const store = built.services.store;
+    const origin = { creation: 'same', piece: 'theme', exportedAt: '2026-12-15T00:00:00.000Z' };
+    const id = (await call<{ id: string }>('POST', '/api/projects', { doc: { ...newProject('Theme'), origin } })).body
+      .id;
+    const had = 'a'.repeat(64);
+    store.linkCreation(id, { creationId: 'exp_same', base: had });
+    const changed = async () =>
+      (await call<{ id: string; pieces: { changed?: boolean }[] }[]>('GET', '/api/creations')).body.find(
+        (x) => x.id === 'exp_same',
+      )?.pieces[0]?.changed ?? false;
+    expect(await changed()).toBe(false);
+    // another file there, its music another: changed, however often it's asked, and what the song had stays
+    ws.say({ type: 'offer', creations: [at('b'.repeat(64))] });
+    for (let i = 0; i < 3; i++) {
+      expect(await changed()).toBe(true);
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    expect(store.creationLink(id).base).toBe(had);
+    // the file written to be the song as it is, by something else than a Send: the song has it, said to the studios
+    const now = songSha(store.get(id) as Project) as string;
+    const told = studio.got('links').length;
+    ws.say({ type: 'offer', creations: [at(now)] });
+    await until(() => (store.creationLink(id).base === now ? true : undefined), 'the base');
+    expect(await changed()).toBe(false);
+    expect(studio.got('links').length).toBeGreaterThan(told);
+    // a public one's file says when it was sent: known by what it says apart from that
+    ws.say({ type: 'offer', creations: [at('c'.repeat(64), now)] });
+    await until(() => (store.creationLink(id).base === 'c'.repeat(64) ? true : undefined), 'the public file');
+    expect(await changed()).toBe(false);
+    for (const w of [ws, studio]) w.close();
   });
 
   it('takes the one shared now by its name, one of the same name shared no more not standing in its way', async () => {

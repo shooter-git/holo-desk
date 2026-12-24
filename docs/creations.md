@@ -233,7 +233,7 @@ holds working copies:
    (those the song has already aren't sent again). It becomes a song in the studio, which remembers the
    experience by its id (two experiences of the same name, on two computers, never mix) and the file it
    came from. A song already open in the studio opens as it is; when Moon Garden's file changed since the
-   song had it, *Songs* says "changed there" under it, and **Get its copy from Moon Garden** (its ⋯, on the
+   song had it, *Songs* says "changed there" under it (never when the file and the song say the same), and **Get its copy from Moon Garden** (its ⋯, on the
    open song) brings that version in its place as one undo step: **Undo** brings back what you had. **Keep
    Moon Garden's**, when a Send asks which to keep, and `holo pull` with the song open are that same step.
    (A title too long for a button or a menu says *Keep its copy* and *Get the copy from its folder*.)

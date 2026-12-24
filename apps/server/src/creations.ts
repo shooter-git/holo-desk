@@ -12,6 +12,8 @@ import { fileSha, freePiece, pieceFile, removePieceFiles, writePiece } from '@ho
 import { audioFolder, manifestFile, openExperience, type PinnedEngine } from '@holo/music';
 import { type Project, parseProject } from '@holo/session';
 
+import { plainSha } from './creation-match.ts';
+
 export { sessionText, withoutFrozen } from '@holo/agent/creation-files';
 
 export interface CreationManifest {
@@ -117,6 +119,22 @@ export class Creations {
   pieceSha(name: string, piece: string, id?: string | null): string | null {
     const c = this.find(name, id);
     return c && NAME.test(piece) ? fileSha(pieceFile(c.sessions, piece)) : null;
+  }
+
+  /** The same, with that of what the file says apart from when it was sent. */
+  pieceShas(name: string, piece: string, id?: string | null): { sha: string; plain: string } | null {
+    const c = this.find(name, id);
+    const file = c && NAME.test(piece) ? pieceFile(c.sessions, piece) : null;
+    const sha = file ? fileSha(file) : null;
+    // (worked out only when it isn't the file the song last had: see listedPiece)
+    return file && sha
+      ? {
+          sha,
+          get plain() {
+            return plainSha(readFileSync(file, 'utf8'));
+          },
+        }
+      : null;
   }
 
   list() {

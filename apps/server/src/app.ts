@@ -80,6 +80,7 @@ import { voiceRoutes } from './agent/voice.ts';
 import { convertToWav, sweepAudio, TO_WAV } from './audio-files.ts';
 import { type Backup, backupDatabase } from './backup.ts';
 import type { Config } from './config.ts';
+import { CreationMatch } from './creation-match.ts';
 import { Creations, freePiece, sessionText } from './creations.ts';
 import { cleanDetail, DETAIL_MAX, type SongDetails, Store } from './db.ts';
 import { addDemoSong } from './demo-song.ts';
@@ -101,6 +102,7 @@ import {
   idList,
   Links,
   linkRoutes,
+  type OfferedCreation,
   type OfferedPiece,
   PendingSends,
   parseOffer,
@@ -492,6 +494,11 @@ export async function buildApp(
     waiting: (id, creation) => live.musicWaitingFor().filter((w) => w.link === id && w.creation === creation).length,
     plugins: (id) => live.linkClient(id)?.plugins?.plugins.length ?? null,
   });
+  /** Pieces a link offers whose songs may be what their files say already: looked at as they come. */
+  const lookOver = (shared: readonly OfferedCreation[]) => {
+    for (const c of shared)
+      for (const { sha, plain, ...p } of c.pieces) if (sha) listedPiece(c, p, () => ({ sha, plain: plain ?? sha }));
+  };
   live.links = {
     hello: (token, offer, missing) => {
       const link = links.linkFor(token);
@@ -501,6 +508,7 @@ export async function buildApp(
           error: 'This link isn’t known here: it was unlinked, or never approved. Run holo link again to ask.',
         };
       const shared = links.offered(link.id, parseOffer(offer), idList(missing));
+      lookOver(shared);
       return {
         ok: true,
         id: link.id,
@@ -512,6 +520,7 @@ export async function buildApp(
     },
     offer: (id, offer, missing) => {
       const shared = links.offered(id, parseOffer(offer), idList(missing));
+      lookOver(shared);
       linksMoved();
       return shared;
     },
@@ -1243,6 +1252,12 @@ export async function buildApp(
         }
       : null;
 
+  const match = new CreationMatch({
+    song: (id) => store.get(id),
+    base: (id) => store.creationLink(id).base,
+    settle: (id, base) => store.linkCreation(id, { base }),
+    settled: linksMoved,
+  });
   /**
    * A piece as Songs lists it: the song it's open as (or null), and whether its file in the creation
    * changed since that song last had it (sent, or opened): Get its copy brings that in.
@@ -1250,11 +1265,15 @@ export async function buildApp(
   const listedPiece = <P extends { piece: string }>(
     c: { name: string; id?: string | null },
     p: P,
-    sha: () => string | null,
+    file: () => { sha: string; plain: string } | null,
   ) => {
     const song = store.findByOrigin(c.name, p.piece, c.id);
     const base = song ? store.creationLink(song.id).base : null;
-    const now = base ? sha() : null;
+    const at = base ? file() : null;
+    const now = at?.sha ?? null;
+    // (the song may be what the file says all the same: looked at, and said to every studio when it is)
+    if (song && base && at && at.sha !== base)
+      match.look({ song: song.id, revision: song.revision, base, file: at.sha, plain: at.plain });
     return { ...p, project: song?.id ?? null, ...(base && now && now !== base ? { changed: true } : {}) };
   };
 
@@ -1266,7 +1285,7 @@ export async function buildApp(
         ...c,
         // an experience's songs build with its pinned engine: how that stands to the studio's
         engine: engineView(c.engine),
-        pieces: c.pieces.map((p) => listedPiece(c, p, () => creations.pieceSha(c.name, p.piece, c.id))),
+        pieces: c.pieces.map((p) => listedPiece(c, p, () => creations.pieceShas(c.name, p.piece, c.id))),
       })),
       // and those linked computers offer (connected now or not), listed under their computer
       ...linked()
@@ -1286,7 +1305,9 @@ export async function buildApp(
           // (when its computer was last here)
           seen: link.seen,
           engine: engineView(c.engine),
-          pieces: c.pieces.map(({ sha, ...p }) => listedPiece(c, p, () => sha)),
+          pieces: c.pieces.map(({ sha, plain, ...p }) =>
+            listedPiece(c, p, () => (sha ? { sha, plain: plain ?? sha } : null)),
+          ),
         })),
     ];
   });

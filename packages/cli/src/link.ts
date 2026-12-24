@@ -19,9 +19,10 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join, resolve } from 'node:path';
-import { pieceFile } from '@holo/agent/creation-files';
+import { pieceFile, sessionText } from '@holo/agent/creation-files';
 import { writeAtomic } from '@holo/host/layout';
 import { audioFolder, type ExperienceManifest, openExperience, readManifest, writeManifest } from '@holo/music';
+import type { Project } from '@holo/session';
 import { type Found, type MusicJob, musicRemove, musicSend, readCreation } from './music-send.ts';
 import { newExperienceId } from './private-music.ts';
 import { renderJobOf, renderPiece, renderQueue } from './runner.ts';
@@ -72,6 +73,7 @@ function pieceOf(sessions: string, f: string) {
   const song = JSON.parse(bytes.toString('utf8')) as {
     title?: string;
     tracks?: { origin?: { edited?: boolean } }[];
+    origin?: { sentAt?: string };
   };
   return {
     piece: f.slice(0, -'.holo.json'.length),
@@ -80,6 +82,14 @@ function pieceOf(sessions: string, f: string) {
     tracks: Array.isArray(song.tracks) ? song.tracks.length : 0,
     edited: Array.isArray(song.tracks) ? song.tracks.filter((t) => t.origin?.edited).length : 0,
     sha: createHash('sha256').update(bytes).digest('hex'),
+    // (a public one's says when it was sent: what it says apart from that, for the studio to know its song by)
+    ...(song.origin?.sentAt !== undefined
+      ? {
+          plain: createHash('sha256')
+            .update(sessionText(song as unknown as Project, false))
+            .digest('hex'),
+        }
+      : {}),
   };
 }
 

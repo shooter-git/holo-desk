@@ -32,6 +32,8 @@ export interface OfferedPiece {
   tracks: number;
   edited: number;
   sha: string | null;
+  /** The sha256 of what the file says apart from when it was sent, when that's another (a public one's). */
+  plain?: string;
 }
 
 /**
@@ -136,6 +138,7 @@ export function parseOffer(v: unknown): OfferedCreation[] {
         tracks: typeof q.tracks === 'number' && Number.isFinite(q.tracks) ? Math.max(0, Math.round(q.tracks)) : 0,
         edited: typeof q.edited === 'number' && Number.isFinite(q.edited) ? Math.max(0, Math.round(q.edited)) : 0,
         sha: typeof q.sha === 'string' && /^[0-9a-f]{64}$/.test(q.sha) ? q.sha : null,
+        ...(typeof q.plain === 'string' && /^[0-9a-f]{64}$/.test(q.plain) ? { plain: q.plain } : {}),
       });
     }
     out.push({

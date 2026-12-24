@@ -156,6 +156,12 @@ export interface LiveClient {
   removes?: boolean;
   /** The creations a runner or a link offers: by id (and name, for a creation from before ids). */
   offers?: { id: string | null; name: string }[];
+  /** What a link's hello or offer said, as it said it: a computer may be connected twice, each sharing its own. */
+  offer?: { creations: unknown[]; missing: unknown[] };
+  /** When a link that says it's still there (`ping`) was last heard: one that went quiet is let go. */
+  heard?: number;
+  /** A link that runs in the background, and comes back by itself when its computer starts again. */
+  stays?: boolean;
   /** When it said hello (the newest connection of a link is the one used). */
   since?: number;
   /** A runner that said the runner key: the only kind handed the agent's jobs. */
@@ -344,6 +350,8 @@ export interface LinkHooks {
   offer(id: string, offer: unknown, missing?: unknown): OfferedCreation[];
   /** Whether a link shares a creation (by its id) now. */
   shares(id: string, creation: string): boolean;
+  /** What a link shares now. */
+  shared(id: string): OfferedCreation[];
   /** A link connected or went (`warnings`: its creations pinned to an engine newer than the studio's). */
   presence(id: string, connected: boolean, name: string, warnings: EngineWarning[]): void;
 }
@@ -351,6 +359,7 @@ export interface LinkHooks {
 /** What a link may say once it's linked: the answers to the jobs handed to it, and its offer. */
 const LINK_MESSAGES = new Set([
   'offer',
+  'ping',
   // (a plugin host's: what's installed on its computer, what its plugins say, its answers)
   'plugins',
   'plugin-event',
@@ -364,6 +373,8 @@ const LINK_MESSAGES = new Set([
   'render-failed',
 ]);
 
+/** A link that says it's still there every few seconds and hasn't for this long is gone (its computer asleep, say). */
+const LINK_QUIET_MS = 45_000;
 /** How long a piece may take to come through a link (its recordings are uploaded first). */
 const PIECE_MS = 10 * 60 * 1000;
 
@@ -616,12 +627,17 @@ export class Live {
       }
       case 'offer': {
         if (client.role !== 'link' || !client.link) break;
-        const offer = this.links?.offer(client.link, msg.creations, msg.missing) ?? [];
-        client.offers = offer.map((c) => ({ id: c.id, name: c.name }));
+        client.offer = { creations: list(msg.creations), missing: list(msg.missing) };
+        this.reoffer(client.link);
         // (what waited for a creation it shares again goes to it)
         this.flushMusic(client);
         break;
       }
+      case 'ping':
+        if (client.role !== 'link') break;
+        client.heard = Date.now();
+        this.send(client, { type: 'pong' });
+        break;
       case 'piece':
       case 'piece-failed': {
         const id = String(msg.id);
@@ -1051,12 +1067,61 @@ export class Live {
     return [...this.clients].some((c) => c.role === 'runner');
   }
 
-  /** The newest connection of a link, if it's connected. */
-  linkClient(id: string): Client | null {
-    let best: Client | null = null;
-    for (const c of this.clients)
-      if (c.role === 'link' && c.link === id && (!best || (c.since ?? 0) > (best.since ?? 0))) best = c;
-    return best;
+  /** The connections of a link, the newest first. */
+  private linkClients(id: string): Client[] {
+    return [...this.clients]
+      .filter((c) => c.role === 'link' && c.link === id)
+      .reverse()
+      .sort((a, b) => (b.since ?? 0) - (a.since ?? 0));
+  }
+
+  /** The newest connection of a link, if it's connected (`creation`: of those that share it). */
+  linkClient(id: string, creation?: string | null): Client | null {
+    const all = this.linkClients(id);
+    return (creation ? all.find((c) => c.offers?.some((o) => o.id === creation)) : all[0]) ?? null;
+  }
+
+  /**
+   * What a link shares now, by all its connections together: a computer that has it running twice (one in
+   * the background, one in a terminal) shares what either does, neither taking the other's away.
+   */
+  private linkOffer(id: string): { creations: unknown[]; missing: unknown[] } {
+    const all = this.linkClients(id).map((c) => c.offer);
+    // (each once, as the newest says it)
+    const creations = new Map<unknown, unknown>();
+    for (const c of all.flatMap((o) => o?.creations ?? [])) {
+      const key = (c as { id?: unknown } | null)?.id;
+      if (!creations.has(key)) creations.set(key, c);
+    }
+    return { creations: [...creations.values()], missing: all.flatMap((o) => o?.missing ?? []) };
+  }
+
+  /** A link's offer changed: kept as it is now, and each of its connections known by what it shares itself. */
+  private reoffer(id: string): void {
+    const { creations, missing } = this.linkOffer(id);
+    const shared = this.links?.offer(id, creations, missing) ?? [];
+    for (const c of this.linkClients(id)) c.offers = offersOf(c, shared);
+  }
+
+  private quietLinks: NodeJS.Timeout | null = null;
+  /** Links that say they're still there, and stopped: let go, so their experiences aren't said to be connected. */
+  private watchLinks(): void {
+    this.quietLinks ??= setInterval(() => this.dropQuiet(), LINK_QUIET_MS / 3);
+    this.quietLinks.unref();
+  }
+
+  /** (`now`: a test's clock) */
+  dropQuiet(now = Date.now()): void {
+    const all = [...this.clients].filter((c) => c.heard !== undefined);
+    for (const c of all) if (now - (c.heard ?? now) > LINK_QUIET_MS) c.ws.terminate();
+    if (all.length || !this.quietLinks) return;
+    clearInterval(this.quietLinks);
+    this.quietLinks = null;
+  }
+
+  /** Whether a link is connected in a way that comes back by itself. */
+  linkStays(id: string): boolean {
+    return this.linkClients(id).some((c) => c.stays);
   }
 
   /** Whether a link is connected. */
@@ -1082,7 +1147,7 @@ export class Live {
 
   /** Where a send goes: the link it names, else a keyed runner here that writes creations. */
   private musicTarget(job: MusicJob): Client | null {
-    if (job.link) return this.sharing(job.link, job.creationId) ? this.linkClient(job.link) : null;
+    if (job.link) return this.sharing(job.link, job.creationId) ? this.linkClient(job.link, job.creationId) : null;
     return this.runnerFor({ id: job.creationId, name: job.creation }, (c) => !!c.keyed && !!c.caps?.music);
   }
 
@@ -1149,6 +1214,7 @@ export class Live {
         ? !!link &&
           job.link !== null &&
           this.sharing(link, job.creationId) &&
+          !!to.offers?.some((o) => o.id === job.creationId) &&
           (job.link === link || !this.sharing(job.link, job.creationId))
         : job.link === null;
     const waiting = this.musicWaiting.filter(mine);
@@ -1169,10 +1235,11 @@ export class Live {
    * are stopped, so it leaves them alone, and what waited for one shared again goes to it.
    */
   linkSharing(id: string, stopped: string[]): void {
-    const to = this.linkClient(id);
-    if (!to) return;
-    this.send(to, { type: 'sharing', stopped });
-    this.flushMusic(to);
+    for (const to of this.linkClients(id)) {
+      this.send(to, { type: 'sharing', stopped });
+      to.offers = offersOf(to, this.links?.shared(id) ?? []);
+      this.flushMusic(to);
+    }
   }
 
   /**
@@ -1181,7 +1248,7 @@ export class Live {
    */
   render(job: RenderJob, link: string | null = null): boolean {
     const to = link
-      ? this.linkClient(link)
+      ? this.linkClient(link, job.creationId)
       : this.runnerFor({ id: job.creationId ?? null, name: job.creation }, () => true);
     if (!to) return false;
     this.renders.set(job.id, job);
@@ -1209,7 +1276,7 @@ export class Live {
    * connected, went away, or took too long).
    */
   pieceGet(job: PieceJob, link: string): Promise<PieceResult> {
-    const to = this.linkClient(link);
+    const to = this.linkClient(link, job.creationId);
     if (!to) return Promise.resolve({ ok: false, error: 'not connected' });
     return new Promise((done) => {
       const timer = setTimeout(() => {
@@ -1267,13 +1334,24 @@ export class Live {
     client.removes =
       typeof msg.caps === 'object' && msg.caps !== null && (msg.caps as Record<string, unknown>).musicRemove === true;
     client.since = Date.now();
-    client.offers = r.offer.map((c) => ({ id: c.id, name: c.name }));
+    client.offer = { creations: list(msg.creations), missing: list(msg.missing) };
+    const caps = (typeof msg.caps === 'object' && msg.caps !== null ? msg.caps : {}) as Record<string, unknown>;
+    client.stays = caps.stays === true;
+    if (caps.ping === true) {
+      client.heard = Date.now();
+      this.watchLinks();
+    }
+    // (with what its other connection shares, when it has one)
+    if (this.linkClients(r.id).length > 1) this.reoffer(r.id);
+    else client.offers = r.offer.map((c) => ({ id: c.id, name: c.name }));
     this.send(client, {
       type: 'link-ok',
       link: r.id,
       name: r.name,
       warnings: r.warnings,
       stopped: r.stopped,
+      // (it may say it's still there, and count on an answer)
+      pings: true,
     });
     this.links?.presence(r.id, true, r.name, r.warnings);
     this.broadcastPeers();
@@ -1310,8 +1388,10 @@ export class Live {
       job.error = 'The computer rendering it went away';
       this.tell({ type: 'render-status', job }, job.project);
     }
-    if (client.role === 'link' && client.link && !this.linkConnected(client.link))
-      this.links?.presence(client.link, false, client.name, []);
+    if (client.role !== 'link' || !client.link) return;
+    if (!this.linkConnected(client.link)) this.links?.presence(client.link, false, client.name, []);
+    // (still connected some other way: what that one shares)
+    else this.reoffer(client.link);
   }
 
   /**
@@ -1351,6 +1431,14 @@ function offers(v: unknown): { id: string | null; name: string }[] | undefined {
   }
   return out;
 }
+
+const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+
+/** Of what a link shares (stopped ones left out), what this connection of it does. */
+const offersOf = (c: Client, shared: readonly OfferedCreation[]) =>
+  shared
+    .filter((s) => c.offer?.creations.some((o) => (o as { id?: unknown } | null)?.id === s.id))
+    .map((s) => ({ id: s.id, name: s.name }));
 
 /** The recordings a link had to give new ids (theirs were taken here by others): old id to new. */
 function renames(v: unknown): Record<string, string> {

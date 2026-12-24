@@ -217,8 +217,10 @@ experience is Moon Garden:
 cd ~/code/moon-garden && holo link http://<the studio's address>   # or --creation DIR, several, from anywhere
 ```
 
-Keep it running (it connects out to the studio, so nothing has to reach into Moon Garden's computer: a
-laptop behind a home router works). From then on Moon Garden's folder is the real copy, and the studio
+That's all: you can close the window. It stays connected in the background, connects again by itself after a
+sleep, a dropped network or a restart (once you sign in), and moves to each new version of HO[LO] there. It
+connects out to the studio, so nothing has to reach into Moon Garden's computer: a laptop behind a home router
+works. From then on Moon Garden's folder is the real copy, and the studio
 holds working copies:
 
 1. **Approve it, once.** The first time, the link asks the studio, and shows a code. A device allowed in
@@ -253,12 +255,12 @@ holds working copies:
    the same link, and comes back as a soloed track.
 
 **How it stands.** *Songs* and **Settings › Other devices › Linked music** say the same of each experience,
-in words, with the way back:
+in a word or two, with the way back (**What to do** unfolds it):
 
 | It says | What it means | What to do |
 |---|---|---|
 | Connected to *laptop* | All is well. | |
-| *laptop* is offline | Asleep, off, or `holo link` isn't running there. | Turn it on; `holo link URL` there, in any folder, shares everything it shared before. |
+| *laptop* is offline | Asleep, off, or nobody's signed in to it. | Turn it on, and it connects by itself. If it doesn't, `holo link URL` there, in any folder, shares everything it shared before. |
 | Sharing from *laptop* is stopped | Someone pressed **Stop sharing** here. | **Share again**. |
 | Not shared from *laptop* right now | `holo unlink --creation` was run there, or its `holo link` is from an older HO[LO] and was given other folders. | `holo link URL` in its folder. |
 | *laptop* can't find the Moon Garden folder | It was moved, renamed or deleted there. | Put it back, and it connects by itself; or run `holo link URL` where it is now. |
@@ -272,6 +274,13 @@ Whichever it is, the songs you have in the studio stay, open and play.
 - **Stop sharing** (Settings › Other devices, on an allowed device) stops one experience and leaves the
   others. The studio hands nothing to it, nor reads anything of it, until **Share again**. On the laptop,
   `holo unlink --creation DIR` does the same; then only the laptop can share it again.
+- **In the background.** `holo link off` on the laptop stops the background connection, and `holo link on` starts
+  it again; `holo link status` says whether it runs, and where its log is (`links.log`). It's a systemd user
+  service on Linux (`holo-link`), a LaunchAgent on macOS and a sign-in task on Windows, for you alone, with no
+  administrator. On a Linux server nobody stays signed in to, `sudo loginctl enable-linger` keeps it going, as
+  `holo link` says there.
+- **Only while a window is open:** `holo link URL --here`. That's also how it works in a container, and on Linux
+  without systemd.
 - **Unlink** takes the whole computer away, and it has to be approved again. It remembers its folders, so
   `holo link URL` asks for the same ones.
 

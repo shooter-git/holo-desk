@@ -1167,11 +1167,12 @@ function linkedFits() {
   const buttons = (row) => [...row.querySelectorAll('button')].map((b) => b.textContent.trim());
   for (const row of asks)
     if (buttons(row).join() !== 'Approve,Deny') out.push(`an ask has ${buttons(row).join(', ') || 'no buttons'}`);
-  for (const row of links)
-    if (buttons(row.querySelector('.linked-head')).join() !== 'Unlink') out.push('a link has no Unlink');
+  // (the first, connected, has its ⓘ; the second, away, says what to do)
+  const heads = [...links].map((row) => buttons(row.querySelector('.linked-head')).join());
+  if (heads.join(' | ') !== ',Unlink | What to do,Unlink') out.push(`its computers have ${heads.join(' | ')}`);
   // each experience says how it stands, with the one button that suits it
   const shares = [...section.querySelectorAll('.linked-share')].map((row) => buttons(row).join());
-  const want = ['Stop sharing', 'Share again', 'What to do,Copy', 'What to do,Stop sharing', 'What to do'];
+  const want = ['Stop sharing', 'Share again', 'What to do,Copy', 'Stop sharing', 'What to do'];
   if (shares.join(' | ') !== want.join(' | ')) out.push(`its experiences have ${shares.join(' | ')}`);
   for (const el of [
     ...asks,
@@ -3403,6 +3404,7 @@ const LINKS = {
       added: Date.now() - 86_400_000,
       seen: Date.now(),
       connected: true,
+      stays: false,
       creations: [
         { id: 'exp_1', name: 'moon-garden', title: 'Moon Garden', layout: 'private', state: 'connected', waiting: 0 },
         { id: 'exp_4', name: 'reef', title: 'The Reef at Night', layout: 'private', state: 'stopped', waiting: 2 },
@@ -3416,6 +3418,7 @@ const LINKS = {
       added: Date.now() - 7 * 86_400_000,
       seen: Date.now() - 2 * 86_400_000,
       connected: false,
+      stays: false,
       creations: [
         {
           id: 'exp_2',
@@ -3757,6 +3760,9 @@ function views(page, layout, finger) {
         await press(control(page, 'Settings'));
         await settingsTo(page, press, 'Other devices');
         await page.locator('.linked-music .linked-item').first().waitFor();
+        // nothing is explained until it's asked for: no line to run in sight, no steps
+        if (await page.locator('.linked-music :is(kbd, .share-steps):visible').count())
+          throw new Error('Linked music explains itself before it’s asked');
         // (one's What to do unfolded, with its line to run)
         await press(
           page.locator('.linked-share', { hasText: 'Attic Rooms' }).getByRole('button', { name: 'What to do' }),

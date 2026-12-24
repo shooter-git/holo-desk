@@ -28,6 +28,8 @@ export interface ShareWords {
   means: string;
   /** Songs waiting to go in ('' for none). */
   waiting: string;
+  /** The same in two words, where the computer is named already. */
+  waits: string;
   /** What makes it connected again: a button here, or something to do on its computer (null: nothing to do). */
   fix: 'share' | 'steps' | null;
 }
@@ -35,17 +37,19 @@ export interface ShareWords {
 export function shareWords(s: Share, when: (ms: number) => string): ShareWords {
   const { on, title } = s;
   const n = s.waiting ?? 0;
+  const waits = n ? `${n === 1 ? '1 song' : `${n} songs`} waiting` : '';
   const waiting = n ? `${n === 1 ? '1 song is' : `${n} songs are`} waiting to go ${on ? `to ${on}` : 'in'}.` : '';
   const safe = 'Its songs are safe here';
   switch (s.state) {
     case 'connected':
-      return { short: on ? `on ${on}` : '', line: `Connected to ${on}`, means: '', waiting, fix: null };
+      return { short: on ? `on ${on}` : '', line: `Connected to ${on}`, means: '', waiting, waits, fix: null };
     case 'offline':
       return {
-        short: `${on} offline`,
+        short: 'offline',
         line: `${on} is offline${s.seen ? `, last here ${when(s.seen)}` : ''}`,
         means: 'Keep working: what you send goes in when it’s back.',
         waiting,
+        waits,
         fix: 'steps',
       };
     case 'stopped':
@@ -54,6 +58,7 @@ export function shareWords(s: Share, when: (ms: number) => string): ShareWords {
         line: `Sharing from ${on} is stopped`,
         means: `${safe}, and what you send waits until it’s shared again.`,
         waiting,
+        waits,
         fix: 'share',
       };
     case 'left':
@@ -62,6 +67,7 @@ export function shareWords(s: Share, when: (ms: number) => string): ShareWords {
         line: `Not shared from ${on} right now`,
         means: `${safe}, and what you send waits until it’s shared again.`,
         waiting,
+        waits,
         fix: 'steps',
       };
     case 'missing':
@@ -70,6 +76,7 @@ export function shareWords(s: Share, when: (ms: number) => string): ShareWords {
         line: `${on} can’t find the ${title} folder`,
         means: `${safe}, and what you send waits until the folder is back.`,
         waiting,
+        waits,
         fix: 'steps',
       };
     case 'unlinked':
@@ -78,6 +85,7 @@ export function shareWords(s: Share, when: (ms: number) => string): ShareWords {
         line: on ? `${on} isn’t linked here any more` : 'Not connected to its computer right now',
         means: `${safe}. Link its computer again to send to it.`,
         waiting,
+        waits,
         fix: 'steps',
       };
   }
@@ -91,8 +99,8 @@ export function shareSteps(s: Share, studio: string): { steps: string[]; run: st
     case 'offline':
       return {
         steps: [
-          `Turn ${s.on} on, and check that it’s on your network.`,
-          'Still offline? Run this there, in any folder:',
+          `Turn ${s.on} on, sign in, and check that it’s on your network: it connects by itself.`,
+          'Still offline after a minute? Run this there, in any folder:',
         ],
         run,
       };

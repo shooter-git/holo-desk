@@ -10,6 +10,8 @@
     "./control": "./src/control.ts",
     "./install-kind": "./src/install-kind.ts",
     "./layout": "./src/layout.ts",
+    "./link-service": "./src/link-service.ts",
+    "./logs": "./src/logs.ts",
     "./manifest": "./src/manifest.ts",
     "./node-flags": "./src/node-flags.ts",
     "./os": "./src/os.ts",

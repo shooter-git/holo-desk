@@ -414,6 +414,8 @@ export interface LinkView {
   added: number;
   seen: number | null;
   connected: boolean;
+  /** Connected in a way that comes back by itself when its computer starts again (`holo link` in the background). */
+  stays: boolean;
   creations: {
     id: string;
     name: string;
@@ -438,6 +440,8 @@ export interface LinksOptions {
   removed: (id: string) => void;
   /** Whether a link is connected now. */
   connected: (id: string) => boolean;
+  /** Whether a link comes back by itself. */
+  stays?: (id: string) => boolean;
   /** How many sends wait to go into a creation of a link's. */
   waiting?: (id: string, creation: string) => number;
   /** A connected plugin host's installed plugins, how many (null: it isn't one, or isn't connected). */
@@ -451,6 +455,7 @@ export class Links {
   private readonly removed: (id: string) => void;
   private readonly connected: (id: string) => boolean;
   private readonly waiting: (id: string, creation: string) => number;
+  private readonly stays: (id: string) => boolean;
   private readonly plugins: (id: string) => number | null;
   private readonly now: () => number;
 
@@ -461,6 +466,7 @@ export class Links {
     this.removed = o.removed;
     this.connected = o.connected;
     this.waiting = o.waiting ?? (() => 0);
+    this.stays = o.stays ?? (() => false);
     this.now = o.now ?? (() => Date.now());
   }
 
@@ -568,6 +574,11 @@ export class Links {
       .map((c) => c.id);
   }
 
+  /** What a link shares (connected or not). */
+  shared(id: string): OfferedCreation[] {
+    return readOffer(this.store.link(id)?.offer ?? '[]').filter((c) => !c.away);
+  }
+
   /** Whether a link shares a creation (connected or not). */
   shares(id: string, creation: string): boolean {
     return readOffer(this.store.link(id)?.offer ?? '[]').some((c) => c.id === creation && !c.away);
@@ -657,6 +668,7 @@ export class Links {
       added: l.added,
       seen: l.seen,
       connected: this.connected(l.id),
+      stays: this.stays(l.id),
       creations: readOffer(l.offer).map((c) => ({
         id: c.id,
         name: c.name,

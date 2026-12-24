@@ -17,6 +17,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
 import { hostname, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { encodeWav } from '@holo/engine';
@@ -24,7 +25,8 @@ import { CODE_PATHS, engineSource, readManifest, sha256, writeManifest } from '@
 import { newAudioTrack, newRegion, PPQ, type Project } from '@holo/session';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { init, studioRef } from '../src/experience.ts';
-import { engineFix, type LinkHandle, readLinks, startLink, stopSharing, unlink } from '../src/link.ts';
+import { engineFix, joinStudio, type LinkHandle, readLinks, startLink, stopSharing, unlink } from '../src/link.ts';
+import { AGAIN, keeperNow, keepLinks, stopKeeper } from '../src/link-keeper.ts';
 
 const REPO = resolve(import.meta.dirname, '../../..');
 const MAIN = resolve(import.meta.dirname, '../src/main.ts');
@@ -416,6 +418,75 @@ describe('holo link', () => {
     link = await linkUp([]);
     expect(await states()).toEqual({ [readManifest(harbour).title]: 'connected' });
   }, 60_000);
+
+  it('stays connected in the background: takes up a folder added, moves to a new version, stops when asked', async () => {
+    const auth = { authorization: `Bearer ${device}` };
+    const list = async () =>
+      (await api<{ links: { connected: boolean; stays: boolean }[] }>('GET', '/api/links', undefined, auth)).body
+        .links[0];
+    link?.stop();
+    await until(async () => ((await list())?.connected === false ? true : undefined), 'link gone');
+    let version = '1.0.0';
+    const said: string[] = [];
+    const keep = () =>
+      keepLinks({
+        file: linksJson,
+        version: () => version,
+        log: (l) => said.push(l),
+        name: 'work-laptop',
+        every: 50,
+        lookEvery: 100,
+      });
+    let running = keep();
+    await until(async () => ((await list())?.connected ? true : undefined), 'connected');
+    expect(await list()).toMatchObject({ stays: true });
+    await until(() => (keeperNow(linksJson)?.studios[base] ? true : undefined), 'said so');
+    // a folder added by `holo link` elsewhere is shared without it being started again
+    await joinStudio({ base, roots: [open], file: linksJson, name: 'work-laptop', log: () => undefined });
+    const title = readManifest(open).title;
+    await until(async () => ((await states())[title] === 'connected' ? true : undefined), 'the new folder');
+    // HO[LO] updated here: it ends to be started again
+    version = '1.1.0';
+    expect(await running).toBe(AGAIN);
+    expect(keeperNow(linksJson)).toBeNull();
+    running = keep();
+    await until(async () => ((await list())?.connected ? true : undefined), 'connected again');
+    expect(await stopKeeper(linksJson)).toBe(true);
+    expect(await running).toBe(0);
+    await until(async () => ((await list())?.connected === false ? true : undefined), 'stopped');
+    link = await linkUp([]);
+  }, 60_000);
+
+  it('makes its connection again when the studio stops answering, as after a sleep', async () => {
+    // a studio that takes the link and answers one ping, then says nothing (its connection dead)
+    // (the server's own ws)
+    const { WebSocketServer } = createRequire(join(REPO, 'apps/server/src/app.ts'))('ws') as typeof import('ws');
+    const wss = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+    let connections = 0;
+    wss.on('connection', (ws) => {
+      connections++;
+      ws.on('message', (raw: Buffer) => {
+        const m = JSON.parse(raw.toString()) as { type: string };
+        if (m.type === 'hello') ws.send(JSON.stringify({ type: 'link-ok', link: 'lnk_x', stopped: [], pings: true }));
+      });
+    });
+    await new Promise((r) => wss.once('listening', r));
+    const at = `http://127.0.0.1:${(wss.address() as { port: number }).port}`;
+    const file = join(work, 'laptop', 'data', 'quiet.json');
+    writeFileSync(
+      file,
+      JSON.stringify({
+        [at]: { token: 't', link: 'lnk_x', name: 'l', folders: { [creationId]: { root: harbour, title: 'Harbour' } } },
+      }),
+    );
+    const quiet = await startLink({ base: at, roots: [], file, name: 'l', log: () => undefined, pingEvery: 50 });
+    await quiet.ready;
+    expect(quiet.connected()).toBe(true);
+    await until(() => (connections > 1 ? true : undefined), 'a second connection');
+    quiet.stop();
+    for (const c of wss.clients) c.terminate();
+    await new Promise((r) => wss.close(r));
+  }, 30_000);
 
   it('is unlinked from the experience’s computer: the studio forgets it, and so does this one', async () => {
     expect(await unlink(linksJson, base, () => undefined)).toBe(0);

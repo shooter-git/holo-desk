@@ -754,6 +754,17 @@ describe('a linked experience in the studio', () => {
     back.close();
   });
 
+  it('takes the one shared now by its name, one of the same name shared no more not standing in its way', async () => {
+    const a = await linked('laptop-n1', [offer('exp_n1', 'nettle')]);
+    await linked('laptop-n2', [offer('exp_n2', 'nettle')]);
+    const make = () => call<{ note?: string }>('POST', '/api/creations/nettle/songs', { title: 'Leaf' });
+    expect((await make()).status).toBe(404);
+    await call('POST', `/api/links/${a.id}/creations/exp_n1/stop`, {}, bearer(device));
+    const made = await make();
+    expect(made.status).toBe(202);
+    expect(made.body.note).toMatch(/laptop-n2 is offline/);
+  });
+
   it('says where an experience was once its computer is unlinked, until one shares it again', async () => {
     const c = await linked('laptop-old', [offer('exp_moved', 'moved')]);
     expect((await call('DELETE', `/api/links/${c.id}`, undefined, bearer(device))).status).toBe(200);
@@ -812,6 +823,59 @@ describe('a linked experience in the studio', () => {
     } finally {
       await second.app.close();
     }
+  });
+
+  it('shares what either of a computer’s two connections does, each handed only its own', async () => {
+    const [a, b] = [offer('exp_dune', 'dune'), offer('exp_fern', 'fern')];
+    const c = await linked('laptop-pair', [a, b]);
+    const state = async () =>
+      (
+        await call<{ links: { id: string; stays: boolean; creations: { id: string; state: string }[] }[] }>(
+          'GET',
+          '/api/links',
+        )
+      ).body.links.find((l) => l.id === c.id);
+    const states = async () => (await state())?.creations.map((x) => `${x.id} ${x.state}`).sort();
+    // one in the background with both, and an older one in a terminal with one, whichever comes last
+    const back = connect({ role: 'link', name: 'l', token: c.token, creations: [a, b], caps: { stays: true } });
+    const old = linkSocket(c.token, [a]);
+    expect(await states()).toEqual(['exp_dune connected', 'exp_fern connected']);
+    expect((await state())?.stays).toBe(true);
+    old.say({ type: 'offer', creations: [a] });
+    expect(await states()).toEqual(['exp_dune connected', 'exp_fern connected']);
+    // a song goes to one that has its folder
+    const sending = call('POST', '/api/creations/fern/songs', { title: 'Frond', id: 'exp_fern' });
+    const job = await nextJob(back, 'music-send', 1);
+    expect(jobs(old, 'music-send')).toEqual([]);
+    back.say({ type: 'music-done', id: job.id, path: 'x', sha: '1'.repeat(64), commit: null });
+    expect((await sending).status).toBe(201);
+    back.close();
+    expect(await states()).toEqual(['exp_dune connected', 'exp_fern left']);
+    expect((await state())?.stays).toBe(false);
+    old.close();
+  });
+
+  it('lets a connection go that stopped saying it’s there, a computer asleep, and only one that would say so', async () => {
+    const c = await linked('laptop-asleep', [offer('exp_doze', 'doze')]);
+    const older = linkSocket(c.token, [offer('exp_doze', 'doze')]);
+    const live = built.services.live;
+    live.dropQuiet(Date.now() + 60_000);
+    expect(older.readyState).toBe(1);
+    older.close();
+    const ws = connect({
+      role: 'link',
+      name: 'l',
+      token: c.token,
+      creations: [offer('exp_doze', 'doze')],
+      caps: { ping: true },
+    });
+    expect(ws.got('link-ok')[0]).toMatchObject({ pings: true });
+    ws.say({ type: 'ping' });
+    expect(ws.got('pong')).toHaveLength(1);
+    live.dropQuiet(Date.now() + 30_000);
+    expect(live.linkConnected(c.id)).toBe(true);
+    live.dropQuiet(Date.now() + 60_000);
+    expect(live.linkConnected(c.id)).toBe(false);
   });
 
   it('says at once when a linked experience is pinned to an engine newer than the studio’s, with the fix', async () => {

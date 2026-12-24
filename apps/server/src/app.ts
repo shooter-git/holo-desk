@@ -488,6 +488,7 @@ export async function buildApp(
     changed: () => linksMoved(),
     removed: (id) => live.dropLink(id),
     connected: (id) => live.linkConnected(id),
+    stays: (id) => live.linkStays(id),
     waiting: (id, creation) => live.musicWaitingFor().filter((w) => w.link === id && w.creation === creation).length,
     plugins: (id) => live.linkClient(id)?.plugins?.plugins.length ?? null,
   });
@@ -515,6 +516,7 @@ export async function buildApp(
       return shared;
     },
     shares: (id, creation) => links.shares(id, creation),
+    shared: (id) => links.shared(id),
     presence: (id, connected, name, warnings) => {
       // (when it was last here, said while it's away)
       if (!connected) links.seen(id);
@@ -1150,6 +1152,12 @@ export async function buildApp(
     | { kind: 'link'; id: string; link: { id: string; name: string }; state: ShareState; pieces: OfferedPiece[] }
   );
   const linked = () => links.known();
+  /** The linked creations of a name: those shared now, when any is (one that isn't doesn't stand in its way). */
+  const ofName = (name: string) => {
+    const all = linked().filter((x) => x.c.name === name);
+    const now = all.filter((x) => !x.c.away);
+    return now.length ? now : all;
+  };
   const place = (name: string, id?: string | null): Place | null => {
     const disk = creations.info(name, id);
     if (disk) {
@@ -1165,7 +1173,7 @@ export async function buildApp(
       };
     }
     const all = linked();
-    const named = all.filter((x) => x.c.name === name);
+    const named = ofName(name);
     const hit = id ? all.find((x) => x.c.id === id) : named.length === 1 ? named[0] : undefined;
     if (!hit) return null;
     const { c, link, state } = hit;
@@ -1198,7 +1206,7 @@ export async function buildApp(
   const nowhere = (reply: FastifyReply, name: string) =>
     reply.code(404).send({
       error:
-        linked().filter((x) => x.c.name === name).length > 1
+        ofName(name).length > 1
           ? `Several linked computers offer a creation named "${name}": say which by its id`
           : `No creation "${name}" here, nor on a linked computer`,
     });

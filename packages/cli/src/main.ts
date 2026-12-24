@@ -164,6 +164,8 @@ const SWITCHES = new Set([
   'flat',
   // (holo mcp's)
   'all-songs',
+  // (holo link's: only while its window is open)
+  'here',
   'read-only',
   'shared',
 ]);
@@ -509,12 +511,14 @@ Files and creations
   holo render [--no-wait]             the creation renders the song itself (edits and all): its own sound
                                       comes back as a soloed audio track ${renderNeeds(installKind())}
   holo runner [--creations DIR]       run creations' renderers for the studio (keep it running on the host)
-  holo link URL [--creation DIR]…     link an experience's music folder here (the current folder, or each DIR)
+  holo link URL [--creation DIR]… [--here]
+                                      link an experience's music folder here (the current folder, or each DIR)
                                       to the HO[LO] at URL on another computer: its songs open there, Send writes
                                       them here (committed in a private one's .holo/), Hear it as renders here. The
                                       first time, a device allowed there approves it (Settings › Other devices).
-                                      It adds to what's shared there already, and shares it all again each time.
-                                      Keep it running
+                                      It adds to what's shared there already, and stays connected in the background,
+                                      again after a restart. --here: only while this window is open
+  holo link on | off                  the background connection, started when you sign in, or not
   holo link status                    the links this computer holds, and how each experience stands
   holo unlink [URL] [--creation DIR]  this computer unlinked from the studio, or one experience shared no more
   holo links                          the computers linked to the studio, their experiences, connected or not, and
@@ -2007,46 +2011,17 @@ async function main(): Promise<void> {
 
     case 'link':
     case 'unlink': {
-      const { linksFile, linkStatus, startLink, stopSharing, unlink } = await import('./link.ts');
-      const { readCreation } = await import('./music-send.ts');
-      const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
-      const file = linksFile(repo);
+      const { linkCommand } = await import('./link-command.ts');
       // (each --creation, as many as are given)
       const roots = argv.flatMap((a, i) =>
         a === '--creation' ? [argv[i + 1] ?? ''] : a.startsWith('--creation=') ? [a.slice('--creation='.length)] : [],
       );
       if (roots.some((r) => !r || r.startsWith('--'))) throw new Error('--creation DIR: an experience’s folder');
-      if (command === 'unlink') {
-        // (one experience shared no more, or the whole link)
-        if (roots.length > 1) throw new Error('holo unlink takes one --creation at a time');
-        process.exitCode = roots[0]
-          ? await stopSharing(file, words[0], roots[0], console.log)
-          : await unlink(file, words[0], console.log);
-        return;
-      }
-      if (words[0] === 'status') {
-        process.exitCode = await linkStatus(file, console.log);
-        return;
-      }
-      const url = words[0];
-      if (!url || !/^https?:\/\//.test(url))
-        throw new Error("holo link URL [--creation DIR]…: URL is the studio's address (http://… or https://…)");
-      // (none given: the folder it's run in, when that's an experience's; and those shared before, always)
-      const here = readCreation(resolve('.')) ? ['.'] : [];
-      const link = await startLink({ base: url, roots: roots.length ? roots : here, file });
-      process.on('SIGINT', () => {
-        link.stop();
-        process.exit(0);
+      const at = flag('file');
+      process.exitCode = await linkCommand(command, words, roots, {
+        here: has('here'),
+        ...(at ? { file: resolve(at) } : {}),
       });
-      try {
-        await link.ready;
-      } catch {
-        process.exitCode = 1;
-        return;
-      }
-      console.log('Keep this running (Ctrl C ends it: run holo link again any time to connect again).');
-      await link.done;
-      process.exitCode = 1;
       return;
     }
 

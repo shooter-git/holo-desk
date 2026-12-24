@@ -264,7 +264,9 @@ The server writes nothing into a creation whose music is private, nor into one o
   - **Unlinking.** **Unlink** in Settings (an allowed device), or `holo unlink` there, deletes its hash at
     once: its connection is closed, and its next hello is refused. What waited for it fails.
   - **On its computer.** It acts only on the folders it was given, by their manifest id; which they are is
-    kept beside its token (`links.json`), and `holo link` shares them again each time it's started. It writes only
+    kept beside its token (`links.json`), and `holo link` shares them again each time it's started. It runs in the
+    background as you, started when you sign in (a systemd user service, a LaunchAgent or a sign-in task, for you
+    alone), until `holo link off`, `holo unlink`, or HO[LO] is uninstalled there. It writes only
     what a Send writes: a song's file and its recordings, and the packs the songs play pinned beside the
     engine (in a private experience's `.holo/`, committed there as the runner does, with the same checks; or
     in a public one's sessions folder and pinned engine). It takes a piece out (its file, recordings and built

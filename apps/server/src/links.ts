@@ -17,6 +17,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { engineLabel, engineRelation, NAME, type PinnedEngine, type StudioEngine } from '@holo/music';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { bearer, hashToken, newToken, sameHash } from './agent/auth.ts';
+import type { MusicJob } from './live.ts';
 
 /** A creation id as `holo init` makes them (exp_…), or any short id of letters, digits, - and _. */
 export const CREATION_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -49,7 +50,26 @@ export interface OfferedCreation {
   pieces: OfferedPiece[];
 }
 
+/**
+ * How a creation of a linked computer stands: shared and its computer connected; its computer away; or not
+ * shared though its computer is linked, because sharing was stopped in the studio (`stopped`), its folder
+ * isn't where it was there (`missing`), or its computer's link runs without it (`left`).
+ */
+export type ShareState = 'connected' | 'offline' | Away;
+export type Away = 'stopped' | 'missing' | 'left';
+const AWAY: readonly Away[] = ['stopped', 'missing', 'left'];
+
+/**
+ * A creation a link has shared here. It stays known, with its songs' names, when it stops being shared: a
+ * link that comes back offering one folder never makes the studio forget the others.
+ */
+export interface KnownCreation extends OfferedCreation {
+  away?: Away;
+}
+
 const MAX_CREATIONS = 20;
+/** The creations of one link remembered, those it shares now among them. */
+const MAX_KNOWN = 60;
 const MAX_PIECES = 500;
 
 /** A text with its control characters (line breaks, tabs…) made spaces. */
@@ -209,6 +229,19 @@ class LinkStore {
         offer TEXT NOT NULL DEFAULT '[]',
         last_send TEXT
       );
+      CREATE TABLE IF NOT EXISTS music_past (
+        creation TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        computer TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS music_sends (
+        project TEXT NOT NULL,
+        piece TEXT NOT NULL,
+        id TEXT NOT NULL,
+        job TEXT NOT NULL,
+        title TEXT NOT NULL,
+        PRIMARY KEY (project, piece)
+      );
       CREATE TABLE IF NOT EXISTS music_link_requests (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -244,7 +277,7 @@ class LinkStore {
     return Number(this.db.prepare('DELETE FROM music_links WHERE id = ?').run(id).changes) > 0;
   }
 
-  setOffer(id: string, offer: string, seen: number): void {
+  setOffer(id: string, offer: string, seen: number | null): void {
     this.db.prepare('UPDATE music_links SET offer = ?, seen = ? WHERE id = ?').run(offer, seen, id);
   }
 
@@ -254,6 +287,21 @@ class LinkStore {
 
   setLastSend(id: string, last: string): void {
     this.db.prepare('UPDATE music_links SET last_send = ? WHERE id = ?').run(last, id);
+  }
+
+  /** Where creations were, whose computer was unlinked: said of their songs, which stay. */
+  past(): PastCreation[] {
+    return this.db.prepare('SELECT creation AS id, title, computer FROM music_past').all() as unknown as PastCreation[];
+  }
+
+  addPast(c: PastCreation): void {
+    this.db
+      .prepare('INSERT OR REPLACE INTO music_past (creation, title, computer) VALUES (?, ?, ?)')
+      .run(c.id, c.title, c.computer);
+  }
+
+  dropPast(id: string): void {
+    this.db.prepare('DELETE FROM music_past WHERE creation = ?').run(id);
   }
 
   requests(): LinkRequestRow[] {
@@ -285,6 +333,45 @@ class LinkStore {
   }
 }
 
+/** A creation whose computer was unlinked: its title, and the computer it was on. */
+export interface PastCreation {
+  id: string;
+  title: string;
+  computer: string;
+}
+
+/**
+ * The sends (and pieces to take out) not yet done, kept in the database: one that waits for a computer
+ * that's away still goes in when HO[LO] was updated or started again meanwhile. One for each song's piece:
+ * a newer takes its place, as it does while it waits.
+ */
+export class PendingSends {
+  private readonly db: DatabaseSync;
+  constructor(db: DatabaseSync) {
+    this.db = db;
+  }
+
+  /** Every one kept, oldest first: its job, and its creation's title. */
+  all(): { job: MusicJob; title: string }[] {
+    const rows = this.db.prepare('SELECT job, title FROM music_sends ORDER BY rowid').all() as unknown as {
+      job: string;
+      title: string;
+    }[];
+    return rows.map((r) => ({ job: JSON.parse(r.job) as MusicJob, title: r.title }));
+  }
+
+  keep(job: MusicJob, title: string): void {
+    this.db
+      .prepare('INSERT OR REPLACE INTO music_sends (project, piece, id, job, title) VALUES (?, ?, ?, ?, ?)')
+      .run(job.project, job.piece, job.id, JSON.stringify(job), title);
+  }
+
+  /** One done (or given up): unless a newer has its place. */
+  done(job: MusicJob): void {
+    this.db.prepare('DELETE FROM music_sends WHERE id = ?').run(job.id);
+  }
+}
+
 const MINUTE = 60_000;
 /** Links asking: at most this many waiting, each for this long. */
 const MAX_PENDING = 5;
@@ -292,9 +379,17 @@ const REQUEST_LIFE = 10 * MINUTE;
 /** The codes a link asking shows on both sides: no 0/O or 1/I to mix up. */
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
-function readOffer(json: string): OfferedCreation[] {
+function readOffer(json: string): KnownCreation[] {
   try {
-    return parseOffer(JSON.parse(json));
+    const all = JSON.parse(json) as unknown;
+    if (!Array.isArray(all)) return [];
+    // (each on its own: more may be known than one offer holds)
+    return all.flatMap((raw) =>
+      parseOffer([raw]).map((c) => {
+        const away = (raw as { away?: unknown }).away as Away;
+        return AWAY.includes(away) ? { ...c, away } : c;
+      }),
+    );
   } catch {
     return [];
   }
@@ -319,7 +414,17 @@ export interface LinkView {
   added: number;
   seen: number | null;
   connected: boolean;
-  creations: { id: string; name: string; title: string; layout: 'public' | 'private'; pieces: string[] }[];
+  creations: {
+    id: string;
+    name: string;
+    title: string;
+    layout: 'public' | 'private';
+    pieces: string[];
+    /** Whether it's shared now, and why when it isn't. */
+    state: ShareState;
+    /** Sends waiting to go into it. */
+    waiting: number;
+  }[];
   lastSend: LastSend | null;
   /** A plugin host (HO[LO] Engine --serve), connected: how many installed plugins it offers. */
   plugins?: number;
@@ -333,6 +438,8 @@ export interface LinksOptions {
   removed: (id: string) => void;
   /** Whether a link is connected now. */
   connected: (id: string) => boolean;
+  /** How many sends wait to go into a creation of a link's. */
+  waiting?: (id: string, creation: string) => number;
   /** A connected plugin host's installed plugins, how many (null: it isn't one, or isn't connected). */
   plugins?: (id: string) => number | null;
   now?: () => number;
@@ -343,6 +450,7 @@ export class Links {
   private readonly changed: () => void;
   private readonly removed: (id: string) => void;
   private readonly connected: (id: string) => boolean;
+  private readonly waiting: (id: string, creation: string) => number;
   private readonly plugins: (id: string) => number | null;
   private readonly now: () => number;
 
@@ -352,6 +460,7 @@ export class Links {
     this.changed = o.changed;
     this.removed = o.removed;
     this.connected = o.connected;
+    this.waiting = o.waiting ?? (() => 0);
     this.now = o.now ?? (() => Date.now());
   }
 
@@ -432,9 +541,62 @@ export class Links {
     return found;
   }
 
-  /** What a link offers now, kept (so its creations are listed while it's away), and when it was seen. */
-  offered(id: string, offer: OfferedCreation[]): void {
-    this.store.setOffer(id, JSON.stringify(offer), this.now());
+  /**
+   * What a link offers now, kept (so its creations are listed while it's away), and when it was seen.
+   * Those it shared before and doesn't now stay known, with why (`missing`: it says their folder isn't
+   * there); one whose sharing was stopped here stays stopped, whatever its link offers. Answers with
+   * those shared.
+   */
+  offered(id: string, offer: OfferedCreation[], missing: readonly string[] = []): OfferedCreation[] {
+    const before = readOffer(this.store.link(id)?.offer ?? '[]');
+    const stopped = new Set(before.filter((c) => c.away === 'stopped').map((c) => c.id));
+    const now: KnownCreation[] = offer.map((c) => (stopped.has(c.id) ? { ...c, away: 'stopped' } : c));
+    const rest: KnownCreation[] = before
+      .filter((c) => !offer.some((o) => o.id === c.id))
+      .map((c) =>
+        c.away === 'stopped' ? c : { ...c, away: missing.includes(c.id) ? ('missing' as const) : ('left' as const) },
+      );
+    this.store.setOffer(id, JSON.stringify([...now, ...rest].slice(0, MAX_KNOWN)), this.now());
+    for (const c of offer) this.store.dropPast(c.id);
+    return offer.filter((c) => !stopped.has(c.id));
+  }
+
+  /** The creations of a link whose sharing was stopped here: its link is told, and leaves them alone. */
+  stopped(id: string): string[] {
+    return readOffer(this.store.link(id)?.offer ?? '[]')
+      .filter((c) => c.away === 'stopped')
+      .map((c) => c.id);
+  }
+
+  /** Whether a link shares a creation (connected or not). */
+  shares(id: string, creation: string): boolean {
+    return readOffer(this.store.link(id)?.offer ?? '[]').some((c) => c.id === creation && !c.away);
+  }
+
+  /**
+   * A creation's sharing stopped in the studio, or shared again: only one its computer shared here
+   * before. False when the link has no such creation (or it isn't one that was stopped).
+   */
+  setSharing(id: string, creation: string, on: boolean): boolean {
+    const all = readOffer(this.store.link(id)?.offer ?? '[]');
+    const c = all.find((x) => x.id === creation);
+    if (!c || (on && c.away !== 'stopped')) return false;
+    if (on) delete c.away;
+    else c.away = 'stopped';
+    this.store.setOffer(id, JSON.stringify(all), this.store.link(id)?.seen ?? null);
+    this.changed();
+    return true;
+  }
+
+  /** A creation its own computer shares no more (`holo unlink --creation`): it stays known, not shared. */
+  leave(id: string, creation: string): boolean {
+    const all = readOffer(this.store.link(id)?.offer ?? '[]');
+    const c = all.find((x) => x.id === creation);
+    if (!c) return false;
+    c.away = 'left';
+    this.store.setOffer(id, JSON.stringify(all), this.store.link(id)?.seen ?? null);
+    this.changed();
+    return true;
   }
 
   seen(id: string): void {
@@ -449,20 +611,43 @@ export class Links {
 
   /** Unlink: at once, its token works no more and its connection is closed. */
   remove(id: string): boolean {
-    if (!this.store.removeLink(id)) return false;
+    const link = this.store.link(id);
+    if (!link || !this.store.removeLink(id)) return false;
+    // (their songs stay in the studio, and still say which computer they were on)
+    for (const c of readOffer(link.offer)) this.store.addPast({ id: c.id, title: c.title, computer: link.name });
     this.removed(id);
     this.changed();
     return true;
   }
 
-  /** Every link's creations, as it last offered them (connected or not). */
-  offers(): { link: LinkRow; offer: OfferedCreation[] }[] {
-    return this.store.links().map((link) => ({ link, offer: readOffer(link.offer) }));
+  /**
+   * Every link's creations, shared now or not, each once: one two computers have shared (moved to a new
+   * one, say) is where it's best reached.
+   */
+  known(): { link: LinkRow; c: KnownCreation; state: ShareState }[] {
+    const best = new Map<string, { link: LinkRow; c: KnownCreation; state: ShareState }>();
+    const rank: Record<ShareState, number> = { connected: 0, offline: 1, missing: 2, left: 3, stopped: 4 };
+    for (const link of this.store.links()) {
+      const up = this.connected(link.id);
+      for (const c of readOffer(link.offer)) {
+        const state = c.away ?? (up ? 'connected' : 'offline');
+        const has = best.get(c.id);
+        if (!has || rank[state] < rank[has.state]) best.set(c.id, { link, c, state });
+      }
+    }
+    return [...best.values()];
+  }
+
+  /** The title of a creation whose computer was unlinked, by its id. */
+  pastTitle(id: string): string | null {
+    return this.store.past().find((c) => c.id === id)?.title ?? null;
   }
 
   /** The links, and (for an allowed device) the requests waiting, as Settings shows them. */
   list(withRequests: boolean): {
     links: LinkView[];
+    /** Creations whose computer was unlinked, and which it was. */
+    past: PastCreation[];
     requests?: { id: string; name: string; code: string; created: number; creations: string[] }[];
   } {
     this.store.dropRequests(this.now() - REQUEST_LIFE);
@@ -478,13 +663,17 @@ export class Links {
         title: c.title,
         layout: c.layout,
         pieces: c.pieces.map((p) => p.piece),
+        state: c.away ?? (this.connected(l.id) ? ('connected' as const) : ('offline' as const)),
+        waiting: this.waiting(l.id, c.id),
       })),
       lastSend: readLast(l.last_send),
       ...(this.plugins(l.id) !== null ? { plugins: this.plugins(l.id) as number } : {}),
     }));
-    if (!withRequests) return { links };
+    const past = this.store.past();
+    if (!withRequests) return { links, past };
     return {
       links,
+      past,
       requests: this.store
         .requests()
         .filter((r) => r.state === 'pending')
@@ -510,11 +699,17 @@ export interface LinkRoutesOptions {
   links: Links;
   /** The allowed device a request's `Authorization` names (null: none). */
   device: (header: string | undefined) => string | null;
+  /** A creation's sharing stopped or started again: its link is told, and what waited goes to it. */
+  sharing?: (link: string) => void;
   /** A link asked: the studios on allowed devices hear who, and which creations (a notice). */
   asked?: (name: string, titles: string[]) => void;
 }
 
-const NOT_ALLOWED = 'Only a device allowed in Settings › Agent can approve or remove a link';
+const NOT_ALLOWED = 'Only a device allowed in Settings › Agent can approve, change or remove a link';
+
+/** Ids a link says (its creations whose folder isn't there), kept to those that are. */
+export const idList = (v: unknown): string[] =>
+  Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && CREATION_ID.test(x)).slice(0, 60) : [];
 
 /** A computer's name as a link gives it: one line, at most 60 characters. */
 function computerName(v: unknown): string {
@@ -590,6 +785,34 @@ export function linkRoutes(app: FastifyInstance, o: LinkRoutesOptions): void {
     links.remove(link.id);
     return { ok: true };
   });
+
+  // one of its creations, shared no more from its own computer (`holo unlink --creation`)
+  app.delete('/api/links/self/creations/:creation', async (req, reply) => {
+    const link = links.linkFor(bearer(req.headers.authorization));
+    if (!link)
+      return reply.code(401).send({ error: 'This link isn’t known here (it was unlinked, or never approved)' });
+    const { creation } = req.params as { creation?: string };
+    if (!links.leave(link.id, creation ?? '')) return reply.code(404).send({ error: 'It wasn’t shared here' });
+    o.sharing?.(link.id);
+    return { ok: true };
+  });
+
+  // one creation's sharing stopped, or shared again, from the studio: never one its computer hasn't shared
+  for (const [verb, on] of [
+    ['stop', false],
+    ['share', true],
+  ] as const) {
+    app.post(
+      `/api/links/:id/creations/:creation/${verb}`,
+      forDevice(async (req, reply) => {
+        const { id, creation } = req.params as { id?: string; creation?: string };
+        if (!links.setSharing(id ?? '', creation ?? '', on))
+          return reply.code(404).send({ error: 'No such experience to change there' });
+        o.sharing?.(id ?? '');
+        return { ok: true };
+      }),
+    );
+  }
 
   app.delete(
     '/api/links/:id',

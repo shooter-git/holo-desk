@@ -233,6 +233,9 @@ export async function musicSend(job: MusicJob, ctx: MusicContext): Promise<Recor
     const carried = kept
       ? await carryOwnPacks(ctx.base, job.project, found.root, project, catalog)
       : { ids: [], added: [] };
+    // (its folder may have been moved while the recordings came: writing would make an empty one in its place)
+    if (readCreation(found.root)?.manifest.id !== found.manifest.id)
+      return fail('missing', `${exp.manifest.title}'s folder isn't there any more: ${job.piece} wasn't written`);
     const written = writePiece({ sessions: exp.sessions, piece: job.piece, project, audioDir: scratch, stamp: !kept });
     // the packs its songs play, pinned beside its engine
     let note: string | undefined;

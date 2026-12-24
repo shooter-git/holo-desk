@@ -214,7 +214,7 @@ HO[LO] you reach from your phone. **Link** its folder to that HO[LO], from its c
 experience is Moon Garden:
 
 ```bash
-holo link http://<the studio's address> --creation ~/code/moon-garden   # several --creation, one each
+cd ~/code/moon-garden && holo link http://<the studio's address>   # or --creation DIR, several, from anywhere
 ```
 
 Keep it running (it connects out to the studio, so nothing has to reach into Moon Garden's computer: a
@@ -226,8 +226,8 @@ holds working copies:
    in a notice and in **Settings › Other devices › Linked music**: **Approve** (or **Deny**). The link
    then holds a token of its own, kept on Moon Garden's computer in HO[LO]'s data folder (`links.json`),
    never in the project. Linking never needs the studio's `runner.key` copied anywhere.
-2. **Open.** Moon Garden's songs show in *Songs* under its title, "on *laptop*" (and whether it's
-   connected now). Opening one asks the link for it: its file, and the recordings it plays, which keep their ids
+2. **Open.** Moon Garden's songs show in *Songs* under its title, "on *laptop*", with how it stands
+   (below). Opening one asks the link for it: its file, and the recordings it plays, which keep their ids
    (those the song has already aren't sent again). It becomes a song in the studio, which remembers the
    experience by its id (two experiences of the same name, on two computers, never mix) and the file it
    came from. A song already open in the studio opens as it is; when Moon Garden's file changed since the
@@ -246,10 +246,34 @@ holds working copies:
      teammate's change was pulled), the studio asks which to keep, as for any experience.
    - A studio older than Moon Garden's pinned engine can't send into it (it would leave out what it doesn't
      know of a newer song).
-   - **If the link isn't connected**, the Send waits on the studio, "waiting for *laptop*", and goes
-     in as soon as it's back. Several Sends of one song while it's away go in as the newest.
+   - **If the laptop can't be reached**, the Send waits on the studio, "waiting for *laptop*" by the song,
+     and goes in as soon as it's back, even if HO[LO] was updated or restarted meanwhile. Several Sends of
+     one song while it's away go in as the newest.
 5. ***Hear it as Moon Garden*** renders on Moon Garden's computer, with its own pinned engine, through
    the same link, and comes back as a soloed track.
+
+**How it stands.** *Songs* and **Settings › Other devices › Linked music** say the same of each experience,
+in words, with the way back:
+
+| It says | What it means | What to do |
+|---|---|---|
+| Connected to *laptop* | All is well. | |
+| *laptop* is offline | Asleep, off, or `holo link` isn't running there. | Turn it on; `holo link URL` there, in any folder, shares everything it shared before. |
+| Sharing from *laptop* is stopped | Someone pressed **Stop sharing** here. | **Share again**. |
+| Not shared from *laptop* right now | `holo unlink --creation` was run there, or its `holo link` is from an older HO[LO] and was given other folders. | `holo link URL` in its folder. |
+| *laptop* can't find the Moon Garden folder | It was moved, renamed or deleted there. | Put it back, and it connects by itself; or run `holo link URL` where it is now. |
+| *laptop* isn't linked here any more | It was unlinked. | `holo link URL` in its folder, and approve it. |
+
+Whichever it is, the songs you have in the studio stay, open and play.
+
+- **Sharing only adds.** The laptop remembers the folders it shares with each studio (in `links.json`,
+  beside its token), and `holo link` shares them all, whichever folder it's run in. Sharing another never
+  takes one away.
+- **Stop sharing** (Settings › Other devices, on an allowed device) stops one experience and leaves the
+  others. The studio hands nothing to it, nor reads anything of it, until **Share again**. On the laptop,
+  `holo unlink --creation DIR` does the same; then only the laptop can share it again.
+- **Unlink** takes the whole computer away, and it has to be approved again. It remembers its folders, so
+  `holo link URL` asks for the same ones.
 
 **Pin the experience to the studio's engine.** An experience pinned from a HO[LO] checkout that follows
 the newest code is often newer than a studio on a release, and then every Send from that studio would be
@@ -266,7 +290,8 @@ It's older than the experience's, so `--older` says it's
 on purpose: the songs were made in that studio, and its Sends can't keep what only a newer engine knows.
 Or update the studio. A new experience can start pinned that way: `holo init --for-studio URL`.
 
-- `holo link status` says how each link this computer holds stands; `holo unlink [URL]` removes it.
+- `holo link status` says how each link this computer holds stands, and each experience it shares;
+  `holo unlink [URL]` removes the link, and `--creation DIR` with it shares only that one no more.
   In the studio, **Unlink** (Settings › Other devices › Linked music) revokes its token at once.
 - `holo links`, on any computer, lists the links of the studio `HOLO_URL` names (the in-app agent sees
   them too, with `song_status` `"links": true`, but can't approve or unlink one); `holo creations` lists

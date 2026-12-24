@@ -3,6 +3,7 @@
 import { songFileSizeProblem } from '@holo/host/song-file';
 import type { HostDevices } from '@holo/host/tailnet-state';
 import type { Op, Project } from '@holo/session';
+import type { ShareState } from './shares.ts';
 
 export interface ProjectRow {
   id: string;
@@ -22,6 +23,8 @@ export interface ProjectRow {
   tracks?: number | null;
   /** Its own files on the host (recordings, imported audio, frozen tracks), in bytes. */
   bytes?: number;
+  /** Its Send waits: for this linked computer, or '' for the runner on HO[LO]'s own. */
+  waitingFor?: string;
 }
 
 export interface CreationPiece {
@@ -59,6 +62,10 @@ export interface Creation {
   /** On another computer, linked here (`holo link`): that computer's name, and whether it's connected now. */
   on?: string;
   connected?: boolean;
+  /** How it stands there, its link's id, and when that computer was last here (ms). */
+  state?: ShareState;
+  link?: string;
+  seen?: number | null;
   exportHelp: string | null;
   renderHelp: string | null;
   /** It says how to render a piece itself (and so can be heard as it plays it). */

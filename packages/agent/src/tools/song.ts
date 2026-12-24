@@ -176,14 +176,22 @@ export function linkLines(links: readonly LinkedComputer[]): string[] {
     const has = pieces.length
       ? `${plural(pieces.length, 'piece')}: ${pieces.slice(0, 12).join(', ')}${pieces.length > 12 ? ', …' : ''}`
       : 'no pieces yet';
-    return `"${c.title}" (${c.name}, ${c.layout === 'private' ? 'private music' : 'public music'}; ${has})`;
+    const state = {
+      stopped: '; not shared now, the user stopped it: Share again in Songs starts it',
+      missing: '; not shared now: its folder isn’t where it was on that computer',
+      left: '; not shared now: holo link there doesn’t share it',
+      connected: '',
+      offline: '',
+    }[c.state ?? 'connected'];
+    const waits = c.waiting ? `; ${plural(c.waiting, 'song')} waiting to be sent into it` : '';
+    return `"${c.title}" (${c.name}, ${c.layout === 'private' ? 'private music' : 'public music'}; ${has}${state}${waits})`;
   };
   return [
     'Computers linked to this studio (approving and unlinking them are the user’s, in Settings › Other devices):',
     ...links.map((l) => {
       const offered = l.creations.length ? l.creations.map(offer).join('; ') : 'no experiences';
       const last = l.lastSend ? `; last Send: ${l.lastSend.piece} into "${l.lastSend.creation}"` : '';
-      return `- ${l.name}, ${l.connected ? 'connected' : 'not connected (its songs open and Sends go in while holo link runs there)'}: ${offered}${last}`;
+      return `- ${l.name}, ${l.connected ? 'connected' : 'offline (its songs already in the studio open and play; Sends wait, and go in when it’s back)'}: ${offered}${last}`;
     }),
   ];
 }

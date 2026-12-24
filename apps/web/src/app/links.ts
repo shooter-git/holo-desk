@@ -4,6 +4,7 @@
  * who asks, approves them and unlinks them (its token goes with each call).
  */
 import { readToken } from './agent.ts';
+import type { ShareState } from './shares.ts';
 
 /** A link as the host lists it: the computer, its creations, whether it's connected, its last Send. */
 export interface LinkView {
@@ -12,14 +13,30 @@ export interface LinkView {
   added: number;
   seen: number | null;
   connected: boolean;
-  creations: { id: string; name: string; title: string; layout: 'public' | 'private' }[];
+  creations: {
+    id: string;
+    name: string;
+    title: string;
+    layout: 'public' | 'private';
+    state: ShareState;
+    /** Songs waiting to be sent into it. */
+    waiting: number;
+  }[];
   lastSend: { piece: string; creation: string; at: number; commit: string | null } | null;
   /** A plugin host (HO[LO] Engine --serve), connected: how many installed plugins it offers. */
   plugins?: number;
 }
 
+/** An experience whose computer was unlinked, and which it was. */
+export interface PastShare {
+  id: string;
+  title: string;
+  computer: string;
+}
+
 export interface LinksList {
   links: LinkView[];
+  past: PastShare[];
   /** Links asking (to an allowed device only): the computer, the code it shows, its creations' titles. */
   requests?: { id: string; name: string; code: string; created: number; creations: string[] }[];
   /** This device may approve and unlink. */
@@ -50,6 +67,15 @@ export async function answerLink(id: string, approve: boolean): Promise<void> {
 
 export async function removeLink(id: string): Promise<void> {
   await call('DELETE', `/api/links/${encodeURIComponent(id)}`);
+  linksChanged();
+}
+
+/** One experience's sharing stopped, or started again: the others its computer shares stay as they are. */
+export async function setSharing(link: string, creation: string, on: boolean): Promise<void> {
+  await call(
+    'POST',
+    `/api/links/${encodeURIComponent(link)}/creations/${encodeURIComponent(creation)}/${on ? 'share' : 'stop'}`,
+  );
   linksChanged();
 }
 

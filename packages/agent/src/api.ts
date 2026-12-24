@@ -683,7 +683,17 @@ export interface LinkedComputer {
   connected: boolean;
   /** When it was last seen (ms since the epoch), or null. */
   seen: number | null;
-  creations: { id: string; name: string; title: string; layout: 'public' | 'private'; pieces?: string[] }[];
+  creations: {
+    id: string;
+    name: string;
+    title: string;
+    layout: 'public' | 'private';
+    pieces?: string[];
+    /** Whether it's shared now: its computer connected or away, or (its computer linked still) why it isn't. */
+    state?: 'connected' | 'offline' | 'stopped' | 'missing' | 'left';
+    /** Sends waiting to go into it. */
+    waiting?: number;
+  }[];
   lastSend: { piece: string; creation: string; at: number; commit: string | null } | null;
 }
 

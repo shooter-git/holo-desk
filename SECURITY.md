@@ -255,11 +255,16 @@ The server writes nothing into a creation whose music is private, nor into one o
     piece to bring in, a render), and only its answers to its own jobs are heard; anything else it says is
     dropped (a piece to take out, too, once the studio asks: see *On its computer*). It is never handed the
     agent's jobs, a pairing code, Tailscale or speech to text, and isn't
-    told who else is connected. Its token opens no route but its own (`/api/links/self`, to see how it stands
-    or to unlink itself).
+    told who else is connected. Its token opens no route but its own (`/api/links/self`, to see how it stands,
+    to share one of its experiences no more, or to unlink itself).
+  - **Stopping one experience.** **Stop sharing** in Settings (an allowed device) hands the link no more jobs
+    for that experience, whatever the link offers, until **Share again**. The studio can only share again
+    what it stopped itself: a folder its own computer stopped sharing (`holo unlink --creation`), or never
+    shared, is out of its reach.
   - **Unlinking.** **Unlink** in Settings (an allowed device), or `holo unlink` there, deletes its hash at
     once: its connection is closed, and its next hello is refused. What waited for it fails.
-  - **On its computer.** It acts only on the folders it was given, by their manifest id. It writes only
+  - **On its computer.** It acts only on the folders it was given, by their manifest id; which they are is
+    kept beside its token (`links.json`), and `holo link` shares them again each time it's started. It writes only
     what a Send writes: a song's file and its recordings, and the packs the songs play pinned beside the
     engine (in a private experience's `.holo/`, committed there as the runner does, with the same checks; or
     in a public one's sessions folder and pinned engine). It takes a piece out (its file, recordings and built

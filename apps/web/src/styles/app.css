@@ -4777,6 +4777,81 @@ button.list-item {
   min-width: 0;
 }
 
+/* a computer, then a line for each experience it has shared */
+.linked-music .linked-item {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding-top: 8px;
+  padding-bottom: 10px;
+}
+
+.linked-head {
+  align-items: flex-start;
+}
+
+.linked-share {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+/* how an experience on another computer stands: its dot and words, then its button (under them, narrow) */
+.share-status {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.song-group > .share-status {
+  margin: 0 0 8px 2px;
+}
+
+.share-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.share-words {
+  display: flex;
+  flex: 1 1 200px;
+  flex-direction: column;
+  min-width: 0;
+  padding-left: 15px;
+  overflow-wrap: anywhere;
+}
+
+.share-now {
+  position: relative;
+}
+
+.share-now > .status-dot {
+  position: absolute;
+  top: 0.45em;
+  left: -14px;
+}
+
+.linked-share .agent-ask .share-words {
+  padding-left: 0;
+}
+
+.share-line > .btn {
+  flex: none;
+}
+
+.share-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-left: 15px;
+}
+
 /* a line for a terminal: it takes the room and wraps anywhere; its Copy keeps beside it (under it on a phone) */
 .device-line {
   align-items: flex-start;
@@ -11067,11 +11142,6 @@ html[data-layout^="phone"] .view-item kbd {
   flex: 1;
   height: 1px;
   background: var(--line-2);
-}
-
-.song-group-note {
-  margin: -2px 0 6px;
-  font-size: 11px;
 }
 
 /* whose song this is, and its buttons: on a narrow screen the buttons go under the words */

@@ -421,7 +421,7 @@ describe('a linked experience in the studio', () => {
     ws.close();
     const away = await call<{ error: string }>('POST', '/api/creations/reef/pieces/theme/open', { id: 'exp_rec' });
     expect(away.status).toBe(409);
-    expect(away.body.error).toMatch(/laptop-rec isn't connected/);
+    expect(away.body.error).toMatch(/laptop-rec is offline: its own copy of a song opens as soon as it’s back/);
   });
 
   it('brings the experience’s copy in place of a song open in the studio, told as the experience’s copy, and lists each link’s pieces', async () => {
@@ -489,7 +489,7 @@ describe('a linked experience in the studio', () => {
       { title: 'Ebb', id: 'exp_away' },
     );
     expect(made.status).toBe(202);
-    expect(made.body.note).toMatch(/on laptop-away, which isn't connected/);
+    expect(made.body.note).toMatch(/Kept to send: laptop-away is offline/);
     const id = made.body.project.id;
     const again = await call<{ waiting: boolean }>('POST', `/api/projects/${id}/send`);
     expect(again.status).toBe(202);
@@ -546,7 +546,7 @@ describe('a linked experience in the studio', () => {
     );
     expect(binned.status).toBe(200);
     expect(binned.body.removed).toMatchObject({ waiting: true });
-    expect(binned.body.removed.note).toMatch(/on laptop-rm, which isn't connected: theme is taken out of it/);
+    expect(binned.body.removed.note).toMatch(/laptop-rm is offline: theme is taken out of reef/);
     expect((await call('GET', `/api/projects/${id}`)).status).toBe(404);
     expect(built.services.live.musicWaitingCount(c.id)).toBe(1);
     // every studio hears how it went (the song is in the bin)
@@ -650,6 +650,168 @@ describe('a linked experience in the studio', () => {
     });
     expect((await sending).status).toBe(201);
     second.close();
+  });
+
+  it('still knows an experience its computer stops offering, and gives it what waited when it’s shared again', async () => {
+    const both = [offer('exp_star', 'star'), offer('exp_city', 'city')];
+    const c = await linked('laptop-two', both);
+    linkSocket(c.token, both).close();
+    // its link comes back sharing one folder alone: the other is known still, and said not to be shared
+    const one = linkSocket(c.token, [offer('exp_star', 'star')]);
+    const state = async (id: string) => {
+      const all = await call<{ id?: string; on?: string; state?: string }[]>('GET', '/api/creations');
+      const e = all.body.find((x) => x.id === id);
+      return e && [e.on, e.state];
+    };
+    expect(await state('exp_star')).toEqual(['laptop-two', 'connected']);
+    expect(await state('exp_city')).toEqual(['laptop-two', 'left']);
+    // a song made for it is kept to send, handed to nobody meanwhile, and said to wait in the song list
+    const made = await call<{ project: { id: string }; note: string }>('POST', '/api/creations/city/songs', {
+      title: 'Avenue',
+      id: 'exp_city',
+    });
+    expect(made.status).toBe(202);
+    expect(made.body.note).toMatch(/city \(exp_city\) isn’t being shared from laptop-two right now/);
+    const id = made.body.project.id;
+    const row = async () =>
+      (await call<{ id: string; waitingFor?: string }[]>('GET', '/api/projects')).body.find((r) => r.id === id);
+    expect((await row())?.waitingFor).toBe('laptop-two');
+    expect(jobs(one, 'music-send')).toEqual([]);
+    // its folder isn't there: said as that
+    one.say({ type: 'offer', creations: [offer('exp_star', 'star')], missing: ['exp_city', 'no such id!'] });
+    expect(await state('exp_city')).toEqual(['laptop-two', 'missing']);
+    // shared again: the song goes in
+    one.say({ type: 'offer', creations: both });
+    expect(await state('exp_city')).toEqual(['laptop-two', 'connected']);
+    expect(await nextJob(one, 'music-send', 1)).toMatchObject({ project: id, creationId: 'exp_city' });
+    expect((await row())?.waitingFor).toBeUndefined();
+    one.close();
+    expect(await state('exp_city')).toEqual(['laptop-two', 'offline']);
+  });
+
+  it('keeps a song whose experience’s folder went away as it was being sent, until the folder is back', async () => {
+    const c = await linked('laptop-move', [offer('exp_mv', 'gull')]);
+    const ws = linkSocket(c.token, [offer('exp_mv', 'gull')]);
+    const sending = call<{ note: string }>('POST', '/api/creations/gull/songs', { title: 'Wing', id: 'exp_mv' });
+    const job = await nextJob(ws, 'music-send', 1);
+    ws.say({ type: 'music-failed', id: job.id, reason: 'missing', error: 'gull’s folder isn’t there any more' });
+    ws.say({ type: 'offer', creations: [], missing: ['exp_mv'] });
+    const kept = await sending;
+    expect(kept.status).toBe(202);
+    expect(kept.body.note).toMatch(/^Kept to send/);
+    expect(jobs(ws, 'music-send')).toHaveLength(1);
+    ws.say({ type: 'offer', creations: [offer('exp_mv', 'gull')] });
+    expect((await nextJob(ws, 'music-send', 2)).id).toBe(job.id);
+    ws.close();
+  });
+
+  it('stops sharing one experience from the studio, and shares it again: an allowed device’s to do', async () => {
+    const both = [offer('exp_aster', 'aster'), offer('exp_birch', 'birch')];
+    const c = await linked('laptop-stop', both);
+    const ws = linkSocket(c.token, both);
+    const path = `/api/links/${c.id}/creations/exp_aster`;
+    expect((await call('POST', `${path}/stop`, {})).status).toBe(401);
+    expect((await call('POST', `${path}/stop`, {}, bearer(c.token))).status).toBe(401);
+    // (never one its computer didn't share, nor one that isn't stopped)
+    expect((await call('POST', `/api/links/${c.id}/creations/exp_zz/share`, {}, bearer(device))).status).toBe(404);
+    expect((await call('POST', `${path}/share`, {}, bearer(device))).status).toBe(404);
+    expect((await call('POST', `${path}/stop`, {}, bearer(device))).status).toBe(200);
+    expect(ws.got('sharing').at(-1)).toMatchObject({ stopped: ['exp_aster'] });
+    const seen = async () =>
+      (
+        await call<{ links: { id: string; creations: { id: string; state: string; waiting: number }[] }[] }>(
+          'GET',
+          '/api/links',
+        )
+      ).body.links
+        .find((l) => l.id === c.id)
+        ?.creations.map((x) => `${x.id} ${x.state} ${x.waiting}`)
+        .sort();
+    expect(await seen()).toEqual(['exp_aster stopped 0', 'exp_birch connected 0']);
+    // whatever its link offers (one from before it could be told), it's handed nothing for it
+    ws.say({ type: 'offer', creations: both });
+    const made = await call<{ project: { id: string } }>('POST', '/api/creations/aster/songs', {
+      title: 'Petal',
+      id: 'exp_aster',
+    });
+    expect(made.status).toBe(202);
+    expect(jobs(ws, 'music-send')).toEqual([]);
+    expect(await seen()).toEqual(['exp_aster stopped 1', 'exp_birch connected 0']);
+    // it stays stopped when the computer comes back, which hears so
+    ws.close();
+    const back = linkSocket(c.token, both);
+    expect(back.got('link-ok')[0]).toMatchObject({ stopped: ['exp_aster'] });
+    expect(jobs(back, 'music-send')).toEqual([]);
+    // shared again: it hears that first, then has the song
+    expect((await call('POST', `${path}/share`, {}, bearer(device))).status).toBe(200);
+    expect(back.got('sharing').at(-1)).toMatchObject({ stopped: [] });
+    expect(await nextJob(back, 'music-send', 1)).toMatchObject({ project: made.body.project.id });
+    // its own computer shares it no more: known, and not something the studio can start again
+    expect((await call('DELETE', '/api/links/self/creations/exp_birch')).status).toBe(401);
+    expect((await call('DELETE', '/api/links/self/creations/exp_birch', undefined, bearer(c.token))).status).toBe(200);
+    expect(await seen()).toEqual(['exp_aster connected 0', 'exp_birch left 0']);
+    expect((await call('POST', `/api/links/${c.id}/creations/exp_birch/share`, {}, bearer(device))).status).toBe(404);
+    back.close();
+  });
+
+  it('says where an experience was once its computer is unlinked, until one shares it again', async () => {
+    const c = await linked('laptop-old', [offer('exp_moved', 'moved')]);
+    expect((await call('DELETE', `/api/links/${c.id}`, undefined, bearer(device))).status).toBe(200);
+    const past = async () =>
+      (await call<{ past: { id: string }[] }>('GET', '/api/links')).body.past.filter((p) => p.id === 'exp_moved');
+    expect(await past()).toEqual([{ id: 'exp_moved', title: 'moved (exp_moved)', computer: 'laptop-old' }]);
+    const next = await linked('laptop-new', [offer('exp_moved', 'moved')]);
+    linkSocket(next.token, [offer('exp_moved', 'moved')]).close();
+    expect(await past()).toEqual([]);
+  });
+
+  it('keeps a send that waits when HO[LO] is started again (an update, say)', async () => {
+    const config = {
+      port: 0,
+      host: '127.0.0.1',
+      dataDir: join(work, 'data-again'),
+      creationsDir: join(work, 'none'),
+      webDir: join(work, 'no-web'),
+      install: 'checkout' as const,
+      repoDir: repo,
+      networkMidi: null,
+    };
+    const first = await buildApp(config);
+    const post = async (app: typeof first.app, url: string, payload: object, headers = {}) =>
+      (await app.inject({ method: 'POST', url, payload, headers })).json() as Record<string, unknown>;
+    const code = await post(
+      first.app,
+      '/api/agent/pairing',
+      {},
+      {
+        'x-holo-runner-key': runnerKey(config.dataDir),
+      },
+    );
+    const desk = await post(first.app, '/api/agent/pair', { code: code.code, name: 'Desk' });
+    const asked = await post(first.app, '/api/links/requests', { name: 'attic', creations: [offer('exp_k', 'kelp')] });
+    await post(first.app, `/api/links/requests/${asked.id}/approve`, {}, bearer(String(desk.token)));
+    const polled = (
+      await first.app.inject({ method: 'GET', url: `/api/links/requests/${asked.id}?secret=${asked.secret}` })
+    ).json() as { token: string };
+    const made = await post(first.app, '/api/creations/kelp/songs', { title: 'Frond', id: 'exp_k' });
+    expect(made.waiting).toBe(true);
+    const id = (made.project as { id: string }).id;
+    await first.app.close();
+
+    const second = await buildApp(config);
+    try {
+      const ws = new FakeSocket();
+      second.services.live.attach(ws as unknown as WebSocket);
+      ws.say({ type: 'hello', role: 'link', name: 'attic', token: polled.token, creations: [offer('exp_k', 'kelp')] });
+      const job = await nextJob(ws, 'music-send', 1);
+      expect(job).toMatchObject({ project: id, piece: 'frond', creationId: 'exp_k' });
+      ws.say({ type: 'music-done', id: job.id, path: 'x', sha: 'f'.repeat(64), commit: null });
+      // in: the song knows its file as it is there, and nothing waits any more
+      expect(second.services.store.creationLink(id)).toEqual({ creationId: 'exp_k', base: 'f'.repeat(64) });
+      expect(second.services.store.database.prepare('SELECT * FROM music_sends').all()).toEqual([]);
+    } finally {
+      await second.app.close();
+    }
   });
 
   it('says at once when a linked experience is pinned to an engine newer than the studio’s, with the fix', async () => {

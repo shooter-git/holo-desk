@@ -9,6 +9,8 @@
 import { newerStudio } from '@holo/host/words';
 import { type Field, rank, WEIGHT, words } from '../ui/search.ts';
 import type { Creation, CreationEngine, CreationPiece, ProjectRow } from './api.ts';
+import type { PastShare } from './links.ts';
+import type { Share } from './shares.ts';
 import { studioInstall } from './version.ts';
 
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -34,6 +36,8 @@ export interface SongGroup {
   album: string | null;
   /** As the creations folder has it (null for your own songs, an artist, an album, or a creation that isn't there). */
   creation: Creation | null;
+  /** The computer it was on, for one whose computer was unlinked. */
+  was: string | null;
   /** Its songs: an artist's on no album (those on one are in `albums`), and every song of any other group. */
   songs: ProjectRow[];
   /** An artist's albums, the latest worked on first (empty for any other group). */
@@ -57,12 +61,13 @@ const group = (key: string, kind: SongGroup['kind'], title: string): SongGroup =
   artist: null,
   album: null,
   creation: null,
+  was: null,
   songs: [],
   albums: [],
   pieces: [],
 });
 
-export function groupSongs(rows: ProjectRow[], creations: Creation[]): SongGroup[] {
+export function groupSongs(rows: ProjectRow[], creations: Creation[], past: readonly PastShare[] = []): SongGroup[] {
   const own = group('', 'own', 'Your songs');
   const artists = new Map<string, SongGroup>();
   const albums = new Map<string, SongGroup>();
@@ -84,7 +89,9 @@ export function groupSongs(rows: ProjectRow[], creations: Creation[]): SongGroup
         groups.get(key) ??
         (r.creationId ? undefined : [...groups.values()].find((x) => x.creation?.name === r.creation));
       if (!g) {
-        g = group(key, 'creation', r.creation);
+        // (not listed any more: its computer unlinked, say, which still names it)
+        const old = past.find((p) => p.id === r.creationId);
+        g = { ...group(key, 'creation', old?.title ?? r.creation), was: old?.computer ?? null };
         groups.set(key, g);
       }
       g.songs.push(r);
@@ -122,6 +129,16 @@ export function groupSongs(rows: ProjectRow[], creations: Creation[]): SongGroup
     ...[...albums.values()].sort(byLatest),
   ];
   return [...(own.songs.length || !filed.length ? [own] : []), ...filed, ...[...groups.values()].sort(byLatest)];
+}
+
+/** How an experience on another computer stands, or null (any other group, or one on HO[LO]'s own disk). */
+export function shareOf(g: SongGroup): Share | null {
+  if (g.kind !== 'creation') return null;
+  const waiting = groupRows(g).filter((r) => r.waitingFor).length;
+  const c = g.creation;
+  if (!c) return { state: 'unlinked', title: g.title, on: g.was, waiting };
+  if (!c.on) return null;
+  return { state: c.state ?? (c.connected ? 'connected' : 'offline'), title: g.title, on: c.on, seen: c.seen, waiting };
 }
 
 /** How many songs a group holds (its albums' and its folder's pieces with them). */

@@ -11,6 +11,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -23,7 +24,7 @@ import { CODE_PATHS, engineSource, readManifest, sha256, writeManifest } from '@
 import { newAudioTrack, newRegion, PPQ, type Project } from '@holo/session';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { init, studioRef } from '../src/experience.ts';
-import { engineFix, type LinkHandle, readLinks, startLink, unlink } from '../src/link.ts';
+import { engineFix, type LinkHandle, readLinks, startLink, stopSharing, unlink } from '../src/link.ts';
 
 const REPO = resolve(import.meta.dirname, '../../..');
 const MAIN = resolve(import.meta.dirname, '../src/main.ts');
@@ -88,17 +89,17 @@ function holo(...args: string[]): Promise<{ code: number | null; out: string }> 
 }
 
 /** The link started, asked for, and approved by the allowed device as the studio's Settings would. */
-async function linkUp(): Promise<LinkHandle> {
+async function linkUp(roots: string[] = [harbour, open]): Promise<LinkHandle> {
   const starting = startLink({
     base,
-    roots: [harbour, open],
+    roots,
     file: linksJson,
     name: 'work-laptop',
     log: () => undefined,
     askEvery: 50,
     lookEvery: 200,
   });
-  if (!readLinks(linksJson)[base]) {
+  if (!readLinks(linksJson)[base]?.token) {
     const ask = await until(async () => {
       const r = await api<{ requests?: { id: string }[] }>('GET', '/api/links', undefined, {
         authorization: `Bearer ${device}`,
@@ -309,7 +310,7 @@ describe('holo link', () => {
       id: creationId,
     });
     expect(made.status).toBe(202);
-    expect(made.body.note).toMatch(/work-laptop, which isn't connected/);
+    expect(made.body.note).toMatch(/Kept to send: work-laptop is offline/);
     link = await linkUp();
     await until(() => {
       try {
@@ -338,6 +339,82 @@ describe('holo link', () => {
     expect(sh(holoDir, 'log', '-1', '--format=%s')).toBe('HO[LO]: remove away');
     expect(sh(harbour, 'status', '--porcelain')).not.toMatch(/\.holo/);
     expect((await api('GET', `/api/projects/${away}`)).status).toBe(404);
+  }, 60_000);
+
+  /** How the studio says an experience of the laptop's stands. */
+  const states = async () => {
+    const r = await api<{ links: { creations: { title: string; state: string }[] }[] }>('GET', '/api/links');
+    return Object.fromEntries((r.body.links[0]?.creations ?? []).map((c) => [c.title, c.state]));
+  };
+
+  it('shares every experience again when started for one of them, or for none', async () => {
+    const titles = [readManifest(harbour).title, readManifest(open).title] as [string, string];
+    for (const roots of [[harbour], []]) {
+      link?.stop();
+      const linkId = readLinks(linksJson)[base]?.link as string;
+      await until(() => (server?.services.live.linkConnected(linkId) ? undefined : true), 'link gone');
+      link = await linkUp(roots);
+      const now = await states();
+      expect(titles.map((t) => now[t])).toEqual(['connected', 'connected']);
+    }
+  }, 60_000);
+
+  it('says when a folder moved, keeps sharing the others, and finds it at its new place', async () => {
+    const title = readManifest(open).title;
+    const other = readManifest(harbour).title;
+    const moved = join(work, 'laptop', 'open-sea-moved');
+    renameSync(open, moved);
+    await until(async () => ((await states())[title] === 'missing' ? true : undefined), 'missing');
+    expect((await states())[other]).toBe('connected');
+    // `holo link` in the folder where it is now (the one running takes it up)
+    const second = await startLink({
+      base,
+      roots: [moved],
+      file: linksJson,
+      name: 'work-laptop',
+      log: () => undefined,
+    });
+    await second.ready;
+    second.stop();
+    await until(async () => ((await states())[title] === 'connected' ? true : undefined), 'found again');
+    expect(Object.values(readLinks(linksJson)[base]?.folders ?? {}).map((f) => f.root)).toContain(moved);
+    renameSync(moved, open);
+    const back = await startLink({ base, roots: [open], file: linksJson, name: 'work-laptop', log: () => undefined });
+    await back.ready;
+    back.stop();
+  }, 60_000);
+
+  it('is stopped in the studio and shared again there, without touching this computer', async () => {
+    const auth = { authorization: `Bearer ${device}` };
+    const linkId = readLinks(linksJson)[base]?.link as string;
+    const title = readManifest(harbour).title;
+    const at = `/api/links/${linkId}/creations/${creationId}`;
+    expect((await api('POST', `${at}/stop`, {}, auth)).status).toBe(200);
+    expect((await states())[title]).toBe('stopped');
+    expect((await api('POST', `${at}/share`, {}, auth)).status).toBe(200);
+    await until(async () => ((await states())[title] === 'connected' ? true : undefined), 'shared again');
+  }, 30_000);
+
+  it('shares one no more from its own computer, by its title, the others staying', async () => {
+    const title = readManifest(open).title;
+    const other = readManifest(harbour).title;
+    const said: string[] = [];
+    expect(await stopSharing(linksJson, base, 'nothing like it', (l) => said.push(l))).toBe(1);
+    expect(await stopSharing(linksJson, undefined, title, (l) => said.push(l))).toBe(0);
+    expect(said.at(-1)).toMatch(/is no longer shared with/);
+    await until(async () => ((await states())[title] === 'left' ? true : undefined), 'left');
+    expect((await states())[other]).toBe('connected');
+  }, 30_000);
+
+  it('asks again for the same experiences once the studio unlinked this computer', async () => {
+    const linkId = readLinks(linksJson)[base]?.link as string;
+    expect((await api('DELETE', `/api/links/${linkId}`, undefined, { authorization: `Bearer ${device}` })).status).toBe(
+      200,
+    );
+    await link?.done;
+    expect(readLinks(linksJson)[base]?.token).toBe('');
+    link = await linkUp([]);
+    expect(await states()).toEqual({ [readManifest(harbour).title]: 'connected' });
   }, 60_000);
 
   it('is unlinked from the experience’s computer: the studio forgets it, and so does this one', async () => {

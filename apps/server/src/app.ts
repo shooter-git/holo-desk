@@ -96,7 +96,16 @@ import {
 import { hostDevicesRoutes } from './host-devices.ts';
 import { noteRender, sweepRenders } from './host-renders.ts';
 import { installedPluginRoutes } from './installed-plugins.ts';
-import { engineWarnings, Links, linkRoutes, type OfferedCreation, type OfferedPiece, parseOffer } from './links.ts';
+import {
+  engineWarnings,
+  idList,
+  Links,
+  linkRoutes,
+  type OfferedPiece,
+  PendingSends,
+  parseOffer,
+  type ShareState,
+} from './links.ts';
 import { GONE, Live, type MusicJob, type MusicResult, NO_ANSWER, type PieceJob, type RenderJob } from './live.ts';
 import { liveVoiceRoutes } from './live-voice.ts';
 import { NetworkMidi } from './network-midi.ts';
@@ -390,9 +399,19 @@ export async function buildApp(
 
   // (with each song's length, tracks and the size of its own files: song-stats.ts)
   const sizes = new SongSizes((id) => audioDir(id));
-  app.get('/api/projects', async () =>
-    Promise.all(store.list().map(async (row) => ({ ...row, bytes: await sizes.of(row.id) }))),
-  );
+  app.get('/api/projects', async () => {
+    // (a song whose Send waits: the computer it waits for, or '' for the runner here)
+    const waits = new Map(
+      live.musicWaitingFor().map((w) => [w.project, w.link ? (links.view(w.link)?.name ?? '') : '']),
+    );
+    return Promise.all(
+      store.list().map(async (row) => ({
+        ...row,
+        bytes: await sizes.of(row.id),
+        ...(waits.has(row.id) ? { waitingFor: waits.get(row.id) } : {}),
+      })),
+    );
+  });
 
   app.post<{ Body: { title?: string; doc?: unknown } }>('/api/projects', async (req, reply) => {
     const project = req.body.doc ? parseProject(req.body.doc) : newProject(req.body.title?.trim() || 'Untitled');
@@ -459,33 +478,47 @@ export async function buildApp(
       return `http://127.0.0.1:${address && typeof address === 'object' ? address.port : config.port}`;
     },
   });
+  // every open studio hears when a linked computer, what it shares or what waits for it changes: its Songs
+  // say how each experience stands
+  const linksMoved = () => void live.tell({ type: 'links' });
+  live.waitingChanged = linksMoved;
   // an experience's music on another computer, linked here by `holo link` there (links.ts)
   const links = new Links({
     db: store.database,
-    changed: () => live.toDevices({ type: 'links' }),
+    changed: () => linksMoved(),
     removed: (id) => live.dropLink(id),
     connected: (id) => live.linkConnected(id),
+    waiting: (id, creation) => live.musicWaitingFor().filter((w) => w.link === id && w.creation === creation).length,
     plugins: (id) => live.linkClient(id)?.plugins?.plugins.length ?? null,
   });
   live.links = {
-    hello: (token, offer) => {
+    hello: (token, offer, missing) => {
       const link = links.linkFor(token);
       if (!link)
         return {
           ok: false,
           error: 'This link isn’t known here: it was unlinked, or never approved. Run holo link again to ask.',
         };
-      const parsed = parseOffer(offer);
-      links.offered(link.id, parsed);
-      return { ok: true, id: link.id, name: link.name, offer: parsed, warnings: engineWarnings(parsed, studio) };
+      const shared = links.offered(link.id, parseOffer(offer), idList(missing));
+      return {
+        ok: true,
+        id: link.id,
+        name: link.name,
+        offer: shared,
+        stopped: links.stopped(link.id),
+        warnings: engineWarnings(shared, studio),
+      };
     },
-    offer: (id, offer) => {
-      const parsed = parseOffer(offer);
-      links.offered(id, parsed);
-      return parsed;
+    offer: (id, offer, missing) => {
+      const shared = links.offered(id, parseOffer(offer), idList(missing));
+      linksMoved();
+      return shared;
     },
-    presence: (_id, _connected, name, warnings) => {
-      live.toDevices({ type: 'links' });
+    shares: (id, creation) => links.shares(id, creation),
+    presence: (id, connected, name, warnings) => {
+      // (when it was last here, said while it's away)
+      if (!connected) links.seen(id);
+      linksMoved();
       // a creation pinned to a newer engine than this studio's: every Send from here would be refused, so said at once
       if (warnings.length) live.tell({ type: 'link-engine', name, warnings });
     },
@@ -500,6 +533,10 @@ export async function buildApp(
   linkRoutes(app, {
     links,
     device: (header) => agent.auth.device(header)?.id ?? null,
+    sharing: (id) => {
+      live.linkSharing(id, links.stopped(id));
+      linksMoved();
+    },
     asked: (name, titles) => live.toDevices({ type: 'link-asks', name, creations: titles }),
   });
 
@@ -1108,9 +1145,11 @@ export async function buildApp(
     layout: 'public' | 'private';
     engine: PinnedEngine | null;
     canRender: boolean;
-  } & ({ kind: 'disk' } | { kind: 'link'; id: string; link: { id: string; name: string }; pieces: OfferedPiece[] });
-  const linked = (): { link: { id: string; name: string }; c: OfferedCreation }[] =>
-    links.offers().flatMap(({ link, offer }) => offer.map((c) => ({ link: { id: link.id, name: link.name }, c })));
+  } & (
+    | { kind: 'disk' }
+    | { kind: 'link'; id: string; link: { id: string; name: string }; state: ShareState; pieces: OfferedPiece[] }
+  );
+  const linked = () => links.known();
   const place = (name: string, id?: string | null): Place | null => {
     const disk = creations.info(name, id);
     if (disk) {
@@ -1129,7 +1168,7 @@ export async function buildApp(
     const named = all.filter((x) => x.c.name === name);
     const hit = id ? all.find((x) => x.c.id === id) : named.length === 1 ? named[0] : undefined;
     if (!hit) return null;
-    const { c, link } = hit;
+    const { c, link, state } = hit;
     return {
       kind: 'link',
       id: c.id,
@@ -1138,13 +1177,23 @@ export async function buildApp(
       layout: c.layout,
       engine: c.engine,
       canRender: c.canRender,
-      link,
+      link: { id: link.id, name: link.name },
+      state,
       pieces: c.pieces,
     };
   };
   /** Where a song's creation is (by the id it knows it by), or null. */
   const placeOfSong = (project: Project): Place | null =>
     project.origin ? place(project.origin.creation, store.creationLink(project.id).creationId) : null;
+  /** Why a linked creation can't be reached now, in words (null: it can), and when that ends. */
+  const unreached = (where: Place): { why: string; until: string } | null => {
+    if (where.kind !== 'link' || where.state === 'connected') return null;
+    const { name } = where.link;
+    if (where.state === 'offline') return { why: `${name} is offline`, until: 'as soon as it’s back' };
+    if (where.state === 'missing')
+      return { why: `${name} can’t find ${where.title}’s folder`, until: 'once the folder is back' };
+    return { why: `${where.title} isn’t being shared from ${name} right now`, until: 'once it’s shared again' };
+  };
   /** A creation that isn't here: on no link either, or (two links offering one name) not said which. */
   const nowhere = (reply: FastifyReply, name: string) =>
     reply.code(404).send({
@@ -1153,6 +1202,14 @@ export async function buildApp(
           ? `Several linked computers offer a creation named "${name}": say which by its id`
           : `No creation "${name}" here, nor on a linked computer`,
     });
+  /** A song's creation that isn't here now: its computer was unlinked, or its folder moved away. */
+  const notHere = (reply: FastifyReply, project: Project) => {
+    const { creationId } = store.creationLink(project.id);
+    const name = (creationId && links.pastTitle(creationId)) || project.origin?.creation;
+    return reply.code(404).send({
+      error: `${name} isn’t connected to this HO[LO] right now. Its songs are safe here: connect the computer it’s on again to reach it (Settings › Other devices)`,
+    });
+  };
   /** A name for a new piece of a creation, wherever it is. */
   const freePieceIn = (where: Place, title: string, asked?: string): string =>
     where.kind === 'disk'
@@ -1206,7 +1263,7 @@ export async function buildApp(
       // and those linked computers offer (connected now or not), listed under their computer
       ...linked()
         .filter(({ c }) => !here.has(c.id))
-        .map(({ link, c }) => ({
+        .map(({ link, c, state }) => ({
           id: c.id,
           layout: c.layout,
           name: c.name,
@@ -1216,7 +1273,10 @@ export async function buildApp(
           canRender: c.canRender,
           on: link.name,
           link: link.id,
-          connected: live.linkConnected(link.id),
+          connected: state === 'connected',
+          state,
+          // (when its computer was last here)
+          seen: link.seen,
           engine: engineView(c.engine),
           pieces: c.pieces.map(({ sha, ...p }) => listedPiece(c, p, () => sha)),
         })),
@@ -1255,6 +1315,7 @@ export async function buildApp(
   };
 
   type Answer = { status: number; body: Record<string, unknown> };
+  const pendingSends = new PendingSends(store.database);
   /**
    * A job handed to the runner here or to the link that offers its creation: answered with what happened
    * when that's done within 30 s, else (none connected, or slow) that it waits (`waiting`, `slow`), and
@@ -1262,6 +1323,7 @@ export async function buildApp(
    */
   const handOver = (
     job: MusicJob,
+    title: string,
     o: {
       answer: (r: MusicResult) => Answer;
       done: (r: MusicResult) => void;
@@ -1277,7 +1339,16 @@ export async function buildApp(
         answered = true;
         resolve({ status: 202, body: { ok: false, waiting: true, note: o.slow } });
       }, 30_000);
-      const state = live.musicSend(job, (r) => {
+      // (kept until it's done, so HO[LO] started again meanwhile still has it)
+      pendingSends.keep(job, title);
+      const kept = () => {
+        if (answered) return;
+        answered = true;
+        clearTimeout(timer);
+        resolve({ status: 202, body: { ok: false, waiting: true, note: o.waiting } });
+      };
+      const heard = (r: MusicResult) => {
+        pendingSends.done(job);
         o.done(r);
         if (answered) {
           o.late(o.answer(r).body);
@@ -1286,13 +1357,48 @@ export async function buildApp(
         answered = true;
         clearTimeout(timer);
         resolve(o.answer(r));
-      });
-      if (state === 'waiting' && !answered) {
-        answered = true;
-        clearTimeout(timer);
-        resolve({ status: 202, body: { ok: false, waiting: true, note: o.waiting } });
-      }
+      };
+      if (live.musicSend(job, heard, kept) === 'waiting') kept();
     });
+
+  /** How a send went, as the studio is answered (`title`: its creation's; `on`: the linked computer it's on). */
+  const sendAnswer = (
+    job: MusicJob,
+    title: string,
+    on: string | null,
+    r: MusicResult,
+    edited: string[] = [],
+  ): Answer =>
+    r.ok
+      ? {
+          status: 200,
+          body: {
+            ok: true,
+            path: r.path,
+            edited,
+            ...(r.note ? { note: r.note } : {}),
+            ...(r.packs ? { packs: r.packs } : {}),
+            ...(r.commit ? { commit: r.commit } : {}),
+            ...(on ? { on } : {}),
+          },
+        }
+      : {
+          status: r.reason === 'changed' ? 409 : r.reason === 'missing' ? 404 : 500,
+          body: {
+            error: r.error,
+            // (which creation's copy to open, for "keep Lantern Run's" or "both", and its title to say)
+            ...(r.reason === 'changed'
+              ? { changed: true, title, ...(job.creationId ? { creationId: job.creationId } : {}) }
+              : {}),
+            reason: r.reason,
+          },
+        };
+  /** A send that's in: the song knows its piece's file as it is there now, and the link its last Send. */
+  const sendDone = (job: MusicJob, title: string, r: MusicResult) => {
+    if (!r.ok) return;
+    store.linkCreation(job.project, { creationId: job.creationId, base: r.sha });
+    if (job.link) links.sent(job.link, { piece: job.piece, creation: title, commit: r.commit });
+  };
 
   /**
    * A song sent into a creation the server doesn't write itself: a private one on this computer, handed
@@ -1332,49 +1438,67 @@ export async function buildApp(
       mapsDir: join(config.dataDir, 'pack-maps'),
     };
     const edited = project.tracks.filter((t) => t.origin?.edited).map((t) => t.name);
-    const answer = (r: MusicResult): Answer =>
-      r.ok
-        ? {
-            status: 200,
-            body: {
-              ok: true,
-              path: r.path,
-              edited,
-              ...(r.note ? { note: r.note } : {}),
-              ...(r.packs ? { packs: r.packs } : {}),
-              ...(r.commit ? { commit: r.commit } : {}),
-              ...(where.kind === 'link' ? { on: where.link.name } : {}),
-            },
-          }
-        : {
-            status: r.reason === 'changed' ? 409 : r.reason === 'missing' ? 404 : 500,
-            body: {
-              error: r.error,
-              // (which creation's copy to open, for "keep Lantern Run's" or "both", and its title to say)
-              ...(r.reason === 'changed'
-                ? { changed: true, title: where.title, ...(where.id ? { creationId: where.id } : {}) }
-                : {}),
-              reason: r.reason,
-            },
-          };
-    return handOver(job, {
+    const on = where.kind === 'link' ? where.link.name : null;
+    const answer = (r: MusicResult) => sendAnswer(job, where.title, on, r, edited);
+    const away = unreached(where);
+    return handOver(job, where.title, {
       answer,
-      done: (r) => {
-        if (!r.ok) return;
-        store.linkCreation(project.id, { creationId: where.id, base: r.sha });
-        if (where.kind === 'link')
-          links.sent(where.link.id, { piece: origin.piece, creation: where.title, commit: r.commit });
-      },
+      done: (r) => sendDone(job, where.title, r),
       // done after the answer: the studio hears it
       late: (body) =>
         live.tell({ type: 'creation-sent', project: project.id, creation: where.title, ...body }, project.id),
-      waiting:
-        where.kind === 'link'
-          ? `${where.title} is on ${where.link.name}, which isn't connected: the song goes in as soon as it is (holo link, there).`
+      waiting: away
+        ? `Kept to send: ${away.why}. The song goes in ${away.until}.`
+        : where.kind === 'link'
+          ? `Kept to send: ${where.title} can’t be reached on ${where.link.name} right now. The song goes in as soon as it can.`
           : `${where.title}'s music is private: it's written by a runner on its computer, and none is connected. It goes in as soon as one is (start it with holo runner).`,
-      slow: `${where.kind === 'link' ? where.link.name : 'The runner'} is still writing it: you'll be told when it's in.`,
+      slow: `${on ?? 'The runner'} is still writing it: you'll be told when it's in.`,
     });
   };
+
+  /** How taking a piece out went, as the studio is answered (`on`: the linked computer it was on). */
+  const removeAnswer = (on: string | null, r: MusicResult): Answer =>
+    r.ok
+      ? {
+          status: 200,
+          body: {
+            ok: true,
+            path: r.path,
+            removed: r.removed !== false,
+            ...(r.commit ? { commit: r.commit } : {}),
+            ...(on ? { on } : {}),
+          },
+        }
+      : {
+          status: r.reason === 'changed' ? 409 : r.reason === 'missing' ? 404 : 500,
+          body: { error: r.error, reason: r.reason, ...(r.reason === 'changed' ? { changed: true } : {}) },
+        };
+  /** (gone from the creation: a Send of the song writes it anew) */
+  const removeDone = (job: MusicJob, r: MusicResult) => {
+    if (r.ok) store.linkCreation(job.project, { base: null });
+  };
+  // the sends HO[LO] had when it stopped wait again, for the same computers; the studios hear how each goes
+  for (const { job, title } of pendingSends.all())
+    live.musicSend(job, (r) => {
+      pendingSends.done(job);
+      const on = job.link ? (links.view(job.link)?.name ?? null) : null;
+      if (job.remove) {
+        removeDone(job, r);
+        live.tell({
+          type: 'piece-removed',
+          project: job.project,
+          piece: job.piece,
+          creation: title,
+          ...removeAnswer(on, r).body,
+        });
+      } else {
+        sendDone(job, title, r);
+        live.tell(
+          { type: 'creation-sent', project: job.project, creation: title, ...sendAnswer(job, title, on, r).body },
+          job.project,
+        );
+      }
+    });
 
   /**
    * A song's piece taken out of a creation the server doesn't write itself: a private one on this
@@ -1396,32 +1520,16 @@ export async function buildApp(
       link: where.kind === 'link' ? where.link.id : null,
       remove: true,
     };
-    const on = where.kind === 'link' ? { on: where.link.name } : {};
-    const answer = (r: MusicResult): Answer =>
-      r.ok
-        ? {
-            status: 200,
-            body: {
-              ok: true,
-              path: r.path,
-              removed: r.removed !== false,
-              ...(r.commit ? { commit: r.commit } : {}),
-              ...on,
-            },
-          }
-        : {
-            status: r.reason === 'changed' ? 409 : r.reason === 'missing' ? 404 : 500,
-            body: { error: r.error, reason: r.reason, ...(r.reason === 'changed' ? { changed: true } : {}) },
-          };
-    return handOver(job, {
-      answer,
-      // (gone from the creation: a Send of the song writes it anew)
-      done: (r) => (r.ok ? store.linkCreation(project.id, { base: null }) : undefined),
+    const away = unreached(where);
+    return handOver(job, where.title, {
+      answer: (r) => removeAnswer(where.kind === 'link' ? where.link.name : null, r),
+      done: (r) => removeDone(job, r),
       // (to every studio: the song itself may be in the bin by then)
       late: (body) => live.tell({ type: 'piece-removed', project: project.id, piece, creation: where.title, ...body }),
-      waiting:
-        where.kind === 'link'
-          ? `${where.title} is on ${where.link.name}, which isn't connected: ${piece} is taken out of it as soon as it is (holo link, there).`
+      waiting: away
+        ? `${away.why}: ${piece} is taken out of ${where.title} ${away.until}.`
+        : where.kind === 'link'
+          ? `${piece} is taken out of ${where.title} as soon as ${where.link.name} is back.`
           : `${where.title}'s music is private: a runner on its computer takes ${piece} out, and none is connected. It's taken out as soon as one is (start it with holo runner).`,
       slow: `${where.kind === 'link' ? where.link.name : 'The runner'} is still taking ${piece} out: you'll be told when it's done.`,
     });
@@ -1540,10 +1648,11 @@ export async function buildApp(
     into: string | null,
   ): Promise<{ status: number; body: unknown }> => {
     if (!NAME.test(piece)) return { status: 400, body: { error: `"${piece}" isn't a piece's name` } };
-    if (!live.linkConnected(where.link.id))
+    const away = unreached(where);
+    if (away)
       return {
         status: 409,
-        body: { error: `${where.link.name} isn't connected: start holo link there to open ${where.title}'s songs` },
+        body: { error: `${away.why}: its own copy of a song opens ${away.until}. The songs you have here still open.` },
       };
     const id = into ?? newId('prj');
     const job: PieceJob = {
@@ -1633,7 +1742,7 @@ export async function buildApp(
     if (!project) return reply.code(404).send({ error: 'No such project' });
     if (!project.origin) return reply.code(400).send({ error: 'This song did not come from a creation' });
     const where = placeOfSong(project);
-    if (!where) return nowhere(reply, project.origin.creation);
+    if (!where) return notHere(reply, project);
     const r = await bringPiece(where, project.origin.piece, project.id);
     return reply.code(r.status).send(r.body);
   });
@@ -1670,7 +1779,7 @@ export async function buildApp(
     project = withTempoUpToDate(project);
     if (!project.origin) return reply.code(400).send({ error: 'This song did not come from a creation' });
     const where = placeOfSong(project);
-    if (!where) return nowhere(reply, project.origin.creation);
+    if (!where) return notHere(reply, project);
     if (where.kind === 'link' || where.layout === 'private') {
       // `force`: the person chose this song over the creation's newer copy
       const base = req.body?.force ? null : store.creationLink(project.id).base;
@@ -1728,17 +1837,18 @@ export async function buildApp(
     const origin = project.origin;
     if (!origin) return reply.code(400).send({ error: 'This song did not come from a creation' });
     const where = placeOfSong(project);
-    if (!where?.canRender) {
+    if (!where) return notHere(reply, project);
+    if (!where.canRender) {
       return reply
         .code(400)
         .send({ error: `${origin.creation} doesn't say how to render (no "render" in its holo.creation.json)` });
     }
-    if (where.kind === 'link' ? !live.linkConnected(where.link.id) : !live.runner()) {
+    const away = unreached(where);
+    if (away || (where.kind === 'disk' && !live.runner())) {
       return reply.code(409).send({
-        error:
-          where.kind === 'link'
-            ? `${where.title} is on ${where.link.name}, which isn't connected: start holo link there to hear it`
-            : noCreationRunner(config.install),
+        error: away
+          ? `${away.why}: you can hear the song as ${where.title} plays it ${away.until}`
+          : noCreationRunner(config.install),
       });
     }
     const running = [...live.renders.values()].find(

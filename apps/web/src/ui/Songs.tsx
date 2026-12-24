@@ -54,6 +54,8 @@ import { agent, isOn, songSigns, useAgent } from '../app/agent.ts';
 import { api, type Creation, type CreationPiece, type ProjectRow } from '../app/api.ts';
 import { diskSize } from '../app/disk-size.ts';
 import { type ListedBounce, songBounces } from '../app/host-bounce.ts';
+import { type LinksList, loadLinks, onLinksChange, setSharing } from '../app/links.ts';
+import { shareWords } from '../app/shares.ts';
 import {
   engineBadge,
   groupCount,
@@ -62,6 +64,7 @@ import {
   isFolded,
   type SongGroup,
   searchSongs,
+  shareOf,
   shortTitle,
   shortWhen,
   songCreation,
@@ -73,6 +76,7 @@ import { CommentsText, commentLine } from './Comments.tsx';
 import { speakOnOpen } from './command-field.tsx';
 import { useFocusInside } from './focus-inside.ts';
 import { type MenuEntry, openMenuAt } from './menu.tsx';
+import { ShareStatus, whenSeen } from './ShareStatus.tsx';
 
 /** Songs' menu item that brings in the open song's copy from its experience: by its title when that fits. */
 const getCopyLabel = (title: string | null) => (title ? `Get its copy from ${title}` : 'Get the copy from its folder');
@@ -183,6 +187,13 @@ export function SongGroups({
   onLevels: (title: string, songs: { id: string; title: string }[]) => void;
 }) {
   const songComment = useApp((s) => s.project?.notes ?? '');
+  // the linked computers: what this device may do about them, and those unlinked
+  const [links, setLinks] = useState<LinksList | null>(null);
+  useEffect(() => {
+    const load = () => void loadLinks().then(setLinks, () => undefined);
+    load();
+    return onLinksChange(load);
+  }, []);
   // what the search has so far
   const [query, setQuery] = useState('');
   // the song whose Move to the bin was picked: it asks on its row before it goes
@@ -202,7 +213,7 @@ export function SongGroups({
     creations.flatMap((c) => c.pieces.flatMap((p) => (p.changed && p.project ? [p.project] : []))),
   );
   if (rows === null) return <div className="list-item muted">Loading…</div>;
-  const groups = groupSongs(rows, creations);
+  const groups = groupSongs(rows, creations, links?.past);
   const hits = searchSongs(groups, query);
   const names = songDetailNames(rows);
   const open = rows.find((r) => r.id === current);
@@ -392,9 +403,9 @@ export function SongGroups({
         <SongIcon sign={signs.get(r.id)} />
         <span className="song-name">
           <span className="strong">{r.title}</span>
-          {(under || changedSongs.has(r.id)) && (
+          {(under || changedSongs.has(r.id) || r.waitingFor !== undefined) && (
             <span className="muted">
-              {[under, changedSongs.has(r.id) ? 'changed there' : ''].filter(Boolean).join(' · ')}
+              {[waitingText(r), under, changedSongs.has(r.id) ? 'changed there' : ''].filter(Boolean).join(' · ')}
             </span>
           )}
         </span>
@@ -493,6 +504,7 @@ export function SongGroups({
     // beside its name: how many albums an artist has; an experience's folder, when its title isn't that,
     // or the computer it's on (linked here), and whether that's connected
     const made = g.creation;
+    const share = shareOf(g);
     const about =
       g.kind === 'artist' && g.albums.length
         ? g.albums.length === 1
@@ -500,8 +512,8 @@ export function SongGroups({
           : `${g.albums.length} albums`
         : g.kind !== 'creation'
           ? ''
-          : made?.on
-            ? `on ${made.on}${made.connected ? '' : ', not connected'}`
+          : share
+            ? shareWords(share, whenSeen).short
             : made && made.name !== g.title
               ? made.name
               : '';
@@ -523,15 +535,18 @@ export function SongGroups({
                 <History size={12} /> {badge.text}
               </span>
             )}
-            {g.kind === 'creation' && !g.creation && (
-              <div className="muted song-group-note">
-                Not in the studio's creations folder (HOLO_CREATIONS_DIR), nor on a linked computer.
-              </div>
-            )}
-            {made?.on && !made.connected && (
-              <div className="muted song-group-note">
-                {made.on} isn’t connected: its songs open, and Sends go in, while holo link runs there.
-              </div>
+            {share && (
+              <ShareStatus
+                share={share}
+                onShare={
+                  links?.canApprove && made?.link && made.id
+                    ? () =>
+                        void setSharing(made.link as string, made.id as string, true).catch((err: unknown) =>
+                          toast(err instanceof Error ? err.message : String(err), 'error', 8000),
+                        )
+                    : null
+                }
+              />
             )}
             <div className="list boxed">
               {count === 0 && (
@@ -620,6 +635,10 @@ export function SongGroups({
   );
 }
 
+/** A song whose Send waits, in words: for its experience's computer, or the runner here ('' for any other). */
+export const waitingText = (r: Pick<ProjectRow, 'waitingFor'>): string =>
+  r.waitingFor === undefined ? '' : `waiting for ${r.waitingFor || 'the runner'}`;
+
 /** What a song has kept on the host, counted: "2 bounces", "1 set of stems", "3 bounces and 1 set of stems". */
 export function bouncesCount(rows: readonly Pick<ListedBounce, 'stems'>[]): string {
   const stems = rows.filter((r) => r.stems).length;
@@ -645,7 +664,8 @@ function OpenSong({
   onExport: () => void;
 }) {
   const stats = songStats(row, ['length', 'size']);
-  const kept = bounces.length ? `${bouncesCount(bounces)} kept` : `saved ${shortWhen(row.modified)}`;
+  const kept =
+    waitingText(row) || (bounces.length ? `${bouncesCount(bounces)} kept` : `saved ${shortWhen(row.modified)}`);
   return (
     // biome-ignore lint/a11y/useSemanticElements: a card of words and one button, not a form's set of fields
     <div className="song-open" role="group" aria-label="The open song">

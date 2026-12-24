@@ -1167,8 +1167,17 @@ function linkedFits() {
   const buttons = (row) => [...row.querySelectorAll('button')].map((b) => b.textContent.trim());
   for (const row of asks)
     if (buttons(row).join() !== 'Approve,Deny') out.push(`an ask has ${buttons(row).join(', ') || 'no buttons'}`);
-  for (const row of links) if (buttons(row).join() !== 'Unlink') out.push('a link has no Unlink');
-  for (const el of [...asks, ...links, ...section.querySelectorAll('button, kbd, .linked-about > span')]) {
+  for (const row of links)
+    if (buttons(row.querySelector('.linked-head')).join() !== 'Unlink') out.push('a link has no Unlink');
+  // each experience says how it stands, with the one button that suits it
+  const shares = [...section.querySelectorAll('.linked-share')].map((row) => buttons(row).join());
+  const want = ['Stop sharing', 'Share again', 'What to do,Copy', 'What to do,Stop sharing', 'What to do'];
+  if (shares.join(' | ') !== want.join(' | ')) out.push(`its experiences have ${shares.join(' | ')}`);
+  for (const el of [
+    ...asks,
+    ...links,
+    ...section.querySelectorAll('button, kbd, .linked-about > span, .share-words > span, .share-steps > *'),
+  ]) {
     const r = el.getBoundingClientRect();
     const what = el.textContent.trim().slice(0, 30);
     if (el.matches('button') && el.scrollWidth > el.clientWidth + 1) out.push(`“${what}” is cut off`);
@@ -3377,6 +3386,7 @@ function windowViews(page, layout, press) {
 /** Settings › Other devices › Linked music, as an allowed device is told it: a computer asking, two links. */
 const LINKS = {
   canApprove: true,
+  past: [],
   requests: [
     {
       id: 'lkr_1',
@@ -3393,7 +3403,11 @@ const LINKS = {
       added: Date.now() - 86_400_000,
       seen: Date.now(),
       connected: true,
-      creations: [{ id: 'exp_1', name: 'moon-garden', title: 'Moon Garden', layout: 'private' }],
+      creations: [
+        { id: 'exp_1', name: 'moon-garden', title: 'Moon Garden', layout: 'private', state: 'connected', waiting: 0 },
+        { id: 'exp_4', name: 'reef', title: 'The Reef at Night', layout: 'private', state: 'stopped', waiting: 2 },
+        { id: 'exp_5', name: 'attic', title: 'Attic Rooms', layout: 'private', state: 'missing', waiting: 0 },
+      ],
       lastSend: { piece: 'title-theme', creation: 'Moon Garden', at: Date.now() - 3_600_000, commit: 'a'.repeat(40) },
     },
     {
@@ -3403,8 +3417,15 @@ const LINKS = {
       seen: Date.now() - 2 * 86_400_000,
       connected: false,
       creations: [
-        { id: 'exp_2', name: 'lighthouse', title: 'The Lighthouse Keeper’s Daughter', layout: 'public' },
-        { id: 'exp_3', name: 'tide', title: 'Tide Pools', layout: 'private' },
+        {
+          id: 'exp_2',
+          name: 'lighthouse',
+          title: 'The Lighthouse Keeper’s Daughter',
+          layout: 'public',
+          state: 'offline',
+          waiting: 1,
+        },
+        { id: 'exp_3', name: 'tide', title: 'Tide Pools', layout: 'private', state: 'left', waiting: 0 },
       ],
       lastSend: null,
     },
@@ -3422,6 +3443,8 @@ const LINKED_EXPERIENCE = {
   canRender: true,
   on: 'an-older-desktop-in-the-other-room',
   connected: false,
+  state: 'offline',
+  seen: Date.now() - 2 * 86_400_000,
   engine: null,
   pieces: [
     {
@@ -3734,6 +3757,10 @@ function views(page, layout, finger) {
         await press(control(page, 'Settings'));
         await settingsTo(page, press, 'Other devices');
         await page.locator('.linked-music .linked-item').first().waitFor();
+        // (one's What to do unfolded, with its line to run)
+        await press(
+          page.locator('.linked-share', { hasText: 'Attic Rooms' }).getByRole('button', { name: 'What to do' }),
+        );
         await page.locator('.linked-music').scrollIntoViewIfNeeded();
       },
       async () => {
@@ -3756,7 +3783,8 @@ function views(page, layout, finger) {
         await head.waitFor();
         await head.scrollIntoViewIfNeeded();
         await press(head);
-        await page.locator('.song-group-note', { hasText: 'isn’t connected' }).waitFor();
+        await page.locator('.share-status', { hasText: 'is offline' }).waitFor();
+        await press(page.locator('.share-status').getByRole('button', { name: 'What to do' }));
       },
       async () => {
         await page.keyboard.press('Escape');

@@ -208,8 +208,9 @@ describe('plugin hosts and the studios that ask them to play', () => {
   function withHost(keep: number) {
     const live = new Live({ key: null, log: () => {}, keepPluginsMs: keep });
     live.links = {
-      hello: () => ({ ok: true, id: 'lnk_1', name: 'Plugin PC', offer: [], warnings: [] }),
+      hello: () => ({ ok: true, id: 'lnk_1', name: 'Plugin PC', offer: [], stopped: [], warnings: [] }),
       offer: () => [],
+      shares: () => false,
       presence: () => {},
     };
     const connect = (hello: Record<string, unknown>) => {

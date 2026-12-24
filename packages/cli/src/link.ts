@@ -7,7 +7,9 @@
  *
  * The link connects out to the studio's live channel (`role: 'link'`), so nothing has to reach into this
  * computer. The first time, it asks to be linked, and a device allowed in the studio approves it; the
- * link's token is kept in this computer's HO[LO] data folder (links.json, 0600), never in the project.
+ * link's token is kept in this computer's HO[LO] data folder (links.json, 0600), never in the project,
+ * with the folders shared there: sharing one more never drops the others, and `holo link URL` alone
+ * shares them all again.
  * It acts only on the creations given to it, by their manifest id: it writes a song into a private one's
  * .holo/ or a public one's sessions folder (music-send.ts, with every check a Send has), takes a piece out
  * of one with the same checks, reads a piece and its recordings for the studio to open, and runs a
@@ -39,6 +41,14 @@ export interface HeldLink {
   token: string;
   link: string;
   name: string;
+  /** The experiences shared with that studio, by their manifest id: where each one's folder is here (kept
+   * when the studio unlinks this computer, its token then '', for when it's linked again). */
+  folders?: Record<string, SharedFolder>;
+}
+
+export interface SharedFolder {
+  root: string;
+  title: string;
 }
 
 /** Where this computer keeps its links' tokens: links.json in HO[LO]'s data folder, as runner.key is found. */
@@ -148,6 +158,36 @@ export function linkedCreations(roots: readonly string[], log: Log): Found[] {
   return out;
 }
 
+/** The folders shared with a studio, as this computer keeps them. */
+export const sharedFolders = (file: string, base: string): Record<string, SharedFolder> =>
+  readLinks(file)[base]?.folders ?? {};
+
+/**
+ * Folders added to those shared with a studio (a folder that moved is found at its new place, by its
+ * id). None is ever taken away here: that's `stopSharing`.
+ */
+function keepFolders(file: string, base: string, given: readonly Found[]): void {
+  const all = readLinks(file);
+  const held = all[base];
+  if (!held || !given.length) return;
+  const folders = { ...held.folders };
+  for (const c of given) folders[c.manifest.id as string] = { root: c.root, title: c.manifest.title };
+  if (JSON.stringify(folders) === JSON.stringify(held.folders)) return;
+  saveLinks(file, { ...all, [base]: { ...held, folders } });
+}
+
+/** The experiences in those folders now, and those (by id) that aren't there any more: moved, or gone. */
+export function foldersNow(folders: Record<string, SharedFolder>): { here: Found[]; missing: string[] } {
+  const here: Found[] = [];
+  const missing: string[] = [];
+  for (const [id, f] of Object.entries(folders)) {
+    const found = readCreation(f.root);
+    if (found?.manifest.id === id) here.push(found);
+    else missing.push(id);
+  }
+  return { here, missing };
+}
+
 /** What `holo link` asks of a studio the first time: approval, and then its token (once). */
 export async function askToLink(
   base: string,
@@ -206,6 +246,7 @@ export function engineFix(w: EngineWarning, base: string, root: string): string[
 
 export interface LinkOptions {
   base: string;
+  /** Folders to share, beside those shared there already (none: those alone). */
   roots: readonly string[];
   /** links.json. */
   file: string;
@@ -231,16 +272,59 @@ export async function startLink(o: LinkOptions): Promise<LinkHandle> {
   const base = studioKey(o.base);
   const log = o.log ?? ((line: string) => console.log(line));
   const name = o.name ?? hostname();
-  const creations = linkedCreations(o.roots, log);
-  const byId = (id: string | null) => (id ? (creations.find((c) => c.manifest.id === id) ?? null) : null);
-  const offer = () => creations.map(offerOf);
+  const given = linkedCreations(o.roots, log);
   let held = readLinks(o.file)[base];
-  if (!held) {
-    held = await askToLink(base, name, offer(), log, o.askEvery);
+  if (!given.length && !Object.keys(held?.folders ?? {}).length)
+    throw new Error(
+      `Nothing is shared with ${base} from this computer yet: run holo link ${base} in an experience's folder, or name it with --creation DIR`,
+    );
+  if (!held?.token) {
+    // (linked before, and removed there: what was shared then is asked for again with the rest)
+    const folders = held?.folders ?? {};
+    const again = foldersNow(folders).here.filter((c) => !given.some((g) => g.manifest.id === c.manifest.id));
+    const asked = [...given, ...again].map(offerOf);
+    if (!asked.length) throw new Error(`None of the folders shared with ${base} before are where they were`);
+    held = { ...(await askToLink(base, name, asked, log, o.askEvery)), folders };
     saveLinks(o.file, { ...readLinks(o.file), [base]: held });
     log(`Linked as ${held.name}. The token is kept in ${o.file}, never in the project.`);
   }
   const token = held.token;
+  keepFolders(o.file, base, given);
+  /** The creations whose sharing was stopped in the studio: left alone until it's started again there. */
+  let stoppedThere = new Set<string>();
+  /**
+   * What's shared now, as links.json has it (another `holo link` may have added a folder, `holo unlink
+   * --creation` taken one away), those whose folder isn't there set apart.
+   */
+  const shared = () => {
+    const { here, missing } = foldersNow(sharedFolders(o.file, base));
+    return { here: here.filter((c) => !stoppedThere.has(c.manifest.id as string)), missing };
+  };
+  const byId = (id: string | null) => (id ? (shared().here.find((c) => c.manifest.id === id) ?? null) : null);
+  let missingBefore = '';
+  /** What's offered, and what can't be (each said once, when it goes and when it's back). */
+  const offer = () => {
+    const { here, missing } = shared();
+    const gone = [...missing];
+    const creations = here.flatMap((c) => {
+      try {
+        return [offerOf(c)];
+      } catch {
+        // (its folder is there, its music can't be read: not there for now, and the others go on)
+        gone.push(c.manifest.id as string);
+        return [];
+      }
+    });
+    if (gone.join() !== missingBefore) {
+      missingBefore = gone.join();
+      const folders = sharedFolders(o.file, base);
+      for (const id of gone)
+        log(
+          `"${folders[id]?.title}" isn't at ${folders[id]?.root}: put its folder back, or run holo link ${base} where it is now. The others are still shared.`,
+        );
+    }
+    return { creations, missing: gone };
+  };
 
   let ws: WebSocket | null = null;
   let stopped = false;
@@ -268,23 +352,24 @@ export async function startLink(o: LinkOptions): Promise<LinkHandle> {
     ws?.close();
     finish();
   };
-  /** The studio no longer knows this link: its token is let go here too. */
+  /** The studio no longer knows this link: its token is let go here too (its folders are kept). */
   const forget = (why: string) => {
     const all = readLinks(o.file);
-    delete all[base];
-    saveLinks(o.file, all);
+    const was = all[base];
+    if (was) saveLinks(o.file, { ...all, [base]: { ...was, token: '' } });
     log(why);
     settle?.fail(new Error(why));
     stop();
   };
-  /** What it offers, said again when its pieces changed. */
-  const offerAgain = (force = false) => {
+  const signOf = (now: ReturnType<typeof offer>) => offerSign(now.creations) + now.missing.join();
+  /** What it offers, said again when its pieces changed, or its folders. */
+  const offerAgain = () => {
     try {
       const now = offer();
-      const sign = offerSign(now);
-      if (!force && sign === looked) return;
+      const sign = signOf(now);
+      if (sign === looked) return;
       looked = sign;
-      send({ type: 'offer', creations: now });
+      send({ type: 'offer', ...now });
     } catch (err) {
       log(`Its creations couldn't be read: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -301,11 +386,9 @@ export async function startLink(o: LinkOptions): Promise<LinkHandle> {
     ws = socket;
     socket.onopen = () => {
       const now = offer();
-      looked = offerSign(now);
+      looked = signOf(now);
       // (`caps`: what it does besides writing songs, so the studio never hands it a job it doesn't know)
-      socket.send(
-        JSON.stringify({ type: 'hello', role: 'link', name, token, creations: now, caps: { musicRemove: true } }),
-      );
+      socket.send(JSON.stringify({ type: 'hello', role: 'link', name, token, ...now, caps: { musicRemove: true } }));
     };
     socket.onmessage = (e) => {
       let msg: Record<string, unknown>;
@@ -319,21 +402,42 @@ export async function startLink(o: LinkOptions): Promise<LinkHandle> {
           up = true;
           said = false;
           const warnings = (Array.isArray(msg.warnings) ? msg.warnings : []) as EngineWarning[];
+          stoppedThere = new Set(Array.isArray(msg.stopped) ? msg.stopped.map(String) : []);
+          const { here } = shared();
           log(
-            `Linked to ${base}: ${creations.map((c) => `"${c.manifest.title}"`).join(', ')} ${creations.length === 1 ? 'is' : 'are'} in its Songs.`,
+            here.length
+              ? `Connected to ${base}, sharing ${here.map((c) => `"${c.manifest.title}"`).join(', ')}.`
+              : `Connected to ${base}, sharing nothing right now.`,
           );
+          for (const id of stoppedThere) {
+            const f = sharedFolders(o.file, base)[id];
+            if (f) log(`"${f.title}" was stopped in the studio: Share again there (Songs) starts it.`);
+          }
           for (const w of warnings) {
-            const root = creations.find((c) => c.manifest.name === w.creation)?.root ?? '.';
+            const root = here.find((c) => c.manifest.name === w.creation)?.root ?? '.';
             for (const line of engineFix(w, base, root)) log(line);
           }
           settle?.ok({ link: String(msg.link), warnings });
+          break;
+        }
+        case 'sharing': {
+          // an experience's sharing stopped in the studio, or started again
+          const now = new Set(Array.isArray(msg.stopped) ? msg.stopped.map(String) : []);
+          const folders = sharedFolders(o.file, base);
+          for (const [id, f] of Object.entries(folders))
+            if (now.has(id) !== stoppedThere.has(id))
+              log(`"${f.title}" ${now.has(id) ? 'is shared no more: stopped in the studio' : 'is shared again'}.`);
+          stoppedThere = now;
+          offerAgain();
           break;
         }
         case 'link-refused':
           forget(`${String(msg.error ?? 'The studio refused this link')} (its token here is let go)`);
           break;
         case 'link-removed':
-          forget('This link was removed in the studio: run holo link again to ask anew.');
+          forget(
+            `This computer was unlinked in the studio: holo link ${base} asks it again, for the same experiences.`,
+          );
           break;
         case 'music-send':
         case 'music-remove':
@@ -433,6 +537,22 @@ export async function pieceGet(
   }
 }
 
+/** How the studio says an experience stands (one from before it did says only whether its link is connected). */
+export type ShareState = 'connected' | 'offline' | 'stopped' | 'missing' | 'left';
+
+/** An experience's state as the terminal says it, with the sends that wait for it. */
+export function shareLine(c: { state?: ShareState; waiting?: number }, connected: boolean): string {
+  const words: Record<ShareState, string> = {
+    connected: 'shared',
+    offline: 'shared, its computer offline',
+    stopped: 'not shared: stopped in the studio (Share again there starts it)',
+    missing: "its folder isn't where it was",
+    left: 'not shared from its computer now',
+  };
+  const waiting = c.waiting ? `, ${c.waiting} ${c.waiting === 1 ? 'song' : 'songs'} waiting to go in` : '';
+  return `${words[c.state ?? (connected ? 'connected' : 'offline')]}${waiting}`;
+}
+
 /** `holo link status`: each link this computer holds, as its studio sees it. */
 export async function linkStatus(file: string, log: Log): Promise<number> {
   const all = readLinks(file);
@@ -441,6 +561,10 @@ export async function linkStatus(file: string, log: Log): Promise<number> {
     return 0;
   }
   for (const [base, held] of Object.entries(all)) {
+    if (!held.token) {
+      log(`${base}: unlinked there (holo link ${base} asks again, holo unlink ${base} forgets it here)`);
+      continue;
+    }
     try {
       const res = await fetch(`${base}/api/links/self`, { headers: { authorization: `Bearer ${held.token}` } });
       if (res.status === 401) {
@@ -450,11 +574,17 @@ export async function linkStatus(file: string, log: Log): Promise<number> {
       const v = (await res.json()) as {
         name: string;
         connected: boolean;
-        creations: { title: string }[];
+        creations: { id: string; title: string; state?: ShareState; waiting?: number }[];
         lastSend: { piece: string; creation: string; at: number; commit: string | null } | null;
       };
-      log(`${base}: linked as ${v.name}, ${v.connected ? 'connected' : 'not connected (holo link runs it)'}`);
-      log(`  offers ${v.creations.map((c) => c.title).join(', ') || 'nothing yet'}`);
+      log(
+        `${base}: linked as ${v.name}, ${v.connected ? 'connected' : `not connected (holo link ${base} connects it)`}`,
+      );
+      if (!v.creations.length) log('  nothing shared yet');
+      for (const c of v.creations) {
+        const root = held.folders?.[c.id]?.root;
+        log(`  ${c.title}: ${shareLine(c, v.connected)}${root ? ` (${root})` : ''}`);
+      }
       if (v.lastSend)
         log(
           `  last Send: ${v.lastSend.piece} into ${v.lastSend.creation}, ${new Date(v.lastSend.at).toLocaleString()}${v.lastSend.commit ? ` (${v.lastSend.commit.slice(0, 7)})` : ''}`,
@@ -480,13 +610,14 @@ export async function unlink(file: string, base: string | undefined, log: Log): 
   }
   const b = which[0] as string;
   const held = all[b] as HeldLink;
-  let told = false;
+  // (unlinked there already: only this computer has it still)
+  let told = !held.token;
   try {
     const res = await fetch(`${b}/api/links/self`, {
       method: 'DELETE',
       headers: { authorization: `Bearer ${held.token}` },
     });
-    told = res.ok || res.status === 401;
+    told = told || res.ok || res.status === 401;
   } catch {
     // not answering: let go here all the same, and say so
   }
@@ -496,6 +627,47 @@ export async function unlink(file: string, base: string | undefined, log: Log): 
     told
       ? `Unlinked from ${b}.`
       : `Let go here; ${b} isn't answering, so remove ${held.name} there too (Settings › Other devices › Linked music).`,
+  );
+  return 0;
+}
+
+/**
+ * `holo unlink [URL] --creation DIR`: one experience shared no more (its folder, title or name); the
+ * others stay, and so does the link. The studio keeps its songs, and says it isn't shared.
+ */
+export async function stopSharing(file: string, base: string | undefined, which: string, log: Log): Promise<number> {
+  const all = readLinks(file);
+  const root = resolve(which);
+  const name = readCreation(root)?.manifest.id;
+  const same = (id: string, f: SharedFolder) =>
+    id === name || id === which || f.root === root || f.title.toLowerCase() === which.toLowerCase();
+  const hits = Object.entries(all)
+    .filter(([b]) => !base || b === studioKey(base))
+    .flatMap(([b, held]) =>
+      Object.entries(held.folders ?? {})
+        .filter(([id, f]) => same(id, f))
+        .map(([id, f]) => ({ b, held, id, f })),
+    );
+  const [hit] = hits;
+  if (!hit) {
+    log(`"${which}" isn't shared from this computer: holo link status lists what is`);
+    return 1;
+  }
+  if (hits.length > 1) {
+    log(`"${hit.f.title}" is shared with several studios: say which (${hits.map((h) => h.b).join(', ')})`);
+    return 1;
+  }
+  const { [hit.id]: _gone, ...folders } = hit.held.folders ?? {};
+  saveLinks(file, { ...all, [hit.b]: { ...hit.held, folders } });
+  const told = await fetch(`${hit.b}/api/links/self/creations/${encodeURIComponent(hit.id)}`, {
+    method: 'DELETE',
+    headers: { authorization: `Bearer ${hit.held.token}` },
+  }).then(
+    (r) => r.ok || r.status === 404,
+    () => false,
+  );
+  log(
+    `"${hit.f.title}" is no longer shared with ${hit.b}. Its songs there stay as they are; holo link ${hit.b} in its folder shares it again.${told ? '' : ' (The studio isn’t answering: it hears so when this computer next connects.)'}`,
   );
   return 0;
 }

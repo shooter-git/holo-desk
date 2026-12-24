@@ -1584,7 +1584,7 @@ describe('reading', () => {
     expect(r.text).toContain(
       '- work-laptop, connected: "Moon Garden" (moon-garden, private music; 2 pieces: title-theme, storm); last Send: storm into "Moon Garden"',
     );
-    expect(r.text).toMatch(/- old-desktop, not connected \(.*\): "Tide Pools" \(tide, public music; no pieces yet\)/);
+    expect(r.text).toMatch(/- old-desktop, offline \(.*\): "Tide Pools" \(tide, public music; no pieces yet\)/);
     // the agent can only look: nothing it could call approves or removes one
     expect(TOOLS.flatMap((t) => t.args.map((a) => a.name))).not.toContain('unlink');
   });

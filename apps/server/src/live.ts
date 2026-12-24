@@ -328,11 +328,22 @@ export interface LinkHooks {
   hello(
     token: unknown,
     offer: unknown,
+    missing?: unknown,
   ):
-    | { ok: true; id: string; name: string; offer: OfferedCreation[]; warnings: EngineWarning[] }
+    | {
+        ok: true;
+        id: string;
+        name: string;
+        /** What it shares, those whose sharing was stopped here (`stopped`) left out. */
+        offer: OfferedCreation[];
+        stopped: string[];
+        warnings: EngineWarning[];
+      }
     | { ok: false; error: string };
-  /** It offers anew (its pieces changed). */
-  offer(id: string, offer: unknown): OfferedCreation[];
+  /** It offers anew (its pieces changed), and the creations whose folder isn't there any more (`missing`). */
+  offer(id: string, offer: unknown, missing?: unknown): OfferedCreation[];
+  /** Whether a link shares a creation (by its id) now. */
+  shares(id: string, creation: string): boolean;
   /** A link connected or went (`warnings`: its creations pinned to an engine newer than the studio's). */
   presence(id: string, connected: boolean, name: string, warnings: EngineWarning[]): void;
 }
@@ -392,7 +403,10 @@ export class Live {
    * Sends a runner or a link is writing (`to`), and those waiting for theirs to connect (`to` null): a
    * link's wait for that link, the rest for a runner on this computer.
    */
-  private music = new Map<string, { job: MusicJob; done: (r: MusicResult) => void; to: Client | null }>();
+  private music = new Map<
+    string,
+    { job: MusicJob; done: (r: MusicResult) => void; waits: (() => void) | undefined; to: Client | null }
+  >();
   private musicWaiting: MusicJob[] = [];
   /** Pieces asked of links, until they come. */
   private pieces = new Map<
@@ -410,6 +424,8 @@ export class Live {
   hostTailnet: ((client: LiveClient, msg: Record<string, unknown>) => void) | null = null;
   /** The links (links.ts), once they're set up: until then a link's hello is refused. */
   links: LinkHooks | null = null;
+  /** The sends waiting changed (one more, or some gone in): the studios' Songs say so. */
+  waitingChanged: (() => void) | null = null;
   /** What a runner says of speech to text (speech.ts), and that one went. */
   speech: {
     message(client: LiveClient, msg: Record<string, unknown>): void;
@@ -600,8 +616,10 @@ export class Live {
       }
       case 'offer': {
         if (client.role !== 'link' || !client.link) break;
-        const offer = this.links?.offer(client.link, msg.creations) ?? [];
+        const offer = this.links?.offer(client.link, msg.creations, msg.missing) ?? [];
         client.offers = offer.map((c) => ({ id: c.id, name: c.name }));
+        // (what waited for a creation it shares again goes to it)
+        this.flushMusic(client);
         break;
       }
       case 'piece':
@@ -622,6 +640,14 @@ export class Live {
         const m = this.music.get(id);
         // only the runner or link it was handed to answers it
         if (!m || m.to !== client) break;
+        // a link whose folder for it is gone (moved, say): kept until it's back, never lost
+        if (client.role === 'link' && msg.type === 'music-failed' && msg.reason === 'missing') {
+          m.to = null;
+          this.musicWaiting.push(m.job);
+          m.waits?.();
+          this.waitingChanged?.();
+          break;
+        }
         this.music.delete(id);
         if (msg.type === 'music-done')
           m.done({
@@ -1049,26 +1075,33 @@ export class Live {
     return all.find(has) ?? all.find((c) => !c.offers?.length) ?? all[0] ?? null;
   }
 
+  /** Whether a link shares a creation now: one whose sharing stopped is handed nothing. */
+  private sharing(link: string, creation: string | null): boolean {
+    return !!creation && (this.links?.shares(link, creation) ?? false);
+  }
+
   /** Where a send goes: the link it names, else a keyed runner here that writes creations. */
   private musicTarget(job: MusicJob): Client | null {
-    if (job.link) return this.linkClient(job.link);
+    if (job.link) return this.sharing(job.link, job.creationId) ? this.linkClient(job.link) : null;
     return this.runnerFor({ id: job.creationId, name: job.creation }, (c) => !!c.keyed && !!c.caps?.music);
   }
 
   /**
    * Hands a send to the link that offers its creation, or (on this computer's disk) to the runner here.
    * `done` is told the result whenever it comes; the answer is 'sent' (it has it) or 'waiting' (it isn't
-   * connected: the send goes to it as soon as it is).
+   * connected: the send goes to it as soon as it is). `waits` is told when one handed over waits after
+   * all: its creation's folder went away before it was written.
    */
-  musicSend(job: MusicJob, done: (r: MusicResult) => void): 'sent' | 'waiting' {
+  musicSend(job: MusicJob, done: (r: MusicResult) => void, waits?: () => void): 'sent' | 'waiting' {
     // a newer send of the same piece takes the place of one still waiting
     const replaced = this.musicWaiting.filter((w) => w.project === job.project && w.piece === job.piece);
     this.musicWaiting = this.musicWaiting.filter((w) => !replaced.includes(w));
     for (const w of replaced) this.music.delete(w.id);
     const to = this.musicTarget(job);
-    this.music.set(job.id, { job, done, to });
+    this.music.set(job.id, { job, done, waits, to });
     if (!to) {
       this.musicWaiting.push(job);
+      this.waitingChanged?.();
       return 'waiting';
     }
     this.handMusic(to, job);
@@ -1098,17 +1131,48 @@ export class Live {
     return link === undefined ? this.musicWaiting.length : this.musicWaiting.filter((j) => j.link === link).length;
   }
 
-  /** What waited for this runner or link goes to it now, oldest first. */
+  /** The sends waiting now (not the pieces to take out): the song, and the link it waits for (null: a runner). */
+  musicWaitingFor(): { project: string; creation: string | null; link: string | null }[] {
+    return this.musicWaiting
+      .filter((j) => !j.remove)
+      .map((j) => ({ project: j.project, creation: j.creationId, link: j.link }));
+  }
+
+  /**
+   * What waited for this runner or link goes to it now, oldest first. A link takes what waited for the
+   * creations it shares, those another computer had shared before too (moved to this one since).
+   */
   private flushMusic(to: Client): void {
-    const mine = (job: MusicJob) => (to.role === 'link' ? job.link === to.link : job.link === null);
+    const link = to.role === 'link' ? to.link : undefined;
+    const mine = (job: MusicJob) =>
+      to.role === 'link'
+        ? !!link &&
+          job.link !== null &&
+          this.sharing(link, job.creationId) &&
+          (job.link === link || !this.sharing(job.link, job.creationId))
+        : job.link === null;
     const waiting = this.musicWaiting.filter(mine);
+    if (!waiting.length) return;
     this.musicWaiting = this.musicWaiting.filter((j) => !mine(j));
     for (const job of waiting) {
       const m = this.music.get(job.id);
       if (!m) continue;
+      if (link) job.link = link;
       m.to = to;
       this.handMusic(to, job);
     }
+    this.waitingChanged?.();
+  }
+
+  /**
+   * A link's creations changed in the studio (one's sharing stopped, or shared again): it's told which
+   * are stopped, so it leaves them alone, and what waited for one shared again goes to it.
+   */
+  linkSharing(id: string, stopped: string[]): void {
+    const to = this.linkClient(id);
+    if (!to) return;
+    this.send(to, { type: 'sharing', stopped });
+    this.flushMusic(to);
   }
 
   /**
@@ -1187,7 +1251,10 @@ export class Live {
 
   /** A link's hello: refused (and closed) unless its token is one this HO[LO] gave. */
   private linkHello(client: Client, msg: Record<string, unknown>): void {
-    const r = this.links?.hello(msg.token, msg.creations) ?? { ok: false as const, error: 'Links aren’t set up here' };
+    const r = this.links?.hello(msg.token, msg.creations, msg.missing) ?? {
+      ok: false as const,
+      error: 'Links aren’t set up here',
+    };
     if (!r.ok) {
       this.send(client, { type: 'link-refused', error: r.error });
       client.ws.close(4401, 'Not linked');
@@ -1201,7 +1268,13 @@ export class Live {
       typeof msg.caps === 'object' && msg.caps !== null && (msg.caps as Record<string, unknown>).musicRemove === true;
     client.since = Date.now();
     client.offers = r.offer.map((c) => ({ id: c.id, name: c.name }));
-    this.send(client, { type: 'link-ok', link: r.id, name: r.name, warnings: r.warnings });
+    this.send(client, {
+      type: 'link-ok',
+      link: r.id,
+      name: r.name,
+      warnings: r.warnings,
+      stopped: r.stopped,
+    });
     this.links?.presence(r.id, true, r.name, r.warnings);
     this.broadcastPeers();
     // what waited for it goes to it now
@@ -1215,6 +1288,7 @@ export class Live {
       if (m.to !== client) continue;
       m.to = null;
       this.musicWaiting.push(m.job);
+      this.waitingChanged?.();
     }
     // (another connection of it, or another runner here, may be there already: it has them now)
     const other =

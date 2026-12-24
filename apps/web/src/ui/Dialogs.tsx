@@ -42,6 +42,7 @@ import { diskSize } from '../app/disk-size.ts';
 import { useHostDevices } from '../app/host-devices.ts';
 import { KEY_COMMANDS } from '../app/keys.ts';
 import { isPhone, useLayout } from '../app/layout.ts';
+import { onLinksChange } from '../app/links.ts';
 import { device, renameDevice } from '../app/live.ts';
 import { songCreation } from '../app/songs.ts';
 import { openSettings, type SettingsTab, store, toast, useApp } from '../app/store.ts';
@@ -186,7 +187,12 @@ function ProjectsDialog() {
       .then(setCreations)
       .catch(() => setCreations([]));
   };
-  useEffect(load, []);
+  // (a linked computer coming or going, or a Send going in, changes what's listed)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `load` reads nothing of a render's
+  useEffect(() => {
+    load();
+    return onLinksChange(load);
+  }, []);
   const close = () => setSheet(null);
   // the open song's creation, by the id it knows it by (another of its name may be on a linked computer)
   const mine = songCreation(creations, current?.origin?.creation, rows?.find((r) => r.id === current?.id)?.creationId);
@@ -229,6 +235,9 @@ function ProjectsDialog() {
             <span className="grow">
               This song is <b>{mine.title}</b>’s ({current.origin.piece}). Send writes it into the project
               {mine.on ? `, on ${mine.on},` : ''} whose own build makes it.
+              {mine.on &&
+                mine.state !== 'connected' &&
+                ' It can’t be reached right now: Send keeps the song until it can.'}
             </span>
           ) : (
             <span className="grow">

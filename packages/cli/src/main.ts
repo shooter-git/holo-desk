@@ -94,6 +94,7 @@ import {
   warmthText,
 } from '@holo/session';
 import { FREEZE_AGAIN, TOOL_HELP } from './commands.ts';
+import type { ShareState } from './link.ts';
 import { scanCommand } from './scan.ts';
 import { scoreCommand } from './score.ts';
 
@@ -512,8 +513,10 @@ Files and creations
                                       to the HO[LO] at URL on another computer: its songs open there, Send writes
                                       them here (committed in a private one's .holo/), Hear it as renders here. The
                                       first time, a device allowed there approves it (Settings › Other devices).
+                                      It adds to what's shared there already, and shares it all again each time.
                                       Keep it running
-  holo link status | holo unlink [URL]   the links this computer holds, as each studio sees them; unlinked
+  holo link status                    the links this computer holds, and how each experience stands
+  holo unlink [URL] [--creation DIR]  this computer unlinked from the studio, or one experience shared no more
   holo links                          the computers linked to the studio, their experiences, connected or not, and
                                       their last Send (approving and unlinking are an allowed device's, in Settings)
   holo host status|start|stop|restart|logs
@@ -2004,11 +2007,21 @@ async function main(): Promise<void> {
 
     case 'link':
     case 'unlink': {
-      const { linksFile, linkStatus, startLink, unlink } = await import('./link.ts');
+      const { linksFile, linkStatus, startLink, stopSharing, unlink } = await import('./link.ts');
+      const { readCreation } = await import('./music-send.ts');
       const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
       const file = linksFile(repo);
+      // (each --creation, as many as are given)
+      const roots = argv.flatMap((a, i) =>
+        a === '--creation' ? [argv[i + 1] ?? ''] : a.startsWith('--creation=') ? [a.slice('--creation='.length)] : [],
+      );
+      if (roots.some((r) => !r || r.startsWith('--'))) throw new Error('--creation DIR: an experience’s folder');
       if (command === 'unlink') {
-        process.exitCode = await unlink(file, words[0], console.log);
+        // (one experience shared no more, or the whole link)
+        if (roots.length > 1) throw new Error('holo unlink takes one --creation at a time');
+        process.exitCode = roots[0]
+          ? await stopSharing(file, words[0], roots[0], console.log)
+          : await unlink(file, words[0], console.log);
         return;
       }
       if (words[0] === 'status') {
@@ -2018,12 +2031,9 @@ async function main(): Promise<void> {
       const url = words[0];
       if (!url || !/^https?:\/\//.test(url))
         throw new Error("holo link URL [--creation DIR]…: URL is the studio's address (http://… or https://…)");
-      // (each --creation, as many as are given)
-      const roots = argv.flatMap((a, i) =>
-        a === '--creation' ? [argv[i + 1] ?? ''] : a.startsWith('--creation=') ? [a.slice('--creation='.length)] : [],
-      );
-      if (roots.some((r) => !r || r.startsWith('--'))) throw new Error('--creation DIR: an experience’s folder');
-      const link = await startLink({ base: url, roots: roots.length ? roots : ['.'], file });
+      // (none given: the folder it's run in, when that's an experience's; and those shared before, always)
+      const here = readCreation(resolve('.')) ? ['.'] : [];
+      const link = await startLink({ base: url, roots: roots.length ? roots : here, file });
       process.on('SIGINT', () => {
         link.stop();
         process.exit(0);
@@ -2034,18 +2044,19 @@ async function main(): Promise<void> {
         process.exitCode = 1;
         return;
       }
-      console.log('Waiting for the studio (Ctrl C stops the link; holo unlink removes it).');
+      console.log('Keep this running (Ctrl C ends it: run holo link again any time to connect again).');
       await link.done;
       process.exitCode = 1;
       return;
     }
 
     case 'links': {
+      const { shareLine } = await import('./link.ts');
       const r = await call<{
         links: {
           name: string;
           connected: boolean;
-          creations: { title: string; id: string }[];
+          creations: { title: string; id: string; state?: ShareState; waiting?: number }[];
           lastSend: { piece: string; creation: string; at: number; commit: string | null } | null;
         }[];
       }>('/api/links');
@@ -2055,7 +2066,7 @@ async function main(): Promise<void> {
         );
       for (const l of r.links) {
         console.log(`${l.name}: ${l.connected ? 'connected' : 'not connected'}`);
-        for (const c of l.creations) console.log(`  ${c.title} (${c.id})`);
+        for (const c of l.creations) console.log(`  ${c.title} (${c.id}): ${shareLine(c, l.connected)}`);
         if (l.lastSend)
           console.log(
             `  last Send: ${l.lastSend.piece} into ${l.lastSend.creation}, ${new Date(l.lastSend.at).toLocaleString()}`,
@@ -2281,14 +2292,16 @@ async function main(): Promise<void> {
             /** On a linked computer: its name, and whether it's connected. */
             on?: string;
             connected?: boolean;
+            state?: ShareState;
             engine: { label: string; date: string | null; node: string; relation: string; studio: string } | null;
             pieces: { piece: string; title: string; edited: number; project: string | null }[];
           }[]
         >('/api/creations');
+      const { shareLine } = await import('./link.ts');
       if (!list.length)
         console.log('No creations found. Set HOLO_CREATIONS_DIR and give each creation a holo.creation.json.');
       for (const c of list) {
-        const on = c.on ? `, on ${c.on}${c.connected ? '' : ' (not connected)'}` : '';
+        const on = c.on ? `, on ${c.on}${c.connected ? '' : ` (${shareLine(c, false)})`}` : '';
         // (the id, when two creations share a name: --id picks one)
         const twin = c.id && list.some((o) => o !== c && o.name === c.name) ? `, id ${c.id}` : '';
         console.log(`${c.title} (${c.name}${on}${twin})`);

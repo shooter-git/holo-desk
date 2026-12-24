@@ -211,6 +211,7 @@ describe('plugin hosts and the studios that ask them to play', () => {
       hello: () => ({ ok: true, id: 'lnk_1', name: 'Plugin PC', offer: [], stopped: [], warnings: [] }),
       offer: () => [],
       shares: () => false,
+      shared: () => [],
       presence: () => {},
     };
     const connect = (hello: Record<string, unknown>) => {

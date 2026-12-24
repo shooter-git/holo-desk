@@ -19,6 +19,7 @@ import { dirname, join, posix, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { killTree } from '../keeper.ts';
 import { holoHome, layout, readEnvFile, readPointer } from '../layout.ts';
+import { linkServiceOf, removeLinkService } from '../link-service.ts';
 import { processesUnder } from '../os.ts';
 import { bringUp } from '../start.ts';
 import { stopHost } from '../stop.ts';
@@ -434,6 +435,12 @@ async function uninstallNow(home: string, o: UninstallOptions): Promise<number> 
     const answer = await rl.question(`Keep your songs, packs and settings (in ${L.data})? [Y/n] `);
     rl.close();
     deleteData = /^n/i.test(answer.trim());
+  }
+  // what keeps this computer's experiences shared, first: it would start again what's stopped below
+  const data = readEnvFile(L.env).HOLO_DATA_DIR || L.data;
+  if (linkServiceOf(home, data, { platform })) {
+    removeLinkService(data, { platform });
+    say('What this computer shared with other studios is shared no more');
   }
   say('Stopping HO[LO]');
   const stopped = await stopHost(home, { sweep: true });

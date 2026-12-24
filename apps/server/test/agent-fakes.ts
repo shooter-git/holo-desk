@@ -41,6 +41,9 @@ export class FakeSocket extends EventEmitter {
     this.readyState = 3;
     this.emit('close');
   }
+  terminate(): void {
+    this.close();
+  }
   got(type: string): Msg[] {
     return this.sent.filter((m) => m.type === type);
   }

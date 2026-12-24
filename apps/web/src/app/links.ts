@@ -13,6 +13,8 @@ export interface LinkView {
   added: number;
   seen: number | null;
   connected: boolean;
+  /** It connects again by itself when its computer starts again; one that doesn't lasts as long as its window. */
+  stays: boolean;
   creations: {
     id: string;
     name: string;

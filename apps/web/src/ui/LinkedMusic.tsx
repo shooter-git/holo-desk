@@ -58,8 +58,8 @@ export function LinkedMusic() {
       hint={`An experience’s music folder on another computer, made here: its songs show in Songs under its title, and Send writes them back into it there. Sharing one more never changes the others, and a song you send while its computer is away waits for it.${list && !list.canApprove ? ' A device allowed in Settings › Agent approves a computer that asks, and can stop sharing or unlink one.' : ''}`}
     >
       <span className="muted">
-        To share an experience’s music, open a terminal in its folder, on the computer it’s on, and run this. The first
-        time, you approve it here.
+        To share an experience’s music, open a terminal in its folder, on the computer it’s on, and run this. You
+        approve it here the first time; from then on it connects by itself.
       </span>
       <TerminalLine line={`holo link ${location.origin}`} />
       {!list ? (
@@ -118,6 +118,12 @@ export function LinkedMusic() {
                             {l.connected ? 'connected' : `offline${l.seen ? `, last here ${whenSeen(l.seen)}` : ''}`}
                           </span>
                         </span>
+                        {l.connected && !l.stays && l.creations.length > 0 && (
+                          <span className="muted">
+                            Connected only while a window is open there. To keep it connected, run the line above there
+                            once.
+                          </span>
+                        )}
                         {(l.plugins !== undefined || l.lastSend || !l.creations.length) && (
                           <span className="muted">
                             {l.plugins !== undefined

@@ -407,15 +407,16 @@ When the project is on one computer and the user records and mixes in a HO[LO] o
 folder is **linked** to that studio from the project's computer:
 
 ```bash
-holo link http://studio-address:47800 --creation ../moon-garden   # keep it running; the first time it's approved in the studio
-holo link status                                                   # how each link stands; holo unlink removes one
+holo link http://studio-address:47800 --creation ../moon-garden   # stays connected in the background; the first time it's approved in the studio
+holo link status                                                   # how each stands; holo unlink --creation DIR stops one, holo unlink all
 holo init ../new-app --for-studio http://studio-address:47800      # a new project pinned to the engine that studio plays
 ```
 
 - The experience's songs then show in that studio's *Songs*, grouped under its title ("on <computer>"); `holo pull`,
   `holo send` and `holo render` against that studio go through the link, which writes and commits on the
-  project's computer. If a send says it's waiting for the computer, `holo link` isn't running there: say so
-  and leave starting it to the user.
+  project's computer. If a send says it's kept to send, that computer can't be reached now: say so (it goes
+  in by itself later), and never send again to force it.
+- Sharing one project adds it to those shared already. Never `holo unlink` one the user didn't name.
 - The user approves a link in the studio (Settings › Other devices › Linked music, from a device allowed in
   Settings › Agent). Never approve or remove one yourself, and never copy a link's token or the studio's
   `runner.key` anywhere: a link needs neither copied.

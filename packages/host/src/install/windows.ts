@@ -86,14 +86,28 @@ export function taskAction(home: string): { path: string; args: string; dir: str
 
 /** The sign-in task: at this user's sign-in, while they're signed in, as long as it runs, never twice. */
 export function registerTask(home: string, names: WindowsNames = NAMES): void {
-  const a = taskAction(home);
+  registerSignInTask({
+    name: names.task,
+    description: 'Starts HO[LO] Desk when you sign in (holo host status, holo host stop).',
+    ...taskAction(home),
+  });
+}
+
+/** A task of this user's that runs a program at their sign-in: while they're signed in, as long as it runs, never twice. */
+export function registerSignInTask(a: {
+  name: string;
+  description: string;
+  path: string;
+  args: string;
+  dir: string;
+}): void {
   must(
     'The sign-in task',
     powershell(
       `$svc = New-Object -ComObject Schedule.Service; $svc.Connect()
 $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
 $def = $svc.NewTask(0)
-$def.RegistrationInfo.Description = 'Starts HO[LO] Desk when you sign in (holo host status, holo host stop).'
+$def.RegistrationInfo.Description = $env:HOLO_TASK_ABOUT
 $t = $def.Triggers.Create(9); $t.UserId = $user
 $def.Principal.UserId = $user; $def.Principal.LogonType = 3; $def.Principal.RunLevel = 0
 $s = $def.Settings
@@ -101,12 +115,30 @@ $s.DisallowStartIfOnBatteries = $false; $s.StopIfGoingOnBatteries = $false
 $s.ExecutionTimeLimit = 'PT0S'; $s.Priority = 4; $s.MultipleInstances = 2
 $x = $def.Actions.Create(0); $x.Path = $env:HOLO_TASK_PATH; $x.Arguments = $env:HOLO_TASK_ARGS; $x.WorkingDirectory = $env:HOLO_TASK_DIR
 $svc.GetFolder('\\').RegisterTaskDefinition($env:HOLO_TASK_NAME, $def, 6, $null, $null, 3) | Out-Null`,
-      { HOLO_TASK_NAME: names.task, HOLO_TASK_PATH: a.path, HOLO_TASK_ARGS: a.args, HOLO_TASK_DIR: a.dir },
+      {
+        HOLO_TASK_NAME: a.name,
+        HOLO_TASK_ABOUT: a.description,
+        HOLO_TASK_PATH: a.path,
+        HOLO_TASK_ARGS: a.args,
+        HOLO_TASK_DIR: a.dir,
+      },
     ),
   );
 }
 
-export function removeTask(names: WindowsNames = NAMES): void {
+/** A sign-in task started now (one that runs already stays as it is). */
+export function startTask(names: Pick<WindowsNames, 'task'>): void {
+  must(
+    'The sign-in task',
+    powershell(
+      `$svc = New-Object -ComObject Schedule.Service; $svc.Connect()
+$svc.GetFolder('\\').GetTask($env:HOLO_TASK_NAME).Run($null) | Out-Null`,
+      { HOLO_TASK_NAME: names.task },
+    ),
+  );
+}
+
+export function removeTask(names: Pick<WindowsNames, 'task'> = NAMES): void {
   powershell(
     `$svc = New-Object -ComObject Schedule.Service; $svc.Connect()
 try { $svc.GetFolder('\\').DeleteTask($env:HOLO_TASK_NAME, 0) } catch { }`,
@@ -115,7 +147,7 @@ try { $svc.GetFolder('\\').DeleteTask($env:HOLO_TASK_NAME, 0) } catch { }`,
 }
 
 /** The task as Task Scheduler describes it (its XML), or '' when there's none. */
-export function taskXml(names: WindowsNames = NAMES): string {
+export function taskXml(names: Pick<WindowsNames, 'task'> = NAMES): string {
   const r = powershell(
     `$svc = New-Object -ComObject Schedule.Service; $svc.Connect()
 try { $x = $svc.GetFolder('\\').GetTask($env:HOLO_TASK_NAME).Xml } catch { exit 0 }

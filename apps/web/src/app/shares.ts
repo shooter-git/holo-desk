@@ -42,7 +42,7 @@ export function shareWords(s: Share, when: (ms: number) => string): ShareWords {
       return { short: on ? `on ${on}` : '', line: `Connected to ${on}`, means: '', waiting, fix: null };
     case 'offline':
       return {
-        short: `${on} offline`,
+        short: 'offline',
         line: `${on} is offline${s.seen ? `, last here ${when(s.seen)}` : ''}`,
         means: 'Keep working: what you send goes in when it’s back.',
         waiting,
@@ -91,8 +91,8 @@ export function shareSteps(s: Share, studio: string): { steps: string[]; run: st
     case 'offline':
       return {
         steps: [
-          `Turn ${s.on} on, and check that it’s on your network.`,
-          'Still offline? Run this there, in any folder:',
+          `Turn ${s.on} on, sign in, and check that it’s on your network: it connects by itself.`,
+          'Still offline after a minute? Run this there, in any folder:',
         ],
         run,
       };

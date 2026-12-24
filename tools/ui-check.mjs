@@ -3403,6 +3403,7 @@ const LINKS = {
       added: Date.now() - 86_400_000,
       seen: Date.now(),
       connected: true,
+      stays: false,
       creations: [
         { id: 'exp_1', name: 'moon-garden', title: 'Moon Garden', layout: 'private', state: 'connected', waiting: 0 },
         { id: 'exp_4', name: 'reef', title: 'The Reef at Night', layout: 'private', state: 'stopped', waiting: 2 },
@@ -3416,6 +3417,7 @@ const LINKS = {
       added: Date.now() - 7 * 86_400_000,
       seen: Date.now() - 2 * 86_400_000,
       connected: false,
+      stays: false,
       creations: [
         {
           id: 'exp_2',

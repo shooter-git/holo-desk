@@ -16,19 +16,11 @@
  * creation's own render command. Nothing else.
  */
 import { createHash } from 'node:crypto';
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { hostname } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pieceFile } from '@holo/agent/creation-files';
+import { writeAtomic } from '@holo/host/layout';
 import { audioFolder, type ExperienceManifest, openExperience, readManifest, writeManifest } from '@holo/music';
 import { type Found, type MusicJob, musicRemove, musicSend, readCreation } from './music-send.ts';
 import { newExperienceId } from './private-music.ts';
@@ -68,11 +60,7 @@ export function readLinks(file: string): Record<string, HeldLink> {
 
 /** Keeps them: the file written whole and renamed into place, readable by its owner only. */
 export function saveLinks(file: string, links: Record<string, HeldLink>): void {
-  mkdirSync(dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(links, null, 2)}\n`, { mode: 0o600 });
-  chmodSync(tmp, 0o600);
-  renameSync(tmp, file);
+  writeAtomic(file, `${JSON.stringify(links, null, 2)}\n`, 0o600);
 }
 
 const studioKey = (base: string) => base.replace(/\/+$/, '');
@@ -257,6 +245,10 @@ export interface LinkOptions {
   lookEvery?: number;
   /** How often a request waiting for approval is asked about. */
   askEvery?: number;
+  /** It runs in the background, and starts again when this computer does: the studio says so. */
+  stays?: boolean;
+  /** How often it says it's still there, and hears so (a test's own). */
+  pingEvery?: number;
 }
 
 export interface LinkHandle {
@@ -264,11 +256,20 @@ export interface LinkHandle {
   ready: Promise<{ link: string; warnings: EngineWarning[] }>;
   /** Ends when the link stops for good (unlinked there, or refused); `stop` ends it here. */
   done: Promise<void>;
+  /** Linked and connected now. */
+  connected(): boolean;
+  /** Its folders looked at now (one was added, or taken away), not at the next look. */
+  look(): void;
+  /** Writing a song, reading one, or rendering. */
+  busy(): boolean;
   stop(): void;
 }
 
-/** Starts the link: asks to be linked the first time, then stays connected, answering the studio's jobs. */
-export async function startLink(o: LinkOptions): Promise<LinkHandle> {
+/**
+ * The folders given added to those shared with the studio, asking to be linked the first time (and
+ * waiting for the answer): the link this computer holds from then on.
+ */
+export async function joinStudio(o: LinkOptions): Promise<HeldLink> {
   const base = studioKey(o.base);
   const log = o.log ?? ((line: string) => console.log(line));
   const name = o.name ?? hostname();
@@ -288,8 +289,16 @@ export async function startLink(o: LinkOptions): Promise<LinkHandle> {
     saveLinks(o.file, { ...readLinks(o.file), [base]: held });
     log(`Linked as ${held.name}. The token is kept in ${o.file}, never in the project.`);
   }
-  const token = held.token;
   keepFolders(o.file, base, given);
+  return held;
+}
+
+/** Starts the link: asks to be linked the first time, then stays connected, answering the studio's jobs. */
+export async function startLink(o: LinkOptions): Promise<LinkHandle> {
+  const base = studioKey(o.base);
+  const log = o.log ?? ((line: string) => console.log(line));
+  const name = o.name ?? hostname();
+  const { token } = await joinStudio(o);
   /** The creations whose sharing was stopped in the studio: left alone until it's started again there. */
   let stoppedThere = new Set<string>();
   /**
@@ -331,8 +340,14 @@ export async function startLink(o: LinkOptions): Promise<LinkHandle> {
   /** Whether it's linked and connected now (said when that changes). */
   let up = false;
   let said = false;
+  /** Whether the studio answers a ping, and when it last said anything. */
+  let answers = false;
+  let heard = 0;
   let looked = '';
   let timer: NodeJS.Timeout | null = null;
+  let pinger: NodeJS.Timeout | null = null;
+  /** What the studio asked for that isn't answered yet (writes, reads, renders), by its id. */
+  const jobs = new Set<string>();
   let finish: () => void = () => undefined;
   const done = new Promise<void>((r) => {
     finish = r;
@@ -344,11 +359,15 @@ export async function startLink(o: LinkOptions): Promise<LinkHandle> {
   // (a refusal after it was ready is told by `done`, not as an unhandled rejection)
   ready.catch(() => undefined);
   const send = (msg: unknown) => {
+    const m = msg as { type?: string; id?: string };
+    if (m.id && m.type !== 'render-progress') jobs.delete(m.id);
     if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
   };
   const stop = () => {
     stopped = true;
     if (timer) clearInterval(timer);
+    if (pinger) clearInterval(pinger);
+    up = false;
     ws?.close();
     finish();
   };
@@ -388,18 +407,30 @@ export async function startLink(o: LinkOptions): Promise<LinkHandle> {
       const now = offer();
       looked = signOf(now);
       // (`caps`: what it does besides writing songs, so the studio never hands it a job it doesn't know)
-      socket.send(JSON.stringify({ type: 'hello', role: 'link', name, token, ...now, caps: { musicRemove: true } }));
+      socket.send(
+        JSON.stringify({
+          type: 'hello',
+          role: 'link',
+          name,
+          token,
+          ...now,
+          caps: { musicRemove: true, ping: true, stays: o.stays === true },
+        }),
+      );
     };
     socket.onmessage = (e) => {
+      heard = Date.now();
       let msg: Record<string, unknown>;
       try {
         msg = JSON.parse(String(e.data)) as Record<string, unknown>;
       } catch {
         return;
       }
+      if (['music-send', 'music-remove', 'piece-get', 'render'].includes(String(msg.type))) jobs.add(String(msg.id));
       switch (msg.type) {
         case 'link-ok': {
           up = true;
+          answers = msg.pings === true;
           said = false;
           const warnings = (Array.isArray(msg.warnings) ? msg.warnings : []) as EngineWarning[];
           stoppedThere = new Set(Array.isArray(msg.stopped) ? msg.stopped.map(String) : []);
@@ -457,9 +488,14 @@ export async function startLink(o: LinkOptions): Promise<LinkHandle> {
           break;
       }
     };
-    socket.onclose = () => {
-      ws = null;
-      if (stopped) return;
+    socket.onclose = () => lose(socket);
+    socket.onerror = () => undefined;
+  };
+  /** A connection that ended, or that stopped answering: another is made. */
+  const lose = (socket: WebSocket) => {
+    if (ws !== socket) return;
+    ws = null;
+    if (!stopped) {
       // (said once each time it goes, not at every try)
       if (!said) {
         said = true;
@@ -470,15 +506,27 @@ export async function startLink(o: LinkOptions): Promise<LinkHandle> {
         );
       }
       up = false;
+      answers = false;
       setTimeout(connect, 3000);
-    };
-    socket.onerror = () => undefined;
+    }
   };
   connect();
+  // it says it's still there every few seconds: a connection a sleep or a dropped network left dead (which
+  // nothing else would tell) is given up, and made again
+  const every = o.pingEvery ?? 10_000;
+  pinger = setInterval(() => {
+    const socket = ws;
+    if (!answers || !socket) return;
+    if (Date.now() - heard > 3 * every) {
+      socket.close();
+      lose(socket);
+    } else send({ type: 'ping' });
+  }, every);
+  pinger.unref();
   // pieces the creation's side adds or changes (its build, its coding agent, a pull) show in the studio
   timer = setInterval(() => offerAgain(), o.lookEvery ?? 15_000);
   timer.unref();
-  return { ready, done, stop };
+  return { ready, done, stop, connected: () => up, look: () => offerAgain(), busy: () => jobs.size > 0 };
 }
 
 interface PieceJob {

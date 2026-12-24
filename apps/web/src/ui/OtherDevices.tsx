@@ -14,7 +14,7 @@ import { api } from '../app/api.ts';
 import { gettingCertificate, STEPS, signInWay, stepOf, useHostDevices } from '../app/host-devices.ts';
 import { toast } from '../app/store.ts';
 import { QrCode } from './QrCode.tsx';
-import { Section, useFolded } from './settings-parts.tsx';
+import { Explained, Section, useFolded } from './settings-parts.tsx';
 
 const Link = ({ href, children }: { href: string; children: ReactNode }) => (
   <a className="btn" href={href} target="_blank" rel="noreferrer">
@@ -73,26 +73,35 @@ export function OtherDevices() {
   );
 }
 
+/** This page can't turn it on now: said in a line, why and what to do behind its ⓘ. */
+function NotFromHere({ children }: { children: ReactNode }) {
+  return (
+    <Explained about="turning this on" hint={children}>
+      <span className="muted">Can’t be turned on from this page yet</span>
+    </Explained>
+  );
+}
+
 function Steps({ devices: d, asking, change }: { devices: HostDevices; asking: boolean; change: (c: Change) => void }) {
   const installed = d.install === 'installer';
   if (!d.runner && (d.runnerState === 'old' || d.runnerState === 'no-key' || d.runnerState === 'wrong-key'))
     return (
-      <p className="muted">
+      <NotFromHere>
         {d.runnerState === 'old'
           ? 'The runner on the computer HO[LO] runs on is older than this studio, and doesn’t do this yet: '
           : 'The runner on the computer HO[LO] runs on can’t prove it runs there (the runner key), so it isn’t asked: '}
         {installed ? 'restart HO[LO] there (holo host restart).' : 'start it again there (pnpm runner).'}
-      </p>
+      </NotFromHere>
     );
   if (!d.runner)
     return installed ? (
-      <p className="muted">No runner is connected, and it’s what turns this on: {startRunner(d.install)}.</p>
+      <NotFromHere>No runner is connected, and it’s what turns this on: {startRunner(d.install)}.</NotFromHere>
     ) : (
-      <p className="muted">
+      <NotFromHere>
         On the computer HO[LO] runs on, <kbd>pnpm tailnet on</kbd> turns it on and prints the address (
         <kbd>pnpm holo tailnet status</kbd> says what’s in the way). With the runner connected (<kbd>pnpm runner</kbd>),
         this page does it.
-      </p>
+      </NotFromHere>
     );
   if (!d.tailnet) return <span className="muted">Looking…</span>;
   const s = d.tailnet;

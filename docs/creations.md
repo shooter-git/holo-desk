@@ -255,7 +255,7 @@ holds working copies:
    the same link, and comes back as a soloed track.
 
 **How it stands.** *Songs* and **Settings › Other devices › Linked music** say the same of each experience,
-in words, with the way back:
+in a word or two, with the way back (**What to do** unfolds it):
 
 | It says | What it means | What to do |
 |---|---|---|

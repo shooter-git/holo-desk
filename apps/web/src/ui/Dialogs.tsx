@@ -235,9 +235,6 @@ function ProjectsDialog() {
             <span className="grow">
               This song is <b>{mine.title}</b>’s ({current.origin.piece}). Send writes it into the project
               {mine.on ? `, on ${mine.on},` : ''} whose own build makes it.
-              {mine.on &&
-                mine.state !== 'connected' &&
-                ' It can’t be reached right now: Send keeps the song until it can.'}
             </span>
           ) : (
             <span className="grow">

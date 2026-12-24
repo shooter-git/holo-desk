@@ -11,7 +11,7 @@ export const Folded = createContext(false);
 export const useFolded = () => useContext(Folded);
 
 /** The ⓘ by a heading or a control: it shows or hides the explanation under it. */
-function InfoButton({
+export function InfoButton({
   open,
   about,
   controls,

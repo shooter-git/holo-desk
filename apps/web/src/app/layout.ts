@@ -50,7 +50,13 @@ export function useLayout(): Layout {
 export const layoutNow = (): Layout => current;
 
 export const isPhone = (l: Layout) => l === 'phone-portrait' || l === 'phone-landscape';
-export const isTouch = () => window.matchMedia('(pointer: coarse)').matches;
+
+let coarse: MediaQueryList | undefined;
+/** Whether the pointer is a finger, as it is now (one query, its answer live: this is asked at every change of the song). */
+export const isTouch = (): boolean => {
+  coarse ??= window.matchMedia('(pointer: coarse)');
+  return coarse.matches;
+};
 
 /**
  * Whether the editor fills the studio's middle on its own, the tracks out of sight: asked for, and an

@@ -13,10 +13,11 @@
  *
  * **Changes not saved yet.** The studio saves a moment after an edit, and can't while the host is out
  * of reach or the song was changed somewhere else. Until it has, the song as it is, with its history
- * and the revision its changes were made on, is kept here a tenth of a second after each change, and
- * when the page is hidden. (A browser drops what a page writes as it goes, so this is written while
- * it's still there.) A reload, a closed tab, a phone that let the page go, or another song opened,
- * finds them when the song opens here again: it opens with them and saves them. If the host already
+ * and the revision its changes were made on, is kept here a tenth of a second after each change
+ * (within a second while a control is held, which changes it at every move), and when the page is
+ * hidden. (A browser can drop what a page writes as it goes, so this is written while it's still there.)
+ * A reload, a closed tab, a phone that let the page go, or another song opened, finds them when the
+ * song opens here again: it opens with them and saves them. If the host already
  * has the song as they left it (their save got there just before the page went), they're let go and
  * the history comes back; if it was changed somewhere else meanwhile, the save asks which version to
  * keep, as ever. Once saved, or the other version chosen, they're let go. Unsaved changes are never
@@ -244,6 +245,8 @@ export class Keeper {
   /** The songs being opened: their state isn't kept until what was kept of them is read. */
   private readonly opening = new Map<string, number>();
   private timer: ReturnType<typeof setTimeout> | null = null;
+  /** When the write waiting is due (performance.now()); never, with none waiting. */
+  private due = Number.POSITIVE_INFINITY;
   private writing: Promise<void> = Promise.resolve();
   /** When the last history was kept: each one after is later, so the oldest is always the one to go. */
   private clock = 0;
@@ -264,8 +267,11 @@ export class Keeper {
   }
   private readonly full: (() => Promise<unknown>) | null;
 
-  /** The studio's state changed (or a song left behind was saved): what's new of it is kept soon. */
-  changed(s: Keepable): void {
+  /**
+   * The studio's state changed (or a song left behind was saved): what's new of it is kept soon, within
+   * `delay` ms. A write already waiting is brought forward for a shorter one, and never put off.
+   */
+  changed(s: Keepable, delay = this.delay): void {
     if (!this.shelf || !s.project) return;
     const id = s.project.id;
     if (this.opening.has(id)) return;
@@ -277,7 +283,11 @@ export class Keeper {
     }
     this.last.set(id, keep);
     this.waiting.set(id, keep);
-    this.timer ??= setTimeout(() => void this.flush(), this.delay);
+    const due = performance.now() + delay;
+    if (due >= this.due) return;
+    if (this.timer !== null) clearTimeout(this.timer);
+    this.due = due;
+    this.timer = setTimeout(() => void this.flush(), delay);
   }
 
   private toWrite(s: Keepable): Keep | null {
@@ -301,6 +311,7 @@ export class Keeper {
     if (this.timer !== null) {
       clearTimeout(this.timer);
       this.timer = null;
+      this.due = Number.POSITIVE_INFINITY;
     }
     const keeps = [...this.waiting.values()];
     this.waiting.clear();
@@ -472,6 +483,9 @@ function within<T>(
     try {
       const tx = db.transaction(stores, mode);
       req = make((name) => tx.objectStore(name));
+      // (nothing more is asked of it: committed now, not once its answers are back, so what's written as
+      // the page goes is kept)
+      if (mode === 'readwrite') tx.commit?.();
       tx.oncomplete = () => resolve(req.result);
       tx.onabort = () => reject(tx.error ?? new Error('Aborted'));
       tx.onerror = () => reject(tx.error ?? req.error);

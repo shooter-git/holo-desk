@@ -15,7 +15,7 @@ import {
 } from '../app/actions.ts';
 import { diskSize } from '../app/disk-size.ts';
 import { isPhone, useLayout } from '../app/layout.ts';
-import { store, toast, useApp } from '../app/store.ts';
+import { type AppState, store, toast, useApp } from '../app/store.ts';
 import { useInstall } from '../app/version.ts';
 import { formatName, hosted } from '../audio/hosted.ts';
 import { type AvailablePack, installs, useInstalls } from '../audio/installs.ts';
@@ -673,12 +673,34 @@ interface SearchHit {
   size?: number;
 }
 
+/** The selected track, as the song has it. */
+const selectedOf = (s: AppState) => s.project?.tracks.find((t) => t.id === s.selectedTrack);
+
+/** What a click in the Library does: the selected track's instrument is replaced, or a track is made. */
+function LibraryHint() {
+  const name = useApp((s) => selectedOf(s)?.name ?? '');
+  const plays = useApp((s) => selectedOf(s)?.instrument);
+  return (
+    <div className="muted library-hint">
+      {plays ? (
+        <>
+          Click an instrument to put it on <b>{name}</b>
+          {plays.type === 'none' ? '.' : `, in place of ${instrumentLabel(plays)}.`}
+        </>
+      ) : (
+        'Click an instrument to make a new track with it.'
+      )}
+    </div>
+  );
+}
+
 export function LibraryPanel({ overlay = false, full = false }: { overlay?: boolean; full?: boolean }) {
   const packs = useLibrary();
   const install = useInstall();
   const states = useLoadStates();
-  // the selected track only: the whole song changing (a note played in) needn't redraw the list
-  const track = useApp((s) => s.project?.tracks.find((t) => t.id === s.selectedTrack));
+  // which instrument the selected track plays, not the track: it's a new one at every move of its
+  // controls and every note played in, and the list needn't be redrawn for those
+  const currentKey = useApp((s) => instrumentKey(selectedOf(s)?.instrument));
   const [query, setQuery] = useState('');
   const [importing, setImporting] = useState(false);
   const file = useRef<HTMLInputElement>(null);
@@ -713,15 +735,15 @@ export function LibraryPanel({ overlay = false, full = false }: { overlay?: bool
 
   const pick = useCallback(
     (i: Instrument) => {
+      const track = selectedOf(store.get());
       if (track)
         setInstrument(track.id, i, track.regions.length === 0 && track.name === instrumentLabel(track.instrument));
       else addTrack(i);
       // on a tablet the Library slides over the tracks: the choice made, it slides away
       if (overlay) store.set({ library: false });
     },
-    [track, overlay],
+    [overlay],
   );
-  const currentKey = instrumentKey(track?.instrument);
   // a stable object per instrument, so a memoized row sees the same props
 
   // the installed plugins, on this computer and on each plugin host linked here: played where they are
@@ -823,17 +845,7 @@ export function LibraryPanel({ overlay = false, full = false }: { overlay?: bool
           aria-label="Search instruments"
         />
       </div>
-      <div className="muted library-hint">
-        {track ? (
-          // what a click does: the selected track's instrument is replaced
-          <>
-            Click an instrument to put it on <b>{track.name}</b>
-            {track.instrument.type === 'none' ? '.' : `, in place of ${instrumentLabel(track.instrument)}.`}
-          </>
-        ) : (
-          'Click an instrument to make a new track with it.'
-        )}
-      </div>
+      <LibraryHint />
       {/* the installed plugins first (as in the menus): a line for each computer that has them */}
       {!searching &&
         installed.map(({ computer, count, vendors }) => (

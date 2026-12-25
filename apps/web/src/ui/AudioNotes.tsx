@@ -486,12 +486,14 @@ export function AudioNotes() {
   const middleC = useApp((s) => s.middleC);
   const tool = useApp((s) => s.noteTool);
   const snap = useApp((s) => s.pitchSnap);
+  const keyOn = useApp((s) => s.rollKey);
   const selection = useApp((s) => s.selectedAudioNotes);
   const selected = selection && selection.region === region?.id ? selection.notes : NO_NOTES;
   const keysWidth = phone ? 44 : 66;
   const clip = region?.audio;
   const state = useFound(project?.id, clip?.file);
-  const patches = useSyncExternalStore(onPatches, patchVersion);
+  // (as text: the engine tells of its patches at every change of the song, and they're mostly as they were)
+  const rendering = useSyncExternalStore(onPatches, () => (clip ? patchStatus(clip).spans.join() : ''));
 
   const root = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -520,11 +522,33 @@ export function AudioNotes() {
   const heard = useRef<number | null>(null);
   const lastDpr = useRef(screenDpr());
 
-  // everything the picture reads: a change to any of it redraws
+  // Everything the picture reads: a change to any of it redraws. Of the song that is its tempo,
+  // meter, recordings and key, and the track's color, not the song itself: every fader, knob and
+  // mute anywhere is a new song, and none of them is drawn here.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the list is what drawing reads, not what the effect touches
   useEffect(() => {
     dirty.current = true;
-  }, [project, track, region, state, size, rulerSize, keysWidth, middleC, patches, tool, snap, selected]);
+  }, [
+    project?.id,
+    project?.tempo,
+    project?.meter,
+    project?.files,
+    project?.key,
+    project?.keys,
+    keyOn,
+    track?.id,
+    track?.color,
+    region,
+    state,
+    size,
+    rulerSize,
+    keysWidth,
+    middleC,
+    rendering,
+    tool,
+    snap,
+    selected,
+  ]);
   useEffect(() => audioView.subscribe(() => (dirty.current = true)), []);
   useFontRedraw(dirty);
   // the region shown has its edits rendered first

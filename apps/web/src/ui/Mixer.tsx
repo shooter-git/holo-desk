@@ -337,30 +337,40 @@ function dropProps(target: string, slot: 'inserts' | 'midiFx', index: number | u
   };
 }
 
-function PluginSlot({ target, plugin }: { target: string; plugin: Plugin }) {
+/**
+ * A plugin on a strip: `slot` its chain and `index` its place in it (where a plugin dragged onto it
+ * lands, before it). Memoized, and it follows the song only for an installed plugin's words: a song's
+ * edits leave the other plugins as they were, so a control moved draws only the slot it's in.
+ */
+const PluginSlot = memo(function PluginSlot({
+  target,
+  plugin,
+  slot,
+  index,
+}: {
+  target: string;
+  plugin: Plugin;
+  slot: 'inserts' | 'midiFx';
+  index: number;
+}) {
   const def = pluginDef(plugin.type);
   const open = () => store.set({ plugin: { target, id: plugin.id } });
   // an installed plugin: its name, where it plays and how it's doing
   const snap = useHosted();
   const h = plugin.type === 'hosted' ? plugin.hosted : undefined;
-  const project = useApp((s) => s.project);
+  const project = useApp((s) => (h ? s.project : null));
   const hstatus = h
     ? statusWords(
         h,
         snap.status[plugin.id],
         snap,
-        insteadWords(
-          project,
-          target,
-          project?.tracks.find((t) => t.id === target)?.midiFx.some((p) => p.id === plugin.id) ? 'midiFx' : 'insert',
-        ),
+        insteadWords(project, target, slot === 'midiFx' ? 'midiFx' : 'insert'),
       )
     : '';
+  // (asked again as the song changes: a laptop's pointer can go from a finger to a mouse)
+  const touch = useApp(isTouch);
   // a finger held on it is its right-click (hold.ts): lifting it then isn't the tap that opens the window
   const hold = useHold();
-  // (its chain and its place in it: where a plugin dragged onto it lands, before it)
-  const inMidi = !!project?.tracks.find((t) => t.id === target)?.midiFx.some((m) => m.id === plugin.id);
-  const place = project ? pluginPlace(project, target, plugin.id) : null;
   const menu = (x: number, y: number) => {
     // (the first of its list has nowhere up to go, the last nowhere down)
     const p = store.get().project;
@@ -431,14 +441,13 @@ function PluginSlot({ target, plugin }: { target: string; plugin: Plugin }) {
       }}
       onContextMenu={(e) => hold.context(e, menu)}
       // (dragged with a mouse to another strip: moved there, or copied with Alt; a finger holds for the menu)
-      draggable={!isTouch()}
+      draggable={!touch}
       onDragStart={(e) => {
-        const slot = inMidi ? 'midiFx' : 'inserts';
         const drag: PluginDrag = { target, plugin: plugin.id, slot };
         e.dataTransfer.setData(dragType(slot), JSON.stringify(drag));
         e.dataTransfer.effectAllowed = 'copyMove';
       }}
-      {...dropProps(target, inMidi ? 'midiFx' : 'inserts', place?.index)}
+      {...dropProps(target, slot, index)}
     >
       <button
         type="button"
@@ -459,7 +468,7 @@ function PluginSlot({ target, plugin }: { target: string; plugin: Plugin }) {
       </span>
     </div>
   );
-}
+});
 
 function movePlugin(target: string, id: string, by: number): void {
   const p = store.get().project;
@@ -735,8 +744,8 @@ export const Strip = memo(function Strip({
       {track && track.kind !== 'audio' && show.stripMidiFx && (
         <div className="section">
           <span className="label">MIDI FX</span>
-          {track.midiFx.map((p) => (
-            <PluginSlot key={p.id} target={id} plugin={p} />
+          {track.midiFx.map((p, i) => (
+            <PluginSlot key={p.id} target={id} plugin={p} slot="midiFx" index={i} />
           ))}
           <div
             className="slot empty"
@@ -753,8 +762,8 @@ export const Strip = memo(function Strip({
           <span className="label">Audio FX</span>
           {/* (Console Warmth's row where it sits in the chain: before the plugins or after them) */}
           {warmthPlace(channel, kind) === 'before' && <WarmthSlot id={id} kind={kind} channel={channel} />}
-          {channel.inserts.map((p) => (
-            <PluginSlot key={p.id} target={id} plugin={p} />
+          {channel.inserts.map((p, i) => (
+            <PluginSlot key={p.id} target={id} plugin={p} slot="inserts" index={i} />
           ))}
           {warmthPlace(channel, kind) !== 'before' && <WarmthSlot id={id} kind={kind} channel={channel} />}
           <div

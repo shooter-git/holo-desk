@@ -21,11 +21,10 @@ import {
 import { useApp } from '../app/store.ts';
 import { useFrame } from './frame.ts';
 
-/** A track's mode now (following its lanes and the passes). */
+/** A track's mode now (following its lanes and the passes, and not the rest of the song). */
 export function useTrackMode(track: Track | undefined): TrackMode {
-  const project = useApp((s) => s.project);
   useAutoVersion();
-  return project && track ? trackMode(project, track) : 'read';
+  return useApp((s) => (s.project && track ? trackMode(s.project, track) : 'read'));
 }
 
 /**

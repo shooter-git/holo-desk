@@ -1,6 +1,8 @@
+import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { biggestFirst, jobsAsked, SONG_MEMORY, Stopped, sideBySide, songsAtOnce } from '../src/side-by-side.ts';
 
@@ -92,4 +94,50 @@ describe('side by side', () => {
     });
     expect(biggestFirst(songs)).toEqual([songs[1], songs[2], songs[0]]);
   });
+});
+
+describe('a song’s process', () => {
+  it.each([
+    ['is stopped, busy as it is', 0],
+    ['was gone before it looked', 3000],
+  ])(
+    'ends when the one that started it %s',
+    async (_, late) => {
+      // one that starts another, which works away without a pause (and would for a minute)
+      const at = JSON.stringify(pathToFileURL(join(import.meta.dirname, '../src/side-by-side.ts')).href);
+      const busy = join(work, 'busy.mjs');
+      writeFileSync(
+        busy,
+        `import { writeSync } from 'node:fs';
+      import { quitWithParent } from ${at};
+      writeSync(1, 'busy ' + process.pid + ' ');
+      for (const until = Date.now() + ${late}; Date.now() < until; );
+      quitWithParent(Number(process.argv[2]));
+      for (const until = Date.now() + 60_000; Date.now() < until; );`,
+      );
+      const starts = `require('node:child_process').spawn(process.execPath, [${JSON.stringify(busy)}, String(process.pid)], { stdio: 'inherit' })`;
+      const parent = spawn(process.execPath, ['-e', starts], { stdio: ['ignore', 'pipe', 'ignore'] });
+      const pid = await new Promise<number>((heard) => {
+        let said = '';
+        parent.stdout.on('data', (d: Buffer) => {
+          said += d.toString('utf8');
+          const m = /busy (\d+) /.exec(said);
+          if (m) heard(Number(m[1]));
+        });
+      });
+      const there = () => {
+        try {
+          return process.kill(pid, 0);
+        } catch {
+          return false;
+        }
+      };
+      await soon(1000);
+      expect(there()).toBe(true);
+      parent.kill('SIGKILL');
+      for (let i = 0; i < 100 && there(); i++) await soon(100);
+      expect(there()).toBe(false);
+    },
+    30_000,
+  );
 });

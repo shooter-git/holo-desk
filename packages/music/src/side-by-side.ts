@@ -5,6 +5,7 @@
  */
 import { statSync, writeFileSync } from 'node:fs';
 import { availableParallelism, constants, setPriority, totalmem } from 'node:os';
+import { Worker } from 'node:worker_threads';
 
 /** The memory left free for each song (a big orchestral one, its samples decoded, takes about this). */
 export const SONG_MEMORY = 3 * 1024 ** 3;
@@ -102,4 +103,21 @@ export function giveWay(pid = 0): void {
   } catch {
     // (not Linux, or not allowed)
   }
+}
+
+/**
+ * End this process soon after the one that started it (`parent`, its id) ends, however that went:
+ * nobody keeps what it makes. Watched from a thread of its own: a render is one long calculation, and
+ * hears nothing else. (Told the id, since a parent gone before this looked would be another by then.)
+ */
+export function quitWithParent(parent: number): void {
+  // (where a process keeps its parent's id once that's gone, as on Windows, there's no such process)
+  const watch = `
+    const parent = ${parent};
+    setInterval(() => {
+      let gone = process.ppid !== parent;
+      try { process.kill(parent, 0); } catch (err) { gone ||= err.code === 'ESRCH'; }
+      if (gone) process.kill(process.pid, 'SIGKILL');
+    }, 300);`;
+  new Worker(watch, { eval: true }).unref();
 }

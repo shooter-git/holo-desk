@@ -30,7 +30,7 @@ import { engineLabel } from './identity.ts';
 import { type NeededFile, packPaths, songFiles } from './packs.ts';
 import { PINNED } from './pinned.ts';
 import { wontPlay } from './playable.ts';
-import { giveWay, jobsAsked, Stopped } from './side-by-side.ts';
+import { giveWay, jobsAsked, quitWithParent, Stopped } from './side-by-side.ts';
 import { audioFolder } from './source.ts';
 
 const argv = process.argv.slice(2);
@@ -121,7 +121,16 @@ function buildApart(
   const from = flag('from');
   const child = fork(
     fileURLToPath(import.meta.url),
-    ['build-song', piece, '--root', root, ...(commit ? ['--commit', commit] : []), ...(from ? ['--from', from] : [])],
+    [
+      'build-song',
+      piece,
+      '--for',
+      String(process.pid),
+      '--root',
+      root,
+      ...(commit ? ['--commit', commit] : []),
+      ...(from ? ['--from', from] : []),
+    ],
     { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] },
   );
   building.add(child);
@@ -201,13 +210,11 @@ async function main(): Promise<void> {
     // one song of a build under way: `build` starts one for each, several at once
     case 'build-song': {
       const piece = words[0];
-      if (!process.send || !piece) throw new Error('build starts this for each song: run build');
+      const parent = Number(flag('for'));
+      if (!process.send || !piece || !parent) throw new Error('build starts this for each song: run build');
       const tell = (msg: SongSays) => new Promise<void>((sent) => process.send?.(msg, () => sent()));
       giveWay();
-      // (the build that started it is gone: nobody keeps what this makes)
-      const parent = process.ppid;
-      const orphaned = () => process.exit(1);
-      process.once('disconnect', orphaned);
+      quitWithParent(parent);
       try {
         const { exp, fetch } = open();
         const song = listSongs(exp).find((s) => s.piece === piece);
@@ -215,15 +222,11 @@ async function main(): Promise<void> {
         const built = await buildSong(exp, song, readState(exp.state).songs[piece], flag('commit') ?? null, {
           fetch: { ...fetch, log: (line) => void tell({ type: 'warn', line: `  ${line}` }) },
           log: (line) => void tell({ type: 'log', line }),
-          progress: () => {
-            if (process.ppid !== parent) process.exit(1);
-          },
         });
         await tell({ type: 'done', built });
       } catch (err) {
         await tell({ type: 'failed', error: err instanceof Error ? err.message : String(err) });
       }
-      process.off('disconnect', orphaned);
       process.disconnect();
       return;
     }

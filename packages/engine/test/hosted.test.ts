@@ -1,9 +1,18 @@
 import { newBus, newProject, newRegion, newTrack, PPQ, type Project } from '@holo/session';
 import { describe, expect, it } from 'vitest';
 import { aheadOwners, aheadPlan } from '../src/ahead.ts';
-import { compileGraph, compileTempo, compileTrack, meterTicks } from '../src/compile.ts';
+import { compileGraph, compileTempo, compileTrack, meterTicks, tickToFrame } from '../src/compile.ts';
 import { EngineCore } from '../src/core.ts';
-import { EV_ON, type HostedBridge, type HostedEvents, type HostedTransport, renderSession } from '../src/index.ts';
+import {
+  EV_BEND,
+  EV_CC,
+  EV_OFF,
+  EV_ON,
+  type HostedBridge,
+  type HostedEvents,
+  type HostedTransport,
+  renderSession,
+} from '../src/index.ts';
 
 // An installed plugin as the engine sees it: a bridge takes each block's notes and gives its sound
 // back in the same block; the strip with it is the render thread's (never a worker's ahead); without a
@@ -212,5 +221,119 @@ describe('an installed plugin in the engine', () => {
     );
     expect(plan.owners[1]).toBe(-1);
     expect(plan.edges[0]?.some((e) => e.kind === 4 && e.to === 1)).toBe(true);
+  });
+});
+
+describe('an edit while a plugin on a networked host plays the song', () => {
+  /** A beat ahead of the song, at 120 bpm (its sound takes that long to come back). */
+  const LEAD = SR / 2;
+  class Networked extends FakeBridge {
+    lead = LEAD;
+    ahead(): number {
+      return this.lead;
+    }
+  }
+  const beats = (n: number) => n * PPQ;
+  const region = (notes: [from: number, to: number, key: number][], cc: Record<string, [number, number][]> = {}) => ({
+    ...newRegion(0, beats(32)),
+    notes: notes.map(([from, to, p]) => ({ t: beats(from), d: beats(to - from), p, v: 100 })),
+    cc,
+  });
+
+  /** The song played: `run` plays on for so many beats and says the notes and pedal that went to the plugin, `edit` changes its notes. */
+  const played = (notes: ReturnType<typeof region>) => {
+    const p = song();
+    const t = p.tracks[0] as Project['tracks'][number];
+    const bridge = new Networked();
+    const segments = compileTempo(p, SR);
+    const core = new EngineCore(SR, () => {});
+    core.hosted = bridge;
+    core.receive({ type: 'init', ring: null, meters: null, transport: null });
+    core.receive({ type: 'tempo', segments, ppq: PPQ, ...meterTicks(p) });
+    core.receive({ type: 'graph', graph: compileGraph(p, () => 1, segments) });
+    const edit = (r: ReturnType<typeof region>) =>
+      core.receive({ type: 'sequence', num: 1, events: compileTrack({ ...t, regions: [r] }, segments) });
+    edit(notes);
+    const l = new Float32Array(BLOCK);
+    let at = 0;
+    const run = (length: number): number[][] => {
+      bridge.started = [];
+      const end = at + Math.max(1, Math.round((length * LEAD) / BLOCK));
+      while (at < end) core.process(l, l, undefined, BLOCK * at++);
+      return bridge.started.flatMap((s) => s.events.filter(([, kind]) => kind !== EV_BEND).map(([, ...x]) => x));
+    };
+    const cycle = (to: number) =>
+      core.receive({ type: 'cycle', on: true, start: 0, end: Math.round(tickToFrame(segments, beats(to))) });
+    core.receive({ type: 'play', frame: 0, record: false, countIn: 0 });
+    return { bridge, edit, run, cycle };
+  };
+
+  it('ends a note that has gone, once, and no other', () => {
+    const s = played(
+      region([
+        [1, 8, 50],
+        [1, 8, 57],
+      ]),
+    );
+    expect(s.run(1)).toEqual([
+      [EV_ON, 50],
+      [EV_ON, 57],
+    ]);
+    s.edit(region([[1, 8, 57]]));
+    expect(s.run(1)).toEqual([[EV_OFF, 50]]);
+    s.edit(
+      region([
+        [1, 8, 57],
+        [16, 17, 60],
+      ]),
+    );
+    expect(s.run(1)).toEqual([]);
+  });
+
+  it('goes by what the plugin has been sent, a lead ahead of the playhead', () => {
+    // the playhead at beat 1, the plugin sent the song up to beat 2: a note and the pedal start between them
+    const was = region([[1.5, 8, 50]], { '64': [[beats(1.5), 127]] });
+    const s = played(was);
+    expect(s.run(1)).toEqual([
+      [EV_ON, 50],
+      [EV_CC, 64],
+    ]);
+    // an edit somewhere else leaves them
+    s.edit({ ...was, notes: [...was.notes, ...region([[16, 17, 60]]).notes] });
+    expect(s.run(0)).toEqual([]);
+    // the note ending sooner, but after the playhead: its end won't be sent, so it ends now
+    s.edit(region([[1.5, 1.8, 50]], was.cc));
+    expect(s.run(0)).toEqual([[EV_OFF, 50]]);
+    s.edit(region([]));
+    expect(s.run(1)).toEqual([[EV_CC, 64]]);
+  });
+
+  it('counts from the start of a cycle once it has read around its end', () => {
+    const was = region([
+      [0, 2, 50],
+      [0.5, 1, 57],
+    ]);
+    const s = played(was);
+    s.cycle(4);
+    // the playhead just before the cycle's end; the plugin has been sent the start again
+    s.run(3.25);
+    s.edit({ ...was, notes: [...was.notes, ...region([[16, 17, 60]]).notes] });
+    // (and what comes next there is still sent)
+    expect(s.run(0.5)).toEqual([[EV_ON, 57]]);
+  });
+
+  it('goes by the playhead once the plugin plays here again', () => {
+    const was = region([[0, 2, 50]]);
+    const s = played(was);
+    s.run(0.5);
+    s.bridge.lead = 0;
+    s.run(1.25);
+    // (sent afresh from here on: a note under the playhead that it holds)
+    const now = region([[1.8, 6, 57]]);
+    s.edit(now);
+    expect(s.run(0.25)).toContainEqual([EV_ON, 57]);
+    s.run(1);
+    s.edit({ ...now, notes: [...now.notes, ...region([[16, 17, 60]]).notes] });
+    expect(s.run(0)).toEqual([]);
   });
 });

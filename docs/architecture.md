@@ -1118,6 +1118,10 @@ engine/, logs/, data/, creations/
 - **No links.** A standard Windows user can't make them, so the workspace packages are found by
   `packages/host/src/loader.cjs` (a module resolve hook, `--require`d by the wrappers). Every child Node
   HO[LO] starts gets the same flag (`loaderFlags()`).
+- **What Node compiles is kept.** Stripping the types and compiling is most of a start, so the loader has
+  Node keep it in the version's folder (`.compiled/<version>`, this user's alone; packages/host/src/compiled.cjs),
+  which goes when the version does. An edited file is compiled again. Where it can't be kept, everything
+  starts as it would without. Set Node's own `NODE_DISABLE_COMPILE_CACHE=1` to do without it.
 - **The supervisor** (`holo host run`, packages/host/src/supervisor.ts):
   - runs the server and the runner, starting either again if it ends;
   - keeps their logs (`holo host logs`);

@@ -7,8 +7,8 @@
  * a parent that is too (never the system's shared temporary folder). Anything in the way (a read-only
  * folder, someone else's, a link), and a program starts as it would have without.
  *
- * CommonJS, and only Node's own modules: it runs before any TypeScript is read (loader.cjs), and reading
- * this file's own would cost a start most of what it saves.
+ * CommonJS, and only Node's own modules: it runs before anything is kept (loader.cjs), so as TypeScript it
+ * would be stripped afresh at every start, close to a tenth of a second for this file alone.
  */
 'use strict';
 

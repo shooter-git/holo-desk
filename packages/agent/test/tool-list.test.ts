@@ -1,12 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import { toJsonSchema } from '../src/args.ts';
 import { ANTIGRAVITY_TOOL_BYTES } from '../src/harness/workspace.ts';
-import { lead, listTools, TOOL_DETAILS_HEADING, toolBytes, withToolDetails } from '../src/tool-list.ts';
+import {
+  type ListedTool,
+  lead,
+  listTools,
+  TOOL_DETAILS_HEADING,
+  toolBytes,
+  withToolDetails,
+} from '../src/tool-list.ts';
 import { describeTool, type Tool } from '../src/tools/common.ts';
 import { TOOLS } from '../src/tools/index.ts';
 
-const sum = (list: { name: string; description: string; inputSchema: Record<string, unknown> }[]) =>
-  list.reduce((n, t) => n + toolBytes(t), 0);
+const sum = (list: ListedTool[]) => list.reduce((n, t) => n + toolBytes(t), 0);
+
+/** Listed tools as names, descriptions and schemas alone. */
+const words = (list: ListedTool[]): ListedTool[] =>
+  list.map(({ name, description, inputSchema }) => ({ name, description, inputSchema }));
 
 describe('a description’s lead', () => {
   it('is its first sentence, and the next while it says little', () => {
@@ -46,19 +56,45 @@ describe('the tool list', () => {
       const { listed, details } = listTools(TOOLS, middleC);
       expect(details).toBeNull();
       expect(listed).toEqual(
-        TOOLS.map((t) => ({ name: t.name, description: describeTool(t, middleC), inputSchema: toJsonSchema(t.args) })),
+        TOOLS.map((t) => ({
+          name: t.name,
+          description: describeTool(t, middleC),
+          inputSchema: toJsonSchema(t.args),
+          ...(t.kind === 'see' ? { annotations: { readOnlyHint: true, openWorldHint: false } } : {}),
+        })),
       );
     }
   });
 
+  it('says which tools only read, so a harness may run them side by side, and nothing of the others', () => {
+    const { listed } = listTools(TOOLS, 'C4');
+    // (one that writes, plays or asks must never be here: it would run beside others, unasked)
+    expect(listed.filter((t) => t.annotations).map((t) => t.name)).toEqual([
+      'song_status',
+      'song_show',
+      'notes_show',
+      'instruments',
+      'plugins',
+      'score_show',
+      'score_parts',
+      'packs',
+      'analyze_played',
+      'measure',
+      'scan_show',
+      'attachment_get',
+    ]);
+  });
+
   it('fits Antigravity’s limit with every tool in it, finish among them, and says in full what it cut', () => {
     for (const middleC of ['C3', 'C4'] as const) {
-      const full = listTools(TOOLS, middleC).listed;
+      const full = words(listTools(TOOLS, middleC).listed);
       const { listed, details } = listTools(TOOLS, middleC, ANTIGRAVITY_TOOL_BYTES);
       // (should this fail, HO[LO]'s tools have outgrown what Antigravity keeps of a list, cuts and all:
       // its model would lose the largest of them, finish perhaps. Make tools' descriptions or argument
       // notes shorter, or measure Antigravity's budget again and change ANTIGRAVITY_TOOL_BYTES)
       expect(sum(listed)).toBeLessThanOrEqual(ANTIGRAVITY_TOOL_BYTES);
+      // names, words and arguments only: what else a list may say would cost it more of its words
+      expect(listed).toEqual(words(listed));
       expect(listed.map((t) => t.name)).toEqual(TOOLS.map((t) => t.name));
       expect(listed.some((t) => t.name === 'finish')).toBe(true);
       expect(details?.startsWith(`## ${TOOL_DETAILS_HEADING}\n\n`)).toBe(true);
@@ -95,7 +131,7 @@ describe('the tool list', () => {
       run: async () => ({ text: '' }),
     });
     const tools = [tool('small', 2, 0), tool('long', 60, 0), tool('longer', 120, 2), tool('noted', 10, 80)];
-    const full = listTools(tools, 'C4').listed;
+    const full = words(listTools(tools, 'C4').listed);
     const kept = (list: typeof full) => list.map((t, i) => t.description === full[i]?.description);
     // a byte too many: the description that saves the most is cut, and only it
     const one = listTools(tools, 'C4', sum(full) - 1);

@@ -104,6 +104,17 @@ describe('the tools holo mcp serves', () => {
       expect(forestRo, name).not.toContain(name);
   });
 
+  it('says which tools only read, so an app may run them side by side: not song_use, which moves the rest', () => {
+    const { tools } = holoMcp({ base: 'http://127.0.0.1:9', creation: forest });
+    const reads = listTools(tools, 'C4')
+      .listed.filter((t) => t.annotations?.readOnlyHint)
+      .map((t) => t.name);
+    expect(reads).toEqual(
+      tools.filter((t) => served('all', true, forest).includes(t.name) && t.name !== 'song_use').map((t) => t.name),
+    );
+    expect(reads).toEqual(expect.arrayContaining(['measure', 'songs_list', 'creation_status', 'creation_check']));
+  });
+
   it('says its tools in words for an app outside the bar: no attachment ids, no asking in the bar', () => {
     const { tools } = holoMcp({ base: 'http://127.0.0.1:9' });
     const listed = listTools(tools, 'C4').listed;

@@ -19,7 +19,16 @@ export interface ListedTool {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
+  /** Said of the tools that only read (`READS`). */
+  annotations?: { readOnlyHint: boolean; openWorldHint: boolean };
 }
+
+/**
+ * What the list says of a tool that only reads (kind `see`): Claude Code runs a call beside the others
+ * only when they all say so, and other apps tell reading from changing by it. The rest say nothing, which
+ * the protocol takes as the careful answer.
+ */
+const READS: ListedTool['annotations'] = { readOnlyHint: true, openWorldHint: false };
 
 /** The heading of the section that says in full what the list cut short. */
 export const TOOL_DETAILS_HEADING = 'Tools in detail';
@@ -79,7 +88,12 @@ export function listTools(
     description: describeTool(t, middleC),
     inputSchema: toJsonSchema(t.args),
   }));
-  if (!limit) return { listed: full, details: null };
+  // (made to fit, there's no room to spare for what only other harnesses read)
+  if (!limit)
+    return {
+      listed: full.map((t, i) => (tools[i]?.kind === 'see' ? { ...t, annotations: READS } : t)),
+      details: null,
+    };
   const listed = full.map((t) => ({ ...t }));
   let total = listed.reduce((n, t) => n + toolBytes(t), 0);
   /** Cut what `change` does to each tool it would save the most on, until the list fits. */

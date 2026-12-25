@@ -1,6 +1,6 @@
 import { serialize } from 'node:v8';
 import { applyOps, newProject, newRegion, newTrack, type Project } from '@holo/session';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type History, push, pushOrMergeJob, travel } from '../src/app/history.ts';
 import {
   behind,
@@ -314,6 +314,89 @@ describe('the keeper', () => {
     const none = new Keeper(null, { delay: 0 });
     none.changed(state);
     await expect(none.open(state.project as Project)).resolves.toBeNull();
+  });
+});
+
+describe('when it’s written', () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  /** A studio changing its song: each `move` is a new song, not saved yet. */
+  function moved() {
+    const shelf = new MemoryShelf();
+    const keeper = new Keeper(shelf, { delay: 100 });
+    const { state } = edited();
+    let n = 0;
+    const move = (delay?: number) => {
+      const title = `Move ${++n}`;
+      keeper.changed({ ...state, project: titled(state.project as Project, title), saveState: 'dirty' }, delay);
+      return title;
+    };
+    const kept = () => shelf.unsavedItems.get((state.project as Project).id)?.song.title;
+    return { shelf, keeper, move, kept };
+  }
+
+  it('a tenth of a second after the first change, with what came since', async () => {
+    const { shelf, move, kept } = moved();
+    move();
+    await vi.advanceTimersByTimeAsync(60);
+    const last = move();
+    await vi.advanceTimersByTimeAsync(39);
+    expect(shelf.unsavedPuts).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(kept()).toBe(last);
+    expect(shelf.unsavedPuts).toBe(1);
+  });
+
+  it('about once a second through a control’s moves, and a tenth of a second after it’s let go', async () => {
+    const { shelf, move, kept } = moved();
+    // (3 s of moves, 60 a second)
+    let last = '';
+    for (let i = 0; i < 180; i++) {
+      last = move(1000);
+      await vi.advanceTimersByTimeAsync(1000 / 60);
+    }
+    expect(shelf.unsavedPuts).toBeGreaterThanOrEqual(2);
+    expect(shelf.unsavedPuts).toBeLessThanOrEqual(3);
+    const puts = shelf.unsavedPuts;
+    last = move();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(shelf.unsavedPuts).toBe(puts + 1);
+    expect(kept()).toBe(last);
+  });
+
+  it('a control that’s never let go is kept all the same', async () => {
+    const { move, kept } = moved();
+    const last = move(1000);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(kept()).toBe(last);
+  });
+
+  it('a write due soon isn’t put off by a change that could wait longer', async () => {
+    const { move, kept } = moved();
+    move();
+    await vi.advanceTimersByTimeAsync(50);
+    const last = move(1000);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(kept()).toBe(last);
+  });
+
+  it('at once when it’s asked for, and the next change as soon as any', async () => {
+    const { shelf, keeper, move, kept } = moved();
+    const held = move(1000);
+    await keeper.flush();
+    expect(kept()).toBe(held);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(shelf.unsavedPuts).toBe(1);
+    const next = move();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(kept()).toBe(next);
+    // (and a held one after it waits its second again)
+    const last = move(1000);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(kept()).toBe(next);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(kept()).toBe(last);
   });
 });
 

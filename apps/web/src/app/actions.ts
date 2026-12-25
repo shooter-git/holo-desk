@@ -946,6 +946,9 @@ const keeper = new Keeper(typeof window === 'undefined' ? null : browserShelf(),
   full: () => tend({ urgent: true }),
 });
 
+/** While a control is held, its moves are kept this often (ms): letting go keeps the rest as soon as ever. */
+const KEEP_HELD = 1000;
+
 /**
  * Keep the open song on the device now (its changes the host doesn't have yet, or its history):
  * resolves once it's written, or couldn't be.
@@ -968,10 +971,12 @@ function keepable(): Keepable {
  * agent changes while it's away lands on the song as it is.
  */
 function keepOnDevice(): void {
-  store.subscribe(() => keeper.changed(keepable()));
+  // (each write copies the song and its whole history: once a second is enough while a control is held)
+  const keep = () => keeper.changed(keepable(), gestureActive() ? KEEP_HELD : undefined);
+  store.subscribe(keep);
   // (a request of the agent's starting on the song: it's kept as saved even with no history, for the
   // agent's changes while the song isn't open here, or the page is gone, to come back as its step)
-  agent.subscribe(() => keeper.changed(keepable()));
+  agent.subscribe(keep);
   addEventListener('pagehide', () => void keeper.flush());
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'hidden') return;

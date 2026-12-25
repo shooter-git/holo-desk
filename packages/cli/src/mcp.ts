@@ -38,6 +38,7 @@ import {
   type ToolResult,
 } from '@holo/agent';
 import { PRESET_KINDS, type PresetKind } from '@holo/agent/edits';
+import { flushCompiled } from '@holo/host/node-flags';
 import type { MiddleC, Project } from '@holo/session';
 import { CLIENTS, type Client, holoOnPath, printConfig } from './mcp-config.ts';
 import {
@@ -839,6 +840,8 @@ export async function mcpCommand(c: McpCommand): Promise<void> {
     ...(env.HOLO_AUTHOR ? { author: env.HOLO_AUTHOR } : {}),
     log: err,
   });
+  // (kept before it serves: an app may end it with a signal)
+  flushCompiled();
   await serveStdio({ ...server, log: err, write: (t) => void protocol(t) });
   protocol('', () => process.exit(0));
 }

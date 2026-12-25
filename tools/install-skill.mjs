@@ -29,9 +29,16 @@ if (process.argv.includes('--remove')) {
 }
 
 mkdirSync(bin, { recursive: true });
+// (a commit from before holo-preload.cjs may be checked out here later: the command works there too)
 writeFileSync(
   launcher,
-  `#!/bin/sh\n# HO[LO] Desk's command line (installed by pnpm skill:install)\nexec node --disable-warning=ExperimentalWarning "${join(repo, 'packages/cli/src/main.ts')}" "$@"\n`,
+  `#!/bin/sh
+# HO[LO] Desk's command line (installed by pnpm skill:install)
+first="${join(repo, 'tools/holo-preload.cjs')}"
+set -- --disable-warning=ExperimentalWarning "${join(repo, 'packages/cli/src/main.ts')}" "$@"
+[ -f "$first" ] && set -- --require "$first" "$@"
+exec node "$@"
+`,
 );
 chmodSync(launcher, 0o755);
 

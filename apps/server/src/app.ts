@@ -563,6 +563,7 @@ export async function buildApp(
     device: (header) => agent.auth.device(header)?.id ?? null,
     enabled: agent.enabled,
     speech,
+    dataDir: config.dataDir,
   });
   // a bounce the host made for a device the agent knows: its notice outside HO[LO], as the agent's are sent;
   // a freeze, once rendered: the track frozen to it (or, changed meanwhile, not: its render goes)

@@ -30,7 +30,7 @@ import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs'
 import { setPriority } from 'node:os';
 import { join } from 'node:path';
 import { type StemsBy, stemSongs } from '@holo/agent/edits';
-import { loaderFlags } from '@holo/host/node-flags';
+import { compiledEnv, loaderFlags } from '@holo/host/node-flags';
 import type { FlacTags } from '@holo/music/flac-encode';
 import {
   type AudioFile,
@@ -188,10 +188,12 @@ export interface HostBouncesOptions {
 }
 
 const CHILD = join(import.meta.dirname, 'host-bounce-child.ts');
-const forkChild = (): ChildLike =>
+const forkChild = (dataDir: string): ChildLike =>
   fork(CHILD, [], {
     // an installed copy's loader (finds HO[LO]'s packages without links): nothing elsewhere
     execArgv: [...loaderFlags(), '--disable-warning=ExperimentalWarning'],
+    // (it and its threads keep what they compile in the data folder: the next bounce starts sooner)
+    env: { ...process.env, ...compiledEnv(dataDir) },
     stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
   });
 
@@ -234,7 +236,7 @@ export class HostBounces {
 
   constructor(options: HostBouncesOptions) {
     this.dataDir = options.dataDir;
-    this.spawn = options.spawn ?? forkChild;
+    this.spawn = options.spawn ?? (() => forkChild(options.dataDir));
     this.delegate = options.delegate ?? null;
     this.reachable = options.reachable ?? (() => false);
     this.limitMs = options.limitMs ?? 60 * 60 * 1000;

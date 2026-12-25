@@ -17,11 +17,22 @@
 
 const { registerHooks } = require('node:module');
 const { existsSync, readdirSync, readFileSync, realpathSync } = require('node:fs');
-const { join, resolve } = require('node:path');
+const { basename, dirname, join, resolve } = require('node:path');
 const { pathToFileURL } = require('node:url');
 
 const root = resolve(__dirname, '..', '..', '..');
 const packages = join(root, 'packages');
+
+// an installed copy (HO[LO]'s folder, versions/<version>) keeps what Node compiles of it in its version's own
+// folder, which goes when the version does, so its next start is sooner (compiled.cjs). Whatever is wrong
+// with that, it starts as it would without
+if (basename(dirname(root)) === 'versions') {
+  try {
+    require('./compiled.cjs').keepCompiled(root);
+  } catch {
+    // compiled as it's read, then
+  }
+}
 
 /** '@holo/engine/node' → the file URL of what packages/engine's exports name for './node'. */
 const targets = new Map();

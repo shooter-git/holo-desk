@@ -565,7 +565,8 @@ slower, never another file, never stuck.
 One bounce at a time, each in a process of its own at the lowest priority, forked when its turn
 comes and gone when it ends: a long render never holds up the server, a small host is slow at it
 and nothing worse, and on Linux the system stops that process, not the server, should memory run
-out. A few may wait their turn. `/api/health` says the host is busy while one waits or runs, so an
+out. What Node compiles of it is kept in the data folder (`.compiled`, as the agent's measuring
+processes' is), so the next starts sooner. A few may wait their turn. `/api/health` says the host is busy while one waits or runs, so an
 update waits for it. When the host can't take a bounce (one from before it made any, too many
 waiting, started again meanwhile), the device makes it as it always has. A bounce the host tried
 and couldn't make (a pack that isn't installed, out of memory) is said to have failed, with why.
@@ -1118,6 +1119,10 @@ engine/, logs/, data/, creations/
 - **No links.** A standard Windows user can't make them, so the workspace packages are found by
   `packages/host/src/loader.cjs` (a module resolve hook, `--require`d by the wrappers). Every child Node
   HO[LO] starts gets the same flag (`loaderFlags()`).
+- **What Node compiles is kept.** Stripping the types and compiling is most of a start, so the loader has
+  Node keep it in the version's folder (`.compiled/<version>`, this user's alone; packages/host/src/compiled.cjs),
+  which goes when the version does. An edited file is compiled again. Where it can't be kept, everything
+  starts as it would without. Set Node's own `NODE_DISABLE_COMPILE_CACHE=1` to do without it.
 - **The supervisor** (`holo host run`, packages/host/src/supervisor.ts):
   - runs the server and the runner, starting either again if it ends;
   - keeps their logs (`holo host logs`);

@@ -35,6 +35,7 @@ import {
   sandbox,
   TOKEN,
   until,
+  VERSION,
 } from './fakes.ts';
 
 const STATUS_IN = JSON.stringify({
@@ -438,6 +439,7 @@ describe('Cursor: a sealed run', () => {
     const mcp = JSON.parse(readFileSync(join(j.workspace, '.cursor', 'mcp.json'), 'utf8'));
     expect(Object.keys(mcp.mcpServers)).toEqual(['holo']);
     expect(mcp.mcpServers.holo.env.HOLO_JOB_TOKEN_FILE).toBe(join(j.workspace, '.holo-job'));
+    expect(mcp.mcpServers.holo.env.NODE_COMPILE_CACHE).toBe(join(s.root, '.compiled', VERSION));
     expect(JSON.stringify(mcp)).not.toContain(TOKEN);
     expect(readFileSync(join(j.workspace, 'AGENTS.md'), 'utf8')).toBe('# Rules\nWork on the open song only.\n');
     expect(existsSync(join(s.home, '.cursor'))).toBe(false);

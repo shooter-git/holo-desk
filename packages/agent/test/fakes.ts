@@ -12,6 +12,10 @@ import { openWorkspace, writeToken } from '../src/harness/workspace.ts';
 
 export const FIXTURES = resolve(import.meta.dirname, 'fixtures');
 export const REPO = resolve(import.meta.dirname, '../../..');
+/** HO[LO]'s version, which the folder of what's compiled of it is named by. */
+export const { version: VERSION } = JSON.parse(
+  readFileSync(join(REPO, 'packages', 'host', 'package.json'), 'utf8'),
+) as { version: string };
 
 /** sh single quotes. */
 export const q = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;

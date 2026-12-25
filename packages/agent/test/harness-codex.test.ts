@@ -33,6 +33,7 @@ import {
   sandbox,
   TOKEN,
   until,
+  VERSION,
 } from './fakes.ts';
 
 const MODELS = JSON.stringify({
@@ -360,7 +361,7 @@ describe('Codex: a sealed run', () => {
       '-c',
       `mcp_servers.holo.args=${JSON.stringify(server.args)}`,
       '-c',
-      `mcp_servers.holo.env={HOLO_URL="http://127.0.0.1:47999",HOLO_JOB="agj_0123456789ab",HOLO_JOB_TOKEN_FILE=${JSON.stringify(join(j.workspace, '.holo-job'))},HOLO_MIDDLE_C="C4"}`,
+      `mcp_servers.holo.env={HOLO_URL="http://127.0.0.1:47999",HOLO_JOB="agj_0123456789ab",HOLO_JOB_TOKEN_FILE=${JSON.stringify(join(j.workspace, '.holo-job'))},HOLO_MIDDLE_C="C4",NODE_COMPILE_CACHE=${JSON.stringify(join(s.root, '.compiled', VERSION))}}`,
       '-c',
       'mcp_servers.holo.tool_timeout_sec=240',
       '-c',

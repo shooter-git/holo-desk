@@ -44,6 +44,7 @@ import {
   sandbox,
   TOKEN,
   until,
+  VERSION,
 } from './fakes.ts';
 
 /** `agy --help` 1.5.13, the options a sealed run uses among them. */
@@ -693,6 +694,7 @@ describe('Antigravity: a sealed run', () => {
     expect(Object.keys(config.mcpServers)).toEqual(['holo']);
     const holo = config.mcpServers.holo;
     expect(holo.env.HOLO_JOB_TOKEN_FILE).toBe(join(j.workspace, '.holo-job'));
+    expect(holo.env.NODE_COMPILE_CACHE).toBe(join(s.root, '.compiled', VERSION));
     expect(JSON.stringify(config)).not.toContain(TOKEN);
     expect(holo.timeoutSeconds).toBe(240);
     expect(holo.env.HOLO_MCP_READY_FILE).toBe(join(j.workspace, '.holo-mcp-ready'));

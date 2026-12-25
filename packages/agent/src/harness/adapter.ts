@@ -9,6 +9,7 @@ import type { ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { installKind } from '@holo/host/install-kind';
+import { compiledEnv } from '@holo/host/node-flags';
 import { notSeen } from '@holo/host/words';
 import {
   addUsage,
@@ -1522,5 +1523,7 @@ export function serverFor(ctx: Context, job: Job) {
     job: job.id,
     workspace: job.workspace,
     middleC: job.middleC,
+    // (beside the workspaces, and as private)
+    env: compiledEnv(ctx.root, ctx.env),
   });
 }

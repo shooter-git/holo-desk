@@ -7,6 +7,7 @@
  * `{type: 'done', id, result}` or `{type: 'failed', id, error}`.
  */
 import { setPriority } from 'node:os';
+import { flushCompiled } from '@holo/host/node-flags';
 import { type ChildInput, runTask } from './tasks.ts';
 
 try {
@@ -37,3 +38,6 @@ process.on('message', (raw) => {
 });
 
 process.on('disconnect', () => process.exit(0));
+
+// (let go of with a signal: what it compiled is kept now)
+flushCompiled();

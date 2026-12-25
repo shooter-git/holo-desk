@@ -85,13 +85,15 @@ export interface VoiceOptions {
   enabled: () => boolean;
   speech: Speech;
   runner?: MeasureRunner;
+  /** The data folder, for its own runner (RunnerOptions). */
+  dataDir?: string;
   waitMs?: number;
 }
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 
 export function voiceRoutes(app: FastifyInstance, o: VoiceOptions): { close: () => void } {
-  const runner = o.runner ?? new MeasureRunner({});
+  const runner = o.runner ?? new MeasureRunner({ dataDir: o.dataDir });
   const waitMs = o.waitMs ?? WAIT_MS;
   const splits = new Map<string, { device: string; split: Split; waiting: (() => void)[]; timer?: NodeJS.Timeout }>();
 

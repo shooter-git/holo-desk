@@ -48,6 +48,7 @@ import {
   sandbox,
   TOKEN,
   until,
+  VERSION,
 } from './fakes.ts';
 
 const HELP = `Usage: claude [options] [command] [prompt]
@@ -829,6 +830,7 @@ describe('Claude Code: a sealed run', () => {
             HOLO_JOB: 'agj_0123456789ab',
             HOLO_JOB_TOKEN_FILE: join(j.workspace, '.holo-job'),
             HOLO_MIDDLE_C: 'C4',
+            NODE_COMPILE_CACHE: join(s.root, '.compiled', VERSION),
           },
           timeout: 240000,
         },

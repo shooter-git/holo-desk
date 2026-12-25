@@ -166,6 +166,10 @@ const SIGNATURES: [number, number, number[]?][] = [
   [12, 8],
 ];
 
+/** How many of the song's sounds are still to come, as the display's caption says it (short in a compact one). */
+export const toLoadText = (coming: number, compact = false): string =>
+  compact ? `${coming} to load` : `${coming} ${coming === 1 ? 'sound' : 'sounds'} to load`;
+
 /**
  * The display. Compact (a narrow bar, a phone) shortens the position and leaves out the time and the
  * key, unless `keyCell` asks for the key (a phone on its side has the room). There a tap on the
@@ -309,7 +313,7 @@ export function Lcd({
               ? 'rendering'
               : 'rendering notes'
             : waiting || (audioReady && coming)
-              ? `${coming} ${compact ? '' : 'sounds '}to load`
+              ? toLoadText(coming, compact)
               : compact
                 ? asTime
                   ? 'time'

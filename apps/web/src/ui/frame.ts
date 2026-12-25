@@ -198,6 +198,35 @@ export function useSize(ref: RefObject<HTMLElement | null>): Size {
 const placed = new WeakMap<HTMLElement, { x: number; rec: boolean }>();
 
 /**
+ * In Chromium a playhead is moved by the time of an animation that never runs, not by its style. A
+ * style's transform has it put the whole page's list of layers together again on each move, so on
+ * nearly every frame of a song playing; the time of an animation that's already there doesn't. It's
+ * drawn the same. Only Chromium has userAgentData (on a page it trusts, as the studio's is): every
+ * other browser keeps the style.
+ */
+const BY_TIME = typeof navigator !== 'undefined' && 'userAgentData' in navigator;
+/** How far a playhead's animation goes: a pixel a millisecond, so every whole pixel is exact. */
+const REACH = 16384;
+/** Each playhead's animation. It's over anything a style says, so nothing else may set a playhead's transform. */
+const slides = new WeakMap<HTMLElement, Animation>();
+
+/** Stand a playhead at `at`: the line is the middle of a band three pixels wide. */
+function slide(el: HTMLElement, at: number): void {
+  if (!BY_TIME) {
+    el.style.transform = `translateX(${at - 1}px)`;
+    return;
+  }
+  let a = slides.get(el);
+  if (!a) {
+    const ends = [{ transform: 'translateX(-1px)' }, { transform: `translateX(${REACH - 1}px)` }];
+    a = el.animate(ends, { duration: REACH, fill: 'both' });
+    a.pause();
+    slides.set(el, a);
+  }
+  a.currentTime = at;
+}
+
+/**
  * Put a playhead at x, in its pane's pixels, or hide it when that's outside the pane (`width`).
  * The playhead is an element of its own, a line as tall as the pane (.playhead), and moving it is
  * a transform: nothing is laid out or painted again. Drawn on a canvas the size of the pane, every
@@ -214,8 +243,7 @@ export function movePlayhead(el: HTMLElement | null, x: number, width: number, r
     return;
   }
   el.style.visibility = 'visible';
-  // (the line is the middle of a band three pixels wide)
-  el.style.transform = `translateX(${at - 1}px)`;
+  slide(el, at);
   if (was?.rec !== rec) el.classList.toggle('rec', rec);
 }
 

@@ -435,7 +435,8 @@ export type ToWorklet =
    */
   | { type: 'play'; frame: number; record: boolean; countIn: number; cmd?: number }
   | { type: 'stop'; cmd?: number }
-  | { type: 'locate'; frame: number; cmd?: number }
+  /** `same`: the playhead's own place in the music, whose frame a new tempo has moved. */
+  | { type: 'locate'; frame: number; cmd?: number; same?: boolean }
   /** `wrap`: a loop being rendered, whose notes ring on across the jump (their ends come around again). */
   | { type: 'cycle'; on: boolean; start: number; end: number; wrap?: boolean }
   /** A track's planned part (null: it has none). */

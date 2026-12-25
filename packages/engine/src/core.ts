@@ -1149,8 +1149,14 @@ class TrackNode extends Strip {
   midiFx: MidiFxSlot[] = [];
   seq: Float64Array<ArrayBufferLike> = new Float64Array(0);
   cursor = 0;
-  /** A plugin on a networked host: where its song events were read up to (the song's frame + its lead), -1 none. */
-  aheadAt = -1;
+  /** A plugin on a networked host is being sent the song ahead of the playhead (gatherAhead). */
+  ahead = false;
+  /** The song's frame it has been read up to, and how far ahead of the playhead that is, in frames played (round the cycle, however often). */
+  aheadAt = 0;
+  aheadBy = 0;
+  /** What's read of the song this block: from where, and how many frames of it (none while it waits, two blocks to catch up). */
+  aheadFrom = 0;
+  aheadSpan = 0;
   /**
    * Notes the song started and hasn't ended, by the articulation that plays them (each has its own
    * instrument, so a note's end goes where it started): ended on stop, locate or a cycle jump.
@@ -1162,8 +1168,8 @@ class TrackNode extends Strip {
    */
   liveArt = 0;
   readonly liveArtOf = new Uint8Array(128);
-  readonly events = new EventList();
-  readonly work = new EventList();
+  events = new EventList();
+  work = new EventList();
   spec: TrackSpec | null = null;
 
   forgetHeld(): void {
@@ -1210,6 +1216,22 @@ interface Split {
   handedNow: Map<number, number>;
   /** A block has been played since the owners (or the graph) last changed. */
   played: boolean;
+}
+
+/** Whether a track has a MIDI effect at work. */
+function effectsOn(t: TrackNode): boolean {
+  for (const slot of t.midiFx) if (!slot.bypass) return true;
+  return false;
+}
+
+/** Where in a block of n frames a frame of the song read in it goes (gatherAhead: up to two blocks of it, or the last of a wait). */
+function blockOffset(at: number, frames: number, n: number): number {
+  return frames > n ? Math.floor((at * n) / frames) : Math.min(n - 1, n - frames + at);
+}
+
+/** The other way about: what's played live at a block's frame, by the song's frames read in it. */
+function readOffset(at: number, frames: number, n: number): number {
+  return frames > n ? Math.ceil((at * frames) / n) : Math.max(0, at - (n - frames));
 }
 
 export class EngineCore implements Host {
@@ -1352,11 +1374,11 @@ export class EngineCore implements Host {
     this.tempo = [{ frame: 0, tick: 0, framesPerTick: sr / 960 / 2 }];
     this.midiHost = {
       sr,
-      beatSeconds: () => this.beatSeconds(),
-      beatAt: () => this.beatAt(),
+      beatSeconds: () => this.beatSeconds(this.midiPos ?? this.pos),
+      beatAt: () => this.beatAt(this.midiPos ?? this.pos),
       playing: () => this.playing,
-      barAt: () => this.barAt(),
-      barBeats: () => this.barBeats(),
+      barAt: () => this.barAt(this.midiPos ?? this.pos),
+      barBeats: () => this.barBeats(this.midiPos ?? this.pos),
     };
     this.post({ type: 'ready' });
   }
@@ -1415,15 +1437,15 @@ export class EngineCore implements Host {
     return this.audioScale.has(key) ? undefined : (this.audio.get(key) as Float32Array[] | undefined);
   }
 
-  beatSeconds(): number {
-    return (this.segmentAt(this.pos).framesPerTick * this.ppq) / this.sr;
+  beatSeconds(at = this.pos): number {
+    return (this.segmentAt(at).framesPerTick * this.ppq) / this.sr;
   }
-  beatAt(): number {
-    return this.tickAt(this.pos) / this.ppq;
+  beatAt(at = this.pos): number {
+    return this.tickAt(at) / this.ppq;
   }
   /** The bar the playhead is in, from 0 by the song's meters, and how far into it (4.5: half way through the fifth). */
-  barAt(): number {
-    const tick = this.tickAt(this.pos);
+  barAt(at = this.pos): number {
+    const tick = this.tickAt(at);
     const spans = this.meterSpans;
     if (!spans.length) return tick / this.barTicks;
     let bars = 0;
@@ -1436,8 +1458,8 @@ export class EngineCore implements Host {
     return bars;
   }
   /** Quarter notes in the bar the playhead is in. */
-  barBeats(): number {
-    const tick = this.tickAt(this.pos);
+  barBeats(at = this.pos): number {
+    const tick = this.tickAt(at);
     let bar = this.barTicks;
     for (const m of this.meterSpans) {
       if (m.tick > tick) break;
@@ -1525,21 +1547,23 @@ export class EngineCore implements Host {
         if (t) {
           const was = t.seq;
           // (a plugin on a networked host has read its events up to a lead ahead: they go on from there)
-          const ahead = this.playing && t.aheadAt >= 0 && (t.hosted?.lead ?? 0) > 0;
-          const from = ahead ? t.aheadAt : this.pos;
+          const from = t.ahead ? t.aheadAt : this.pos;
           t.seq = msg.events;
           this.seek(t, from);
           if (this.playing && (!this.split || t.role === ROLE_OWN)) this.endGone(t, was, from);
         }
         break;
       }
-      case 'tempo':
+      case 'tempo': {
+        const was = this.tempo;
         this.tempo = msg.segments.length ? msg.segments : this.tempo;
+        this.tempoAhead(was);
         this.ppq = msg.ppq;
         this.beatTicks = msg.beatTicks;
         this.barTicks = msg.barTicks;
         this.meterSpans = msg.meters ?? [];
         break;
+      }
       case 'audio': {
         this.unstream(msg.key);
         this.audio.set(msg.key, msg.channels);
@@ -1672,7 +1696,10 @@ export class EngineCore implements Host {
       case 'play':
         this.lastCmd = msg.cmd ?? this.lastCmd;
         // (playing on from elsewhere: what was playing fades out; whatever plays there fades in)
-        if (this.playing && msg.frame - msg.countIn !== this.pos) this.jumped(this.pos, 0, true);
+        if (this.playing && msg.frame - msg.countIn !== this.pos) {
+          this.jumped(this.pos, 0, true);
+          for (const t of this.trackOrder) this.letGoAhead(t);
+        }
         this.entered(msg.frame, this.frames + msg.countIn);
         this.pos = msg.frame - msg.countIn;
         // (from the song's start the count-in is before it; from further in, it's the bar before)
@@ -1698,7 +1725,10 @@ export class EngineCore implements Host {
       case 'stop':
         this.lastCmd = msg.cmd ?? this.lastCmd;
         // what was playing fades out from where it was (the take, if recording, ends here all the same)
-        if (this.playing) this.jumped(this.pos, 0, true);
+        if (this.playing) {
+          this.jumped(this.pos, 0, true);
+          for (const t of this.trackOrder) this.letGoAhead(t);
+        }
         this.playing = false;
         this.recording = false;
         this.countInTo = 0;
@@ -1714,7 +1744,9 @@ export class EngineCore implements Host {
         if (this.playing && msg.frame !== this.pos) {
           this.jumped(this.pos, 0, true);
           this.entered(msg.frame, this.frames);
+          if (!msg.same) for (const t of this.trackOrder) this.letGoAhead(t);
         }
+        if (msg.same) this.keepAhead(msg.frame);
         for (const t of this.trackOrder) {
           if (this.playsSong(t)) this.endSeqNotes(t, 0);
           this.seek(t, msg.frame);
@@ -1725,7 +1757,7 @@ export class EngineCore implements Host {
         this.fetchSoon = true;
         break;
       case 'cycle':
-        this.cycle = { on: msg.on, start: msg.start, end: msg.end, wrap: msg.wrap ?? false };
+        this.cycleAhead({ on: msg.on, start: msg.start, end: msg.end, wrap: msg.wrap ?? false });
         this.fetchSoon = true;
         break;
       case 'metronome':
@@ -2077,8 +2109,11 @@ export class EngineCore implements Host {
       node.instruments = [];
       node.instSpecs = [spec.instrument];
       node.instKey = JSON.stringify([spec.instrument]);
-      if (node.hosted?.key !== key) node.hosted = new HostedInstrument(key, channel ?? 0, this);
-      else node.hosted.channel = channel ?? 0;
+      if (node.hosted?.key !== key) {
+        node.hosted = new HostedInstrument(key, channel ?? 0, this);
+        node.ahead = false;
+      }
+      node.hosted.channel = channel ?? 0;
       node.hostedFeed = feed === true;
       // its other outputs: a pair of channels each, filled as it plays, for the buses they go into
       node.hostedOutputs = spec.outputs ?? [];
@@ -2090,6 +2125,9 @@ export class EngineCore implements Host {
     if (node.hosted) {
       node.hosted.allNotesOff();
       node.hosted = null;
+      // (what plays the track now has the song from the playhead)
+      if (node.ahead) this.seek(node, this.pos, false);
+      node.ahead = false;
     }
     const key = JSON.stringify([spec.instrument, spec.articulations]);
     if (!force && key === node.instKey && node.instruments.every((x) => x !== null)) return;
@@ -3158,16 +3196,26 @@ export class EngineCore implements Host {
   private midiThrough(t: TrackNode, n: number, song: boolean): EventList {
     let list = t.events;
     let spare = t.work;
+    // (before a plugin on a networked host they play the part of the song read for it: gatherAhead)
+    const ahead = t.ahead && this.playing && effectsOn(t);
+    const frames = ahead ? t.aheadSpan : n;
+    if (ahead) this.midiPos = t.aheadFrom;
     for (const slot of t.midiFx) {
       if (slot.bypass) continue;
       spare.clear();
-      slot.fx.process(list, spare, n, song);
+      slot.fx.process(list, spare, frames, song);
       const tmp = list;
       list = spare;
       spare = tmp;
     }
+    if (ahead) {
+      this.midiPos = null;
+      for (let i = 0; i < list.count; i++) list.offset[i] = blockOffset(list.offset[i] as number, frames, n);
+    }
     return list;
   }
+  /** Where the song is for the MIDI effects at work (null: at the playhead). */
+  private midiPos: number | null = null;
 
   /**
    * Installed plugins playing tracks start their block before any strip plays (each in its own
@@ -3694,41 +3742,171 @@ export class EngineCore implements Host {
   /** Whether this engine plays a track's song (every engine plays all of its own; a twin none of it). */
   private playsSong(t: TrackNode): boolean {
     // (a plugin on a networked host reads its song events ahead, gatherAhead)
-    if (t.hosted && t.hosted.lead > 0) return false;
+    if (t.ahead || (t.hosted && t.hosted.lead > 0)) return false;
     return !this.split || t.role === ROLE_OWN;
   }
 
   /**
    * A plugin on a networked host: its song events read a lead ahead of the song (its sound comes back
-   * that late, in time), through the cycle as the song will go round it. A jump (a locate, a cycle's
-   * wrap the read didn't foresee, its lead changed) starts it again there, its notes let go.
+   * that late, in time), through the cycle as the song will go round it, and through a count-in. The read
+   * keeps its own place in the song (aheadAt, aheadBy ahead of the playhead) and goes on from there: at
+   * twice the pace while it's less than a lead ahead (the song has just started there, or jumped there, or
+   * the lead has grown), not at all while it's more. So every event is sent once, in its order; what comes
+   * too soon to be in time is heard a little late and quick, not left out.
+   *
+   * With MIDI effects before the plugin, the block's events are left by their frames in what was read, for
+   * the effects to play that much of the song (midiThrough); without, by the block's own.
    */
-  private gatherAhead(t: TrackNode, n: number): void {
-    const lead = t.hosted?.lead ?? 0;
-    if (!this.playing || this.pos < 0) {
-      t.aheadAt = -1;
-      return;
+  private gatherAhead(t: TrackNode, n: number, lead: number): void {
+    if (!t.ahead) {
+      t.ahead = true;
+      // (in a count-in there's nothing to read before the song's start)
+      t.aheadAt = this.pos < 0 ? Math.min(0, this.pos + lead) : this.pos;
+      t.aheadBy = t.aheadAt - this.pos;
     }
     const c = this.cycle;
     const looped = c.on && c.end > c.start && this.pos < c.end;
-    const wrap = (f: number) => (looped && f >= c.end ? c.start + ((f - c.start) % (c.end - c.start)) : f);
-    const from = wrap(this.pos + lead);
-    if (t.aheadAt !== from) {
-      if (t.aheadAt >= 0) this.endSeqNotes(t, 0);
-      this.seek(t, from, false);
+    const frames = Math.max(0, Math.min(lead + n - t.aheadBy, 2 * n));
+    t.aheadBy += frames - n;
+    t.aheadFrom = looped && t.aheadAt >= c.end ? c.start : t.aheadAt;
+    t.aheadSpan = frames;
+    // (the song's own, apart from what's played live)
+    const live = t.events;
+    const song = t.work;
+    song.clear();
+    t.events = song;
+    for (let done = 0; done < frames; ) {
+      if (looped && t.aheadAt >= c.end) {
+        if (!c.wrap) this.endSeqNotes(t, done);
+        t.aheadAt = c.start;
+      }
+      const to = Math.min(t.aheadAt + frames - done, looped ? c.end : Number.POSITIVE_INFINITY);
+      this.seek(t, t.aheadAt, false);
+      this.gather(t, t.aheadAt, to, done);
+      done += to - t.aheadAt;
+      t.aheadAt = to;
     }
-    const end = from + n;
-    if (looped && from < c.end && end > c.end) {
-      const first = c.end - from;
-      this.gather(t, from, c.end, 0);
-      if (!c.wrap) this.endSeqNotes(t, first);
-      this.seek(t, c.start, false);
-      this.gather(t, c.start, c.start + (n - first), first);
-      t.aheadAt = c.start + (n - first);
-    } else {
-      this.gather(t, from, end, 0);
-      t.aheadAt = end;
+    t.events = live;
+    const through = effectsOn(t);
+    if (through && frames !== n)
+      for (let i = 0; i < live.count; i++) live.offset[i] = readOffset(live.offset[i] as number, frames, n);
+    for (let i = 0; i < song.count; i++) {
+      const at = song.offset[i] as number;
+      live.push(
+        through ? at : blockOffset(at, frames, n),
+        song.kind[i] as number,
+        song.a[i] as number,
+        song.b[i] as number,
+        song.art[i] as number,
+      );
     }
+    song.clear();
+  }
+
+  /** The song stops or goes on elsewhere: a plugin on a networked host lets go of what it was sent. */
+  private letGoAhead(t: TrackNode): void {
+    // (one whose host has just come back holds what it was sent from here)
+    if (!t.ahead && !(t.hosted && t.hosted.lead > 0)) return;
+    this.endSeqNotes(t, 0);
+    t.ahead = false;
+  }
+
+  /** How often a read has gone round the cycle since where the playhead is (on the cycle's end, it's yet to go round). */
+  private roundsAhead(t: TrackNode): number {
+    const { on, start, end } = this.cycle;
+    if (!on || end <= start || this.pos > end) return 0;
+    return Math.max(0, Math.round((t.aheadBy - (t.aheadAt - this.pos)) / (end - start)));
+  }
+
+  /**
+   * A new tempo, as the song plays: what has been sent to plugins on networked hosts was sent up to a place
+   * in the music, whose frame has moved. They go on from that place (so does the cycle, until its own
+   * message comes), and none is sent a note again that it has already been sent.
+   */
+  private tempoAhead(was: TempoSegment[]): void {
+    if (!this.playing || this.tempo === was || !this.trackOrder.some((t) => t.ahead)) return;
+    const now = this.tempo;
+    const tick = (f: number) => {
+      this.tempo = was;
+      const at = this.tickAtSigned(f);
+      this.tempo = now;
+      return at;
+    };
+    const moved = (f: number) => Math.round(this.frameAtSigned(tick(f)));
+    const c = this.cycle;
+    const cycle = { ...c, start: moved(c.start), end: moved(c.end) };
+    const pos = moved(this.pos);
+    for (const t of this.trackOrder) {
+      if (!t.ahead) continue;
+      const rounds = this.roundsAhead(t);
+      // (the first place in the music not read yet, to a quarter of a tick, and the last whole frame before
+      // it: notes are at fractions of a frame, and end a thousandth of one early)
+      const next = Math.ceil(tick(t.aheadAt) * 4 - 1e-6) / 4;
+      t.aheadAt = Math.floor(this.frameAtSigned(next) - 0.002);
+      t.aheadBy = t.aheadAt - pos + rounds * (cycle.end - cycle.start);
+    }
+    this.cycle = cycle;
+    this.tempoMoved = pos - this.pos;
+  }
+  /** How far the last new tempo moved the playhead's place in the music, in frames, until the studio moves it there. */
+  private tempoMoved = 0;
+
+  /**
+   * The playhead moves to its own place in the music, whose frame a new tempo has moved: the plugins on
+   * networked hosts go on from theirs. (The studio's playhead is the one heard, a little behind this one.)
+   */
+  private keepAhead(frame: number): void {
+    const { on, start, end } = this.cycle;
+    const looped = on && end > start && frame <= end;
+    let back = this.pos + this.tempoMoved - frame;
+    if (looped && back < (start - end) / 2) back += end - start;
+    this.tempoMoved = 0;
+    for (const t of this.trackOrder) {
+      if (!t.ahead) continue;
+      const by = t.aheadAt - frame;
+      const rounds = looped ? Math.max(0, Math.round((t.aheadBy + back - by) / (end - start))) : 0;
+      t.aheadBy = by + rounds * (end - start);
+    }
+  }
+
+  /**
+   * The cycle is set as the song plays. What has been read ahead went round the one before: where that's no
+   * longer the way the song will go, the read goes on from where the two part (the cycle's end, or its
+   * start), its notes let go.
+   */
+  private cycleAhead(now: { on: boolean; start: number; end: number; wrap: boolean }): void {
+    const was = this.cycle;
+    this.tempoMoved = 0;
+    if (!this.playing) {
+      this.cycle = now;
+      return;
+    }
+    const { pos } = this;
+    const looped = now.on && now.end > now.start && pos <= now.end;
+    const length = now.end - now.start;
+    for (const t of this.trackOrder) {
+      if (!t.ahead) continue;
+      const rounds = this.roundsAhead(t);
+      const straight = rounds > 0 ? was.end : t.aheadAt;
+      // (a frame or two is the same place, rounded after a new tempo)
+      if (looped && (rounds > 0 ? straight > now.end - 3 : straight > now.end)) {
+        const same = rounds > 0 && Math.abs(now.start - was.start) < 3;
+        if (same && t.aheadAt < now.end) {
+          t.aheadBy = t.aheadAt - pos + rounds * length;
+          continue;
+        }
+        t.aheadAt = now.start;
+        t.aheadBy = now.end - pos + (same ? rounds * length : 0);
+      } else if (rounds > 0) {
+        t.aheadAt = was.end;
+        t.aheadBy = was.end - pos;
+      } else {
+        t.aheadBy = t.aheadAt - pos;
+        continue;
+      }
+      this.endSeqNotes(t, 0);
+    }
+    this.cycle = now;
   }
 
   /** Whether this engine may play a strip, by channel number (the audio thread plays every twin). */
@@ -4355,7 +4533,16 @@ export class EngineCore implements Host {
     }
     const startPos = this.pos;
     // (plugins on networked hosts: their song events a lead ahead)
-    for (const t of this.trackOrder) if (t.hosted && t.hosted.lead > 0) this.gatherAhead(t, n);
+    for (const t of this.trackOrder) {
+      const lead = t.hosted?.lead ?? 0;
+      if (!this.playing || (lead <= 0 && !t.ahead)) continue;
+      if (lead <= 0 && Math.abs(t.aheadBy) < 1) {
+        // (it plays here again, and the playhead has reached what the plugin was sent: from there)
+        if (t.aheadAt !== this.pos) this.endSeqNotes(t, 0);
+        t.ahead = false;
+        this.seek(t, this.pos, false);
+      } else this.gatherAhead(t, n, lead);
+    }
     if (this.stream) {
       this.stream.tick = this.tick;
       if (this.streams.size && (this.fetchSoon || (this.tick & 7) === 0)) this.fetchAhead();

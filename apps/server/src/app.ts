@@ -225,7 +225,7 @@ export async function buildApp(
     .then((names) => {
       for (const name of names) console.log(`${name}: its map is brought up to date`);
       // (read again if a pinned pack was read before its map was here: its files are known by it now)
-      if (packs.unmappedPinned()) packs.scan();
+      if (packs.mappedSince()) packs.scan();
       return tidyRenamed(join(config.dataDir, 'packs'));
     })
     .catch((err: unknown) =>
@@ -249,7 +249,7 @@ export async function buildApp(
     dataDir: config.dataDir,
     ...(options.bounceSpawn ? { spawn: options.bounceSpawn } : {}),
   });
-  live.latestRevision = (id) => store.get(id)?.revision ?? null;
+  live.latestRevision = (id) => store.row(id)?.revision ?? null;
   const creations = new Creations(config.creationsDir);
   /** The engine this studio plays: what an experience's pinned engine is measured against. */
   const studio = studioEngine(config.repoDir);
@@ -1008,6 +1008,7 @@ export async function buildApp(
     // tagged by its content, so a studio that has it already gets a short answer and no body; with
     // what its files are asked for by (their sha256, where known: nothing waits for one) and its stamp
     // (made once, and again as more of its pack's files come to be known)
+    await packs.prepareHeld(req.params.pack, req.params.name);
     const answer = packs.instrumentAnswer(req.params.pack, req.params.name);
     if (!answer) return reply.code(404).send({ error: 'No such instrument' });
     const { body, etag } = answer;

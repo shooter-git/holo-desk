@@ -68,6 +68,8 @@ const KEEP_SNAPSHOTS = 200;
 
 export class Store {
   private db: DatabaseSync;
+  /** How many copies of the database are being made now (`backup`). */
+  private copying = 0;
 
   constructor(dataDir: string) {
     mkdirSync(dataDir, { recursive: true });
@@ -333,8 +335,31 @@ export class Store {
       );
   }
 
+  /**
+   * Writes that belong together, as one: all of them kept or, when one fails, none, and one wait for the
+   * disk rather than one each. Within another's, they're part of that one. While the database is being
+   * copied each is on its own: SQLite's backup fails when its first step comes in the middle of one.
+   */
+  private together<T>(writes: () => T): T {
+    if (this.db.isTransaction || this.copying) return writes();
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const done = writes();
+      this.db.exec('COMMIT');
+      return done;
+    } catch (err) {
+      // (a full disk ends it by itself: a ROLLBACK then would fail, and hide why)
+      if (this.db.isTransaction) this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
   /** Save a session as the next revision. Returns the saved session, or null on a conflict. */
   save(project: Project, baseRevision: number | null, author: string): Project | null {
+    return this.together(() => this.saveNow(project, baseRevision, author));
+  }
+
+  private saveNow(project: Project, baseRevision: number | null, author: string): Project | null {
     const current = this.db.prepare('SELECT revision FROM projects WHERE id = ?').get(project.id) as
       | { revision: number }
       | undefined;
@@ -380,10 +405,7 @@ export class Store {
       | { revision: number; modified: string; doc: string }
       | undefined;
     if (!row) return null;
-    this.db
-      .prepare('INSERT OR IGNORE INTO revisions (project, revision, saved, author, doc) VALUES (?, ?, ?, ?, ?)')
-      .run(id, row.revision, new Date().toISOString(), author, row.doc);
-    this.trim(id);
+    this.keepRevision(id, row.revision, row.doc, author);
     return row.revision;
   }
 
@@ -393,10 +415,12 @@ export class Store {
    * agent saved again.
    */
   keepRevision(id: string, revision: number, doc: string, author: string): void {
-    this.db
-      .prepare('INSERT OR IGNORE INTO revisions (project, revision, saved, author, doc) VALUES (?, ?, ?, ?, ?)')
-      .run(id, revision, new Date().toISOString(), author, doc);
-    this.trim(id);
+    this.together(() => {
+      this.db
+        .prepare('INSERT OR IGNORE INTO revisions (project, revision, saved, author, doc) VALUES (?, ?, ?, ?, ?)')
+        .run(id, revision, new Date().toISOString(), author, doc);
+      this.trim(id);
+    });
   }
 
   private snapshot(project: Project, doc: string, author: string): void {
@@ -478,8 +502,13 @@ export class Store {
    * A copy of the whole database in a file of its own (SQLite's online backup: the copy is as the
    * database was at one moment, whatever is saved while it's made). The pages copied.
    */
-  backup(path: string): Promise<number> {
-    return backup(this.db, path);
+  async backup(path: string): Promise<number> {
+    this.copying++;
+    try {
+      return await backup(this.db, path);
+    } finally {
+      this.copying--;
+    }
   }
 
   close(): void {

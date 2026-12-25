@@ -8,7 +8,7 @@ import { type Dirent, existsSync, readdirSync, readFileSync, type Stats, statSyn
 import { dirname, join, normalize, resolve, sep } from 'node:path';
 import type { KitPad, PackSound, SampleMic } from '@holo/session';
 import { Hasher, type HashJob, holds, PackHashes } from './pack-hashes.ts';
-import { sampleHeldBytes } from './pack-import.ts';
+import { heldBytes, type SampleLength, sampleLength } from './pack-import.ts';
 import { MovedFiles } from './pack-renames.ts';
 
 export interface Zone {
@@ -137,6 +137,8 @@ interface Loaded {
   instrumentFiles: Map<string, string[]>;
   /** How many times `known` has changed (an instrument's answer made for an earlier one is made again). */
   knownVersion: number;
+  /** How long each file is once loaded, by path, as its header says (null: it doesn't), read as it's first asked for. */
+  lengths: Map<string, SampleLength | null>;
 }
 
 /** A pinned pack's files' sha256 as the map it was installed from has them, and which map that is (null: not known here). */
@@ -153,6 +155,9 @@ export interface PacksOptions {
   /** The clock files are read by (a test's: files it has just written, read as if a while after). */
   hashClock?: () => number;
 }
+
+/** How long files' headers are read for at once: then whatever else is waiting is answered. */
+const SLICE_MS = 8;
 
 const short = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 16);
 
@@ -337,6 +342,7 @@ export class Packs {
             files,
             instrumentFiles: named.instruments,
             knownVersion: 0,
+            lengths: new Map(),
           };
           this.packs.set(pack.id, loaded);
           this.byFolder.set(entry.name, loaded);
@@ -548,7 +554,7 @@ export class Packs {
       else if (!loaded.hashes) unknown.push({ id: loaded.folder, rel: f, path: join(loaded.root, f) });
     }
     if (unknown.length) this.hasher.want(unknown, 'soon');
-    const held = this.heldOf(loaded, name, instrument.zones ?? []);
+    const held = this.heldOf(loaded, instrument.zones ?? []);
     const body = Buffer.from(
       JSON.stringify({
         ...instrument,
@@ -570,6 +576,22 @@ export class Packs {
    */
   unmappedPinned(): boolean {
     for (const l of this.packs.values()) if (this.pinned(l.pack.id) && !l.hashes) return true;
+    return false;
+  }
+
+  /**
+   * Whether a map has come since for a pack read without its own: only then is there more to learn by
+   * reading the packs again (an install older than every map kept here never finds one).
+   */
+  mappedSince(): boolean {
+    for (const l of this.packs.values()) {
+      if (l.hashes || !this.pinned(l.pack.id)) continue;
+      try {
+        if (this.pinnedFiles(l.pack.id, readFileSync(join(l.dir, 'holo-pack.json'), 'utf8'))) return true;
+      } catch {
+        // (its folder gone since, or being put in place: whoever does that reads the packs again)
+      }
+    }
     return false;
   }
 
@@ -598,32 +620,58 @@ export class Packs {
 
   /**
    * What each of an instrument's zones holds in a page's memory once loaded (bytes at its file's own
-   * rate, `sampleHeldBytes`; null where its header doesn't say): what a phone adds up before it loads
-   * a song, so as not to take on more than its browser allows. Read once for an install of the pack.
+   * rate, `heldBytes`; null where its header doesn't say): what a phone adds up before it loads a song,
+   * so as not to take on more than its browser allows.
    */
-  private heldOf(loaded: Loaded, name: string, zones: readonly { file: string; start: number; end: number }[]) {
-    let byName = this.helds.get(loaded);
-    if (!byName) {
-      byName = new Map();
-      this.helds.set(loaded, byName);
-    }
-    let held = byName.get(name);
-    if (held === undefined) {
-      held = zones.length
-        ? zones.map((z) => {
-            const path = this.within(loaded, z.file);
-            try {
-              return path && existsSync(path) ? sampleHeldBytes(path, z.start, z.end) : null;
-            } catch {
-              return null;
-            }
-          })
-        : null;
-      byName.set(name, held);
-    }
-    return held;
+  private heldOf(loaded: Loaded, zones: readonly { file: string; start: number; end: number }[]) {
+    if (!zones.length) return null;
+    return zones.map((z) => {
+      const length = this.lengthOf(loaded, z.file);
+      return length && heldBytes(length, z.start, z.end);
+    });
   }
-  private readonly helds = new WeakMap<Loaded, Map<string, (number | null)[] | null>>();
+
+  /** How long a file is once loaded: read once for an install of the pack (its zones share files). */
+  private lengthOf(loaded: Loaded, file: string): SampleLength | null {
+    let length = loaded.lengths.get(file);
+    if (length === undefined) {
+      const path = this.within(loaded, file);
+      try {
+        length = path ? sampleLength(path) : null;
+      } catch {
+        // (a file that isn't there)
+        length = null;
+      }
+      loaded.lengths.set(file, length);
+    }
+    return length;
+  }
+
+  /**
+   * An instrument's files' headers read ahead of its answer, a little at a time: a large one has thousands,
+   * seconds of them on a slow disk, and the server answers whatever's waiting in between. Should the packs
+   * be read again meanwhile, what was read here isn't theirs: the answer reads the headers itself, at once.
+   */
+  async prepareHeld(packId: string, name: string): Promise<void> {
+    const loaded = this.packs.get(packId);
+    if (!loaded) return;
+    let until = 0;
+    for (const { file } of this.instrument(packId, name)?.zones ?? []) {
+      if (loaded.lengths.has(file)) continue;
+      if (performance.now() >= until) {
+        await this.turn();
+        until = performance.now() + SLICE_MS;
+      }
+      this.lengthOf(loaded, file);
+    }
+  }
+
+  /** The next free turn of the event loop: one each, so a song's instruments asked for together take turns. */
+  private turn(): Promise<void> {
+    this.turns = this.turns.then(() => new Promise((ok) => setImmediate(ok)));
+    return this.turns;
+  }
+  private turns: Promise<void> = Promise.resolve();
 
   instrument(packId: string, name: string) {
     const loaded = this.packs.get(packId);

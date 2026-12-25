@@ -244,6 +244,7 @@ export function DynamicsView({ target, plugin, width }: { target: string; plugin
   useFrame((now) => {
     const raw = engine.pluginGr(target);
     const c = hist.current;
+    let scrolling = false;
     if (c && histW >= 60) {
       // 50 px a second, moved by whole pixels; nothing drawn once what's on it has scrolled away quiet
       const at = histAt.current;
@@ -273,26 +274,29 @@ export function DynamicsView({ target, plugin, width }: { target: string; plugin
           }
         }
       }
+      // (at the screen's pace until the last of it has gone, with nothing sounding any more)
+      scrolling = at.idle <= histW;
     }
     const gr = Math.round(raw * 10) / 10;
-    if (gr === shown.current) return;
+    if (gr === shown.current) return scrolling;
     shown.current = gr;
     if (bar.current) bar.current.style.transform = `scaleY(${Math.min(1, -gr / 24)})`;
     if (text.current) text.current.textContent = gr.toFixed(1);
     const d = dot.current;
-    if (!d) return;
+    if (!d) return scrolling;
     const t = tfRef.current;
     // the input the reduction belongs to on the curve (the reductions only grow with the input)
     let i = 0;
     while (i < t.reductions.length - 1 && (t.reductions[i] as number) < -gr) i++;
     if (gr > -0.05 || i === 0) {
       d.style.opacity = '0';
-      return;
+      return scrolling;
     }
     const xi = t.inputs[i] as number;
     const yi = Math.max(t.lo, Math.min(t.hi, t.outputs[i] as number));
     d.style.opacity = '1';
     d.style.transform = `translate(${((xi - t.lo) / (t.hi - t.lo)) * size - 4}px, ${size - ((yi - t.lo) / (t.hi - t.lo)) * size - 4}px)`;
+    return scrolling;
   });
   return (
     <div className="dyn">

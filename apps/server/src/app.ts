@@ -249,7 +249,7 @@ export async function buildApp(
     dataDir: config.dataDir,
     ...(options.bounceSpawn ? { spawn: options.bounceSpawn } : {}),
   });
-  live.latestRevision = (id) => store.get(id)?.revision ?? null;
+  live.latestRevision = (id) => store.row(id)?.revision ?? null;
   const creations = new Creations(config.creationsDir);
   /** The engine this studio plays: what an experience's pinned engine is measured against. */
   const studio = studioEngine(config.repoDir);

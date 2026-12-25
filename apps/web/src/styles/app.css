@@ -13,9 +13,13 @@
   --hi: rgba(255, 255, 255, 0.045);
   --text: #e4e8ef;
   --text-2: #a9b1be;
-  --text-3: #6d7584;
+  --text-3: #868e9d;
+  /* what's off, and dots and circles that aren't read: dimmer than any word that is */
+  --text-off: #6d7584;
   --accent: #5cb8ff;
   --accent-2: #2f8fe0;
+  /* the blue behind white words (a menu's lit row, a dialog's main button): deep enough to read them on */
+  --accent-fill: #2378c0;
   --accent-rgb: 92 184 255;
   --accent-glow: rgb(var(--accent-rgb) / 0.35);
   --play: #3ddc84;
@@ -167,6 +171,33 @@ kbd {
   background: var(--accent-2);
 }
 
+::placeholder {
+  color: var(--text-3);
+  opacity: 1;
+}
+
+/* whatever is off (switched off, bypassed, inactive, disabled) is dimmer than what's on, all of it: its
+   words, its marks and its hints */
+:disabled,
+.track-row.inactive,
+.strip.inactive,
+.stack-tab.inactive,
+.slot.filled.bypass,
+.fm6-op.off,
+.prism-source.off,
+.warmth-body.off {
+  --text-3: var(--text-off);
+}
+
+/* what's lit (a selected track, the open song, the instrument in use) is lighter behind its words, so
+   its dimmest ones are a step lighter too */
+.track-row.selected:not(.inactive),
+.strip.selected:not(.inactive) .label,
+.list-item.active,
+.song-open {
+  --text-3: var(--text-2);
+}
+
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
@@ -303,9 +334,9 @@ kbd {
 }
 
 .btn.primary {
-  background: linear-gradient(180deg, #4aa8f0, #2f8fe0);
+  background: linear-gradient(180deg, var(--accent-fill), #1d6fb8);
   color: white;
-  border-color: #1d6fb8;
+  border-color: #175a96;
 }
 
 .btn.danger {
@@ -752,7 +783,9 @@ a.btn {
   cursor: default;
 }
 
+/* (no gap of a button's own: its value and caption are on the same lines as the cells' beside it) */
 .lcd > .cell {
+  gap: 0;
   cursor: pointer;
 }
 
@@ -810,6 +843,16 @@ a.btn {
   width: 9ch;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* the bar's smaller values (the time, the signature, the key) are as tall as the position's and the
+   tempo's, so every value and every caption across the display is on one line */
+.control-bar .lcd .value.small {
+  line-height: 17px;
+}
+
+.control-bar .lcd .value.time {
+  height: 17px;
 }
 
 /* a field that keeps its width as it changes: the widest it can say lies under it, unseen */
@@ -882,7 +925,7 @@ a.btn {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--text-3);
+  background: var(--text-off);
   flex: none;
 }
 .status-dot.ok {
@@ -946,7 +989,7 @@ a.btn {
 
 .wordmark .lo {
   margin-right: -0.1em;
-  color: var(--text-3);
+  color: var(--text-off);
 }
 
 .wordmark .br {
@@ -2930,7 +2973,7 @@ a.btn {
   color: #9fd8ff;
 }
 .slot-edit.freeze.stale {
-  color: var(--text-3);
+  color: var(--text-off);
 }
 .slot-edit.freeze.freezing svg {
   animation: freezing 1.2s ease-in-out infinite;
@@ -3888,9 +3931,12 @@ button.list-item {
   padding: 8px 10px 4px;
 }
 
+/* (one line: a license broken at its hyphens didn't read as one) */
 .pack-license {
+  flex: none;
   margin-left: auto;
   font-weight: 500;
+  white-space: nowrap;
 }
 
 .pack-credit {
@@ -5067,9 +5113,13 @@ button.list-item {
   }
 }
 
-.menu .item:hover,
-.menu .item:focus-visible {
-  background: var(--accent-2);
+/* one row is lit: the one with the keyboard, which a pointer's move takes to the row under it (menu.tsx).
+   (A menu opened by a press on a button has none lit till then: its first row's focus isn't shown.) A
+   row is lit while it's pressed, too: Safari takes the focus from a button it presses */
+.menu .item:focus-visible,
+.menu .item:focus:hover,
+.menu .item:enabled:active {
+  background: var(--accent-fill);
   color: white;
   outline: none;
 }
@@ -5080,18 +5130,16 @@ button.list-item {
   cursor: default;
 }
 
-.menu .item:disabled:hover {
-  background: none;
-}
-
 .menu .item .hint {
   margin-left: auto;
   color: var(--text-3);
   font-size: 10.5px;
 }
 
-.menu .item:hover .hint {
-  color: rgba(255, 255, 255, 0.7);
+.menu .item:focus-visible .hint,
+.menu .item:focus:hover .hint,
+.menu .item:enabled:active .hint {
+  color: rgba(255, 255, 255, 0.85);
 }
 
 /* a chosen item carries a check */
@@ -5115,8 +5163,9 @@ button.list-item {
   color: #ffb3ba;
 }
 
-.menu .item.danger:hover,
-.menu .item.danger:focus-visible {
+.menu .item.danger:focus-visible,
+.menu .item.danger:focus:hover,
+.menu .item.danger:enabled:active {
   background: #5a1f27;
   color: white;
 }
@@ -5234,7 +5283,7 @@ button.list-item {
 }
 
 .convo .item.hl {
-  background: var(--accent-2);
+  background: var(--accent-fill);
   color: white;
 }
 
@@ -5247,7 +5296,7 @@ button.list-item {
 }
 
 .convo .item.hl .hint {
-  color: rgba(255, 255, 255, 0.72);
+  color: rgba(255, 255, 255, 0.85);
 }
 
 /* rows for a finger, as a menu's are; no keys to press on a touch screen, so no key hints (the page's:
@@ -6995,7 +7044,7 @@ html[data-layout="phone-landscape"] .tray {
   width: 16px;
   height: 16px;
   margin: 0;
-  border: 1.5px solid var(--text-3);
+  border: 1.5px solid var(--text-off);
   border-radius: 50%;
   background: var(--bg-1);
   appearance: none;
@@ -10193,7 +10242,7 @@ html[data-layout^="phone"] .view-item kbd {
   flex: none;
   width: 14px;
   height: 14px;
-  border: 1.5px solid var(--text-3);
+  border: 1.5px solid var(--text-off);
   border-radius: 50%;
 }
 
@@ -10259,7 +10308,7 @@ html[data-layout^="phone"] .view-item kbd {
 
 /* Capture, beside Record: dim until something has been played that it can keep, then lit */
 .transport .btn.capture {
-  color: var(--text-3);
+  color: var(--text-off);
 }
 
 .transport .btn.capture.ready {
@@ -10747,7 +10796,7 @@ html[data-layout^="phone"] .view-item kbd {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--text-3);
+  background: var(--text-off);
 }
 
 .stems-list .stem-file {

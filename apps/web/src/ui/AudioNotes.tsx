@@ -91,7 +91,7 @@ import { engine } from '../audio/engine.ts';
 import { type FoundNotes, type NoteCurve, type NotesState, recordingNotes } from '../audio/notes.ts';
 import { audioView, fitAudioView, NoRecordings, useAudioRegion } from './AudioEditor.tsx';
 import { gridLines, snapTick, zoomSnap } from './bars.ts';
-import { alpha, prepare, roundRect, useFrame, useSize } from './frame.ts';
+import { alpha, prepare, roundRect, useFontRedraw, useFrame, useSize } from './frame.ts';
 import {
   capture,
   edgeScroll,
@@ -526,6 +526,7 @@ export function AudioNotes() {
     dirty.current = true;
   }, [project, track, region, state, size, rulerSize, keysWidth, middleC, patches, tool, snap, selected]);
   useEffect(() => audioView.subscribe(() => (dirty.current = true)), []);
+  useFontRedraw(dirty);
   // the region shown has its edits rendered first
   useEffect(() => {
     engine.focusPatches(region?.id ?? null);

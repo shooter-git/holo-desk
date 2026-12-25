@@ -73,7 +73,17 @@ import { engine } from '../audio/engine.ts';
 import { midi } from '../audio/midi.ts';
 import { barAt, barsIn, gridLines, snapTick, zoomSnap } from './bars.ts';
 import { cycleRgb } from './cycle-colors.ts';
-import { alpha, movePlayhead, prepare, roundRect, useFrame, useMedia, useSize, velocityColor } from './frame.ts';
+import {
+  alpha,
+  movePlayhead,
+  prepare,
+  roundRect,
+  useFontRedraw,
+  useFrame,
+  useMedia,
+  useSize,
+  velocityColor,
+} from './frame.ts';
 import {
   capture,
   edgeScroll,
@@ -343,6 +353,7 @@ export function PianoRoll() {
   ]);
 
   useEffect(() => rollView.subscribe(() => (dirty.current = true)), []);
+  useFontRedraw(dirty);
   useEffect(() => () => gesture.current?.abort(), []);
   // a rotation resets the lane to the layout's height
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs on a layout change, which it doesn't read
@@ -503,7 +514,8 @@ export function PianoRoll() {
         ctx.lineWidth = isSel ? 1.25 : 1;
         ctx.stroke();
         // a note outside the key is hatched (the key's own notes are plain)
-        if (keyOn && !inKey(scaleFor(region.start + n.t), n.p)) {
+        const outside = keyOn && !inKey(scaleFor(region.start + n.t), n.p);
+        if (outside) {
           const hatch = hatchOf(ctx);
           if (hatch) {
             roundRect(ctx, x, y, nw, nh, Math.min(3, nh / 3));
@@ -516,19 +528,29 @@ export function PianoRoll() {
           ctx.fillStyle = 'rgba(255,255,255,0.22)';
           ctx.fillRect(x + 1, y + 1, Math.max(1, nw - 2), 1);
         }
-        // the velocity, as a line inside the note
-        if (nw > 10 && nh > 6) {
-          ctx.fillStyle = 'rgba(0,0,0,0.35)';
-          ctx.fillRect(x + 2, y + nh / 2 - 0.5, Math.max(2, (nw - 4) * (n.v / 127)), 1);
-        }
-        // its articulation (none on the instrument's own: a plain part looks as it did): dots over a
-        // short one, a dark notch at its start at any zoom, and its letter there where there's room
+        // its articulation, whether the note has room for its letter, and then for its name
         const k = kindNow
           ? (offers.find((o) => o.kind === kindNow) ?? MAIN_ARTICULATION)
           : n.art
             ? kindOf.get(n.art)
             : undefined;
-        let textX = x + 4;
+        const room = nw >= 14 && nh >= 8;
+        const cw = !k?.suffix
+          ? 0
+          : room
+            ? Math.min(nw - 2, k.letter.length > 1 ? 15 : 10)
+            : Math.max(2, Math.min(3, nw - 1));
+        const textX = x + cw + 4;
+        const named = nw > 30 + textX - x && nh >= 10;
+        // the velocity, as a line inside the note: along its middle, or, where it has its name, under that
+        // (a pixel clear of the letters: on low keys that's the note's bottom edge)
+        if (nw > 10 && nh > 6) {
+          const down = named ? nh - (nh < 14 ? 1 : 2) : nh / 2 - 0.5;
+          ctx.fillStyle = 'rgba(0,0,0,0.35)';
+          ctx.fillRect(x + 2, y + down, Math.max(2, (nw - 4) * (n.v / 127)), 1);
+        }
+        // the articulation (none on the instrument's own: a plain part looks as it did): dots over a
+        // short one, a dark notch at its start at any zoom, and its letter there where there's room
         if (k?.suffix) {
           if (k.short) {
             const pattern = dotsOf(ctx);
@@ -538,8 +560,6 @@ export function PianoRoll() {
               ctx.fill();
             }
           }
-          const room = nw >= 14 && nh >= 8;
-          const cw = room ? Math.min(nw - 2, k.letter.length > 1 ? 15 : 10) : Math.max(2, Math.min(3, nw - 1));
           ctx.fillStyle = 'rgba(8,10,12,0.8)';
           ctx.fillRect(x + 1, y + 1, cw, nh - 2);
           if (room) {
@@ -548,11 +568,12 @@ export function PianoRoll() {
             ctx.fillText(k.letter, x + 1 + cw / 2, y + nh / 2 + 0.5);
             ctx.textAlign = 'start';
           }
-          textX = x + cw + 4;
         }
-        if (nw > 30 + textX - x && nh >= 10) {
-          // dark text on bright notes, light text on dark (soft) ones
-          ctx.fillStyle = isSel || n.v >= 64 ? 'rgba(8,10,12,0.85)' : 'rgba(235,241,255,0.92)';
+        if (named) {
+          // dark text on bright notes, light text on the violets and blues of soft ones (and, a little
+          // further up, over hatching or on a faint note, which dark letters would be lost in)
+          ctx.fillStyle =
+            isSel || n.v >= (outside || ghost ? 64 : 50) ? 'rgba(8,10,12,0.85)' : 'rgba(235,241,255,0.92)';
           ctx.fillText(noteName(n.p, middleC), textX, y + nh / 2 + 0.5);
         }
         ctx.globalAlpha = 1;

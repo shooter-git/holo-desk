@@ -54,7 +54,7 @@ import { type PointerEvent as ReactPointerEvent, useCallback, useEffect, useRef,
 import { addSectionAt, addSectionAtPlayhead, apply, locate, playheadTick, setCycle } from '../app/actions.ts';
 import { store, toast, useApp } from '../app/store.ts';
 import { barsIn, snapTick } from './bars.ts';
-import { alpha, movePlayhead, prepare, roundRect, useFrame, useSize } from './frame.ts';
+import { alpha, movePlayhead, prepare, roundRect, useFontRedraw, useFrame, useSize } from './frame.ts';
 import { isMenuPress, LONG_PRESS_MS, useWheel } from './gesture.ts';
 import {
   barStart,
@@ -244,6 +244,7 @@ export function SongLanes({
       }),
     [view],
   );
+  useFontRedraw(dirty);
   useWheel(box, onWheel);
 
   const startRename = useCallback((marker: string) => {
@@ -321,7 +322,7 @@ export function SongLanes({
       };
       for (const s of list) block(s, view.tickToX(s.from), view.tickToX(s.to), false);
       if (!list.length) {
-        ctx.fillStyle = '#6d7584';
+        ctx.fillStyle = '#868e9d';
         ctx.fillText(
           touchRows
             ? 'No sections yet: tap a bar to start one'
@@ -375,7 +376,7 @@ export function SongLanes({
         ctx.fillText(d.chord.symbol, x + 6, top + row / 2 - 0.5);
       }
       if (!p.chords.length && !edit) {
-        ctx.fillStyle = '#6d7584';
+        ctx.fillStyle = '#868e9d';
         ctx.fillText(
           touchRows ? 'No chords yet: tap a beat to write one' : 'No chords yet: click a beat to write one',
           8,

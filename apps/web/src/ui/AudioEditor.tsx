@@ -30,7 +30,7 @@ import { engine } from '../audio/engine.ts';
 import { audioFiles } from '../audio/files.ts';
 import { gridLines, snapTick, zoomSnap } from './bars.ts';
 import { Knob } from './controls.tsx';
-import { alpha, movePlayhead, prepare, useFrame, useSize } from './frame.ts';
+import { alpha, movePlayhead, prepare, useFontRedraw, useFrame, useSize } from './frame.ts';
 import { capture, edgeScroll, type Gesture, Pinch, screenDpr, useWheel } from './gesture.ts';
 import { drawRuler } from './ruler.ts';
 import { chooseAudioFiles, inputLabel } from './Tracks.tsx';
@@ -107,6 +107,7 @@ export function AudioEditor() {
   }, [project?.id, project?.tempo, project?.meter, project?.files, track?.color, region, size, rulerSize]);
   useEffect(() => audioView.subscribe(() => (dirty.current = true)), []);
   useEffect(() => audioFiles.subscribe(() => (dirty.current = true)), []);
+  useFontRedraw(dirty);
   useEffect(() => () => gesture.current?.abort(), []);
 
   // a region opens: the whole recording in view

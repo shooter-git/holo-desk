@@ -109,7 +109,9 @@ type Family = 'lfo' | 'env' | 'shape' | 'seq';
 const LCD = '#07090b';
 const TEXT = '#dfe6ee';
 const TEXT_2 = '#a9b1be';
-const TEXT_3 = '#6d7584';
+const TEXT_3 = '#868e9d';
+/** A source that's switched off. */
+const TEXT_OFF = '#6d7584';
 const LABEL_FONT = '600 10px Inter Variable, system-ui, sans-serif';
 const SMALL_FONT = '500 9.5px Inter Variable, system-ui, sans-serif';
 const WIDTH = 640;
@@ -441,9 +443,9 @@ function drawOverview(ctx: CanvasRenderingContext2D, L: OverviewLayout, p: Prism
     ctx.stroke();
     ctx.font = LABEL_FONT;
     ctx.textBaseline = 'top';
-    ctx.fillStyle = on ? color : TEXT_3;
+    ctx.fillStyle = on ? color : TEXT_OFF;
     ctx.fillText(`${s + 1}`, t.x + 8, t.y + 7);
-    ctx.fillStyle = on ? TEXT : TEXT_3;
+    ctx.fillStyle = on ? TEXT : TEXT_OFF;
     ctx.font = SMALL_FONT;
     const summary = sourceSummary(p, s, media);
     ctx.fillText(summary.length > 34 ? `${summary.slice(0, 33)}…` : summary, t.x + 22, t.y + 7.5);

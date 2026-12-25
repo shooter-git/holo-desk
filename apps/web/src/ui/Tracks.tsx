@@ -156,7 +156,7 @@ import { barNumberEvery, evenBars, gridLines, type Snap, snapLength, snapMove, s
 import { CommentMark, commentLine, openTrackComments } from './Comments.tsx';
 import { Fader, formatDb, PanKnob } from './controls.tsx';
 import { cycleInk, cycleRgb } from './cycle-colors.ts';
-import { alpha, movePlayhead, prepare, roundRect, useFrame, useSize } from './frame.ts';
+import { alpha, movePlayhead, prepare, roundRect, useFontRedraw, useFrame, useSize } from './frame.ts';
 import {
   capture,
   edgeScroll,
@@ -2152,6 +2152,7 @@ export function TracksArea() {
   const redraw = () => {
     dirty.current = true;
   };
+  useFontRedraw(dirty);
 
   // everything the timeline and ruler read: a change to any of it redraws them. Of the song, that's
   // what's drawn (drawnOf): a fader, a knob or a mute moving redraws nothing here

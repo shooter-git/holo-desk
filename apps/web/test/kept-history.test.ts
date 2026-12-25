@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type History, push, pushOrMergeJob, travel } from '../src/app/history.ts';
 import {
   behind,
+  browserShelf,
   KEEP_SONGS,
   type Keepable,
   Keeper,
@@ -567,6 +568,39 @@ describe('changes not saved yet', () => {
     const song = state.project as Project;
     expect(sameSong(song, asSaved(song, 9))).toBe(true);
     expect(sameSong(song, titled(song, 'Other'))).toBe(false);
+  });
+});
+
+describe("the browser's database", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('is told each write is whole as soon as it’s asked for, so one made as the page goes is kept', async () => {
+    // (as a browser answers: later, and never once the page is gone)
+    let asked: string[] = [];
+    const store = new Proxy({}, { get: (_, what) => () => asked.push(String(what)) && { result: undefined } });
+    const transaction = () => {
+      const tx = { objectStore: () => store, commit: () => asked.push('commit'), oncomplete: () => {} };
+      setTimeout(() => tx.oncomplete());
+      return tx;
+    };
+    const open = () => {
+      const req = { result: { transaction }, onsuccess: () => {} };
+      setTimeout(() => req.onsuccess());
+      return req;
+    };
+    vi.stubGlobal('indexedDB', { open });
+    const shelf = browserShelf() as Shelf;
+    const does = async (what: Promise<unknown>) => {
+      await what;
+      const was = asked;
+      asked = [];
+      return was;
+    };
+    expect(await does(shelf.keepUnsaved({ project: 'prj_a' } as Unsaved))).toEqual(['put', 'commit']);
+    expect(await does(shelf.put({ project: 'prj_a' } as Kept))).toEqual(['delete', 'put', 'commit']);
+    expect(await does(shelf.dropUnsaved('prj_a'))).toEqual(['delete', 'commit']);
+    expect(await does(shelf.delete('prj_a'))).toEqual(['delete', 'commit']);
+    expect(await does(shelf.unsaved('prj_a'))).toEqual(['get']);
   });
 });
 

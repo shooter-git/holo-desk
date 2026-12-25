@@ -335,7 +335,7 @@ export function WarmthSlot({ id, kind, channel }: { id: string; kind: 'track' | 
     const [l, r] = engine.meterInto(id, reading.current);
     const g = glowOf(Math.max(l, r), channel.volume, warmth.drive);
     el.style.opacity = (0.15 + 0.85 * g).toFixed(2);
-    return true;
+    return g > 0;
   });
   if (!warmth && kind !== 'master') return null;
   const pick = (p: WarmthPlace) =>

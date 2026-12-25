@@ -726,6 +726,8 @@ export function App() {
   const workspace = useRef<HTMLDivElement>(null);
   const overlays = layout === 'tablet';
   const masterRail = useMasterRail();
+  // the control bar has undo and redo of its own: the styles put the editors' away while it's on screen
+  const barUndo = useShow('barUndo');
   // the editor on its own (F): the tracks aren't drawn while it has their room (a phone's tabs leave
   // them out the same way, and they come back scrolled where they were)
   const full = useApp((s) => editorFills(layout, s.editor, s.editorFull));
@@ -786,7 +788,7 @@ export function App() {
       {isPhone(layout) ? (
         <PhoneLayout layout={layout} inert={inert} />
       ) : (
-        <div className="app" inert={inert}>
+        <div className={`app${barUndo ? ' bar-undo' : ''}`} inert={inert}>
           <ControlBar />
           <div className="app-body">
             <Banners />

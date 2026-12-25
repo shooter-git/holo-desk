@@ -2240,9 +2240,11 @@ a.btn {
 
 /* an editor's own undo and redo stand in for the control bar's: while that has its pair on screen
    (wider than the 860 px where it gives it up, and not switched off in View) the editor's is put
-   away, so the studio shows one pair, never two and never none */
+   away, so the studio shows one pair, never two and never none. (A class of the studio's, not a
+   :has() on it: with one, every new figure in the position display had the whole studio's styles
+   looked at again while a song played) */
 @media (min-width: 861px) {
-  .app:not(.phone):has(> .control-bar .cb-undo) .pane-undo {
+  .app.bar-undo:not(.phone) .pane-undo {
     display: none;
   }
 }

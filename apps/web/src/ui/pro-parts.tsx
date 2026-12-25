@@ -151,7 +151,8 @@ export function GrLeds({ target, label = 'Gain reduction' }: { target: string; l
         led.className = GR_STEPS.length - i <= lit ? 'on' : '';
       });
     }
-    return true;
+    // (a trace of reduction lights nothing: it doesn't keep the studio drawing)
+    return gr > 0.01 || lit > 0;
   });
   return (
     <div className="gr-leds" role="img" aria-label={label}>
@@ -198,7 +199,7 @@ export function LedLadder({ target, label }: { target: string; label: string }) 
         });
       });
     }
-    return true;
+    return s.l > 0 || s.r > 0;
   });
   return (
     <div className="led-ladder" ref={box} role="img" aria-label={`${label} level`}>

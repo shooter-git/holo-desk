@@ -9,7 +9,8 @@ import config from '../vite.config.ts';
 // A module that did more as it loaded, one that put an instrument in another module's table, say, would
 // be left out just the same, without a word, and only from the built studio. So none may:
 //   - no import for its effect alone (`import './x.ts'`);
-//   - no statement of a module's own that calls what another module gives it, or writes to it.
+//   - no statement of a module's own that calls what another module gives it, or writes to it;
+//   - nor one that does either to what every module shares (globalThis.x = 1, registerProcessor(…)).
 // What a constant is worth may be worked out with another module's functions, as long as nothing in the
 // other module is changed by it.
 
@@ -36,10 +37,13 @@ function rootName(node: unknown): string {
 /** Ways to change a list, a map or an object it's given. */
 const CHANGES = /^(push|unshift|splice|pop|shift|sort|reverse|fill|copyWithin|set|add|delete|clear)$/;
 
+/** What every module shares, reached without an import. */
+const SHARED = ['globalThis', 'self', 'window', 'process', 'registerProcessor', 'addEventListener', 'postMessage'];
+
 /** What a module does to others as it loads, each in a few words of its own. */
 function doesToOthers(code: string): string[] {
   const { body } = parseAst(code, { lang: 'ts' }) as unknown as { body: Node[] };
-  const theirs = new Set<string>();
+  const theirs = new Set(SHARED);
   const found: string[] = [];
   const say = (n: Node) => found.push(code.slice(n.start, n.end).replace(/\s+/g, ' ').slice(0, 80));
   for (const s of body) {
@@ -105,6 +109,9 @@ describe("what the engine's and the session's modules do as they load", () => {
       `${given}if (gain) put('bell', 1);`,
       `${given}export const size = TABLE.push(1);`,
       `${given}class Bell { static { put('bell', Bell); } }`,
+      `globalThis.bell = 1;`,
+      `registerProcessor('bell', class {});`,
+      `self.addEventListener('message', () => {});`,
     ])
       expect(doesToOthers(bad), bad).toHaveLength(1);
     for (const fine of [

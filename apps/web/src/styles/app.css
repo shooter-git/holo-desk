@@ -13,7 +13,9 @@
   --hi: rgba(255, 255, 255, 0.045);
   --text: #e4e8ef;
   --text-2: #a9b1be;
-  --text-3: #6d7584;
+  --text-3: #868e9d;
+  /* what's off, and dots and circles that aren't read: dimmer than any word that is */
+  --text-off: #6d7584;
   --accent: #5cb8ff;
   --accent-2: #2f8fe0;
   --accent-rgb: 92 184 255;
@@ -165,6 +167,33 @@ kbd {
 
 ::selection {
   background: var(--accent-2);
+}
+
+::placeholder {
+  color: var(--text-3);
+  opacity: 1;
+}
+
+/* whatever is off (switched off, bypassed, inactive, disabled) is dimmer than what's on, all of it: its
+   words, its marks and its hints */
+:disabled,
+.track-row.inactive,
+.strip.inactive,
+.stack-tab.inactive,
+.slot.filled.bypass,
+.fm6-op.off,
+.prism-source.off,
+.warmth-body.off {
+  --text-3: var(--text-off);
+}
+
+/* what's lit (a selected track, the open song, the instrument in use) is lighter behind its words, so
+   its dimmest ones are a step lighter too */
+.track-row.selected:not(.inactive),
+.strip.selected:not(.inactive) .label,
+.list-item.active,
+.song-open {
+  --text-3: var(--text-2);
 }
 
 :focus-visible {
@@ -894,7 +923,7 @@ a.btn {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--text-3);
+  background: var(--text-off);
   flex: none;
 }
 .status-dot.ok {
@@ -958,7 +987,7 @@ a.btn {
 
 .wordmark .lo {
   margin-right: -0.1em;
-  color: var(--text-3);
+  color: var(--text-off);
 }
 
 .wordmark .br {
@@ -2942,7 +2971,7 @@ a.btn {
   color: #9fd8ff;
 }
 .slot-edit.freeze.stale {
-  color: var(--text-3);
+  color: var(--text-off);
 }
 .slot-edit.freeze.freezing svg {
   animation: freezing 1.2s ease-in-out infinite;
@@ -7013,7 +7042,7 @@ html[data-layout="phone-landscape"] .tray {
   width: 16px;
   height: 16px;
   margin: 0;
-  border: 1.5px solid var(--text-3);
+  border: 1.5px solid var(--text-off);
   border-radius: 50%;
   background: var(--bg-1);
   appearance: none;
@@ -10211,7 +10240,7 @@ html[data-layout^="phone"] .view-item kbd {
   flex: none;
   width: 14px;
   height: 14px;
-  border: 1.5px solid var(--text-3);
+  border: 1.5px solid var(--text-off);
   border-radius: 50%;
 }
 
@@ -10277,7 +10306,7 @@ html[data-layout^="phone"] .view-item kbd {
 
 /* Capture, beside Record: dim until something has been played that it can keep, then lit */
 .transport .btn.capture {
-  color: var(--text-3);
+  color: var(--text-off);
 }
 
 .transport .btn.capture.ready {
@@ -10765,7 +10794,7 @@ html[data-layout^="phone"] .view-item kbd {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--text-3);
+  background: var(--text-off);
 }
 
 .stems-list .stem-file {

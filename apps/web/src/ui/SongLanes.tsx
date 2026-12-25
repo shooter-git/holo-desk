@@ -321,7 +321,7 @@ export function SongLanes({
       };
       for (const s of list) block(s, view.tickToX(s.from), view.tickToX(s.to), false);
       if (!list.length) {
-        ctx.fillStyle = '#6d7584';
+        ctx.fillStyle = '#868e9d';
         ctx.fillText(
           touchRows
             ? 'No sections yet: tap a bar to start one'
@@ -375,7 +375,7 @@ export function SongLanes({
         ctx.fillText(d.chord.symbol, x + 6, top + row / 2 - 0.5);
       }
       if (!p.chords.length && !edit) {
-        ctx.fillStyle = '#6d7584';
+        ctx.fillStyle = '#868e9d';
         ctx.fillText(
           touchRows ? 'No chords yet: tap a beat to write one' : 'No chords yet: click a beat to write one',
           8,

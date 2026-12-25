@@ -650,7 +650,7 @@ export class Packs {
   /**
    * An instrument's files' headers read ahead of its answer, a little at a time: a large one has thousands,
    * seconds of them on a slow disk, and the server answers whatever's waiting in between. Should the packs
-   * be read again meanwhile, the answer reads them itself (quickly: the disk has just been asked for them).
+   * be read again meanwhile, what was read here isn't theirs: the answer reads the headers itself, at once.
    */
   async prepareHeld(packId: string, name: string): Promise<void> {
     const loaded = this.packs.get(packId);

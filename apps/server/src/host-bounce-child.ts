@@ -20,6 +20,7 @@ import { dirname, join } from 'node:path';
 import { freezeCopy, type StemsBy, stemSongs, trimSilence } from '@holo/agent/edits';
 import { encodeWav, type RenderCosts, type RenderSplit, renderSession } from '@holo/engine';
 import { dataFolderSource, renderThreads, renderWorkersFor } from '@holo/engine/node';
+import { flushCompiled } from '@holo/host/node-flags';
 import { ZipWriter } from '@holo/music';
 import { encodeFlacParts, type FlacTags } from '@holo/music/flac-encode';
 import type { Project } from '@holo/session';
@@ -251,3 +252,6 @@ process.on('message', (raw) => {
 });
 
 process.on('disconnect', () => process.exit(0));
+
+// (ended with a signal once it's done: what it compiled is kept now)
+flushCompiled();

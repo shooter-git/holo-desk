@@ -565,7 +565,8 @@ slower, never another file, never stuck.
 One bounce at a time, each in a process of its own at the lowest priority, forked when its turn
 comes and gone when it ends: a long render never holds up the server, a small host is slow at it
 and nothing worse, and on Linux the system stops that process, not the server, should memory run
-out. A few may wait their turn. `/api/health` says the host is busy while one waits or runs, so an
+out. What Node compiles of it is kept in the data folder (`.compiled`, as the agent's measuring
+processes' is), so the next starts sooner. A few may wait their turn. `/api/health` says the host is busy while one waits or runs, so an
 update waits for it. When the host can't take a bounce (one from before it made any, too many
 waiting, started again meanwhile), the device makes it as it always has. A bounce the host tried
 and couldn't make (a pack that isn't installed, out of memory) is said to have failed, with why.

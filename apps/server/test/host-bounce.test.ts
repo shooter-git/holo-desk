@@ -579,6 +579,8 @@ describe('a bounce asked of the host', () => {
       expect(stretch.equals(await studio(edited, BAR, BAR * 3))).toBe(true);
       expect(stretch.equals(await studio(song, BAR, BAR * 3))).toBe(false);
       expect((await app.inject({ method: 'GET', url: '/api/health' })).json().busy).toBe(false);
+      // the first one's process kept what it compiled, for those after it to start from: the same files, as checked
+      expect(readdirSync(join(dataDir, '.compiled'), { recursive: true }).length).toBeGreaterThan(50);
 
       // on a computer with cores to spare both were rendered on threads (the same files, as checked):
       // what the song's strips cost is kept, away from its bounces, and the second went by it

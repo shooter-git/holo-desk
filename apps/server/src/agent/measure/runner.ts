@@ -15,7 +15,7 @@
 import { fork } from 'node:child_process';
 import { setPriority } from 'node:os';
 import { join } from 'node:path';
-import { loaderFlags } from '@holo/host/node-flags';
+import { compiledEnv, loaderFlags } from '@holo/host/node-flags';
 import type { ChildInput, MeasureResult } from './tasks.ts';
 
 export type Lane = 'files' | 'render';
@@ -46,6 +46,8 @@ export interface RunnerOptions {
   orphanMs?: number;
   /** How many results are kept. */
   cacheSize?: number;
+  /** The data folder, where its children keep what they compile, so the next starts sooner (none: they don't). */
+  dataDir?: string;
   /** Makes a child (a test's stand-in; a fork of child.ts otherwise). */
   spawn?: () => ChildLike;
 }
@@ -101,10 +103,11 @@ interface LaneState {
 
 const CHILD = join(import.meta.dirname, 'child.ts');
 
-const forkChild = (): ChildLike =>
+const forkChild = (dataDir?: string): ChildLike =>
   fork(CHILD, [], {
     // an installed copy's loader (finds HO[LO]'s packages without links): nothing elsewhere
     execArgv: [...loaderFlags(), '--disable-warning=ExperimentalWarning'],
+    env: { ...process.env, ...(dataDir ? compiledEnv(dataDir) : {}) },
     stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
   });
 
@@ -136,7 +139,7 @@ export class MeasureRunner {
     this.idleMs = o.idleMs ?? 60_000;
     this.orphanMs = o.orphanMs ?? 15 * 60_000;
     this.cacheSize = o.cacheSize ?? 32;
-    this.spawn = o.spawn ?? forkChild;
+    this.spawn = o.spawn ?? (() => forkChild(o.dataDir));
   }
 
   /** An estimate (s) for a song's render, as its last renders went. */

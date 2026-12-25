@@ -50,7 +50,7 @@ export interface MeasureRoutesOptions extends RunnerOptions {
 /** `POST …/measure` and `GET …/measure/:task`. */
 export default function measureRoutes(kit: JobRouteKit, options: MeasureRoutesOptions = {}): void {
   const { app, J, forJob, jobs, live, store, dataDir, attachments } = kit;
-  const runner = options.runner ?? new MeasureRunner(options);
+  const runner = options.runner ?? new MeasureRunner({ dataDir, ...options });
   jobs.onJobEnd((job) => runner.jobEnded(job.view.id, job.view.state === 'cancelled' || job.view.state === 'failed'));
   kit.onClose(() => runner.close());
 

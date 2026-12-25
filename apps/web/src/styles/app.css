@@ -752,7 +752,9 @@ a.btn {
   cursor: default;
 }
 
+/* (no gap of a button's own: its value and caption are on the same lines as the cells' beside it) */
 .lcd > .cell {
+  gap: 0;
   cursor: pointer;
 }
 
@@ -810,6 +812,16 @@ a.btn {
   width: 9ch;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* the bar's smaller values (the time, the signature, the key) are as tall as the position's and the
+   tempo's, so every value and every caption across the display is on one line */
+.control-bar .lcd .value.small {
+  line-height: 17px;
+}
+
+.control-bar .lcd .value.time {
+  height: 17px;
 }
 
 /* a field that keeps its width as it changes: the widest it can say lies under it, unseen */

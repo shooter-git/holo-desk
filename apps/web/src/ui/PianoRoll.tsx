@@ -73,7 +73,17 @@ import { engine } from '../audio/engine.ts';
 import { midi } from '../audio/midi.ts';
 import { barAt, barsIn, gridLines, snapTick, zoomSnap } from './bars.ts';
 import { cycleRgb } from './cycle-colors.ts';
-import { alpha, movePlayhead, prepare, roundRect, useFrame, useMedia, useSize, velocityColor } from './frame.ts';
+import {
+  alpha,
+  movePlayhead,
+  prepare,
+  roundRect,
+  useFontRedraw,
+  useFrame,
+  useMedia,
+  useSize,
+  velocityColor,
+} from './frame.ts';
 import {
   capture,
   edgeScroll,
@@ -343,6 +353,7 @@ export function PianoRoll() {
   ]);
 
   useEffect(() => rollView.subscribe(() => (dirty.current = true)), []);
+  useFontRedraw(dirty);
   useEffect(() => () => gesture.current?.abort(), []);
   // a rotation resets the lane to the layout's height
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs on a layout change, which it doesn't read

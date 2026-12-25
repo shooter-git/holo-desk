@@ -54,7 +54,7 @@ import { type PointerEvent as ReactPointerEvent, useCallback, useEffect, useRef,
 import { addSectionAt, addSectionAtPlayhead, apply, locate, playheadTick, setCycle } from '../app/actions.ts';
 import { store, toast, useApp } from '../app/store.ts';
 import { barsIn, snapTick } from './bars.ts';
-import { alpha, movePlayhead, prepare, roundRect, useFrame, useSize } from './frame.ts';
+import { alpha, movePlayhead, prepare, roundRect, useFontRedraw, useFrame, useSize } from './frame.ts';
 import { isMenuPress, LONG_PRESS_MS, useWheel } from './gesture.ts';
 import {
   barStart,
@@ -244,6 +244,7 @@ export function SongLanes({
       }),
     [view],
   );
+  useFontRedraw(dirty);
   useWheel(box, onWheel);
 
   const startRename = useCallback((marker: string) => {

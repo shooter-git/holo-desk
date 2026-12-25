@@ -156,6 +156,50 @@ export function useFrame(fn: Frame): void {
   }, [pause]);
 }
 
+/** The typeface the panes' canvases write in, as document.fonts asks for it. */
+const CANVAS_FONT = '600 11px "Inter Variable"';
+
+/**
+ * Call `then` once the canvases' typeface has come, if it's still on its way; what this returns stops
+ * waiting for it. Where it's there already, or never comes, `then` isn't called.
+ */
+export function onFontCome(fonts: FontFaceSet | undefined, then: () => void): (() => void) | undefined {
+  if (!fonts?.load || fonts.check(CANVAS_FONT)) return;
+  let waiting = true;
+  fonts.load(CANVAS_FONT).then(
+    () => {
+      if (waiting) then();
+    },
+    () => {},
+  );
+  return () => {
+    waiting = false;
+  };
+}
+
+/**
+ * Have a pane drawn once more as its typeface comes. The page's own words change to a font when it
+ * loads; a canvas keeps what it was drawn with, which on a first visit was the browser's fallback,
+ * till something else redrew it. `dirty` is the pane's own mark for its next frame to draw it.
+ */
+export function useFontRedraw(dirty: RefObject<boolean>): void {
+  useEffect(() => {
+    let stop: (() => void) | undefined;
+    // (asked in the frame of its first drawing: on a repeat visit the typeface, kept by the browser,
+    // comes between the pane's coming and that, and it needn't be drawn twice)
+    const first = requestAnimationFrame(() => {
+      stop = onFontCome(document.fonts, () => {
+        dirty.current = true;
+        wake();
+      });
+    });
+    return () => {
+      cancelAnimationFrame(first);
+      stop?.();
+    };
+  }, [dirty]);
+}
+
 export interface Size {
   w: number;
   h: number;

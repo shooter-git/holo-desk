@@ -466,7 +466,11 @@ pins this HO[LO]'s engine with the packs its songs play (an installed copy's or 
 so after `holo host update` it moves the project to the new release; a checkout's: as its last commit has
 it, work in progress never going into a pin, or another commit or tag with `--ref`), rebuilds every song
 with it and says how far each one moved. When the engine is the same and only the packs its songs play changed, it pins those
-and builds what changed, nothing more:
+and builds what changed, nothing more.
+
+To say how far a song moved, it needs the song as the old engine made it. That's its last build, when
+nothing the song is made of has changed since; the rest are rendered once more by the old engine. Both
+steps render several songs at once (see [below](#several-songs-at-once)):
 
 ```
 How far each song moved:
@@ -475,3 +479,18 @@ How far each song moved:
 ```
 
 Commit `holo.creation.json` and `music/holo/` together.
+
+### Several songs at once
+
+`holo build` (`npm run music`) and `holo update-engine` render several songs side by side, each in a process
+of its own. The files are the same to the byte as one after another.
+
+- **How many** suits the computer: one for each core but one, twelve at most, and one for each 3 GB of
+  free memory (a big orchestral song needs about that). `--jobs N` says how many instead; `--jobs 1` is one
+  after another, on a computer with little memory to spare.
+- They give way to everything else on the computer, so a studio playing on it goes first.
+- If the computer runs out of memory and stops one, that song is built again by itself at the end.
+- When a song can't be built, no more are begun. Those under way finish and are kept, and the build says
+  which song it was and why.
+
+An engine pinned before this builds one song after another, until `holo update-engine` moves it.

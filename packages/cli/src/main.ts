@@ -575,8 +575,9 @@ Experiences (a new project whose music is made here and built by the project its
   holo init --public [DIR] [--name N] [--title T] [--sessions S] [--out music/build] [--format wav|wav24|flac24]
                                       its music kept in the project's own repository: its holo.creation.json,
                                       music/sessions, music/holo (the engine) and npm run music
-  holo build [PIECE…] [--force] [--any-node]
-                                      build the project's songs with its own pinned engine
+  holo build [PIECE…] [--force] [--jobs N] [--any-node]
+                                      build the project's songs with its own pinned engine, several at once
+                                      (as many as suit this computer, or N)
   holo experience check|log|push|pull|restore|rename|remove|clone|private
                                       a private project's music and its history (holo experience help)
   holo new "Title" --for EXPERIENCE [--piece P] [--id ID]
@@ -584,11 +585,11 @@ Experiences (a new project whose music is made here and built by the project its
   holo send --to EXPERIENCE [--piece P] [--id ID] [--force]
                                       the open song into an experience (it belongs to it from then on); the
                                       packs it plays are pinned there, those no song plays let go
-  holo update-engine [DIR] [--ref REF | --for-studio URL] [--older]
+  holo update-engine [DIR] [--ref REF | --for-studio URL] [--older] [--jobs N]
                                       pin this HO[LO]'s engine (in a checkout, as commit REF has it; or the
                                       one the studio at URL plays) and the packs the songs play, rebuild
-                                      every song, say how far each moved; --older to go back to an older
-                                      engine on purpose
+                                      every song, several at once (or N), say how far each moved; --older
+                                      to go back to an older engine on purpose
 
 ${TOOL_HELP}
 
@@ -1914,7 +1915,7 @@ async function main(): Promise<void> {
 
     case 'init':
     case 'update-engine': {
-      const { init, updateEngine } = await import('./experience.ts');
+      const { init, stopUpdating, updateEngine } = await import('./experience.ts');
       const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
       const dir = words[0] ?? '.';
       let ref = flag('ref');
@@ -1928,14 +1929,19 @@ async function main(): Promise<void> {
         console.log(`Pinning the engine HO[LO] ${at.version} plays at ${studioUrl} (${at.label}).`);
         ref = at.ref ?? undefined;
       }
-      if (command === 'update-engine')
+      if (command === 'update-engine') {
+        const { jobsAsked } = await import('@holo/music');
+        const jobs = jobsAsked(has('jobs') ? (flag('jobs') ?? true) : undefined);
+        // (its renders stop with it)
+        const { stopOnSignal } = await import('./stop-on-signal.ts');
+        stopOnSignal(stopUpdating);
         await updateEngine(
           repo,
           dir,
-          { ...(ref ? { ref } : {}), ...(has('older') ? { older: true } : {}) },
+          { ...(ref ? { ref } : {}), ...(has('older') ? { older: true } : {}), ...(jobs ? { jobs } : {}) },
           console.log,
         );
-      else {
+      } else {
         const opts: Record<string, string | boolean> = {};
         for (const k of ['name', 'title', 'sessions', 'out', 'format', 'remote', 'author'] as const) {
           const v = flag(k);
@@ -1964,6 +1970,7 @@ async function main(): Promise<void> {
       const args = [join(root, m.engine.file), 'build', ...words, '--root', root];
       if (has('force')) args.push('--force');
       if (has('any-node')) args.push('--any-node');
+      if (has('jobs')) args.push(`--jobs=${flag('jobs') ?? ''}`);
       const { execFileSync } = await import('node:child_process');
       try {
         execFileSync(process.execPath, args, { stdio: 'inherit' });

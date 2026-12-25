@@ -1,12 +1,12 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileSha } from '@holo/agent/creation-files';
 import { withTempoAt } from '@holo/agent/edits';
 import { encodeWav } from '@holo/engine';
-import { readManifest, ZipWriter } from '@holo/music';
+import { type PackManifest, readManifest, ZipWriter } from '@holo/music';
 import { newProject, newRegion, newTrack, PPQ, type Project } from '@holo/session';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { init } from '../src/experience.ts';
@@ -300,6 +300,41 @@ describe("the runner's send into a private experience", () => {
       { base, creationsDir: creations, log: () => undefined },
     );
     expect(idle).toMatchObject({ type: 'music-done', sha: again.sha, commit: null });
+  }, 60_000);
+
+  it('leaves the pack files a project has already as they are, so no other song looks changed', async () => {
+    const dir = await experience('sandbar');
+    const id = readManifest(dir).id ?? null;
+    const pack = join(dir, '.holo/packs/mine-kit');
+    const send = async (project: string, piece: string, instrument: string) => {
+      const p = song(project, 'sandbar', piece);
+      (p.tracks[0] as { instrument: unknown }).instrument = { type: 'sampler', pack: 'mine-kit', name: instrument };
+      packFiles.set(project, ownPackZip('mine-kit', 'My Kit', instrument));
+      const done = await musicSend(job({ id: `snd_${project}`, project, piece, creation: 'sandbar', creationId: id }), {
+        base,
+        creationsDir: creations,
+        log: () => undefined,
+      });
+      expect(done.type).toBe('music-done');
+    };
+    const names = () =>
+      (JSON.parse(readFileSync(join(pack, 'holo-pack.json'), 'utf8')) as PackManifest).instruments.map((i) => i.name);
+    await send('prj_30', 'theme', 'kick');
+    await send('prj_31', 'storm', 'snare');
+    expect(names()).toEqual(['kick', 'snare']);
+    // long ago, so a file written again shows
+    const then = new Date('2026-01-02T03:04:05Z');
+    const files = ['holo-pack.json', 'files/kick.wav', 'files/snare.wav'].map((f) => join(pack, f));
+    for (const f of files) utimesSync(f, then, then);
+    // another song of the first's instrument: nothing new to carry
+    await send('prj_32', 'calm', 'kick');
+    expect(names()).toEqual(['kick', 'snare']);
+    for (const f of files) expect(statSync(f).mtime, f).toEqual(then);
+    // a file that isn't as it was sent is put right
+    writeFileSync(files[1] as string, 'cut short');
+    await send('prj_33', 'dawn', 'kick');
+    expect(readFileSync(files[1] as string)).toEqual(Buffer.from(take));
+    expect(statSync(files[2] as string).mtime).toEqual(then);
   }, 60_000);
 });
 

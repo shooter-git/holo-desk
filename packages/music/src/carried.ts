@@ -7,8 +7,16 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, normalize, sep } from 'node:path';
+import type { Project } from '@holo/session';
 import { PRIVATE_DIR } from './manifest.ts';
-import type { PackManifest, PinnedPack } from './packs.ts';
+import {
+  type PackManifest,
+  type PinnedPack,
+  packPaths,
+  songImpulseFiles,
+  songInstruments,
+  songPacks,
+} from './packs.ts';
 
 /** Where a private project keeps the packs of your own its songs play. */
 export const OWN_PACKS = `${PRIVATE_DIR}/packs`;
@@ -41,11 +49,44 @@ export function carriedPacks(dir: string): PinnedPack[] {
   return out;
 }
 
+/** A file's part of a fingerprint: its size and time (a carried file is written only when it changes). */
+const stamp = (file: string | null): string[] => {
+  const st = file ? statSync(file, { throwIfNoEntry: false }) : undefined;
+  return st ? [String(st.size), String(Math.round(st.mtimeMs))] : ['missing'];
+};
+
 /**
- * What the carried packs a song plays are made of, for its build's fingerprint: each map's bytes, and
- * each file it names by size and time (a carried file changes only when it's carried again).
+ * What a song plays of the carried packs, for its build's fingerprint: the maps of the instruments and
+ * spaces it plays, and each file they name by its size and time. What only other songs play of a pack
+ * isn't in it: carrying more of the pack for them leaves this song's build as it is.
  */
-export function carriedPrint(packs: readonly PinnedPack[], ids: ReadonlySet<string>): string {
+export function carriedPrint(packs: readonly PinnedPack[], project: Project): string {
+  const own = new Map(packs.filter((p) => p.carried).map((p) => [p.id, p]));
+  const parts: string[] = [];
+  const part = (pack: PinnedPack, what: string, name: string, map: Pick<PackManifest, 'instruments' | 'impulses'>) => {
+    parts.push(pack.id, what, name, JSON.stringify(map));
+    for (const path of packPaths(map)) parts.push(path, ...stamp(carriedFile(pack, path)));
+  };
+  const byName = (a: { pack: string; name: string }, b: { pack: string; name: string }) =>
+    a.pack.localeCompare(b.pack) || a.name.localeCompare(b.name);
+  for (const { pack: id, name } of songInstruments(project).sort(byName)) {
+    const pack = own.get(id);
+    if (pack) part(pack, 'instrument', name, { instruments: pack.instruments.filter((i) => i.name === name) });
+  }
+  for (const { pack: id, name } of songImpulseFiles(project).sort(byName)) {
+    const pack = own.get(id);
+    if (pack)
+      part(pack, 'space', name, { instruments: [], impulses: (pack.impulses ?? []).filter((r) => r.name === name) });
+  }
+  return parts.join('\0');
+}
+
+/**
+ * The same, as engines up to 0.35 made it: each pack a song plays whole, whatever the song plays of it.
+ * Only for telling whether a build one of those made is still the song's (`isAsBuilt`).
+ */
+export function carriedPrintWhole(packs: readonly PinnedPack[], project: Project): string {
+  const ids = new Set(songPacks(project));
   const parts: string[] = [];
   for (const p of packs) {
     if (!p.carried || !ids.has(p.id)) continue;

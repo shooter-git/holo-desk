@@ -18,6 +18,7 @@ export * from './packs.ts';
 export * from './playable.ts';
 export * from './readme.ts';
 export * from './sevenzip.ts';
+export * from './side-by-side.ts';
 export * from './source.ts';
 export * from './stems.ts';
 export * from './sync.ts';

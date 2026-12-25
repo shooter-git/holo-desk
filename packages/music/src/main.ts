@@ -3,12 +3,15 @@
  * (`node music/holo/holo-music.mjs build`, or `npm run music`) to make its songs without HO[LO] Desk,
  * exactly as the studio renders them. `help` lists the commands.
  */
+import { fork } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseProject } from '@holo/session';
 import {
   BUILD_READS,
   buildMusic,
+  buildSong,
   checkNode,
   type Experience,
   encodeSong,
@@ -16,7 +19,9 @@ import {
   listSongs,
   openExperience,
   privateLeak,
+  readState,
   renderSong,
+  type SongBuild,
   writeAtomic,
 } from './build.ts';
 import { decodeBuilt, describeDistance, distance } from './compare.ts';
@@ -25,6 +30,7 @@ import { engineLabel } from './identity.ts';
 import { type NeededFile, packPaths, songFiles } from './packs.ts';
 import { PINNED } from './pinned.ts';
 import { wontPlay } from './playable.ts';
+import { giveWay, jobsAsked, Stopped } from './side-by-side.ts';
 import { audioFolder } from './source.ts';
 
 const argv = process.argv.slice(2);
@@ -56,7 +62,9 @@ const endProgress = () => progress && process.stderr.write(`\r${' '.repeat(47)}\
 
 const HELP = `holo-music: an experience's music, built with a pinned copy of HO[LO]'s engine${PINNED ? ` (${engineLabel(PINNED)})` : ''}
 
-  build [PIECE…] [--force]       build the songs whose files changed (all of them with --force)
+  build [PIECE…] [--force] [--jobs N]
+                                 build the songs whose files changed (all of them with --force), several at
+                                 once: as many as suit this computer, or N (1: one after another)
   render PIECE [--sessions DIR] [--out FILE.wav]
                                  one song to a file, wherever you like (the studio's "Hear it as…" runs this):
                                  a WAV, or with "flac24" a FLAC when FILE ends .flac
@@ -91,6 +99,50 @@ function open(): { exp: Experience; fetch: FetchOptions } {
   };
 }
 
+/** What a song's process says to the build that started it. */
+type SongSays =
+  | { type: 'log' | 'warn'; line: string }
+  | { type: 'done'; built: SongBuild }
+  | { type: 'failed'; error: string };
+
+/** The processes building a song now. */
+const building = new Set<ReturnType<typeof fork>>();
+process.on('exit', () => {
+  for (const child of building) child.kill();
+});
+
+/** One song of a build, in a process of its own: this file again, told which song (`build-song`). */
+function buildApart(
+  root: string,
+  piece: string,
+  commit: string | null,
+  log: (line: string) => void,
+): Promise<SongBuild> {
+  const from = flag('from');
+  const child = fork(
+    fileURLToPath(import.meta.url),
+    ['build-song', piece, '--root', root, ...(commit ? ['--commit', commit] : []), ...(from ? ['--from', from] : [])],
+    { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] },
+  );
+  building.add(child);
+  return new Promise((built, failed) => {
+    let said: SongSays | null = null;
+    child.on('message', (msg: SongSays) => {
+      if (msg.type === 'log') log(msg.line);
+      else if (msg.type === 'warn') warn(msg.line);
+      else said = msg;
+    });
+    child.on('error', failed);
+    child.on('close', (code, signal) => {
+      building.delete(child);
+      if (said?.type === 'done') built(said.built);
+      else if (said?.type === 'failed') failed(new Error(said.error));
+      else if (signal) failed(new Stopped(`${piece}: its build was stopped (${signal})`));
+      else failed(new Error(`${piece}: its build ended with ${code}`));
+    });
+  });
+}
+
 async function main(): Promise<void> {
   switch (command) {
     case 'help':
@@ -114,15 +166,21 @@ async function main(): Promise<void> {
     case 'build': {
       const { exp, fetch } = open();
       checkNode(exp, has('any-node'), warn);
+      const jobs = jobsAsked(flags.get('jobs'));
+      const log = (line: string) => {
+        endProgress();
+        say(line);
+      };
       const report = await buildMusic(exp, {
         only: words,
         force: has('force'),
         fetch,
-        log: (line) => {
-          endProgress();
-          say(line);
-        },
+        log,
         ...(progress ? { progress } : {}),
+        apart: {
+          ...(jobs ? { jobs } : {}),
+          build: (piece, commit) => buildApart(exp.root, piece, commit, log),
+        },
       });
       endProgress();
       const here = relative(process.cwd(), exp.out);
@@ -137,6 +195,36 @@ async function main(): Promise<void> {
           ? `Built ${report.built.length} song${report.built.length === 1 ? '' : 's'} into ${where}${report.fresh.length ? `; ${report.fresh.length} already up to date` : ''}.`
           : `Nothing to build: ${report.fresh.length} song${report.fresh.length === 1 ? ' is' : 's are'} up to date in ${where}.`,
       );
+      return;
+    }
+
+    // one song of a build under way: `build` starts one for each, several at once
+    case 'build-song': {
+      const piece = words[0];
+      if (!process.send || !piece) throw new Error('build starts this for each song: run build');
+      const tell = (msg: SongSays) => new Promise<void>((sent) => process.send?.(msg, () => sent()));
+      giveWay();
+      // (the build that started it is gone: nobody keeps what this makes)
+      const parent = process.ppid;
+      const orphaned = () => process.exit(1);
+      process.once('disconnect', orphaned);
+      try {
+        const { exp, fetch } = open();
+        const song = listSongs(exp).find((s) => s.piece === piece);
+        if (!song) throw new Error(`No song ${piece} in ${relative(exp.root, exp.sessions) || '.'}`);
+        const built = await buildSong(exp, song, readState(exp.state).songs[piece], flag('commit') ?? null, {
+          fetch: { ...fetch, log: (line) => void tell({ type: 'warn', line: `  ${line}` }) },
+          log: (line) => void tell({ type: 'log', line }),
+          progress: () => {
+            if (process.ppid !== parent) process.exit(1);
+          },
+        });
+        await tell({ type: 'done', built });
+      } catch (err) {
+        await tell({ type: 'failed', error: err instanceof Error ? err.message : String(err) });
+      }
+      process.off('disconnect', orphaned);
+      process.disconnect();
       return;
     }
 

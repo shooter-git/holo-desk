@@ -182,7 +182,15 @@ export function useSize(ref: RefObject<HTMLElement | null>): Size {
     observer.current.observe(el);
     measure();
   });
-  useEffect(() => () => observer.current?.disconnect(), []);
+  // (and forgets what it observed: in development React unmounts and mounts everything once more, and
+  // the second time has to observe it again)
+  useEffect(
+    () => () => {
+      observer.current?.disconnect();
+      observed.current = null;
+    },
+    [],
+  );
   return size;
 }
 

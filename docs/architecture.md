@@ -694,7 +694,8 @@ song and what its steps changed. The last 20 songs' histories are kept.
 So are the song's changes the host doesn't have yet: until they're saved (the studio saves a moment
 after an edit, and can't while the host is out of reach or the song was changed somewhere else), the
 song as it is, its history and the revision they were made on, with the song as it was at that
-revision, are kept on the device a tenth of a second after each change, and when the page is hidden. A browser drops what a page writes as it goes,
+revision, are kept on the device a tenth of a second after each change (within a second while a
+control is held), and when the page is hidden. A browser drops what a page writes as it goes,
 so they're written while it's still there. When the song opens there again (after a reload, a closed
 tab, a phone that let the page go, or another song opened), it opens with them and saves them: on the
 revision they were made on, or, the song changed somewhere else since, asking which version to keep.

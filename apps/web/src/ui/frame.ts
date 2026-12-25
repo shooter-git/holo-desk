@@ -156,15 +156,26 @@ export function useFrame(fn: Frame): void {
   }, [pause]);
 }
 
-/** The typeface the panes' canvases write in, as document.fonts asks for it. */
-const CANVAS_FONT = '600 11px "Inter Variable"';
+/** The typeface the panes' canvases write in, and as document.fonts asks for it. */
+const CANVAS_FACE = 'Inter Variable';
+const CANVAS_FONT = `600 11px "${CANVAS_FACE}"`;
+
+/** Whether that typeface is here to draw with. */
+function fontHere(fonts: FontFaceSet): boolean {
+  // (one of its files is in, too: Safari's check says yes while the first is still being fetched)
+  let loaded = false;
+  fonts.forEach((f) => {
+    if (f.status === 'loaded' && f.family.includes(CANVAS_FACE)) loaded = true;
+  });
+  return loaded && fonts.check(CANVAS_FONT);
+}
 
 /**
  * Call `then` once the canvases' typeface has come, if it's still on its way; what this returns stops
  * waiting for it. Where it's there already, or never comes, `then` isn't called.
  */
 export function onFontCome(fonts: FontFaceSet | undefined, then: () => void): (() => void) | undefined {
-  if (!fonts?.load || fonts.check(CANVAS_FONT)) return;
+  if (!fonts?.load || fontHere(fonts)) return;
   let waiting = true;
   fonts.load(CANVAS_FONT).then(
     () => {

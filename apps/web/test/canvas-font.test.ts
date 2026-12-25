@@ -1,12 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { onFontCome } from '../src/ui/frame.ts';
 
-/** The page's fonts, as far as the canvases ask: whether theirs is there, and word of when it is. */
-const fontsWith = (here: boolean) => {
+/**
+ * The page's fonts, as far as the canvases ask: whether theirs is there (`check`), what its file's own
+ * status says, and word of when it is.
+ */
+const fontsWith = (here: boolean, status = here ? 'loaded' : 'loading') => {
   const asked = Promise.withResolvers<FontFace[]>();
   const seen = { loads: 0, redraws: 0 };
   const fonts = {
     check: () => here,
+    forEach: (f: (face: FontFace) => void) => {
+      f({ family: '"JetBrains Mono Variable"', status: 'loaded' } as FontFace);
+      f({ family: '"Inter Variable"', status: 'unloaded' } as FontFace);
+      f({ family: '"Inter Variable"', status } as FontFace);
+    },
     load: () => {
       seen.loads++;
       return asked.promise;
@@ -33,6 +41,17 @@ describe('a canvas drawn before its typeface came', () => {
     come();
     await settled();
     expect(seen).toEqual({ loads: 0, redraws: 0 });
+  });
+
+  it('is drawn once more in Safari, whose check says yes while the typeface is still being fetched', async () => {
+    // (and its file's status says "error" till then, as the page shows the fallback meanwhile)
+    const { fonts, seen, come } = fontsWith(true, 'error');
+    onFontCome(fonts, () => seen.redraws++);
+    await settled();
+    expect(seen).toEqual({ loads: 1, redraws: 0 });
+    come();
+    await settled();
+    expect(seen.redraws).toBe(1);
   });
 
   it('is left as it is once its pane is gone, or where the typeface never comes', async () => {

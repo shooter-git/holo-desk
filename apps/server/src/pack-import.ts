@@ -14,6 +14,7 @@ import {
   createReadStream,
   createWriteStream,
   existsSync,
+  fstatSync,
   linkSync,
   mkdirSync,
   openSync,
@@ -97,14 +98,42 @@ export function audioInfo(path: string): AudioInfo {
   return { rate: 44100, frames: 0, channels: 2 };
 }
 
+/** A sample as it's loaded: its frames, its channels, and the bytes each channel takes a frame. */
+export interface SampleLength {
+  frames: number;
+  channels: number;
+  bytes: number;
+}
+
+/** What nearly every header fits in, and how far into a WAV its sound is looked for (behind its tags). */
+const HEAD = 4 * 1024;
+const LONG_HEAD = 64 * 1024;
+
 /**
- * What a sample holds in a page's memory once loaded, in bytes at its file's own rate: its frames from
- * `start` to `end` (to its end when `end` isn't above 0), each channel 2 bytes for a 16-bit WAV (kept
- * as it is) and 4 for anything else (decoded to floats). Read from its header alone; null for a file
- * whose length its header doesn't say.
+ * How long a sample is once loaded, read from its header alone: each channel takes 2 bytes a frame for a
+ * 16-bit WAV (kept as it is) and 4 for anything else (decoded to floats). Null for a file whose length its
+ * header doesn't say.
  */
-export function sampleHeldBytes(path: string, start: number, end: number): number | null {
-  const b = readHead(path, 64 * 1024);
+export function sampleLength(path: string): SampleLength | null {
+  const fd = openSync(path, 'r');
+  try {
+    const read = (bytes: number) => {
+      const b = Buffer.allocUnsafe(bytes);
+      return b.subarray(0, readSync(fd, b, 0, bytes, 0));
+    };
+    const head = read(HEAD);
+    const size = fstatSync(fd).size;
+    const found = lengthIn(head, size);
+    // (the whole file read, or no WAV: there's no more to find)
+    if (found || head.length < HEAD || head.toString('ascii', 0, 4) !== 'RIFF') return found;
+    return lengthIn(read(LONG_HEAD), size);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** The same, from the start of a file of `fileSize` bytes. */
+function lengthIn(b: Buffer, fileSize: number): SampleLength | null {
   let frames = 0;
   let channels = 2;
   let bytes = 4;
@@ -123,7 +152,7 @@ export function sampleHeldBytes(path: string, start: number, end: number): numbe
         block = b.readUInt16LE(at + 20) || 4;
         bits = b.readUInt16LE(at + 22);
       } else if (id === 'data') {
-        frames = Math.floor(Math.min(size, statSync(path).size - at - 8) / block);
+        frames = Math.floor(Math.min(size, fileSize - at - 8) / block);
         break;
       }
       at += 8 + size + (size & 1);
@@ -136,10 +165,23 @@ export function sampleHeldBytes(path: string, start: number, end: number): numbe
     frames = hi * 2 ** 32 + b.readUInt32BE(s + 14);
     channels = ((b.readUInt8(s + 12) >> 1) & 7) + 1;
   }
-  if (!frames) return null;
+  return frames ? { frames, channels, bytes } : null;
+}
+
+/**
+ * What a sample of this length holds in a page's memory once loaded, in bytes at its file's own rate: its
+ * frames from `start` to `end` (to its end when `end` isn't above 0).
+ */
+export function heldBytes(length: SampleLength, start: number, end: number): number {
   const from = Math.max(0, Math.round(start));
-  const to = end > 0 ? Math.min(frames, Math.round(end)) : frames;
-  return Math.max(0, to - from) * channels * bytes;
+  const to = end > 0 ? Math.min(length.frames, Math.round(end)) : length.frames;
+  return Math.max(0, to - from) * length.channels * length.bytes;
+}
+
+/** The same, of a file: null where its header doesn't say how long it is. */
+export function sampleHeldBytes(path: string, start: number, end: number): number | null {
+  const length = sampleLength(path);
+  return length && heldBytes(length, start, end);
 }
 
 /** An AIFF header's sample rate: an 80-bit extended float. */

@@ -1008,6 +1008,7 @@ export async function buildApp(
     // tagged by its content, so a studio that has it already gets a short answer and no body; with
     // what its files are asked for by (their sha256, where known: nothing waits for one) and its stamp
     // (made once, and again as more of its pack's files come to be known)
+    await packs.prepareHeld(req.params.pack, req.params.name);
     const answer = packs.instrumentAnswer(req.params.pack, req.params.name);
     if (!answer) return reply.code(404).send({ error: 'No such instrument' });
     const { body, etag } = answer;

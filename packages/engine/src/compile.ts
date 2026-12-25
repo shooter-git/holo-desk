@@ -266,6 +266,31 @@ function withWarmth(
   return place === 'before' ? [w, ...inserts] : [...inserts, w];
 }
 
+/**
+ * A lane, compiled: kept for the lane, while the tempo and its kind are the same. An edit keeps every
+ * lane it leaves alone, so a fader's drag (a graph a frame) neither works a long lane out again nor
+ * reads through it to compare (mixChanges). Graphs share what this returns: never write into one.
+ */
+function laneSpec(
+  a: NonNullable<Channel['automation']>[number],
+  stepped: boolean,
+  segments: readonly TempoSegment[],
+): LaneSpec {
+  const had = laneSpecs.get(a);
+  if (had?.segments === segments && had.spec.stepped === stepped) return had.spec;
+  const spec: LaneSpec = {
+    param: a.param,
+    // frames as they fall (not rounded), so a curve lands where it's drawn to the sample
+    points: a.points.flatMap(([t, v]) => [tickToFrame(segments, t), v]),
+    stepped,
+    ...(a.curve === 'smooth' ? { smooth: true } : {}),
+  };
+  laneSpecs.set(a, { segments, spec });
+  return spec;
+}
+type LaneSpec = ChannelSpec['automation'][number];
+const laneSpecs = new WeakMap<object, { segments: readonly TempoSegment[]; spec: LaneSpec }>();
+
 function channelSpec(
   num: number,
   id: string,
@@ -304,13 +329,7 @@ function channelSpec(
     automation: (c.automation ?? [])
       // (Touch, Latch and Write play as Read: they only say how the studio records over a lane)
       .filter((a) => a.mode !== 'off' && a.points.length)
-      .map((a) => ({
-        param: a.param,
-        // frames as they fall (not rounded), so a curve lands where it's drawn to the sample
-        points: a.points.flatMap(([t, v]) => [tickToFrame(segments, t), v]),
-        stepped: targets.find((x) => x.param === a.param)?.stepped ?? a.param === 'mute',
-        ...(a.curve === 'smooth' ? { smooth: true } : {}),
-      })),
+      .map((a) => laneSpec(a, targets.find((x) => x.param === a.param)?.stepped ?? a.param === 'mute', segments)),
     ...(c.stage ? { stage: c.stage } : {}),
   };
 }
@@ -474,6 +493,10 @@ function lanesOf(c: ChannelSpec): string {
 }
 const lanesText = new WeakMap<ChannelSpec, string>();
 
+/** The very same lanes (laneSpec keeps them): the same text, without writing it out. */
+const sameLanes = (a: ChannelSpec, b: ChannelSpec): boolean =>
+  a.automation.length === b.automation.length && a.automation.every((x, i) => x === b.automation[i]);
+
 const sameParams = (a: Record<string, number>, b: Record<string, number>): boolean => {
   if (a === b) return true;
   const keys = Object.keys(a);
@@ -529,7 +552,7 @@ export function mixChanges(
       change.params = params;
       moved = true;
     }
-    if (a.automation !== b.automation && lanesOf(a) !== lanesOf(b)) {
+    if (!sameLanes(a, b) && lanesOf(a) !== lanesOf(b)) {
       change.automation = b.automation;
       moved = true;
     }

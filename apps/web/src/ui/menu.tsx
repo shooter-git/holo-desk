@@ -164,6 +164,12 @@ export function MenuHost() {
           // Enter and Space press the focused item; the studio's shortcuts (Return, Space) must not see them
           if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
         }}
+        onPointerMove={(e) => {
+          // the row under the pointer takes the keyboard: one row is lit, and the arrow keys go on from it
+          if (e.pointerType === 'touch') return;
+          const row = (e.target as Element).closest<HTMLElement>(ITEMS);
+          if (row && row !== document.activeElement) row.focus({ preventScroll: true });
+        }}
       >
         {state.items.map((item, i) => {
           if (item === 'sep') return <hr key={`s${i}`} className="sep" />;

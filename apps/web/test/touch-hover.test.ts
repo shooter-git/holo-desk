@@ -92,3 +92,13 @@ describe('hovers on a touch screen', () => {
     expect(body.slice(0, body.indexOf('}'))).toMatch(/background: color-mix\(in srgb, currentColor/);
   });
 });
+
+describe("a menu's lit row", () => {
+  it('is the one with the keyboard, never one lit by the pointer alone (two rows lit at once)', () => {
+    const lit = all
+      .flatMap((r) => r.selector.split(',').map((s) => s.trim()))
+      .filter((s) => s.startsWith('.menu .item'));
+    expect(lit).toContain('.menu .item:focus-visible');
+    expect(lit.filter((s) => s.includes(':hover') && !s.includes(':focus'))).toEqual([]);
+  });
+});

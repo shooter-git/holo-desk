@@ -5067,8 +5067,12 @@ button.list-item {
   }
 }
 
-.menu .item:hover,
-.menu .item:focus-visible {
+/* one row is lit: the one with the keyboard, which a pointer's move takes to the row under it (menu.tsx).
+   (A menu opened by a press on a button has none lit till then: its first row's focus isn't shown.) A
+   row is lit while it's pressed, too: Safari takes the focus from a button it presses */
+.menu .item:focus-visible,
+.menu .item:focus:hover,
+.menu .item:enabled:active {
   background: var(--accent-2);
   color: white;
   outline: none;
@@ -5080,17 +5084,15 @@ button.list-item {
   cursor: default;
 }
 
-.menu .item:disabled:hover {
-  background: none;
-}
-
 .menu .item .hint {
   margin-left: auto;
   color: var(--text-3);
   font-size: 10.5px;
 }
 
-.menu .item:hover .hint {
+.menu .item:focus-visible .hint,
+.menu .item:focus:hover .hint,
+.menu .item:enabled:active .hint {
   color: rgba(255, 255, 255, 0.7);
 }
 
@@ -5115,8 +5117,9 @@ button.list-item {
   color: #ffb3ba;
 }
 
-.menu .item.danger:hover,
-.menu .item.danger:focus-visible {
+.menu .item.danger:focus-visible,
+.menu .item.danger:focus:hover,
+.menu .item.danger:enabled:active {
   background: #5a1f27;
   color: white;
 }

@@ -1,12 +1,13 @@
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { compileTempo, decodeWav, encodeWav, tickToFrame } from '@holo/engine';
 import { newProject, newRegion, newTrack, PPQ, type Project, parseProject } from '@holo/session';
 import { afterAll, describe, expect, it } from 'vitest';
 import { demoSong } from '../../../apps/server/src/demo-song.ts';
-import { buildMusic, findRoot, openExperience } from '../src/build.ts';
+import { buildMusic, findRoot, isAsBuilt, listSongs, openExperience, readState, songInput } from '../src/build.ts';
+import { carriedPrintWhole } from '../src/carried.ts';
 import { headCommit, type SongCues, songCues, withLoopPoints } from '../src/cues.ts';
 import { SampleCache, sha256 } from '../src/fetch.ts';
 import { type ExperienceManifest, manifestFile, readManifest, writeManifest } from '../src/manifest.ts';
@@ -331,6 +332,80 @@ describe("a private project's music", () => {
     ).toHaveLength(1);
   }, 60_000);
 
+  it('builds a song again only when what it plays of a carried pack changed, not the rest of the pack', async () => {
+    const playing = (name: string) => {
+      const p = song(name, 1);
+      p.tracks = [p.tracks[0] as Project['tracks'][number]];
+      (p.tracks[0] as { instrument: unknown }).instrument = { type: 'sampler', pack: 'mine-bells', name };
+      return p;
+    };
+    const { root } = privateExperience('shared-pack', { bell: playing('bell'), gong: playing('gong') });
+    const folder = join(root, '.holo/packs/mine-bells');
+    mkdirSync(join(folder, 'files'), { recursive: true });
+    const zone = { root: 69, lo: 0, hi: 127, lovel: 1, hivel: 127, gain: 0, start: 0, end: 0 };
+    const instrument = (name: string) => ({
+      name,
+      release: 0.2,
+      attack: 0,
+      oneShot: false,
+      velocityRange: 12,
+      zones: [{ ...zone, file: `${name}.wav`, loopStart: 0, loopEnd: 0, rate: 44100, rr: 1 }],
+    });
+    const carry = (names: string[]) => {
+      const map = { format: 'holo-pack', version: 1, id: 'mine-bells', name: 'My Bells', license: 'Yours', credit: '' };
+      const instruments = names.map(instrument);
+      writeFileSync(
+        join(folder, 'holo-pack.json'),
+        JSON.stringify({ ...map, source: { kind: 'imported' }, instruments }),
+      );
+    };
+    for (const [name, hz] of [
+      ['bell', 660],
+      ['gong', 110],
+      ['chime', 990],
+    ] as const)
+      writeFileSync(join(folder, `files/${name}.wav`), toneWav(0.3, 44100, hz));
+    carry(['bell', 'gong']);
+    const cache = new SampleCache(join(work, 'shared-pack-cache'));
+    const build = () => buildMusic(openExperience(root), { fetch: { cache }, log: () => undefined });
+    expect((await build()).built.map((b) => b.piece)).toEqual(['bell', 'gong']);
+    // more of the pack, for another song, and its instruments in another order
+    carry(['chime', 'gong', 'bell']);
+    expect((await build()).fresh).toEqual(['bell', 'gong']);
+    // the sample one of them plays
+    writeFileSync(join(folder, 'files/gong.wav'), toneWav(0.4, 44100, 120));
+    const third = await build();
+    expect(third.built.map((b) => b.piece)).toEqual(['gong']);
+    expect(third.fresh).toEqual(['bell']);
+  }, 60_000);
+
+  it('knows a build an older engine made as the song it still is', async () => {
+    const own = song('Own', 1);
+    const { root, cache } = privateExperience('older-build', { own });
+    mkdirSync(join(root, '.holo/packs/mine-bells/files'), { recursive: true });
+    const map = { format: 'holo-pack', version: 1, id: 'mine-bells', name: 'My Bells', instruments: [] };
+    writeFileSync(join(root, '.holo/packs/mine-bells/holo-pack.json'), JSON.stringify(map));
+    (own.tracks[0] as { articulations: unknown }).articulations = [];
+    const exp = openExperience(root);
+    await buildMusic(exp, { fetch: { cache }, log: () => undefined });
+    const [one] = listSongs(exp);
+    if (!one) throw new Error('no song');
+    const built = readState(exp.state).songs.own;
+    if (!built) throw new Error('not built');
+    expect(isAsBuilt(exp, one, built)).toBe(true);
+    // as engines up to 0.35 fingerprinted the packs it plays
+    const bytes = new Uint8Array(readFileSync(one.file));
+    const project = parseProject(JSON.parse(Buffer.from(bytes).toString('utf8')));
+    const older = songInput(exp, bytes, project, join(root, 'none'), built.node, carriedPrintWhole);
+    expect(isAsBuilt(exp, one, { ...built, input: older })).toBe(true);
+    expect(isAsBuilt(exp, one, { ...built, input: 'f'.repeat(64) })).toBe(false);
+    expect(isAsBuilt(exp, one, { ...built, engine: 'f'.repeat(64) })).toBe(false);
+    expect(isAsBuilt(exp, one, undefined)).toBe(false);
+    // its file isn't the one that was built
+    writeFileSync(join(exp.out, built.output), 'something else');
+    expect(isAsBuilt(exp, one, built)).toBe(false);
+  }, 60_000);
+
   it("stops on a recording that's still a Git LFS pointer, saying how to bring it", async () => {
     const p = song('Take', 1);
     p.files = [{ id: 'aud_lfs1', name: 'take.wav', seconds: 0.5, rate: 44100, channels: 1 }];
@@ -413,4 +488,71 @@ describe('what an engine plays differently', () => {
     raw.tempo.push({ tick: PPQ * 4, bpm: 100, gen: true });
     expect(wontPlay(raw, parseProject(raw)).join('\n')).not.toMatch(/no steps/);
   });
+});
+
+describe('songs built side by side', () => {
+  /** The renderer as a project runs it, from its sources: what it printed, and how it ended. */
+  const run = (root: string, cache: SampleCache, ...args: string[]) => {
+    const r = spawnSync(
+      process.execPath,
+      [
+        '--disable-warning=ExperimentalWarning',
+        join(import.meta.dirname, '../src/main.ts'),
+        'build',
+        '--root',
+        root,
+        ...args,
+      ],
+      { encoding: 'utf8', env: { ...process.env, HOLO_MUSIC_CACHE: cache.dir } },
+    );
+    return { code: r.status, out: r.stdout, err: r.stderr };
+  };
+  const songs = () => ({ calm: song('Calm', 2), dawn: song('Dawn', 1), storm: song('Storm', 3), theme: song('Theme') });
+
+  it('are the files, the cues and the record they are one after another', async () => {
+    const one = privateExperience('one-by-one', songs());
+    const many = privateExperience('side-by-side', songs());
+    // (the same songs: their tracks' and notes' ids too)
+    cpSync(join(one.root, '.holo/sessions'), join(many.root, '.holo/sessions'), { recursive: true });
+    const a = run(one.root, one.cache, '--jobs', '1');
+    const b = run(many.root, many.cache, '--jobs', '3');
+    expect(a.err).toBe('');
+    expect(b.err).toBe('');
+    expect(a.out).not.toMatch(/at once/);
+    expect(b.out).toMatch(/Building 4 songs, 3 at once/);
+    // the report in the songs' order, whichever was through first
+    expect([...b.out.matchAll(/^ {2}(\w+)\.wav: /gm)].map((m) => m[1])).toEqual(['calm', 'dawn', 'storm', 'theme']);
+    expect(b.out).toMatch(/Built 4 songs into/);
+    const files = readdirSync(join(one.root, 'assets/music')).sort();
+    expect(readdirSync(join(many.root, 'assets/music')).sort()).toEqual(files);
+    expect(files.filter((f) => f.endsWith('.wav'))).toHaveLength(4);
+    for (const f of files.filter((f) => f !== 'README.md'))
+      expect(readFileSync(join(many.root, 'assets/music', f)), f).toEqual(
+        readFileSync(join(one.root, 'assets/music', f)),
+      );
+    const kept = (root: string) =>
+      Object.entries(readState(join(root, '.holo/build-state.json')).songs).map(([piece, { built: _b, ...rest }]) => ({
+        piece,
+        ...rest,
+      }));
+    expect(kept(many.root)).toEqual(kept(one.root));
+    expect(run(many.root, many.cache, '--jobs', '3').out).toMatch(/Nothing to build: 4 songs/);
+  }, 120_000);
+
+  it('keep what was made when one of them fails, and say which', async () => {
+    const { root, cache } = privateExperience('one-broken', songs());
+    const file = join(root, '.holo/sessions/storm.holo.json');
+    const p = JSON.parse(readFileSync(file, 'utf8')) as Project;
+    (p.tracks[0] as { instrument: unknown }).instrument = { type: 'sampler', pack: 'nowhere', name: 'thing' };
+    writeFileSync(file, JSON.stringify(p));
+    // (big, so it's among the first begun)
+    writeFileSync(file, `${readFileSync(file, 'utf8')}${' '.repeat(20_000)}`);
+    const r = run(root, cache, '--jobs', '2');
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/"Storm" can't be built:\n {2}nowhere\/thing/);
+    const kept = Object.keys(readState(join(root, '.holo/build-state.json')).songs);
+    expect(kept).toHaveLength(1);
+    expect(existsSync(join(root, `assets/music/${kept[0]}.wav`))).toBe(true);
+    expect(run(root, cache, '--jobs', 'lots').err).toMatch(/--jobs N/);
+  }, 120_000);
 });

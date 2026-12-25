@@ -1,8 +1,17 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { type ExperienceManifest, manifestFile, readManifest } from '@holo/music';
+import { type ExperienceManifest, manifestFile, readManifest, readState, sha256, writeManifest } from '@holo/music';
 import { newProject, newRegion, newTrack, PPQ } from '@holo/session';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { init, makePrivate, updateEngine } from '../src/experience.ts';
@@ -142,6 +151,64 @@ describe('holo update-engine', () => {
     await expect(updateEngine(REPO, dir, {}, log)).rejects.toThrow(/pinned to a newer engine.*--older/);
     await expect(updateEngine(REPO, dir, { older: true }, log)).resolves.toBeUndefined();
   }, 60_000);
+
+  it('builds every song with the new engine, rendering with the old one only those changed since their build', async () => {
+    const dir = experience('estuary');
+    await init(REPO, dir, { private: true, author: AUTHOR, noLfs: true }, log);
+    const holo = join(dir, '.holo');
+    for (const piece of ['calm', 'storm', 'theme'])
+      writeFileSync(join(holo, `sessions/${piece}.holo.json`), synthSong(piece));
+    // the engine it has made another one: the same code under another fingerprint
+    const m = readManifest(dir);
+    const engine = m.engine as NonNullable<ExperienceManifest['engine']>;
+    const renderer = join(dir, engine.file);
+    const another = 'a'.repeat(64);
+    writeFileSync(renderer, readFileSync(renderer, 'utf8').replaceAll(engine.source, another));
+    writeManifest(dir, {
+      ...m,
+      engine: { ...engine, source: another, sha256: sha256(readFileSync(renderer)), date: '2026-01-01T00:00:00.000Z' },
+    });
+    execFileSync(process.execPath, [renderer, 'build', '--root', dir], { stdio: 'ignore' });
+    writeFileSync(join(holo, 'sessions/storm.holo.json'), synthSong('Storm, changed'));
+    commitMusic(dir, 'three songs', log);
+    // (a temporary folder of its own, to see that nothing is left in it)
+    const temporary = join(work, 'temporary');
+    mkdirSync(temporary);
+    Object.assign(process.env, { TMPDIR: temporary, TEMP: temporary, TMP: temporary });
+    lines.length = 0;
+    await updateEngine(REPO, dir, { jobs: 2 }, log);
+    const said = lines.join('\n');
+    expect(said).toMatch(/Rendering 1 song with the old engine, to compare; the last build of 2 more is as it is now/);
+    expect(said).toMatch(/storm: rendered \(1 of 1\)/);
+    for (const piece of ['calm', 'storm', 'theme']) expect(said).toContain(`  ${piece}: identical, sample for sample`);
+    expect(readManifest(dir).engine?.source).toBe(engine.source);
+    const built = readState(join(holo, 'build-state.json')).songs;
+    expect(Object.keys(built)).toEqual(['calm', 'storm', 'theme']);
+    for (const b of Object.values(built)) expect(b.engine).toBe(engine.source);
+    expect(sh(holo, 'log', '-1', '--format=%s')).toMatch(/^HO\[LO\]: engine .* pinned; 3 song\(s\) built again$/);
+    expect(sh(holo, 'status', '--porcelain')).toBe('');
+
+    // every song changed since: all of them with the old engine, side by side
+    writeFileSync(renderer, readFileSync(renderer, 'utf8').replaceAll(engine.source, another));
+    const now = readManifest(dir);
+    writeManifest(dir, {
+      ...now,
+      engine: {
+        ...(now.engine as NonNullable<ExperienceManifest['engine']>),
+        source: another,
+        sha256: sha256(readFileSync(renderer)),
+      },
+    });
+    lines.length = 0;
+    await updateEngine(REPO, dir, { jobs: 2 }, log);
+    expect(lines.join('\n')).toMatch(/Rendering 3 songs with the old engine, to compare \(2 at once\)…/);
+    expect(lines.filter((l) => l.endsWith(': identical, sample for sample'))).toHaveLength(3);
+    expect(readdirSync(temporary).filter((f) => f.startsWith('holo-update-'))).toEqual([]);
+    for (const k of ['TMPDIR', 'TEMP', 'TMP']) {
+      if (savedEnv[k] === undefined) delete process.env[k];
+      else process.env[k] = savedEnv[k];
+    }
+  }, 180_000);
 });
 
 describe("a private project's history", () => {

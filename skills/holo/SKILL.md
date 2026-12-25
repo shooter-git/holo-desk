@@ -381,7 +381,8 @@ Then compose and edit through the song files and `holo` commands:
   `--from-experience` the piece stays. Only when the user asked for it: the song's recordings go with it. A piece changed in the project
   since the song had it isn't taken out (the song stays, and it says so).
 - `holo build` (or `npm run music --prefix .holo`) builds every song whose file changed (lossless WAV, with
-  its cues), exactly as the studio renders it. In a private project the built files in `assets/music/`
+  its cues), exactly as the studio renders it, several at once (`--jobs N` to say how many; never run builds
+  or renders side by side yourself to go faster). In a private project the built files in `assets/music/`
   are what the project commits; in a public one never commit `music/build/`, and commit the song files,
   `holo.creation.json` and `music/holo/` when the user asks for a commit. Never commit sample files.
 - `holo render` (with `pnpm runner` running on the host) has the project render the open song with its own

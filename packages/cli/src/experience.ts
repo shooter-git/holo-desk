@@ -5,7 +5,7 @@
  * pins its engine from git; an installed copy or the studio's image, the one its release pinned
  * (shipped.ts).
  */
-import { execFileSync } from 'node:child_process';
+import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
 import {
   appendFileSync,
   copyFileSync,
@@ -20,8 +20,8 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import {
-  audioFolder,
   BUILD_FORMATS,
+  biggestFirst,
   DEFAULT_BUILD,
   decodeBuilt,
   describeDistance,
@@ -31,6 +31,8 @@ import {
   engineLabel,
   experiencePacks,
   findRoot,
+  giveWay,
+  isAsBuilt,
   listSongs,
   MANIFEST,
   NAME,
@@ -39,14 +41,16 @@ import {
   PRIVATE_DIR,
   readManifest,
   readState,
+  type Song,
+  Stopped,
   sha256,
+  sideBySide,
   slug,
-  songInput,
+  songsAtOnce,
   titleOf,
   writeManifest,
 } from '@holo/music';
 import { PACKS, type Pin, RENDERER } from '@holo/music/pin';
-import { parseProject } from '@holo/session';
 import { pinReads } from './pin-reads.ts';
 import {
   commitMusic,
@@ -285,23 +289,154 @@ export async function init(repo: string, dir: string, opts: InitOptions, log: Lo
   log(`\nNext: holo new "Theme" --for ${name}   (a song for it, open in the studio)`);
 }
 
-/** A song's render by a pinned renderer, into a file (null if it couldn't). */
-function renderWith(file: string, root: string, piece: string, out: string): string | null {
-  try {
-    execFileSync(process.execPath, [file, 'render', piece, '--root', root, '--out', out], {
-      stdio: ['ignore', 'ignore', 'pipe'],
+/** The pinned renderers at work, and the folders an update works in: let go of when it's stopped. */
+const running = new Set<ChildProcess>();
+const scratches = new Set<string>();
+
+/** Stop an update under way (Ctrl C, or a service manager's stop): its renders, and what it was working in. */
+export function stopUpdating(): void {
+  for (const child of running) child.kill();
+  for (const dir of scratches) rmSync(dir, { recursive: true, force: true });
+}
+
+function scratchFolder(name: string): string {
+  const dir = mkdtempSync(join(tmpdir(), name));
+  scratches.add(dir);
+  return dir;
+}
+
+function letGo(dir: string): void {
+  rmSync(dir, { recursive: true, force: true });
+  scratches.delete(dir);
+}
+
+/** A pinned renderer's command, out of sight: its last words when it couldn't (null: done). */
+function runRenderer(file: string, args: string[]): Promise<string | null> {
+  return new Promise((ended, stopped) => {
+    const child = spawn(process.execPath, [file, ...args], { stdio: ['ignore', 'ignore', 'pipe'] });
+    running.add(child);
+    if (child.pid !== undefined) giveWay(child.pid);
+    let said = '';
+    child.stderr.on('data', (d: Buffer) => {
+      said = (said + d.toString('utf8')).slice(-4000);
     });
-    return null;
-  } catch (err) {
-    const text = (err as { stderr?: Buffer }).stderr?.toString().trim().split('\n').pop();
-    return text || (err instanceof Error ? err.message : String(err));
+    child.on('error', (err) => {
+      running.delete(child);
+      ended(err.message);
+    });
+    child.on('close', (code, signal) => {
+      running.delete(child);
+      if (signal) stopped(new Stopped(`it was stopped (${signal})`));
+      else ended(code === 0 ? null : said.trim().split('\n').pop() || `it ended with ${code}`);
+    });
+  });
+}
+
+/** A project's songs built by its pinned renderer, saying so here (`jobs`: how many at once, if told). */
+function buildWith(file: string, args: string[], jobs?: number): Promise<void> {
+  // (a renderer from before --jobs builds one after another, whatever it's told)
+  const all = [file, 'build', ...args, ...(jobs ? ['--jobs', String(jobs)] : [])];
+  return new Promise((built, failed) => {
+    const child = spawn(process.execPath, all, { stdio: 'inherit' });
+    running.add(child);
+    child.on('error', failed);
+    child.on('close', (code, signal) => {
+      running.delete(child);
+      if (code === 0) built();
+      else failed(new Error(`The build ${signal ? `was stopped (${signal})` : 'failed'}: ${file} build`));
+    });
+  });
+}
+
+/**
+ * Each song as the engine a project had made it, to compare the new engine's with: its last build,
+ * where that is still the song as it is now, else rendered again by the old renderer (with this
+ * Node.js), several side by side. Null: it couldn't be.
+ */
+async function madeBefore(
+  root: string,
+  songs: Song[],
+  was: PinnedEngine,
+  dir: string,
+  jobs: number | undefined,
+  log: Log,
+): Promise<Map<string, string | null>> {
+  mkdirSync(dir, { recursive: true });
+  const before = new Map<string, string | null>();
+  let old: Experience | null = null;
+  try {
+    old = openExperience(root);
+  } catch {
+    // its libraries file changed: render instead
+  }
+  const state = old ? readState(old.state) : null;
+  const again: Song[] = [];
+  for (const s of songs) {
+    const built = state?.songs[s.piece];
+    const out = join(dir, `${s.piece}.wav`);
+    // (as it was built: a WAV or a FLAC, either read by what it is)
+    if (old && built && isAsBuilt(old, s, built)) {
+      copyFileSync(join(old.out, built.output), out);
+      before.set(s.piece, out);
+    } else again.push(s);
+  }
+  if (!again.length) return before;
+  const file = join(root, was.file);
+  if (!existsSync(file) || sha256(readFileSync(file)) !== was.sha256) {
+    for (const s of again) {
+      before.set(s.piece, null);
+      log(`  ${s.piece}: no render with the old engine (the old renderer was missing or changed)`);
+    }
+    return before;
+  }
+  const many = songsAtOnce(again.length, jobs);
+  log(
+    `Rendering ${again.length} song${again.length === 1 ? '' : 's'} with the old engine, to compare` +
+      `${many > 1 ? ` (${many} at once)` : ''}${before.size ? `; the last build of ${before.size} more is as it is now` : ''}…`,
+  );
+  // their samples first, by one process: several fetching the same archive would take it from under
+  // each other (where that can't be done, a render says why, one at a time)
+  const ready = many === 1 || (await runRenderer(file, ['fetch', '--root', root]).catch(() => '')) === null;
+  let through = 0;
+  await sideBySide(biggestFirst(again), ready ? many : 1, async (s, alone) => {
+    const out = join(dir, `${s.piece}.wav`);
+    const failed = await runRenderer(file, ['render', s.piece, '--root', root, '--out', out]).catch((err) => {
+      if (alone && err instanceof Stopped) return err.message;
+      throw err;
+    });
+    before.set(s.piece, failed ? null : out);
+    through++;
+    log(
+      failed
+        ? `  ${s.piece}: no render with the old engine (${failed})`
+        : `  ${s.piece}: rendered (${through} of ${again.length})`,
+    );
+  });
+  return before;
+}
+
+/** How far each song's new build is from what the old engine made of it, said song by song. */
+function sayHowFar(songs: Song[], before: Map<string, string | null>, out: string, log: Log): void {
+  log('\nHow far each song moved:');
+  for (const s of songs) {
+    const old = before.get(s.piece);
+    const now = builtFile(out, s.piece);
+    if (!old || !now) {
+      log(`  ${s.piece}: built with the new engine (nothing to compare it with)`);
+      continue;
+    }
+    const a = decodeBuilt(new Uint8Array(readFileSync(old)));
+    const b = decodeBuilt(new Uint8Array(readFileSync(now)));
+    log(
+      `  ${s.piece}: ${a.rate === b.rate ? describeDistance(distance(a.channels, b.channels), a.rate) : 'its rate changed'}`,
+    );
   }
 }
 
 export async function updateEngine(
   repo: string,
   dir: string,
-  opts: { ref?: string; older?: boolean },
+  opts: { ref?: string; older?: boolean; jobs?: number },
   log: Log,
 ): Promise<void> {
   const root = findRoot(dir);
@@ -309,7 +444,7 @@ export async function updateEngine(
   const was = manifest.engine;
   if (!was) throw new Error(`${root} pins no engine: \`holo init\` sets it up`);
   const pinWith = pinnerFor(repo, opts.ref);
-  const scratch = mkdtempSync(join(tmpdir(), 'holo-update-'));
+  const scratch = scratchFolder('holo-update-');
   try {
     // the packs its songs play, and no others
     const packs = experiencePacks(resolve(root, manifest.sessions));
@@ -352,7 +487,7 @@ export async function updateEngine(
           `${before ? (dropped.length ? ` (dropped ${dropped.join(', ')})` : '') : ' (it held every pack before)'}.`,
       );
       unpinnedNote(pin, log);
-      execFileSync(process.execPath, [join(root, next.file), 'build', '--root', root], { stdio: 'inherit' });
+      await buildWith(join(root, next.file), ['--root', root], opts.jobs);
       if (privately) commitMusic(root, `the packs its songs play: ${pin.pinned.join(', ') || 'none'}`, log);
       else log(`\nCommit ${MANIFEST} and ${relative(root, into)}/ together.`);
       return;
@@ -362,61 +497,19 @@ export async function updateEngine(
       `${manifest.title}: engine ${engineLabel(was)} → ${engineLabel(next)}` +
         `${was.node !== next.node ? `, Node.js ${was.node} → ${next.node}` : ''}; ${songs.length} song(s)`,
     );
-    // each song as the old engine made it: its last build, if that is still the song as it is now,
-    // else rendered again by the old renderer (with this Node.js)
-    const before = new Map<string, string | null>();
-    let old: Experience | null = null;
-    try {
-      old = openExperience(root);
-    } catch {
-      // its libraries file changed: render instead
-    }
-    const state = old ? readState(old.state) : null;
-    for (const s of songs) {
-      const out = join(scratch, 'before', `${s.piece}.wav`);
-      mkdirSync(join(scratch, 'before'), { recursive: true });
-      const built = state?.songs[s.piece];
-      // (as it was built: a WAV or a FLAC, either read by what it is)
-      const file = old ? join(old.out, built?.output ?? `${s.piece}.wav`) : '';
-      if (old && built && built.engine === was.source && existsSync(file)) {
-        const bytes = new Uint8Array(readFileSync(s.file));
-        const project = parseProject(JSON.parse(Buffer.from(bytes).toString('utf8')));
-        const input = songInput(old, bytes, project, audioFolder(old.sessions, s.piece), built.node);
-        if (built.input === input && sha256(readFileSync(file)) === built.sha256) {
-          copyFileSync(file, out);
-          before.set(s.piece, out);
-          continue;
-        }
-      }
-      const failed = intact ? renderWith(oldFile, root, s.piece, out) : 'the old renderer was missing or changed';
-      before.set(s.piece, failed ? null : out);
-      if (failed) log(`  ${s.piece}: no render with the old engine (${failed})`);
-    }
+    const before = await madeBefore(root, songs, was, join(scratch, 'before'), opts.jobs, log);
     // the new engine in its place, then every song built with it
     unpinnedNote(pin, log);
     mkdirSync(into, { recursive: true });
     for (const f of pin.files) copyFileSync(join(scratch, 'pin', f), join(into, f));
     writeManifest(root, { ...manifest, engine: next, render: manifest.render ?? renderSpec(pinDir) });
-    execFileSync(process.execPath, [join(root, next.file), 'build', '--force', '--root', root], { stdio: 'inherit' });
+    await buildWith(join(root, next.file), ['--force', '--root', root], opts.jobs);
     const out = resolve(root, manifest.build?.out ?? DEFAULT_BUILD.out);
-    log('\nHow far each song moved:');
-    for (const s of songs) {
-      const old = before.get(s.piece);
-      const now = builtFile(out, s.piece);
-      if (!old || !now) {
-        log(`  ${s.piece}: built with the new engine (nothing to compare it with)`);
-        continue;
-      }
-      const a = decodeBuilt(new Uint8Array(readFileSync(old)));
-      const b = decodeBuilt(new Uint8Array(readFileSync(now)));
-      log(
-        `  ${s.piece}: ${a.rate === b.rate ? describeDistance(distance(a.channels, b.channels), a.rate) : 'its rate changed'}`,
-      );
-    }
+    sayHowFar(songs, before, out, log);
     if (privately) commitMusic(root, `engine ${engineLabel(next)} pinned; ${songs.length} song(s) built again`, log);
     else log(`\nCommit ${MANIFEST} and ${relative(root, into)}/ together.`);
   } finally {
-    rmSync(scratch, { recursive: true, force: true });
+    letGo(scratch);
   }
 }
 
@@ -442,39 +535,12 @@ export async function makePrivate(
   // (before anything moves: an installed HO[LO] with --ref stops here)
   const pinWith = pinnerFor(repo, opts.ref);
   const who = prepareGit(root, opts.author);
-  const scratch = mkdtempSync(join(tmpdir(), 'holo-private-'));
+  const scratch = scratchFolder('holo-private-');
   try {
     // each song as the old engine made it, while the old layout is still there
     const oldSessions = resolve(root, manifest.sessions);
     const songs = listSongs({ sessions: oldSessions });
-    const oldFile = join(root, was.file);
-    const intact = existsSync(oldFile) && sha256(readFileSync(oldFile)) === was.sha256;
-    const before = new Map<string, string | null>();
-    let old: Experience | null = null;
-    try {
-      old = openExperience(root);
-    } catch {
-      // its libraries file changed: render instead
-    }
-    const state = old ? readState(old.state) : null;
-    mkdirSync(join(scratch, 'before'), { recursive: true });
-    for (const s of songs) {
-      const out = join(scratch, 'before', `${s.piece}.wav`);
-      const built = state?.songs[s.piece];
-      const file = old ? join(old.out, built?.output ?? `${s.piece}.wav`) : '';
-      if (old && built && built.engine === was.source && existsSync(file)) {
-        const bytes = new Uint8Array(readFileSync(s.file));
-        const project = parseProject(JSON.parse(Buffer.from(bytes).toString('utf8')));
-        if (built.input === songInput(old, bytes, project, audioFolder(old.sessions, s.piece), built.node)) {
-          copyFileSync(file, out);
-          before.set(s.piece, out);
-          continue;
-        }
-      }
-      const failed = intact ? renderWith(oldFile, root, s.piece, out) : 'the old renderer was missing or changed';
-      before.set(s.piece, failed ? null : out);
-      if (failed) log(`  ${s.piece}: no render with the old engine (${failed})`);
-    }
+    const before = await madeBefore(root, songs, was, join(scratch, 'before'), undefined, log);
 
     // first, the project's own git learns to leave .holo/ alone
     ignorePrivate(root, opts.noTrace === true, log);
@@ -531,23 +597,8 @@ export async function makePrivate(
     startHoloRepo(root, who, `the music of ${moved.title}, made private`, lfs, opts.remote);
 
     // every song built by the new engine, and how far each moved
-    execFileSync(process.execPath, [join(root, moved.engine?.file ?? ''), 'build', '--force', '--root', root], {
-      stdio: 'inherit',
-    });
-    log('\nHow far each song moved:');
-    for (const s of songs) {
-      const a = before.get(s.piece);
-      const now = builtFile(join(root, out), s.piece);
-      if (!a || !now) {
-        log(`  ${s.piece}: built with the new engine (nothing to compare it with)`);
-        continue;
-      }
-      const x = decodeBuilt(new Uint8Array(readFileSync(a)));
-      const y = decodeBuilt(new Uint8Array(readFileSync(now)));
-      log(
-        `  ${s.piece}: ${x.rate === y.rate ? describeDistance(distance(x.channels, y.channels), x.rate) : 'its rate changed'}`,
-      );
-    }
+    await buildWith(join(root, moved.engine?.file ?? ''), ['--force', '--root', root]);
+    sayHowFar(songs, before, join(root, out), log);
     log(`\nThe music of ${moved.title} is private now: its sources are in ${holo}, a repository of its own.`);
     log(`${out}/ is what this project commits now: the built music, its cues and a README.`);
     log("Its old files are still in this project's repository: stop tracking them with");
@@ -555,6 +606,6 @@ export async function makePrivate(
     log("and commit that. They stay in the repository's history, in every clone and fork, until its owner");
     log('rewrites that history (git filter-repo, then a force push): until then, treat them as published.');
   } finally {
-    rmSync(scratch, { recursive: true, force: true });
+    letGo(scratch);
   }
 }

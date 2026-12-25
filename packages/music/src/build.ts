@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, s
 import { basename, join, normalize, relative, resolve, sep } from 'node:path';
 import { encodeWav, renderSession } from '@holo/engine';
 import { type Project, parseProject, projectEnd, thawed } from '@holo/session';
-import { carriedPacks, carriedPrint, OWN_PACKS } from './carried.ts';
+import { carriedPacks, carriedPrint, carriedPrintWhole, OWN_PACKS } from './carried.ts';
 import { headCommit, songCues, withLoopPoints } from './cues.ts';
 import { type FetchOptions, fetchFiles, sha256 } from './fetch.ts';
 import { encodeFlac, type FlacOptions } from './flac-encode.ts';
@@ -30,6 +30,7 @@ import { packSha256 } from './pack-lock.ts';
 import { type PinnedPacks, parsePinnedPacks, songFiles, songPacks } from './packs.ts';
 import type { PinnedSelf } from './pinned.ts';
 import { musicReadme, README } from './readme.ts';
+import { biggestFirst, sideBySide, songsAtOnce } from './side-by-side.ts';
 import { audioFolder, experienceSource } from './source.ts';
 import { stemSongs } from './stems.ts';
 
@@ -275,21 +276,25 @@ export function readState(file: string): BuildState {
 
 function writeState(file: string, state: BuildState): void {
   const sorted = Object.fromEntries(Object.entries(state.songs).sort(([a], [b]) => a.localeCompare(b)));
-  mkdirSync(resolve(file, '..'), { recursive: true });
-  writeFileSync(file, `${JSON.stringify({ ...state, songs: sorted }, null, 2)}\n`);
+  // (whole at once: a song's process reads it while this one keeps it)
+  writeAtomic(file, Buffer.from(`${JSON.stringify({ ...state, songs: sorted }, null, 2)}\n`));
 }
 
 /** The rate a song is built at. */
 export const songRate = (exp: Pick<Experience, 'build'>, project: Project) =>
   exp.build.rate ?? project.sampleRate ?? 48000;
 
-/** What a song is made of, as one fingerprint (built by this Node.js, or the one named). */
+/**
+ * What a song is made of, as one fingerprint (built by this Node.js, or the one named; `carried`: how
+ * the packs of your own it plays are read into it).
+ */
 export function songInput(
   exp: Experience,
   bytes: Uint8Array,
   project: Project,
   audioDir: string,
   node = process.versions.node,
+  carried: typeof carriedPrint = carriedPrint,
 ): string {
   const h = createHash('sha256');
   h.update(
@@ -307,13 +312,32 @@ export function songInput(
   );
   h.update(bytes);
   // the packs of your own it plays, carried with the project
-  if (exp.packs.packs.some((p) => p.carried)) h.update(carriedPrint(exp.packs.packs, new Set(songPacks(project))));
+  if (exp.packs.packs.some((p) => p.carried)) h.update(carried(exp.packs.packs, project));
   const present = existsSync(audioDir) ? readdirSync(audioDir) : [];
   for (const f of [...(project.files ?? [])].sort((a, b) => a.id.localeCompare(b.id))) {
     const found = present.find((name) => name.startsWith(`${f.id}.`));
     h.update(`\0${f.id}\0${found ? sha256(readFileSync(join(audioDir, found))) : 'missing'}`);
   }
   return h.digest('hex');
+}
+
+/**
+ * Whether a song's last build is still the song as it is now: made by the project's engine from the
+ * same file, recordings, packs and settings, and there as it was written. (Read as this engine
+ * fingerprints a song and as older ones did: the engine that built it may be either.)
+ */
+export function isAsBuilt(exp: Experience, song: Song, built: BuildState['songs'][string] | undefined): boolean {
+  if (!built || built.engine !== exp.engine.source) return false;
+  const file = join(exp.out, built.output);
+  if (!existsSync(file)) return false;
+  const bytes = new Uint8Array(readFileSync(song.file));
+  const project = parseProject(JSON.parse(Buffer.from(bytes).toString('utf8')));
+  const audioDir = audioFolder(exp.sessions, song.piece);
+  return (
+    [carriedPrint, carriedPrintWhole].some(
+      (carried) => songInput(exp, bytes, project, audioDir, built.node, carried) === built.input,
+    ) && sha256(readFileSync(file)) === built.sha256
+  );
 }
 
 export interface RenderedSong {
@@ -424,6 +448,115 @@ export interface BuildOptions {
   fetch: FetchOptions;
   log: (line: string) => void;
   progress?: (text: string) => void;
+  /**
+   * Songs built side by side, each by `build` in a process of its own: `jobs` at once, or as many as
+   * suit this computer. Without it they're built here, one after another.
+   */
+  apart?: { jobs?: number; build: (piece: string, commit: string | null) => Promise<SongBuild> };
+}
+
+/** One song, built: what the state keeps of it, and what the report says. */
+export interface SongBuild {
+  state: BuildState['songs'][string];
+  report: BuildReport['built'][number];
+}
+
+/**
+ * Build one song into the build folder: its music, its layers and its cues. `was`: what the state has
+ * of it, whose files it no longer makes go. (`buildMusic` keeps the state.)
+ */
+export async function buildSong(
+  exp: Experience,
+  song: Song,
+  was: BuildState['songs'][string] | undefined,
+  commit: string | null,
+  opts: Pick<BuildOptions, 'fetch' | 'log' | 'progress'>,
+): Promise<SongBuild> {
+  const bytes = new Uint8Array(readFileSync(song.file));
+  const project = parseProject(JSON.parse(Buffer.from(bytes).toString('utf8')));
+  const audioDir = audioFolder(exp.sessions, song.piece);
+  const input = songInput(exp, bytes, project, audioDir);
+  const output = `${song.piece}.${builtExt(exp.build)}`;
+  opts.log(`${song.piece}: building "${project.title}"…`);
+  const started = Date.now();
+  const rendered = await renderSong(exp, project, audioDir, opts.fetch, opts.progress);
+  const frames = rendered.channels[0]?.length ?? 0;
+  const cues =
+    exp.build.cues || exp.build.loopPoints
+      ? songCues(song.piece, project, {
+          rate: rendered.rate,
+          tail: exp.build.tail,
+          frames,
+          session: sha256(bytes),
+          engine: exp.engine,
+          commit,
+        })
+      : null;
+  let wav = encodeSong(exp, rendered, project.title);
+  if (exp.build.loopPoints && cues?.loop) wav = withLoopPoints(wav, rendered.rate, 0, cues.loop.frames);
+  writeAtomic(join(exp.out, output), wav);
+  // (built before in another format: that file goes)
+  if (was?.output && was.output !== output && /^[a-z0-9][a-z0-9_-]*\.(wav|flac)$/.test(was.output))
+    rmSync(join(exp.out, was.output), { force: true });
+  // its layers: each rendered over the song's own stretch (a loop's, or the song's to the end of what
+  // the song plays), and made the song's length, so they line up with it and with its cues
+  const layers: { name: string; file: string; bytes: number; sha256: string }[] = [];
+  if (exp.build.stems === 'stacks') {
+    const live = thawed(project);
+    const stretch = project.loop
+      ? undefined
+      : { from: 0, to: projectEnd({ ...live, tracks: live.tracks.filter((t) => !t.inactive) }) };
+    for (const layer of songLayers(song.piece, project, builtExt(exp.build))) {
+      const r = await renderSong(exp, layer.song, audioDir, opts.fetch, opts.progress, stretch);
+      let lw = encodeSong(
+        exp,
+        { channels: fitTo(r.channels, frames), rate: r.rate },
+        `${project.title} (${layer.name})`,
+      );
+      if (exp.build.loopPoints && cues?.loop) lw = withLoopPoints(lw, r.rate, 0, cues.loop.frames);
+      writeAtomic(join(exp.out, layer.file), lw);
+      layers.push({ name: layer.name, file: layer.file, bytes: lw.length, sha256: sha256(lw) });
+    }
+    if (cues) cues.layers = layers.map(({ name, file }) => ({ name, file }));
+  }
+  // a layer it no longer has (a stack gone or renamed, or layers no longer made) goes
+  for (const l of was?.layers ?? [])
+    if (!layers.some((n) => n.file === l.file) && /^[a-z0-9][a-z0-9_.-]*\.(wav|flac)$/.test(l.file))
+      rmSync(join(exp.out, l.file), { force: true });
+  if (exp.build.cues && cues)
+    writeAtomic(join(exp.out, `${song.piece}.cues.json`), Buffer.from(`${JSON.stringify(cues, null, 2)}\n`));
+  const seconds = frames / rendered.rate;
+  return {
+    state: {
+      input,
+      output,
+      bytes: wav.length,
+      sha256: sha256(wav),
+      engine: exp.engine.source,
+      node: process.versions.node,
+      seconds: Math.round(seconds * 1000) / 1000,
+      rate: rendered.rate,
+      built: new Date().toISOString(),
+      ...(layers.length ? { layers: layers.map(({ file, bytes, sha256 }) => ({ file, bytes, sha256 })) } : {}),
+    },
+    report: {
+      piece: song.piece,
+      file: output,
+      seconds,
+      took: (Date.now() - started) / 1000,
+      ...(layers.length ? { layers: layers.length } : {}),
+    },
+  };
+}
+
+/** Whether a song's build is up to date: made of what the song is made of now, its files all there. */
+function isFresh(exp: Experience, song: Song, was: BuildState['songs'][string] | undefined): boolean {
+  const there = (f: string, bytes: number) => statSync(join(exp.out, f), { throwIfNoEntry: false })?.size === bytes;
+  if (!was || !there(`${song.piece}.${builtExt(exp.build)}`, was.bytes)) return false;
+  if (!(was.layers ?? []).every((l) => there(l.file, l.bytes))) return false;
+  const bytes = new Uint8Array(readFileSync(song.file));
+  const project = parseProject(JSON.parse(Buffer.from(bytes).toString('utf8')));
+  return was.input === songInput(exp, bytes, project, audioFolder(exp.sessions, song.piece));
 }
 
 /** Build every song whose file (or anything else it's made of) changed since it was last built. */
@@ -440,96 +573,52 @@ export async function buildMusic(exp: Experience, opts: BuildOptions): Promise<B
   const state = readState(exp.state);
   const commit = exp.build.cues ? headCommit(exp.sessions, exp.root) : null;
   const report: BuildReport = { built: [], fresh: [], removed: [] };
-  for (const song of songs) {
-    if (only && !only.has(song.piece)) continue;
-    const bytes = new Uint8Array(readFileSync(song.file));
-    const project = parseProject(JSON.parse(Buffer.from(bytes).toString('utf8')));
-    const audioDir = audioFolder(exp.sessions, song.piece);
-    const input = songInput(exp, bytes, project, audioDir);
-    const output = `${song.piece}.${builtExt(exp.build)}`;
-    const file = join(exp.out, output);
-    const was = state.songs[song.piece];
-    const there = (f: string, bytes: number) =>
-      existsSync(join(exp.out, f)) && statSync(join(exp.out, f)).size === bytes;
-    if (
-      !opts.force &&
-      was?.input === input &&
-      there(output, was.bytes) &&
-      (was.layers ?? []).every((l) => there(l.file, l.bytes))
-    ) {
-      report.fresh.push(song.piece);
-      continue;
+  const todo = songs.filter((song) => {
+    if (only && !only.has(song.piece)) return false;
+    if (opts.force) return true;
+    try {
+      if (!isFresh(exp, song, state.songs[song.piece])) return true;
+    } catch {
+      // a song that doesn't read says so when it's its turn
+      return true;
     }
-    opts.log(`${song.piece}: building "${project.title}"…`);
-    const started = Date.now();
-    const rendered = await renderSong(exp, project, audioDir, opts.fetch, opts.progress);
-    const frames = rendered.channels[0]?.length ?? 0;
-    const cues =
-      exp.build.cues || exp.build.loopPoints
-        ? songCues(song.piece, project, {
-            rate: rendered.rate,
-            tail: exp.build.tail,
-            frames,
-            session: sha256(bytes),
-            engine: exp.engine,
-            commit,
-          })
-        : null;
-    let wav = encodeSong(exp, rendered, project.title);
-    if (exp.build.loopPoints && cues?.loop) wav = withLoopPoints(wav, rendered.rate, 0, cues.loop.frames);
-    writeAtomic(file, wav);
-    // (built before in another format: that file goes)
-    if (was?.output && was.output !== output && /^[a-z0-9][a-z0-9_-]*\.(wav|flac)$/.test(was.output))
-      rmSync(join(exp.out, was.output), { force: true });
-    // its layers: each rendered over the song's own stretch (a loop's, or the song's to the end of what
-    // the song plays), and made the song's length, so they line up with it and with its cues
-    const layers: { name: string; file: string; bytes: number; sha256: string }[] = [];
-    if (exp.build.stems === 'stacks') {
-      const live = thawed(project);
-      const stretch = project.loop
-        ? undefined
-        : { from: 0, to: projectEnd({ ...live, tracks: live.tracks.filter((t) => !t.inactive) }) };
-      for (const layer of songLayers(song.piece, project, builtExt(exp.build))) {
-        const r = await renderSong(exp, layer.song, audioDir, opts.fetch, opts.progress, stretch);
-        let lw = encodeSong(
-          exp,
-          { channels: fitTo(r.channels, frames), rate: r.rate },
-          `${project.title} (${layer.name})`,
-        );
-        if (exp.build.loopPoints && cues?.loop) lw = withLoopPoints(lw, r.rate, 0, cues.loop.frames);
-        writeAtomic(join(exp.out, layer.file), lw);
-        layers.push({ name: layer.name, file: layer.file, bytes: lw.length, sha256: sha256(lw) });
-      }
-      if (cues) cues.layers = layers.map(({ name, file }) => ({ name, file }));
-    }
-    // a layer it no longer has (a stack gone or renamed, or layers no longer made) goes
-    for (const l of was?.layers ?? [])
-      if (!layers.some((n) => n.file === l.file) && /^[a-z0-9][a-z0-9_.-]*\.(wav|flac)$/.test(l.file))
-        rmSync(join(exp.out, l.file), { force: true });
-    if (exp.build.cues && cues)
-      writeAtomic(join(exp.out, `${song.piece}.cues.json`), Buffer.from(`${JSON.stringify(cues, null, 2)}\n`));
-    const seconds = frames / rendered.rate;
-    state.songs[song.piece] = {
-      input,
-      output,
-      bytes: wav.length,
-      sha256: sha256(wav),
-      engine: exp.engine.source,
-      node: process.versions.node,
-      seconds: Math.round(seconds * 1000) / 1000,
-      rate: rendered.rate,
-      built: new Date().toISOString(),
-      ...(layers.length ? { layers: layers.map(({ file, bytes, sha256 }) => ({ file, bytes, sha256 })) } : {}),
-    };
-    writeState(exp.state, state);
-    report.built.push({
-      piece: song.piece,
-      file: output,
-      seconds,
-      took: (Date.now() - started) / 1000,
-      ...(layers.length ? { layers: layers.length } : {}),
+    report.fresh.push(song.piece);
+    return false;
+  });
+  const { apart } = opts;
+  const jobs = apart ? songsAtOnce(todo.length, apart.jobs) : 1;
+  const saying = () => opts.progress?.(`Building ${jobs} songs at once: ${report.built.length} of ${todo.length} done`);
+  // samples are fetched here, for one song after another: two processes fetching the same archive would
+  // each download it, and the first through would take it from under the other
+  let fetching: Promise<void> = Promise.resolve();
+  const fetched = (song: Song): Promise<void> => {
+    fetching = fetching.then(async () => {
+      const { files } = songFiles(parseProject(JSON.parse(readFileSync(song.file, 'utf8'))), exp.packs, exp.catalog);
+      await fetchFiles(
+        files.filter((f) => !f.pack.carried),
+        opts.fetch,
+      );
     });
+    return fetching;
+  };
+  if (jobs > 1) {
+    opts.log(`Building ${todo.length} songs, ${jobs} at once…`);
+    saying();
   }
+  await sideBySide(jobs > 1 ? biggestFirst(todo) : todo, jobs, async (song) => {
+    const was = state.songs[song.piece];
+    let done: SongBuild;
+    if (apart && jobs > 1) {
+      await fetched(song);
+      done = await apart.build(song.piece, commit);
+    } else done = await buildSong(exp, song, was, commit, opts);
+    state.songs[song.piece] = done.state;
+    writeState(exp.state, state);
+    report.built.push(done.report);
+    if (jobs > 1) saying();
+  });
+  // (in the songs' order, whichever was through first)
+  report.built.sort((a, b) => todo.findIndex((s) => s.piece === a.piece) - todo.findIndex((s) => s.piece === b.piece));
   // a song that's gone takes its build with it
   if (!only) {
     for (const piece of Object.keys(state.songs)) {

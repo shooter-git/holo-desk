@@ -14,6 +14,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { get as httpGet } from 'node:http';
@@ -314,6 +315,23 @@ export async function musicRemove(job: MusicJob, ctx: MusicContext): Promise<Rec
   }
 }
 
+/** `was` with what came: one of the same name in its place, a new one after the rest. */
+function withAdded<T extends { name: string }>(was: readonly T[], came: readonly T[]): T[] {
+  return [
+    ...was.map((w) => came.find((c) => c.name === w.name) ?? w),
+    ...came.filter((c) => !was.some((w) => w.name === c.name)),
+  ];
+}
+
+/**
+ * A carried file written only when it isn't there as it is already: a build tells whether a song's packs
+ * changed by their files' times, so a file written again would have every song that plays it built again.
+ */
+function writeIfChanged(path: string, bytes: Uint8Array): void {
+  if (statSync(path, { throwIfNoEntry: false })?.size === bytes.length && readFileSync(path).equals(bytes)) return;
+  writeFileSync(path, bytes);
+}
+
 /**
  * The packs of your own a song plays (none of HO[LO]'s), carried into the project's `.holo/packs/` from
  * the host's song file, trimmed to what the song plays and added to what the project's other songs
@@ -351,28 +369,25 @@ async function carryOwnPacks(
       const incoming = JSON.parse(Buffer.from(zip.read(mapName)).toString('utf8')) as PackManifest;
       // what the project's other songs play of it stays: instruments and spaces are added by name
       const was = fresh ? null : (JSON.parse(readFileSync(join(folder, 'holo-pack.json'), 'utf8')) as PackManifest);
+      // (each where it was, so a send that brings nothing new leaves the map as it is)
       const merged: PackManifest = was
         ? {
             ...incoming,
-            instruments: [
-              ...was.instruments.filter((i) => !incoming.instruments.some((n) => n.name === i.name)),
-              ...incoming.instruments,
-            ],
-            impulses: [
-              ...(was.impulses ?? []).filter((r) => !(incoming.impulses ?? []).some((n) => n.name === r.name)),
-              ...(incoming.impulses ?? []),
-            ],
+            instruments: withAdded(was.instruments, incoming.instruments),
+            ...(was.impulses || incoming.impulses
+              ? { impulses: withAdded(was.impulses ?? [], incoming.impulses ?? []) }
+              : {}),
           }
         : incoming;
       mkdirSync(folder, { recursive: true });
-      writeFileSync(join(folder, 'holo-pack.json'), `${JSON.stringify(merged, null, 2)}\n`);
+      writeIfChanged(join(folder, 'holo-pack.json'), Buffer.from(`${JSON.stringify(merged, null, 2)}\n`));
       const prefix = `packs/${id}/files/`;
       for (const name of zip.names()) {
         if (!name.startsWith(prefix)) continue;
         const to = normalize(join(folder, 'files', name.slice(prefix.length)));
         if (!to.startsWith(join(folder, 'files') + sep)) continue;
         mkdirSync(dirname(to), { recursive: true });
-        writeFileSync(to, zip.read(name));
+        writeIfChanged(to, zip.read(name));
       }
       if (fresh) added.push(incoming.name || id);
     }

@@ -16,7 +16,7 @@ import { newProject, newRegion, newTrack, PPQ } from '@holo/session';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { nativeName } from '../../companion/src/native.ts';
 import { PluginCatalog } from '../../companion/src/plugins/catalog.ts';
-import { NetBridge, NetChannel, NetClient, SplitBridge } from '../../companion/src/plugins/net.ts';
+import { NET_SLOTS, NetBridge, NetChannel, NetClient, SplitBridge } from '../../companion/src/plugins/net.ts';
 import { serve } from '../../companion/src/plugins/serve.ts';
 import { runnerKey } from '../src/agent/keys.ts';
 import { buildApp } from '../src/app.ts';
@@ -273,6 +273,20 @@ describe.skipIf(!built)('a plugin on a networked host, played live', () => {
         throw new Error(`this computer never kept time while it played ${what}`);
       };
 
+      /** Every block the channel still keeps was answered, however late: only a computer that's behind is played again for. */
+      const answered = () =>
+        until(
+          async () => {
+            const c = channel as unknown as NetChannel;
+            const last = Atomics.load(c.h, 0);
+            for (let k = Math.max(0, last - NET_SLOTS + 1); k <= last; k++)
+              if (Atomics.load(c.respK, k % NET_SLOTS) !== k) return undefined;
+            return true;
+          },
+          'answer to every block',
+          5000,
+        );
+
       // the song's note on its frame (half a second in), give or take a block
       const at = SR / 2;
       const onset = await inTime(async () => {
@@ -280,6 +294,7 @@ describe.skipIf(!built)('a plugin on a networked host, played live', () => {
         const song = await run(Math.ceil((SR * 1.2) / BLOCK), (b) => b * BLOCK);
         core.receive({ type: 'stop' });
         await run(Math.ceil(SR / 4 / BLOCK), () => 0);
+        await answered();
         return song.kept(at) ? song.onset : null;
       }, 'the song');
       expect(onset).toBeGreaterThanOrEqual(at - BLOCK);

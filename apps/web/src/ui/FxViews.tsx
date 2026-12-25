@@ -230,13 +230,14 @@ export function DynamicsView({ target, plugin, width }: { target: string; plugin
   // the reduction's last few seconds, scrolling (where there's room beside the meter)
   const histW = Math.floor(width - size - 106);
   const hist = useRef<HTMLCanvasElement>(null);
-  const histAt = useRef({ last: 0, carry: 0, idle: 0 });
+  const histAt = useRef({ last: 0, carry: 0, idle: 0, flat: 0 });
   useLayoutEffect(() => {
     if (histW < 60) return;
     const ctx = prepare(hist.current, histW, size, true);
     if (!ctx) return;
     grBack(ctx, size, 0, histW);
     histAt.current.idle = histW;
+    histAt.current.flat = 0;
   }, [histW, size]);
   // this plugin's own reduction, not the channel's deepest
   useEffect(() => engine.watchPlugin(target, plugin.id), [target, plugin.id]);
@@ -246,7 +247,8 @@ export function DynamicsView({ target, plugin, width }: { target: string; plugin
     const c = hist.current;
     let scrolling = false;
     if (c && histW >= 60) {
-      // 50 px a second, moved by whole pixels; nothing drawn once what's on it has scrolled away quiet
+      // 50 px a second, moved by whole pixels; nothing drawn once all of it shows the one reduction (none, or
+      // an expander's own in silence): scrolled on, it would look the same
       const at = histAt.current;
       const dt = at.last ? Math.min(250, now - at.last) : 16;
       at.last = now;
@@ -255,7 +257,11 @@ export function DynamicsView({ target, plugin, width }: { target: string; plugin
       if (step > 0) {
         at.carry -= step;
         const red = -raw;
-        at.idle = red < 0.05 ? at.idle + step : 0;
+        if (Math.abs(red - at.flat) < 0.05) at.idle += step;
+        else {
+          at.idle = 0;
+          at.flat = red;
+        }
         const ctx = c.getContext('2d');
         if (ctx && at.idle <= histW + step) {
           const dpr = c.width / histW;
@@ -274,7 +280,7 @@ export function DynamicsView({ target, plugin, width }: { target: string; plugin
           }
         }
       }
-      // (at the screen's pace until the last of it has gone, with nothing sounding any more)
+      // (at the screen's pace until the last change has scrolled away)
       scrolling = at.idle <= histW;
     }
     const gr = Math.round(raw * 10) / 10;

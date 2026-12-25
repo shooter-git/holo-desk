@@ -28,6 +28,7 @@ import { useKitMap } from '../app/note-view.ts';
 import { pageCovers, paneCovered } from '../app/page-layout.ts';
 import { closeBar, type MobileTab, openSettings, store, useApp, useShow } from '../app/store.ts';
 import { useVersion } from '../app/version.ts';
+import { midi } from '../audio/midi.ts';
 import { AudioEditor, AudioEditorBar } from './AudioEditor.tsx';
 import { Bar } from './Bar.tsx';
 import { WarmthWindow } from './ConsoleWarmth.tsx';
@@ -742,9 +743,12 @@ export function App() {
   useEffect(() => {
     const playing = keepAwake(() => store.get().playing || store.get().recording);
     const changed = store.subscribe(wake);
+    // (and from a note played live, so its meters move with it, not at the next look round)
+    const played = midi.onEvent(wake);
     return () => {
       playing();
       changed();
+      played();
     };
   }, []);
 

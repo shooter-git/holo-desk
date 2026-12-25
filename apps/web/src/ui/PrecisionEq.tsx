@@ -124,18 +124,15 @@ export function PrecisionEqView({ target, plugin, width, phone, knob }: Props) {
 
   const state = useRef({
     drawn: '',
-    seen: 0,
     pre: new Float32Array(PRECISION_POINTS),
     post: new Float32Array(PRECISION_POINTS),
   });
   useLayoutEffect(() => {
     state.current.drawn = '';
   });
-  useFrame((now) => {
+  useFrame(() => {
     const s = state.current;
     const scope = engine.pluginScope(plugin.id);
-    if (scope) s.seen = now;
-    const playing = scope !== null && now - s.seen < 1500;
     let moving = false;
     for (let p = 0; p < PRECISION_POINTS; p++) {
       const pre = scope && analyzer & 1 ? (scope[PRECISION_PRE + p] as number) : -160;
@@ -148,7 +145,7 @@ export function PrecisionEqView({ target, plugin, width, phone, knob }: Props) {
     }
     const moved = bands.map((b) => (scope ? (scope[PRECISION_MOVED + b.n - 1] as number) : 0));
     const key = `${moving}|${moved.map((m) => m.toFixed(2)).join(',')}|${selected}|${width}|${H}`;
-    if (!moving && key === s.drawn) return playing;
+    if (!moving && key === s.drawn) return false;
     s.drawn = key;
     const ctx = prepare(ref.current, width, H, true);
     if (!ctx) return false;
@@ -327,7 +324,7 @@ export function PrecisionEqView({ target, plugin, width, phone, knob }: Props) {
       ctx.fillText(phone ? 'Double-tap to add a band' : 'Double-click to add a band', width / 2, H / 2 - 12);
       ctx.textAlign = 'left';
     }
-    return playing || moving;
+    return true;
   });
 
   const set = (patch: Record<string, number>, label: string) =>

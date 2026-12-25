@@ -318,4 +318,15 @@ describe('Hearth', () => {
     expect(heat).toBeLessThan(HEARTH_SWEET.to);
     expect(Math.abs(heat)).toBeLessThan(1);
   });
+
+  it('reads as cold until it has had something to warm: its window’s needle would stand at 0 dB on zeros', () => {
+    const fx = make();
+    const silence = new Float32Array(SR / 10);
+    const cold = [-120, 0, -120];
+    expect([...(fx.scope ?? [])]).toEqual(cold);
+    run(fx, silence, new Float32Array(silence));
+    expect([...(fx.scope ?? [])]).toEqual(cold);
+    run(fx, sine(220, -12, 0.5), sine(220, -12, 0.5));
+    expect(fx.scope?.[0]).toBeGreaterThan(-20);
+  });
 });

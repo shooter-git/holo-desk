@@ -696,12 +696,13 @@ export function ImagerView({ target, plugin, width }: { target: string; plugin: 
   const edges = [LOW, xLow, xMid, xHigh, HIGH];
   const mid = IM_H / 2;
   const reach = IM_H / 2 - 24;
+  const read = useRef('');
   useFrame(() => {
     const ctx = prepare(ref.current, width, IM_H, true);
     if (!ctx) return false;
     const scope = engine.pluginScope(plugin.id);
     freqFace(ctx, width, IM_H);
-    let moving = false;
+    let words = '';
     for (let b = 0; b < 4; b++) {
       const x0 = fx(edges[b] as number, width);
       const x1 = fx(edges[b + 1] as number, width);
@@ -736,10 +737,12 @@ export function ImagerView({ target, plugin, width }: { target: string; plugin: 
       const corr = scope ? (scope[b] as number) : 0;
       const side = scope ? (scope[4 + b] as number) : -120;
       if (side > -119) {
-        moving = true;
+        const together = `${corr >= 0 ? '+' : ''}${corr.toFixed(2)}`;
+        const wide = side < -60 ? 'mono' : `side ${side.toFixed(0)} dB`;
+        words += `${b} ${together} ${wide}|`;
         ctx.fillStyle = 'rgba(255,255,255,0.75)';
-        ctx.fillText(`${corr >= 0 ? '+' : ''}${corr.toFixed(2)}`, x0 + 6, 13);
-        if (x1 - x0 > 96) ctx.fillText(side < -60 ? 'mono' : `side ${side.toFixed(0)} dB`, x0 + 46, 13);
+        ctx.fillText(together, x0 + 6, 13);
+        if (x1 - x0 > 96) ctx.fillText(wide, x0 + 46, 13);
       }
     }
     for (const f of [xLow, xMid, xHigh]) {
@@ -752,6 +755,9 @@ export function ImagerView({ target, plugin, width }: { target: string; plugin: 
       ctx.fillStyle = 'rgba(255,255,255,0.8)';
       ctx.fillRect(Math.round(fx(f, width)) - 3, mid - 9, 7, 18);
     }
+    // (stopped, the last readings stay up: the screen's pace is kept only while they change)
+    const moving = words !== read.current;
+    read.current = words;
     return moving;
   });
   /** A drag from near one of the three lines moves it; from inside a band, up and down, its width. */
@@ -1129,6 +1135,7 @@ export function AutoFilterView({ target, plugin, width }: { target: string; plug
   const resonance = v('resonance');
   const lfo = (Math.abs(v('lfoDepth')) / 100) * FILTER_LFO_OCTAVES;
   const env = (v('envDepth') / 100) * FILTER_ENV_OCTAVES;
+  const was = useRef({ left: 0, right: 0, e: 0 });
   useFrame(() => {
     const ctx = prepare(ref.current, width, AF_H, true);
     if (!ctx) return false;
@@ -1174,7 +1181,14 @@ export function AutoFilterView({ target, plugin, width }: { target: string; plug
     ctx.fillRect(width - 70, 6, 62, 8);
     ctx.fillStyle = `rgb(${glass(ctx).altRgb})`;
     ctx.fillRect(width - 70, 6, 62 * clamp(e, 0, 1), 8);
-    return Math.abs(Math.log2(left / cutoff)) > 0.01 || e > 0.01;
+    // (stopped, the sweep stays where it was: the screen's pace is kept only while it moves)
+    const w = was.current;
+    const moving =
+      Math.abs(Math.log2(left / (w.left || 1))) > 0.002 ||
+      Math.abs(Math.log2(right / (w.right || 1))) > 0.002 ||
+      Math.abs(e - w.e) > 0.004;
+    if (moving) was.current = { left, right, e };
+    return moving;
   });
   return (
     <canvas
@@ -1649,7 +1663,7 @@ export function ColorBoxMeters({ target, plugin, width }: { target: string; plug
       if (Math.abs(next - want) > 0.01) moving = true;
     });
     const key = `${s.bars.map((b) => b.toFixed(2)).join('|')}|${width}|${on.join('')}`;
-    if (key === s.drawn) return moving || scope !== null;
+    if (key === s.drawn) return moving;
     s.drawn = key;
     const ctx = prepare(ref.current, width, h, true);
     if (!ctx) return false;
@@ -1686,7 +1700,7 @@ export function ColorBoxMeters({ target, plugin, width }: { target: string; plug
       const shown = i === 0 ? (value <= st.lo ? '—' : `${value > 0 ? '+' : ''}${value.toFixed(0)}`) : value.toFixed(1);
       ctx.fillText(`${shown} ${st.unit}`, left + bw + 8, y + 12);
     });
-    return moving || scope !== null;
+    return moving;
   });
   return (
     <canvas
@@ -1711,13 +1725,15 @@ export function PunchLights({ target, plugin }: { target: string; plugin: Plugin
     const scope = engine.pluginScope(plugin.id);
     const raw = scope ? (scope[0] as number) : 0;
     const h = held.current;
+    const was = h.value;
     // (a light stays lit a moment, so a peak can be seen)
     if (raw >= h.value) {
       h.value = raw;
       h.at = now;
     } else if (now - h.at > 400) h.value = raw;
     if (h.value !== lit) setLit(h.value);
-    return scope !== null;
+    // (at the screen's pace while the lights change, or one is about to go out)
+    return h.value !== was || raw < h.value;
   });
   return (
     <div
@@ -1772,7 +1788,9 @@ export function BusCompView({ target, plugin, width }: { target: string; plugin:
     // (a console meter's swing: quick to rise, slower to fall)
     s.needle += (gr - s.needle) * (gr > s.needle ? 0.5 : 0.12);
     const key = `${s.needle.toFixed(2)}|${meterW}`;
-    if (key === s.drawn) return s.needle > 0.01;
+    // (moving until it's where the reduction is; a reduction that stays is a needle that stays)
+    const moving = Math.abs(gr - s.needle) > 0.005;
+    if (key === s.drawn) return moving;
     s.drawn = key;
     const ctx = prepare(meter.current, meterW, BUS_H, true);
     if (!ctx) return false;
@@ -1780,7 +1798,7 @@ export function BusCompView({ target, plugin, width }: { target: string; plugin:
     ctx.font = FONT;
     ctx.fillStyle = glass(ctx).label;
     ctx.fillText('Compression', 6, BUS_H - 6);
-    return s.needle > 0.01;
+    return moving;
   });
   useLayoutEffect(() => {
     const ctx = prepare(curve.current, curveW, BUS_H, true);
@@ -2049,14 +2067,13 @@ export function TamerView({ target, plugin, width }: { target: string; plugin: P
   const listen = useMemo(() => tamerListen(plugin.params, FREQS), [plugin.params]);
   const state = useRef({
     drawn: '',
-    seen: 0,
     cut: new Float32Array(TAMER_POINTS),
     level: new Float32Array(TAMER_POINTS),
   });
   useLayoutEffect(() => {
     state.current.drawn = '';
   });
-  useFrame((now) => {
+  useFrame(() => {
     const s = state.current;
     const scope = engine.pluginScope(plugin.id);
     let moving = false;
@@ -2070,10 +2087,9 @@ export function TamerView({ target, plugin, width }: { target: string; plugin: P
       s.cut[p] = c;
       s.level[p] = lv;
     }
-    if (scope) s.seen = now;
     const drop = scope ? (scope[TAMER_DROP] as number) : 0;
     const key = `${moving}|${drop.toFixed(1)}|${width}`;
-    if (!moving && key === s.drawn) return now - s.seen < 1500;
+    if (!moving && key === s.drawn) return false;
     s.drawn = key;
     const ctx = prepare(ref.current, width, TAMER_H, true);
     if (!ctx) return false;
@@ -2140,7 +2156,7 @@ export function TamerView({ target, plugin, width }: { target: string; plugin: P
     );
     ctx.fillStyle = `rgba(${glass(ctx).altRgb},0.8)`;
     ctx.fillText('Where it listens', 6, mid - 6);
-    return moving || now - s.seen < 1500;
+    return true;
   });
   return (
     <canvas

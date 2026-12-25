@@ -168,7 +168,7 @@ export function drawGauge(
 
 function WreckerGauge({ target, plugin, width }: FaceProps & { width: number }) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const state = useRef({ gain: 0, drawn: '', trail: new Float32Array(WRECKER_TRAIL).fill(Number.NaN) });
+  const state = useRef({ gain: 0, at: -1, drawn: '', trail: new Float32Array(WRECKER_TRAIL).fill(Number.NaN) });
   // (a new width, or new settings: drawn again on the next frame)
   useLayoutEffect(() => {
     state.current.drawn = '';
@@ -181,20 +181,25 @@ function WreckerGauge({ target, plugin, width }: FaceProps & { width: number }) 
     // (a meter's swing: quick to clench, a touch slower to open)
     s.gain += (want - s.gain) * (want < s.gain ? 0.6 : 0.35);
     if (Math.abs(want - s.gain) < 0.05) s.gain = want;
+    const hard = live ? (scope[2] as number) : 0;
+    const key = `${s.gain.toFixed(1)}|${hard.toFixed(2)}|${width}|${live}`;
+    let moved = key !== s.drawn;
     const at = live ? Math.round(scope[3] as number) : -1;
-    const key = `${at}|${s.gain.toFixed(1)}|${width}|${live}`;
-    if (key === s.drawn) return false;
-    s.drawn = key;
-    if (live) {
-      // newest first, from the ring the engine keeps
+    if (live && at !== s.at) {
+      // newest first, from the ring the engine keeps (which goes round in silence too: the same trail still)
       for (let i = 0; i < WRECKER_TRAIL; i++) {
         const k = (at - 1 - i + 2 * WRECKER_TRAIL) % WRECKER_TRAIL;
-        s.trail[i] = scope[WRECKER_TRAIL_AT + k] as number;
+        const gain = scope[WRECKER_TRAIL_AT + k] as number;
+        if (!(Math.abs(gain - (s.trail[i] as number)) < 0.01)) moved = true;
+        s.trail[i] = gain;
       }
     }
+    s.at = at;
+    if (!moved) return false;
+    s.drawn = key;
     const ctx = prepare(canvas.current, width, H, true);
     if (!ctx) return false;
-    drawGauge(ctx, width, H, s.gain, s.trail, live ? (scope[2] as number) : 0, live);
+    drawGauge(ctx, width, H, s.gain, s.trail, hard, live);
     return live;
   });
   void target;

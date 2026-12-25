@@ -65,8 +65,11 @@ export function usePresets(kind?: PresetKind, type?: string): Preset[] {
   return all.filter((p) => (!kind || p.kind === kind) && (!type || p.type === type));
 }
 
-async function send<T>(path: string, init: RequestInit): Promise<T> {
-  const res = await fetch(path, { ...init, headers: { 'content-type': 'application/json' } });
+async function send<T>(path: string, method: 'POST' | 'PATCH' | 'DELETE', what?: unknown): Promise<T> {
+  // (said to be JSON only when there is some: the host refuses an empty body that claims to be, a delete's)
+  const sent =
+    what === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(what) };
+  const res = await fetch(path, { method, ...sent });
   const body = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) throw new Error(body.error ?? `HO[LO] didn’t keep it (${res.status})`);
   return body;
@@ -81,7 +84,7 @@ export function askName(what: string, start: string): string | null {
 /** A preset saved on the host (one of the same kind, type and name is replaced), then read again. */
 export async function savePreset(p: NewPreset): Promise<void> {
   try {
-    const kept = await send<Preset>('/api/presets', { method: 'POST', body: JSON.stringify(p) });
+    const kept = await send<Preset>('/api/presets', 'POST', p);
     await readPresets();
     toast(`Saved ${kept.name}: in every song, on every device`);
   } catch (err) {
@@ -93,7 +96,7 @@ export async function renamePreset(p: Preset): Promise<void> {
   const name = askName('A new name', p.name);
   if (!name || name === p.name) return;
   try {
-    await send(`/api/presets/${p.id}`, { method: 'PATCH', body: JSON.stringify({ name }) });
+    await send(`/api/presets/${p.id}`, 'PATCH', { name });
     await readPresets();
   } catch (err) {
     toast(err instanceof Error ? err.message : String(err), 'error');
@@ -103,7 +106,7 @@ export async function renamePreset(p: Preset): Promise<void> {
 export async function deletePreset(p: Preset): Promise<void> {
   if (!window.confirm(`Delete ${p.name}? It goes from every song's list, on every device.`)) return;
   try {
-    await send(`/api/presets/${p.id}`, { method: 'DELETE' });
+    await send(`/api/presets/${p.id}`, 'DELETE');
     await readPresets();
     toast(`Deleted ${p.name}`);
   } catch (err) {

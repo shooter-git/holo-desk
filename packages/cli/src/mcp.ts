@@ -838,7 +838,7 @@ export async function mcpCommand(c: McpCommand): Promise<void> {
     ...(env.HOLO_AUTHOR ? { author: env.HOLO_AUTHOR } : {}),
     log: err,
   });
-  // (kept as soon as it serves: an app may end it with a signal)
+  // (kept before it serves: an app may end it with a signal)
   flushCompiled();
   await serveStdio({ ...server, log: err, write: (t) => void protocol(t) });
   protocol('', () => process.exit(0));

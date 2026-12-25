@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { compiledEnv } from '@holo/host/node-flags';
 import { applyOps, describeProject, newProject, newRegion, newTrack, type Op, type Project } from '@holo/session';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { fakeJobApi } from '../src/api.ts';
 import { ANTIGRAVITY_TOOL_BYTES } from '../src/harness/workspace.ts';
 import { createServer as createMcp } from '../src/mcp.ts';
@@ -341,8 +341,7 @@ describe('the MCP server starting and stopping', () => {
       await s.request('initialize', { protocolVersion: '2025-11-25' });
       await s.request('tools/list');
       counter = id;
-      // (written a moment after it began to serve)
-      await vi.waitFor(() => expect(kept()).toBeGreaterThan(before + 50), { timeout: 10_000 });
+      expect(kept()).toBeGreaterThan(before + 50);
       s.child.kill('SIGTERM');
       await s.exited;
       expect(s.stderr.join('')).toBe('');

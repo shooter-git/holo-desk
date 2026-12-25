@@ -231,7 +231,7 @@ describe('an installed copy', () => {
 
 // (Windows has no signals: a program ended there is always ended so)
 describe('a program ended by a signal', () => {
-  it('keeps what it had compiled when it says so in time (flushCompiled)', async () => {
+  it('keeps what it had compiled when it says so in time (flushCompiled), busy from then on or not', async () => {
     const dir = tempDir('holo-compiled-');
     const flags = JSON.stringify(pathToFileURL(join(SRC, 'node-flags.ts')).href);
     program(dir);
@@ -239,11 +239,13 @@ describe('a program ended by a signal', () => {
       const file = join(dir, `${name}.ts`);
       writeFileSync(
         file,
-        `import { flushCompiled } from ${flags};
+        // (as a render on one thread can be: not a turn of its loop between its start and its end)
+        `import { writeSync } from 'node:fs';
+import { flushCompiled } from ${flags};
 import { words } from './words.ts';
 ${flush}
-setTimeout(() => process.stdout.write(words as string), 200);
-setInterval(() => undefined, 1000);
+writeSync(1, words as string);
+for (;;);
 `,
       );
       const parent = join(dir, name);

@@ -26,16 +26,15 @@ export function compiledEnv(parent: string, env: NodeJS.ProcessEnv = process.env
 }
 
 /**
- * Keep what this program has compiled so far, once it's done with what it's at. Node does it only as a
- * program ends by itself: one ended by a signal, as HO[LO]'s children and MCP servers are, would keep
- * nothing. Quick where all of it was kept before, and nothing to do where nothing is.
+ * Keep what this program has compiled so far. Node does it only as a program ends by itself: one ended by a
+ * signal, as HO[LO]'s children and MCP servers are, would keep nothing. Done now, not on a later turn: a
+ * render on one thread may have none before it's done, and is ended then. About 50 ms the first time, 1 where
+ * all of it was kept before, and nothing to do where nothing is.
  */
 export function flushCompiled(): void {
-  setImmediate(() => {
-    try {
-      flushCompileCache();
-    } catch {
-      // the next start compiles it again
-    }
-  });
+  try {
+    flushCompileCache();
+  } catch {
+    // the next start compiles it again
+  }
 }

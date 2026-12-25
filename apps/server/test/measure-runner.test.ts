@@ -1,6 +1,6 @@
 import { readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { type MeasureAnswer, MeasureFailed, type MeasureJob, MeasureRunner } from '../src/agent/measure/runner.ts';
 import type { ChildInput, MeasureResult } from '../src/agent/measure/tasks.ts';
 import { FakeChild, takeWorld } from './measure-fakes.ts';
@@ -158,9 +158,8 @@ describe('measuring away from the server', () => {
       ]);
       // from bar 2 (tick 3840) at 120 bpm: half a second in is beat 2
       expect(r.notes.map((n) => Math.round((n.tick ?? 0) / 10) * 10)).toEqual([4800, 6720, 8640]);
-      // what it compiled is kept in the data folder for the next one (a moment after its first answer)
-      const kept = () => readdirSync(join(dataDir, '.compiled'), { recursive: true }).length;
-      await vi.waitFor(() => expect(kept()).toBeGreaterThan(50), { timeout: 10_000 });
+      // what it compiled is kept in the data folder for the next one
+      expect(readdirSync(join(dataDir, '.compiled'), { recursive: true }).length).toBeGreaterThan(50);
     } finally {
       runner.close();
       // (tried again a moment: its process may have been ended as it wrote there)

@@ -104,6 +104,32 @@ describe('the tools holo mcp serves', () => {
       expect(forestRo, name).not.toContain(name);
   });
 
+  it('says which tools only read, so an app may run them side by side: not song_use, which moves the rest', () => {
+    const { tools } = holoMcp({ base: 'http://127.0.0.1:9', creation: forest });
+    const reads = listTools(tools, 'C4')
+      .listed.filter((t) => t.annotations?.readOnlyHint)
+      .map((t) => t.name);
+    expect(reads).toEqual(
+      tools.filter((t) => served('all', true, forest).includes(t.name) && t.name !== 'song_use').map((t) => t.name),
+    );
+    expect(reads).toEqual(expect.arrayContaining(['measure', 'songs_list', 'creation_status', 'creation_check']));
+  });
+
+  it('has no description longer than Claude Code reads of one: an app’s own settings can’t be set from here', () => {
+    for (const creation of [null, forest])
+      for (const middleC of ['C3', 'C4'] as const) {
+        const { tools } = holoMcp({ base: 'http://127.0.0.1:9', middleC, creation });
+        for (const t of listTools(tools, middleC).listed)
+          expect(t.description.length, t.name).toBeLessThanOrEqual(4096);
+      }
+  });
+
+  it('asks for no long result whole, as the sealed agent’s list does: an app here can open the file it goes to', () => {
+    const { tools } = holoMcp({ base: 'http://127.0.0.1:9' });
+    expect(listTools(TOOLS, 'C4').listed.filter((t) => t._meta).length).toBeGreaterThan(0);
+    expect(listTools(tools, 'C4').listed.filter((t) => t._meta)).toEqual([]);
+  });
+
   it('says its tools in words for an app outside the bar: no attachment ids, no asking in the bar', () => {
     const { tools } = holoMcp({ base: 'http://127.0.0.1:9' });
     const listed = listTools(tools, 'C4').listed;

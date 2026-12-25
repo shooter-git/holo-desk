@@ -64,6 +64,8 @@ export const scoreShow: Tool = {
     { name: 'check', type: 'boolean', describe: 'List what a player would stumble on instead', default: false },
     SONG_ARG,
   ],
+  // (all the bars of a 24-track song came to 67,600)
+  resultChars: 200_000,
   async run(ctx, args) {
     const doc = notate(await (await onSong(ctx, args)).api.song());
     if (bool(args, 'check')) {

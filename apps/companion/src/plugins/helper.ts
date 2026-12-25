@@ -25,6 +25,29 @@ export interface HelperStart {
 // biome-ignore lint/suspicious/noExplicitAny: answers are the helper's JSON
 export type Answer = Record<string, any>;
 
+/**
+ * The helper's messages, a line each, ended by "\n" and nothing else: node:readline ends one at U+2028 and
+ * U+2029 too, which the helper writes as they are when a plugin's own words have one (a parameter's name).
+ */
+function eachMessage(stdout: NodeJS.ReadableStream, fn: (line: string) => void): void {
+  let rest = '';
+  stdout.setEncoding('utf8');
+  stdout.on('data', (chunk: string) => {
+    // (only what just came is searched: a plugin's state can be a message of several MB)
+    let from = 0;
+    for (let i = chunk.indexOf('\n'); i >= 0; i = chunk.indexOf('\n', from)) {
+      const line = rest + chunk.slice(from, i);
+      rest = '';
+      from = i + 1;
+      fn(line);
+    }
+    rest += chunk.slice(from);
+  });
+  stdout.on('end', () => {
+    if (rest) fn(rest);
+  });
+}
+
 let made = 0;
 
 /** A name for a helper's shared memory: short (macOS allows 31 characters), and this process's own. */
@@ -87,7 +110,7 @@ export class Helper extends EventEmitter {
         reject(new Error('The plugin helper didn’t start'));
       }, opts.readyMs ?? 15000);
       let ready = false;
-      createInterface({ input: child.stdout as NodeJS.ReadableStream }).on('line', (line) => {
+      eachMessage(child.stdout as NodeJS.ReadableStream, (line) => {
         let msg: Answer;
         try {
           msg = JSON.parse(line);

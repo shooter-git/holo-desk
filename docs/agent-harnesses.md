@@ -263,7 +263,7 @@ claude -p --output-format=stream-json --verbose
 ```
 
 Environment, on top of the allowlist: `ENABLE_CLAUDEAI_MCP_SERVERS=false`, `DISABLE_AUTOUPDATER=1`,
-`CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`.
+`CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`, `CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH=16384`.
 
 `<ws>/mcp.json`:
 
@@ -329,6 +329,14 @@ and the run continues. Validate it in the adapter.
 
 **Many tools** (seen): with 45 extra tools (48 in all), `sonnet` called `mcp__holo__extra_44` directly. Without
 `--tools`'s ToolSearch, Claude sends MCP tools as they are. `init` listed 123 tools with 120 extra.
+
+**What it reads of a tool list** (its documentation and its 2.1.322 program, not seen in a run):
+- `annotations.readOnlyHint`: calls run beside one another only when each tool called has it. `listTools` gives
+  it to the tools that only read.
+- `_meta["anthropic/maxResultSizeChars"]` (at most 500,000): a text result over 50,000 characters goes to a file,
+  which a sealed run can't open, unless its tool says more. `score_show` does.
+- A description is cut at 4,096 characters (2,048 before 2.1.296); `CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH`
+  raises that from 2.1.280 on. A test holds every description under 4,096, for apps that use `holo mcp`.
 
 **MCP handshake** (seen): Claude first sends `server/discover` with the string id `"server-discover-probe-1"`.
 After a `-32601` answer it sends `initialize` with protocol `2025-11-25`.

@@ -89,6 +89,11 @@ export interface Tool {
   /** The description the model reads: what it does, units, an example. */
   summary: string | ((ctx: { middleC: MiddleC }) => string);
   args: ArgDef[];
+  /**
+   * How many characters its text may come to, for a tool whose answer is wanted whole: Claude Code puts one
+   * over 50,000 in a file instead, unless the list says more, and the sealed agent has no tool to open it.
+   */
+  resultChars?: number;
   run(ctx: ToolContext, args: Args): Promise<ToolResult>;
 }
 

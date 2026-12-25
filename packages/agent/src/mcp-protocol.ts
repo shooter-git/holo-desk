@@ -11,7 +11,6 @@
  * JSON-RPC only (`claimStdout`).
  */
 import { readFileSync } from 'node:fs';
-import { createInterface } from 'node:readline';
 import { format } from 'node:util';
 import { ApiError } from './api.ts';
 import { type Args, check } from './args.ts';
@@ -342,6 +341,27 @@ export function createServer(opts: ServerOptions): Server {
   };
 }
 
+/**
+ * A stream's lines, each ended by "\n" (or "\r\n") and by nothing else: node:readline ends one at U+2028
+ * and U+2029 too, which JSON may hold as they are (lyrics pasted from a web page), and a message cut in
+ * two there is never answered. The last line counts without its ending.
+ */
+async function* linesOf(input: NodeJS.ReadableStream): AsyncGenerator<string> {
+  input.setEncoding('utf8');
+  let rest = '';
+  for await (const chunk of input as AsyncIterable<string>) {
+    // (only what just came is searched: a message of several MB comes in many pieces)
+    let from = 0;
+    for (let i = chunk.indexOf('\n'); i >= 0; i = chunk.indexOf('\n', from)) {
+      yield (rest + chunk.slice(from, i)).replace(/\r$/, '');
+      rest = '';
+      from = i + 1;
+    }
+    rest += chunk.slice(from);
+  }
+  if (rest) yield rest.replace(/\r$/, '');
+}
+
 /** Serve over a pair of streams until the input ends; answers in flight then get a moment to finish. */
 export async function serveStdio(
   opts: ServerOptions & { input?: NodeJS.ReadableStream; write?: (text: string) => void },
@@ -350,8 +370,7 @@ export async function serveStdio(
   const write = opts.write ?? ((text: string) => void process.stdout.write(text));
   const server = createServer({ notify: (msg) => write(`${JSON.stringify(msg)}\n`), ...opts });
   const pending = new Set<Promise<void>>();
-  const lines = createInterface({ input, crlfDelay: Number.POSITIVE_INFINITY });
-  for await (const line of lines) {
+  for await (const line of linesOf(input)) {
     if (!line.trim()) continue;
     const p: Promise<void> = server
       .handle(line)

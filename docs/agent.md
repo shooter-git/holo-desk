@@ -1192,7 +1192,8 @@ take is then split here as a file is, and with `--out` kept as `DIR/Take.wav` be
 3. **Runner.** It runs at most two jobs at once, one in each conversation's folder. It opens that workspace
    (`${XDG_CACHE_HOME:-~/.cache}/holo/agent/<workspace>`, mode 0700) and puts the token in
    `<workspace>/.holo-job` (mode 0600). It starts the harness sealed, with `@holo/agent`'s MCP server as
-   its only tools (`HOLO_URL`, `HOLO_JOB`, `HOLO_JOB_TOKEN_FILE`, `HOLO_MIDDLE_C`), the prompt on stdin,
+   its only tools (`HOLO_URL`, `HOLO_JOB`, `HOLO_JOB_TOKEN_FILE`, `HOLO_MIDDLE_C`, and `NODE_COMPILE_CACHE`,
+   a folder beside the workspaces, so it starts sooner the next time), the prompt on stdin,
    and the thread's session resumed if it has one. The rules (`AGENT.md`) go where the harness reads
    them (a system prompt, or the workspace's `AGENTS.md`), not in the prompt too; a harness that reads
    `AGENTS.md` only when a conversation starts (Cursor, Codex) gets them at the head of a resumed turn's

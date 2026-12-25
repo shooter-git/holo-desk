@@ -16,6 +16,7 @@
 import { realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { flushCompiled } from '@holo/host/node-flags';
 import type { MiddleC } from '@holo/session';
 import { httpJobApi } from './api.ts';
 import { dropProviderKeys } from './harness/env.ts';
@@ -91,6 +92,8 @@ async function main(): Promise<void> {
   };
   // the most its tool list may come to, when the harness keeps only so much of one (the runner knows it)
   const toolBytes = Number(process.env.HOLO_TOOL_BYTES);
+  // (kept as soon as it serves: a harness may end it with a signal)
+  flushCompiled();
   await serveStdio({
     tools: TOOLS,
     ctx,

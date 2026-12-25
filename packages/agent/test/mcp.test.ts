@@ -1,11 +1,12 @@
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { compiledEnv } from '@holo/host/node-flags';
 import { applyOps, describeProject, newProject, newRegion, newTrack, type Op, type Project } from '@holo/session';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { fakeJobApi } from '../src/api.ts';
 import { ANTIGRAVITY_TOOL_BYTES } from '../src/harness/workspace.ts';
 import { createServer as createMcp } from '../src/mcp.ts';
@@ -327,6 +328,30 @@ describe('the MCP server starting and stopping', () => {
     s.child.stdin.end();
     expect(await s.exited).toBe(0);
   });
+
+  it('answers the same from what an earlier one compiled, which it kept though it was ended with a signal', async () => {
+    const parent = join(work, 'compiled');
+    mkdirSync(parent);
+    const env = compiledEnv(parent, {});
+    const kept = () => readdirSync(parent, { recursive: true }).length;
+    const before = kept();
+    const run = async () => {
+      const s = start(env);
+      const id = counter;
+      await s.request('initialize', { protocolVersion: '2025-11-25' });
+      await s.request('tools/list');
+      counter = id;
+      // (written a moment after it began to serve)
+      await vi.waitFor(() => expect(kept()).toBeGreaterThan(before + 50), { timeout: 10_000 });
+      s.child.kill('SIGTERM');
+      await s.exited;
+      expect(s.stderr.join('')).toBe('');
+      return s.lines;
+    };
+    const first = await run();
+    expect(first).toHaveLength(2);
+    expect(await run()).toEqual(first);
+  }, 60_000);
 
   it('sends whatever else is printed to stderr', async () => {
     const noisy = join(work, 'noisy.mjs');

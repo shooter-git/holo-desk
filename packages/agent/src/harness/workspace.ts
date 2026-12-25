@@ -81,6 +81,8 @@ export interface McpTarget {
   middleC: 'C3' | 'C4';
   /** Flags to start it with: an installed copy's loader (`loaderFlags()`), none elsewhere. */
   nodeFlags?: readonly string[];
+  /** More for its environment: where Node keeps what it compiles of it, from one run to the next (`compiledEnv`). */
+  env?: Readonly<Record<string, string>>;
 }
 
 export function mcpServer(t: McpTarget): McpServer {
@@ -96,6 +98,7 @@ export function mcpServer(t: McpTarget): McpServer {
       HOLO_JOB: t.job,
       HOLO_JOB_TOKEN_FILE: join(t.workspace, TOKEN_FILE),
       HOLO_MIDDLE_C: t.middleC,
+      ...t.env,
     },
   };
 }

@@ -26,4 +26,19 @@ describe('the MCP server a harness starts', () => {
       MCP,
     ]);
   });
+
+  it('is told where to keep what’s compiled of it, when there’s somewhere', () => {
+    const env = {
+      HOLO_URL: target.base,
+      HOLO_JOB: 'j1',
+      HOLO_JOB_TOKEN_FILE: join('/w', '.holo-job'),
+      HOLO_MIDDLE_C: 'C4',
+    };
+    expect(mcpServer(target).env).toEqual(env);
+    expect(mcpServer({ ...target, env: {} }).env).toEqual(env);
+    expect(mcpServer({ ...target, env: { NODE_COMPILE_CACHE: '/c' } }).env).toEqual({
+      ...env,
+      NODE_COMPILE_CACHE: '/c',
+    });
+  });
 });

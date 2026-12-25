@@ -18,6 +18,8 @@
   --text-off: #6d7584;
   --accent: #5cb8ff;
   --accent-2: #2f8fe0;
+  /* the blue behind white words (a menu's lit row, a dialog's main button): deep enough to read them on */
+  --accent-fill: #2378c0;
   --accent-rgb: 92 184 255;
   --accent-glow: rgb(var(--accent-rgb) / 0.35);
   --play: #3ddc84;
@@ -332,9 +334,9 @@ kbd {
 }
 
 .btn.primary {
-  background: linear-gradient(180deg, #4aa8f0, #2f8fe0);
+  background: linear-gradient(180deg, var(--accent-fill), #1d6fb8);
   color: white;
-  border-color: #1d6fb8;
+  border-color: #175a96;
 }
 
 .btn.danger {
@@ -5117,7 +5119,7 @@ button.list-item {
 .menu .item:focus-visible,
 .menu .item:focus:hover,
 .menu .item:enabled:active {
-  background: var(--accent-2);
+  background: var(--accent-fill);
   color: white;
   outline: none;
 }
@@ -5137,7 +5139,7 @@ button.list-item {
 .menu .item:focus-visible .hint,
 .menu .item:focus:hover .hint,
 .menu .item:enabled:active .hint {
-  color: rgba(255, 255, 255, 0.7);
+  color: rgba(255, 255, 255, 0.85);
 }
 
 /* a chosen item carries a check */
@@ -5281,7 +5283,7 @@ button.list-item {
 }
 
 .convo .item.hl {
-  background: var(--accent-2);
+  background: var(--accent-fill);
   color: white;
 }
 
@@ -5294,7 +5296,7 @@ button.list-item {
 }
 
 .convo .item.hl .hint {
-  color: rgba(255, 255, 255, 0.72);
+  color: rgba(255, 255, 255, 0.85);
 }
 
 /* rows for a finger, as a menu's are; no keys to press on a touch screen, so no key hints (the page's:

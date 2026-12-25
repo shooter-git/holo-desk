@@ -66,8 +66,9 @@ describe('the folder it’s kept in', () => {
 
   it('is none where there can’t be one: nothing is said, and nothing made elsewhere', () => {
     const parent = tempDir('holo-compiled-');
-    // not a whole path, or not there
-    expect(compiledFolder(relative(process.cwd(), parent))).toBeUndefined();
+    // not a whole path ('.' is there on every system; Windows has no relative path to another drive), or not there
+    expect(compiledFolder('.')).toBeUndefined();
+    expect(existsSync('.compiled')).toBe(false);
     expect(compiledFolder('')).toBeUndefined();
     expect(compiledFolder(join(parent, 'nowhere'))).toBeUndefined();
     expect(readdirSync(parent)).toEqual([]);

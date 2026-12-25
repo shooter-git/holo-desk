@@ -579,6 +579,22 @@ export class Packs {
     return false;
   }
 
+  /**
+   * Whether a map has come since for a pack read without its own: only then is there more to learn by
+   * reading the packs again (an install older than every map kept here never finds one).
+   */
+  mappedSince(): boolean {
+    for (const l of this.packs.values()) {
+      if (l.hashes || !this.pinned(l.pack.id)) continue;
+      try {
+        if (this.pinnedFiles(l.pack.id, readFileSync(join(l.dir, 'holo-pack.json'), 'utf8'))) return true;
+      } catch {
+        // (its folder gone since, or being put in place: whoever does that reads the packs again)
+      }
+    }
+    return false;
+  }
+
   /** An installed pack as it's kept: its map, its folder and its samples' folder (null: none of that id). */
   loaded(packId: string): { pack: Pack; dir: string; root: string } | null {
     const found = this.packs.get(packId);

@@ -1,8 +1,9 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { formatChecksums, type PackLock, type PackManifest, PackMaps, packSha256, pinPack, sha256 } from '@holo/music';
-import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { buildApp } from '../src/app.ts';
 import { loadConfig } from '../src/config.ts';
 import {
   availablePacks,
@@ -146,6 +147,88 @@ describe("an installed pack's map, when HO[LO] pins a newer one", () => {
     expect(readFileSync(join(dir, 'prog-kit', 'holo-pack.json'), 'utf8')).toBe(progText);
     // and once current, nothing more to do
     expect(await refreshMaps(dir)).toEqual([]);
+  });
+});
+
+describe('the packs at start, once their maps are checked', () => {
+  /** A start of the server with this kit installed, its maps coming from `fetch`: how many times the packs were read. */
+  async function start(id: string, lock: PackLock, fetch: ConstructorParameters<typeof PackMaps>[2]) {
+    const dataDir = join(work, id);
+    useShippedMaps(new PackMaps(lock, join(dataDir, 'pack-maps'), fetch));
+    const scans = vi.spyOn(Packs.prototype, 'scan');
+    const checked = vi.spyOn(Packs.prototype, 'mappedSince');
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { app, services } = await buildApp({
+      port: 0,
+      host: '127.0.0.1',
+      dataDir,
+      creationsDir: null,
+      webDir: join(dataDir, 'no-web'),
+      install: 'checkout' as const,
+      repoDir: resolve(import.meta.dirname, '../../..'),
+      networkMidi: null,
+    });
+    try {
+      // (the maps checked, or not to be had)
+      await vi.waitFor(() => {
+        const failed = warned.mock.calls.filter(([line]) => /couldn't be checked/.test(String(line)));
+        expect(checked.mock.results.length + failed.length).toBe(1);
+      });
+      return {
+        scans: scans.mock.calls.length,
+        unmapped: services.packs.unmappedPinned(),
+        kick: services.packs.instrumentHashes(id, 'kit')?.hashes['kick/kick_v1.wav'],
+      };
+    } finally {
+      await app.close();
+      vi.restoreAllMocks();
+    }
+  }
+  /** A kit as the lock pins it, and as an older one did: from another mix, its files others. */
+  function kits(id: string) {
+    const now = kit(id, 'Rock Kit');
+    const older = structuredClone(now);
+    older.source = { kind: 'mix', note: 'an older mix' } as unknown as PackManifest['source'];
+    const sums = Object.fromEntries(packFiles(older as never).map((f) => [f, sha256(Buffer.from('old'))]));
+    return { now, older, olderMap: JSON.stringify(pinPack(older, sums)), repo: repository([now]) };
+  }
+
+  it('are read once when no map came for any of them (one installed from a map not kept here)', async () => {
+    const { older, repo } = kits('kit-none');
+    install(join(work, 'kit-none', 'packs'), older, () => undefined);
+    expect(await start('kit-none', repo.lock, repo.fetch)).toMatchObject({ scans: 1, unmapped: true });
+    // (and at the next start, the lock's own map here from before)
+    expect(await start('kit-none', repo.lock, repo.fetch)).toMatchObject({ scans: 1, unmapped: true });
+  });
+
+  it('are read again, once, when the lock’s map came after they were read', async () => {
+    const { now, repo } = kits('kit-lock');
+    install(join(work, 'kit-lock', 'packs'), now, () => undefined);
+    const known = { unmapped: false, kick: sha256(Buffer.from('')) };
+    expect(await start('kit-lock', repo.lock, repo.fetch)).toEqual({ scans: 2, ...known });
+    // (known from the first read at the next)
+    expect(await start('kit-lock', repo.lock, repo.fetch)).toEqual({ scans: 1, ...known });
+  });
+
+  it('are read again, once, when the older map one was installed from came', async () => {
+    const { older, olderMap, repo } = kits('kit-older');
+    install(join(work, 'kit-older', 'packs'), older, () => undefined);
+    const maps = join(work, 'kit-older', 'pack-maps');
+    const started = await start('kit-older', repo.lock, async (url) => {
+      mkdirSync(maps, { recursive: true });
+      writeFileSync(join(maps, `${sha256(Buffer.from(olderMap))}.json`), olderMap);
+      return repo.fetch(url);
+    });
+    expect(started).toEqual({ scans: 2, unmapped: false, kick: sha256(Buffer.from('old')) });
+  });
+
+  it('are read once with no maps to be had (offline)', async () => {
+    const { now, repo } = kits('kit-offline');
+    install(join(work, 'kit-offline', 'packs'), now, () => undefined);
+    const offline = async () => {
+      throw new Error('offline');
+    };
+    expect(await start('kit-offline', repo.lock, offline)).toMatchObject({ scans: 1, unmapped: true });
   });
 });
 

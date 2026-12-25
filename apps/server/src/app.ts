@@ -225,7 +225,7 @@ export async function buildApp(
     .then((names) => {
       for (const name of names) console.log(`${name}: its map is brought up to date`);
       // (read again if a pinned pack was read before its map was here: its files are known by it now)
-      if (packs.unmappedPinned()) packs.scan();
+      if (packs.mappedSince()) packs.scan();
       return tidyRenamed(join(config.dataDir, 'packs'));
     })
     .catch((err: unknown) =>

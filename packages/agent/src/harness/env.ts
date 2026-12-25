@@ -75,11 +75,15 @@ export function dropProviderKeys(env: NodeJS.ProcessEnv): void {
   for (const k of Object.keys(env)) if ((PROVIDER_KEYS as readonly string[]).includes(k.toUpperCase())) delete env[k];
 }
 
-/** Set for every Claude Code run: no self-update, none of claude.ai's connectors, no CLAUDE.md. */
+/**
+ * Set for every Claude Code run: no self-update, none of claude.ai's connectors, no CLAUDE.md, and room for
+ * a tool's whole description (it cuts one at 4,096 characters otherwise, at 2,048 before 2.1.296).
+ */
 export const CLAUDE_ENV: Readonly<Record<string, string>> = {
   DISABLE_AUTOUPDATER: '1',
   ENABLE_CLAUDEAI_MCP_SERVERS: 'false',
   CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
+  CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH: '16384',
 };
 
 /**

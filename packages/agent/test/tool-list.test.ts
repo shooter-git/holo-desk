@@ -86,6 +86,11 @@ describe('the tool list', () => {
     ]);
   });
 
+  it('has no description longer than Claude Code reads of one (it cuts the rest, and the model never knows)', () => {
+    for (const middleC of ['C3', 'C4'] as const)
+      for (const t of listTools(TOOLS, middleC).listed) expect(t.description.length, t.name).toBeLessThanOrEqual(4096);
+  });
+
   it('fits Antigravity’s limit with every tool in it, finish among them, and says in full what it cut', () => {
     for (const middleC of ['C3', 'C4'] as const) {
       const full = words(listTools(TOOLS, middleC).listed);

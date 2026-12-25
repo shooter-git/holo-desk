@@ -93,10 +93,21 @@ function precompress(): Plugin {
 // server and the build alike: an Engine built from another is told apart
 process.env.VITE_HOLO_ENGINE = liveSource(resolve(here, '../..'));
 
+/**
+ * The engine's and the session's modules do nothing by being loaded but fill tables of their own, so
+ * one that nothing is used from is left out of what's built, tables and all. Without this a worker
+ * that wants one function from either (a stretch, a reverb's impulse) carries every table of both and
+ * makes them as it starts. Said here and not in their package.json files, so what else is built from
+ * them isn't touched. test/side-effects.test.ts holds them to it.
+ */
+const treeshake = {
+  moduleSideEffects: (id: string) => !/[\\/]packages[\\/](engine|session)[\\/]src[\\/]/.test(id),
+};
+
 export default defineConfig({
   plugins: [react(), serviceWorker(), precompress()],
-  worker: { format: 'es' },
-  build: { target: 'es2022', sourcemap: true, chunkSizeWarningLimit: 900 },
+  worker: { format: 'es', rolldownOptions: { treeshake } },
+  build: { target: 'es2022', sourcemap: true, chunkSizeWarningLimit: 900, rolldownOptions: { treeshake } },
   server: {
     host: '127.0.0.1',
     port: Number(process.env.HOLO_WEB_PORT ?? 47810),

@@ -3,7 +3,9 @@
  * --serve, with its helper and HO[LO]'s test synth) and, in this process, what a studio's Engine does: a
  * ticket asked of the server, a connection to the host, the plugin's channel, and an engine playing a
  * song in real time through it. The song's note comes back on its frame (its events went a lead
- * ahead); a note played live comes back a lead late. Skipped where the native pieces aren't built.
+ * ahead); a note played live comes back a lead late. A block that isn't back in time is silence, and the
+ * lead deepens (net.ts), so where the computer was too busy just as the note was due, it's played again.
+ * Skipped where the native pieces aren't built.
  */
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -14,7 +16,7 @@ import { newProject, newRegion, newTrack, PPQ } from '@holo/session';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { nativeName } from '../../companion/src/native.ts';
 import { PluginCatalog } from '../../companion/src/plugins/catalog.ts';
-import { NetBridge, NetClient, SplitBridge } from '../../companion/src/plugins/net.ts';
+import { NetBridge, NetChannel, NetClient, SplitBridge } from '../../companion/src/plugins/net.ts';
 import { serve } from '../../companion/src/plugins/serve.ts';
 import { runnerKey } from '../src/agent/keys.ts';
 import { buildApp } from '../src/app.ts';
@@ -130,9 +132,14 @@ describe.skipIf(!built)('a plugin on a networked host, played live', () => {
     });
     const said: { connected: boolean; leadMs: number }[] = [];
     const bridge = new NetBridge();
+    let channel: NetChannel | null = null;
     const client = new NetClient({
       rate: () => SR,
-      toRender: (m) => (m.type === 'netAttach' ? bridge.attach(m.key, m.sab) : bridge.detach(m.key)),
+      toRender: (m) => {
+        if (m.type !== 'netAttach') return bridge.detach(m.key);
+        channel = new NetChannel(m.sab);
+        bridge.attach(m.key, m.sab);
+      },
       said: (_h, connected, leadMs) => said.push({ connected, leadMs }),
       log: () => {},
     });
@@ -230,44 +237,65 @@ describe.skipIf(!built)('a plugin on a networked host, played live', () => {
       core.receive({ type: 'tempo', segments, ppq: PPQ, ...meterTicks(p) });
       core.receive({ type: 'graph', graph: compileGraph(p, () => 1, segments) });
       core.receive({ type: 'sequence', num: 1, events: compileTrack(t, segments) });
-      core.receive({ type: 'play', frame: 0, record: false, countIn: 0 });
-      const blocks = Math.ceil((SR * 1.2) / BLOCK);
-      const out = new Float32Array(blocks * BLOCK);
       const l = new Float32Array(BLOCK);
       const r = new Float32Array(BLOCK);
-      const t0 = performance.now();
-      for (let b = 0; b < blocks; b++) {
-        // (in real time: a block when the device would want it)
-        const due = t0 + ((b * BLOCK) / SR) * 1000;
-        await until_(due);
-        core.process(l, r, undefined, b * BLOCK);
-        out.set(l, b * BLOCK);
-      }
+      /** Blocks that weren't back in time so far (the channel's header, net.ts). */
+      const lates = () => Atomics.load((channel as unknown as NetChannel).h, 3);
+      /** `n` blocks in real time (each when the device would want it): the sound, which were late, and the lead of each. */
+      const run = async (n: number, frame: (b: number) => number) => {
+        const sound = new Float32Array(n * BLOCK);
+        const late: boolean[] = [];
+        const leads: number[] = [];
+        const t0 = performance.now();
+        for (let b = 0; b < n; b++) {
+          await until_(t0 + ((b * BLOCK) / SR) * 1000);
+          const before = lates();
+          leads.push(bridge.ahead(key));
+          core.process(l, r, undefined, frame(b));
+          late.push(lates() !== before);
+          sound.set(l, b * BLOCK);
+        }
+        /** Whether what's heard a block either side of a frame was back in time, at the lead it was asked for with. */
+        const kept = (at: number) => {
+          const b = Math.floor(at / BLOCK);
+          const lead = leads[b] ?? 0;
+          const asked = Math.max(0, b - 1 - lead / BLOCK);
+          return !late.slice(b - 1, b + 2).includes(true) && leads.slice(asked, b + 2).every((x) => x === lead);
+        };
+        return { onset: sound.findIndex((x) => Math.abs(x) > 0.01), kept };
+      };
+      /** Plays it until this computer kept time where it's measured. The lead deepens meanwhile, as it does in a song. */
+      const inTime = async (go: () => Promise<number | null>, what: string): Promise<number> => {
+        for (let i = 0; i < 10; i++) {
+          const onset = await go();
+          if (onset !== null) return onset;
+        }
+        throw new Error(`this computer never kept time while it played ${what}`);
+      };
+
       // the song's note on its frame (half a second in), give or take a block
       const at = SR / 2;
-      const onset = out.findIndex((x) => Math.abs(x) > 0.01);
+      const onset = await inTime(async () => {
+        core.receive({ type: 'play', frame: 0, record: false, countIn: 0 });
+        const song = await run(Math.ceil((SR * 1.2) / BLOCK), (b) => b * BLOCK);
+        core.receive({ type: 'stop' });
+        await run(Math.ceil(SR / 4 / BLOCK), () => 0);
+        return song.kept(at) ? song.onset : null;
+      }, 'the song');
       expect(onset).toBeGreaterThanOrEqual(at - BLOCK);
       expect(onset).toBeLessThanOrEqual(at + BLOCK);
       // a note played live (stopped: nothing of the song) comes back a lead late
-      core.receive({ type: 'stop' });
-      const quiet = Math.ceil(SR / 4 / BLOCK);
-      const tq = performance.now();
-      for (let b = 0; b < quiet; b++) {
-        await until_(tq + ((b * BLOCK) / SR) * 1000);
-        core.process(l, r, undefined, 0);
-      }
-      core.receive({ type: 'live', events: [0x90, 72, 100, 1] });
-      const heard = new Float32Array(64 * BLOCK);
-      const t1 = performance.now();
-      for (let b = 0; b < 64; b++) {
-        const due = t1 + ((b * BLOCK) / SR) * 1000;
-        await until_(due);
-        core.process(l, r, undefined, 0);
-        heard.set(l, b * BLOCK);
-      }
-      const live = heard.findIndex((x) => Math.abs(x) > 0.01);
-      expect(live).toBeGreaterThanOrEqual(lead - BLOCK);
-      expect(live).toBeLessThanOrEqual(lead + 4 * BLOCK);
+      let now = lead;
+      const live = await inTime(async () => {
+        now = bridge.ahead(key);
+        core.receive({ type: 'live', events: [0x90, 72, 100, 1] });
+        const heard = await run(now / BLOCK + 60, () => 0);
+        core.receive({ type: 'live', events: [0x80, 72, 0, 1] });
+        await run(Math.ceil(SR / 4 / BLOCK), () => 0);
+        return heard.kept(now) ? heard.onset : null;
+      }, 'the note played live');
+      expect(live).toBeGreaterThanOrEqual(now - BLOCK);
+      expect(live).toBeLessThanOrEqual(now + 4 * BLOCK);
       ws.close();
     } finally {
       client.close();

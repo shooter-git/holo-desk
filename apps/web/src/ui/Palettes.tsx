@@ -7,7 +7,7 @@
 import type { Preset, TrackData } from '@holo/agent/edits';
 import { checkSound, type PackSound, SOUND_FAMILIES, soundPacks, soundSampler } from '@holo/session';
 import { Download, Palette } from 'lucide-react';
-import { useEffect, useMemo, useSyncExternalStore } from 'react';
+import { memo, useEffect, useMemo, useSyncExternalStore } from 'react';
 import { addSound } from '../app/actions.ts';
 import { diskSize } from '../app/disk-size.ts';
 import { store } from '../app/store.ts';
@@ -83,7 +83,8 @@ async function pickSound(palette: PaletteView, sound: PackSound, state: SoundSta
   if (overlay) store.set({ library: false });
 }
 
-export function Palettes({ query, overlay }: { query: string; overlay: boolean }) {
+/** The palettes, or what a search finds in them. (Memoized, as Your sounds is: neither shows the selected track, which the Library does.) */
+export const Palettes = memo(function Palettes({ query, overlay }: { query: string; overlay: boolean }) {
   const { packs, job, queue } = useInstalls();
   const installedPacks = useInstalledPacks();
   // the pinned maps (More packs asks for them too; whichever comes first fills both)
@@ -211,7 +212,7 @@ export function Palettes({ query, overlay }: { query: string; overlay: boolean }
       </div>
     </details>
   );
-}
+});
 
 /** A palette's sound: a click adds it (installing what it plays first), or why it can't be yet. */
 function SoundRow({
@@ -276,7 +277,7 @@ function SoundRow({
  * on the host for every song and device, by family. A click adds one as a new track, as a palette's
  * sound is added (its room's bus reused or made); its menu renames or deletes it.
  */
-export function YourSounds({ query, overlay }: { query: string; overlay: boolean }) {
+export const YourSounds = memo(function YourSounds({ query, overlay }: { query: string; overlay: boolean }) {
   const all = [...usePresets('track'), ...usePresets('sound')];
   const q = words(query);
   const shown = q.length ? all.filter((p) => q.every((w) => `${p.name} ${p.type}`.toLowerCase().includes(w))) : all;
@@ -310,7 +311,7 @@ export function YourSounds({ query, overlay }: { query: string; overlay: boolean
       ))}
     </details>
   );
-}
+});
 
 /** One of your sounds: a click (or a tap) adds it; a right-click or a finger held on it renames or deletes it. */
 function YourSoundRow({ preset: p, family, overlay }: { preset: Preset; family: string; overlay: boolean }) {

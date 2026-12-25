@@ -8,6 +8,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./pin": "./src/pin.ts",
+    "./stems": "./src/stems.ts",
     "./flac-encode": "./src/flac-encode.ts"
   },
   "scripts": {

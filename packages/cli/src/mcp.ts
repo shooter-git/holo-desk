@@ -175,6 +175,8 @@ function forHere(t: Tool): Tool {
   return {
     ...t,
     args,
+    // (an app here can open the file it puts a long answer in, so it needn't take it all at once)
+    resultChars: undefined,
     summary: ({ middleC }) => {
       let text = mcpWords(describeTool(t, middleC));
       if (t.name === 'song_set')

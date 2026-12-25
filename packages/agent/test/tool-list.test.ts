@@ -61,6 +61,7 @@ describe('the tool list', () => {
           description: describeTool(t, middleC),
           inputSchema: toJsonSchema(t.args),
           ...(t.kind === 'see' ? { annotations: { readOnlyHint: true, openWorldHint: false } } : {}),
+          ...(t.name === 'score_show' ? { _meta: { 'anthropic/maxResultSizeChars': 200_000 } } : {}),
         })),
       );
     }

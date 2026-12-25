@@ -115,6 +115,12 @@ describe('the tools holo mcp serves', () => {
     expect(reads).toEqual(expect.arrayContaining(['measure', 'songs_list', 'creation_status', 'creation_check']));
   });
 
+  it('asks for no long result whole, as the sealed agent’s list does: an app here can open the file it goes to', () => {
+    const { tools } = holoMcp({ base: 'http://127.0.0.1:9' });
+    expect(listTools(TOOLS, 'C4').listed.filter((t) => t._meta).length).toBeGreaterThan(0);
+    expect(listTools(tools, 'C4').listed.filter((t) => t._meta)).toEqual([]);
+  });
+
   it('says its tools in words for an app outside the bar: no attachment ids, no asking in the bar', () => {
     const { tools } = holoMcp({ base: 'http://127.0.0.1:9' });
     const listed = listTools(tools, 'C4').listed;

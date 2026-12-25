@@ -21,6 +21,8 @@ export interface ListedTool {
   inputSchema: Record<string, unknown>;
   /** Said of the tools that only read (`READS`). */
   annotations?: { readOnlyHint: boolean; openWorldHint: boolean };
+  /** What one client reads beside the protocol: Claude Code, how long a result may be (`Tool.resultChars`). */
+  _meta?: Record<string, unknown>;
 }
 
 /**
@@ -89,11 +91,14 @@ export function listTools(
     inputSchema: toJsonSchema(t.args),
   }));
   // (made to fit, there's no room to spare for what only other harnesses read)
-  if (!limit)
-    return {
-      listed: full.map((t, i) => (tools[i]?.kind === 'see' ? { ...t, annotations: READS } : t)),
-      details: null,
-    };
+  if (!limit) {
+    const listed = tools.map((t, i) => ({
+      ...(full[i] as ListedTool),
+      ...(t.kind === 'see' ? { annotations: READS } : {}),
+      ...(t.resultChars ? { _meta: { 'anthropic/maxResultSizeChars': t.resultChars } } : {}),
+    }));
+    return { listed, details: null };
+  }
   const listed = full.map((t) => ({ ...t }));
   let total = listed.reduce((n, t) => n + toolBytes(t), 0);
   /** Cut what `change` does to each tool it would save the most on, until the list fits. */

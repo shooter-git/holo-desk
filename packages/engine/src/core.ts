@@ -1327,6 +1327,8 @@ export class EngineCore implements Host {
   private split: Split | null = null;
   /** While a strip this engine doesn't play is set up: its plugins don't build what only playing needs. */
   private dormant = false;
+  /** Notes sounding, by articulation and key: endGone's count (made once; good for the keys it asks after). */
+  private readonly soundingAt = new Int32Array(256 * 128);
   /** A connection's gains for a block, and twins' meters (rendering ahead). */
   private readonly gains = new Float64Array(MAX_BLOCK);
   private readonly twinMeters = new Float32Array(METER_CHANNELS * METER_FLOATS);
@@ -1521,8 +1523,13 @@ export class EngineCore implements Host {
       case 'sequence': {
         const t = this.tracks.get(msg.num);
         if (t) {
+          const was = t.seq;
+          // (a plugin on a networked host has read its events up to a lead ahead: they go on from there)
+          const ahead = this.playing && t.aheadAt >= 0 && (t.hosted?.lead ?? 0) > 0;
+          const from = ahead ? t.aheadAt : this.pos;
           t.seq = msg.events;
-          this.seek(t, this.pos);
+          this.seek(t, from);
+          if (this.playing && (!this.split || t.role === ROLE_OWN)) this.endGone(t, was, from);
         }
         break;
       }
@@ -2238,6 +2245,45 @@ export class EngineCore implements Host {
     // controllers back to rest so a jump never leaves the pedal down
     t.events.push(offset, EV_CC, 64, 0);
     t.events.push(offset, EV_BEND, 0, 0);
+  }
+
+  /**
+   * An edit as the song plays (`was`: the track's events before it, `from`: the frame it has played
+   * them up to): a note the song holds that the new events don't have sounding there (deleted, moved,
+   * shortened, on another key, its region muted) ends now, as its own end isn't coming. One they do
+   * have there plays on to wherever it now ends. The pedal comes up the same way.
+   */
+  private endGone(t: TrackNode, was: Float64Array, from: number): void {
+    const ev = t.seq;
+    const held = t.seqHeld;
+    const sounding = this.soundingAt;
+    let any = false;
+    for (let art = 0; art < held.length; art++) {
+      const keys = held[art];
+      if (!keys) continue;
+      for (const key of keys) sounding[art * 128 + key] = 0;
+      if (keys.size) any = true;
+    }
+    if (any) {
+      // the notes sounding there, by key: the ends still to come, less those of notes still to start
+      // (counted, as notes on one key may overlap)
+      for (let i = t.cursor * EVENT_SIZE; i < ev.length; i += EVENT_SIZE) {
+        const kind = ev[i + 1] as number;
+        if (kind !== EV_ON && kind !== EV_OFF) continue;
+        const at = (ev[i + 4] as number) * 128 + (ev[i + 2] as number);
+        sounding[at] = (sounding[at] as number) + (kind === EV_OFF ? 1 : -1);
+      }
+      for (let art = 0; art < held.length; art++) {
+        const keys = held[art];
+        if (!keys) continue;
+        for (const key of keys) {
+          if ((sounding[art * 128 + key] as number) > 0) continue;
+          t.events.push(0, EV_OFF, key, 0, art);
+          keys.delete(key);
+        }
+      }
+    }
+    if (pedalAt(was, from) >= 64 && pedalAt(ev, from) < 64) t.events.push(0, EV_CC, 64, 0);
   }
 
   /** The song's events between two frames, at block offsets from `base`. */
@@ -4428,6 +4474,14 @@ export class EngineCore implements Host {
       this.post({ type: 'state', transport: this.fallbackTransport.slice(), meters });
     }
   }
+}
+
+/** Where a track's events have the sustain pedal just before a frame (0: up, or never touched). */
+function pedalAt(events: Float64Array, frame: number): number {
+  let value = 0;
+  for (let i = 0; i < events.length && (events[i] as number) < frame; i += EVENT_SIZE)
+    if (events[i + 1] === EV_CC && events[i + 2] === 64) value = events[i + 3] as number;
+  return value;
 }
 
 function usesSampler(spec: TrackSpec, key: string): boolean {

@@ -55,7 +55,8 @@ beforeAll(async () => {
   vi.stubGlobal('fetch', vi.fn(host));
   S = await import('../src/app/store.ts');
   P = await import('../src/app/your-presets.ts');
-});
+  // (the studio's modules can take a while to load on a busy computer)
+}, 60_000);
 afterAll(() => vi.unstubAllGlobals());
 
 beforeEach(async () => {

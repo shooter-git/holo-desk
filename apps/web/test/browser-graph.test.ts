@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { isBuiltin } from 'node:module';
 import { dirname, join, relative, resolve } from 'node:path';
 import { parseAst } from 'vite';
 import { describe, expect, it } from 'vitest';
@@ -25,10 +26,8 @@ function asksFor(file: string): string[] {
     if (!isNode(v)) return;
     const from = words(v.source);
     if (/^(Import|ExportNamed|ExportAll)Declaration$/.test(v.type) && from !== null) {
-      const names = (v.specifiers ?? []) as Node[];
-      const kinds = names.map((n) => n.importKind ?? n.exportKind);
-      const types = v.importKind === 'type' || v.exportKind === 'type';
-      if (!types && !(names.length && kinds.every((k) => k === 'type'))) asked.push(from);
+      // (`import type` goes; an import of nothing but `type` names stays, as an import for its side effects)
+      if (v.importKind !== 'type' && v.exportKind !== 'type') asked.push(from);
       return;
     }
     if (v.type === 'ImportExpression' && from !== null) asked.push(from);
@@ -66,19 +65,21 @@ describe('what the studio loads in a browser', () => {
     for (const [file] of by) {
       if (!/\.tsx?$/.test(file)) continue;
       for (const asked of asksFor(file)) {
-        if (asked.startsWith('node:')) {
+        if (isBuiltin(asked)) {
           const way = [`${asked}`];
           for (let f: string | null | undefined = file; f; f = by.get(f)) way.unshift(relative(root, f));
           wrong.push(way.join(' → '));
           continue;
         }
         const next = fileOf(asked, file);
-        if (next && existsSync(next) && !by.has(next)) by.set(next, file);
+        if (!next || by.has(next)) continue;
+        if (!existsSync(next)) throw new Error(`${relative(root, file)} asks for ${asked}, which isn't there`);
+        by.set(next, file);
       }
     }
     expect(wrong).toEqual([]);
     // (it did look: the page, its workers, and the packages behind them)
-    const reached = [...by.keys()].map((f) => relative(root, f));
+    const reached = [...by.keys()].map((f) => relative(root, f).replaceAll('\\', '/'));
     expect(reached.length).toBeGreaterThan(300);
     expect(reached).toContain('apps/web/src/audio/render.worker.ts');
     expect(reached).toContain('packages/music/src/stems.ts');

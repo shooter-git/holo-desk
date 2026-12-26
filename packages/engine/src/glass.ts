@@ -17,6 +17,8 @@ const vgain = (v: number, range: number) => 10 ** ((-range * (1 - clip01(v)) ** 
 
 export interface GlassNote {
   t: number;
+  /** Where it's written (seconds), when it's played a little off it (at t). */
+  on?: number;
   d: number;
   p: number;
   v: number;
@@ -91,6 +93,8 @@ interface Rod {
 export interface GlassPlan {
   /** Output frame of its first sample. */
   at: number;
+  /** The frame its note is written on, when it's played a little off it. */
+  on?: number;
   n: number;
   f0: number;
   attack: number;
@@ -167,6 +171,7 @@ export function planGlass(notes: GlassNote[], o: GlassOptions, sr: number): Glas
     const pan = (x.pan as number | undefined) ?? panDraw;
     return {
       at: roundHalfEven(nt.t * sr),
+      ...(nt.on === undefined ? {} : { on: Math.round(nt.on * sr) }),
       n,
       f0,
       attack: a,
@@ -378,6 +383,8 @@ export interface GlassLineOptions {
 
 export interface GlassLinePlan {
   at: number;
+  /** The frame its first note is written on, when it's played a little off it. */
+  on?: number;
   n: number;
   /** The phrase's notes, relative to its start (s), and the glide between them. */
   notes: { t: number; p: number; lvl: number }[];
@@ -442,6 +449,7 @@ export function planGlassLine(notes: GlassNote[], o: GlassLineOptions, sr: numbe
     }
     const plan: GlassLinePlan = {
       at: roundHalfEven(t0 * sr),
+      ...(first.on === undefined ? {} : { on: Math.round(first.on * sr) }),
       n,
       notes: rel,
       glide,

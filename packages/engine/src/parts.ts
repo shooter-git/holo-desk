@@ -41,6 +41,12 @@ interface Performed {
   vel: number;
 }
 
+/**
+ * The furthest off its written place a note counts as played there (seconds): a player's timing. Further
+ * off (the song's tempo has changed since), its place is where it's played.
+ */
+const OFF_BEAT = 0.1;
+
 function performed(n: Note, tick: number): Performed | null {
   const x = n.x?.perf as Performed | undefined;
   if (!x || typeof x !== 'object') return null;
@@ -67,7 +73,14 @@ function partItems(track: PartOf, segments: readonly TempoSegment[], sr: number)
       const perf = performed(n, tick);
       const { perf: _, ...extras } = n.x ?? {};
       const note: PerfNote = perf
-        ? { t: perf.t, d: perf.d, p: perf.p ?? n.p, v: perf.v, x: extras }
+        ? {
+            t: perf.t,
+            ...(Math.abs(perf.t - sec(tick)) < OFF_BEAT ? { on: sec(tick) } : {}),
+            d: perf.d,
+            p: perf.p ?? n.p,
+            v: perf.v,
+            x: extras,
+          }
         : {
             t: sec(tick),
             d: sec(Math.min(end, tick + n.d)) - sec(tick),

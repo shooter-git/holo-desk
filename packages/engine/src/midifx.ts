@@ -47,12 +47,28 @@ export class EventList {
   }
 }
 
+/**
+ * How far from a whole frame a step may be and still be on it, in frames (MidiHost's landed and turning):
+ * half of one, and a hair for what working in beats rounds off, as exact halves are common at 44.1 kHz.
+ */
+const NEAREST = 0.50001;
+
 export interface MidiHost {
   sr: number;
   beatSeconds(): number;
   /** The song's position in quarter notes at the block's start, and whether it is playing. */
   beatAt(): number;
   playing(): boolean;
+  /**
+   * The block begins where the song has just been put (Play, a locate, a cycle's start): a place in the
+   * music at the nearest whole frame, so the step on it may be a little before.
+   */
+  landed?(): boolean;
+  /**
+   * The block ends right where the song's cycle does, and goes around next: what falls there but for the
+   * rounding to whole frames is past the cycle's end, not in this block.
+   */
+  turning?(): boolean;
   /** The bar the block starts in, counted from 0 by the song's meters, and how far into it (4.5: half way through the fifth). */
   barAt?(): number;
   /** Quarter notes in that bar (4 in 4/4, 3 in 3/4 and in 6/8). */
@@ -320,6 +336,7 @@ class Arpeggiator implements MidiEffect {
     const beatsPerFrame = 1 / (beatSec * sr);
     const beat1 = beat0 + n * beatsPerFrame;
     if (!playing) this.freeBeat = beat1;
+    let nearest = 0;
     // the song started, stopped or jumped (a locate, a cycle going around): the clock changed under
     // what's sounding (its end was due by the old one), so it ends here, and the steps start again
     // from where this clock is. A stop also lets a latched pattern go: Stop is silence.
@@ -333,6 +350,7 @@ class Arpeggiator implements MidiEffect {
       this.sounding = [];
       this.offAt = -1;
       this.nextBeat = -1;
+      if (playing && this.host.landed?.()) nearest = beatsPerFrame * NEAREST;
       // (the song starting: the random mode makes the same choices from there each time, as notes made
       // from it offline do; around a cycle it goes on)
       if (playing && !this.wasPlaying) this.seed = ARP_SEED;
@@ -355,8 +373,9 @@ class Arpeggiator implements MidiEffect {
       this.nextBeat = -1;
       return;
     }
-    if (this.nextBeat < 0 || this.nextBeat < beat0 - rate) this.nextBeat = Math.ceil(beat0 / rate) * rate;
-    while (this.nextBeat < beat1) {
+    if (this.nextBeat < 0 || this.nextBeat < beat0 - rate) this.nextBeat = Math.ceil((beat0 - nearest) / rate) * rate;
+    const until = this.host.turning?.() ? beat1 - beatsPerFrame * NEAREST : beat1;
+    while (this.nextBeat < until) {
       const index = Math.round(this.nextBeat / rate);
       const swingShift = index % 2 === 1 ? swing * rate * 0.5 : 0;
       const at = this.nextBeat + swingShift;
@@ -519,7 +538,7 @@ class SessionDrummer implements MidiEffect {
     // the song jumped (a locate, a cycle going around): what's sounding ends, and it plays on from here
     if (Number.isNaN(this.done) || beat0 < this.done - 1e-6 || beat0 > this.done + n * bpf + 1e-6) {
       this.endAll(output, 0);
-      this.done = beat0;
+      this.done = host.landed?.() ? beat0 - bpf * NEAREST : beat0;
     }
     this.beat0 = beat0;
     this.bpf = bpf;
@@ -535,7 +554,8 @@ class SessionDrummer implements MidiEffect {
       } else k++;
     }
     const from = Math.max(0, this.done);
-    this.done = beat1;
+    const until = host.turning?.() ? beat1 - bpf * NEAREST : beat1;
+    this.done = until;
     if (beat1 <= 0) return;
     // the bars this block reaches into (a count-in plays nothing)
     const barBeats = host.barBeats?.() ?? 4;
@@ -549,12 +569,12 @@ class SessionDrummer implements MidiEffect {
     const g = this.groove;
     const grid = g.grid;
     const steps = Math.max(1, Math.round(barBeats * grid));
-    for (; barStart < beat1; bar++, barStart += barBeats) {
+    for (; barStart < until; bar++, barStart += barBeats) {
       for (let s = 0; s < steps; s++) {
         // straight grooves swing their off sixteenths
         const shift = grid === 4 && s % 2 === 1 ? (this.swing * 0.5) / grid : 0;
         const sb = barStart + s / grid + shift;
-        if (sb < from || sb >= beat1 || sb < 0) continue;
+        if (sb < from || sb >= until || sb < 0) continue;
         this.step(bar, s, steps, sb);
       }
     }

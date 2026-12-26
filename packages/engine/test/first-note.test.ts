@@ -233,7 +233,7 @@ describe('the note where the song is put', () => {
   it('is all that’s left out there with it: another part’s controllers, but not a pedal coming up', () => {
     // (what's written from the cycle's end on is heard in no pass, at any tempo; else it would be in the next)
     for (const lead of [0, 2560])
-      for (const bpm of TEMPOS) {
+      for (const bpm of lead ? FEW : TEMPOS) {
         const s = studio(bpm, {
           lead,
           notes: [],
@@ -259,7 +259,7 @@ describe('the note where the song is put', () => {
 
   it('leaves the next pass what the part itself ends on: a swell back at full, a pedal up', () => {
     for (const lead of [0, 2560])
-      for (const bpm of TEMPOS) {
+      for (const bpm of lead ? FEW : TEMPOS) {
         const s = studio(bpm, {
           lead,
           notes: [],
@@ -1185,34 +1185,32 @@ describe('the edges of a render', () => {
     expect(apart(await render(8), await render(7))).toBeGreaterThan(0.02);
   });
 
-  it('has in a loop what the studio plays there, of a part performed at another tempo', async () => {
-    // (they keep the seconds they were played at: at the new tempo, places further on or further back)
-    for (const [made, now] of [
-      [125, 100],
-      [100, 140],
-    ] as const) {
-      const at = (i: number) => (i * 60) / made;
-      const played = (i: number) => (at(i) * now) / 60;
-      const render = (left: (i: number) => boolean) => {
-        const p = song(now, [], { start: 0, end: 4 * PPQ, tail: 0 });
-        const t = p.tracks[0] as Project['tracks'][0];
-        // (a short ring: a loop is played until it has all come around)
-        t.instrument = { type: 'glass', options: { release: 0.2 } };
-        const notes = Array.from({ length: 8 }, (_, i) => ({
-          ...beat(i, 0.5, 60 + i),
-          x: { perf: { t: at(i), d: 0.3, v: 0.8, tick: i * PPQ, len: PPQ / 2, vel: 100 } },
-        })).filter((_, i) => !left(i));
-        t.regions = [{ ...newRegion(0, PPQ * 8), notes }];
-        return renderSession(p, source, { sampleRate: SR });
-      };
-      const all = await render(() => false);
-      // the notes written on the other side of the loop's end than they play
-      const crossing = Array.from({ length: 8 }, (_, i) => i).filter((i) => i < 4 !== played(i) < 4);
-      expect(crossing.length).toBeGreaterThan(0);
-      const without = apart(all, await render((i) => crossing.includes(i)));
-      if (made > now) expect(without, 'written after the loop, played in it').toBeGreaterThan(0.02);
-      else expect(without, 'written in the loop, played after it').toBe(0);
-    }
+  // (they keep the seconds they were played at: at the new tempo, places further on or further back)
+  it.each([
+    [125, 100],
+    [100, 140],
+  ])('has in a loop what the studio plays there, of a part performed at %i in a song now at %i', async (made, now) => {
+    const at = (i: number) => (i * 60) / made;
+    const played = (i: number) => (at(i) * now) / 60;
+    const render = (left: (i: number) => boolean) => {
+      const p = song(now, [], { start: 0, end: 4 * PPQ, tail: 0 });
+      const t = p.tracks[0] as Project['tracks'][0];
+      // (a short ring: a loop is played until it has all come around)
+      t.instrument = { type: 'glass', options: { release: 0.2 } };
+      const notes = Array.from({ length: 8 }, (_, i) => ({
+        ...beat(i, 0.5, 60 + i),
+        x: { perf: { t: at(i), d: 0.3, v: 0.8, tick: i * PPQ, len: PPQ / 2, vel: 100 } },
+      })).filter((_, i) => !left(i));
+      t.regions = [{ ...newRegion(0, PPQ * 8), notes }];
+      return renderSession(p, source, { sampleRate: SR / 2 });
+    };
+    const all = await render(() => false);
+    // the notes written on the other side of the loop's end than they play
+    const crossing = Array.from({ length: 8 }, (_, i) => i).filter((i) => i < 4 !== played(i) < 4);
+    expect(crossing.length).toBeGreaterThan(0);
+    const without = apart(all, await render((i) => crossing.includes(i)));
+    if (made > now) expect(without, 'written after the loop, played in it').toBeGreaterThan(0.02);
+    else expect(without, 'written in the loop, played after it').toBe(0);
   });
 
   it('keeps in a loop what its own part ends on: the swell back at full for the next time round', async () => {

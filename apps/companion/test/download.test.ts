@@ -21,7 +21,7 @@ describe('a download of the build’s', () => {
 
   it('says why it can’t be had, and never hands on an error page as the file', async () => {
     const down = answers(bad(503), bad(503), bad(503), bad(502));
-    await expect(download('https://x.test/f', { get: down.get, wait: 0 })).rejects.toThrow(
+    await expect(download('https://x.test/f', { get: down.get, tries: 4, wait: 0 })).rejects.toThrow(
       'https://x.test/f couldn’t be fetched: the server answered 502',
     );
     const gone = answers(bad(404));

@@ -416,6 +416,29 @@ describe('a Performance part around a cycle', () => {
     expect(Math.min(...s.out)).toBeGreaterThan(-0.001);
   });
 
+  it('plays no more than it did for a studio from before notes said where they’re written', () => {
+    const s = part(120, 300, [low(4), high(6)]);
+    const old = structuredClone(s.plans);
+    for (const n of old.notes) delete n.on;
+    s.core.receive({ type: 'plans', num: 1, plans: old });
+    s.cycle(4, 8);
+    s.play(s.frame(4));
+    s.run(8.5 * 24000);
+    expect(s.heard(8)).toEqual([1, 0, -1, 0, 0, 0, -1, 0]);
+  });
+
+  it('rings on through an edit right between the cycle’s end and its start', () => {
+    // (4 beats at 120: a whole number of blocks)
+    const s = part(120, 0, [low(7, 2)]);
+    s.cycle(4, 8);
+    s.play(s.frame(4));
+    s.run(4 * 24000);
+    s.core.receive({ type: 'plans', num: 1, plans: s.plans });
+    const from = s.out.length;
+    s.run(4800);
+    expect(Math.min(...s.out.slice(from))).toBeGreaterThan(0.01);
+  });
+
   it('plays on through an edit within the attack', () => {
     const s = part(120, 1800, [low(4, 1)]);
     s.cycle(4, 8);

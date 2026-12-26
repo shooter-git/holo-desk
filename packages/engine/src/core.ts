@@ -1756,7 +1756,7 @@ export class EngineCore implements Host {
             this.swapClips(t, t.nextClips, 0, this.frames, this.pos);
             t.nextClips = null;
           }
-          this.seek(t, Math.max(0, this.pos), true, this.landed);
+          this.seek(t, Math.max(0, this.pos), true, this.landed, true);
           if (msg.record && t.input?.record) this.beginCapture(t);
         }
         this.timeAfresh();
@@ -1791,7 +1791,7 @@ export class EngineCore implements Host {
         else this.landed = true;
         for (const t of this.trackOrder) {
           if (this.playsSong(t)) this.endSeqNotes(t, 0);
-          this.seek(t, msg.frame, true, this.landed);
+          this.seek(t, msg.frame, true, this.landed, true);
         }
         this.pos = msg.frame;
         this.countInTo = 0;
@@ -2217,7 +2217,8 @@ export class EngineCore implements Host {
       for (const p of plans.notes) {
         entries.push({
           at: p.at,
-          on: p.on,
+          // (a studio from before `on` sends none)
+          on: p.on ?? p.at,
           length: p.length,
           make: () => {
             const data = this.perfData.get(p.key ?? plans.key)?.get(p.row.sample);
@@ -2264,16 +2265,16 @@ export class EngineCore implements Host {
   }
 
   /** From a frame: what's due next, and (playing) what should already be sounding, joined late. */
-  private seekPart(part: PartRuntime, frame: number, late: boolean): void {
+  private seekPart(part: PartRuntime, frame: number, late: boolean, put = false): void {
     part.voices = [];
     part.begun = [];
     part.held = [];
     part.until = frame;
     const next = this.partFrom(part, frame);
     part.next = next;
-    // (right on the cycle's end the song goes around before it plays: nothing there is heard)
+    // (put right on the cycle's end, the song goes around before it plays: nothing there is heard)
     const c = this.cycle;
-    if (!late || (c.on && !c.wrap && c.end > c.start && frame === c.end)) return;
+    if (!late || (put && c.on && !c.wrap && c.end > c.start && frame === c.end)) return;
     const end = this.cycleEnd(frame);
     for (let i = 0; i < next; i++) {
       const e = part.entries[i] as PartEntry;
@@ -2418,10 +2419,10 @@ export class EngineCore implements Host {
 
   /**
    * The track's place in its events from a frame (and its planned part's, unless `part` is false).
-   * `landed`: the song has been put there, so from what is there but for the rounding.
+   * `landed`: the song has been put there, so from what is there but for the rounding. `put`: just now.
    */
-  private seek(t: TrackNode, frame: number, part = true, landed = false): void {
-    if (t.part && part && this.playsSong(t)) this.seekPart(t.part, frame, this.playing);
+  private seek(t: TrackNode, frame: number, part = true, landed = false, put = false): void {
+    if (t.part && part && this.playsSong(t)) this.seekPart(t.part, frame, this.playing, put);
     if (landed) frame -= NEAREST;
     const ev = t.seq;
     let lo = 0;

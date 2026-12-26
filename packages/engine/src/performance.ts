@@ -164,7 +164,7 @@ export interface NotePlan {
    * The frame its note is written on: its attack begins before it. Around a cycle, a note on the
    * cycle's start is in it, however early its first sample.
    */
-  on: number;
+  on?: number;
   /**
    * The instrument whose sample it plays ("pack/name"), where that isn't the part's own: a note on
    * one of the track's articulations.

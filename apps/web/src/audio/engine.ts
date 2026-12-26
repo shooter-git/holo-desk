@@ -2496,7 +2496,9 @@ export class AudioEngine {
     if (frame < 0) return frame / (this.segments[0]?.framesPerTick ?? 25);
     // (a tick's place is the nearest whole frame: there, it's that tick, not one a little off it. Taken
     // for that at a new tempo, or another sample rate, the playhead would leave the beat it stands on)
+    // (while it plays, its place is what has been played, to the frame)
     const tick = frameToTick(this.segments, frame);
+    if (this.playing) return tick;
     const whole = Math.round(tick);
     return Math.round(tickToFrame(this.segments, whole)) === frame ? whole : tick;
   }

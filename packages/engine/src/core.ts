@@ -43,7 +43,6 @@ import {
   EV_PRESSURE,
   EVENT_INTS,
   EVENT_SIZE,
-  endsPass,
   type FromWorklet,
   type GraphSpec,
   INPUT_AT,
@@ -2715,8 +2714,8 @@ export class EngineCore implements Host {
   /**
    * The song's events between two frames, at block offsets from `base`. `landed`: the song has been put at
    * `from`, so with what is there but for the rounding (no note's end: none is sounding). `turns`: `to` is
-   * the cycle's end, so of what is there but for the rounding, either way, with what ends the pass and without
-   * the rest (endsPass), which stays to come, should the song go on from there after all.
+   * the cycle's end, so of what is there but for the rounding, either way, with the notes' ends and without the
+   * notes, which stay to come, should the song go on from there after all (a controller goes by its frame).
    */
   private gather(t: TrackNode, from: number, to: number, base: number, landed = false, turns = false): void {
     const ev = t.seq;
@@ -2733,7 +2732,7 @@ export class EngineCore implements Host {
       const a = ev[i + 2] as number;
       const b = ev[i + 3] as number;
       const art = ev[i + 4] as number;
-      if (frame >= last && !endsPass(kind, a, b, frame < to)) {
+      if (frame >= last && kind !== EV_OFF && (kind === EV_ON || frame >= to)) {
         if (left < 0) left = t.cursor;
         t.cursor++;
         continue;

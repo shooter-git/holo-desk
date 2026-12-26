@@ -79,19 +79,6 @@ export const EV_CC = 2;
 export const EV_BEND = 3;
 export const EV_PRESSURE = 4;
 
-/**
- * Whether an event right on a cycle's end, but for the rounding, is still the pass's own: a note's end, the
- * sustain pedal coming up, the pitch bend back at rest. A note there is the next pass's. Any other controller's
- * value can be what the music before the end comes to (a swell back at full) or what the music after it starts
- * with, and nothing says which: it's the pass's where its frame is `before` the end.
- */
-export function endsPass(kind: number, a: number, b: number, before: boolean): boolean {
-  if (kind === EV_ON || kind === EV_OFF) return kind === EV_OFF;
-  if (kind === EV_BEND && a === 0) return true;
-  if (kind === EV_CC && a === 64 && b < 64) return true;
-  return before;
-}
-
 export type InstrumentSpec =
   /** `params`: its knobs (each microphone's level in dB, tune, decay), taken as it plays. */
   | { kind: 'sampler'; key: string; params?: Record<string, number> }

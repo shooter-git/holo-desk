@@ -63,10 +63,11 @@ import { playedKeys, playedZones } from './played.ts';
 import { readPartials } from './prism-sources.ts';
 import {
   type AheadSpec,
+  EV_BEND,
+  EV_CC,
   EV_OFF,
   EV_ON,
   EVENT_SIZE,
-  endsPass,
   type GraphSpec,
   type SampleFrames,
   type SamplerSpec,
@@ -964,14 +965,17 @@ function lastPlayed(map: PlayMap, tick: number): number {
 /**
  * A loop's notes as the loop plays them forever: a note still sounding at the end goes on into the
  * start, and stops there where it would have (its end comes around again; the loop is a whole number of
- * frames, so by that place alone it could come just after the same key's next note, and end that one). Of
- * the controllers right on the end, those that end the pass are the loop's, as they are going around live;
- * the others are for what comes after it (endsPass).
+ * frames, so by that place alone it could come just after the same key's next note, and end that one). The
+ * sustain pedal coming up right on the end, or the bend back at rest there, is the loop's own where it starts
+ * with them so; else each turn after the first would start with the pedal down.
  */
 function wrapNotes(events: number[], start: number, stop: number): Float64Array {
   const turn = stop - start;
   const extra: number[] = [];
   let moved = false;
+  /** What the loop starts with. */
+  let pedal = false;
+  let bent = false;
   /** The same key's note struck in the frame before one, or none (-1). */
   const struck = (frame: number, pitch: number, art: number): number => {
     for (let i = 0; i < events.length; i += EVENT_SIZE) {
@@ -983,10 +987,16 @@ function wrapNotes(events: number[], start: number, stop: number): Float64Array 
   };
   for (let i = 0; i < events.length; i += EVENT_SIZE) {
     const kind = events[i + 1] as number;
-    if (kind !== EV_ON && kind !== EV_OFF && Math.round(events[i] as number) === stop) {
-      const own = endsPass(kind, events[i + 2] as number, events[i + 3] as number, (events[i] as number) < stop);
-      events[i] = own ? stop - 0.001 : stop + 1;
-      moved = true;
+    const at = events[i] as number;
+    if (kind === EV_BEND || (kind === EV_CC && events[i + 2] === 64)) {
+      const rests = kind === EV_BEND ? events[i + 2] === 0 : (events[i + 3] as number) < 64;
+      if (Math.round(at) <= start) {
+        if (kind === EV_BEND) bent = !rests;
+        else pedal = !rests;
+      } else if (rests && at >= stop && Math.round(at) === stop && !(kind === EV_BEND ? bent : pedal)) {
+        events[i] = stop - 0.001;
+        moved = true;
+      }
     }
     if (kind !== EV_ON) continue;
     const pitch = events[i + 2] as number;

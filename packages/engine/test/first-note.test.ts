@@ -1554,6 +1554,22 @@ describe('the edges of a render', () => {
     }
   });
 
+  it('leaves a loop’s pedal as it was where the loop starts with it down', async () => {
+    // (down from before the loop, up and down again in it, and up right on its end: the next bars')
+    const p = song(120, [beat(7, 0.25)], { start: 7 * PPQ, end: 11 * PPQ, tail: 0 });
+    const r = p.tracks[0]?.regions[0] as Region;
+    r.cc = {
+      64: [
+        [5 * PPQ, 127],
+        [9 * PPQ, 0],
+        [10 * PPQ, 127],
+        [11 * PPQ, 0],
+      ],
+    };
+    const x = (await renderSession(p, source, { sampleRate: SR })).channels[0] as Float32Array;
+    expect(peak(x, SR * 0.75, SR * 0.95)).toBeGreaterThan(0.01);
+  });
+
   it('has a loop’s first note in the loop, also when the same key ends with it', async () => {
     for (const bpm of [...up, 97, 131]) {
       const loop = { start: 7 * PPQ, end: 11 * PPQ, tail: 0 };

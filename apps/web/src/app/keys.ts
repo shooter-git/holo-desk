@@ -31,10 +31,12 @@ import {
 } from './actions.ts';
 import { duplicateSelected } from './duplicate.ts';
 import { spaceIsTransport } from './fields.ts';
+import { pressedIn, worksInEditor } from './last-copied.ts';
 import { isPhone, layoutNow } from './layout.ts';
 import { nudgeSelection, offersFor, setArticulation } from './note-shaping.ts';
 import { shownNoteView } from './note-view.ts';
 import { agentOnNow, pageCovers, pageDocks, usesPage } from './page-layout.ts';
+import { copySelectedRegions, pasteHeldRegions, pastesRegions } from './region-clipboard.ts';
 import { copyRollNotes, pasteRollNotes } from './roll-clipboard.ts';
 import { stackSelected } from './stack-actions.ts';
 import { closeBar, openBar, store } from './store.ts';
@@ -84,6 +86,17 @@ export const KEY_COMMANDS: KeyCommand[] = [
   { keys: 'Ctrl Z / Ctrl Shift Z', what: 'Undo / Redo', group: 'Edit' },
   { keys: 'Delete', what: 'Delete the selection', group: 'Edit' },
   { keys: 'Ctrl A', what: 'Select all', group: 'Edit' },
+  {
+    keys: 'Ctrl C / Ctrl X',
+    what: 'Copy / cut the selected notes or regions (nothing selected: all of the track’s regions are copied)',
+    group: 'Edit',
+  },
+  {
+    keys: 'Ctrl V',
+    what: 'Paste on the selected track, at the playhead (all of a track’s regions: at the same places)',
+    group: 'Edit',
+  },
+  { keys: 'Ctrl Shift V', what: 'Paste regions at the places they came from', group: 'Edit' },
   { keys: 'Q', what: 'Quantize', group: 'Edit' },
   { keys: 'Ctrl T', what: 'Split at the playhead', group: 'Edit' },
   { keys: 'Ctrl R', what: 'Repeat the region', group: 'Edit' },
@@ -286,6 +299,13 @@ function onKeyDown(e: KeyboardEvent): void {
   if (inPopup(e.target) || s.dialog || over) {
     if (key !== 'Escape' && key !== '?' && !(ctrl && (key === 'z' || key === 'y'))) return;
   } else if (key === 'Enter' && keyboardFocusedButton(e.target)) return;
+  // regions copied after any notes were are what Ctrl V pastes, whichever editor is open (with Shift, at
+  // the places they came from)
+  if (ctrl && !e.altKey && key === 'v' && pastesRegions() && !inPopup(e.target) && !s.dialog && !over) {
+    e.preventDefault();
+    if (!e.repeat) pasteHeldRegions(e.shiftKey ? { at: 'same' } : {});
+    return;
+  }
   if (scope && !inPopup(e.target) && !s.dialog && !over && scope(e)) {
     e.preventDefault();
     return;
@@ -304,9 +324,18 @@ function onKeyDown(e: KeyboardEvent): void {
   else if (ctrl && key === 'y') redo();
   else if (ctrl && key === 's') void saveNow();
   else if (ctrl && key === 'b') void bounceSong(true);
-  else if (ctrl && !e.altKey && (key === 'c' || key === 'x' || key === 'v') && rollShown(s))
-    // the Piano Roll's notes: copied or cut, and pasted at the playhead on the selected track
-    handled = key === 'v' ? pasteRollNotes() : copyRollNotes(key === 'x');
+  // the Piano Roll's notes: copied or cut, and pasted at the playhead on the selected track
+  else if (ctrl && !e.altKey && key === 'v') handled = rollShown(s) && pasteRollNotes();
+  else if (ctrl && !e.altKey && (key === 'c' || key === 'x'))
+    // no notes selected there: the regions (words selected on the page are the browser's to copy; and
+    // Ctrl X in an editor is never for the region it's in)
+    handled =
+      (rollShown(s) && copyRollNotes(key === 'x')) ||
+      (!e.shiftKey &&
+        !e.repeat &&
+        !wordsSelected() &&
+        !(key === 'x' && s.editor && (worksInEditor() || (s.editor === 'piano' && s.selectedNotes.length > 0))) &&
+        copySelectedRegions(key === 'x'));
   else if (ctrl && key === 'a') selectAll();
   else if (ctrl && key === 't') splitAtPlayhead();
   else if (ctrl && key === 'r') repeatRegions();
@@ -383,6 +412,12 @@ function onKeyDown(e: KeyboardEvent): void {
   if (handled) e.preventDefault();
 }
 
+/** Text is selected on the page (a reply's, a dialog's): Ctrl C copies it. */
+const wordsSelected = (): boolean => {
+  const at = window.getSelection?.();
+  return !!at && !at.isCollapsed && at.toString().trim() !== '';
+};
+
 /** The Piano Roll is the note view in front. */
 const rollShown = (s: ReturnType<typeof store.get>): boolean => s.editor === 'piano' && shownNoteView(s) === 'roll';
 
@@ -401,11 +436,26 @@ function onBlur(): void {
   held.clear();
 }
 
+/**
+ * Where the studio is pressed: in an editor or not (what Ctrl X takes). Its tracks have no words to select,
+ * so words selected in a reply would stay so, and be what Ctrl C copies: a press there lets go of them.
+ */
+function onPress(e: PointerEvent): void {
+  const at = e.target as Element | null;
+  if (!at?.closest) return;
+  const tracks = at.closest('.tracks');
+  // (the splitter over an editor is the tracks' as much)
+  if (tracks || (at.closest('.editor-pane') && !at.closest('.splitter'))) pressedIn(!tracks);
+  if (tracks && !editing(at) && wordsSelected()) window.getSelection()?.removeAllRanges();
+}
+
 export function installKeys(): () => void {
+  window.addEventListener('pointerdown', onPress, true);
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
   window.addEventListener('blur', onBlur);
   return () => {
+    window.removeEventListener('pointerdown', onPress, true);
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('keyup', onKeyUp);
     window.removeEventListener('blur', onBlur);

@@ -26,8 +26,10 @@ import {
 } from '@holo/session';
 import type { TempoMeasure } from '../api.ts';
 import type { Args } from '../args.ts';
+import { trackOffers } from '../edits/articulations.ts';
 import { linesUpClearly, matchRecording, oneTempo, readingWords } from '../edits/match-recording.ts';
 import { notesIntoKey } from '../edits/pitch.ts';
+import { type CopiedRegions, copyRegions, moveRegions, pasteRegions } from '../edits/regions.ts';
 import { swings, swungAt } from '../edits/timing.ts';
 import {
   barsText,
@@ -101,6 +103,7 @@ export async function regionsRef(
     if (named.length > 1)
       throw new ToolError(`"${text}" names ${named.length} regions; say which by its id:\n${listOf(named)}`);
     const here = track ? all.filter((f) => f.track.id === track.id) : [];
+    if (track && here.length && /^all$/i.test(text)) return here;
     throw new ToolError(
       `No region "${text}"${track ? ` on ${track.name}` : ''}.${here.length ? ` Its regions:\n${listOf(here)}` : ' {"action": "show", "track": …} lists a track’s regions.'}`,
     );
@@ -331,12 +334,17 @@ export const regions: Tool = {
   name: 'regions',
   kind: 'change',
   summary:
-    'Edit regions (the blocks on the tracks), audio or MIDI. "region" is its id, its name, or "selected" (what\'s selected in the studio); with only "track", the region there ("at" for split) or its only one. Actions: show (a track\'s regions, or one in detail with its lanes); split at "at" (one position or several, e.g. "17 21 25", to chop); delete (with "confirm": true); copy or move to "at" and/or "to_track"; repeat it "times" after itself; trim its "start" and/or "end" (positions); gain "db" (audio: the region\'s gain, 0 as recorded; MIDI: scales velocities, −6 about halves them); fade "fade_in"/"fade_out" in seconds (MIDI: a velocity ramp); stretch by "ratio" (2 twice as long; audio keeps its pitch) or to an "end"; match the song to a recording: its tempo ("bpm", else as read when it\'s steady; 0 leaves the song\'s), its key ("key", else as read when it\'s clear; "keep" leaves the song\'s) and the recording moved, half a bar at most, so its first full bar is on a bar line ("line_up"), all one step: recordings keep their time, notes their bars; mute, unmute; rename to "name"; quantize (MIDI) to "unit" at "strength" %, its off-steps late by "swing" % (straight grids only: 1/8, 1/16…; about 67 is a triplet feel); transpose (MIDI) by "semitones"; into_key (MIDI): its notes outside the song\'s key move to the nearest note of the key (the one in force where each starts); cc (MIDI): a controller or pitch-bend "lane" ("1" mod, "7", "11" expression, "64" sustain, "pb", "at") written as "points" (position=value, replacing the lane from the first point to the last), or "clear", or shown. Examples: {"action": "split", "track": "Vocal", "at": "17"}; {"action": "fade", "region": "selected", "fade_out": 1.5}; {"action": "cc", "region": "rgn_…", "lane": "pb", "points": "9=0 9.3=4096 10=0"}. ' +
+    'Edit regions (the blocks on the tracks), audio or MIDI. "region" is its id, its name, or "selected" (what\'s selected in the studio), or "all" with "track" (every one there); with only "track", the region there ("at" for split) or its only one. Actions: show (a track\'s regions, or one in detail with its lanes); split at "at" (one position or several, e.g. "17 21 25", to chop); delete (with "confirm": true); copy or move to "at" and/or "to_track" (a whole part onto another track, at the same places: copy, "region": "all", "track", "to_track"); repeat it "times" after itself ("all": the whole part after itself); trim its "start" and/or "end" (positions); gain "db" (audio: the region\'s gain, 0 as recorded; MIDI: scales velocities, −6 about halves them); fade "fade_in"/"fade_out" in seconds (MIDI: a velocity ramp); stretch by "ratio" (2 twice as long; audio keeps its pitch) or to an "end"; match the song to a recording: its tempo ("bpm", else as read when it\'s steady; 0 leaves the song\'s), its key ("key", else as read when it\'s clear; "keep" leaves the song\'s) and the recording moved, half a bar at most, so its first full bar is on a bar line ("line_up"), all one step: recordings keep their time, notes their bars; mute, unmute; rename to "name"; quantize (MIDI) to "unit" at "strength" %, its off-steps late by "swing" % (straight grids only: 1/8, 1/16…; about 67 is a triplet feel); transpose (MIDI) by "semitones"; into_key (MIDI): its notes outside the song\'s key move to the nearest note of the key (the one in force where each starts); cc (MIDI): a controller or pitch-bend "lane" ("1" mod, "7", "11" expression, "64" sustain, "pb", "at") written as "points" (position=value, replacing the lane from the first point to the last), or "clear", or shown. Examples: {"action": "split", "track": "Vocal", "at": "17"}; {"action": "fade", "region": "selected", "fade_out": 1.5}; {"action": "cc", "region": "rgn_…", "lane": "pb", "points": "9=0 9.3=4096 10=0"}. ' +
     NOTE_ACTIONS_HELP +
     ' Examples: {"action": "articulation", "track": "Violins", "start": "9", "end": "13", "articulation": "pizz"}; {"action": "shape", "region": "selected", "shape": "slur"}.',
   args: [
     { name: 'action', type: 'enum', values: ACTIONS, describe: 'What to do', required: true },
-    { name: 'region', type: 'string', describe: 'The region: its id (rgn_…), its name, or "selected"', maxLength: 120 },
+    {
+      name: 'region',
+      type: 'string',
+      describe: 'The region: its id (rgn_…), its name, "selected", or "all" (with "track")',
+      maxLength: 120,
+    },
     { name: 'track', type: 'string', describe: 'The track it is on (name or id)' },
     {
       name: 'at',
@@ -431,6 +439,7 @@ export const regions: Tool = {
     }
     const found = await regionsRef(ctx, project, str(args, 'region'), str(args, 'track'), splitAt);
     const named = found.length === 1 ? `"${found[0]?.region.name || 'the region'}"` : plural(found.length, 'region');
+    const whole = found.length > 1 && /^all$/i.test(str(args, 'region')?.trim() ?? '');
     const ops: Op[] = [];
     let label = '';
     const midiOnly = (what: string) => {
@@ -480,6 +489,7 @@ export const regions: Tool = {
         if (action !== 'repeat' && at === undefined && !to)
           throw new ToolError(`Say where to ${action} it: "at" and/or "to_track"`);
         const made: string[] = [];
+        const notes: string[] = [];
         for (const { track, region } of found) {
           const dest = to ?? track;
           if (!!region.audio !== (dest.kind === 'audio'))
@@ -488,20 +498,49 @@ export const regions: Tool = {
                 ? `"${region.name}" is a recording: it goes on an audio track, and ${dest.name} isn't one`
                 : `"${region.name}" is MIDI: it goes on an instrument track, and ${dest.name} is an audio track`,
             );
-          if (action === 'move') {
-            const start = at !== undefined ? at + (region.start - first) : region.start;
-            ops.push({ op: 'moveRegion', from: track.id, to: dest.id, region: region.id, start });
-            continue;
-          }
-          const starts =
-            action === 'copy'
-              ? [at !== undefined ? at + (region.start - first) : region.start]
-              : Array.from({ length: num(args, 'times') ?? 1 }, (_, k) => region.start + (k + 1) * region.length);
-          for (const start of starts) {
+          if (action !== 'repeat') continue;
+          // (all of a track's go after themselves as one, not each on the next)
+          const every = whole ? Math.max(...found.map((f) => end(f.region))) - first : region.length;
+          for (let k = 1; k <= (num(args, 'times') ?? 1); k++) {
             const id = newId('rgn');
             made.push(id);
+            const start = region.start + k * every;
             ops.push({ op: 'addRegion', track: dest.id, region: { ...structuredClone(region), id, start } });
           }
+        }
+        if (action !== 'repeat') {
+          // (to another track: its notes go on that track's own articulations)
+          const packs = to?.kind === 'instrument' ? await ctx.api.packs().catch(() => []) : [];
+          const offers = (t: Track) => trackOffers(t, packs);
+          let done: ReturnType<typeof pasteRegions>;
+          if (action === 'move')
+            done = moveRegions(
+              project,
+              found.map(({ track, region }) => ({
+                from: track.id,
+                to: (to ?? track).id,
+                region: region.id,
+                start: at !== undefined ? at + (region.start - first) : region.start,
+              })),
+              offers,
+            );
+          else {
+            const clip = copyRegions(
+              project,
+              found.map((f) => f.region.id),
+            ) as CopiedRegions;
+            try {
+              const targets = clip.lanes.map((l) => to?.id ?? l.track);
+              // (in place on its own track is to layer it: that's what was asked for)
+              done = pasteRegions(project, clip, { targets, at: at ?? null, offers, doubled: true });
+            } catch (err) {
+              throw new ToolError(err instanceof Error ? err.message : String(err));
+            }
+          }
+          if (!done.ops.length) return { text: `${named} is there already.` };
+          ops.push(...done.ops);
+          made.push(...done.made);
+          notes.push(...done.notes);
         }
         const where = [at !== undefined ? posText(project, at) : '', to ? to.name : ''].filter(Boolean).join(' on ');
         label =
@@ -511,7 +550,8 @@ export const regions: Tool = {
               ? `Copied ${named} to ${where}`
               : `Repeated ${named} ${plural(num(args, 'times') ?? 1, 'time')}`;
         await change(ctx, project, ops, label);
-        return { text: `${label}${made.length ? ` (new: ${made.join(', ')})` : ''}.`, progress: label };
+        const said = [`${label}${made.length ? ` (new: ${made.join(', ')})` : ''}`, ...notes];
+        return { text: `${said.join('. ')}.`, progress: label };
       }
 
       case 'trim': {

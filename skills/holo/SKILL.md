@@ -221,8 +221,9 @@ The studio has an agent of its own (its bar, Ctrl /). Everything it can do on a 
 with the agent's own code, so it does it the same way and says what it did the same way:
 
 ```bash
-holo regions show --track Vocal                    # a track's regions (a region by id, name or "selected")
+holo regions show --track Vocal                    # a track's regions (a region by id, name, "selected" or a track's "all")
 holo regions split --track Vocal --at "17 21 25"   # chop; also delete (--confirm), copy, move (--to-track),
+holo regions copy all --track Piano --to-track Strings   # a whole part on another track, at the same places
 holo regions fade selected --fade-out 1.5          #   repeat (--times), trim (--start/--end), gain (--db),
 holo regions stretch "Take 2" --ratio 2            #   stretch, mute, unmute, rename (--name); MIDI only:
 holo regions quantize --track Keys --unit 1/16 --strength 80   # quantize (--swing 60: every other step late,

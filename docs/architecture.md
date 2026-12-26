@@ -126,6 +126,14 @@ wraps `EngineCore` from `@holo/engine`):
   Macros dialog (`NoteMacros.tsx`) is made from the macros' arguments in the same list, previews
   through a gesture and applies as one undo step; Level reads each note's level from the curve the
   notes were found with (`noteLevel`), as the host reads it for the agent.
+- **Regions copied are the regions themselves.** The timeline's clipboard (`region-clipboard.ts`, in
+  memory, the tab's own) holds the regions as they were, each copied track a lane, with the
+  articulations their notes were on and how long each recording lasts. The paste is
+  `@holo/agent/edits`' `pasteRegions`, which the agent's `regions` tool makes its copies with: new ids,
+  each note on the same articulation of the track it lands on (added there when its pack has it, and
+  said when it hasn't), a recording as long in seconds at the tempo it lands in, and one batch of
+  edits, so one undo step. Regions of another song have their recordings copied into this one's files
+  first. What was copied last, notes or regions, is what Ctrl V pastes (`last-copied.ts`).
 - **A note copied is the note itself; a linked edit is the same edits again.** The Notes view's
   clipboard (`note-clipboard.ts`, in memory, the tab's own) holds the note copied and its recording;
   `paste` and `copy-settings` take it as their context's `source`, so a paste is self-contained

@@ -8,6 +8,7 @@ import { notesOnArticulations } from '@holo/agent/edits';
 import { DIVISIONS, meterAt, type Note, newRegion, noteArticulation, type Op, PPQ, ticksPerBar } from '@holo/session';
 import { engine } from '../audio/engine.ts';
 import { apply, deleteNotes } from './actions.ts';
+import { copied } from './last-copied.ts';
 import { offersFor } from './note-shaping.ts';
 import { store, toast } from './store.ts';
 
@@ -43,6 +44,7 @@ export function copyRollNotes(cut = false): boolean {
     notes: found.map((n) => ({ ...n, t: n.t - start })).sort((a, b) => a.t - b.t || a.p - b.p),
     length: end - start,
   };
+  copied('notes', pasteRollNotes);
   if (cut) deleteNotes(s.selectedNotes);
   toast(`${cut ? 'Cut' : 'Copied'} ${count(found.length)}`, 'info', 1800);
   return true;

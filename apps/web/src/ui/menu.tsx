@@ -26,6 +26,7 @@ interface Open {
   x: number;
   y: number;
   items: MenuEntry[];
+  onClose?: () => void;
 }
 
 let open: Open | null = null;
@@ -36,9 +37,12 @@ const emit = () => {
   for (const l of listeners) l();
 };
 
-export function openMenu(x: number, y: number, items: MenuEntry[]): void {
-  if (!open) opener = document.activeElement;
-  open = { x, y, items };
+/** (`onClose`: it's closed, by a choice, just before that's made, or without one.) */
+export function openMenu(x: number, y: number, items: MenuEntry[], onClose?: () => void): void {
+  const was = open;
+  if (!was) opener = document.activeElement;
+  open = { x, y, items, onClose };
+  was?.onClose?.();
   emit();
 }
 
@@ -74,7 +78,9 @@ export function swallowClick(): void {
 
 export function closeMenu(): void {
   if (!open) return;
+  const { onClose } = open;
   open = null;
+  onClose?.();
   emit();
   const back = opener;
   opener = null;
@@ -102,7 +108,7 @@ export function MenuHost() {
     el.style.left = '0px';
     const r = el.getBoundingClientRect();
     const x = Math.max(6, Math.min(state.x, window.innerWidth - r.width - 6));
-    const y = state.y + r.height > window.innerHeight - 6 ? Math.max(6, window.innerHeight - r.height - 6) : state.y;
+    const y = Math.max(6, Math.min(state.y, window.innerHeight - r.height - 6));
     el.style.left = `${x}px`;
     el.style.top = `${y}px`;
     const start = el.querySelector<HTMLElement>(START) ?? el.querySelector<HTMLElement>(ITEMS);

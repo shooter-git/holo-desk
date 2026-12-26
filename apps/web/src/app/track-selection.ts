@@ -4,7 +4,9 @@
  * finger, which has neither, turns on "Select more" in a track's menu and taps them. What's done with
  * them is in the menu of any one of them: a stack made of them all, all of them into a stack, all out.
  */
+
 import { refreshRouting, selectTrack, showNow } from './actions.ts';
+import { trackChosen } from './region-choice.ts';
 import { shownTracks } from './shown-tracks.ts';
 import { type AppState, store, toast } from './store.ts';
 
@@ -33,6 +35,7 @@ export function toggleTrack(id: string): void {
     selectTrack(id);
     return;
   }
+  trackChosen();
   if (all.includes(id)) {
     const rest = all.filter((x) => x !== id);
     if (!rest.length) {
@@ -56,6 +59,7 @@ export function selectTrackRange(id: string): void {
     selectTrack(id);
     return;
   }
+  trackChosen();
   const run = shown.slice(Math.min(from, to), Math.max(from, to) + 1).map((t) => t.id);
   store.set({ selectedTrack: id, moreTracks: run.filter((x) => x !== id), selectedNotes: [] });
   refreshRouting();

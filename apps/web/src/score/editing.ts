@@ -21,6 +21,7 @@ import {
 import { type Note, type Op, PPQ, type Project } from '@holo/session';
 import { useSyncExternalStore } from 'react';
 import { apply, deleteSelection, ensureAudio, locateNote, transposeSelection } from '../app/actions.ts';
+import { copied } from '../app/last-copied.ts';
 import { store, toast } from '../app/store.ts';
 import { engine } from '../audio/engine.ts';
 import type { MenuEntry } from '../ui/menu.tsx';
@@ -178,6 +179,7 @@ export function copySelection(cut = false): boolean {
   const clip = notes.length ? clipNotes(p, doc, notes) : null;
   if (!clip) return false;
   setState({ clip });
+  copied('notes', paste);
   if (cut) {
     const doomed = new Set(
       clip.notes.length === notes.length ? notes : notes.filter((n) => locateNote(p, n)?.track.id === clip.track),

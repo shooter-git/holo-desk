@@ -110,6 +110,7 @@ import {
 import { isPhone, isTouch, useLayout } from '../app/layout.ts';
 import { measureMatch, setMatch } from '../app/match-eq.ts';
 import type { LearnTarget } from '../app/midi-learn.ts';
+import { choosesTrack } from '../app/region-choice.ts';
 import { beginLevel, endLevel, level, muteStack, renameStack, soloStack, stackState } from '../app/stack-actions.ts';
 import { store, toast, useApp } from '../app/store.ts';
 import { turnIntoNotes, turnsIntoNotes } from '../app/to-notes.ts';
@@ -1262,8 +1263,9 @@ export const Strip = memo(function Strip({
       const picking = movable && store.get().picking;
       const adding = picking || (movable && (MAC ? e.metaKey : e.ctrlKey));
       const run = movable && e.shiftKey && !picking;
-      if (!adding && !run) selectTrack(id);
-      else if (e.target instanceof Element && e.target.closest(STRIP_CONTROLS)) return;
+      const control = e.target instanceof Element && !!e.target.closest(STRIP_CONTROLS);
+      if (!adding && !run) selectTrack(id, choosesTrack(id, control));
+      else if (control) return;
       else if (run) selectTrackRange(id);
       else toggleTrack(id);
     },

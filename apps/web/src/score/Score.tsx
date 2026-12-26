@@ -25,6 +25,7 @@ import {
 } from 'react';
 import { apply, ensureAudio, locate } from '../app/actions.ts';
 import { setKeyScope } from '../app/keys.ts';
+import { setScoreCopy } from '../app/last-copied.ts';
 import { isPhone, useLayout } from '../app/layout.ts';
 import { store, useApp } from '../app/store.ts';
 import { engine } from '../audio/engine.ts';
@@ -37,6 +38,7 @@ import { TrackChip, UprightBar } from '../ui/UprightBar.tsx';
 import { entry, scoreOf } from './doc.ts';
 import { DraggedNotes, halfSpaceAt, nameAfter } from './drag.ts';
 import {
+  copySelection,
   editState,
   hearMoved,
   moveNotes,
@@ -330,7 +332,11 @@ export function Score() {
   // the Score takes keys first while it's open (copy and paste, and writing's or editing's keys)
   useEffect(() => {
     setKeyScope(scoreKey);
-    return () => setKeyScope(null);
+    setScoreCopy(copySelection);
+    return () => {
+      setKeyScope(null);
+      setScoreCopy(null);
+    };
   }, []);
   useEffect(() => {
     if (!write) return;

@@ -143,6 +143,50 @@ describe('regions', () => {
     expect(await refused(api, 'regions', { action: 'copy', region: 'rgn_tag' })).toMatch(/Say where/);
   });
 
+  it('puts a whole part on another track, at the same places, in one step', async () => {
+    const api = setup();
+    const r = await call(api, 'regions', { action: 'copy', region: 'all', track: 'Piano', to_track: 'Pad' });
+    expect(r.text).toMatch(/^Copied .* to Pad \(new: rgn_/);
+    expect(trackOf(api, 'trk_pad').regions.map((x) => [x.name, x.start, x.length, x.notes, x.cc])).toEqual(
+      trackOf(api, 'trk_piano').regions.map((x) => [x.name, x.start, x.length, x.notes, x.cc]),
+    );
+    expect(lastOps(api)).toHaveLength(2);
+    // (asked for twice, nothing is doubled)
+    expect(await refused(api, 'regions', { action: 'copy', region: 'all', track: 'Piano', to_track: 'Pad' })).toMatch(
+      /there already/,
+    );
+    // in place on its own track it's layered (an octave is put on it next)
+    await call(api, 'regions', { action: 'copy', region: 'rgn_tag', to_track: 'Piano' });
+    expect(trackOf(api, 'trk_piano').regions.filter((x) => x.name === 'Tag')).toHaveLength(2);
+    await call(api, 'regions', {
+      action: 'delete',
+      region: trackOf(api, 'trk_piano').regions.at(-1)?.id,
+      confirm: true,
+    });
+    // "all" is a track's: of the whole song it's no region's name
+    expect(await refused(api, 'regions', { action: 'copy', region: 'all', to_track: 'Pad' })).toMatch(
+      /No region "all"/,
+    );
+    // and one that's called that is still itself
+    await call(api, 'regions', { action: 'rename', region: 'rgn_tag', name: 'All' });
+    await call(api, 'regions', { action: 'copy', region: 'all', track: 'Piano', at: '20', to_track: 'Pad' });
+    expect(trackOf(api, 'trk_pad').regions.filter((x) => x.start >= 19 * BAR)).toMatchObject([
+      { name: 'All', start: 19 * BAR },
+    ]);
+  });
+
+  it('repeats a whole part after itself, not each region on the next', async () => {
+    const api = setup();
+    const was = trackOf(api, 'trk_piano').regions.map((r) => [r.name, r.start]);
+    const from = Math.min(...trackOf(api, 'trk_piano').regions.map((r) => r.start));
+    const to = Math.max(...trackOf(api, 'trk_piano').regions.map((r) => r.start + r.length));
+    await call(api, 'regions', { action: 'repeat', region: 'all', track: 'Piano', times: 2 });
+    expect(trackOf(api, 'trk_piano').regions.map((r) => [r.name, r.start])).toEqual(
+      expect.arrayContaining([0, 1, 2].flatMap((k) => was.map(([n, s]) => [n, (s as number) + k * (to - from)]))),
+    );
+    expect(trackOf(api, 'trk_piano').regions).toHaveLength(3 * was.length);
+  });
+
   it('trims a recording’s edges and a MIDI region’s', async () => {
     const api = setup();
     await call(api, 'regions', { action: 'trim', region: 'Take', start: '6', end: '8' });

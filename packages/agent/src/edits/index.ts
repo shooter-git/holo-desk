@@ -17,6 +17,7 @@ export * from './note-shapes.ts';
 export * from './pitch.ts';
 export * from './presets.ts';
 export * from './refit.ts';
+export * from './regions.ts';
 export * from './sections.ts';
 export * from './stems.ts';
 export * from './steps.ts';

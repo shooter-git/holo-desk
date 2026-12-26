@@ -1,6 +1,6 @@
 /** The tracks area: track headers, the ruler with the cycle range, and the regions on a timeline. */
 
-import { type SoundData, soundPreset, trackPreset } from '@holo/agent/edits';
+import { copiedWords, type RegionMove, type SoundData, soundPreset, trackPreset } from '@holo/agent/edits';
 import {
   type AudioClip,
   automationTargets,
@@ -10,7 +10,6 @@ import {
   findLane,
   type Instrument,
   meterAt,
-  type Op,
   PPQ,
   type Project,
   quantize,
@@ -96,8 +95,16 @@ import {
   usePlaysRender,
 } from '../app/freeze-actions.ts';
 import { loadHere } from '../app/heavy-songs.ts';
+import { pressedIn } from '../app/last-copied.ts';
 import { isPhone, isTouch, layoutNow, useLayout } from '../app/layout.ts';
 import { openMatch } from '../app/match-recording.ts';
+import {
+  copySelectedRegions,
+  copyTrackRegions,
+  dropRegions,
+  heldRegions,
+  pasteHeldRegions,
+} from '../app/region-clipboard.ts';
 import { hiddenTracks, type Show } from '../app/shown-tracks.ts';
 import {
   addToStack,
@@ -548,6 +555,30 @@ function saveTrackSound(id: string, kind: 'track' | 'sound'): void {
   }
 }
 
+/**
+ * Paste, while regions are copied: onto this track, at the places they came from and at the playhead
+ * (or at `here`, the place on the lane the menu was opened at).
+ */
+function pasteEntries(track: string, here?: number): MenuEntry[] {
+  const c = heldRegions();
+  if (!c) return [];
+  const what = copiedWords(c);
+  const same: MenuEntry = {
+    label: 'Paste at the same places',
+    hint: what,
+    onSelect: () => pasteHeldRegions({ onto: track, at: 'same' }),
+  };
+  const at: MenuEntry =
+    here === undefined
+      ? {
+          label: 'Paste at the playhead',
+          hint: what,
+          onSelect: () => pasteHeldRegions({ onto: track, at: 'playhead' }),
+        }
+      : { label: 'Paste here', hint: what, onSelect: () => pasteHeldRegions({ onto: track, at: here }) };
+  return here === undefined ? [same, at] : [at, same];
+}
+
 export function openTrackMenu(
   track: Track,
   x: number,
@@ -558,6 +589,18 @@ export function openTrackMenu(
   const freeze: FreezeLook = s.project ? freezeLook(s.project, track, s.freezing) : { kind: 'live', refusal: null };
   // (left out on this device: too big to load here, heavy-songs.ts)
   const leftOut = s.leftOut.includes(track.id);
+  // (one of several selected: all of them)
+  const these = tracksFor(track.id);
+  const many = these.length > 1;
+  const parts: MenuEntry[] = [
+    {
+      label: many ? 'Copy their regions' : 'Copy its regions',
+      hint: 'to paste on another track',
+      disabled: !s.project?.tracks.some((t) => these.includes(t.id) && t.regions.length > 0),
+      onSelect: () => copyTrackRegions(these),
+    },
+    ...pasteEntries(track.id),
+  ];
   const own: MenuEntry[] = [
     // (first, where a finger held on a phone's rail finds them: the rail has no buttons of its own)
     {
@@ -573,6 +616,7 @@ export function openTrackMenu(
       onSelect: () => updateChannel(track.id, { solo: !track.channel.solo }, 'Solo'),
     },
     'sep',
+    ...(many ? [] : [...parts, 'sep' as const]),
     { label: 'Rename', onSelect: here.rename },
     { label: 'Icon and color…', onSelect: () => store.set({ look: { track: track.id } }) },
     {
@@ -627,9 +671,6 @@ export function openTrackMenu(
       : []),
   ];
   const stacking = stackEntries(track);
-  // (one of several selected: all of them, each copy under its own)
-  const these = tracksFor(track.id);
-  const many = these.length > 1;
   const savable = track.kind === 'instrument' && track.instrument.type !== 'sample' && track.instrument.type !== 'none';
   const rest: MenuEntry[] = [
     ...(savable && !many
@@ -644,6 +685,7 @@ export function openTrackMenu(
         ]
       : []),
     {
+      // (each copy under its own)
       label: many ? `Duplicate ${these.length} tracks` : 'Duplicate',
       hint: 'Ctrl D',
       onSelect: () => duplicate(these, true),
@@ -662,8 +704,8 @@ export function openTrackMenu(
   openMenu(
     x,
     y,
-    tracksFor(track.id).length > 1
-      ? [...stacking, 'sep', { heading: track.name }, ...own, 'sep', ...rest]
+    many
+      ? [...stacking, 'sep', ...parts, 'sep', { heading: track.name }, ...own, 'sep', ...rest]
       : [...own, 'sep', ...stacking, 'sep', ...rest],
   );
 }
@@ -1613,6 +1655,8 @@ interface RegionPreview {
 interface DragPreview {
   regions: Map<string, RegionPreview>;
   marquee?: { x0: number; y0: number; x1: number; y1: number };
+  /** A finger's drag, which asks on another track whether to move or copy: till then they're in both places. */
+  asks?: boolean;
 }
 
 const REGION_FONT = '600 10.5px Inter Variable, system-ui, sans-serif';
@@ -1716,9 +1760,19 @@ function drawTimeline(ctx: CanvasRenderingContext2D, d: Draw): void {
       const row = moved?.trackIndex ?? i;
       const x = v.tickToX(start);
       const rw = length * pxPerTick;
+      const rh = trackHeight - 5;
+      // on its way to another track, and it may be a copy that goes: it's still here, faintly
+      if (moved && d.drag?.asks && row !== i) {
+        ctx.globalAlpha = 0.4;
+        const at = v.tickToX(r.start);
+        const wide = r.length * pxPerTick;
+        const top = i * trackHeight - v.y + 2;
+        if (at <= w && at + wide >= 0 && top <= h && top + rh >= 0)
+          drawRegion(ctx, r, t.color, at, top, wide, rh, false, false, project, w, show, !!t.inactive);
+        ctx.globalAlpha = 1;
+      }
       if (x > w || x + rw < 0) continue;
       const y = row * trackHeight - v.y + 2;
-      const rh = trackHeight - 5;
       if (y > h || y + rh < 0) continue;
       const audio = moved?.audio ?? r.audio;
       const shown = moved ? { ...r, start, length, ...(audio ? { audio } : {}) } : r;
@@ -1858,6 +1912,10 @@ function drawLiveTakes(ctx: CanvasRenderingContext2D, project: Project, trackHei
   }
 }
 
+/** What a region is called on the timeline: its name, or what's in it. */
+const nameOf = (r: Region): string =>
+  r.name || (r.audio ? 'Audio' : r.notes.length ? `${r.notes.length} notes` : 'MIDI');
+
 function drawRegion(
   ctx: CanvasRenderingContext2D,
   r: Region,
@@ -1888,11 +1946,7 @@ function drawRegion(
   ctx.fillRect(x, y, w, header);
   if (w > 26 && header >= 10) {
     ctx.fillStyle = '#0b0d10';
-    ctx.fillText(
-      r.name || (r.audio ? 'Audio' : r.notes.length ? `${r.notes.length} notes` : 'MIDI'),
-      x + 5,
-      y + header / 2 + 0.5,
-    );
+    ctx.fillText(nameOf(r), x + 5, y + header / 2 + 0.5);
   }
   if (r.audio && show.regionContents)
     drawWave(ctx, project, r, r.audio, x, y + header, w, h - header, canvasWidth, inactive);
@@ -2389,6 +2443,8 @@ export function TracksArea() {
       },
       { label: 'Split at playhead', hint: 'Ctrl T', onSelect: splitAtPlayhead },
       { label: 'Repeat', hint: 'Ctrl R', onSelect: repeatRegions },
+      { label: 'Copy', hint: 'Ctrl C', onSelect: () => copySelectedRegions() },
+      { label: 'Cut', hint: 'Ctrl X', onSelect: () => copySelectedRegions(true) },
       region.audio
         ? { label: 'Normalize', hint: 'loudest peak to −1 dB', onSelect: () => normalizeRegion(track.id, region.id) }
         : { label: 'Quantize', hint: 'Q', onSelect: quantizeSelection },
@@ -2427,7 +2483,15 @@ export function TracksArea() {
       { label: 'Delete', hint: 'Delete', onSelect: deleteSelection },
     ]);
 
+  /** The menu of an empty place on a lane, while regions are copied: they go there, snapped as a drag is. */
+  const laneMenu = (x: number, y: number, track: Track, laneX: number) => {
+    const at = snapTick(project.meter, Math.max(0, tracksView.xToTick(laneX)), snapTicks());
+    const entries = pasteEntries(track.id, Math.max(0, at));
+    if (entries.length) openMenu(x, y, entries);
+  };
+
   const openInEditor = (trackId: string, regionId: string) => {
+    pressedIn(true);
     store.set({ selectedTrack: trackId, selectedRegions: [regionId], editor: 'piano', mobileTab: 'editor' });
   };
 
@@ -2474,6 +2538,9 @@ export function TracksArea() {
     // scrolls on from there and selects nothing
     if (tracksView.stopFling() && touch) {
       lastTap.current = 0;
+      // (what a tap or a hold does is of the press before, somewhere else)
+      menuAt.current = null;
+      tapAt.current = null;
       panDrag(e);
       return;
     }
@@ -2488,9 +2555,11 @@ export function TracksArea() {
     }
     if (isMenuPress(e)) {
       if (h?.region) {
-        if (!selectedRegions.has(h.region.id)) store.set({ selectedRegions: [h.region.id], selectedTrack: h.track.id });
+        // (pressed again, they're what's meant: region-choice.ts)
+        if (selectedRegions.has(h.region.id)) store.set({ selectedRegions: [...selectedRegionsList] });
+        else store.set({ selectedRegions: [h.region.id], selectedTrack: h.track.id });
         regionMenu(e.clientX, e.clientY, h.region, h.track);
-      }
+      } else if (h) laneMenu(e.clientX, e.clientY, h.track, x);
       return;
     }
     if (!h) {
@@ -2498,7 +2567,8 @@ export function TracksArea() {
       if (touch) panDrag(e);
       return;
     }
-    selectTrack(h.track.id);
+    // (a finger may only be scrolling by; a tap or a press on a region selects it below, and then it's meant)
+    selectTrack(h.track.id, false);
     if (!h.region) {
       if (tool === 'pencil' || (doubleTap && !touch)) {
         createRegionAt(h.track.id, tracksView.xToTick(x));
@@ -2506,7 +2576,11 @@ export function TracksArea() {
       }
       store.set({ selectedRegions: [] });
       // (a finger's second tap makes the region once it lifts: a swipe straight after a tap scrolls)
-      if (touch) panDrag(e, doubleTap ? () => createRegionAt(h.track.id, tracksView.xToTick(x)) : undefined);
+      // (and one held there, while regions are copied, opens the menu that pastes them)
+      const pastes = touch && !!heldRegions();
+      if (pastes) menuAt.current = (ev) => laneMenu(ev.clientX, ev.clientY, h.track, x);
+      if (doubleTap && touch) panDrag(e, () => createRegionAt(h.track.id, tracksView.xToTick(x)));
+      else if (touch) panDrag(e, pastes ? () => {} : undefined);
       else marqueeDrag(e, x, y);
       return;
     }
@@ -2543,7 +2617,7 @@ export function TracksArea() {
         ? selection.filter((id) => id !== region.id)
         : [...selection, region.id];
     } else if (!selectedRegions.has(region.id)) selection = [region.id];
-    store.set({ selectedRegions: selection });
+    store.set({ selectedRegions: [...selection] });
     // a finger held on the region opens its menu
     menuAt.current = (ev) => regionMenu(ev.clientX, ev.clientY, region, h.track);
     if (h.edge === 'right') resizeDrag(e, region, h.track, e.altKey && !!region.audio);
@@ -2717,7 +2791,45 @@ export function TracksArea() {
     return from;
   };
 
+  /**
+   * Regions let go of on other tracks by a finger, which has no Alt to say that a copy is meant: a menu
+   * asks, under the row the finger is on (theirs may be out of sight: the nearest track of their kind, or one
+   * the drag scrolled past), and they're shown there until it's answered. Closed, nothing has moved.
+   */
+  const askDrop = (
+    x: number,
+    y: number,
+    regions: Map<string, RegionPreview>,
+    moves: readonly (RegionMove & { stays: boolean; name: string })[],
+  ) => {
+    const box = timelineBox.current?.getBoundingClientRect();
+    if (!box) return;
+    drag.current = { regions, asks: true };
+    redraw();
+    const row = Math.floor((y - box.top + tracksView.y) / trackHeight);
+    // (one of several with no track of its kind to go to is where it was)
+    const going = moves.filter((m) => !m.stays);
+    const [first] = going;
+    const what = going.length === 1 && first ? first.name : `${going.length} regions`;
+    const to = going.every((m) => m.to === first?.to) && project.tracks.find((t) => t.id === first?.to)?.name;
+    openMenu(
+      x,
+      box.top + (row + 1) * trackHeight - tracksView.y + 4,
+      [
+        { heading: to ? `${what} to ${to}` : what },
+        { label: 'Move here', onSelect: () => dropRegions(moves, false) },
+        // (one that stays isn't put on itself)
+        { label: 'Copy here', onSelect: () => dropRegions(going, true) },
+      ],
+      () => {
+        drag.current = null;
+        redraw();
+      },
+    );
+  };
+
   const moveDrag = (e: ReactPointerEvent, ids: string[], copy: boolean) => {
+    const asks = e.pointerType === 'touch' && !copy;
     const startX = e.clientX;
     const startY = e.clientY;
     const snap = snapTicks();
@@ -2735,34 +2847,23 @@ export function TracksArea() {
           const row = rowFor(project.tracks.indexOf(track), dRow, track.kind);
           preview.set(region.id, { start: Math.max(0, region.start + dTick), length: region.length, trackIndex: row });
         }
-        drag.current = { regions: preview };
+        drag.current = { regions: preview, asks };
         redraw();
       },
-      onUp: (_ev, g) => {
+      onUp: (ev, g) => {
         const preview = drag.current?.regions;
         drag.current = null;
         redraw();
         if (!g.moved || !preview) return;
-        const ops: Op[] = originals.flatMap(({ track, region }): Op[] => {
+        const moves = originals.flatMap(({ track, region }) => {
           const p = preview.get(region.id);
           if (!p) return [];
           const to = project.tracks[p.trackIndex] ?? track;
-          if (copy)
-            return [
-              {
-                op: 'addRegion' as const,
-                track: to.id,
-                region: {
-                  ...structuredClone(region),
-                  id: `rgn_${Math.random().toString(36).slice(2, 12)}`,
-                  start: p.start,
-                },
-              },
-            ];
-          if (p.start === region.start && to.id === track.id) return [];
-          return [{ op: 'moveRegion' as const, from: track.id, to: to.id, region: region.id, start: p.start }];
+          const stays = to.id === track.id && p.start === region.start;
+          return [{ from: track.id, to: to.id, region: region.id, start: p.start, stays, name: nameOf(region) }];
         });
-        if (ops.length) apply(ops, copy ? 'Copy Regions' : 'Move Regions');
+        if (asks && moves.some((m) => m.from !== m.to)) askDrop(ev.clientX, ev.clientY, preview, moves);
+        else dropRegions(moves, copy);
       },
     });
   };

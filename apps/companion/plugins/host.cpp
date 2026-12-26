@@ -104,11 +104,15 @@ void boostThread() {
 #endif
 }
 
-void audioLoop() {
+/**
+ * `seen`: the last block asked for before this thread was started. (Read here, on a busy computer, the
+ * thread could get going only once the first block had been asked for, and take it for one it had run:
+ * the Engine then waited for it, and asked for no other, until it took the helper for hung.)
+ */
+void audioLoop(uint32_t seen) {
   audio::markAudioThread();
   boostThread();
   hp_header *h = shared.header();
-  uint32_t seen = __atomic_load_n((uint32_t *)&h->go, __ATOMIC_ACQUIRE);
   float *inPtrs[HP_MAX_IN];
   float *outPtrs[HP_MAX_OUT];
   while (running.load()) {
@@ -620,7 +624,7 @@ int hostMain(const std::string &name, uint32_t count) {
   }
   slotCount = count;
   slots.reset(new Slot[count]);
-  std::thread audioThread(audioLoop);
+  std::thread audioThread(audioLoop, __atomic_load_n((uint32_t *)&shared.header()->go, __ATOMIC_ACQUIRE));
   std::thread reader([]() {
     std::string line;
     while (std::getline(std::cin, line)) {

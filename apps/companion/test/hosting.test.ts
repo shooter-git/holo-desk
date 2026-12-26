@@ -237,6 +237,43 @@ describe.skipIf(!built)('installed plugins (native)', () => {
     bridge.detach('k');
   });
 
+  it.skipIf(process.platform !== 'linux')(
+    'plays its first block however late its audio thread gets going',
+    async () => {
+      // (a busy computer's: the thread is held up as it asks for its priority, before it waits for blocks)
+      const dir = mkdtempSync(join(tmpdir(), 'holo-late-'));
+      writeFileSync(
+        join(dir, 'late.c'),
+        `#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <pthread.h>
+#include <unistd.h>
+int pthread_setschedparam(pthread_t t, int policy, const struct sched_param *p) {
+  usleep(300000);
+  int (*real)(pthread_t, int, const struct sched_param *) = dlsym(RTLD_NEXT, "pthread_setschedparam");
+  return real ? real(t, policy, p) : 0;
+}
+`,
+      );
+      const late = join(dir, 'late.so');
+      execFileSync('cc', ['-shared', '-fPIC', '-o', late, join(dir, 'late.c'), '-ldl']);
+      const h = await start(1, { LD_PRELOAD: late });
+      await h.call('load', {
+        slot: 0,
+        format: 'clap',
+        path: join(plugins, 'holo-test.clap'),
+        uid: 'org.holo-desk.test.synth',
+        rate: RATE,
+        block: BLOCK,
+      });
+      const bridge = testBridge();
+      bridge.attach({ type: 'hostedAttach', key: 'k', shm: h.shm, slots: 1, slot: 0, ins: 0, outs: 2, latency: 0 });
+      const left = play(bridge, 'k', 2, [[0, EV_ON, 69, 100]]);
+      expect(Math.max(...left.map(Math.abs))).toBeGreaterThan(0.1);
+      bridge.detach('k');
+    },
+  );
+
   it.skipIf(process.platform !== 'linux')('lv2: a note plays the plugin', async () => {
     // (the system's lilv can't read a bundle whose path has a space in it: a copy where there's none)
     const dir = mkdtempSync(join(tmpdir(), 'holo-lv2-'));

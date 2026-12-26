@@ -4104,6 +4104,9 @@ try {
     const ctx = await browser.newContext(screen);
     if (agent) await withAgent(ctx, doc, id, agent.running, agent.newest, agent.own);
     const page = await ctx.newPage();
+    // (one stand-in answer nothing asks for stays: taking the page's last away while another is still being given
+    // answers that one twice, which ends this check)
+    await page.route('**/nothing-asks-for-this', (route) => route.fallback());
     // (a view that can't be opened is a finding, not something to wait half a minute for)
     page.setDefaultTimeout(8000);
     const fail = (view, what) => failures.push(`${name} › ${view}: ${what}`);

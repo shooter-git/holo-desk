@@ -23,6 +23,7 @@ import { GlassLineVoice, GlassVoice } from './glass.ts';
 import { type HostedBridge, HostedInstrument, HostedMidiEffect, type HostedTransport } from './hosted.ts';
 import type { Instrument } from './instrument.ts';
 import { ElectricKeys, KEYS_PRESETS } from './keys.ts';
+import { LanesBack, type Turn } from './lanes-back.ts';
 import { DrumMachine, MACHINE_PRESETS } from './machine.ts';
 import { createMidiEffect, EventList, type MidiEffect, type MidiHost } from './midifx.ts';
 import { MixMeter } from './mixmeter.ts';
@@ -1272,6 +1273,8 @@ class TrackNode extends Strip {
    * instrument, so a note's end goes where it started): ended on stop, locate or a cycle jump.
    */
   readonly seqHeld: Set<number>[] = [];
+  /** What its controllers go back to as the song goes around the cycle. */
+  readonly back = new LanesBack();
   /** The keys down as they come in, before its MIDI effects (kept while it has any). */
   readonly keysIn = new Set<number>();
   /** Those down when a MIDI effect came or went, until they're all up (null: none waited for). */
@@ -1727,6 +1730,7 @@ export class EngineCore implements Host {
           // (a plugin on a networked host has read its events up to a lead ahead: they go on from there)
           const from = t.ahead ? t.aheadAt : this.pos;
           t.seq = msg.events;
+          if (this.cycle.on) this.lanesAt(t, this.cycle);
           this.seek(t, from, true, t.ahead ? t.aheadLanded : this.landed);
           if (this.playing && (!this.split || t.role === ROLE_OWN)) this.endGone(t, was, from);
         }
@@ -1954,6 +1958,7 @@ export class EngineCore implements Host {
         const anew = this.playing && this.unheard;
         if (moved && !anew) for (const t of this.trackOrder) if (t.part?.begun.length) this.letGoBegun(t.part);
         this.cycleAhead({ on: msg.on, start: msg.start, end: msg.end, wrap: msg.wrap ?? false });
+        if (msg.on) for (const t of this.trackOrder) this.lanesAt(t, this.cycle);
         // (once, before the next block: a new tempo sends each track's events after the cycle, which finds it too)
         if (moved && anew) for (const t of this.trackOrder) if (t.part) t.part.again = true;
         this.fetchSoon = true;
@@ -2658,6 +2663,18 @@ export class EngineCore implements Host {
     // controllers back to rest so a jump never leaves the pedal down
     t.events.push(offset, EV_CC, 64, 0);
     t.events.push(offset, EV_BEND, 0, 0);
+  }
+
+  /** What a track's controllers go back to around a cycle (ready before it turns: worked out again only when either changes). */
+  private lanesAt(t: TrackNode, c: Turn): readonly number[] {
+    return t.back.at(t.seq, c, t.hosted !== null, NEAREST);
+  }
+
+  /** The song goes around the cycle: a track's controllers are as they're written at its start. */
+  private lanesBack(t: TrackNode, c: Turn, offset: number): void {
+    const list = this.lanesAt(t, c);
+    for (let i = 0; i < list.length; i += 3)
+      t.events.push(offset, list[i] as number, list[i + 1] as number, list[i + 2] as number);
   }
 
   /** The ends of the notes the song holds on a track. */
@@ -4299,6 +4316,7 @@ export class EngineCore implements Host {
     for (let done = 0; done < frames; ) {
       if (looped && t.aheadAt >= c.end) {
         if (!c.wrap) this.endSeqNotes(t, done);
+        this.lanesBack(t, c, done);
         t.aheadAt = c.start;
         t.aheadLanded = true;
       }
@@ -5079,6 +5097,7 @@ export class EngineCore implements Host {
       for (const t of this.trackOrder) {
         // (a plugin whose networked host is only now back holds what it was sent from here)
         if (!cyc.wrap && (this.playsSong(t) || (!t.ahead && t.hosted && t.hosted.lead > 0))) this.endSeqNotes(t, 0);
+        if (this.playsSong(t)) this.lanesBack(t, cyc, 0);
         this.seek(t, cyc.start, false, true);
         if (t.capture && !t.capture.done) {
           t.capture.done = true;
@@ -5129,6 +5148,7 @@ export class EngineCore implements Host {
           for (const t of this.trackOrder) {
             const song = this.playsSong(t);
             if (!c.wrap && song) this.endSeqNotes(t, first);
+            if (song) this.lanesBack(t, c, first);
             // (a planned part goes around in playPart, where what's sounding rings on)
             this.seek(t, c.start, false, true);
             if (song) this.gather(t, c.start, c.start + (n - first), first, true);

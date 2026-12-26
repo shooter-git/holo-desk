@@ -22,7 +22,7 @@
  * it works on is never an old copy.
  */
 import { mergeNotes, notesCompatible } from './audio-notes-edit.ts';
-import { automationAt, automationTargets } from './automation.ts';
+import { automationAt, automationBefore, automationTargets } from './automation.ts';
 import { newId } from './defaults.ts';
 import { cutMeter, cutRange, cutRegion, EDGE, type Pass } from './form.ts';
 import { textForKeys } from './keysig.ts';
@@ -264,25 +264,6 @@ interface LanePoint {
 
 const near = (a: number, b: number) => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
 
-/** A lane's value just before a tick (where a step or a jump at the tick hasn't happened yet). */
-function valueBefore(
-  points: readonly [number, number][],
-  t: number,
-  curve: AutomationLane['curve'],
-  stepped: boolean,
-): number {
-  const i = points.findIndex((p) => p[0] >= t);
-  if (i === 0) return (points[0] as [number, number])[1];
-  if (i < 0) return (points[points.length - 1] as [number, number])[1];
-  const [t0, v0] = points[i - 1] as [number, number];
-  const [t1, v1] = points[i] as [number, number];
-  if (stepped) return v0;
-  if (t === t1) return v1;
-  let u = (t - t0) / (t1 - t0);
-  if (curve === 'smooth') u = 0.5 - 0.5 * Math.cos(Math.PI * u);
-  return v0 + (v1 - v0) * u;
-}
-
 /** A point that changes nothing: the lane runs through it as it would without it. */
 function redundant(list: readonly LanePoint[], i: number, curve: AutomationLane['curve'], stepped: boolean): boolean {
   const x = list[i] as LanePoint;
@@ -326,7 +307,7 @@ function mapLane(
       out.push({ t: p.at, v: automationAt(lane, p.from, stepped) as number, added: true });
     for (const [t, v] of pts) if (t >= p.from && t < p.to) out.push({ t: p.at + (t - p.from), v, added: false });
     if (p.to !== INF && pts.some(([t]) => t >= p.to))
-      out.push({ t: p.at + len(p), v: valueBefore(pts, p.to, curve, stepped), added: true });
+      out.push({ t: p.at + len(p), v: automationBefore({ points: pts, curve }, p.to, stepped) as number, added: true });
   }
   const at = seams(map);
   for (let changed = true; changed; ) {

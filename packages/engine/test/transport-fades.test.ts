@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { findClicks } from '../src/analysis/clicks.ts';
 import { compileGraph, compileTempo, compileTrack, meterTicks } from '../src/compile.ts';
 import { EngineCore, type EnginePost } from '../src/core.ts';
-import type { ClipSpec, ToWorklet } from '../src/protocol.ts';
+import { type ClipSpec, EV_CC, type ToWorklet } from '../src/protocol.ts';
 
 // Played live, the song fades where it stops or jumps: what was playing goes on from where it was for
 // 15 ms, fading out, and a recording already under way where it lands fades in over the same. A
@@ -250,6 +250,9 @@ describe('the transport’s fades, played live', () => {
   it('allocates nothing as it fades: a stop, a locate, a cycle’s jump', () => {
     const core = engine([piece(0, SR * 4)]);
     play(core, 4, { 0: [{ type: 'cycle', on: true, start: SR, end: SR + 20 * BLOCK + 17 }, start(SR)] });
+    // (its level goes back as the cycle turns: worked out as the events come, not then)
+    const swell = [SR - 100, EV_CC, 11, 100, 0, SR + 5 * BLOCK, EV_CC, 11, 40, 0];
+    core.receive({ type: 'sequence', num: 1, events: Float64Array.from(swell) });
     const l = new Float32Array(BLOCK);
     const r = new Float32Array(BLOCK);
     const saved = [globalThis.Float32Array, globalThis.Float64Array, globalThis.Array, globalThis.Map, globalThis.Set];

@@ -19,9 +19,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { compileGraph, compileTempo, compileTrack, meterTicks, tickToFrame } from '../src/compile.ts';
 import { EngineCore } from '../src/core.ts';
 import {
+  EV_BEND,
   EV_CC,
   EV_OFF,
   EV_ON,
+  EV_PRESSURE,
   type HostedBridge,
   type HostedEvents,
   type Rendered,
@@ -277,6 +279,103 @@ describe('the note where the song is put', () => {
         const level = s.bridge.heard.filter(([, kind, key]) => kind === EV_CC && key === 11).at(-1)?.[3];
         expect(level, `at ${bpm}, ${lead} ahead`).toBe(40);
       }
+  });
+
+  /** What a track's controllers stand at by the end of what it was sent, by lane (128 the bend, 129 the pressure). */
+  const stands = (heard: number[][]) => {
+    const at: Record<string, number> = {};
+    for (const [, kind, a, b] of heard as [number, number, number, number][])
+      if (kind === EV_CC) at[a] = b;
+      else if (kind === EV_BEND) at.pb = a;
+      else if (kind === EV_PRESSURE) at.at = a;
+    return at;
+  };
+
+  it('has every lane as it’s written there each time around, whatever the pass did with it', () => {
+    const cc: Region['cc'] = {
+      7: [
+        [0, 60],
+        [PPQ * 6, 120],
+      ],
+      11: [
+        [0, 100],
+        [PPQ * 6, 40],
+      ],
+      1: [
+        [0, 20],
+        [PPQ * 6, 110],
+      ],
+      at: [
+        [0, 10],
+        [PPQ * 6, 90],
+      ],
+      pb: [
+        [0, 1000],
+        [PPQ * 6, -3000],
+      ],
+      64: [
+        [0, 127],
+        [PPQ * 6, 0],
+      ],
+    };
+    for (const lead of [0, 2560])
+      for (const bpm of FEW)
+        for (const from of [0, 4]) {
+          const s = studio(bpm, { lead, notes: [], cc });
+          s.cycle(4, 8);
+          s.play(from);
+          s.run(s.exact(8) - s.exact(from) - lead);
+          const was = s.bridge.heard;
+          // (a little into the next pass, and the one after)
+          for (let pass = 2; pass < 4; pass++) {
+            s.run(pass === 2 ? 4 * BLOCK : s.exact(4));
+            expect(stands([...was, ...s.bridge.heard]), `pass ${pass} at ${bpm}, ${lead} ahead, from ${from}`).toEqual({
+              7: 60,
+              11: 100,
+              1: 20,
+              at: 10,
+              pb: 1000,
+              64: 127,
+            });
+          }
+        }
+  });
+
+  it('sends nothing of its own where a cycle’s lanes come round right, or it moves none', () => {
+    // (the pedal and the bend let go, as ever)
+    const rest = [
+      [EV_CC, 64, 0],
+      [EV_BEND, 0, 0],
+    ];
+    const sent = (cc: Region['cc']) => {
+      const s = studio(120, { notes: [], cc });
+      s.cycle(4, 8);
+      s.play(4);
+      s.run(s.exact(4) - 4 * BLOCK);
+      s.run(8 * BLOCK);
+      return s.bridge.heard.map(([, kind, a, b]) => [kind, a, b]);
+    };
+    expect(sent({})).toEqual(rest);
+    expect(
+      sent({
+        11: [
+          [0, 90],
+          [PPQ * 5, 90],
+          [PPQ * 6, 40],
+          [PPQ * 7, 90],
+        ],
+      }),
+    ).toEqual(rest);
+    expect(
+      sent({
+        11: [
+          [PPQ * 4, 90],
+          [PPQ * 6, 40],
+        ],
+      }),
+    ).toEqual([...rest, [EV_CC, 11, 90]]);
+    // (before the cycle alone: it isn't moved in it)
+    expect(sent({ 11: [[PPQ * 2, 90]] })).toEqual(rest);
   });
 
   it('is at its own frame while the song plays on, as it always was', () => {
@@ -1551,6 +1650,41 @@ describe('the edges of a render', () => {
       const x = out.channels[0] as Float32Array;
       expect(peak(x, 0, each * 0.2), `at ${bpm}`).toBeGreaterThan(0.05);
       expect(peak(x, each * 1.5, each * 1.9), `at ${bpm}`).toBeLessThan(0.01);
+    }
+  });
+
+  it('starts a loop at the level written there, whatever it ends on', async () => {
+    const each = SR / 2;
+    const level = async (cc: Region['cc'], loop: Project['loop']) => {
+      const p = song(
+        120,
+        [4, 5, 6, 7].map((n) => beat(n, 0.9)),
+        loop,
+      );
+      (p.tracks[0]?.regions[0] as Region).cc = cc;
+      const x = (await renderSession(p, source, { sampleRate: SR })).channels[0] as Float32Array;
+      const at = loop ? 0 : 4 * each;
+      return peak(x, at + each * 0.2, at + each * 0.8);
+    };
+    const loop = { start: 4 * PPQ, end: 8 * PPQ, tail: 0 };
+    const [down, up]: Region['cc'][] = [
+      {
+        11: [
+          [0, 127],
+          [6 * PPQ, 40],
+        ],
+      },
+      {
+        11: [
+          [0, 40],
+          [6 * PPQ, 127],
+        ],
+      },
+    ];
+    for (const cc of [down, up] as Region['cc'][]) {
+      const played = await level(cc, undefined);
+      expect(played).toBeGreaterThan(0.001);
+      expect(Math.abs(20 * Math.log10((await level(cc, loop)) / played))).toBeLessThan(1.5);
     }
   });
 

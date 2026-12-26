@@ -12,11 +12,12 @@
  */
 import { tremoloArticulations } from './articulations.ts';
 import { pruneNotes } from './audio-notes-edit.ts';
-import { automationAt } from './automation.ts';
+import { automationAt, automationBefore } from './automation.ts';
 import { newId } from './defaults.ts';
 import { frozenState, thawed } from './freeze.ts';
 import type { HostedPlugin } from './hosted.ts';
 import { keyAt, keysOf } from './keysig.ts';
+import { laneRest, laneStands } from './lanes.ts';
 import type { Op } from './ops.ts';
 import { realize } from './realize.ts';
 import { bpmAt, meterAt, secondsToTick, ticksPerBar, tickToSeconds } from './time.ts';
@@ -308,19 +309,83 @@ export function cutRegion(r: Region, p: Pass, opts: CutOptions): Region | null {
   return piece;
 }
 
-/** A track's regions, pass by pass. */
-export function cutRegions(regions: readonly Region[], map: PlayMap, opts: CutOptions): Region[] {
+/** Each lane's last point, by lane: what it stands at. */
+type Standing = Map<string, { tick: number; v: number }>;
+
+/** What each lane stands at once the regions have played up to a tick (its own points with it), added to `into`. */
+function standing(regions: readonly Region[], tick: number, into: Standing = new Map()): Standing {
+  // (of points on one tick the last to play stands: the later region's, as compileTrack orders them)
+  for (const r of regions) {
+    if (r.muted) continue;
+    for (const lane in r.cc) {
+      if (!laneStands(lane)) continue;
+      for (const [t, v] of r.cc[lane] as CCPoint[]) {
+        const at = r.start + t;
+        if (t < 0 || t > r.length || at > tick) continue;
+        const had = into.get(lane);
+        if (!had || at >= had.tick) into.set(lane, { tick: at, v });
+      }
+    }
+  }
+  return into;
+}
+
+/**
+ * A pass that goes back in the music starts with each lane as it's written there: the last value up to that
+ * place, in whichever region it is, or the lane's rest where there's none. What stands is what played last (the
+ * swell the passage ended on, or the next section's level, written right on the repeat's sign), and a lane says
+ * nothing of a value it had before the region or the pass began. Only a lane that would start otherwise is
+ * given a point. (A jump forward, past an ending to the next, keeps what stands: the ending left out would have
+ * led there.)
+ */
+function startAsWritten(
+  heard: readonly Region[],
+  written: readonly Region[],
+  p: Pass,
+  now: Standing,
+  plugin: boolean,
+): void {
+  const start = Math.min(...heard.map((r) => r.start));
+  const first = heard.filter((r) => r.start === start).at(-1);
+  if (!first) return;
+  const has = standing(heard, start, new Map(now));
+  const should = standing(written, p.from + (start - p.at));
+  for (const lane of new Set([...has.keys(), ...should.keys()])) {
+    const v = should.get(lane)?.v ?? laneRest(lane, plugin);
+    if (v === undefined || v === (has.get(lane)?.v ?? laneRest(lane, plugin))) continue;
+    const points = first.cc[lane] ?? [];
+    const i = points.findIndex((x) => x[0] > 0);
+    first.cc[lane] = i < 0 ? [...points, [0, v]] : [...points.slice(0, i), [0, v], ...points.slice(i)];
+  }
+}
+
+/** A track's regions, pass by pass (`plugin`: an installed plugin plays them, whose own levels aren't known). */
+export function cutRegions(regions: readonly Region[], map: PlayMap, opts: CutOptions, plugin: boolean): Region[] {
   const out: Region[] = [];
+  const now: Standing = new Map();
+  let before: Pass | undefined;
   for (const p of map) {
+    const pieces: Region[] = [];
     for (const r of regions) {
       const piece = cutRegion(r, p, opts);
-      if (piece) out.push(piece);
+      if (piece) pieces.push(piece);
     }
+    const heard = pieces.filter((r) => !r.muted);
+    if (before && p.from < before.to) startAsWritten(heard, regions, p, now, plugin);
+    standing(heard, Number.POSITIVE_INFINITY, now);
+    out.push(...pieces);
+    before = p;
   }
   return out;
 }
 
-/** An automation lane, pass by pass: each pass starts from the value the lane has where it starts in the music. */
+/** Whether an installed plugin plays the track's notes. */
+const onPlugin = (t: Track): boolean => t.instrument.type === 'plugin' || t.instrument.type === 'plugin-of';
+
+/**
+ * An automation lane, pass by pass: each pass starts from the value the lane has where it starts in the music,
+ * and ends on what it comes to where it ends (a step right there is the next section's).
+ */
 export function cutAutomation(lane: AutomationLane, map: PlayMap): [number, number][] {
   const out: [number, number][] = [];
   for (const p of map) {
@@ -328,7 +393,7 @@ export function cutAutomation(lane: AutomationLane, map: PlayMap): [number, numb
     if (from !== null) out.push([p.at, from]);
     for (const [t, v] of lane.points) if (t > p.from && t < p.to) out.push([p.at + (t - p.from), v]);
     if (p.to !== Number.POSITIVE_INFINITY) {
-      const to = automationAt(lane, p.to, lane.param === 'mute');
+      const to = automationBefore(lane, p.to, lane.param === 'mute');
       if (to !== null) out.push([p.at + (p.to - p.from), to]);
     }
   }
@@ -425,8 +490,9 @@ function playedRegions(
   tempo: readonly TempoPoint[],
   keys: readonly KeyPoint[],
   arts: readonly Articulation[],
+  plugin: boolean,
 ): Region[] {
-  return memo(regionsCache, regions, [map, tempo, keys, arts], () => {
+  return memo(regionsCache, regions, [map, tempo, keys, arts, plugin], () => {
     // (a tremolo on a note on a tremolo articulation is that one note: its sample plays the tremolo)
     const tremolo = arts.length ? tremoloArticulations(arts) : undefined;
     const sounding = sameOr(
@@ -436,7 +502,7 @@ function playedRegions(
         return notes === r.notes ? r : { ...r, notes };
       }),
     );
-    return map ? cutRegions(sounding, map, { tempo }) : sounding;
+    return map ? cutRegions(sounding, map, { tempo }, plugin) : sounding;
   });
 }
 
@@ -735,7 +801,7 @@ export function performed(project: Project, plays?: PlaysHosted): Project {
       project.tracks,
       heardTracks(project.tracks).map((t) =>
         memo(trackCache, t, [map, project.tempo, project.keys, project.key], () => {
-          const regions = playedRegions(t.regions, map, project.tempo, keys, t.articulations);
+          const regions = playedRegions(t.regions, map, project.tempo, keys, t.articulations, onPlugin(t));
           const channel = playedChannel(t.channel, map);
           return regions === t.regions && channel === t.channel ? t : { ...t, regions, channel };
         }),
@@ -796,7 +862,8 @@ export function unrollOps(project: Project): Op[] {
   const opts: CutOptions = { tempo: project.tempo, written: true };
   for (const t of project.tracks) {
     for (const r of t.regions) ops.push({ op: 'removeRegion', track: t.id, region: r.id });
-    for (const r of cutRegions(t.regions, map, opts)) ops.push({ op: 'addRegion', track: t.id, region: r });
+    for (const r of cutRegions(t.regions, map, opts, onPlugin(t)))
+      ops.push({ op: 'addRegion', track: t.id, region: r });
   }
   const channels: [string, Channel][] = [
     ['master', project.master],

@@ -120,6 +120,22 @@ export function automationAt(
   return (pts[pts.length - 1] as [number, number])[1];
 }
 
+/**
+ * A lane's value as it comes to a tick: where it steps or jumps right on the tick, that hasn't happened
+ * yet (automationAt gives what it steps to). What a stretch of it that ends there ends on.
+ */
+export function automationBefore(
+  lane: Pick<AutomationLane, 'points' | 'curve'>,
+  tick: number,
+  stepped = false,
+): number | null {
+  const i = lane.points.findIndex((p) => p[0] >= tick);
+  if (i < 0) return automationAt(lane, tick, stepped);
+  const [t, v] = lane.points[i] as [number, number];
+  if (stepped) return (lane.points[Math.max(0, i - 1)] as [number, number])[1];
+  return t === tick ? v : automationAt(lane, tick);
+}
+
 export function findLane(channel: Channel, param: string): AutomationLane | undefined {
   return channel.automation?.find((a) => a.param === param);
 }

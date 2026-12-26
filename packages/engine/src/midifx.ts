@@ -131,6 +131,8 @@ export interface MidiEffect {
   readonly follows?: boolean;
   /** It makes notes of its own while the song plays, with nothing coming in: its track doesn't rest then. */
   readonly alone?: boolean;
+  /** It may (an installed one, which can't say): while the song plays it's asked, and its track wakes for what comes. */
+  readonly maybeAlone?: boolean;
   /** Notes go through it on their own keys, and it makes none: a note's end is the same with or without it. */
   readonly keeps?: boolean;
   setParams(p: Record<string, number>): void;
@@ -142,10 +144,12 @@ export interface MidiEffect {
   process(input: EventList, output: EventList, n: number, song?: boolean): void;
   reset(): void;
   /**
-   * What came before it has changed as notes went through: the ends of the keys it has down may never come,
-   * so they are let go (without it: reset).
+   * What came before it has changed as notes went through: the ends of the keys it has down now may never
+   * come. It plays on over them until the keys down on the track then are up (without it: reset).
    */
-  letGo?(): void;
+  strand?(): void;
+  /** They are: of the keys it had down then, those still down are let go. Whether that may leave a note ringing. */
+  letGo?(): boolean;
   /** Still making notes with nothing coming in (an arpeggio over held or latched keys). */
   busy?(): boolean;
 }
@@ -322,6 +326,8 @@ class Arpeggiator implements MidiEffect {
   private swing = 0;
   /** Keys held, in the order they were played. */
   private held: { key: number; vel: number }[] = [];
+  /** Those whose end may never come (strand). */
+  private readonly stray = new Set<number>();
   private latched: { key: number; vel: number }[] = [];
   /** The notes the arpeggio runs over, worked out again when the keys or the settings change. */
   private notes: { key: number; vel: number }[] = [];
@@ -351,7 +357,10 @@ class Arpeggiator implements MidiEffect {
     this.latch = v('latch') >= 0.5;
     this.mode = Math.round(v('mode'));
     this.octaves = Math.round(v('octaves'));
-    this.rate = ARP_BEATS[Math.round(v('rate'))] ?? 0.25;
+    const rate = ARP_BEATS[Math.round(v('rate'))] ?? 0.25;
+    // (the step to come is on the old rate's grid, and every one after it would be as far off the new one's)
+    if (rate !== this.rate) this.nextBeat = Number.NaN;
+    this.rate = rate;
     this.gate = v('gate') / 100;
     this.swing = v('swing') / 100;
     this.stale = true;
@@ -382,6 +391,7 @@ class Arpeggiator implements MidiEffect {
       }
       const key = input.a[i] as number;
       this.stale = true;
+      this.stray.delete(key);
       if (kind === EV_ON) {
         if (latch && this.physical === 0) this.latched = [];
         this.physical++;
@@ -482,13 +492,21 @@ class Arpeggiator implements MidiEffect {
     }
     if (this.dir === 0) this.dir = 1;
   }
-  letGo(): void {
-    this.held = [];
-    this.physical = 0;
-    this.stale = true;
+  strand(): void {
+    for (const x of this.held) this.stray.add(x.key);
+  }
+  letGo(): boolean {
+    if (this.stray.size) {
+      this.held = this.held.filter((x) => !this.stray.has(x.key));
+      this.physical = this.held.length;
+      this.stray.clear();
+      this.stale = true;
+    }
+    return false;
   }
   reset(): void {
     this.held = [];
+    this.stray.clear();
     this.latched = [];
     this.sounding = [];
     this.physical = 0;
@@ -997,6 +1015,8 @@ interface Repeated {
   sounding: number;
   until: number;
   held: boolean;
+  /** Its key's end may never come (strand). */
+  stray?: boolean;
 }
 
 /**
@@ -1038,9 +1058,10 @@ class NoteRepeat implements MidiEffect {
     const beat1 = beat0 + n * perFrame;
     this.beat = beat1;
     const { rate, gate, count } = this;
-    // (a held key's repeats stop where a render of the song ends; an echo rings on after it, as a delay's does)
+    // (a held key's repeats stop where a render of the song ends; an echo rings on after it, as a delay's
+    // does. A roll counts from the whole frame its key came on, up to one before its place in the song)
     const last = this.host.ends?.(n)
-      ? beat0 + ((this.host.stops?.() ?? n) - NEAREST) * perFrame
+      ? beat0 + ((this.host.stops?.() ?? n) - 1 - NEAREST) * perFrame
       : Number.POSITIVE_INFINITY;
     const frame = (beat: number) => Math.max(0, Math.min(n - 1, Math.round((beat - beat0) / perFrame)));
     for (let i = 0; i < input.count; i++) {
@@ -1113,9 +1134,13 @@ class NoteRepeat implements MidiEffect {
     }
     this.voices.length = kept;
   }
-  letGo(): void {
-    // (an echo needs no key down)
-    if (this.count === 0) this.voices = [];
+  strand(): void {
+    for (const v of this.voices) v.stray = v.held;
+  }
+  letGo(): boolean {
+    // (what one is sounding ends when it would have)
+    for (const v of this.voices) if (v.stray) v.held = false;
+    return false;
   }
   reset(): void {
     this.voices = [];

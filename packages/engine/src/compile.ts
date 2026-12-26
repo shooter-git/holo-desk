@@ -92,6 +92,14 @@ export function compileTrack(track: Track, segments: readonly TempoSegment[]): F
   for (const region of track.regions) {
     if (region.muted) continue;
     const end = region.start + region.length;
+    // (what's right on the end of a region that was longer is what came next there, not what it ends on)
+    let cut: boolean | undefined;
+    const isCut = () => {
+      cut ??=
+        region.notes.some((n) => n.t >= region.length) ||
+        Object.values(region.cc).some((points) => points.some(([t]) => t > region.length));
+      return cut;
+    };
     for (const n of region.notes) {
       const on = region.start + n.t;
       if (on >= end) continue;
@@ -105,7 +113,7 @@ export function compileTrack(track: Track, segments: readonly TempoSegment[]): F
       for (const [t, v] of points) {
         if (t < 0 || t > region.length) continue;
         const frame = tickToFrame(segments, region.start + t);
-        const own = t === region.length ? OWN_END : 0;
+        const own = t === region.length && !isCut() ? OWN_END : 0;
         if (lane === 'pb') rows.push([frame, EV_BEND, v, 0, own]);
         else if (lane === 'at') rows.push([frame, EV_PRESSURE, v, 0, own]);
         else rows.push([frame, EV_CC, Number(lane), v, own]);

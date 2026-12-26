@@ -221,6 +221,34 @@ describe('the song as heard', () => {
     ]);
   });
 
+  it('gives a pass none of what is written right where it stops', () => {
+    // bars 1 and 2 again, and from bar 3 the part is quieter
+    const p = song(3, [
+      { tick: 0, k: 'start' },
+      { tick: 2 * B, k: 'end' },
+    ]);
+    const r = p.tracks[0]?.regions[0];
+    if (!r) throw new Error('no region');
+    r.cc = {
+      '11': [
+        [2 * B, 20],
+        [3 * B, 90],
+      ],
+    };
+    const regions = performed(p).tracks[0]?.regions ?? [];
+    expect(regions.map((x) => [x.start, x.cc['11']])).toEqual([
+      [0, []],
+      // (played on from bar 1 through bar 3: there it has it, and what the part itself ends on)
+      [
+        2 * B,
+        [
+          [2 * B, 20],
+          [3 * B, 90],
+        ],
+      ],
+    ]);
+  });
+
   it('plays ornaments as notes', () => {
     const trill: Note = { t: 0, d: 2 * PPQ, p: 64, v: 90, n: { a: ['tr'] } };
     const notes = realize([trill], { start: 0, tempo: [{ tick: 0, bpm: 120 }], keys: [] });

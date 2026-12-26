@@ -222,6 +222,7 @@ async function freeze(
     sampleRate: input.project.sampleRate ?? 48000,
     from: 0,
     to: job.to,
+    whole: true,
     tail: job.tail,
     finish: false,
     loop: false,

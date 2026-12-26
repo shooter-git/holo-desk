@@ -141,6 +141,19 @@ describe('the transport’s fades, played live', () => {
     expect(findClicks(out, SR, [before, after])).toEqual([]);
   });
 
+  it('a count-in from further in: fades in where the sound starts, and plays on over where it ends', () => {
+    const out = play(engine([piece(0, SR * 4)]), 80, {
+      // (its clicks turned down)
+      0: [
+        { type: 'metronome', on: false, level: 0 },
+        { type: 'play', frame: SR + 4800, record: false, countIn: 4800 },
+      ],
+    });
+    for (let k = 0; k < FADE; k++)
+      expect(Math.abs((out[k] as number) - (held[SR + k] as number) * ((k + 1) / FADE))).toBeLessThan(1e-6);
+    for (let k = FADE; k < 9600; k++) expect(out[k]).toBeCloseTo(held[SR + k] as number, 6);
+  });
+
   it('two locates before a block plays: from where it was heard to where it lands', () => {
     const to = SR * 2;
     const once = play(engine([piece(0, SR * 4)]), 80, { 0: [start(SR)], [AT]: [{ type: 'locate', frame: to }] });

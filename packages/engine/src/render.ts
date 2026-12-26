@@ -806,12 +806,13 @@ export async function renderSession(given: Project, source: RenderSource, opts: 
     let plans = planTrack(t, project, segments, sr, perf, arts);
     if (!plans) continue;
     // (what began before a stretch of the song is joined where it has got to; a loop begins without it.
-    // Nothing is left out at the song's end: a note of it can be played late, past there)
+    // Nothing is left out at the end of the whole song: a note of it can be played late, past there)
     plans = partWithin(
       plans,
       loop ? start : Number.NEGATIVE_INFINITY,
-      loop || to < songEnd ? stop : Number.POSITIVE_INFINITY,
+      loop || (opts.to !== undefined && !opts.whole) ? stop : Number.POSITIVE_INFINITY,
       sr,
+      loop !== undefined,
     );
     if (loop) {
       plans = wrapPlans(plans, start, stop);

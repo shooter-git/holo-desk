@@ -242,13 +242,16 @@ export function writtenSpans(map: PlayMap | null, a: number, b: number): Pass[] 
 // ---- cutting the song into its passes ----
 // (arrange.ts cuts with these too: bars inserted, deleted, copied and moved are passes of their own)
 
-/** A controller lane's points from `a` to `b` (ticks of the region), moved to start at 0, with the value it had at `a`. */
-export function cutLane(points: readonly CCPoint[], a: number, b: number): CCPoint[] {
+/**
+ * A controller lane's points from `a` to `b` (ticks of the region), moved to start at 0, with the value it had
+ * at `a`. One right on `b` is what comes next in the region, unless it's the region's own `end`.
+ */
+export function cutLane(points: readonly CCPoint[], a: number, b: number, end: number): CCPoint[] {
   const out: CCPoint[] = [];
   let held: CCPoint | undefined;
   for (const pt of points) {
     if (pt[0] < a) held = pt;
-    else if (pt[0] <= b) out.push([pt[0] - a, pt[1]]);
+    else if (pt[0] < b || (pt[0] === b && b === end)) out.push([pt[0] - a, pt[1]]);
   }
   if (held && !(out[0] && out[0][0] === 0)) out.unshift([0, held[1]]);
   return out;
@@ -282,7 +285,7 @@ export function cutRegion(r: Region, p: Pass, opts: CutOptions): Region | null {
         if (!opts.written) delete out.n;
         return out;
       }),
-    cc: Object.fromEntries(Object.entries(r.cc).map(([k, pts]) => [k, cutLane(pts, x0, x1)])),
+    cc: Object.fromEntries(Object.entries(r.cc).map(([k, pts]) => [k, cutLane(pts, x0, x1, r.length)])),
   };
   if (opts.written && r.marks) {
     piece.marks = r.marks

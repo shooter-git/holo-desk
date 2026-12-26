@@ -281,8 +281,20 @@ export class HostedMidiEffect {
   setParams(): void {}
 
   /** It may play by itself (a sequencer does) wherever it's here to. */
-  get alone(): boolean {
+  get maybeAlone(): boolean {
     return this.host.hosted?.ready(this.key) ?? false;
+  }
+
+  /** Keys it has down may never end (see MidiEffect.strand): once they're all up, it starts afresh. */
+  private stranded = false;
+  strand(): void {
+    this.stranded = true;
+  }
+  letGo(): boolean {
+    const was = this.stranded;
+    this.stranded = false;
+    if (was) this.fresh = true;
+    return was;
   }
 
   process(
@@ -309,6 +321,7 @@ export class HostedMidiEffect {
   }
 
   reset(): void {
+    this.stranded = false;
     this.fresh = true;
   }
 }

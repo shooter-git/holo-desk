@@ -140,6 +140,7 @@ export async function renderTrackHere(
   const r = engineRender(copy.song, {
     from: 0,
     to: copy.to,
+    whole: true,
     tail: copy.tail,
     finish: false,
     loop: false,

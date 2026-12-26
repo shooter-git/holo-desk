@@ -177,4 +177,37 @@ describe('a plugin’s window', () => {
     // and a note played by hand has it moving again
     expect(run(0.2, 0.6), 'at a note by hand').toBeGreaterThan(0);
   });
+
+  /** A window opened, with the parts of its plugin's own that it reads. */
+  const open = (view: unknown, type: string) => {
+    const plugin = { id: 'fx_test0001', type, bypass: false, params: defaultParams(type) } as Plugin;
+    const props = { target: 'master', plugin, width: 600 };
+    renderToString(createElement(view as FunctionComponent<typeof props>, props));
+    return plugin;
+  };
+
+  it('scrolls the line of a very light reduction all the way in, and all the way out', () => {
+    open(DynamicsView, 'limiter');
+    // what a release leaves (no line drawn), a reduction just deep enough for one, and that gone again
+    meters[3] = -0.02;
+    settles();
+    meters[3] = -0.06;
+    expect(settles()).toBeGreaterThan(4);
+    meters[3] = -0.02;
+    expect(settles()).toBeGreaterThan(4);
+  });
+
+  it('keeps looking at the Punch Compressor’s saturation while an input is listened to', () => {
+    const plugin = open(more.PunchLights, 'punchcomp');
+    meters[SCOPE_AT] = scopeTag(plugin.id);
+    const inputs = engine as unknown as { sentInputs: string };
+    expect(settles()).toBeLessThan(1);
+    inputs.sentInputs = '1:0:1:1:0:1';
+    try {
+      expect(settles(5)).toBe(Number.POSITIVE_INFINITY);
+    } finally {
+      inputs.sentInputs = '';
+    }
+    expect(settles()).toBeLessThan(1);
+  });
 });

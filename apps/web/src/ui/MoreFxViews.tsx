@@ -1732,8 +1732,9 @@ export function PunchLights({ target, plugin }: { target: string; plugin: Plugin
       h.at = now;
     } else if (now - h.at > 400) h.value = raw;
     if (h.value !== lit) setLit(h.value);
-    // (at the screen's pace while the lights change, or one is about to go out)
-    return h.value !== was || raw < h.value;
+    // (at the screen's pace while the lights change, or one is about to go out; and while an input is listened
+    // to, whose first hit after a rest nothing else would tell of in time)
+    return h.value !== was || raw < h.value || (scope !== null && engine.listens);
   });
   return (
     <div

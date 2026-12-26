@@ -257,7 +257,8 @@ export function DynamicsView({ target, plugin, width }: { target: string; plugin
       if (step > 0) {
         at.carry -= step;
         const red = -raw;
-        if (Math.abs(red - at.flat) < 0.05) at.idle += step;
+        // (a line is drawn from 0.05 dB: with one and without are two pictures, however near)
+        if (Math.abs(red - at.flat) < 0.05 && red >= 0.05 === at.flat >= 0.05) at.idle += step;
         else {
           at.idle = 0;
           at.flat = red;

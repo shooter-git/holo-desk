@@ -113,7 +113,8 @@ export function barStateOf(s: AppState, playhead: number, phone: boolean): BarSt
     phone,
     copied: lastCopied(),
     regionsHeld: !!heldRegions(),
-    regionsMeant: regionsMeant(s),
+    // (those still in the song: an undone paste's stay on the list)
+    regionsMeant: regionsMeant(s).filter((id) => s.project?.tracks.some((t) => t.regions.some((r) => r.id === id))),
   };
 }
 

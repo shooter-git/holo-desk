@@ -20,7 +20,7 @@ import type { AudioFile, Op, Project } from '@holo/session';
 import { engine } from '../audio/engine.ts';
 import { apply, refreshRouting, showNow } from './actions.ts';
 import { bringFile } from './fx-clipboard.ts';
-import { copied, lastCopied } from './last-copied.ts';
+import { copied, lastCopied, pressedIn } from './last-copied.ts';
 import { offersFor } from './note-shaping.ts';
 import { regionsMeant } from './region-choice.ts';
 import { shownTracks } from './shown-tracks.ts';
@@ -29,10 +29,9 @@ import { selectedTracks } from './track-selection.ts';
 
 let held: CopiedRegions | null = null;
 /** Recordings brought into a song by a paste, by the song and what they were in theirs: once is enough. */
-const brought = new Map<string, AudioFile>();
-const broughtAs = (song: string, from: string, file: string) => `${song} ${from} ${file}`;
-/** The song a paste is still bringing recordings into. */
-let bringing: string | null = null;
+const brought = new Map<string, Promise<AudioFile>>();
+/** Pastes still waiting for their recordings. */
+const coming = new Set<string>();
 /** The track that was selected when they were copied. */
 let from: string | null = null;
 
@@ -133,7 +132,12 @@ export function pasteHeldRegions(to: PasteAt = {}): boolean {
   // (a recording an undo has taken off the song's list since is put back on it)
   if (c.song === p.id || !c.files.length) paste(p, c, where, c.song === p.id ? adding(c.files) : []);
   // (pressed again while they're on their way: they're coming)
-  else if (bringing !== p.id) void pasteFrom(p.id, c, where);
+  else {
+    const paste = JSON.stringify([p.id, c.lanes.map((l) => l.regions.map((r) => r.region.id)), where]);
+    if (coming.has(paste)) return true;
+    coming.add(paste);
+    void pasteFrom(p.id, c, where).finally(() => coming.delete(paste));
+  }
   return true;
 }
 
@@ -142,28 +146,24 @@ const adding = (files: Iterable<AudioFile>): Op[] => [...files].map((file) => ({
 /** Regions of another song: their recordings copied into this one's files, then pasted. */
 async function pasteFrom(song: string, c: CopiedRegions, where: ReturnType<typeof placed>): Promise<void> {
   const files = new Map<string, AudioFile>();
-  for (const f of c.files) {
-    const had = brought.get(broughtAs(song, c.song, f.id));
-    if (had) files.set(f.id, had);
-  }
-  if (files.size < c.files.length) {
-    toast('Copying their recordings into this song…', 'info', 2600);
-    bringing = song;
-    try {
-      await Promise.all(
-        c.files.map(async (f) => {
-          if (files.has(f.id)) return;
-          const { id } = await bringFile(c.song, song, f.id, f.name);
-          files.set(f.id, { ...f, id });
-          brought.set(broughtAs(song, c.song, f.id), { ...f, id });
-        }),
-      );
-    } catch (err) {
-      toast(`Not pasted: ${err instanceof Error ? err.message : String(err)}`, 'error');
-      return;
-    } finally {
-      bringing = null;
-    }
+  const key = (f: AudioFile) => `${song} ${c.song} ${f.id}`;
+  if (c.files.some((f) => !brought.has(key(f)))) toast('Copying their recordings into this song…', 'info', 2600);
+  try {
+    await Promise.all(
+      c.files.map(async (f) => {
+        let mine = brought.get(key(f));
+        if (!mine) {
+          mine = bringFile(c.song, song, f.id, f.name).then(({ id }) => ({ ...f, id }));
+          brought.set(key(f), mine);
+          // (one that didn't come is asked for again by the next paste)
+          mine.catch(() => brought.delete(key(f)));
+        }
+        files.set(f.id, await mine);
+      }),
+    );
+  } catch (err) {
+    toast(`Not pasted: ${err instanceof Error ? err.message : String(err)}`, 'error');
+    return;
   }
   const p = store.get().project;
   // (another song was opened meanwhile: it isn't what was asked for)
@@ -198,6 +198,7 @@ function paste(p: Project, c: CopiedRegions, where: ReturnType<typeof placed>, f
   const target = where.targets[0] as string;
   const chosen = selectedTracks(s).includes(target);
   store.set({ selectedRegions: pasted.made, selectedNotes: [], ...(chosen ? {} : { selectedTrack: target }) });
+  pressedIn(false);
   refreshRouting();
   if (pasted.notes.length) toast(sentence(pasted.notes));
 }

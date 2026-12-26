@@ -158,7 +158,8 @@ class OnTracks {
         p.kinds.add(was.name.toLowerCase());
         this.plain.set(track.id, p);
       }
-      if (!id && moved && (!was || !this.listOf(track).some((a) => a.id === art))) return n;
+      // (nor is one its own track didn't know lost: that's how such a region comes back from a track without it)
+      if (!id && (!was || (moved && !this.listOf(track).some((a) => a.id === art)))) return n;
       changed = true;
       // (in its own place among the note's fields, so it reads as the same note)
       return id ? { ...n, art: id } : rest;
@@ -175,19 +176,25 @@ class OnTracks {
     const was = from.articulations.find((a) => a.id === art);
     if (!was) return undefined;
     const list = this.listOf(track);
+    const kindOf = (a: Articulation) => noteArticulation({ articulations: [a] }, a.id);
+    const kind = kindOf(was);
+    const offer = kind.suffix ? this.offers(track).find((o) => o.kind === kind.kind) : undefined;
+    // (one left in the list by the instrument the track had before isn't its way of playing now)
+    const stale = (a: Articulation) =>
+      !!offer &&
+      !same(a.instrument, offer.instrument) &&
+      !same(from.instrument, track.instrument) &&
+      !track.regions.some((r) => r.notes.some((n) => n.art === a.id));
     // the very same sound is there already (its own track, or one with the same instrument)
-    const has = (a: Articulation) => sameSound(a.instrument, was.instrument);
+    const has = (a: Articulation) => sameSound(a.instrument, was.instrument) && !stale(a);
     const there = list.find((a) => a.id === art && has(a)) ?? list.find(has);
     if (there) return there.id;
     // the track's own of the same kind (a pack's are known by their kind; any other by its id, or its name)
-    const kindOf = (a: Articulation) => noteArticulation({ articulations: [a] }, a.id);
-    const kind = kindOf(was);
-    const like = list.filter((a) => kindOf(a).kind === kind.kind);
+    const like = list.filter((a) => kindOf(a).kind === kind.kind && !stale(a));
     const own =
       like.find((a) => a.id === art) ??
       like.find((a) => kind.suffix || a.name.trim().toLowerCase() === was.name.trim().toLowerCase());
     if (own) return own.id;
-    const offer = kind.suffix ? this.offers(track).find((o) => o.kind === kind.kind) : undefined;
     if (offer) {
       const got = articulationId(list, offer);
       this.lists.set(track.id, { track, list: got.list });
@@ -241,14 +248,16 @@ const content = (r: Region) =>
       : v,
   );
 
-/** A recording's region is the rest of the one before it, cut in two: it starts where that ends, and goes on from there. */
-function goesOn(before: Region, seconds: number, r: Region): boolean {
+/**
+ * A recording's region is the rest of the one before it, cut in two (wherever the cut was moved to since): it
+ * starts by the time that ends, and plays what that would there. How many seconds after it, or null.
+ */
+function goesOn(tempo: Project['tempo'], before: Region, r: Region): number | null {
   const [a, b] = [before.audio, r.audio];
-  if (!a || !b || a.file !== b.file || a.stretch !== b.stretch) return false;
-  return (
-    Math.abs(before.start + before.length - r.start) <= 1 &&
-    Math.abs(a.offset + seconds / (a.stretch || 1) - b.offset) < 0.002
-  );
+  if (!a || !b || a.file !== b.file || a.stretch !== b.stretch) return null;
+  if (r.start < before.start || r.start > before.start + before.length + 1) return null;
+  const after = tickToSeconds(tempo, r.start) - tickToSeconds(tempo, before.start);
+  return Math.abs(a.offset + after / (a.stretch || 1) - b.offset) < 0.002 ? after : null;
 }
 
 /**
@@ -290,11 +299,13 @@ export function pasteRegions(
     // where each goes: a recording cut in pieces that play straight on does so at any tempo
     const places = new Map<Region, { start: number; length: number }>();
     for (const { region, seconds } of [...lane.regions].sort((a, b) => a.region.start - b.region.start)) {
-      const before =
-        region.audio && lane.regions.find((r) => places.has(r.region) && goesOn(r.region, r.seconds, region));
-      const was = before && places.get(before.region);
-      const moved = before && was ? was.start + was.length - (before.region.start + before.region.length + by) : 0;
-      const start = region.start + by + moved;
+      let start = region.start + by;
+      // (after the last of those it goes on from)
+      for (const [before, at] of places) {
+        const after = goesOn(c.tempo, before, region);
+        if (after !== null)
+          start = Math.round(secondsToTick(project.tempo, tickToSeconds(project.tempo, at.start) + after));
+      }
       places.set(region, {
         start,
         length: region.audio ? lengthOf(project, start, region.length, seconds) : region.length,

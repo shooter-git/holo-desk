@@ -9,7 +9,10 @@ export function copied(what: 'notes' | 'regions', paste: () => boolean): void {
   if (what === 'notes') inEditor = true;
 }
 
-/** The studio was last worked in on a note editor (or the Mixer): Ctrl X there never takes a region off its track. */
+/**
+ * The studio was last worked in on what's open under the tracks (an editor, the Mixer): Ctrl X there never
+ * takes a region off its track. Regions selected all together or pasted are worked on in the tracks again.
+ */
 let inEditor = false;
 export const pressedIn = (editor: boolean): void => {
   inEditor = editor;

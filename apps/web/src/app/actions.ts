@@ -130,6 +130,7 @@ import {
 } from './host-bounce.ts';
 import { browserShelf, type Keepable, Keeper, type Restored, sameSong, stepJobs } from './kept-history.ts';
 import { keepPlace, keptPlace, type Place, placeIn, type Scrolled, samePlace } from './kept-place.ts';
+import { pressedIn } from './last-copied.ts';
 import { isTouch } from './layout.ts';
 import { reconnectSoon, reportHistory } from './live.ts';
 import { offerMatches } from './match-recording.ts';
@@ -2781,8 +2782,9 @@ export function secondsBetween(project: Project, from: number, to: number): numb
 
 // ---- tracks ----
 
-export function selectTrack(id: string | null): void {
-  trackChosen();
+/** (`chosen` false: the press was on something else of its track's, so the regions selected are still meant.) */
+export function selectTrack(id: string | null, chosen = true): void {
+  if (chosen) trackChosen();
   // (that track alone: a selection of several ends, and "Select more" with it)
   store.set({ selectedTrack: id, selectedNotes: [], moreTracks: [], picking: false });
   refreshRouting();
@@ -3477,6 +3479,7 @@ export function selectAll(): void {
     store.set({ selectedNotes: t?.regions.flatMap((r) => r.notes) ?? [] });
   } else {
     store.set({ selectedRegions: p.tracks.flatMap((t) => t.regions.map((r) => r.id)) });
+    pressedIn(false);
   }
 }
 

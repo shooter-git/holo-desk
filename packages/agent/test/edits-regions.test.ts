@@ -220,6 +220,62 @@ describe('regions copied from one track and pasted on another', () => {
     }
   });
 
+  it('keeps a recording whole when the cut was moved since, at any tempo', () => {
+    const piece = (id: string, start: number, end: number): Region => ({
+      ...newRegion(start, end - start, id),
+      id,
+      audio: { file: 'aud_1', offset: start / BAR / 0.5, gain: 0, fadeIn: 0, fadeOut: 0, stretch: 1 },
+    });
+    // (the second one's edge dragged earlier, under it; by a hair; and the first one's dragged later)
+    for (const [end, start] of [
+      [4 * BAR, 4 * BAR - PPQ],
+      [4 * BAR, 4 * BAR - 2],
+      [5 * BAR, 4 * BAR],
+    ] as const)
+      for (const bpm of [100, 120, 140]) {
+        const p = song();
+        trackOf(p, 'vocal').regions = [piece('a', 0, end), piece('b', start, 8 * BAR)];
+        const q = { ...song(), id: 'prj_b', tempo: [{ tick: 0, bpm }] };
+        const [a, b] = trackOf(paste(q, all(p, 'vocal'), ['double']).song, 'double').regions as [Region, Region];
+        const at = tickToSeconds(q.tempo, b.start);
+        expect(b.start).toBeLessThanOrEqual(a.start + a.length + 1);
+        expect(at).toBeCloseTo(b.audio?.offset ?? Number.NaN, 2);
+        expect(at + tickToSeconds(q.tempo, b.length)).toBeCloseTo(16, 2);
+      }
+  });
+
+  it('plays an articulation as the track’s instrument has it now, not as one it had before', () => {
+    const p = song();
+    const cellos = trackOf(p, 'cellos');
+    // (the violins' pizzicato left in its list by the instrument it had)
+    cellos.articulations = [{ ...art('violins', 'pizz'), id: 'left' }];
+    const pizz = (q: Project) => {
+      const t = trackOf(q, 'cellos');
+      const id = t.regions.find((r) => r.name === 'Theme')?.notes[0]?.art;
+      return t.articulations.find((a) => a.id === id)?.instrument;
+    };
+    expect(pizz(paste(p, all(p, 'violins'), ['cellos']).song)).toEqual(strings('cellos_pizz'));
+    const to = [{ from: 'violins', to: 'cellos', region: 'theme', start: 0 }];
+    for (const copy of [false, true])
+      expect(pizz(applyOps(p, moveRegions(p, to, offers, copy).ops))).toEqual(strings('cellos_pizz'));
+    // while a note there is on it, it's the track's own way of playing it
+    cellos.regions = [{ ...newRegion(8 * BAR, BAR), notes: [{ t: 0, d: PPQ, p: 50, v: 80, art: 'left' }] }];
+    expect(pizz(applyOps(p, moveRegions(p, to, offers, true).ops))).toEqual(strings('violins_pizz'));
+  });
+
+  it('brings an articulation back from a track without it, copied too', () => {
+    const p = song();
+    const away = applyOps(p, moveRegions(p, [{ from: 'violins', to: 'pad', region: 'theme', start: 0 }], offers).ops);
+    const played = (q: Project) =>
+      trackOf(q, 'violins')
+        .regions.find((r) => r.name === 'Theme')
+        ?.notes.map((n) => n.art);
+    const back = moveRegions(away, [{ from: 'pad', to: 'violins', region: 'theme', start: 0 }], offers, true);
+    expect(played(applyOps(away, back.ops))).toEqual(['pizz', 'trem', undefined]);
+    expect(played(paste(away, all(away, 'pad'), ['violins']).song)).toEqual(['pizz', 'trem', undefined]);
+    expect(() => paste(away, all(away, 'pad'), ['pad'])).toThrow('That region is there already');
+  });
+
   it('copies recordings with their takes in the order they lie, whichever was picked first', () => {
     const p = song();
     const segments = compileTempo(p, 48000);

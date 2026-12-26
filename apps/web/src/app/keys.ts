@@ -334,7 +334,7 @@ function onKeyDown(e: KeyboardEvent): void {
       (!e.shiftKey &&
         !e.repeat &&
         !wordsSelected() &&
-        !(key === 'x' && worksInEditor()) &&
+        !(key === 'x' && s.editor && (worksInEditor() || (s.editor === 'piano' && s.selectedNotes.length > 0))) &&
         copySelectedRegions(key === 'x'));
   else if (ctrl && key === 'a') selectAll();
   else if (ctrl && key === 't') splitAtPlayhead();
@@ -444,7 +444,8 @@ function onPress(e: PointerEvent): void {
   const at = e.target as Element | null;
   if (!at?.closest) return;
   const tracks = at.closest('.tracks');
-  if (tracks || at.closest('.editor-pane')) pressedIn(!tracks);
+  // (the splitter over an editor is the tracks' as much)
+  if (tracks || (at.closest('.editor-pane') && !at.closest('.splitter'))) pressedIn(!tracks);
   if (tracks && !editing(at) && wordsSelected()) window.getSelection()?.removeAllRanges();
 }
 

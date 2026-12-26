@@ -353,6 +353,57 @@ describe('Ctrl C, X and V on the timeline', () => {
     expect(on('piano')).toEqual([['Tag', 4]]);
   });
 
+  it('cuts the regions selected all together or pasted, whatever was pressed before, and never while notes are', () => {
+    open(song(), { editor: 'mixer', selectedRegions: ['riff'] });
+    pressOn('.editor-pane');
+    expect(press('x')).toBe(false);
+    // the splitter over it is no part of it, and closed it's the tracks that are left
+    pressOn('.tracks');
+    pressOn('.editor-pane', '.splitter');
+    S.store.set({ selectedRegions: ['tag'] });
+    expect(press('x')).toBe(true);
+    pressOn('.editor-pane');
+    S.store.set({ editor: null, selectedRegions: ['riff'] });
+    expect(press('x')).toBe(true);
+    expect(on('piano')).toEqual([]);
+    S.store.set({ editor: 'mixer' });
+    pressOn('.editor-pane');
+    A.selectTrack('strings');
+    press('v');
+    expect(press('x')).toBe(true);
+    expect(on('strings')).toEqual([]);
+    pressOn('.editor-pane');
+    press('a');
+    expect(press('x')).toBe(true);
+    expect(on('vocal')).toEqual([]);
+    // the Step Grid's notes, selected by Ctrl A after a double click on the region
+    open(song(), { selectedRegions: ['riff'], noteView: 'steps' });
+    press('a');
+    expect(now().selectedNotes.length).toBeGreaterThan(0);
+    press('x');
+    expect(on('piano').length).toBe(2);
+  });
+
+  it('still means the region after a control on its own track’s strip, and after a finger scrolled by', () => {
+    S.store.set({ selectedRegions: ['riff'] });
+    A.selectTrack('piano', false);
+    A.selectTrack('vocal', false);
+    press('c');
+    expect(said()).toBe('Copied one region of Piano');
+  });
+
+  it('offers the track’s regions once what was pasted is undone', () => {
+    const offered = () => B.studioCommands().find((c) => c.id === 'copy')?.title;
+    press('c');
+    A.selectTrack('strings');
+    press('v');
+    expect(offered()).toBe('Copy the regions');
+    A.undo();
+    A.selectTrack('piano', false);
+    expect(offered()).toBe('Copy the track’s regions');
+    expect(B.studioCommands().some((c) => c.id === 'cut')).toBe(false);
+  });
+
   it('puts a recording back on the song’s list when its import was undone since', () => {
     A.selectTrack('vocal');
     press('c');
@@ -440,6 +491,16 @@ describe('a paste into another song', () => {
     await vi.waitFor(() => expect(on('double')).toEqual([['Take', 1]]));
     await new Promise((r) => setTimeout(r, 30));
     expect([on('double'), sent]).toEqual([[['Take', 1]], 1]);
+    // on another track meanwhile: both, with the recording brought once
+    const p = { ...song('prj_both'), files: [] };
+    p.tracks = [...p.tracks, { ...newAudioTrack('Triple'), id: 'triple' }];
+    open(p, { selectedTrack: 'double' });
+    press('v');
+    A.selectTrack('triple');
+    press('v');
+    await vi.waitFor(() => expect(on('triple')).toEqual([['Take', 1]]));
+    expect([on('double'), sent]).toEqual([[['Take', 1]], 2]);
+    expect(project().files).toHaveLength(1);
   });
 
   it('pastes nothing when they can’t be read, or another song is opened meanwhile', async () => {

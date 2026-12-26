@@ -26,6 +26,7 @@ interface Open {
   x: number;
   y: number;
   items: MenuEntry[];
+  onClose?: () => void;
 }
 
 let open: Open | null = null;
@@ -36,9 +37,12 @@ const emit = () => {
   for (const l of listeners) l();
 };
 
-export function openMenu(x: number, y: number, items: MenuEntry[]): void {
-  if (!open) opener = document.activeElement;
-  open = { x, y, items };
+/** (`onClose`: it's closed, by a choice, just before that's made, or without one.) */
+export function openMenu(x: number, y: number, items: MenuEntry[], onClose?: () => void): void {
+  const was = open;
+  if (!was) opener = document.activeElement;
+  open = { x, y, items, onClose };
+  was?.onClose?.();
   emit();
 }
 
@@ -74,7 +78,9 @@ export function swallowClick(): void {
 
 export function closeMenu(): void {
   if (!open) return;
+  const { onClose } = open;
   open = null;
+  onClose?.();
   emit();
   const back = opener;
   opener = null;

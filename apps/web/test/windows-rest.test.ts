@@ -197,8 +197,11 @@ describe('a plugin’s window', () => {
     expect(settles()).toBeGreaterThan(4);
   });
 
-  it('keeps looking at the Punch Compressor’s saturation while an input is listened to', () => {
-    const plugin = open(more.PunchLights, 'punchcomp');
+  it.each([
+    ['the Punch Compressor’s', more.PunchLights, 'punchcomp'],
+    ['the Color Box’s', more.ColorBoxMeters, 'colorbox'],
+  ])('keeps looking at %s saturation while an input is listened to', (_, view, type) => {
+    const plugin = open(view, type);
     meters[SCOPE_AT] = scopeTag(plugin.id);
     const inputs = engine as unknown as { sentInputs: string };
     expect(settles()).toBeLessThan(1);

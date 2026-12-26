@@ -1662,6 +1662,8 @@ export function ColorBoxMeters({ target, plugin, width }: { target: string; plug
       s.bars[i] = next;
       if (Math.abs(next - want) > 0.01) moving = true;
     });
+    // (a hit's peak is over in a block: while an input is played into, it's looked for at the screen's pace)
+    if (scope !== null && engine.listens) moving = true;
     const key = `${s.bars.map((b) => b.toFixed(2)).join('|')}|${width}|${on.join('')}`;
     if (key === s.drawn) return moving;
     s.drawn = key;

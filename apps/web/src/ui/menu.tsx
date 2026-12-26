@@ -108,7 +108,7 @@ export function MenuHost() {
     el.style.left = '0px';
     const r = el.getBoundingClientRect();
     const x = Math.max(6, Math.min(state.x, window.innerWidth - r.width - 6));
-    const y = state.y + r.height > window.innerHeight - 6 ? Math.max(6, window.innerHeight - r.height - 6) : state.y;
+    const y = Math.max(6, Math.min(state.y, window.innerHeight - r.height - 6));
     el.style.left = `${x}px`;
     el.style.top = `${y}px`;
     const start = el.querySelector<HTMLElement>(START) ?? el.querySelector<HTMLElement>(ITEMS);

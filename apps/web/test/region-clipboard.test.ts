@@ -12,6 +12,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as ActionsModule from '../src/app/actions.ts';
 import type * as BarModule from '../src/app/bar-actions.ts';
 import type * as LastCopiedModule from '../src/app/last-copied.ts';
+import type * as RegionChoiceModule from '../src/app/region-choice.ts';
 import type * as ClipboardModule from '../src/app/region-clipboard.ts';
 import type * as StoreModule from '../src/app/store.ts';
 import type * as EngineModule from '../src/audio/engine.ts';
@@ -38,6 +39,7 @@ let E: typeof EngineModule;
 const listeners: Record<string, ((e: unknown) => void)[]> = {};
 let words = '';
 let K: typeof LastCopiedModule;
+let R: typeof RegionChoiceModule;
 
 beforeAll(async () => {
   vi.stubGlobal('localStorage', new Storage());
@@ -72,6 +74,7 @@ beforeAll(async () => {
   C = await import('../src/app/region-clipboard.ts');
   E = await import('../src/audio/engine.ts');
   K = await import('../src/app/last-copied.ts');
+  R = await import('../src/app/region-choice.ts');
   (await import('../src/app/keys.ts')).installKeys();
 });
 
@@ -386,10 +389,14 @@ describe('Ctrl C, X and V on the timeline', () => {
 
   it('still means the region after a control on its own track’s strip, and after a finger scrolled by', () => {
     S.store.set({ selectedRegions: ['riff'] });
+    expect([R.choosesTrack('piano'), R.choosesTrack('strings')]).toEqual([false, true]);
     A.selectTrack('piano', false);
     A.selectTrack('vocal', false);
     press('c');
     expect(said()).toBe('Copied one region of Piano');
+    // (moved to another track since, it's no longer the strip's own: the strip chooses its track)
+    S.store.set({ selectedTrack: 'piano', selectedRegions: ['take'] });
+    expect(R.choosesTrack('piano')).toBe(true);
   });
 
   it('offers the track’s regions once what was pasted is undone', () => {

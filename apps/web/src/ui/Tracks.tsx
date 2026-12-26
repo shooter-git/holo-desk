@@ -2793,35 +2793,33 @@ export function TracksArea() {
 
   /**
    * Regions let go of on other tracks by a finger, which has no Alt to say that a copy is meant: a menu
-   * asks, under where they'd go, and they're shown there until it's answered. Closed, nothing has moved.
+   * asks, under the row the finger is on (theirs may be out of sight: the nearest track of their kind, or one
+   * the drag scrolled past), and they're shown there until it's answered. Closed, nothing has moved.
    */
   const askDrop = (
     x: number,
+    y: number,
     regions: Map<string, RegionPreview>,
     moves: readonly (RegionMove & { stays: boolean; name: string })[],
   ) => {
     const box = timelineBox.current?.getBoundingClientRect();
-    const first = moves.find((m) => m.from !== m.to);
-    if (!box || !first) return;
+    if (!box) return;
     drag.current = { regions, asks: true };
     redraw();
-    const row = regions.get(first.region)?.trackIndex ?? 0;
-    const to = project.tracks[row]?.name ?? '';
+    const row = Math.floor((y - box.top + tracksView.y) / trackHeight);
+    // (one of several with no track of its kind to go to is where it was)
+    const going = moves.filter((m) => !m.stays);
+    const [first] = going;
+    const what = going.length === 1 && first ? first.name : `${going.length} regions`;
+    const to = going.every((m) => m.to === first?.to) && project.tracks.find((t) => t.id === first?.to)?.name;
     openMenu(
       x,
       box.top + (row + 1) * trackHeight - tracksView.y + 4,
       [
-        { heading: `${moves.length === 1 ? first.name : `${moves.length} regions`} to ${to}` },
+        { heading: to ? `${what} to ${to}` : what },
         { label: 'Move here', onSelect: () => dropRegions(moves, false) },
-        // (one of several with no track of its kind to go to is where it was: it isn't put on itself)
-        {
-          label: 'Copy here',
-          onSelect: () =>
-            dropRegions(
-              moves.filter((m) => !m.stays),
-              true,
-            ),
-        },
+        // (one that stays isn't put on itself)
+        { label: 'Copy here', onSelect: () => dropRegions(going, true) },
       ],
       () => {
         drag.current = null;
@@ -2864,7 +2862,7 @@ export function TracksArea() {
           const stays = to.id === track.id && p.start === region.start;
           return [{ from: track.id, to: to.id, region: region.id, start: p.start, stays, name: nameOf(region) }];
         });
-        if (asks && moves.some((m) => m.from !== m.to)) askDrop(ev.clientX, preview, moves);
+        if (asks && moves.some((m) => m.from !== m.to)) askDrop(ev.clientX, ev.clientY, preview, moves);
         else dropRegions(moves, copy);
       },
     });

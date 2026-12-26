@@ -2,7 +2,7 @@
  * The Engine's side of a plugin helper's shared memory, over a stand-in helper: what a MIDI effect plays is
  * there with its block, or, where it was late, with the next one, and nothing it was sent or said is lost.
  */
-import { EV_OFF, EV_ON } from '@holo/engine';
+import { EV_OFF, EV_ON, HostedMidiEffect } from '@holo/engine';
 import { EventList } from '@holo/engine/midifx';
 import { describe, expect, it } from 'vitest';
 import type { Native } from '../src/native.ts';
@@ -66,26 +66,28 @@ function studio(outs: 'notes' | 'sound', offline = false) {
     offline,
   } as Parameters<PluginBridge['attach']>[0]);
   const sound = [new Float32Array(BLOCK), new Float32Array(BLOCK)];
-  /** One block: what it's sent ([offset, kind, key]), and what it's heard to play by the block's end. */
-  const block = (events: [number, number, number][] = [], reset = false) => {
+  const fx = new HostedMidiEffect('fx_x', { hosted: bridge });
+  /** One block: what it's sent ([offset, kind, key]), and what's heard of it by the block's end. */
+  const block = (...events: [number, number, number][]) => {
     const list = new EventList();
     for (const [offset, kind, key] of events) list.push(offset, kind, key, kind === EV_ON ? 100 : 0);
-    const started = bridge.start('fx_x', BLOCK, list, 0, null, null, reset);
-    const answered = started && bridge.finish('fx_x', outs === 'notes' ? [] : sound, BLOCK, false);
+    if (outs === 'sound') {
+      if (bridge.start('fx_x', BLOCK, list, 0, null, null, false)) bridge.finish('fx_x', sound, BLOCK, false);
+      return [];
+    }
     const out = new EventList();
-    bridge.events('fx_x', out);
-    const heard = Array.from({ length: out.count }, (_, i) => [out.offset[i], out.kind[i], out.a[i]]);
-    return { answered, heard };
+    fx.process(list, out, BLOCK);
+    return Array.from({ length: out.count }, (_, i) => [out.offset[i], out.kind[i], out.a[i]]);
   };
-  return { h, bridge, reports, block };
+  return { h, bridge, reports, fx, block };
 }
 
 describe('a MIDI effect in a plugin helper', () => {
   it('plays in its own block when it’s on time', () => {
     const { block, h } = studio('notes');
-    expect(block([[20, EV_ON, 60]])).toEqual({ answered: true, heard: [[20, EV_ON, 72]] });
-    expect(block()).toEqual({ answered: true, heard: [] });
-    expect(block([[7, EV_OFF, 60]])).toEqual({ answered: true, heard: [[7, EV_OFF, 72]] });
+    expect(block([20, EV_ON, 60])).toEqual([[20, EV_ON, 72]]);
+    expect(block()).toEqual([]);
+    expect(block([7, EV_OFF, 60])).toEqual([[7, EV_OFF, 72]]);
     expect(h.given).toEqual([
       [20, 1, 60],
       [7, 2, 60],
@@ -95,72 +97,65 @@ describe('a MIDI effect in a plugin helper', () => {
   it('has what it said too late heard with the next block, from its start, once', () => {
     const { block, h } = studio('notes');
     h.late = true;
-    expect(block([[20, EV_ON, 60]])).toEqual({ answered: false, heard: [] });
+    expect(block([20, EV_ON, 60])).toEqual([]);
     // (late twice running: the first answer needn't wait for the second)
-    expect(block([[5, EV_ON, 64]])).toEqual({ answered: false, heard: [[0, EV_ON, 72]] });
+    expect(block([5, EV_ON, 64])).toEqual([[0, EV_ON, 72]]);
     h.late = false;
-    expect(block([[9, EV_OFF, 60]])).toEqual({
-      answered: true,
-      heard: [
-        [0, EV_ON, 76],
-        [9, EV_OFF, 72],
-      ],
-    });
-    expect(block()).toEqual({ answered: true, heard: [] });
+    expect(block([9, EV_OFF, 60])).toEqual([
+      [0, EV_ON, 76],
+      [9, EV_OFF, 72],
+    ]);
+    expect(block()).toEqual([]);
   });
 
-  it('still at the block before, has this one’s notes with the next, and says what it owes', () => {
+  it('still at the block before, has this one’s notes with the next', () => {
     const { block, h } = studio('notes');
     h.busy = true;
-    expect(block([[20, EV_ON, 60]])).toEqual({ answered: false, heard: [] });
-    expect(block([[30, EV_ON, 64]])).toEqual({ answered: false, heard: [] });
-    expect(block([[40, EV_OFF, 60]])).toEqual({ answered: false, heard: [] });
+    expect(block([20, EV_ON, 60])).toEqual([]);
+    expect(block([30, EV_ON, 64])).toEqual([]);
+    expect(block([40, EV_OFF, 60])).toEqual([]);
     h.busy = false;
-    expect(block()).toEqual({
-      answered: true,
-      heard: [
-        [0, EV_ON, 72],
-        [0, EV_ON, 76],
-        [0, EV_OFF, 72],
-      ],
-    });
+    expect(block()).toEqual([
+      [0, EV_ON, 72],
+      [0, EV_ON, 76],
+      [0, EV_OFF, 72],
+    ]);
   });
 
-  it('that didn’t run a block is sent its notes again with the next', () => {
+  it('that didn’t run a block isn’t sent its notes again: they went past it', () => {
     const { block, h } = studio('notes');
     h.silent = true;
-    expect(block([[20, EV_ON, 60]])).toEqual({ answered: false, heard: [] });
-    expect(block([[30, EV_ON, 64]])).toEqual({ answered: false, heard: [] });
+    expect(block([20, EV_ON, 60])).toEqual([[20, EV_ON, 60]]);
     h.silent = false;
-    expect(block([[40, EV_OFF, 60]])).toEqual({
-      answered: true,
-      heard: [
-        [0, EV_ON, 72],
-        [0, EV_ON, 76],
-        [40, EV_OFF, 72],
-      ],
-    });
-    // (and late as well as not run)
+    expect(block([30, EV_ON, 64])).toEqual([[30, EV_ON, 76]]);
+    // (late, and not run either: past it as soon as that's known)
     h.silent = true;
     h.late = true;
-    expect(block([[1, EV_OFF, 64]])).toEqual({ answered: false, heard: [] });
+    expect(block([40, EV_ON, 65])).toEqual([]);
     h.silent = false;
     h.late = false;
-    expect(block()).toEqual({ answered: true, heard: [[0, EV_OFF, 76]] });
+    expect(block()).toEqual([[0, EV_ON, 65]]);
+    expect(h.given).toEqual([[30, 1, 64]]);
   });
 
   it('told to start afresh, says nothing more of what was before', () => {
-    const { block, h } = studio('notes');
+    const { block, fx, h } = studio('notes');
+    block();
     h.late = true;
-    block([[20, EV_ON, 60]]);
+    block([20, EV_ON, 60]);
     h.late = false;
-    expect(block([[3, EV_ON, 65]], true)).toEqual({ answered: true, heard: [[3, EV_ON, 77]] });
+    h.resets = 0;
+    fx.reset();
+    expect(block([3, EV_ON, 65])).toEqual([
+      [0, EV_OFF, 72],
+      [3, EV_ON, 77],
+    ]);
     expect(h.resets).toBe(1);
   });
 
   it('is waited for in an export, where nothing is late', () => {
     const { block } = studio('notes', true);
-    expect(block([[20, EV_ON, 60]])).toEqual({ answered: true, heard: [[20, EV_ON, 72]] });
+    expect(block([20, EV_ON, 60])).toEqual([[20, EV_ON, 72]]);
   });
 });
 
@@ -168,15 +163,15 @@ describe('an instrument in a plugin helper', () => {
   it('late with a block, isn’t sent its notes twice', () => {
     const { block, h } = studio('sound');
     h.late = true;
-    block([[20, EV_ON, 60]]);
+    block([20, EV_ON, 60]);
     h.late = false;
-    block([[40, EV_OFF, 60]]);
+    block([40, EV_OFF, 60]);
     expect(h.given).toEqual([
       [20, 1, 60],
       [40, 2, 60],
     ]);
     h.silent = true;
-    block([[1, EV_ON, 62]]);
+    block([1, EV_ON, 62]);
     h.silent = false;
     block();
     expect(h.given).toHaveLength(2);

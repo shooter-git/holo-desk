@@ -3,7 +3,7 @@
  * planned where the song is compiled and handed to the audio thread as voices to start at their frames.
  */
 import type { Articulation, Note, PerformancePlay, Project, Track } from '@holo/session';
-import { type GlassLinePlan, type GlassPlan, planGlass, planGlassLine } from './glass.ts';
+import { cutGlassLine, type GlassLinePlan, type GlassPlan, planGlass, planGlassLine } from './glass.ts';
 import { type NotePlan, type PerfCurve, type PerfInstrument, type PerfNote, planPart } from './performance.ts';
 import type { TempoSegment } from './protocol.ts';
 
@@ -214,6 +214,22 @@ export function planTrack(
     for (const p of plan(data, ai.name, part, ai.play)) out.push(artKey === key ? p : { ...p, key: artKey });
   });
   return { kind: 'performance', key, notes: out };
+}
+
+/**
+ * What of a part's plans is written from one frame of the song to before another: a render's notes (the
+ * later bows of a long one with it, wherever they start), and no others. Both frames are rounded, and a
+ * note's own: one apart is the same place.
+ */
+export function partWithin(plans: PartPlans, start: number, end: number, sr: number): PartPlans {
+  const within = (on: number) => on >= start - 1 && on < end - 1;
+  if (plans.kind === 'performance')
+    return { ...plans, notes: plans.notes.filter((p) => within(p.bowOf ?? p.on ?? p.at)) };
+  return {
+    ...plans,
+    glass: plans.glass.filter((p) => within(p.on ?? p.at)),
+    lines: plans.lines.flatMap((p) => cutGlassLine(p, sr, within) ?? []),
+  };
 }
 
 /** A loop's plans: anything that starts before the loop (an early attack) comes around at its end. */

@@ -69,13 +69,59 @@ export interface MidiHost {
    * rounding to whole frames is past the cycle's end, not in this block.
    */
   turning?(): boolean;
+  /**
+   * The beat `n` frames into the block where the tempo changes before there, and the frame (from the block's
+   * start, unrounded) of a beat in such a block. Null: one tempo until there.
+   */
+  beatIn?(n: number): number | null;
+  frameOf?(beat: number): number;
+  /** Frames from the block's start to where a render of the song ends: nothing new is played from there. */
+  stops?(): number;
   /** The bar the block starts in, counted from 0 by the song's meters, and how far into it (4.5: half way through the fifth). */
   barAt?(): number;
   /** Quarter notes in that bar (4 in 4/4, 3 in 3/4 and in 6/8). */
   barBeats?(): number;
 }
 
+/** A block of the song to an effect that plays along with it: its beats, and their frames. */
+class SongBlock {
+  /** The beats it starts and ends on, and beats a frame (where it starts). */
+  beat0 = 0;
+  beat1 = 0;
+  perFrame = 0;
+  /** Up to where notes begin in it: its end, but for a cycle's or a render's in it. */
+  until = 0;
+  private n = 0;
+  private host: MidiHost | null = null;
+  /** `beat0`: where it starts, by the clock it goes by. */
+  read(host: MidiHost, n: number, beat0: number): void {
+    this.n = n;
+    this.beat0 = beat0;
+    this.perFrame = 1 / (host.beatSeconds() * host.sr);
+    const bent = host.beatIn?.(n) ?? null;
+    this.host = bent === null ? null : host;
+    this.beat1 = bent ?? beat0 + n * this.perFrame;
+    const stops = host.turning?.() ? n : (host.stops?.() ?? Number.POSITIVE_INFINITY);
+    if (stops > n) this.until = this.beat1;
+    else {
+      // (what falls on the end but for the rounding to whole frames is past it)
+      const end = stops === n ? this.beat1 : (host.beatIn?.(stops) ?? beat0 + stops * this.perFrame);
+      this.until = end - this.perFrame * NEAREST;
+    }
+  }
+  /** The block's frame for a beat. */
+  frame(beat: number): number {
+    const at = this.host?.frameOf?.(beat) ?? (beat - this.beat0) / this.perFrame;
+    return Math.max(0, Math.min(this.n - 1, Math.round(at)));
+  }
+}
+
 export interface MidiEffect {
+  /**
+   * It plays along with the song, by its place: a block in which the song goes around its cycle comes to it
+   * in two, up to the cycle's end and from its start.
+   */
+  readonly follows?: boolean;
   setParams(p: Record<string, number>): void;
   /**
    * Read `input`, write `output` (both for one block of n frames). `song` is false where this engine
@@ -275,6 +321,8 @@ class Arpeggiator implements MidiEffect {
   private lastBeat = Number.NaN;
   private wasPlaying = false;
   private seed = ARP_SEED;
+  readonly follows = true;
+  private readonly block = new SongBlock();
   private readonly host: MidiHost;
   constructor(host: MidiHost) {
     this.host = host;
@@ -301,8 +349,12 @@ class Arpeggiator implements MidiEffect {
     for (let o = 0; o < octaves; o++) for (const n of sorted) out.push({ key: n.key + o * 12, vel: n.vel });
     return out;
   }
+  /** How late a step is by the swing: every other one is. */
+  private late(beat: number): number {
+    return (Math.round(beat / this.rate) & 1) === 1 ? this.swing * this.rate * 0.5 : 0;
+  }
   process(input: EventList, output: EventList, n: number): void {
-    const { latch, mode, rate, gate, swing } = this;
+    const { latch, mode, rate, gate, block } = this;
     for (let i = 0; i < input.count; i++) {
       const kind = input.kind[i] as number;
       if (kind !== EV_ON && kind !== EV_OFF) {
@@ -329,12 +381,9 @@ class Arpeggiator implements MidiEffect {
         held.length = kept;
       }
     }
-    const sr = this.host.sr;
-    const beatSec = this.host.beatSeconds();
     const playing = this.host.playing();
-    const beat0 = playing ? this.host.beatAt() : this.freeBeat;
-    const beatsPerFrame = 1 / (beatSec * sr);
-    const beat1 = beat0 + n * beatsPerFrame;
+    block.read(this.host, n, playing ? this.host.beatAt() : this.freeBeat);
+    const { beat0, beat1, until, perFrame } = block;
     if (!playing) this.freeBeat = beat1;
     let nearest = 0;
     // the song started, stopped or jumped (a locate, a cycle going around): the clock changed under
@@ -344,13 +393,13 @@ class Arpeggiator implements MidiEffect {
       playing !== this.wasPlaying ||
       Number.isNaN(this.lastBeat) ||
       beat0 < this.lastBeat - 1e-6 ||
-      beat0 > this.lastBeat + n * beatsPerFrame + 1e-6
+      beat0 > this.lastBeat + n * perFrame + 1e-6
     ) {
       for (const k of this.sounding) output.push(0, EV_OFF, k, 0);
       this.sounding = [];
       this.offAt = -1;
       this.nextBeat = -1;
-      if (playing && this.host.landed?.()) nearest = beatsPerFrame * NEAREST;
+      if (playing && this.host.landed?.()) nearest = perFrame * NEAREST;
       // (the song starting: the random mode makes the same choices from there each time, as notes made
       // from it offline do; around a cycle it goes on)
       if (playing && !this.wasPlaying) this.seed = ARP_SEED;
@@ -362,9 +411,20 @@ class Arpeggiator implements MidiEffect {
     this.wasPlaying = playing;
     this.lastBeat = beat1;
     const notes = this.pattern();
-    // note-offs due in this block
-    if (this.offAt >= 0 && this.offAt < beat1) {
-      const off = Math.max(0, Math.min(n - 1, Math.round((this.offAt - beat0) / beatsPerFrame)));
+    let due = Number.POSITIVE_INFINITY;
+    if (notes.length) {
+      if (this.nextBeat < 0 || this.nextBeat < beat0 - rate) {
+        const from = beat0 - nearest;
+        this.nextBeat = Math.ceil(from / rate) * rate;
+        // (a step the swing has late is still to come when its even place has gone by)
+        const before = this.nextBeat - rate;
+        if (this.swing > 0 && before + this.late(before) >= from) this.nextBeat = before;
+      }
+      due = this.nextBeat + this.late(this.nextBeat);
+    }
+    // note-offs due in this block (a step before one ends the note itself)
+    if (this.offAt >= 0 && this.offAt < beat1 && !(due < this.offAt && due < until)) {
+      const off = block.frame(this.offAt);
       for (const k of this.sounding) output.push(off, EV_OFF, k, 0);
       this.sounding = [];
       this.offAt = -1;
@@ -373,13 +433,8 @@ class Arpeggiator implements MidiEffect {
       this.nextBeat = -1;
       return;
     }
-    if (this.nextBeat < 0 || this.nextBeat < beat0 - rate) this.nextBeat = Math.ceil((beat0 - nearest) / rate) * rate;
-    const until = this.host.turning?.() ? beat1 - beatsPerFrame * NEAREST : beat1;
-    while (this.nextBeat < until) {
-      const index = Math.round(this.nextBeat / rate);
-      const swingShift = index % 2 === 1 ? swing * rate * 0.5 : 0;
-      const at = this.nextBeat + swingShift;
-      const off = Math.max(0, Math.min(n - 1, Math.round((at - beat0) / beatsPerFrame)));
+    for (let at = due; at < until; at = this.nextBeat + this.late(this.nextBeat)) {
+      const off = block.frame(at);
       for (const k of this.sounding) output.push(off, EV_OFF, k, 0);
       this.sounding = [];
       const chosen: { key: number; vel: number }[] = [];
@@ -496,10 +551,12 @@ class SessionDrummer implements MidiEffect {
   private readonly offKey = new Int32Array(DRUM_HELD);
   private readonly offAt = new Float64Array(DRUM_HELD);
   private held = 0;
-  /** The block being made: its first beat, beats a frame, and frames. */
-  private beat0 = 0;
-  private bpf = 0;
-  private n = 0;
+  /** The bar that ended where the song's cycle did, and (in the block that comes around) the one it came from (-1: none). */
+  private ended = -1;
+  private came = -1;
+  readonly follows = true;
+  /** The block being made. */
+  private readonly block = new SongBlock();
   private out: EventList | null = null;
   private readonly host: MidiHost;
   constructor(host: MidiHost) {
@@ -529,33 +586,34 @@ class SessionDrummer implements MidiEffect {
     if (!song || !this.host.playing()) {
       this.endAll(output, 0);
       this.done = Number.NaN;
+      this.ended = -1;
       return;
     }
-    const host = this.host;
-    const bpf = 1 / (host.beatSeconds() * host.sr);
-    const beat0 = host.beatAt();
-    const beat1 = beat0 + n * bpf;
+    const { host, block } = this;
+    block.read(host, n, host.beatAt());
+    const { beat0, beat1, until, perFrame } = block;
+    this.came = -1;
     // the song jumped (a locate, a cycle going around): what's sounding ends, and it plays on from here
-    if (Number.isNaN(this.done) || beat0 < this.done - 1e-6 || beat0 > this.done + n * bpf + 1e-6) {
+    if (Number.isNaN(this.done) || beat0 < this.done - 1e-6 || beat0 > this.done + n * perFrame + 1e-6) {
       this.endAll(output, 0);
-      this.done = host.landed?.() ? beat0 - bpf * NEAREST : beat0;
+      const landed = host.landed?.() === true;
+      this.done = landed ? beat0 - perFrame * NEAREST : beat0;
+      if (landed) this.came = this.ended;
     }
-    this.beat0 = beat0;
-    this.bpf = bpf;
-    this.n = n;
+    this.ended = -1;
     this.out = output;
     // notes whose step is over
     for (let k = 0; k < this.held; ) {
       if ((this.offAt[k] as number) < beat1) {
-        output.push(this.offset(this.offAt[k] as number), EV_OFF, this.offKey[k] as number, 0);
+        output.push(block.frame(this.offAt[k] as number), EV_OFF, this.offKey[k] as number, 0);
         this.held--;
         this.offAt[k] = this.offAt[this.held] as number;
         this.offKey[k] = this.offKey[this.held] as number;
       } else k++;
     }
     const from = Math.max(0, this.done);
-    const until = host.turning?.() ? beat1 - bpf * NEAREST : beat1;
-    this.done = until;
+    const turning = host.turning?.() === true;
+    this.done = turning ? until : beat1;
     if (beat1 <= 0) return;
     // the bars this block reaches into (a count-in plays nothing)
     const barBeats = host.barBeats?.() ?? 4;
@@ -578,12 +636,9 @@ class SessionDrummer implements MidiEffect {
         this.step(bar, s, steps, sb);
       }
     }
+    // (the cycle ends with a bar)
+    if (turning && Math.abs(barStart - beat1) < perFrame) this.ended = bar - 1;
     this.out = null;
-  }
-
-  /** The block's frame for a beat. */
-  private offset(beat: number): number {
-    return Math.max(0, Math.min(this.n - 1, Math.round((beat - this.beat0) / this.bpf)));
   }
 
   /** Whether a bar (the last of a four-bar phrase) ends in a fill, and its length in steps (0: none). */
@@ -604,7 +659,12 @@ class SessionDrummer implements MidiEffect {
     const p = s % (4 * grid);
     const fill = this.fillSteps(bar, steps);
     const inFill = fill > 0 && s >= steps - fill;
-    const crash = s === 0 && this.fills > 0 && this.fillSteps(bar - 1, steps) > 0;
+    // (around a cycle, the bar before its start is the one on its end)
+    const around = this.came >= 0 && sb < this.block.beat0 + this.block.perFrame;
+    const crash =
+      s === 0 &&
+      this.fills > 0 &&
+      (this.fillSteps(bar - 1, steps) > 0 || (around && this.fillSteps(this.came, steps) > 0));
     // the hi-hat foot keeps time under everything
     const footLevel = g.foot ? stepLevel(g.foot.charCodeAt(p), c) : 0;
     const ride = this.cymbal === 0 ? g.ride === true : this.cymbal >= 3;
@@ -679,25 +739,26 @@ class SessionDrummer implements MidiEffect {
   private hit(key: number, level: number, bar: number, s: number, part: number, sb: number): void {
     const out = this.out;
     if (!out) return;
+    const at = this.block.frame(sb);
     const touch = 1 + (positionRandom(bar, s * 16 + part, key) - 0.5) * 0.12;
     const loud = 0.5 + 0.65 * this.loudness;
     const vel = Math.max(1, Math.min(127, Math.round(level * this.groove.level * loud * touch * 127)));
     // the same piece still held: it ends here, before it's struck again
     for (let k = 0; k < this.held; k++) {
       if (this.offKey[k] === key) {
-        out.push(this.offset(sb), EV_OFF, key, 0);
+        out.push(at, EV_OFF, key, 0);
         this.held--;
         this.offAt[k] = this.offAt[this.held] as number;
         this.offKey[k] = this.offKey[this.held] as number;
         break;
       }
     }
-    out.push(this.offset(sb), EV_ON, key, vel);
+    out.push(at, EV_ON, key, vel);
     if (this.held < DRUM_HELD) {
       this.offKey[this.held] = key;
       this.offAt[this.held] = sb + 0.9 / this.groove.grid;
       this.held++;
-    } else out.push(this.offset(sb), EV_OFF, key, 0);
+    } else out.push(at, EV_OFF, key, 0);
   }
 
   private endAll(output: EventList, offset: number): void {
@@ -707,6 +768,7 @@ class SessionDrummer implements MidiEffect {
   reset(): void {
     this.held = 0;
     this.done = Number.NaN;
+    this.ended = -1;
   }
   busy(): boolean {
     return this.held > 0;

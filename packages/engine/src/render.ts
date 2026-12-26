@@ -54,6 +54,7 @@ import {
   partInstruments,
   partReach,
   partSamples,
+  partWithin,
   planTrack,
   wrapPlans,
 } from './parts.ts';
@@ -61,6 +62,7 @@ import { playedKeys, playedZones } from './played.ts';
 import { readPartials } from './prism-sources.ts';
 import {
   type AheadSpec,
+  EV_CC,
   EV_OFF,
   EV_ON,
   EVENT_SIZE,
@@ -794,6 +796,8 @@ export async function renderSession(given: Project, source: RenderSource, opts: 
     }
     let plans = planTrack(t, project, segments, sr, perf, arts);
     if (!plans) continue;
+    // (what began before a stretch of the song is joined where it has got to; a loop begins without it)
+    plans = partWithin(plans, loop ? start : Number.NEGATIVE_INFINITY, stop, sr);
     if (loop) {
       plans = wrapPlans(plans, start, stop);
       reach = Math.max(reach, partReach(plans) - start);
@@ -843,7 +847,7 @@ export async function renderSession(given: Project, source: RenderSource, opts: 
   const turns = loop ? Math.ceil((reach + LOOP_SETTLE * sr) / Math.max(1, turn)) : 1;
   const length = loop ? turn * turns : Math.max(1, stop - start + Math.round((opts.tail ?? 4) * sr));
   if (loop) send({ type: 'cycle', on: true, start, end: stop, wrap: true });
-  send({ type: 'play', frame: start, record: false, countIn: 0 });
+  send({ type: 'play', frame: start, record: false, countIn: 0, ...(loop ? {} : { end: stop }) });
 
   // the mix's sound comes out behind the song by its plugins' look-ahead: render that much more, and
   // keep from where the song begins. Whole blocks only (the convolution works in them).
@@ -934,10 +938,15 @@ export async function renderSession(given: Project, source: RenderSource, opts: 
   return { sampleRate: sr, channels, errors, ...(taps ? { taps } : {}) };
 }
 
+/** The controllers that are pedals, down or up: sustain, sostenuto, soft. */
+const PEDALS: ReadonlySet<number> = new Set([64, 66, 67]);
+
 /**
  * A loop's notes as the loop plays them forever: a note still sounding at the end goes on into the
  * start, and stops there where it would have (its end comes around again; the loop is a whole number of
- * frames, so by that place alone it could come just after the same key's next note, and end that one).
+ * frames, so by that place alone it could come just after the same key's next note, and end that one). A
+ * controller's place right on the end is the loop's own, so a pedal comes up there; one put down there is
+ * down for what comes after.
  */
 function wrapNotes(events: number[], start: number, stop: number): Float64Array {
   const turn = stop - start;
@@ -953,7 +962,14 @@ function wrapNotes(events: number[], start: number, stop: number): Float64Array 
     return -1;
   };
   for (let i = 0; i < events.length; i += EVENT_SIZE) {
-    if ((events[i + 1] as number) !== EV_ON) continue;
+    const kind = events[i + 1] as number;
+    if (kind !== EV_ON && kind !== EV_OFF && Math.round(events[i] as number) === stop) {
+      const down = kind === EV_CC && PEDALS.has(events[i + 2] as number) && (events[i + 3] as number) >= 64;
+      if (down) events[i] = stop + 1;
+      else if ((events[i] as number) >= stop) events[i] = stop - 0.001;
+      moved = true;
+    }
+    if (kind !== EV_ON) continue;
     const pitch = events[i + 2] as number;
     const art = events[i + 4] as number;
     for (let j = i + EVENT_SIZE; j < events.length; j += EVENT_SIZE) {

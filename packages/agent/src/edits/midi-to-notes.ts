@@ -110,6 +110,11 @@ export function effectNotes(project: Project, track: Track, plugin: Plugin, from
     beatSeconds: () => (segAt(pos).framesPerTick * PPQ) / SR,
     beatAt: () => clockAt(project, meters, frameToTick(segments, pos)).beat,
     playing: () => true,
+    // (from the nearest whole frame to where the span starts, up to the one where it ends)
+    landed: () => pos === f0,
+    stops: () => f1 - pos,
+    beatIn: (n) => (segAt(pos) === segAt(pos + n) ? null : frameToTick(segments, pos + n) / PPQ),
+    frameOf: (beat) => tickToFrame(segments, beat * PPQ) - pos,
     barAt: () => clockAt(project, meters, frameToTick(segments, pos)).bar,
     barBeats: () => clockAt(project, meters, frameToTick(segments, pos)).barBeats,
   };

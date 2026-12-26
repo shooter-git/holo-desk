@@ -386,8 +386,8 @@ export interface GlassLinePlan {
   /** The frame its first note is written on, when it's played a little off it. */
   on?: number;
   n: number;
-  /** The phrase's notes, relative to its start (s), and the glide between them. */
-  notes: { t: number; p: number; lvl: number }[];
+  /** The phrase's notes, relative to its start (s; `on`: the frame each is written on), and the glide between them. */
+  notes: { t: number; d: number; p: number; lvl: number; on: number }[];
   glide: number;
   vibRate: number;
   vibDepth: number;
@@ -422,6 +422,27 @@ function phrases<T extends { t: number; d: number }>(notes: T[], gap: number): T
   return out;
 }
 
+/** How long a phrase sounds (frames): its notes' length (s), and its release. */
+const lineFrames = (length: number, release: number, sr: number) => roundHalfEven((length + release * 1.5) * sr);
+
+/** A phrase with only those of its notes that are `in` (by the frame each is written on); null: none are. */
+export function cutGlassLine(line: GlassLinePlan, sr: number, within: (on: number) => boolean): GlassLinePlan | null {
+  const kept = line.notes.filter((n) => within(n.on));
+  const first = kept[0];
+  if (!first) return null;
+  if (kept.length === line.notes.length) return line;
+  const notes = kept.map((n) => ({ ...n, t: n.t - first.t }));
+  const relStart = Math.max(...notes.map((n) => n.t + n.d));
+  return {
+    ...line,
+    at: line.at + roundHalfEven(first.t * sr),
+    on: first.on,
+    n: lineFrames(relStart, line.release, sr),
+    notes,
+    relStart,
+  };
+}
+
 export function planGlassLine(notes: GlassNote[], o: GlassLineOptions, sr: number): GlassLinePlan[] {
   const seed = o.seed ?? 0;
   const glide = o.glide ?? 0.45;
@@ -434,8 +455,14 @@ export function planGlassLine(notes: GlassNote[], o: GlassLineOptions, sr: numbe
     const first = ph[0] as GlassNote;
     const t0 = first.t;
     const end = Math.max(...ph.map((n) => n.t + n.d));
-    const n = roundHalfEven((end - t0 + release * 1.5) * sr);
-    const rel = ph.map((nt) => ({ t: nt.t - t0, p: nt.p, lvl: vgain(nt.v, 16) }));
+    const n = lineFrames(end - t0, release, sr);
+    const rel = ph.map((nt) => ({
+      t: nt.t - t0,
+      d: nt.d,
+      p: nt.p,
+      lvl: vgain(nt.v, 16),
+      on: Math.round((nt.on ?? nt.t) * sr),
+    }));
     const vibRate = r.uniform(4.0, 5.0);
     const rods: { mult: number; amp: number; phase0: number }[] = [];
     for (const [ratio, amp] of [

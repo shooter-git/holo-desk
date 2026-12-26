@@ -567,7 +567,7 @@ export async function savedElsewhere(project: string, revision: number): Promise
       return;
     }
     // (by the revision it's at now, whoever's pick-up that was)
-    if (newer() && store.get().saveState === 'saved') await openProject(project);
+    if (newer() && store.get().saveState === 'saved') await openProject(project, true);
   } else if (state === 'dirty' || state === 'offline' || state === 'error') await saveNow();
 }
 
@@ -1115,22 +1115,61 @@ function agentBusyHere(): boolean {
   return agentAtWork(s) || (!!s.project && agent.get().sending?.project === s.project.id);
 }
 
-/** The songs asked to open, counted: one that another was asked for after, while it waited, doesn't open. */
-let opens = 0;
+/** The songs asked to open, by their turn, each until it has opened or failed to; and the last turn that opened. */
+const asked = new Map<number, Promise<unknown>>();
+let turns = 0;
+let openedTurn = 0;
+
+/** Takes a song's turn to open: as it's asked for, not when it has come, and given back if it fails. */
+function inTurn<T>(open: (turn: number) => Promise<T>): Promise<T> {
+  const turn = ++turns;
+  const done = open(turn).finally(() => asked.delete(turn));
+  asked.set(
+    turn,
+    done.catch(() => {}),
+  );
+  return done;
+}
+
+/** The last one asked for is the one that opens: one asked for later is waited for, and only if it fails is this it. */
+async function isTurn(turn: number): Promise<boolean> {
+  for (;;) {
+    if (turn < openedTurn) return false;
+    const later = [...asked].filter(([t]) => t > turn).map(([, done]) => done);
+    if (!later.length) return true;
+    await Promise.race(later);
+  }
+}
+
+/** Open a song in place of the open one. `coming`: on its way from the host. Whether it opened (see `isTurn`). */
+const openSong = (coming: Promise<Project>): Promise<boolean> => inTurn((turn) => openInTurn(coming, turn));
+
+async function openInTurn(coming: Promise<Project> | Project, turn: number): Promise<boolean> {
+  return putInPlace(await coming, async () => {
+    if (!(await isTurn(turn))) return false;
+    openedTurn = turn;
+    return true;
+  });
+}
 
 /**
- * Open a song in place of the open one. With a request of this device's at work on the one being
+ * The open song as the host has it now, or what takes its place, which nobody here asked for: it takes no
+ * turn, so a song asked for meanwhile opens after it, and it doesn't open over one that has.
+ */
+async function openAgain(coming: Promise<Project>): Promise<boolean> {
+  const since = openedTurn;
+  return putInPlace(await coming, async () => openedTurn === since);
+}
+
+/**
+ * A song in place of the open one, if it still `may`. With a request of this device's at work on the one being
  * left, that one is saved first (`saveBeforeLeaving`), with the agent's changes held meanwhile (they'd
  * make the song unsaved again as fast as it's saved; held, they're answered as not gone in once the
  * other song is open, and the host saves them), and it's kept on this device as saved, even with no
- * history, so what the agent does from here on comes back as its step. `coming`: the song, on its way
- * from the host. Whether it opened (not: another song was asked for meanwhile).
+ * history, so what the agent does from here on comes back as its step.
  */
-async function openSong(coming: Promise<Project> | Project, mine = ++opens): Promise<boolean> {
-  // (its turn, `mine`, is taken as it's asked for, not when it has come: the last one asked for is the
-  // one that opens)
-  const next = await coming;
-  if (mine !== opens) return false;
+async function putInPlace(next: Project, may: () => Promise<boolean>): Promise<boolean> {
+  if (!(await may())) return false;
   if (next.id === store.get().project?.id || !agentBusyHere()) {
     load(next);
     return true;
@@ -1139,7 +1178,7 @@ async function openSong(coming: Promise<Project> | Project, mine = ++opens): Pro
   try {
     await saveBeforeLeaving();
     await keepNow();
-    if (mine !== opens) return false;
+    if (!(await may())) return false;
     load(next);
     return true;
   } finally {
@@ -1217,9 +1256,10 @@ const songState: SongState = {
   settled: (id) => settledSong === id,
 };
 
-export async function openProject(id: string): Promise<void> {
+/** `again`: the open song, saved elsewhere since. */
+export async function openProject(id: string, again = false): Promise<void> {
   try {
-    if (await openSong(api.project(id))) store.set({ dialog: null });
+    if (await (again ? openAgain : openSong)(api.project(id))) store.set({ dialog: null });
   } catch (err) {
     // (a song that's gone has no reply left to read: the bar's dot for it goes)
     if (err instanceof ApiError && err.status === 404) agent.dispatch({ type: 'seen', project: id });
@@ -1316,7 +1356,7 @@ export async function songBinned(id: string, title?: string): Promise<void> {
         'info',
         8000,
       );
-    await openSong(api.create('Untitled'));
+    await openAgain(api.create('Untitled'));
   } catch (err) {
     toast(err instanceof Error ? err.message : String(err), 'error', 8000);
   } finally {
@@ -1328,39 +1368,42 @@ export async function songBinned(id: string, title?: string): Promise<void> {
 export const IMPORT_ACCEPT = '.holo,.mid,.midi,audio/midi,.musicxml,.xml,.mxl';
 
 export async function importMidiFile(file: File): Promise<void> {
-  // (its turn to open from now: another song asked for while the file is read is the one that opens)
-  const turn = ++opens;
   try {
-    // a song file (another computer's Export › Song file), a score (MusicXML, .mxl) or a MIDI file, by its name
-    const song = /\.holo$/i.test(file.name);
-    const score = /\.(musicxml|xml|mxl)$/i.test(file.name);
-    const carried = song ? await api.importSong(file) : null;
-    const read = carried ? null : await (score ? api.importScore(file) : api.importMidi(file));
-    const project = carried?.project ?? (read as NonNullable<typeof read>).project;
-    // the packs of your own it brought are in the library now: its list knows them before the song plays
-    // them, and an instrument of theirs that couldn't load before (not there then) is asked for again
-    if (carried?.ownPacks) {
-      await library.refresh();
-      library.forgetFailed();
-    }
-    if (!(await openSong(project, turn))) {
-      toast(`Imported ${file.name}: it’s in Songs`);
-      return;
-    }
-    if (score) store.set({ editor: 'piano', noteView: 'score', scoreAll: true });
-    store.set({ dialog: null });
-    // (what each part plays now, and a pack that would sound better, said once)
-    const chose = read?.instruments.length ? `: ${read.instruments.join(', ')}` : '';
-    toast(
-      carried?.ownPacks
-        ? `Imported ${file.name}, with ${ownPacksText(carried.ownPacks)}`
-        : `Imported ${file.name}${chose}${read?.fuller ? `. ${read.fuller}` : ''}`,
-      'info',
-      chose ? 9000 : 3500,
-    );
+    // (its turn to open from now: another song asked for while the file is read is the one that opens)
+    await inTurn((turn) => importFile(file, turn));
   } catch (err) {
     toast(err instanceof Error ? err.message : String(err), 'error');
   }
+}
+
+async function importFile(file: File, turn: number): Promise<void> {
+  // a song file (another computer's Export › Song file), a score (MusicXML, .mxl) or a MIDI file, by its name
+  const song = /\.holo$/i.test(file.name);
+  const score = /\.(musicxml|xml|mxl)$/i.test(file.name);
+  const carried = song ? await api.importSong(file) : null;
+  const read = carried ? null : await (score ? api.importScore(file) : api.importMidi(file));
+  const project = carried?.project ?? (read as NonNullable<typeof read>).project;
+  // the packs of your own it brought are in the library now: its list knows them before the song plays
+  // them, and an instrument of theirs that couldn't load before (not there then) is asked for again
+  if (carried?.ownPacks) {
+    await library.refresh();
+    library.forgetFailed();
+  }
+  if (!(await openInTurn(project, turn))) {
+    toast(`Imported ${file.name}: it’s in Songs`);
+    return;
+  }
+  if (score) store.set({ editor: 'piano', noteView: 'score', scoreAll: true });
+  store.set({ dialog: null });
+  // (what each part plays now, and a pack that would sound better, said once)
+  const chose = read?.instruments.length ? `: ${read.instruments.join(', ')}` : '';
+  toast(
+    carried?.ownPacks
+      ? `Imported ${file.name}, with ${ownPacksText(carried.ownPacks)}`
+      : `Imported ${file.name}${chose}${read?.fuller ? `. ${read.fuller}` : ''}`,
+    'info',
+    chose ? 9000 : 3500,
+  );
 }
 
 export function exportScore(): void {
@@ -2045,16 +2088,18 @@ function playWhenLoaded(record: boolean): void {
     return engine.patchesComing(engine.patchesWithin(p, from, until));
   };
   // (recording, the microphone too: a take begun while it opens would begin with silence)
-  const inputComing = () => (record && engine.inputComing ? 1 : 0);
+  const inputComing = () => (record && engine.recordInputComing ? 1 : 0);
   whenReady(
     () => soundsComing() + notesComing() + inputComing(),
     record ? 'record' : 'play',
     () => play(record),
     undefined,
-    () =>
-      inputComing()
-        ? 'The microphone hasn’t opened yet: recording without it until it does'
-        : 'Some sounds are still loading: they come in as they arrive',
+    () => {
+      if (!inputComing()) return 'Some sounds are still loading: they come in as they arrive';
+      // (the browser's question may never be answered: Record waits for it once)
+      engine.dontWaitForInput();
+      return 'The microphone hasn’t opened yet: recording without it until it does';
+    },
   );
 }
 

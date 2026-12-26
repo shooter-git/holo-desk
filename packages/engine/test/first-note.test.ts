@@ -378,6 +378,60 @@ describe('the note where the song is put', () => {
     expect(sent({ 11: [[PPQ * 2, 90]] })).toEqual(rest);
   });
 
+  it('leaves alone a lane written anew before the cycle’s first note, which only the tails would be heard to jump by', () => {
+    const sent = (first: number, at = 10) => {
+      const s = studio(120, { notes: [{ t: first, d: PPQ, p: 60, v: 100 }], cc: { at: [[at, 50]] } });
+      s.cycle(0, 4);
+      s.play(0);
+      s.run(s.exact(4) - 2 * BLOCK);
+      s.run(8 * BLOCK);
+      return s.bridge.heard.filter(([, kind]) => kind === EV_PRESSURE).map(([, , v]) => v);
+    };
+    expect(sent(20)).toEqual([50]);
+    // (nor so soon after it)
+    expect(sent(0)).toEqual([50]);
+    // written later, the note before it is as the first time
+    expect(sent(0, PPQ)).toEqual([0]);
+  });
+
+  it('has a networked plugin at the right level when the cycle changes within what it’s been sent', () => {
+    type Studio = ReturnType<typeof studio>;
+    /** The notes sent once the cycle changes, 0.1 s before its end (it has been sent past there), each with its level. */
+    const levels = (cc: [number, number][], before: (s: Studio) => void, change: (s: Studio) => void) => {
+      const s = studio(120, { lead: 9600, notes: steps, cc: { 11: cc } });
+      before(s);
+      s.play(4);
+      s.run(s.exact(4) - 4800);
+      const was = s.bridge.heard;
+      change(s);
+      s.run(s.exact(3));
+      let level = Number.NaN;
+      for (const [, kind, a, b] of was) if (kind === EV_CC && a === 11) level = b;
+      return s.bridge.heard.flatMap(([, kind, a, b]) => {
+        if (kind === EV_CC && a === 11) level = b;
+        return kind === EV_ON ? [`${a}@${level}`] : [];
+      });
+    };
+    // turned off: the song goes on at the level it came to
+    const swell: [number, number][] = [
+      [0, 100],
+      [PPQ * 7, 40],
+    ];
+    const on = levels(
+      swell,
+      (s) => s.cycle(4, 8),
+      (s) => s.cycle(4, 8, false),
+    );
+    expect(on.slice(0, 3)).toEqual(['36@40', '37@40', '38@40']);
+    // turned on: back to its start, at the level there, not the next section's
+    const back = levels(
+      [...swell, [PPQ * 8, 20]],
+      () => {},
+      (s) => s.cycle(4, 8),
+    );
+    expect(back.slice(0, 6)).toEqual(['28@100', '29@100', '30@100', '31@100', '32@100', '33@100']);
+  });
+
   it('is at its own frame while the song plays on, as it always was', () => {
     for (const bpm of TEMPOS) {
       const s = studio(bpm);
@@ -1702,6 +1756,31 @@ describe('the edges of a render', () => {
     };
     const x = (await renderSession(p, source, { sampleRate: SR })).channels[0] as Float32Array;
     expect(peak(x, SR * 0.75, SR * 0.95)).toBeGreaterThan(0.01);
+  });
+
+  it('has a loop’s pedal ring over its end, as the song does there', async () => {
+    // (the pedal changed on the second beat of each bar, as it's played)
+    const cc: Region['cc'] = {
+      64: [5, 9, 13].flatMap(
+        (n) =>
+          [
+            [n * PPQ, 0],
+            [(n + 0.1) * PPQ, 127],
+          ] as [number, number][],
+      ),
+    };
+    const bars = async (loop: Project['loop']) => {
+      const p = song(
+        120,
+        [1, 4, 6, 8, 11, 12].map((n) => beat(n, 0.25)),
+        loop,
+      );
+      (p.tracks[0]?.regions[0] as Region).cc = cc;
+      return (await renderSession(p, source, { sampleRate: SR })).channels[0] as Float32Array;
+    };
+    // (the last note's pedal is up a beat into the next bars)
+    const loop = await bars({ start: 0, end: 8 * PPQ, tail: 0 });
+    expect(peak(loop, SR * 0.1, SR * 0.4)).toBeGreaterThan(0.005);
   });
 
   it('has a loop’s first note in the loop, also when the same key ends with it', async () => {

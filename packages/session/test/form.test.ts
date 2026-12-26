@@ -353,6 +353,51 @@ describe('a pass that goes back in the music', () => {
     expect(pieces(endings)?.at(-1)?.[1]).toEqual({});
   });
 
+  it('goes by what stood there the first time, not by an ending that was left out', () => {
+    // A |1 :|2 | then B twice: the first ending fades out, and the song came to B through the second
+    const p = lanes(
+      [
+        { tick: B, k: 'ending', e: 2 * B, passes: [1] },
+        END(2),
+        { tick: 2 * B, k: 'ending', e: 3 * B, passes: [2] },
+        { tick: 3 * B, k: 'start' },
+        END(4),
+      ],
+      [0, 1, { 11: [[0, 100]] }],
+      [1, 1, { 11: [[0, 5]], pb: [[0, -4096]] }],
+      [2, 1, {}],
+      [3, 1, {}],
+    );
+    // (the second ending keeps the first one's levels, as it always has; B is the same both times)
+    const played = pieces(p);
+    expect(played?.map(([at]) => at)).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(played?.slice(4)).toEqual([
+      [4, {}],
+      [5, {}],
+    ]);
+  });
+
+  it('leaves alone a lane written anew before the next note: only what rings on would be heard to jump', () => {
+    // (a MIDI file's volume, a few ticks into the song, its notes after it)
+    const p = lanes([END(2)], [0, 2, { 7: [[10, 50]] }]);
+    const t = p.tracks[0] as Project['tracks'][number];
+    const [r] = t.regions as [Project['tracks'][number]['regions'][number]];
+    const late = r.notes.map((n) => ({ ...n, t: n.t + 20 }));
+    expect(pieces({ ...p, tracks: [{ ...t, regions: [{ ...r, notes: late }] }] })?.[1]).toEqual([2, { 7: [[10, 50]] }]);
+    // (nor with a note right on the start, so soon)
+    expect(pieces(p)?.[1]).toEqual([2, { 7: [[10, 50]] }]);
+    // written a beat in, the note before it is as the first time
+    expect(pieces(lanes([END(2)], [0, 2, { 7: [[PPQ, 50]] }]))?.[1]).toEqual([
+      2,
+      {
+        7: [
+          [0, 127],
+          [PPQ, 50],
+        ],
+      },
+    ]);
+  });
+
   it('never says an instruction again, nor guesses a plugin’s own levels', () => {
     const next: CC = { 7: [[0, 40]], 64: [[0, 127]], 0: [[0, 3]], 6: [[0, 9]], 98: [[0, 1]], 121: [[0, 0]] };
     const form: FormMark[] = [{ tick: 4 * B, k: 'dc' }];

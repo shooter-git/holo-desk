@@ -309,11 +309,15 @@ export function cutRegion(r: Region, p: Pass, opts: CutOptions): Region | null {
   return piece;
 }
 
+/** A value written this soon after a place counts as there (ticks: some 15 ms). */
+const SOON = PPQ / 32;
+
 /** Each lane's last point, by lane: what it stands at. */
 type Standing = Map<string, { tick: number; v: number }>;
 
-/** What each lane stands at once the regions have played up to a tick (its own points with it), added to `into`. */
-function standing(regions: readonly Region[], tick: number, into: Standing = new Map()): Standing {
+/** What each lane stands at once the regions have played up to a tick (its own points with it). */
+function standing(regions: readonly Region[], tick: number): Standing {
+  const into: Standing = new Map();
   // (of points on one tick the last to play stands: the later region's, as compileTrack orders them)
   for (const r of regions) {
     if (r.muted) continue;
@@ -331,38 +335,37 @@ function standing(regions: readonly Region[], tick: number, into: Standing = new
 }
 
 /**
- * A pass that goes back in the music starts with each lane as it's written there: the last value up to that
- * place, in whichever region it is, or the lane's rest where there's none. What stands is what played last (the
- * swell the passage ended on, or the next section's level, written right on the repeat's sign), and a lane says
- * nothing of a value it had before the region or the pass began. Only a lane that would start otherwise is
- * given a point. (A jump forward, past an ending to the next, keeps what stands: the ending left out would have
- * led there.)
+ * A pass that goes back in the music starts with each lane as it stood when that place was first played
+ * (`then`; the lane's rest where nothing had been written yet). What stands otherwise is what played last: the
+ * swell the passage ended on, or the next section's level, written right on the repeat's sign. Only a lane that
+ * would be wrong is given a point: not one written anew before the first note, or right away (as a MIDI file
+ * sets its volume a few ticks in), where what rings on from before would only be heard to jump. (A jump forward, past an ending to the next, keeps what stands: the ending
+ * left out would have led there.)
  */
-function startAsWritten(
-  heard: readonly Region[],
-  written: readonly Region[],
-  p: Pass,
-  now: Standing,
-  plugin: boolean,
-): void {
+function startAsBefore(heard: readonly Region[], then: Standing, now: Standing, plugin: boolean): void {
   const start = Math.min(...heard.map((r) => r.start));
-  const first = heard.filter((r) => r.start === start).at(-1);
+  const first = heard.find((r) => r.start === start);
   if (!first) return;
-  const has = standing(heard, start, new Map(now));
-  const should = standing(written, p.from + (start - p.at));
-  for (const lane of new Set([...has.keys(), ...should.keys()])) {
-    const v = should.get(lane)?.v ?? laneRest(lane, plugin);
-    if (v === undefined || v === (has.get(lane)?.v ?? laneRest(lane, plugin))) continue;
-    const points = first.cc[lane] ?? [];
-    const i = points.findIndex((x) => x[0] > 0);
-    first.cc[lane] = i < 0 ? [...points, [0, v]] : [...points.slice(0, i), [0, v], ...points.slice(i)];
+  // (Infinity: none)
+  const earliest = (of: (r: Region) => Iterable<number>) => {
+    let at = Number.POSITIVE_INFINITY;
+    for (const r of heard) for (const t of of(r)) at = Math.min(at, r.start + t);
+    return at;
+  };
+  const note = earliest((r) => r.notes.map((n) => n.t));
+  for (const lane of new Set([...now.keys(), ...then.keys()])) {
+    const rest = laneRest(lane, plugin);
+    const v = then.get(lane)?.v ?? rest;
+    if (v === undefined || v === (now.get(lane)?.v ?? rest)) continue;
+    const anew = earliest((r) => (r.cc[lane] ?? []).map(([t]) => t));
+    if (anew <= start + SOON || (note !== Number.POSITIVE_INFINITY && anew <= note)) continue;
+    first.cc[lane] = [[0, v], ...(first.cc[lane] ?? [])];
   }
 }
 
 /** A track's regions, pass by pass (`plugin`: an installed plugin plays them, whose own levels aren't known). */
 export function cutRegions(regions: readonly Region[], map: PlayMap, opts: CutOptions, plugin: boolean): Region[] {
   const out: Region[] = [];
-  const now: Standing = new Map();
   let before: Pass | undefined;
   for (const p of map) {
     const pieces: Region[] = [];
@@ -370,9 +373,12 @@ export function cutRegions(regions: readonly Region[], map: PlayMap, opts: CutOp
       const piece = cutRegion(r, p, opts);
       if (piece) pieces.push(piece);
     }
-    const heard = pieces.filter((r) => !r.muted);
-    if (before && p.from < before.to) startAsWritten(heard, regions, p, now, plugin);
-    standing(heard, Number.POSITIVE_INFINITY, now);
+    if (before && p.from < before.to) {
+      const heard = pieces.filter((r) => !r.muted);
+      const q = map.find((x) => x !== p && x.at < p.at && x.from <= p.from && p.from < x.to);
+      const then = q ? standing(out, q.at + (p.from - q.from)) : standing(regions, p.from);
+      startAsBefore(heard, then, standing(out, Number.POSITIVE_INFINITY), plugin);
+    }
     out.push(...pieces);
     before = p;
   }

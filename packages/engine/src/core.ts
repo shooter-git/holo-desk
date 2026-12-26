@@ -23,7 +23,7 @@ import { GlassLineVoice, GlassVoice } from './glass.ts';
 import { type HostedBridge, HostedInstrument, HostedMidiEffect, type HostedTransport } from './hosted.ts';
 import type { Instrument } from './instrument.ts';
 import { ElectricKeys, KEYS_PRESETS } from './keys.ts';
-import { LanesBack, type Turn } from './lanes-back.ts';
+import { LanesBack } from './lanes-back.ts';
 import { DrumMachine, MACHINE_PRESETS } from './machine.ts';
 import { createMidiEffect, EventList, type MidiEffect, type MidiHost } from './midifx.ts';
 import { MixMeter } from './mixmeter.ts';
@@ -1394,6 +1394,9 @@ function readOffset(at: number, frames: number, n: number): number {
  */
 const NEAREST = 0.5;
 
+/** How many of the song's events are read in a block for the controllers around a cycle (some 20 µs of it). */
+const LANES_A_BLOCK = 1024;
+
 export class EngineCore implements Host {
   /** Installed plugins' bridge: HO[LO] Engine's render thread sets it; null elsewhere (they're silent there). */
   hosted: HostedBridge | null = null;
@@ -1711,6 +1714,7 @@ export class EngineCore implements Host {
         break;
       case 'graph':
         this.applyGraph(msg.graph);
+        this.lanesDue = 0;
         break;
       case 'mix':
         this.applyMix(msg.changes, msg.soloed);
@@ -1730,7 +1734,7 @@ export class EngineCore implements Host {
           // (a plugin on a networked host has read its events up to a lead ahead: they go on from there)
           const from = t.ahead ? t.aheadAt : this.pos;
           t.seq = msg.events;
-          if (this.cycle.on) this.lanesAt(t, this.cycle);
+          this.lanesDue = 0;
           this.seek(t, from, true, t.ahead ? t.aheadLanded : this.landed);
           if (this.playing && (!this.split || t.role === ROLE_OWN)) this.endGone(t, was, from);
         }
@@ -1958,7 +1962,7 @@ export class EngineCore implements Host {
         const anew = this.playing && this.unheard;
         if (moved && !anew) for (const t of this.trackOrder) if (t.part?.begun.length) this.letGoBegun(t.part);
         this.cycleAhead({ on: msg.on, start: msg.start, end: msg.end, wrap: msg.wrap ?? false });
-        if (msg.on) for (const t of this.trackOrder) this.lanesAt(t, this.cycle);
+        this.lanesDue = 0;
         // (once, before the next block: a new tempo sends each track's events after the cycle, which finds it too)
         if (moved && anew) for (const t of this.trackOrder) if (t.part) t.part.again = true;
         this.fetchSoon = true;
@@ -2665,14 +2669,35 @@ export class EngineCore implements Host {
     t.events.push(offset, EV_BEND, 0, 0);
   }
 
-  /** What a track's controllers go back to around a cycle (ready before it turns: worked out again only when either changes). */
-  private lanesAt(t: TrackNode, c: Turn): readonly number[] {
-    return t.back.at(t.seq, c, t.hosted !== null, NEAREST);
+  /** The next track whose controllers' way back around the cycle may not be worked out yet, in trackOrder. */
+  private lanesDue = 0;
+
+  /** Works out on, a little each block, what the tracks this engine plays go back to: it's there as the cycle turns. */
+  private lanesSoon(): void {
+    const c = this.cycle;
+    let room = LANES_A_BLOCK;
+    for (; this.lanesDue < this.trackOrder.length; this.lanesDue++) {
+      const t = this.trackOrder[this.lanesDue] as TrackNode;
+      if (!c.on || !(this.playsSong(t) || t.ahead || (t.hosted && t.hosted.lead > 0))) continue;
+      room = this.lanesAround(t, c).read(room);
+      if (!t.back.done) return;
+    }
+  }
+
+  private lanesAround(t: TrackNode, c: { start: number; end: number; wrap: boolean }): LanesBack {
+    // (a value that rounds to the cycle's end has been sent in it, unlike a note: `gather`)
+    return t.back.set(t.seq, c.end, c.start - NEAREST, c.end, c.wrap, t.hosted !== null);
   }
 
   /** The song goes around the cycle: a track's controllers are as they're written at its start. */
-  private lanesBack(t: TrackNode, c: Turn, offset: number): void {
-    const list = this.lanesAt(t, c);
+  private lanesBack(t: TrackNode, c: { start: number; end: number; wrap: boolean }, offset: number): void {
+    this.sendLanes(t, this.lanesAround(t, c), offset);
+  }
+
+  private sendLanes(t: TrackNode, back: LanesBack, offset: number): void {
+    // (all of it, where the cycle was only just set)
+    back.read();
+    const { list } = back;
     for (let i = 0; i < list.length; i += 3)
       t.events.push(offset, list[i] as number, list[i + 1] as number, list[i + 2] as number);
   }
@@ -4434,6 +4459,7 @@ export class EngineCore implements Host {
     const length = now.end - now.start;
     for (const t of this.trackOrder) {
       if (!t.ahead) continue;
+      const read = t.aheadAt;
       const rounds = this.roundsAhead(t);
       const straight = rounds > 0 ? was.end : t.aheadAt;
       // (a frame or two is the same place, rounded after a new tempo)
@@ -4455,6 +4481,9 @@ export class EngineCore implements Host {
         continue;
       }
       this.endSeqNotes(t, 0);
+      // (its controllers were sent up to there)
+      const until = looped ? now.end : Number.POSITIVE_INFINITY;
+      this.sendLanes(t, t.back.set(t.seq, read, t.aheadAt - NEAREST, until, false, t.hosted !== null), 0);
     }
     this.cycle = now;
     this.readCycle = null;
@@ -5072,6 +5101,7 @@ export class EngineCore implements Host {
     this.blockFrame = this.frames;
     this.frames += n;
     this.readLive();
+    if (this.lanesDue < this.trackOrder.length) this.lanesSoon();
     const cyc = this.cycle;
     if (
       this.readCycle &&

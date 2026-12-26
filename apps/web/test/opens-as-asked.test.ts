@@ -127,6 +127,51 @@ describe('the song that opens', () => {
     expect(opened).not.toContain('prj_a');
   });
 
+  it('is the one asked for before, when the last couldn’t be opened', async () => {
+    const [b, c] = [later<Project>(), later<Project>()];
+    vi.spyOn(api, 'project').mockImplementation(((id: string) => (id === 'prj_b' ? b : c).promise) as never);
+    vi.spyOn(api, 'importMidi').mockRejectedValue(new Error('not a MIDI file'));
+    for (const then of [() => A.openProject('prj_c'), () => A.importMidiFile(new File([], 'a.mid'))]) {
+      S.store.set({ project: song('prj_open') });
+      const first = A.openProject('prj_b');
+      const last = then();
+      b.ok(song('prj_b'));
+      c.fail(new Error('No such song'));
+      await Promise.all([first, last]);
+      expect(S.store.get().project?.id).toBe('prj_b');
+    }
+  });
+
+  it('is what was asked for, though the open one is read again meanwhile, saved elsewhere', async () => {
+    const [again, pressed] = [later<Project>(), later<Project>()];
+    vi.spyOn(api, 'project').mockImplementation(
+      ((id: string) => (id === 'prj_open' ? again : pressed).promise) as never,
+    );
+    S.store.set({ project: song('prj_open'), saveState: 'saved' });
+    // read again first, then the one pressed
+    const both = [A.openProject('prj_b'), A.openProject('prj_open', true)];
+    again.ok({ ...song('prj_open'), title: 'As saved elsewhere' });
+    await settled();
+    expect(S.store.get().project?.title).toBe('As saved elsewhere');
+    pressed.ok(song('prj_b'));
+    await Promise.all(both);
+    expect(S.store.get().project?.id).toBe('prj_b');
+  });
+
+  it('isn’t taken away again by the one before, read again too late', async () => {
+    const [again, pressed] = [later<Project>(), later<Project>()];
+    vi.spyOn(api, 'project').mockImplementation(
+      ((id: string) => (id === 'prj_open' ? again : pressed).promise) as never,
+    );
+    S.store.set({ project: song('prj_open'), saveState: 'saved' });
+    const both = [A.openProject('prj_open', true), A.openProject('prj_b')];
+    pressed.ok(song('prj_b'));
+    await settled();
+    again.ok(song('prj_open'));
+    await Promise.all(both);
+    expect(S.store.get().project?.id).toBe('prj_b');
+  });
+
   it('stays, with a conflict’s answer for the song it was asked of', async () => {
     const theirs = later<Project>();
     vi.spyOn(api, 'project').mockReturnValue(theirs.promise as never);
@@ -145,6 +190,7 @@ interface Inside {
   node: unknown;
   port: unknown;
   inputWanted: boolean;
+  inputRecorded: boolean;
   inputSource: unknown;
   openInput(): Promise<void>;
 }
@@ -161,6 +207,7 @@ describe('the microphone', () => {
     inside.ctx = running();
     inside.node = {};
     inside.inputWanted = true;
+    inside.inputRecorded = true;
     const asked: { device: string; stream: ReturnType<typeof later<unknown>>; stopped: boolean }[] = [];
     vi.stubGlobal('navigator', {
       hardwareConcurrency: 4,
@@ -190,10 +237,10 @@ describe('the microphone', () => {
       ['', true],
       ['usb', false],
     ]);
-    expect([open(), engine.inputComing]).toEqual([null, true]);
+    expect([open(), engine.recordInputComing]).toEqual([null, true]);
     come(1);
     await chosen;
-    expect([open(), engine.inputComing]).toEqual(['usb', false]);
+    expect([open(), engine.recordInputComing]).toEqual(['usb', false]);
   });
 
   it('is asked for once while the browser asks the user', async () => {
@@ -220,7 +267,7 @@ describe('the microphone', () => {
     const other = engine.setInput('missing');
     asked[2]?.stream.fail(new Error('no such microphone'));
     await other;
-    expect([open(), said, engine.inputComing]).toEqual([null, ['no such microphone'], false]);
+    expect([open(), said, engine.recordInputComing]).toEqual([null, ['no such microphone'], false]);
   });
 
   it('goes to the audio as it is by then, and to none that is closed or needs none', async () => {
@@ -244,7 +291,7 @@ describe('the microphone', () => {
     p.tracks = [{ ...newTrack('Voice', { type: 'synth', preset: 'Soft Keys' }), kind: 'audio', armed: true }];
     S.store.set({ project: p, playing: false, recording: false, playWaiting: null, countIn: 0 });
     vi.spyOn(engine, 'started', 'get').mockReturnValue(true);
-    const coming = vi.spyOn(engine, 'inputComing', 'get').mockReturnValue(true);
+    const coming = vi.spyOn(engine, 'recordInputComing', 'get').mockReturnValue(true);
     const play = vi.spyOn(engine, 'play').mockImplementation(() => undefined);
     await A.toggleRecord();
     expect([S.store.get().playWaiting, play.mock.calls.length]).toEqual(['record', 0]);
@@ -257,6 +304,50 @@ describe('the microphone', () => {
     await A.togglePlay();
     expect(play.mock.calls.length).toBe(2);
     S.store.set({ playing: false });
+  });
+});
+
+describe('Record', () => {
+  /** The engine as it is with these tracks, the browser's question about the microphone never answered. */
+  function unanswered(tracks: Partial<Project['tracks'][number]>[]) {
+    const engine = new E.AudioEngine();
+    const inside = engine as unknown as Inside & { syncInputs(p: Project): void };
+    vi.stubGlobal('navigator', {
+      hardwareConcurrency: 4,
+      mediaDevices: { getUserMedia: () => new Promise(() => {}) },
+    });
+    inside.ctx = { state: 'running' };
+    inside.node = {};
+    inside.port = { postMessage() {} };
+    const put = (over: Partial<Project['tracks'][number]>[]) =>
+      inside.syncInputs({
+        ...song('prj_mic'),
+        tracks: over.map((o, i) => ({ ...newTrack(`T${i}`, { type: 'synth', preset: 'Soft Keys' }), ...o })),
+      });
+    put(tracks);
+    void inside.openInput();
+    return { engine, put };
+  }
+  const listens = { input: 0, channels: 1 as const, monitor: true };
+
+  it('waits for a microphone only when an armed track records it', () => {
+    const { engine, put } = unanswered([{ kind: 'audio', armed: true }]);
+    expect(engine.recordInputComing).toBe(true);
+    // only heard, disarmed since, or gone since: there's nothing of it to miss
+    put([{ armed: true }, { kind: 'audio', armed: false, audioInput: listens }]);
+    expect(engine.recordInputComing).toBe(false);
+    put([{ armed: true }, { kind: 'audio', armed: false }]);
+    expect(engine.recordInputComing).toBe(false);
+    put([{ armed: true }]);
+    expect(engine.recordInputComing).toBe(false);
+    put([{ kind: 'audio', armed: true, audioInput: listens }]);
+    expect(engine.recordInputComing).toBe(true);
+  });
+
+  it('waits for the same unanswered question once', () => {
+    const { engine } = unanswered([{ kind: 'audio', armed: true }]);
+    engine.dontWaitForInput();
+    expect(engine.recordInputComing).toBe(false);
   });
 });
 
@@ -338,5 +429,32 @@ describe('a hall made here', () => {
     expect(impulseBuffers(back as typeof hall).length).toBe(impulseBuffers(hall).length);
     // (the cache is looked through for another engine's halls once, not at every save)
     expect(listed).toBe(1);
+  });
+
+  it('isn’t kept when a knob has been turned past it since', async () => {
+    const put = vi.fn(async () => {});
+    vi.stubGlobal('caches', { open: async () => ({ put, match: async () => undefined, keys: async () => [] }) });
+    const inside = new E.AudioEngine() as unknown as {
+      impulseQueue: unknown[];
+      impulsesSent: Set<string>;
+      impulseMade: { next(k: string): number };
+      makeImpulses(): void;
+    };
+    const hall = prepareImpulse(generateSpace('room', 7, 0.3, 48000));
+    inside.impulsesSent.add('past');
+    inside.impulseQueue.push({
+      key: 'past',
+      source: { kind: 'space' },
+      rate: 48000,
+      engine: 'eng',
+      ask: {},
+      made: inside.impulseMade.next('past'),
+    });
+    inside.makeImpulses();
+    inside.impulsesSent.delete('past');
+    const [w] = workers.made;
+    w?.onmessage?.({ data: { key: 'past', data: structuredClone(hall), packed: H.packImpulse(hall) } });
+    await settled();
+    expect(put).not.toHaveBeenCalled();
   });
 });

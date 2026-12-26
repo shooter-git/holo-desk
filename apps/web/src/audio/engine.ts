@@ -393,7 +393,10 @@ export class AudioEngine {
   private inputStream: MediaStream | null = null;
   private inputSource: MediaStreamAudioSourceNode | null = null;
   private inputWanted = false;
+  /** An armed track records it (else it's only monitored). */
+  private inputRecorded = false;
   private inputOpening: Promise<void> | null = null;
+  private inputNotWaitedFor: Promise<void> | null = null;
   private takes = new Map<string, { num: number; frame: number; chunks: Float32Array[][] }>();
   private takeListeners = new Set<(take: RecordedTake) => void>();
   private inputListeners = new Set<(message: string) => void>();
@@ -1840,10 +1843,12 @@ export class AudioEngine {
       };
       w.onmessage = (e: MessageEvent<ImpulseMade>) => {
         const { key: k, data, packed, error, stale } = e.data;
-        // (kept from here: the worker goes as soon as its hall is in, and a save of its own would go with it)
-        if (packed) void keepImpulse(job.engine, k, packed);
         // (only the latest job for the key: an older one's, for an install let go of since, is dropped)
         const latest = this.impulseMade.is(k, job.made);
+        // (kept from here: the worker goes as soon as its hall is in, and a save of its own would go with it; not
+        // one that a knob has been turned past since)
+        if (packed && latest && this.impulsesSent.has(k) && !this.unused.has(HALL + k))
+          void keepImpulse(job.engine, k, packed);
         if (data && latest && this.impulsesSent.has(k)) {
           if (this.ahead) this.post({ type: 'impulse', key: k, data: sharedImpulse(data) });
           else this.post({ type: 'impulse', key: k, data }, impulseBuffers(data));
@@ -1959,6 +1964,7 @@ export class AudioEngine {
       }
       // (HO[LO] Engine records from the system's default input itself)
       this.inputWanted = specs.length > 0 && !this.remote;
+      this.inputRecorded = this.inputWanted && specs.some((s) => s.record);
     }
     if (this.inputWanted && !this.inputSource && this.started) void this.openInput();
     else if (!this.inputWanted && this.inputSource) this.closeInput();
@@ -2011,9 +2017,14 @@ export class AudioEngine {
     }
   }
 
-  /** The input is on its way (the browser may be asking the user for the microphone). */
-  get inputComing(): boolean {
-    return this.inputOpening !== null;
+  /** The input a track records is on its way (the browser may be asking the user for the microphone). */
+  get recordInputComing(): boolean {
+    return this.inputOpening !== null && this.inputRecorded && this.inputOpening !== this.inputNotWaitedFor;
+  }
+
+  /** The input that's opening isn't waited for any more. */
+  dontWaitForInput(): void {
+    this.inputNotWaitedFor = this.inputOpening;
   }
 
   private closeInput(): void {

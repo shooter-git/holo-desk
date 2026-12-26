@@ -77,6 +77,9 @@ export type BarState = Pick<
   moreTracks?: string[];
   /** Tracks being frozen on the host now, by id (a studio's bar passes it; nothing is, where it's left out). */
   freezing?: AppState['freezing'];
+  /** What was copied last and is there to paste, and whether any regions are (nothing, where they're left out). */
+  copied?: 'notes' | 'regions' | null;
+  regionsHeld?: boolean;
   /** What this device's bounces are written as (a WAV, where it's left out). */
   bounceAs?: AppState['bounceAs'];
 };
@@ -109,6 +112,12 @@ export interface Actions {
   quantizeSelection(): void;
   splitAtPlayhead(): void;
   repeatRegions(): void;
+  /** The selected notes or regions copied or cut (none selected: the selected tracks' regions copied). */
+  copy(): void;
+  cut(): void;
+  /** What was copied last pasted on the selected track, or regions at the places they came from. */
+  paste(): void;
+  pasteSame(): void;
   transposeSelection(semitones: number): void;
   moveIntoKey(): void;
   selectTrack(id: string): void;
@@ -498,6 +507,46 @@ export function commandTable(s: BarState, act: Actions): Command[] {
       also: 'grid timing',
       available: quantizes,
       run: act.quantizeSelection,
+    },
+    {
+      id: 'copy',
+      title: someNotes(s)
+        ? 'Copy the notes'
+        : regions
+          ? `Copy the region${regions > 1 ? 's' : ''}`
+          : 'Copy the track’s regions',
+      group: 'Edit',
+      keys: 'Ctrl C',
+      also: 'clipboard part another track',
+      available: (x) => someNotes(x) || regionsInPlay(x).length > 0,
+      run: act.copy,
+    },
+    {
+      id: 'cut',
+      title: someNotes(s) ? 'Cut the notes' : `Cut the region${regions > 1 ? 's' : ''}`,
+      group: 'Edit',
+      keys: 'Ctrl X',
+      also: 'clipboard move',
+      available: (x) => someNotes(x) || someRegions(x),
+      run: act.cut,
+    },
+    {
+      id: 'paste',
+      title: 'Paste on the selected track',
+      group: 'Edit',
+      keys: 'Ctrl V',
+      also: 'clipboard copied regions notes',
+      available: (x) => song(x) && !!x.copied,
+      run: act.paste,
+    },
+    {
+      id: 'paste-same',
+      title: 'Paste the regions at the same places',
+      group: 'Edit',
+      keys: 'Ctrl Shift V',
+      also: 'clipboard copied',
+      available: (x) => song(x) && !!x.regionsHeld,
+      run: act.pasteSame,
     },
     {
       id: 'repeat',

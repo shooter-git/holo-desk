@@ -57,13 +57,13 @@ const EXT: Record<string, string> = {
   'audio/aiff': '.aiff',
 };
 
-/** A recording copied from another song into this one: its new file. */
-async function bringFile(from: string, to: string, file: string): Promise<AudioFile> {
+/** A recording copied from another song into this one: its new file, called `called` where it has a name. */
+export async function bringFile(from: string, to: string, file: string, called?: string): Promise<AudioFile> {
   const got = await fetch(`/api/projects/${from}/files/${file}`);
   if (!got.ok) throw new Error(`its recording couldn’t be read from the other song (${got.status})`);
   // (named by what the host sent: it keeps a file by its kind)
   const type = (got.headers.get('content-type') ?? '').split(';')[0]?.trim() ?? '';
-  const name = `${file}${EXT[type] ?? '.wav'}`;
+  const name = `${(called ?? file).replace(/\.[a-z0-9]{2,5}$/i, '').slice(0, 100)}${EXT[type] ?? '.wav'}`;
   const res = await fetch(`/api/projects/${to}/files?name=${encodeURIComponent(name)}`, {
     method: 'POST',
     headers: { 'content-type': 'application/x-holo-audio' },

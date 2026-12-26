@@ -850,6 +850,25 @@ describe('MIDI effects: Chord Trigger and Note Repeat', () => {
     expect(out.find((e) => e[2] === 64)?.[3]).toBe(85);
   });
 
+  it('leaves no note of a strum sounding when its key goes in the very block one is due', () => {
+    for (let letGo = 1000; letGo < 4200; letGo += 7) {
+      const out = play(
+        fx('chord', { chord: 0, strum: 30 }),
+        [
+          [1000, 'on', 60, 100],
+          [letGo, 'off', 60, 0],
+          // (struck again, and let go again)
+          [letGo + 40, 'on', 60, 100],
+          [letGo + 1500, 'off', 60, 0],
+        ],
+        8000,
+      );
+      const sounding = new Map<number, number>();
+      for (const [, kind, key] of out) sounding.set(key, kind === 'on' ? (sounding.get(key) ?? 0) + 1 : 0);
+      expect([...sounding.values()], `let go at ${letGo}`).toEqual([...sounding.values()].map(() => 0));
+    }
+  });
+
   it('inverts, opens and widens the chord, adds a bass note, and finds the chord in a key', () => {
     const chord = (params: Record<string, number>, key = 60) =>
       ons(play(fx('chord', params), [[0, 'on', key, 100]], 128)).sort((a, b) => a - b);

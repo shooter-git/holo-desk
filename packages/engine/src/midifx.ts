@@ -795,6 +795,8 @@ class ChordTrigger implements MidiEffect, ChordShape {
       let kept = 0;
       for (const w of this.waiting) {
         if (w.left < n) {
+          // (its key let go or struck again in this block, before it: the rest of the chord never sounds)
+          if (this.letGoBefore(input, w.source, w.left)) continue;
           output.push(Math.max(0, Math.round(w.left)), EV_ON, w.key, w.vel, w.art);
           this.held.get(w.source)?.push(w.key);
         } else {
@@ -835,6 +837,11 @@ class ChordTrigger implements MidiEffect, ChordShape {
         for (const o of outs ?? [pitch]) output.push(off, EV_OFF, o, 0, art);
       }
     }
+  }
+  private letGoBefore(input: EventList, source: number, at: number): boolean {
+    for (let i = 0; i < input.count && (input.offset[i] as number) < at; i++)
+      if (input.a[i] === source && (input.kind[i] === EV_OFF || input.kind[i] === EV_ON)) return true;
+    return false;
   }
   /** A key let go (or struck again) before its strum was done: the rest of it never sounds. */
   private cancel(source: number): void {

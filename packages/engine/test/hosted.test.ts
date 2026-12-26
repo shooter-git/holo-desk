@@ -1,4 +1,4 @@
-import { newBus, newProject, newRegion, newTrack, PPQ, type Project } from '@holo/session';
+import { newBus, newPlugin, newProject, newRegion, newTrack, PPQ, type Project } from '@holo/session';
 import { describe, expect, it } from 'vitest';
 import { aheadOwners, aheadPlan } from '../src/ahead.ts';
 import { compileGraph, compileTempo, compileTrack, meterTicks, tickToFrame } from '../src/compile.ts';
@@ -120,6 +120,52 @@ describe('an installed plugin in the engine', () => {
     expect(Math.max(...out)).toBeGreaterThan(0.3);
     expect(bridge.transports.length).toBe(8);
     expect(bridge.transports[0]?.playing).toBe(true);
+  });
+
+  it('lets go of what a MIDI effect before it had it sound when that comes or goes', () => {
+    for (const type of ['harmonizer', 'scale', 'chord', 'arpeggiator', 'drummer'] as const) {
+      const p = song();
+      const t = p.tracks[0] as Project['tracks'][number];
+      t.midiFx = [newPlugin(type, type === 'scale' ? { transpose: 5 } : {})];
+      const bridge = new FakeBridge();
+      const segments = compileTempo(p, SR);
+      const core = new EngineCore(SR, () => {});
+      core.hosted = bridge;
+      const graph = () => core.receive({ type: 'graph', graph: compileGraph(p, () => 1, segments) });
+      core.receive({ type: 'init', ring: null, meters: null, transport: null });
+      core.receive({ type: 'tempo', segments, ppq: PPQ, ...meterTicks(p) });
+      graph();
+      core.receive({ type: 'sequence', num: 1, events: compileTrack(t, segments) });
+      core.receive({ type: 'play', frame: 0, record: false, countIn: 0 });
+      const l = new Float32Array(BLOCK);
+      let at = 0;
+      const sounding = new Set<number>();
+      const run = (blocks: number) => {
+        bridge.started = [];
+        for (let b = 0; b < blocks; b++) core.process(l, l, undefined, BLOCK * at++);
+        for (const { events } of bridge.started)
+          for (const [, kind, key] of events)
+            if (kind === EV_ON) sounding.add(key as number);
+            else if (kind === EV_OFF) sounding.delete(key as number);
+      };
+      run(20);
+      expect(sounding.size, type).toBeGreaterThan(0);
+      t.midiFx = [{ ...(t.midiFx[0] as (typeof t.midiFx)[number]), bypass: true }];
+      graph();
+      run(1);
+      expect([...sounding], `${type} bypassed`).toEqual([]);
+      // (once: nothing more until the song's own next event, the note's end)
+      run(20);
+      expect(bridge.started.flatMap((s) => s.events)).toEqual([]);
+      // and put back with a note played by hand held
+      core.receive({ type: 'live', events: [0x90, 72, 100, 1] });
+      run(2);
+      expect([...sounding], type).toEqual([72]);
+      t.midiFx = [{ ...(t.midiFx[0] as (typeof t.midiFx)[number]), bypass: false }];
+      graph();
+      run(1);
+      expect(sounding.has(72), `${type} back`).toBe(false);
+    }
   });
 
   it('is silent where there’s no bridge (a browser, a render on the host)', () => {

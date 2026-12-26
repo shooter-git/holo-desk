@@ -1,11 +1,11 @@
 /**
  * A file the build needs, whole. A server now and then answers with an error, or not at all, for a
- * moment: it's asked again a few times (after 2, 4 and 8 seconds). Whoever asked checks what came
- * against the release it expects.
+ * minute or two: it's asked again a few times (after 2, 4, 8, 16, then every 30 seconds). Whoever asked
+ * checks what came against the release it expects.
  */
 export async function download(
   url: string,
-  { tries = 4, wait = 2000, get = fetch }: { tries?: number; wait?: number; get?: typeof fetch } = {},
+  { tries = 8, wait = 2000, get = fetch }: { tries?: number; wait?: number; get?: typeof fetch } = {},
 ): Promise<Buffer> {
   for (let n = 1; ; n++) {
     let why: string;
@@ -21,6 +21,6 @@ export async function download(
     }
     if (n >= tries) throw new Error(`${url} couldn’t be fetched: ${why}`);
     console.log(`${url}: ${why}; trying again`);
-    await new Promise((done) => setTimeout(done, wait * 2 ** (n - 1)));
+    await new Promise((done) => setTimeout(done, Math.min(30_000, wait * 2 ** (n - 1))));
   }
 }

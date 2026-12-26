@@ -352,7 +352,7 @@ export async function renderSong(
   audioDir: string,
   fetch: FetchOptions,
   progress?: (text: string) => void,
-  stretch?: { from: number; to: number },
+  stretch?: { from: number; to: number; whole?: boolean },
 ): Promise<RenderedSong> {
   const { files, problems } = songFiles(project, exp.packs, exp.catalog);
   if (problems.length) throw new Error(`"${project.title}" can't be built:\n  ${problems.join('\n  ')}`);
@@ -505,7 +505,7 @@ export async function buildSong(
     const live = thawed(project);
     const stretch = project.loop
       ? undefined
-      : { from: 0, to: projectEnd({ ...live, tracks: live.tracks.filter((t) => !t.inactive) }) };
+      : { from: 0, to: projectEnd({ ...live, tracks: live.tracks.filter((t) => !t.inactive) }), whole: true };
     for (const layer of songLayers(song.piece, project, builtExt(exp.build))) {
       const r = await renderSong(exp, layer.song, audioDir, opts.fetch, opts.progress, stretch);
       let lw = encodeSong(

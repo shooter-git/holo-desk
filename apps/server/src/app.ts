@@ -2330,6 +2330,7 @@ export async function buildApp(
       doc?: unknown;
       from?: unknown;
       to?: unknown;
+      whole?: unknown;
       tail?: unknown;
       name?: unknown;
       stems?: unknown;
@@ -2339,6 +2340,7 @@ export async function buildApp(
     const row = store.row(req.params.id);
     if (!row) return reply.code(404).send({ error: 'No such project' });
     const { from, to, tail = 3, name } = req.body ?? {};
+    const whole = req.body?.whole === true;
     const format = req.body?.format ?? 'wav';
     if (!isBounceFormat(format)) return reply.code(400).send({ error: 'format is "wav" or "flac"' });
     // `stems: true`: the song's stems (a WAV for each track, in a ZIP) instead of its mix; `"stacks"`:
@@ -2367,6 +2369,7 @@ export async function buildApp(
         song,
         from,
         to,
+        ...(whole ? { whole } : {}),
         tail,
         name: named,
         ...(stems ? { stems: true, ...(stemsBy === 'stacks' ? { stemsBy } : {}) } : {}),

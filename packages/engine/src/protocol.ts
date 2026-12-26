@@ -432,8 +432,10 @@ export type ToWorklet =
    * `cmd` numbers transport commands, so the page knows when the audio thread has caught up. Played
    * live (`transportFades`), a stop, a locate while playing and a cycle's jump fade what was playing
    * out over 15 ms, and a recording under way where the song lands fades in; 'panic' ends a fade at once.
+   * `end`: a render's, the frame the song ends on: what plays along with it (an arpeggio, the drummer)
+   * begins nothing from there.
    */
-  | { type: 'play'; frame: number; record: boolean; countIn: number; cmd?: number }
+  | { type: 'play'; frame: number; record: boolean; countIn: number; cmd?: number; end?: number }
   | { type: 'stop'; cmd?: number }
   /** `same`: the playhead's own place in the music, whose frame a new tempo has moved. */
   | { type: 'locate'; frame: number; cmd?: number; same?: boolean }

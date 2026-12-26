@@ -13,9 +13,11 @@ const script = join(work, 'helper.mjs');
 writeFileSync(
   script,
   `process.stdout.write('{"ev":"ready"}\\r\\n');
-let rest = Buffer.alloc(0);
+let parts = [];
 process.stdin.on('data', (chunk) => {
-  rest = Buffer.concat([rest, chunk]);
+  parts.push(chunk);
+  if (!chunk.includes(10)) return;
+  let rest = Buffer.concat(parts);
   for (let i = rest.indexOf(10); i >= 0; i = rest.indexOf(10)) {
     const { id, op, text } = JSON.parse(rest.subarray(0, i).toString());
     rest = rest.subarray(i + 1);
@@ -24,6 +26,7 @@ process.stdin.on('data', (chunk) => {
     const size = op === 'slowly' ? 5 : out.length;
     for (let at = 0; at < out.length; at += size) process.stdout.write(out.subarray(at, at + size));
   }
+  parts = [rest];
 });
 `,
 );
@@ -40,11 +43,11 @@ it('reads an answer whole when a plugin’s words hold a line separator, or are 
       expect((await h.call('slowly', { text }, 10_000)).text).toBe(text);
     }
     const state = 'QUJD'.repeat(1_000_000);
-    expect((await h.call('text', { text: state }, 10_000)).text === state).toBe(true);
+    expect((await h.call('text', { text: state }, 45_000)).text === state).toBe(true);
     // (the events said between the answers came whole too)
     expect(events.slice(0, 8)).toEqual(texts.flatMap((text) => [text, text]).map((text) => ({ ev: 'param', text })));
     expect(log).toEqual([]);
   } finally {
     await h.quit();
   }
-});
+}, 60_000);

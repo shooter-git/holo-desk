@@ -70,7 +70,14 @@ describe('holo stems', () => {
     });
     expect(made).toEqual({ path: 'bounces/prj_t/x.zip', url: '/api/projects/prj_t/bounces/x.zip' });
     expect(asked[0]?.path).toBe('/api/projects/prj_t/bounces/host');
-    expect(asked[0]?.body).toMatchObject({ stems: true, from: 0, to: BAR * 4, tail: 3, name: 'Terminal (stems)' });
+    expect(asked[0]?.body).toMatchObject({
+      stems: true,
+      from: 0,
+      to: BAR * 4,
+      whole: true,
+      tail: 3,
+      name: 'Terminal (stems)',
+    });
     expect(asked[0]?.body?.doc).toMatchObject({ id: 'prj_t' });
     expect(said[0]).toBe('2 stems of "Terminal": 01 Keys.wav, 02 Bass.wav');
     expect(said.some((t) => /Limiter/.test(t))).toBe(true);
@@ -88,6 +95,7 @@ describe('holo stems', () => {
     const a = host([done]);
     await hostStems({ ...quiet, call: a.call, project: p, whole: false });
     expect(a.asked[0]?.body).toMatchObject({ from: BAR, to: BAR * 3, name: 'Terminal (cycle) (stems)' });
+    expect(a.asked[0]?.body).not.toHaveProperty('whole');
     const b = host([done]);
     await hostStems({ ...quiet, call: b.call, project: p, whole: true });
     expect(b.asked[0]?.body).toMatchObject({ from: 0, to: BAR * 4, name: 'Terminal (stems)' });
@@ -155,19 +163,19 @@ describe('holo render-audio --stems', () => {
     const p = song();
     // (the bass stops after a bar: its stem is still as long as the others)
     (p.tracks[1]?.regions[0] as { length: number }).length = BAR;
-    const asked: { from: number; to: number }[] = [];
-    const seen = async (_s: Project, _n: string, stretch: { from: number; to: number }) => {
+    const asked: { from: number; to: number; whole: boolean }[] = [];
+    const seen = async (_s: Project, _n: string, stretch: { from: number; to: number; whole: boolean }) => {
       asked.push(stretch);
       return new Uint8Array(1);
     };
     await renderStems({ project: p, out: join(scratch(), 'a'), render: seen, log: () => {} });
     expect(asked).toEqual([
-      { from: 0, to: BAR * 4 },
-      { from: 0, to: BAR * 4 },
+      { from: 0, to: BAR * 4, whole: true },
+      { from: 0, to: BAR * 4, whole: true },
     ]);
     asked.length = 0;
     await renderStems({ project: p, out: join(scratch(), 'b'), from: BAR, to: BAR * 2, render: seen, log: () => {} });
-    expect(asked[1]).toEqual({ from: BAR, to: BAR * 2 });
+    expect(asked[1]).toEqual({ from: BAR, to: BAR * 2, whole: false });
   });
 
   it('writes them into a ZIP when that’s what it’s given', async () => {

@@ -10,6 +10,8 @@ export interface HostBounceAsk {
   /** The stretch of the song, ticks, and how long it rings on after, seconds. */
   from: number;
   to: number;
+  /** The whole song: `to` is its written end, and the repeat of its last bars is in it. */
+  whole?: boolean;
   tail: number;
   name: string;
   /** This device's token, when the agent knows it: the host then tells it when the bounce is done (its notices outside HO[LO]). */
@@ -74,6 +76,7 @@ export async function askHostBounce(
         doc: ask.project,
         from: ask.from,
         to: ask.to,
+        ...(ask.whole ? { whole: true } : {}),
         tail: ask.tail,
         name: ask.name,
         ...(ask.stems ? { stems: ask.stems } : {}),

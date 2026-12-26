@@ -9,6 +9,7 @@ import {
   cleanPad,
   type KitPad,
   type KitPadSettings,
+  type PlayMap,
   type Project,
   performed,
   playedAt,
@@ -54,6 +55,7 @@ import {
   partInstruments,
   partReach,
   partSamples,
+  partWithin,
   planTrack,
   wrapPlans,
 } from './parts.ts';
@@ -61,6 +63,8 @@ import { playedKeys, playedZones } from './played.ts';
 import { readPartials } from './prism-sources.ts';
 import {
   type AheadSpec,
+  EV_BEND,
+  EV_CC,
   EV_OFF,
   EV_ON,
   EVENT_SIZE,
@@ -257,6 +261,11 @@ export interface RenderOptions {
   /** Ticks; the whole song by default. */
   from?: number;
   to?: number;
+  /**
+   * `to` is where the whole song ends as it's written: the render goes on to where it ends as it's played,
+   * with the repeat of its last bars. Otherwise it ends the first time the song gets to `to`.
+   */
+  whole?: boolean;
   /** Seconds after the end for reverb and ringing notes. */
   tail?: number;
   /** false: the mix as it plays, without the song's finish (mastering). */
@@ -646,15 +655,18 @@ export async function renderSession(given: Project, source: RenderSource, opts: 
   const segments = compileTempo(project, sr);
   const loop = loops ? project.loop : undefined;
   const from = loop ? loop.start : opts.from !== undefined ? playedAt(map, opts.from) : 0;
+  const songEnd = playedEnd(written);
   const reached = opts.to !== undefined ? playedTimes(map, opts.to, true).filter((t) => t > from) : [];
   const to = loop
     ? loop.end
     : opts.to === undefined
       ? // (where the music ends: a frozen track's render runs on past it, its tail)
-        playedEnd(written)
-      : reached.length
-        ? Math.min(...reached)
-        : from + Math.max(0, opts.to - (opts.from ?? 0));
+        songEnd
+      : map && opts.whole
+        ? lastPlayed(map, opts.to)
+        : reached.length
+          ? Math.min(...reached)
+          : from + Math.max(0, opts.to - (opts.from ?? 0));
   const start = Math.round(tickToFrame(segments, from));
   const stop = Math.round(tickToFrame(segments, to));
   const turn = stop - start;
@@ -759,7 +771,7 @@ export async function renderSession(given: Project, source: RenderSource, opts: 
   graph = compileGraph(project, numOf, segments);
   send({ type: 'graph', graph });
   /** The song's length in frames, for the guesses. */
-  const songFrames = Math.round(tickToFrame(segments, playedEnd(written)));
+  const songFrames = Math.round(tickToFrame(segments, songEnd));
   // planned parts: planned whole, their samples loaded, handed over as voices to start
   let pp = 0;
   /** How far past the loop's start its voices sound (a voice can outlast a turn, and come around onto itself). */
@@ -794,6 +806,15 @@ export async function renderSession(given: Project, source: RenderSource, opts: 
     }
     let plans = planTrack(t, project, segments, sr, perf, arts);
     if (!plans) continue;
+    // (what began before a stretch of the song is joined where it has got to; a loop begins without it.
+    // Nothing is left out at the end of the whole song: a note of it can be played late, past there)
+    plans = partWithin(
+      plans,
+      loop ? start : Number.NEGATIVE_INFINITY,
+      loop || (opts.to !== undefined && !opts.whole) ? stop : Number.POSITIVE_INFINITY,
+      sr,
+      loop !== undefined,
+    );
     if (loop) {
       plans = wrapPlans(plans, start, stop);
       reach = Math.max(reach, partReach(plans) - start);
@@ -843,7 +864,7 @@ export async function renderSession(given: Project, source: RenderSource, opts: 
   const turns = loop ? Math.ceil((reach + LOOP_SETTLE * sr) / Math.max(1, turn)) : 1;
   const length = loop ? turn * turns : Math.max(1, stop - start + Math.round((opts.tail ?? 4) * sr));
   if (loop) send({ type: 'cycle', on: true, start, end: stop, wrap: true });
-  send({ type: 'play', frame: start, record: false, countIn: 0 });
+  send({ type: 'play', frame: start, record: false, countIn: 0, ...(loop ? {} : { end: stop }) });
 
   // the mix's sound comes out behind the song by its plugins' look-ahead: render that much more, and
   // keep from where the song begins. Whole blocks only (the convolution works in them).
@@ -934,15 +955,27 @@ export async function renderSession(given: Project, source: RenderSource, opts: 
   return { sampleRate: sr, channels, errors, ...(taps ? { taps } : {}) };
 }
 
+/** Where the song, as played, last plays anything before a written tick. */
+function lastPlayed(map: PlayMap, tick: number): number {
+  let end = 0;
+  for (const p of map) if (p.from < tick) end = Math.max(end, p.at + Math.min(p.to, tick) - p.from);
+  return end;
+}
+
 /**
  * A loop's notes as the loop plays them forever: a note still sounding at the end goes on into the
  * start, and stops there where it would have (its end comes around again; the loop is a whole number of
- * frames, so by that place alone it could come just after the same key's next note, and end that one).
+ * frames, so by that place alone it could come just after the same key's next note, and end that one). The
+ * sustain pedal coming up right on the end, or the bend back at rest there, is the loop's own where it starts
+ * with them so; else each turn after the first would start with the pedal down.
  */
 function wrapNotes(events: number[], start: number, stop: number): Float64Array {
   const turn = stop - start;
   const extra: number[] = [];
   let moved = false;
+  /** What the loop starts with. */
+  let pedal = false;
+  let bent = false;
   /** The same key's note struck in the frame before one, or none (-1). */
   const struck = (frame: number, pitch: number, art: number): number => {
     for (let i = 0; i < events.length; i += EVENT_SIZE) {
@@ -953,7 +986,19 @@ function wrapNotes(events: number[], start: number, stop: number): Float64Array 
     return -1;
   };
   for (let i = 0; i < events.length; i += EVENT_SIZE) {
-    if ((events[i + 1] as number) !== EV_ON) continue;
+    const kind = events[i + 1] as number;
+    const at = events[i] as number;
+    if (kind === EV_BEND || (kind === EV_CC && events[i + 2] === 64)) {
+      const rests = kind === EV_BEND ? events[i + 2] === 0 : (events[i + 3] as number) < 64;
+      if (Math.round(at) <= start) {
+        if (kind === EV_BEND) bent = !rests;
+        else pedal = !rests;
+      } else if (rests && at >= stop && Math.round(at) === stop && !(kind === EV_BEND ? bent : pedal)) {
+        events[i] = stop - 0.001;
+        moved = true;
+      }
+    }
+    if (kind !== EV_ON) continue;
     const pitch = events[i + 2] as number;
     const art = events[i + 4] as number;
     for (let j = i + EVENT_SIZE; j < events.length; j += EVENT_SIZE) {

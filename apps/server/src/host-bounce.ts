@@ -148,6 +148,8 @@ export interface BounceAsk {
   song: Project;
   from: number;
   to: number;
+  /** The whole song: `to` is its written end (RenderOptions.whole). */
+  whole?: boolean;
   tail: number;
   name: string;
   /**
@@ -514,6 +516,7 @@ export class HostBounces {
         project: ask.song,
         from: ask.from,
         to: ask.to,
+        ...(ask.whole ? { whole: true } : {}),
         tail: ask.tail,
         part,
         ...(ask.stems ? { stems: true, ...(ask.stemsBy === 'stacks' ? { stemsBy: 'stacks' } : {}) } : {}),

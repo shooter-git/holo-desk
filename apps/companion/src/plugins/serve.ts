@@ -288,6 +288,7 @@ export function serve(o: ServeOptions): { close(): Promise<void>; busy(): string
         instances,
         from: 0,
         to: Number(msg.to) || 0,
+        whole: true,
         tail: Number(msg.tail) || 0,
         finish: false,
         loop: false,

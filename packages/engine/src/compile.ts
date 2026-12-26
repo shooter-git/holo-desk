@@ -3,12 +3,10 @@ import {
   type AudioClip,
   automationTargets,
   type Channel,
-  endsLane,
   type Instrument,
   instrumentKey,
   PPQ,
   type Project,
-  type Region,
   sampleKey,
   stackLevel,
   type Track,
@@ -16,7 +14,6 @@ import {
   ticksPerBeat,
   warmthHeard,
   warmthPlace,
-  wasLonger,
 } from '@holo/session';
 import { type PatchJob, regionPatches } from './notes/plan.ts';
 import {
@@ -32,7 +29,7 @@ import {
   type InstrumentSpec,
   type MeterSpan,
   type MixChange,
-  OWN_END,
+  PART_START,
   type PluginSpec,
   type TempoSegment,
   type TrackSpec,
@@ -88,16 +85,13 @@ export function instrumentSpec(i: Instrument, trackId = ''): InstrumentSpec {
   return { kind: 'none' };
 }
 
-/** A track's notes and controllers as [frame, kind, a, b, articulation] in frame order (a controller's: OWN_END, or 0). */
+/** A track's notes and controllers as [frame, kind, a, b, articulation] in frame order (a controller's: PART_START, or 0). */
 export function compileTrack(track: Track, segments: readonly TempoSegment[]): Float64Array {
   const rows: number[][] = [];
   const artIndex = new Map(track.articulations.map((a, i) => [a.id, i + 1]));
   for (const region of track.regions) {
     if (region.muted) continue;
     const end = region.start + region.length;
-    // (what's right on the end of a region that was longer can be what came next there, not what it ends on)
-    const endsOn = (points: Region['cc'][string], value: number, lane: string) =>
-      !wasLonger(region, points) || endsLane(points, region.length, value, lane);
     for (const n of region.notes) {
       const on = region.start + n.t;
       if (on >= end) continue;
@@ -111,22 +105,16 @@ export function compileTrack(track: Track, segments: readonly TempoSegment[]): F
       for (const [t, v] of points) {
         if (t < 0 || t > region.length) continue;
         const frame = tickToFrame(segments, region.start + t);
-        const last = t === region.length ? 1 : 0;
-        const own = last && endsOn(points, v, lane) ? OWN_END : 0;
-        if (lane === 'pb') rows.push([frame, EV_BEND, v, 0, own, last]);
-        else if (lane === 'at') rows.push([frame, EV_PRESSURE, v, 0, own, last]);
-        else rows.push([frame, EV_CC, Number(lane), v, own, last]);
+        const place = t === 0 ? PART_START : 0;
+        if (lane === 'pb') rows.push([frame, EV_BEND, v, 0, place]);
+        else if (lane === 'at') rows.push([frame, EV_PRESSURE, v, 0, place]);
+        else rows.push([frame, EV_CC, Number(lane), v, place]);
       }
     }
   }
-  // (what a region ends on is before what the next one starts with, whichever was drawn first: past its event, a
-  // controller's row says whether it's on its region's end)
-  rows.sort(
-    (a, b) => (a[0] as number) - (b[0] as number) || (a[1] as number) - (b[1] as number) || (b[5] ?? 0) - (a[5] ?? 0),
-  );
+  rows.sort((a, b) => (a[0] as number) - (b[0] as number) || (a[1] as number) - (b[1] as number));
   const out = new Float64Array(rows.length * EVENT_SIZE);
-  for (let i = 0; i < rows.length; i++)
-    for (let k = 0; k < EVENT_SIZE; k++) out[i * EVENT_SIZE + k] = (rows[i] as number[])[k] as number;
+  for (let i = 0; i < rows.length; i++) out.set(rows[i] as number[], i * EVENT_SIZE);
   return out;
 }
 

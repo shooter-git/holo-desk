@@ -22,7 +22,6 @@ import {
   EV_CC,
   EV_OFF,
   EV_ON,
-  EV_PRESSURE,
   type HostedBridge,
   type HostedEvents,
   type Rendered,
@@ -117,6 +116,7 @@ function studio(
     meter = undefined as Project['meter'] | undefined,
     cc = {} as Region['cc'],
     then = [] as Project['tempo'],
+    more = [] as Region[],
   } = {},
 ) {
   const p = newProject('First note');
@@ -134,7 +134,7 @@ function studio(
   t.channel.sends = [];
   t.channel.inserts = [];
   t.midiFx = fx ? [newPlugin(fx, set)] : [];
-  t.regions = [{ ...newRegion(0, PPQ * length), notes, cc }];
+  t.regions = [{ ...newRegion(0, PPQ * length), notes, cc }, ...more];
   p.tracks = [t];
   const segments = compileTempo(p, sr);
   const bridge = new Heard(lead);
@@ -258,19 +258,16 @@ describe('the note where the song is put', () => {
       }
   });
 
-  it('is all that’s left out there with it: another part’s controllers, but not a pedal coming up', () => {
-    // (what's written from the cycle's end on is heard in no pass, at any tempo; else it would be in the next)
+  it('is left out there with what the next part starts with: its level', () => {
+    // (heard in no pass, at any tempo; else it would be in the next)
     for (const lead of [0, 2560])
       for (const bpm of lead ? FEW : TEMPOS) {
         const s = studio(bpm, {
           lead,
           notes: [],
-          cc: {
-            '11': [
-              [PPQ * 5, 99],
-              [PPQ * 8, 20],
-            ],
-          },
+          length: 8,
+          cc: { '11': [[PPQ * 5, 99]] },
+          more: [{ ...newRegion(PPQ * 8, PPQ * 8), notes: [], cc: { '11': [[0, 20]] } }],
         });
         const swells = () => s.bridge.heard.filter(([, kind, cc]) => kind === EV_CC && cc === 11).length;
         s.cycle(4, 8);
@@ -285,7 +282,7 @@ describe('the note where the song is put', () => {
       }
   });
 
-  it('leaves the next pass what the part itself ends on: a swell back at full, a pedal up', () => {
+  it('leaves the next pass a soft pedal that comes up right on the cycle’s end', () => {
     for (const lead of [0, 2560])
       for (const bpm of lead ? FEW : TEMPOS) {
         const s = studio(bpm, {
@@ -293,14 +290,6 @@ describe('the note where the song is put', () => {
           notes: [],
           length: 8,
           cc: {
-            11: [
-              [PPQ * 5, 30],
-              [PPQ * 8, 127],
-            ],
-            at: [
-              [PPQ * 5, 90],
-              [PPQ * 8, 0],
-            ],
             67: [
               [PPQ * 5, 127],
               [PPQ * 8, 0],
@@ -311,8 +300,7 @@ describe('the note where the song is put', () => {
         s.play(4);
         s.run((s.exact(8) - s.exact(4)) * 1.1);
         const last = (cc: number) => s.bridge.heard.filter(([, kind, key]) => kind === EV_CC && key === cc).at(-1)?.[3];
-        const pressed = s.bridge.heard.filter(([, kind]) => kind === EV_PRESSURE).at(-1)?.[2];
-        expect([last(11), pressed, last(67)], `at ${bpm}, ${lead} ahead`).toEqual([127, 0, 0]);
+        expect(last(67), `at ${bpm}, ${lead} ahead`).toBe(0);
       }
   });
 
@@ -327,58 +315,6 @@ describe('the note where the song is put', () => {
     s.play(4);
     s.run((s.exact(8) - s.exact(4)) * 1.5);
     expect(s.bridge.heard.filter(([, kind, key]) => kind === EV_CC && key === 11)).toEqual([]);
-  });
-
-  it('is given what its own part ends on, though the part was longer once', () => {
-    // (a swell and back to full, drawn after its right edge was dragged in)
-    const s = studio(120, {
-      notes: [{ t: 9 * PPQ, d: PPQ, p: 60, v: 100 }],
-      length: 8,
-      cc: {
-        11: [
-          [PPQ * 6, 20],
-          [PPQ * 8, 127],
-        ],
-      },
-    });
-    s.cycle(4, 8);
-    s.play(4);
-    s.run((s.exact(8) - s.exact(4)) * 1.4);
-    expect(s.bridge.heard.filter(([, kind, key]) => kind === EV_CC && key === 11).map((e) => e[3])).toEqual([20, 127]);
-  });
-
-  it('isn’t given a new value right where a part was cut that takes it further from rest', () => {
-    // (quieter from beat 8 on, and its right edge dragged in to there)
-    const s = studio(120, {
-      notes: [{ t: 9 * PPQ, d: PPQ, p: 60, v: 100 }],
-      length: 8,
-      cc: {
-        11: [
-          [PPQ * 6, 110],
-          [PPQ * 8, 20],
-        ],
-      },
-    });
-    s.cycle(4, 8);
-    s.play(4);
-    s.run((s.exact(8) - s.exact(4)) * 1.4);
-    expect(s.bridge.heard.filter(([, kind, key]) => kind === EV_CC && key === 11).map((e) => e[3])).toEqual([110]);
-  });
-
-  it('has a lane’s values on one tick in the order they were drawn, a part’s last before the next one’s first', () => {
-    const t = newTrack('Keys', { type: 'synth', preset: 'Soft Keys' });
-    const lane = (...points: [number, number][]) => ({ 11: points });
-    const note = (tick: number) => ({ t: tick, d: PPQ, p: 60, v: 100 });
-    // (the second drawn first; the first was longer once, and has two values on its end)
-    t.regions = [
-      { ...newRegion(4 * PPQ, 4 * PPQ), notes: [], cc: lane([0, 70], [0, 90]) },
-      { ...newRegion(0, 4 * PPQ), notes: [note(5 * PPQ)], cc: lane([PPQ, 60], [4 * PPQ, 40], [4 * PPQ, 110]) },
-    ];
-    const p = newProject('Order');
-    const rows = compileTrack(t, compileTempo(p, 48000));
-    const values: number[] = [];
-    for (let i = 0; i < rows.length; i += 5) if (rows[i + 1] === EV_CC) values.push(rows[i + 3] as number);
-    expect(values).toEqual([60, 40, 110, 70, 90]);
   });
 
   it('is at its own frame while the song plays on, as it always was', () => {
@@ -853,6 +789,29 @@ describe('what plays along with the song', () => {
           s.run(6000);
         }
       expect(new Set(s.run(48000))).toEqual(new Set(chord));
+    }
+  });
+
+  it('keeps a latched chord a hand holds over a jump, where the song had its keys too', () => {
+    const chord = [60, 64, 67];
+    for (const jump of ['around the cycle', 'a locate', 'Play again']) {
+      const s = studio(120, {
+        notes: chord.map((p) => ({ t: PPQ, d: PPQ, p, v: 100 })),
+        fx: 'arpeggiator',
+        set: { latch: 1, rate: 5 },
+      });
+      if (jump === 'around the cycle') s.cycle(0, 4);
+      s.play(0);
+      s.run(s.frame(1.5));
+      for (const key of chord) s.core.receive({ type: 'live', events: [0x90, key, 100, 1] });
+      s.run(s.frame(jump === 'around the cycle' ? 2.6 : 2));
+      if (jump === 'a locate') s.locate(0);
+      if (jump === 'Play again') s.play(0);
+      s.run(BLOCK * 8);
+      // (one more key, the others still down, before the song has the chord again)
+      s.core.receive({ type: 'live', events: [0x90, 71, 100, 1] });
+      s.run(BLOCK * 8);
+      expect(new Set(s.run(s.frame(0.7))), jump).toEqual(new Set([...chord, 71]));
     }
   });
 
@@ -1612,33 +1571,6 @@ describe('the edges of a render', () => {
     const without = apart(all, await render((i) => crossing.includes(i)));
     if (made > now) expect(without, 'written after the loop, played in it').toBeGreaterThan(0.02);
     else expect(without, 'written in the loop, played after it').toBe(0);
-  });
-
-  it('keeps in a loop what its own part ends on: the swell back at full for the next time round', async () => {
-    for (const bpm of [120, 97]) {
-      const p = song(
-        bpm,
-        [0, 1, 2, 3].map((n) => beat(n)),
-        { start: 0, end: 4 * PPQ, tail: 0 },
-      );
-      const r = p.tracks[0]?.regions[0] as Region;
-      r.length = 4 * PPQ;
-      const plain = await renderSession(p, source, { sampleRate: SR });
-      r.cc = {
-        11: [
-          [2 * PPQ, 60],
-          [3 * PPQ, 0],
-          [4 * PPQ, 127],
-        ],
-      };
-      const faded = await renderSession(p, source, { sampleRate: SR });
-      const second = (60 * SR) / bpm;
-      const [x, y] = [plain.channels[0] as Float32Array, faded.channels[0] as Float32Array];
-      expect(peak(y, 0.1 * second, 0.4 * second), `at ${bpm}`).toBeGreaterThan(
-        0.9 * peak(x, 0.1 * second, 0.4 * second),
-      );
-      expect(peak(y, 3.3 * second, 3.6 * second)).toBeLessThan(0.3 * peak(x, 3.3 * second, 3.6 * second));
-    }
   });
 
   it('is the whole song when it’s asked for by its written end, the last bars’ repeat with it', async () => {

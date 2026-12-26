@@ -242,52 +242,13 @@ export function writtenSpans(map: PlayMap | null, a: number, b: number): Pass[] 
 // ---- cutting the song into its passes ----
 // (arrange.ts cuts with these too: bars inserted, deleted, copied and moved are passes of their own)
 
-/** Where a lane is with nothing moving it: volume and expression full, balance and pan in the middle, most at 0. */
-const LANE_REST: Record<string, number> = {
-  '1': 0,
-  '2': 0,
-  '7': 127,
-  '8': 64,
-  '10': 64,
-  '11': 127,
-  '64': 0,
-  '66': 0,
-  '67': 0,
-  pb: 0,
-  at: 0,
-};
-
-/**
- * Whether a value a lane has right on `t`, where the music is cut, is where it was going by then (a pedal
- * coming up, the bend back at rest, a swell back at full), and not what the music after `t` begins with: it
- * takes the lane no further from its rest than it was. So the music before `t`, should it come around again,
- * begins with whichever of the two is nearer to how it began.
- */
-export function endsLane(points: readonly CCPoint[], t: number, value: number, lane: string): boolean {
-  if (lane === '64' || lane === '66' || lane === '67') return value < 64;
-  let before: number | undefined;
-  for (const pt of points) if (pt[0] < t) before = pt[1];
-  const rest = LANE_REST[lane] ?? (before === undefined ? undefined : points[0]?.[1]);
-  if (rest === undefined) return false;
-  return Math.abs(value - rest) <= Math.abs((before ?? rest) - rest);
-}
-
-/** Whether a region was longer than it is now: it has notes, or more of a lane, at or past its end. */
-export function wasLonger(r: Pick<Region, 'length' | 'notes'>, points: readonly CCPoint[]): boolean {
-  return points.some((pt) => pt[0] > r.length) || r.notes.some((n) => n.t >= r.length);
-}
-
-/**
- * A controller lane's points from `a` to `b` (ticks of the region), moved to start at 0, with the value it had
- * at `a`. One right on `b` is the piece's where it ends the lane there (endsLane), or `whole`: `b` is the
- * region's own end, with nothing after it.
- */
-export function cutLane(points: readonly CCPoint[], a: number, b: number, lane: string, whole: boolean): CCPoint[] {
+/** A controller lane's points from `a` to `b` (ticks of the region), moved to start at 0, with the value it had at `a`. */
+export function cutLane(points: readonly CCPoint[], a: number, b: number): CCPoint[] {
   const out: CCPoint[] = [];
   let held: CCPoint | undefined;
   for (const pt of points) {
     if (pt[0] < a) held = pt;
-    else if (pt[0] < b || (pt[0] === b && (whole || endsLane(points, b, pt[1], lane)))) out.push([pt[0] - a, pt[1]]);
+    else if (pt[0] <= b) out.push([pt[0] - a, pt[1]]);
   }
   if (held && !(out[0] && out[0][0] === 0)) out.unshift([0, held[1]]);
   return out;
@@ -321,9 +282,7 @@ export function cutRegion(r: Region, p: Pass, opts: CutOptions): Region | null {
         if (!opts.written) delete out.n;
         return out;
       }),
-    cc: Object.fromEntries(
-      Object.entries(r.cc).map(([k, pts]) => [k, cutLane(pts, x0, x1, k, x1 === r.length && !wasLonger(r, pts))]),
-    ),
+    cc: Object.fromEntries(Object.entries(r.cc).map(([k, pts]) => [k, cutLane(pts, x0, x1)])),
   };
   if (opts.written && r.marks) {
     piece.marks = r.marks

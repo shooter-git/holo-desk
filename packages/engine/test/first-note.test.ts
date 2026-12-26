@@ -14,6 +14,7 @@ import {
   EV_ON,
   type HostedBridge,
   type HostedEvents,
+  type Rendered,
   type RenderSource,
   renderSession,
 } from '../src/index.ts';
@@ -72,12 +73,14 @@ function studio(
     notes = steps,
     fx = '',
     set = {} as Record<string, number>,
+    meter = undefined as Project['meter'] | undefined,
     cc = {} as Region['cc'],
     then = [] as Project['tempo'],
   } = {},
 ) {
   const p = newProject('First note');
   p.tempo = [{ tick: 0, bpm }, ...then];
+  if (meter) p.meter = meter;
   p.buses = [];
   p.master.inserts = [];
   const t = newTrack('Lead', {
@@ -209,23 +212,31 @@ describe('the note where the song is put', () => {
       }
   });
 
-  it('leaves a controller’s place on the cycle’s end in the cycle', () => {
-    for (const bpm of TEMPOS.filter((x) => ((8 * 60 * 48000) / x) % 1 > 0.5)) {
-      const s = studio(bpm, {
-        notes: [],
-        cc: {
-          '1': [
-            [PPQ * 5, 99],
-            [PPQ * 8, 0],
-          ],
-        },
-      });
-      s.cycle(4, 8);
-      s.play(4);
-      s.run((s.exact(8) - s.exact(4)) * 1.1);
-      const wheel = s.bridge.heard.filter(([, kind, cc]) => kind === EV_CC && cc === 1);
-      expect(wheel.length, `at ${bpm}`).toBe(2);
-    }
+  it('is all that’s left out there with it: another part’s controllers, but not a pedal coming up', () => {
+    // (what's written from the cycle's end on is heard in no pass, at any tempo; else it would be in the next)
+    for (const lead of [0, 2560])
+      for (const bpm of TEMPOS) {
+        const s = studio(bpm, {
+          lead,
+          notes: [],
+          cc: {
+            '11': [
+              [PPQ * 5, 99],
+              [PPQ * 8, 20],
+            ],
+          },
+        });
+        const swells = () => s.bridge.heard.filter(([, kind, cc]) => kind === EV_CC && cc === 11).length;
+        s.cycle(4, 8);
+        s.play(4);
+        s.run((s.exact(8) - s.exact(4)) * 1.1);
+        expect(swells(), `in a cycle at ${bpm}, ${lead} ahead`).toBe(1);
+        s.stop();
+        s.cycle(4, 8, false);
+        s.play(7);
+        s.run(s.exact(8.2) - s.exact(7));
+        expect(swells(), `straight on at ${bpm}, ${lead} ahead`).toBe(1);
+      }
   });
 
   it('is at its own frame while the song plays on, as it always was', () => {
@@ -361,12 +372,20 @@ describe('what plays along with the song', () => {
         }
   });
 
-  it('is struck once at the cycle’s end where the song slows down just before it', () => {
+  it('is struck once at the cycle’s end where the tempo changes just before it, or on it', () => {
     for (const fx of ['arpeggiator', 'drummer'])
-      for (const back of [1, 2, 4])
+      for (const [back, change, sr] of [
+        [1, 0.8, 48000],
+        [2, 0.8, 48000],
+        [4, 0.8, 44100],
+        [0, 1.25, 44100],
+        [0, 1.25, 48000],
+        [1, 1.5, 44100],
+      ] as const)
         for (let bpm = 70; bpm < 180; bpm += 3) {
-          const then = [{ tick: 8 * PPQ - back, bpm: Math.round(bpm * 0.8) }];
-          const s = studio(bpm, { notes: [], fx, then, set: fx === 'drummer' ? { fills: 0, complexity: 0 } : {} });
+          const then = [{ tick: 8 * PPQ - back, bpm: Math.round(bpm * change) }];
+          const set = fx === 'drummer' ? { fills: 0, complexity: 0 } : undefined;
+          const s = studio(bpm, { sr, notes: [], fx, then, ...(set ? { set } : {}) });
           if (fx === 'arpeggiator') hold(s);
           s.cycle(4, 8);
           // a block ends right on the cycle's end
@@ -376,9 +395,98 @@ describe('what plays along with the song', () => {
           const near = on(s).filter(([frame, , key]) => Math.abs(frame - turn) < 60 && key !== 42 && key !== 44);
           expect(
             near.map(([frame]) => frame - turn),
-            `${fx} at ${bpm}, ${back} ticks`,
+            `${fx} at ${bpm}, ${sr} Hz, ${back} ticks, ${change}`,
           ).toEqual([0]);
         }
+  });
+
+  it('has every hit of the drummer’s once in bars of any meter', () => {
+    const meters: Project['meter'][] = [
+      [{ tick: 0, num: 3, den: 4 }],
+      [{ tick: 0, num: 6, den: 8 }],
+      [{ tick: 0, num: 7, den: 8 }],
+      [
+        { tick: 0, num: 4, den: 4 },
+        { tick: PPQ * 8, num: 3, den: 4 },
+      ],
+    ];
+    const hits = (bpm: number, meter: Project['meter'], genre: number) => {
+      const s = studio(bpm, { notes: [], fx: 'drummer', set: { fills: 0, genre }, meter });
+      s.play(0);
+      const from = s.bridge.at;
+      s.run(s.frame(23.9));
+      return on(s).map(([frame, , key]) => `${Math.round(((frame - from) * bpm * 12) / (60 * 48000))} ${key}`);
+    };
+    // (at 123 no step is on a block's edge; at these, many are)
+    for (const meter of meters)
+      for (const genre of [0, 9])
+        for (const bpm of [90, 120, 125, 180])
+          expect(
+            hits(bpm, meter, genre),
+            `${meter.length} ${meter[0]?.num}/${meter[0]?.den}, ${genre} at ${bpm}`,
+          ).toEqual(hits(123, meter, genre));
+  });
+
+  it('is there for a drummer whose track had come to rest', () => {
+    const p = newProject('Rested');
+    p.buses = [];
+    p.master.inserts = [];
+    const t = newTrack('Kit', { type: 'synth', preset: 'Drum Synth' });
+    t.channel.sends = [];
+    t.midiFx = [newPlugin('drummer')];
+    p.tracks = [t];
+    const segments = compileTempo(p, 48000);
+    const core = new EngineCore(48000, () => {});
+    core.rest = true;
+    core.receive({ type: 'init', ring: null, meters: null, transport: null });
+    core.receive({ type: 'tempo', segments, ppq: PPQ, ...meterTicks(p) });
+    core.receive({ type: 'graph', graph: compileGraph(p, () => 1, segments) });
+    const l = new Float32Array(BLOCK);
+    let at = 0;
+    const loudest = (frames: number) => {
+      let most = 0;
+      for (let k = 0; k < frames / BLOCK; k++, at += BLOCK) {
+        core.process(l, l, undefined, at);
+        for (const x of l) most = Math.max(most, Math.abs(x));
+      }
+      return most;
+    };
+    expect(loudest(48000 * 6)).toBe(0);
+    core.receive({ type: 'play', frame: 0, record: false, countIn: 0 });
+    expect(loudest(48000)).toBeGreaterThan(0.1);
+    core.receive({ type: 'stop' });
+    loudest(48000);
+    // (and after a count-in as long)
+    core.receive({ type: 'play', frame: 0, record: false, countIn: 48000 * 6 });
+    loudest(48000 * 6);
+    expect(loudest(48000)).toBeGreaterThan(0.1);
+  });
+
+  it('ends a note of an arpeggio played in a count-in', () => {
+    const s = studio(120, { notes: [], fx: 'arpeggiator' });
+    s.core.receive({ type: 'play', frame: 0, record: false, countIn: 96000 });
+    s.run(30000);
+    s.core.receive({ type: 'live', events: [0x90, 60, 100, 1] });
+    s.run(6400);
+    const struck = on(s).length;
+    s.core.receive({ type: 'live', events: [0x80, 60, 0, 1] });
+    s.run(6000);
+    expect(struck).toBe(1);
+    expect(s.bridge.heard.filter(([, kind, key]) => kind === EV_OFF && key === 60).length).toBe(1);
+  });
+
+  it('is as long as the groove has it with any Swing', () => {
+    for (const swing of [21, 22, 25]) {
+      const s = studio(120, { notes: [], fx: 'drummer', set: { fills: 0, complexity: 100, swing } });
+      s.play(0);
+      s.run(48000 * 4);
+      const { heard } = s.bridge;
+      for (const [i, [frame, kind, key]] of heard.entries()) {
+        if (kind !== EV_ON || frame > 48000 * 3) continue;
+        const end = heard.find((e, j) => j > i && e[1] === EV_OFF && e[2] === key)?.[0] as number;
+        expect(end - frame, `${key} at ${frame}, Swing ${swing}`).toBeGreaterThan(1000);
+      }
+    }
   });
 
   it('crashes out of a fill into the cycle’s next pass, wherever the blocks fall', () => {
@@ -573,6 +681,14 @@ describe('a Performance part around a cycle', () => {
           s.core.receive({ type: 'locate', frame: s.frame(1) });
         },
       ],
+      [
+        'off, then the part again',
+        (s) => {
+          s.cycle(4, 8, false);
+          s.run(BLOCK);
+          s.core.receive({ type: 'plans', num: 1, plans: s.plans });
+        },
+      ],
     ];
     for (const notes of [[low(4, 0.5)], [low(8, 0.5)]])
       for (const early of [1500, 500, 200])
@@ -586,6 +702,21 @@ describe('a Performance part around a cycle', () => {
           s.run(SR / 4);
           expect(jolt(s.out), `${name}, ${early} before the end`).toBeLessThan(0.02);
         }
+  });
+
+  it('fades out when the playhead is put on the cycle’s end as it plays', () => {
+    const s = part(120, 0, [low(6, 1.5)]);
+    s.core.transportFades = true;
+    s.cycle(4, 8);
+    s.play(s.frame(6));
+    s.run(9600);
+    const from = s.out.length;
+    s.core.receive({ type: 'locate', frame: s.frame(8) });
+    s.run(4800);
+    const x = s.out.slice(from - 1);
+    expect(Math.abs(x[0] as number)).toBeGreaterThan(0.05);
+    for (let i = 1; i < x.length; i++) expect(Math.abs((x[i] as number) - (x[i - 1] as number))).toBeLessThan(0.01);
+    expect(Math.abs(x[2400] as number)).toBeLessThan(0.001);
   });
 
   it('leaves out the note on the end of a cycle shorter than its attack', () => {
@@ -694,6 +825,14 @@ describe('the edges of a render', () => {
     for (let i = Math.round(from); i < to; i++) most = Math.max(most, Math.abs(x[i] as number));
     return most;
   };
+  /** How far apart two renders are at the most (Infinity: not as long). */
+  const apart = (a: Rendered, b: Rendered) => {
+    const [x, y] = [a.channels[0] as Float32Array, b.channels[0] as Float32Array];
+    if (x.length !== y.length) return Number.POSITIVE_INFINITY;
+    let most = 0;
+    for (let i = 0; i < x.length; i++) most = Math.max(most, Math.abs((x[i] as number) - (y[i] as number)));
+    return most;
+  };
   /** Tempos whose beat 7 is nearer the frame after it than the one before. */
   const up = TEMPOS.filter((bpm) => ((7 * 60 * SR) / bpm) % 1 > 0.5).slice(0, 3);
 
@@ -752,12 +891,9 @@ describe('the edges of a render', () => {
         renderSession(glass(notes, line), source, { sampleRate: SR, tail: 2, from: 4 * PPQ, to: 8 * PPQ });
       const more = await stretch([...mine, beat(8, 1, 72), beat(9, 1, 76)]);
       const alone = await stretch(mine);
-      const [x, y] = [more.channels[0] as Float32Array, alone.channels[0] as Float32Array];
       // (a phrase's breath is drawn for its whole length: the same line, a hair apart)
-      let off = 0;
-      for (let i = 0; i < x.length; i++) off = Math.max(off, Math.abs((x[i] as number) - (y[i] as number)));
-      expect(off, `a stretch, ${line ? 'a line' : 'notes'}`).toBeLessThan(line ? 0.02 : 1e-9);
-      expect(peak(y, 0, SR)).toBeGreaterThan(0.02);
+      expect(apart(more, alone), `a stretch, ${line ? 'a line' : 'notes'}`).toBeLessThan(line ? 0.02 : 1e-9);
+      expect(peak(alone.channels[0] as Float32Array, 0, SR)).toBeGreaterThan(0.02);
       // the notes outside a loop, away from its own
       const loop = { start: 4 * PPQ, end: 8 * PPQ, tail: 0 };
       const around = await renderSession(glass([beat(1, 0.5, 72), beat(12.5, 0.5, 76)], line, loop), source, {
@@ -765,6 +901,61 @@ describe('the edges of a render', () => {
       });
       expect(peak(around.channels[0] as Float32Array, 0, 2 * SR), `a loop, ${line ? 'a line' : 'notes'}`).toBe(0);
     }
+  });
+
+  it('has nothing in a loop of the part after it: its swell, its bend, its pedal', async () => {
+    const after: Region['cc'] = { 11: [[0, 20]], 7: [[0, 20]], pb: [[0, -8192]], 64: [[0, 127]] };
+    for (const bpm of [120, 97]) {
+      const render = (cc: Region['cc']) => {
+        const p = song(
+          bpm,
+          [0, 1, 2, 3].map((n) => beat(n)),
+          { start: 0, end: 4 * PPQ, tail: 0 },
+        );
+        const t = p.tracks[0] as Project['tracks'][0];
+        t.regions = [
+          { ...(t.regions[0] as Region), length: 4 * PPQ },
+          { ...newRegion(4 * PPQ, 4 * PPQ), notes: [beat(1)], cc },
+        ];
+        return renderSession(p, source, { sampleRate: SR });
+      };
+      expect(apart(await render(after), await render({})), `at ${bpm}`).toBe(0);
+    }
+  });
+
+  it('has the notes of a part performed at an older tempo, however far off they play', async () => {
+    // (made at 100 bpm, now at 125: they keep the seconds they were played at, so the last are past the end)
+    const render = (count: number) => {
+      const p = song(125, []);
+      const t = p.tracks[0] as Project['tracks'][0];
+      t.instrument = { type: 'glass' };
+      const notes = Array.from({ length: count }, (_, i) => ({
+        ...beat(i, 0.5, 60 + i),
+        x: { perf: { t: i * 0.6, d: 0.3, v: 0.8, tick: i * PPQ, len: PPQ / 2, vel: 100 } },
+      }));
+      t.regions = [{ ...newRegion(0, PPQ * 8), notes }];
+      return renderSession(p, source, { sampleRate: SR, tail: 1 });
+    };
+    expect(apart(await render(8), await render(7))).toBeGreaterThan(0.02);
+  });
+
+  it('is the whole song when it’s asked for by its written end, the last bars’ repeat with it', async () => {
+    const p = song(
+      120,
+      [0, 1, 2, 3, 4, 5, 6, 7].map((n) => beat(n)),
+    );
+    for (const r of p.tracks[0]?.regions ?? []) r.length = 8 * PPQ;
+    p.form = [
+      { tick: 4 * PPQ, k: 'start' },
+      { tick: 8 * PPQ, k: 'end' },
+    ];
+    const whole = await renderSession(p, source, { sampleRate: SR, tail: 1 });
+    const asked = await renderSession(p, source, { sampleRate: SR, tail: 1, from: 0, to: 8 * PPQ });
+    expect(whole.channels[0]?.length).toBe(7 * SR);
+    expect(apart(asked, whole)).toBe(0);
+    // (a stretch is what's asked for, as before)
+    const stretch = await renderSession(p, source, { sampleRate: SR, tail: 1, from: 4 * PPQ, to: 8 * PPQ });
+    expect(stretch.channels[0]?.length).toBe(3 * SR);
   });
 
   it('lets a loop’s pedal up on its end', async () => {

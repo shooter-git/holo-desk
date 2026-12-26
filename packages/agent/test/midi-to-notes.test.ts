@@ -126,6 +126,27 @@ describe('a MIDI effect turned into notes', () => {
     expect(a.some((n) => n.p === 36)).toBe(true);
   });
 
+  it('has what starts right on the span, and nothing of what comes after it, at every tempo', () => {
+    for (let bpm = 60; bpm <= 180; bpm += 1) {
+      for (const [type, params] of [
+        ['arpeggiator', {}],
+        ['chord', {}],
+        ['repeat', { count: 0 }],
+      ] as const) {
+        const { project, track, plugin } = song(type);
+        project.tempo = [{ tick: 0, bpm }];
+        plugin.params = params;
+        for (const r of track.regions) r.notes = [{ t: BAR, d: 2 * BAR, p: 60, v: 100 }];
+        const notes = effectNotes(project, track, plugin, BAR, 2 * BAR);
+        expect(notes[0]?.t, `${type} at ${bpm}`).toBe(BAR);
+        expect(
+          notes.filter((n) => n.t >= 2 * BAR - 2),
+          `${type} at ${bpm}`,
+        ).toEqual([]);
+      }
+    }
+  });
+
   it('refuses an effect after another playing one, or a bypassed one', () => {
     const { track } = song('arpeggiator');
     const before = { ...newPlugin('scale'), id: 'fx_scale' };

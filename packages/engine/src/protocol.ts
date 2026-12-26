@@ -79,6 +79,16 @@ export const EV_CC = 2;
 export const EV_BEND = 3;
 export const EV_PRESSURE = 4;
 
+/**
+ * Whether an event right on a cycle's end is still the pass's own: a note's end, a pedal coming up, the pitch
+ * bend back at rest. Anything else there (a note, another controller's value, a pedal going down) is for what
+ * comes after, and would be heard in the next pass.
+ */
+export function endsPass(kind: number, a: number, b: number): boolean {
+  if (kind === EV_CC) return (a === 64 || a === 66 || a === 67) && b < 64;
+  return kind === EV_OFF || (kind === EV_BEND && a === 0);
+}
+
 export type InstrumentSpec =
   /** `params`: its knobs (each microphone's level in dB, tune, decay), taken as it plays. */
   | { kind: 'sampler'; key: string; params?: Record<string, number> }

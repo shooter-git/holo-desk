@@ -105,8 +105,8 @@ export interface PerfNote {
   t: number;
   /** Where it's written (seconds), when it's played a little off it (at t). */
   on?: number;
-  /** Where the note it's a later bow of is written (seconds). */
-  bowOf?: number;
+  /** Where it's written (seconds), however far off it's played; a later bow of a long note: that note's. */
+  written?: number;
   d: number;
   p: number;
   v: number;
@@ -167,8 +167,11 @@ export interface NotePlan {
    * cycle's start is in it, however early its first sample.
    */
   on?: number;
-  /** The frame the note it's a later bow of is written on: it belongs with that one (partWithin). */
-  bowOf?: number;
+  /**
+   * The frame its note is written on, however far off it's played, and wherever this bow of it begins: a
+   * render has it with that note (partWithin).
+   */
+  written?: number;
   /**
    * The instrument whose sample it plays ("pack/name"), where that isn't the part's own: a note on
    * one of the track's articulations.
@@ -299,7 +302,8 @@ function rebow(notes: PerfNote[], limit: number): PerfNote[] {
       }
       out.push({
         t: n.t + i * seg,
-        ...(i > 0 ? { bowOf: n.on ?? n.t } : n.on === undefined ? {} : { on: n.on }),
+        ...(i === 0 && n.on !== undefined ? { on: n.on } : {}),
+        written: n.written ?? n.on ?? n.t,
         d: seg + (i < k - 1 ? REBOW_OVERLAP : 0),
         p: n.p,
         v: Math.min(1, Math.max(0.02, n.v * (i ? 0.94 : 1))),
@@ -440,7 +444,7 @@ export function planPart(
       const startS = nt.t + dt - (leg !== null ? 0 : ((x.xf_pre as number | undefined) ?? 0)) - plan.at / sr;
       plan.at = roundHalfEven(startS * sr);
       plan.on = Math.round((nt.on ?? nt.t) * sr);
-      if (nt.bowOf !== undefined) plan.bowOf = Math.round(nt.bowOf * sr);
+      plan.written = Math.round((nt.written ?? nt.on ?? nt.t) * sr);
       if (firstCuts && !plan.copy) plan.cut = firstCuts[cutKey(plan.cut)] ?? plan.cut;
       plans.push(plan);
       prev = nt;

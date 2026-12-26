@@ -112,8 +112,10 @@ export function effectNotes(project: Project, track: Track, plugin: Plugin, from
     playing: () => true,
     // (from the nearest whole frame to where the span starts, up to the one where it ends)
     landed: () => pos === f0,
+    ends: (n) => f1 <= pos + n,
     stops: () => f1 - pos,
-    beatIn: (n) => (segAt(pos) === segAt(pos + n) ? null : frameToTick(segments, pos + n) / PPQ),
+    bends: (n) => segAt(pos) !== segAt(pos + n),
+    beatIn: (n) => frameToTick(segments, pos + n) / PPQ,
     frameOf: (beat) => tickToFrame(segments, beat * PPQ) - pos,
     barAt: () => clockAt(project, meters, frameToTick(segments, pos)).bar,
     barBeats: () => clockAt(project, meters, frameToTick(segments, pos)).barBeats,
@@ -133,23 +135,28 @@ export function effectNotes(project: Project, track: Track, plugin: Plugin, from
     const on = list?.shift();
     if (!on) return;
     const t = tickOf(on.at);
+    // (one right on the span's end is what comes after it)
+    if (t >= to) return;
     out.push({ t, d: Math.max(1, tickOf(frame) - t), p: key, v: Math.max(1, Math.min(127, Math.round(on.v))) });
   };
   let e = 0;
-  while (e < events.length && (events[e] as number) < f0) e += 5;
+  // (a note right on the span's start is at a fraction of a frame, up to half of one before it)
+  while (e < events.length && (events[e] as number) < f0 - 0.50001) e += 5;
   for (pos = f0; pos < f1; pos += BLOCK) {
     const n = Math.min(BLOCK, f1 - pos);
     input.clear();
     output.clear();
-    while (e < events.length && (events[e] as number) < pos + n) {
+    for (; e < events.length && (events[e] as number) < pos + n; e += 5) {
+      const frame = events[e] as number;
+      // (the end of one from before it ends nothing here)
+      if (frame < f0 && events[e + 1] === EV_OFF) continue;
       input.push(
-        Math.floor((events[e] as number) - pos),
+        Math.max(0, Math.floor(frame - pos)),
         events[e + 1] as number,
         events[e + 2] as number,
         events[e + 3] as number,
         events[e + 4] as number,
       );
-      e += 5;
     }
     fx.process(input, output, n, true);
     for (let i = 0; i < output.count; i++) {

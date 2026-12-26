@@ -9,12 +9,14 @@ import {
   cleanPad,
   type KitPad,
   type KitPadSettings,
+  type PlayMap,
   type Project,
   performed,
   playedAt,
   playedEnd,
   playedTimes,
   playMap,
+  projectEnd,
   type SampleInstrument,
   type SampleMic,
   thawed,
@@ -62,10 +64,10 @@ import { playedKeys, playedZones } from './played.ts';
 import { readPartials } from './prism-sources.ts';
 import {
   type AheadSpec,
-  EV_CC,
   EV_OFF,
   EV_ON,
   EVENT_SIZE,
+  endsPass,
   type GraphSpec,
   type SampleFrames,
   type SamplerSpec,
@@ -654,9 +656,12 @@ export async function renderSession(given: Project, source: RenderSource, opts: 
     : opts.to === undefined
       ? // (where the music ends: a frozen track's render runs on past it, its tail)
         playedEnd(written)
-      : reached.length
-        ? Math.min(...reached)
-        : from + Math.max(0, opts.to - (opts.from ?? 0));
+      : map && from === 0 && opts.to >= projectEnd(given)
+        ? // (the whole song asked for by its written end: its repeats are of it too, also at the end)
+          lastPlayed(map, opts.to)
+        : reached.length
+          ? Math.min(...reached)
+          : from + Math.max(0, opts.to - (opts.from ?? 0));
   const start = Math.round(tickToFrame(segments, from));
   const stop = Math.round(tickToFrame(segments, to));
   const turn = stop - start;
@@ -938,15 +943,19 @@ export async function renderSession(given: Project, source: RenderSource, opts: 
   return { sampleRate: sr, channels, errors, ...(taps ? { taps } : {}) };
 }
 
-/** The controllers that are pedals, down or up: sustain, sostenuto, soft. */
-const PEDALS: ReadonlySet<number> = new Set([64, 66, 67]);
+/** Where the song, as played, last plays anything before a written tick. */
+function lastPlayed(map: PlayMap, tick: number): number {
+  let end = 0;
+  for (const p of map) if (p.from < tick) end = Math.max(end, p.at + Math.min(p.to, tick) - p.from);
+  return end;
+}
 
 /**
  * A loop's notes as the loop plays them forever: a note still sounding at the end goes on into the
  * start, and stops there where it would have (its end comes around again; the loop is a whole number of
  * frames, so by that place alone it could come just after the same key's next note, and end that one). A
- * controller's place right on the end is the loop's own, so a pedal comes up there; one put down there is
- * down for what comes after.
+ * pedal comes up right on the end too, as it does going around live; another controller there is for what
+ * comes after the loop (endsPass).
  */
 function wrapNotes(events: number[], start: number, stop: number): Float64Array {
   const turn = stop - start;
@@ -964,9 +973,7 @@ function wrapNotes(events: number[], start: number, stop: number): Float64Array 
   for (let i = 0; i < events.length; i += EVENT_SIZE) {
     const kind = events[i + 1] as number;
     if (kind !== EV_ON && kind !== EV_OFF && Math.round(events[i] as number) === stop) {
-      const down = kind === EV_CC && PEDALS.has(events[i + 2] as number) && (events[i + 3] as number) >= 64;
-      if (down) events[i] = stop + 1;
-      else if ((events[i] as number) >= stop) events[i] = stop - 0.001;
+      events[i] = endsPass(kind, events[i + 2] as number, events[i + 3] as number) ? stop - 0.001 : stop + 1;
       moved = true;
     }
     if (kind !== EV_ON) continue;

@@ -984,8 +984,8 @@ function wrapNotes(events: number[], start: number, stop: number): Float64Array 
   for (let i = 0; i < events.length; i += EVENT_SIZE) {
     const kind = events[i + 1] as number;
     if (kind !== EV_ON && kind !== EV_OFF && Math.round(events[i] as number) === stop) {
-      const [a, b, art] = [events[i + 2] as number, events[i + 3] as number, events[i + 4] as number];
-      events[i] = endsPass(kind, a, b, art, (events[i] as number) < stop) ? stop - 0.001 : stop + 1;
+      const own = endsPass(kind, events[i + 2] as number, events[i + 3] as number, (events[i] as number) < stop);
+      events[i] = own ? stop - 0.001 : stop + 1;
       moved = true;
     }
     if (kind !== EV_ON) continue;

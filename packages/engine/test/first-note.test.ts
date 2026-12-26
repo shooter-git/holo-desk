@@ -258,63 +258,25 @@ describe('the note where the song is put', () => {
       }
   });
 
-  it('is left out there with what the next part starts with: its level', () => {
-    // (heard in no pass, at any tempo; else it would be in the next)
+  it('has every pass at the level it had there, over the last bars of a passage that’s repeated', () => {
+    // (played, the passage is a part of its own each time: the first has the next section's level right on its
+    // end, where the second starts with the passage's own)
     for (const lead of [0, 2560])
       for (const bpm of lead ? FEW : TEMPOS) {
+        const cc = (...points: [number, number][]) => ({ 11: points });
         const s = studio(bpm, {
           lead,
           notes: [],
           length: 8,
-          cc: { '11': [[PPQ * 5, 99]] },
-          more: [{ ...newRegion(PPQ * 8, PPQ * 8), notes: [], cc: { '11': [[0, 20]] } }],
-        });
-        const swells = () => s.bridge.heard.filter(([, kind, cc]) => kind === EV_CC && cc === 11).length;
-        s.cycle(4, 8);
-        s.play(4);
-        s.run((s.exact(8) - s.exact(4)) * 1.1);
-        expect(swells(), `in a cycle at ${bpm}, ${lead} ahead`).toBe(1);
-        s.stop();
-        s.cycle(4, 8, false);
-        s.play(7);
-        s.run(s.exact(8.2) - s.exact(7));
-        expect(swells(), `straight on at ${bpm}, ${lead} ahead`).toBe(1);
-      }
-  });
-
-  it('leaves the next pass a soft pedal that comes up right on the cycle’s end', () => {
-    for (const lead of [0, 2560])
-      for (const bpm of lead ? FEW : TEMPOS) {
-        const s = studio(bpm, {
-          lead,
-          notes: [],
-          length: 8,
-          cc: {
-            67: [
-              [PPQ * 5, 127],
-              [PPQ * 8, 0],
-            ],
-          },
+          cc: cc([0, 40], [PPQ * 8, 110]),
+          more: [{ ...newRegion(PPQ * 8, PPQ * 8), notes: [], cc: cc([0, 40]) }],
         });
         s.cycle(4, 8);
-        s.play(4);
-        s.run((s.exact(8) - s.exact(4)) * 1.1);
-        const last = (cc: number) => s.bridge.heard.filter(([, kind, key]) => kind === EV_CC && key === cc).at(-1)?.[3];
-        expect(last(67), `at ${bpm}, ${lead} ahead`).toBe(0);
+        s.play(0);
+        s.run((s.exact(8) - s.exact(0)) * 1.2);
+        const level = s.bridge.heard.filter(([, kind, key]) => kind === EV_CC && key === 11).at(-1)?.[3];
+        expect(level, `at ${bpm}, ${lead} ahead`).toBe(40);
       }
-  });
-
-  it('isn’t given what came next in a part that was cut there', () => {
-    // (its right edge dragged in to beat 8: the swell to 20 there, and what's after it, are still its own)
-    const s = studio(120, {
-      notes: [{ t: 9 * PPQ, d: PPQ, p: 60, v: 100 }],
-      length: 8,
-      cc: { 11: [[PPQ * 8, 20]] },
-    });
-    s.cycle(4, 8);
-    s.play(4);
-    s.run((s.exact(8) - s.exact(4)) * 1.5);
-    expect(s.bridge.heard.filter(([, kind, key]) => kind === EV_CC && key === 11)).toEqual([]);
   });
 
   it('is at its own frame while the song plays on, as it always was', () => {
@@ -1463,26 +1425,6 @@ describe('the edges of a render', () => {
         sampleRate: SR,
       });
       expect(peak(around.channels[0] as Float32Array, 0, 2 * SR), `a loop, ${line ? 'a line' : 'notes'}`).toBe(0);
-    }
-  });
-
-  it('has nothing in a loop of the part after it: its swell, its bend, its pedal', async () => {
-    const after: Region['cc'] = { 11: [[0, 20]], 7: [[0, 20]], pb: [[0, -8192]], 64: [[0, 127]] };
-    for (const bpm of [120, 97]) {
-      const render = (cc: Region['cc']) => {
-        const p = song(
-          bpm,
-          [0, 1, 2, 3].map((n) => beat(n)),
-          { start: 0, end: 4 * PPQ, tail: 0 },
-        );
-        const t = p.tracks[0] as Project['tracks'][0];
-        t.regions = [
-          { ...(t.regions[0] as Region), length: 4 * PPQ },
-          { ...newRegion(4 * PPQ, 4 * PPQ), notes: [beat(1)], cc },
-        ];
-        return renderSession(p, source, { sampleRate: SR });
-      };
-      expect(apart(await render(after), await render({})), `at ${bpm}`).toBe(0);
     }
   });
 

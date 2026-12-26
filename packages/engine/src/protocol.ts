@@ -79,20 +79,17 @@ export const EV_CC = 2;
 export const EV_BEND = 3;
 export const EV_PRESSURE = 4;
 
-/** On a controller's event, where a note has its articulation: right on its region's start (compileTrack). */
-export const PART_START = 1;
-
 /**
- * Whether an event right on a cycle's end, but for the rounding, is still the pass's own: a note's end, a pedal
- * coming up, the pitch bend back at rest. A note there, a pedal going down and what the next part starts with are
- * for what comes after, and would be heard in the next pass. Any other controller's value can be either (a swell
- * back at full, or the next section's level), and is the pass's where its frame is `before` the end.
+ * Whether an event right on a cycle's end, but for the rounding, is still the pass's own: a note's end, the
+ * sustain pedal coming up, the pitch bend back at rest. A note there is the next pass's. Any other controller's
+ * value can be what the music before the end comes to (a swell back at full) or what the music after it starts
+ * with, and nothing says which: it's the pass's where its frame is `before` the end.
  */
-export function endsPass(kind: number, a: number, b: number, art: number, before: boolean): boolean {
+export function endsPass(kind: number, a: number, b: number, before: boolean): boolean {
   if (kind === EV_ON || kind === EV_OFF) return kind === EV_OFF;
-  if (kind === EV_BEND) return a === 0;
-  if (kind === EV_CC && (a === 64 || a === 66 || a === 67)) return b < 64;
-  return before && art !== PART_START;
+  if (kind === EV_BEND && a === 0) return true;
+  if (kind === EV_CC && a === 64 && b < 64) return true;
+  return before;
 }
 
 export type InstrumentSpec =

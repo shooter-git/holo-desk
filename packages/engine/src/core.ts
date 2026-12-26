@@ -2733,7 +2733,7 @@ export class EngineCore implements Host {
       const a = ev[i + 2] as number;
       const b = ev[i + 3] as number;
       const art = ev[i + 4] as number;
-      if (frame >= last && !endsPass(kind, a, b, art, frame < to)) {
+      if (frame >= last && !endsPass(kind, a, b, frame < to)) {
         if (left < 0) left = t.cursor;
         t.cursor++;
         continue;

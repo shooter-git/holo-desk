@@ -92,14 +92,15 @@ export function compileTrack(track: Track, segments: readonly TempoSegment[]): F
   for (const region of track.regions) {
     if (region.muted) continue;
     const end = region.start + region.length;
-    // (what's right on the end of a region that was longer is what came next there, not what it ends on)
     let cut: boolean | undefined;
     const isCut = () => {
-      cut ??=
-        region.notes.some((n) => n.t >= region.length) ||
-        Object.values(region.cc).some((points) => points.some(([t]) => t > region.length));
+      cut ??= region.notes.some((n) => n.t >= region.length);
       return cut;
     };
+    // (what's right on the end of a region that was longer is what came next there, not what it ends on: there's
+    // more of the lane past it, or it's the lane's first with notes past it)
+    const endsOn = (points: readonly (readonly [number, number])[]) =>
+      !points.some(([t]) => t > region.length) && (points.some(([t]) => t < region.length) || !isCut());
     for (const n of region.notes) {
       const on = region.start + n.t;
       if (on >= end) continue;
@@ -113,14 +114,18 @@ export function compileTrack(track: Track, segments: readonly TempoSegment[]): F
       for (const [t, v] of points) {
         if (t < 0 || t > region.length) continue;
         const frame = tickToFrame(segments, region.start + t);
-        const own = t === region.length && !isCut() ? OWN_END : 0;
+        const own = t === region.length && endsOn(points) ? OWN_END : 0;
         if (lane === 'pb') rows.push([frame, EV_BEND, v, 0, own]);
         else if (lane === 'at') rows.push([frame, EV_PRESSURE, v, 0, own]);
         else rows.push([frame, EV_CC, Number(lane), v, own]);
       }
     }
   }
-  rows.sort((a, b) => (a[0] as number) - (b[0] as number) || (a[1] as number) - (b[1] as number));
+  // (what a region ends on is before what the next one starts with, whichever was drawn first)
+  const ending = (r: number[]) => ((r[1] as number) >= EV_CC ? (r[4] as number) : 0);
+  rows.sort(
+    (a, b) => (a[0] as number) - (b[0] as number) || (a[1] as number) - (b[1] as number) || ending(b) - ending(a),
+  );
   const out = new Float64Array(rows.length * EVENT_SIZE);
   for (let i = 0; i < rows.length; i++) out.set(rows[i] as number[], i * EVENT_SIZE);
   return out;

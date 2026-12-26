@@ -148,8 +148,8 @@ export interface MidiEffect {
    * come. It plays on over them until the keys down on the track then are up (without it: reset).
    */
   strand?(): void;
-  /** They are: of the keys it had down then, those still down are let go. Whether that may leave a note ringing. */
-  letGo?(): boolean;
+  /** They are: of the keys it had down then, those still down are let go. */
+  letGo?(): void;
   /** Still making notes with nothing coming in (an arpeggio over held or latched keys). */
   busy?(): boolean;
 }
@@ -332,6 +332,8 @@ class Arpeggiator implements MidiEffect {
   /** The notes the arpeggio runs over, worked out again when the keys or the settings change. */
   private notes: { key: number; vel: number }[] = [];
   private stale = true;
+  /** How often each key has been struck and not let go (the song and a hand can be on one), and all of them together. */
+  private readonly presses = new Map<number, number>();
   private physical = 0;
   private step = 0;
   private dir = 1;
@@ -391,9 +393,12 @@ class Arpeggiator implements MidiEffect {
       }
       const key = input.a[i] as number;
       this.stale = true;
-      this.stray.delete(key);
+      const stray = this.stray.delete(key);
       if (kind === EV_ON) {
+        // (its end from before may be lost: struck again, it's down once)
+        if (stray) this.forget(key);
         if (latch && this.physical === 0) this.latched = [];
+        this.presses.set(key, (this.presses.get(key) ?? 0) + 1);
         this.physical++;
         this.held.push({ key, vel: input.b[i] as number });
         if (latch && !this.latched.some((x) => x.key === key)) this.latched.push({ key, vel: input.b[i] as number });
@@ -402,12 +407,12 @@ class Arpeggiator implements MidiEffect {
           this.dir = 1;
         }
       } else {
-        this.physical = Math.max(0, this.physical - 1);
-        // the key let go, out of the held (in place: nothing new to collect)
-        const held = this.held;
-        let kept = 0;
-        for (const x of held) if (x.key !== key) held[kept++] = x;
-        held.length = kept;
+        const presses = this.presses.get(key) ?? 0;
+        if (presses) {
+          this.physical--;
+          this.presses.set(key, presses - 1);
+        }
+        this.drop(key);
       }
     }
     const playing = this.host.playing();
@@ -492,20 +497,31 @@ class Arpeggiator implements MidiEffect {
     }
     if (this.dir === 0) this.dir = 1;
   }
-  strand(): void {
-    for (const x of this.held) this.stray.add(x.key);
+  /** A key let go, out of the held (in place: nothing new to collect). */
+  private drop(key: number): void {
+    const { held } = this;
+    let kept = 0;
+    for (const x of held) if (x.key !== key) held[kept++] = x;
+    held.length = kept;
   }
-  letGo(): boolean {
-    if (this.stray.size) {
-      this.held = this.held.filter((x) => !this.stray.has(x.key));
-      this.physical = this.held.length;
-      this.stray.clear();
-      this.stale = true;
-    }
-    return false;
+  /** A key whose end isn't coming, however often it was struck. */
+  private forget(key: number): void {
+    this.physical -= this.presses.get(key) ?? 0;
+    this.presses.delete(key);
+    this.drop(key);
+  }
+  strand(): void {
+    for (const [key, presses] of this.presses) if (presses) this.stray.add(key);
+  }
+  letGo(): void {
+    if (!this.stray.size) return;
+    for (const key of this.stray) this.forget(key);
+    this.stray.clear();
+    this.stale = true;
   }
   reset(): void {
     this.held = [];
+    this.presses.clear();
     this.stray.clear();
     this.latched = [];
     this.sounding = [];

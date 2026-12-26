@@ -1161,6 +1161,8 @@ interface PartRuntime {
   voices: Sounding[];
   /** The song frame it has played up to: a span that starts elsewhere has jumped (around a cycle). */
   until: number;
+  /** The cycle has changed where the song has only just been put: its place is to be found again before it plays. */
+  again?: boolean;
 }
 
 /** Whether a part had a note of these sounding: due by where it had got to, and not held back. */
@@ -1310,11 +1312,7 @@ class TrackNode extends Strip {
   /** The keys that were down when a MIDI effect came or went are up: so is what the ones after it made of them. */
   strandedGo(): void {
     this.keysAwaited = null;
-    let ringing = false;
-    for (const s of this.midiFx) if (s.fx.letGo?.()) ringing = true;
-    if (!ringing) return;
-    for (const inst of this.instruments) inst?.allNotesOff(false);
-    this.hostedLetGo = this.hosted !== null;
+    for (const s of this.midiFx) s.fx.letGo?.();
   }
 
   protected override instParam(index: number, value: number): void {
@@ -1953,9 +1951,8 @@ export class EngineCore implements Host {
         const anew = this.playing && this.unheard;
         if (moved && !anew) for (const t of this.trackOrder) if (t.part?.begun.length) this.letGoBegun(t.part);
         this.cycleAhead({ on: msg.on, start: msg.start, end: msg.end, wrap: msg.wrap ?? false });
-        if (moved && anew)
-          for (const t of this.trackOrder)
-            if (t.part && this.playsSong(t)) this.seekPart(t.part, Math.max(0, this.pos), true);
+        // (once, before the next block: a new tempo sends each track's events after the cycle, which finds it too)
+        if (moved && anew) for (const t of this.trackOrder) if (t.part) t.part.again = true;
         this.fetchSoon = true;
         break;
       }
@@ -2448,6 +2445,7 @@ export class EngineCore implements Host {
    */
   private seekPart(part: PartRuntime, frame: number, late: boolean, was: PartRuntime | null = part): void {
     const { unheard } = this;
+    part.again = false;
     const before = late && !unheard && was ? { ...was, fading: fadingOf(was.voices) } : null;
     const fading = before?.fading ?? NO_FADES;
     part.voices = fading.filter((f) => f.out);
@@ -2471,8 +2469,13 @@ export class EngineCore implements Host {
         if (before && this.transportFades && wasPlaying(before, e))
           this.joinLate(part, e, frame, e.at, rising ? Math.max(0, rising.length - rising.at) : 0, undefined, true);
       } else if (!unheard) this.joinLate(part, e, frame, e.at, rising?.at, rising?.length);
-      // (one written right here keeps its onset: a fade just long enough not to click)
-      else this.joinLate(part, e, frame, e.at, 0, Math.abs(e.on - frame) <= 1 ? DECLICK : undefined);
+      // (one written right here, or a moment later, keeps its onset: all there by then, over a fade at least just
+      // long enough not to click)
+      else {
+        const ahead = e.on - frame;
+        const near = ahead >= -1 && ahead < this.transportFade;
+        this.joinLate(part, e, frame, e.at, 0, near ? Math.max(DECLICK, Math.round(ahead)) : undefined);
+      }
     }
     // (and what has begun by then for the cycle's next pass; not begun until now, it fades in)
     if (end < Number.POSITIVE_INFINITY)
@@ -2555,10 +2558,15 @@ export class EngineCore implements Host {
     part.begun = [];
   }
   private faded(voice: Sounding, start: number, at: number, out: boolean, length = this.transportFade): Sounding {
-    return new FadedVoice(voice, start, at, length, out, this.fadeL, this.fadeR);
+    // (one still fading in can be let go of: a fade inside another, each with its own scratch)
+    return out
+      ? new FadedVoice(voice, start, at, length, out, this.goneL, this.goneR)
+      : new FadedVoice(voice, start, at, length, out, this.fadeL, this.fadeR);
   }
   private readonly fadeL = new Float32Array(MAX_BLOCK);
   private readonly fadeR = new Float32Array(MAX_BLOCK);
+  private readonly goneL = new Float32Array(MAX_BLOCK);
+  private readonly goneR = new Float32Array(MAX_BLOCK);
 
   /** A planned part over this block: what's sounding plays on; what's due starts at its frame. */
   private playPart(t: TrackNode, part: PartRuntime): void {
@@ -2628,7 +2636,8 @@ export class EngineCore implements Host {
    * `landed`: the song has been put there, so from what is there but for the rounding.
    */
   private seek(t: TrackNode, frame: number, part = true, landed = false): void {
-    if (t.part && part && this.playsSong(t)) this.seekPart(t.part, frame, this.playing);
+    // (in a count-in the song is before its start, and the part waits at it)
+    if (t.part && part && this.playsSong(t)) this.seekPart(t.part, Math.max(0, frame), this.playing);
     if (landed) frame -= NEAREST;
     const ev = t.seq;
     let lo = 0;
@@ -4575,7 +4584,12 @@ export class EngineCore implements Host {
     if (was === ROLE_OWN && t) {
       for (const inst of t.instruments) inst?.allNotesOff(true);
       t.hosted?.allNotesOff();
-      t.forgetHeld();
+      // (its MIDI effects have the song's keys down, whose ends now come elsewhere. A key a hand has down is still theirs)
+      if (s.role === ROLE_TWIN && t.midiFx.length) this.endSeqNotes(t, 0);
+      else {
+        for (const m of t.midiFx) m.fx.reset();
+        t.forgetHeld();
+      }
       if (t.part) t.part.voices = [];
     }
     s.timed = 0;
@@ -5044,6 +5058,9 @@ export class EngineCore implements Host {
       for (const t of this.trackOrder) this.letGoAhead(t);
       this.readCycle = null;
     }
+    if (this.playing && this.unheard)
+      for (const t of this.trackOrder)
+        if (t.part?.again && this.playsSong(t)) this.seekPart(t.part, Math.max(0, this.pos), true);
     if (this.playing && cyc.on && cyc.end > cyc.start && this.pos === cyc.end) {
       // the last block ended right on the cycle's end: around to its start before this one plays (or the
       // song has just been put there: what it played before that is fading out already)

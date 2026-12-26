@@ -219,13 +219,21 @@ export function planTrack(
 /**
  * What of a part's plans is written from one frame of the song to before another: a render's notes (the
  * later bows of a long one with it, wherever they start), and no others. `around`: a loop's, as a cycle
- * plays it live: each bow by where it starts. Both frames are rounded, and a note's own: one apart is the
- * same place.
+ * plays it live: each bow by where it starts, and those of a note written in the loop that is held over its
+ * end, which go on into its start for up to a turn. Both frames are rounded, and a note's own: one apart is
+ * the same place.
  */
 export function partWithin(plans: PartPlans, start: number, end: number, sr: number, around = false): PartPlans {
   const within = (on: number) => on >= start - 1 && on < end - 1;
   if (plans.kind === 'performance')
-    return { ...plans, notes: plans.notes.filter((p) => within((around ? undefined : p.bowOf) ?? p.on ?? p.at)) };
+    return {
+      ...plans,
+      notes: plans.notes.filter((p) => {
+        const on = p.on ?? p.at;
+        if (!around || p.bowOf === undefined) return within(p.bowOf ?? on);
+        return within(on) || (within(p.bowOf) && on < p.bowOf + (end - start) - 1);
+      }),
+    };
   return {
     ...plans,
     glass: plans.glass.filter((p) => within(p.on ?? p.at)),

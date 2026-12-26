@@ -608,6 +608,37 @@ describe('rendering ahead', () => {
     expect(same(split(batches, BLOCKS, 2, owners), reference)).toBe(true);
   }, 60_000);
 
+  it('leaves nothing playing on a track that goes from the audio thread to a worker during a chord', () => {
+    const one = newProject('Moved');
+    one.buses = [];
+    one.master.inserts = [];
+    const t = newTrack('Lead', { type: 'synth', preset: 'Soft Keys' });
+    t.channel.sends = [];
+    t.midiFx = [newPlugin('arpeggiator')];
+    t.regions = [
+      { ...newRegion(0, PPQ * 64), notes: [60, 64, 67].map((key) => ({ t: 0, d: 4 * PPQ, p: key, v: 100 })) },
+    ];
+    one.tracks = [t];
+    const start = setup(one, numbering());
+    const there = new Map<number, ToWorklet[]>([
+      [0, start],
+      [200, [{ type: 'ahead', owners: [-1, 0] }]],
+    ]);
+    // (a hand on a key there goes on: it's played on the audio thread, wherever the song's part is)
+    for (const hand of [false, true]) {
+      const [l] = split(there, 1500, 1, [-1, -1], (k, core) => {
+        if (hand && k === 100) core.receive({ type: 'live', events: [0x90, 76, 100, 1] });
+        if (hand && k === 1250) core.receive({ type: 'live', events: [0x80, 76, 0, 1] });
+      }) as [Float32Array];
+      expect(peak(l, 150 * AHEAD_BLOCK, 700 * AHEAD_BLOCK)).toBeGreaterThan(0.01);
+      // (the chord ends at block 750, and half a second later all is quiet)
+      const after = peak(l, 1000 * AHEAD_BLOCK, 1200 * AHEAD_BLOCK);
+      if (hand) expect(after).toBeGreaterThan(0.01);
+      else expect(after).toBeLessThan(0.001);
+      expect(peak(l, 1450 * AHEAD_BLOCK)).toBeLessThan(0.001);
+    }
+  });
+
   // owners at random: workers wait on each other both ways
   const shuffled = aheadOwners(graph, 3, () => 0.1).map((o, i) => (o < 0 ? o : (i * 7) % 3));
   // (no stop and start again: a start from a stop skips what the workers played of the stop)

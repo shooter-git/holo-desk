@@ -249,6 +249,42 @@ describe('the song as heard', () => {
     ]);
   });
 
+  it('lets go of a pedal, a bend and a swell written right where a pass stops, for the pass after it', () => {
+    // bars 1 and 2 again; each lane moves in bar 2 and is back at rest right on bar 3
+    const first = (cc: Record<string, [number, number][]>) => {
+      const p = song(3, [
+        { tick: 0, k: 'start' },
+        { tick: 2 * B, k: 'end' },
+      ]);
+      const r = p.tracks[0]?.regions[0];
+      if (!r) throw new Error('no region');
+      r.cc = cc;
+      return performed(p).tracks[0]?.regions[0];
+    };
+    const lanes: Record<string, [number, number][]> = {
+      '64': [
+        [B, 127],
+        [2 * B, 0],
+      ],
+      pb: [
+        [B, 4096],
+        [2 * B, 0],
+      ],
+      '11': [
+        [B, 30],
+        [2 * B, 127],
+      ],
+    };
+    expect(first(lanes)?.length).toBe(2 * B);
+    expect(first(lanes)?.cc).toEqual(lanes);
+    // (a pedal going down there is the next bar's)
+    const pedal: [number, number][] = [
+      [B, 0],
+      [2 * B, 127],
+    ];
+    expect(first({ '64': pedal })?.cc).toEqual({ '64': [[B, 0]] });
+  });
+
   it('plays ornaments as notes', () => {
     const trill: Note = { t: 0, d: 2 * PPQ, p: 64, v: 90, n: { a: ['tr'] } };
     const notes = realize([trill], { start: 0, tempo: [{ tick: 0, bpm: 120 }], keys: [] });

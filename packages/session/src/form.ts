@@ -244,14 +244,19 @@ export function writtenSpans(map: PlayMap | null, a: number, b: number): Pass[] 
 
 /**
  * A controller lane's points from `a` to `b` (ticks of the region), moved to start at 0, with the value it had
- * at `a`. One right on `b` is what comes next in the region, unless it's the region's own `end`.
+ * at `a`. One right on `b` is where it was going by then: a pedal coming up, the bend back at rest, a swell
+ * back at full. But the first the region has of a lane is what the music after `b` begins with, and isn't the
+ * piece's (unless `b` is the region's own `end`).
  */
-export function cutLane(points: readonly CCPoint[], a: number, b: number, end: number): CCPoint[] {
+export function cutLane(points: readonly CCPoint[], a: number, b: number, end: number, lane: string): CCPoint[] {
   const out: CCPoint[] = [];
   let held: CCPoint | undefined;
+  const pedal = lane === '64' || lane === '66' || lane === '67';
+  const own = (value: number) =>
+    b === end || (lane === 'pb' ? value === 0 : pedal ? value < 64 : held !== undefined || out.length > 0);
   for (const pt of points) {
     if (pt[0] < a) held = pt;
-    else if (pt[0] < b || (pt[0] === b && b === end)) out.push([pt[0] - a, pt[1]]);
+    else if (pt[0] < b || (pt[0] === b && own(pt[1]))) out.push([pt[0] - a, pt[1]]);
   }
   if (held && !(out[0] && out[0][0] === 0)) out.unshift([0, held[1]]);
   return out;
@@ -285,7 +290,7 @@ export function cutRegion(r: Region, p: Pass, opts: CutOptions): Region | null {
         if (!opts.written) delete out.n;
         return out;
       }),
-    cc: Object.fromEntries(Object.entries(r.cc).map(([k, pts]) => [k, cutLane(pts, x0, x1, r.length)])),
+    cc: Object.fromEntries(Object.entries(r.cc).map(([k, pts]) => [k, cutLane(pts, x0, x1, r.length, k)])),
   };
   if (opts.written && r.marks) {
     piece.marks = r.marks

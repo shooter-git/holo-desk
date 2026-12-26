@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { aheadOwners, aheadPlan } from '../src/ahead.ts';
 import { compileGraph, compileTempo, compileTrack, frameToTick, meterTicks, tickToFrame } from '../src/compile.ts';
 import { EngineCore } from '../src/core.ts';
+import { HostedMidiEffect } from '../src/hosted.ts';
 import {
   EV_BEND,
   EV_CC,
@@ -13,6 +14,7 @@ import {
   type HostedTransport,
   renderSession,
 } from '../src/index.ts';
+import { EventList } from '../src/midifx.ts';
 
 // An installed plugin as the engine sees it: a bridge takes each block's notes and gives its sound
 // back in the same block; the strip with it is the render thread's (never a worker's ahead); without a
@@ -166,6 +168,57 @@ describe('an installed plugin in the engine', () => {
       run(1);
       expect(sounding.has(72), `${type} back`).toBe(false);
     }
+  });
+
+  it('among the MIDI effects, is sent the ends its keys have lost, and nothing else is cut', () => {
+    const sent: { events: number[][]; reset: boolean }[] = [];
+    const bridge: HostedBridge = {
+      ready: () => true,
+      latency: () => 0,
+      sleeping: () => false,
+      setTransport: () => {},
+      start: (_key, _n, e, _channel, _params, _inputs, reset) => {
+        const events = Array.from({ length: e?.count ?? 0 }, (_, i) => [e?.offset[i], e?.kind[i], e?.a[i]] as number[]);
+        sent.push({ events, reset });
+        return true;
+      },
+      finish: () => true,
+      events: () => {},
+    };
+    const fx = new HostedMidiEffect('fx_x', { hosted: bridge });
+    const play = (...events: [number, number, number][]) => {
+      const list = new EventList();
+      for (const [offset, kind, key] of events) list.push(offset, kind, key, kind === EV_ON ? 100 : 0);
+      fx.process(list, new EventList(), BLOCK);
+      return sent.at(-1);
+    };
+    expect(play([0, EV_ON, 60], [0, EV_ON, 64], [0, EV_ON, 67], [0, EV_ON, 71])).toMatchObject({ reset: true });
+    // an effect before it is switched: 60's end still comes, 64 is struck again, a new key goes down
+    fx.strand();
+    play([5, EV_OFF, 60], [6, EV_ON, 64]);
+    play([0, EV_ON, 72]);
+    fx.letGo();
+    // (67's comes in the very block)
+    expect(play([9, EV_OFF, 67], [9, EV_ON, 74])).toEqual({
+      events: [
+        [0, EV_OFF, 71],
+        [9, EV_OFF, 67],
+        [9, EV_ON, 74],
+      ],
+      reset: false,
+    });
+    expect(play()).toEqual({ events: [], reset: false });
+    // told to start afresh, it's also sent the ends of the keys it has: some kinds of plugin can only be told so
+    fx.reset();
+    expect(play([0, EV_ON, 72])).toEqual({
+      events: [
+        [0, EV_OFF, 64],
+        [0, EV_OFF, 72],
+        [0, EV_OFF, 74],
+        [0, EV_ON, 72],
+      ],
+      reset: true,
+    });
   });
 
   it('is silent where there’s no bridge (a browser, a render on the host)', () => {

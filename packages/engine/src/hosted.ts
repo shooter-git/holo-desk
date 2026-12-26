@@ -285,16 +285,55 @@ export class HostedMidiEffect {
     return this.host.hosted?.ready(this.key) ?? false;
   }
 
-  /** Keys it has down may never end (see MidiEffect.strand): once they're all up, it starts afresh. */
-  private stranded = false;
+  /** The keys it has been sent a start of and no end. */
+  private readonly down = new Set<number>();
+  /** Those whose end may never come (see MidiEffect.strand). */
+  private readonly stray = new Set<number>();
+  /** Those to be let go, before what the next block brings: it ends what it plays of them, and goes on with the rest. */
+  private readonly lost = new Set<number>();
+  private ends: HostedEvents | null = null;
   strand(): void {
-    this.stranded = true;
+    for (const key of this.down) this.stray.add(key);
   }
-  letGo(): boolean {
-    const was = this.stranded;
-    this.stranded = false;
-    if (was) this.fresh = true;
-    return was;
+  letGo(): void {
+    for (const key of this.stray) this.lost.add(key);
+    this.stray.clear();
+  }
+  /** A block's notes, with the ends of the keys to be let go first (one whose end comes in the block has it already). */
+  private withEnds(input: HostedEvents): HostedEvents {
+    const { lost } = this;
+    for (let i = 0; i < input.count; i++) {
+      const key = input.a[i] as number;
+      if (!lost.has(key)) continue;
+      if (input.kind[i] === EV_OFF) lost.delete(key);
+      else if (input.kind[i] === EV_ON) break;
+    }
+    if (!lost.size) return input;
+    const room = input.offset.length + 128;
+    this.ends ??= {
+      count: 0,
+      offset: new Int32Array(room),
+      kind: new Uint8Array(room),
+      a: new Float32Array(room),
+      b: new Float32Array(room),
+    };
+    const list = this.ends;
+    let n = 0;
+    for (const key of lost) {
+      if (n === 128) break;
+      list.offset[n] = 0;
+      list.kind[n] = EV_OFF;
+      list.a[n] = key;
+      list.b[n++] = 0;
+    }
+    for (let i = 0; i < input.count; i++, n++) {
+      list.offset[n] = input.offset[i] as number;
+      list.kind[n] = input.kind[i] as number;
+      list.a[n] = input.a[i] as number;
+      list.b[n] = input.b[i] as number;
+    }
+    list.count = n;
+    return list;
   }
 
   process(
@@ -308,11 +347,21 @@ export class HostedMidiEffect {
         output.push(input.offset[i] as number, input.kind[i] as number, input.a[i] as number, input.b[i] as number);
     };
     // not playing here: its notes go on untouched
-    if (!b?.ready(this.key) || !b.events || !b.start(this.key, n, input, 0, null, null, this.fresh)) {
+    const notes = this.lost.size ? this.withEnds(input) : input;
+    if (!b?.ready(this.key) || !b.events || !b.start(this.key, n, notes, 0, null, null, this.fresh)) {
       copy();
       return;
     }
     this.fresh = false;
+    for (const key of this.lost) this.down.delete(key);
+    this.lost.clear();
+    for (let i = 0; i < input.count; i++) {
+      const key = input.a[i] as number;
+      if (input.kind[i] === EV_ON) this.down.add(key);
+      else if (input.kind[i] === EV_OFF) this.down.delete(key);
+      else continue;
+      this.stray.delete(key);
+    }
     if (!b.finish(this.key, [], n, false)) {
       copy();
       return;
@@ -320,8 +369,11 @@ export class HostedMidiEffect {
     b.events(this.key, output);
   }
 
+  /** (Not every kind of plugin can be told to start afresh: the keys it has down are let go one by one as well.) */
   reset(): void {
-    this.stranded = false;
+    for (const key of this.down) this.lost.add(key);
+    this.down.clear();
+    this.stray.clear();
     this.fresh = true;
   }
 }

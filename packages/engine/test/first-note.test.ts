@@ -15,7 +15,7 @@ import {
   type Project,
   type Region,
 } from '@holo/session';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { compileGraph, compileTempo, compileTrack, meterTicks, tickToFrame } from '../src/compile.ts';
 import { EngineCore } from '../src/core.ts';
 import {
@@ -327,6 +327,24 @@ describe('the note where the song is put', () => {
     s.play(4);
     s.run((s.exact(8) - s.exact(4)) * 1.5);
     expect(s.bridge.heard.filter(([, kind, key]) => kind === EV_CC && key === 11)).toEqual([]);
+  });
+
+  it('is given what its own part ends on, though the part was longer once', () => {
+    // (a swell and back to full, drawn after its right edge was dragged in)
+    const s = studio(120, {
+      notes: [{ t: 9 * PPQ, d: PPQ, p: 60, v: 100 }],
+      length: 8,
+      cc: {
+        11: [
+          [PPQ * 6, 20],
+          [PPQ * 8, 127],
+        ],
+      },
+    });
+    s.cycle(4, 8);
+    s.play(4);
+    s.run((s.exact(8) - s.exact(4)) * 1.4);
+    expect(s.bridge.heard.filter(([, kind, key]) => kind === EV_CC && key === 11).map((e) => e[3])).toEqual([20, 127]);
   });
 
   it('is at its own frame while the song plays on, as it always was', () => {
@@ -752,6 +770,34 @@ describe('what plays along with the song', () => {
       }
   });
 
+  it('still starts each latched chord afresh once an effect before it is switched off', () => {
+    const [first, then] = [newPlugin('harmonizer', {}), newPlugin('arpeggiator', { latch: 1 })];
+    // (the song has the held key too, on beat 1)
+    const s = studio(120, { notes: [{ t: PPQ, d: PPQ, p: 60, v: 100 }] });
+    const live = (...events: number[]) => {
+      s.core.receive({ type: 'live', events });
+      s.run(6000);
+    };
+    s.effects([first, then]);
+    s.play(0);
+    live(0x90, 60, 100, 1);
+    s.effects([{ ...first, bypass: true }, then]);
+    // (the harmony's key, a third up, struck for itself)
+    live(0x90, 64, 100, 1);
+    live(0x80, 64, 0, 1);
+    s.run(12000);
+    live(0x80, 60, 0, 1);
+    s.run(24000);
+    for (const chord of [
+      [48, 52, 55],
+      [50, 53, 57],
+    ]) {
+      for (const key of chord) live(0x90, key, 100, 1);
+      for (const key of chord) live(0x80, key, 0, 1);
+      expect(new Set(s.run(48000))).toEqual(new Set(chord));
+    }
+  });
+
   it('is on the beat after its Rate is changed as it plays', () => {
     for (const [from, to, beats] of [
       [3, 1, 0.5],
@@ -1120,6 +1166,59 @@ describe('a Performance part around a cycle', () => {
     expect(level(there, again)).toBe(0);
   });
 
+  it('keeps the onset of a note written a few milliseconds after the place the song is put', () => {
+    for (const late of [0, 100, 250, 400]) {
+      const s = part(120, 1800, [{ ...low(4, 3), t: Math.round(4 * PPQ + (late / 24000) * PPQ) }]);
+      s.core.transportFades = true;
+      s.play(s.frame(4));
+      s.run(SR / 4);
+      expect(s.out[late + 80] as number, `${late} frames after`).toBeCloseTo(s.out[4000] as number, 3);
+    }
+  });
+
+  it('is there from the start after an edit in the count-in before it', () => {
+    const s = part(120, 1800, [low(0, 2)]);
+    s.core.transportFades = true;
+    s.core.receive({ type: 'metronome', on: false, level: 0 });
+    s.core.receive({ type: 'play', frame: 0, record: false, countIn: SR / 2 });
+    s.run(SR / 4);
+    s.core.receive({ type: 'sequence', num: 1, events: new Float64Array(0) });
+    s.run(SR / 2);
+    expect(Math.abs(s.out[SR / 2 + 200] as number)).toBeGreaterThan(0.1);
+  });
+
+  it('fades out what is still fading in, without a step, when the cycle moves', () => {
+    const s = part(120, 1800, [low(4, 1)]);
+    s.core.transportFades = true;
+    s.cycle(4, 8);
+    // (within the attack the next pass begins with, the cycle ends a little sooner two blocks later)
+    s.play(s.frame(8) - 900);
+    s.run(BLOCK * 2);
+    s.core.receive({ type: 'cycle', on: true, start: s.frame(4), end: s.frame(8) - 40 });
+    s.run(BLOCK * 20);
+    let most = 0;
+    for (let i = 1; i < s.out.length; i++)
+      most = Math.max(most, Math.abs((s.out[i] as number) - (s.out[i - 1] as number)));
+    expect(most).toBeLessThan(0.01);
+  });
+
+  it('is looked for no more than twice for a new tempo, whether a cycle is on or not', () => {
+    for (const on of [false, true]) {
+      const s = part(120, 0, [low(4, 8)]);
+      s.core.transportFades = true;
+      s.cycle(2, 16, on);
+      s.play(s.frame(5));
+      s.run(SR / 10);
+      const sought = vi.spyOn(s.core as unknown as { seekPart: () => void }, 'seekPart');
+      s.core.receive({ type: 'locate', frame: s.frame(6), same: true });
+      s.cycle(1, 15, on);
+      s.core.receive({ type: 'sequence', num: 1, events: new Float64Array(0) });
+      s.run(BLOCK);
+      expect(sought.mock.calls.length, on ? 'on' : 'off').toBe(2);
+      sought.mockRestore();
+    }
+  });
+
   it('clicks nowhere when the cycle is turned on as the song stands right on its end, and then edited', () => {
     for (const notes of [[low(4, 1)], [low(8, 1)]])
       for (const early of [0, BLOCK, 960]) {
@@ -1369,6 +1468,13 @@ describe('the edges of a render', () => {
     const inside = starts(plans).filter((at) => at >= start && at < end);
     expect(inside.length).toBeGreaterThan(0);
     expect(starts(partWithin(plans, start, end, SR, true))).toEqual(inside);
+    // (one written in the loop and held over its end goes on into its start, for up to a turn)
+    const over = { ...plans, notes: plans.notes.map((p) => ({ ...p, at: p.at + 7 * SR })) };
+    for (const p of over.notes) if (p.bowOf !== undefined) p.bowOf += 7 * SR;
+    for (const p of over.notes) if (p.on !== undefined) p.on += 7 * SR;
+    const held = starts(partWithin(over, start, end, SR, true));
+    expect(held).toEqual(starts(over).filter((at) => at < 11 * SR - 1));
+    expect(held.length).toBeGreaterThan(1);
     // (a stretch of the song has the whole note with its beginning, and none of it without)
     expect(starts(partWithin(plans, start, end, SR))).toEqual([]);
     expect(starts(partWithin(plans, Number.NEGATIVE_INFINITY, end, SR))).toEqual(starts(plans));

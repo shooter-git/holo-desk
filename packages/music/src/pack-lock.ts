@@ -83,11 +83,36 @@ export function pinFiles(id: string, mapText: string, sumsText: string): PinnedP
 
 type Fetch = (url: string) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
 
-const defaultFetch: Fetch = (url) =>
+/**
+ * A fetch that asks again, a few times, while the server says it can't answer just now (GitHub does now and
+ * then). Once it has given up, it asks only once until the server answers: many files in turn don't each wait.
+ * Anything else is as it comes: a file that isn't there, or no network at all.
+ */
+export function asksAgain(get: Fetch, { tries = 4, wait = 1000 } = {}): Fetch {
+  let down = false;
+  return async (url) => {
+    for (let n = 1; ; n++) {
+      const res = await get(url);
+      if (res.status < 500 && res.status !== 429) {
+        down = false;
+        return res;
+      }
+      if (down || n >= tries) {
+        down = true;
+        return res;
+      }
+      await res.text().catch(() => '');
+      await new Promise((done) => setTimeout(done, wait * 2 ** (n - 1)));
+    }
+  };
+}
+
+const defaultFetch = asksAgain((url) =>
   fetch(url, {
     signal: AbortSignal.timeout(60_000),
     headers: url.startsWith('https://api.github.com/') ? { accept: 'application/vnd.github+json' } : {},
-  });
+  }),
+);
 
 /**
  * The lock for a commit of a packs repository on GitHub (a branch, a tag or a commit): every pack

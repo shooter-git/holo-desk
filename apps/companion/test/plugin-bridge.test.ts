@@ -8,14 +8,16 @@ import { describe, expect, it } from 'vitest';
 import type { Native } from '../src/native.ts';
 import { type BridgeReport, PluginBridge } from '../src/plugins/bridge.ts';
 import { HP, helperBytes, LAYOUT } from '../src/plugins/layout.ts';
+import { NetBridge, SplitBridge } from '../src/plugins/net.ts';
 
 const BLOCK = 128;
 
 /**
  * A helper with one plugin that plays what it's sent an octave up. `late`: its answer isn't there by the
  * block's end; `busy`: nor as the next one starts; `silent`: it never ran the block (its state being set).
+ * `live`: through the bridge the Engine plays with, which has networked hosts' plugins beside these.
  */
-function studio(outs: 'notes' | 'sound', offline = false) {
+function studio(live: boolean, outs: 'notes' | 'sound', offline = false) {
   const buffer = new ArrayBuffer(helperBytes(1));
   const u32 = new Uint32Array(buffer);
   const u16 = new Uint16Array(buffer);
@@ -66,13 +68,14 @@ function studio(outs: 'notes' | 'sound', offline = false) {
     offline,
   } as Parameters<PluginBridge['attach']>[0]);
   const sound = [new Float32Array(BLOCK), new Float32Array(BLOCK)];
-  const fx = new HostedMidiEffect('fx_x', { hosted: bridge });
+  const played = live ? new SplitBridge(bridge, new NetBridge()) : bridge;
+  const fx = new HostedMidiEffect('fx_x', { hosted: played });
   /** One block: what it's sent ([offset, kind, key]), and what's heard of it by the block's end. */
   const block = (...events: [number, number, number][]) => {
     const list = new EventList();
     for (const [offset, kind, key] of events) list.push(offset, kind, key, kind === EV_ON ? 100 : 0);
     if (outs === 'sound') {
-      if (bridge.start('fx_x', BLOCK, list, 0, null, null, false)) bridge.finish('fx_x', sound, BLOCK, false);
+      if (played.start('fx_x', BLOCK, list, 0, null, null, false)) played.finish('fx_x', sound, BLOCK, false);
       return [];
     }
     const out = new EventList();
@@ -82,9 +85,12 @@ function studio(outs: 'notes' | 'sound', offline = false) {
   return { h, bridge, reports, fx, block };
 }
 
-describe('a MIDI effect in a plugin helper', () => {
+describe.each([
+  ['an export', false],
+  ['the Engine playing live', true],
+])('a MIDI effect in a plugin helper, in %s', (_, live) => {
   it('plays in its own block when it’s on time', () => {
-    const { block, h } = studio('notes');
+    const { block, h } = studio(live, 'notes');
     expect(block([20, EV_ON, 60])).toEqual([[20, EV_ON, 72]]);
     expect(block()).toEqual([]);
     expect(block([7, EV_OFF, 60])).toEqual([[7, EV_OFF, 72]]);
@@ -95,7 +101,7 @@ describe('a MIDI effect in a plugin helper', () => {
   });
 
   it('has what it said too late heard with the next block, from its start, once', () => {
-    const { block, h } = studio('notes');
+    const { block, h } = studio(live, 'notes');
     h.late = true;
     expect(block([20, EV_ON, 60])).toEqual([]);
     // (late twice running: the first answer needn't wait for the second)
@@ -109,7 +115,7 @@ describe('a MIDI effect in a plugin helper', () => {
   });
 
   it('still at the block before, has this one’s notes with the next', () => {
-    const { block, h } = studio('notes');
+    const { block, h } = studio(live, 'notes');
     h.busy = true;
     expect(block([20, EV_ON, 60])).toEqual([]);
     expect(block([30, EV_ON, 64])).toEqual([]);
@@ -123,7 +129,7 @@ describe('a MIDI effect in a plugin helper', () => {
   });
 
   it('that didn’t run a block isn’t sent its notes again: they went past it', () => {
-    const { block, h } = studio('notes');
+    const { block, h } = studio(live, 'notes');
     h.silent = true;
     expect(block([20, EV_ON, 60])).toEqual([[20, EV_ON, 60]]);
     h.silent = false;
@@ -139,7 +145,7 @@ describe('a MIDI effect in a plugin helper', () => {
   });
 
   it('told to start afresh, says nothing more of what was before', () => {
-    const { block, fx, h } = studio('notes');
+    const { block, fx, h } = studio(live, 'notes');
     block();
     h.late = true;
     block([20, EV_ON, 60]);
@@ -154,14 +160,14 @@ describe('a MIDI effect in a plugin helper', () => {
   });
 
   it('is waited for in an export, where nothing is late', () => {
-    const { block } = studio('notes', true);
+    const { block } = studio(live, 'notes', true);
     expect(block([20, EV_ON, 60])).toEqual([[20, EV_ON, 72]]);
   });
 });
 
-describe('an instrument in a plugin helper', () => {
+describe.each([false, true])('an instrument in a plugin helper (live: %s)', (live) => {
   it('late with a block, isn’t sent its notes twice', () => {
-    const { block, h } = studio('sound');
+    const { block, h } = studio(live, 'sound');
     h.late = true;
     block([20, EV_ON, 60]);
     h.late = false;

@@ -208,8 +208,11 @@ export class NetBridge implements HostedBridge {
   }
 }
 
-/** Plugins here and on networked hosts, for one engine: each key to the bridge that plays it. */
-export class SplitBridge implements HostedBridge {
+/**
+ * Plugins here and on networked hosts, for one engine: each key to the bridge that plays it. All a bridge may
+ * have is passed on (`Required`: what's left out here, the engine playing live would never ask).
+ */
+export class SplitBridge implements Required<HostedBridge> {
   readonly local: HostedBridge;
   readonly net: NetBridge;
   constructor(local: HostedBridge, net: NetBridge) {
@@ -252,6 +255,12 @@ export class SplitBridge implements HostedBridge {
   }
   events(key: string, out: { push(offset: number, kind: number, a: number, b: number): void }): void {
     if (!this.net.has(key)) this.local.events?.(key, out);
+  }
+  free(key: string, wait: boolean): boolean {
+    return this.net.has(key) || (this.local.free?.(key, wait) ?? true);
+  }
+  unrun(key: string): boolean {
+    return !this.net.has(key) && (this.local.unrun?.(key) ?? false);
   }
 }
 

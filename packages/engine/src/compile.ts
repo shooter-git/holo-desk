@@ -29,6 +29,7 @@ import {
   type InstrumentSpec,
   type MeterSpan,
   type MixChange,
+  OWN_END,
   type PluginSpec,
   type TempoSegment,
   type TrackSpec,
@@ -84,7 +85,7 @@ export function instrumentSpec(i: Instrument, trackId = ''): InstrumentSpec {
   return { kind: 'none' };
 }
 
-/** A track's notes and controllers as [frame, kind, a, b, articulation] in frame order. */
+/** A track's notes and controllers as [frame, kind, a, b, articulation] in frame order (a controller's: OWN_END, or 0). */
 export function compileTrack(track: Track, segments: readonly TempoSegment[]): Float64Array {
   const rows: number[][] = [];
   const artIndex = new Map(track.articulations.map((a, i) => [a.id, i + 1]));
@@ -104,9 +105,10 @@ export function compileTrack(track: Track, segments: readonly TempoSegment[]): F
       for (const [t, v] of points) {
         if (t < 0 || t > region.length) continue;
         const frame = tickToFrame(segments, region.start + t);
-        if (lane === 'pb') rows.push([frame, EV_BEND, v, 0, 0]);
-        else if (lane === 'at') rows.push([frame, EV_PRESSURE, v, 0, 0]);
-        else rows.push([frame, EV_CC, Number(lane), v, 0]);
+        const own = t === region.length ? OWN_END : 0;
+        if (lane === 'pb') rows.push([frame, EV_BEND, v, 0, own]);
+        else if (lane === 'at') rows.push([frame, EV_PRESSURE, v, 0, own]);
+        else rows.push([frame, EV_CC, Number(lane), v, own]);
       }
     }
   }

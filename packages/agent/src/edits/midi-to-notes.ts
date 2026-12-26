@@ -118,7 +118,7 @@ export function effectNotes(project: Project, track: Track, plugin: Plugin, from
     beatIn: (n) => frameToTick(segments, pos + n) / PPQ,
     frameOf: (beat) => tickToFrame(segments, beat * PPQ) - pos,
     barAt: () => clockAt(project, meters, frameToTick(segments, pos)).bar,
-    barBeats: () => clockAt(project, meters, frameToTick(segments, pos)).barBeats,
+    barBeats: (n = 0) => clockAt(project, meters, frameToTick(segments, pos + n)).barBeats,
   };
   const fx = createMidiEffect(plugin.type, host);
   if (!fx) return [];

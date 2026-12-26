@@ -71,6 +71,7 @@ export async function startStems(o: Pick<HostStems, 'call' | 'project' | 'whole'
       doc: p,
       from: cycle ? p.cycle.start : 0,
       to: cycle ? p.cycle.end : projectEnd(p),
+      ...(cycle ? {} : { whole: true }),
       tail: 3,
       stems: o.by === 'stacks' ? 'stacks' : true,
       ...(o.format === 'flac' ? { format: 'flac' } : {}),
@@ -126,7 +127,7 @@ export interface RenderedStems {
   from?: number;
   to?: number;
   /** One stem's audio over that stretch, as the file's bytes. */
-  render: (song: Project, name: string, stretch: { from: number; to: number }) => Promise<Uint8Array>;
+  render: (song: Project, name: string, stretch: { from: number; to: number; whole: boolean }) => Promise<Uint8Array>;
   log: (text: string) => void;
 }
 
@@ -135,7 +136,7 @@ export async function renderStems(o: RenderedStems): Promise<string[]> {
   const stems = announce(o.project, o.log, o.by, o.format);
   // every stem covers the same stretch, the whole song's unless told: left to itself a render ends
   // with what it plays, and a part that stops early would be a shorter file than the others
-  const stretch = { from: o.from ?? 0, to: o.to ?? projectEnd(o.project) };
+  const stretch = { from: o.from ?? 0, to: o.to ?? projectEnd(o.project), whole: o.to === undefined };
   const out = resolve(o.out);
   const zipped = /\.zip$/i.test(out);
   const { ZipWriter } = await import('@holo/music');

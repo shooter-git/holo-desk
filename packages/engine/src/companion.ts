@@ -193,6 +193,8 @@ export type ToCompanion =
       instances: HostedInstanceSpec[];
       from: number;
       to: number;
+      /** The whole song: `to` is its written end (RenderOptions.whole). */
+      whole?: boolean;
       tail: number;
       finish?: boolean;
       loop?: boolean;

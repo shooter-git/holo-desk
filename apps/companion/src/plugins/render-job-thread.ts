@@ -20,6 +20,7 @@ export interface RenderGo {
   project: Project;
   from: number;
   to: number;
+  whole: boolean;
   tail: number;
   finish: boolean;
   loop: boolean;
@@ -83,6 +84,7 @@ async function go(job: RenderGo): Promise<void> {
       sampleRate: job.project.sampleRate ?? 48000,
       from: job.from,
       to: job.to,
+      whole: job.whole,
       tail: job.tail,
       finish: job.finish,
       loop: job.loop,

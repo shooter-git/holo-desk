@@ -14,6 +14,8 @@ export interface EngineRenderOptions {
   /** Ticks. */
   from: number;
   to: number;
+  /** The whole song: `to` is its written end (RenderOptions.whole). */
+  whole?: boolean;
   /** Seconds past `to`. */
   tail: number;
   /** false: without the song's finish (a freeze). */
@@ -50,6 +52,7 @@ export function engineRender(
         instances,
         from: opts.from,
         to: opts.to,
+        ...(opts.whole ? { whole: true } : {}),
         tail: opts.tail,
         ...(opts.finish !== undefined ? { finish: opts.finish } : {}),
         ...(opts.loop !== undefined ? { loop: opts.loop } : {}),

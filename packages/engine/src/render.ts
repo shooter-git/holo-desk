@@ -16,7 +16,6 @@ import {
   playedEnd,
   playedTimes,
   playMap,
-  projectEnd,
   type SampleInstrument,
   type SampleMic,
   thawed,
@@ -261,6 +260,11 @@ export interface RenderOptions {
   /** Ticks; the whole song by default. */
   from?: number;
   to?: number;
+  /**
+   * `to` is where the whole song ends as it's written: the render goes on to where it ends as it's played,
+   * with the repeat of its last bars. Otherwise it ends the first time the song gets to `to`.
+   */
+  whole?: boolean;
   /** Seconds after the end for reverb and ringing notes. */
   tail?: number;
   /** false: the mix as it plays, without the song's finish (mastering). */
@@ -650,15 +654,15 @@ export async function renderSession(given: Project, source: RenderSource, opts: 
   const segments = compileTempo(project, sr);
   const loop = loops ? project.loop : undefined;
   const from = loop ? loop.start : opts.from !== undefined ? playedAt(map, opts.from) : 0;
+  const songEnd = playedEnd(written);
   const reached = opts.to !== undefined ? playedTimes(map, opts.to, true).filter((t) => t > from) : [];
   const to = loop
     ? loop.end
     : opts.to === undefined
       ? // (where the music ends: a frozen track's render runs on past it, its tail)
-        playedEnd(written)
-      : map && from === 0 && opts.to >= projectEnd(given)
-        ? // (the whole song asked for by its written end: its repeats are of it too, also at the end)
-          lastPlayed(map, opts.to)
+        songEnd
+      : map && opts.whole
+        ? lastPlayed(map, opts.to)
         : reached.length
           ? Math.min(...reached)
           : from + Math.max(0, opts.to - (opts.from ?? 0));
@@ -766,7 +770,7 @@ export async function renderSession(given: Project, source: RenderSource, opts: 
   graph = compileGraph(project, numOf, segments);
   send({ type: 'graph', graph });
   /** The song's length in frames, for the guesses. */
-  const songFrames = Math.round(tickToFrame(segments, playedEnd(written)));
+  const songFrames = Math.round(tickToFrame(segments, songEnd));
   // planned parts: planned whole, their samples loaded, handed over as voices to start
   let pp = 0;
   /** How far past the loop's start its voices sound (a voice can outlast a turn, and come around onto itself). */
@@ -801,8 +805,14 @@ export async function renderSession(given: Project, source: RenderSource, opts: 
     }
     let plans = planTrack(t, project, segments, sr, perf, arts);
     if (!plans) continue;
-    // (what began before a stretch of the song is joined where it has got to; a loop begins without it)
-    plans = partWithin(plans, loop ? start : Number.NEGATIVE_INFINITY, stop, sr);
+    // (what began before a stretch of the song is joined where it has got to; a loop begins without it.
+    // Nothing is left out at the song's end: a note of it can be played late, past there)
+    plans = partWithin(
+      plans,
+      loop ? start : Number.NEGATIVE_INFINITY,
+      loop || to < songEnd ? stop : Number.POSITIVE_INFINITY,
+      sr,
+    );
     if (loop) {
       plans = wrapPlans(plans, start, stop);
       reach = Math.max(reach, partReach(plans) - start);
@@ -953,9 +963,9 @@ function lastPlayed(map: PlayMap, tick: number): number {
 /**
  * A loop's notes as the loop plays them forever: a note still sounding at the end goes on into the
  * start, and stops there where it would have (its end comes around again; the loop is a whole number of
- * frames, so by that place alone it could come just after the same key's next note, and end that one). A
- * pedal comes up right on the end too, as it does going around live; another controller there is for what
- * comes after the loop (endsPass).
+ * frames, so by that place alone it could come just after the same key's next note, and end that one). Of
+ * the controllers right on the end, those that end the pass are the loop's, as they are going around live;
+ * the others are for what comes after it (endsPass).
  */
 function wrapNotes(events: number[], start: number, stop: number): Float64Array {
   const turn = stop - start;
@@ -973,7 +983,8 @@ function wrapNotes(events: number[], start: number, stop: number): Float64Array 
   for (let i = 0; i < events.length; i += EVENT_SIZE) {
     const kind = events[i + 1] as number;
     if (kind !== EV_ON && kind !== EV_OFF && Math.round(events[i] as number) === stop) {
-      events[i] = endsPass(kind, events[i + 2] as number, events[i + 3] as number) ? stop - 0.001 : stop + 1;
+      const own = endsPass(kind, events[i + 2] as number, events[i + 3] as number, events[i + 4] as number);
+      events[i] = own ? stop - 0.001 : stop + 1;
       moved = true;
     }
     if (kind !== EV_ON) continue;

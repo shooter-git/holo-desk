@@ -81,8 +81,8 @@ export interface MidiHost {
   stops?(): number;
   /** The bar the block starts in, counted from 0 by the song's meters, and how far into it (4.5: half way through the fifth). */
   barAt?(): number;
-  /** Quarter notes in that bar (4 in 4/4, 3 in 3/4 and in 6/8). */
-  barBeats?(): number;
+  /** Quarter notes in the bar playing `n` frames into the block (4 in 4/4, 3 in 3/4 and in 6/8). */
+  barBeats?(n?: number): number;
 }
 
 /** A block of the song to an effect that plays along with it: its beats, and their frames. */
@@ -106,8 +106,11 @@ class SongBlock {
     // (what falls on the end but for the rounding to whole frames is past it: half a frame, whatever the
     // tempo is there)
     if (host.turning?.()) this.until = this.beat(n - NEAREST);
-    else if (host.ends?.(n)) this.until = this.beat((host.stops?.() ?? n) - NEAREST);
-    else this.until = this.beat1;
+    else if (host.ends?.(n)) {
+      const stops = host.stops?.() ?? n;
+      // (ended before this block, in its tail: nothing begins in it at all)
+      this.until = stops <= 0 ? Number.NEGATIVE_INFINITY : this.beat(stops - NEAREST);
+    } else this.until = this.beat1;
   }
   /** The beat so many frames in. */
   private beat(frames: number): number {
@@ -128,6 +131,8 @@ export interface MidiEffect {
   readonly follows?: boolean;
   /** It makes notes of its own while the song plays, with nothing coming in: its track doesn't rest then. */
   readonly alone?: boolean;
+  /** Notes go through it on their own keys, and it makes none: a note's end is the same with or without it. */
+  readonly keeps?: boolean;
   setParams(p: Record<string, number>): void;
   /**
    * Read `input`, write `output` (both for one block of n frames). `song` is false where this engine
@@ -136,6 +141,11 @@ export interface MidiEffect {
    */
   process(input: EventList, output: EventList, n: number, song?: boolean): void;
   reset(): void;
+  /**
+   * What came before it has changed as notes went through: the ends of the keys it has down may never come,
+   * so they are let go (without it: reset).
+   */
+  letGo?(): void;
   /** Still making notes with nothing coming in (an arpeggio over held or latched keys). */
   busy?(): boolean;
 }
@@ -269,6 +279,7 @@ class ScaleQuantizer implements MidiEffect {
 }
 
 class VelocityProcessor implements MidiEffect {
+  readonly keeps = true;
   private scale = 1;
   private offset = 0;
   private random = 0;
@@ -321,7 +332,8 @@ class Arpeggiator implements MidiEffect {
   private sounding: number[] = [];
   /** The beat it ends on (NaN: none due; a count-in's beats are below 0). */
   private offAt = Number.NaN;
-  private nextBeat = -1;
+  /** The beat of the step to come (NaN: to be worked out). */
+  private nextBeat = Number.NaN;
   /** The clock while the song is stopped (the song's beats while it plays). */
   private freeBeat = 0;
   /** The beat the last block ended on, by the clock it kept (NaN: none yet), and whether that was the song's. */
@@ -405,7 +417,7 @@ class Arpeggiator implements MidiEffect {
       for (const k of this.sounding) output.push(0, EV_OFF, k, 0);
       this.sounding = [];
       this.offAt = Number.NaN;
-      this.nextBeat = -1;
+      this.nextBeat = Number.NaN;
       if (playing && this.host.landed?.()) nearest = perFrame * NEAREST;
       // (the song starting: the random mode makes the same choices from there each time, as notes made
       // from it offline do; around a cycle it goes on)
@@ -420,7 +432,7 @@ class Arpeggiator implements MidiEffect {
     const notes = this.pattern();
     let due = Number.POSITIVE_INFINITY;
     if (notes.length) {
-      if (this.nextBeat < 0 || this.nextBeat < beat0 - rate) {
+      if (!(this.nextBeat >= beat0 - rate)) {
         const from = beat0 - nearest;
         this.nextBeat = Math.ceil(from / rate) * rate;
         // (a step the swing has late is still to come when its even place has gone by)
@@ -437,7 +449,7 @@ class Arpeggiator implements MidiEffect {
       this.offAt = Number.NaN;
     }
     if (!notes.length) {
-      this.nextBeat = -1;
+      this.nextBeat = Number.NaN;
       return;
     }
     for (let at = due; at < until; at = this.nextBeat + this.late(this.nextBeat)) {
@@ -470,13 +482,18 @@ class Arpeggiator implements MidiEffect {
     }
     if (this.dir === 0) this.dir = 1;
   }
+  letGo(): void {
+    this.held = [];
+    this.physical = 0;
+    this.stale = true;
+  }
   reset(): void {
     this.held = [];
     this.latched = [];
     this.sounding = [];
     this.physical = 0;
     this.offAt = Number.NaN;
-    this.nextBeat = -1;
+    this.nextBeat = Number.NaN;
     this.lastBeat = Number.NaN;
     this.stale = true;
     this.seed = ARP_SEED;
@@ -623,7 +640,7 @@ class SessionDrummer implements MidiEffect {
       return;
     }
     // the bars this block reaches into (a count-in plays nothing)
-    const barBeats = host.barBeats?.() ?? 4;
+    let barBeats = host.barBeats?.() ?? 4;
     const at = host.barAt?.() ?? beat0 / 4;
     let bar = Math.floor(at);
     let barStart = beat0 - (at - bar) * barBeats;
@@ -633,8 +650,8 @@ class SessionDrummer implements MidiEffect {
     }
     const g = this.groove;
     const grid = g.grid;
-    const steps = Math.max(1, Math.round(barBeats * grid));
-    for (; barStart < until; bar++, barStart += barBeats) {
+    while (barStart < until) {
+      const steps = Math.max(1, Math.round(barBeats * grid));
       for (let s = 0; s < steps; s++) {
         // straight grooves swing their off sixteenths
         const shift = grid === 4 && s % 2 === 1 ? (this.swing * 0.5) / grid : 0;
@@ -642,6 +659,10 @@ class SessionDrummer implements MidiEffect {
         if (sb < from - ON_EDGE || sb >= until - ON_EDGE || sb < -ON_EDGE) continue;
         this.step(bar, s, steps, sb);
       }
+      bar++;
+      barStart += barBeats;
+      // (the next bar's own length: the meter may change with it)
+      if (barStart < until) barBeats = host.barBeats?.(block.frame(barStart) + 1) ?? 4;
     }
     // (the cycle ends with a bar)
     if (turning && Math.abs(barStart - beat1) < perFrame) this.ended = bar - 1;
@@ -1017,6 +1038,10 @@ class NoteRepeat implements MidiEffect {
     const beat1 = beat0 + n * perFrame;
     this.beat = beat1;
     const { rate, gate, count } = this;
+    // (a held key's repeats stop where a render of the song ends; an echo rings on after it, as a delay's does)
+    const last = this.host.ends?.(n)
+      ? beat0 + ((this.host.stops?.() ?? n) - NEAREST) * perFrame
+      : Number.POSITIVE_INFINITY;
     const frame = (beat: number) => Math.max(0, Math.min(n - 1, Math.round((beat - beat0) / perFrame)));
     for (let i = 0; i < input.count; i++) {
       if (passOther(input, output, i)) continue;
@@ -1046,7 +1071,7 @@ class NoteRepeat implements MidiEffect {
       let alive = true;
       for (;;) {
         const on = this.when(v.from, v.next);
-        const more = count === 0 ? v.held : v.next <= count;
+        const more = count === 0 ? v.held && on < last : v.next <= count;
         if (v.sounding >= 0 && v.until < beat1 && (!more || v.until <= on)) {
           output.push(frame(v.until), EV_OFF, v.sounding, 0, v.art);
           v.sounding = -1;
@@ -1087,6 +1112,10 @@ class NoteRepeat implements MidiEffect {
       if (v.sounding >= 0) output.push(off, EV_OFF, v.sounding, 0, v.art);
     }
     this.voices.length = kept;
+  }
+  letGo(): void {
+    // (an echo needs no key down)
+    if (this.count === 0) this.voices = [];
   }
   reset(): void {
     this.voices = [];

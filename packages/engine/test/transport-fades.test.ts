@@ -141,6 +141,19 @@ describe('the transport’s fades, played live', () => {
     expect(findClicks(out, SR, [before, after])).toEqual([]);
   });
 
+  it('two locates before a block plays: from where it was heard to where it lands', () => {
+    const to = SR * 2;
+    const once = play(engine([piece(0, SR * 4)]), 80, { 0: [start(SR)], [AT]: [{ type: 'locate', frame: to }] });
+    const twice = play(engine([piece(0, SR * 4)]), 80, {
+      0: [start(SR)],
+      [AT]: [
+        { type: 'locate', frame: SR * 3 },
+        { type: 'locate', frame: to },
+      ],
+    });
+    expect(twice.every((v, i) => v === once[i])).toBe(true);
+  });
+
   it('plays from a place in the middle of a recording faded in; one that starts there or later as it is', () => {
     const mid = play(engine([piece(0, SR * 4)]), 20, { 2: [start(SR)] });
     for (let k = 0; k < FADE; k++)

@@ -462,7 +462,7 @@ describe('a bounce asked of the host', () => {
       await app.inject({ method: 'POST', url: '/api/projects', payload: { doc: song } });
       const ask = (payload: Record<string, unknown>, id = song.id) =>
         app.inject({ method: 'POST', url: `/api/projects/${id}/bounces/host`, payload });
-      const whole = { doc: song, from: 0, to: BAR * 4, tail: 3, name: 'Measured' };
+      const whole = { doc: song, from: 0, to: BAR * 4, whole: true, tail: 3, name: 'Measured' };
       expect((await ask(whole, 'prj_nosuchsong')).statusCode).toBe(404);
       expect((await ask({ ...whole, doc: { nothing: 'here' } })).statusCode).toBe(400);
       expect((await ask({ ...whole, doc: { ...song, id: 'prj_another' } })).statusCode).toBe(400);
@@ -482,6 +482,7 @@ describe('a bounce asked of the host', () => {
       // (when it began, by the host's clock: what its file will be stamped after)
       expect(Math.abs(started - Date.now())).toBeLessThan(5000);
       expect(children).toHaveLength(1);
+      expect(children[0]?.sent[0]).toMatchObject({ input: { from: 0, to: BAR * 4, whole: true } });
       expect((await app.inject({ method: 'GET', url: '/api/health' })).json().busy).toBe(true);
       children[0]?.say({ type: 'progress', id, line: 'Loading instruments (1/2)' });
       const job = (await app.inject({ method: 'GET', url: `/api/bounce-jobs/${id}` })).json();

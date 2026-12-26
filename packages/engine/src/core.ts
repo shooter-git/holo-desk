@@ -1294,6 +1294,19 @@ function chainKey(slots: readonly MidiFxSlot[]): string {
   return key;
 }
 
+/**
+ * The MIDI effects before one that a note may change keys in (or that make notes): should they change while
+ * it has a key down, that key's end takes another road than its start did, and misses it.
+ */
+function roadTo(slots: readonly MidiFxSlot[], slot: MidiFxSlot): string {
+  let road = '';
+  for (const s of slots) {
+    if (s === slot) break;
+    if (!s.bypass && !s.fx.keeps) road += `${s.id} `;
+  }
+  return road;
+}
+
 /** What the engine says back: to the page's thread in the studio, to the caller elsewhere. */
 export type EnginePost = (msg: FromWorklet, transfer?: ArrayBuffer[]) => void;
 
@@ -1506,7 +1519,7 @@ export class EngineCore implements Host {
       ends: (n) => this.playing && this.songEnd <= (this.midiPos ?? this.pos) + n,
       stops: () => this.songEnd - (this.midiPos ?? this.pos),
       barAt: () => this.barAt(this.midiPos ?? this.pos),
-      barBeats: () => this.barBeats(this.midiPos ?? this.pos),
+      barBeats: (n = 0) => this.barBeats((this.midiPos ?? this.pos) + n),
     };
     this.post({ type: 'ready' });
   }
@@ -1982,6 +1995,8 @@ export class EngineCore implements Host {
       node.audible = !soloed || soloed.has(spec.id);
       this.buildInstruments(node, spec, false);
       const chain = chainKey(node.midiFx);
+      const roads = new Map<MidiFxSlot, string>();
+      if (node.midiFx.length > 1) for (const s of node.midiFx) if (!s.bypass) roads.set(s, roadTo(node.midiFx, s));
       node.midiFx = spec.midiFx.flatMap((s): MidiFxSlot[] => {
         const json = JSON.stringify(s.params);
         const old = node.midiFx.find((x) => x.id === s.id && x.type === s.type);
@@ -2000,8 +2015,15 @@ export class EngineCore implements Host {
       });
       // a MIDI effect in or out of the way (added, removed, bypassed): a note's end would now take
       // another road than its start did and miss what it became (a harmony, a transposed note, an
-      // arpeggio's step) and that would ring on, so what's sounding is let go
+      // arpeggio's step) and that would ring on, so what's sounding is let go, and so are the keys the
+      // effects after it have down (an arpeggio over a chord's notes would play on for good)
       if (chainKey(node.midiFx) !== chain) {
+        for (const s of node.midiFx) {
+          const road = roads.get(s);
+          if (s.bypass || road === undefined || road === roadTo(node.midiFx, s)) continue;
+          if (s.fx.letGo) s.fx.letGo();
+          else s.fx.reset();
+        }
         for (const i of node.instruments) i?.allNotesOff(false);
         node.hostedLetGo = node.hosted !== null;
       }
@@ -2368,7 +2390,8 @@ export class EngineCore implements Host {
     part.next = next;
     // (put right on the cycle's end, the song goes around before it plays: nothing there is heard)
     const c = this.cycle;
-    if (!late || (put && c.on && !c.wrap && c.end > c.start && frame === c.end)) return;
+    if (!late) return;
+    if ((put || this.unheard) && c.on && !c.wrap && c.end > c.start && frame === c.end) return;
     const end = this.cycleEnd(frame);
     for (let i = 0; i < next; i++) {
       const e = part.entries[i] as PartEntry;
@@ -2376,10 +2399,12 @@ export class EngineCore implements Host {
       if (e.on >= end) part.held.push(e);
       else this.joinLate(part, e, frame, e.at, fading.find((f) => !f.out && f.start === e.at)?.at);
     }
-    // (and what has begun by then for the cycle's next pass)
+    // (and what has begun by then for the cycle's next pass; let go of a moment ago, it comes back as it goes)
     if (end < Number.POSITIVE_INFINITY)
-      for (const e of this.earlyOnes(part, c.start, frame))
-        part.begun.push({ entry: e, voice: this.joinLate(part, e, frame, e.at + c.end - c.start) });
+      for (const e of this.earlyOnes(part, c.start, frame)) {
+        const going = fading.find((f) => f.out && f.start === e.at)?.at;
+        part.begun.push({ entry: e, voice: this.joinLate(part, e, frame, e.at + c.end - c.start, going) });
+      }
   }
 
   /** A planned note that started before a frame (at `at`), sounding from there on (`fade`: fading in, from so far into it). */
@@ -2396,11 +2421,12 @@ export class EngineCore implements Host {
   /**
    * Playing from a frame, where the song goes around: a planned note written there or later isn't in this
    * pass, however early its attack (the frames of both are rounded, each its own way: one apart is the
-   * same place). Nowhere: Infinity. An export's loop has its plans laid out already (wrapPlans).
+   * same place). Nowhere: Infinity. Standing right on its end, it goes around next. An export's loop has its
+   * plans laid out already (wrapPlans).
    */
   private cycleEnd(frame: number): number {
     const c = this.cycle;
-    return c.on && !c.wrap && c.end > c.start && frame < c.end ? c.end - 1 : Number.POSITIVE_INFINITY;
+    return c.on && !c.wrap && c.end > c.start && frame <= c.end ? c.end - 1 : Number.POSITIVE_INFINITY;
   }
 
   /**
@@ -2429,13 +2455,13 @@ export class EngineCore implements Host {
 
   /**
    * The cycle has moved, or is off: what had begun for its next pass isn't coming around there. It fades
-   * out, as at a stop, and begins again where it's due now.
+   * out, as at a stop, and begins again where it's due now. (Put there since the last block: not heard yet.)
    */
   private letGoBegun(part: PartRuntime): void {
     for (const { entry, voice } of part.begun) {
       const i = voice ? part.voices.indexOf(voice) : -1;
       if (i < 0) continue;
-      if (this.transportFades) part.voices[i] = this.faded(voice as Sounding, entry.at, 0, true);
+      if (this.transportFades && !this.unheard) part.voices[i] = this.faded(voice as Sounding, entry.at, 0, true);
       else part.voices.splice(i, 1);
     }
     part.begun = [];
@@ -2516,8 +2542,7 @@ export class EngineCore implements Host {
   private seek(t: TrackNode, frame: number, part = true, landed = false, put = false): void {
     if (t.part && part && this.playsSong(t)) {
       // (what a changed cycle has fading goes on so, unless the song has jumped: then all of it fades out)
-      const { voices } = t.part;
-      this.seekPart(t.part, frame, this.playing, put, t.tailVoices === voices ? NO_FADES : fadingOf(voices));
+      this.seekPart(t.part, frame, this.playing, put, put && this.unheard ? NO_FADES : fadingOf(t.part.voices));
     }
     if (landed) frame -= NEAREST;
     const ev = t.seq;
@@ -2587,36 +2612,39 @@ export class EngineCore implements Host {
   /**
    * The song's events between two frames, at block offsets from `base`. `landed`: the song has been put at
    * `from`, so with what is there but for the rounding (no note's end: none is sounding). `turns`: `to` is
-   * the cycle's end, so without what is there but for the rounding and past it (all but endsPass); it stays
-   * to come, should the song go on from there after all.
+   * the cycle's end, so of what is there but for the rounding, either way, with what ends the pass and without
+   * the rest (endsPass), which stays to come, should the song go on from there after all.
    */
   private gather(t: TrackNode, from: number, to: number, base: number, landed = false, turns = false): void {
     const ev = t.seq;
     const count = ev.length / EVENT_SIZE;
     const first = landed ? from - NEAREST : from;
     const last = turns ? to - NEAREST : to;
+    const past = turns ? to + NEAREST : to;
     let left = -1;
     while (t.cursor < count) {
       const i = t.cursor * EVENT_SIZE;
       const frame = ev[i] as number;
-      if (frame >= to) break;
+      if (frame >= past) break;
       const kind = ev[i + 1] as number;
-      if (frame >= last && !endsPass(kind, ev[i + 2] as number, ev[i + 3] as number)) {
+      const a = ev[i + 2] as number;
+      const b = ev[i + 3] as number;
+      const art = ev[i + 4] as number;
+      if (frame >= last && !endsPass(kind, a, b, art)) {
         if (left < 0) left = t.cursor;
         t.cursor++;
         continue;
       }
       t.cursor++;
       if (frame < from && (frame < first || kind === EV_OFF)) continue;
-      const a = ev[i + 2] as number;
-      const b = ev[i + 3] as number;
-      const art = ev[i + 4] as number;
+      const note = kind === EV_ON || kind === EV_OFF;
       if (kind === EV_ON) {
         const keys = t.seqHeld[art];
         if (keys) keys.add(a);
         else t.seqHeld[art] = new Set([a]);
       } else if (kind === EV_OFF) t.seqHeld[art]?.delete(a);
-      t.events.push(base + Math.max(0, Math.floor(frame - from)), kind, a, b, art);
+      const at = Math.max(0, Math.min(to - from - 1, Math.floor(frame - from)));
+      t.events.push(base + at, kind, a, b, note ? art : 0);
     }
     if (left >= 0) t.cursor = left;
   }
@@ -2776,26 +2804,37 @@ export class EngineCore implements Host {
    * One under way gives way to it. A stop or a locate also ends a clips crossfade there and then
    * (clips that came for one are played at once): what played fades out anyway, from where it was,
    * and a version of the song played from a new place (an A/B's next pass) starts there as it is.
+   * A second one before a block has played from the first leaves the fade to what was heard before both.
    */
   private jumped(from: number, out: number, voices: boolean): void {
     if (!this.transportFades) return;
-    this.endTail();
-    this.tailSong = from;
-    this.tailLeft = this.transportFade;
-    this.tailOut = out;
+    const again = voices && this.unheard;
+    if (!again) {
+      this.endTail();
+      this.tailSong = from;
+      this.tailLeft = this.transportFade;
+      this.tailOut = out;
+    }
     for (const t of this.trackOrder) {
       if (!this.playsSong(t)) continue;
-      t.tailClips = t.heardClips;
-      t.tailCursor = 0;
-      t.tailFrom = Number.NEGATIVE_INFINITY;
+      if (!again) {
+        t.tailClips = t.heardClips;
+        t.tailCursor = 0;
+        t.tailFrom = Number.NEGATIVE_INFINITY;
+        if (voices) t.tailVoices = t.heardVoices;
+      }
       if (!voices) continue;
-      t.tailVoices = t.heardVoices;
       t.oldClips = null;
       if (t.nextClips) {
         this.swapClips(t, t.nextClips, 0, this.frames, from);
         t.nextClips = null;
       }
     }
+  }
+
+  /** Whether the song has jumped (or stopped) and no block has played since: all that was heard is in the tail. */
+  private get unheard(): boolean {
+    return this.tailLeft >= this.transportFade;
   }
 
   /** Played live, the song lands on the song frame `at` at the engine's frame `frame`: a recording under way there fades in. */
@@ -4912,7 +4951,7 @@ export class EngineCore implements Host {
     if (this.playing && cyc.on && cyc.end > cyc.start && this.pos === cyc.end) {
       // the last block ended right on the cycle's end: around to its start before this one plays (or the
       // song has just been put there: what it played before that is fading out already)
-      if (this.tailLeft < this.transportFade) this.jumped(cyc.end, 0, false);
+      if (!this.unheard) this.jumped(cyc.end, 0, false);
       this.entered(cyc.start, this.blockFrame);
       for (const t of this.trackOrder) {
         // (a plugin whose networked host is only now back holds what it was sent from here)

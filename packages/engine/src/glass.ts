@@ -19,8 +19,6 @@ export interface GlassNote {
   t: number;
   /** Where it's written (seconds), when it's played a little off it (at t). */
   on?: number;
-  /** Where it's written (seconds), however far off it's played. */
-  written?: number;
   d: number;
   p: number;
   v: number;
@@ -97,8 +95,6 @@ export interface GlassPlan {
   at: number;
   /** The frame its note is written on, when it's played a little off it. */
   on?: number;
-  /** And however far off it's played: a render has it by that (partWithin). */
-  written?: number;
   n: number;
   f0: number;
   attack: number;
@@ -176,7 +172,6 @@ export function planGlass(notes: GlassNote[], o: GlassOptions, sr: number): Glas
     return {
       at: roundHalfEven(nt.t * sr),
       ...(nt.on === undefined ? {} : { on: Math.round(nt.on * sr) }),
-      ...(nt.written === undefined ? {} : { written: Math.round(nt.written * sr) }),
       n,
       f0,
       attack: a,
@@ -391,8 +386,8 @@ export interface GlassLinePlan {
   /** The frame its first note is written on, when it's played a little off it. */
   on?: number;
   n: number;
-  /** The phrase's notes, relative to its start (s; `written`: the frame each is written on), and the glide between them. */
-  notes: { t: number; d: number; p: number; lvl: number; written: number }[];
+  /** The phrase's notes, relative to its start (s; `on`: the frame each is written on), and the glide between them. */
+  notes: { t: number; d: number; p: number; lvl: number; on: number }[];
   glide: number;
   vibRate: number;
   vibDepth: number;
@@ -431,12 +426,8 @@ function phrases<T extends { t: number; d: number }>(notes: T[], gap: number): T
 const lineFrames = (length: number, release: number, sr: number) => roundHalfEven((length + release * 1.5) * sr);
 
 /** A phrase with only those of its notes that are `in` (by the frame each is written on); null: none are. */
-export function cutGlassLine(
-  line: GlassLinePlan,
-  sr: number,
-  within: (written: number) => boolean,
-): GlassLinePlan | null {
-  const kept = line.notes.filter((n) => within(n.written));
+export function cutGlassLine(line: GlassLinePlan, sr: number, within: (on: number) => boolean): GlassLinePlan | null {
+  const kept = line.notes.filter((n) => within(n.on));
   const first = kept[0];
   if (!first) return null;
   if (kept.length === line.notes.length) return line;
@@ -445,7 +436,7 @@ export function cutGlassLine(
   return {
     ...line,
     at: line.at + roundHalfEven(first.t * sr),
-    on: line.at + roundHalfEven(first.t * sr),
+    on: first.on,
     n: lineFrames(relStart, line.release, sr),
     notes,
     relStart,
@@ -470,7 +461,7 @@ export function planGlassLine(notes: GlassNote[], o: GlassLineOptions, sr: numbe
       d: nt.d,
       p: nt.p,
       lvl: vgain(nt.v, 16),
-      written: Math.round((nt.written ?? nt.on ?? nt.t) * sr),
+      on: Math.round((nt.on ?? nt.t) * sr),
     }));
     const vibRate = r.uniform(4.0, 5.0);
     const rods: { mult: number; amp: number; phase0: number }[] = [];

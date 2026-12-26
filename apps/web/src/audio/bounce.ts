@@ -18,6 +18,8 @@ export interface BounceOptions {
   /** Ticks. */
   from: number;
   to: number;
+  /** The whole song: `to` is its written end (RenderOptions.whole). */
+  whole?: boolean;
   /** Seconds after the end for reverb and ringing notes. */
   tail: number;
   sampleRate?: number;
@@ -62,6 +64,7 @@ export function bounce(project: Project, opts: BounceOptions): Promise<{ file: B
       sampleRate: opts.sampleRate ?? project.sampleRate ?? 48000,
       from: opts.from,
       to: opts.to,
+      whole: opts.whole === true,
       tail: opts.tail,
       format: opts.format ?? 'pcm24',
       ...(opts.tags ? { tags: opts.tags } : {}),
@@ -77,6 +80,7 @@ async function bounceInEngine(project: Project, opts: BounceOptions): Promise<{ 
   const { channels, sampleRate } = await engineRender(song, {
     from: opts.from,
     to: opts.to,
+    whole: opts.whole === true,
     tail: opts.tail,
     ...(opts.onProgress ? { onProgress: opts.onProgress } : {}),
   }).done;
@@ -92,8 +96,16 @@ async function bounceInEngine(project: Project, opts: BounceOptions): Promise<{ 
 }
 
 /** The range a bounce covers: the cycle when it's on, else the whole song. */
-export function bounceRange(project: Project, end: number): { from: number; to: number; seconds: number } {
+export function bounceRange(
+  project: Project,
+  end: number,
+): { from: number; to: number; whole: boolean; seconds: number } {
   const from = project.cycle.on ? project.cycle.start : 0;
   const to = project.cycle.on ? project.cycle.end : end;
-  return { from, to, seconds: tickToSeconds(project.tempo, to) - tickToSeconds(project.tempo, from) };
+  return {
+    from,
+    to,
+    whole: !project.cycle.on,
+    seconds: tickToSeconds(project.tempo, to) - tickToSeconds(project.tempo, from),
+  };
 }

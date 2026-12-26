@@ -16,6 +16,7 @@ interface Job {
   sampleRate: number;
   from: number;
   to: number;
+  whole: boolean;
   tail: number;
   format: 'pcm24' | 'float32' | 'flac';
   /** A FLAC's tags, as the host works them out. */
@@ -36,6 +37,7 @@ self.onmessage = async (e: MessageEvent<Job>) => {
       sampleRate: job.sampleRate,
       from: job.from,
       to: job.to,
+      whole: job.whole,
       tail: job.tail,
       onProgress: (text) => postMessage({ type: 'progress', text }),
     });

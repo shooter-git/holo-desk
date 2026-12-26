@@ -280,6 +280,11 @@ export class HostedMidiEffect {
 
   setParams(): void {}
 
+  /** It may play by itself (a sequencer does) wherever it's here to. */
+  get alone(): boolean {
+    return this.host.hosted?.ready(this.key) ?? false;
+  }
+
   process(
     input: HostedEvents,
     output: { push(offset: number, kind: number, a: number, b: number): void },

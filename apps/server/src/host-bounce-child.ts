@@ -33,6 +33,8 @@ interface Input {
   /** The stretch of the song, ticks. */
   from: number;
   to: number;
+  /** The whole song: `to` is its written end. */
+  whole?: boolean;
   /** How long it rings on after, seconds. */
   tail: number;
   /** Where the file is written. */
@@ -123,6 +125,7 @@ async function bounce(input: Input, line: (text: string) => void): Promise<numbe
     sampleRate: project.sampleRate ?? 48000,
     from: input.from,
     to: input.to,
+    whole: input.whole === true,
     tail: input.tail,
     ...(split ? { split } : {}),
     onProgress: line,
@@ -177,6 +180,7 @@ async function stems(input: Input, line: (text: string) => void): Promise<number
         sampleRate: input.project.sampleRate ?? 48000,
         from: input.from,
         to: input.to,
+        whole: input.whole === true,
         tail: input.tail,
         finish: false,
         ...(split ? { split } : {}),

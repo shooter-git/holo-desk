@@ -76,7 +76,6 @@ function partItems(track: PartOf, segments: readonly TempoSegment[], sr: number)
         ? {
             t: perf.t,
             ...(Math.abs(perf.t - sec(tick)) < OFF_BEAT ? { on: sec(tick) } : {}),
-            written: sec(tick),
             d: perf.d,
             p: perf.p ?? n.p,
             v: perf.v,
@@ -223,12 +222,12 @@ export function planTrack(
  * note's own: one apart is the same place.
  */
 export function partWithin(plans: PartPlans, start: number, end: number, sr: number): PartPlans {
-  const within = (written: number) => written >= start - 1 && written < end - 1;
+  const within = (on: number) => on >= start - 1 && on < end - 1;
   if (plans.kind === 'performance')
-    return { ...plans, notes: plans.notes.filter((p) => within(p.written ?? p.on ?? p.at)) };
+    return { ...plans, notes: plans.notes.filter((p) => within(p.bowOf ?? p.on ?? p.at)) };
   return {
     ...plans,
-    glass: plans.glass.filter((p) => within(p.written ?? p.on ?? p.at)),
+    glass: plans.glass.filter((p) => within(p.on ?? p.at)),
     lines: plans.lines.flatMap((p) => cutGlassLine(p, sr, within) ?? []),
   };
 }

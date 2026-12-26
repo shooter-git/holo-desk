@@ -642,6 +642,7 @@ async function render(
     sampleRate: sr,
     from: start,
     to,
+    whole: range.to === undefined,
     tail: range.to === undefined ? 2 : 0,
     finish: false,
     loop: false,

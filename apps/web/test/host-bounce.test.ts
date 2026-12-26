@@ -80,6 +80,11 @@ describe('a bounce asked of the host', () => {
     await askHostBounce({ ...ask(), format: 'wav' }, host);
     expect(bodies[2]?.format).toBe('flac');
     expect(bodies[3]).not.toHaveProperty('format');
+    // the whole song is said to be that (with the repeat of its last bars); the cycle is only a stretch
+    await askHostBounce({ ...ask(), whole: true }, host);
+    await askHostBounce({ ...ask(), whole: false }, host);
+    expect(bodies[4]?.whole).toBe(true);
+    expect(bodies[5]).not.toHaveProperty('whole');
   });
 
   it('says why the host won’t start, in its words where it has any', async () => {

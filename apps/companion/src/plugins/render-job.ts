@@ -111,6 +111,7 @@ export class RenderJobs {
         project,
         from: msg.from,
         to: msg.to,
+        whole: msg.whole === true,
         tail: msg.tail,
         finish: msg.finish ?? true,
         loop: msg.loop ?? true,

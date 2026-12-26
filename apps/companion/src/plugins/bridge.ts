@@ -6,7 +6,8 @@
  *
  * A helper that's late (the plugin took longer than the device's period) leaves that block silent
  * there, and is never written to again until it has finished (whatever it was given waits); one late
- * for long is reported to the main thread, which takes it as hung (hub.ts).
+ * for long is reported to the main thread, which takes it as hung (hub.ts). A MIDI effect's notes wait in the
+ * engine instead, which asks first whether it's free, and hears what it was late with then.
  */
 import type { HostedBridge, HostedEvents, HostedParamChange, HostedTransport } from '@holo/engine';
 import { EV_BEND, EV_CC, EV_OFF, EV_ON, EV_PRESSURE, hostedEvent } from '@holo/engine';
@@ -26,6 +27,9 @@ export interface HostedAttach {
   latency: number;
   offline?: boolean;
 }
+
+/** How long a block waits for a helper that's still at one before, µs. */
+const BUSY_US = 200;
 
 interface Helper {
   id: number;
@@ -194,7 +198,7 @@ export class PluginBridge implements HostedBridge {
     if (!p) return false;
     const h = p.helper;
     // still busy with an earlier block (late): this one waits for it, a little
-    if (!this.settle(h, p.offline ? 60e6 : 200)) {
+    if (!this.settle(h, p.offline ? 60e6 : BUSY_US)) {
       this.keep(p, events, channel, params);
       if (more) for (const m of more) this.keep(p, m.events, m.channel, null);
       p.pending = false;
@@ -273,10 +277,22 @@ export class PluginBridge implements HostedBridge {
     return true;
   }
 
-  /** What a plugin played this block (a MIDI effect's notes), as the engine's events. */
+  /** (Not waited for, it's asked in some 20 µs: looked at, never slept on.) */
+  free(key: string, wait: boolean): boolean {
+    const p = this.placed.get(key);
+    return !!p && this.settle(p.helper, p.offline ? 60e6 : wait ? BUSY_US : 0);
+  }
+
+  unrun(key: string): boolean {
+    const p = this.placed.get(key);
+    return !!p && !p.helper.busy && p.helper.mem.status(p.slot) === HP.ST_SILENT;
+  }
+
+  /** What a plugin played in the last block it's done with (a MIDI effect's notes), as the engine's events. */
   events(key: string, out: { push(offset: number, kind: number, a: number, b: number): void }): void {
     const p = this.placed.get(key);
-    if (!p) return;
+    // (still at it: what's there isn't all of it yet)
+    if (!p || p.helper.busy) return;
     const mem = p.helper.mem;
     const b = mem.base(p.slot);
     const n = Math.min(HP.MAX_OUT_EVENTS, mem.u32[(b + LAYOUT.out_n_events) / 4] as number);

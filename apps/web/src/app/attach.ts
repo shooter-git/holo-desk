@@ -10,6 +10,8 @@
  * turned away here, with a line in the bar.
  */
 import { type MidiFile, PPQ, readMidi } from '@holo/session';
+import { AskedWorker } from '../audio/asked-worker.ts';
+import type { PitchRequest } from '../audio/pitch.worker.ts';
 
 export const ATTACHMENT_TYPES = [
   'image/png',
@@ -238,24 +240,17 @@ export async function redraw(source: ImageBitmapSource, name: string, as: 'image
   };
 }
 
-let worker: Worker | null = null;
-let asked = 0;
-const answers = new Map<number, (m: Record<string, unknown>) => void>();
+const measurer = new AskedWorker<PitchRequest, Record<string, unknown>>(
+  () => new Worker(new URL('../audio/pitch.worker.ts', import.meta.url), { type: 'module' }),
+);
 
-/** A recording measured in a worker (its length, peak, tempo, and notes when it's one line). */
-async function measureAudio(samples: Float32Array, sampleRate: number): Promise<Record<string, unknown>> {
-  if (!worker) {
-    worker = new Worker(new URL('../audio/pitch.worker.ts', import.meta.url), { type: 'module' });
-    worker.onmessage = (e: MessageEvent<{ id: number; measure: Record<string, unknown> }>) => {
-      answers.get(e.data.id)?.(e.data.measure);
-      answers.delete(e.data.id);
-    };
-  }
-  const id = ++asked;
-  return new Promise((ok) => {
-    answers.set(id, ok);
-    worker?.postMessage({ id, samples, sampleRate }, [samples.buffer]);
-  });
+/**
+ * A recording measured in a worker (its length, peak, tempo, and notes when it's one line), as fits a
+ * request. Null when it couldn't be: it goes without, as one this browser doesn't decode does.
+ */
+async function measureAudio(samples: Float32Array, sampleRate: number): Promise<Record<string, unknown> | null> {
+  const measured = await measurer.ask({ samples, sampleRate }, [samples.buffer as ArrayBuffer]).catch(() => null);
+  return measured && fitMeta(measured);
 }
 
 /** A recording's samples, mixed to one channel. */
@@ -281,7 +276,7 @@ export async function ready(file: File): Promise<Ready> {
   if (c.kind === 'audio') {
     // measured when this browser decodes it (most don't decode AIFF) and it isn't long; else it goes as it is
     const decoded = file.size <= MAX_MEASURED ? await decode(await file.arrayBuffer()).catch(() => null) : null;
-    const meta = decoded ? fitMeta(await measureAudio(decoded.samples, decoded.sampleRate)) : null;
+    const meta = decoded ? await measureAudio(decoded.samples, decoded.sampleRate) : null;
     return { blob: file, name: file.name, type, kind: c.kind, meta };
   }
   if (c.kind === 'midi') {
@@ -299,7 +294,7 @@ export async function ready(file: File): Promise<Ready> {
 /** A recording from the microphone, as a WAV file with what was measured of it. */
 export async function recordingReady(samples: Float32Array, sampleRate: number, name: string): Promise<Ready> {
   const wav = encodeWav(samples, sampleRate);
-  const meta = fitMeta(await measureAudio(samples.slice(), sampleRate));
+  const meta = await measureAudio(samples.slice(), sampleRate);
   return { blob: new Blob([wav], { type: 'audio/wav' }), name, type: 'audio/wav', kind: 'audio', meta };
 }
 

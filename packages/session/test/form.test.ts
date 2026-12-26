@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyOps,
+  automationAt,
   type FormMark,
   type Note,
   newProject,
@@ -242,6 +243,202 @@ describe('the song as heard', () => {
     const rolled = realize(chord, { start: 0, tempo: [{ tick: 0, bpm: 120 }], keys: [] });
     expect(rolled.map((n) => n.t)).toEqual([0, 67, 134]);
     expect(rolled.every((n) => n.t + n.d === PPQ)).toBe(true);
+  });
+});
+
+describe('a pass that goes back in the music', () => {
+  type CC = Record<string, [number, number][]>;
+  /** A track with regions at bars (from 0): where, how many bars, its controllers. */
+  const lanes = (form: FormMark[], ...regions: [number, number, CC, boolean?][]): Project => {
+    const p = song(1, form);
+    const t = p.tracks[0] as Project['tracks'][number];
+    t.regions = regions.map(([at, bars, cc, muted]) => ({
+      ...newRegion(at * B, bars * B),
+      notes: Array.from({ length: bars }, (_, i) => ({ t: i * B, d: PPQ, p: 60, v: 90 })),
+      cc,
+      ...(muted ? { muted } : {}),
+    }));
+    return p;
+  };
+  const pieces = (p: Project) => performed(p).tracks[0]?.regions.map((r) => [r.start / B, r.cc]);
+  const END = (bar: number): FormMark => ({ tick: bar * B, k: 'end' });
+
+  it('starts at the level written there, not at the next section’s', () => {
+    // (its level drops where the repeat ends: that point is on the first pass's end as well)
+    expect(pieces(lanes([END(2)], [0, 4, { 11: [[2 * B, 30]] }]))).toEqual([
+      [0, { 11: [[2 * B, 30]] }],
+      [
+        2,
+        {
+          11: [
+            [0, 127],
+            [2 * B, 30],
+          ],
+        },
+      ],
+    ]);
+    // a swell inside the passage starts over too
+    expect(
+      pieces(
+        lanes(
+          [END(2)],
+          [
+            0,
+            4,
+            {
+              11: [
+                [B, 60],
+                [2 * B, 30],
+              ],
+            },
+          ],
+        ),
+      )?.[1],
+    ).toEqual([
+      2,
+      {
+        11: [
+          [0, 127],
+          [B, 60],
+          [2 * B, 30],
+        ],
+      },
+    ]);
+  });
+
+  it('looks for it in every region before, and at the instrument’s rest where there’s none', () => {
+    const next: CC = { 11: [[0, 30]], 1: [[0, 127]], pb: [[0, 4096]] };
+    const fine: FormMark[] = [
+      { tick: 4 * B, k: 'dc', al: 'fine' },
+      { tick: 2 * B, k: 'fine' },
+    ];
+    expect(pieces(lanes(fine, [0, 2, {}], [2, 2, next]))?.at(-1)).toEqual([
+      4,
+      { 11: [[0, 127]], 1: [[0, 0]], pb: [[0, 0]] },
+    ]);
+    // dal segno: the volume of the region before the sign, not the one played last (a muted region has no say)
+    const p = lanes(
+      [
+        { tick: B, k: 'segno' },
+        { tick: 4 * B, k: 'ds' },
+      ],
+      [0, 1, { 7: [[0, 60]] }],
+      [0, 1, { 7: [[0, 20]] }, true],
+      [1, 2, {}],
+      [3, 1, { 7: [[0, 120]] }],
+    );
+    expect(pieces(p)?.find(([at]) => at === 4)).toEqual([4, { 7: [[0, 60]] }]);
+  });
+
+  it('says nothing where the pass starts right by itself, or jumps on past an ending', () => {
+    const own: CC = {
+      11: [
+        [0, 90],
+        [B, 40],
+      ],
+    };
+    const p = lanes([END(2)], [0, 2, own], [2, 2, { 11: [[0, 30]] }]);
+    expect(pieces(p)).toEqual([
+      [0, own],
+      [2, own],
+      [4, { 11: [[0, 30]] }],
+    ]);
+    // the first ending fades out; the second is played as it was before, not faded away
+    const endings = lanes(
+      [{ tick: B, k: 'ending', e: 2 * B, passes: [1] }, END(2), { tick: 2 * B, k: 'ending', e: 3 * B, passes: [2] }],
+      [0, 1, { 11: [[0, 100]] }],
+      [1, 1, { 11: [[0, 5]] }],
+      [2, 1, {}],
+    );
+    expect(pieces(endings)?.at(-1)?.[1]).toEqual({});
+  });
+
+  it('goes by what stood there the first time, not by an ending that was left out', () => {
+    // A |1 :|2 | then B twice: the first ending fades out, and the song came to B through the second
+    const p = lanes(
+      [
+        { tick: B, k: 'ending', e: 2 * B, passes: [1] },
+        END(2),
+        { tick: 2 * B, k: 'ending', e: 3 * B, passes: [2] },
+        { tick: 3 * B, k: 'start' },
+        END(4),
+      ],
+      [0, 1, { 11: [[0, 100]] }],
+      [1, 1, { 11: [[0, 5]], pb: [[0, -4096]] }],
+      [2, 1, {}],
+      [3, 1, {}],
+    );
+    // (the second ending keeps the first one's levels, as it always has; B is the same both times)
+    const played = pieces(p);
+    expect(played?.map(([at]) => at)).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(played?.slice(4)).toEqual([
+      [4, {}],
+      [5, {}],
+    ]);
+  });
+
+  it('leaves alone a lane written anew before the next note: only what rings on would be heard to jump', () => {
+    // (a MIDI file's volume, a few ticks into the song, its notes after it)
+    const p = lanes([END(2)], [0, 2, { 7: [[10, 50]] }]);
+    const t = p.tracks[0] as Project['tracks'][number];
+    const [r] = t.regions as [Project['tracks'][number]['regions'][number]];
+    const late = r.notes.map((n) => ({ ...n, t: n.t + 20 }));
+    expect(pieces({ ...p, tracks: [{ ...t, regions: [{ ...r, notes: late }] }] })?.[1]).toEqual([2, { 7: [[10, 50]] }]);
+    // (nor with a note right on the start, so soon)
+    expect(pieces(p)?.[1]).toEqual([2, { 7: [[10, 50]] }]);
+    // written a beat in, the note before it is as the first time
+    expect(pieces(lanes([END(2)], [0, 2, { 7: [[PPQ, 50]] }]))?.[1]).toEqual([
+      2,
+      {
+        7: [
+          [0, 127],
+          [PPQ, 50],
+        ],
+      },
+    ]);
+  });
+
+  it('never says an instruction again, nor guesses a plugin’s own levels', () => {
+    const next: CC = { 7: [[0, 40]], 64: [[0, 127]], 0: [[0, 3]], 6: [[0, 9]], 98: [[0, 1]], 121: [[0, 0]] };
+    const form: FormMark[] = [{ tick: 4 * B, k: 'dc' }];
+    const p = lanes(form, [0, 2, {}], [2, 2, next]);
+    expect(pieces(p)?.[2]).toEqual([4, { 7: [[0, 127]], 64: [[0, 0]] }]);
+    const t = p.tracks[0] as Project['tracks'][number];
+    t.instrument = {
+      type: 'plugin',
+      plugin: { format: 'clap', uid: 'x', name: 'X', vendor: 'V', version: '1', kind: 'instrument' },
+      host: 'hst_a',
+      hostName: 'Here',
+    };
+    // (where the plugin can play: elsewhere its track isn't in the song)
+    const played = performed({ ...p, tracks: [{ ...t, regions: [...t.regions] }] }, () => true);
+    expect(played.tracks[0]?.regions[2]?.cc).toEqual({ 64: [[0, 0]] });
+  });
+
+  it('is written out so by Unroll repeats', () => {
+    const p = lanes([END(2)], [0, 4, { 11: [[2 * B, 30]] }]);
+    const out = applyOps(p, unrollOps(p));
+    expect(out.tracks[0]?.regions.map((r) => r.cc)).toEqual(performed(p).tracks[0]?.regions.map((r) => r.cc));
+  });
+
+  it('plays automation level up to a step that is right on the repeat’s end', () => {
+    const p = lanes([END(2)], [0, 4, {}]);
+    const t = p.tracks[0] as Project['tracks'][number];
+    t.channel.automation = [
+      {
+        param: 'volume',
+        mode: 'read',
+        points: [
+          [0, 0],
+          [2 * B, 0],
+          [2 * B, -30],
+        ],
+      },
+    ];
+    const played = performed(p).tracks[0]?.channel.automation?.[0];
+    if (!played) throw new Error('no lane');
+    for (const at of [0, B, 2 * B - 1, 2 * B, 3 * B, 4 * B - 1]) expect(automationAt(played, at), `at ${at}`).toBe(0);
+    expect(automationAt(played, 4 * B)).toBe(-30);
   });
 });
 

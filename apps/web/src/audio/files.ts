@@ -6,8 +6,10 @@
 
 import { encodeWav } from '@holo/engine';
 import type { AudioClip, AudioFile } from '@holo/session';
+import { AskedWorker } from './asked-worker.ts';
 import { type Compact, compactChannels } from './compact.ts';
 import { DownloadIndex, localStorageOrNull } from './download-index.ts';
+import type { StretchJob } from './stretch.worker.ts';
 import StretchWorker from './stretch.worker.ts?worker';
 
 export { clipKey } from '@holo/engine';
@@ -100,26 +102,18 @@ const hostPeaksUrl = (project: string, file: string) => `${fileUrl(project, file
  */
 const HOST_PEAKS_MS = 30_000;
 
-let worker: Worker | null = null;
-let jobs = 0;
-const waiting = new Map<number, (c: Float32Array[]) => void>();
+const stretcher = new AskedWorker<StretchJob, Float32Array[]>(() => new StretchWorker());
 
+/** Audio stretched in the worker (its channels go there: whoever asks has done with them). */
 function stretchInWorker(channels: Float32Array[], ratio: number, sr: number): Promise<Float32Array[]> {
-  if (!worker) {
-    worker = new StretchWorker();
-    worker.onmessage = (e: MessageEvent<{ id: number; channels: Float32Array[] }>) => {
-      waiting.get(e.data.id)?.(e.data.channels);
-      waiting.delete(e.data.id);
-    };
-  }
-  const id = ++jobs;
-  return new Promise((resolve) => {
-    waiting.set(id, resolve);
-    worker?.postMessage(
-      { id, channels, ratio, sr },
+  return stretcher
+    .ask(
+      { channels, ratio, sr },
       channels.map((c) => c.buffer as ArrayBuffer),
-    );
-  });
+    )
+    .catch((err: Error) => {
+      throw new Error(`A recording couldn’t be stretched: ${err.message}`);
+    });
 }
 
 function computePeaks(chans: Float32Array[], rate: number, step = 256): Peaks {

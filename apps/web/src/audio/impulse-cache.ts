@@ -100,12 +100,17 @@ export async function keptImpulse(engine: string, key: string): Promise<Prepared
   }
 }
 
+/** The engines whose halls were left on the device looked for (once a page: listing a cache can be slow). */
+const tidied = new Set<string>();
+
 /** Keep a hall for the next time, and let go of those another engine made. */
 export async function keepImpulse(engine: string, key: string, packed: ArrayBuffer): Promise<void> {
   if (!engine || !('caches' in globalThis)) return;
   try {
     const cache = await caches.open(CACHE);
     await cache.put(urlOf(engine, key), new Response(packed));
+    if (tidied.has(engine)) return;
+    tidied.add(engine);
     const mine = `/halls/${encodeURIComponent(engine)}/`;
     for (const req of await cache.keys()) if (!new URL(req.url).pathname.startsWith(mine)) await cache.delete(req);
   } catch {

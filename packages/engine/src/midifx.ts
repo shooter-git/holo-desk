@@ -823,7 +823,8 @@ class ChordTrigger implements MidiEffect, ChordShape {
           const key = chord[down ? chord.length - 1 - k : k] as number;
           const v = key === Math.round(pitch) ? vel : Math.max(1, Math.min(127, vel * this.velScale));
           const at = off + k * this.strum;
-          if (at < n) {
+          // (with the key itself: at once, also in a block that plays none of the song, EngineCore's gatherAhead)
+          if (at < n || at === off) {
             output.push(Math.round(at), EV_ON, key, v, art);
             sounding.push(key);
           } else this.waiting.push({ left: at - n, source: pitch, key, vel: v, art });

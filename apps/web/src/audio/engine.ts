@@ -819,7 +819,10 @@ export class AudioEngine {
         this.sentCycle = '';
         // the playhead keeps its place in the music (its frame alone would have moved with the tempo)
         if (tick !== null && tick >= 0 && Math.round(tickToFrame(this.segments, tick)) !== this.songFrame())
-          this.locateAt(tick);
+          this.locateAt(tick, tick === was);
+        // (the cycle straight after, before the song is laid out again: HO[LO] Engine plays on meanwhile,
+        // and could pass the cycle's end where it is now, and never go round)
+        this.syncCycle(project);
       }
       const from = this.graphFrom;
       const listen = this.listening ? JSON.stringify(this.listening) : '';
@@ -910,6 +913,10 @@ export class AudioEngine {
       this.refreshPatchClips(project);
     }
     this.syncInputs(written);
+    this.syncCycle(project);
+  }
+
+  private syncCycle(project: Project): void {
     const c = project.cycle;
     this.cycle = c;
     const cycleKey = `${c.on}:${c.start}:${c.end}:${this.tempoGen}`;
@@ -2350,11 +2357,11 @@ export class AudioEngine {
     return times.reduce((a, b) => (Math.abs(b - now) < Math.abs(a - now) ? b : a));
   }
 
-  /** The playhead to a tick of the song as played. */
-  private locateAt(tick: number): void {
+  /** The playhead to a tick of the song as played (`same`: the one it's on, whose frame a new tempo has moved). */
+  private locateAt(tick: number, same = false): void {
     const frame = Math.round(tickToFrame(this.segments, tick));
     const playing = this.playing;
-    this.post({ type: 'locate', frame, cmd: ++this.cmd });
+    this.post({ type: 'locate', frame, cmd: ++this.cmd, ...(same ? { same } : {}) });
     this.told = { frame, playing };
   }
 
